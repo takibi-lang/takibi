@@ -35,16 +35,13 @@ use "kernel/arch/arm64/kernel/exception_evidence.tkb";
 use "kernel/arch/arm64/kernel/vector_table.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 
-// ELF validation needs only the header and program table. The PID 1 plan
-// borrows this permanent window until its mapping in the test driver;
-// ordinary exec has one reusable window, while a dynamic application/
-// interpreter pair needs two concurrent windows. PT_LOAD data itself always
-// streams from ext2.
+// ELF validation needs only the header and program table. PID 1 and
+// ordinary exec use one window, while a dynamic application/interpreter
+// pair needs two concurrent windows. PT_LOAD data itself streams from ext2.
 // GitHub issue #1066: the same window syscall_exec_elf_interpreter
 // validates, by definition, so syscall time and the mapping path refuse the
 // same files.
 const EXEC_METADATA_SIZE: usize = SYSCALL_EXEC_ELF_WINDOW_SIZE;
-let mut rootfs_metadata: [u8; EXEC_METADATA_SIZE];
 // GitHub issue #610: an execve's ELF metadata windows -- the image the
 // pathname's inode names (#1065) and a dynamic exec's interpreter. A resolved plan's
 // `image` is a slice of one of them, mapped before the prepare ends; the
@@ -115,7 +112,6 @@ fn exec_metadata_prefix(metadata: [u8; EXEC_METADATA_SIZE..],
     }
     return metadata[0..<EXEC_METADATA_SIZE];
 }
-variant BootRootImageState { Unavailable; Ready(Ext2ExecImage); }
 // GitHub issue #270: the boot-resource baselines were locals of
 // kernel_test_driver_run() while the end-of-fixture report ran inside it.
 // PID 1 is BusyBox init now and never returns there, so the report runs
@@ -1573,28 +1569,6 @@ fn kernel_test_driver_run(kernel_test_init_script: bool) {
     } else {
         kernel_boot_log("virtio blk: used length bounds failed\n");
     }
-    // The plan stays in this driver until PID 1 is mapped. Its backing
-    // metadata is the permanent rootfs window.
-    let mut root_image: BootRootImageState = BootRootImageState::Unavailable;
-    match syscall_filesystem_lookup() {
-        SyscallFilesystemReady::Unconfigured => {}
-        SyscallFilesystemReady::Configured(mount) => {
-            match kernel_exec_resolve_ext2_name_at(
-                    mount, bs"bin/busybox.static",
-                    rootfs_metadata as []u8) {
-                ExecResolveResult::NotFound => {
-                    kernel_boot_log("rootfs image: /bin/busybox.static not found\n");
-                }
-                ExecResolveResult::Invalid => {
-                    kernel_boot_log("rootfs image: /bin/busybox.static invalid\n");
-                }
-                ExecResolveResult::Resolved(image) => {
-                    root_image = BootRootImageState::Ready(image);
-                    kernel_boot_log("rootfs image: ext2 /bin/busybox.static ready\n");
-                }
-            }
-        }
-    }
 // GitHub issue #241 hardware regression: shell_read (below) uses
 // ppoll()-based UART blocking that depends on the RX handler being
 // installed and the IRQ unmasked. Both used to happen here as an
@@ -1750,14 +1724,7 @@ irq_uart_rx_unmask();
     match syscall_filesystem_lookup() {
         SyscallFilesystemReady::Unconfigured => { test_driver_phase_end(driver_phase); }
         SyscallFilesystemReady::Configured(mount) => {
-            match root_image {
-                BootRootImageState::Unavailable => {
-                    test_driver_phase_end(driver_phase);
-                }
-                BootRootImageState::Ready(image) => {
-                    kernel_init_process_start(mount, image, driver_phase);
-                }
-            }
+            kernel_init_process_start(mount, driver_phase);
         }
     }
 
@@ -1780,8 +1747,26 @@ irq_uart_rx_unmask();
 // returns; PID 1 runs wherever an idle loop finds it first. Returns only
 // when PID 1 could not be built, and main() then shuts down as it always did
 // after a boot that never reached userspace.
-private fn kernel_init_process_start(mount: Ext2Mount, image: Ext2ExecImage,
+private fn kernel_init_process_start(mount: Ext2Mount,
                                      driver_phase: sink TestDriverPhase[driver]) !{unsafe} {
+    let mut metadata: [u8; EXEC_METADATA_SIZE];
+    zero_fill(metadata as [u8; EXEC_METADATA_SIZE..]);
+    let image = match kernel_exec_resolve_ext2_name_at(
+            mount, bs"bin/busybox.static",
+            metadata as [u8; EXEC_METADATA_SIZE..]) {
+        ExecResolveResult::NotFound => {
+            kernel_boot_log("rootfs image: /bin/busybox.static not found\n");
+            test_driver_phase_end(driver_phase);
+            return;
+        }
+        ExecResolveResult::Invalid => {
+            kernel_boot_log("rootfs image: /bin/busybox.static invalid\n");
+            test_driver_phase_end(driver_phase);
+            return;
+        }
+        ExecResolveResult::Resolved(found) => { found }
+    };
+    kernel_boot_log("rootfs image: ext2 /bin/busybox.static ready\n");
     let init: ProcessHandle = match kernel_process_init_create() {
         InitProcessCreateResult::Full => {
             kernel_boot_log("init: no process record\n");
