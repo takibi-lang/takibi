@@ -13461,6 +13461,33 @@ fn kernel_process_is_child(current_authority: borrow ProcessCurrent[current_proc
         scheduled_process_record_current(current_authority).orphaned;
 }
 
+must_use variant ProcessCloneParentRoot {
+    Missing;
+    Found(AddressSpaceRoot);
+}
+
+// The constructing child can name only its own parent. The clone span
+// still stands on that parent's stack, keeping the parent off other CPUs.
+fn kernel_process_clone_parent_root(
+        child: borrow ProcessCurrent[process, ProcessState::Constructing],
+        span: borrow PreemptOff[0])
+        -> ProcessCloneParentRoot !{unsafe} {
+    let guard = process_run_lock();
+    let record = scheduled_process_record_current(child);
+    if (record.has_parent == false) {
+        process_run_unlock(guard);
+        return ProcessCloneParentRoot::Missing;
+    }
+    let mut parent: ProcessHandle = record.parent;
+    if (scheduled_process_handle_matches(parent) == false) {
+        process_run_unlock(guard);
+        return ProcessCloneParentRoot::Missing;
+    }
+    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_locked(guard, process_slot_of(parent.pool_index));
+    process_run_unlock(guard);
+    return ProcessCloneParentRoot::Found(root);
+}
+
 // Whether the current process is a direct child of BusyBox init.
 fn kernel_process_parent_is_root(current_authority: borrow ProcessCurrent[current_process, current_phase]) -> bool {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {

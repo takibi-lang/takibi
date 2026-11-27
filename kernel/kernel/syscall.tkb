@@ -9785,9 +9785,6 @@ private fn syscall_clone_current(
     let mut clone_flags: usize = 0x11;
     let mut clone_stack: usize = 0;
     let mut parent_slot: ProcessSlot = kernel_syscall_process_slot();
-    // GitHub issue #981: the root the child's VM is copied from, named
-    // while current_authority is still the parent's.
-    let mut parent_space: AddressSpaceRoot = kernel_process_current_root(current_authority);
     // GitHub issue #245: kernel_process_clone_begin() now runs first
     // (it used to run last), since the address-space root and
     // fd-table slot the VM/fd clone steps below need are the new
@@ -9833,7 +9830,7 @@ private fn syscall_clone_current(
                 kernel_process_parent_is_root(child_authority) == false) {
                 kernel_syscall_persistent_shell_checkpoint_fork(child_pid);
             }
-            match process_image_clone_vm_begin_constructing(parent_space, child_authority) {
+            match process_image_clone_vm_begin_constructing(child_authority, span) {
                 ProcessCloneVmResult::OutOfMemory => {
                     match kernel_process_clone_rollback(child_authority) {
                         ProcessCloneRollbackResult::Invalid => {

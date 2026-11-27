@@ -638,9 +638,22 @@ IrqEntersUnraised ==
 WordlessView ==
     <<state, current, reserved, stands, owner, interrupted, reapPending>>
 
+\* The construction phase can downgrade only its own parent's PTEs.
+\* Until CloneFinish, the parent stack stays in the cloning core's hands
+\* and the parent cannot be current or reserved on another core.
+CloneParentExclusive ==
+    \A c \in Cores :
+        IF current[c] = None THEN TRUE ELSE
+        IF state[current[c]] # "Constructing" THEN TRUE ELSE
+            LET p == ParentOf[current[c]] IN
+                /\ p # None
+                /\ owner[p] = c
+                /\ stands[c] = p
+                /\ \A d \in Cores \ {c} : current[d] # p /\ reserved[d] # p
+
 \* The one invariant Apalache's shallow check is given: both defects that
 \* break a safety property are found through it.
-CoreInvariants == RunningMatchesCores /\ StartsOnFreeStack
+CoreInvariants == RunningMatchesCores /\ StartsOnFreeStack /\ CloneParentExclusive
 
 \* The parent's wait4 completes: the child is reaped.
 ChildReaped == <>(state["child"] = "Reaped")

@@ -1133,11 +1133,17 @@ fn process_image_narrow_root(value: usize) -> usize !{unsafe} {
     return 0;
 }
 
-// Only a constructing child may have its destination root cleared and rebuilt.
-inline fn process_image_clone_vm_begin_constructing(source: AddressSpaceRoot,
-        child: borrow ProcessCurrent[process, ProcessState::Constructing])
+// The constructing child identifies both the destination and its source.
+inline fn process_image_clone_vm_begin_constructing(
+        child: borrow ProcessCurrent[process, ProcessState::Constructing],
+        span: borrow PreemptOff[0])
         -> ProcessCloneVmResult !{unsafe} {
-    return process_image_clone_vm_begin(source, kernel_process_current_root(child));
+    match kernel_process_clone_parent_root(child, span) {
+        ProcessCloneParentRoot::Missing => { return ProcessCloneVmResult::OutOfMemory; }
+        ProcessCloneParentRoot::Found(source) => {
+            return process_image_clone_vm_begin(source, kernel_process_current_root(child));
+        }
+    }
 }
 
 private fn process_image_clone_vm_begin(source_space: AddressSpaceRoot,
