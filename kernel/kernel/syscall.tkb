@@ -9523,7 +9523,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
         scheduled_process_address_space_root_lookup(sibling_slot);
     let mut shared: bool = false;
     match address_space_ensure_root(sibling_slot) {
-        AddressSpaceEnsureResult::SlotOutOfRange => {}
+        AddressSpaceEnsureResult::InvalidRoot => {}
         AddressSpaceEnsureResult::OutOfMemory => {}
         AddressSpaceEnsureResult::Ok => {
             match page_mapping_retain_physical(shared_physical,

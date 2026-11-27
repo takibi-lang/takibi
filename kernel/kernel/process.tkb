@@ -4159,7 +4159,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
     }
     match address_space_ensure_root(slot) {
         AddressSpaceEnsureResult::Ok => {}
-        AddressSpaceEnsureResult::SlotOutOfRange => {
+        AddressSpaceEnsureResult::InvalidRoot => {
             address_space_backing_release(scheduled_process_address_space_root_owned(creating));
             let rollback_guard = process_run_lock();
             scheduled_process_slot_remove(rollback_guard, slot);

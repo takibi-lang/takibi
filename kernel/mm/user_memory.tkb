@@ -711,13 +711,13 @@ fn user_memory_root_isolation_probe() -> bool !{unsafe} {
     let mut roots_ok: bool = true;
     match address_space_ensure_root(root_a_slot) {
         AddressSpaceEnsureResult::Ok => {}
-        AddressSpaceEnsureResult::SlotOutOfRange => { roots_ok = false; }
+        AddressSpaceEnsureResult::InvalidRoot => { roots_ok = false; }
         AddressSpaceEnsureResult::OutOfMemory => { roots_ok = false; }
     }
     if (roots_ok) {
         match address_space_ensure_root(root_b_slot) {
             AddressSpaceEnsureResult::Ok => {}
-            AddressSpaceEnsureResult::SlotOutOfRange => { roots_ok = false; }
+            AddressSpaceEnsureResult::InvalidRoot => { roots_ok = false; }
             AddressSpaceEnsureResult::OutOfMemory => { roots_ok = false; }
         }
     }

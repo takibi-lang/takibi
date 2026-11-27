@@ -191,7 +191,7 @@ fn address_space_probe_root_acquire() -> usize !{unsafe} {
     if (process_slot_is_none(slot)) { return 0; }
     match address_space_ensure_root(slot) {
         AddressSpaceEnsureResult::Ok => { return process_slot_address(slot); }
-        AddressSpaceEnsureResult::SlotOutOfRange => {
+        AddressSpaceEnsureResult::InvalidRoot => {
             scheduled_process_probe_slot_release(slot);
             return 0;
         }
@@ -525,15 +525,6 @@ private fn address_space_backing_write(
         evidence: borrow AddressSpaceBackingExists[slot], value: AddressSpaceBacking)
         !{unsafe} {
     let mut root: AddressSpaceRoot = evidence.target;
-    let slot: usize = evidence.slot;
-    if (slot == 0) {
-        address_space_backing_root0.backing.live = value.live;
-        address_space_backing_root0.backing.l1_physical = value.l1_physical;
-        address_space_backing_root0.backing.l2_physical = value.l2_physical;
-        address_space_backing_root0.backing.asid = value.asid;
-        address_space_backing_root0.backing.asid_generation = value.asid_generation;
-        return;
-    }
     match address_space_backing_pin(&address_space_backing_pool, root) {
         RegionPinned(AddressSpaceBacking)::Stale => {
             address_space_backing_missing_note();
@@ -829,7 +820,7 @@ private fn address_space_initialize_boot_root()
 }
 
 must_use variant AddressSpaceEnsureResult {
-    SlotOutOfRange;
+    InvalidRoot;
     OutOfMemory;
     Ok;
 }
@@ -839,7 +830,7 @@ must_use variant AddressSpaceEnsureResult {
 // made real by scheduled_process_alloc and released when that slot is reaped.
 fn address_space_ensure_root(slot: ProcessSlot) -> AddressSpaceEnsureResult {
     if (scheduled_process_slot_valid(slot) == false) {
-        return AddressSpaceEnsureResult::SlotOutOfRange;
+        return AddressSpaceEnsureResult::InvalidRoot;
     }
     let evidence = match address_space_backing_ensure(
             scheduled_process_address_space_root_lookup(slot)) {
@@ -850,6 +841,10 @@ fn address_space_ensure_root(slot: ProcessSlot) -> AddressSpaceEnsureResult {
     };
     if (evidence.value.live) {
         return AddressSpaceEnsureResult::Ok;
+    }
+    // The bootstrap root can only be initialized by the primary boot path.
+    if (evidence.slot == 0) {
+        return AddressSpaceEnsureResult::InvalidRoot;
     }
     match address_space_allocate_root(evidence) {
         AddressSpaceAllocateResult::OutOfMemory => {
@@ -1603,13 +1598,13 @@ fn process_address_space_probe() -> bool !{unsafe} {
     let mut roots_ok: bool = true;
     match address_space_ensure_root(root_a_slot) {
         AddressSpaceEnsureResult::Ok => {}
-        AddressSpaceEnsureResult::SlotOutOfRange => { roots_ok = false; }
+        AddressSpaceEnsureResult::InvalidRoot => { roots_ok = false; }
         AddressSpaceEnsureResult::OutOfMemory => { roots_ok = false; }
     }
     if (roots_ok) {
         match address_space_ensure_root(root_b_slot) {
             AddressSpaceEnsureResult::Ok => {}
-            AddressSpaceEnsureResult::SlotOutOfRange => { roots_ok = false; }
+            AddressSpaceEnsureResult::InvalidRoot => { roots_ok = false; }
             AddressSpaceEnsureResult::OutOfMemory => { roots_ok = false; }
         }
     }

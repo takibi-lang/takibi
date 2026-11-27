@@ -1453,7 +1453,7 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
     }
     match address_space_ensure_root(child_root_slot) {
         AddressSpaceEnsureResult::Ok => {}
-        AddressSpaceEnsureResult::SlotOutOfRange => {
+        AddressSpaceEnsureResult::InvalidRoot => {
             scheduled_process_probe_root_release(child_owner, child_running);
             return false;
         }
