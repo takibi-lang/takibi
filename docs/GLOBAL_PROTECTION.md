@@ -38,6 +38,16 @@ library internals and assembly/CPU_ON timing remain trusted; linear flow
 proves one consumption per minted writer, not a whole boot epoch. This is
 not a generic initializer classification or a new language capability.
 
+The build admits only `address_space.tkb::address_space_backing_root0`
+as `boot_root_initializer`. Both platforms must show the private MMU-off
+initializer as the sole writer and the only source of a global address.
+The check matches the two published fields to the secondary activation
+arguments, the compiled field offsets, and the platform assembly publication
+sequence. It also checks the compiled caller boundary. The two handoff
+writes precede primary MMU activation and the five backing writes follow it.
+This source and compiler-fact check does not prove cache visibility or
+physical CPU startup ordering.
+
 ## Format, version 3
 
 The first line is
@@ -93,6 +103,7 @@ Tried in this order; an array `[T; N]` takes the class of `T`.
 | `atomic` (enum) | `Atomic(E)`: one AtomicWord holding a u8 enum's code, through `atomic_enum_store` / `atomic_enum_load` (#1159) |
 | `boot_once` | `BootOnce(T)`: written under one `BootPhase`, read after by `boot_once_get` |
 | `asid_initializer` (build admission only) | the two exact ASID boot words under the closed source, compiled caller/layout and linked-image checks above; raw tables cannot claim this class |
+| `boot_root_initializer` (build admission only) | the exact root-0 storage under the compiled access, caller, layout and assembly checks above |
 | `handle` | an actual compiler-generated `IoHandle(T)` declaration from the region builtins; the maintained boot-attach policy below protects its address word, not the registers' own synchronization |
 | `set_once` | `SetOnce(T)` (kernel/lib/set_once.tkb, #1159): published once with the linear claim `set_once_claim`'s compare-exchange hands out, read after an acquire, at any time and with no lock |
 | `stop` | `StopCell(T)` (kernel/lib/occupancy.tkb, #1159): written only by `stop_cell_set`, which takes `borrow MachineStopped[&kernel_world_stop]`; read by `stop_cell_get`, a plain load, by anyone |

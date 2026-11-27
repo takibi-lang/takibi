@@ -62,8 +62,8 @@ HEADER = "# takibi globals, format "
 COLUMNS = ("file", "line", "name", "visibility", "qualifier", "type", "protection")
 PROTECTED = {"atomic", "lock", "per_cpu", "region", "place", "dma_fixed",
              "protocol", "boot_once", "set_once", "stop", "composite", "slot_owned",
-             "debugger_set", "handle", "exception_publication", "asid_initializer"}
-SCOPED = {"exception_publication", "asid_initializer"}
+             "debugger_set", "handle", "exception_publication", "asid_initializer", "boot_root_initializer"}
+SCOPED = {"exception_publication", "asid_initializer", "boot_root_initializer"}
 UNPROTECTED = {"none"}
 
 
@@ -230,6 +230,107 @@ def asid_initializer_admitted(row, origin, sources=None, table=None, rules=None,
         return False
 
 
+def boot_root_initializer_admitted(row, origin, text):
+    """Check the closed root-0 writer and the two-word secondary handoff."""
+    import call_graph_table
+    from struct_layout_gdb import read_structs
+
+    path = "kernel/mm/address_space.tkb"
+    name = "address_space_backing_root0"
+    writer = "address_space_initialize_boot_root"
+    primary = "kernel_mmu_init"
+    secondary = "kernel_mmu_init_secondary"
+    publish = "kernel_boot_publish_secondary_root"
+    if (row["file"], row["name"], row["visibility"], row["qualifier"],
+            row["type"], row["protection"]) != (
+            path, name, "private", "-", "BootRootStorage", "none"):
+        return False
+
+    try:
+        uses = [line.split("\t") for line in text.split(USES_MARK + "\n", 1)[1].splitlines()[1:]]
+        root_uses = [use for use in uses if len(use) == 5 and use[2] == name]
+        if any(file != path or kind not in {"load", "write", "address"}
+               for file, _, _, kind, _ in root_uses):
+            return False
+        source = (ROOT / path).read_text(encoding="ascii").splitlines()
+
+        def use_lines(kind, function=None):
+            return [int(line) - 1 for _, line, _, k, fn in root_uses
+                    if k == kind and (function is None or fn == function)]
+
+        writes = use_lines("write")
+        addresses = use_lines("address")
+        reads = use_lines("load", secondary)
+        if (len(writes) != 7 or writes != use_lines("write", writer)
+                or len(addresses) != 1 or addresses != use_lines("address", writer)
+                or len(reads) != 2 or reads[1] != reads[0] + 1):
+            return False
+        publication = addresses[0]
+        if writes != list(range(publication - 2, publication)) + list(range(publication + 2, publication + 7)):
+            return False
+        handoff = f"{name}.secondary"
+        backing = f"{name}.backing"
+        expected = [
+            f"{handoff}.l1_physical = l1_physical;",
+            f"{handoff}.asid = numeric_asid;",
+            f"{publish}(&{handoff});",
+            "kernel_mmu_activate(l1_physical, numeric_asid);",
+            f"{backing}.l1_physical = l1_physical;",
+            f"{backing}.l2_physical = l2_physical;",
+            f"{backing}.asid = numeric_asid;",
+            f"{backing}.asid_generation = generation;",
+            f"{backing}.live = true;",
+        ]
+        if [line.strip() for line in source[publication - 2:publication + 7]] != expected:
+            return False
+        if [source[i].strip() for i in reads] != [
+                f"kernel_mmu_activate({handoff}.l1_physical,", f"{handoff}.asid);"]:
+            return False
+
+        facts = pathlib.Path(origin)
+        layouts = read_structs(facts.with_name("structs.tsv"))
+        if layouts.get("SecondaryBootstrapHandoff") != [
+                ("l1_physical", "0"), ("asid", "8"), (".size", "16"), (".members", "2")]:
+            return False
+        if layouts.get("BootRootStorage", [])[:2] != [("secondary", "0"), ("backing", "16")]:
+            return False
+        table = call_graph_table.read(facts.with_name("callgraph.tsv"))
+        boundary = {writer: {primary}, primary: set(), secondary: set(), publish: {writer}}
+        for callee, allowed in boundary.items():
+            callers = {entry["name"] for entry in table
+                       if any(call_graph_table.callee_name(value) == callee
+                              for value in entry["callees"])}
+            if callers != allowed:
+                return False
+        if any(call_graph_table.callee_name(value) in boundary
+               for entry in table for value in entry["values"]):
+            return False
+        for function in (writer, primary, secondary):
+            definitions = [entry for entry in table if entry["name"] == function]
+            if (len(definitions) != 1 or definitions[0]["file"] != path
+                    or "mmu_off" not in definitions[0]["declared"].split(",")):
+                return False
+
+        asm_root = ROOT / "kernel/arch/arm64/boot"
+        bodies = {
+            "entry.S": ["adrp x1, boot_warm_flag", "add x1, x1, :lo12:boot_warm_flag",
+                        "ldr x1, [x1]", "cbz x1, 1f", "dc cvac, x0", "add x0, x0, #8",
+                        "dc cvac, x0", "1:", "dsb sy", "ret"],
+            "entry_qemu.S": ["dsb sy", "ret"],
+        }
+        for filename, instructions in bodies.items():
+            asm = (asm_root / filename).read_text(encoding="ascii")
+            body = asm.split(publish + ":\n", 1)[1].split(".size", 1)[0]
+            if [" ".join(line.split()) for line in body.splitlines() if line.strip()] != instructions:
+                return False
+            for function in (primary, secondary):
+                if len(re.findall(rf"(?m)^\s*bl[ \t]+{function}[ \t]*$", asm)) != 1:
+                    return False
+        return True
+    except (OSError, ValueError, IndexError, KeyError, SystemExit, call_graph_table.TableError):
+        return False
+
+
 def globals_of(tables, debugger_set=None):
     """(file, name) -> row, the union over both kernels. A scalar row named
     in scripts/debugger_set_globals.tsv is classified `debugger_set`."""
@@ -246,6 +347,8 @@ def globals_of(tables, debugger_set=None):
                     row = dict(row, protection="exception_publication")
                 if asid_initializer_admitted(row, origin):
                     row = dict(row, protection="asid_initializer")
+                if boot_root_initializer_admitted(row, origin, text):
+                    row = dict(row, protection="boot_root_initializer")
                 key = (row["file"], row["name"])
                 previous = found.get(key)
                 if previous and previous['protection'] != row['protection'] and (
