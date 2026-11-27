@@ -388,7 +388,7 @@ struct ProcessRecord {
     // blocked rt_sigtimedwait accepts belong to the process whose frame is
     // parked, not to the syscall dispatcher globally.
     signal_mask: usize;
-    pending_signals: usize;
+    pending_signals: [usize; 1];
     sigwait_set: usize;
     // Linux gives SIGCHLD=SIG_IGN special process-lifecycle semantics:
     // children are discarded after exit instead of becoming waitable zombies.
@@ -1799,7 +1799,7 @@ private fn scheduled_process_ddb_record(
     } else {
         result.root_slot = slot.word;
     }
-    result.pending_signals = record.pending_signals;
+    result.pending_signals = record.pending_signals[0];
     result.signal_mask = record.signal_mask;
     result.affinity_mask = record.affinity_mask;
     result.tick_wake_core = record.tick_wake_core;
@@ -3704,7 +3704,7 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[lock],
     record.tick_wake_core = 0;
     record.tick_wake_next = 0;
     record.signal_mask = 0;
-    record.pending_signals = 0;
+    record.pending_signals[0] = 0;
     record.sigwait_set = 0;
     record.sigchld_ignored = false;
     record.sigchld_pid = 0;
@@ -9591,7 +9591,7 @@ private fn kernel_process_block_would_miss(
             let terminating: usize = (1 << 1) | (1 << 2) | (1 << 14);
             let wanted: usize = waiting.sigwait_set |
                                 (terminating & ~waiting.signal_mask);
-            return (waiting.pending_signals & wanted) != 0;
+            return (waiting.pending_signals[0] & wanted) != 0;
         }
     }
 }
@@ -10016,33 +10016,32 @@ fn kernel_process_current_clear_deadline(current_authority: borrow ProcessCurren
 // by a sender on whichever CPU it runs on and by the target on its own, so
 // every access outside a record's construction and teardown goes through the
 // process-run lock. The guard parameter makes holding it a compile-time
-// requirement rather than a comment, and the record is passed rather than a
-// handle so kernel/kernel/signal_contention_evidence.tkb can drive these
-// exact functions on a record of its own that no scheduler walk reaches.
+// requirement. The one-word slice lets the contention fixture run these
+// same loads and stores on its own guarded word outside the process pool.
 fn process_signal_pending_raise(guard: borrow ProcessRunGuard[lock],
-                                record: borrow &mut ProcessRecord, bits: usize) {
+                                pending: borrow [usize; 1..], bits: usize) {
     process_signal_pending_store(
-        guard, record, process_signal_pending_raised(guard, record, bits));
+        guard, pending, process_signal_pending_raised(guard, pending, bits));
 }
 
 // The raise's two halves, the load-and-or and the store, named separately so
 // the contention probe can hold one core between them while the other
 // raises. That split is what makes the unlocked lost update happen every
 // round rather than when two three-instruction windows happen to meet.
-fn process_signal_pending_raised(guard: borrow ProcessRunGuard[lock],
-                                 record: borrow &mut ProcessRecord, bits: usize)
+inline fn process_signal_pending_raised(guard: borrow ProcessRunGuard[lock],
+                                 pending: borrow [usize; 1..], bits: usize)
         -> usize {
-    return record.pending_signals | bits;
+    return pending[0] | bits;
 }
 
-fn process_signal_pending_store(guard: borrow ProcessRunGuard[lock],
-                                record: borrow &mut ProcessRecord, value: usize) {
-    record.pending_signals = value;
+inline fn process_signal_pending_store(guard: borrow ProcessRunGuard[lock],
+                                pending: borrow [usize; 1..], value: usize) {
+    pending[0] = value;
 }
 
 fn process_signal_pending_clear(guard: borrow ProcessRunGuard[lock],
                                 record: borrow &mut ProcessRecord, bits: usize) {
-    record.pending_signals = record.pending_signals & ~bits;
+    record.pending_signals[0] = record.pending_signals[0] & ~bits;
 }
 
 fn kernel_process_current_signal_mask() -> usize {
@@ -10192,7 +10191,7 @@ fn taken_signal_restore(taken: sink TakenSignal[signal]) {
             let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = signum - 1;
             record.signal_sender[index] = taken.sender_pid as u32;
         }
-        process_signal_pending_raise(guard, record, 1 << (signum - 1));
+        process_signal_pending_raise(guard, record.pending_signals[0..<1], 1 << (signum - 1));
     }
     process_run_unlock(guard);
 }
@@ -10207,7 +10206,7 @@ fn kernel_process_current_signal_take(wait_set: usize)
     let guard = process_run_lock();
     let mut handle: ProcessHandle = current_task;
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, handle);
-    let available: usize = record.pending_signals & wait_set;
+    let available: usize = record.pending_signals[0] & wait_set;
     for bit: usize in 0..<64 {
         let bit_mask: usize = 1 << bit;
         if ((available & bit_mask) != 0) {
@@ -10235,7 +10234,7 @@ fn kernel_process_current_termination_signal_take()
     let fatal: usize = record.ext2_reader_fatal as usize;
     if (fatal >= 1 && fatal <= PROCESS_SIGNAL_ACTIONS) {
         let bit: usize = 1 << (fatal - 1);
-        if ((record.pending_signals & bit) != 0) {
+        if ((record.pending_signals[0] & bit) != 0) {
             let taken = taken_signal_take(guard, record, handle, fatal);
             process_run_unlock(guard);
             return ProcessSignalPendingResult::Pending(taken);
@@ -10245,7 +10244,7 @@ fn kernel_process_current_termination_signal_take()
     }
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
         let bit: usize = 1 << index;
-        if ((record.pending_signals & bit) != 0 &&
+        if ((record.pending_signals[0] & bit) != 0 &&
             process_signal_terminates(record, index)) {
             let taken = taken_signal_take(guard, record, handle, index + 1);
             process_run_unlock(guard);
@@ -10679,7 +10678,7 @@ fn kernel_process_current_caught_signal_take() -> ProcessSignalPendingResult {
     let guard = process_run_lock();
     let mut handle: ProcessHandle = current_task;
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, handle);
-    let available: usize = record.pending_signals & ~record.signal_mask;
+    let available: usize = record.pending_signals[0] & ~record.signal_mask;
     // An unmasked pending signal that is now ignored is discarded, as
     // Linux discards it at delivery: one that arrived while masked and
     // ignored must not survive to be acted on once its action changes.
@@ -10764,7 +10763,7 @@ private inline fn process_signal_reader_fatal(record: borrow &mut ProcessRecord,
 // so a suspended wait is never interrupted this way.
 fn process_signal_interrupt_of(record: borrow &mut ProcessRecord) -> usize {
     if (record.sigwait_suspend) { return 0; }
-    let available: usize = record.pending_signals & ~record.signal_mask;
+    let available: usize = record.pending_signals[0] & ~record.signal_mask;
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
         if ((available & (1 << index)) != 0 &&
             record.signal_actions[index].handler > 1) {
@@ -10780,7 +10779,7 @@ fn kernel_process_current_directory_signal_pending(
     let mut handle: ProcessHandle = process_current_handle(current);
     let guard = process_run_lock();
     let record = scheduled_process_record_live_locked(guard, handle);
-    let pending: bool = (record.pending_signals & ~record.signal_mask) != 0 &&
+    let pending: bool = (record.pending_signals[0] & ~record.signal_mask) != 0 &&
         process_signal_interrupt_of(record) != 0;
     process_run_unlock(guard);
     return pending;
@@ -10886,25 +10885,25 @@ private fn kernel_process_signal_deliver_traced(
         return ProcessSignalSendResult::Delivered;
     }
     let mut trace_outcome: usize = ProcessTraceSignalPending;
-    if ((record.pending_signals & bit) != 0) {
+    if ((record.pending_signals[0] & bit) != 0) {
         trace_outcome = ProcessTraceSignalMerged;
     }
     kernel_process_trace_handle_peer_pid(ProcessTraceSignalRaise, target,
         trace_peer, signum | (trace_outcome << 8));
     // GitHub issue #885: a newly queued SIGCHLD names no child unless
     // kernel_process_signal_child_exit, its sender on an exit, says so.
-    if (signum == 17 && (record.pending_signals & bit) == 0) {
+    if (signum == 17 && (record.pending_signals[0] & bit) == 0) {
         record.sigchld_pid = 0;
         record.sigchld_status = ProcessEnd::Exited(0);
     }
     // GitHub issue #894: the sender goes with the instance that becomes
     // pending; a send while it is pending is merged and keeps the first.
-    if ((record.pending_signals & bit) == 0 && signum >= 1 &&
+    if ((record.pending_signals[0] & bit) == 0 && signum >= 1 &&
         signum <= PROCESS_SIGNAL_ACTIONS) {
         let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = signum - 1;
         record.signal_sender[index] = sender_pid as u32;
     }
-    process_signal_pending_raise(guard, record, bit);
+    process_signal_pending_raise(guard, record.pending_signals[0..<1], bit);
     if (record.ext2_reader_waiting && record.ext2_reader_fatal == 0 &&
         signum >= 1 && signum <= PROCESS_SIGNAL_ACTIONS) {
         let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = signum - 1;
@@ -11023,7 +11022,7 @@ fn kernel_process_signal_child_exit(
     let mut was_pending: bool = true;
     if (scheduled_process_handle_matches(parent)) {
         was_pending = (scheduled_process_record_live_locked(guard, parent)
-            .pending_signals & (1 << 16)) != 0;
+            .pending_signals[0] & (1 << 16)) != 0;
     }
     let result = kernel_process_signal_deliver_traced(guard, parent, 17, 0,
                                                       child_pid);
@@ -15538,7 +15537,7 @@ fn kernel_process_ext2_wait_begin(
 
 private fn process_reader_pending_fatal(record: borrow &mut ProcessRecord) -> u8 {
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
-        if ((record.pending_signals & (1 << index)) != 0 &&
+        if ((record.pending_signals[0] & (1 << index)) != 0 &&
             process_signal_reader_fatal(record, index)) {
             return (index + 1) as u8;
         }

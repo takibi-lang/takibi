@@ -26,8 +26,8 @@
 // earlier: split the operation and rendezvous between the halves.
 //
 // Current limitations (2026-09-24):
-// - A RECORD OF ITS OWN, not a live process's. The functions take the
-//   record, so this passes one that no scheduler walk reaches; what is
+// - A PENDING WORD OF ITS OWN, outside every live process. The functions
+//   operate on the word borrowed from either storage; what is
 //   measured is the read-modify-write and its lock, not delivery's wake of a
 //   blocked target (that is scheduled_process_blocked_take's, GitHub issue
 //   #589).
@@ -47,7 +47,11 @@ use "kernel/lib/execution_model.tkb";
 const SIGNAL_CONTENTION_ROUNDS: usize = 16;
 const SIGNAL_PRIMARY_BIT: usize = 1;
 
-private let mut signal_probe_record: ProcessRecord;
+struct SignalProbePending {
+    private word: [usize; 1] guarded_by(scheduled_process_run_lock);
+}
+
+private let mut signal_probe_pending: SignalProbePending;
 
 // 0 = phase 1, forged guard. 1 = phase 2, locked.
 private let mut signal_probe_phase: AtomicWord;
@@ -153,7 +157,9 @@ private fn signal_probe_close() -> SignalProbeDrain !{unsafe} {
 }
 
 private fn signal_probe_reset(drained: sink SignalProbeDrained[&signal_probe_gate]) {
-    signal_probe_record.pending_signals = 0;
+    let guard = process_run_lock();
+    guarded_ref(guard, signal_probe_pending.word)[0] = 0;
+    process_run_unlock(guard);
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
@@ -162,18 +168,17 @@ fn signal_contention_secondary_run(cpu: usize) !{unsafe} {
     let SignalProbeAdmission::Entered(visit) = signal_probe_enter(cpu) else {
         SignalProbeAdmission::Closed => { return; }
     };
-    let record: &mut ProcessRecord = &signal_probe_record;
     let bit: usize = signal_probe_peer_bit(cpu);
     while ((atomic_word_load(&signal_probe_gate) & SIGNAL_PROBE_GATE_STATE) == SIGNAL_PROBE_OPEN) {
         let go: usize = atomic_word_load(&signal_probe_go);
         if (go != peer_tally_count(&signal_probe_done, cpu)) {
             if (atomic_word_load(&signal_probe_phase) == 1) {
                 let guard = process_run_lock();
-                process_signal_pending_raise(guard, record, bit);
+                process_signal_pending_raise(guard, guarded_ref(guard, signal_probe_pending.word)[0..<1], bit);
                 process_run_unlock(guard);
             } else {
                 let forged = process_run_guard_forge_unlocked();
-                process_signal_pending_raise(forged, record, bit);
+                process_signal_pending_raise(forged, guarded_ref(forged, signal_probe_pending.word)[0..<1], bit);
                 process_run_guard_discard_unlocked(forged);
             }
             peer_tally_set(&signal_probe_done, cpu, go);
@@ -207,35 +212,37 @@ private fn signal_probe_wait_done(round: usize) -> bool !{unsafe} {
 // lost and others survived.
 private fn signal_probe_round(round: usize, locked: bool) -> usize
         !{unsafe} {
-    let record: &mut ProcessRecord = &signal_probe_record;
-    record.pending_signals = 0;
     // Unlocked completion uses peer ticks. Under the real lock, only the
     // short deliberate hold is possible; wait for completion after unlock.
     if (locked) {
         let guard = process_run_lock();
+        guarded_ref(guard, signal_probe_pending.word)[0] = 0;
         let value: usize = process_signal_pending_raised(
-            guard, record, SIGNAL_PRIMARY_BIT);
+            guard, guarded_ref(guard, signal_probe_pending.word)[0..<1], SIGNAL_PRIMARY_BIT);
         atomic_word_store(&signal_probe_go,
                                   round);
         let early: bool = signal_probe_hold_locked(round);
-        process_signal_pending_store(guard, record, value);
+        process_signal_pending_store(guard, guarded_ref(guard, signal_probe_pending.word)[0..<1], value);
         process_run_unlock(guard);
     } else {
         let forged = process_run_guard_forge_unlocked();
+        guarded_ref(forged, signal_probe_pending.word)[0] = 0;
         let value: usize = process_signal_pending_raised(
-            forged, record, SIGNAL_PRIMARY_BIT);
+            forged, guarded_ref(forged, signal_probe_pending.word)[0..<1], SIGNAL_PRIMARY_BIT);
         atomic_word_store(&signal_probe_go,
                                   round);
         if (signal_probe_wait_done(round) == false) {
             process_run_guard_discard_unlocked(forged);
             return 2;
         }
-        process_signal_pending_store(forged, record, value);
+        process_signal_pending_store(forged, guarded_ref(forged, signal_probe_pending.word)[0..<1], value);
         process_run_guard_discard_unlocked(forged);
     }
     if (signal_probe_wait_done(round) == false) { return 2; }
     let mask: usize = signal_probe_peer_mask();
-    let kept: usize = record.pending_signals & mask;
+    let guard = process_run_lock();
+    let kept: usize = guarded_ref(guard, signal_probe_pending.word)[0] & mask;
+    process_run_unlock(guard);
     if (mask != 0 && kept == 0) { return 1; }
     if (kept == mask) { return 0; }
     return 3;

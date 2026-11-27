@@ -344,12 +344,10 @@ WINDOWS["1517-admitted-drain"] = {
     "check": [],
     "prepare": [
         (SIGNAL_DRAIN_FILE,
-         "    let record: &mut ProcessRecord = &signal_probe_record;\n"
          "    let bit: usize = signal_probe_peer_bit(cpu);\n",
          "    if (cpu == 1) {\n"
          "        kernel_boot_log(\"signal drain fixture: peer admitted\\n\");\n"
          "    }\n"
-         "    let record: &mut ProcessRecord = &signal_probe_record;\n"
          "    let bit: usize = signal_probe_peer_bit(cpu);\n"),
         (SIGNAL_DRAIN_FILE,
          "    signal_probe_leave(visit);\n",

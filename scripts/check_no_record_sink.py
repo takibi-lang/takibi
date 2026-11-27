@@ -36,8 +36,6 @@ ALLOWED = {
     # Root 0's real backing: the MMU-off path needs it before the pool, and
     # only a root naming slot 0 reaches it.
     ("kernel/mm/address_space.tkb", "address_space_backing_root0"),
-    # A two-core probe's own record, armed and read by that probe alone.
-    ("kernel/kernel/signal_contention_evidence.tkb", "signal_probe_record"),
 }
 
 POOL = re.compile(r"\blet mut \w+\s*:\s*RegionPool\((\w+)\)")
