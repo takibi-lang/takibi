@@ -254,7 +254,7 @@ INIT_LARGE_RESPONSE = b"Z" * 1461
 # GitHub issue #761: after conn-B, connection B receives a long segment, the
 # fixture answers it with one byte, then B receives a short one; the fixture
 # checks the short read carries none of the long segment's tail.
-INIT_RX_STALE_LONG = b"L" * 1000
+INIT_RX_STALE_LONG = bytes(0x40 + i % 31 for i in range(1000))
 INIT_RX_STALE_SHORT = b"s" * 10
 INIT_RX_STALE_READY = b"k"
 # GitHub issue #842: the byte the peer sends on connection A only once it
@@ -585,6 +585,26 @@ def init_send(sock: socket.socket, state, data: bytes) -> bool:
     return True
 
 
+def init_close_with_unread_data(sock: socket.socket) -> bool:
+    state = init_handshake(sock, 43212, 1300)
+    if state is None:
+        return False
+    init_send(sock, state, b"uv")
+    client_port, client_seq, server_seq, _pending = state
+    frame = recv_matching(
+        sock,
+        lambda candidate: len(candidate) >= 54 and
+        struct.unpack("!HHIIBB", candidate[34:48]) ==
+        (INIT_SERVER_PORT, client_port, server_seq, client_seq, 0x50, FLAG_FIN | FLAG_ACK),
+        timeout=5.0)
+    if frame is None:
+        return False
+    sock.sendto(build_tcp_frame(client_port, client_seq, seq_add(server_seq, 1),
+                                FLAG_ACK, server_port=INIT_SERVER_PORT),
+                (QEMU_HOST, QEMU_PORT))
+    return True
+
+
 def init_script_fixture(sock: socket.socket) -> bool:
     # /bin/user_payload binds 8080, accepts both streams before reading either,
     # reads eight bytes from each, writes conn-B on fd 6 and an HTTP status
@@ -710,6 +730,9 @@ def init_script_fixture(sock: socket.socket) -> bool:
                   len(received_a), len(after_reset_a), reply_a_sent,
                   unread_reply_sent, reset_sent_a, fin_a,
                   len(received_b), len(after_fin_b), fin_sent_b, fin_b))
+    if ok:
+        ok = init_close_with_unread_data(sock)
+        print("  close with unread TCP data: %s" % ("PASS" if ok else "FAIL"))
     print("  init.sh connected I/O fixture: %s" % ("PASS" if ok else "FAIL"))
     return ok
 

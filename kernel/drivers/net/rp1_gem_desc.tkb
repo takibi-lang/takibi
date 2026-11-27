@@ -417,6 +417,65 @@ fn gem_pkt_park(i: usize, held: GemPktHeld) {
     }
 }
 
+// The ordinary slot still counts as out while its completed RX owner
+// is parked in this shared handoff.
+struct NetRxHandoff {
+    private mutex: TaskMutex;
+    private reading: AtomicWord;
+    private packet: Place(exists pb: addr. exists po: usize. NetRxRetained[pb, po]);
+}
+private let mut net_rx_handoff: NetRxHandoff;
+
+must_use variant NetRxStore[pb: addr, po: usize] {
+    Stored;
+    Refused(NetRxRetained[pb, po]);
+}
+
+fn gem_pkt_park_rx(held: sink NetRxRetained[pb, po], restoring: bool) -> NetRxStore[pb, po] {
+    let guard = gem_ring_lock(&net_rx_handoff.mutex);
+    let reserved: bool = atomic_word_load(&net_rx_handoff.reading) != 0;
+    if (reserved != restoring) {
+        gem_ring_unlock(guard, &net_rx_handoff.mutex);
+        return NetRxStore::Refused(held);
+    }
+    if (restoring) { atomic_word_store(&net_rx_handoff.reading, 0); }
+    let prior = place_take(guard, &net_rx_handoff.mutex, net_rx_handoff.packet);
+    match prior {
+        Place::Empty => {
+            let Place::Empty = place_put(guard, &net_rx_handoff.mutex, net_rx_handoff.packet, held);
+            gem_ring_unlock(guard, &net_rx_handoff.mutex);
+            return NetRxStore::Stored;
+        }
+        Place::Full(existing) => {
+            let Place::Empty = place_put(guard, &net_rx_handoff.mutex, net_rx_handoff.packet, existing);
+            gem_ring_unlock(guard, &net_rx_handoff.mutex);
+            return NetRxStore::Refused(held);
+        }
+    }
+}
+
+fn gem_pkt_take_rx() -> Place(exists b: addr. exists o: usize. NetRxRetained[b, o]) {
+    let guard = gem_ring_lock(&net_rx_handoff.mutex);
+    let taken = place_take(guard, &net_rx_handoff.mutex, net_rx_handoff.packet);
+    match taken {
+        Place::Empty => {
+            gem_ring_unlock(guard, &net_rx_handoff.mutex);
+            return Place::Empty;
+        }
+        Place::Full(held) => {
+            atomic_word_store(&net_rx_handoff.reading, 1);
+            gem_ring_unlock(guard, &net_rx_handoff.mutex);
+            return Place::Full(held);
+        }
+    }
+}
+
+fn gem_pkt_finish_rx() {
+    let guard = gem_ring_lock(&net_rx_handoff.mutex);
+    atomic_word_store(&net_rx_handoff.reading, 0);
+    gem_ring_unlock(guard, &net_rx_handoff.mutex);
+}
+
 // The pool, claimed once by net_init: four buffers, all Free.
 fn gem_pkts_claim() -> bool {
     let RegionOf(GemPacket)::Taken(pool) = region_of(gem_pkt_pool) else {
@@ -458,6 +517,38 @@ fn gem_pkt_out_count() -> usize {
 }
 
 // A slot holding a Free buffer, or GEM_PKTS when none is free.
+// Inspect a single spare candidate while the caller holds the RX turn.
+fn gem_pkt_is_free(index: usize) -> bool {
+    match gem_pkt_take(index) {
+        Place::Empty => { return false; }
+        Place::Full(held) => {
+            let free: bool = match held {
+                GemPktHeld::Free(value) => {
+                    gem_pkt_park(index, GemPktHeld::Free(value));
+                    true
+                }
+                GemPktHeld::RxPosted(value) => {
+                    gem_pkt_park(index, GemPktHeld::RxPosted(value));
+                    false
+                }
+                GemPktHeld::TxPosted(value) => {
+                    gem_pkt_park(index, GemPktHeld::TxPosted(value));
+                    false
+                }
+                GemPktHeld::Unconfirmed(value) => {
+                    gem_pkt_park(index, GemPktHeld::Unconfirmed(value));
+                    false
+                }
+                GemPktHeld::Kept(value) => {
+                    gem_pkt_park(index, GemPktHeld::Kept(value));
+                    false
+                }
+            };
+            return free;
+        }
+    }
+}
+
 fn gem_pkt_free_index() -> usize {
     for i: usize in 0..<4 {
         match gem_pkt_take(i) {

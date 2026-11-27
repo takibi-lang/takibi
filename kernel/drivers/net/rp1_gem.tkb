@@ -589,6 +589,111 @@ fn net_rx_release(packet: sink NetPacket[pb, po, net]) -> NetRxCanAcquire[net] !
     return r;
 }
 
+// A completed RX buffer can outlive the receive turn, with its checked
+// length and recycle slot still alongside the DMA owner.
+private linear struct NetRxRetained[pb: addr, po: usize] {
+    private len: {0..<1515 as u16};
+    private index: u8;
+    private pkt: GemPkt_Filled[pb, po, 1];
+}
+
+must_use variant NetRxRetain[pb: addr, po: usize, net: addr] {
+    Copy(NetPacket[pb, po, net]);
+    Retained((NetRxRetained[pb, po], NetRxCanAcquire[net]));
+}
+
+fn net_rx_retain(packet: sink NetPacket[pb, po, net]) -> NetRxRetain[pb, po, net] {
+    if (packet.ready.rx_pkt as usize == GEM_PKTS ||
+            gem_pkt_is_free(GEM_PKTS - 1) == false) {
+        return NetRxRetain::Copy(packet);
+    }
+    let position: usize = packet.index;
+    if (position >= GEM_PKTS) { return NetRxRetain::Copy(packet); }
+    let len: {0..<1515 as u16} = packet.len as u16;
+    let index: u8 = position as u8;
+    let pkt = field_take(packet.pkt);
+    let ready = field_take(packet.ready);
+    let mut held: NetRxRetained[pb, po] = { len, index, pkt };
+    return NetRxRetain::Retained((held, ready));
+}
+
+fn net_rx_retained_bytes(held: borrow NetRxRetained[pb, po]) -> [const u8; 0..] @ pb {
+    let length: {0..<1515 as usize} = held.len as usize;
+    let bytes = GemPkt_Filled_bytes(held.pkt, 0);
+    return bytes[0..<length] as [const u8; 0..];
+}
+
+fn net_rx_retained_free(held: sink NetRxRetained[pb, po]) {
+    let index: usize = held.index as usize;
+    gem_pkt_park(index, GemPktHeld::Free(GemPkt_gem_pkt_recycle(held.pkt)));
+}
+
+// This linear ticket names the one parked RX owner. The slot cannot
+// become Free or acquire a new RX owner until the ticket is consumed.
+// This ticket is stored in the connection's Place. Only the handoff
+// can issue one, after it accepts the device buffer.
+private linear struct NetRxTicket[id: usize] {
+    private wire_length: u16;
+}
+
+must_use variant NetRxTicketResult[pb: addr, po: usize] {
+    Unparked(NetRxRetained[pb, po]);
+    Parked(NetRxTicket[0]);
+}
+
+fn net_rx_park(held: sink NetRxRetained[pb, po]) -> NetRxTicketResult[pb, po] {
+    let wire_length: u16 = held.len;
+    match gem_pkt_park_rx(held, false) {
+        NetRxStore::Stored => {
+            let mut ticket: NetRxTicket[0] = { wire_length };
+            return NetRxTicketResult::Parked(ticket);
+        }
+        NetRxStore::Refused(unparked) => { return NetRxTicketResult::Unparked(unparked); }
+    }
+}
+
+private linear struct NetRxReading[pb: addr, po: usize] {
+    private held: NetRxRetained[pb, po];
+}
+
+must_use variant NetRxOpened {
+    Missing;
+    Opened(exists pb: addr. exists po: usize. NetRxReading[pb, po]);
+}
+
+private fn net_rx_opened(held: sink NetRxRetained[pb, po]) -> NetRxOpened {
+    let mut reading: NetRxReading[pb, po] = { held };
+    return NetRxOpened::Opened(reading);
+}
+
+fn net_rx_begin_read(ticket: sink NetRxTicket[0]) -> NetRxOpened {
+    match gem_pkt_take_rx() {
+        Place::Empty => { return NetRxOpened::Missing; }
+        Place::Full(held) => { return net_rx_opened(held); }
+    }
+}
+
+fn net_rx_read_bytes(reading: borrow NetRxReading[pb, po]) -> [const u8; 0..] @ pb {
+    return net_rx_retained_bytes(reading.held);
+}
+
+fn net_rx_restore(reading: sink NetRxReading[pb, po]) -> NetRxTicketResult[pb, po] {
+    let wire_length: u16 = reading.held.len;
+    match gem_pkt_park_rx(reading.held, true) {
+        NetRxStore::Stored => {
+            let mut ticket: NetRxTicket[0] = { wire_length };
+            return NetRxTicketResult::Parked(ticket);
+        }
+        NetRxStore::Refused(unparked) => { return NetRxTicketResult::Unparked(unparked); }
+    }
+}
+
+// The device can recycle the buffer while the handoff is still reserved.
+fn net_rx_finish_read(reading: sink NetRxReading[pb, po]) {
+    net_rx_retained_free(reading.held);
+    gem_pkt_finish_rx();
+}
+
 // A capability that will not be handed out (a failed init).
 private fn net_rx_capability_drop(r: sink NetRxCanAcquire[net]) {
     let rx_pkt: u8 = r.rx_pkt;

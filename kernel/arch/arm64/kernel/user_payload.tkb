@@ -493,9 +493,15 @@ fn initial_user_payload() !{unsafe} {
     for i in 0..<LARGE_LEN {
         user_payload_large_buf[i] = 0x5a;
     }
-    fail_if(src_loc(), svc5(63, 6, ptr_of(large_base, 0), 1460, 0, 0) != RX_STALE_LONG_LEN);
+    // A partial read followed by a bad destination must preserve the
+    // unread suffix for the next valid read.
+    let first_read: usize = 127;
+    fail_if(src_loc(), svc5(63, 6, ptr_of(large_base, 0), first_read, 0, 0) != first_read);
+    fail_if(src_loc(), svc5(63, 6, 0, 1460, 0, 0) != EFAULT_RC);
+    fail_if(src_loc(), svc5(63, 6, ptr_of(large_base, first_read), 1460, 0, 0) !=
+                        RX_STALE_LONG_LEN - first_read);
     for i in 0..<RX_STALE_LONG_LEN {
-        fail_if(src_loc(), user_payload_large_buf[i] != 0x4c);
+        fail_if(src_loc(), user_payload_large_buf[i] != (0x40 + i % 31) as u8);
     }
     fail_if(src_loc(), svc5(64, 6, (unsafe { rx_stale_ready as *u8 }) as usize, 1, 0, 0) != 1);
     for i in 0..<LARGE_LEN {
@@ -563,6 +569,12 @@ fn initial_user_payload() !{unsafe} {
                             peer_close_success.len, 0, 0) != peer_close_success.len);
 
     fail_if(src_loc(), svc5(57, 6, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(57, 5, 0, 0, 0, 0) != 0);
+
+    // Reuse fd 5, read one byte, then close with the second byte still queued.
+    fail_if(src_loc(), svc5(242, 4, 0, 0, 0, 0) != 5);
+    fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 1, 0, 0) != 1);
+    fail_if(src_loc(), user_payload_rx_buf[0] != 0x75);
     fail_if(src_loc(), svc5(57, 5, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(57, 4, 0, 0, 0, 0) != 0);
 

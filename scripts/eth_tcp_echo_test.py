@@ -396,6 +396,31 @@ HTTPD_CLIENT_PORTS = (43320, 43321)
 HTTPD_CLIENT_ISNS = (5000, 6000)
 
 
+def close_with_unread_data(client_mac: bytes) -> bool:
+    client_port, client_isn = 43212, 1300
+    with new_sock() as sock:
+        if not do_handshake(sock, client_mac, client_port, client_isn):
+            return False
+        server_seq = seq_add(server_isn(client_port), 1)
+        payload = b"uv"
+        client_seq = seq_add(client_isn, 1 + len(payload))
+        request = build_frame(client_mac, client_port, seq_add(client_isn, 1),
+                              server_seq, FLAG_ACK | FLAG_PSH, data=payload)
+        sock.send(request)
+        deadline = time.monotonic() + 5.0
+        while (remaining := deadline - time.monotonic()) > 0:
+            reply = recv_reply(sock, request, remaining)
+            if reply is None:
+                break
+            if len(reply) >= 54 and struct.unpack("!HHIIBB", reply[34:48]) == (
+                    SERVER_PORT, client_port, server_seq, client_seq, 0x50, FLAG_FIN | FLAG_ACK):
+                sock.send(build_frame(client_mac, client_port, client_seq,
+                                      seq_add(server_seq, 1), FLAG_ACK))
+                return True
+    print("  close with unread TCP data did not send the expected FIN")
+    return False
+
+
 def test_connected_large_response(client_mac: bytes) -> bool:
     # Issue #189: establish A and B before sending data on either one. The
     # EL0 fixture blocks in its second accept4() while A remains live, so a
@@ -438,7 +463,7 @@ def test_connected_large_response(client_mac: bytes) -> bool:
     # GitHub issue #761: after conn-B, B receives a long segment, the fixture
     # answers it with one byte, then B receives a short one; the fixture
     # checks the short read carries none of the long segment's tail.
-    rx_stale_long = b"L" * 1000
+    rx_stale_long = bytes(0x40 + i % 31 for i in range(1000))
     rx_stale_short = b"s" * 10
     rx_stale_ready_ok = False
     # GitHub issue #846: after the short segment the fixture sends one byte
@@ -618,7 +643,7 @@ def test_connected_large_response(client_mac: bytes) -> bool:
     if fin_acked:
         print("  connection A sent a FIN after the peer reset it (#1121)")
         return False
-    return True
+    return close_with_unread_data(client_mac)
 
 
 def test_httpd_concurrent_accept_read(client_mac: bytes) -> bool:

@@ -598,6 +598,114 @@ fn net_rx_release(packet: sink NetPacket[pb, po, net]) -> NetRxCanAcquire[net] {
     return r;
 }
 
+// A completed RX buffer can outlive the receive turn, with its checked
+// length and recycle slot still alongside the DMA owner.
+private linear struct NetRxRetained[pb: addr, po: usize] {
+    private len: {0..<1515 as u16};
+    private slot: u8;
+    private pkt: VirtioPkt_Filled[pb, po, 1];
+}
+
+must_use variant NetRxRetain[pb: addr, po: usize, net: addr] {
+    Copy(NetPacket[pb, po, net]);
+    Retained((NetRxRetained[pb, po], NetRxCanAcquire[net]));
+}
+
+fn net_rx_retain(packet: sink NetPacket[pb, po, net]) -> NetRxRetain[pb, po, net] {
+    let mut posted: bool = true;
+    for i: usize in 0..<8 {
+        if (packet.ready.rx_desc_pkt.slot[i] as usize == VIRTIO_PKT_NONE) { posted = false; }
+    }
+    if (posted == false || virtio_pkt_is_free(VIRTIO_PKTS - 1) == false) {
+        return NetRxRetain::Copy(packet);
+    }
+    let position: usize = packet.slot;
+    if (position >= VIRTIO_PKTS) { return NetRxRetain::Copy(packet); }
+    let len: {0..<1515 as u16} = packet.len as u16;
+    let slot: u8 = position as u8;
+    let pkt = field_take(packet.pkt);
+    let ready = field_take(packet.ready);
+    let mut held: NetRxRetained[pb, po] = { len, slot, pkt };
+    return NetRxRetain::Retained((held, ready));
+}
+
+fn net_rx_retained_bytes(held: borrow NetRxRetained[pb, po]) -> [const u8; 0..] @ pb {
+    let length: {0..<1515 as usize} = held.len as usize;
+    let bytes = VirtioPkt_Filled_bytes(held.pkt, 0);
+    return bytes[VIRTIO_NET_HDR_LEN..<VIRTIO_NET_HDR_LEN + length] as [const u8; 0..];
+}
+
+fn net_rx_retained_free(held: sink NetRxRetained[pb, po]) {
+    let slot: usize = held.slot as usize;
+    virtio_pkt_park(slot, VirtioPktHeld::Free(VirtioPkt_virtio_pkt_recycle(held.pkt)));
+}
+
+// This linear ticket names the one parked RX owner. The slot cannot
+// become Free or acquire a new RX owner until the ticket is consumed.
+// This ticket is stored in the connection's Place. Only the handoff
+// can issue one, after it accepts the device buffer.
+private linear struct NetRxTicket[id: usize] {
+    private wire_length: u16;
+}
+
+must_use variant NetRxTicketResult[pb: addr, po: usize] {
+    Unparked(NetRxRetained[pb, po]);
+    Parked(NetRxTicket[0]);
+}
+
+fn net_rx_park(held: sink NetRxRetained[pb, po]) -> NetRxTicketResult[pb, po] {
+    let wire_length: u16 = held.len;
+    match virtio_pkt_park_rx(held, false) {
+        NetRxStore::Stored => {
+            let mut ticket: NetRxTicket[0] = { wire_length };
+            return NetRxTicketResult::Parked(ticket);
+        }
+        NetRxStore::Refused(unparked) => { return NetRxTicketResult::Unparked(unparked); }
+    }
+}
+
+private linear struct NetRxReading[pb: addr, po: usize] {
+    private held: NetRxRetained[pb, po];
+}
+
+must_use variant NetRxOpened {
+    Missing;
+    Opened(exists pb: addr. exists po: usize. NetRxReading[pb, po]);
+}
+
+private fn net_rx_opened(held: sink NetRxRetained[pb, po]) -> NetRxOpened {
+    let mut reading: NetRxReading[pb, po] = { held };
+    return NetRxOpened::Opened(reading);
+}
+
+fn net_rx_begin_read(ticket: sink NetRxTicket[0]) -> NetRxOpened {
+    match virtio_pkt_take_rx() {
+        Place::Empty => { return NetRxOpened::Missing; }
+        Place::Full(held) => { return net_rx_opened(held); }
+    }
+}
+
+fn net_rx_read_bytes(reading: borrow NetRxReading[pb, po]) -> [const u8; 0..] @ pb {
+    return net_rx_retained_bytes(reading.held);
+}
+
+fn net_rx_restore(reading: sink NetRxReading[pb, po]) -> NetRxTicketResult[pb, po] {
+    let wire_length: u16 = reading.held.len;
+    match virtio_pkt_park_rx(reading.held, true) {
+        NetRxStore::Stored => {
+            let mut ticket: NetRxTicket[0] = { wire_length };
+            return NetRxTicketResult::Parked(ticket);
+        }
+        NetRxStore::Refused(unparked) => { return NetRxTicketResult::Unparked(unparked); }
+    }
+}
+
+// The device can recycle the buffer while the handoff is still reserved.
+fn net_rx_finish_read(reading: sink NetRxReading[pb, po]) {
+    net_rx_retained_free(reading.held);
+    virtio_pkt_finish_rx();
+}
+
 // A capability that will not be handed out (a failed init).
 private fn net_rx_capability_drop(r: sink NetRxCanAcquire[net]) {
     let mut descs: VirtioRxDescSlots = r.rx_desc_pkt;

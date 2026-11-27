@@ -269,7 +269,12 @@ check_model PacketReserve Safety 8 \
     fixed:CInitFixed:pass:ok \
     gem:CInitGem:pass:ok \
     reserved:CInitReserveD:TxNeverStarves:violated \
-    noreserve:CInitNoReserve:RingNeverDrains:violated
+    noreserve:CInitNoReserve:RingNeverDrains:violated \
+    norxgate:CInitNoRxGate:TxNeverStarves:violated
+
+check_model RxClose Exclusive 4 \
+    fixed:CInitFixed:pass:ok \
+    unfixed:CInitUnfixed:Exclusive:violated
 
 # Shallow for Apalache: the per-slot cardinalities make each step costly
 # (length 8 took over an hour); TLC covers the whole state space.

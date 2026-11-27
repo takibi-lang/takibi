@@ -647,13 +647,13 @@ Busy drop after the give-up leaves the peer connected for good.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `StepRecv` | `kernel_tcp_accept_step`, `tcp_ack_completes_handshake` | one acquired frame for the listener's port: a SYN in Listen (or abandoned) starts a handshake and answers SYN-ACK, a matching final ACK in SynRcvd or abandoned completes it | sequence and tuple matching -- irrelevant to `DeliveredAckCompletes`: the model's one peer sends only matching segments, and the ISN is a function of the tuple, so a repeated SYN rebuilds the same numbers; data on the final ACK -- irrelevant to `NoForgottenPeer`: it is kept with the completion and changes no state; RST -- irrelevant to `NoForgottenPeer`: the model's peer never resets, and a reset peer is not connected; the injected SYN-ACK drop fixture -- irrelevant to `NoForgottenPeer`: it is one `LoseToP` | `bb9d64de69c3` |
-| `OtherRecv` | `tcp_route_received_segment`, `tcp_ack_completes_handshake` | another waiter's frame: a matching final ACK completes a half-open (and, with `ROUTEABANDONED`, an abandoned) handshake for the parked accept; anything else for the listener is dropped | a target that is Busy, which leaves the frame unacknowledged -- modelled elsewhere: `BusyDrop`; FIN, RST and data for Established connections (#1121) -- irrelevant to `DeliveredAckCompletes`: the model's listener has no established reader before it completes | `c3d30b113ac8` |
-| `Retry` | `kernel_tcp_accept_step` | the retransmission timer: another SYN-ACK below the limit, past it the give-up to Listen that remembers the handshake (`TCP_ACCEPT_ABANDONED`) | the timer's period and the accept's 30 s deadline -- irrelevant to `NoForgottenPeer`: a period only reorders steps the model already interleaves, and the deadline ends the accept call, which this bounded model leaves out as Linux's request socket expiry | `fb89518b07c2` |
+| `StepRecv` | `kernel_tcp_accept_step`, `tcp_ack_completes_handshake` | one acquired frame for the listener's port: a SYN in Listen (or abandoned) starts a handshake and answers SYN-ACK, a matching final ACK in SynRcvd or abandoned completes it | sequence and tuple matching -- irrelevant to `DeliveredAckCompletes`: the model's one peer sends only matching segments, and the ISN is a function of the tuple, so a repeated SYN rebuilds the same numbers; data on the final ACK -- irrelevant to `NoForgottenPeer`: it is kept with the completion and changes no state; RST -- irrelevant to `NoForgottenPeer`: the model's peer never resets, and a reset peer is not connected; the injected SYN-ACK drop fixture -- irrelevant to `NoForgottenPeer`: it is one `LoseToP` | `77243a583840` |
+| `OtherRecv` | `tcp_route_received_segment`, `tcp_ack_completes_handshake` | another waiter's frame: a matching final ACK completes a half-open (and, with `ROUTEABANDONED`, an abandoned) handshake for the parked accept; anything else for the listener is dropped | a target that is Busy, which leaves the frame unacknowledged -- modelled elsewhere: `BusyDrop`; FIN, RST and data for Established connections (#1121) -- irrelevant to `DeliveredAckCompletes`: the model's listener has no established reader before it completes | `934b7966bcc5` |
+| `Retry` | `kernel_tcp_accept_step` | the retransmission timer: another SYN-ACK below the limit, past it the give-up to Listen that remembers the handshake (`TCP_ACCEPT_ABANDONED`) | the timer's period and the accept's 30 s deadline -- irrelevant to `NoForgottenPeer`: a period only reorders steps the model already interleaves, and the deadline ends the accept call, which this bounded model leaves out as Linux's request socket expiry | `d795ab0620ec` |
 | `PeerSyn` | the peer's TCP stack, outside the kernel | connect()'s SYN and its retransmission while no SYN-ACK came | nothing | `e3b0c44298fc` |
 | `PeerSynAck` | the peer's TCP stack, outside the kernel | a SYN-ACK makes the peer connected and sends the final ACK; a duplicate is answered with the ACK again | nothing | `e3b0c44298fc` |
-| `AbandonedRetry` | `kernel_tcp_accept_step` | after the give-up, `TCP_ACCEPT_ABANDONED_RETX` more SYN-ACKs at a doubling period, each once the last exchange has settled | the exact periods -- irrelevant to `AckReachesListener`: the model assumes only that a backed-off period outlasts a round trip | `fb89518b07c2` |
-| `BusyDrop` | `tcp_route_received_segment`, `tcp_connection_try_take` | a receive waiter finds the listener's connection locked and drops the frame | more than one Busy drop -- irrelevant to `AckReachesListener`: each further drop is recovered the same way while retransmissions remain, and a Busy that outlasts them all is a loss, as the network's is | `644b46bf703d` |
+| `AbandonedRetry` | `kernel_tcp_accept_step` | after the give-up, `TCP_ACCEPT_ABANDONED_RETX` more SYN-ACKs at a doubling period, each once the last exchange has settled | the exact periods -- irrelevant to `AckReachesListener`: the model assumes only that a backed-off period outlasts a round trip | `d795ab0620ec` |
+| `BusyDrop` | `tcp_route_received_segment`, `tcp_connection_try_take` | a receive waiter finds the listener's connection locked and drops the frame | more than one Busy drop -- irrelevant to `AckReachesListener`: each further drop is recovered the same way while retransmissions remain, and a Busy that outlasts them all is a loss, as the network's is | `eb367e1b717e` |
 | `LoseToL` | the network | a segment for the listener never reaches a receiver that acts on it | nothing | `e3b0c44298fc` |
 | `LoseToP` | the network, and the injected SYN-ACK drop | a SYN-ACK never reaches the peer | nothing | `e3b0c44298fc` |
 
@@ -1419,7 +1419,7 @@ many buffers, either no RX descriptor would be posted (no frame arrives, no
 acquire runs, nothing refills: a stall), or the refill would post every
 buffer left and a kernel-built frame (`net_transmit_ready`) would find none.
 The model counts buffers by where they are (posted, free, held by the turn,
-kept, in TX) and checks `RingNeverDrains` (at least one RX descriptor is
+kept for TX, detached for RX, in TX) and checks `RingNeverDrains` (at least one RX descriptor is
 posted in every state) and `TxNeverStarves` (between turns a Free buffer is
 left).
 
@@ -1429,9 +1429,11 @@ left).
 | `Release` | `net_rx_release` | the buffer returns Free and refill may be deferred | nothing | `c7baf0589e83` |
 | `Reply`, `TxComplete` | `net_rx_send_reply`, `net_tx_complete`, `virtio_net_tx_finish`, `gem_tx_finish` | the turn's packet goes out as TX; completion returns it Free, or Kept for a kept send, and may defer refill | the transmit itself and its bounded wait -- modelled elsewhere: `FixedDmaOwnership.Timeout` | `f289ae5be665` |
 | `SendBuilt` | `net_transmit_ready` | a kernel-built frame takes a Free buffer; completion may defer refill | the payload copy -- irrelevant to `RingNeverDrains`: it does not move a buffer | `1eaea3a9a1bc` |
-| `SendKept` | `net_transmit_keep`, `net_tx_keep_slot`, `virtio_pkt_out_count`, `gem_pkt_out_count` | keeping is refused when fewer than RESERVE buffers would stay outside the kept set; a refused keep is a `SendBuilt` | the slot choice and the length record -- irrelevant to `TxNeverStarves`: only how many buffers are kept matters | `7bf23ee7f243` |
+| `SendKept` | `net_transmit_keep`, `net_tx_keep_slot`, `virtio_pkt_out_count`, `gem_pkt_out_count` | keeping is refused when fewer than RESERVE buffers would stay outside the kept set; a refused keep is a `SendBuilt` | the slot choice and the length record -- irrelevant to `TxNeverStarves`: only the total occupied outside the turn matters | `7bf23ee7f243` |
 | `Resend` | `net_packet_kept_resend`, `net_packet_kept_claim` | a kept buffer goes out again and its completion parks it kept | the claim's slot lookup -- irrelevant to `TxNeverStarves`: it does not move a buffer between sets | `e6153338ab3d` |
 | `FreeKept` | `net_packet_free`, `net_packet_kept_claim` | a kept buffer returns Free off-turn, the ring untouched | the claim's slot lookup -- irrelevant to `RingNeverDrains`: it does not move a buffer between sets | `2519f80afe72` |
+| `RetainRx` | `net_rx_retain`, `net_rx_park` | the held RX buffer becomes the one retained RX buffer only when the ring is full and a Free buffer remains | the specific spare slot -- irrelevant to `TxNeverStarves`: the model permits any spare. A refused handoff leaves the buffer in the turn. The capability holder prevents other allocations between check and park | `96ab891afb5f` |
+| `FreeRx` | `net_rx_retained_free` | the detached RX buffer returns Free off-turn without refilling | temporary moves out of the handoff for a short read -- irrelevant to `TxNeverStarves`: the same buffer remains outside the Free set in both locations | `f94602a49498` |
 
 The pending IRQ flag and retry opportunity are outside these buffer-count
 properties. The closed source policy and existing native/DMA QEMU contention
@@ -1448,7 +1450,32 @@ Variants: `fixed` (virtio-net's 10 buffers, 8 descriptors, RESERVE 9) and
 descriptor plus one spare, so virtio-net keeps one segment and GEM two.
 Controls on a 4-buffer pool: `reserved` (2 descriptors, RESERVE D) starves
 the transmit (`TxNeverStarves`), and `noreserve` (GEM's shape, RESERVE 0)
-drains the ring (`RingNeverDrains`).
+drains the ring (`RingNeverDrains`). Without the RX retention gate
+(`norxgate`), detaching a receive while the ring refills with the last
+Free buffer violates `TxNeverStarves`. The model counts retention while a
+read has the buffer and leaves handoff exclusivity to the driver protocol.
+Reads and close both reserve the handoff until the checked-out buffer is
+restored or recycled. Releasing that reservation before recycling would
+let a receive publish a second detached owner during close.
+
+## RxClose.tla -- exclusive retained RX handoff through recycle
+
+Two receive buffers represent distinct pool slots. The publication and
+ticket take each run under the handoff mutex. Read completion or close
+returns the buffer to its pool before ending the handoff reservation.
+A short read or failed copy may restore the same owner under the mutex.
+`Exclusive` checks that a previously published owner and the next
+publication cannot overlap. The unfixed variant clears the slot for
+close without reserving it, so the next receive publishes before recycle.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `Publish` | `net_rx_park`, `virtio_pkt_park_rx`, `gem_pkt_park_rx` | an empty unreserved handoff becomes occupied | the pool spare test -- modelled elsewhere: `PacketReserve.RetainRx` | `f211a7a5dbfd` |
+| `TakeRead` | `net_rx_begin_read`, `virtio_pkt_take_rx`, `gem_pkt_take_rx` | a live ticket consumes the parked owner and reserves the empty handoff | an absent ticket target -- irrelevant to `Exclusive`: a failed take acquires no owner | `581e9e63a458` |
+| `TakeClose` | `tcp_retained_discard`, `net_rx_begin_read` | close claims the owner using the same reserved take | the socket teardown outside the handoff -- irrelevant to `Exclusive`: it cannot publish another owner | `c5c9165d4e79` |
+| `Restore` | `net_rx_restore`, `virtio_pkt_park_rx`, `gem_pkt_park_rx` | restore and reservation release share a critical section | short-read and copy-fault outcomes -- irrelevant to `Exclusive`: both restore the same owner | `ddc676c47af8` |
+| `Recycle` | `net_rx_finish_read`, `net_rx_retained_free` | the buffer becomes Free while the handoff is still reserved | the original slot's pool bookkeeping -- modelled elsewhere: `PacketReserve.FreeRx` | `3ea63e815f69` |
+| `End` | `virtio_pkt_finish_rx`, `gem_pkt_finish_rx` | the reservation ends after recycle | the already recycled slot -- irrelevant to `Exclusive`: it is no longer a detached owner | `6598098beb99` |
 
 ## PacketReserveScan.tla -- the reserve scan against off-turn frees (#740)
 

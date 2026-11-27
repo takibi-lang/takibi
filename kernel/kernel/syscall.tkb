@@ -2377,21 +2377,22 @@ fn kernel_syscall_socket_evidence() -> bool !{unsafe} {
     let valid: bool = syscall_test_evidence_socket_calls() >= 1 &&
            syscall_test_evidence_bind_calls() == 1 &&
            syscall_test_evidence_listen_calls() == 1 &&
-           syscall_test_evidence_accept_calls() == 2 &&
-           syscall_test_evidence_accept_capability_roundtrips() == 2 &&
+           syscall_test_evidence_accept_calls() == 3 &&
+           syscall_test_evidence_accept_capability_roundtrips() == 3 &&
            tcp_any_connection_open() == false &&
            kernel_connected_fd_is_open(0) == false &&
            kernel_connected_fd_is_open(1) == false &&
            kernel_connected_fd_is_open(5) == false &&
            kernel_connected_fd_is_open(6) == false &&
-           syscall_test_evidence_connected_close_calls() == 2 &&
+           syscall_test_evidence_connected_close_calls() == 3 &&
            // GitHub issue #761 added B's long and short reads and its
            // one-byte answer between them; #842 the blocked read on A.
            // #846 one more of each: A's unread byte and B's read.
            // #1121 five more reads: three EOF reads on B after its FIN,
            // and ECONNRESET then EOF on A after its reset.
-           // B's rejected destination adds one more read before its retry.
-           syscall_test_evidence_connected_read_calls() == 14 &&
+           // Count both rejected destinations, B's split read, and the
+           // partial read on the connection that closes with unread data.
+           syscall_test_evidence_connected_read_calls() == 17 &&
            // #1112 one more write: the zero-length one on A. #1121 three
            // more: the trigger bytes on B and A, and the EPIPE one on A.
            syscall_test_evidence_connected_write_calls() == 11 &&
@@ -3331,8 +3332,8 @@ private fn syscall_tcp_copy_buffer(
         owner: borrow TcpConnectionOwner[connection_pool, connection],
         address: usize, requested: usize) -> SyscallIoResult !{unsafe} {
     let conn: &mut TcpConnection = tcp_connection_of(owner);
-    let offset: usize = conn.socket_buffer_offset;
-    let length: usize = conn.socket_buffer_length;
+    let offset: usize = conn.socket_buffer_offset as usize;
+    let length: usize = conn.socket_buffer_length as usize;
     if (offset >= length) { return SyscallIoResult::Transferred(0); }
     let count: usize = min(requested, length - offset);
     match user_range_check_write(current, address, count) {
@@ -3348,7 +3349,7 @@ private fn syscall_tcp_copy_buffer(
             }
         }
     }
-    conn.socket_buffer_offset = offset + count;
+    conn.socket_buffer_offset = (offset + count) as u16;
     workload_peer_socket_served(false);
     return SyscallIoResult::Transferred(count);
 }
