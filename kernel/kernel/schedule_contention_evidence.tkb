@@ -47,6 +47,7 @@ use "kernel/lib/peer_round.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/occupancy.tkb";
+use "kernel/lib/locked_cell.tkb";
 
 const SCHEDULE_CONTENTION_ROUNDS: usize = 4096;
 // Work OUTSIDE the critical section, and the size of it is a measurement
@@ -67,7 +68,14 @@ const SCHEDULE_CONTENTION_OUTSIDE_WORK: usize = 512;
 // The process both cores race for. Allocated by the primary at setup,
 // never run, and driven to Exited and reaped at the end so the pool and
 // the stack run come back.
-private let mut schedule_probe_handle: ProcessHandle;
+private let mut schedule_probe_handle: LockedCell(ProcessHandle);
+
+private fn schedule_probe_snapshot() -> ProcessHandle {
+    let guard = locked_cell_take(&schedule_probe_handle);
+    let mut handle: ProcessHandle = locked_cell_load(guard, &schedule_probe_handle);
+    locked_cell_give(&schedule_probe_handle, guard);
+    return handle;
+}
 private let mut schedule_probe_ready: AtomicWord;
 
 // 1 while some core believes it holds a claim on that handle. A core that
@@ -129,9 +137,9 @@ private fn schedule_probe_phase_address() -> *AtomicWord {
 // measuring proves something about the fixture. Ready -> Running ->
 // Ready, so the handle is left as it was found and the next round can
 // race for it again.
-private fn schedule_probe_claim(guard: borrow ProcessRunGuard[lock])
+private fn schedule_probe_claim(guard: borrow ProcessRunGuard[lock], handle: ProcessHandle)
         !{unsafe} {
-    match scheduled_process_ready_take(guard, schedule_probe_handle) {
+    match scheduled_process_ready_take(guard, handle) {
         ScheduledProcessReadyTakeResult::Missing => {
             atomic_word_fetch_add(schedule_probe_missing_address(), 1);
         }
@@ -155,7 +163,7 @@ private fn schedule_probe_claim(guard: borrow ProcessRunGuard[lock])
     }
 }
 
-private fn schedule_probe_cycle() !{unsafe} {
+private fn schedule_probe_cycle(handle: ProcessHandle) !{unsafe} {
     if (atomic_word_load(schedule_probe_phase_address()) == 1) {
         let guard = process_run_lock();
         // Recheck the gate while holding the same lock the teardown takes.
@@ -166,12 +174,12 @@ private fn schedule_probe_cycle() !{unsafe} {
         // 0 stores armed=0, either this section finishes before teardown, or
         // it enters afterwards and refuses to touch the handle.
         if (atomic_word_load(schedule_probe_armed_address()) == 1) {
-            schedule_probe_claim(guard);
+            schedule_probe_claim(guard, handle);
         }
         process_run_unlock(guard);
     } else {
         let forged = process_run_guard_forge_unlocked();
-        schedule_probe_claim(forged);
+        schedule_probe_claim(forged, handle);
         process_run_guard_discard_unlocked(forged);
     }
     for spin: usize in 0..<SCHEDULE_CONTENTION_OUTSIDE_WORK { }
@@ -218,6 +226,7 @@ fn schedule_contention_secondary_run(cpu: usize) !{unsafe} {
     // which is the half of the protocol a bare flag was worst at, and the
     // half that cost a 1-in-8 flake when it was a bare flag.
     let visit = occupancy_enter(&schedule_probe_occupancy);
+    let mut handle: ProcessHandle = schedule_probe_snapshot();
     // One round, then WAIT for the primary to have run one of its own.
     // GitHub issue #510: core 0 already gates on a completed round here,
     // and that is only half a handshake -- nothing held this core back
@@ -227,7 +236,7 @@ fn schedule_contention_secondary_run(cpu: usize) !{unsafe} {
     // written; this is the same pair.
     while (peer_tally_count(&schedule_probe_tally, cpu) == 0 &&
            atomic_word_load(schedule_probe_armed_address()) == 1) {
-        schedule_probe_cycle();
+        schedule_probe_cycle(handle);
         peer_tally_add(&schedule_probe_tally, cpu);
     }
     while (peer_tally_count(&schedule_probe_tally, 0) == 0 &&
@@ -235,7 +244,7 @@ fn schedule_contention_secondary_run(cpu: usize) !{unsafe} {
     while (peer_tally_count(&schedule_probe_tally, cpu) <
                SCHEDULE_CONTENTION_ROUNDS &&
            atomic_word_load(schedule_probe_armed_address()) == 1) {
-        schedule_probe_cycle();
+        schedule_probe_cycle(handle);
         peer_tally_add(&schedule_probe_tally, cpu);
     }
     occupancy_leave(visit, &schedule_probe_occupancy);
@@ -263,7 +272,7 @@ private fn schedule_contention_report(stage: *u8) !{unsafe} {
 // Reports only its GIVE-UPS. The caller reports the stage it finished,
 // because phase 1 may be re-run and one `unlocked` line per attempt would
 // put a variable number of lines into a view that compares exactly.
-private fn schedule_contention_run_phase(locked: usize)
+private fn schedule_contention_run_phase(locked: usize, handle: ProcessHandle)
         -> bool !{unsafe} {
     atomic_word_store(schedule_probe_phase_address(), locked);
     peer_tally_reset(&schedule_probe_tally, kernel_online_core_count());
@@ -288,7 +297,7 @@ private fn schedule_contention_run_phase(locked: usize)
     }
 
     for round: usize in 0..<SCHEDULE_CONTENTION_ROUNDS {
-        schedule_probe_cycle();
+        schedule_probe_cycle(handle);
         peer_tally_add(&schedule_probe_tally, 0);
     }
 
@@ -342,7 +351,9 @@ fn schedule_contention_probe() -> bool !{unsafe} {
             ScheduledPooledProcessAllocResult::Allocated(pooled) => {
                 let mut handle: ProcessHandle =
                     scheduled_pooled_process_handle(pooled);
-                schedule_probe_handle = handle;
+                let handle_guard = locked_cell_take(&schedule_probe_handle);
+                locked_cell_store(handle_guard, &schedule_probe_handle, handle);
+                locked_cell_give(&schedule_probe_handle, handle_guard);
                 // GitHub issue #580: Ready is the state under test here --
                 // the race is two cores both claiming one Ready process --
                 // and scheduled_process_alloc publishes exactly that, with
@@ -364,10 +375,11 @@ fn schedule_contention_probe() -> bool !{unsafe} {
     // must refuse this Ready record even though an unset mask admits all of
     // them. Check the full compile-time ceiling, not only QEMU's two online
     // CPUs, so the four-core board exercises the same invariant.
+    let mut handle: ProcessHandle = schedule_probe_snapshot();
     let mut admission_separated: bool = true;
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         if (scheduled_process_probe_cpu_allows(
-                cpu, schedule_probe_handle)) {
+                cpu, handle)) {
             admission_separated = false;
         }
     }
@@ -393,7 +405,7 @@ fn schedule_contention_probe() -> bool !{unsafe} {
            read_cntpct() - attempt_start < attempt_budget) {
         attempts = attempts + 1;
         atomic_word_store(&schedule_probe_attempts, attempts);
-        unlocked_ran = schedule_contention_run_phase(0);
+        unlocked_ran = schedule_contention_run_phase(0, handle);
         if (unlocked_ran) {
             raced = schedule_contention_duplicate_count();
         }
@@ -407,7 +419,7 @@ fn schedule_contention_probe() -> bool !{unsafe} {
     schedule_contention_report("unlocked" as *u8);
 
     // Phase 2: the real lock. Nothing may claim twice.
-    if (schedule_contention_run_phase(1) == false) {
+    if (schedule_contention_run_phase(1, handle) == false) {
         return false;
     }
     schedule_contention_report("locked" as *u8);
@@ -442,7 +454,7 @@ fn schedule_contention_probe() -> bool !{unsafe} {
             return false;
         }
         OccupancyDrainResult::Empty(proof) => {
-            let cleaned: bool = schedule_probe_teardown(proof);
+            let cleaned: bool = schedule_probe_teardown(proof, handle);
             quiesced_release(proof);
             atomic_word_store(&schedule_probe_ready, 0);
             scheduled_process_pid_counter_restore(pid_before);
@@ -480,7 +492,7 @@ fn schedule_contention_probe() -> bool !{unsafe} {
 // The teardown, and the reason this file exists in the shape it does: it
 // CANNOT be called without a proof that no other core is inside the loop
 // that was racing for this handle.
-private fn schedule_probe_teardown(proof: borrow Quiesced[region])
+private fn schedule_probe_teardown(proof: borrow Quiesced[region], handle: ProcessHandle)
         -> bool !{unsafe} {
-    return scheduled_process_probe_cycle(schedule_probe_handle);
+    return scheduled_process_probe_cycle(handle);
 }
