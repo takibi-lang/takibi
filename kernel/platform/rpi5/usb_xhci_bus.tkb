@@ -11,10 +11,13 @@ private let mut xhci_dcbaa: XhciDcbaa align(64);
 
 // The device reads the offset-zero table after writeback. Both operations
 // need the same guard as the CPU stores. Keep the raw conversion here.
-fn xhci_dcbaa_cpu_address(guard: borrow BlockDeviceGuard[&block_device_lock]) -> usize !{unsafe} {
+fn xhci_dcbaa_program(guard: borrow BlockDeviceGuard[&block_device_lock]) !{unsafe} {
     static_assert(offsetof(XhciDcbaa, words) == 0, "DCBAA words start at the device address");
     static_assert(sizeof(XhciDcbaa) == 65 * 2 * 4, "DCBAA retains its device extent");
-    return &xhci_dcbaa as usize;
+    let base: usize = &xhci_dcbaa as usize;
+    let dma: usize = base + boot_once_get(&rp1_dma_pci_offset);
+    rp1_xhci_op.dcbaap_lo = (dma & 0xFFFFFFFF) as u32;
+    rp1_xhci_op.dcbaap_hi = ((dma >> 32) & 0xFFFFFFFF) as u32;
 }
 
 fn xhci_dcbaa_store(guard: borrow BlockDeviceGuard[&block_device_lock],

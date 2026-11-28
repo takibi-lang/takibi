@@ -977,8 +977,6 @@ fn xhci_setup_rings_and_start(guard: borrow BlockDeviceGuard[&block_device_lock]
     let scratchpad_array_dma: usize = tables.scratch_array;
     let erst_dma: usize = tables.erst;
 
-    let dcbaa_base: usize = xhci_dcbaa_cpu_address(guard);
-    let dcbaa_dma: usize = dcbaa_base + boot_once_get(&rp1_dma_pci_offset);
     xhci_dcbaa_store(guard, 0, 1, scratchpad_array_dma);
 
     let mut cmd_ring_dma: usize = 0;
@@ -1013,8 +1011,7 @@ fn xhci_setup_rings_and_start(guard: borrow BlockDeviceGuard[&block_device_lock]
     // real interrupt rather than a 1ms polling step.
     rp1_xhci_rt.imod = 0;
     rp1_xhci_rt.iman = rp1_xhci_rt.iman | (1 << 1);
-    rp1_xhci_op.dcbaap_lo = (dcbaa_dma & 0xFFFFFFFF) as u32;
-    rp1_xhci_op.dcbaap_hi = ((dcbaa_dma >> 32) & 0xFFFFFFFF) as u32;
+    xhci_dcbaa_program(guard);
     rp1_xhci_op.crcr_lo = ((cmd_ring_dma & 0xFFFFFFC0) | 1) as u32;
     rp1_xhci_op.crcr_hi = ((cmd_ring_dma >> 32) & 0xFFFFFFFF) as u32;
     rp1_xhci_op.config = 1; // MaxSlotsEn=1
