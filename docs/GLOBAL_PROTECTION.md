@@ -975,6 +975,16 @@ or integer escapes are rejected by the source policy; the language's
 general guarded_ref address rejection remains unchanged. The network queue has its own guarded CPU-access boundary while retaining
 its indexed linear capability and device ownership protocol.
 
+### Emergency console polling mode
+
+An atomic word per core holds the emergency polling flag. Fatal output can
+still enter this mode if the current path cannot mint CpuHere, and stopped
+GDB reads the word using the compiler's AtomicWord layout. A boot query
+microbenchmark on one RPi 5 measured 2.92 ns per query before the change and
+3.18 ns with the atomic word (nine samples of 65,536 calls at 54 MHz).
+The four flags grow from 4 to 32 bytes. This measures the query with warm
+storage and does not describe whole-console throughput.
+
 ### xHCI device-context address table
 
 CPU writes to the xHCI device-context base address array require a borrowed

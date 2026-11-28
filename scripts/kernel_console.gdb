@@ -71,7 +71,7 @@ class TakibiConsole(gdb.Command):
                 length = field("length")
                 active = bool(field("active", 1))
                 emit("peer", cpu=cpu, capturing=bool(field("capturing", 1)),
-                     emergency=bool(integer(address("kernel_log_emergency") + cpu, 1)),
+                     emergency=bool(atomic("kernel_log_emergency", cpu)),
                      active=active,
                      continued=bool(field("continued", 1)), partial_length=length,
                      partial=((repr(memory(base + layout("KernelLogCoreState", "line"), length))

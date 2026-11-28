@@ -95,6 +95,7 @@ put(core + off('kernellogcorestate', 'active'), 1, 1)
 put(core + off('kernellogcorestate', 'capturing'), 1, 1)
 gdb.selected_inferior().write_memory(core + off('kernellogcorestate', 'line'), b'half')
 atomic_value = off('atomicword', 'value')
+put(addr('kernel_log_emergency') + off('atomicword', 'size') + atomic_value, 1)
 put(addr('terminal_output_stop_word') + atomic_value, 1)
 put(addr('terminal_echo_count') + atomic_value, 3)
 put(addr('kernel_log_tx_count') + atomic_value, 1)
@@ -117,6 +118,7 @@ put(addr('terminal_state_frames') + 4096 + 4095, 1, 1)
                 peer = state["peer"][1]
                 assert peer["active"] and peer["capturing"] and peer["partial_length"] == 4
                 assert peer["partial"] == "b'half'"
+                assert peer["emergency"] and not state["peer"][0]["emergency"]
                 assert state["peer"][0]["partial"] == "b''"
                 assert state["terminal"][0]["output_paused"]
                 assert state["terminal"][0]["echo_count"] == 3

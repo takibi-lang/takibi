@@ -389,9 +389,9 @@ struct per_cpu KernelLogCoreState {
 }
 private let mut kernel_log_core_state: [KernelLogCoreState; KERNEL_MAX_CORES];
 
-// Emergency output also runs on terminal paths where CPU authority may be
-// unavailable. It retains the existing polling-mode fallback.
-private let mut kernel_log_emergency: [bool; KERNEL_MAX_CORES];
+// A terminal fault can select polling output without an admitted CpuHere.
+// An atomic word per core also supports the stopped debugger read.
+private let mut kernel_log_emergency: [AtomicWord; KERNEL_MAX_CORES];
 
 // The emergency mode index preserves the fault-path fallback to core 0.
 private fn kernel_log_core_here() -> {0..<KERNEL_MAX_CORES as usize} {
@@ -513,7 +513,7 @@ fn kernel_log_init(phase: borrow BootPhase[boot]) {
     let tx = console_lock();
     kernel_log_tx_claim(tx);
     console_unlock(tx);
-    for core: usize in 0..<KERNEL_MAX_CORES { kernel_log_emergency[core] = false; }
+    for core: usize in 0..<KERNEL_MAX_CORES { atomic_word_store(&kernel_log_emergency[core], 0); }
     // On boot only this CPU can have staged a line. Other entries still
     // have their BSS values, including after the destructive local probe.
     preempt_off (cpu) {
@@ -547,7 +547,7 @@ fn kernel_log_begin_fragment() {
 }
 
 private fn kernel_log_begin_fragment_here(cpu: CpuHere) {
-    if (kernel_log_emergency[cpu_here_index(cpu)]) { return; }
+    if ((atomic_word_load(&kernel_log_emergency[cpu_here_index(cpu)]) != 0)) { return; }
     kernel_log_core_state[cpu].capturing = true;
 }
 
@@ -564,7 +564,7 @@ fn kernel_log_end_fragment() {
 }
 
 private fn kernel_log_end_fragment_here(cpu: CpuHere) {
-    if (kernel_log_emergency[cpu_here_index(cpu)]) { return; }
+    if ((atomic_word_load(&kernel_log_emergency[cpu_here_index(cpu)]) != 0)) { return; }
     if (kernel_log_core_state[cpu].active == false) {
         kernel_log_core_state[cpu].capturing = false;
     }
@@ -1663,7 +1663,7 @@ fn kernel_log_capture_uart_byte(value: u8) -> bool !{unsafe} {
 
 private fn kernel_log_capture_here(cpu: CpuHere, value: u8, wire: bool) -> bool !{unsafe} {
     let core: {0..<KERNEL_MAX_CORES as usize} = cpu_here_index(cpu);
-    if (kernel_log_emergency[core] ||
+    if ((atomic_word_load(&kernel_log_emergency[core]) != 0) ||
         kernel_log_core_state[cpu].capturing == false) {
         return true;
     }
@@ -1673,7 +1673,7 @@ private fn kernel_log_capture_here(cpu: CpuHere, value: u8, wire: bool) -> bool 
 // Read-only per-core mode query, through the one checked selection of the
 // current core. Writes remain at the explicit fragment and emergency sites.
 private fn kernel_log_core_is_emergency() -> bool {
-    return kernel_log_emergency[kernel_log_core_here()];
+    return (atomic_word_load(&kernel_log_emergency[kernel_log_core_here()]) != 0);
 }
 
 // A retained line onto the wire, whole: one console-lock hold carries the
@@ -1847,10 +1847,10 @@ fn kernel_log_enter_emergency() {
     // one written (#638 stage 9). A stopping path that cannot mint one has
     // IRQs masked, so no task switches there.
     preempt_off (cpu) {
-        kernel_log_emergency[cpu_here_index(cpu)] = true;
+        atomic_word_store(&kernel_log_emergency[cpu_here_index(cpu)], 1);
         kernel_log_core_state[cpu].capturing = false;
     } else {
-        kernel_log_emergency[kernel_log_core_here()] = true;
+        atomic_word_store(&kernel_log_emergency[kernel_log_core_here()], 1);
     }
     // Terminal stack guards can park without entering crash_console_run.
     // Take the console at emergency priority, from whichever core this is
@@ -2926,7 +2926,7 @@ fn kernel_log_storm_write(round: usize, index: usize) -> bool !{unsafe} {
 
 private fn kernel_log_storm_write_here(cpu: CpuHere, round: usize, index: usize) -> bool !{unsafe} {
     let core: {0..<KERNEL_MAX_CORES as usize} = cpu_here_index(cpu);
-    if (kernel_log_emergency[core] || kernel_log_core_state[cpu].active) {
+    if ((atomic_word_load(&kernel_log_emergency[core]) != 0) || kernel_log_core_state[cpu].active) {
         return false;
     }
     kernel_log_core_state[cpu].capturing = true;
