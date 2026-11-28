@@ -1212,3 +1212,26 @@ For both normal targets, the primary and secondary probe frames rise from
 Disassembly confirms the cycle takes its argument locally, with no
 publication read or extra constructor call. Remeasure if the key grows,
 admission moves, or process rollback changes.
+### Standing IRQ-off records (2026-11-28)
+
+The standing sampler stores a plain record in each CPU's own element.
+The mask and restore wrappers and their DAIF timing control are the only
+entries to the two sampling hooks. Each hook uses its existing bounded
+CPU sample to obtain CpuHere. The caller check pins the three reviewed
+wrapper bodies. A source change to a wrapper needs a renewed review of
+the ordering between masking, sampling and restore. The mask's hardware
+semantics remain trusted. The stopped reporter copies individual scalar
+fields with MachineStopped before resuming the other CPUs.
+
+Both production compiler fact tables classify the record as per_cpu,
+reducing the allowance count from five to four. The machine instruction
+sequences of the five sampling helpers match the previous object on
+each target. The RPi5 stopped-copy helper grows from 128 to 192 bytes.
+
+On RPi5 the existing lock-pair fixture reported 17816, 17813, 17811 and
+17811 ticks over 4096 pairs at 54 MHz in baseline, per-CPU, per-CPU and
+baseline boot order. All four convert to about 80.5 ns per pair, below
+the existing 100 ns ceiling. The corresponding within-boot medians of
+the separate IRQ mask sample were 41.67, 41.67, 41.66 and 39.54 ns.
+This is a small boot-to-boot comparison at the maintained measurement
+points.

@@ -7,7 +7,7 @@ kernel/kernel/cpu_authority.tkb mints CpuHere, the only index a per-CPU
 store accepts. A preempt_off block mints it through the private
 preempt_off_enter(), which the compiler checks (#638). A public function
 returning CpuHere bypasses the scoped block guarantee. The approved
-exception and PMU constructors stay in the private-field module. Their
+exception, PMU, and IRQ-off constructors stay in the private-field module. Their
 callers are checked from compiled calls and values.
 Every other public return is refused. Manual authority is trusted, not a
 scoped preempt_off loan.
@@ -43,6 +43,25 @@ PMU_MINT = "pmu_sample_cpu_here"
 PMU_RULE = "pmu-sample-authority-callers"
 PMU_CALLER = ("kernel/kernel/profile_samples.tkb", "profile_sample_irq")
 PMU_HANDLER_RULE = "pmu-sample-handler-callers"
+IRQSOFF_MINT = "irqsoff_masked_cpu_here"
+IRQSOFF_FILE = "kernel/kernel/profile_session.tkb"
+POOL_LOCK_FILE = "kernel/lib/pool_lock.tkb"
+DAIF_COST = ("kernel/kernel/tcp_connection_contention_evidence.tkb", "irq_mask_cost_daif")
+IRQ_OPEN = (POOL_LOCK_FILE, "mutex_irq_save")
+IRQ_CLOSE = (POOL_LOCK_FILE, "mutex_irq_restore")
+IRQSOFF_CALLER_RULES = (
+    ("irqsoff-masked-cpu-mint", IRQSOFF_MINT,
+     {(IRQSOFF_FILE, "irqsoff_open"), (IRQSOFF_FILE, "irqsoff_close")}),
+    ("irqsoff-masked-open", "irqsoff_open", {IRQ_OPEN, DAIF_COST}),
+    ("irqsoff-masked-close", "irqsoff_close", {IRQ_CLOSE, DAIF_COST}),
+)
+# These are the compiled source bodies reviewed for mask-before-open and
+# close-before-restore. The call set alone cannot distinguish a reorder.
+IRQSOFF_MASKED_BODIES = {
+    IRQ_OPEN: "53ff7a2f8562aa5cf1ea2f123298b233",
+    IRQ_CLOSE: "ac732a715b598210fb0eedb16fa81b56",
+    DAIF_COST: "0535ded1896b744f4f3b3488338298fa",
+}
 PMU_HANDLER_CALLERS = {
     (f"kernel/platform/{platform}/irq_source.tkb", "irq_pmu_clear")
     for platform in ("qemu", "rpi5")
@@ -59,7 +78,7 @@ def problems(rows):
             if row["file"] == MINT_FILE:
                 mints += 1
             continue
-        if row['file'] == MINT_FILE and row['name'] in (EXCEPTION_MINT, PMU_MINT):
+        if row['file'] == MINT_FILE and row['name'] in (EXCEPTION_MINT, PMU_MINT, IRQSOFF_MINT):
             continue
         found.append(f"{row['file']}:{row['line']}: {row['name']} is a public "
                      f"function returning {AUTHORITY}, a CPU-authority mint "
@@ -68,6 +87,14 @@ def problems(rows):
         found.append(f"no private {AUTHORITY} mint in {MINT_FILE}: the check "
                      "would hold nothing (was the authority or its file renamed?)")
     return found
+
+
+def irqsoff_body_problems(rows):
+    observed = {(row["file"], row["name"]): row["body_hash"] for row in rows
+                if (row["file"], row["name"]) in IRQSOFF_MASKED_BODIES}
+    return [f"{file}:{name}: IRQ-off mask/hook ordering needs review"
+            for (file, name), digest in IRQSOFF_MASKED_BODIES.items()
+            if observed.get((file, name)) != digest]
 
 
 def main(argv):
@@ -106,7 +133,22 @@ def main(argv):
             continue
         found.extend(allowed_callers.problems_in(rule, rows))
         found.extend(allowed_callers.controls_fail(rule, rows))
-    for mint in (EXCEPTION_MINT, PMU_MINT):
+    irqsoff = [row for row in rows if row['file'] == MINT_FILE and row['name'] == IRQSOFF_MINT]
+    if len(irqsoff) != 1 or irqsoff[0]['returns'] != AUTHORITY:
+        found.append('the exact IRQ-off CPU authority constructor must exist')
+    for name, helper, callers in IRQSOFF_CALLER_RULES:
+        rule = rules.get(name)
+        if rule is None or rule['helper'] != helper or rule['allowed'] != callers:
+            found.append(f'{helper} must have its exact IRQ-off caller rule')
+            continue
+        found.extend(allowed_callers.problems_in(rule, rows))
+        found.extend(allowed_callers.controls_fail(rule, rows))
+    found.extend(irqsoff_body_problems(rows))
+    changed = [dict(row, body_hash="changed") if (row["file"], row["name"]) == IRQ_CLOSE
+               else row for row in rows]
+    if not irqsoff_body_problems(changed):
+        found.append("a changed IRQ mask/restore body was accepted")
+    for mint in (EXCEPTION_MINT, PMU_MINT, IRQSOFF_MINT):
         foreign = dict(planted, name=mint)
         if not problems(rows + [foreign]):
             found.append(f'a planted {mint} constructor in another file was accepted')
@@ -115,7 +157,7 @@ def main(argv):
             print(f"ERROR cpu-authority-mints: {line}")
         return 1
     report_pass("cpu-authority-mints",
-                f"{len(rows)} functions admit only the reviewed exception and PMU mints "
+                f"{len(rows)} functions admit only the reviewed exception, PMU, and IRQ-off mints "
                 "beside region entry; foreign calls, function values and public "
                 "counterfeit mints are refused", functions=len(rows), exception_mints=len(exception))
     return 0

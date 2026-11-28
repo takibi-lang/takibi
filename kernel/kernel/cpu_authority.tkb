@@ -111,6 +111,13 @@ inline fn pmu_sample_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere
     return cpu;
 }
 
+// The standing IRQ-off hooks run between a reviewed mask and restore.
+// Reuse the same refined CPU sample as the profiling path.
+inline fn irqsoff_masked_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere {
+    let mut cpu: CpuHere = { index };
+    return cpu;
+}
+
 // The runtime checks of the preempt count: that every region entry finds
 // TPIDR_EL1 naming the CPU cpu_id() names, that no exit lowers a count of
 // zero, and that a blocking point is reached at count zero. The compiler

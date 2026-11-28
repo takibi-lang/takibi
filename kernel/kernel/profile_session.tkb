@@ -56,6 +56,7 @@
 //   time. QEMU proves collection and symbolization; RPi5 gives profiles.
 // - A core that was not online at start has no buffer and never arms.
 
+use "kernel/kernel/cpu_authority.tkb";
 use "kernel/arch/arm64/kernel/pmu_extern.tkb";
 use "kernel/arch/arm64/kernel/caller_frame_extern.tkb";
 use "kernel/arch/arm64/kernel/timer.tkb";
@@ -560,7 +561,7 @@ struct IrqsoffClass {
     sites: [usize; IRQSOFF_DEPTH];
 }
 
-struct IrqsoffStanding {
+struct per_cpu IrqsoffStanding {
     // Counter value at the open, 0 when no span is open.
     opened: usize;
     longest: usize;
@@ -590,7 +591,7 @@ variant IrqsoffSink { Open; LongestTo; Standing; }
 // aligned, strictly above the previous one, and read only through
 // frame_current_stack_word, which reads nothing outside the caller's own
 // process kernel stack.
-private fn irqsoff_walk(cpu: {0..<KERNEL_MAX_CORES as usize}, target: IrqsoffSink,
+private fn irqsoff_walk(cpu: CpuHere, target: IrqsoffSink,
                         fp_in: usize, sp: usize)
         !{unsafe} {
     let mut fp: usize = fp_in;
@@ -625,13 +626,13 @@ private fn irqsoff_walk(cpu: {0..<KERNEL_MAX_CORES as usize}, target: IrqsoffSin
     }
 }
 
-private fn irqsoff_site_store(cpu: {0..<KERNEL_MAX_CORES as usize}, target: IrqsoffSink,
+private fn irqsoff_site_store(cpu: CpuHere, target: IrqsoffSink,
                               index: usize, pc: usize) {
     if (index >= IRQSOFF_DEPTH) { return; }
     let slot: {0..<IRQSOFF_DEPTH as usize} = index;
     match target {
-        IrqsoffSink::Open => { atomic_word_store(&irqsoff_core[cpu].open_pcs[slot], pc); }
-        IrqsoffSink::LongestTo => { atomic_word_store(&irqsoff_core[cpu].longest_to[slot], pc); }
+        IrqsoffSink::Open => { atomic_word_store(&irqsoff_core[cpu_here_index(cpu)].open_pcs[slot], pc); }
+        IrqsoffSink::LongestTo => { atomic_word_store(&irqsoff_core[cpu_here_index(cpu)].longest_to[slot], pc); }
         IrqsoffSink::Standing => { irqsoff_standing[cpu].scratch[slot] = pc; }
     }
 }
@@ -648,13 +649,14 @@ fn irqsoff_open() !{unsafe} {
     if (profiling == false && standing == false) { return; }
     let raw_cpu: usize = cpu_id();
     if (raw_cpu >= KERNEL_MAX_CORES) { return; }
-    let cpu: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
+    let checked: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
+    let mut cpu: CpuHere = irqsoff_masked_cpu_here(checked);
     if (profiling) {
         irqsoff_walk(cpu, IrqsoffSink::Open, caller_frame_address(),
                      caller_stack_address());
     }
     let now: usize = mrs_cntpct_el0();
-    if (profiling) { atomic_word_store(&irqsoff_core[cpu].opened, now); }
+    if (profiling) { atomic_word_store(&irqsoff_core[cpu_here_index(cpu)].opened, now); }
     if (standing) { irqsoff_standing[cpu].opened = now; }
 }
 
@@ -666,7 +668,8 @@ fn irqsoff_close() !{unsafe} {
     if (profiling == false && standing == false) { return; }
     let raw_cpu: usize = cpu_id();
     if (raw_cpu >= KERNEL_MAX_CORES) { return; }
-    let cpu: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
+    let checked: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
+    let mut cpu: CpuHere = irqsoff_masked_cpu_here(checked);
     let now: usize = mrs_cntpct_el0();
     if (standing) {
         if (irqsoff_standing_close(cpu, now)) {
@@ -676,24 +679,24 @@ fn irqsoff_close() !{unsafe} {
         }
     }
     if (profiling == false) { return; }
-    let opened: usize = atomic_word_load(&irqsoff_core[cpu].opened);
+    let opened: usize = atomic_word_load(&irqsoff_core[cpu_here_index(cpu)].opened);
     if (opened == 0) { return; }
-    atomic_word_store(&irqsoff_core[cpu].opened, 0);
-    if (now >= opened && now - opened > atomic_word_load(&irqsoff_core[cpu].longest)) {
-        atomic_word_fetch_add(&irqsoff_core[cpu].version, 1);
-        atomic_word_store(&irqsoff_core[cpu].longest, now - opened);
+    atomic_word_store(&irqsoff_core[cpu_here_index(cpu)].opened, 0);
+    if (now >= opened && now - opened > atomic_word_load(&irqsoff_core[cpu_here_index(cpu)].longest)) {
+        atomic_word_fetch_add(&irqsoff_core[cpu_here_index(cpu)].version, 1);
+        atomic_word_store(&irqsoff_core[cpu_here_index(cpu)].longest, now - opened);
         for slot: usize in 0..<IRQSOFF_DEPTH {
-            atomic_word_store(&irqsoff_core[cpu].longest_from[slot], atomic_word_load(&irqsoff_core[cpu].open_pcs[slot]));
+            atomic_word_store(&irqsoff_core[cpu_here_index(cpu)].longest_from[slot], atomic_word_load(&irqsoff_core[cpu_here_index(cpu)].open_pcs[slot]));
         }
         irqsoff_walk(cpu, IrqsoffSink::LongestTo, caller_frame_address(),
                      caller_stack_address());
-        atomic_word_fetch_add(&irqsoff_core[cpu].version, 1);
+        atomic_word_fetch_add(&irqsoff_core[cpu_here_index(cpu)].version, 1);
     }
 }
 
 // Ends this core's standing span; true when it beats the class table's
 // floor, so the caller walks the closing chain and records it.
-private fn irqsoff_standing_close(cpu: {0..<KERNEL_MAX_CORES as usize},
+private fn irqsoff_standing_close(cpu: CpuHere,
                                   now: usize) -> bool {
     let opened: usize = irqsoff_standing[cpu].opened;
     if (opened == 0) { return false; }
@@ -711,7 +714,7 @@ private fn irqsoff_standing_close(cpu: {0..<KERNEL_MAX_CORES as usize},
 // Raise the matching class to the pending span, or replace the smallest
 // class with it, then recompute the floor. An empty class has ticks 0, so
 // it is the smallest until the table is full.
-private fn irqsoff_standing_record(cpu: {0..<KERNEL_MAX_CORES as usize}) {
+private fn irqsoff_standing_record(cpu: CpuHere) {
     let span: usize = irqsoff_standing[cpu].pending;
     let mut smallest: {0..<IRQSOFF_CLASS_SLOTS as usize} = 0;
     let mut matched: bool = false;
@@ -768,9 +771,14 @@ private inline fn irqsoff_standing_copy(
         stopped: borrow MachineStopped[&kernel_world_stop],
         snapshot: borrow &mut IrqsoffStandingSnapshot) {
     for cpu: usize in 0..<KERNEL_MAX_CORES {
-        snapshot.records[cpu].longest = irqsoff_standing[cpu].longest;
+        snapshot.records[cpu].longest = stopped_read(stopped, irqsoff_standing[cpu].longest);
         for slot: usize in 0..<IRQSOFF_CLASS_SLOTS {
-            snapshot.records[cpu].classes[slot] = irqsoff_standing[cpu].classes[slot];
+            snapshot.records[cpu].classes[slot].ticks =
+                stopped_read(stopped, irqsoff_standing[cpu].classes[slot].ticks);
+            for site: usize in 0..<IRQSOFF_DEPTH {
+                snapshot.records[cpu].classes[slot].sites[site] =
+                    stopped_read(stopped, irqsoff_standing[cpu].classes[slot].sites[site]);
+            }
         }
     }
 }
