@@ -1,13 +1,25 @@
-// xHCI's one remaining raw step, so that usb_xhci.tkb itself holds no raw
-// site (GitHub issues #623, #720). This file is a raw mint file
-// (kernel/RAW_MINT_FILES) for exactly this function. The bus address of an
-// xHCI span is minted in kernel/drivers/dma_address.tkb
-// (rp1_span_bus_address, #1162), with every other device-visible address.
+// Fixed device-context base address array for the xHCI controller.
+// CPU stores require the block-device guard. The controller reads the
+// table through its fixed bus mapping after cache writeback. This file
+// confines the address conversion and cache operation to that table.
 
-// The DCBAA's writeback before the controller reads it (GitHub issue #994).
-// A raw-pointer cache clean is a counted raw site; the DCBAA stays outside
-// the ownership model until sub-region authority (#720), so its clean is
-// trusted here, over the whole table.
-fn xhci_dcbaa_clean() !{unsafe} {
-    dma_prepare_tx(xhci_dcbaa as *u8, sizeof([u32; 65 * 2]));
+struct XhciDcbaa {
+    private words: [u32; 65 * 2] guarded_by(block_device_lock);
+}
+
+private let mut xhci_dcbaa: XhciDcbaa align(64);
+
+// The device reads the offset-zero table after writeback. Both operations
+// need the same guard as the CPU stores. Keep the raw conversion here.
+fn xhci_dcbaa_cpu_address(guard: borrow BlockDeviceGuard[&block_device_lock]) -> usize !{unsafe} {
+    static_assert(offsetof(XhciDcbaa, words) == 0, "DCBAA words start at the device address");
+    static_assert(sizeof(XhciDcbaa) == 65 * 2 * 4, "DCBAA retains its device extent");
+    return &xhci_dcbaa as usize;
+}
+
+fn xhci_dcbaa_store(guard: borrow BlockDeviceGuard[&block_device_lock],
+        low: {0..<130 as usize}, high: {0..<130 as usize}, address: usize) !{unsafe} {
+    guarded_ref(guard, xhci_dcbaa.words)[low] = (address & 0xFFFFFFFF) as u32;
+    guarded_ref(guard, xhci_dcbaa.words)[high] = ((address >> 32) & 0xFFFFFFFF) as u32;
+    unsafe { dma_prepare_tx(&xhci_dcbaa as *u8, sizeof(XhciDcbaa)); }
 }

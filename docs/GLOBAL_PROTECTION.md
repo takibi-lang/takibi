@@ -964,6 +964,16 @@ or integer escapes are rejected by the source policy; the language's
 general guarded_ref address rejection remains unchanged. The network queue has its own guarded CPU-access boundary while retaining
 its indexed linear capability and device ownership protocol.
 
+### xHCI device-context address table
+
+CPU writes to the xHCI device-context base address array require a borrowed
+`BlockDeviceGuard`. The private table stays 64-byte aligned, and compile-time
+layout assertions keep the 520-byte payload at offset zero. The two approved
+callers write the address words and clean the table before programming
+DCBAAP or submitting an Address Device command. The platform DMA arena
+check verifies that the fixed symbol lies in the controller's inbound window.
+The controller's reads remain governed by the device protocol.
+
 ### Virtio block queue milestone space review (2026-11-09)
 
 Compared with the archived published 766d9e8a production ELFs, the block

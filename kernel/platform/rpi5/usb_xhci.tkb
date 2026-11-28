@@ -108,7 +108,6 @@ struct Trb {
     dw3: u32;
 }
 
-let mut xhci_dcbaa: [u32; 65 * 2] align(64);
 // The four producer rings (Command, EP0, bulk IN/OUT) are owners of the
 // XhciRing device protocol in usb_xhci_rings.tkb (GitHub issue #720).
 
@@ -978,11 +977,9 @@ fn xhci_setup_rings_and_start(guard: borrow BlockDeviceGuard[&block_device_lock]
     let scratchpad_array_dma: usize = tables.scratch_array;
     let erst_dma: usize = tables.erst;
 
-    let dcbaa_base: usize = (xhci_dcbaa as *u8) as usize;
+    let dcbaa_base: usize = xhci_dcbaa_cpu_address(guard);
     let dcbaa_dma: usize = dcbaa_base + boot_once_get(&rp1_dma_pci_offset);
-    xhci_dcbaa[0] = (scratchpad_array_dma & 0xFFFFFFFF) as u32;
-    xhci_dcbaa[1] = ((scratchpad_array_dma >> 32) & 0xFFFFFFFF) as u32;
-    xhci_dcbaa_clean();
+    xhci_dcbaa_store(guard, 0, 1, scratchpad_array_dma);
 
     let mut cmd_ring_dma: usize = 0;
     match xhci_ring_dma(XHCI_RING_CMD) {
@@ -1083,9 +1080,7 @@ private fn xhci_dcbaa_publish(guard: borrow BlockDeviceGuard[&block_device_lock]
     let index: {1..<65 as usize} = slot;
     let low: {0..<130 as usize} = index * 2;
     let high: {0..<130 as usize} = index * 2 + 1;
-    xhci_dcbaa[low] = (address & 0xFFFFFFFF) as u32;
-    xhci_dcbaa[high] = ((address >> 32) & 0xFFFFFFFF) as u32;
-    xhci_dcbaa_clean();
+    xhci_dcbaa_store(guard, low, high, address);
     return view XhciDcbaaPublished[s, g];
 }
 
