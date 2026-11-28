@@ -66,6 +66,7 @@ MASKED_TAKE_RE = re.compile(r"\b(mutex_irq_save|mutex_acquire|region_pool_lock_s
 # The IRQ level (#966, #1072): the one place the band boundary is named.
 # Unmasked locks rank below it, masking locks at or above it.
 IRQ_LEVEL_RANK = 40
+BRACE_RE = re.compile(r"[{}]")
 # GitHub issue #1350: the short-hold unmasked pair and the count it must hold.
 RAISED_TAKE_RE = re.compile(r"\b(region_pool_lock|guarded_field_take)\s*\(")
 RAISED_GIVE_RE = re.compile(r"\b(region_pool_unlock|guarded_field_give)\s*\(")
@@ -128,15 +129,16 @@ def functions(text: str):
             continue
         header = text[match.start():body]
         depth = 0
-        for index in range(body, len(text)):
-            ch = text[index]
-            if ch == "{":
+        end = len(text)
+        for brace in BRACE_RE.finditer(text, body):
+            if brace.group() == "{":
                 depth += 1
-            elif ch == "}":
+            else:
                 depth -= 1
                 if depth == 0:
+                    end = brace.end()
                     break
-        yield match.group(1), header, text[body:index + 1]
+        yield match.group(1), header, text[body:end]
 
 
 @per_file
