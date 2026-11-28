@@ -755,31 +755,72 @@ fn irqsoff_standing_pause(paused: bool) {
     else { atomic_word_store(&irqsoff_standing_paused, 0); }
 }
 
-// The boot report: stop the sampler for good, then one RECORDED line per
-// core that measured a span and one per recorded class. A core still
-// inside its close when the stop lands may update its table while it is
-// printed; the numbers are observations, judged by no lane.
-fn irqsoff_standing_log() !{unsafe} {
-    atomic_word_store(&irqsoff_standing_stopped, 1);
+struct IrqsoffStandingReport {
+    longest: usize;
+    classes: [IrqsoffClass; IRQSOFF_CLASS_SLOTS];
+}
+
+const IRQSOFF_REPORT_STOP_SPINS: usize = 10000000;
+
+struct IrqsoffStandingSnapshot { records: [IrqsoffStandingReport; KERNEL_MAX_CORES]; }
+
+private inline fn irqsoff_standing_copy(
+        stopped: borrow MachineStopped[&kernel_world_stop],
+        snapshot: borrow &mut IrqsoffStandingSnapshot) {
     for cpu: usize in 0..<KERNEL_MAX_CORES {
-        if (irqsoff_standing[cpu].longest != 0) {
+        snapshot.records[cpu].longest = irqsoff_standing[cpu].longest;
+        for slot: usize in 0..<IRQSOFF_CLASS_SLOTS {
+            snapshot.records[cpu].classes[slot] = irqsoff_standing[cpu].classes[slot];
+        }
+    }
+}
+
+// The ordinary stop acknowledges only after a peer has finished its
+// IRQ-masked writer. Never read or format the table on a partial stop.
+fn irqsoff_standing_log() !{unsafe, acquires_lock_10_world_stop} {
+    atomic_word_store(&irqsoff_standing_stopped, 1);
+    let mut empty_class: IrqsoffClass = { 0, { 0, 0, 0 } };
+    let mut empty_report: IrqsoffStandingReport = {
+        0, { empty_class, empty_class, empty_class, empty_class,
+             empty_class, empty_class, empty_class, empty_class }
+    };
+    let mut snapshot: IrqsoffStandingSnapshot = {{
+        empty_report, empty_report, empty_report, empty_report
+    }};
+    match world_stop_machine_begin(IRQSOFF_REPORT_STOP_SPINS) {
+        MachineStopResult::Busy => {
+            kernel_boot_log("RECORDED irqsoff unavailable: stop busy\n");
+            return;
+        }
+        MachineStopResult::Partial(partial) => {
+            machine_stop_partial_release(partial, &kernel_world_stop);
+            kernel_boot_log("RECORDED irqsoff unavailable: stop partial\n");
+            return;
+        }
+        MachineStopResult::Complete(stopped) => {
+            irqsoff_standing_copy(stopped, &snapshot);
+            machine_stop_release(stopped, &kernel_world_stop);
+        }
+    }
+    for cpu: usize in 0..<KERNEL_MAX_CORES {
+        if (snapshot.records[cpu].longest != 0) {
             kernel_boot_log("RECORDED irqsoff: cpu=");
             uart_put_udec(cpu);
             kernel_boot_log(" longest=");
-            uart_put_udec(irqsoff_standing[cpu].longest);
+            uart_put_udec(snapshot.records[cpu].longest);
             kernel_boot_log(" freq=");
             uart_put_udec(read_cntfrq() as usize);
             kernel_boot_log("\n");
             for slot: usize in 0..<IRQSOFF_CLASS_SLOTS {
-                if (irqsoff_standing[cpu].classes[slot].ticks != 0) {
+                if (snapshot.records[cpu].classes[slot].ticks != 0) {
                     kernel_boot_log("RECORDED irqsoff class: cpu=");
                     uart_put_udec(cpu);
                     kernel_boot_log(" ticks=");
-                    uart_put_udec(irqsoff_standing[cpu].classes[slot].ticks);
+                    uart_put_udec(snapshot.records[cpu].classes[slot].ticks);
                     kernel_boot_log(" to");
                     for site: usize in 0..<IRQSOFF_DEPTH {
                         kernel_boot_log(" ");
-                        uart_put_hex(irqsoff_standing[cpu].classes[slot].sites[site]);
+                        uart_put_hex(snapshot.records[cpu].classes[slot].sites[site]);
                     }
                     kernel_boot_log("\n");
                 }
