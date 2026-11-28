@@ -54,3 +54,9 @@ ProfileTimelineCore	stored	cpu	5	profile_timeline_core_reset,profile_timeline_in
 ProfileSampleCore	lost	cpu	3	profile_sample_core_reset,profile_sample_store	profile_sample_report,profile_sample_store	-	CPU-local PMU interval evidence; the IRQ writer uses current CPU authority and complete-stop access resets or reports the selected CPU buffer
 ProfileSampleCore	samples	cpu	2	profile_sample_store	profile_sample_report	-	CPU-local PMU interval evidence; the IRQ writer uses current CPU authority and complete-stop access resets or reports the selected CPU buffer
 ProfileSampleCore	stored	cpu	3	profile_sample_core_reset,profile_sample_store	profile_sample_report,profile_sample_store	-	CPU-local PMU interval evidence; the IRQ writer uses current CPU authority and complete-stop access resets or reports the selected CPU buffer
+IrqsoffStanding	classes	cpu	2	irqsoff_standing_record	irqsoff_standing_copy,irqsoff_standing_record	-	Classes aggregate CPU-local masks; the boot reporter copies them only while the machine is stopped.
+IrqsoffStanding	floor	cpu	2	irqsoff_standing_record	irqsoff_standing_close	-	Cutoff of this CPU's local class table, recomputed under the same IRQ mask.
+IrqsoffStanding	longest	cpu	2	irqsoff_standing_close	irqsoff_standing_close,irqsoff_standing_copy	-	Longest span stays with its CPU; the boot report copies it under a complete machine stop.
+IrqsoffStanding	opened	cpu	2	irqsoff_open,irqsoff_standing_close	irqsoff_standing_close	-	The start tick belongs to the CPU that masked IRQs; only its matching restore closes the span.
+IrqsoffStanding	pending	cpu	2	irqsoff_standing_close	irqsoff_standing_record	-	One locally masked close supplies ticks to the recorder on the same CPU.
+IrqsoffStanding	scratch	cpu	2	irqsoff_site_store	irqsoff_standing_record	-	The frame walk and class update run before restoring IRQs on this CPU.
