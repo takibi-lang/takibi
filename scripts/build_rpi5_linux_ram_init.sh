@@ -45,5 +45,8 @@ install -m 755 "$work/busybox.static" "$root/bin/busybox"
 ln -s busybox "$root/bin/sh"
 install -m 755 "$script_dir/rpi5_linux_ram_init.sh" "$root/init"
 ln -s /init "$root/bin/usb-root"
-(cd "$root" && find . -print0 | sort -z | cpio --null -o -H newc -R 0:0 --quiet) >"$work/initramfs.cpio"
+# Match the fixed epoch used to build the ext2 fixture.
+find "$root" -exec touch -h -d @1700000000 {} +
+(cd "$root" && find . -print0 | sort -z |
+    cpio --null -o -H newc -R 0:0 --reproducible --quiet) >"$work/initramfs.cpio"
 install -m 644 "$work/initramfs.cpio" "$output"
