@@ -555,6 +555,16 @@ successful read's returned extent stay caller-owned. A failed store
 can leave earlier bytes visible. The terminal views check settings
 and input behavior without inspecting every raw output byte.
 
+For a requested old-stack result, `sigaltstack` clears its checked
+24-byte destination and writes the stack address at offset 0, the
+32-bit flags at 8, and the stack size at 16. On success, offsets 12
+through 15 are therefore zero. The shared query fixture compares the
+three defined fields and masks off those four padding bytes, so the
+padding conclusion comes from the store sequence. The separate
+alternate-stack signal-frame check covers `uc_stack` padding in the
+delivered frame. A failed old-stack write can follow a successful
+installation of the new stack.
+
 The shared `getitimer` and `setitimer` output helper checks a
 32-byte span and writes four eight-byte interval and remaining-time
 fields. A write fault can leave earlier fields visible. The ordinary
