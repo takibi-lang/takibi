@@ -166,6 +166,7 @@ and external stores have separate boundaries below.
 | prlimit64 | Two checked 8-byte stores initialize the full 16-byte output in the borrowed scratch slot before `copy_to_user`. The initial successful RLIMIT_NOFILE read checks both words and adjacent sentinels | Physical slot exclusion, destination faults and output cases beyond the initial successful read |
 | procfs executable link | The path snapshot initializes all 256 scratch bytes before resolving the path. The current-process record then supplies the executable prefix, which is clipped to the caller's capacity before `copy_to_user` | The process record's executable-name publication and length must agree; the destination mapping and partial-buffer semantics remain outside the initialization check |
 | uname | The syscall clears its borrowed scratch buffer, writes six fixed-width fields and passes the first 390 bytes to `copy_to_user`. The successful peer TTY fixture checks all six field tails and adjacent sentinels | Physical slot exclusion, other field values and faulting destinations |
+| UART reads | A run-guarded pop returns a scalar byte and a delimiter flag. The syscall checks pending input under the same guard before exporting the scalar. The byte and mark arrays are part of the zeroed terminal BSS frames in both links | Queue cursor and canonical-mode publication must ensure the selected byte represents current input. The scalar type and BSS zeroing establish no ring freshness claim |
 | user_write_byte/u16/u32/u64 and user_zero_fill | Typed scalar inputs or constant zero; range/COW checks and access windows | All callers and all padding/holes of user ABI records; untouched user bytes are not kernel disclosure |
 | Fresh user pages, including exec/stack and COW copies | [User page publication](PAGE_PUBLICATION.md) checks full initialization of the incoming `PageOwner` at `address_space_map_page` | Allocator and frame identity, COW source lifetime, descriptor visibility and TLB ordering |
 | Signal frames on the ordinary or alternate user stack | `signal_handler_enter` uses the common `syscall_signal_frame_write` to clear the checked 4688-byte user span and store the ABI fields before installing the handler's SP and PC. Successful ordinary and alternate-stack fixtures check the 3560-byte reserved suffix and `uc_stack` padding. The ordinary fixture also checks the FPSIMD terminator | Unsuccessful writes are outside these fixtures; destination mapping, COW and the user access window remain premises |
@@ -260,6 +261,15 @@ address after ownership was transferred. These are the points that
 must establish that the typed frame and mapped physical page coincide.
 A successful slice check uses that correspondence; it does not
 establish exclusivity of the initial raw ranges or of a re-mint.
+
+The UART producer writes the byte, mark and column at the chosen head
+before advancing it. The consumer reads the byte and mark at the tail
+and suppresses EOF marks rather than exporting a byte. The ring's
+ready-state and wraparound invariants govern which slot is current.
+The linked QEMU and RPi5 images both put the three terminal frames in
+BSS. Boot zeroing and a typed scalar output avoid an aggregate
+uninitialized-byte copy; the guarded ring protocol supplies the
+meaning of the byte.
 
 The full Pipe read/consume proof is deferred. A first-span fault must
 consume nothing, and a second-span fault after wraparound must consume
