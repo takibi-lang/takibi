@@ -451,6 +451,15 @@ at the same QEMU call site is rejected by the compiler. This checks
 the authority at entry. Allocation, per-page update and failed-mapping
 rollback keep their existing order.
 
+Signal-frame stack growth enters the translation-fault code with the
+live current-process witness. The explicit-root entry is file-private
+and its checked caller list covers the current fault paths and the
+clone-growth probe. Both target builds accept the production call, and
+the QEMU compiler rejects replacing the witness with a bare root. The
+translation-only wrapper is inlined. Both production ELFs are
+byte-identical to the preceding MAP_SHARED revision, including the
+IRQ-masked growth call sequence.
+
 PID 1's resident-page accounting borrows its live
 `ProcessCurrent[process, ProcessState::Running]` and resolves the root
 within the walk. The compiled controls accept the call with a live

@@ -2,11 +2,11 @@
   "date": "2026-11-29",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "447d140559f8aac930bea277dba69fca88e4bcda39d25feaf8f9db9ec101e93a",
-  "workload": "Normal QEMU and RPi5 production links with live current-process authority for fresh MAP_SHARED leaf updates.",
+  "source_sha256": "4eba659e3afc23fa6b70ce7c5d7e2f3852cea4f9856bda9a0118d9d0ac948c65",
+  "workload": "Normal QEMU and RPi5 production links with current-process authority for fresh MAP_SHARED leaf updates and signal-frame stack growth.",
   "evidence": [
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "Against 6c1bb7c0a, linked text decreases by 112 bytes on QEMU and 96 bytes on RPi5. Data, BSS and usable RAM start are unchanged. The root lookup runs once per mapping span, with the same per-page writes and failure order.",
-  "next_trigger": "Repeat when the shared mapping changes its ownership, backing storage or page-table update path."
+  "assessment": "Against 6c1bb7c0a, linked text decreases by 112 bytes on QEMU and 96 bytes on RPi5. Data, BSS and usable RAM start are unchanged. Both ELFs match 66af48c3c byte for byte, including the IRQ-masked signal-frame growth call sequence.",
+  "next_trigger": "Repeat when shared mapping or signal-frame growth changes its ownership, backing storage or page-table update path."
 }
