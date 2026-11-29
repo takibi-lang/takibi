@@ -238,6 +238,14 @@ reservation. Receives that cannot retain a buffer use the checked
 pooled-frame path. The driver completion and cache transition remain
 trusted premises for the initialized view.
 
+QEMU reached the retained read body under a debugger, and the ordinary
+network test passed the close with unread data. The bounded boot's 22
+pool rows matched the prior build. Both targets kept 192-byte connections
+and 1528-byte frames. The retained packet value is 6 bytes, and the
+driver handoff occupies 56 bytes. Linked text grew by 3648 bytes on QEMU
+and 2536 bytes on RPi5. Linked data grew by 8 bytes on each. BSS totals
+and usable RAM boundaries were unchanged.
+
 The ordinary COW write path carries the running process authority through
 to the resolver. On the COW slow path, the resolver checks the active root
 against the saved root slot, backing address and backing generation. The
