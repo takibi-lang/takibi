@@ -2,12 +2,11 @@
   "date": "2026-11-29",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "c18bd9f1311cd20c4d5eb0d5d530702f2561053ba4443455eaac94cc98af2a78",
-  "workload": "Linked QEMU and RPi5 production kernels with caller-owned CPU authority and the early synthetic root release.",
+  "source_sha256": "bdbcb69164c0056f44c6116433c63e38a82038b152534712ed443731a8c9e2f3",
+  "workload": "QEMU and RPi5 production links with stopped crash-address translation.",
   "evidence": [
-    "kernel/CONCURRENCY.md",
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "Against 8ddde1b85, linked text grows by 100 bytes on QEMU and 84 bytes on RPi5. Data, BSS and usable RAM start are unchanged. The task-start body has no MPIDR_EL1 read, and the synthetic root path preserves its allocation and free order.",
-  "next_trigger": "Repeat after changes to task-start or stack-arrival CPU authority, root retirement, or the preemption switch path."
+  "assessment": "Against 8e5d07b13, stopped translation adds 184 bytes of linked text on QEMU and 200 bytes on RPi5. Data, BSS and usable RAM start are unchanged. The translation reads under the existing complete stop and allocates no storage.",
+  "next_trigger": "Repeat when crash translation changes its backing lookup, result representation or retained capture layout."
 }
