@@ -281,7 +281,11 @@ Process allocation rollback releases the root and backing through the
 same root derived from the unpublished record's owner. The compiler
 caller policy admits this entry only from the allocation routine.
 The owner supplies record identity, and the allocation sequence supplies
-the premise that the record is unpublished.
+the premise that the record is unpublished. The QEMU image-record and
+FD-context refusal lanes both recover every live record and page after
+root creation. Against 076bf40ab, linked text changes by +32 bytes on
+QEMU and -32 bytes on RPi5. Data, BSS and usable RAM start stay fixed on
+both targets.
 
 The root-only user span walker is private. The compiler checks its
 resolved callers against the two live-process range constructors and
