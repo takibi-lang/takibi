@@ -443,6 +443,14 @@ publication and old-reference release use the same order. Against
 fa9e3c33d, linked text is unchanged on QEMU and grows by 32 bytes on
 RPi5. Linked data, BSS and usable RAM start are unchanged.
 
+The fresh anonymous `MAP_SHARED` path also retains the live current
+process at the leaf-update entry. The address-space code checks the
+span, resolves the root once and walks its existing writable PTEs.
+Both production builds accept the real call. Substituting a bare root
+at the same QEMU call site is rejected by the compiler. This checks
+the authority at entry. Allocation, per-page update and failed-mapping
+rollback keep their existing order.
+
 PID 1's resident-page accounting borrows its live
 `ProcessCurrent[process, ProcessState::Running]` and resolves the root
 within the walk. The compiled controls accept the call with a live
