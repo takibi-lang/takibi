@@ -2,11 +2,11 @@
   "date": "2026-11-29",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "bdbcb69164c0056f44c6116433c63e38a82038b152534712ed443731a8c9e2f3",
-  "workload": "QEMU and RPi5 production links with stopped crash-address translation.",
+  "source_sha256": "72974b4dab29402e2ffd5d21a62d868eb30822e70784a0943999446b7f9a53f0",
+  "workload": "Normal QEMU and RPi5 production links with stopped crash translation and current-process mprotect authority.",
   "evidence": [
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "Against 8e5d07b13, stopped translation adds 184 bytes of linked text on QEMU and 200 bytes on RPi5. Data, BSS and usable RAM start are unchanged. The translation reads under the existing complete stop and allocates no storage.",
-  "next_trigger": "Repeat when crash translation changes its backing lookup, result representation or retained capture layout."
+  "assessment": "Against 8e5d07b13, the combined change adds 188 linked text bytes on QEMU and 204 on RPi5. Linked data, BSS and usable RAM start are unchanged. Crash translation allocates no storage and the mprotect wrappers preserve allocation order.",
+  "next_trigger": "Repeat when the crash backing lookup, retained diagnostic representation or mprotect root interface changes."
 }
