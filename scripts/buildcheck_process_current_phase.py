@@ -262,6 +262,15 @@ private fn root_current_commit_control(
 }
 """, False, "must-use result of 'process_image_commit_current_activation' must be handled"),
     ])
+    for phase in ('Constructing', 'Running'):
+        cases.append((f'clone parent lookup with {phase} current', f'''
+private fn clone_parent_phase_control(
+        current: borrow ProcessCurrent[process, ProcessState::{phase}],
+        span: borrow PreemptOff[0]) -> ProcessCloneParentRoot !{{unsafe}} {{
+    return kernel_process_clone_parent_root(current, span);
+}}
+''', phase == 'Constructing', 'static value mismatch'))
+
     for before, after, accepts in [
             ("", "process_current_end(current);", True),
             ("process_current_end(current);", "", False)]:

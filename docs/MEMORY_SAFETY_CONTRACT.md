@@ -271,6 +271,14 @@ within the walk. The compiled controls accept the call with a live
 witness and reject it after consumption. This proves the entry condition
 for that walk. A copied root value still has its own lifetime limitations.
 
+The fork walk derives its source from the constructing child's parent
+handle. It validates that handle and resolves the parent root under the
+run lock. The walk itself holds the existing preemption span and runs
+outside the lock. The parent stack stays on the cloning core, and the
+bounded `StackOwnership.CloneParentExclusive` invariant checks that no
+peer can run or reserve that parent during construction. The model does
+not represent page-table entries or descriptor ordering.
+
 Stopped crash translation borrows `MachineStopped` and checks backing and
 table addresses before reading. The `WorldStop.NoUnstoppedRead` invariant
 checks stop admission in the bounded model. Actual peer quiescence and the
