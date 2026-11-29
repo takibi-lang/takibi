@@ -144,10 +144,15 @@ was still open. The later RX contracts are described below.
 
 ## User-visible byte paths: initial coverage inventory
 
-The initial source audit found nine direct copy-out call sites in
-kernel/kernel/syscall.tkb, plus the forwarding call inside
-kernel/mm/user_memory.tkb. There is no maintained copy_to_user_raw symbol.
-This is a source-backed entry inventory, not complete export certification.
+The linked QEMU and RPi5 compiler call graphs agree on the callers of
+the two bulk copy-out entries. `copy_to_user` is reached from
+`copy_to_user_span`, `syscall_prlimit64_with`,
+`syscall_readlinkat_executable` and `syscall_uname_with`.
+`copy_to_user_span` is reached from `syscall_pipe_read`,
+`syscall_read_segment_with`, `syscall_syslog_copy`,
+`tcp_retained_rx_read` and `tcp_rx_copy`.
+The inventory covers these direct calls; scalar writes, mapped pages
+and external stores have separate boundaries below.
 
 | Boundary / consumers | Current check | Remaining audit |
 | --- | --- | --- |
@@ -159,6 +164,7 @@ This is a source-backed entry inventory, not complete export certification.
 | ext2 file reads | `Ext2ReadResult::Read(n)` establishes the scratch prefix `[0, n)`. Each iteration copies that prefix before updating the file offset and delivered count | Block/device completion and actual byte fulfillment, destination faults and partial-result semantics |
 | syslog snapshot reads | `kernel_log_snapshot_copy` initializes the prefix it returns. The syscall holds one snapshot guard and copies a chunk from the selected scratch slot only after checking `staged == chunk` | Snapshot construction and guard implementation, destination faults and partial-result semantics |
 | prlimit64 | Two checked 8-byte stores initialize the full 16-byte output in the borrowed scratch slot before `copy_to_user`. The initial successful RLIMIT_NOFILE read checks both words and adjacent sentinels | Physical slot exclusion, destination faults and output cases beyond the initial successful read |
+| procfs executable link | The path snapshot initializes all 256 scratch bytes before resolving the path. The current-process record then supplies the executable prefix, which is clipped to the caller's capacity before `copy_to_user` | The process record's executable-name publication and length must agree; the destination mapping and partial-buffer semantics remain outside the initialization check |
 | uname | The syscall clears its borrowed scratch buffer, writes six fixed-width fields and passes the first 390 bytes to `copy_to_user`. The successful peer TTY fixture checks all six field tails and adjacent sentinels | Physical slot exclusion, other field values and faulting destinations |
 | user_write_byte/u16/u32/u64 and user_zero_fill | Typed scalar inputs or constant zero; range/COW checks and access windows | All callers and all padding/holes of user ABI records; untouched user bytes are not kernel disclosure |
 | Fresh user pages, including exec/stack and COW copies | [User page publication](PAGE_PUBLICATION.md) checks full initialization of the incoming `PageOwner` at `address_space_map_page` | Allocator and frame identity, COW source lifetime, descriptor visibility and TLB ordering |
