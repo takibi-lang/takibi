@@ -224,6 +224,20 @@ the boot root-isolation fixture. The window inventory covers direct EL1
 access through PAN. The publication and raw-authority audits account
 separately for writes through kernel mappings of physical frames.
 
+Both compiler graphs resolve the six direct callers of
+`address_space_pte_write`. The fresh-page path is
+`address_space_map_page`, the sole caller of `page_mapping_install`.
+Fork retains the parent frame before publishing it in the child; the
+boot COW read fixture follows the same retain-before-share order.
+The shared-mark, reprotection and single-reference COW paths preserve
+the existing frame address. The syscall reprotection path first
+populates the range and checks the page class. The descriptor writer's
+caller policy names these paths. Within the COW copy, the only caller
+of the raw managed-page copy is the adapter that borrows the old PTE
+loan. The fresh destination still goes through checked publication.
+These use-site checks leave physical alias identity, external writes,
+and the meaning of the reference increment as trusted premises.
+
 The full Pipe read/consume proof is deferred. A first-span fault must
 consume nothing, and a second-span fault after wraparound must consume
 only the successful first span. The projected-lock and cursor-store checks
