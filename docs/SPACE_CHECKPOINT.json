@@ -2,11 +2,11 @@
   "date": "2026-11-29",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "4e35295fef380ed51ab64e0d58dfcb3e13d9df7b0a3ceb3da1030596591282ff",
-  "workload": "Normal QEMU and RPi5 linked kernels with single teardown of the refcount-ceiling fixture root.",
+  "source_sha256": "ee3fbd9f3e9ae822f038e474beeae947956e8554498c464b3192e748defc9650",
+  "workload": "Normal QEMU and RPi5 linked kernels with single synthetic root teardown and L3 backing lookup.",
   "evidence": [
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "Against 6334b2310, linked text shrinks by 16 bytes on QEMU and 32 bytes on RPi5. Data, BSS and usable RAM start are unchanged. The probe releases the root through its existing slot teardown.",
-  "next_trigger": "Repeat when the fixture gains a live mapping consumer or its slot retirement path changes."
+  "assessment": "Against 6334b2310, linked text shrinks by 32 bytes on each target. Data, BSS and usable RAM start are unchanged. The live L3 lookup drops one backing read on both targets.",
+  "next_trigger": "Repeat when L3 backing ownership or the synthetic root retirement path changes."
 }
