@@ -400,6 +400,13 @@ directly. The normal linked text is 16 bytes smaller on QEMU and 32
 bytes smaller on RPi5 than 6334b2310. Data, BSS and usable RAM start
 are unchanged.
 
+The common L3 lookup tests liveness and takes the L2 address from
+one generation-checked backing snapshot. The linked QEMU and RPi5
+functions each make one backing read on the live path, down from two.
+Against b92584b65, this removes 16 text bytes on QEMU and keeps RPi5
+text size fixed. The snapshot copies scalar metadata and makes no
+claim about a physical table's lifetime after the backing pin ends.
+
 The root-only user span walker is private. The compiler checks its
 resolved callers against the two live-process range constructors and
 five boot probe helpers. Ordinary callers use the typed range constructors
