@@ -371,7 +371,12 @@ and checks that its stack is unowned before minting Reapable.
 This ties the ordinary paths to the existing state and stack protocol.
 The Reapable index itself carries record identity; software loans and
 translation-walk completion depend on the caller and architecture
-boundaries described here.
+boundaries described here. The StackOwnership model requires an
+unowned exited stack before Wait4Reap and models the idle-stack release,
+with no TTBR0 or page-walk state. Both compiled kernels resolve the
+successor activation, idle root selection, stack-handoff and matched
+reap calls. Call-graph evidence identifies the edges; the function
+bodies supply the ordering above.
 
 The root-only user span walker is private. The compiler checks its
 resolved callers against the two live-process range constructors and
