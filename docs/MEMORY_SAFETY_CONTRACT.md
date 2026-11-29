@@ -139,8 +139,8 @@ recover from the emitted arithmetic alone.
 
 This checkpoint covers extracted arithmetic and finite byte-coverage
 obligations under the documented compiler and external premises. The direct
-send path uses the TX frame. Establishing that a TCP read uses the extent
-written by the current receive after RX slot reacquisition remains open.
+send path uses the TX frame. At this checkpoint the TCP receive extent
+was still open. The later RX contracts are described below.
 
 ## User-visible byte paths: initial coverage inventory
 
@@ -276,6 +276,12 @@ retired, with slot reuse deferred while another pin remains. Both normal
 builds check the callers of publication, release and their shared setter.
 The lifetime of the backing record is distinct from the lifetime of the
 physical tables it names.
+
+Process allocation rollback releases the root and backing through the
+same root derived from the unpublished record's owner. The compiler
+caller policy admits this entry only from the allocation routine.
+The owner supplies record identity, and the allocation sequence supplies
+the premise that the record is unpublished.
 
 The root-only user span walker is private. The compiler checks its
 resolved callers against the two live-process range constructors and

@@ -1497,6 +1497,14 @@ fn address_space_release_reapable_root(
     address_space_release_root(scheduled_process_address_space_root_owned(owner));
 }
 
+// The allocation caller still owns the unpublished process record.
+inline fn address_space_release_allocating_root(
+        owner: borrow ScheduledProcessOwner[process]) !{unsafe, changes_witness_CowMappingLoan} {
+    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
+    address_space_release_root(root);
+    address_space_backing_release(root);
+}
+
 fn address_space_release_root(root: AddressSpaceRoot) {
     let slot: usize = root.slot;
     if (slot == 0 || address_space_root_key_valid(slot) == false) { return; }

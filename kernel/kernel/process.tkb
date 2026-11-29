@@ -4235,8 +4235,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
             kernel_boot_log_resource_exhausted(
                 "physical page allocator" as *u8,
                 page_allocator_total_count());
-            address_space_release_root(scheduled_process_address_space_root_owned(creating));
-            address_space_backing_release(scheduled_process_address_space_root_owned(creating));
+            address_space_release_allocating_root(creating);
             let rollback_guard = process_run_lock();
             scheduled_process_slot_remove(rollback_guard, slot);
             process_run_unlock(rollback_guard);
@@ -4250,8 +4249,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
                 "physical page allocator" as *u8,
                 page_allocator_total_count());
             process_image_record_release(process_slot_address(slot));
-            address_space_release_root(scheduled_process_address_space_root_owned(creating));
-            address_space_backing_release(scheduled_process_address_space_root_owned(creating));
+            address_space_release_allocating_root(creating);
             let rollback_guard = process_run_lock();
             scheduled_process_slot_remove(rollback_guard, slot);
             process_run_unlock(rollback_guard);
@@ -4266,8 +4264,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
     if (bottom == 0) {
         unified_fd_context_release(process_slot_address(slot));
         process_image_record_release(process_slot_address(slot));
-        address_space_release_root(scheduled_process_address_space_root_owned(creating));
-        address_space_backing_release(scheduled_process_address_space_root_owned(creating));
+        address_space_release_allocating_root(creating);
         let rollback_guard = process_run_lock();
         scheduled_process_slot_remove(rollback_guard, slot);
         process_run_unlock(rollback_guard);
@@ -4299,8 +4296,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
     if (minted == false) {
         unified_fd_context_release(process_slot_address(slot));
         process_image_record_release(process_slot_address(slot));
-        address_space_release_root(scheduled_process_address_space_root_owned(creating));
-        address_space_backing_release(scheduled_process_address_space_root_owned(creating));
+        address_space_release_allocating_root(creating);
         let rollback_guard = process_run_lock();
         scheduled_process_slot_remove(rollback_guard, slot);
         process_run_unlock(rollback_guard);
