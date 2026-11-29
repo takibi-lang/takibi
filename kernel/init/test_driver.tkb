@@ -136,7 +136,7 @@ private fn kernel_retained_process_pool_pages() -> usize !{unsafe} {
 // The report runs in PID 1, after the fixture process has been reaped.
 private fn kernel_init_mmap_region_pages(
         current: borrow ProcessCurrent[process, ProcessState::Running]) -> usize !{unsafe} {
-    return mmap_region_resident_pages(kernel_process_current_root(current)) +
+    return mmap_region_resident_pages(current) +
            mmap_region_pool_pages();
 }
 // AtomicWord, 1 for true (GitHub issue #1159). pending is claimed by
