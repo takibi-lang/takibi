@@ -362,6 +362,16 @@ resolved callers against the two live-process range constructors and
 five boot probe helpers. Ordinary callers use the typed range constructors
 and the root-only probes have no general user-range result.
 
+The mprotect syscall carries its existing running process witness into
+the population, page classification and reprotection entries. Raw
+classification and reprotection stay private to the memory module,
+where the boot probes exercise explicit roots. Real QEMU source
+controls accept a live task and reject each entry after the witness
+has been consumed. This covers the call boundary; the existing boot
+permission probe exercises the raw helper. Both linked kernels have
+four fewer text bytes than 8e5d07b13, with identical data, BSS and
+usable RAM starts.
+
 PID 1's resident-page accounting borrows its live
 `ProcessCurrent[process, ProcessState::Running]` and resolves the root
 within the walk. The compiled controls accept the call with a live
