@@ -238,6 +238,16 @@ loan. The fresh destination still goes through checked publication.
 These use-site checks leave physical alias identity, external writes,
 and the meaning of the reference increment as trusted premises.
 
+The normal QEMU and RPi5 `rawderef.tsv` artifacts identify the same
+nine maintained Takibi functions with a direct raw store. Four are
+the PAN scalar and zero-fill leaves above. The others write a page
+table entry, a DDB exception frame, a kernel frame word, a poisoned
+kernel stack, and the tail of an allocator probe run. This count covers
+source functions under `kernel/` with a compiler-reported store form.
+It excludes compiler-generated code, typed views derived from raw
+addresses (including the bulk PAN destination), and assembly stores.
+Those forms require their own destination-provenance evidence.
+
 The full Pipe read/consume proof is deferred. A first-span fault must
 consume nothing, and a second-span fault after wraparound must consume
 only the successful first span. The projected-lock and cursor-store checks
