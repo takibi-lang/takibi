@@ -380,7 +380,12 @@ between DSB ISH and ISB, and the ASIDE1IS invalidation followed by
 DSB ISH and ISB. The idle hook calls root activation before clearing
 the physical stack publication. In the L3 batch, the assigned-ASID
 invalidation sits between the unlink and frame return. The source
-bodies supply the path conditions for this linked evidence.
+bodies supply the path conditions for this linked evidence. Real
+kernel compile controls also reject calls to ordinary reap and
+allocation rollback with a live CowMappingLoan, and accept ordinary
+reap after ending the loan. These exercise transitive invalidation in
+one compiler-checked execution context. A different CPU's software
+walker is outside that lexical check.
 
 The root-only user span walker is private. The compiler checks its
 resolved callers against the two live-process range constructors and
