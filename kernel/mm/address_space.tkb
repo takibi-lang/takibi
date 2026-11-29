@@ -205,10 +205,7 @@ fn address_space_probe_root_acquire() -> usize !{unsafe} {
 fn address_space_probe_root_release(word: usize) !{unsafe} {
     match scheduled_process_probe_slot_of_word(word) {
         RootOwner::Kernel => {}
-        RootOwner::Process(slot) => {
-            address_space_release_root(scheduled_process_address_space_root_lookup(slot));
-            scheduled_process_probe_slot_release(slot);
-        }
+        RootOwner::Process(slot) => { scheduled_process_probe_slot_release(slot); }
     }
 }
 

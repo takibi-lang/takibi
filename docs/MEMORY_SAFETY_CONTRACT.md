@@ -393,7 +393,12 @@ and scheduler contention probes. Clear is limited to the boot workload
 execution reset and scheduler probe. Clear selects the boot root
 before retiring nonzero backing records. These rules restrict the
 direct entries; quiescence still comes from the boot workload
-sequencing.
+sequencing. The allocator's mapping-reference ceiling probe retires
+its synthetic root through the common probe slot teardown. Its
+decoded-root adapter no longer calls the physical root release
+directly. The normal linked text is 16 bytes smaller on QEMU and 32
+bytes smaller on RPi5 than 6334b2310. Data, BSS and usable RAM start
+are unchanged.
 
 The root-only user span walker is private. The compiler checks its
 resolved callers against the two live-process range constructors and
