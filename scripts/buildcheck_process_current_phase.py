@@ -262,6 +262,19 @@ private fn root_current_commit_control(
 }
 """, False, "must-use result of 'process_image_commit_current_activation' must be handled"),
     ])
+    for before, after, accepts in [
+            ("", "process_current_end(current);", True),
+            ("process_current_end(current);", "", False)]:
+        cases.append((f"resident count with {'live' if accepts else 'ended'} current", f'''
+private fn resident_count_lifetime_control(
+        current: sink ProcessCurrent[process, ProcessState::Running]) -> usize {{
+    {before}
+    let pages: usize = mmap_region_resident_pages(current);
+    {after}
+    return pages;
+}}
+''', accepts, "linear value 'current' was already consumed"))
+
     def judge(case, result):
         name, _, accepts = case[:3]
         output = result.stdout + result.stderr
