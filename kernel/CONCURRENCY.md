@@ -73,6 +73,18 @@ zero, the runtime witness of the static region rule. Until the flip nothing
 consults the count to decide a switch: the mint's own `static_assert`
 carries that dependency.
 
+An ordinary task start passes the caller's `CpuHere` into
+`scheduled_process_start_on`. A child exit obtains that authority from
+its existing lifecycle span. The derived CPU index and authority expire
+when the span is consumed. The resume path receives the outgoing span
+without the task-start CPU projection.
+The linked start function changes from 58 to 52 instructions on QEMU
+and from 54 to 46 on RPi5. The two local MPIDR_EL1 reads disappear
+from each function. Counts describe the function body before and after
+the change, since callers now supply the CPU authority.
+Total linked text grew by 76 bytes on both targets. Linked data, BSS,
+and usable RAM boundaries were unchanged.
+
 What still depends on the constant is a worklist of three kinds: per-CPU
 scratch (the kernel log, the memory block cache, process-image and syscall
 scratch, crash capture), lock holders that must not be preempted (the page
