@@ -2,11 +2,12 @@
   "date": "2026-11-29",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "e3909b6300545822e95cb633a6cc112628976ef78c608a6c3677b0ba98758476",
-  "workload": "Bounded QEMU boot including TCP receive and buffered reads, plus both linked kernel images.",
+  "source_sha256": "d1fdcb02dacad5fa865b3d02cd9c29f1be0988b84349dd07b5737479663ccb7e",
+  "workload": "Bounded QEMU boot with fresh and buffered TCP reads and zero-device duplicate, fork, close and read, plus both linked kernels.",
   "evidence": [
-    "docs/MEMORY_SAFETY_CONTRACT.md"
+    "docs/MEMORY_SAFETY_CONTRACT.md",
+    "kernel/README.md"
   ],
-  "assessment": "All 22 bounded boot pool rows match. The checked receive packet preserves connection and frame sizes. Linked text grows by 400 bytes on QEMU and 456 bytes on RPi5. Linked data, BSS and usable RAM boundaries are unchanged.",
-  "next_trigger": "Measure again when the receive queue representation or frame lifetime changes."
+  "assessment": "All 22 pool rows match across the executable-path base, TCP base, and combined device candidate. Linked text grows by 1052 bytes on QEMU and 2996 bytes on RPi5 against the executable-path base. RPi5 BSS falls by 4096 bytes. Linked data and usable RAM boundaries are unchanged.",
+  "next_trigger": "Measure again when receive frame lifetime or device descriptor ownership changes."
 }

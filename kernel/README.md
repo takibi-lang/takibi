@@ -238,6 +238,13 @@ checked destination range with zero bytes and consume no file position.
 The descriptor can be duplicated and inherited, and participates in
 the ordinary close and close-on-exec lifecycle.
 
+With the checked TCP receive queue already in the base, linked text
+increased by 652 bytes on QEMU and 2540 bytes on RPi5. RPi5 BSS fell by
+4096 bytes. Linked data and usable RAM boundaries were unchanged on
+both targets, as was QEMU BSS.
+The bounded QEMU boot exercised duplicate, fork, close and read. All 22
+pool accounting rows matched that base.
+
 ## procfs and /proc/takibi
 
 `kernel/fs/procfs.tkb` serves a small, Linux-shaped `/proc`: the root,
