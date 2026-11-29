@@ -208,7 +208,7 @@ fn user_range_base(address: usize, length: usize) -> UserRangeBase {
 // itself part of the public API -- neither UserReadRange nor
 // UserWriteRange can be constructed from this, only from the two typed
 // constructors below.
-fn user_range_span_ok(root: AddressSpaceRoot, address: usize, length: usize,
+private fn user_range_span_ok(root: AddressSpaceRoot, address: usize, length: usize,
                       mode: UserAccessMode) -> bool {
     if (length == 0) { return true; }
     let (span_ok, first, last) = user_range_l3_span(address, length);
@@ -274,12 +274,12 @@ fn user_range_check_write(
 // one. A probe runs on the boot root with no process Running, and a range
 // is the permission to dereference, which a probe of another root must not
 // hold.
-fn user_range_probe_read(root: AddressSpaceRoot, address: usize, length: usize)
+private fn user_range_probe_read(root: AddressSpaceRoot, address: usize, length: usize)
         -> bool {
     return user_range_span_ok(root, address, length, UserAccessMode::Read);
 }
 
-fn user_range_probe_write(root: AddressSpaceRoot, address: usize, length: usize)
+private fn user_range_probe_write(root: AddressSpaceRoot, address: usize, length: usize)
         -> bool {
     return user_range_span_ok(root, address, length, UserAccessMode::Write);
 }
