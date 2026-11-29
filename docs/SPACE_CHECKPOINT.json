@@ -2,11 +2,11 @@
   "date": "2026-11-29",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "72974b4dab29402e2ffd5d21a62d868eb30822e70784a0943999446b7f9a53f0",
-  "workload": "Normal QEMU and RPi5 production links with stopped crash translation and current-process mprotect authority.",
+  "source_sha256": "4e35295fef380ed51ab64e0d58dfcb3e13d9df7b0a3ceb3da1030596591282ff",
+  "workload": "Normal QEMU and RPi5 linked kernels with single teardown of the refcount-ceiling fixture root.",
   "evidence": [
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "Against 8e5d07b13, the combined change adds 188 linked text bytes on QEMU and 204 on RPi5. Linked data, BSS and usable RAM start are unchanged. Crash translation allocates no storage and the mprotect wrappers preserve allocation order.",
-  "next_trigger": "Repeat when the crash backing lookup, retained diagnostic representation or mprotect root interface changes."
+  "assessment": "Against 6334b2310, linked text shrinks by 16 bytes on QEMU and 32 bytes on RPi5. Data, BSS and usable RAM start are unchanged. The probe releases the root through its existing slot teardown.",
+  "next_trigger": "Repeat when the fixture gains a live mapping consumer or its slot retirement path changes."
 }
