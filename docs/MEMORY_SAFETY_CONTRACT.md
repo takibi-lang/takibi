@@ -375,8 +375,12 @@ boundaries described here. The StackOwnership model requires an
 unowned exited stack before Wait4Reap and models the idle-stack release,
 with no TTBR0 or page-walk state. Both compiled kernels resolve the
 successor activation, idle root selection, stack-handoff and matched
-reap calls. Call-graph evidence identifies the edges; the function
-bodies supply the ordering above.
+reap calls. The normal linked images also contain the TTBR0 write
+between DSB ISH and ISB, and the ASIDE1IS invalidation followed by
+DSB ISH and ISB. The idle hook calls root activation before clearing
+the physical stack publication. In the L3 batch, the assigned-ASID
+invalidation sits between the unlink and frame return. The source
+bodies supply the path conditions for this linked evidence.
 
 The root-only user span walker is private. The compiler checks its
 resolved callers against the two live-process range constructors and
