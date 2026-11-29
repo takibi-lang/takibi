@@ -327,8 +327,10 @@ lookup. The stopped crash path passes its existing complete-stop witness
 and selected root into the VM entry. That entry checks the backing
 generation and translates both captured virtual addresses under the same
 borrow. The resolved caller policy confines the private raw L2
-translation leaf to this path. Physical readability and hardware
-page-table layout remain premises.
+translation leaf to this path. The QEMU oops lane verified the UART
+report and retained snapshot, including the faulting root's mapped
+ELR page in its ordinary fault modes. Physical readability and
+hardware page-table layout remain premises.
 
 The process record's backing handle has two reviewed writers. Publication
 zeroes a fresh region slot and records its address and generation. Release
@@ -368,7 +370,10 @@ classification and reprotection stay private to the memory module,
 where the boot probes exercise explicit roots. Real QEMU source
 controls accept a live task and reject each entry after the witness
 has been consumed. This covers the call boundary; the existing boot
-permission probe exercises the raw helper. Both linked kernels have
+permission probe exercises the raw helper. A separate QEMU EL0 shell
+probe mapped two pages, downgraded them to read-only, observed both
+the stored byte and an untouched page's zero, and checked the refusal
+to restore write permission. Both linked kernels have
 four fewer text bytes than 8e5d07b13, with identical data, BSS and
 usable RAM starts.
 
