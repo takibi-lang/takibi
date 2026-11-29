@@ -684,6 +684,35 @@ fn address_space_diagnostic_snapshot(
     }
 }
 
+// Capture translation while stop authority is borrowed, then retain only
+// a physical address. Later rendering never reopens a process or VM pool.
+private fn address_space_diagnostic_translate(
+        stopped: borrow MachineStopped[&kernel_world_stop], l2: usize,
+        virtual: usize) -> usize {
+    if (virtual < USER_TEXT_VA) { return 0; }
+    let index: usize = (virtual - USER_TEXT_VA) / PAGE_SIZE;
+    if (index >= USER_SPACE_PAGE_COUNT ||
+            page_ddb_kernel_address_readable(stopped, l2, PAGE_SIZE) == false) { return 0; }
+    let l3: usize = mmu_user_l3_physical(l2, index / USER_L3_PAGE_COUNT);
+    if (l3 == 0 || page_ddb_kernel_address_readable(stopped, l3, PAGE_SIZE) == false) { return 0; }
+    return mmu_pte_read(l3, index % USER_L3_PAGE_COUNT) & USER_PAGE_PHYS_MASK;
+}
+
+// Lookup and translation share this borrow of the complete machine stop.
+fn address_space_diagnostic_snapshot_translate(
+        stopped: borrow MachineStopped[&kernel_world_stop], root: AddressSpaceRoot,
+        far: usize, elr: usize) -> (AddressSpaceDiagnosticResult, usize, usize) !{unsafe} {
+    match address_space_diagnostic_snapshot(stopped, root) {
+        AddressSpaceDiagnosticResult::Busy => { return (AddressSpaceDiagnosticResult::Busy, 0, 0); }
+        AddressSpaceDiagnosticResult::Stale => { return (AddressSpaceDiagnosticResult::Stale, 0, 0); }
+        AddressSpaceDiagnosticResult::Ready(snapshot) => {
+            let far_physical = address_space_diagnostic_translate(stopped, snapshot.l2_physical, far);
+            let elr_physical = address_space_diagnostic_translate(stopped, snapshot.l2_physical, elr);
+            return (AddressSpaceDiagnosticResult::Ready(snapshot), far_physical, elr_physical);
+        }
+    }
+}
+
 // Hold the real metadata guard on the initiating CPU. A full stop cannot
 // make that in-progress update inspectable; its diagnostic mint must refuse.
 fn address_space_stopped_pool_busy_probe() -> bool !{unsafe} {

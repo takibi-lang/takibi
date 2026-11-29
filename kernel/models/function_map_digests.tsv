@@ -1,6 +1,7 @@
 # Written by `make model-map-restamp` (GitHub issue #1029): each
 # function a kernel/models/README.md row stamps, and its digest as
 # reviewed. Do not edit by hand.
+address_space_diagnostic_snapshot_translate	03fb20fdba00cbf8286f64f4a61234ad
 address_space_inspect_stopped	61c99763f4fd84c677cb1b098ec45f5e
 block_slot_acquire	dcefc7c83b32632eede0494c405f2a49
 block_slot_acquire_from	5399b58b5d93c23e7497b4b17c1a1791
@@ -14,7 +15,7 @@ cpu_start_gate_release	d73fcba988efced9f3586531001b21d8
 cpu_start_reserve	edd2af192b38fdd01bd25bce35ac7ad4
 crash_console_dispatch_stopped	bc8d693d65fd2fa9b7ce7bd2b01d44e5
 crash_console_run	228c6c48ede65a3386fb56f33681b2c7
-crash_snapshot_shared_stopped	4e2482b7a83c0ac3051007bbf60b1b0f
+crash_snapshot_shared_stopped	842ca88b059dee4bd8378b69fda79d37
 ddb_puts	cf54b295bd65cf5c75b78a59d5e98b0b
 ddb_render_events	ae69fa593912eb485c09ba73b7c103a3
 ddb_report_stop_refusal	59e721716b9bfb767947dafe4b6b609f

@@ -3808,20 +3808,6 @@ private fn crash_snapshot_shared_unavailable(cpu: CpuHere) {
     }
 }
 
-// Capture translation while stop authority is borrowed, then retain only
-// a physical address. Later rendering never reopens a process or VM pool.
-private fn crash_snapshot_translate_stopped(
-        stopped: borrow MachineStopped[&kernel_world_stop], l2: usize,
-        virtual: usize) -> usize {
-    if (virtual < USER_TEXT_VA) { return 0; }
-    let index: usize = (virtual - USER_TEXT_VA) / PAGE_SIZE;
-    if (index >= USER_SPACE_PAGE_COUNT ||
-            page_ddb_kernel_address_readable(stopped, l2, PAGE_SIZE) == false) { return 0; }
-    let l3: usize = mmu_user_l3_physical(l2, index / USER_L3_PAGE_COUNT);
-    if (l3 == 0 || page_ddb_kernel_address_readable(stopped, l3, PAGE_SIZE) == false) { return 0; }
-    return mmu_pte_read(l3, index % USER_L3_PAGE_COUNT) & USER_PAGE_PHYS_MASK;
-}
-
 private fn crash_snapshot_shared_stopped(cpu: CpuHere, 
         stopped: borrow MachineStopped[&kernel_world_stop]) !{unsafe} {
     if (kernel_process_stopped_metadata_busy(stopped)) { return; }
@@ -3833,8 +3819,12 @@ private fn crash_snapshot_shared_stopped(cpu: CpuHere,
     crash_snapshot_per_core[cpu].capture.wait_reason = current.wait_reason;
     crash_snapshot_per_core[cpu].capture.wait4_status_ptr = wait4;
     crash_snapshot_per_core[cpu].capture.image_kind = image;
-    match address_space_diagnostic_snapshot(stopped,
-            scheduled_process_address_space_root_stopped(stopped, root_slot_of_key(crash_snapshot_per_core[cpu].capture.root_slot))) {
+    let (diagnostic, far_physical, elr_physical) =
+        address_space_diagnostic_snapshot_translate(stopped,
+            scheduled_process_address_space_root_stopped(stopped, root_slot_of_key(crash_snapshot_per_core[cpu].capture.root_slot)),
+            crash_snapshot_per_core[cpu].capture.far_el1,
+            crash_snapshot_per_core[cpu].capture.elr_el1);
+    match diagnostic {
         AddressSpaceDiagnosticResult::Busy => {
             ddb_puts("oops: vm unavailable reason=pool-busy\n");
         }
@@ -3845,8 +3835,8 @@ private fn crash_snapshot_shared_stopped(cpu: CpuHere,
             if (vm.live) { crash_snapshot_per_core[cpu].capture.vm_available = 1; }
             crash_snapshot_per_core[cpu].capture.root_l1 = vm.l1_physical;
             crash_snapshot_per_core[cpu].capture.root_asid = vm.asid;
-            crash_snapshot_per_core[cpu].capture.far_physical = crash_snapshot_translate_stopped(stopped, vm.l2_physical, crash_snapshot_per_core[cpu].capture.far_el1);
-            crash_snapshot_per_core[cpu].capture.elr_physical = crash_snapshot_translate_stopped(stopped, vm.l2_physical, crash_snapshot_per_core[cpu].capture.elr_el1);
+            crash_snapshot_per_core[cpu].capture.far_physical = far_physical;
+            crash_snapshot_per_core[cpu].capture.elr_physical = elr_physical;
         }
     }
     match address_space_diagnostic_snapshot(stopped, address_space_boot_root()) {
