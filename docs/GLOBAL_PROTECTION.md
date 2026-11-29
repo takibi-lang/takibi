@@ -1235,3 +1235,19 @@ the existing 100 ns ceiling. The corresponding within-boot medians of
 the separate IRQ mask sample were 41.67, 41.67, 41.66 and 39.54 ns.
 This is a small boot-to-boot comparison at the maintained measurement
 points.
+
+### Scoped global protection space review
+
+The isolated protection batch was compared with the published
+`b10fca9f0` images. The normal QEMU boot produced the same 22 pool
+measurements for 11 pools at boot and bounded end. All payload sizes,
+retained chunk counts, capacities and live-slot counts matched at those
+sampled endpoints. They give no peak occupancy estimate.
+
+Linked QEMU text grew by 1080 bytes, data fell by 8 bytes, and BSS fell
+by 4096 bytes. Linked RPi5 text grew by 1120 bytes, data fell by 8 bytes,
+and BSS was unchanged. The usable RAM start was unchanged on both
+targets. RPi5 evidence in this review is linked-image accounting.
+The measured cost is acceptable for the checked protection; repeat the
+measurement when an allowance migration changes the storage or lifetime
+of a fixture or diagnostic record.

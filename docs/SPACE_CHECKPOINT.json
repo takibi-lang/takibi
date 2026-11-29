@@ -1,13 +1,13 @@
 {
-  "date": "2026-11-28",
-  "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "3a652ecc1abf5114d3de0986feeae112dd16f2c09c3748f7d894a9a73078300b",
-  "workload": "Existing DDB UART and software BREAK interactions using the fixed command buffer, with the established linked-image reservation and boot allocator workload.",
+  "date": "2026-11-29",
+  "event": "milestone",
+  "decision": "measured",
+  "source_sha256": "644363952ba80b9389afdaa5558beb0afc72cf26409c833878818987807c4c62",
+  "workload": "Scoped global protection batch: same ordinary QEMU bounded boot, plus both linked kernel images.",
   "evidence": [
-    "kernel/README.md",
-    "docs/SOAK_BACKLOG.md"
+    "docs/GLOBAL_PROTECTION.md",
+    "docs/TRUST_LEDGER.json"
   ],
-  "assessment": "The accepted-character echo adds polling UART output while the debugger is stopped. It does not change the command buffer size, add static storage, or change any allocation path. Reuse the preceding boot and allocation workload evidence for this incremental correction.",
-  "next_trigger": "Measure again if the command buffer, debugger storage, or fixed image reservation changes."
+  "assessment": "All 22 sampled pool rows matched the published baseline. Linked reservation boundary is unchanged on both targets. The scoped code growth is accepted for the checked global protection.",
+  "next_trigger": "Measure again when a global allowance migration changes fixture or diagnostic record storage or lifetime."
 }
