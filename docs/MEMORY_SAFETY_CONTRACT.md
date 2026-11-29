@@ -260,6 +260,17 @@ builds check the callers of publication, release and their shared setter.
 The lifetime of the backing record is distinct from the lifetime of the
 physical tables it names.
 
+PID 1's resident-page accounting borrows its live
+`ProcessCurrent[process, ProcessState::Running]` and resolves the root
+within the walk. The compiled controls accept the call with a live
+witness and reject it after consumption. This proves the entry condition
+for that walk. A copied root value still has its own lifetime limitations.
+
+Stopped crash translation borrows `MachineStopped` and checks backing and
+table addresses before reading. The `WorldStop.NoUnstoppedRead` invariant
+checks stop admission in the bounded model. Actual peer quiescence and the
+visibility of page-table updates still rely on the stop and VM protocols.
+
 Both initial exec stack builders clear the stack page, then write the
 16-byte `AT_RANDOM` payload between the auxiliary vector and argument
 strings. The vector points to the payload's user virtual address. Each
