@@ -154,6 +154,20 @@ the two bulk copy-out entries. `copy_to_user` is reached from
 The inventory covers these direct calls; scalar writes, mapped pages
 and external stores have separate boundaries below.
 
+`readv` reads each descriptor through the checked user read range and
+uses the same `syscall_read_segment` path as scalar `read`, with the
+live current-process witness. Empty segments do no writes. A short
+transfer stops the vector. A later fault or wait after a completed
+transfer returns the prefix already reported by the segment helper.
+The vectored loop has no separate payload store. Its export guarantee
+comes from each selected backend, including the deferred Pipe scope.
+
+The maintained TCP payload fixture checks an eight-byte transfer with
+an empty middle segment, then a separate eight-byte transfer before a
+faulting one-byte null tail. The fixture checks both returned counts
+and asserts initialization of the first eight bytes only. It does
+not check the contents of unused destination bytes.
+
 | Boundary / consumers | Current check | Remaining audit |
 | --- | --- | --- |
 | copy_to_user | borrow init []const u8; length check, COW resolution, UserAccessWindow | Source construction/provenance and actual source lifetime; destination mapping/assembly are trusted |
