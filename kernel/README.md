@@ -231,6 +231,13 @@ kernel/build/            generated images and linked artifacts
 ```
 
 
+## Zero device
+
+The absolute path `/dev/zero` opens a read-only device. Reads fill the
+checked destination range with zero bytes and consume no file position.
+The descriptor can be duplicated and inherited, and participates in
+the ordinary close and close-on-exec lifecycle.
+
 ## procfs and /proc/takibi
 
 `kernel/fs/procfs.tkb` serves a small, Linux-shaped `/proc`: the root,

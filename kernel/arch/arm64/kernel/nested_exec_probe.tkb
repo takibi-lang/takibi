@@ -37,6 +37,16 @@ private fn nested_check_executable_link(limit: usize) -> bool !{unsafe} {
     return true;
 }
 
+private fn nested_check_zero_device(fd: usize) -> bool !{unsafe} {
+    let mut output: [u8; 16];
+    for index: usize in 0..<16 { output[index] = 0xA5; }
+    if (svc5(63, fd, output as *u8 as usize, 8, 0, 0) != 8) { return false; }
+    for index: usize in 0..<8 {
+        if (output[index] != 0 || output[index + 8] != 0xA5) { return false; }
+    }
+    return true;
+}
+
 fn nested_exec_probe() !{unsafe} {
     let mut args: [usize; 10];
     for index: usize in 0..<10 { args[index] = 0; }
@@ -77,9 +87,21 @@ fn nested_exec_probe() !{unsafe} {
              vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
     if (nested_check_executable_link(32) == false ||
         nested_check_executable_link(4) == false) { nested_fail(src_loc()); }
+    let zero: usize = svc5(56, 0, "/dev/zero" as *u8 as usize, 0, 0, 0);
+    let inherited_zero: usize = 41;
+    if (zero >= 0xFFFFFFFFFFFFF000 ||
+        svc5(24, zero, inherited_zero, 0, 0, 0) != inherited_zero ||
+        svc5(57, zero, 0, 0, 0, 0) != 0 ||
+        nested_check_zero_device(inherited_zero) == false) {
+        nested_fail(src_loc());
+    }
     let child: usize = svc5(220, 17, 0, 0, 0, 0);
     if (child == 0) {
-        if (nested_check_executable_link(32) == false) { nested_fail(src_loc()); }
+        if (nested_check_executable_link(32) == false ||
+            nested_check_zero_device(inherited_zero) == false ||
+            svc5(57, inherited_zero, 0, 0, 0, 0) != 0) {
+            nested_fail(src_loc());
+        }
         svc5(NESTED_EXIT, 0, 0, 0, 0, 0);
         return;
     }
@@ -87,8 +109,10 @@ fn nested_exec_probe() !{unsafe} {
     for index: usize in 0..<4 { status[index] = 0xFF; }
     if (child >= 0xFFFFFFFFFFFFF000 ||
         svc5(260, child, status as *u8 as usize, 0, 0, 0) != child ||
-        status[0] != 0 || status[1] != 0) { nested_fail(src_loc()); }
-    let line: []const u8 = bs"nested: executable link survives refused exec and fork; short copy leaves tail intact\nnested: ELOOP, ENOEXEC, ENOENT, EACCES, E2BIG ok\n";
+        status[0] != 0 || status[1] != 0 ||
+        nested_check_zero_device(inherited_zero) == false ||
+        svc5(57, inherited_zero, 0, 0, 0, 0) != 0) { nested_fail(src_loc()); }
+    let line: []const u8 = bs"nested: executable link survives refused exec and fork; short copy leaves tail intact\nnested: zero device copied zeros through duplicate and inherited descriptors\nnested: ELOOP, ENOEXEC, ENOENT, EACCES, E2BIG ok\n";
     svc5(NESTED_WRITE, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
     // GitHub issue #1039: a 469-byte (448 before #1041), five-string argv is within execve's
     // limits but left the old 512-byte stack block only 288 bytes for

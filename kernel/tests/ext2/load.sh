@@ -57,6 +57,10 @@ for phase in "$@"; do
             ;;
         fork|exec|pipe)
             stress="$root/bin/stress-ng --$phase 4 --timeout ${seconds}s --metrics-brief --temp-path $root/load"
+            if [ "$phase" = exec ]; then
+                # Compare the same fork and absolute-path execve on both guests.
+                stress="$stress --exec-fork-method fork --exec-method execve --exec-no-pthread --verify"
+            fi
             if [ "$uid" -eq 0 ]; then
                 busybox su -s /bin/sh load -c "$stress" </dev/null 2>&1
             else

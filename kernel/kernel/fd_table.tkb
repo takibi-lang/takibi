@@ -123,6 +123,7 @@ enum UnifiedFdKind: u8 {
     // GitHub issue #1042: the two ends of a pipe (kernel/kernel/pipe.tkb).
     PipeRead;
     PipeWrite;
+    ZeroDevice;
 }
 enum UnifiedListenerState: u8 { Closed; Created; Bound; Listening; }
 // GitHub issue #393: one descriptor. What used to be four parallel arrays
@@ -1734,6 +1735,38 @@ fn unified_terminal_stdio_open(process: usize) -> UnifiedOpenResult {
 }
 
 fn unified_terminal_is_open(process: usize, fd: usize) -> bool !{unsafe} {
+    return unified_stateless_is_open(process, fd, UnifiedFdKind::Terminal);
+}
+
+fn unified_zero_device_is_open(process: usize, fd: usize) -> bool !{unsafe} {
+    return unified_stateless_is_open(process, fd, UnifiedFdKind::ZeroDevice);
+}
+
+fn unified_zero_device_open(process: usize, fd: usize) -> UnifiedOpenResult !{unsafe} {
+    match unified_object_alloc_first(UnifiedFdKind::ZeroDevice) {
+        UnifiedObjectResult::Invalid => { return UnifiedOpenResult::Invalid; }
+        UnifiedObjectResult::Full => { return UnifiedOpenResult::Full; }
+        UnifiedObjectResult::Allocated(handle) => {
+            match unified_fd_install(process, fd, handle.slot, handle.generation) {
+                UnifiedFdInstallResult::Ok => { return UnifiedOpenResult::Ok; }
+                UnifiedFdInstallResult::NoMemory => {
+                    unified_object_free(handle.slot, handle.generation);
+                    return UnifiedOpenResult::Full;
+                }
+                UnifiedFdInstallResult::Invalid => {
+                    unified_object_free(handle.slot, handle.generation);
+                    return UnifiedOpenResult::Invalid;
+                }
+                UnifiedFdInstallResult::RefOverflow => {
+                    unified_object_free(handle.slot, handle.generation);
+                    return UnifiedOpenResult::Invalid;
+                }
+            }
+        }
+    }
+}
+
+private fn unified_stateless_is_open(process: usize, fd: usize, kind: UnifiedFdKind) -> bool !{unsafe} {
     let ctx_address: usize = fd_context_address(process);
     if (ctx_address == 0) { return false; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
@@ -1757,9 +1790,9 @@ fn unified_terminal_is_open(process: usize, fd: usize) -> bool !{unsafe} {
     let mut handle: UnifiedObjectHandle = {
         entries.slot[index].object, entries.slot[index].generation
     };
-    if (entries.slot[index].kind == UnifiedFdKind::Terminal &&
+    if (entries.slot[index].kind == kind &&
         unified_object_matches(handle)) {
-        { let __ctx_result: bool = unified_object_kind(handle) == UnifiedFdKind::Terminal; fd_context_unpin(ctx_pin); { let __entries_result: bool = __ctx_result; fd_block_unpin(entries_pin); return __entries_result; } }
+        { let __ctx_result: bool = unified_object_kind(handle) == kind; fd_context_unpin(ctx_pin); { let __entries_result: bool = __ctx_result; fd_block_unpin(entries_pin); return __entries_result; } }
     }
     { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); { let __entries_result: bool = __ctx_result; fd_block_unpin(entries_pin); return __entries_result; } }
 }

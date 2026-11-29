@@ -1230,21 +1230,22 @@ must_use variant ProcfsDirentWrite {
     Written(usize);
 }
 
-private fn syscall_procfs_fixed_dirent(range: borrow UserWriteRange[process],
+private fn syscall_procfs_fixed_dirent(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        range: borrow UserWriteRange[process],
                                        capacity: usize, name: []const u8,
                                        inode: usize, kind: u8,
                                        next_offset: usize)
         -> ProcfsDirentWrite !{unsafe} {
     let record_length: usize = (19 + name.len + 1 + 7) & 0xFFFFFFFFFFFFFFF8;
     if (record_length > capacity) { return ProcfsDirentWrite::TooSmall; }
-    let mut record = user_write_u64(range, 0, inode as u64);
-    record = user_write_join(record, user_write_u64(range, 8, next_offset as u64));
-    record = user_write_join(record, user_write_u16(range, 16, record_length));
-    record = user_write_join(record, user_write_byte(range, 18, kind));
+    let mut record = user_write_u64(current_authority, range, 0, inode as u64);
+    record = user_write_join(record, user_write_u64(current_authority, range, 8, next_offset as u64));
+    record = user_write_join(record, user_write_u16(current_authority, range, 16, record_length));
+    record = user_write_join(record, user_write_byte(current_authority, range, 18, kind));
     for index: usize in 0..<name.len {
-        record = user_write_join(record, user_write_byte(range, 19 + index, name[index]));
+        record = user_write_join(record, user_write_byte(current_authority, range, 19 + index, name[index]));
     }
-    record = user_write_join(record, user_write_byte(range, 19 + name.len, 0));
+    record = user_write_join(record, user_write_byte(current_authority, range, 19 + name.len, 0));
     match record {
         UserWriteResult::Fault => { return ProcfsDirentWrite::Fault; }
         UserWriteResult::Written => { return ProcfsDirentWrite::Written(record_length); }
@@ -1488,9 +1489,9 @@ fn syscall_getrusage(current_authority: borrow ProcessCurrent[current_process, P
         UserWriteRangeResult::Ok(range) => {
             let mut time: ProcessCpuTime = kernel_process_current_cpu_time(
                 current_authority, who_word == 0xFFFFFFFF);
-            let mut written = user_zero_fill(range);
-            written = user_write_join(written, getrusage_write_timeval(range, 0, time.user_ticks));
-            written = user_write_join(written, getrusage_write_timeval(range, 16, time.system_ticks));
+            let mut written = user_zero_fill(current_authority, range);
+            written = user_write_join(written, getrusage_write_timeval(current_authority, range, 0, time.user_ticks));
+            written = user_write_join(written, getrusage_write_timeval(current_authority, range, 16, time.system_ticks));
             match written {
                 UserWriteResult::Fault => { return LINUX_EFAULT; }
                 UserWriteResult::Written => { return 0; }
@@ -1499,12 +1500,13 @@ fn syscall_getrusage(current_authority: borrow ProcessCurrent[current_process, P
     }
 }
 
-private fn getrusage_write_timeval(range: borrow UserWriteRange[process], offset: usize,
+private fn getrusage_write_timeval(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        range: borrow UserWriteRange[process], offset: usize,
                                    ticks: usize) -> UserWriteResult !{unsafe} {
     let seconds: usize = ticks / PROCESS_CPU_TICKS_PER_SECOND;
     let micros: usize = (ticks % PROCESS_CPU_TICKS_PER_SECOND) * (MICROS_PER_SECOND / PROCESS_CPU_TICKS_PER_SECOND);
-    let written = user_write_u64(range, offset, seconds as u64);
-    return user_write_join(written, user_write_u64(range, offset + 8, micros as u64));
+    let written = user_write_u64(current_authority, range, offset, seconds as u64);
+    return user_write_join(written, user_write_u64(current_authority, range, offset + 8, micros as u64));
 }
 
 // GitHub issue #1147: statfs(2), struct statfs as arm64's generic 64-bit
@@ -1558,25 +1560,25 @@ private fn syscall_statfs_with(slot: borrow SyscallSlot[0],
     match user_range_check_write(current_authority, buffer, 120) {
         UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
         UserWriteRangeResult::Ok(range) => {
-            let mut written = user_zero_fill(range);
+            let mut written = user_zero_fill(current_authority, range);
             if (procfs) {
-                written = user_write_join(written, user_write_u64(range, 0, LINUX_PROC_SUPER_MAGIC as u64));
-                written = user_write_join(written, user_write_u64(range, 8, PAGE_SIZE as u64));
-                written = user_write_join(written, user_write_u64(range, 64, 255));
-                written = user_write_join(written, user_write_u64(range, 72, PAGE_SIZE as u64));
+                written = user_write_join(written, user_write_u64(current_authority, range, 0, LINUX_PROC_SUPER_MAGIC as u64));
+                written = user_write_join(written, user_write_u64(current_authority, range, 8, PAGE_SIZE as u64));
+                written = user_write_join(written, user_write_u64(current_authority, range, 64, 255));
+                written = user_write_join(written, user_write_u64(current_authority, range, 72, PAGE_SIZE as u64));
             } else {
-                written = user_write_join(written, user_write_u64(range, 0, LINUX_EXT2_SUPER_MAGIC as u64));
-                written = user_write_join(written, user_write_u64(range, 8, KERNEL_BLOCK_SIZE as u64));
-                written = user_write_join(written, user_write_u64(range, 16, counts.blocks as u64));
-                written = user_write_join(written, user_write_u64(range, 24, counts.free_blocks as u64));
-                written = user_write_join(written, user_write_u64(range, 32, counts.available_blocks as u64));
-                written = user_write_join(written, user_write_u64(range, 40, counts.inodes as u64));
-                written = user_write_join(written, user_write_u64(range, 48, counts.free_inodes as u64));
-                written = user_write_join(written, user_write_u64(range, 56, counts.fsid as u64));
-                written = user_write_join(written, user_write_u64(range, 64, 255));
-                written = user_write_join(written, user_write_u64(range, 72, KERNEL_BLOCK_SIZE as u64));
+                written = user_write_join(written, user_write_u64(current_authority, range, 0, LINUX_EXT2_SUPER_MAGIC as u64));
+                written = user_write_join(written, user_write_u64(current_authority, range, 8, KERNEL_BLOCK_SIZE as u64));
+                written = user_write_join(written, user_write_u64(current_authority, range, 16, counts.blocks as u64));
+                written = user_write_join(written, user_write_u64(current_authority, range, 24, counts.free_blocks as u64));
+                written = user_write_join(written, user_write_u64(current_authority, range, 32, counts.available_blocks as u64));
+                written = user_write_join(written, user_write_u64(current_authority, range, 40, counts.inodes as u64));
+                written = user_write_join(written, user_write_u64(current_authority, range, 48, counts.free_inodes as u64));
+                written = user_write_join(written, user_write_u64(current_authority, range, 56, counts.fsid as u64));
+                written = user_write_join(written, user_write_u64(current_authority, range, 64, 255));
+                written = user_write_join(written, user_write_u64(current_authority, range, 72, KERNEL_BLOCK_SIZE as u64));
             }
-            written = user_write_join(written, user_write_u64(range, 80, LINUX_ST_VALID as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, 80, LINUX_ST_VALID as u64));
             match written {
                 UserWriteResult::Fault => { return LINUX_EFAULT; }
                 UserWriteResult::Written => { return 0; }
@@ -1626,7 +1628,7 @@ fn syscall_getres_ids(current_authority: borrow ProcessCurrent[current_process, 
     match user_range_check_write(current_authority, first, 4) {
         UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
         UserWriteRangeResult::Ok(range) => {
-            match user_write_u32(range, 0, real) {
+            match user_write_u32(current_authority, range, 0, real) {
                 UserWriteResult::Fault => { return LINUX_EFAULT; }
                 UserWriteResult::Written => {}
             }
@@ -1635,7 +1637,7 @@ fn syscall_getres_ids(current_authority: borrow ProcessCurrent[current_process, 
     match user_range_check_write(current_authority, second, 4) {
         UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
         UserWriteRangeResult::Ok(range) => {
-            match user_write_u32(range, 0, effective) {
+            match user_write_u32(current_authority, range, 0, effective) {
                 UserWriteResult::Fault => { return LINUX_EFAULT; }
                 UserWriteResult::Written => {}
             }
@@ -1644,7 +1646,7 @@ fn syscall_getres_ids(current_authority: borrow ProcessCurrent[current_process, 
     match user_range_check_write(current_authority, third, 4) {
         UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
         UserWriteRangeResult::Ok(range) => {
-            match user_write_u32(range, 0, saved) {
+            match user_write_u32(current_authority, range, 0, saved) {
                 UserWriteResult::Fault => { return LINUX_EFAULT; }
                 UserWriteResult::Written => { return 0; }
             }
@@ -2910,8 +2912,8 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
             UnifiedFdResult::Ok => {}
         }
     }
-    match user_write_join(user_write_u32(range, 0, read_fd as u32),
-                          user_write_u32(range, 4, write_fd as u32)) {
+    match user_write_join(user_write_u32(current_authority, range, 0, read_fd as u32),
+                          user_write_u32(current_authority, range, 4, write_fd as u32)) {
         UserWriteResult::Fault => {
             syscall_pipe2_close(process, read_fd);
             syscall_pipe2_close(process, write_fd);
@@ -3544,8 +3546,22 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
                                          pipe_address, pipe_generation);
             }
         }
-        if (kernel_syscall_file_is_open(fd) == false ||
-            kernel_syscall_file_readable(fd) == false) {
+        if (kernel_syscall_file_is_open(fd) == false) {
+            if (unified_zero_device_is_open(kernel_syscall_process_key(), fd)) {
+                if (requested == 0) { return SyscallIoResult::Transferred(0); }
+                match user_range_check_write(current_authority, address, requested) {
+                    UserWriteRangeResult::Fault => { return SyscallIoResult::Errno(LINUX_EFAULT); }
+                    UserWriteRangeResult::Ok(range) => {
+                        match user_zero_fill(current_authority, range) {
+                            UserWriteResult::Fault => { return SyscallIoResult::Errno(LINUX_EFAULT); }
+                            UserWriteResult::Written => { return SyscallIoResult::Transferred(requested); }
+                        }
+                    }
+                }
+            }
+            return SyscallIoResult::Errno(LINUX_EBADF);
+        }
+        if (kernel_syscall_file_readable(fd) == false) {
             return SyscallIoResult::Errno(LINUX_EBADF);
         }
         let opened_inode: usize = kernel_syscall_file_inode(fd);
@@ -3962,7 +3978,7 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
                                POLLNVAL);
                 if (valid == false) { final_revents = POLLNVAL; }
                 match user_write_u16(
-                        array_range,
+                        current_authority, array_range,
                         index * sizeof(Pollfd) + offsetof(Pollfd, revents),
                         final_revents) {
                     UserWriteResult::Fault => {
@@ -4109,9 +4125,9 @@ fn syscall_terminal_ioctl(current_authority: borrow ProcessCurrent[current_proce
         match user_range_check_write(current_authority, address, 8) {
             UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
             UserWriteRangeResult::Ok(range) => {
-                let mut written = user_zero_fill(range);
-                written = user_write_join(written, user_write_u16(range, 0, 24));
-                written = user_write_join(written, user_write_u16(range, 2, 80));
+                let mut written = user_zero_fill(current_authority, range);
+                written = user_write_join(written, user_write_u16(current_authority, range, 0, 24));
+                written = user_write_join(written, user_write_u16(current_authority, range, 2, 80));
                 match written {
                     UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
                     UserWriteResult::Written => { return SyscallAction::Resume(0); }
@@ -4126,7 +4142,7 @@ fn syscall_terminal_ioctl(current_authority: borrow ProcessCurrent[current_proce
             UserWriteRangeResult::Ok(range) => {
                 let guard = process_run_lock();
                 for index: usize in 0..<TERMINAL_TERMIOS_BYTES {
-                    match user_write_byte(range, index, terminal_settings_read_byte(guard, index)) {
+                    match user_write_byte(current_authority, range, index, terminal_settings_read_byte(guard, index)) {
                         UserWriteResult::Fault => {
                             process_run_unlock(guard);
                             return SyscallAction::Resume(LINUX_EFAULT);
@@ -4251,7 +4267,7 @@ fn syscall_read_uart(current_authority: borrow ProcessCurrent[current_process, P
                         UartRxReadResult::EndFile => { reading = false; }
                         UartRxReadResult::Byte(pair) => {
                             let (value, end) = pair;
-                            match user_write_byte(range, index, value) {
+                            match user_write_byte(current_authority, range, index, value) {
                                 UserWriteResult::Fault => {
                                     process_run_unlock(guard);
                                     return SyscallIoResult::Errno(LINUX_EFAULT);
@@ -4509,7 +4525,7 @@ fn kernel_syscall_wait4_deliver(
                     kernel_process_child_exit_status_for(parent_slot,
                                                          reaped_pid);
                 status_word = syscall_wait_status_word(status) as usize;
-                match user_write_u32(range, 0,
+                match user_write_u32(resuming, range, 0,
                         syscall_wait_status_word(status)) {
                     UserWriteResult::Fault => {
                         kernel_process_trace_wait4_deliver(parent, LINUX_EFAULT, 0);
@@ -5848,7 +5864,8 @@ fn syscall_fd_is_plain(fd: usize) -> bool {
     return kernel_syscall_terminal_is_open(fd) ||
         kernel_syscall_file_is_open(fd) ||
         kernel_syscall_directory_is_open(fd) ||
-        kernel_syscall_pipe_is_open(fd);
+        kernel_syscall_pipe_is_open(fd) ||
+        unified_zero_device_is_open(kernel_syscall_process_key(), fd);
 }
 
 fn syscall_fd_is_socket(fd: usize) -> bool {
@@ -5998,10 +6015,10 @@ fn itimer_write_value(current_authority: borrow ProcessCurrent[current_process, 
     match user_range_check_write(current_authority, address, ITIMERVAL_BYTES) {
         UserWriteRangeResult::Fault => { return false; }
         UserWriteRangeResult::Ok(range) => {
-            let mut written = user_write_u64(range, 0, (timer.interval_us / MICROS_PER_SECOND) as u64);
-            written = user_write_join(written, user_write_u64(range, 8, (timer.interval_us % MICROS_PER_SECOND) as u64));
-            written = user_write_join(written, user_write_u64(range, 16, (remaining_us / MICROS_PER_SECOND) as u64));
-            written = user_write_join(written, user_write_u64(range, 24, (remaining_us % MICROS_PER_SECOND) as u64));
+            let mut written = user_write_u64(current_authority, range, 0, (timer.interval_us / MICROS_PER_SECOND) as u64);
+            written = user_write_join(written, user_write_u64(current_authority, range, 8, (timer.interval_us % MICROS_PER_SECOND) as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, 16, (remaining_us / MICROS_PER_SECOND) as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, 24, (remaining_us % MICROS_PER_SECOND) as u64));
             match written {
                 UserWriteResult::Fault => { return false; }
                 UserWriteResult::Written => { return true; }
@@ -6135,10 +6152,10 @@ fn syscall_sigaltstack(
             UserWriteRangeResult::Ok(range) => {
                 let flags: usize = signal_altstack_state(old, sp) |
                     (old.flags & LINUX_SS_AUTODISARM);
-                let mut written = user_zero_fill(range);
-                written = user_write_join(written, user_write_u64(range, 0, old.sp as u64));
-                written = user_write_join(written, user_write_u32(range, 8, flags as u32));
-                written = user_write_join(written, user_write_u64(range, 16, old.size as u64));
+                let mut written = user_zero_fill(current_authority, range);
+                written = user_write_join(written, user_write_u64(current_authority, range, 0, old.sp as u64));
+                written = user_write_join(written, user_write_u32(current_authority, range, 8, flags as u32));
+                written = user_write_join(written, user_write_u64(current_authority, range, 16, old.size as u64));
                 match written {
                     UserWriteResult::Fault => { return LINUX_EFAULT; }
                     UserWriteResult::Written => {}
@@ -6177,7 +6194,7 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
                                  SIGFRAME_SIZE) {
         UserWriteRangeResult::Fault => { return (false, 0); }
         UserWriteRangeResult::Ok(range) => {
-            let mut written = user_zero_fill(range);
+            let mut written = user_zero_fill(current_authority, range);
             // siginfo: si_signo, si_errno, si_code. SIGCHLD carries the
             // child it was queued for: si_pid (16), si_code CLD_EXITED or
             // CLD_KILLED, si_status (24) the exit code or the signal (GitHub
@@ -6188,53 +6205,53 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
             // it (the terminal's ^C, ^\ and ^Z; no process has pid 0), which
             // Linux reports as SI_KERNEL with si_pid and si_uid 0 (GitHub
             // issue #895).
-            written = user_write_join(written, user_write_u32(range, 0, signum as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, 0, signum as u32));
             if (signum == LINUX_SIGCHLD && child_pid != 0) {
-                written = user_write_join(written, user_write_u32(range, 8,
+                written = user_write_join(written, user_write_u32(current_authority, range, 8,
                     syscall_sigchld_code(child_status)));
-                written = user_write_join(written, user_write_u32(range, 16,
+                written = user_write_join(written, user_write_u32(current_authority, range, 16,
                     child_pid as u32));
-                written = user_write_join(written, user_write_u32(range, 24,
+                written = user_write_join(written, user_write_u32(current_authority, range, 24,
                     syscall_sigchld_status(child_status)));
             } else if (sender_pid == 0) {
-                written = user_write_join(written, user_write_u32(range, 8,
+                written = user_write_join(written, user_write_u32(current_authority, range, 8,
                     LINUX_SI_KERNEL));
             } else {
-                written = user_write_join(written, user_write_u32(range, 16,
+                written = user_write_join(written, user_write_u32(current_authority, range, 16,
                     sender_pid as u32));
             }
-            written = user_write_join(written, user_write_u64(range, SIGFRAME_UC_SIGMASK,
+            written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_SIGMASK,
                                       restore_mask as u64));
             // uc_stack, as Linux's __save_altstack: the stack as set, which
             // rt_sigreturn installs again.
-            written = user_write_join(written, user_write_u64(range, SIGFRAME_UC_STACK,
+            written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_STACK,
                                       altstack.sp as u64));
-            written = user_write_join(written, user_write_u32(range, SIGFRAME_UC_STACK + 8,
+            written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_UC_STACK + 8,
                                       altstack.flags as u32));
-            written = user_write_join(written, user_write_u64(range, SIGFRAME_UC_STACK + 16,
+            written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_STACK + 16,
                                       altstack.size as u64));
             for index: usize in 0..<31 {
                 let register: usize = frame_general(frame, index);
                 let mut saved: usize = register;
                 if (index == 0) { saved = value; }
-                written = user_write_join(written, user_write_u64(range, SIGFRAME_REGS + index * 8,
+                written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_REGS + index * 8,
                                           saved as u64));
             }
-            written = user_write_join(written, user_write_u64(range, SIGFRAME_SP, user_sp as u64));
-            written = user_write_join(written, user_write_u64(range, SIGFRAME_PC,
+            written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_SP, user_sp as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_PC,
                 frame_elr_el1(frame) as u64));
-            written = user_write_join(written, user_write_u64(range, SIGFRAME_PSTATE,
+            written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_PSTATE,
                 frame_spsr_el1(frame) as u64));
-            written = user_write_join(written, user_write_u32(range, SIGFRAME_FPSIMD,
+            written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD,
                                       SIGFRAME_FPSIMD_MAGIC as u32));
-            written = user_write_join(written, user_write_u32(range, SIGFRAME_FPSIMD + 4,
+            written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD + 4,
                                       SIGFRAME_FPSIMD_SIZE as u32));
-            written = user_write_join(written, user_write_u32(range, SIGFRAME_FPSIMD + 8,
+            written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD + 8,
                 frame_fpsr(frame) as u32));
-            written = user_write_join(written, user_write_u32(range, SIGFRAME_FPSIMD + 12,
+            written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD + 12,
                 frame_fpcr(frame) as u32));
             for word: usize in 0..<64 {
-                written = user_write_join(written, user_write_u64(range, SIGFRAME_FPSIMD + 16 + word * 8,
+                written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_FPSIMD + 16 + word * 8,
                     frame_vector_word(frame, word) as u64));
             }
             match written {
@@ -6342,8 +6359,8 @@ private fn syscall_sleep_remaining_write(
     match user_range_check_write(current_authority, address, 16) {
         UserWriteRangeResult::Fault => { return false; }
         UserWriteRangeResult::Ok(range) => {
-            let mut written = user_write_u64(range, 0, seconds as u64);
-            written = user_write_join(written, user_write_u64(range, 8, nanoseconds as u64));
+            let mut written = user_write_u64(current_authority, range, 0, seconds as u64);
+            written = user_write_join(written, user_write_u64(current_authority, range, 8, nanoseconds as u64));
             match written {
                 UserWriteResult::Fault => { return false; }
                 UserWriteResult::Written => { return true; }
@@ -7166,6 +7183,29 @@ private fn syscall_openat_inode(mount: Ext2Mount, inode_number: usize,
     }
 }
 
+// The zero device needs no inode or file position. Its object participates
+// in the same descriptor reference lifecycle as other stateless objects.
+private fn syscall_open_zero_device(flags: usize) -> SyscallAction !{unsafe} {
+    if ((flags & 3) != 0) { return SyscallAction::Resume(LINUX_EACCES); }
+    let process: usize = kernel_syscall_process_key();
+    let fd: usize = match unified_fd_alloc(process, 0) {
+        UnifiedFdAllocResult::Full => { return SyscallAction::Resume(LINUX_EMFILE); }
+        UnifiedFdAllocResult::Allocated(allocated) => { allocated }
+    };
+    match unified_zero_device_open(process, fd) {
+        UnifiedOpenResult::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
+        UnifiedOpenResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
+        UnifiedOpenResult::Ok => {}
+    }
+    if ((flags & LINUX_O_CLOEXEC) != 0) {
+        match unified_fd_set_close_on_exec(process, fd, true) {
+            UnifiedFdResult::Ok => {}
+            UnifiedFdResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
+        }
+    }
+    return SyscallAction::Resume(fd);
+}
+
 private fn syscall_openat_with(slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         x0: usize, x1: usize, x2: usize)
@@ -7184,6 +7224,14 @@ private fn syscall_openat_with(slot: borrow SyscallSlot[0],
     };
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
+    match path_name {
+        bs"dev/zero" => {
+            if (path_name_span.start == 1) {
+                return syscall_open_zero_device(x2);
+            }
+        }
+        _ => {}
+    }
     match procfs_lookup(path_name) {
         ProcfsLookupResult::Missing => {}
         ProcfsLookupResult::Found(node) => {
@@ -7450,14 +7498,14 @@ private fn syscall_newfstatat_with(slot: borrow SyscallSlot[0],
                     return SyscallAction::Resume(LINUX_EFAULT);
                 }
                 UserWriteRangeResult::Ok(range) => {
-                    let mut written = user_zero_fill(range);
-                    written = user_write_join(written, user_write_u64(range, 8, node.inode as u64));
+                    let mut written = user_zero_fill(current_authority, range);
+                    written = user_write_join(written, user_write_u64(current_authority, range, 8, node.inode as u64));
                     if (procfs_node_is_directory(node)) {
-                        written = user_write_join(written, user_write_u32(range, 16, 0x416D as u32));
-                        written = user_write_join(written, user_write_u32(range, 20, 2));
+                        written = user_write_join(written, user_write_u32(current_authority, range, 16, 0x416D as u32));
+                        written = user_write_join(written, user_write_u32(current_authority, range, 20, 2));
                     } else {
-                        written = user_write_join(written, user_write_u32(range, 16, 0x8124 as u32));
-                        written = user_write_join(written, user_write_u32(range, 20, 1));
+                        written = user_write_join(written, user_write_u32(current_authority, range, 16, 0x8124 as u32));
+                        written = user_write_join(written, user_write_u32(current_authority, range, 20, 1));
                     }
                     match written {
                         UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
@@ -7498,12 +7546,12 @@ private fn syscall_newfstatat_with(slot: borrow SyscallSlot[0],
                         return SyscallAction::Resume(LINUX_EFAULT);
                     }
                     UserWriteRangeResult::Ok(range) => {
-                        let mut written = user_zero_fill(range);
-                        written = user_write_join(written, user_write_u64(range, 8, inode_number as u64));
-                        written = user_write_join(written, user_write_u32(range, 16, inode_mode as u32));
-                        written = user_write_join(written, user_write_u32(range, 20, 2));
+                        let mut written = user_zero_fill(current_authority, range);
+                        written = user_write_join(written, user_write_u64(current_authority, range, 8, inode_number as u64));
+                        written = user_write_join(written, user_write_u32(current_authority, range, 16, inode_mode as u32));
+                        written = user_write_join(written, user_write_u32(current_authority, range, 20, 2));
                         written = user_write_join(written, user_write_u64(
-                            range,
+                            current_authority, range,
                             48,
                             ext2_inode_size(
                                 mount,
@@ -7522,12 +7570,12 @@ private fn syscall_newfstatat_with(slot: borrow SyscallSlot[0],
                         return SyscallAction::Resume(LINUX_EFAULT);
                     }
                     UserWriteRangeResult::Ok(range) => {
-                        let mut written = user_zero_fill(range);
-                        written = user_write_join(written, user_write_u64(range, 8, inode_number as u64));
+                        let mut written = user_zero_fill(current_authority, range);
+                        written = user_write_join(written, user_write_u64(current_authority, range, 8, inode_number as u64));
                         // Present the ext2-resident BusyBox target as an
                         // executable regular file to ash's command probe.
-                        written = user_write_join(written, user_write_u32(range, 16, 0x81ED as u32));
-                        written = user_write_join(written, user_write_u32(range, 20, 1));
+                        written = user_write_join(written, user_write_u32(current_authority, range, 16, 0x81ED as u32));
+                        written = user_write_join(written, user_write_u32(current_authority, range, 20, 1));
                         match written {
                             UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
                             UserWriteResult::Written => { return SyscallAction::Resume(0); }
@@ -7540,18 +7588,18 @@ private fn syscall_newfstatat_with(slot: borrow SyscallSlot[0],
                     return SyscallAction::Resume(LINUX_EFAULT);
                 }
                 UserWriteRangeResult::Ok(range) => {
-                    let mut written = user_zero_fill(range);
-                    written = user_write_join(written, user_write_u64(range, 8, inode_number as u64));
+                    let mut written = user_zero_fill(current_authority, range);
+                    written = user_write_join(written, user_write_u64(current_authority, range, 8, inode_number as u64));
                     // GitHub issue #1147: the inode's own mode, which a
                     // create's mode and umask decide; it read 0644 always.
-                    written = user_write_join(written, user_write_u32(range, 16, inode_mode as u32));
-                    written = user_write_join(written, user_write_u32(range, 20, 1));
-                    written = user_write_join(written, user_write_u64(range, 48,
+                    written = user_write_join(written, user_write_u32(current_authority, range, 16, inode_mode as u32));
+                    written = user_write_join(written, user_write_u32(current_authority, range, 20, 1));
+                    written = user_write_join(written, user_write_u64(current_authority, range, 48,
                                    ext2_inode_size(
                                        mount,
                                        inode_number) as u64));
-                    written = user_write_join(written, user_write_u32(range, 56, 1024));
-                    written = user_write_join(written, user_write_u64(range, 64, 2));
+                    written = user_write_join(written, user_write_u32(current_authority, range, 56, 1024));
+                    written = user_write_join(written, user_write_u64(current_authority, range, 64, 2));
                     match written {
                         UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
                         UserWriteResult::Written => { return SyscallAction::Resume(0); }
@@ -8539,7 +8587,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
                 }
                 UserWriteRangeResult::Ok(range) => {
-                    match user_zero_fill(range) {
+                    match user_zero_fill(current_authority, range) {
                         UserWriteResult::Fault => {
                             return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
                         }
@@ -8644,7 +8692,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                             return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
                         }
                         UserWriteRangeResult::Ok(range) => {
-                            match user_write_u32(range, 0, status_word) {
+                            match user_write_u32(current_authority, range, 0, status_word) {
                                 UserWriteResult::Fault => {
                                     return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
                                 }
@@ -8680,8 +8728,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         match user_range_check_write(current_authority, x0, 2) {
             UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
             UserWriteRangeResult::Ok(range) => {
-                match user_write_join(user_write_byte(range, 0, 0x2F),
-                                      user_write_byte(range, 1, 0)) {
+                match user_write_join(user_write_byte(current_authority, range, 0, 0x2F),
+                                      user_write_byte(current_authority, range, 1, 0)) {
                     UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
                     UserWriteResult::Written => {}
                 }
@@ -8731,8 +8779,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     }
                 }
                 let seconds: u64 = whole as u64;
-                match user_write_join(user_write_u64(range, 0, seconds),
-                                      user_write_u64(range, 8, nanos)) {
+                match user_write_join(user_write_u64(current_authority, range, 0, seconds),
+                                      user_write_u64(current_authority, range, 8, nanos)) {
                     UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
                     UserWriteResult::Written => {}
                 }
@@ -8770,8 +8818,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 if (frequency > 0) {
                     uptime = (read_cntpct() / frequency) as usize;
                 }
-                match user_write_join(user_zero_fill(range),
-                                      user_write_u64(range, 0, uptime as u64)) {
+                match user_write_join(user_zero_fill(current_authority, range),
+                                      user_write_u64(current_authority, range, 0, uptime as u64)) {
                     UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
                     UserWriteResult::Written => {}
                 }
@@ -8817,15 +8865,15 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                         kernel_process_current_sigchld_ignored(current_authority)) {
                         old.handler = 1;
                     }
-                    let mut written = user_zero_fill(range);
+                    let mut written = user_zero_fill(current_authority, range);
                     written = user_write_join(written,
-                        user_write_u64(range, 0, old.handler as u64));
+                        user_write_u64(current_authority, range, 0, old.handler as u64));
                     written = user_write_join(written,
-                        user_write_u64(range, 8, old.flags as u64));
+                        user_write_u64(current_authority, range, 8, old.flags as u64));
                     written = user_write_join(written,
-                        user_write_u64(range, 16, old.restorer as u64));
+                        user_write_u64(current_authority, range, 16, old.restorer as u64));
                     written = user_write_join(written,
-                        user_write_u64(range, 24, old.mask as u64));
+                        user_write_u64(current_authority, range, 24, old.mask as u64));
                     match written {
                         UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
                         UserWriteResult::Written => {}
@@ -8900,7 +8948,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 UserWriteRangeResult::Ok(range) => {
                     // The old mask is reported before the new one applies,
                     // so a fault leaves the mask unchanged.
-                    match user_write_u64(range, 0, old_mask as u64) {
+                    match user_write_u64(current_authority, range, 0, old_mask as u64) {
                         UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
                         UserWriteResult::Written => {}
                     }
@@ -8960,8 +9008,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         match user_range_check_write(current_authority, x1, 16) {
             UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
             UserWriteRangeResult::Ok(peer_range) => {
-                match user_write_join(user_zero_fill(peer_range),
-                                      user_write_byte(peer_range, 0, 2)) {
+                match user_write_join(user_zero_fill(current_authority, peer_range),
+                                      user_write_byte(current_authority, peer_range, 0, 2)) {
                     UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
                     UserWriteResult::Written => {}
                 }
@@ -8970,7 +9018,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         match user_range_check_write(current_authority, x2, 4) {
             UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
             UserWriteRangeResult::Ok(length_range) => {
-                match user_write_u32(length_range, 0, 16) {
+                match user_write_u32(current_authority, length_range, 0, 16) {
                     UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
                     UserWriteResult::Written => {}
                 }
@@ -9012,7 +9060,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
                 }
                 UserWriteRangeResult::Ok(cpu_range) => {
-                    match user_write_u32(cpu_range, 0, cpu_id() as u32) {
+                    match user_write_u32(current_authority, cpu_range, 0, cpu_id() as u32) {
                         UserWriteResult::Fault => {
                             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
                         }
@@ -9027,7 +9075,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
                 }
                 UserWriteRangeResult::Ok(node_range) => {
-                    match user_write_u32(node_range, 0, 0) {
+                    match user_write_u32(current_authority, node_range, 0, 0) {
                         UserWriteResult::Fault => {
                             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
                         }
@@ -9059,7 +9107,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
                     }
                     UserWriteRangeResult::Ok(mask_range) => {
-                        match user_write_u64(mask_range, 0, mask as u64) {
+                        match user_write_u64(current_authority, mask_range, 0, mask as u64) {
                             UserWriteResult::Fault => {
                                 return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
                             }
@@ -9283,10 +9331,10 @@ fn syscall_vectored_prefix_wait_probe(address: usize, slot: usize,
     match user_range_check_write(probe_current, address, 32) {
         UserWriteRangeResult::Fault => { process_current_end(probe_current); return false; }
         UserWriteRangeResult::Ok(range) => {
-            let mut written = user_write_u64(range, 8, 1);
+            let mut written = user_write_u64(probe_current, range, 8, 1);
             written = user_write_join(written,
-                user_write_u64(range, 16, (address + 65) as u64));
-            written = user_write_join(written, user_write_u64(range, 24, 1));
+                user_write_u64(probe_current, range, 16, (address + 65) as u64));
+            written = user_write_join(written, user_write_u64(probe_current, range, 24, 1));
             match written {
                 UserWriteResult::Fault => { process_current_end(probe_current); return false; }
                 UserWriteResult::Written => {}
@@ -9374,10 +9422,10 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
             match user_range_check_write(probe_current, address, 32) {
                 UserWriteRangeResult::Fault => { ok = false; }
                 UserWriteRangeResult::Ok(range) => {
-                    let mut written = user_write_u64(range, 0, (address + 64) as u64);
-                    written = user_write_join(written, user_write_u64(range, 8, 4));
-                    written = user_write_join(written, user_write_u64(range, 16, 0));
-                    written = user_write_join(written, user_write_u64(range, 24, 1));
+                    let mut written = user_write_u64(probe_current, range, 0, (address + 64) as u64);
+                    written = user_write_join(written, user_write_u64(probe_current, range, 8, 4));
+                    written = user_write_join(written, user_write_u64(probe_current, range, 16, 0));
+                    written = user_write_join(written, user_write_u64(probe_current, range, 24, 1));
                     match written {
                         UserWriteResult::Fault => { ok = false; }
                         UserWriteResult::Written => {}
@@ -9659,7 +9707,7 @@ fn kernel_syscall_subset_probe() -> bool !{unsafe} {
             match user_range_check_write(probe_current, oldact_va, 32) {
                 UserWriteRangeResult::Fault => { ok = false; }
                 UserWriteRangeResult::Ok(range) => {
-                    match user_write_byte(range, 0, 0xAA) {
+                    match user_write_byte(probe_current, range, 0, 0xAA) {
                         UserWriteResult::Fault => { ok = false; }
                         UserWriteResult::Written => {}
                     }
@@ -9897,7 +9945,7 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
                     entry_name = bs"security";
                     entry_inode = PROCFS_TAKIBI_SECURITY_INODE;
                 }
-                match syscall_procfs_fixed_dirent(range, x2, entry_name,
+                match syscall_procfs_fixed_dirent(current_authority, range, x2, entry_name,
                                                   entry_inode, 8, directory_offset + 1) {
                     ProcfsDirentWrite::TooSmall => { return SyscallAction::Resume(LINUX_EINVAL); }
                     ProcfsDirentWrite::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
@@ -9912,7 +9960,7 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
             if (inode_number == PROCFS_ROOT_INODE) {
                 if (directory_offset == 0) {
                     // GitHub issue #497: /proc/takibi, before the pids.
-                    match syscall_procfs_fixed_dirent(range, x2, bs"takibi",
+                    match syscall_procfs_fixed_dirent(current_authority, range, x2, bs"takibi",
                                                       PROCFS_TAKIBI_INODE, 4,
                                                       procfs_root_takibi_offset()) {
                         ProcfsDirentWrite::TooSmall => { return SyscallAction::Resume(LINUX_EINVAL); }
@@ -9944,26 +9992,26 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
                             }
                             scanning = false;
                         } else {
-                            let mut record = user_write_u64(range, written,
+                            let mut record = user_write_u64(current_authority, range, written,
                                 procfs_inode(pid, 0) as u64);
                             record = user_write_join(record,
-                                user_write_u64(range, written + 8,
+                                user_write_u64(current_authority, range, written + 8,
                                     (pid | procfs_root_takibi_offset()) as u64));
                             record = user_write_join(record,
-                                user_write_u16(range, written + 16, record_length));
+                                user_write_u16(current_authority, range, written + 16, record_length));
                             record = user_write_join(record,
-                                user_write_byte(range, written + 18, 4));
+                                user_write_byte(current_authority, range, written + 18, 4));
                             for index: usize in 0..<20 {
                                 if (index < name_length) {
                                     record = user_write_join(record,
                                         user_write_byte(
-                                            range, written + 19 + index,
+                                            current_authority, range, written + 19 + index,
                                             name_storage[index]));
                                 }
                             }
                             record = user_write_join(record,
                                 user_write_byte(
-                                    range, written + 19 + name_length, 0));
+                                    current_authority, range, written + 19 + name_length, 0));
                             match record {
                                 UserWriteResult::Fault => {
                                     // Stop before this pid: the stream
@@ -10084,27 +10132,27 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
                             }
                             let name_buffer =
                                 syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
-                            let mut record = user_write_u64(range, written,
+                            let mut record = user_write_u64(current_authority, range, written,
                                 entry_inode as u64);
                             record = user_write_join(record,
-                                user_write_u64(range, written + 8,
+                                user_write_u64(current_authority, range, written + 8,
                                                directory_offset as u64));
                             record = user_write_join(record,
-                                user_write_u16(range, written + 16, output_length));
+                                user_write_u16(current_authority, range, written + 16, output_length));
                             record = user_write_join(record,
-                                user_write_byte(range, written + 18, entry[7]));
+                                user_write_byte(current_authority, range, written + 18, entry[7]));
                             let mut name_output: usize = written + 19;
                             for name_offset: usize in name_start..<name_limit {
                                 if (name_offset < KERNEL_BLOCK_SIZE) {
                                     let position: {0..<KERNEL_BLOCK_SIZE as usize} = name_offset;
                                     let name_byte: u8 = name_buffer[position];
                                     record = user_write_join(record,
-                                        user_write_byte(range, name_output, name_byte));
+                                        user_write_byte(current_authority, range, name_output, name_byte));
                                     name_output = name_output + 1;
                                 }
                             }
                             record = user_write_join(record,
-                                user_write_byte(range,
+                                user_write_byte(current_authority, range,
                                     written + 19 + name_length, 0));
                             match record {
                                 UserWriteResult::Fault => {

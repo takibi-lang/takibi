@@ -33,16 +33,18 @@ def main() -> int:
     source = (repo / edited).read_text(encoding="ascii")
     cases = [
         ("handled store", """
-private fn user_write_control(range: borrow UserWriteRange[process]) -> bool !{unsafe} {
-    match user_write_join(user_zero_fill(range), user_write_u32(range, 0, 1)) {
+private fn user_write_control(current: borrow ProcessCurrent[process, ProcessState::Running],
+        range: borrow UserWriteRange[process]) -> bool !{unsafe} {
+    match user_write_join(user_zero_fill(current, range), user_write_u32(current, range, 0, 1)) {
         UserWriteResult::Fault => { return false; }
         UserWriteResult::Written => { return true; }
     }
 }
 """, None),
         ("ignored store", """
-private fn user_write_control(range: borrow UserWriteRange[process]) !{unsafe} {
-    user_zero_fill(range);
+private fn user_write_control(current: borrow ProcessCurrent[process, ProcessState::Running],
+        range: borrow UserWriteRange[process]) !{unsafe} {
+    user_zero_fill(current, range);
 }
 """, ("must-use result of 'user_zero_fill'",)),
         ("store bound and never matched", """
@@ -62,6 +64,12 @@ private fn user_write_control(current: borrow ProcessCurrent[process, ProcessSta
 private fn user_write_control(current: borrow ProcessCurrent[other, ProcessState::Running],
         range: borrow UserWriteRange[process], source: []u8) -> UserWriteResult !{unsafe} {
     return copy_to_user(current, range, source);
+}
+""", ("static value mismatch",)),
+        ("scalar store with another running generation", """
+private fn user_write_control(current: borrow ProcessCurrent[other, ProcessState::Running],
+        range: borrow UserWriteRange[process]) -> UserWriteResult !{unsafe} {
+    return user_write_u32(current, range, 0, 1);
 }
 """, ("static value mismatch",)),
     ]
