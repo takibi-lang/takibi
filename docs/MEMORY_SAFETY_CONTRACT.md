@@ -248,6 +248,19 @@ It excludes compiler-generated code, typed views derived from raw
 addresses (including the bulk PAN destination), and assembly stores.
 Those forms require their own destination-provenance evidence.
 
+For the bulk PAN store, the raw destination slice comes from the
+checked `UserWriteRange`, after COW resolution. Its source has the
+initialized-slice contract. The managed-page copy has a raw source
+only; its destination is `page_bytes` of the live destination owner.
+That view projects the frame stored in the owner and remains tied to
+it by the return index. In the page allocator, `memory_map_frames`
+creates frame storage from physical ranges for bootstrap, extent
+installation and reclaim. Reclaim reconstructs the permission by
+address after ownership was transferred. These are the points that
+must establish that the typed frame and mapped physical page coincide.
+A successful slice check uses that correspondence; it does not
+establish exclusivity of the initial raw ranges or of a re-mint.
+
 The full Pipe read/consume proof is deferred. A first-span fault must
 consume nothing, and a second-span fault after wraparound must consume
 only the successful first span. The projected-lock and cursor-store checks
