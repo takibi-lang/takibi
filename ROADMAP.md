@@ -115,12 +115,11 @@ lane (`kernelcheck-race-window-*-qemu`) before its issue closes.
    reacquisition and the lifetime of the old COW source need design
    decisions. Use #203, #637, #954, #986 and #132 for the supporting
    evidence and contracts.
-2. **Global protection (#1159).** The boot handoff and FD probe migrations
-   are published. Eleven allowances remain at this snapshot. The child
-   EL0 frame keeps dedicated storage after the compile-only experiment
-   accepted overlaps and lifetime escape. Continue with the remaining
-   reviewed allowances when their design gates clear. The build reports
-   the current count; `docs/GLOBAL_PROTECTION.md` describes the ratchet.
+2. **Global protection (#1159).** Require zero unreviewed globals and
+   retain the approved named-reader allowances. Keep the diagnostic ring,
+   synthetic scheduler frames and freelist fixture under the revisit
+   conditions in `DECISIONS.md`. The build reports the current count;
+   `docs/GLOBAL_PROTECTION.md` describes the ratchet.
 3. **Preemption (#638).** The raw CPU reader audit leaves three reads in
    the stack-arrival and task-start paths. Decide how to cover both with
    the existing CPU authority while preserving the unlocked negative
@@ -218,7 +217,7 @@ assigned to the maintainer, when a milestone's last issue closes) rather
 than noticed by whoever happens to be reading.
 
 - **kernel landed** (milestone 1): remaining milestone issues are the
-  scoped memory-safety contract (#1513), globals at zero (#1159), the
+  scoped memory-safety contract (#1513), reviewed global protection (#1159), the
   preemption flip (#638), the settings-wake intermittent (#667), and the
   final distribution-benchmark comparison with Linux (#1158). The
   TaskMutex sequence (#1481) is a prerequisite for the flip. When the
