@@ -1462,7 +1462,7 @@ fn syscall_madvise(current_authority: borrow ProcessCurrent[current_process, Pro
                 (address_space_pte_is_writable(pte) || address_space_pte_is_cow(pte))) {
                 // Untouched again: the next touch maps a zeroed page.
                 address_space_pte_clear(root_space, index);
-            } else if (address_space_replace_with_zero(root_space, index) == false) {
+            } else if (address_space_replace_with_zero(current_authority, index) == false) {
                 return SyscallAction::Resume(LINUX_ENOMEM);
             }
         }

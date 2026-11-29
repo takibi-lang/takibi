@@ -1383,7 +1383,10 @@ fn address_space_mark_shared(root: AddressSpaceRoot, index: usize) -> bool {
 // its place with the same permission, write permission for a COW view, and
 // this root's reference to the old page goes. The new mapping is complete
 // before the release, so a failure leaves the old PTE in place.
-fn address_space_replace_with_zero(root: AddressSpaceRoot, index: usize) -> bool !{unsafe} {
+fn address_space_replace_with_zero(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        index: usize) -> bool !{unsafe} {
+    let mut root: AddressSpaceRoot = kernel_process_current_root(current);
     let old_pte: usize = address_space_pte_read(root, index);
     if (old_pte == 0) { return true; }
     let mut flags: usize = old_pte & USER_PTE_PERMISSION_MASK;
