@@ -359,6 +359,20 @@ caller supplies the installation premise; Running alone does not.
 Against the unpublished-root rollback change, linked text grows by
 four bytes on each target, with data, BSS and usable RAM start fixed.
 
+Ordinary reaping uses the outgoing stack release as a runtime ordering
+boundary. On the successor path, the scheduler commits the successor's
+root before resuming its frame. The generated return code switches the
+physical stack before the stack-switch hook publishes the outgoing
+stack as unowned. On the no-successor path the idle-stack hook selects
+the boot root before publishing that release under the run lock. Both
+activations use the architecture's TTBR0 write followed by ISB. The
+reaper takes an Exited, generation-matched record under the same lock
+and checks that its stack is unowned before minting Reapable.
+This ties the ordinary paths to the existing state and stack protocol.
+The Reapable index itself carries record identity; software loans and
+translation-walk completion depend on the caller and architecture
+boundaries described here.
+
 The root-only user span walker is private. The compiler checks its
 resolved callers against the two live-process range constructors and
 five boot probe helpers. Ordinary callers use the typed range constructors
