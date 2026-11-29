@@ -211,6 +211,19 @@ exactly its expected PAN write and return. The check establishes the
 absence of a memory-writing instruction in those two leaves. Destination
 mapping and COW retain their own premises.
 
+The resolved QEMU and RPi5 graphs agree on all nine direct
+`user_access_window_open` and `user_access_window_close` callers, with
+no function-value references to either entry. Four callers read userspace.
+The five writers are `copy_to_user`, `user_write_byte_in_range`,
+`user_write_u32`, `user_write_u64` and `user_zero_fill`. The compiler
+caller policy already restricts the open entry to these nine accessors.
+The fixed-width stores take scalar values, so they export no aggregate
+padding. The 16-bit helper emits two byte stores derived from one scalar.
+The private byte-store leaf is called by the checked byte writer and by
+the boot root-isolation fixture. The window inventory covers direct EL1
+access through PAN. The publication and raw-authority audits account
+separately for writes through kernel mappings of physical frames.
+
 The full Pipe read/consume proof is deferred. A first-span fault must
 consume nothing, and a second-span fault after wraparound must consume
 only the successful first span. The projected-lock and cursor-store checks
