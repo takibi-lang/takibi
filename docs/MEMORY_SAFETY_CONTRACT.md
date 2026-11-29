@@ -565,6 +565,21 @@ alternate-stack signal-frame check covers `uc_stack` padding in the
 delivered frame. A failed old-stack write can follow a successful
 installation of the new stack.
 
+The old `rt_sigaction` result is a checked 32-byte span, cleared
+before four scalar stores of handler, flags, restorer and mask. The
+old action may be visible even when reading or validating a supplied
+new action later fails. The old `rt_sigprocmask` result is a single
+checked 64-bit store, made before applying a requested new mask.
+`rt_sigtimedwait` rejects a nonnull siginfo pointer because it does
+not produce that result.
+
+Interrupted relative sleeps use a checked 16-byte span and write two
+eight-byte values computed from the timer counter and frequency. The
+signal-boundary fixture checks a remaining time for interrupted
+`nanosleep` and relative `clock_nanosleep`, and checks that absolute
+`clock_nanosleep` leaves its remaining-time pointer untouched. These
+checks do not cover a partial destination fault.
+
 The shared `getitimer` and `setitimer` output helper checks a
 32-byte span and writes four eight-byte interval and remaining-time
 fields. A write fault can leave earlier fields visible. The ordinary
