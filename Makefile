@@ -2769,7 +2769,7 @@ _kernelcheck-probe-ticks-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=638-no-consult KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^(protocol-trace: el1 preempt|oops:|scheduler: el1 preempt: failed)' KERNEL_QEMU_SERIAL_PORT=18529 KERNEL_QEMU_QMP_PORT=18530 KERNEL_QEMU_NETDEV_LOCAL_PORT=18531 KERNEL_QEMU_NETDEV_REMOTE_PORT=18532 bash scripts/run_kernel_race_window_qemutest.sh
 
 # GitHub issue #761: a functional negative control. A connected read that
-# copies the requested length instead of the segment's must fail the
+# reports the requested length instead of the copied count must fail the
 # fixture's long-then-short read.
 .PHONY: kernelcheck-race-window-761-qemu _kernelcheck-race-window-761-qemu
 kernelcheck-race-window-761-qemu: kernelbuild-check

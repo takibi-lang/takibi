@@ -91,20 +91,27 @@ type owner_projection = {
   hi : int64;
 }
 
-let owner_projection ~checked_region_at (info : Types.func_info) (f : Ast.func) =
+let owner_projection ~checked_storage (info : Types.func_info) (f : Ast.func) =
+  let find_owner (projection : Ast.expr) =
+    match projection.desc with
+    | Ast.Call (_, [
+        {desc = Ast.FieldGet (({desc = Ast.Var _; _} as owner), _); _};
+        {desc = Ast.IntLit element; _}]) when element >= 0L ->
+        Some (owner, "region_at")
+    | Ast.Call (_, [{desc = Ast.FieldGet (({desc = Ast.Var _; _} as owner), _); _}]) ->
+        Some (owner, "region_slot_record")
+    | _ -> None in
   match Init_writes.strip info.ret_type, f.body with
   | Ast.TypeSlice (Ast.TypeU8, _, Ast.SliceWritable),
     [{desc = Ast.Return (Some {desc = Ast.SliceOf
-        ({desc = Ast.FieldGet
-            (({desc = Ast.Call (_, [
-                {desc = Ast.FieldGet (({desc = Ast.Var _; _} as owner), _); _};
-                {desc = Ast.IntLit element; _}]); _} as projection), payload_field); _},
+        ({desc = Ast.FieldGet (projection, payload_field); _},
          {desc = Ast.IntLit lo; _}, {desc = Ast.IntLit hi; _}); _}); _}]
-    when element >= 0L && lo >= 0L && hi >= lo &&
-         checked_region_at projection payload_field hi ->
-      Option.bind (Local_bindings.id_for_expr info.bindings owner) (fun id ->
-        List.find_map (fun (parameter, arg) ->
-          if arg = id then Some {parameter; lo; hi}
-          else None)
-          (List.mapi (fun i arg -> (i, arg)) info.bindings.param_ids))
+    when lo >= 0L && hi >= lo ->
+      Option.bind (find_owner projection) (fun (owner, primitive) ->
+        if not (checked_storage primitive projection payload_field hi) then None else
+        Option.bind (Local_bindings.id_for_expr info.bindings owner) (fun id ->
+          List.find_map (fun (parameter, arg) ->
+            if arg = id then Some {parameter; lo; hi}
+            else None)
+            (List.mapi (fun i arg -> (i, arg)) info.bindings.param_ids)))
   | _ -> None

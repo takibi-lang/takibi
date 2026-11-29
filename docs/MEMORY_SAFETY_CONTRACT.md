@@ -154,7 +154,7 @@ This is a source-backed entry inventory, not complete export certification.
 | copy_to_user | borrow init []const u8; length check, COW resolution, UserAccessWindow | Source construction/provenance and actual source lifetime; destination mapping/assembly are trusted |
 | copy_to_user_span | borrow uninit source with requires init(source[offset..<offset + length]); checked tail forwards to copy_to_user | Every producer's range fact and alias/lease identity |
 | Pipe reads (two wrap segments) | Projected lock identity, bounded cursor stores, and copy_to_user_span from pipe_of(owner).buffer | Written ring ranges across wrap/reuse and exact consumption of the successful prefix from the same locked cursor across VM and COW |
-| TCP reads (buffered and freshly received) | copy_to_user_span from tcp_frame_bytes | Frame ownership, received extent, publication and DMA completion |
+| TCP reads (buffered and freshly received) | The queued `TcpRxPacket` owns its frame slot and carries the initialized prefix. Both paths use the same checked copyout after taking the packet from its `Place`. | Raw frame view, incoming packet provenance and DMA completion |
 | procfs file reads | `procfs_render_file` initializes `[0, total)`. With `offset < total`, the read copies `min(total - offset, requested)` bytes from the selected scratch slot and then updates the offset | Renderer input provenance, destination faults and file-offset semantics |
 | ext2 file reads | `Ext2ReadResult::Read(n)` establishes the scratch prefix `[0, n)`. Each iteration copies that prefix before updating the file offset and delivered count | Block/device completion and actual byte fulfillment, destination faults and partial-result semantics |
 | syslog snapshot reads | `kernel_log_snapshot_copy` initializes the prefix it returns. The syscall holds one snapshot guard and copies a chunk from the selected scratch slot only after checking `staged == chunk` | Snapshot construction and guard implementation, destination faults and partial-result semantics |
@@ -219,9 +219,16 @@ placement, event fields, and cache assumptions are recorded in
 [the READ(10) evidence](XHCI_READ10_SPACE.md).
 
 The remaining review includes ring and frame consumers, allocation-backed
-exports and scalar ABI writers. In particular, TCP RX still needs
-current-receive initialization evidence across reacquisition, and fresh
-COW publication still relies on the lifetime of the old copy source.
+exports and scalar ABI writers. Fresh COW publication still relies on the
+lifetime of the old copy source.
+
+TCP RX stores the checked initialized prefix with the frame owner, and
+copyout borrows it in place. The bounded QEMU boot had identical pool
+accounting in all 22 rows before and after this change. The frame remains
+1528 bytes and the connection remains 192 bytes on both targets. The
+16-byte packet value carries the slot and extent. Linked text grew by
+408 bytes on QEMU and 448 bytes on RPi5. Linked data, BSS and usable RAM
+boundaries were unchanged.
 
 Both normal kernel builds check the resolved callers of the physical PTE
 read and its raw descriptor helper. Only the reviewed VM paths and stopped

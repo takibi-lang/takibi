@@ -190,7 +190,9 @@ let check
     ?(owner_view_call : Ast.expr -> int option = fun _ -> None)
     ?(owner_type : Ast.type_expr -> owner_storage option = fun _ -> None)
     ?(inferred_owner_requirement : Ast.expr -> int option option = fun _ -> None)
-    ?(projected_contract_owner : Ast.expr -> string option = fun _ -> None)
+    ?(projected_contract_owner : Ast.expr -> (string * Ast.expr) option = fun _ -> None)
+    ?(owner_prefix_fields : Ast.type_expr ->
+        (Init_state.owner_prefix * (string * Ast.type_expr) list) option = fun _ -> None)
     ?(slot_contract_owner : Ast.expr -> string option = fun _ -> None)
     ?(slot_record_call : Ast.expr -> int option = fun _ -> None)
     ?(owner_call_facts : Ast.expr -> (int * string) list = fun _ -> [])
@@ -211,7 +213,9 @@ let check
   let errors = ref [] in
   let in_trial = ref false in
   let prove_affine_paths = Option.is_some refined_field_store ||
-    Option.is_some affine_call_where in
+    Option.is_some affine_call_where ||
+    Types.IntMap.exists (fun _ ty -> owner_prefix_fields ty <> None)
+      finfo.Types.binding_types in
   let error loc msg = errors := (loc, msg) :: !errors in
   let size_of t = !layout_size t in
   (* Unknown layout counts as padded: viewing it as bytes then needs a
@@ -538,7 +542,8 @@ let check
   let ver_name id k = Printf.sprintf "v%d@%d" id k in
   let ver_of vers id = match Types.IntMap.find_opt id vers with Some k -> k | None -> 0 in
   let ver_atom id = Init_pred.atom (ver_name id (ver_of !cur_vers id)) in
-  let record_fields ty = match strip ty with
+  let rec record_fields ty = match strip ty with
+    | Ast.TypeExists (_, _, body) -> record_fields body
     | Ast.TypeNamed n | Ast.TypeIndexed (n, _) -> struct_fields n
     | _ -> None in
   let numeric_field ty field = match record_fields ty with
@@ -582,6 +587,16 @@ let check
     { vp = { root; path = []; inside = false };
       off = Init_pred.const 0; len = leaf_len {root; path = []; inside = false} })
     (Types.IntMap.find_opt id st.extras.owners) in
+  let register_owner st id name storage =
+    let root = "owner-local:" ^ string_of_int id in
+    let leaf = root, [] in
+    Hashtbl.replace roots root
+      { display = name; leaves = [[], owner_leaf_type storage];
+        array_root = false; out_param = false };
+    let st = forget_owner_guards st root in
+    let st = { st with u = Leaves.add leaf st.u;
+      iv = List.filter (fun (key, _) -> key <> leaf) st.iv } in
+    with_owners st (Types.IntMap.add id root st.extras.owners) in
   (* Keep possible record aliases for the opaque-write check. A rebind
      adds a possibility, so a branch or loop cannot erase an older alias. *)
   let slot_aliases = Hashtbl.create 8 in
@@ -724,7 +739,11 @@ let check
                   ({ desc = Ast.Var name; _ } as source)), _
                   when Local_bindings.id_for_expr bindings source = None ->
                   leaf_const (global_byte_array_length name)
-              | Ast.Var x, Some id when immutable_var x id -> Some (len_atom id)
+              | Ast.Var x, Some id ->
+                  (match field_term f id "len" with
+                   | Some _ as term -> term
+                   | None when immutable_var x id -> Some (len_atom id)
+                   | None -> None)
               | _ -> None))
     | Ast.FieldGet (({ desc = Ast.Var _; _ } as b), field) ->
         Option.bind (Local_bindings.id_for_expr bindings b) (fun id -> field_term f id field)
@@ -790,7 +809,8 @@ let check
                         && (match Option.map strip (id_type id) with
                             | Some (Ast.TypeSlice _) -> true | _ -> false) ->
              Some (len_atom id)
-         | _ -> None)
+         | Some id -> field_term st id "len"
+         | None -> None)
     | Ast.FieldGet ({ desc = Ast.Var _; _ }, _) -> lin st e
     | Ast.BinOp ((Ast.Add | Ast.Mul), a, b) ->
         (match side st a, side st b with
@@ -1094,8 +1114,16 @@ let check
   (* The place a contract names, split into its root and optional bounds:
      `x`, `x[lo..<hi]`, `G[s.index].f`, `G[s.index].f[lo..<hi]`. *)
   let rec split_target ?(fields = false) (e : Ast.expr) =
-    match (if fields then slot_contract_owner e else projected_contract_owner e) with
-    | Some owner -> Some (`OwnerProjection owner, None)
+    let owner_target =
+      if fields then
+        Option.map (fun owner -> (`OwnerProjection owner, None)) (slot_contract_owner e)
+      else
+        match e.desc, projected_contract_owner e with
+        | Ast.SliceOf (_, low, _), Some (owner, high) ->
+            Some (`OwnerProjection owner, Some (low, high))
+        | _ -> None in
+    match owner_target with
+    | Some _ -> owner_target
     | None -> match e.desc with
     | Ast.SliceOf (b, lo, hi) ->
         (match split_target b with
@@ -1211,7 +1239,9 @@ let check
             (p, match pat.Init_state.bind with Some b -> [(b, payload)] | None -> [])) arms in
     List.iter (fun (p, binders) -> match p with
       | Init_state.PInit e when not c.requires && projected_contract_owner e <> None ->
-          error c.cloc "owner storage projections are supported in requires init clauses"
+          (match c.body with
+           | Init_state.CPlain _ -> validate_target c.cloc e ~binders
+           | _ -> error c.cloc "owner storage projections require a plain ensures init clause")
       | Init_state.PInit e -> validate_target c.cloc e ~binders
       | Init_state.PFields e when slot_contract_owner e <> None ->
           (match c.requires, c.body with
@@ -1407,6 +1437,26 @@ let check
          end else st)
     | None -> need st v iv loc what
   in
+  let check_owner_prefix_literal st ty values loc =
+    match owner_prefix_fields ty with
+    | Some (prefix, fields) when List.length fields = List.length values ->
+        let arguments = List.map2 (fun (name, _) value -> name, value) fields values in
+        let view = Option.bind (List.assoc_opt prefix.owner arguments) (fun value ->
+          Option.bind (Local_bindings.id_for_expr bindings value) (projected_view st)) in
+        let length = Option.bind (List.assoc_opt prefix.extent arguments) (lin st) in
+        (match view, length with
+         | Some ({ len = Some capacity; _ } as v), Some length ->
+             let entails term = Init_pred.entails
+               (Init_pred.normalize_facts st.eqs st.facts)
+               (Init_pred.normalize st.eqs term) in
+             if not (entails length && entails (Init_pred.sub capacity length)) then
+               error loc "owner prefix extent must be within its byte storage";
+             need_fact st (v, (Init_pred.const 0, length)) loc
+               "owner prefix invariant needs initialized bytes"
+         | _ ->
+             error loc "cannot show the initialized owner prefix at construction";
+             st)
+    | Some _ | None -> st in
   let subst_atom a by (lo, hi) =
     (Init_pred.subst a by lo, Init_pred.subst a by hi) in
   (* Linked facts are separate from contiguous initialization intervals.
@@ -2246,10 +2296,19 @@ let check
                          | Ast.Unsafe inner | Ast.Index (inner, _)
                          | Ast.SliceOf (inner, _, _) | Ast.FieldGet (inner, _) -> owner_of_arg inner
                          | _ -> None) in
-              let affected = List.fold_left (fun roots arg ->
+              let affected = List.fold_left (fun roots (i, arg) ->
                 let roots = StringSet.union roots (slot_alias_roots st arg) in
-                Option.fold ~none:roots ~some:(fun root -> StringSet.add root roots)
-                  (owner_of_arg arg)) StringSet.empty args in
+                (* Unknown writes through other arguments do not give this
+                   shared byte view write permission. *)
+                let readonly_bytes = match params with
+                  | Some (ps, _) ->
+                      (match snd (List.nth ps i) with
+                       | Some (Ast.TypeBorrow (Ast.TypeSlice (_, _, Ast.SliceReadonly))) -> true
+                       | _ -> false)
+                  | None -> false in
+                if readonly_bytes then roots else
+                  Option.fold ~none:roots ~some:(fun root -> StringSet.add root roots)
+                    (owner_of_arg arg)) StringSet.empty (List.mapi (fun i a -> i, a) args) in
               StringSet.fold (fun root st -> invalidate_owner st root) affected st in
         let st = List.fold_left (fun st (i, arg) ->
           match arg.Ast.desc with
@@ -2282,6 +2341,19 @@ let check
                     | _ -> st)
                | None -> st)
           | _ -> st) st (List.mapi (fun i a -> i, a) args) in
+        (* Apply an explicit owner postcondition after invalidating old
+           owner facts from the call. A consumed owner has no view here. *)
+        let st = List.fold_left (fun st (clause : Init_state.clause) ->
+          match clause.requires, clause.body with
+          | false, Init_state.CPlain (Init_state.PInit target as pred)
+            when projected_contract_owner target <> None ->
+              let owner_view name = Option.bind (arg_of name) (fun arg ->
+                Option.bind (Local_bindings.id_for_expr bindings arg) (projected_view st)) in
+              let facts = resolve_pred ~arg_view ~index_expr ~env:(env ~binder:None)
+                  ~owner_view pred in
+              List.fold_left (fun st fact ->
+                Option.fold ~none:st ~some:(apply_fact st) fact) st facts
+          | _ -> st) st cs in
         List.fold_left (fun (st, gs) (id, outcome) ->
           match projected_view st id with
           | None -> (st, gs)
@@ -2362,6 +2434,8 @@ let check
             error loc "cannot show this ensures clause here: its bounds are \
                        not expressible at this return";
             st) st (resolve_pred ~index_expr:Fun.id ~arg_view:own_arg_view
+                      ~owner_view:(fun name ->
+                        Option.bind (List.assoc_opt name param_ids) (projected_view st))
                       ~env:(own_env ~result ~binder ~result_field:(fun field ->
                         Option.bind eo (fun e -> lin st { e with desc = Ast.FieldGet (e, field) }))) p) in
     List.iter (fun (c : Init_state.clause) ->
@@ -2737,6 +2811,12 @@ let check
               | _ -> (st, false))
          | [] -> (st, false))
     | Ast.Let (_, name, _, Some ({ desc = Ast.StructLit values; _ } as e), _) ->
+        (* Check a published prefix while its source owner is still live. *)
+        let st = match Local_bindings.ids_for_stmt bindings s with
+          | id :: _ ->
+              Option.fold ~none:st ~some:(fun ty -> check_owner_prefix_literal st ty values e.loc)
+                (id_type id)
+          | [] -> st in
         (* A struct literal writes every field and no padding. *)
         let st = expr st e in
         (match Local_bindings.ids_for_stmt bindings s with
@@ -2752,6 +2832,9 @@ let check
                   let st = bump st [id] in
                   let st = { st with eqs = st.eqs @ List.map (fun (field, term) ->
                     field_name st id field, term) equations } in
+                  let st = match owner_type ty with
+                    | Some (OwnerBytes _ as storage) -> register_owner st id name storage
+                    | Some SlotFields | None -> st in
                   let key = "L" ^ string_of_int id in
                   let leaves = leaves_of [] [] ty in
                   Hashtbl.replace roots key
@@ -2861,7 +2944,36 @@ let check
                 (Types.IntMap.remove source st.extras.owners))
           | _ -> st in
         (st, false)
-    | Ast.Let (_, _, _, Some e, _) | Ast.LetTuple (_, e) | Ast.Expr e
+    | Ast.Let (_, name, _, Some ({ desc = Ast.FieldGet (packet, field); _ } as e), _) ->
+        let packet_id = Local_bindings.id_for_expr bindings packet in
+        let prefix = Option.bind packet_id (fun id -> Option.bind (id_type id) owner_prefix_fields) in
+        let st = expr st e in
+        (match packet_id, prefix, Local_bindings.ids_for_stmt bindings s with
+         | Some packet_id, Some (prefix, _), [id] when field = prefix.owner ->
+             (match Option.bind (id_type id) owner_type, field_term st packet_id prefix.extent with
+              | Some (OwnerBytes capacity as storage), Some length ->
+                  (* The linear checker consumes the packet's owner here.
+                     A fresh root prevents a different extraction from
+                     acquiring facts about the previously stored buffer. *)
+                  let st = register_owner st id name storage in
+                  let st = add_fact (add_fact st length)
+                      (Init_pred.sub (Init_pred.const capacity) length) in
+                  let view = Option.get (projected_view st id) in
+                  (apply_fact st (view, (Init_pred.const 0, length)), false)
+              | _ -> (st, false))
+         | _ -> (st, false))
+    | Ast.LetTuple (names, e) ->
+        let st = expr st e in
+        (* A returned owner has an identity here, even when its producer
+           exported no byte-initialization fact. Give that identity an
+           empty interval so a later precondition can name its storage. *)
+        let register st (name, id) =
+          match Option.bind (id_type id) owner_type with
+          | Some (OwnerBytes _ as storage) -> register_owner st id name storage
+          | Some SlotFields | None -> st in
+        let locals = List.combine names (Local_bindings.ids_for_stmt bindings s) in
+        (List.fold_left register st locals, noreturn e)
+    | Ast.Let (_, _, _, Some e, _) | Ast.Expr e
     | Ast.Yield e -> (expr st e, noreturn e)
     | Ast.Return eo ->
         (* GitHub issue #977: `return g(...)` names g's result by an atom
@@ -2955,9 +3067,11 @@ let check
                Option.iter (Hashtbl.replace arm_types id) (variant_payload vname case)
            | _ -> ());
           let st = match a with
-            | Ast.ArmVariant (_, case, payload, _) when gs <> [] ->
+            | Ast.ArmVariant (_, case, payload, _) ->
                 let st = match Local_bindings.id_for_arm bindings s.loc i with
-                  | Some id -> bump st [id] | None -> st in
+                  | Some id when gs <> [] || Option.bind (id_type id) owner_prefix_fields <> None ->
+                      bump st [id]
+                  | _ -> st in
                 let value kind = match payload with
                   | Some (Ast.PayloadBind (_, false)) ->
                       (match Local_bindings.id_for_arm bindings s.loc i with

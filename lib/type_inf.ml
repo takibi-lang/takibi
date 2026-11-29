@@ -18,6 +18,18 @@ let is_compiler_builtin = Language_words.is_compiler_builtin
    arguments), and a literal accepted there type-checked and then stopped
    codegen with "BUG: StructLit must be handled in gen_stmt". The
    initializer callers set this; every other position is refused here. *)
+let owner_prefix_local_initializer = ref None
+
+let with_owner_prefix_local_initializer loc f =
+  let saved = !owner_prefix_local_initializer in
+  owner_prefix_local_initializer := Some loc;
+  Fun.protect ~finally:(fun () -> owner_prefix_local_initializer := saved) f
+
+let is_owner_prefix_field name field =
+  match Init_state.owner_prefix name with
+  | Some prefix -> field = prefix.owner || field = prefix.extent
+  | None -> false
+
 let struct_literal_initializer = ref false
 
 let with_struct_literal_initializer allowed f =
@@ -5918,6 +5930,9 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
             let base_ty = infer_expr senv eenv tyenv fenv base in
             (match struct_instance (repr base_ty) with
              | Some (sname, _) when Hashtbl.mem stored_owner_fields (sname, fld) ->
+                 if is_owner_prefix_field sname fld then
+                   raise (TypeError (place.loc,
+                     "cannot change the stored owner of a prefix invariant; consume the whole packet"));
                  infer_field_access ~decay:false senv eenv tyenv fenv
                    place.Ast.loc base fld
              | _ -> raise (TypeError (place.Ast.loc, Printf.sprintf
@@ -6844,6 +6859,15 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
            let borrowed = List.filter_map (fun ((arg : Ast.expr), mode) ->
              match mode with
              | Some (Ast.TypeBorrow t) ->
+                 (match arg.desc with
+                  | Ast.FieldGet (base, field) when Init_state.has_owner_prefixes () ->
+                      let container = infer_expr senv eenv tyenv fenv base in
+                      (match struct_instance (repr container) with
+                       | Some (name, _) when is_owner_prefix_field name field ->
+                           raise (TypeError (arg.loc,
+                             "consume the owner prefix packet before borrowing its stored owner"))
+                       | _ -> ())
+                  | _ -> ());
                  mark_guarded_slice_arg arg;
                  Some (arg, (match t with
                    | Ast.TypeSlice (_, _, Ast.SliceReadonly) -> false
@@ -7158,6 +7182,8 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
                    Printf.sprintf "field assignment '.%s' on non-struct type '%s'"
                      fname (to_string bt)))
            in
+           if is_owner_prefix_field sname fname then
+             raise (TypeError (lhs.loc, "cannot assign a field of an owner prefix invariant"));
            (* GitHub issue #299: the two halves of the publication rule,
               in the one place a struct field is stored to.
 
@@ -7434,6 +7460,8 @@ and infer_addrof_wrapped senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
              Printf.sprintf "field address '.%s' on non-struct type '%s'"
                fname (to_string bt)))
        in
+       if wrap <> `Ref && is_owner_prefix_field sname fname then
+         raise (TypeError (e.loc, "cannot take a writable address of an owner prefix invariant field"));
        (* GitHub issue #534: a pointer to a payload field is a store with
           no token, and it compiled with no `unsafe` before this -- through
           a token as well as without one, since the pointer outlives the
@@ -7924,6 +7952,8 @@ and check_expr senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : ty =
       ) fields exprs;
       expected
   | StructLit exprs, TIndexedStruct (sname, static_args) ->
+      if Init_state.owner_prefix sname <> None && !owner_prefix_local_initializer <> Some e.loc then
+        raise (TypeError (e.loc, "construct an owner prefix invariant in a checked local initializer"));
       if Projected_lock_decl.owner_field sname <> None then
         Hashtbl.replace projected_lock_constructors e.loc sname;
       let fields = match StringMap.find_opt sname senv with
@@ -8191,6 +8221,10 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
       let init_ty_opt =
         match expr_opt with
         | None ->
+            (match repr ty with
+             | TIndexedStruct (name, _) when Init_state.owner_prefix name <> None ->
+                 raise (TypeError (s.loc, "an owner prefix invariant needs a checked initializer"))
+             | _ -> ());
             if not is_mut then
               raise (TypeError (s.loc,
                 Printf.sprintf "immutable variable '%s' must have an initializer" name));
@@ -8205,8 +8239,9 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
                 Printf.sprintf "struct literal requires `let mut %s: Name = {...}`" name));
             (match repr ty with
              | (TStruct _ | TIndexedStruct _ | TArray _) as expected ->
-                 with_struct_literal_initializer true (fun () ->
-                   ignore (check_expr senv eenv tyenv fenv { desc = StructLit exprs; loc } expected))
+                 with_owner_prefix_local_initializer loc (fun () ->
+                   with_struct_literal_initializer true (fun () ->
+                     ignore (check_expr senv eenv tyenv fenv { desc = StructLit exprs; loc } expected)))
              | _ -> raise (TypeError (loc,
                  "literal { ... } requires a struct or array type annotation")));
             None
@@ -9005,7 +9040,7 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
              with_variant_type_args vtype variant_targs
                (fun () -> open_exists schema)
            in
-           let raw_locals' = List.fold_left (fun rl arm ->
+           let raw_locals' = List.fold_left (fun rl (arm_index, arm) ->
              match arm with
              | Ast.ArmVariant (aname, cname, binding, body) ->
                  if aname <> vtype then
@@ -9043,6 +9078,12 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
                           "variant payload binding '%s' shadows an existing value; choose a fresh arm-local name"
                           name));
                       let payload_ty = open_payload schema in
+                      (match struct_instance (repr payload_ty) with
+                       | Some (packet, _) when Init_state.owner_prefix packet <> None ->
+                           let id = Option.bind !active_local_bindings (fun bindings ->
+                             Local_bindings.id_for_arm bindings s.loc arm_index) in
+                           Option.iter (fun id -> Hashtbl.replace active_binding_types id payload_ty) id
+                       | _ -> ());
                       locally_bound_names := StringSet.add name !locally_bound_names;
                       let env = StringMap.add name (payload_ty, is_mutable) tyenv in
                       (* The binder is arm-local, unlike ordinary `let`
@@ -9072,7 +9113,7 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
                  raise (TypeError (s.loc, Printf.sprintf
                    "byte-slice literal match arm cannot be used against variant discriminant '%s'"
                    vtype))
-           ) raw_locals arms in
+           ) raw_locals (List.mapi (fun i arm -> i, arm) arms) in
            if not !has_wild then
              List.iter (fun (cname, _) ->
                if not (Hashtbl.mem covered cname) then
@@ -10101,40 +10142,55 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         StringMap.add name fields defs
     | _ -> defs
   ) StringMap.empty prog in
-  let rec type_contains_fixed_dma_authority seen ty =
+  let rec type_contains_authority ~fields_by_name ~matches seen ty =
     let nested name =
       if StringSet.mem name seen then false
       else
         let seen = StringSet.add name seen in
-        (match StringMap.find_opt name ordinary_struct_fields with
+        (match StringMap.find_opt name fields_by_name with
          | Some fields -> List.exists (fun (_, field_ty) ->
-             type_contains_fixed_dma_authority seen field_ty) fields
+             type_contains_authority ~fields_by_name ~matches seen field_ty) fields
          | None ->
              (match Hashtbl.find_opt variant_defs name with
               | Some cases -> List.exists (fun (_, payload) ->
                   Option.fold ~none:false
-                    ~some:(type_contains_fixed_dma_authority seen) payload) cases
+                    ~some:(type_contains_authority ~fields_by_name ~matches seen) payload) cases
               | None -> false)) in
     match ty with
-    | Ast.TypeNamed name | Ast.TypeIndexed (name, _)
-    | Ast.TypeVariant (name, _, _) ->
-        Dma_fixed_registry.type_mentions_token ty || nested name
+    | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
+        matches name ty || nested name
+    | Ast.TypeVariant (name, _, arguments) ->
+        matches name ty || nested name ||
+        List.exists (type_contains_authority ~fields_by_name ~matches seen) arguments
     | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t) | Ast.TypeIo t
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _)
     | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
     | Ast.TypeSingleton (t, _) | Ast.TypeRefined (_, _, t)
     | Ast.TypeMultiple (_, t) | Ast.TypeExists (_, _, t)
     | Ast.TypeArraySym (t, _) | Ast.TypeSliceSym (t, _) ->
-        type_contains_fixed_dma_authority seen t
+        type_contains_authority ~fields_by_name ~matches seen t
     | Ast.TypeTuple ts ->
-        List.exists (type_contains_fixed_dma_authority seen) ts
+        List.exists (type_contains_authority ~fields_by_name ~matches seen) ts
     | Ast.TypeFn (args, ret, _) ->
-        List.exists (type_contains_fixed_dma_authority seen) args
-        || type_contains_fixed_dma_authority seen ret
+        List.exists (type_contains_authority ~fields_by_name ~matches seen) args
+        || type_contains_authority ~fields_by_name ~matches seen ret
     | _ -> false
   in
   let type_contains_fixed_dma_authority ty =
-    type_contains_fixed_dma_authority StringSet.empty ty in
+    type_contains_authority ~fields_by_name:ordinary_struct_fields
+      ~matches:(fun _ -> Dma_fixed_registry.type_mentions_token)
+      StringSet.empty ty in
+  let prefix_fields_by_name =
+    if not (Init_state.has_owner_prefixes ()) then StringMap.empty else
+    List.fold_left (fun fields -> function
+      | Ast.OwnedStructDef (name, _, _, declared, _, _, _, _, _) ->
+          StringMap.add name declared fields
+      | _ -> fields) ordinary_struct_fields prog in
+  let type_contains_owner_prefix ty =
+    Init_state.has_owner_prefixes () &&
+    type_contains_authority ~fields_by_name:prefix_fields_by_name
+      ~matches:(fun name _ -> Init_state.owner_prefix name <> None)
+      StringSet.empty ty in
   let affine_names = List.fold_left (fun names -> function
     | Ast.OpaqueStructDef (name, Ast.KindAffine, _, _) -> StringSet.add name names
     | Ast.OwnedStructDef (name, Ast.KindAffine, _, _, _, _, _, _, _) ->
@@ -11012,6 +11068,9 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeBorrow _ ->
         raise (TypeError (loc,
           "borrow is only valid on a reference, raw/aligned pointer, slice, affine/linear opaque pointer, indexed owner, erased view, kinded variant, or device span parameter"))
+    | Ast.TypeBorrowMut (Ast.TypeIndexed (name, _))
+      when Init_state.owner_prefix name <> None ->
+        raise (TypeError (loc, "an owner prefix invariant cannot be mutably borrowed"))
     | Ast.TypeBorrowMut (Ast.TypeIndexed (name, _) as inner)
       when is_kinded name -> validate_complete_type loc false inner
     | Ast.TypeBorrowMut _ ->
@@ -11312,6 +11371,9 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         allow_implicit_static := false;
         List.iter validate_stmt_types f.body
     | Ast.ExternFuncDef (name, params, ret, effects, eloc) ->
+        if List.exists (fun (_, ty) -> Option.fold ~none:false ~some:type_contains_owner_prefix ty) params
+           || Option.fold ~none:false ~some:type_contains_owner_prefix ret then
+          raise (TypeError (eloc, "an extern function cannot carry an owner prefix invariant"));
         if (match Option.bind ret region_return_annotation with
             | Some (_, _, RegionGuard) -> true | _ -> false)
            || List.exists (fun (_, ty) -> Option.bind ty scoped_callback_signature <> None) params then
@@ -11498,7 +11560,22 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                not storage (OWNERSHIP_KERNEL.md 5.9)" sname fname));
           check_struct_field_pointer sname fname sloc ty;
           validate_nonparam_type sloc ty) fields
-    | Ast.OwnedStructDef (sname, okind, params, fields, _, _, _, _, sloc) ->
+    | Ast.OwnedStructDef (sname, okind, params, fields, _, _, private_fields, _, sloc) ->
+        Option.iter (fun (prefix : Init_state.owner_prefix) ->
+          if okind <> Ast.KindLinear || not (List.mem prefix.owner private_fields)
+              || not (List.mem prefix.extent private_fields) || prefix.owner = prefix.extent then
+            raise (TypeError (prefix.loc,
+              "an owner prefix invariant requires distinct private owner and extent fields of a linear struct"));
+          (match List.assoc_opt prefix.owner fields with
+           | Some (Ast.TypeIndexed (owner, _))
+               when Hashtbl.find_opt indexed_struct_kinds owner = Some Ast.KindLinear -> ()
+           | _ -> raise (TypeError (prefix.loc,
+               "an owner prefix field must hold an indexed linear owner")));
+          (match List.assoc_opt prefix.extent fields with
+           | Some Ast.TypeUsize | Some (Ast.TypeRefined (_, _, Ast.TypeUsize)) -> ()
+           | _ -> raise (TypeError (prefix.loc,
+               "an owner prefix extent field must have type usize"))))
+          (Init_state.owner_prefix sname);
         let owned = okind <> Ast.KindPlain in
         let scope = Hashtbl.create 8 in
         List.iter (fun (name, sort) ->
@@ -12555,7 +12632,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | None -> None in
   let init_linear_owner = Hashtbl.mem init_linear in
   let init_variant_payload v c = Hashtbl.find_opt init_payloads (v, c) in
-  (* A projected contract names the complete byte view returned by one
+  (* A projected contract names a prefix of the byte view returned by one
      body-checked accessor. The expression denotes storage, and is not
      evaluated by a caller. *)
   let projection_expr (e : Ast.expr) =
@@ -12567,15 +12644,18 @@ let infer_program (prog : Ast.toplevel list) : program_types =
   let requested_accessors = List.fold_left (fun names -> function
     | Ast.FuncDef f ->
         List.fold_left (fun names (clause : Init_state.clause) ->
-          match clause.requires, clause.body with
-          | true, Init_state.CPlain (Init_state.PInit e) ->
+          match clause.body with
+          | Init_state.CPlain (Init_state.PInit e) ->
               (match projection_expr e with
                | Some (name, _, _) -> StringSet.add name names
                | None -> names)
           | _ -> names) names (Init_state.contracts_of f.def_loc)
+    | Ast.OwnedStructDef (name, _, _, _, _, _, _, _, _) ->
+        (match Init_state.owner_prefix name with
+         | Some prefix -> StringSet.add prefix.accessor names
+         | None -> names)
     | _ -> names) StringSet.empty prog in
-  let projection = if StringSet.cardinal requested_accessors <> 1 then None else
-    let name = StringSet.choose requested_accessors in
+  let find_projection name =
     let named = StringMap.fold (fun key _ named ->
       match init_definition key with
       | Some (f, info) when f.Ast.name = name -> (key, f, info) :: named
@@ -12586,9 +12666,9 @@ let infer_program (prog : Ast.toplevel list) : program_types =
          | [_, Some (Ast.TypeBorrow ty)] ->
              (match Init_writes.strip ty with
               | Ast.TypeIndexed (owner_type, _) when init_linear_owner owner_type ->
-                  let checked_region_at call field endpoint =
+                  let checked_storage primitive call field endpoint =
                     match Option.bind (init_call_target call) init_definition with
-                    | Some (region, info) when region.Ast.name = "region_at" &&
+                    | Some (region, info) when region.Ast.name = primitive &&
                         region.def_loc.pos_fname = Ast.builtin_region_file ->
                         (match Init_writes.strip info.ret_type with
                          | Ast.TypeRefMut (Ast.TypeNamed element | Ast.TypeIndexed (element, _)) ->
@@ -12598,7 +12678,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                               | _ -> false)
                          | _ -> false)
                     | _ -> false in
-                  (match Init_origin.owner_projection ~checked_region_at info f with
+                  (match Init_origin.owner_projection ~checked_storage info f with
                    | Some {parameter = 0; lo = 0L; hi; _}
                      when hi > 0L && hi <= Int64.of_int max_int ->
                        Some (name, key, owner_type, Int64.to_int hi)
@@ -12606,6 +12686,33 @@ let infer_program (prog : Ast.toplevel list) : program_types =
               | _ -> None)
          | _ -> None)
     | _ -> None in
+  (* Distinct owners may each have a byte projection. Two accessors for
+     one owner could reach disjoint fields, so do not merge their facts. *)
+  let projections =
+    let candidates = List.filter_map find_projection (StringSet.elements requested_accessors) in
+    List.filter (fun (_, _, owner, _) ->
+      List.length (List.filter (fun (_, _, other, _) -> owner = other) candidates) = 1)
+      candidates in
+  let rec owner_prefix_fields ty =
+    match Init_writes.strip ty with
+    | Ast.TypeExists (_, _, body) -> owner_prefix_fields body
+    | Ast.TypeIndexed (name, _) ->
+        Option.bind (Init_state.owner_prefix name) (fun prefix ->
+          Option.map (fun fields -> prefix, fields) (init_struct_fields name))
+    | _ -> None in
+  List.iter (function
+    | Ast.OwnedStructDef (name, _, _, fields, _, _, _, _, _) ->
+        Option.iter (fun (prefix : Init_state.owner_prefix) ->
+          let matches = match List.assoc_opt prefix.owner fields with
+            | Some (Ast.TypeIndexed (owner, _)) ->
+                List.exists (fun (accessor, _, kind, _) ->
+                  accessor = prefix.accessor && kind = owner) projections
+            | _ -> false in
+          if not matches then
+            collected_type_errors := (prefix.loc,
+              "owner prefix invariant needs a body-checked byte accessor for its owner field")
+              :: !collected_type_errors) (Init_state.owner_prefix name)
+    | _ -> ()) prog;
   let slot_expr (e : Ast.expr) = match e.desc with
     | Ast.Call ("region_slot_record", [{desc = Ast.Var owner; _}]) -> Some owner
     | _ -> None in
@@ -12643,32 +12750,34 @@ let infer_program (prog : Ast.toplevel list) : program_types =
       else None in
   let slot_contract_owner e =
     match slot_type with Some _ -> slot_expr e | None -> None in
-  let track_projected_owners = Option.is_some projection || Option.is_some slot_type in
+  let track_projected_owners = projections <> [] || Option.is_some slot_type in
+  let has_projected_ensures (f : Ast.func) =
+    List.exists (fun (clause : Init_state.clause) ->
+      match clause.requires, clause.body with
+      | false, Init_state.CPlain (Init_state.PInit e) -> Option.is_some (projection_expr e)
+      | _ -> false) (Init_state.contracts_of f.def_loc) in
   let slot_builtin_parameter name (f : Ast.func) =
     if not (generated_region name f) || slot_type = None then None
     else
       List.find_map (fun (i, (_, ty)) ->
         if Option.bind ty owner_name = slot_type then Some i else None)
         (List.mapi (fun i param -> i, param) f.params) in
-  let projected_contract_owner (f : Ast.func) e =
-    match projection, projection_expr e with
-    | Some (accessor, _, _, size), Some (name, owner, high) when name = accessor ->
-        let full_extent = match high.Ast.desc with
-          | Ast.IntLit n -> n = Int64.of_int size
-          | Ast.Var name when not (List.mem_assoc name f.params) ->
-              Const_env.find name = Some size
-          | _ -> false in
-        if full_extent then Some owner else None
+  let projected_contract_owner e =
+    match projection_expr e with
+    | Some (name, owner, high)
+        when List.exists (fun (accessor, _, _, _) -> name = accessor) projections ->
+        Some (owner, high)
     | _ -> None in
   let owner_view_call (info : Types.func_info) call =
-    match projection, init_call_target call, call.Ast.desc with
-    | Some (_, accessor, _, _), Some resolved, Ast.Call (_, [owner]) when accessor = resolved ->
+    match init_call_target call, call.Ast.desc with
+    | Some resolved, Ast.Call (_, [owner])
+        when List.exists (fun (_, accessor, _, _) -> accessor = resolved) projections ->
         Local_bindings.id_for_expr info.bindings owner
     | _ -> None in
   let explicit_publication (f : Ast.func) =
     List.find_map (fun (clause : Init_state.clause) ->
       let owner = match clause.requires, clause.body with
-        | true, Init_state.CPlain (Init_state.PInit e) -> projected_contract_owner f e
+        | true, Init_state.CPlain (Init_state.PInit e) -> Option.map fst (projected_contract_owner e)
         | true, Init_state.CPlain (Init_state.PFields e) -> slot_contract_owner e
         | _ -> None in
       Option.bind owner (fun owner ->
@@ -12703,10 +12812,9 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     match owner_name ty with
     | Some name when slot_type = Some name -> Some Init_flow.SlotFields
     | Some name ->
-        (match projection with
-         | Some (_, _, owner_type, size) when name = owner_type ->
-             Some (Init_flow.OwnerBytes size)
-         | _ -> None)
+        List.find_map (fun (_, _, owner_type, size) ->
+          if name = owner_type then Some (Init_flow.OwnerBytes size) else None)
+          projections
     | _ -> None in
   let owner_params (f : Ast.func) =
     List.filter_map (fun (name, ty) ->
@@ -12752,7 +12860,10 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         | None -> true
         | Some scope -> StringSet.mem key scope in
       let params = owner_params fdef in
-      if track || StringMap.mem key projected_init_requirements then params
+      let constructs_prefix = Types.IntMap.exists (fun _ ty -> owner_prefix_fields ty <> None)
+          finfo.Types.binding_types in
+      if track || constructs_prefix || has_projected_ensures fdef
+          || StringMap.mem key projected_init_requirements then params
       else List.filter (fun (_, storage) -> storage = Init_flow.SlotFields) params)
     ~initialized_owner_parameters:(if not track_projected_owners || explicit_publication fdef <> None then [] else
       match Option.bind (projected_requirement StringSet.empty (overload_key fdef.name fdef.params))
@@ -12761,7 +12872,8 @@ let infer_program (prog : Ast.toplevel list) : program_types =
       | None -> [])
     ~note_owner_return:(fun parameter tag _ ready ->
       if !discovering_owner_facts then owner_returns := (parameter, tag, ready) :: !owner_returns)
-    ~projected_contract_owner:(projected_contract_owner fdef)
+    ~projected_contract_owner
+    ~owner_prefix_fields
     ~slot_contract_owner
     ~slot_record_call:(fun call ->
       match slot_type, init_call_target call, call.Ast.desc with

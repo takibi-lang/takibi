@@ -982,19 +982,37 @@ fn path_view(slot: borrow SyscallSlot[0]) -> [u8; 256..]
   one level deep for these returned numerical values. The body must relate the actual writes to the returned
   field value; caller facts use a stable record snapshot. A mutated record
   does not retain a prior field-based initialization guarantee.
-- A plain entry condition can name the complete byte view of a linear
-  owner as `requires init(bytes(owner)[0..<N])`. The public accessor
+- A plain contract can name the initialized prefix of a linear owner's
+  byte view as `requires init(bytes(owner)[0..<count])` or
+  `ensures init(bytes(owner)[0..<count])`. An ensures clause is checked against
+  the body's writes and gives the caller that prefix when the call returns.
+  The public accessor
   must borrow that owner and return a fixed byte range beginning at zero
-  in one element of a region held in its field. The checker resolves
+  in one element of a region or in a region slot held in its field.
+  The checker resolves
   the accessor and checks that projection against its body. It does not
-  execute the contract expression. A program currently supports one
-  such accessor. The endpoint must be a literal or a constant equal to
-  the extent of the view. Initialization facts track the live owner
+  execute the contract expression. Each linear owner type can opt in with
+  one such accessor. The endpoint uses the same linear terms as an ordinary
+  slice contract. Initialization facts track the live owner
   through a direct immutable move and are discarded on consumption.
   Direct, checked helpers can establish the fact unconditionally or on
   specific Boolean or variant outcomes. A direct forwarding wrapper
   inherits the condition. A function value or external entry cannot
   erase the condition.
+- An indexed linear struct can preserve an initialized owner prefix through
+  storage and moves. Declare the owner and the extent as distinct private
+  fields and attach `requires init(bytes(owner)[0..<length])` after the
+  field list. The owner field is an indexed linear owner with a checked
+  byte accessor, and the extent field has type `usize`. Construct the
+  struct in a local initializer. The checker verifies the extent against
+  the owner's capacity and verifies initialization of the whole prefix
+  before the initializer moves the owner. Both fields are fixed while
+  packaged. To access the byte storage, move the owner field into a local.
+  Reading the extent and moving the owner from the same packet, including
+  after opening a variant payload from a `Place`, gives the extracted owner
+  the prefix through that extent. The declaration and its checks have no
+  runtime evaluation. Such packets cannot cross external function
+  signatures.
 - An entry can require initialized fields of a live region slot as
   `requires init_fields(region_slot_record(slot))`. The generated record
   accessor names the storage of the current `RegionSlot` parameter. The

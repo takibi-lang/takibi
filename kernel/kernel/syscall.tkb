@@ -3324,6 +3324,33 @@ fn syscall_write_segment_with(slot: borrow SyscallSlot[0],
 }
 
 // Shared scalar and vectored fd operation; byte counts and errors stay distinct.
+private fn syscall_tcp_copy_buffer(
+        current: borrow ProcessCurrent[current_process, ProcessState::Running],
+        owner: borrow TcpConnectionOwner[connection_pool, connection],
+        address: usize, requested: usize) -> SyscallIoResult !{unsafe} {
+    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    let offset: usize = conn.socket_buffer_offset;
+    let length: usize = conn.socket_buffer_length;
+    if (offset >= length) { return SyscallIoResult::Transferred(0); }
+    let count: usize = min(requested, length - offset);
+    match user_range_check_write(current, address, count) {
+        UserWriteRangeResult::Fault => {
+            return SyscallIoResult::Errno(LINUX_EFAULT);
+        }
+        UserWriteRangeResult::Ok(range) => {
+            match tcp_connection_frame_read(current, owner, range, offset, count) {
+                UserWriteResult::Fault => {
+                    return SyscallIoResult::Errno(LINUX_EFAULT);
+                }
+                UserWriteResult::Written => {}
+            }
+        }
+    }
+    conn.socket_buffer_offset = offset + count;
+    workload_peer_socket_served(false);
+    return SyscallIoResult::Transferred(count);
+}
+
 fn syscall_read_segment(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], fd: usize, address: usize, requested: usize)
         -> SyscallIoResult !{unsafe} {
     let slot: SyscallSlot[0] = syscall_slot_acquire();
@@ -3403,47 +3430,9 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
                }
                if (conn.socket_buffer_offset < conn.socket_buffer_length) {
                    conn.receive_waiting = false;
-                   let available: usize =
-                       conn.socket_buffer_length - conn.socket_buffer_offset;
-                   let mut buffered: usize = requested;
-                   if (buffered > available) { buffered = available; }
-                   let Place::Full(rx) =
-                           tcp_connection_frame_hold(owner, TcpFrameRole::Rx) else {
-                       Place::Empty => {
-                           tcp_frame_missing();
-                           tcp_connection_put(owner);
-                           return SyscallIoResult::Errno(LINUX_EINVAL);
-                       }
-                   };
-                   match user_range_check_write(current_authority, address, buffered) {
-                       UserWriteRangeResult::Fault => {
-                           tcp_connection_frame_unhold(owner, TcpFrameRole::Rx,
-                                                       rx);
-                           tcp_connection_put(owner);
-                           return SyscallIoResult::Errno(LINUX_EFAULT);
-                       }
-                       UserWriteRangeResult::Ok(range) => {
-                           match copy_to_user_span(current_authority, range, tcp_frame_bytes(rx),
-                                                   conn.socket_buffer_offset,
-                                                   buffered) {
-                               UserWriteResult::Fault => {
-                                   // Nothing was delivered: keep the bytes
-                                   // readable and the offset where it was.
-                                   tcp_connection_frame_unhold(owner, TcpFrameRole::Rx,
-                                                               rx);
-                                   tcp_connection_put(owner);
-                                   return SyscallIoResult::Errno(LINUX_EFAULT);
-                               }
-                               UserWriteResult::Written => {}
-                           }
-                       }
-                   }
-                   tcp_connection_frame_unhold(owner, TcpFrameRole::Rx,
-                                               rx);
-                   conn.socket_buffer_offset = conn.socket_buffer_offset + buffered;
+                   let result = syscall_tcp_copy_buffer(current_authority, owner, address, requested);
                    tcp_connection_put(owner);
-                   workload_peer_socket_served(false);
-                   return SyscallIoResult::Transferred(buffered);
+                   return result;
                }
                let ready = match network_capability_take() {
                  NetworkCapabilityTakeResult::Empty => {
@@ -3452,23 +3441,7 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
                  }
                  NetworkCapabilityTakeResult::Ready(r) => { r }
                };
-               let Place::Full(rx) =
-                       tcp_connection_frame_hold(owner, TcpFrameRole::Rx) else {
-                   Place::Empty => {
-                       tcp_frame_missing();
-                       tcp_connection_put(owner);
-                       match network_capability_put(ready) {
-                           NetworkCapabilityPutResult::Stored => {}
-                           NetworkCapabilityPutResult::Conflict => {}
-                       }
-                       return SyscallIoResult::Errno(LINUX_EINVAL);
-                   }
-               };
-               let socket_buffers = tcp_frame_bytes(rx);
-               let received_once = kernel_tcp_receive_once(
-                    owner, ready, socket_buffers[0..<1460]);
-               tcp_connection_frame_unhold(owner, TcpFrameRole::Rx,
-                                           rx);
+               let received_once = kernel_tcp_receive_once(owner, ready);
                match received_once {
                 KernelTcpReceiveResult::Pending(next) => {
                     match network_capability_put(next) {
@@ -3532,69 +3505,11 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
                     }
                 }
                 KernelTcpReceiveResult::Received(next) => {
-                    let received: usize =
-                        kernel_tcp_received_length(owner);
-                    let published: &mut TcpConnection = tcp_connection_of(owner);
-                    published.socket_buffer_length = received;
-                    published.socket_buffer_offset = 0;
-                    let mut amount: usize = received;
-                    if (amount > requested) { amount = requested; }
-                    let Place::Full(received_rx) =
-                            tcp_connection_frame_hold(owner, TcpFrameRole::Rx) else {
-                        Place::Empty => {
-                            tcp_frame_missing();
-                            match network_capability_put(next) {
-                                NetworkCapabilityPutResult::Stored => {}
-                                NetworkCapabilityPutResult::Conflict => {}
-                            }
-                            tcp_connection_put(owner);
-                            return SyscallIoResult::Errno(LINUX_EINVAL);
-                        }
-                    };
-                    match user_range_check_write(current_authority, address, amount) {
-                        UserWriteRangeResult::Fault => {
-                            tcp_connection_frame_unhold(owner, TcpFrameRole::Rx,
-                                                        received_rx);
-                            match network_capability_put(next) {
-                                NetworkCapabilityPutResult::Stored => {}
-                                NetworkCapabilityPutResult::Conflict => {}
-                            }
-                            tcp_connection_put(owner);
-                            return SyscallIoResult::Errno(LINUX_EFAULT);
-                        }
-                        UserWriteRangeResult::Ok(range) => {
-                            match copy_to_user_span(current_authority, range,
-                                                    tcp_frame_bytes(received_rx),
-                                                    0, amount) {
-                                UserWriteResult::Fault => {
-                                    // Nothing was delivered: the received
-                                    // bytes stay buffered from offset 0 for
-                                    // the next read.
-                                    tcp_connection_frame_unhold(owner, TcpFrameRole::Rx,
-                                                                received_rx);
-                                    match network_capability_put(next) {
-                                        NetworkCapabilityPutResult::Stored => {
-                                            tcp_connection_put(owner);
-                                            return SyscallIoResult::Errno(LINUX_EFAULT);
-                                        }
-                                        NetworkCapabilityPutResult::Conflict => {
-                                            kernel_connection_free_capped(owner);
-                                            return SyscallIoResult::Errno(LINUX_EINVAL);
-                                        }
-                                    }
-                                }
-                                UserWriteResult::Written => {}
-                            }
-                        }
-                    }
-                    tcp_connection_frame_unhold(owner, TcpFrameRole::Rx,
-                                                received_rx);
-                    tcp_connection_of(owner).socket_buffer_offset = amount;
                     match network_capability_put(next) {
                         NetworkCapabilityPutResult::Stored => {
+                            let result = syscall_tcp_copy_buffer(current_authority, owner, address, requested);
                             tcp_connection_put(owner);
-                            workload_peer_socket_served(false);
-                            return SyscallIoResult::Transferred(amount);
+                            return result;
                         }
                         NetworkCapabilityPutResult::Conflict => {
                             kernel_connection_free_capped(owner);
@@ -9432,19 +9347,17 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
     let slot: usize = tcp_connection_of(owner).self_address;
     let generation: usize = tcp_connection_identity(owner);
     tcp_connection_of(owner).connection_open = true;
-    let Place::Full(rx) =
-            tcp_connection_frame_hold(owner, TcpFrameRole::Rx) else {
-        Place::Empty => {
-            tcp_frame_missing();
+    let mut seed: [u8; 2];
+    seed[0] = 0x61;
+    seed[1] = 0x62;
+    match tcp_connection_frame_fill(owner, seed as []const u8) {
+        TcpFrameFill::NotFilled => {
             kernel_connection_free_capped(owner);
             kernel_connected_fd_clear(saved_fd);
             return false;
         }
-    };
-    let rx_bytes = tcp_frame_bytes(rx);
-    rx_bytes[0] = 0x61;
-    rx_bytes[1] = 0x62;
-    tcp_connection_frame_unhold(owner, TcpFrameRole::Rx, rx);
+        TcpFrameFill::Filled => {}
+    }
     tcp_connection_of(owner).socket_buffer_length = 2;
     tcp_connection_put(owner);
     kernel_connected_fd_clear(1);

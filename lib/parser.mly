@@ -496,7 +496,7 @@ item:
       Guarded_registry.finish name;
       Projected_lock_decl.finish name (function Projected_lock_decl.Word _ -> true | _ -> false);
       StructDef (name, fields, is_packed, align_opt, private_fields, $symbolstartpos) }
-  | owned_struct_intro LBRACE struct_fields RBRACE
+  | owned_struct_intro LBRACE struct_fields RBRACE owner_prefix_opt
     { let (name, kind, static_params, is_private) = $1 in
       let fields = List.map (fun (fname, ty, _) -> (fname, ty)) $3 in
       let private_fields =
@@ -509,6 +509,7 @@ item:
       Projected_lock_decl.finish name (function
         | Projected_lock_decl.Owner _ -> kind = KindLinear
         | _ -> false);
+      Option.iter (Init_state.set_owner_prefix name) $5;
       OwnedStructDef
         (name, kind, static_params, fields, false, None, private_fields,
          is_private, $symbolstartpos) }
@@ -885,6 +886,18 @@ borrow_contract_opt:
 borrow_outputs_opt:
   | /* empty */ { [] }
   | ARROW outputs = separated_nonempty_list(COMMA, IDENT) { outputs }
+
+owner_prefix_opt:
+  | /* empty */ { None }
+  | REQUIRES pred = contract_pred
+    { match pred with
+      | Init_state.PInit { desc = SliceOf (
+          { desc = Call (accessor, [{ desc = Var owner; _ }]); _ },
+          { desc = IntLit 0L; _ }, { desc = Var extent; _ }); _ } ->
+          Some Init_state.{ accessor; owner; extent; loc = $symbolstartpos }
+      | _ ->
+          raise (Types.TypeError ($symbolstartpos,
+            "an owner prefix invariant must have the form requires init(accessor(owner)[0..<extent])")) }
 
 (* GitHub issue #954: `requires` / `ensures` initialization contracts.
    Both are keywords: a contextual word would conflict with the arrowless

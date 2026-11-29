@@ -46,11 +46,21 @@ type clause = { requires : bool; body : cbody; cloc : Ast.loc }
 let contracts : (string * int * int, clause list) Hashtbl.t = Hashtbl.create 16
 
 
+(* The field order and body-checked accessor are resolved by type inference. *)
+type owner_prefix = { accessor : string; owner : string; extent : string; loc : Ast.loc }
+
+let owner_prefixes : (string, owner_prefix) Hashtbl.t = Hashtbl.create 4
+
+let set_owner_prefix name prefix = Hashtbl.replace owner_prefixes name prefix
+let owner_prefix name = Hashtbl.find_opt owner_prefixes name
+let has_owner_prefixes () = Hashtbl.length owner_prefixes <> 0
+
 let reset () =
   pending := [];
   Hashtbl.reset params;
   Hashtbl.reset scratch;
-  Hashtbl.reset contracts
+  Hashtbl.reset contracts;
+  Hashtbl.reset owner_prefixes
 
 let mark (ty : Ast.type_expr) (q : qual) =
   pending := (ty, q) :: !pending;

@@ -224,7 +224,6 @@ struct TcpConnection {
     local_port: u16;
     snd_nxt: u32;               // next unacknowledged seq
     rcv_nxt: u32;               // next expected seq
-    received_length: usize;
     // The blocked read's bounded retry window survives syscall re-entry
     // after the receive capability has been returned to the shared store.
     receive_waiting: bool;
@@ -240,9 +239,7 @@ struct TcpConnection {
     // "this slot is a live socket", distinct from state == Established:
     // close(2) clears it while the TCP machine is still finishing
     // LAST_ACK. socket_buffer_length/_offset are the read(2) cursor into
-    // the connection's receive buffer, and are NOT received_length above
-    // -- that one is the last segment's payload size as the TCP layer
-    // saw it, these two are how much of the buffer userspace has drained.
+    // the connection's receive buffer, also used by readiness checks.
     // GitHub issue #257 step 5: this connection's own pool address, so
     // that a TcpConnection reference can name it -- a retransmit entry
     // records which connection it belongs to, and with no index left there
@@ -328,7 +325,7 @@ struct TcpConnection {
     private lock: TaskMutex;
     private frames_mutex: TaskMutex;
     private tx: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]);
-    private rx: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]);
+    private rx: Place(exists p: addr. exists k: usize. TcpRxPacket[p, k]);
 }
 
 // Issue #189: TCP connections have dynamic lifetimes. Callers receive a
@@ -677,6 +674,20 @@ struct NetFrame {
     bytes: [u8; 1514];
 }
 
+linear struct TcpRxFrame[p: addr, k: usize] {
+    private storage: RegionSlot(NetFrame)[p, k];
+}
+
+linear struct TcpRxPacket[p: addr, k: usize] {
+    private frame: TcpRxFrame[p, k];
+    private length: usize;
+} requires init(tcp_rx_bytes(frame)[0..<length])
+
+fn tcp_rx_bytes(frame: borrow TcpRxFrame[p, k]) -> [u8; 1514..] @ p !{unsafe} {
+    return region_slot_record(frame.storage).bytes[0..<1514];
+}
+
+
 // A parked handle. The brand is existentially quantified (issue #370):
 // the field knows it holds SOME pool's handle, not this pool's, so a
 // cross-pool mixup falls to intrusive_pool_slot_is_valid at runtime
@@ -837,6 +848,12 @@ fn tcp_frame_take() -> (Place(exists p: addr. exists k: usize. RegionSlot(NetFra
 // whatever it managed to take. Called from tcp_connection_alloc, whose Full
 // result is exactly the right thing to report when it fails -- a connection
 // with no frame to transmit from is not one this stack can serve.
+private fn tcp_rx_empty(storage: sink RegionSlot(NetFrame)[p, k]) -> TcpRxPacket[p, k] {
+    let mut frame: TcpRxFrame[p, k] = { storage };
+    let mut packet: TcpRxPacket[p, k] = { frame, 0 };
+    return packet;
+}
+
 fn tcp_connection_frames_acquire(conn: borrow &mut TcpConnection) -> bool !{unsafe} {
     task_mutex_init(&conn.frames_mutex);
     let (tx, tx_taken) = tcp_frame_take();
@@ -860,12 +877,15 @@ fn tcp_connection_frames_acquire(conn: borrow &mut TcpConnection) -> bool !{unsa
     tcp_frame_release_displaced(displaced_tx);
 
     let rx_guard = tcp_frame_lock(&conn.frames_mutex);
-    let displaced_rx: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]) = match rx {
+    let displaced_rx: Place(exists p: addr. exists k: usize. TcpRxPacket[p, k]) = match rx {
         Place::Empty => { place_take(rx_guard, &conn.frames_mutex, conn.rx) }
-        Place::Full(value) => { place_put(rx_guard, &conn.frames_mutex, conn.rx, value) }
+        Place::Full(storage) => {
+            let packet = tcp_rx_empty(storage);
+            place_put(rx_guard, &conn.frames_mutex, conn.rx, packet)
+        }
     };
     tcp_frame_unlock(rx_guard, &conn.frames_mutex);
-    tcp_frame_release_displaced(displaced_rx);
+    tcp_rx_release(displaced_rx);
 
     return true;
 }
@@ -891,57 +911,58 @@ fn tcp_connection_frames_release(conn: borrow &mut TcpConnection) !{unsafe} {
     tcp_frame_release_link(held_tx);
 
     let rx_guard = tcp_frame_lock(&conn.frames_mutex);
-    let held_rx: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]) = place_take(
+    let held_rx: Place(exists p: addr. exists k: usize. TcpRxPacket[p, k]) = place_take(
         rx_guard, &conn.frames_mutex, conn.rx);
     tcp_frame_unlock(rx_guard, &conn.frames_mutex);
-    tcp_frame_release_link(held_rx);
+    tcp_rx_release(held_rx);
 
 }
 
-// GitHub issue #677: a frame's bytes are reached only through its slot's
-// permission. A connection's two frames each have a role, which names the
-// field the permission is parked in.
-enum TcpFrameRole: u8 { Tx; Rx; }
-
-// Takes a frame's permission out of its field, leaving None there, so the
-// caller can borrow the bytes from it (tcp_frame_bytes) and must put it back
-// (tcp_connection_frame_unhold) before it returns -- the permission is
-// linear, so a path that forgets does not compile, and a slice used after
-// the permission went back does not either. The caller holds the
-// connection owner, and with it the connection lock, for the whole window:
-// nothing else reaches this field meanwhile, except a nested hold of the
-// SAME role on this path, which finds None and is told so.
-fn tcp_connection_frame_hold(owner: borrow TcpConnectionOwner[connection_pool, connection],
-                             role: TcpFrameRole) -> Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]) !{unsafe} {
+// The connection owner keeps the connection locked across the exchange.
+fn tcp_connection_frame_hold(owner: borrow TcpConnectionOwner[connection_pool, connection])
+        -> Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]) !{unsafe} {
     let conn: &mut TcpConnection = tcp_connection_of(owner);
     let guard = tcp_frame_lock(&conn.frames_mutex);
-    let held: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]) = match role {
-        TcpFrameRole::Tx => {
-            place_take(guard, &conn.frames_mutex, conn.tx)
-        }
-        TcpFrameRole::Rx => {
-            place_take(guard, &conn.frames_mutex, conn.rx)
-        }
-    };
+    let held = place_take(guard, &conn.frames_mutex, conn.tx);
     tcp_frame_unlock(guard, &conn.frames_mutex);
     return held;
 }
 
 fn tcp_connection_frame_unhold(owner: borrow TcpConnectionOwner[connection_pool, connection],
-                               role: TcpFrameRole,
                                frame: sink RegionSlot(NetFrame)[p, k]) !{unsafe} {
     let conn: &mut TcpConnection = tcp_connection_of(owner);
     let guard = tcp_frame_lock(&conn.frames_mutex);
-    let displaced: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]) = match role {
-        TcpFrameRole::Tx => {
-            place_put(guard, &conn.frames_mutex, conn.tx, frame)
-        }
-        TcpFrameRole::Rx => {
-            place_put(guard, &conn.frames_mutex, conn.rx, frame)
-        }
-    };
+    let displaced = place_put(guard, &conn.frames_mutex, conn.tx, frame);
     tcp_frame_unlock(guard, &conn.frames_mutex);
     tcp_frame_release_displaced(displaced);
+}
+
+private fn tcp_rx_release(held: Place(exists p: addr. exists k: usize. TcpRxPacket[p, k])) !{unsafe} {
+    match held {
+        Place::Empty => {}
+        Place::Full(packet) => {
+            let frame = packet.frame;
+            tcp_frame_release_link(Place::Full(frame.storage));
+        }
+    }
+}
+
+private fn tcp_rx_take(owner: borrow TcpConnectionOwner[connection_pool, connection])
+        -> Place(exists p: addr. exists k: usize. TcpRxPacket[p, k]) !{unsafe} {
+    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    let guard = tcp_frame_lock(&conn.frames_mutex);
+    let held = place_take(guard, &conn.frames_mutex, conn.rx);
+    tcp_frame_unlock(guard, &conn.frames_mutex);
+    return held;
+}
+
+private fn tcp_rx_put(owner: borrow TcpConnectionOwner[connection_pool, connection],
+                      packet: sink TcpRxPacket[p, k]) !{unsafe} {
+    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    let guard = tcp_frame_lock(&conn.frames_mutex);
+    let displaced = place_put(guard, &conn.frames_mutex, conn.rx, packet);
+    tcp_frame_unlock(guard, &conn.frames_mutex);
+    tcp_rx_release(displaced);
 }
 
 // The frame's bytes, tied to the borrowed permission: once it is given back
@@ -961,17 +982,53 @@ fn tcp_frame_bytes(slot: borrow RegionSlot(NetFrame)[p, k])
 must_use variant TcpFrameFill { Filled; NotFilled; }
 
 fn tcp_connection_frame_fill(owner: borrow TcpConnectionOwner[connection_pool, connection],
-                             role: TcpFrameRole, source: borrow []u8)
+                             source: borrow []const u8)
         -> TcpFrameFill !{unsafe} {
-    let length: usize = source.len;
-    if (length > 1514) { return TcpFrameFill::NotFilled; }
-    let Place::Full(slot) = tcp_connection_frame_hold(owner, role) else {
+    if (source.len > 1514) { return TcpFrameFill::NotFilled; }
+    let Place::Full(previous) = tcp_rx_take(owner) else {
         Place::Empty => { tcp_frame_missing(); return TcpFrameFill::NotFilled; }
     };
-    let frame = tcp_frame_bytes(slot);
-    slice_copy(frame[0..<length], source);
-    tcp_connection_frame_unhold(owner, role, slot);
+    tcp_rx_put(owner, tcp_rx_fill(previous, source));
     return TcpFrameFill::Filled;
+}
+
+private fn tcp_rx_fill(previous: sink TcpRxPacket[p, k], source: borrow []const u8)
+        -> TcpRxPacket[p, k] !{unsafe} {
+    let length: usize = source.len;
+    if (length > 1514) { return previous; }
+    let frame = previous.frame;
+    let bytes = tcp_rx_bytes(frame);
+    slice_copy(bytes[0..<length], source);
+    let mut packet: TcpRxPacket[p, k] = { frame, length };
+    return packet;
+}
+
+fn tcp_connection_frame_read(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        owner: borrow TcpConnectionOwner[connection_pool, connection],
+        range: borrow UserWriteRange[process],
+                             offset: usize, count: usize) -> UserWriteResult !{unsafe} {
+    let Place::Full(packet) = tcp_rx_take(owner) else {
+        Place::Empty => { tcp_frame_missing(); return UserWriteResult::Fault; }
+    };
+    let (restored, result) = tcp_rx_copy(current, packet, range, offset, count);
+    tcp_rx_put(owner, restored);
+    return result;
+}
+
+private fn tcp_rx_copy(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        packet: sink TcpRxPacket[p, k], range: borrow UserWriteRange[process],
+        offset: usize, count: usize) -> (TcpRxPacket[p, k], UserWriteResult) !{unsafe} {
+    let length: usize = packet.length;
+    if (offset > length || count > length - offset) {
+        return (packet, UserWriteResult::Fault);
+    }
+    let frame = packet.frame;
+    let bytes = tcp_rx_bytes(frame);
+    let result = copy_to_user_span(current, range, bytes, offset, count);
+    let mut restored: TcpRxPacket[p, k] = { frame, length };
+    return (restored, result);
 }
 
 // A hold that found no frame: a connection always has its two from
@@ -3376,7 +3433,7 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
     let remote_mac_bytes =
         conn.remote_mac as []u8;
     let Place::Full(tx) =
-            tcp_connection_frame_hold(owner, TcpFrameRole::Tx) else {
+            tcp_connection_frame_hold(owner) else {
         Place::Empty => {
             tcp_frame_missing();
             return KernelTcpAcceptStep::GaveUp(ready);
@@ -3469,7 +3526,7 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                                             let source_payload_end: usize =
                                                 54 + payload_length;
                                             match tcp_connection_frame_fill(
-                                                    owner, TcpFrameRole::Rx,
+                                                    owner,
                                                     frame[54..<source_payload_end]) {
                                                 // Not filled: nothing is recorded or acknowledged, so the
                                                 // peer retransmits the segment (GitHub issue #761).
@@ -3477,7 +3534,6 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                                                 TcpFrameFill::Filled => {
                                                     conn.rcv_nxt = conn.rcv_nxt +
                                                         (payload_length as u32);
-                                                    conn.received_length = payload_length;
                                                     conn.socket_buffer_length =
                                                         payload_length;
                                                     conn.socket_buffer_offset = 0;
@@ -3515,12 +3571,12 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                     }
                 }
                 if (accepted) {
-                    tcp_connection_frame_unhold(owner, TcpFrameRole::Tx,
+                    tcp_connection_frame_unhold(owner,
                                                 tx);
                     return KernelTcpAcceptStep::Accepted(ready);
                 }
                 if (routed) {
-                    tcp_connection_frame_unhold(owner, TcpFrameRole::Tx,
+                    tcp_connection_frame_unhold(owner,
                                                 tx);
                     return KernelTcpAcceptStep::Pending(ready);
                 }
@@ -3576,7 +3632,7 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                 syn_ack_retries = syn_ack_retries + 1;
             }
         }
-    tcp_connection_frame_unhold(owner, TcpFrameRole::Tx, tx);
+    tcp_connection_frame_unhold(owner, tx);
     conn.accept_syn_ack_sent_at = syn_ack_sent_at;
     conn.accept_syn_ack_retries = syn_ack_retries;
     if ((read_cntpct() - conn.accept_start_at) >= conn.accept_deadline_ticks) {
@@ -3728,7 +3784,7 @@ fn tcp_route_received_segment(current_address: usize,
                                     let source_payload_end: usize =
                                         54 + payload_length;
                                     match tcp_connection_frame_fill(
-                                            target_owner, TcpFrameRole::Rx,
+                                            target_owner,
                                             frame[54..<source_payload_end]) {
                                         // Not filled: nothing is recorded or acknowledged, so the
                                         // peer retransmits the segment (GitHub issue #761).
@@ -3736,7 +3792,6 @@ fn tcp_route_received_segment(current_address: usize,
                                         TcpFrameFill::Filled => {
                                             target.rcv_nxt = target.rcv_nxt +
                                                 (payload_length as u32);
-                                            target.received_length = payload_length;
                                             target.socket_buffer_length = payload_length;
                                             target.socket_buffer_offset = 0;
                                         }
@@ -3793,7 +3848,7 @@ fn tcp_route_received_segment(current_address: usize,
                                     return TcpReceiveRouteResult::Ack;
                                 }
                                 match tcp_connection_frame_fill(
-                                        target_owner, TcpFrameRole::Rx,
+                                        target_owner,
                                         frame[54..<source_payload_end]) {
                                     // Not filled: nothing is recorded or acknowledged, so the
                                     // peer retransmits the segment (GitHub issue #761).
@@ -3801,7 +3856,6 @@ fn tcp_route_received_segment(current_address: usize,
                                     TcpFrameFill::Filled => {
                                         target.rcv_nxt = target.rcv_nxt +
                                             (payload_length as u32);
-                                        target.received_length = payload_length;
                                         target.socket_buffer_length = payload_length;
                                         target.socket_buffer_offset = 0;
                                         // GitHub issue #1121: a FIN on the
@@ -3830,8 +3884,7 @@ fn tcp_route_received_segment(current_address: usize,
 }
 
 fn kernel_tcp_receive_once(owner: borrow TcpConnectionOwner[connection_pool, connection],
-                           ready_in: sink NetRxCanAcquire[net],
-                           destination: borrow [u8; 1460..])
+                           ready_in: sink NetRxCanAcquire[net])
         -> KernelTcpReceiveResult[net] !{unsafe} {
     let mut ready = ready_in;
     let conn: &mut TcpConnection = tcp_connection_of(owner);
@@ -3914,10 +3967,12 @@ fn kernel_tcp_receive_once(owner: borrow TcpConnectionOwner[connection_pool, con
                                    payload_length <= 1460) {
                             let source_payload_end: usize =
                                 54 + payload_length;
-                            slice_copy(destination[0..<payload_length],
-                                       frame[54..<source_payload_end]);
-                            disposition = TcpReceiveDisposition::Payload(
-                                payload_length);
+                            match tcp_connection_frame_fill(owner, frame[54..<source_payload_end]) {
+                                TcpFrameFill::NotFilled => {}
+                                TcpFrameFill::Filled => {
+                                    disposition = TcpReceiveDisposition::Payload(payload_length);
+                                }
+                            }
                             // GitHub issue #1121: a FIN riding on the data
                             // ends the stream after it; the next read,
                             // once these bytes are taken, is EOF.
@@ -3952,7 +4007,8 @@ fn kernel_tcp_receive_once(owner: borrow TcpConnectionOwner[connection_pool, con
                 }
                 TcpReceiveDisposition::Payload(payload_length) => {
                     conn.rcv_nxt = conn.rcv_nxt + (payload_length as u32);
-                    conn.received_length = payload_length;
+                    conn.socket_buffer_length = payload_length;
+                    conn.socket_buffer_offset = 0;
                     conn.receive_waiting = false;
                     if (payload_fin) {
                         conn.rcv_nxt = conn.rcv_nxt + 1;
@@ -3994,11 +4050,6 @@ fn kernel_tcp_receive_once(owner: borrow TcpConnectionOwner[connection_pool, con
     }
 }
 
-fn kernel_tcp_received_length(owner: borrow TcpConnectionOwner[connection_pool, connection])
-        -> usize !{unsafe} {
-    return tcp_connection_of(owner).received_length;
-}
-
 fn kernel_tcp_send_user(owner: borrow TcpConnectionOwner[connection_pool, connection],
                         ready: sink NetRxCanAcquire[net],
                         source: borrow UserReadRange[process],
@@ -4007,7 +4058,7 @@ fn kernel_tcp_send_user(owner: borrow TcpConnectionOwner[connection_pool, connec
     if (payload_length >= 1 && payload_length <= 1460) {
         let length: usize = payload_length;
         let Place::Full(tx) =
-                tcp_connection_frame_hold(owner, TcpFrameRole::Tx) else {
+                tcp_connection_frame_hold(owner) else {
             Place::Empty => {
                 tcp_frame_missing();
                 return KernelTcpSendResult::Invalid(ready);
@@ -4017,13 +4068,13 @@ fn kernel_tcp_send_user(owner: borrow TcpConnectionOwner[connection_pool, connec
         // The RX frame can still contain unread data. Copy into the TX
         // payload before mutating connection or retransmit state.
         if (copy_from_user_span(source, frame_bytes, 54, length) == false) {
-            tcp_connection_frame_unhold(owner, TcpFrameRole::Tx, tx);
+            tcp_connection_frame_unhold(owner, tx);
             return KernelTcpSendResult::SourceFault(ready);
         }
         let conn: &mut TcpConnection = tcp_connection_of(owner);
         let received_length: usize = conn.socket_buffer_length;
         if (received_length < 1 || received_length > 1460) {
-            tcp_connection_frame_unhold(owner, TcpFrameRole::Tx, tx);
+            tcp_connection_frame_unhold(owner, tx);
             return KernelTcpSendResult::Invalid(ready);
         }
         let remote_ip_bytes = conn.remote_ip as []u8;
@@ -4095,19 +4146,19 @@ fn kernel_tcp_send_user(owner: borrow TcpConnectionOwner[connection_pool, connec
                 atomic_word_store(&tcp_drop_data_segment_index,
                     atomic_word_swap(&tcp_drop_data_segment_rearm, 0));
                 conn.injected_data_entry = this_entry;
-                tcp_connection_frame_unhold(owner, TcpFrameRole::Tx,
+                tcp_connection_frame_unhold(owner,
                                             tx);
                 return KernelTcpSendResult::Sent(serviced);
             }
             // Nothing tracks it, so the drop stays armed for a later attempt.
             atomic_word_store(&tcp_drop_data_segment_index, this_index + 1);
             let sent = net_transmit_ready(serviced, frame_bytes, frame_length as i32);
-            tcp_connection_frame_unhold(owner, TcpFrameRole::Tx, tx);
+            tcp_connection_frame_unhold(owner, tx);
             return KernelTcpSendResult::Sent(sent);
         }
         let sent = tcp_send_and_record(owner, serviced, PendingTcpKind::Data,
                                        frame_bytes, frame_length);
-        tcp_connection_frame_unhold(owner, TcpFrameRole::Tx, tx);
+        tcp_connection_frame_unhold(owner, tx);
         return KernelTcpSendResult::Sent(sent);
     }
     return KernelTcpSendResult::Invalid(ready);
@@ -4157,7 +4208,7 @@ fn kernel_tcp_close_stream(owner: borrow TcpConnectionOwner[connection_pool, con
     let remote_mac_bytes =
         conn.remote_mac as []u8;
     let Place::Full(tx) =
-            tcp_connection_frame_hold(owner, TcpFrameRole::Tx) else {
+            tcp_connection_frame_hold(owner) else {
         Place::Empty => {
             tcp_frame_missing();
             return KernelTcpCloseResult::Closed(ready);
@@ -4213,7 +4264,7 @@ fn kernel_tcp_close_stream(owner: borrow TcpConnectionOwner[connection_pool, con
         ready = tcp_send_and_record(owner, ready, PendingTcpKind::Fin,
                                     frame, 54);
     }
-    tcp_connection_frame_unhold(owner, TcpFrameRole::Tx, tx);
+    tcp_connection_frame_unhold(owner, tx);
     let start: i64 = read_cntpct();
     let counter_frequency: i64 = read_cntfrq();
     let deadline_ticks: i64 = counter_frequency * 5;

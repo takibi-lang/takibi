@@ -2755,6 +2755,159 @@ fn copy746(owner: borrow Owner746[page], ready: bool) -> bool !{unsafe} {
             else { release746(o); }
 |}
 
+let owner_prefix_1513 body = put_back_746 ^ {|
+fn observe746(owner: borrow Owner746[page], count: usize) -> u8 !{unsafe}
+        requires init(bytes746(owner)[0..<count]) {
+    let bytes = bytes746(owner);
+    if (count > 0 && count <= 64) { return bytes[count - 1]; }
+    return 0;
+}
+
+fn check746(arr: borrow places(Frame746)[b, n], count: usize)
+        -> u8 !{unsafe} {
+    match alloc746(arr, 2) {
+        Alloc746::Out => { return 0; }
+        Alloc746::Got(owner) => {
+            let bytes = bytes746(owner);
+            if (count > 64) { region_release(owner.frame); return 0; }
+            zero_fill(bytes[0..<count]);
+|} ^ body ^ {|
+        }
+    }
+}
+|}
+
+let owner_prefix_producer_1513 fill =
+  put_back_746 ^ {|
+fn fill_prefix746(owner: borrow Owner746[page], count: {0..<65 as usize})
+        !{unsafe} ensures init(bytes746(owner)[0..<count]) {
+|} ^ fill ^ {|
+}
+fn read_prefix746(owner: borrow Owner746[page], count: {0..<65 as usize}) -> u8
+        !{unsafe} requires init(bytes746(owner)[0..<count]) {
+    let bytes = bytes746(owner);
+    if (count > 0) { return bytes[count - 1]; }
+    return 0;
+}
+fn fill_and_read746(owner: borrow Owner746[page], count: {0..<65 as usize}) -> u8 !{unsafe} {
+    fill_prefix746(owner, count);
+    return read_prefix746(owner, count);
+}
+|}
+
+let owner_prefix_constructor_1513 assigned =
+  put_back_746 ^ {|
+linear struct Packet746[page: usize] {
+    private owner: Owner746[page];
+    private length: usize;
+} requires init(bytes746(owner)[0..<length])
+fn packet746(owner: sink Owner746[page], count: {0..<64 as usize}) -> Packet746[page] !{unsafe} {
+    let bytes = bytes746(owner);
+    zero_fill(bytes[0..<count]);
+    let mut packet: Packet746[page] = { owner, |} ^ assigned ^ {| };
+    return packet;
+}
+|}
+
+let independent_owner_prefix_1513 checked_prefix =
+  owner_prefix_1513 {|
+            let result = observe746(owner, count);
+            region_release(owner.frame);
+            return result;
+|} ^ {|
+linear struct OtherOwner746[page: usize] {
+    private frame: exists c: addr. exists c__off: usize. region(Frame746)[c, 1];
+}
+fn other_bytes746(o: borrow OtherOwner746[page]) -> [u8; 64..] @ page !{unsafe} {
+    return region_at(o.frame, 0).bytes[0..<64];
+}
+fn other_read746(o: borrow OtherOwner746[page]) -> u8 !{unsafe}
+        requires init(other_bytes746(o)[0..<1]) {
+    let bytes = other_bytes746(o);
+    return bytes[0];
+}
+fn other_check746(o: borrow OtherOwner746[page]) -> u8 !{unsafe} {
+    let bytes = other_bytes746(o);
+    zero_fill(bytes[0..<|} ^ string_of_int checked_prefix ^ {|]);
+    return other_read746(o);
+}
+|}
+
+let pooled_owner_prefix_1513 count =
+  {|
+struct PooledFrame746 { bytes: [u8; 64]; }
+linear struct PooledOwner746[pool: addr, index: usize] {
+    private frame: RegionSlot(PooledFrame746)[pool, index];
+}
+fn pooled_bytes746(o: borrow PooledOwner746[pool, index]) -> [u8; 64..] @ pool !{unsafe} {
+    return region_slot_record(o.frame).bytes[0..<64];
+}
+fn pooled_read746(o: borrow PooledOwner746[pool, index]) -> u8 !{unsafe}
+        requires init(pooled_bytes746(o)[0..<1]) {
+    let bytes = pooled_bytes746(o);
+    return bytes[0];
+}
+fn pooled_check746(o: borrow PooledOwner746[pool, index]) -> u8 !{unsafe} {
+    let bytes = pooled_bytes746(o);
+    zero_fill(bytes[0..<|} ^ string_of_int count ^ {|]);
+    return pooled_read746(o);
+}
+|}
+
+let queued_owner_prefix_1513 ?(sealed = false) read =
+  let open_packet =
+    if sealed then "let length: usize = packet.len; let popped = packet.owner;"
+    else "let (popped, length) = open_packet746(packet);" in
+  let declaration = if sealed then " requires init(bytes746(owner)[0..<length])" else "" in
+  let length_type = if sealed then "{0..<65 as usize}" else "usize" in
+  owner_prefix_1513 ({|
+            let saved = queue_roundtrip746(owner, count);
+            match saved {
+                Place::Empty => { return 0; }
+                Place::Full(packet) => {
+                    |} ^ open_packet ^ {|
+                    let result: u8 = |} ^ read ^ {|;
+                    region_release(popped.frame);
+                    return result;
+                }
+            }
+|}) ^ {|
+linear struct RxPacket746[page: usize] {
+    private owner: Owner746[page];
+    private len: usize;
+}|} ^ (if sealed then " requires init(bytes746(owner)[0..<len])" else "") ^ {|
+fn open_packet746(packet: sink RxPacket746[page]) -> (Owner746[page], usize) {
+    let length: usize = packet.len;
+    let owner = packet.owner;
+    return (owner, length);
+}
+linear view RxGuard746[lock: addr];
+struct RxQueue746 {
+    private lock: i32;
+    private packet: Place(exists page: usize. RxPacket746[page]);
+}
+private let mut rx_queue746: RxQueue746;
+fn rx_lock746(lock: *i32 @ l) -> RxGuard746[l] { return view RxGuard746[l]; }
+fn rx_unlock746(guard: sink RxGuard746[l]) {}
+fn queue_roundtrip746(owner: sink Owner746[page], length: |} ^ length_type ^ {|)
+        -> Place(exists page: usize. RxPacket746[page]) !{unsafe}|} ^ declaration ^ {| {
+    let mut packet: RxPacket746[page] = { owner, length };
+    let guard = rx_lock746(&rx_queue746.lock);
+    match place_put(guard, &rx_queue746.lock, rx_queue746.packet, packet) {
+        Place::Empty => {}
+        Place::Full(displaced) => {
+            let (old, old_length) = open_packet746(displaced);
+            region_release(old.frame);
+        }
+    }
+    rx_unlock746(guard);
+    let reader = rx_lock746(&rx_queue746.lock);
+    let result = place_take(reader, &rx_queue746.lock, rx_queue746.packet);
+    rx_unlock746(reader);
+    return result;
+}
+|}
+
 let slot_publication_1513 body = {|
 struct Pipe1513 { buffer: [u8; 64]; }
 private let mut pool1513: RegionPool(Pipe1513);
@@ -13086,6 +13239,128 @@ fn use745(held: RegionHeld(Rec745)) -> usize !{unsafe} {
             zero_fill(bytes[0..<64]);
             publish746(o);
 |})));
+  Alcotest.test_case "owner prefix: body reads the last initialized byte" `Quick
+    (fun () -> ignore (infer_regions (owner_prefix_1513 {|
+            let result = observe746(owner, count);
+            region_release(owner.frame);
+            return result;
+|})));
+  Alcotest.test_case "owner prefix: refuse a byte beyond the current extent" `Quick
+    (expect_region_error "required initialized by 'observe746'" (owner_prefix_1513 {|
+            let result = observe746(owner, count + 1);
+            region_release(owner.frame);
+            return result;
+|}));
+  Alcotest.test_case "owner prefix: slot reacquisition discards the previous extent" `Quick
+    (expect_region_error "required initialized by 'observe746'" (owner_prefix_1513 {|
+            region_release(owner.frame);
+            match alloc746(arr, 2) {
+                Alloc746::Out => { return 0; }
+                Alloc746::Got(next) => {
+                    let result = observe746(next, count);
+                    region_release(next.frame);
+                    return result;
+                }
+            }
+|}));
+  Alcotest.test_case "owner prefix invariant: checked construction" `Quick
+    (fun () -> ignore (infer_regions (owner_prefix_constructor_1513 "count")));
+  Alcotest.test_case "owner prefix invariant: construction refuses unwritten bytes" `Quick
+    (expect_region_error "owner prefix invariant needs initialized bytes"
+       (owner_prefix_constructor_1513 "count + 1"));
+  Alcotest.test_case "owner prefix invariant: construction bounds its extent" `Quick
+    (expect_region_error "owner prefix extent must be within its byte storage"
+       (owner_prefix_constructor_1513 "65"));
+  Alcotest.test_case "owner prefix invariant: the stored length is immutable" `Quick
+    (expect_region_error "cannot assign a field of an owner prefix invariant"
+       (owner_prefix_constructor_1513 "count" ^ {|
+fn change_packet746(packet: sink Packet746[page]) -> Packet746[page] {
+    packet.length = 64;
+    return packet;
+}
+|}));
+  Alcotest.test_case "owner prefix invariant: a writable alias cannot escape" `Quick
+    (expect_region_error "cannot take a writable address of an owner prefix invariant"
+       (owner_prefix_constructor_1513 "count" ^ {|
+fn address_packet746(packet: sink Packet746[page]) -> Packet746[page] !{unsafe} {
+    let address: *usize = &packet.length;
+    *address = 64;
+    return packet;
+}
+|}));
+  Alcotest.test_case "owner prefix invariant: field borrow requires unpacking" `Quick
+    (expect_region_error "consume the owner prefix packet before borrowing"
+       (owner_prefix_constructor_1513 "count" ^ {|
+fn borrow_packet746(packet: sink Packet746[page]) -> Packet746[page] !{unsafe} {
+    let bytes = bytes746(packet.owner);
+    zero_fill(bytes[0..<64]);
+    return packet;
+}
+|}));
+  Alcotest.test_case "owner prefix invariant: an extern cannot mint a packet" `Quick
+    (expect_region_error "an extern function cannot carry an owner prefix invariant"
+       (owner_prefix_constructor_1513 "count" ^ {|
+must_use variant PacketResult746 { Missing; Found(Packet746[2]); }
+extern fn foreign_packet746() -> PacketResult746;
+|}));
+  Alcotest.test_case "owner prefix invariant: an extern cannot mint a filled place" `Quick
+    (expect_region_error "an extern function cannot carry an owner prefix invariant"
+       (owner_prefix_constructor_1513 "count" ^ {|
+extern fn foreign_place746() -> Place(exists page: usize. Packet746[page]);
+|}));
+  Alcotest.test_case "owner prefix invariant: public fields are refused" `Quick
+    (expect_region_error "distinct private owner and extent fields" (put_back_746 ^ {|
+linear struct Packet746[page: usize] {
+    private owner: Owner746[page];
+    length: usize;
+} requires init(bytes746(owner)[0..<length])
+|}));
+  Alcotest.test_case "owner prefix invariant: non-prefix ranges are refused" `Quick
+    (expect_region_error "an owner prefix invariant must have the form" (put_back_746 ^ {|
+linear struct Packet746[page: usize] {
+    private owner: Owner746[page];
+    private length: usize;
+} requires init(bytes746(owner)[1..<length])
+|}));
+  Alcotest.test_case "owner prefix: checked producer exports a dynamic prefix" `Quick
+    (fun () -> ignore (infer_regions (owner_prefix_producer_1513
+       "let bytes = bytes746(owner); zero_fill(bytes[0..<count]);")));
+  Alcotest.test_case "owner prefix: a producer cannot claim unwritten bytes" `Quick
+    (expect_region_error "the ensures clause needs it initialized"
+       (owner_prefix_producer_1513 ""));
+  Alcotest.test_case "owner prefix: separate owner types coexist" `Quick
+    (fun () -> ignore (infer_regions (independent_owner_prefix_1513 1)));
+  Alcotest.test_case "owner prefix: the second owner requires initialization" `Quick
+    (expect_region_error "cannot show the requires clause of 'other_read746'"
+       (independent_owner_prefix_1513 0));
+  Alcotest.test_case "owner prefix: a stored region slot supplies the byte view" `Quick
+    (fun () -> ignore (infer_regions (pooled_owner_prefix_1513 1)));
+  Alcotest.test_case "owner prefix: a stored region slot still requires initialization" `Quick
+    (expect_region_error "requires clause of 'pooled_read746'"
+       (pooled_owner_prefix_1513 0));
+  Alcotest.test_case "owner prefix: place returns owner and stored extent" `Quick
+    (fun () -> ignore (infer_regions (queued_owner_prefix_1513 "length as u8")));
+  Alcotest.test_case "owner prefix: place does not yet restore initialized bytes" `Quick
+    (expect_region_error "required initialized by 'observe746'"
+       (queued_owner_prefix_1513 "observe746(popped, length)"));
+  Alcotest.test_case "owner prefix: a locally wrapped region slot tracks its writes" `Quick
+    (fun () -> ignore (infer_regions (pooled_owner_prefix_1513 1 ^ {|
+extern fn return_slot746(slot: sink RegionSlot(PooledFrame746)[pool, index]);
+fn local_pool_check746(slot: sink RegionSlot(PooledFrame746)[pool, index]) -> u8 !{unsafe} {
+    let mut owner: PooledOwner746[pool, index] = { slot };
+    let bytes = pooled_bytes746(owner);
+    zero_fill(bytes[0..<1]);
+    let value = pooled_read746(owner);
+    return_slot746(owner.frame);
+    return value;
+}
+|})));
+  Alcotest.test_case "owner prefix invariant: place recovers the actual initialized range" `Quick
+    (fun () -> ignore (infer_regions
+       (queued_owner_prefix_1513 ~sealed:true "observe746(popped, length)")));
+  Alcotest.test_case "owner prefix invariant: place does not initialize the next byte" `Quick
+    (expect_region_error "required initialized by 'observe746'"
+       (queued_owner_prefix_1513 ~sealed:true "observe746(popped, length + 1)"));
   Alcotest.test_case "owner publication: refuse partial initialization" `Quick
     (expect_region_error "required initialized by 'publish746'" (owner_publication_1513 {|
             let bytes = bytes746(o);
