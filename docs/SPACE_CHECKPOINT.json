@@ -2,11 +2,12 @@
   "date": "2026-11-29",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "54fc6bd61cbc9ae603e70b3d2fb0593445760723bac853eb6dd34a876cdd7ec9",
-  "workload": "Linked QEMU and RPi5 production kernels and QEMU allocation rollback after root creation.",
+  "source_sha256": "2212f4062488c88dc3b182d27890f56d2b7952ef6cc057e99bccbe1e25ab9883",
+  "workload": "Linked QEMU and RPi5 production kernels with caller-owned CPU authority and the early synthetic root release.",
   "evidence": [
+    "kernel/CONCURRENCY.md",
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "Against 076bf40ab, linked text grows by 32 bytes on QEMU and shrinks by 32 bytes on RPi5. Data, BSS, and usable RAM start are unchanged on both. The owner-derived call does not change allocation or free ordering.",
-  "next_trigger": "Repeat the rollback space review when process backing or unpublished root allocation changes."
+  "assessment": "Against 8ddde1b85, linked text grows by 80 bytes on both targets. Data, BSS and usable RAM start are unchanged. The task-start body has no MPIDR_EL1 read, and the synthetic root path preserves its allocation and free order.",
+  "next_trigger": "Repeat after changes to task-start or stack-arrival CPU authority, root retirement, or the preemption switch path."
 }
