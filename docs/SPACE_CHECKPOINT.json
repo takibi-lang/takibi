@@ -1,13 +1,12 @@
 {
   "date": "2026-11-29",
-  "event": "milestone",
+  "event": "incremental",
   "decision": "measured",
-  "source_sha256": "644363952ba80b9389afdaa5558beb0afc72cf26409c833878818987807c4c62",
-  "workload": "Scoped global protection batch: same ordinary QEMU bounded boot, plus both linked kernel images.",
+  "source_sha256": "ee08d36435e6644bb3313c5e59c737ad0816f9f8392a59b1209ed82381cc6d2a",
+  "workload": "Bounded QEMU boot including nested exec and fork, plus both linked kernel images.",
   "evidence": [
-    "docs/GLOBAL_PROTECTION.md",
-    "docs/TRUST_LEDGER.json"
+    "kernel/README.md"
   ],
-  "assessment": "All 22 sampled pool rows matched the published baseline. Linked reservation boundary is unchanged on both targets. The scoped code growth is accepted for the checked global protection.",
-  "next_trigger": "Measure again when a global allowance migration changes fixture or diagnostic record storage or lifetime."
+  "assessment": "The fixed name adds 264 bytes per process record. Final process pool capacity falls from 28 to 24 slots with the same four 16 KiB chunks and one live record. Linked data, BSS and usable RAM boundaries are unchanged.",
+  "next_trigger": "Measure again when executable path storage or process pool capacity changes."
 }
