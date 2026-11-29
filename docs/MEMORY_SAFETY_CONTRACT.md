@@ -229,6 +229,15 @@ accounting in all 22 rows before and after this change. The frame remains
 400 bytes on QEMU and 456 bytes on RPi5. Linked data, BSS and usable RAM
 boundaries were unchanged.
 
+TCP can also keep the completed DMA buffer when the driver can spare
+it. The queued ticket names the retained owner, and the read checks the
+saved payload window against the driver's initialized view before
+copyout. A short read or destination fault restores the same owner.
+The final read or close recycles the owner before releasing the handoff
+reservation. Receives that cannot retain a buffer use the checked
+pooled-frame path. The driver completion and cache transition remain
+trusted premises for the initialized view.
+
 The ordinary COW write path carries the running process authority through
 to the resolver. On the COW slow path, the resolver checks the active root
 against the saved root slot, backing address and backing generation. The
