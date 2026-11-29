@@ -260,6 +260,11 @@ builds check the callers of publication, release and their shared setter.
 The lifetime of the backing record is distinct from the lifetime of the
 physical tables it names.
 
+The root-only user span walker is private. The compiler checks its
+resolved callers against the two live-process range constructors and
+five boot probe helpers. Ordinary callers use the typed range constructors
+and the root-only probes have no general user-range result.
+
 PID 1's resident-page accounting borrows its live
 `ProcessCurrent[process, ProcessState::Running]` and resolves the root
 within the walk. The compiled controls accept the call with a live
