@@ -305,7 +305,14 @@ private fn address_space_backing_pin(
 //
 // Root 0 is exempt: its backing is a static, not a pool allocation, for
 // the MMU-off reason stated below.
-fn address_space_backing_release(root: AddressSpaceRoot) !{unsafe} {
+// Reap keeps the process record and its state through backing retirement.
+inline fn address_space_release_reapable_backing(
+        owner: borrow ScheduledProcessOwner[process],
+        reaping: borrow ScheduledProcessState[process, ProcessState::Reapable]) !{unsafe} {
+    address_space_backing_release(scheduled_process_address_space_root_owned(owner));
+}
+
+fn address_space_backing_release(root: AddressSpaceRoot) !{unsafe, changes_witness_CowMappingLoan} {
     let mut process: ProcessSlot = match scheduled_process_slot_of_root(
             address_space_root_slot(root)) {
         RootOwner::Kernel => { return; }
@@ -521,9 +528,10 @@ private fn address_space_backing_read_checked(root: AddressSpaceRoot)
 // (this file's header), so a read, a change and this write are not raced by
 // another writer of the same backing. Never allocates: a backing that is
 // written was validated by a checked read or published by ensure first.
+// The whole-record write can replace the tables within the same pool handle.
 private fn address_space_backing_write(
         evidence: borrow AddressSpaceBackingExists[slot], value: AddressSpaceBacking)
-        !{unsafe} {
+        !{unsafe, changes_witness_CowMappingLoan} {
     let mut root: AddressSpaceRoot = evidence.target;
     match address_space_backing_pin(&address_space_backing_pool, root) {
         RegionPinned(AddressSpaceBacking)::Stale => {
@@ -707,7 +715,7 @@ fn address_space_stopped_pool_busy_probe() -> bool !{unsafe} {
 // out a number is safe once numbers are recycled by rollover. See
 // asid_assign's own comment for what assigning at creation time would
 // alias.
-fn address_space_record_backing(
+private fn address_space_record_backing(
         evidence: borrow AddressSpaceBackingExists[slot],
         l1: sink PageOwner[l1_page], l2: sink PageOwner[l2_page]) {
     let slot: usize = evidence.slot;
@@ -744,7 +752,7 @@ must_use variant AddressSpaceAllocateResult {
 // Allocate one complete root atomically from the caller's perspective. Any
 // partial page allocation is returned before reporting failure, so a failed
 // process-slot allocation cannot leave an unreachable table or ASID live.
-fn address_space_allocate_root(evidence: borrow AddressSpaceBackingExists[slot])
+private fn address_space_allocate_root(evidence: borrow AddressSpaceBackingExists[slot])
         -> AddressSpaceAllocateResult {
     let slot: usize = evidence.slot;
     // The backing record exists already: address_space_ensure_root made it
@@ -780,7 +788,7 @@ fn address_space_allocate_root(evidence: borrow AddressSpaceBackingExists[slot])
 // Nothing to exclude here anyway: PSCI has not been asked to start a second
 // core yet.
 private fn address_space_initialize_boot_root()
-        -> AddressSpaceAllocateResult !{mmu_off} {
+        -> AddressSpaceAllocateResult !{mmu_off, changes_witness_CowMappingLoan} {
     match page_alloc_boot(PageOwnerTag::PageTable) {
         PageAllocResult::OutOfMemory => {
             return AddressSpaceAllocateResult::OutOfMemory;
@@ -1114,7 +1122,7 @@ private inline fn address_space_publish_l3(l2_physical: usize, branch: usize,
 // allocation. A caller keeps its PageOwner until Written is returned, so an
 // L3-allocation failure cannot silently discard a mapped user page.
 fn address_space_pte_write(root: AddressSpaceRoot, index: usize, value: usize, reservation: borrow PageReservation[mode])
-        -> AddressSpacePteWriteResult {
+        -> AddressSpacePteWriteResult !{changes_witness_CowMappingLoan} {
     let slot: usize = root.slot;
     if (address_space_root_key_valid(slot) == false || index >= USER_SPACE_PAGE_COUNT) {
         return AddressSpacePteWriteResult::Invalid;
@@ -1152,7 +1160,7 @@ fn address_space_pte_write(root: AddressSpaceRoot, index: usize, value: usize, r
 
 // Clearing does not allocate. Kept separate from address_space_pte_write so
 // teardown never needs to ignore an allocation-result variant.
-fn address_space_pte_clear(root: AddressSpaceRoot, index: usize) {
+fn address_space_pte_clear(root: AddressSpaceRoot, index: usize) !{changes_witness_CowMappingLoan} {
     let slot: usize = root.slot;
     let l3_physical: usize = address_space_l3_physical_for_index(root, index);
     if (l3_physical != 0) {
@@ -1234,19 +1242,63 @@ inline fn address_space_map_page(root: AddressSpaceRoot, index: usize,
     }
 }
 
+// This lexical loan names the old descriptor and the backing whose mapping
+// reference is retained during the copy. Scheduler exclusion of other
+// software walkers remains a premise of the running-root path.
+private linear view CowMappingLoan[slot: usize, backing: usize, table: usize, index: usize, pte: usize];
+
+private inline fn cow_mapping_loan(slot: usize @ s, generation: usize @ g,
+        table: usize @ t, index: usize @ i, pte: usize @ p)
+        -> CowMappingLoan[s, g, t, i, p] {
+    return view CowMappingLoan[s, g, t, i, p];
+}
+
+private inline fn cow_mapping_loan_end(loan: sink CowMappingLoan[s, g, t, i, p]) {}
+
+// Only the COW slow path revalidates the range's snapshot against the
+// active root. A process generation alone does not identify its backing.
+fn address_space_resolve_current_cow(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        root: AddressSpaceRoot, index: usize) -> bool !{unsafe} {
+    let mut active: AddressSpaceRoot = kernel_process_current_root(current);
+    if (active.slot != root.slot ||
+        active.backing.address != root.backing.address ||
+        active.backing.generation != root.backing.generation) {
+        return false;
+    }
+    return address_space_resolve_cow(active, index);
+}
+
+// The boot probes keep the reserved process's record and Running state.
+fn address_space_resolve_owned_cow(
+        owner: borrow ScheduledProcessOwner[process],
+        running: borrow ScheduledProcessState[process, ProcessState::Running],
+        index: usize) -> bool !{unsafe} {
+    return address_space_resolve_cow(scheduled_process_address_space_root_owned(owner), index);
+}
+
+fn address_space_resolve_boot_cow(index: usize) -> bool !{unsafe} {
+    return address_space_resolve_cow(address_space_boot_root(), index);
+}
+
 // Resolves one write-protected COW PTE for this root. The new mapping is
 // completely installed before the old reference is released, preserving the
 // source bytes and making an allocation failure leave the shared PTE intact.
-fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bool !{unsafe} {
+private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bool !{unsafe} {
     let slot: usize = root.slot;
-    let old_pte: usize = address_space_pte_read(root, index);
+    let table: usize = address_space_l3_physical_for_index(root, index);
+    if (table == 0) { return false; }
+    let old_pte: usize = mmu_pte_read(table, index % USER_L3_PAGE_COUNT);
     if (address_space_pte_is_cow(old_pte) == false) { return false; }
     let old_physical: usize = old_pte & USER_PAGE_PHYS_MASK;
     // A sibling root may already have unmapped or resolved its COW view.
     // Once this is the sole mapping again, restoring write permission needs
     // neither a new page nor a copy, and cannot turn memory pressure into a
     // fault for data the process already owns exclusively.
-    if (page_mapping_refcount_physical(old_physical) == 1) {
+    let generation: usize = root.backing.generation;
+    let loan = cow_mapping_loan(slot, generation, table, index, old_pte);
+    if (page_mapping_refcount_cow(loan, old_pte) == 1) {
+        cow_mapping_loan_end(loan);
         let ordinary_reservation = page_allocation_ordinary();
         let write_result = address_space_pte_write(
                 root, index, old_physical | USER_RW_XN_FLAGS, ordinary_reservation);
@@ -1259,21 +1311,21 @@ fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bool !{uns
             }
         }
     }
-    return address_space_replace_with_copy(root, index, old_physical);
-}
-
-// Map a private copy of the page at `old_physical` read-write at `index`,
-// then release this root's reference to the old page. The new mapping is
-// complete before the release, so a failure leaves the old PTE in place.
-fn address_space_replace_with_copy(root: AddressSpaceRoot, index: usize,
-                                   old_physical: usize) -> bool !{unsafe} {
+    // Keep the old descriptor and the replacement on the same root local.
+    // The loan ends before publication; the mapping reference remains until
+    // the replacement is visible.
     match page_alloc(PageOwnerTag::PageTable) {
-        PageAllocResult::OutOfMemory => { return false; }
+        PageAllocResult::OutOfMemory => {
+            cow_mapping_loan_end(loan);
+            return false;
+        }
         PageAllocResult::Allocated(page) => {
-            if (page_copy_mapped_physical(old_physical, page) == false) {
+            if (page_copy_cow_mapping(loan, old_pte, page) == false) {
+                cow_mapping_loan_end(loan);
                 page_free(page);
                 return false;
             }
+            cow_mapping_loan_end(loan);
             match address_space_map_page_ordinary(root, index, page, USER_RW_XN_FLAGS) {
                 AddressSpacePteWriteResult::Invalid => { return false; }
                 AddressSpacePteWriteResult::OutOfMemory => { return false; }
@@ -1344,7 +1396,7 @@ const USER_L3_RETIRE_BATCH: usize = 16;
 // The caller must exclude concurrent software walks of this user root.
 // Reaping gets this from the process lifetime handoff; a constructing
 // clone is unpublished, and current-image teardown owns the current root.
-fn address_space_release_user_mappings(root: AddressSpaceRoot) {
+fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness_CowMappingLoan} {
     let slot: usize = root.slot;
     if (address_space_root_key_valid(slot) == false) { return; }
     let checked: usize = slot;
@@ -1442,6 +1494,13 @@ fn address_space_l3_branch_present(root: AddressSpaceRoot, branch: usize) -> boo
 // Root 0 is the early-boot TTBR0_EL1 fallback and is deliberately retained
 // across scheduler resets. All other fixed backing pages and their ASID are
 // released only after the boundary has switched away from that root.
+// The ordinary reaper must hold the exact record's Reapable state.
+fn address_space_release_reapable_root(
+        owner: borrow ScheduledProcessOwner[process],
+        reaping: borrow ScheduledProcessState[process, ProcessState::Reapable]) !{unsafe} {
+    address_space_release_root(scheduled_process_address_space_root_owned(owner));
+}
+
 fn address_space_release_root(root: AddressSpaceRoot) {
     let slot: usize = root.slot;
     if (slot == 0 || address_space_root_key_valid(slot) == false) { return; }

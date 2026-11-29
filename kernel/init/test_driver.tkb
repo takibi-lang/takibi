@@ -971,12 +971,6 @@ private fn kernel_process_child_exec_prepare_with(current_authority: borrow Proc
         }
         SyscallFilesystemReady::Configured(found) => { found }
     };
-    // GitHub issue #245: this used to always be root 1, the only root the
-    // old two-process model's single forked child could ever occupy. A
-    // child running deeper than one level under its own parent (e.g.
-    // user_payload's own fork of a UART-block/scheduler-preempt child)
-    // needs its own current root here instead.
-    let mut child_space: AddressSpaceRoot = kernel_process_current_root(current_authority);
     // GitHub issue #1079 (maintainer decision 2026-10-25, option c): the
     // image is resolved and its pages reserved BEFORE the old image is torn
     // down, so a shortage is ENOMEM to a caller that still exists. The
@@ -992,7 +986,7 @@ private fn kernel_process_child_exec_prepare_with(current_authority: borrow Proc
         ExecImageResolveResult::Static(image) => {
             let bound: usize = process_image_exec_bound_static(image.plan);
             return kernel_process_child_exec_reserved(current_authority,
-                argv, mount, child_space, bound,
+                argv, mount, bound,
                 ExecImageResolveResult::Static(image));
         }
         ExecImageResolveResult::Dynamic(images) => {
@@ -1000,14 +994,14 @@ private fn kernel_process_child_exec_prepare_with(current_authority: borrow Proc
                 images.primary.plan, images.interpreter.plan,
                 kernel_exec_interpreter_bias(images.primary.plan));
             return kernel_process_child_exec_reserved(current_authority,
-                argv, mount, child_space, bound,
+                argv, mount, bound,
                 ExecImageResolveResult::Dynamic(images));
         }
     }
 }
 
 private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
-        mount: Ext2Mount, child_space: AddressSpaceRoot, bound: usize,
+        mount: Ext2Mount, bound: usize,
         resolved: ExecImageResolveResult)
         -> KernelChildExecPrepareResult borrows(resolved) {
     match page_reserve(bound) {
@@ -1023,7 +1017,7 @@ private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessC
         PageReserveResult::Reserved(reservation) => {
             let result: KernelChildExecPrepareResult =
                 kernel_process_child_exec_commit(current_authority, argv,
-                    mount, child_space, resolved, reservation);
+                    mount, resolved, reservation);
             if (page_reservation_release(reservation) != 0) {
                 atomic_word_fetch_add(&kernel_exec_reserve_undercount, 1);
             }
@@ -1040,23 +1034,12 @@ private let mut kernel_exec_reserve_undercount: AtomicWord;
 // Past the reservation: the point of no return is the teardown below, and
 // every failure after it ends the process (kernel_syscall_child_exec_return).
 private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
-        mount: Ext2Mount, child_space: AddressSpaceRoot,
-        resolved: ExecImageResolveResult, reservation: borrow PageReservation[0])
+        mount: Ext2Mount, resolved: ExecImageResolveResult,
+        reservation: borrow PageReservation[0])
         -> KernelChildExecPrepareResult borrows(resolved) {
-    let child_root: usize = root_slot_word(address_space_root_slot(child_space));
-    // Which VM this exec replaces depends on how the process got the one it
-    // has. A forked child is still running on the clone of its parent's, so
-    // that clone is what gets reaped. A process execing for the SECOND time
-    // (an `exec` in a shell script) has no clone left to reap and owns an
-    // installed image instead -- released here, before the replacement is
-    // mapped over the same window, because afterwards the old image's page
-    // table entries are gone and its physical pages are unreachable.
-    if (process_image_exec_image_installed(child_root, reservation)) {
-        process_image_exec_teardown(child_space,
-            scheduled_process_image_record_handle(child_root));
-    } else {
-        match process_image_clone_vm_reap_with_reservation(child_space, reservation) {
-            ProcessCloneVmReapResult::Missing => {
+    let mut child_space: AddressSpaceRoot =
+        match process_image_exec_clear_current(current_authority, reservation) {
+            ProcessImageExecClearResult::CloneMissing => {
                 match resolved {
                     ExecImageResolveResult::NoInode => {}
                     ExecImageResolveResult::Invalid => {}
@@ -1065,9 +1048,8 @@ private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCur
                 }
                 return KernelChildExecPrepareResult::CloneVmMissing;
             }
-            ProcessCloneVmReapResult::Reaped => {}
-        }
-    }
+            ProcessImageExecClearResult::Cleared(root) => { root }
+        };
 
     match resolved {
         ExecImageResolveResult::NoInode => {

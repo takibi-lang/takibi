@@ -4440,7 +4440,7 @@ fn kernel_syscall_exit_current_process(current_authority: ProcessCurrent[current
             // INTO this exiting process's own root, which it now has to
             // name -- there is no longer a single clone in flight for the
             // kernel to have meant implicitly.
-            match process_image_clone_vm_reap(kernel_process_current_root(current_authority)) {
+            match process_image_clone_vm_reap_exiting(current_authority) {
                 ProcessCloneVmReapResult::Missing => {
                     process_current_end(current_authority); return SyscallAction::Unreachable;
                 }
@@ -6186,7 +6186,7 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
     // masked as they are on that path. Memory already there answers false,
     // and the range check below is what decides.
     let irq_flags: usize = mutex_irq_save();
-    let grown: bool = process_image_handle_data_abort(
+    let grown: bool = process_image_handle_translation_abort(
         kernel_process_current_root(current_authority),
         SIGFRAME_STACK_GROWTH_ESR, base);
     mutex_irq_restore(irq_flags);
@@ -9833,9 +9833,7 @@ private fn syscall_clone_current(
                 kernel_process_parent_is_root(child_authority) == false) {
                 kernel_syscall_persistent_shell_checkpoint_fork(child_pid);
             }
-            let mut child_space: AddressSpaceRoot = kernel_process_current_root(child_authority);
-            let child_slot: usize = root_slot_word(address_space_root_slot(child_space));
-            match process_image_clone_vm_begin(parent_space, child_space) {
+            match process_image_clone_vm_begin_constructing(parent_space, child_authority) {
                 ProcessCloneVmResult::OutOfMemory => {
                     match kernel_process_clone_rollback(child_authority) {
                         ProcessCloneRollbackResult::Invalid => {
@@ -9852,7 +9850,7 @@ private fn syscall_clone_current(
                     match kernel_syscall_clone_files_begin(
                         parent_slot, kernel_process_slot_of_current(child_authority)) {
                         UnifiedFdCloneResult::Invalid => {
-                            match process_image_clone_vm_reap(child_space) {
+                            match process_image_clone_vm_reap_constructing(child_authority) {
                                 ProcessCloneVmReapResult::Missing => {}
                                 ProcessCloneVmReapResult::Reaped => {}
                             }
@@ -9871,7 +9869,7 @@ private fn syscall_clone_current(
                         // released after the span, since the last release
                         // of a pipe end takes the pipe's TaskMutex.
                         UnifiedFdCloneResult::Failed(undo) => {
-                            match process_image_clone_vm_reap(child_space) {
+                            match process_image_clone_vm_reap_constructing(child_authority) {
                                 ProcessCloneVmReapResult::Missing => {}
                                 ProcessCloneVmReapResult::Reaped => {}
                             }

@@ -333,6 +333,12 @@ fn user_probe_root_write_byte(
         }
         UserRangeBase::Base(base) => {
             let mut range: UserWriteRange[0] = { root, base, 1 };
+            let index: usize = (base - USER_TEXT_VA) / PAGE_SIZE;
+            if (address_space_pte_is_cow(address_space_pte_read(root, index)) &&
+                address_space_resolve_owned_cow(owner, running, index) == false) {
+                preempt_span_end(span);
+                return UserWriteResult::Fault;
+            }
             let written: UserWriteResult = user_write_byte_in_range(range, 0, value);
             preempt_span_end(span);
             return written;
@@ -389,7 +395,9 @@ fn user_write_range_as_read(range: borrow UserWriteRange[process])
 
 // Only ever needed by the write side: a read never modifies a COW page,
 // so only user_write_*/copy_to_user*/user_zero_fill call this.
-fn user_range_resolve_cow(range: borrow UserWriteRange[process]) -> bool !{unsafe} {
+private fn user_range_resolve_cow(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        range: borrow UserWriteRange[process]) -> bool !{unsafe} {
     if (range.length == 0) { return true; }
     let (span_ok, first, last) =
         user_range_l3_span(range.address, range.length);
@@ -399,8 +407,7 @@ fn user_range_resolve_cow(range: borrow UserWriteRange[process]) -> bool !{unsaf
         let pte: usize = address_space_pte_read(
             range.root, index);
         if (address_space_pte_is_cow(pte) &&
-            address_space_resolve_cow(
-                range.root, index) == false) {
+            address_space_resolve_current_cow(current, range.root, index) == false) {
             return false;
         }
         index = index + 1;
@@ -426,7 +433,7 @@ fn copy_to_user(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process], source: borrow init []const u8)
         -> UserWriteResult !{unsafe} {
     if (source.len > range.length) { return UserWriteResult::Fault; }
-    if (user_range_resolve_cow(range) == false) { return UserWriteResult::Fault; }
+    if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
     let destination_base: *u8 = unsafe { range.address as *u8 };
     let destination_view =
         unsafe { destination_base[0..<range.length as isize] };
@@ -475,14 +482,15 @@ fn user_read_byte(range: borrow UserReadRange[process], offset: usize) -> u8 !{u
 inline fn user_write_byte(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process], offset: usize, value: u8)
         -> UserWriteResult !{unsafe} {
+    if (offset >= range.length) { return UserWriteResult::Fault; }
+    if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
     return user_write_byte_in_range(range, offset, value);
 }
 
-// The boot root-isolation fixture writes with its own scheduled owner.
+// The caller resolves COW before opening the access window. The boot
+// root-isolation fixture resolves its validated single byte separately.
 private fn user_write_byte_in_range(range: borrow UserWriteRange[process],
         offset: usize, value: u8) -> UserWriteResult !{unsafe} {
-    if (offset >= range.length) { return UserWriteResult::Fault; }
-    if (user_range_resolve_cow(range) == false) { return UserWriteResult::Fault; }
     let field: *u8 = unsafe { (range.address + offset) as *u8 };
     let window: UserAccessWindow[0] = user_access_window_open();
     *field = value;
@@ -494,7 +502,7 @@ fn user_write_u32(current: borrow ProcessCurrent[process, ProcessState::Running]
         range: borrow UserWriteRange[process], offset: usize, value: u32)
         -> UserWriteResult !{unsafe} {
     if (offset + 4 > range.length || offset + 4 < offset) { return UserWriteResult::Fault; }
-    if (user_range_resolve_cow(range) == false) { return UserWriteResult::Fault; }
+    if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
     let field: *u32 = unsafe { (range.address + offset) as *u32 };
     let window: UserAccessWindow[0] = user_access_window_open();
     *field = value;
@@ -506,7 +514,7 @@ fn user_write_u64(current: borrow ProcessCurrent[process, ProcessState::Running]
         range: borrow UserWriteRange[process], offset: usize, value: u64)
         -> UserWriteResult !{unsafe} {
     if (offset + 8 > range.length || offset + 8 < offset) { return UserWriteResult::Fault; }
-    if (user_range_resolve_cow(range) == false) { return UserWriteResult::Fault; }
+    if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
     let field: *u64 = unsafe { (range.address + offset) as *u64 };
     let window: UserAccessWindow[0] = user_access_window_open();
     *field = value;
@@ -554,7 +562,7 @@ fn user_write_u16(current: borrow ProcessCurrent[process, ProcessState::Running]
 
 fn user_zero_fill(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process]) -> UserWriteResult !{unsafe} {
-    if (user_range_resolve_cow(range) == false) { return UserWriteResult::Fault; }
+    if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
     let base: *u8 = unsafe { range.address as *u8 };
     let mut index: usize = 0;
     let window: UserAccessWindow[0] = user_access_window_open();

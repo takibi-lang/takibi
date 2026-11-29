@@ -4745,7 +4745,7 @@ fn scheduled_process_start(
 fn scheduled_process_yield(
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Running])
-        -> ScheduledProcessState[process, ProcessState::Ready] !{changes_witness_ProcessCurrent} {
+        -> ScheduledProcessState[process, ProcessState::Ready] !{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {
     scheduled_process_state_drop(state);
     if (KERNEL_STALL_PROBES != 0 && stall_probe_watching()) {
         stall_probe_event(scheduled_process_pid_of_slot(
@@ -4768,7 +4768,7 @@ fn scheduled_process_block(
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Running],
         reason: ProcessWaitReason)
-        -> ScheduledProcessState[process, ProcessState::Blocked] !{changes_witness_ProcessCurrent} {
+        -> ScheduledProcessState[process, ProcessState::Blocked] !{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {
     scheduled_process_state_drop(state);
     if (KERNEL_STALL_PROBES != 0 && stall_probe_watching()) {
         stall_probe_event(scheduled_process_pid_of_slot(
@@ -4840,7 +4840,7 @@ private fn scheduled_process_wake_ready(
 fn scheduled_process_exit(
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Running])
-        -> ScheduledProcessState[process, ProcessState::Exited] !{changes_witness_ProcessCurrent} {
+        -> ScheduledProcessState[process, ProcessState::Exited] !{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {
     scheduled_process_state_drop(state);
     process_state_exit(&scheduled_process_record_owned(owner).state);
     let mut exited: ScheduledProcessState[process, ProcessState::Exited] =
@@ -4895,7 +4895,7 @@ fn scheduled_process_reap_teardown(
         scheduled_process_record_owned(owner).saved_sp, 0);
     unified_fd_context_release_words(region_held_address(owner.pool_index),
         scheduled_process_fd_context_handle_owned(owner));
-    address_space_release_root(scheduled_process_address_space_root_owned(owner));
+    address_space_release_reapable_root(owner, reaping);
     // GitHub issue #392: a root's image record dies with the process, as
     // the fd context above already does -- so this is the last moment its
     // installed exec image can be torn down and accounted for, and the
@@ -4907,7 +4907,7 @@ fn scheduled_process_reap_teardown(
         scheduled_process_image_record_handle_owned(owner));
     // GitHub issue #414: last, because process_image_exec_teardown above
     // still resolves against this root.
-    address_space_backing_release(scheduled_process_address_space_root_owned(owner));
+    address_space_release_reapable_backing(owner, reaping);
     // Read the watermark before the run is recycled -- see
     // scheduled_process_stack_deepest_reaped.
     let used: usize = kernel_stack_used_bytes(process_slot_of(owner.pool_index));
@@ -5522,13 +5522,13 @@ private fn execution_stack_publish(guard: borrow ProcessRunGuard[&scheduled_proc
 }
 
 private fn execution_current_set_handle(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cpu: CpuHere, handle: ProcessHandle) !{changes_witness_ProcessCurrent} {
+        cpu: CpuHere, handle: ProcessHandle) !{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {
     execution_state[cpu].current_handle = handle;
     execution_current_publish(guard, cpu);
 }
 
 private fn execution_current_set_live(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-        cpu: CpuHere, live: bool) !{changes_witness_ProcessCurrent} {
+        cpu: CpuHere, live: bool) !{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {
     execution_state[cpu].current_live = live;
     execution_current_publish(guard, cpu);
 }
@@ -6831,7 +6831,7 @@ must_use variant ProcessCloneResult[process: usize] {
         ProcessCurrent[child, ProcessState::Constructing]);
 }
 
-fn kernel_process_execution_reset() !{changes_witness_ProcessCurrent} {
+fn kernel_process_execution_reset() !{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {
     // Timer IRQs stay enabled across consecutive EL0 workloads. Close the
     // scheduling gate before invalidating any handle or saved frame: leaving
     // the previous workload enabled until later in this reset allowed an IRQ
@@ -13726,10 +13726,12 @@ fn kernel_process_current_root_here() -> CurrentRootHere !{unsafe} {
 // root to grow or copy into, so the fault is refused (and fail-stops there).
 fn kernel_process_handle_el0_data_abort(esr: usize, fault_address: usize)
         -> bool !{unsafe} {
-    match kernel_process_current_root_here() {
-        CurrentRootHere::Idle => { return false; }
-        CurrentRootHere::Root(root) => {
-            return process_image_handle_data_abort(root, esr, fault_address);
+    match process_running_here() {
+        ProcessRunningHere::Idle => { return false; }
+        ProcessRunningHere::Running(current) => {
+            let resolved = process_image_handle_current_data_abort(current, esr, fault_address);
+            process_current_end(current);
+            return resolved;
         }
     }
 }

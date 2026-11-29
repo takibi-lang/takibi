@@ -62,7 +62,7 @@ BOOT_BODY = '''{
     }
 }'''
 BOOT_CONSTRUCTION = '''private fn address_space_initialize_boot_root()
-        -> AddressSpaceAllocateResult !{mmu_off} {
+        -> AddressSpaceAllocateResult !{mmu_off, changes_witness_CowMappingLoan} {
     match page_alloc_boot(PageOwnerTag::PageTable) {
         PageAllocResult::OutOfMemory => {
             return AddressSpaceAllocateResult::OutOfMemory;

@@ -219,8 +219,7 @@ placement, event fields, and cache assumptions are recorded in
 [the READ(10) evidence](XHCI_READ10_SPACE.md).
 
 The remaining review includes ring and frame consumers, allocation-backed
-exports and scalar ABI writers. Fresh COW publication still relies on the
-lifetime of the old copy source.
+exports and scalar ABI writers.
 
 TCP RX stores the checked initialized prefix with the frame owner, and
 copyout borrows it in place. The bounded QEMU boot had identical pool
@@ -229,6 +228,23 @@ accounting in all 22 rows before and after this change. The frame remains
 16-byte packet value carries the slot and extent. Linked text grew by
 400 bytes on QEMU and 456 bytes on RPi5. Linked data, BSS and usable RAM
 boundaries were unchanged.
+
+The ordinary COW write path carries the running process authority through
+to the resolver. On the COW slow path, the resolver checks the active root
+against the saved root slot, backing address and backing generation. The
+copy and reference-count query borrow a lexical loan indexed by the root
+slot, backing generation, table address, virtual page index and old PTE.
+The compiler rejects annotated mapping release, table removal and scheduler
+handoff operations while the loan is live. The loan ends before the
+replacement is published, and the old mapping reference is released only
+after publication succeeds. The same-root scheduler exclusion, hardware
+descriptor visibility and TLB ordering remain premises.
+
+In the bounded QEMU boot, all 22 pool accounting rows matched the version
+before the COW change. The loan adds no per-page state. Linked text grew
+by 1328 bytes on QEMU and 1264 bytes on RPi5. Data and usable RAM
+boundaries were unchanged. The RPi5 BSS section started one page later
+and was one page smaller, with unchanged sized data and BSS symbols.
 
 Both normal kernel builds check the resolved callers of the physical PTE
 read and its raw descriptor helper. Only the reviewed VM paths and stopped

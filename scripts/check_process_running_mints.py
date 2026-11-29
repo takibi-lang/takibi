@@ -48,6 +48,8 @@ ALLOWED = {
         # GitHub issue #1373: a lower-EL fault the kernel did not resolve
         # ends the process that took it, the one running on this CPU.
         "kernel_el0_fault_dispatch": 1,
+        # EL0 abort resolves against the running owner's root.
+        "kernel_process_handle_el0_data_abort": 1,
     }),
     "process_constructing_here": Counter({"kernel_syscall_clone_child_return": 1}),
     "process_running_new": Counter({"process_running_here": 1,

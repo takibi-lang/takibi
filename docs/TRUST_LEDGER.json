@@ -6284,6 +6284,37 @@
       "changes": {
         "frame_lines": "#1158: require matching process authority for zero-fill and scalar copyout"
       }
+    },
+    {
+      "date": "2026-11-29",
+      "head": "816004b73",
+      "counts": {
+        "raw_mint_files": 15,
+        "frame_lines": 13002,
+        "device_semantics_files": 4,
+        "raw_deref_plain": 80,
+        "raw_deref_io": 8,
+        "raw_deref_builtin_region": 113,
+        "raw_deref_generated": 0,
+        "unsafe_blocks": 179,
+        "extern_fns": 80,
+        "invariant_stop_sites": 138,
+        "static_assert_premises": 11,
+        "assembly_lines": 3018,
+        "per_cpu_ordinary_arrays": 46,
+        "per_cpu_stores": 17,
+        "raw_cpu_id_calls": 133,
+        "trust_build_checks": 24,
+        "tla_review_stamps": 187,
+        "judge_defects_range": 1,
+        "judge_defects_init": 0,
+        "judge_defects_region_overlay": 0,
+        "unprotected_globals": 4,
+        "frame_api_ratchet": 6
+      },
+      "changes": {
+        "frame_lines": "#1513: carry the current process witness through EL0 COW fault handling"
+      }
     }
   ]
 }

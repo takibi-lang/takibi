@@ -1133,7 +1133,14 @@ fn process_image_narrow_root(value: usize) -> usize !{unsafe} {
     return 0;
 }
 
-fn process_image_clone_vm_begin(source_space: AddressSpaceRoot,
+// Only a constructing child may have its destination root cleared and rebuilt.
+inline fn process_image_clone_vm_begin_constructing(source: AddressSpaceRoot,
+        child: borrow ProcessCurrent[process, ProcessState::Constructing])
+        -> ProcessCloneVmResult !{unsafe} {
+    return process_image_clone_vm_begin(source, kernel_process_current_root(child));
+}
+
+private fn process_image_clone_vm_begin(source_space: AddressSpaceRoot,
                                 dest_space: AddressSpaceRoot) -> ProcessCloneVmResult !{unsafe} {
     let dest_root: usize = root_slot_word(address_space_root_slot(dest_space));
     if (address_space_root_key_valid(dest_root) == false ||
@@ -1371,6 +1378,18 @@ fn process_image_cancel_activation(
     address_space_cancel_activation(prepared);
 }
 
+inline fn process_image_clone_vm_reap_exiting(
+        current: borrow ProcessCurrent[process, ProcessState::Running])
+        -> ProcessCloneVmReapResult !{unsafe} {
+    return process_image_clone_vm_reap(kernel_process_current_root(current));
+}
+
+inline fn process_image_clone_vm_reap_constructing(
+        child: borrow ProcessCurrent[process, ProcessState::Constructing])
+        -> ProcessCloneVmReapResult !{unsafe} {
+    return process_image_clone_vm_reap(kernel_process_current_root(child));
+}
+
 // Give the parent's copy-on-write pages back and move TTBR0 to root 0
 // (#1470: not the parent's root, which nothing holds). `dest_root` is the root the clone was made INTO -- the
 // caller's own, at every one of the three call sites, since a clone is
@@ -1380,14 +1399,36 @@ fn process_image_cancel_activation(
 // GitHub issue #448: this used to take no argument and read the one clone
 // the kernel could have in flight out of a global. Naming the root is what
 // lets two of them be outstanding at once.
-inline fn process_image_clone_vm_reap(dest_space: AddressSpaceRoot) -> ProcessCloneVmReapResult !{unsafe} {
+private inline fn process_image_clone_vm_reap(dest_space: AddressSpaceRoot) -> ProcessCloneVmReapResult !{unsafe} {
     let reservation = page_allocation_ordinary();
     let result = process_image_clone_vm_reap_with_reservation(dest_space, reservation);
     page_allocation_ordinary_end(reservation);
     return result;
 }
 
-fn process_image_clone_vm_reap_with_reservation(dest_space: AddressSpaceRoot, reservation: borrow PageReservation[mode]) -> ProcessCloneVmReapResult !{unsafe} {
+must_use variant ProcessImageExecClearResult {
+    CloneMissing;
+    Cleared(AddressSpaceRoot);
+}
+
+// At exec commit the current process still owns the old image. Resolve its
+// root once and return that same root for mapping the replacement.
+inline fn process_image_exec_clear_current(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        reservation: borrow PageReservation[mode]) -> ProcessImageExecClearResult !{unsafe} {
+    let mut target: AddressSpaceRoot = kernel_process_current_root(current);
+    let slot: usize = root_slot_word(address_space_root_slot(target));
+    if (process_image_exec_image_installed(slot, reservation)) {
+        process_image_exec_teardown(target, scheduled_process_image_record_handle(slot));
+        return ProcessImageExecClearResult::Cleared(target);
+    }
+    match process_image_clone_vm_reap_with_reservation(target, reservation) {
+        ProcessCloneVmReapResult::Missing => { return ProcessImageExecClearResult::CloneMissing; }
+        ProcessCloneVmReapResult::Reaped => { return ProcessImageExecClearResult::Cleared(target); }
+    }
+}
+
+private fn process_image_clone_vm_reap_with_reservation(dest_space: AddressSpaceRoot, reservation: borrow PageReservation[mode]) -> ProcessCloneVmReapResult !{unsafe} {
     let dest_root: usize = root_slot_word(address_space_root_slot(dest_space));
     if (address_space_root_key_valid(dest_root) == false) {
         return ProcessCloneVmReapResult::Missing;
@@ -1521,11 +1562,8 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
             ok = false;
         }
         cow_parent_physical = parent_before & USER_PAGE_PHYS_MASK;
-        // EC=0x24, WnR=1, DFSC=0x0f: EL0 write permission fault on the
-        // child's present COW PTE.
-        let cow_esr: usize = 0x9000004F;
-        let cow_fault: usize = USER_TEXT_VA + top_page * PAGE_SIZE;
-        if (ok && (process_image_handle_data_abort(child_root_root, cow_esr, cow_fault) == false ||
+        // Resolve the child's present COW PTE under its running reservation.
+        if (ok && (address_space_resolve_owned_cow(child_owner, child_running, top_page) == false ||
             address_space_pte_is_cow(address_space_pte_read(child_root_root, top_page)) ||
             address_space_pte_is_writable(address_space_pte_read(child_root_root, top_page)) == false ||
             (address_space_pte_read(address_space_boot_root(), top_page) & USER_PAGE_PHYS_MASK) ==
@@ -1538,7 +1576,7 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
         let l3_esr: usize = 0x90000007;
         let first_page: usize = process_stack_top_page() - 11;
         let first_fault: usize = USER_TEXT_VA + first_page * PAGE_SIZE;
-        if (process_image_handle_data_abort(child_root_root, l3_esr, first_fault) == false ||
+        if (process_image_handle_translation_abort(child_root_root, l3_esr, first_fault) == false ||
             address_space_pte_read(child_root_root, first_page) == 0) {
             ok = false;
         }
@@ -1548,7 +1586,7 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
         let l2_esr: usize = 0x90000006;
         let second_page: usize = process_stack_top_page() - 512;
         let second_fault: usize = USER_TEXT_VA + second_page * PAGE_SIZE;
-        if (ok && (process_image_handle_data_abort(child_root_root, l2_esr, second_fault) == false ||
+        if (ok && (process_image_handle_translation_abort(child_root_root, l2_esr, second_fault) == false ||
             address_space_pte_read(child_root_root, second_page) == 0 ||
             address_space_pte_read(child_root_root, second_page + 1) == 0 ||
             address_space_pte_read(child_root_root, first_page - 1) == 0)) {
@@ -1568,7 +1606,7 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
         address_space_pte_read(address_space_boot_root(), process_stack_top_page());
     if (ok && (page_mapping_refcount_physical(cow_parent_physical) != 1 ||
         address_space_pte_is_cow(parent_after_reap) == false ||
-        address_space_resolve_cow(address_space_boot_root(), process_stack_top_page()) == false ||
+        address_space_resolve_boot_cow(process_stack_top_page()) == false ||
         address_space_pte_is_writable(
             address_space_pte_read(address_space_boot_root(), process_stack_top_page())) == false ||
         (address_space_pte_read(address_space_boot_root(), process_stack_top_page()) &
@@ -1643,7 +1681,7 @@ fn process_image_pages_discard(pages: sink ProcessImagePages[image]) {}
 // process that execs twice has to release the first image before the second
 // one is mapped over the same window, and by the time install runs the old
 // image's page-table entries have already been overwritten.
-fn process_image_exec_image_installed(root: usize, reservation: borrow PageReservation[mode]) -> bool !{unsafe} {
+private fn process_image_exec_image_installed(root: usize, reservation: borrow PageReservation[mode]) -> bool !{unsafe} {
     if (address_space_root_key_valid(root) == false) { return false; }
     match process_image_record_ensure_with_reservation(root, reservation) {
         ProcessImageRecordReady::Missing => { return false; }
@@ -2221,12 +2259,36 @@ private fn process_image_cleanup_root(target: AddressSpaceRoot, reservation: bor
 }
 
 
-// Called directly from el0_sync_entry for a lower-EL data-abort translation
-// fault. It accepts only an address inside the reserved, downward-growing
-// stack and maps every missing page down to that address. Mapping the whole
-// gap handles an ABI that subtracts a large stack frame before its first
-// store, while the guard page below the reservation remains unmapped.
-fn process_image_handle_data_abort(target: AddressSpaceRoot, esr: usize,
+// A COW write is a level-3 permission fault, handled before translation
+// faults for mmap or the downward-growing stack.
+private inline fn process_image_is_cow_fault(esr: usize) -> bool {
+    return ((esr >> 26) & 0x3F) == 0x24 &&
+        (esr & 0x3F) == 0x0F && (esr & (1 << 6)) != 0;
+}
+
+fn process_image_handle_current_data_abort(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        esr: usize, fault_address: usize) -> bool !{unsafe} {
+    let mut target: AddressSpaceRoot = kernel_process_current_root(current);
+    if (process_image_is_cow_fault(esr) == false) {
+        return process_image_handle_translation_abort(target, esr, fault_address);
+    }
+    match process_image_root_checked(target) {
+        ProcessImageTargetRootResult::Missing => { return false; }
+        ProcessImageTargetRootResult::Ready(checked) => {}
+    }
+    if (fault_address < USER_TEXT_VA ||
+        fault_address >= USER_TEXT_VA + USER_SPACE_PAGE_COUNT * PAGE_SIZE) {
+        return false;
+    }
+    let index: usize = (fault_address - USER_TEXT_VA) / PAGE_SIZE;
+    return address_space_resolve_current_cow(current, target, index);
+}
+
+// Explicit-root handling for boot probes and the shared translation-fault
+// path. Stack growth maps the gap through the fault address, leaving the
+// guard page below the reservation unmapped.
+fn process_image_handle_translation_abort(target: AddressSpaceRoot, esr: usize,
                                    fault_address: usize) -> bool {
     // GitHub issue #516: refuse the fault when no target is chosen, rather
     // than resolving it against root 0. kernel/kernel/process.tkb's reaper
@@ -2242,18 +2304,6 @@ fn process_image_handle_data_abort(target: AddressSpaceRoot, esr: usize,
     };
     let exception_class: usize = (esr >> 26) & 0x3F;
     let fault_status: usize = esr & 0x3F;
-    // A COW write is a level-3 permission fault (0x0f). It must be handled
-    // before translation-fault stack growth: both refer to an EL0 data abort,
-    // but only the COW PTE already names a present shared physical page.
-    if (exception_class == 0x24 && fault_status == 0x0F &&
-        (esr & (1 << 6)) != 0) {
-        if (fault_address < USER_TEXT_VA ||
-            fault_address >= USER_TEXT_VA + USER_SPACE_PAGE_COUNT * PAGE_SIZE) {
-            return false;
-        }
-        let index: usize = (fault_address - USER_TEXT_VA) / PAGE_SIZE;
-        return address_space_resolve_cow(target, index);
-    }
     // GitHub issue #1151: the first touch of a page an mmap holds maps it.
     if (exception_class == 0x24 &&
         (fault_status == 0x06 || fault_status == 0x07) &&

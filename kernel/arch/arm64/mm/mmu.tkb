@@ -57,7 +57,7 @@ fn mmu_tlb_invalidate(asid: usize, va: usize) {
 // cached translation for it. Such a root still takes the break store and
 // barriers, but has no translation to invalidate.
 fn mmu_pte_update(l3_physical: usize, index: usize, value: usize,
-                  asid: usize, va: usize) {
+                  asid: usize, va: usize) !{changes_witness_CowMappingLoan} {
     let old: usize = mmu_table_entry_read(l3_physical, index);
     if (old == value) { return; }
     if (old != 0) {
@@ -74,7 +74,7 @@ fn mmu_pte_update(l3_physical: usize, index: usize, value: usize,
     }
 }
 
-fn mmu_clear_user_table(l3_physical: usize) {
+fn mmu_clear_user_table(l3_physical: usize) !{changes_witness_CowMappingLoan} {
     mmu_table_clear(l3_physical);
 }
 
@@ -93,7 +93,7 @@ fn mmu_user_l3_install(l2_physical: usize, l2_index: usize,
     dsb_ishst();
 }
 
-fn mmu_user_l3_remove(l2_physical: usize, l2_index: usize) {
+fn mmu_user_l3_remove(l2_physical: usize, l2_index: usize) !{changes_witness_CowMappingLoan} {
     mmu_table_entry_write(l2_physical, l2_index, 0);
     dsb_ishst();
 }

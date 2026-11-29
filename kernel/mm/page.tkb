@@ -2544,12 +2544,12 @@ private fn page_physical_managed(pool: borrow &mut BootPagePool,
     }
 }
 
-// Copy one page already transferred into a coarse mapping owner. The source
-// physical address comes from a present user PTE and is accepted only when it
-// names this allocator's pool exactly; the destination retains its PageOwner.
-fn page_copy_mapped_physical(source_physical: usize,
-                             destination: borrow PageOwner[page])
+// The source stays mapped through the copy; the destination retains its
+// PageOwner. The old descriptor is tied to the caller's mapping loan.
+fn page_copy_cow_mapping(source: borrow CowMappingLoan[slot, backing, table, index, pte],
+                         descriptor: usize @ pte, destination: borrow PageOwner[page])
         -> bool !{unsafe} {
+    let source_physical: usize = descriptor & USER_PAGE_PHYS_MASK;
     if (source_physical % PAGE_SIZE != 0) {
         return false;
     }
@@ -2826,6 +2826,13 @@ private fn page_mapping_refcount_set_probe(index: usize, value: usize)
     locked_cell_give(&boot_page_pool_cell, guard);
 }
 
+// The COW fast path counts the frame named by the same loan as the copy path.
+inline fn page_mapping_refcount_cow(
+        source: borrow CowMappingLoan[slot, backing, table, index, pte],
+        descriptor: usize @ pte) -> usize !{unsafe} {
+    return page_mapping_refcount_physical(descriptor & USER_PAGE_PHYS_MASK);
+}
+
 fn page_mapping_refcount_physical(physical: usize) -> usize !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
@@ -2858,7 +2865,7 @@ private fn page_mapping_refcount_physical_locked(
     return 0;
 }
 
-fn page_mapping_release_physical(physical: usize) !{unsafe} {
+fn page_mapping_release_physical(physical: usize) !{unsafe, changes_witness_CowMappingLoan} {
     if (physical % PAGE_SIZE != 0) {
         return;
     }
@@ -2927,7 +2934,7 @@ private fn page_transferred_release_locked(frames: borrow PageFrameStore[fbc, fb
     page_freelist_push(pool, metas, extents, index, 0);
 }
 
-fn page_transferred_release_physical(physical: usize) !{unsafe} {
+fn page_transferred_release_physical(physical: usize) !{unsafe, changes_witness_CowMappingLoan} {
     if (physical % PAGE_SIZE != 0) {
         return;
     }

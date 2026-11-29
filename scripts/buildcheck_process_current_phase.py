@@ -77,6 +77,27 @@ private fn root_teardown_control(
     scheduled_process_reap_teardown(owner, state);
 }
 """, False, 'static'),
+        ('root release rejects Running state', """
+private fn root_teardown_control(
+        owner: borrow ScheduledProcessOwner[process],
+        state: borrow ScheduledProcessState[process, ProcessState::Running]) {
+    address_space_release_reapable_root(owner, state);
+}
+""", False, 'static value mismatch'),
+        ('root release rejects another generation', """
+private fn root_teardown_control(
+        owner: borrow ScheduledProcessOwner[process],
+        state: borrow ScheduledProcessState[other, ProcessState::Reapable]) {
+    address_space_release_reapable_root(owner, state);
+}
+""", False, 'static value mismatch'),
+        ('root backing release rejects another generation', """
+private fn root_teardown_control(
+        owner: borrow ScheduledProcessOwner[process],
+        state: borrow ScheduledProcessState[other, ProcessState::Reapable]) {
+    address_space_release_reapable_backing(owner, state);
+}
+""", False, 'static value mismatch'),
         ('teardown invalidates borrowed record', """
 private fn root_teardown_control(
         owner: borrow ScheduledProcessOwner[process],
