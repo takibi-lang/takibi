@@ -130,6 +130,15 @@ private let mut page_baseline: AtomicWord;
 // already mapped, and now maps region pages on first touch.
 private let mut page_baseline_init_root: AtomicWord;
 
+// The process pool retains linked chunks for reuse after its records are
+// freed. The fixture checks live records separately and reports chunk bytes
+// in the pool-space view.
+private fn kernel_retained_process_pool_pages() -> usize !{unsafe} {
+    let (chunks, capacity, live, bytes, stride, chunk_bytes) =
+        scheduled_process_pool_space_stats();
+    return bytes / PAGE_SIZE;
+}
+
 // What PID 1's mmap region holds: its resident region pages and the bitmap
 // pool's chunks (PID 1's bitmap is the only one left once every fixture
 // process is reaped; a chunk held for another would still count as a leak
@@ -853,8 +862,13 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     kernel_boot_log("\n");
     kernel_console_measure_report();
     kernel_log_ring_report();
-    if (page_allocator_live_count() - kernel_process_spare_stack_run_pages() -
-            kernel_init_mmap_region_pages() == atomic_word_load(&page_baseline)) {
+    let process_pool_pages: usize = kernel_retained_process_pool_pages();
+    let live_pages: usize = page_allocator_live_count();
+    let spare_pages: usize = kernel_process_spare_stack_run_pages();
+    let init_mmap_pages: usize = kernel_init_mmap_region_pages();
+    let baseline_pages: usize = atomic_word_load(&page_baseline);
+    if (live_pages == baseline_pages + spare_pages + init_mmap_pages +
+            process_pool_pages) {
         kernel_boot_log("resources: pages=0\n");
         // GitHub issue #376: reported beside the other
         // end-of-run resource facts, and for the same
@@ -867,13 +881,15 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
         // GitHub issue #1151: by how much, so a leak is sized before it is
         // looked for.
         kernel_boot_log("resources: live=");
-        uart_put_udec(page_allocator_live_count());
+        uart_put_udec(live_pages);
         kernel_boot_log(" spare=");
-        uart_put_udec(kernel_process_spare_stack_run_pages());
+        uart_put_udec(spare_pages);
         kernel_boot_log(" init_mmap=");
-        uart_put_udec(kernel_init_mmap_region_pages());
+        uart_put_udec(init_mmap_pages);
+        kernel_boot_log(" process_pool=");
+        uart_put_udec(process_pool_pages);
         kernel_boot_log(" baseline=");
-        uart_put_udec(atomic_word_load(&page_baseline));
+        uart_put_udec(baseline_pages);
         kernel_boot_log("\n");
     }
     kernel_pool_space_report("bounded_end");
@@ -1592,7 +1608,7 @@ fn kernel_test_driver_run(kernel_test_init_script: bool) {
     // reaped later parks another, so whether one is parked differs between
     // the two points. `pages=0` still does NOT mean nothing is held.
     atomic_word_store(&page_baseline, page_allocator_live_count() -
-        kernel_process_spare_stack_run_pages());
+        kernel_process_spare_stack_run_pages() - kernel_retained_process_pool_pages());
     kernel_test_platform_network(driver_phase);
     nic_irq_evidence_unpin();
     kernel_test_platform_storage(driver_phase);
@@ -1886,7 +1902,7 @@ private fn kernel_init_process_start(mount: Ext2Mount,
             // replace; PID 1's root and image record are its own (the boot
             // thread runs on root 0), so one of each is added.
             atomic_word_store(&page_baseline, page_allocator_live_count() -
-                kernel_process_spare_stack_run_pages());
+                kernel_process_spare_stack_run_pages() - kernel_retained_process_pool_pages());
             atomic_word_store(&page_baseline_init_root, root_slot_word(address_space_root_slot(
                 scheduled_process_address_space_root_lookup(init_slot))));
             atomic_word_fetch_add(&address_space_baseline, 1);

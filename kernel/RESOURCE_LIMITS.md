@@ -248,10 +248,15 @@ Every run fails `scheduled_process_table_probe`, which reports the refusal
 and carries on to the final accounting. The lane requires
 `resources: pooled per-process records back to the baseline`, proving the
 process, address-space backing, image, and fd records came back;
-`resources: pages=0`, proving acquired pages were returned or parked; and
+`resources: pages=0`, checking the page balance after allowing for the
+spare stack, PID 1's mmap pages, and linked process-pool chunks; and
 `resources: no double free`. The syscall subset probe also checks that clone
 allocation exhaustion maps to `-EAGAIN` while invalid clone arguments remain
 `-EINVAL`.
+
+The boot baseline and final balance both account for process-pool pages
+using the pool's linked chunk sizes. The pool-space samples report that
+retained capacity alongside record occupancy.
 
 One further boot of the same lane, `cow-read`, is not part of that chain.
 It fails the `page_alloc` inside `address_space_resolve_cow` while read(2)

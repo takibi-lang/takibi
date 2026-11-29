@@ -248,7 +248,7 @@ In the bounded QEMU boot, including the nested exec and fork fixture, the
 process pool kept one 16 KiB chunk at boot and four at the final sample.
 Capacity fell from 7 to 6 slots per chunk, or from 28 to 24 at the final
 sample. Both versions ended with one occupied slot. Linked text increased
-by 900 bytes on QEMU and 1780 bytes on RPi5. Data, BSS and the start of
+by 1060 bytes on QEMU and 1916 bytes on RPi5. Data, BSS and the start of
 usable RAM stayed at the same values on both targets.
 
 **Policy (maintainer, 2026-10-12, GitHub issue #497): every Takibi-specific
