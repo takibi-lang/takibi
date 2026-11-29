@@ -2,11 +2,11 @@
   "date": "2026-11-29",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "ee3fbd9f3e9ae822f038e474beeae947956e8554498c464b3192e748defc9650",
-  "workload": "Normal QEMU and RPi5 linked kernels with single synthetic root teardown and L3 backing lookup.",
+  "source_sha256": "001e831d2e6af142e5c60e2a53c6584ea1d66c0cf922facb0286aa8afd531346",
+  "workload": "Normal QEMU and RPi5 production links with current-process authority for mapped zero-page replacement.",
   "evidence": [
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "Against 6334b2310, linked text shrinks by 32 bytes on each target. Data, BSS and usable RAM start are unchanged. The live L3 lookup drops one backing read on both targets.",
-  "next_trigger": "Repeat when L3 backing ownership or the synthetic root retirement path changes."
+  "assessment": "Against fa9e3c33d, linked text is unchanged on QEMU and grows by 32 bytes on RPi5. Data, BSS and usable RAM start are unchanged. Existing allocation, zeroing, publication and reference-release order is preserved.",
+  "next_trigger": "Repeat when the zero-page replacement changes its ownership or allocation path."
 }

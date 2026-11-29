@@ -435,6 +435,14 @@ to restore write permission. Both linked kernels have
 four fewer text bytes than 8e5d07b13, with identical data, BSS and
 usable RAM starts.
 
+The mapped-page zero replacement used by `MADV_DONTNEED` takes the
+live current-process witness and resolves the root inside the
+replacement. The compiler accepts the real call while the witness is
+live and rejects it after consumption. The page allocation, initialized
+publication and old-reference release use the same order. Against
+fa9e3c33d, linked text is unchanged on QEMU and grows by 32 bytes on
+RPi5. Linked data, BSS and usable RAM start are unchanged.
+
 PID 1's resident-page accounting borrows its live
 `ProcessCurrent[process, ProcessState::Running]` and resolves the root
 within the walk. The compiled controls accept the call with a live
