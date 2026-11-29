@@ -152,12 +152,12 @@ reaches a decision. #799 waits under #954 until a real site needs it.
 **Milestone 1 first.** Finish the #1481 TaskMutex sequence before the
 #638 flip. The existing ext2 mutation and getdents64 admission paths can
 park. The retained-inode retirement prototype keeps the obligation in its
-guarded place and passes a generation-indexed I/O permit. Connecting it to
-the real FD teardown paths needs a decision on checked continuation
-admission before irreversible teardown. After the eligible reader and
-writer paths are connected, measure uncontended and contended acquisition
-on RPi5. #667 waits for a qualifying capture, and #1158 waits for the final
-Milestone 1 candidate.
+guarded place and passes a generation-indexed I/O permit. The approved
+continuation admission starts before irreversible FD teardown and remains
+valid through save. The implementation is paused. After the eligible
+reader and writer paths are connected, measure uncontended and contended
+acquisition on RPi5. #667 waits for a qualifying capture, and #1158 waits
+for the final Milestone 1 candidate.
 
 **Standing queue (maintainer, 2026-10-23, re-cut 2026-10-25).**
 Low-dependency items in this order. Park each design decision and advance
