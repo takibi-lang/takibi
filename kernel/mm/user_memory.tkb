@@ -422,7 +422,9 @@ fn copy_from_user(range: borrow UserReadRange[process], destination: borrow unin
     return copied == destination.len;
 }
 
-fn copy_to_user(range: borrow UserWriteRange[process], source: borrow init []const u8) -> UserWriteResult !{unsafe} {
+fn copy_to_user(current: borrow ProcessCurrent[process, ProcessState::Running],
+        range: borrow UserWriteRange[process], source: borrow init []const u8)
+        -> UserWriteResult !{unsafe} {
     if (source.len > range.length) { return UserWriteResult::Fault; }
     if (user_range_resolve_cow(range) == false) { return UserWriteResult::Fault; }
     let destination_base: *u8 = unsafe { range.address as *u8 };
@@ -452,13 +454,14 @@ fn copy_from_user_span(range: borrow UserReadRange[process], destination: borrow
 
 // GitHub issue #975: only the span copied out needs to be initialized, so
 // the source is borrow uninit with that requires.
-fn copy_to_user_span(range: borrow UserWriteRange[process], source: borrow uninit []const u8,
+fn copy_to_user_span(current: borrow ProcessCurrent[process, ProcessState::Running],
+                     range: borrow UserWriteRange[process], source: borrow uninit []const u8,
                      offset: usize, length: usize) -> UserWriteResult !{unsafe}
         requires init(source[offset..<offset + length]) {
     if (offset > source.len) { return UserWriteResult::Fault; }
     let tail = source[offset..<source.len];
     if (length > tail.len) { return UserWriteResult::Fault; }
-    return copy_to_user(range, tail[0..<length]);
+    return copy_to_user(current, range, tail[0..<length]);
 }
 
 fn user_read_byte(range: borrow UserReadRange[process], offset: usize) -> u8 !{unsafe} {

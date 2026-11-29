@@ -70,6 +70,7 @@ const AARCH64_NR_GETCWD: usize = 17;
 // Filesystem operations named at the syscall ABI boundary.
 const AARCH64_NR_OPENAT: usize = 56;
 const AARCH64_NR_CLOSE: usize = 57;
+const AARCH64_NR_READLINKAT: usize = 78;
 const AARCH64_NR_NEWFSTATAT: usize = 79;
 const AARCH64_NR_CHDIR: usize = 49;
 const AARCH64_NR_GETITIMER: usize = 102;
@@ -2410,7 +2411,12 @@ fn kernel_syscall_socket_evidence() -> bool !{unsafe} {
 fn kernel_syscall_path_name(slot: borrow SyscallSlot[0], current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], address: usize) -> SyscallPathResult
         ensures init(syscall_scratch[slot.index].path_buffer) {
     zero_fill(syscall_scratch[slot.index].path_buffer as []u8);
-    let path_view: []u8 = syscall_scratch[slot.index].path_buffer as []u8;
+    return syscall_copy_path_name(current_authority, address, syscall_scratch[slot.index].path_buffer as [u8; 256..]);
+}
+
+private fn syscall_copy_path_name(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        address: usize, path_view: borrow [u8; 256..]) -> SyscallPathResult {
     let mut length: usize = 0;
     let mut terminated: bool = false;
     for offset: usize in 0..<255 {
@@ -2451,6 +2457,49 @@ fn kernel_syscall_path_name(slot: borrow SyscallSlot[0], current_authority: borr
     }
     let mut span: SyscallPathSpan = { 0, length };
     return SyscallPathResult::Name(span);
+}
+
+// The caller owns the array on its private kernel stack across any wait.
+private fn syscall_path_snapshot_capture(
+        current: borrow ProcessCurrent[current_process, ProcessState::Running],
+        address: usize, snapshot: borrow uninit [u8; 256..])
+        -> SyscallPathResult ensures init(snapshot[0..<256]) {
+    zero_fill(snapshot[0..<256]);
+    return syscall_copy_path_name(current, address, snapshot[0..<256]);
+}
+
+// The supported procfs link names the image selected by the last exec.
+private fn syscall_readlinkat_executable(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        path_address: usize, destination: usize, buffer_size: usize)
+        -> SyscallAction !{unsafe} {
+    let size: usize = (buffer_size as u32) as usize;
+    if (size == 0 || size > 0x7fffffff) {
+        return SyscallAction::Resume(LINUX_EINVAL);
+    }
+    let mut bytes: [u8; 256];
+    let span: SyscallPathSpan = match syscall_path_snapshot_capture(
+            current, path_address, bytes as [u8; 256..]) {
+        SyscallPathResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+        SyscallPathResult::Invalid => { return SyscallAction::Resume(LINUX_ENOENT); }
+        SyscallPathResult::Name(found) => { found }
+    };
+    match bytes[0..<span.limit] {
+        bs"/proc/self/exe" => {}
+        _ => { return SyscallAction::Resume(LINUX_ENOENT); }
+    }
+    let length = scheduled_process_copy_executable_path(current, bytes as [u8; 256..]);
+    if (length == 0) { return SyscallAction::Resume(LINUX_ENOENT); }
+    let count: usize = min(length, size);
+    match user_range_check_write(current, destination, count) {
+        UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+        UserWriteRangeResult::Ok(range) => {
+            match copy_to_user(current, range, bytes[0..<count]) {
+                UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+                UserWriteResult::Written => { return SyscallAction::Resume(count); }
+            }
+        }
+    }
 }
 
 // GitHub issue #538: a path a mutating syscall names, split into the
@@ -2651,7 +2700,7 @@ fn syscall_pipe_read(current_authority: borrow ProcessCurrent[current_process, P
             return SyscallIoResult::Errno(LINUX_EFAULT);
         }
         UserWriteRangeResult::Ok(range) => {
-            match copy_to_user_span(range, pipe_of(owner).buffer as []u8, offset, first) {
+            match copy_to_user_span(current_authority, range, pipe_of(owner).buffer as []u8, offset, first) {
                 UserWriteResult::Fault => {
                     pipe_put(owner);
                     return SyscallIoResult::Errno(LINUX_EFAULT);
@@ -2668,7 +2717,7 @@ fn syscall_pipe_read(current_authority: borrow ProcessCurrent[current_process, P
                 match user_range_check_write(current_authority, wrapped_address, second) {
                     UserWriteRangeResult::Fault => {}
                     UserWriteRangeResult::Ok(wrapped) => {
-                        match copy_to_user_span(wrapped, pipe_of(owner).buffer as []u8, 0, second) {
+                        match copy_to_user_span(current_authority, wrapped, pipe_of(owner).buffer as []u8, 0, second) {
                             UserWriteResult::Fault => {}
                             UserWriteResult::Written => { delivered = first + second; }
                         }
@@ -3374,7 +3423,7 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
                            return SyscallIoResult::Errno(LINUX_EFAULT);
                        }
                        UserWriteRangeResult::Ok(range) => {
-                           match copy_to_user_span(range, tcp_frame_bytes(rx),
+                           match copy_to_user_span(current_authority, range, tcp_frame_bytes(rx),
                                                    conn.socket_buffer_offset,
                                                    buffered) {
                                UserWriteResult::Fault => {
@@ -3514,7 +3563,7 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
                             return SyscallIoResult::Errno(LINUX_EFAULT);
                         }
                         UserWriteRangeResult::Ok(range) => {
-                            match copy_to_user_span(range,
+                            match copy_to_user_span(current_authority, range,
                                                     tcp_frame_bytes(received_rx),
                                                     0, amount) {
                                 UserWriteResult::Fault => {
@@ -3605,7 +3654,7 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
                 }
                 UserWriteRangeResult::Ok(range) => {
                     match copy_to_user_span(
-                            range,
+                            current_authority, range,
                             syscall_scratch[slot.index].file_buffer as []u8,
                             offset, amount) {
                         UserWriteResult::Fault => {
@@ -3668,7 +3717,7 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
                         }
                         UserWriteRangeResult::Ok(range) => {
                             match copy_to_user_span(
-                                    range,
+                                    current_authority, range,
                                     syscall_scratch[slot.index].file_buffer as []u8,
                                     0, chunk) {
                                 UserWriteResult::Fault => {
@@ -4625,7 +4674,7 @@ private fn syscall_syslog_copy(slot: borrow SyscallSlot[0],
             }
             UserWriteRangeResult::Ok(range) => {
                 match copy_to_user_span(
-                        range,
+                        current_authority, range,
                         syscall_scratch[slot.index].file_buffer as []u8,
                         0, chunk) {
                     UserWriteResult::Fault => {
@@ -7683,7 +7732,7 @@ private fn syscall_prlimit64_with(slot: borrow SyscallSlot[0],
                 syscall_rlimit_store(old_bytes[0..<8], soft);
                 syscall_rlimit_store(old_bytes[8..<16], hard);
                 let reported: []u8 = old_bytes[0..<16];
-                match copy_to_user(range, reported) {
+                match copy_to_user(current_authority, range, reported) {
                     UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
                     UserWriteResult::Written => {}
                 }
@@ -7776,7 +7825,7 @@ private fn syscall_uname_with(slot: borrow SyscallSlot[0],
                                       UTSNAME_FIELD_SIZE],
                               bs"(none)");
             let source: []u8 = uname_bytes[0..<sizeof(Utsname)];
-            match copy_to_user(range, source) {
+            match copy_to_user(current_authority, range, source) {
                 UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
                 UserWriteResult::Written => {
                     return SyscallAction::Resume(0);
@@ -8196,6 +8245,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
 
     if (number == 21 || number == 48 || number == 439) {
         return syscall_finish_current(frame, syscall_faccessat(current_authority, number, x0, x1, x2, x3), current_authority);
+    }
+
+    if (number == AARCH64_NR_READLINKAT) {
+        return syscall_finish_current(frame,
+            syscall_readlinkat_executable(current_authority, x1, x2, x3),
+            current_authority);
     }
 
     if (number == 79) {
@@ -10282,6 +10337,18 @@ must_use variant SyscallExecveResult {
     ChildExec(exists page: usize. PageOwner[page]);
 }
 
+// Initialize the entire transported extent, including an absent image name.
+private inline fn syscall_stage_exec_path(
+        destination: borrow uninit [u8; 256..],
+        source: borrow init [const u8; 256..], has_executable: bool)
+        ensures init(destination[0..<256]) {
+    for index: usize in 0..<256 {
+        let mut byte: u8 = 0;
+        if (has_executable) { byte = source[index]; }
+        destination[index] = byte;
+    }
+}
+
 private fn syscall_execve_current(
         current_authority: borrow ProcessCurrent[process, ProcessState::Running], number: usize, x0: usize, x1: usize, x2: usize)
         -> SyscallExecveResult !{unsafe} {
@@ -10490,6 +10557,13 @@ private inline fn syscall_execve_current_with(slot: borrow SyscallSlot[0],
         }
         PageAllocResult::Allocated(page) => { page }
     };
+    // The path slot now holds the final ELF name, including after a shebang
+    // chain. Carry it past the syscall scratch lifetime on the existing page.
+    let exec_args: [u8; PAGE_SIZE..] = page_bytes(args_page);
+    let selected_path_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
+    let selected_path = selected_path_buffer[512..<768];
+    let has_executable: bool = syscall_exec_inode_number(exec_inode) != 0;
+    syscall_stage_exec_path(exec_args[512..<768], selected_path, has_executable);
     let diagnostic_argv_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
     let diagnostic_argv: []u8 = diagnostic_argv_buffer[0..<512];
     // GitHub issue #618: one critical section, so a procfs snapshot on

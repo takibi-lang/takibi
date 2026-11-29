@@ -237,6 +237,20 @@ kernel/build/            generated images and linked artifacts
 `/proc/<pid>`, `/proc/<pid>/stat` and `/proc/<pid>/cmdline`, enough for the
 pinned BusyBox `ps`. Nodes are rebuilt from their path on every lookup.
 
+`readlinkat` accepts the absolute path `/proc/self/exe` and returns the
+executable path selected by the last successful `execve`. It returns at
+most the caller's buffer size in bytes, without a terminating NUL. A
+forked child inherits the path. The result is a snapshot taken at exec,
+so a later filesystem rename or unlink does not update it.
+
+The fixed snapshot grows the process record from 2200 to 2464 bytes.
+In the bounded QEMU boot, including the nested exec and fork fixture, the
+process pool kept one 16 KiB chunk at boot and four at the final sample.
+Capacity fell from 7 to 6 slots per chunk, or from 28 to 24 at the final
+sample. Both versions ended with one occupied slot. Linked text increased
+by 900 bytes on QEMU and 1780 bytes on RPi5. Data, BSS and the start of
+usable RAM stayed at the same values on both targets.
+
 **Policy (maintainer, 2026-10-12, GitHub issue #497): every Takibi-specific
 interface that Linux does not have lives under `/proc/takibi/`.** The rest
 of `/proc` stays Linux-shaped, so a Linux tool reading it is never surprised

@@ -900,8 +900,45 @@ fn kernel_process_child_exec_prepare(current_authority: borrow ProcessCurrent[cu
             current_authority, argv,
             exec_windows[slot.index].bytes as []u8);
     exec_window_slot_release(slot);
+    let published: KernelChildExecPrepareResult = match result {
+        KernelChildExecPrepareResult::Prepared(entry) => {
+            scheduled_process_publish_executable_path(
+                current_authority, args[512..<768]);
+            KernelChildExecPrepareResult::Prepared(entry)
+        }
+        KernelChildExecPrepareResult::CloneVmMissing => {
+            KernelChildExecPrepareResult::CloneVmMissing
+        }
+        KernelChildExecPrepareResult::DynamicResolveInvalid => {
+            KernelChildExecPrepareResult::DynamicResolveInvalid
+        }
+        KernelChildExecPrepareResult::DynamicPairInvalid => {
+            KernelChildExecPrepareResult::DynamicPairInvalid
+        }
+        KernelChildExecPrepareResult::ImageAlreadyInstalled => {
+            KernelChildExecPrepareResult::ImageAlreadyInstalled
+        }
+        KernelChildExecPrepareResult::ImageNoTargetRoot => {
+            KernelChildExecPrepareResult::ImageNoTargetRoot
+        }
+        KernelChildExecPrepareResult::NoImageResolved => {
+            KernelChildExecPrepareResult::NoImageResolved
+        }
+        KernelChildExecPrepareResult::StaticImageInvalid => {
+            KernelChildExecPrepareResult::StaticImageInvalid
+        }
+        KernelChildExecPrepareResult::StaticMapOutOfMemory => {
+            KernelChildExecPrepareResult::StaticMapOutOfMemory
+        }
+        KernelChildExecPrepareResult::ImageRecordOutOfMemory => {
+            KernelChildExecPrepareResult::ImageRecordOutOfMemory
+        }
+        KernelChildExecPrepareResult::ReserveOutOfMemory => {
+            KernelChildExecPrepareResult::ReserveOutOfMemory
+        }
+    };
     page_free(args_page);
-    return result;
+    return published;
 }
 
 private fn kernel_process_child_exec_prepare_with(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,

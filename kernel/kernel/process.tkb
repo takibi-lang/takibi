@@ -353,6 +353,10 @@ struct ProcessRecord {
     // its address space underneath the read.
     command_line: [u8; 512];
     command_line_length: usize;
+    // Snapshot of the selected executable name. Zero length means no name
+    // has been published for this process.
+    private executable_path: [u8; 256];
+    private executable_path_length: {0..<257 as usize};
     saved_sp: usize;
     ordinary_saved_sp: usize;
     // Physical SP_EL1 ownership, separate from logical Ready/Running state.
@@ -3055,6 +3059,40 @@ private fn scheduled_process_copy_command_line(parent: borrow ProcessCurrent[p, 
     for index: usize in 0..<512 {
         destination.command_line[index] = source.command_line[index];
     }
+    let path_length = source.executable_path_length;
+    for index: usize in 0..<256 {
+        if (index >= path_length) { break; }
+        destination.executable_path[index] = source.executable_path[index];
+    }
+    destination.executable_path_length = path_length;
+}
+
+// The exec prepare path installs the name only after the replacement image
+// is ready. The current-process borrow identifies the record being updated.
+fn scheduled_process_publish_executable_path(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        source: borrow init [const u8; 256..]) !{unsafe} {
+    let record = scheduled_process_record_current(current);
+    let mut length: {0..<257 as usize} = 0;
+    for index: usize in 0..<256 {
+        let byte: u8 = source[index];
+        if (byte == 0) { break; }
+        record.executable_path[index] = byte;
+        length = index + 1;
+    }
+    record.executable_path_length = length;
+}
+
+fn scheduled_process_copy_executable_path(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        destination: borrow [u8; 256..]) -> {0..<257 as usize} !{unsafe} {
+    let record = scheduled_process_record_current(current);
+    let length = record.executable_path_length;
+    for index: usize in 0..<256 {
+        if (index >= length) { break; }
+        destination[index] = record.executable_path[index];
+    }
+    return length;
 }
 
 private fn scheduled_process_copy_signal_mask(parent: borrow ProcessCurrent[p, ProcessState::Running],

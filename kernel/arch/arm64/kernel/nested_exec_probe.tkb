@@ -18,6 +18,25 @@ private fn nested_fail(loc: SrcLoc) !{unsafe} {
     el0_fail_at(bs"nested: FAIL refused exec result", bs"nested_exec_probe", loc);
 }
 
+// The kernel must return just the bytes requested, without appending NUL.
+private fn nested_check_executable_link(limit: usize) -> bool !{unsafe} {
+    let expected: []const u8 = bs"/bin/nested-exec";
+    let mut output: [u8; 32];
+    for index: usize in 0..<32 { output[index] = 0xA5; }
+    let result: usize = svc5(78, 0, "/proc/self/exe" as *u8 as usize,
+        output as *u8 as usize, limit, 0);
+    let count: usize = min(expected.len, limit);
+    if (result != count) { return false; }
+    for index: usize in 0..<32 {
+        if (index < count && index < expected.len) {
+            if (output[index] != expected[index]) { return false; }
+        } else {
+            if (output[index] != 0xA5) { return false; }
+        }
+    }
+    return true;
+}
+
 fn nested_exec_probe() !{unsafe} {
     let mut args: [usize; 10];
     for index: usize in 0..<10 { args[index] = 0; }
@@ -56,7 +75,20 @@ fn nested_exec_probe() !{unsafe} {
     for index: usize in 3..<10 { args[index] = 0; }
     if (svc5(NESTED_EXEC, "/nested/4.sh" as *u8 as usize,
              vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
-    let line: []const u8 = bs"nested: ELOOP, ENOEXEC, ENOENT, EACCES, E2BIG ok\n";
+    if (nested_check_executable_link(32) == false ||
+        nested_check_executable_link(4) == false) { nested_fail(src_loc()); }
+    let child: usize = svc5(220, 17, 0, 0, 0, 0);
+    if (child == 0) {
+        if (nested_check_executable_link(32) == false) { nested_fail(src_loc()); }
+        svc5(NESTED_EXIT, 0, 0, 0, 0, 0);
+        return;
+    }
+    let mut status: [u8; 4];
+    for index: usize in 0..<4 { status[index] = 0xFF; }
+    if (child >= 0xFFFFFFFFFFFFF000 ||
+        svc5(260, child, status as *u8 as usize, 0, 0, 0) != child ||
+        status[0] != 0 || status[1] != 0) { nested_fail(src_loc()); }
+    let line: []const u8 = bs"nested: executable link survives refused exec and fork; short copy leaves tail intact\nnested: ELOOP, ENOEXEC, ENOENT, EACCES, E2BIG ok\n";
     svc5(NESTED_WRITE, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
     // GitHub issue #1039: a 469-byte (448 before #1041), five-string argv is within execve's
     // limits but left the old 512-byte stack block only 288 bytes for

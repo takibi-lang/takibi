@@ -46,16 +46,24 @@ private fn user_write_control(range: borrow UserWriteRange[process]) !{unsafe} {
 }
 """, ("must-use result of 'user_zero_fill'",)),
         ("store bound and never matched", """
-private fn user_write_control(range: borrow UserWriteRange[process], source: borrow []u8) !{unsafe} {
-    let copied = copy_to_user_span(range, source, 0, 1);
+private fn user_write_control(current: borrow ProcessCurrent[process, ProcessState::Running],
+        range: borrow UserWriteRange[process], source: borrow []u8) !{unsafe} {
+    let copied = copy_to_user_span(current, range, source, 0, 1);
 }
 """, ("must-use value 'copied' is never handled",)),
         ("store read as a bool", """
-private fn user_write_control(range: borrow UserWriteRange[process], source: []u8) -> bool !{unsafe} {
-    let sent: bool = copy_to_user(range, source);
+private fn user_write_control(current: borrow ProcessCurrent[process, ProcessState::Running],
+        range: borrow UserWriteRange[process], source: []u8) -> bool !{unsafe} {
+    let sent: bool = copy_to_user(current, range, source);
     return sent;
 }
 """, ("cannot unify", "UserWriteResult", "bool")),
+        ("store with another running generation", """
+private fn user_write_control(current: borrow ProcessCurrent[other, ProcessState::Running],
+        range: borrow UserWriteRange[process], source: []u8) -> UserWriteResult !{unsafe} {
+    return copy_to_user(current, range, source);
+}
+""", ("static value mismatch",)),
     ]
     def judge(case, result):
         name, _, expected = case
@@ -79,7 +87,7 @@ private fn user_write_control(range: borrow UserWriteRange[process], source: []u
             print(failure)
     if any(failures):
         return 1
-    report_pass("user-write-result", f"{ran.ran} real-kernel cases accept a matched store and reject an ignored, unmatched or bool-read user-memory store", cases=ran.ran)
+    report_pass("user-write-result", f"{ran.ran} real-kernel cases accept a matched store and reject mishandled results and a mismatched process generation", cases=ran.ran)
     return 0
 
 
