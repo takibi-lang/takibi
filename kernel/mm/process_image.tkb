@@ -3512,6 +3512,12 @@ fn mmap_region_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 // GitHub issue #1151: the boot suite's end-of-run page accounting. The
 // region pages `target` has mapped with the L3 tables that map them, and the
 // pages the bitmap pool holds.
+inline fn mmap_region_populate_current(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, length: usize) -> bool !{unsafe} {
+    return mmap_region_populate(kernel_process_current_root(current), address, length);
+}
+
 fn mmap_region_resident_pages(
         current: borrow ProcessCurrent[process, ProcessState::Running]) -> usize !{unsafe} {
     let mut target: AddressSpaceRoot = kernel_process_current_root(current);

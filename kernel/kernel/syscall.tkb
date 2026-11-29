@@ -10554,14 +10554,14 @@ private inline fn syscall_mprotect_current(
         return SyscallAction::Resume(LINUX_EINVAL);
     }
     // GitHub issue #1151: an untouched mmap page has no PTE to change yet.
-    if (mmap_region_populate(kernel_process_current_root(current_authority), addr, len) == false) {
+    if (mmap_region_populate_current(current_authority, addr, len) == false) {
         return SyscallAction::Resume(LINUX_ENOMEM);
     }
-    let class: usize = user_page_class_at(kernel_process_current_root(current_authority), first);
+    let class: usize = user_current_page_class_at(current_authority, first);
     let mut index: usize = first;
     while (index <= last) {
         if (index >= USER_SPACE_PAGE_COUNT ||
-            user_page_class_at(kernel_process_current_root(current_authority), index) != class) {
+            user_current_page_class_at(current_authority, index) != class) {
             return SyscallAction::Resume(LINUX_EINVAL);
         }
         index = index + 1;
@@ -10573,7 +10573,7 @@ private inline fn syscall_mprotect_current(
     // re-widening permissions is refused rather than risked -- a real
     // error, never false success.
     if (prot == LINUX_PROT_READ && class == 3) {
-        user_range_reprotect(kernel_process_current_root(current_authority), first, last, USER_RODATA_R_FLAGS);
+        user_current_range_reprotect(current_authority, first, last, USER_RODATA_R_FLAGS);
         return SyscallAction::Resume(0);
     }
     if (prot == (LINUX_PROT_READ | LINUX_PROT_WRITE) && class == 3) {

@@ -153,7 +153,7 @@ fn user_page_allows(pte: usize, mode: UserAccessMode) -> bool {
 // `root` is the address-space slot to check against -- GitHub issue #263:
 // this used to always read root 0 via user_pte_read regardless of which
 // process's buffer was actually being validated.
-fn user_page_class_at(root: AddressSpaceRoot, index: usize) -> usize {
+private fn user_page_class_at(root: AddressSpaceRoot, index: usize) -> usize {
     let pte: usize = address_space_pte_read(root, index);
     if (pte == 0) { return 0; }
     let masked: usize = pte & USER_PTE_PERMISSION_MASK;
@@ -161,6 +161,12 @@ fn user_page_class_at(root: AddressSpaceRoot, index: usize) -> usize {
     if (masked == USER_RODATA_R_FLAGS) { return 2; }
     if (masked == USER_RW_XN_FLAGS) { return 3; }
     return 0;
+}
+
+inline fn user_current_page_class_at(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        index: usize) -> usize !{unsafe} {
+    return user_page_class_at(kernel_process_current_root(current), index);
 }
 
 fn user_range_l3_span(address: usize, length: usize) -> (bool, usize, usize) {
@@ -579,7 +585,7 @@ fn user_zero_fill(current: borrow ProcessCurrent[process, ProcessState::Running]
 // frame and replacing only the attribute bits. Used by mprotect and rodata
 // segment mapping alike. `root` per user_range_check's own note above
 // (GitHub issue #263).
-fn user_range_reprotect(root: AddressSpaceRoot, first_l3: usize, last_l3: usize,
+private fn user_range_reprotect(root: AddressSpaceRoot, first_l3: usize, last_l3: usize,
                         new_flags: usize) {
     let mut index: usize = first_l3;
     while (index <= last_l3) {
@@ -596,6 +602,12 @@ fn user_range_reprotect(root: AddressSpaceRoot, first_l3: usize, last_l3: usize,
         }
         index = index + 1;
     }
+}
+
+inline fn user_current_range_reprotect(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        first_l3: usize, last_l3: usize, new_flags: usize) !{unsafe} {
+    user_range_reprotect(kernel_process_current_root(current), first_l3, last_l3, new_flags);
 }
 
 // Boot-time negative-test coverage for issue #174: overflow, cross-page,
