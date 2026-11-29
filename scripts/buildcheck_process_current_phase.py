@@ -120,7 +120,7 @@ private fn root_teardown_control(
     cases.extend([
         ('activation rejects reconstructed root', """
 private fn root_entry_control(word: usize) {
-    process_image_activate_root(address_space_root_of_key(word));
+    process_image_activate_root(scheduled_process_address_space_root_of(root_slot_of_key(word)));
 }
 """, False, 'cannot unify AddressSpaceRoot with view ProcessCurrent'),
         ('prepared commit rejects another owner generation', """

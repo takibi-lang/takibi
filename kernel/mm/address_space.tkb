@@ -571,10 +571,6 @@ inline fn address_space_root_key_valid(word: usize) -> bool !{unsafe} {
     return address_space_root_slot_valid(root_slot_of_key(word));
 }
 
-inline fn address_space_root_of_key(word: usize) -> AddressSpaceRoot !{unsafe} {
-    return scheduled_process_address_space_root_of(root_slot_of_key(word));
-}
-
 fn address_space_is_live(root: AddressSpaceRoot) -> bool {
     let slot: usize = root.slot;
     if (address_space_root_key_valid(slot)) {
