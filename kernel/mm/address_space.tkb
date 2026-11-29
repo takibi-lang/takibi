@@ -1363,19 +1363,29 @@ fn address_space_pte_is_shared(pte: usize) -> bool {
     return (pte & USER_SHARED_BIT) != 0;
 }
 
-// GitHub issue #1147: mark the writable page at `index` as a shared
-// mapping's. False when it is not a writable page.
-fn address_space_mark_shared(root: AddressSpaceRoot, index: usize) -> bool {
-    let pte: usize = address_space_pte_read(root, index);
-    if (address_space_pte_is_writable(pte) == false) { return false; }
-    let ordinary_reservation = page_allocation_ordinary();
-    let write_result = address_space_pte_write(root, index, pte | USER_SHARED_BIT, ordinary_reservation);
-    page_allocation_ordinary_end(ordinary_reservation);
-    match write_result {
-        AddressSpacePteWriteResult::Invalid => { return false; }
-        AddressSpacePteWriteResult::OutOfMemory => { return false; }
-        AddressSpacePteWriteResult::Written => { return true; }
+// Mark every writable page of a fresh MAP_SHARED mapping. Derive one
+// root from the live process for the entire mapping.
+fn address_space_mark_shared(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, length: usize) -> bool {
+    let (span_ok, first, last) = user_range_l3_span(address, length);
+    if (span_ok == false) { return false; }
+    let mut root: AddressSpaceRoot = kernel_process_current_root(current);
+    let mut index: usize = first;
+    while (index <= last) {
+        let pte: usize = address_space_pte_read(root, index);
+        if (address_space_pte_is_writable(pte) == false) { return false; }
+        let ordinary_reservation = page_allocation_ordinary();
+        let write_result = address_space_pte_write(
+            root, index, pte | USER_SHARED_BIT, ordinary_reservation);
+        page_allocation_ordinary_end(ordinary_reservation);
+        match write_result {
+            AddressSpacePteWriteResult::Invalid => { return false; }
+            AddressSpacePteWriteResult::OutOfMemory => { return false; }
+            AddressSpacePteWriteResult::Written => { index = index + 1; }
+        }
     }
+    return true;
 }
 
 // GitHub issue #1151: MADV_DONTNEED of a private page that must stay

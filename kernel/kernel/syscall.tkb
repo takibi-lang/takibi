@@ -1362,7 +1362,7 @@ fn syscall_mmap_anonymous(current_authority: borrow ProcessCurrent[current_proce
             let address: usize = USER_TEXT_VA + first * PAGE_SIZE;
             if (shared) {
                 if (mmap_region_populate(root_space, address, rounded) == false ||
-                    syscall_mmap_mark_shared(current_authority, address, rounded) == false) {
+                    address_space_mark_shared(current_authority, address, rounded) == false) {
                     syscall_munmap_pages(current_authority, address, rounded);
                     return SyscallAction::Resume(LINUX_ENOMEM);
                 }
@@ -1768,19 +1768,6 @@ fn syscall_id_call(current_authority: borrow ProcessCurrent[current_process, Pro
 fn syscall_umasked(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                    mode: usize, keep: usize) -> usize {
     return mode & keep & ~kernel_process_current_umask(current_authority);
-}
-
-// GitHub issue #1147: mark every page of a fresh MAP_SHARED mapping.
-fn syscall_mmap_mark_shared(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], address: usize, length: usize) -> bool {
-    let (span_ok, first, last) = user_range_l3_span(address, length);
-    if (span_ok == false) { return false; }
-    let mut root: AddressSpaceRoot = kernel_process_current_root(current_authority);
-    let mut index: usize = first;
-    while (index <= last) {
-        if (address_space_mark_shared(root, index) == false) { return false; }
-        index = index + 1;
-    }
-    return true;
 }
 
 fn kernel_syscall_heap_start() -> usize {
