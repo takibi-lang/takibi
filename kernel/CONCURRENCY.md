@@ -82,8 +82,13 @@ The linked start function changes from 58 to 52 instructions on QEMU
 and from 54 to 46 on RPi5. The two local MPIDR_EL1 reads disappear
 from each function. Counts describe the function body before and after
 the change, since callers now supply the CPU authority.
-Total linked text grew by 76 bytes on both targets. Linked data, BSS,
-and usable RAM boundaries were unchanged.
+The boot stack-arrival fixture and the ordinary current-task accessor
+use the same CPU-indexed read of the live bit and generation handle.
+The fixture reads under the run lock with the CpuHere it already holds.
+The direct-current inventory rejects an additional reader outside the
+shared accessor. Against 8ddde1b85, the combined task-start and
+synthetic-root changes add 100 text bytes on QEMU and 84 bytes on RPi5.
+Linked data, BSS, and usable RAM boundaries are unchanged.
 
 What still depends on the constant is a worklist of three kinds: per-CPU
 scratch (the kernel log, the memory block cache, process-image and syscall

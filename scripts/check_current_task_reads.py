@@ -27,7 +27,7 @@ from source_scan import code_only, function_header
 
 SOURCE = Path("kernel/kernel/process.tkb")
 
-ACCESSOR = "the accessor itself, inside its preempt_off region"
+ACCESSOR = "the shared accessor reads with its caller's CpuHere"
 WRITER = "writes current under the run lock (IRQs masked), and its reads are under that lock"
 STOPPED = "fail-stop or DDB path: world stopped or IRQs masked, and it must not depend on a region mint, whose check stops the CPU"
 EVIDENCE = "a report taken under the run lock (IRQs masked) on the way to a lookup miss"
@@ -42,7 +42,7 @@ LISTED = {
     "kernel_process_boot_handoff": WRITER,
     "kernel_process_core0_leave_excluded": WRITER,
     "kernel_process_crash_frame_usable": STOPPED,
-    "kernel_process_current_read": ACCESSOR,
+    "kernel_process_current_read_here": ACCESSOR,
     "kernel_process_current_stopped_crash_detail": STOPPED,
     "kernel_process_execution_stop_publish": STOPPED,
     "kernel_process_exit_reserved": WRITER,

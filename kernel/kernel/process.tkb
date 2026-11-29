@@ -5588,12 +5588,16 @@ variant ProcessCurrentRead {
     Running(ProcessHandle);
 }
 
+private inline fn kernel_process_current_read_here(cpu: CpuHere) -> ProcessCurrentRead {
+    if (execution_state[cpu].current_live == false) {
+        return ProcessCurrentRead::Idle;
+    }
+    return ProcessCurrentRead::Running(execution_state[cpu].current_handle);
+}
+
 fn kernel_process_current_read() -> ProcessCurrentRead {
     preempt_off (cpu) {
-        if (execution_state[cpu].current_live == false) {
-            return ProcessCurrentRead::Idle;
-        }
-        return ProcessCurrentRead::Running(execution_state[cpu].current_handle);
+        return kernel_process_current_read_here(cpu);
     }
 }
 
@@ -12707,17 +12711,19 @@ private fn kernel_process_scheduler_probe_stack_arrive() -> bool {
     let guard = process_run_lock();
     let mut arrived: bool = false;
     preempt_off (cpu) {
-        if (execution_state[cpu].current_live) {
-            let mut incoming: ProcessHandle = execution_state[cpu].current_handle;
-            arrived = scheduled_process_handle_matches(incoming) &&
-                scheduled_process_state_of_locked(guard, incoming) == ProcessSlotState::Running &&
-                scheduled_process_record_live_locked(guard, incoming).stack_owner_cpu ==
-                    PROCESS_STACK_UNOWNED;
-            if (arrived) {
-                scheduled_process_record_live_locked(guard, incoming).stack_owner_cpu =
-                    cpu_here_index(cpu);
-                execution_stack_set_handle(guard, cpu, incoming);
-                execution_stack_set_live(guard, cpu, true);
+        match kernel_process_current_read_here(cpu) {
+            ProcessCurrentRead::Idle => {}
+            ProcessCurrentRead::Running(incoming) => {
+                arrived = scheduled_process_handle_matches(incoming) &&
+                    scheduled_process_state_of_locked(guard, incoming) == ProcessSlotState::Running &&
+                    scheduled_process_record_live_locked(guard, incoming).stack_owner_cpu ==
+                        PROCESS_STACK_UNOWNED;
+                if (arrived) {
+                    scheduled_process_record_live_locked(guard, incoming).stack_owner_cpu =
+                        cpu_here_index(cpu);
+                    execution_stack_set_handle(guard, cpu, incoming);
+                    execution_stack_set_live(guard, cpu, true);
+                }
             }
         }
     }
