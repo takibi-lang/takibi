@@ -5059,7 +5059,7 @@ fn scheduled_process_probe_root_acquire() -> ScheduledProcessRunningTakeResult {
             let (owner, ready) = resources;
             let running = scheduled_process_probe_start(guard, owner, ready);
             process_run_unlock(guard);
-            address_space_release_root(scheduled_process_address_space_root_owned(owner));
+            address_space_release_uninstalled_probe_root(owner, running);
             return ScheduledProcessRunningTakeResult::Running((owner, running));
         }
     }

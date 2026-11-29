@@ -1497,6 +1497,15 @@ fn address_space_release_reapable_root(
     address_space_release_root(scheduled_process_address_space_root_owned(owner));
 }
 
+// Only the synthetic root acquisition uses a Running reservation without
+// installing it on a CPU. The caller policy keeps this separate from reap.
+inline fn address_space_release_uninstalled_probe_root(
+        owner: borrow ScheduledProcessOwner[process],
+        running: borrow ScheduledProcessState[process, ProcessState::Running])
+        !{unsafe, changes_witness_CowMappingLoan} {
+    address_space_release_root(scheduled_process_address_space_root_owned(owner));
+}
+
 // The allocation caller still owns the unpublished process record.
 inline fn address_space_release_allocating_root(
         owner: borrow ScheduledProcessOwner[process]) !{unsafe, changes_witness_CowMappingLoan} {

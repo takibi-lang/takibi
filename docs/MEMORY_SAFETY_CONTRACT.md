@@ -343,6 +343,15 @@ root creation. Against 076bf40ab, linked text changes by +32 bytes on
 QEMU and -32 bytes on RPi5. Data, BSS and usable RAM start stay fixed on
 both targets.
 
+The synthetic boot root acquisition releases its temporary root through
+the existing process owner and a matching Running reservation. The
+compiled controls accept a matching reservation and reject another
+generation and Reapable state. The sole admitted caller holds a
+synthetic reservation that has never been installed on a CPU. That
+caller supplies the installation premise; Running alone does not.
+Against the unpublished-root rollback change, linked text grows by
+four bytes on each target, with data, BSS and usable RAM start fixed.
+
 The root-only user span walker is private. The compiler checks its
 resolved callers against the two live-process range constructors and
 five boot probe helpers. Ordinary callers use the typed range constructors
