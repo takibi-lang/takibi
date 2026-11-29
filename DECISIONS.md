@@ -1,5 +1,11 @@
 # Maintainer decisions
 
+- 2026-11-29 Keep one retained TCP receive buffer per DMA backend when
+  the receive ring and transmit reserve can both be maintained. Use
+  the checked pooled-frame path when the handoff is occupied or the
+  reserve would be breached. Preserve the same buffer on short reads
+  and retryable copy faults. [active] #1513
+
 - 2026-11-27 Defer all dedicated Lean work to Milestone 3, including
   design studies, tooling, the first compiler-rule proof and the review
   of its compiler consumers. Keep collecting examples during ordinary
