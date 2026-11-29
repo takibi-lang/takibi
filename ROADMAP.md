@@ -111,13 +111,15 @@ lane (`kernelcheck-race-window-*-qemu`) before its issue closes.
    L3 tables have initialization checks. Bounded L3 retirement orders
    descriptor unlink, invalidation and reuse at runtime. The static
    lifetime of resident tables remains open. The complete Pipe static
-   guarantee is deferred. TCP receive initialization across slot
-   reacquisition and the lifetime of the old COW source need design
-   decisions. Use #203, #637, #954, #986 and #132 for the supporting
-   evidence and contracts.
-2. **Global protection (#1159).** Require zero unreviewed globals and
-   retain the approved named-reader allowances. Keep the diagnostic ring,
-   synthetic scheduler frames and freelist fixture under the revisit
+   guarantee is deferred. The approved TCP receive contract carries the
+   initialized extent with the queued frame owner. The approved COW
+   contract borrows the old mapping through the copy. Verify the
+   integration and check the remaining resident-table readers against
+   the existing process and complete-stop authorities. Use #203, #637,
+   #954, #986 and #132 for the supporting evidence and contracts.
+2. **Global protection (#1159).** The milestone gate passed with zero
+   unreviewed globals and four approved named-reader allowances. Keep the
+   diagnostic ring, synthetic scheduler frames and freelist fixture under the revisit
    conditions in `DECISIONS.md`. The build reports the current count;
    `docs/GLOBAL_PROTECTION.md` describes the ratchet.
 3. **Preemption (#638).** The raw CPU reader audit leaves three reads in
