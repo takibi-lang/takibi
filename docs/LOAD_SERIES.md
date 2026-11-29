@@ -208,3 +208,22 @@ Takibi waits for #1190: stress-ng's exec stressor skips with "can't determine st
 | ops/s usr+sys | - | - |
 | reported s | 9.619 | 0.402 |
 
+## 2026-11-29 qemu functional smoke
+
+Takibi commit 3156d414c, Linux 6.12.0-061200-generic. Both guests
+used four vCPUs and the same ext2 fixture. Arguments were one second,
+four jobs and ten loops. This short run checks that each workload
+completes, including a nonempty verified exec run, before the matched
+physical RPi5 measurement.
+
+| Program | Takibi status | Linux status |
+| --- | ---: | ---: |
+| BusyBox xargs | 0 | 0 |
+| stress-ng fork | 0 | 0 |
+| stress-ng exec | 0 | 0 |
+| stress-ng pipe | 0 | 0 |
+| hackbench | 0 | 0 |
+
+The exec stressor reported 4 completed operations on Takibi and 76 on
+Linux. These are workload completion observations from a single short
+QEMU run. The measured RPi5 comparison uses the final milestone kernel.
