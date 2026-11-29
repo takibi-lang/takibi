@@ -279,6 +279,13 @@ bounded `StackOwnership.CloneParentExclusive` invariant checks that no
 peer can run or reserve that parent during construction. The model does
 not represent page-table entries or descriptor ordering.
 
+With the COW loan, resident accounting, fork parent lookup and root
+span restriction included, the bounded QEMU boot matched all 22 pool
+rows against the TCP and zero-device base. Linked text grew by 1460
+bytes on QEMU and 1428 bytes on RPi5. Removing the saved PID 1 root
+reduced data by 8 bytes on each target. RPi5 BSS fell by one page.
+Usable RAM boundaries stayed unchanged.
+
 Stopped crash translation borrows `MachineStopped` and checks backing and
 table addresses before reading. The `WorldStop.NoUnstoppedRead` invariant
 checks stop admission in the bounded model. Actual peer quiescence and the

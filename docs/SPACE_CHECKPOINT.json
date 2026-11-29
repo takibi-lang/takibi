@@ -2,12 +2,11 @@
   "date": "2026-11-29",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "d1fdcb02dacad5fa865b3d02cd9c29f1be0988b84349dd07b5737479663ccb7e",
-  "workload": "Bounded QEMU boot with fresh and buffered TCP reads and zero-device duplicate, fork, close and read, plus both linked kernels.",
+  "source_sha256": "6ae547b63985021576ce1e135c2a405861a7e2250ba006d63f1344eff9a6b433",
+  "workload": "Bounded QEMU boot with fork, COW, resident accounting and teardown, plus both linked kernels.",
   "evidence": [
-    "docs/MEMORY_SAFETY_CONTRACT.md",
-    "kernel/README.md"
+    "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "All 22 pool rows match across the executable-path base, TCP base, and combined device candidate. Linked text grows by 1052 bytes on QEMU and 2996 bytes on RPi5 against the executable-path base. RPi5 BSS falls by 4096 bytes. Linked data and usable RAM boundaries are unchanged.",
-  "next_trigger": "Measure again when receive frame lifetime or device descriptor ownership changes."
+  "assessment": "All 22 pool rows match the TCP and zero-device base. Linked text grows by 1460 bytes on QEMU and 1428 bytes on RPi5. Data falls by 8 bytes on both, RPi5 BSS falls one page, and usable RAM boundaries stay unchanged.",
+  "next_trigger": "Measure again when COW backing, page-table ownership or fork allocation changes."
 }
