@@ -13,6 +13,7 @@ as "ccaall", 2026-10-26).
 """
 
 import importlib.util
+import io
 import pathlib
 import sys
 
@@ -96,6 +97,16 @@ def main() -> int:
     ok = check("listener marker", console.listener_seen, LISTENER_LINE)
     ok = check("ash readiness marker", console.ready_seen, READY_LINE) and ok
     ok = echo_is_off(console) and ok
+    timing = io.StringIO()
+    pending = console.capture_load_phase_lines(b"", "boot\nload: beg".encode("ascii"), 10, timing)
+    pending = console.capture_load_phase_lines(pending, "in fork\r\n".encode("ascii"), 11, timing)
+    pending = console.capture_load_phase_lines(
+        pending, "metrics\nload: end fork status=0\n".encode("ascii"), 13, timing)
+    if pending or timing.getvalue() != (
+            "11.000000\tload: begin fork\n13.000000\tload: end fork status=0\n"):
+        print("FAIL shell-console-markers: timed phase capture changed")
+        return 1
+    CASES.note()
     if not ok:
         print("FAIL shell-console-markers: a UART marker is not detected "
               "reliably, or the console echoes locally")

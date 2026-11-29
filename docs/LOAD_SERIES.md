@@ -6,8 +6,13 @@ program, build and arguments under Takibi and under Linux on the same machine
 (#1158). The Linux column is a reference, never a verdict, and the load is a
 finder, never the evidence a defect is fixed. Time verdicts are the RPi5's; QEMU
 times are recorded only, and measure the host. Wall time comes from the host
-clock between a phase's begin and end lines; a Linux transcript from the board
-carries no wall time, only the programs' own numbers.
+clock between a phase's begin and end lines. A Linux transcript from the
+board supplies the programs' own numbers. Its matching host timing log
+adds wall time. For a separately built QEMU ELF, pass its source commit
+with `--kernel-revision`. With an ELF override and no source commit, the
+report gives the ELF digest and marks the revision as unrecorded.
+The [cold RPi5 Linux procedure](RPI5_LINUX_LOAD.md) covers the separate
+SWD delivery and matched raw USB root, including capture of host timestamps.
 
 ## 2026-10-31 qemu
 
@@ -134,4 +139,72 @@ Takibi waits for #1190: stress-ng's exec stressor skips with "can't determine st
 | ops/s real | - | - |
 | ops/s usr+sys | - | - |
 | reported s | 188.920 | 6.770 |
+
+## 2026-11-29 qemu
+
+Takibi commit cf893a7dd; sample clean.
+Linux: 6.12.0-061200-generic.
+Arguments: seconds=1 jobs=4 loops=10 with xargs, fork, pipe and hackbench.
+Both guests used four vCPUs and the same workload files from ext2-shell
+SHA-256 284e6c20921341b04bbdae5f92630f2a5addd028d550647f6579f304098d3309.
+Linux Image SHA-256 5ddc071a8bbc11e993cdb1d12ee006bf0a71cac34c10f582f7b36c905fcbceb7.
+One short QEMU run per guest. Times vary with host scheduling.
+Takibi ELF: sha256:c853e19598f7b2ad2fe745d8b06b844b4ca97f09fde148ddb34a7ab1a8ece17d.
+
+### BusyBox xargs -P 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 0 |
+| wall s (host clock) | 4.70 | 0.21 |
+| bogo-ops | - | - |
+| ops/s real | - | - |
+| ops/s usr+sys | - | - |
+| reported s | - | - |
+
+### stress-ng --fork 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 0 |
+| wall s (host clock) | 3.34 | 1.17 |
+| bogo-ops | 3 | 488 |
+| ops/s real | 3.78 | 486.36 |
+| ops/s usr+sys | 6.40 | 122.66 |
+| reported s | - | - |
+
+### stress-ng --exec 4
+
+Takibi waits for #1190: stress-ng's exec stressor skips with "can't determine stress-ng executable name" -- readlinkat (nr 78) of /proc/self/exe is unimplemented.
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | not run | not run |
+| wall s (host clock) | not run | not run |
+| bogo-ops | not run | not run |
+| ops/s real | not run | not run |
+| ops/s usr+sys | not run | not run |
+| reported s | not run | not run |
+
+### stress-ng --pipe 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 0 |
+| wall s (host clock) | 3.84 | 1.13 |
+| bogo-ops | 916 | 32524 |
+| ops/s real | 947.99 | 32131.40 |
+| ops/s usr+sys | 450.95 | 7991.43 |
+| reported s | - | - |
+
+### hackbench -P -p -g 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 0 |
+| wall s (host clock) | 16.62 | 0.60 |
+| bogo-ops | - | - |
+| ops/s real | - | - |
+| ops/s usr+sys | - | - |
+| reported s | 9.619 | 0.402 |
 

@@ -35,9 +35,11 @@ import os
 import pty
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 import run_kernel_churn as churn
@@ -51,22 +53,6 @@ REPO_ROOT = churn.REPO_ROOT
 # strings so scripts/check_kernel_log_expectations.py can hold them to the
 # script that prints them.
 PHASES = ("xargs", "fork", "exec", "pipe", "hackbench")
-# Phases that cannot run on this kernel yet, and the issue each waits for.
-# They are left out of the default list and named in every report, so a
-# clean sample never reads as covering them; ask for one with --phases to
-# watch it fail. Remove an entry when its issue lands.
-# Since #1172 (setitimer) the fork and pipe stressors stop at --timeout.
-PHASE_WAITS = {
-    "exec": "#1190: stress-ng's exec stressor skips with \"can't determine stress-ng executable name\" -- readlinkat (nr 78) of /proc/self/exe is unimplemented",
-}
-
-
-def phase_waits(platform):
-    return PHASE_WAITS
-
-
-def default_phases(platform):
-    return [name for name in PHASES if name not in phase_waits(platform)]
 BEGIN_PREFIX = b"load: begin "
 END_PREFIX = b"load: end "
 VERDICT_PREFIX = b"load: phases="
@@ -83,6 +69,7 @@ UNIMPL = re.compile(rb"\nddb: unimpl nr=([0-9]+) first-pid=([0-9]+)(?=\n)")
 METRIC = re.compile(rb"stress-ng: metrc: \[[0-9]+\] +([a-z-]+) +([0-9]+) +"
                     rb"([0-9.]+) +([0-9.]+) +([0-9.]+) +([0-9.]+) +([0-9.]+)")
 SKIPPED = re.compile(rb"stress-ng: [a-z]+: +\[[0-9]+\] +skipped: +[1-9]|skipping the stressor")
+EXEC_FAILURE = re.compile(rb"stress-ng: fail: +\[[0-9]+\] +(exec: [^\n]+)")
 HACKBENCH_TIME = re.compile(rb"\nTime: ([0-9.]+)\n")
 EXIT_TIMEOUT_SECONDS = 15
 
@@ -178,22 +165,39 @@ def run_load(session, seconds, jobs, loops, phases, stall_seconds):
             bad = [name for name, entry in record.items() if entry["status"]]
             return (f"verdict phases={ran} failed={failed} "
                     f"(failing: {' '.join(bad) or 'unknown'})", record)
+        if "exec" in phases:
+            problem = exec_workload_problem(record)
+            if problem:
+                return problem, record
         return None, record
 
 
-def mark_skipped(text, start, record):
-    """#1178: stress-ng exits 0 when it skips a stressor, so a skip is read
-    from its summary, within the phase's own begin and end lines."""
+def mark_stress_outcomes(text, start, record):
+    """Read the stressor summary and child failures within the phase."""
     for name, entry in record.items():
         begin = text.find(BEGIN_PREFIX + name.encode("ascii"), start)
         end = text.find(END_PREFIX + name.encode("ascii"), start)
-        if begin >= 0 and end > begin and SKIPPED.search(text, begin, end):
-            entry["skipped"] = True
+        if begin >= 0 and end > begin:
+            if SKIPPED.search(text, begin, end):
+                entry["skipped"] = True
+            if name == "exec":
+                failure = EXEC_FAILURE.search(text, begin, end)
+                if failure:
+                    entry["child_failure"] = failure.group(1).decode("ascii", "replace")
+
+
+def exec_workload_problem(record):
+    entry = record.get("exec", {})
+    if entry.get("child_failure"):
+        return entry["child_failure"]
+    if entry.get("status") != 0 or entry.get("skipped") or not entry.get("bogo_ops"):
+        return "exec did not report a successful nonempty stress run"
+    return None
 
 
 def parse_metrics(text, start, record):
     """Fold stress-ng's and hackbench's own numbers into record."""
-    mark_skipped(text, start, record)
+    mark_stress_outcomes(text, start, record)
     for metric in METRIC.finditer(text, start):
         name = metric.group(1).decode("ascii")
         if name in record:
@@ -205,7 +209,6 @@ def parse_metrics(text, start, record):
         record["hackbench"]["reported_seconds"] = float(hackbench.group(1))
 
 
-LINUX_REFERENCE_DIR = os.path.join(REPO_ROOT, "kernel/build/user/load-linux")
 LINUX_KERNEL = re.compile(rb"\nload: linux-kernel ([^\n]+)\n")
 
 
@@ -221,7 +224,7 @@ def read_reference_text(text):
     return record
 
 
-def run_reference_qemu(args, artifact_dir, stall_seconds):
+def run_reference_qemu(args, artifact_dir, stall_seconds, image):
     """The Linux column on QEMU: the same rootfs under a mainline arm64 kernel.
 
     #1158: same program, same build, same arguments, on the same machine.
@@ -230,22 +233,21 @@ def run_reference_qemu(args, artifact_dir, stall_seconds):
     (scripts/build_load_linux_reference.sh). The caller's vCPU lease covers
     it. A dict per phase, or a string saying why there is none.
     """
-    image = os.environ.get("KERNEL_SHELL_EXT2_IMAGE",
-                           os.path.join(REPO_ROOT, "kernel/build/user/ext2-shell.img"))
+    reference_dir = os.path.join(os.path.dirname(image), "load-linux")
     try:
         subprocess.run(["bash", os.path.join(REPO_ROOT, "scripts/build_load_linux_reference.sh"),
-                        image, LINUX_REFERENCE_DIR], check=True,
+                        image, reference_dir], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     except subprocess.CalledProcessError as error:
         return "build failed: " + " ".join(error.stderr.decode("ascii", "replace").split())[-200:]
     command_line = ("console=ttyAMA0 quiet loglevel=1 rdinit=/init -- "
-                    f"{args.seconds} {args.jobs} {args.loops} " + " ".join(PHASES))
+                    f"{args.seconds} {args.jobs} {args.loops} " + " ".join(args.phases))
     process = subprocess.Popen(
         [os.path.join(REPO_ROOT, "scripts/qemu.sh"), "-machine", "virt",
-         "-cpu", "cortex-a76", "-smp", os.environ.get("KERNEL_QEMU_SHELL_SMP", "4"),
+         "-cpu", "cortex-a76", "-smp", str(shell_vcpus()),
          "-m", "1024", "-display", "none", "-monitor", "none", "-serial", "stdio",
-         "-kernel", os.path.join(LINUX_REFERENCE_DIR, "Image"),
-         "-initrd", os.path.join(LINUX_REFERENCE_DIR, "initramfs.cpio"),
+         "-kernel", os.path.join(reference_dir, "Image"),
+         "-initrd", os.path.join(reference_dir, "initramfs.cpio"),
          "-append", command_line],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     text = b"\n"
@@ -287,13 +289,53 @@ def run_reference_qemu(args, artifact_dir, stall_seconds):
     return record
 
 
-def reference_for(args, artifact_dir, stall_seconds):
+REFERENCE_MARKER = re.compile(rb"load: (?:begin [a-z]+|end [a-z]+ status=[0-9]+)")
+TIMED_REFERENCE_MARKER = re.compile(rb"\s*([0-9]+\.[0-9]+)\s+(load: .*)")
+
+
+def reference_phase_times(transcript, timing):
+    """Join a host-clock log to exactly the phase markers in the transcript."""
+    expected = [line for line in transcript.splitlines()
+                if REFERENCE_MARKER.fullmatch(line)]
+    observed = []
+    for line in timing.splitlines():
+        match = TIMED_REFERENCE_MARKER.fullmatch(line)
+        if match and REFERENCE_MARKER.fullmatch(match[2]):
+            observed.append((float(match[1]), match[2]))
+    if not expected or [line for _, line in observed] != expected:
+        raise ValueError("phase markers do not match the Linux transcript")
+
+    durations = {}
+    for i in range(0, len(observed), 2):
+        start, begin = observed[i]
+        if i + 1 >= len(observed):
+            raise ValueError("unpaired Linux phase marker")
+        stop, end = observed[i + 1]
+        _, verb, name = begin.split(maxsplit=2)
+        if (verb != b"begin" or not end.startswith(b"load: end " + name + b" ") or
+                name in durations or stop < start or (i and start < observed[i - 1][0])):
+            raise ValueError("invalid order of Linux phase markers")
+        durations[name] = stop - start
+    return {name.decode("ascii"): seconds for name, seconds in durations.items()}
+
+
+def reference_for(args, artifact_dir, stall_seconds, image):
     """The Linux column: a transcript from the machine, or the QEMU guest."""
     if args.linux_transcript:
         with open(args.linux_transcript, "rb") as handle:
-            return read_reference_text(b"\n" + handle.read().replace(b"\r", b""))
+            transcript = b"\n" + handle.read().replace(b"\r", b"")
+        record = read_reference_text(transcript)
+        if args.linux_timing_log:
+            try:
+                with open(args.linux_timing_log, "rb") as handle:
+                    durations = reference_phase_times(transcript, handle.read())
+                for name, seconds in durations.items():
+                    record[name]["host_seconds"] = seconds
+            except (OSError, ValueError) as error:
+                record["__problem__"] = f"Linux timing unavailable: {error}"
+        return record
     if args.platform == "qemu":
-        return run_reference_qemu(args, artifact_dir, stall_seconds)
+        return run_reference_qemu(args, artifact_dir, stall_seconds, image)
     return ("the board has not run this load under Raspberry Pi OS; pass its "
             "output with --linux-transcript")
 
@@ -336,6 +378,14 @@ def git_head():
                           capture_output=True, text=True).stdout.strip()
 
 
+def kernel_revision(args):
+    if args.kernel_revision:
+        return args.kernel_revision
+    if args.platform == "qemu" and os.environ.get("KERNEL_QEMU_SHELL_ELF"):
+        return "unrecorded (ELF override)"
+    return git_head() or "unrecorded"
+
+
 def series_cell(entry, key, form):
     if entry is None:
         return "not run"
@@ -344,20 +394,22 @@ def series_cell(entry, key, form):
     return form.format(entry[key]) if key in entry else "-"
 
 
-def series_section(date, platform, head, args, record, reference, failure):
+def series_section(date, platform, head, args, record, reference, failure,
+                   kernel_identity=None):
     """One sample as one table per program, Takibi beside Linux (#1158)."""
     linux = reference if isinstance(reference, dict) else {}
     lines = [f"## {date} {platform}", "",
              f"Takibi commit {head}; sample {'FAILED: ' + failure if failure else 'clean'}.",
              "Linux: " + (linux.get("__kernel__", "kernel not printed") if linux
                           else f"no column ({reference})") + ".",
-             f"Arguments: seconds={args.seconds} jobs={args.jobs} loops={args.loops}.",
-             ""]
-    waits = phase_waits(platform)
+             f"Arguments: seconds={args.seconds} jobs={args.jobs} loops={args.loops}."]
+    if "__problem__" in linux:
+        lines.append(linux["__problem__"] + ".")
+    if kernel_identity is not None:
+        lines.append(f"Takibi ELF: {kernel_identity}.")
+    lines.append("")
     for name in PHASES:
         lines += [f"### {SERIES_PROGRAMS[name]}", ""]
-        if name in waits and name not in args.phases:
-            lines += [f"Takibi waits for {waits[name]}.", ""]
         lines += ["| | Takibi | Linux |", "| --- | ---: | ---: |"]
         for title, key, form in SERIES_ROWS:
             lines.append(f"| {title} | {series_cell(record.get(name), key, form)} "
@@ -366,21 +418,21 @@ def series_section(date, platform, head, args, record, reference, failure):
     return "\n".join(lines) + "\n"
 
 
-def kernel_elf_identity():
-    """The booted kernel ELF and a short digest, so two reports compare."""
-    path = os.environ.get("KERNEL_QEMU_SHELL_ELF",
-                          os.path.join(REPO_ROOT, "kernel/build/qemu/kernel.elf"))
+def kernel_elf_identity(boot_dir):
+    """Describe the stable ELF handed to the platform launcher."""
     try:
-        with open(path, "rb") as handle:
-            digest = hashlib.sha256(handle.read()).hexdigest()[:12]
+        with open(os.path.join(boot_dir, "source"), encoding="utf-8") as handle:
+            source = handle.read().removesuffix("\n")
+        with open(os.path.join(boot_dir, "kernel.elf"), "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()
     except OSError:
-        digest = "unreadable"
-    return f"{os.path.relpath(path, REPO_ROOT)} sha256:{digest}"
+        return None
+    return f"{os.path.relpath(source, REPO_ROOT)} sha256:{digest}"
 
 
-def report_lines(label, args, record, unimpl, reference):
+def report_lines(label, args, record, unimpl, reference, kernel_identity, revision):
     if args.platform == "qemu":
-        smp = os.environ.get("KERNEL_QEMU_SHELL_SMP", "?")
+        smp = shell_vcpus()
         verdict = "times RECORDED, not judged"
     else:
         smp = "4 (board)"
@@ -388,8 +440,8 @@ def report_lines(label, args, record, unimpl, reference):
     lines = [f"{label} phases={','.join(args.phases)} "
              f"seconds={args.seconds} jobs={args.jobs} "
              f"loops={args.loops} smp={smp} ({verdict})"]
-    if args.platform == "qemu":
-        lines.append(f"{label} kernel={kernel_elf_identity()}")
+    lines.append(f"{label} kernel={kernel_identity}")
+    lines.append(f"{label} kernel revision={revision}")
     if isinstance(reference, str):
         lines.append(f"{label} linux reference: none ({reference})")
     elif reference is not None:
@@ -398,7 +450,6 @@ def report_lines(label, args, record, unimpl, reference):
                      "machine -- a reference, never a verdict"
                      + (f"; {reference['__problem__']}"
                         if "__problem__" in reference else ""))
-    waits = phase_waits(args.platform)
     for name in PHASES:
         column = ""
         if isinstance(reference, dict):
@@ -406,9 +457,6 @@ def report_lines(label, args, record, unimpl, reference):
             column = (" | linux: " + " ".join(phase_parts(ref)) if ref
                       else " | linux: not reached")
         if name not in args.phases:
-            if name in waits:
-                lines.append(f"{label} {name}: not run, waits for "
-                             f"{waits[name]}{column}")
             continue
         entry = record.get(name)
         if entry is None:
@@ -444,6 +492,10 @@ def main():
                         help="the same load.sh's output under Linux on this "
                              "machine, for the column a runner cannot produce "
                              "itself (the RPi5 under Raspberry Pi OS)")
+    parser.add_argument("--linux-timing-log", default="",
+                        help="host monotonic timestamps for the Linux transcript's phase markers")
+    parser.add_argument("--kernel-revision", default="",
+                        help="source commit of a separately built kernel ELF")
     parser.add_argument("--record", action="store_true",
                         help="append this sample's tables to " + SERIES_NAME)
     parser.add_argument("--stall-seconds", type=int, default=0,
@@ -451,8 +503,12 @@ def main():
                              "hang; 0 means 600, or three stressor runs plus "
                              "300 if longer (64 xargs jobs took 82 s on QEMU)")
     args = parser.parse_args()
+    if args.kernel_revision and not re.fullmatch(r"[0-9a-fA-F]{7,64}", args.kernel_revision):
+        parser.error("--kernel-revision must be a hexadecimal commit ID")
+    if args.linux_timing_log and not args.linux_transcript:
+        parser.error("--linux-timing-log requires --linux-transcript")
     args.phases = ([name for name in args.phases.split(",") if name] or
-                   default_phases(args.platform))
+                   list(PHASES))
     if any(name not in PHASES for name in args.phases):
         parser.error("phases must come from " + ",".join(PHASES))
     if min(args.seconds, args.jobs, args.loops) <= 0 or args.stall_seconds < 0:
@@ -472,12 +528,25 @@ def main():
     report_path = os.path.join(artifact_dir, "load-report.txt")
     label = f"[kernel/{args.platform} load]"
 
+    boot_dir = tempfile.TemporaryDirectory(prefix="takibi-load-boot-")
+    image = None
+    if args.platform == "qemu":
+        source_image = os.environ.get("KERNEL_SHELL_EXT2_IMAGE",
+                                      os.path.join(REPO_ROOT, "kernel/build/user/ext2-shell.img"))
+        image = os.path.join(boot_dir.name, "ext2-shell.img")
+        try:
+            shutil.copyfile(source_image, image)
+        except OSError as error:
+            parser.exit(1, f"{label}: cannot snapshot the load fixture: {error}\n")
+    revision = kernel_revision(args)
     pid, terminal = pty.fork()
     if pid == 0:
         os.chdir(REPO_ROOT)
         os.environ.pop("KERNEL_SHELL_TRANSCRIPT", None)
+        os.environ["TAKIBI_LOAD_BOOT_DIR"] = boot_dir.name
         if args.platform == "qemu":
             os.environ["KERNEL_QEMU_SHELL_ARTIFACT_DIR"] = artifact_dir
+            os.environ["KERNEL_SHELL_EXT2_IMAGE"] = image
             os.environ["KERNEL_QEMU_SHELL_SKIP_NETWORK"] = "1"
             os.execvp("bash", ["bash", "scripts/run_kernel_shell_qemu.sh"])
         # As run_kernel_churn.py: the board's shell runner, without the
@@ -537,16 +606,27 @@ def main():
         with open(transcript_path, "wb") as handle:
             handle.write(bytes(session.transcript))
 
+    kernel_identity = kernel_elf_identity(boot_dir.name)
+    if kernel_identity is None:
+        kernel_identity = "unavailable"
+        if failure is None:
+            failure = "missing launched kernel ELF identity"
+
     # The reference runs after the guest is down, so the two never share
     # the host's CPUs.
     reference = None
     if not args.no_reference:
-        reference = reference_for(args, artifact_dir, stall_seconds)
-    lines = report_lines(label, args, record, unimpl, reference)
+        reference = reference_for(args, artifact_dir, stall_seconds, image)
+        if failure is None and "exec" in args.phases and isinstance(reference, dict):
+            problem = exec_workload_problem(reference)
+            if problem:
+                failure = f"Linux reference: {problem}"
+    boot_dir.cleanup()
+    lines = report_lines(label, args, record, unimpl, reference, kernel_identity, revision)
     if args.record:
         section = series_section(
-            datetime.date.today().isoformat(), args.platform, git_head(), args,
-            record, reference, failure)
+            datetime.date.today().isoformat(), args.platform, revision, args,
+            record, reference, failure, kernel_identity)
         with open(os.path.join(REPO_ROOT, SERIES_NAME), "a", encoding="ascii") as handle:
             handle.write(section)
         lines.append(f"{label} recorded in {SERIES_NAME}")

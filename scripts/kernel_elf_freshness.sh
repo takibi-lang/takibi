@@ -39,3 +39,12 @@ kernel_elf_refuse_stale() {
     fi
     return 0
 }
+
+# The load runner owns a private directory for this boot. Copy before launch
+# so both the loader and the report refer to a stable file after a rebuild.
+kernel_elf_snapshot_for_load() {
+    local elf="$1" directory="$2"
+    cp -- "$elf" "$directory/kernel.elf" || return
+    printf '%s\n' "$elf" > "$directory/source" || return
+    printf '%s\n' "$directory/kernel.elf"
+}

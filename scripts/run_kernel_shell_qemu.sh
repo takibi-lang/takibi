@@ -14,6 +14,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # a race-window kernel under the churn workload (GitHub issue #615).
 ELF="${KERNEL_QEMU_SHELL_ELF:-$REPO_ROOT/kernel/build/qemu/kernel.elf}"
 EXT2_IMAGE="$REPO_ROOT/kernel/build/user/ext2-shell.img"
+EXT2_IMAGE="${KERNEL_SHELL_EXT2_IMAGE:-$EXT2_IMAGE}"
 ARTIFACT_DIR="${KERNEL_QEMU_SHELL_ARTIFACT_DIR:-${TAKIBI_LANE_ARTIFACT_ROOT:-$REPO_ROOT/_build}/kernel-shell-qemu}"
 SHELL_EXT2_IMAGE="$ARTIFACT_DIR/ext2.img"
 QMP_SOCKET="$ARTIFACT_DIR/qmp.sock"
@@ -109,6 +110,10 @@ QEMU_LAUNCH_NS="$(date +%s%N)"
 . "$REPO_ROOT/scripts/vcpu_lease.sh"
 QEMU_SMP="${KERNEL_QEMU_SHELL_SMP:-$TAKIBI_QEMU_SMP}"
 resource_lease_vcpu_acquire "$QEMU_SMP"
+if [ -n "${TAKIBI_LOAD_BOOT_DIR:-}" ]; then
+    . "$REPO_ROOT/scripts/kernel_elf_freshness.sh"
+    ELF="$(kernel_elf_snapshot_for_load "$ELF" "$TAKIBI_LOAD_BOOT_DIR")"
+fi
 QEMU_COMMAND=(
     "$REPO_ROOT/scripts/qemu.sh" \
     -machine virt -cpu cortex-a76 -smp "$QEMU_SMP" -m 1024 -display none -monitor none \

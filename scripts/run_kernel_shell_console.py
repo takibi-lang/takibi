@@ -214,14 +214,27 @@ def announce_url() -> None:
     )
 
 
+def capture_load_phase_lines(pending, data, timestamp, timing):
+    """Timestamp complete workload lines when they arrive at the host."""
+    lines = (pending + data).split(b"\n")
+    for line in lines[:-1]:
+        line = line.rstrip(b"\r")
+        if line.startswith((b"load: begin ", b"load: end ")):
+            timing.write(f"{timestamp:.6f}\t{line.decode('ascii', errors='replace')}\n")
+            timing.flush()
+    return lines[-1]
+
+
 class TimingMiniterm(miniterm.Miniterm):
-    def __init__(self, serial_instance, launch_ns, transcript):
+    def __init__(self, serial_instance, launch_ns, transcript, load_timing=None):
         # No local echo: the guest's terminal echoes (canonical ECHO, or
         # ash's line editor in raw mode), and a second copy from miniterm
         # printed every typed character twice ("cal" as "ccaall").
         super().__init__(serial_instance, echo=False, eol="lf")
         self.launch_ns = launch_ns
         self.transcript = transcript
+        self.load_timing = load_timing
+        self.load_pending = b""
         self.pending = b""
         self.listener_pending = b""
         self.reported = False
@@ -250,6 +263,9 @@ class TimingMiniterm(miniterm.Miniterm):
                 data = self.serial.read(self.serial.in_waiting or 1)
                 if not data:
                     continue
+                if self.load_timing is not None:
+                    self.load_pending = capture_load_phase_lines(
+                        self.load_pending, data, time.monotonic(), self.load_timing)
                 self.transcript.write(data)
                 self.transcript.flush()
                 if not self.reported:
@@ -352,7 +368,9 @@ def main() -> int:
         )
         raise
 
-    terminal = TimingMiniterm(serial_instance, launch_ns, transcript)
+    timing_path = os.environ.get("KERNEL_SHELL_LOAD_TIMING")
+    load_timing = open(timing_path, "x", encoding="ascii") if timing_path else None
+    terminal = TimingMiniterm(serial_instance, launch_ns, transcript, load_timing)
     terminal.raw = True
     terminal.set_rx_encoding("UTF-8")
     terminal.set_tx_encoding("UTF-8")
@@ -384,6 +402,8 @@ def main() -> int:
         # a daemon thread and the shutdown path must not wait forever for it.
         terminal.join(True)
         terminal.console.cleanup()
+        if load_timing is not None:
+            load_timing.close()
         transcript.flush()
         transcript.close()
         print(

@@ -102,6 +102,10 @@ if [ "${KERNEL_RPI5_SHELL_NETWORK_PEER:-1}" = 1 ]; then
         echo "[kernel/rpi5] warning: could not pin the board's neighbour entry; the host may spend its one ARP reply" >&2
     fi
 fi
+if [ -n "${TAKIBI_LOAD_BOOT_DIR:-}" ]; then
+    . "$REPO_ROOT/scripts/kernel_elf_freshness.sh"
+    ELF="$(kernel_elf_snapshot_for_load "$ELF" "$TAKIBI_LOAD_BOOT_DIR")"
+fi
 echo "[kernel/rpi5] loading kernel over SWD"
 load_started="$(date +%s%N)"
 "$REPO_ROOT/scripts/rpi5_jtag_load.sh" "$ELF"

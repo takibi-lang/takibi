@@ -2948,7 +2948,7 @@ load-qemu: kernelbuild-qemu
 
 .PHONY: hwcheck-load-rpi5
 hwcheck-load-rpi5: kernelbuild-rpi5
-	@RPI5_SERIAL_DEV="$(RPI5_SERIAL_DEV)" RPI5_SWD_SPEED="$(RPI5_SWD_SPEED)" python3 scripts/run_kernel_load.py --platform rpi5 --seconds $(LOAD_SECONDS) --jobs $(LOAD_JOBS) --loops $(LOAD_LOOPS) --record $(if $(LOAD_LINUX_TRANSCRIPT),--linux-transcript $(LOAD_LINUX_TRANSCRIPT)) $(if $(LOAD_PHASES),--phases $(LOAD_PHASES))
+	@RPI5_SERIAL_DEV="$(RPI5_SERIAL_DEV)" RPI5_SWD_SPEED="$(RPI5_SWD_SPEED)" python3 scripts/run_kernel_load.py --platform rpi5 --seconds $(LOAD_SECONDS) --jobs $(LOAD_JOBS) --loops $(LOAD_LOOPS) --record $(if $(LOAD_LINUX_TRANSCRIPT),--linux-transcript "$(LOAD_LINUX_TRANSCRIPT)") $(if $(LOAD_LINUX_TIMING_LOG),--linux-timing-log "$(LOAD_LINUX_TIMING_LOG)") $(if $(LOAD_PHASES),--phases $(LOAD_PHASES))
 
 ## churn-long-qemu / hwcheck-churn-long-rpi5: the single long boot, for what
 ## only accumulates. Two phases of CHURN_LONG_ROUNDS with DDB `vm` readings

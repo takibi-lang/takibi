@@ -7,10 +7,17 @@ Linux column read from a transcript carries no wall time.
 """
 
 import argparse
+import hashlib
+from pathlib import Path
+import shutil
 import sys
+import tempfile
+from unittest.mock import patch
 
 from pass_line import report_pass
-from run_kernel_load import (read_reference_text, series_section, PHASES)
+import run_kernel_load
+from run_kernel_load import (kernel_elf_identity, read_reference_text,
+                             report_lines, series_section, PHASES)
 
 # A str: the log-expectation check reads bytes literals as lines to wait for.
 SKIPPING = ("\nload: linux-kernel 6.12.0\nload: begin exec\n"
@@ -23,6 +30,17 @@ SKIPPING = ("\nload: linux-kernel 6.12.0\nload: begin exec\n"
 
 
 def main():
+    exec_failed = ("\nload: begin exec\n"
+                   "stress-ng: fail:  [10] exec: child open on /dev/zero failed\n"
+                   "stress-ng: metrc: [7] exec 9 1.15 0.06 1.25 7.81 6.86\n"
+                   "load: end exec status=0\n").encode("ascii")
+    for transcript, rejected in ((exec_failed, True),
+                                 (exec_failed.replace(exec_failed.splitlines()[2], b""), False),
+                                 (exec_failed.replace(b"exec 9", b"exec 0").replace(
+                                     exec_failed.splitlines()[2], b""), True)):
+        problem = run_kernel_load.exec_workload_problem(read_reference_text(transcript))
+        if bool(problem) != rejected:
+            sys.exit("FAIL run-kernel-load-controls: exec verdict missed child failure or empty work")
     record = read_reference_text(SKIPPING)
     if not record["exec"].get("skipped"):
         sys.exit("FAIL run-kernel-load-controls: a skipped stressor read as run")
@@ -30,7 +48,7 @@ def main():
         sys.exit("FAIL run-kernel-load-controls: 'skipped: 0' read as a skip")
     if record["fork"].get("bogo_ops") != 100 or record["__kernel__"] != "6.12.0":
         sys.exit(f"FAIL run-kernel-load-controls: transcript misread: {record}")
-    args = argparse.Namespace(seconds=1, jobs=2, loops=3, phases=["fork"])
+    args = argparse.Namespace(seconds=1, jobs=2, loops=3, phases=["fork"], kernel_revision="")
     takibi = {"fork": {"status": 0, "host_seconds": 1.5}}
     text = series_section("2026-10-31", "qemu", "abc", args, takibi, record, None)
     for needed in ("## 2026-10-31 qemu", "| | Takibi | Linux |", "| status | 0 | 0 |",
@@ -42,6 +60,83 @@ def main():
     none = series_section("2026-10-31", "rpi5", "abc", args, takibi, "no run yet", "hung")
     if "no column (no run yet)" not in none or "FAILED: hung" not in none:
         sys.exit("FAIL run-kernel-load-controls: a missing column or failure went unsaid")
+    board_text = ("\nload: linux-kernel 6.18.60-v8-16k+\nload: begin fork\n"
+                  "load: end fork status=0\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        transcript = Path(tmp) / "linux.log"
+        timing = Path(tmp) / "timing.log"
+        transcript.write_text(board_text, encoding="ascii")
+        timing.write_text("10.25 load: begin fork\r\n12.75 load: end fork status=0\r\n", encoding="ascii")
+        imported = argparse.Namespace(linux_transcript=transcript, linux_timing_log=timing)
+        board = run_kernel_load.reference_for(imported, tmp, 1, None)
+        if board["fork"]["host_seconds"] != 2.5:
+            sys.exit("FAIL run-kernel-load-controls: lost Linux host timing")
+        for invalid in ("10.00 load: begin pipe\n12.75 load: end fork status=0\n",
+                        "13.00 load: begin fork\n12.75 load: end fork status=0\n",
+                        "10.25 load: begin fork\n12.75 load: end fork status=1\n"):
+            timing.write_text(invalid, encoding="ascii")
+            incomplete = run_kernel_load.reference_for(imported, tmp, 1, None)
+            if ("host_seconds" in incomplete["fork"] or
+                    "Linux timing unavailable" not in incomplete.get("__problem__", "")):
+                sys.exit("FAIL run-kernel-load-controls: accepted invalid Linux host timing")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        rel = "kernel/build/rpi5/kernel-shell.elf"
+        shell = root / rel
+        shell.parent.mkdir(parents=True)
+        shell.write_bytes(b"shell ELF")
+        boot = root / "boot"
+        boot.mkdir()
+        if kernel_elf_identity(boot) is not None:
+            sys.exit("FAIL run-kernel-load-controls: an unlaunched ELF has an identity")
+        shutil.copyfile(shell, boot / "kernel.elf")
+        (boot / "source").write_text(f"{shell}\n", encoding="utf-8")
+        shell.write_bytes(b"rebuilt shell ELF")
+        with patch.object(run_kernel_load, "REPO_ROOT", tmp):
+            identity = kernel_elf_identity(boot)
+    digest = hashlib.sha256(b"shell ELF").hexdigest()
+    if identity != f"{rel} sha256:{digest}":
+        sys.exit(f"FAIL run-kernel-load-controls: wrong launched ELF: {identity}")
+    args.platform = "qemu"
+    with (patch.dict(run_kernel_load.os.environ, {"KERNEL_QEMU_SHELL_ELF": "/external.elf"}),
+          patch.object(run_kernel_load, "git_head", return_value="abcdef1")):
+        if run_kernel_load.kernel_revision(args) != "unrecorded (ELF override)":
+            sys.exit("FAIL run-kernel-load-controls: override attributed to runner checkout")
+        args.kernel_revision = "0123456"
+        if run_kernel_load.kernel_revision(args) != "0123456":
+            sys.exit("FAIL run-kernel-load-controls: explicit revision ignored")
+        args.kernel_revision = ""
+    with (tempfile.TemporaryDirectory() as tmp,
+          patch.object(run_kernel_load.subprocess, "run") as build,
+          patch.object(run_kernel_load.subprocess, "Popen") as launch,
+          patch.object(run_kernel_load.select, "select", return_value=([0], [], [])),
+          patch.object(run_kernel_load.os, "read", return_value=b""),
+          patch.object(run_kernel_load, "shell_vcpus", return_value=3)):
+        fixture = str(Path(tmp) / "fixture.img")
+        run_kernel_load.run_reference_qemu(args, tmp, 1, fixture)
+        command = launch.call_args.args[0]
+        append = command[command.index("-append") + 1]
+        if (command[command.index("-smp") + 1] != "3" or
+                append.split(" -- ", 1)[1] != "1 2 3 fork" or
+                build.call_args.args[0][2] != fixture):
+            sys.exit("FAIL run-kernel-load-controls: mismatched Linux guest arguments")
+    with patch.object(run_kernel_load, "shell_vcpus", return_value=4):
+        qemu_report = report_lines("guest", args, takibi, [], None, identity, "abcdef1")
+    if "smp=4 " not in qemu_report[0]:
+        sys.exit("FAIL run-kernel-load-controls: missing QEMU guest CPU count")
+    args.platform = "rpi5"
+    text_report = "\n".join(report_lines("board", args, takibi, [], board, identity, "abcdef1"))
+    board_series = series_section("2026-10-31", "rpi5", "abc", args,
+                                  takibi, board, None, identity)
+    if "| wall s (host clock) | 1.50 | 2.50 |" not in board_series:
+        sys.exit("FAIL run-kernel-load-controls: missing Linux duration in recorded table")
+    bad_series = series_section("2026-10-31", "rpi5", "abc", args,
+                                 takibi, incomplete, None, identity)
+    if "Linux timing unavailable" not in bad_series:
+        sys.exit("FAIL run-kernel-load-controls: omitted invalid timing receipt")
+    for output in (text_report, board_series):
+        if identity not in output or "6.18.60-v8-16k+" not in output:
+            sys.exit("FAIL run-kernel-load-controls: missing board kernel identity")
     report_pass("run-kernel-load-controls", "skips, Linux transcripts and series tables read as meant",
                 tables=text.count("### "))
 
