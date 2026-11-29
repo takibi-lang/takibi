@@ -2,11 +2,11 @@
   "date": "2026-11-29",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "0c25e5133b2a836f6d4b2f56b305eae28dc0771daaa686821185352c7f6c873d",
-  "workload": "Bounded QEMU boot including nested exec and fork, plus both linked kernel images.",
+  "source_sha256": "e3909b6300545822e95cb633a6cc112628976ef78c608a6c3677b0ba98758476",
+  "workload": "Bounded QEMU boot including TCP receive and buffered reads, plus both linked kernel images.",
   "evidence": [
-    "kernel/README.md"
+    "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "The fixed name adds 264 bytes per process record. The bounded boot measured 28 to 24 final slots with four 16 KiB chunks and one live record. Read-only rollback accounting keeps that occupancy evidence applicable. Final linked text grows by 1060 bytes on QEMU and 1916 bytes on RPi5, with unchanged data, BSS and usable RAM boundaries.",
-  "next_trigger": "Measure again when executable path storage or process pool capacity changes."
+  "assessment": "All 22 bounded boot pool rows match. The checked receive packet preserves connection and frame sizes. Linked text grows by 400 bytes on QEMU and 456 bytes on RPi5. Linked data, BSS and usable RAM boundaries are unchanged.",
+  "next_trigger": "Measure again when the receive queue representation or frame lifetime changes."
 }

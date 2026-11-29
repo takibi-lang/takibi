@@ -227,7 +227,7 @@ copyout borrows it in place. The bounded QEMU boot had identical pool
 accounting in all 22 rows before and after this change. The frame remains
 1528 bytes and the connection remains 192 bytes on both targets. The
 16-byte packet value carries the slot and extent. Linked text grew by
-408 bytes on QEMU and 448 bytes on RPi5. Linked data, BSS and usable RAM
+400 bytes on QEMU and 456 bytes on RPi5. Linked data, BSS and usable RAM
 boundaries were unchanged.
 
 Both normal kernel builds check the resolved callers of the physical PTE
