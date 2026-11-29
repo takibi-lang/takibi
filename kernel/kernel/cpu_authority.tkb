@@ -87,7 +87,7 @@ struct cpu_authority CpuHere {
 // authority. Derive that ordinary array index here, where the private index
 // is visible, instead of accepting an unrelated integer beside the token.
 // This reveals an index only; it neither mints nor extends CPU authority.
-inline fn cpu_here_index(cpu: CpuHere) -> {0..<KERNEL_MAX_CORES as usize} {
+inline fn cpu_here_index(cpu: CpuHere) -> {0..<KERNEL_MAX_CORES as usize} borrows(cpu) {
     return cpu.id;
 }
 
@@ -196,13 +196,37 @@ inline fn preempt_lock_lower() {
 // run time; the static rule the block has is not extended to the token.
 // Spelling is provisional (DECISIONS.md 2026-11-01).
 linear struct PreemptOff[unit: usize] {
-    private held: usize;
+    private core: {0..<KERNEL_MAX_CORES as usize};
 }
 
 inline fn preempt_span_begin() -> PreemptOff[0] {
     preempt_count_add(1);
-    let mut span: PreemptOff[0] = { 1 };
+    let mut span: PreemptOff[0] = { 0 };
     return span;
+}
+
+// Start a span that also supplies the CPU to a task-start operation.
+inline fn preempt_span_begin_for_start() -> PreemptOff[1] {
+    preempt_count_add(1);
+    let core: usize = cpu_id();
+    if (core < KERNEL_MAX_CORES) {
+        let mut span: PreemptOff[1] = { core };
+        return span;
+    }
+    kernel_invariant_stop();
+    let mut unreachable: PreemptOff[1] = { 0 };
+    return unreachable;
+}
+
+inline fn preempt_span_start_cpu(span: borrow PreemptOff[1])
+        -> CpuHere borrows(span -> span) {
+    let mut cpu: CpuHere = { span.core };
+    return cpu;
+}
+
+inline fn preempt_span_for_resume(span: sink PreemptOff[1]) -> PreemptOff[0] {
+    let mut outgoing: PreemptOff[0] = { 0 };
+    return outgoing;
 }
 
 // The span ended here: nothing was switched.
@@ -225,7 +249,7 @@ inline fn preempt_span_adopt() -> PreemptOff[0] {
     if (KERNEL_PREEMPT_ASSERTS != 0 && preempt_count_here() != 1) {
         kernel_invariant_stop();
     }
-    let mut span: PreemptOff[0] = { 1 };
+    let mut span: PreemptOff[0] = { 0 };
     return span;
 }
 

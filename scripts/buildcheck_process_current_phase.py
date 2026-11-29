@@ -284,6 +284,18 @@ private fn resident_count_lifetime_control(
 }}
 ''', accepts, "linear value 'current' was already consumed"))
 
+    end_span = "preempt_span_end(preempt_span_for_resume(span));"
+    for name, body, accept in [
+            ("use CPU before task-start span ends",
+             f"let core: usize = cpu_here_index(cpu); {end_span} return core;", True),
+            ("use CPU after task-start span ends",
+             f"{end_span} return cpu_here_index(cpu);", False)]:
+        cases.append((name, f"""
+private fn task_start_span_expiry_control(span: sink PreemptOff[1]) -> usize {{
+    let mut cpu: CpuHere = preempt_span_start_cpu(span);
+    {body}
+}}
+""", accept, "value 'cpu' is derived from linear value 'span'"))
     def judge(case, result):
         name, _, accepts = case[:3]
         output = result.stdout + result.stderr
@@ -308,7 +320,7 @@ private fn resident_count_lifetime_control(
     if any(failures):
         return 1
     report_pass('process-current-phase',
-                'current phases, borrowed teardown, reconstructed roots, wrong-generation commits and prepared expiry are checked on real kernel APIs',
+                'current phases, borrowed teardown, reconstructed roots, wrong-generation commits, prepared expiry and task-start CPU expiry are checked on real kernel APIs',
                 cases=ran.ran)
     return 0
 

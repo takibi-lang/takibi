@@ -60,7 +60,7 @@ kernel/kernel/process.tkb	scheduled_process_command_line	ladder	1	-	#1289	the co
 kernel/kernel/process.tkb	scheduled_process_record_current	ladder	1	-	#1289	the record of the process running here left the pool: reap needs Exited, a witness cannot outlive current; the audit is on #1289
 kernel/kernel/process.tkb	scheduled_process_record_owned	ladder	1	-	#1289	an owner's record left the pool: reserved Running, exclusive Reapable and unpublished creating owners exclude any other remover; the audit is on #1289
 kernel/kernel/process.tkb	scheduled_process_exited_take	ladder	1	-	#652	a reap of a zombie whose stack a CPU still stands on (#609): StackOwnership.tla states the rule
-kernel/kernel/process.tkb	scheduled_process_start	ladder	1	-	#652	a start on a stack another CPU owns (#609): StackOwnership.tla states the rule
+kernel/kernel/process.tkb	scheduled_process_start_stop	ladder	1	-	#652	a start on a stack another CPU owns (#609): StackOwnership.tla states the rule
 kernel/kernel/process.tkb	kernel_process_root_authorities_check	frame	1	-	#1017	the root authorities disagree with TTBR0 at EL0 return: checked at the frame, the saved frame is the report
 kernel/kernel/process.tkb	kernel_process_current_required	unmodelled	1	-	#1321	the caller holds a witness or a fixture's script that a process runs here, and the CPU runs none
 kernel/kernel/process.tkb	kernel_process_stack_switch_claim	frame	4	-	#1017	the physical stack handoff called from assembly (through kernel_process_stack_switch_complete, split by level in #992): CPU index, outgoing owner, current_live, incoming state disagree

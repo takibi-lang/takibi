@@ -4683,13 +4683,13 @@ fn scheduled_process_start_check(
 // The same for a process this CPU itself stands on: a block that would miss
 // restarts the very process that just blocked, in place.
 fn scheduled_process_restart_check(
-        guard: borrow ProcessRunGuard[lock],
+        cpu: CpuHere,
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Ready])
         -> ScheduledProcessStartCheck[process] {
     let stack_owner: usize =
         scheduled_process_record_owned(owner).stack_owner_cpu;
-    if (stack_owner != PROCESS_STACK_UNOWNED && stack_owner != cpu_id()) {
+    if (stack_owner != PROCESS_STACK_UNOWNED && stack_owner != cpu_here_index(cpu)) {
         return ScheduledProcessStartCheck::Standing(state);
     }
     scheduled_process_state_drop(state);
@@ -4697,32 +4697,26 @@ fn scheduled_process_restart_check(
         scheduled_process_startable_state(owner));
 }
 
-fn scheduled_process_start(
+private inline fn scheduled_process_start_prepare(
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Startable])
-        -> ScheduledProcessState[process, ProcessState::Running] {
+        -> usize {
     scheduled_process_state_drop(state);
     if (KERNEL_STALL_PROBES != 0 && stall_probe_watching()) {
         stall_probe_event(scheduled_process_pid_of_slot(
             process_slot_of(owner.pool_index)), STALL_PROBE_START);
     }
-    // GitHub issue #609: StackOwnership.tla's StartsOnFreeStack, checked
-    // where every start passes. A process starts on a stack no core owns,
-    // or on this core's own (a block that would miss restarts in place).
-    // #609's direct start of a woken parent broke this silently: the fault
-    // surfaced later, far away, as two CPUs' oopses on one slot. No log
-    // line: the timer's schedule reaches here from interrupt context.
-    let stack_owner: usize =
-        scheduled_process_record_owned(owner).stack_owner_cpu;
-    if (stack_owner != PROCESS_STACK_UNOWNED && stack_owner != cpu_id()) {
-        kernel_activity_set(KernelActivity::StartOnOwnedStack);
-        kernel_invariant_stop();
-    }
+    return scheduled_process_record_owned(owner).stack_owner_cpu;
+}
+
+private inline fn scheduled_process_start_publish(
+        owner: borrow ScheduledProcessOwner[process], core: usize)
+        -> ScheduledProcessState[process, ProcessState::Running] {
     // GitHub issue #579: this is the one place a CPU takes a Ready process
     // for itself -- every scheduling path reaches Running through here, and
     // every caller holds the process-run lock -- so it is where "this core
     // has run something" is recorded.
-    let cpu_bit: usize = 1 << cpu_id();
+    let cpu_bit: usize = 1 << core;
     let mut ran_seen: usize = atomic_word_load(&kernel_process_cpus_that_ran);
     while ((ran_seen & cpu_bit) == 0) {
         match atomic_word_compare_swap(&kernel_process_cpus_that_ran, ran_seen,
@@ -4736,6 +4730,41 @@ fn scheduled_process_start(
         ScheduledProcessState[process, ProcessState::Running] =
         { owner.pool_index };
     return running;
+}
+
+private fn scheduled_process_start_stop() !{noreturn} {
+    kernel_activity_set(KernelActivity::StartOnOwnedStack);
+    kernel_invariant_stop();
+}
+
+private fn scheduled_process_start_on(
+        owner: borrow ScheduledProcessOwner[process],
+        state: sink ScheduledProcessState[process, ProcessState::Startable],
+        cpu: CpuHere) -> ScheduledProcessState[process, ProcessState::Running] borrows(cpu) {
+    let stack_owner: usize = scheduled_process_start_prepare(owner, state);
+    let core = cpu_here_index(cpu);
+    // GitHub issue #609: StackOwnership.tla's StartsOnFreeStack, checked
+    // where every start passes. A process starts on a stack no core owns,
+    // or on this core's own (a block that would miss restarts in place).
+    // #609's direct start of a woken parent broke this silently: the fault
+    // surfaced later, far away, as two CPUs' oopses on one slot. No log
+    // line: the timer's schedule reaches here from interrupt context.
+    if (stack_owner != PROCESS_STACK_UNOWNED && stack_owner != core) {
+        scheduled_process_start_stop();
+    }
+    return scheduled_process_start_publish(owner, core);
+}
+
+// Boot fixtures already hold the run lock. Use the same CPU witness as
+// ordinary starts while exercising the fixture's state transitions.
+fn scheduled_process_probe_start(
+        guard: borrow ProcessRunGuard[lock],
+        owner: borrow ScheduledProcessOwner[process],
+        state: sink ScheduledProcessState[process, ProcessState::Startable])
+        -> ScheduledProcessState[process, ProcessState::Running] {
+    preempt_off (cpu) {
+        return scheduled_process_start_on(owner, state, cpu);
+    }
 }
 
 fn scheduled_process_yield(
@@ -5028,7 +5057,7 @@ fn scheduled_process_probe_root_acquire() -> ScheduledProcessRunningTakeResult {
         }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let running = scheduled_process_start(owner, ready);
+            let running = scheduled_process_probe_start(guard, owner, ready);
             process_run_unlock(guard);
             address_space_release_root(scheduled_process_address_space_root_owned(owner));
             return ScheduledProcessRunningTakeResult::Running((owner, running));
@@ -5152,7 +5181,7 @@ private fn scheduled_process_probe_cycle_locked(
         ScheduledProcessReadyTakeResult::Missing => { return false; }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let running = scheduled_process_start(owner, ready);
+            let running = scheduled_process_probe_start(guard, owner, ready);
             let ready_again = scheduled_process_yield(owner, running);
             scheduled_process_release(owner, ready_again);
         }
@@ -5161,7 +5190,7 @@ private fn scheduled_process_probe_cycle_locked(
         ScheduledProcessReadyTakeResult::Missing => { return false; }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let running = scheduled_process_start(owner, ready);
+            let running = scheduled_process_probe_start(guard, owner, ready);
             let exited = scheduled_process_exit(owner, running);
             scheduled_process_release(owner, exited);
         }
@@ -6781,21 +6810,16 @@ fn kernel_process_trace_report() {
 must_use variant ProcessUartProgressResult { Invalid; Recorded; }
 
 fn kernel_process_start_handle(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                               handle: ProcessHandle) -> bool {
+                               handle: ProcessHandle, cpu: CpuHere) -> bool {
     match scheduled_process_ready_take(guard, handle) {
         ScheduledProcessReadyTakeResult::Missing => { return false; }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let running = scheduled_process_start(owner, ready);
-            let core: usize = cpu_id();
-            if (core >= KERNEL_MAX_CORES) {
-                let back = scheduled_process_yield(owner, running);
-                scheduled_process_release(owner, back);
-                return false;
-            }
-            scheduled_process_record_live_locked(guard, handle).stack_owner_cpu = core;
-            preempt_off (cpu) { execution_stack_set_handle(guard, cpu, handle); }
-            preempt_off (cpu) { execution_stack_set_live(guard, cpu, true); }
+            let running = scheduled_process_start_on(owner, ready, cpu);
+            scheduled_process_record_live_locked(guard, handle).stack_owner_cpu =
+                cpu_here_index(cpu);
+            execution_stack_set_handle(guard, cpu, handle);
+            execution_stack_set_live(guard, cpu, true);
             scheduled_process_release(owner, running);
             return true;
         }
@@ -6862,9 +6886,12 @@ fn kernel_process_execution_reset() !{changes_witness_ProcessCurrent, changes_wi
             let mut root: ProcessHandle =
                 scheduled_pooled_process_handle(pooled);
             let start_guard = process_run_lock();
-            preempt_off (cpu) { execution_current_set_handle(start_guard, cpu, root); }
-            let started: bool = kernel_process_start_handle(start_guard, root);
-            preempt_off (cpu) { execution_current_set_live(start_guard, cpu, started); }
+            let mut started: bool = false;
+            preempt_off (cpu) {
+                execution_current_set_handle(start_guard, cpu, root);
+                started = kernel_process_start_handle(start_guard, root, cpu);
+                execution_current_set_live(start_guard, cpu, started);
+            }
             let root_saved_sp: usize =
                 scheduled_process_record_live_locked(start_guard, root).saved_sp;
             process_run_unlock(start_guard);
@@ -7757,8 +7784,8 @@ fn kernel_process_schedule(current: borrow FrameRef[process, level]) -> FrameSwi
                 }
                 ScheduledProcessReadyTakeResult::Ready(resources) => {
                     let (owner, ready) = resources;
-                    let running = scheduled_process_start(owner, ready);
                     preempt_off (cpu) {
+                        let running = scheduled_process_start_on(owner, ready, cpu);
                         let claim = kernel_process_claim_begin(
                             cpu, scheduled_process_record_owned(owner).pid);
                         process_run_unlock(guard);
@@ -8057,10 +8084,6 @@ fn kernel_process_secondary_start() -> ProcessSecondaryStart {
                         }
                         ScheduledProcessReadyTakeResult::Ready(resources) => {
                             let (owner, ready) = resources;
-                            let running = scheduled_process_start(owner, ready);
-                            if (first_start) {
-                                atomic_word_store(&scheduled_process_peer_dispatch_enabled, 1);
-                            }
                             // GitHub issue #874: name the claim before the
                             // unlock, for a world stop in the window. One
                             // region, so the clear names the CPU the set did
@@ -8069,6 +8092,10 @@ fn kernel_process_secondary_start() -> ProcessSecondaryStart {
                             // ends at the resume (#1323).
                             let span = preempt_span_begin();
                             preempt_off (cpu) {
+                                let running = scheduled_process_start_on(owner, ready, cpu);
+                                if (first_start) {
+                                    atomic_word_store(&scheduled_process_peer_dispatch_enabled, 1);
+                                }
                                 kernel_process_claim[cpu].pid =
                                     scheduled_process_record_owned(owner).pid;
                                 kernel_activity_leave(activity_before);
@@ -8185,7 +8212,7 @@ private fn kernel_process_schedule_reserved(
                 match process_image_commit_activation(owner, running, prepared) {
                     AddressSpaceActivationCommitResult::Invalid => {
                         process_resume_discard(admitted);
-                        if (kernel_process_start_handle(guard, from)) {}
+                        if (kernel_process_start_handle(guard, from, execution_cpu)) {}
                         let ready = scheduled_process_yield(owner, running);
                         scheduled_process_release(owner, ready);
                         process_run_unlock(guard);
@@ -9732,8 +9759,8 @@ private fn kernel_process_block_current(current: borrow FrameRef[process, level]
                 }
                 ScheduledProcessReadyTakeResult::Ready(resources) => {
                     let (owner, ready) = resources;
-                    let running = scheduled_process_start(owner, ready);
                     preempt_off (cpu) {
+                        let running = scheduled_process_start_on(owner, ready, cpu);
                         let claim = kernel_process_claim_begin(
                             cpu, scheduled_process_record_owned(owner).pid);
                         process_run_unlock(guard);
@@ -9863,10 +9890,10 @@ private fn kernel_process_block_reserved(
                                 let (from_owner, blocked) = resources;
                                 let ready = scheduled_process_wake(guard, from_owner, blocked);
                                 match scheduled_process_restart_check(
-                                        guard, from_owner, ready) {
+                                        execution_cpu, from_owner, ready) {
                                     ScheduledProcessStartCheck::Startable(startable) => {
-                                        let from_running = scheduled_process_start(
-                                            from_owner, startable);
+                                        let from_running = scheduled_process_start_on(
+                                            from_owner, startable, execution_cpu);
                                         scheduled_process_release(
                                             from_owner, from_running);
                                     }
@@ -12586,7 +12613,7 @@ private fn kernel_process_exit_waiter_probe(parent: ProcessHandle) -> bool {
         ScheduledProcessReadyTakeResult::Missing => {}
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let running = scheduled_process_start(owner, ready);
+            let running = scheduled_process_probe_start(guard, owner, ready);
             let blocked = scheduled_process_block(
                 guard, owner, running, ProcessWaitReason::ChildExit);
             scheduled_process_release(owner, blocked);
@@ -12677,26 +12704,25 @@ private fn kernel_process_owned_ready_unselectable_probe(
 }
 
 private fn kernel_process_scheduler_probe_stack_arrive() -> bool {
-    let core: usize = cpu_id();
-    let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
-        ProcessCurrentRead::Idle => { return false; }
-    };
-    if (core >= KERNEL_MAX_CORES) {
-        return false;
-    }
     let guard = process_run_lock();
-    let mut incoming: ProcessHandle = current_task;
-    let valid: bool = scheduled_process_handle_matches(incoming) &&
-        scheduled_process_state_of_locked(guard, incoming) == ProcessSlotState::Running &&
-        scheduled_process_record_live_locked(guard, incoming).stack_owner_cpu ==
-            PROCESS_STACK_UNOWNED;
-    if (valid) {
-        scheduled_process_record_live_locked(guard, incoming).stack_owner_cpu = core;
-        preempt_off (cpu) { execution_stack_set_handle(guard, cpu, incoming); }
-        preempt_off (cpu) { execution_stack_set_live(guard, cpu, true); }
+    let mut arrived: bool = false;
+    preempt_off (cpu) {
+        if (execution_state[cpu].current_live) {
+            let mut incoming: ProcessHandle = execution_state[cpu].current_handle;
+            arrived = scheduled_process_handle_matches(incoming) &&
+                scheduled_process_state_of_locked(guard, incoming) == ProcessSlotState::Running &&
+                scheduled_process_record_live_locked(guard, incoming).stack_owner_cpu ==
+                    PROCESS_STACK_UNOWNED;
+            if (arrived) {
+                scheduled_process_record_live_locked(guard, incoming).stack_owner_cpu =
+                    cpu_here_index(cpu);
+                execution_stack_set_handle(guard, cpu, incoming);
+                execution_stack_set_live(guard, cpu, true);
+            }
+        }
     }
     process_run_unlock(guard);
-    return valid;
+    return arrived;
 }
 
 // The boot thread is PID 0, distinct from an absent current. Exercise the
@@ -12998,7 +13024,7 @@ private fn kernel_process_exit_continuation_probe(parent: ProcessHandle) -> bool
         }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let running = scheduled_process_start(owner, ready);
+            let running = scheduled_process_probe_start(guard, owner, ready);
             let exited = scheduled_process_exit(owner, running);
             scheduled_process_release(owner, exited);
         }
@@ -13034,7 +13060,7 @@ private fn kernel_process_exit_continuation_probe(parent: ProcessHandle) -> bool
         }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let running = scheduled_process_start(owner, ready);
+            let running = scheduled_process_probe_start(guard, owner, ready);
             process_run_unlock(guard);
             // The frame address the probe's exit resumed, 0 for none.
             let span = preempt_span_begin();
@@ -13076,7 +13102,7 @@ private fn kernel_process_exit_continuation_probe(parent: ProcessHandle) -> bool
                 ScheduledProcessReadyTakeResult::Missing => {}
                 ScheduledProcessReadyTakeResult::Ready(taken) => {
                     let (next_owner, next_ready) = taken;
-                    let next_running = scheduled_process_start(next_owner, next_ready);
+                    let next_running = scheduled_process_probe_start(select_guard, next_owner, next_ready);
                     scheduled_process_release(next_owner, next_running);
                     selectable = true;
                 }
@@ -13983,7 +14009,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
     // The exit tail of #1323: the record is Exited while current still names
     // it, then current is the successor while this CPU stands on the child's
     // stack. Handed to the resume or the idle entry.
-    let span = preempt_span_begin();
+    let span = preempt_span_begin_for_start();
     // GitHub issue #209: a child exit used to close the scheduling gate
     // here (kernel_process_scheduler_disable()), a leftover of the
     // two-process model where "a child exited" really did mean "nothing
@@ -14002,13 +14028,13 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
     // `&`), where a child exit must not stop the survivors from running.
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
-            let mut __running_result: ExitSwitch = ExitSwitch::Idle(span);
+            let mut __running_result: ExitSwitch = ExitSwitch::Idle(preempt_span_for_resume(span));
             process_current_end(current_authority);
             return __running_result;
         }
     };
     if (scheduled_process_record_current(current_authority).has_parent == false &&
-        scheduled_process_record_current(current_authority).orphaned == false) { { let mut __running_result: ExitSwitch = ExitSwitch::Idle(span); process_current_end(current_authority); return __running_result; } }
+        scheduled_process_record_current(current_authority).orphaned == false) { { let mut __running_result: ExitSwitch = ExitSwitch::Idle(preempt_span_for_resume(span)); process_current_end(current_authority); return __running_result; } }
     let mut child: ProcessHandle = process_current_handle(current_authority);
     let mut parent: ProcessHandle =
         scheduled_process_record_current(current_authority).parent;
@@ -14113,7 +14139,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
         ScheduledProcessRunningTakeResult::Missing => {
             process_current_end(current_authority);
             process_run_unlock(exit_guard);
-            { let mut __running_result: ExitSwitch = ExitSwitch::Idle(span); return __running_result; }
+            { let mut __running_result: ExitSwitch = ExitSwitch::Idle(preempt_span_for_resume(span)); return __running_result; }
         }
         ScheduledProcessRunningTakeResult::Running(resources) => {
             let (owner, running) = resources;
@@ -14151,7 +14177,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                         // (kernel_process_stack_idle_blocked), and starting
                         // it here ran it on a stack two CPUs used at once.
                         if (kernel_process_cpu_allows_slot(exit_guard,
-                                cpu_id(), process_slot_of(parent.pool_index))) {
+                                cpu_here_index(preempt_span_start_cpu(span)), process_slot_of(parent.pool_index))) {
                             match scheduled_process_start_check(
                                     exit_guard, parent_owner, ready) {
                                 ScheduledProcessStartCheck::Startable(startable) => {
@@ -14159,12 +14185,12 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                                         scheduled_process_record_owned(
                                             parent_owner));
                                     let parent_running =
-                                        scheduled_process_start(
-                                            parent_owner, startable);
+                                        scheduled_process_start_on(
+                                            parent_owner, startable, preempt_span_start_cpu(span));
                                     process_run_unlock(exit_guard);
                                     { let mut __running_result: ExitSwitch = kernel_process_exit_reserved(
                                         child, parent, parent_owner,
-                                        parent_running, true, false, span); return __running_result; }
+                                        parent_running, true, false, preempt_span_for_resume(span)); return __running_result; }
                                 }
                                 ScheduledProcessStartCheck::Standing(standing) => {
                                     kernel_process_leave_parent_ready(
@@ -14180,7 +14206,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
             }
             let mut idle_before_drain: bool = false;
             if (parent_linked && kernel_process_cpu_allows_slot(exit_guard,
-                    cpu_id(), process_slot_of(parent.pool_index))) {
+                    cpu_here_index(preempt_span_start_cpu(span)), process_slot_of(parent.pool_index))) {
                 match scheduled_process_ready_take(exit_guard, parent) {
                     ScheduledProcessReadyTakeResult::Missing => {}
                     ScheduledProcessReadyTakeResult::Ready(parent_resources) => {
@@ -14191,11 +14217,11 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                             idle_before_drain = true;
                         } else {
                             let parent_running =
-                                scheduled_process_start(parent_owner, parent_ready);
+                                scheduled_process_start_on(parent_owner, parent_ready, preempt_span_start_cpu(span));
                             process_run_unlock(exit_guard);
                             { let mut __running_result: ExitSwitch = kernel_process_exit_reserved(
                                 child, parent, parent_owner, parent_running, false,
-                                auto_reap, span); return __running_result; }
+                                auto_reap, preempt_span_for_resume(span)); return __running_result; }
                         }
                     }
                 }
@@ -14203,7 +14229,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
             // Leave the exiting stack and finish any deferred reap on the
             // idle stack before selecting a drain continuation.
             if (idle_before_drain == false) {
-                match kernel_process_next_ready(exit_guard, child, cpu_id()) {
+                match kernel_process_next_ready(exit_guard, child, cpu_here_index(preempt_span_start_cpu(span))) {
                     ProcessNextReadyResult::Missing => {}
                     ProcessNextReadyResult::Next(successor) => {
                         match scheduled_process_ready_take(exit_guard, successor) {
@@ -14214,12 +14240,12 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                                         ProcessWaitReason::Ext2ReaderDrain) {
                                     scheduled_process_release(successor_owner, successor_ready);
                                 } else {
-                                    let successor_running = scheduled_process_start(
-                                        successor_owner, successor_ready);
+                                    let successor_running = scheduled_process_start_on(
+                                        successor_owner, successor_ready, preempt_span_start_cpu(span));
                                     process_run_unlock(exit_guard);
                                     { let mut __running_result: ExitSwitch = kernel_process_exit_reserved(
                                         child, parent, successor_owner,
-                                        successor_running, false, auto_reap, span); return __running_result; }
+                                        successor_running, false, auto_reap, preempt_span_for_resume(span)); return __running_result; }
                                 }
                             }
                         }
@@ -14255,7 +14281,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
         execution_state[execution_cpu].reschedule_pending = false;
     }
     process_run_unlock(exit_guard);
-    { let mut __running_result: ExitSwitch = ExitSwitch::Idle(span); return __running_result; }
+    { let mut __running_result: ExitSwitch = ExitSwitch::Idle(preempt_span_for_resume(span)); return __running_result; }
 
 }
 

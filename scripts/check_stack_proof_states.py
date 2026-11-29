@@ -3,7 +3,7 @@
 
 GitHub issue #614. StackOwnership.tla's StartsOnFreeStack says a process is
 started, or reaped, only while no other core stands on its kernel stack. The
-type checker enforces half of that: `scheduled_process_start` takes a
+type checker enforces half of that: `scheduled_process_start_on` takes a
 `ProcessState::Startable` token and `scheduled_process_reap_remove` a
 `ProcessState::Reapable` one, and a Ready or Exited token is rejected as a
 static value mismatch. It cannot enforce the other half: the tokens are made
@@ -54,7 +54,7 @@ STARTABLE_MINTS = {"scheduled_process_ready_take",
                    "scheduled_process_restart_check"}
 REAPABLE_MINTS = {"scheduled_process_exited_take"}
 CONSUMERS = {
-    "scheduled_process_start": "Startable",
+    "scheduled_process_start_on": "Startable",
     "scheduled_process_reap_remove": "Reapable",
 }
 CONSTRUCTORS = {"scheduled_process_startable_state": STARTABLE_MINTS,
@@ -80,6 +80,7 @@ FRAME_USIZE_SEAMS = {
     "kernel_syscall_clone_parent_return",
     "kernel_process_stack_switch_complete", "platform_irq_dispatch",
     "platform_el0_irq_dispatch", "kernel_syscall_dispatch",
+    "kernel_el0_fault_dispatch",  # Assembly entry; reconstructs FrameRef before use.
     # el0_irq_entry's after_switch, which hands frame_sp straight to
     # kernel_process_stack_switch_complete (GitHub issue #846).
     "kernel_irq_return_complete",

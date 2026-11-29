@@ -44,8 +44,7 @@ CALL = re.compile(r"\bcpu_id\s*\(\s*\)")
 
 # file -> (count, kind, reason): the calls of a file outside REVIEWED_SITES.
 LISTED = {
-    "kernel/kernel/cpu_authority.tkb": (3, MINT, "normal region entry and availability, plus the approved exception-only unscoped constructor (#1159, #638)"),
-    "kernel/kernel/process.tkb": (3, FLIP, "remaining raw callers after typed ExecutionState selection removed execution_cpu_index (#638)"),
+    "kernel/kernel/cpu_authority.tkb": (4, MINT, "normal region entry and availability, plus the approved exception-only unscoped constructor (#1159, #638)"),
 }
 
 # "file::function" -> (count, reason): calls read before the flip that hold
@@ -70,8 +69,6 @@ REVIEWED_SITES = {
     "kernel/kernel/process.tkb::kernel_process_scheduler_probe_stack_depart": (1, "#638: the probe compares and clears the parked stack owner inside preempt_off and under the process-run guard; its return reports the completed check"),
     "kernel/kernel/process.tkb::kernel_process_current_cpu_allows": (1, "#638: the run guard protects the CPU and affinity snapshot; the sole reschedule wrapper runs inside the outer preempt_off of the frame-less SVC path, which also covers the CPU-local reschedule request after unlocking"),
     "kernel/kernel/process.tkb::kernel_process_stack_owner_probe": (1, "#638: its local IRQ-masking run guard covers the CPU-role sample, the temporary synthetic stack owner and its restoration; only the probe verdict leaves the hold"),
-    "kernel/kernel/process.tkb::scheduled_process_restart_check": (1, "#638: its sole caller is the reserved-block rollback, inside preempt_off and the IRQ-masking run guard through the stack check and immediate restart on this CPU"),
-    "kernel/kernel/process.tkb::kernel_process_start_handle": (1, "#638: both direct callers retain the real IRQ-masking run guard through stack-owner and local execution-slot publication; the reserved-schedule rollback also retains its outer preempt_off region"),
     "kernel/kernel/process.tkb::kernel_process_el1_preempt_scenario": (3, "#638: the three reads observe the starting CPU, the first resume before the affinity change, and the second resume on the requested target. The saved observation is used for comparison, and the affinity update uses the separately validated target argument"),
     "kernel/kernel/process.tkb::kernel_process_secondary_start": (3, "#638: the sole caller runs on the architectural per-CPU idle stack. The first sample runs with ordinary IRQs enabled and only tests the active-core prefix; idle has no current task for the EL1 timer to switch, and non-timer IRQs return the interrupted frame. The first-start and affinity checks take fresh samples under the IRQ-masking run guard"),
     "kernel/kernel/process.tkb::kernel_crash_trace_cpu": (1, "#638: the sole trace writer masks ordinary IRQs before sampling; the bounded sample selects its per-CPU cursor and record segment, and all cursor and record stores finish before the matching restore. This review covers CPU placement during that writer interval"),
@@ -131,7 +128,6 @@ REVIEWED_SITES = {
     "kernel/kernel/workload_evidence.tkb::workload_profile_transition_masked": (1, "#638 stage 9: read after its own irq_save and used before the restore, so no tick switches the task in between"),
     "kernel/kernel/process.tkb::kernel_process_affinity_set": (1, "#638 stage 9: read while the process-run lock is held (an IRQ-masking Mutex guard), so no tick switches the task before the answer is used under that lock; the new mask is stored in the same hold, so a move after it can only resume the task on a CPU the new mask allows, where leaving again is a harmless reschedule"),
     "kernel/kernel/process.tkb::kernel_process_block_current": (1, "#638 stage 9: read while the process-run lock is held (an IRQ-masking Mutex guard), so no tick switches the task before the answer is used under that lock, inside the block tail's PreemptOff span (#1323)"),
-    "kernel/kernel/process.tkb::kernel_process_child_exit": (3, "#638 stage 9: read while the process-run lock is held (an IRQ-masking Mutex guard), so no tick switches the task before the answer is used under that lock (exit_guard), inside the exit tail's span (#1323)"),
     "kernel/kernel/process.tkb::kernel_process_clone_unselectable_locked": (1, "#638 stage 9: read while the process-run lock is held (an IRQ-masking Mutex guard), so no tick switches the task before the answer is used under that lock"),
     "kernel/kernel/process.tkb::kernel_process_schedule": (1, "#638 stage 9: read while the process-run lock is held (an IRQ-masking Mutex guard), so no tick switches the task before the answer is used under that lock, inside the switch tail's PreemptOff span (#1323)"),
     "kernel/kernel/process.tkb::kernel_process_tick_leave_excluded": (1, "#638 stage 9: an !{interrupt} root, read under the run lock in the tick"),

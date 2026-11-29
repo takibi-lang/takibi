@@ -43,11 +43,11 @@ def main() -> int:
         "start takes a Ready token again",
         replace_once(
             source,
-            "        state: sink ScheduledProcessState[process, ProcessState::Startable])\n"
-            "        -> ScheduledProcessState[process, ProcessState::Running] {",
-            "        state: sink ScheduledProcessState[process, ProcessState::Ready])\n"
-            "        -> ScheduledProcessState[process, ProcessState::Running] {"),
-        "scheduled_process_start must take a ProcessState::Startable")
+            "        state: sink ScheduledProcessState[process, ProcessState::Startable],\n"
+            "        cpu: CpuHere) -> ScheduledProcessState[process, ProcessState::Running] borrows(cpu) {",
+            "        state: sink ScheduledProcessState[process, ProcessState::Ready],\n"
+            "        cpu: CpuHere) -> ScheduledProcessState[process, ProcessState::Running] borrows(cpu) {"),
+        "scheduled_process_start_on must take a ProcessState::Startable")
     failures += case(
         "reap_remove takes an Exited token again",
         replace_once(

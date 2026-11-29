@@ -155,7 +155,7 @@ private fn schedule_probe_claim(guard: borrow ProcessRunGuard[lock], handle: Pro
                     schedule_probe_duplicates_address(), 1);
             }
             let (owner, ready) = resources;
-            let running = scheduled_process_start(owner, ready);
+            let running = scheduled_process_probe_start(guard, owner, ready);
             let back = scheduled_process_yield(owner, running);
             scheduled_process_release(owner, back);
             atomic_word_store(schedule_probe_held_address(), 0);
