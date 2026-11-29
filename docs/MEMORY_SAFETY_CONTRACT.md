@@ -387,6 +387,14 @@ reap after ending the loan. These exercise transitive invalidation in
 one compiler-checked execution context. A different CPU's software
 walker is outside that lexical check.
 
+Whole-table fixture resets use a separate path. The compiler caller
+policy restricts table initialization to the PID wrap, process-table
+and scheduler contention probes. Clear is limited to the boot workload
+execution reset and scheduler probe. Clear selects the boot root
+before retiring nonzero backing records. These rules restrict the
+direct entries; quiescence still comes from the boot workload
+sequencing.
+
 The root-only user span walker is private. The compiler checks its
 resolved callers against the two live-process range constructors and
 five boot probe helpers. Ordinary callers use the typed range constructors
