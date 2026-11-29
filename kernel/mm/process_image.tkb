@@ -2291,11 +2291,20 @@ fn process_image_handle_current_data_abort(
     return address_space_resolve_current_cow(current, target, index);
 }
 
+// The signal-frame writer requests translation growth with a known
+// syndrome while interrupts are masked.
+inline fn process_image_handle_current_translation_abort(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        esr: usize, fault_address: usize) -> bool !{unsafe} {
+    return process_image_handle_translation_abort(
+        kernel_process_current_root(current), esr, fault_address);
+}
+
 // Explicit-root handling for boot probes and the shared translation-fault
 // path. Stack growth maps the gap through the fault address, leaving the
 // guard page below the reservation unmapped.
-fn process_image_handle_translation_abort(target: AddressSpaceRoot, esr: usize,
-                                   fault_address: usize) -> bool {
+private fn process_image_handle_translation_abort(target: AddressSpaceRoot, esr: usize,
+                                                  fault_address: usize) -> bool {
     // GitHub issue #516: refuse the fault when no target is chosen, rather
     // than resolving it against root 0. kernel/kernel/process.tkb's reaper
     // comment is what this is: a reaper that returned to EL0 with the COW
