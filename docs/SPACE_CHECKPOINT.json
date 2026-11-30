@@ -2,7 +2,7 @@
   "date": "2026-11-30",
   "event": "milestone",
   "decision": "measured",
-  "source_sha256": "9bf6fd6c3baa7467fead8acc6dcc263b27a9f020cc39d9f166a730a3471130d6",
+  "source_sha256": "84c552d2e1f8fcde1cea320549ed8ca2c58eff01cae82c8e73b50b6c0244f8e1",
   "workload": "Matched normal QEMU and RPi5 links versus 56afa42c8; maintained four-vCPU QEMU main boot, 24 concurrent stack layout and cache reuse, adjusted page-baseline recovery, and PTY shutdown.",
   "evidence": [
     "docs/MEMORY_SAFETY_CONTRACT.md",
