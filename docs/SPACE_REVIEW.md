@@ -116,3 +116,14 @@ Against fc0213760, standard links show 704 additional QEMU text bytes and
 EL0 fixture, so the whole-image difference does not measure the cost of
 the syscall alone. Data, BSS, all data and BSS symbol sizes, and both
 usable RAM starts are unchanged (QEMU 0x40228000, RPi5 0x7e0000).
+
+Against the guarded-stack and ext2-containment links at e470be5e8,
+the shared open-file status change adds 688 bytes to the QEMU
+llvm-size text total and removes 2,544 bytes from the RPi5 total.
+The RPi5 read-only data includes the changed compressed EL0 fixture.
+The RPi5 .bss section starts 4 KiB earlier and extends to the same
+stack boundary with the same data and BSS symbol sizes. Both usable
+RAM starts stay at 0x40230000 and 0x7e8000. SharedObject stays at
+112 bytes on both targets. This comparison measures the two normal
+links and the object layout. The added ash probe changes the executed
+descriptor workload, whose occupancy was not measured in this comparison.
