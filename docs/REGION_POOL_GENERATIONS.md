@@ -93,3 +93,21 @@ bytes at both endpoints: 24872 combined. The earlier nine-pool baseline was
 24808, so that reservation boundary increases by 64 bytes, despite the
 smaller FD payload. This sample excludes the fixed kernel image and all
 other allocations, and is not a peak measurement.
+
+### TCP poll readiness
+
+The poll path snapshots the transport address and generation under one
+shared-object pin. The TCP pool checks both words before examining the
+connection's current readiness. The boot pool probe frees a connection,
+allocates its address to another connection with a pending peer FIN, and
+checks that only the new generation reports pending input. Poll still
+takes no connection mutex. The following read checks actual availability
+under its connection owner.
+
+Measured against d6c31664e in the standard production links, the
+llvm-size text total drops from 906324 to 906268 bytes on QEMU and
+from 4302716 to 4302644 bytes on RPi5. Data and BSS stay at
+4640 and 1310720 bytes on QEMU and 5616 and 1830912 bytes on RPi5.
+Usable RAM starts at 0x40220000 and 0x7e0000, respectively, before
+and after. The change adds no allocated storage and retains the same
+pool layout. These are linked-image observations.

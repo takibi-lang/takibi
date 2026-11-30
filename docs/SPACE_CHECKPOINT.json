@@ -2,13 +2,11 @@
   "date": "2026-11-30",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "8ca35ca811def81ed4d4d6616eb1ffd940f8cc21c46b8f45fb5fb5283c57d1ad",
-  "workload": "Production links with the stack-arrival CPU witness, single root backing snapshots, and an atomic first try for the ext2 position mutex.",
+  "source_sha256": "99223f9d0512382b0efda1fb050837bddbc128f625f60a59251bb2615857d268",
+  "workload": "Standard QEMU and RPi5 production links with a generation-checked TCP poll hint and the existing connection pool reuse probe.",
   "evidence": [
-    "docs/STACK_ARRIVAL_CPU_SPACE.md",
-    "docs/MEMORY_SAFETY_CONTRACT.md",
-    "docs/EXT2_POSITION_RETIREMENT_MEASUREMENTS.md"
+    "docs/REGION_POOL_GENERATIONS.md"
   ],
-  "assessment": "Text and read-only data shrink by 24 bytes on QEMU and 32 bytes on RPi5. Data, BSS, usable RAM starts, and allocation workload are unchanged.",
-  "next_trigger": "Repeat if the stack layout, backing representation, position acquisition storage, or allocation workload changes."
+  "assessment": "The llvm-size text total shrinks by 56 bytes on QEMU and 72 bytes on RPi5. Data, BSS, usable RAM starts, connection layout and allocation behavior are unchanged.",
+  "next_trigger": "Repeat after changing the connection payload, the retained receive-buffer representation, or the pool allocation workload."
 }
