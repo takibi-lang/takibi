@@ -1468,6 +1468,26 @@ fn ext2_release_failure_check(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
     return guarded_ref(guard, ext2_fixture_state.release_fenced) >= EXT2_RELEASE_OPS;
 }
 
+// The fixture delta counts timeouts during the phase interval. The last
+// retained record is device-wide and its words are read independently.
+private fn ext2_log_virtio_timeout_snapshot(timeouts: usize) {
+    if (timeouts == 0) { return; }
+    let mut shot: VirtioBlkTimeoutSnapshot = virtio_blk_timeout_last_snapshot();
+    kernel_boot_log("ext2 io failure: virtio global-last avail=");
+    uart_put_udec(shot.avail);
+    kernel_boot_log(" used=");
+    uart_put_udec(shot.used);
+    kernel_boot_log(" seen=");
+    uart_put_udec(shot.seen);
+    kernel_boot_log(" status=");
+    uart_put_udec(shot.status);
+    kernel_boot_log(" isr=");
+    uart_put_udec(shot.interrupt);
+    kernel_boot_log(" used-at-reset=");
+    uart_put_udec(shot.used_at_reset);
+    kernel_boot_log("\n");
+}
+
 fn kernel_ext2_fixture_run(mount: Ext2Mount, phase: borrow TestDriverPhase[driver])
         !{logs, unsafe} {
     // This mount is the root filesystem every process runs
@@ -1617,6 +1637,7 @@ fn kernel_ext2_fixture_run(mount: Ext2Mount, phase: borrow TestDriverPhase[drive
             kernel_boot_log(" usb_timeouts=");
             uart_put_udec(usb_timeouts);
             kernel_boot_log("; halting\n");
+            ext2_log_virtio_timeout_snapshot(virtio_timeouts);
             while (true) { }
             return;
         }

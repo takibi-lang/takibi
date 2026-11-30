@@ -2,13 +2,13 @@
   "date": "2026-11-30",
   "event": "milestone",
   "decision": "measured",
-  "source_sha256": "cc541523699f4b33f465c37a8e55e00201b24618d68d725dec7e2146e69fd6fb",
-  "workload": "Exact joint normal QEMU and RPi5 links with guarded process stacks and ext2 fixture containment, against the matched stack-only links and published 56afa42c8. Reuse the stack-only dcdf1b702 four-vCPU QEMU occupancy and adjusted baseline evidence for the unchanged successful workload.",
+  "source_sha256": "f1ac6f43cc22a3f3baa60f67ddd26a61878e7d6b44f5fa3aaf5152c497e15358",
+  "workload": "Exact joint normal QEMU and RPi5 links with guarded process stacks and ext2 fixture containment, against the matched stack-only links and published 56afa42c8. Reuse the stack-only dcdf1b702 four-vCPU QEMU occupancy and adjusted baseline evidence for the unchanged successful workload. Measure the failure-only virtio timeout diagnostic against the exact joint links.",
   "evidence": [
     "docs/MEMORY_SAFETY_CONTRACT.md",
     "docs/SPACE_REVIEW.md",
     "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "Against 56afa42c8 joint text and read-only data rise 3680/3704 bytes on QEMU/RPi5, initialized data rise 8 bytes and usable RAM starts advance 32 KiB on each. Ext2 containment contributes 720/688 read-only bytes over stack-only links with identical writable sizes and arena placement. Previously measured stack occupancy was 261584 managed and 2047 live pages at the allocator sample, with adjusted baseline recovery.",
+  "assessment": "Against 56afa42c8 joint text and read-only data rise 3680/3704 bytes on QEMU/RPi5, initialized data rise 8 bytes and usable RAM starts advance 32 KiB on each. Ext2 containment contributes 720/688 read-only bytes over stack-only links with identical writable sizes and arena placement. Previously measured stack occupancy was 261584 managed and 2047 live pages at the allocator sample, with adjusted baseline recovery. The timeout diagnostic adds another 360/376 text and read-only bytes with unchanged writable sizes and usable RAM starts.",
   "next_trigger": "Repeat when stack backing, cache retention or table reclamation changes, or when the ext2 fixture changes its successful allocation workload."
 }

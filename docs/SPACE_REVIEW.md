@@ -101,3 +101,9 @@ that stack-only comparison. The stack-only QEMU boot measured 261584
 managed pages and 2047 live pages at the allocator sample, and recovered
 the adjusted page baseline. The ext2 change does not alter the successful
 fixture's storage operations, and it retains no new runtime data.
+
+Printing the existing virtio timeout snapshot on the failed ext2 path adds
+360 QEMU and 376 RPi5 bytes of text and read-only data against the joint
+guarded-stack and ext2 containment links. Initialized data, BSS and usable
+RAM starts do not change on either target. The failure diagnostic reuses
+driver-owned snapshot words and leaves the successful workload unchanged.
