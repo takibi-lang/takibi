@@ -186,7 +186,7 @@ not check the contents of unused destination bytes.
 | ext2 file reads | `Ext2ReadResult::Read(n)` establishes the scratch prefix `[0, n)`. Each iteration copies that prefix before updating the file offset and delivered count | Block/device completion and actual byte fulfillment, destination faults and partial-result semantics |
 | syslog snapshot reads | `kernel_log_snapshot_copy` initializes the prefix it returns. The syscall holds one snapshot guard and copies a chunk from the selected scratch slot only after checking `staged == chunk` | Snapshot construction and guard implementation, destination faults and partial-result semantics |
 | prlimit64 | Two checked 8-byte stores initialize the full 16-byte output in the borrowed scratch slot before `copy_to_user`. The initial successful RLIMIT_NOFILE read checks both words and adjacent sentinels | Physical slot exclusion, destination faults and output cases beyond the initial successful read |
-| procfs executable link | The path snapshot initializes all 256 scratch bytes before resolving the path. The current-process record then supplies the executable prefix, which is clipped to the caller's capacity before `copy_to_user` | The process record's executable-name publication and length must agree; the destination mapping and partial-buffer semantics remain outside the initialization check |
+| procfs executable link | The path snapshot initializes all 256 scratch bytes before resolving the path. The current-process record then supplies the executable prefix, which is clipped to the caller's capacity before `copy_to_user` | The zeroed record starts with length zero. Successful exec and fork fill the stored prefix before setting the private length. The nested exec fixture checks short-copy canaries, failed exec and fork. Prefix/length agreement follows from these record writers; destination mapping remains a separate premise |
 | uname | The syscall clears its borrowed scratch buffer, writes six fixed-width fields and passes the first 390 bytes to `copy_to_user`. The successful peer TTY fixture checks all six field tails and adjacent sentinels | Physical slot exclusion, other field values and faulting destinations |
 | `/dev/zero` reads | The shared segment path checks the entire user destination and writes constant zero through `user_zero_fill` after COW resolution. Zero-length reads write nothing. The nested exec fixture checks eight zero bytes and eight untouched tail bytes through duplicated and inherited descriptors on both targets | Destination mapping, COW, and the PAN window remain the same premises as for other zero-fill paths; this fixture covers a short successful read |
 | UART reads | A run-guarded pop returns a scalar byte and a delimiter flag. The syscall checks pending input under the same guard before exporting the scalar. The byte and mark arrays are part of the zeroed terminal BSS frames in both links | Queue cursor and canonical-mode publication must ensure the selected byte represents current input. The scalar type and BSS zeroing establish no ring freshness claim |
@@ -735,6 +735,15 @@ The filter describes source coverage within the normal builds; the
 linked images also contain fixtures. The separate raw-dereference
 budget check reports 2,400 plain and 3 I/O entries on QEMU, and 2,893
 plain and 0 I/O entries on RPi5. Each check has its own accounting scope.
+
+The later published revision `681c3871b` measures 184 files and 106,466
+lines in the depfile union (147 QEMU, 168 RPi5, four EL0 payload files).
+Its source inventory reports 116 explicit unsafe blocks, 462 raw pointer
+casts and 116 extern declarations. The ledger report passes against both
+normal builds. It records 146 QEMU and 157 RPi5 raw sites, or 78 and 89
+under its production filter. The additional RPi5 site is the reviewed
+setup-only xHCI address conversion next to the cache clean. Source
+counts and compiler site counts describe different review surfaces.
 
 No trust premise is retired or added by this document. Before making the
 final scoped claim, complete each matrix row's source-backed controls,

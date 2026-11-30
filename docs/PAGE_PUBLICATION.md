@@ -23,7 +23,9 @@ argument uninitialized. Clearing the actual publication argument as
 well allows the same code to compile. Clearing the intended page,
 releasing it, and acquiring another page also fails at the map call
 on both targets. Clearing the reacquired owner in its allocation
-branch makes the otherwise identical control compile.
+branch makes the otherwise identical control compile. Shortening the
+managed COW copy to 4095 bytes also fails at the map call on both
+targets. The unchanged full-page copy compiles.
 
 Fork and in-place COW retain existing page contents. Fork retains
 the source mapping reference before sharing its physical page. The
