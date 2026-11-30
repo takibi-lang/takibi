@@ -28,3 +28,4 @@ kernel/drivers/net/virtio_net_tx_wait.tkb	virtio_net_tx_wait	1	backstop	elapsed 
 kernel/kernel/uart_irq_affinity.tkb	uart_irq_hang_poll	1	pending	DDB lane hung-core spin (8 s, #830): the second BREAK must arrive while the armed core is still masked, which a starved host can miss
 kernel/kernel/process.tkb	el1_preempt_spin_until_switch	1	backstop	the EL1 preemption scenario (#638 stage 8): 4 s for a tick that comes every millisecond, it only tells a dead consult from a slow one
 kernel/kernel/process.tkb	el1_preempt_spin_until_refused	1	backstop	the same scenario waiting for a refused tick
+kernel/kernel/syscall.tkb	syscall_probe_ext2_position_holder	1	backstop	same-CPU ext2 position fixture aborts after 2 s if the child never publishes Blocked; elapsed time never authorizes release as a passing contention sample
