@@ -8706,9 +8706,32 @@ private fn syscall_prlimit64_with(slot: borrow SyscallSlot[0],
     if (x1 >= LINUX_RLIM_NLIMITS) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }
-    // GitHub issue #954: per-call scratch, not zero-filled. The two 8-byte
-    // stores below initialize [0, 8) and [8, 16) (syscall_rlimit_store's
-    // ensures), and a successful copy_from_user_span all 16 bytes.
+    // Snapshot and validate the proposal before overwriting the scratch
+    // slot or publishing the old pair to user memory.
+    let mut new_soft: usize = 0;
+    let mut new_hard: usize = 0;
+    if (x2 != 0) {
+        match user_range_check_read(current_authority, x2,
+                                    sizeof(usize) * 2) {
+            UserReadRangeResult::Fault => {
+                return SyscallAction::Resume(LINUX_EFAULT);
+            }
+            UserReadRangeResult::Ok(range) => {
+                if (copy_from_user_span(
+                        range,
+                        syscall_scratch[slot.index].rlimit_buffer as []u8,
+                        0, sizeof(usize) * 2) == false) {
+                    return SyscallAction::Resume(LINUX_EFAULT);
+                }
+            }
+        }
+        let new_bytes = syscall_scratch[slot.index].rlimit_buffer as []u8;
+        new_soft = syscall_rlimit_load(new_bytes[0..<8]);
+        new_hard = syscall_rlimit_load(new_bytes[8..<16]);
+        if (new_soft > new_hard) { return SyscallAction::Resume(LINUX_EINVAL); }
+    }
+    // The two 8-byte stores below initialize all bytes of the old pair
+    // independently of whether the scratch slot received a proposal.
     let mut soft: usize = LINUX_RLIM64_INFINITY;
     let mut hard: usize = LINUX_RLIM64_INFINITY;
     if (x1 == LINUX_RLIMIT_NOFILE) {
@@ -8723,8 +8746,8 @@ private fn syscall_prlimit64_with(slot: borrow SyscallSlot[0],
             }
         }
     }
-    // The OLD value is reported before the new one is applied, which
-    // is prlimit64's own contract and the reason one call can do both.
+    // Report the old pair before configuring the new one, so a failed
+    // output leaves the current limit intact.
     if (x3 != 0) {
         match user_range_check_write(current_authority, x3,
                                      sizeof(usize) * 2) {
@@ -8744,24 +8767,6 @@ private fn syscall_prlimit64_with(slot: borrow SyscallSlot[0],
         }
     }
     if (x2 == 0) { return SyscallAction::Resume(0); }
-    match user_range_check_read(current_authority, x2,
-                                sizeof(usize) * 2) {
-        UserReadRangeResult::Fault => {
-            return SyscallAction::Resume(LINUX_EFAULT);
-        }
-        UserReadRangeResult::Ok(range) => {
-            if (copy_from_user_span(
-                    range,
-                    syscall_scratch[slot.index].rlimit_buffer as []u8,
-                    0, sizeof(usize) * 2) == false) {
-                return SyscallAction::Resume(LINUX_EFAULT);
-            }
-        }
-    }
-    let new_bytes = syscall_scratch[slot.index].rlimit_buffer as []u8;
-    let new_soft: usize = syscall_rlimit_load(new_bytes[0..<8]);
-    let new_hard: usize = syscall_rlimit_load(new_bytes[8..<16]);
-    if (new_soft > new_hard) { return SyscallAction::Resume(LINUX_EINVAL); }
     // Every other resource Linux HAS is genuinely unlimited in this
     // kernel -- there is no storage sized by one and nothing that
     // checks one -- so a write to it is accepted and there is nothing

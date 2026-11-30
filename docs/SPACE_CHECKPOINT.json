@@ -2,11 +2,11 @@
   "date": "2026-11-30",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "cec15ac039a98ace64b3deb87f2a8a2db32484c7f056247a526e810719e3ce4b",
-  "workload": "Existing boot and allocation workloads on the getpeername and shared descriptor base, with the fixed-root getcwd correction and both EL0 file-view probes.",
+  "source_sha256": "5db29d4fd9200a2c22b6d2297b2894cbf2c62c8bb671656f9f81c6827646b9fa",
+  "workload": "Existing descriptor, boot and allocation workloads with the RLIMIT_NOFILE input-validation copyout correction and the file-view probe.",
   "evidence": [
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "The syscall uses a constant two-byte path with the existing checked copy. The probe uses an eight-byte local array. No new allocator, persistent data or resource is introduced. Reuse the existing workload evidence.",
-  "next_trigger": "Repeat when cwd storage or allocation changes, or on the next kernel feature or roadmap stage."
+  "assessment": "Two scalars hold the checked proposed limits before the existing 16-byte result copy. The EL0 probe reuses its existing 32-byte buffer. Existing descriptor limits and allocation workload remain applicable.",
+  "next_trigger": "Repeat when descriptor storage or allocation changes, or on the next kernel feature or roadmap stage."
 }

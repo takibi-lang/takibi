@@ -1,4 +1,5 @@
 userspace file syscalls: open/write/read/close and truncate+extend ok
+userspace prlimit64: get-and-set returns the previous pair, reversed limits preserve the output
 resource exhausted: ext2 blocks capacity=6144
 userspace ext2 exhaustion: write+mkdir+creat ENOSPC, data+offset unchanged, unlink+retry ok, creat excl+reopen ok, trunc frees direct blocks
 userspace SIGCHLD siginfo: CLD_KILLED, CLD_EXITED, pending keeps first, kill SI_USER names first sender ok

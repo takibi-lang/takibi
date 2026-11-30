@@ -1,4 +1,5 @@
 ^userspace file syscalls:
+^userspace prlimit64:
 ^userspace ext2 exhaustion:
 ^resource exhausted: ext2 blocks
 ^userspace SIGCHLD siginfo:
