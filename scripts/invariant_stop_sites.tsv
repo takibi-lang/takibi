@@ -53,6 +53,14 @@ kernel/kernel/cpu_authority.tkb	preempt_off_exit	ladder	1	-	#638	an exit with no
 kernel/kernel/cpu_authority.tkb	preempt_span_begin_for_start	unmodelled	1	-	#638	MPIDR must name an active CPU when the lifecycle span captures the index for task start
 kernel/kernel/cpu_authority.tkb	preempt_span_adopt	unmodelled	1	-	#1323	the assembly hop arrives with exactly the clone span open: the token crossed assembly as a count, which no type states
 kernel/kernel/cpu_authority.tkb	preempt_assert_blockable	ladder	1	-	#638	blocking inside a preempt_off region: the may_block effect inside a preempt_off block could be refused by the compiler
+kernel/kernel/ext2_inode_cache.tkb	ext2_inode_cleanup_drain	ladder	1	-	#1481	a nonempty cleanup list must yield a reclaim claim under the mutation guard
+kernel/kernel/ext2_inode_cache.tkb	ext2_inode_cleanup_expect_empty	ladder	1	-	#1481	a rollback before descriptor publication cannot own a pending unlink
+kernel/kernel/ext2_inode_cache.tkb	ext2_inode_cleanup_next_with	ladder	1	-	#1481	the cleanup head remains live until its owning batch removes it
+kernel/kernel/ext2_inode_cache.tkb	ext2_inode_ofd_put_in	ladder	1	-	#1481	an OFD release must match a live inode incarnation with a retained reference
+kernel/kernel/ext2_inode_cache.tkb	ext2_inode_operation_end_in	ladder	1	-	#1481	an operation permit must match its live inode and outstanding operation count
+kernel/kernel/ext2_inode_cache.tkb	ext2_inode_reclaim_complete	ladder	3	-	#1481	the retirement receipt must match the claimed incarnation, a pending unlink must remain, and that inode must be removable
+kernel/kernel/ext2_inode_cache.tkb	ext2_inode_reclaim_retry_claim	ladder	1	-	#1481	the retry head must retain its live inode incarnation until claimed
+kernel/kernel/ext2_inode_cache.tkb	ext2_inode_reclaim_retry_enqueue	ladder	1	-	#1481	the retry tail must retain its live inode incarnation until its link is updated
 kernel/kernel/process.tkb	scheduled_process_pin_release	ladder	1	-	#652	a pin released while a CPU owns the stack: StackOwnership.tla states the rule; trace conformance (#652) would take it over
 kernel/kernel/syscall.tkb	kernel_syscall_block_return	frame	1	-	#1017	the block return reached with no current process: no caller exists to take an answer, and the entry path had a process
 kernel/kernel/syscall.tkb	kernel_syscall_child_exec_return	frame	1	-	#1017	the exec return reached with no current process: no caller exists to take an answer, and the entry path had a process
