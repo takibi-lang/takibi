@@ -594,6 +594,14 @@ actual park call when placed inside a `preempt_off` block. The connection
 receive-routing and retransmit paths continue to use their nonblocking
 try-acquire entry.
 
+On RPi5, the warm boot probe ran seven groups of 4096 uncontended
+acquire-and-release pairs, with the standard 30000 kHz SWD loader and
+54 MHz architectural counter. Excluding the first group, the
+predecessor's median was 154.94 ns per pair (154.88 to 155.07 ns).
+The first-try path with the packed wake hint measured 157.00 ns
+(156.94 to 157.05 ns). The interval includes pin/unpin and the owner
+match, without transferring network data or switching tasks.
+
 The acquire revalidates the slot before producing an owner, and the open
 check happens under that owner. Receive and transmit additionally hold the
 sole network capability, which is behind a
