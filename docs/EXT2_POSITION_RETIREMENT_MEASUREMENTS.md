@@ -186,3 +186,24 @@ QEMU and 4302588 on RPi5. Compared with `b855e7b54`, those are decreases
 of 376 and 280 bytes, respectively. The data sizes, BSS sizes and usable
 RAM boundaries in the integrated table are unchanged. The acquisition
 sample above was taken before this namespace-only change.
+
+## Same-CPU waiter and preempted holder
+
+An instrumented build of `59dc935ba` ran the same inherited
+open-description workload on QEMU and RPi5. Both workers were pinned
+to CPU 1. The parent opened the existing test-only EL1 preemption window
+for itself and extended one tagged seek inside the real position guard.
+Both platforms recorded, in order, the holder entering the guard, the
+waiter publishing Blocked, the holder returning while still holding
+the guard, and the waiter returning from its idle departure. Every
+record named CPU 1. The child then verified the parent's shared file
+position, and both workers completed successfully.
+
+The tagged hold and scoped EL1 window create the required ordering.
+This run demonstrates the same-CPU scheduler path with the actual ext2
+guard and ordinary continuation. It does not measure a natural
+contention rate or general EL1 preemption. The RPi5 terminal harness
+initially used an unavailable shell command for poweroff after the
+workload and fixture cleanup had succeeded. The standard BusyBox
+driver then parked all cores without rebooting or rerunning the
+workload.
