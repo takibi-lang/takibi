@@ -1,6 +1,7 @@
 ^userspace file syscalls:
 ^userspace faccessat:
 ^userspace getdents64:
+^userspace lseek:
 ^userspace prlimit64:
 ^userspace ext2 exhaustion:
 ^resource exhausted: ext2 blocks

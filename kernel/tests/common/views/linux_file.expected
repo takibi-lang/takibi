@@ -1,6 +1,7 @@
 userspace file syscalls: open/write/read/close and truncate+extend ok
 userspace faccessat: relative dirfd distinguishes EBADF and ENOTDIR, absolute ignores dirfd
 userspace getdents64: directory returns records, non-directory and closed FD preserve output
+userspace lseek: directory reports its current position before and after rewind
 userspace prlimit64: get-and-set returns the previous pair, reversed limits preserve the output
 resource exhausted: ext2 blocks capacity=6144
 userspace ext2 exhaustion: write+mkdir+creat ENOSPC, data+offset unchanged, unlink+retry ok, creat excl+reopen ok, trunc frees direct blocks

@@ -3136,7 +3136,8 @@ private inline fn syscall_seek_offset(base: usize, offset: usize) -> SyscallSeek
 
 // lseek(fd, offset, whence): an ext2 or procfs file moves its shared offset
 // (SEEK_SET, SEEK_CUR, and SEEK_END from the inode's size); a directory
-// accepts a rewind to 0 only; a pipe, socket or terminal is ESPIPE, as on
+// accepts a rewind or a current-position query, both with displacement 0;
+// a pipe, socket or terminal is ESPIPE, as on
 // Linux. A position below 0 or past 2^63 is EINVAL. SEEK_DATA/SEEK_HOLE
 // are EINVAL.
 fn syscall_lseek(fd: usize, offset: usize, whence: usize) -> SyscallAction !{unsafe} {
@@ -3145,6 +3146,12 @@ fn syscall_lseek(fd: usize, offset: usize, whence: usize) -> SyscallAction !{uns
         return SyscallAction::Resume(LINUX_ESPIPE);
     }
     if (kernel_syscall_directory_is_open(fd)) {
+        if (whence == 1 && offset == 0) {
+            match unified_fd_offset(kernel_syscall_process_key(), fd) {
+                UnifiedOffsetResult::Missing => { return SyscallAction::Resume(LINUX_EBADF); }
+                UnifiedOffsetResult::Found(position) => { return SyscallAction::Resume(position); }
+            }
+        }
         if (whence == 0 && offset == 0) {
             if (kernel_syscall_file_set_offset(fd, 0) == false) {
                 return SyscallAction::Resume(LINUX_EBADF);
