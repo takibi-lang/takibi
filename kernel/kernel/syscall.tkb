@@ -209,6 +209,7 @@ const LINUX_AT_FDCWD: usize = 0xFFFFFFFFFFFFFF9C;
 const LINUX_AT_EACCESS: usize = 0x200;
 const LINUX_F_DUPFD: usize = 0;
 const LINUX_F_SETFD: usize = 2;
+const LINUX_F_GETFL: usize = 3;
 const LINUX_F_DUPFD_CLOEXEC: usize = 1030;
 const LINUX_WNOHANG: usize = 1;
 
@@ -1254,7 +1255,7 @@ private fn syscall_procfs_fixed_dirent(current_authority: borrow ProcessCurrent[
     }
 }
 
-fn kernel_syscall_procfs_open(node: ProcfsNode, fd: usize)
+fn kernel_syscall_procfs_open(node: ProcfsNode, fd: usize, access: u32)
         -> SyscallAction {
     if (procfs_node_is_directory(node)) {
         match unified_directory_open(kernel_syscall_process_key(), fd,
@@ -1268,8 +1269,8 @@ fn kernel_syscall_procfs_open(node: ProcfsNode, fd: usize)
             UnifiedOpenResult::Ok => { return SyscallAction::Resume(fd); }
         }
     }
-    match unified_file_open(kernel_syscall_process_key(), fd, node.inode,
-                            true, procfs_node_is_writable(node)) {
+    match unified_file_open_status(kernel_syscall_process_key(), fd, node.inode,
+                            true, procfs_node_is_writable(node), access) {
         UnifiedOpenResult::Invalid => {
             return SyscallAction::Resume(LINUX_EBADF);
         }
@@ -7845,7 +7846,7 @@ private fn syscall_openat_procfs(node: ProcfsNode, flags: usize)
         }
         UnifiedFdAllocResult::Allocated(allocated) => { allocated }
     };
-    return kernel_syscall_procfs_open(node, fd);
+    return kernel_syscall_procfs_open(node, fd, access_mode as u32);
 }
 
 // The descriptor half of openat, once the path has named an ext2 inode --
@@ -7883,7 +7884,7 @@ private fn syscall_openat_inode(mount: Ext2Mount, inode_number: usize,
             }
             if ((inode_mode & 0xF000) == 0x8000) {
                 match unified_ext2_file_open(kernel_syscall_process_key(), fd,
-                        inode_number, access_mode != 1, access_mode != 0) {
+                        inode_number, access_mode != 1, access_mode != 0, access_mode as u32) {
                     UnifiedExt2OpenResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
                     UnifiedExt2OpenResult::NoMemory => { return SyscallAction::Resume(LINUX_ENOMEM); }
                     UnifiedExt2OpenResult::Full => {
@@ -7894,9 +7895,9 @@ private fn syscall_openat_inode(mount: Ext2Mount, inode_number: usize,
                     UnifiedExt2OpenResult::Ok => { return SyscallAction::Resume(fd); }
                 }
             }
-            match unified_file_open(
+            match unified_file_open_status(
                     kernel_syscall_process_key(), fd, inode_number,
-                    access_mode != 1, access_mode != 0) {
+                    access_mode != 1, access_mode != 0, access_mode as u32) {
                 UnifiedOpenResult::Invalid => {
                     return SyscallAction::Resume(LINUX_EBADF);
                 }
@@ -10058,6 +10059,13 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // Descriptor duplication remains real and shares the open-file offset.
         let fd: usize = x0;
         let command: usize = x1;
+        if (command == LINUX_F_GETFL) {
+            let answer: usize = match unified_fd_status(kernel_syscall_process_key(), fd) {
+                UnifiedFdStatus::Missing => { LINUX_EBADF }
+                UnifiedFdStatus::Found(flags) => { flags as usize }
+            };
+            return syscall_finish_current(frame, SyscallAction::Resume(answer), current_authority);
+        }
         if (syscall_fd_is_plain(fd) == false) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
         }

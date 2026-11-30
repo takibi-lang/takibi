@@ -800,8 +800,15 @@ fn unified_fd_context_release_words(process: usize,
 // parallel arrays that had to be indexed in lockstep -- the same
 // consolidation ProcessFdContext above already did for per-process
 // descriptor state (issue #264).
+// Linux AArch64 forces O_LARGEFILE for openat; pipe and socket creation
+// do not set it. FD_CLOEXEC lives on FdEntry, outside these flags.
+const FD_STATUS_LARGEFILE: u32 = 0x20000;
+const FD_STATUS_WRONLY: u32 = 1;
+const FD_STATUS_RDWR: u32 = 2;
+
 struct SharedObject {
     kind: UnifiedFdKind;
+    status_flags: u32;
     offset: usize;
     private ext2_position: RegionHeld(Ext2FilePosition);
     inode: usize;
@@ -1376,6 +1383,7 @@ must_use variant UnifiedObjectResult {
     Allocated(UnifiedObjectHandle);
 }
 must_use variant UnifiedOffsetResult { Missing; Found(usize); }
+must_use variant UnifiedFdStatus { Missing; Found(u32); }
 must_use variant UnifiedFileResult {
     Missing;
     Found(UnifiedObjectHandle);
@@ -1579,7 +1587,17 @@ must_use variant UnifiedExt2OpenResult { Invalid; NoMemory; Full; Ok; }
 
 fn unified_file_open(process: usize, fd: usize, inode: usize,
                      readable: bool, writable: bool) -> UnifiedOpenResult {
-    match unified_file_open_with_position(process, fd, inode, readable, writable, false) {
+    let mut access: u32 = 0;
+    if (writable) {
+        access = FD_STATUS_WRONLY;
+        if (readable) { access = FD_STATUS_RDWR; }
+    }
+    return unified_file_open_status(process, fd, inode, readable, writable, access);
+}
+
+fn unified_file_open_status(process: usize, fd: usize, inode: usize,
+        readable: bool, writable: bool, access: u32) -> UnifiedOpenResult {
+    match unified_file_open_with_position(process, fd, inode, readable, writable, false, access) {
         UnifiedExt2OpenResult::Invalid => { return UnifiedOpenResult::Invalid; }
         UnifiedExt2OpenResult::NoMemory => { return UnifiedOpenResult::Full; }
         UnifiedExt2OpenResult::Full => { return UnifiedOpenResult::Full; }
@@ -1588,13 +1606,13 @@ fn unified_file_open(process: usize, fd: usize, inode: usize,
 }
 
 fn unified_ext2_file_open(process: usize, fd: usize, inode: usize,
-                          readable: bool, writable: bool) -> UnifiedExt2OpenResult {
-    return unified_file_open_with_position(process, fd, inode, readable, writable, true);
+                          readable: bool, writable: bool, access: u32) -> UnifiedExt2OpenResult {
+    return unified_file_open_with_position(process, fd, inode, readable, writable, true, access);
 }
 
 private fn unified_file_open_with_position(process: usize, fd: usize, inode: usize,
-        readable: bool, writable: bool, ext2: bool) -> UnifiedExt2OpenResult {
-    match unified_object_alloc_first(UnifiedFdKind::OpenFile) {
+        readable: bool, writable: bool, ext2: bool, access: u32) -> UnifiedExt2OpenResult {
+    match unified_object_alloc_with_status(UnifiedFdKind::OpenFile, FD_STATUS_LARGEFILE | access) {
         UnifiedObjectResult::Invalid => { return UnifiedExt2OpenResult::Invalid; }
         UnifiedObjectResult::Full => { return UnifiedExt2OpenResult::Full; }
         UnifiedObjectResult::Allocated(handle) => {
@@ -1871,6 +1889,22 @@ private fn unified_stateless_is_open(process: usize, fd: usize, kind: UnifiedFdK
 // every other field starts at 0/false. Only the two that differ from
 // zero for a fresh object are written below.
 fn unified_object_alloc_first(kind: UnifiedFdKind) -> UnifiedObjectResult !{unsafe} {
+    let flags: u32 = match kind {
+        UnifiedFdKind::Terminal => { FD_STATUS_RDWR }
+        UnifiedFdKind::Listener => { FD_STATUS_RDWR }
+        UnifiedFdKind::Connection => { FD_STATUS_RDWR }
+        UnifiedFdKind::PipeWrite => { FD_STATUS_WRONLY }
+        UnifiedFdKind::PipeRead => { 0 }
+        UnifiedFdKind::OpenFile => { FD_STATUS_LARGEFILE }
+        UnifiedFdKind::Directory => { FD_STATUS_LARGEFILE }
+        UnifiedFdKind::ZeroDevice => { FD_STATUS_LARGEFILE }
+        UnifiedFdKind::Empty => { 0 }
+    };
+    return unified_object_alloc_with_status(kind, flags);
+}
+
+private fn unified_object_alloc_with_status(kind: UnifiedFdKind, flags: u32)
+        -> UnifiedObjectResult !{unsafe} {
     if (kind == UnifiedFdKind::Empty) {
         return UnifiedObjectResult::Invalid;
     }
@@ -1881,7 +1915,7 @@ fn unified_object_alloc_first(kind: UnifiedFdKind) -> UnifiedObjectResult !{unsa
     match region_alloc(guard) {
         RegionPoolAlloc(SharedObject)::Allocated(fresh) => {
             object_pool_unlock(guard);
-            return unified_object_publish(&object_pool, kind, fresh);
+            return unified_object_publish(&object_pool, kind, flags, fresh);
         }
         RegionPoolAlloc(SharedObject)::Exhausted => { object_pool_unlock(guard); return UnifiedObjectResult::Full; }
         RegionPoolAlloc(SharedObject)::Full => {}
@@ -1890,7 +1924,7 @@ fn unified_object_alloc_first(kind: UnifiedFdKind) -> UnifiedObjectResult !{unsa
         match region_alloc(guard) {
             RegionPoolAlloc(SharedObject)::Allocated(fresh) => {
                 object_pool_unlock(guard);
-                return unified_object_publish(&object_pool, kind, fresh);
+                return unified_object_publish(&object_pool, kind, flags, fresh);
             }
             RegionPoolAlloc(SharedObject)::Exhausted => { object_pool_unlock(guard); return UnifiedObjectResult::Full; }
             RegionPoolAlloc(SharedObject)::Full => {}
@@ -1903,12 +1937,13 @@ fn unified_object_alloc_first(kind: UnifiedFdKind) -> UnifiedObjectResult !{unsa
 // A fresh, zeroed object of `kind`, made Live. Zeroed is the empty record:
 // UnifiedFdKind::Empty and UnifiedListenerState::Closed are tag zero.
 private fn unified_object_publish(pool: *RegionPool(SharedObject) @ objects,
-                                  kind: UnifiedFdKind,
+                                  kind: UnifiedFdKind, flags: u32,
                                   fresh: sink RegionSlot(SharedObject)[objects, k])
         -> UnifiedObjectResult !{unsafe} {
     region_slot_zero(fresh);
     let object: &mut SharedObject = region_slot_record(fresh);
     object.kind = kind;
+    object.status_flags = flags;
     // Zeroing already left this 0. Written again through the guard so that
     // EVERY write to refs has one discipline. The pool lock is released
     // above, so this is fd-refcount taken alone (issue #479's order is
@@ -2268,6 +2303,44 @@ fn unified_fd_duplicate(process: usize, old_fd: usize, new_fd: usize)
     { let __ctx_result: UnifiedFdInstallResult = unified_fd_install(process, new_fd,
                               entries.slot[index].object,
                               entries.slot[index].generation); fd_context_unpin(ctx_pin); { let __entries_result: UnifiedFdInstallResult = __ctx_result; fd_block_unpin(entries_pin); return __entries_result; } }
+}
+
+// Snapshot the open file description after validating the descriptor's
+// generation. The flags are initialized before publication and immutable.
+fn unified_fd_status(process: usize, fd: usize) -> UnifiedFdStatus !{unsafe} {
+    let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
+            fd_context_pin(&fd_context_pool, process) else {
+        RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdStatus::Missing; }
+    };
+    let ctx: &mut ProcessFdContext = region_pin_record(ctx_pin);
+    let (block, block_generation) = fd_block_lookup(ctx, fd);
+    let result: UnifiedFdStatus = match fd_block_pin(&fd_block_pool, block, block_generation) {
+        RegionPinned(FdBlock)::Stale => { UnifiedFdStatus::Missing }
+        RegionPinned(FdBlock)::Pinned(entries_pin) => {
+            let entries: &mut FdBlock = region_pin_record(entries_pin);
+            let index: {0..<FD_BLOCK_SLOTS as usize} = fd_slot_index(fd);
+            let mut entry: FdEntry = entries.slot[index];
+            let status: UnifiedFdStatus = match object_pin_handle(&object_pool,
+                    unified_object_handle_new(entry.object, entry.generation)) {
+                RegionPinned(SharedObject)::Stale => { UnifiedFdStatus::Missing }
+                RegionPinned(SharedObject)::Pinned(object_pin) => {
+                    let object: &mut SharedObject = region_pin_record(object_pin);
+                    let kind_matches: usize =
+                        (entry.kind != UnifiedFdKind::Empty && object.kind == entry.kind) as usize;
+                    let found: UnifiedFdStatus = match kind_matches {
+                        0 => { UnifiedFdStatus::Missing }
+                        _ => { UnifiedFdStatus::Found(object.status_flags) }
+                    };
+                    object_unpin(object_pin);
+                    found
+                }
+            };
+            fd_block_unpin(entries_pin);
+            status
+        }
+    };
+    fd_context_unpin(ctx_pin);
+    return result;
 }
 
 fn unified_fd_set_close_on_exec(process: usize, fd: usize, value: bool)

@@ -107,3 +107,12 @@ Printing the existing virtio timeout snapshot on the failed ext2 path adds
 guarded-stack and ext2 containment links. Initialized data, BSS and usable
 RAM starts do not change on either target. The failure diagnostic reuses
 driver-owned snapshot words and leaves the successful workload unchanged.
+
+The shared open-file status word uses byte offset 4 in the existing
+`SharedObject` padding. The QEMU and RPi5 compiler layout tables both keep
+the record at 112 bytes, with every other field at its previous offset.
+Against fc0213760, standard links show 704 additional QEMU text bytes and
+2,528 fewer RPi5 text bytes. The RPi5 total includes the changed compressed
+EL0 fixture, so the whole-image difference does not measure the cost of
+the syscall alone. Data, BSS, all data and BSS symbol sizes, and both
+usable RAM starts are unchanged (QEMU 0x40228000, RPi5 0x7e0000).

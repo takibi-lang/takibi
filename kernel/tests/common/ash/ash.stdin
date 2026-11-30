@@ -123,5 +123,6 @@ placement_guard_pid=$!
 /etc/placement-report
 wait "$placement_guard_pid"
 echo two-jobs-ok
+/bin/busybox printf 'printf: %s %d\n' ok 1067 && echo printf-exit-ok
 echo repl-ok
 exit

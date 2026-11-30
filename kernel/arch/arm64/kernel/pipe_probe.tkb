@@ -24,6 +24,7 @@ use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
  *     checked in order;
  *   - a ppoll with no timeout on an empty pipe sleeps until a child on
  *     CPU 1 writes, hackbench's wait for its start signal;
+ *   - shared status flags on an open file, its duplicate, a socket and both pipe ends;
  *   - O_CLOEXEC: a plain pair at 3 and 4 and an O_CLOEXEC pair at 5 and 6,
  *     then an execve of /bin/pipe-cloexec-check, which finds 3 and 4 open
  *     and 5 and 6 closed.
@@ -50,6 +51,12 @@ const LINUX_ESPIPE: usize = 0xFFFFFFFFFFFFFFE3;
 const SEEK_CUR: usize = 1;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
 const F_SETFD: usize = 2;
+const F_GETFL: usize = 3;
+const F_DUPFD_CLOEXEC: usize = 1030;
+const OPENAT_SYSCALL: usize = 56;
+const SOCKET_SYSCALL: usize = 198;
+const AT_FDCWD: usize = 0xFFFFFFFFFFFFFF9C;
+const O_LARGEFILE: usize = 0x20000;
 const O_CLOEXEC: usize = 0x80000;
 // Not a pipe2 flag on Linux either (O_WRONLY), so EINVAL on both.
 const PIPE_PROBE_BAD_FLAG: usize = 0x1;
@@ -354,6 +361,36 @@ private fn pipe_probe_wake() {
     pipe_probe_say(bs"pipe-probe: a ppoll with no timeout slept on an empty pipe until cpu 1 wrote\n");
 }
 
+private fn pipe_probe_status(read_end: usize, write_end: usize) {
+    if (svc5(FCNTL_SYSCALL, read_end, F_GETFL, 0, 0, 0) != 0 ||
+        svc5(FCNTL_SYSCALL, write_end, F_GETFL, 0, 0, 0) != 1) {
+        pipe_probe_fail(bs"pipe-probe: incorrect pipe status flags\n");
+    }
+    let file: usize = svc5(OPENAT_SYSCALL, AT_FDCWD,
+                           "/hello.txt" as *u8 as usize, 2, 0, 0);
+    if (file >= PIPE_PROBE_ERROR_FLOOR) {
+        pipe_probe_fail(bs"pipe-probe: open for status flags failed\n");
+    }
+    let alias: usize = svc5(FCNTL_SYSCALL, file, F_DUPFD_CLOEXEC, 0, 0, 0);
+    if (alias >= PIPE_PROBE_ERROR_FLOOR || alias == file ||
+        svc5(FCNTL_SYSCALL, file, F_GETFL, 0, 0, 0) != (O_LARGEFILE | 2) ||
+        svc5(FCNTL_SYSCALL, alias, F_GETFL, 0, 0, 0) != (O_LARGEFILE | 2)) {
+        pipe_probe_fail(bs"pipe-probe: incorrect open or duplicate status flags\n");
+    }
+    pipe_probe_close(file);
+    pipe_probe_close(alias);
+    if (svc5(FCNTL_SYSCALL, file, F_GETFL, 0, 0, 0) != LINUX_EBADF) {
+        pipe_probe_fail(bs"pipe-probe: closed descriptor did not return EBADF\n");
+    }
+    let socket: usize = svc5(SOCKET_SYSCALL, 2, 1, 0, 0, 0);
+    if (socket >= PIPE_PROBE_ERROR_FLOOR ||
+        svc5(FCNTL_SYSCALL, socket, F_GETFL, 0, 0, 0) != 2) {
+        pipe_probe_fail(bs"pipe-probe: incorrect stream socket status flags\n");
+    }
+    pipe_probe_close(socket);
+    pipe_probe_say(bs"fd-status: open and duplicate share flags, pipe ends and sockets report access, closed fd returns EBADF\n");
+}
+
 fn pipe_probe() {
     // Whatever the shell left open above stderr goes, so the pairs below
     // take known numbers.
@@ -368,6 +405,7 @@ fn pipe_probe() {
     if (kept_read != 3 || kept_write != 4 || gone_read != 5 || gone_write != 6) {
         pipe_probe_fail(bs"pipe-probe: the two pairs were not at 3, 4 and 5, 6\n");
     }
+    pipe_probe_status(gone_read, gone_write);
     let mut argv: [usize; 2];
     argv[0] = "/bin/pipe-cloexec-check" as *u8 as usize;
     argv[1] = 0;
