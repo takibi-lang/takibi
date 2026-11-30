@@ -2,7 +2,7 @@
   "date": "2026-11-30",
   "event": "milestone",
   "decision": "measured",
-  "source_sha256": "9d8499db9e3740e83cd37d0f20f50976ed75d46e60a3f14d2346b62aa0c954e2",
+  "source_sha256": "f112d343a98859d1df9fb8eec91b0ac9f06267d2be6b888cb4c92daeed30ff3c",
   "workload": "Maintained QEMU and RPi5 production links, ext2 open/unlink/close pool snapshots, and a physical shared-position acquisition workload.",
   "evidence": [
     "docs/EXT2_POSITION_RETIREMENT_MEASUREMENTS.md"

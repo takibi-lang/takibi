@@ -177,3 +177,12 @@ none. Counts are cumulative snapshots from the last complete reporting
 batch, so the final partial batch is absent. These measurements include
 retry and resume time on the Busy path. They are one instrumented sample
 and do not estimate an uninstrumented latency distribution or throughput.
+
+## Namespace scratch release
+
+After moving scratch release ahead of inode retirement, the maintained
+links at `6d0c7c723` report 905948 bytes of text and read-only data on
+QEMU and 4302588 on RPi5. Compared with `b855e7b54`, those are decreases
+of 376 and 280 bytes, respectively. The data sizes, BSS sizes and usable
+RAM boundaries in the integrated table are unchanged. The acquisition
+sample above was taken before this namespace-only change.
