@@ -74,4 +74,14 @@ row cat_copy
 4 copy cat_copy/dst cat_copy/src -> 0
   cat_copy/dst file size=13
   cat_copy/src file size=13
+row rename_over_indirect
+1 mkdir rename_over_indirect -> 0
+  rename_over_indirect dir
+2 write rename_over_indirect/src replacement -> 0
+  rename_over_indirect/src file size=11
+3 fill rename_over_indirect/dst 14 -> 0
+  rename_over_indirect/dst file size=14336
+4 rename rename_over_indirect/src rename_over_indirect/dst -> 0
+  rename_over_indirect/src absent
+  rename_over_indirect/dst file size=11
 eq done

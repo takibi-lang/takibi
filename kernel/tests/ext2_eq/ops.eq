@@ -79,3 +79,11 @@ mkdir cat_copy
 write cat_copy/src correct-bytes
 write cat_copy/dst previous-longer-content
 copy cat_copy/dst cat_copy/src
+
+# Replacing the last link to a singly-indirect file must release its
+# data and indirect blocks while retaining the source bytes at dst.
+row rename_over_indirect match #1088
+mkdir rename_over_indirect
+write rename_over_indirect/src replacement
+fill rename_over_indirect/dst 14
+rename rename_over_indirect/src rename_over_indirect/dst
