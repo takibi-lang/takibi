@@ -767,21 +767,6 @@ def main() -> int:
                     break_failure = request_break(5.0)
                     deadline = (time.monotonic()
                                 + postmortem_budget(args.timeout))
-                if (can_break and not break_asked and
-                        postmortem_at is None and
-                        postmortem_break_due(
-                            time.monotonic(), deadline, last_chunk_at,
-                            args.timeout, peer_guard_until)):
-                    break_asked = True
-                    print("[kernel/uart] guest silent for "
-                          f"{time.monotonic() - last_chunk_at:.0f}s with its "
-                          "budget nearly gone; asking for a serial BREAK",
-                          flush=True)
-                    capture_console("before-break")
-                    break_failure = request_break(5.0)
-                    deadline = (time.monotonic()
-                                + postmortem_budget(args.timeout))
-
                 # Before any of the scenario logic below, because from here
                 # on the far end is the debugger and not the shell: a lane
                 # that kept typing `ls /bin` at a `ddb>` prompt would bury
@@ -974,7 +959,10 @@ def main() -> int:
                         .replace("\r", "").splitlines()[-1])
                 peer_tty_done = peer_tty_done and settings_finished
 
-                if peer_tty_done and interactive_capture_complete(
+                # A complete capture still keeps its brief drain interval.
+                # With every requested boundary seen, silence in that interval
+                # is expected, even near the unchanged capture ceiling.
+                if not break_asked and peer_tty_done and interactive_capture_complete(
                         output, httpd_ready,
                         httpd_done_file is not None and httpd_done_file.exists(),
                         workload_seen, args.stop_marker):
@@ -982,6 +970,20 @@ def main() -> int:
                         httpd_done_seen_at = time.monotonic()
                     elif time.monotonic() - httpd_done_seen_at >= 0.5:
                         break
+                elif (can_break and not break_asked and
+                        postmortem_at is None and
+                        postmortem_break_due(
+                            time.monotonic(), deadline, last_chunk_at,
+                            args.timeout, peer_guard_until)):
+                    break_asked = True
+                    print("[kernel/uart] guest silent for "
+                          f"{time.monotonic() - last_chunk_at:.0f}s with its "
+                          "budget nearly gone; asking for a serial BREAK",
+                          flush=True)
+                    capture_console("before-break")
+                    break_failure = request_break(5.0)
+                    deadline = (time.monotonic()
+                                + postmortem_budget(args.timeout))
 
                 if args.ash_only:
                     if (payload_sent and

@@ -203,7 +203,8 @@ class Outcome:
 def drive(driver, uart, workdir, *, timeout, qmp_port=None,
           break_reaches_guest=True, break_failure="", peer_settings=False,
           break_delay=0.0, ash_only=True, console_snapshots=None, console_failure=False,
-          serial_break=False, request_reason=None, swd_snapshots=None):
+          serial_break=False, request_reason=None, swd_snapshots=None,
+          interactive=False):
     """Run the driver's own main() against a scripted endpoint.
 
     Returns what the lane would have reported, plus how far the clock moved,
@@ -239,6 +240,18 @@ def drive(driver, uart, workdir, *, timeout, qmp_port=None,
     ]
     if ash_only:
         argv += ["--ash-only", "--validate-ash"]
+    if interactive:
+        guard = workdir / "httpd.guard"
+        guard.write_text(str(clock.now + 280.0), encoding="ascii")
+        argv += [
+            "--ceiling", "270",
+            "--interactive-httpd-listener-file", str(workdir / "httpd.listener"),
+            "--interactive-httpd-ready-file", str(workdir / "httpd.ready"),
+            "--interactive-httpd-done-file", str(workdir / "httpd.done"),
+            "--httpd-peer-guard-file", str(guard),
+            "--postmortem-request-file", str(workdir / "httpd.request"),
+            "--workload-marker", "workload: busy pair done",
+        ]
     if peer_settings:
         argv += ["--peer-settings"]
     if qmp_port is not None:
@@ -412,6 +425,56 @@ def check_planned_httpd_idle(driver) -> list[str]:
     if not due(1089.0, 1090.0, 1000.0, 90.0, 1090.3):
         failures.append("a peer guard that outlasts the driver's deadline "
                         "suppressed the stall's only BREAK")
+    return failures
+
+
+def check_interactive_completion_at_ceiling(driver) -> list[str]:
+    """The real capture loop must not interrupt its own completion settle."""
+    class FinishingUart(FakeUart):
+        def __init__(self, workdir, workload, request_walk):
+            super().__init__(BOOT_FIRST, driver.DDB_PROMPT, at_prompt=False)
+            self.done = workdir / "httpd.done"
+            self.request = workdir / "httpd.request" if request_walk else None
+            self.updates = iter((
+                (80.0, BOOT_LAST),
+                (160.0, b"persistent server: listener ready port=8080\n"),
+                (160.0, b"persistent shell: uart blocked\n"),
+                (243.0, b"resources: pages=0\n"),
+                (243.0, workload),
+            ))
+            self.update = next(self.updates)
+
+        def read(self, size):
+            elapsed = self.clock.monotonic() - 1000.0
+            while self.update is not None and elapsed >= self.update[0]:
+                self.pending += self.update[1]
+                self.update = next(self.updates, None)
+            chunk = super().read(size)
+            if self.clock.monotonic() - 1000.0 >= 269.0 and not self.done.exists():
+                self.done.touch()
+                if self.request is not None:
+                    self.request.write_text("fixture peer failure\n", encoding="ascii")
+            return chunk
+
+    failures = []
+    for complete, request_walk in ((True, False), (False, False), (True, True)):
+        with tempfile.TemporaryDirectory() as raw:
+            workdir = pathlib.Path(raw)
+            workload = b"workload: busy pair done\n" if complete else b""
+            uart = FinishingUart(workdir, workload, request_walk)
+            outcome = drive(driver, uart, workdir, timeout=90.0, qmp_port=4444,
+                            ash_only=False, interactive=True)
+            if request_walk:
+                if (len(outcome.breaks) != 1 or
+                        "the host peer asked for a DDB walk" not in outcome.verdict):
+                    failures.append(f"explicit peer failure lost its BREAK: {outcome.verdict!r}")
+            elif complete:
+                if (outcome.verdict or outcome.breaks or
+                        not 269.5 <= outcome.elapsed < 270.0):
+                    failures.append(f"completed capture was interrupted: {outcome.verdict!r}, "
+                                    f"breaks={outcome.breaks!r}, elapsed={outcome.elapsed:g}")
+            elif len(outcome.breaks) != 1 or "stopped at a DDB prompt" not in outcome.verdict:
+                failures.append(f"incomplete capture lost its BREAK: {outcome.verdict!r}")
     return failures
 
 
@@ -810,7 +873,10 @@ def rpi5_swd_parse(driver):
     return [] if lines == wanted else [f"parsed {lines!r}"]
 
 
-CHECKS += (("rpi5-swd-parse", rpi5_swd_parse),)
+CHECKS += (
+    ("rpi5-swd-parse", rpi5_swd_parse),
+    ("interactive-completion-at-ceiling", check_interactive_completion_at_ceiling),
+)
 
 CASES = CaseCount()
 
@@ -840,7 +906,9 @@ def main() -> int:
         "argument, and a guest that stops without reaching the debugger "
         "has a BREAK asked for on its behalf while one still talking "
         "does not; a complete settings-wake failure requests one bounded "
-        "walk and retains its original reason",
+        "walk and retains its original reason; a completed HTTPd capture "
+        "can finish its drain without BREAK while incomplete and explicit "
+        "failure cases still request one",
         cases=CASES.ran)
     return 0
 
