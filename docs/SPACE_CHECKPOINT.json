@@ -1,12 +1,13 @@
 {
   "date": "2026-11-30",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "5227c517b83a24ef67112dcac32f54f0f4aaba4263c5357cec7c9ec01d67810d",
-  "workload": "Matched standard links against 3e5a5e938 for combined lazy mmap admission and EL0 newfstatat extent coverage.",
+  "decision": "reuse",
+  "source_sha256": "3a01fdfbe20b48ebeda92b04438a8213189ac4f2fa6279f192e8f07d7128a295",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto fc021376: this branch's review, rebound to the merged sources (upstream's record was 2026-11-30 incremental/measured). Normal QEMU and RPi5 main.o comparison against 3e5a5e938; reuse the bounded boot storage and allocation evidence.",
   "evidence": [
-    "docs/MEMORY_SAFETY_CONTRACT.md"
+    "docs/MEMORY_SAFETY_CONTRACT.md",
+    "kernel/CONCURRENCY.md"
   ],
-  "assessment": "Combined links add 12 text bytes on QEMU and 132 on RPi5. Data, BSS, data/BSS symbol sizes and usable RAM starts are unchanged. The stat fixture adds 328 bytes of EL0 text within the same mapped pages in its individual comparison.",
-  "next_trigger": "Repeat when the lazy mmap root path, stat fixture mapped pages or stack use, or user output allocation workload changes."
+  "assessment": "The L3 PTE index refinements leave both main objects byte-identical to the published baseline. No storage, allocation or page-table representation changes.",
+  "next_trigger": "Repeat when page-table storage, L3 ownership or its allocation workload changes, or when the next kernel feature or roadmap stage completes."
 }
