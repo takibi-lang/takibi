@@ -718,6 +718,89 @@ def check_tlb_invalidate_all_is_broadcast(insns):
     return failures
 
 
+def check_process_stack_retirement(insns):
+    """Check invalidation before mapped-alias reuse, using linked direct edges.
+
+    The source loop bounds and descriptor contents determine which PTEs are
+    cleared. Treat loop branches as possible here and enforce the ordering
+    of linked writes and invalidation, without inferring loop trip counts.
+    """
+    release = "mmu_process_stack_release"
+    remove = "mmu_process_stack_remove"
+    invalidate = "mmu_tlb_invalidate_all"
+    write = "mmu_table_entry_write"
+    run_free = "page_run_free"
+    table_free = "page_transferred_release_physical"
+
+    body = linked_function_body(insns, invalidate)
+    barriers = [text for text in body.values()
+                if text.startswith(("dsb ", "tlbi ", "isb"))]
+    if barriers != ["dsb ishst", "tlbi vmalle1is", "dsb ish", "isb"] or any(
+            linked_transfer(text) for text in body.values() if text != "ret"):
+        return ["process stack retirement: expected straight-line broadcast and barriers"]
+    if not body or list(body.values())[-1] != "ret" or list(body.values()).count("ret") != 1:
+        return ["process stack retirement: expected one return after invalidation"]
+
+    def trace(name, prerequisite, checked_calls, zero_results=()):
+        body = linked_function_body(insns, name)
+        required = {*checked_calls, prerequisite, *zero_results}
+        sites = {pc: target for target in required for pc in linked_calls(body, target)}
+        if not required.issubset(sites.values()):
+            return [f"process stack retirement: {name} lacks a required linked call"]
+        # Only an x0 zero test fed by a known lookup can leave before
+        # removal. The debug build spills x0 once without changing it.
+        spills = set()
+        for lookup in zero_results:
+            calls = linked_calls(body, lookup)
+            if len(calls) != 1:
+                return [f"process stack retirement: expected one call to {lookup}"]
+            test = calls[0] + 4
+            if re.fullmatch(r"str x0, \[sp(?:, #0x[0-9a-f]+)?\]", body.get(test, "")):
+                spills.add(test)
+                test += 4
+            if not body.get(test, "").startswith("cbz x0, "):
+                return [f"process stack retirement: {lookup} lacks its immediate zero test"]
+        pending = [(min(body), False, False)]
+        visited = set()
+        reached = set()
+        while pending:
+            pc, completed, result_known_nonzero = pending.pop()
+            state = pc, completed, result_known_nonzero
+            if state in visited:
+                continue
+            visited.add(state)
+            text = body.get(pc)
+            if text is None:
+                return [f"process stack retirement: control leaves {name}"]
+            called = sites.get(pc)
+            reached.add(called)
+            if name == remove and called == write and completed:
+                return ["process stack retirement: descriptor write after invalidation"]
+            if name == release and called in (run_free, table_free) and not completed:
+                return [f"process stack retirement: {called} before alias removal"]
+            if text == "ret":
+                if not completed:
+                    return [f"process stack retirement: return from {name} before {prerequisite}"]
+                continue
+            try:
+                branches = linked_branch_targets(text)
+            except ValueError:
+                return [f"process stack retirement: unsupported branch in {name}"]
+            completed = completed or called == prerequisite
+            if not (result_known_nonzero and text.startswith("cbz x0, ")):
+                pending.extend((destination, completed, False) for destination in branches)
+            if not text.startswith("b "):
+                pending.append((pc + 4, completed, called in zero_results
+                                or (result_known_nonzero and pc in spills)))
+        if not set((*checked_calls, prerequisite)).issubset(reached):
+            return [f"process stack retirement: required call not reached in {name}"]
+        return []
+
+    return (trace(remove, invalidate, (write,))
+            + trace(release, remove, (run_free, table_free),
+                    ("mmu_process_stack_va", "mmu_process_stack_l3")))
+
+
 # GitHub issue #477: every exception entry's stack switch must be PER CORE.
 #
 # The generated entries compute a stack address and `mov sp` to it. With one
@@ -1179,14 +1262,32 @@ CLOSE_SLOT_ARGUMENTS = {
 CLOSE_SLOT_FINALIZER = "syscall_finish_inode_retirement"
 
 
-def close_function_body(insns, name):
+def linked_function_body(insns, name):
     return {pc: " ".join(text.split("//", 1)[0].split())
             for pc, text, fn in insns if fn == name}
 
 
-def close_calls(body, target):
+def linked_calls(body, target):
     return [pc for pc, text in body.items()
             if re.fullmatch(rf"bl 0x[0-9a-f]+ <{target}>", text)]
+
+
+def linked_transfer(text):
+    opcode = text.split()[0]
+    return (opcode.startswith("b.") or opcode in {
+        "b", "bl", "br", "blr", "braa", "brab", "blraa", "blrab",
+        "ret", "retaa", "retab", "cbz", "cbnz", "tbz", "tbnz",
+    })
+
+
+def linked_branch_targets(text):
+    """Resolve an already decoded local branch; calls fall through."""
+    if not linked_transfer(text) or text.startswith("bl ") or text == "ret":
+        return ()
+    target = re.search(r"0x([0-9a-f]+) <", text)
+    if target is None or text.split()[0] in {"br", "blr", "braa", "brab", "blraa", "blrab", "retaa", "retab"}:
+        raise ValueError("unsupported branch")
+    return (int(target[1], 16),)
 
 
 def close_slot_registers(body, entry, sources, expected, stack_slot=None):
@@ -1239,8 +1340,8 @@ def close_slot_registers(body, entry, sources, expected, stack_slot=None):
 
 
 def check_close_slot_out_of_line(insns, caller, finalizer_call):
-    reservation = close_calls(caller, "kernel_process_close_slot_reserve")
-    finalizer = close_function_body(insns, CLOSE_SLOT_FINALIZER)
+    reservation = linked_calls(caller, "kernel_process_close_slot_reserve")
+    finalizer = linked_function_body(insns, CLOSE_SLOT_FINALIZER)
     if len(reservation) != 1 or not finalizer:
         return ["close continuation: missing out-of-line reservation or finalizer"]
     # Debug builds save registers first, then allocate a fixed local area.
@@ -1272,7 +1373,7 @@ def check_close_slot_out_of_line(insns, caller, finalizer_call):
     for target, register in CLOSE_SLOT_ARGUMENTS.items():
         if target == "kernel_process_close_slot_reserve":
             continue
-        calls = close_calls(finalizer, target)
+        calls = linked_calls(finalizer, target)
         if len(calls) != 1:
             return [f"close continuation: expected one debug finalizer call to {target}"]
         parks[calls[0]] = register
@@ -1285,8 +1386,8 @@ def check_close_slot_arguments(insns):
     """Compare the stack slot passed in the three straight-line ABI setups."""
     if not any(fn == CLOSE_SAVE for _, _, fn in insns):
         return []
-    caller = close_function_body(insns, CLOSE_SLOT_CALLER)
-    finalizers = close_calls(caller, CLOSE_SLOT_FINALIZER)
+    caller = linked_function_body(insns, CLOSE_SLOT_CALLER)
+    finalizers = linked_calls(caller, CLOSE_SLOT_FINALIZER)
     if finalizers:
         if len(finalizers) != 1:
             return ["close continuation: expected one out-of-line finalizer"]
@@ -1389,13 +1490,11 @@ def check_close_slot_order(insns):
         opcode = text.split()[0]
         if opcode == "ret":
             continue
-        if opcode in {"br", "blr", "braa", "brab", "blraa", "blrab"}:
-            return ["close continuation: indirect branch in close caller"]
-        if opcode == "b" or opcode.startswith("b.") or opcode in {"cbz", "cbnz", "tbz", "tbnz"}:
-            target = re.search(r"0x([0-9a-f]+) <", text)
-            if target is None:
-                return ["close continuation: unrecognized branch target"]
-            destination = int(target[1], 16)
+        try:
+            targets = linked_branch_targets(text)
+        except ValueError:
+            return ["close continuation: unrecognized or indirect branch in close caller"]
+        for destination in targets:
             if destination in {decision - 4, decision}:
                 return ["close continuation: branch bypasses the reservation call or comparison"]
             pending.append((destination, reserved, detached))
@@ -1977,6 +2076,7 @@ def main():
         + check_pan_leaf_frame(elf_path)
         + check_mutex_masks_before_taking(insns)
         + check_tlb_invalidate_all_is_broadcast(insns)
+        + check_process_stack_retirement(insns)
         + check_exception_stacks_are_per_core(insns)
         + check_process_stack_handoff_hook(insns)
         + ordinary_context_leaf_controls()
@@ -2001,7 +2101,8 @@ def main():
           "masking, SCTLR_EL1.A clear, WXN set and SPAN clear, PSTATE.PAN written only by the user-access leaves, the spinlock's "
           "target-selected compare-exchange, mutex_acquire masking "
           "before it takes, the whole-TLB invalidate broadcasting "
-          "while MMU activation stays local, and every exception entry "
+          "while MMU activation stays local, mapped stack retirement "
+          "ordering before backing or table return, and every exception entry "
           "switching to a stack of its own core, with every EL0 process "
           "return crossing the physical stack-handoff hook and resetting the GIC priority mask (only the interrupt return reaching the TCP retransmit pass), and no misaligned "
           "q-register store in the MMU-off page allocator, all verified "

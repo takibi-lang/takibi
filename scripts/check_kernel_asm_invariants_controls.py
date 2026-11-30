@@ -28,6 +28,50 @@ def verdict(insns):
     return checker.check_sctlr_allows_normal_memory_unaligned_access(insns)
 
 
+def check_stack_retirement_controls():
+    release = "mmu_process_stack_release"
+    remove = "mmu_process_stack_remove"
+    invalidate = "mmu_tlb_invalidate_all"
+    code = [
+        (0x100, "bl 0x400 <mmu_process_stack_va>", release),
+        (0x104, "cbz x0, 0x11c <mmu_process_stack_release+0x1c>", release),
+        (0x108, "bl 0x500 <mmu_process_stack_l3>", release),
+        (0x10c, "cbz x0, 0x11c <mmu_process_stack_release+0x1c>", release),
+        (0x110, "b 0x124 <mmu_process_stack_release+0x24>", release),
+        (0x114, "tbz w0, #0, 0x11c <mmu_process_stack_release+0x1c>", release),
+        (0x118, "bl 0x600 <page_transferred_release_physical>", release),
+        (0x11c, "bl 0x700 <page_run_free>", release),
+        (0x120, "ret", release),
+        (0x124, "bl 0x200 <mmu_process_stack_remove>", release),
+        (0x128, "b 0x114 <mmu_process_stack_release+0x14>", release),
+        (0x200, "bl 0x800 <mmu_table_entry_write>", remove),
+        (0x204, "cbnz x0, 0x20c <mmu_process_stack_remove+0xc>", remove),
+        (0x208, "bl 0x800 <mmu_table_entry_write>", remove),
+        (0x20c, "bl 0x300 <mmu_tlb_invalidate_all>", remove),
+        (0x210, "ret", remove),
+        (0x300, "dsb ishst", invalidate),
+        (0x304, "tlbi vmalle1is", invalidate),
+        (0x308, "dsb ish", invalidate),
+        (0x30c, "isb", invalidate),
+        (0x310, "ret", invalidate),
+    ]
+    CASES.note()
+    assert not checker.check_process_stack_retirement(code)
+    for site, change, reason in (
+            (0x104, "cbnz x0, 0x11c <release+0x1c>", "lacks its immediate zero test"),
+            (0x110, "b 0x11c <release+0x1c>", "page_run_free before alias removal"),
+            (0x110, "b 0x118 <release+0x18>", "page_transferred_release_physical before alias removal"),
+            (0x204, "cbnz x0, 0x210 <remove+0x10>", "before mmu_tlb_invalidate_all"),
+            (0x210, "bl 0x800 <mmu_table_entry_write>", "descriptor write after invalidation"),
+            (0x304, "tlbi vmalle1", "expected straight-line broadcast"),
+            (0x308, "dsb ishst", "expected straight-line broadcast"),
+            (0x300, "b 0x310 <invalidate+0x10>", "expected straight-line broadcast")):
+        CASES.note()
+        mutated = [(pc, change if pc == site else text, name) for pc, text, name in code]
+        findings = checker.check_process_stack_retirement(mutated)
+        assert any(reason in finding for finding in findings), (change, findings)
+
+
 def main():
     accepted = [
         "and x8, x8, #0xfffffffffffffffd",
@@ -327,10 +371,13 @@ def main():
         CASES.note()
         assert checker.check_invariant_stop_capture(mutated), replacement
 
+    check_stack_retirement_controls()
     report_pass(
         "kernel-asm-alignment controls",
         "A-bit clear accepted and set rejected; both physical stack-handoff "
-        "paths select the returned frame and call with IRQs masked, and a syscall return reaching the TCP retransmit pass is refused",
+        "paths select the returned frame and call with IRQs masked; a syscall return "
+        "reaching the TCP retransmit pass and a mapped stack release bypassing "
+        "its broadcast are refused",
         cases=CASES.ran)
     return 0
 
