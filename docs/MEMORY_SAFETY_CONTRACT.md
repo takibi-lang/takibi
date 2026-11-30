@@ -690,9 +690,12 @@ fails before reaping. The successful child fixture checks the status,
 all 144 usage bytes and both adjacent eight-byte canaries on Takibi.
 The shared Linux payload checks the status, timeval bounds and canaries.
 
-`getcwd` writes only the root slash and trailing NUL and returns 2.
-A buffer smaller than two bytes returns `EFAULT` before output, and
-the shell startup exercises the usable result. `getcpu` writes its
+`getcwd` uses one initialized root pathname for the capacity check,
+output span and returned length. It returns `ERANGE` for capacities
+below two bytes before writing. The userspace file view checks the
+error and untouched buffer at capacities zero and one, and the two
+returned bytes and untouched tail at capacities two and eight.
+`getcpu` writes its
 optional four-byte CPU and node results separately, so failure of the
 second write can leave the first visible. `sched_getaffinity` writes
 one eight-byte mask and returns 8 even when the accepted buffer is

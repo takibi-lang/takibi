@@ -133,6 +133,7 @@ const AARCH64_NR_TAKIBI_PARENT_PROGRESS: usize = 452;
 const AARCH64_NR_TAKIBI_WORKLOAD_PROGRESS: usize = 453;
 const LINUX_EBADF: usize = 0xFFFFFFFFFFFFFFF7;
 const LINUX_EFAULT: usize = 0xFFFFFFFFFFFFFFF2;
+const LINUX_ERANGE: usize = 0xFFFFFFFFFFFFFFDE;
 const LINUX_ENOSYS: usize = 0xFFFFFFFFFFFFFFDA;
 const LINUX_ENOTTY: usize = 0xFFFFFFFFFFFFFFE7;
 const LINUX_EAGAIN: usize = 0xFFFFFFFFFFFFFFF5;
@@ -10593,28 +10594,22 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
     }
     if (number == AARCH64_NR_GETCWD) {
-        // getcwd(): HTTPd immediately changes to its configured root; `/` is
-        // the only current working directory exposed by this kernel slice.
-        // The real syscall (unlike the POSIX library wrapper, which returns
-        // the buffer pointer) returns the number of bytes written including
-        // the NUL terminator -- found via a real hang: BusyBox ash's `sh -c`
-        // startup calls this, and this handler previously returned the
-        // buffer ADDRESS instead of the byte count, which some downstream
-        // use of that value (as a length, not just a >=0 success check)
-        // turned into an effectively-unbounded userspace loop with no
-        // further syscalls, not a kernel-visible fault.
-        if (x1 < 2) { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-        match user_range_check_write(current_authority, x0, 2) {
+        // This kernel exposes only the root cwd. The raw syscall's result
+        // is the initialized byte count, including the terminating NUL.
+        let path: []const u8 = bs"/\0";
+        if (x1 < path.len) {
+            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ERANGE), current_authority);
+        }
+        match user_range_check_write(current_authority, x0, path.len) {
             UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
             UserWriteRangeResult::Ok(range) => {
-                match user_write_join(user_write_byte(current_authority, range, 0, 0x2F),
-                                      user_write_byte(current_authority, range, 1, 0)) {
+                match copy_to_user(current_authority, range, path) {
                     UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
                     UserWriteResult::Written => {}
                 }
             }
         }
-        return syscall_finish_current(frame, SyscallAction::Resume(2), current_authority);
+        return syscall_finish_current(frame, SyscallAction::Resume(path.len), current_authority);
     }
     if (number == AARCH64_NR_CHDIR) {
         return syscall_finish_current(frame, syscall_chdir(current_authority, x0), current_authority);
