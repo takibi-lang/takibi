@@ -2,12 +2,12 @@
   "date": "2026-11-30",
   "event": "milestone",
   "decision": "measured",
-  "source_sha256": "f9ceb97fae8f1b7ddcdf84c1b1b9b6c16adc436d2dfbf7e8675390744a5cdb40",
-  "workload": "Matched normal QEMU and RPi5 links versus 56afa42c8; the 24-slot stack layout phase of the maintained boot; demand backing and L3 retention are derived from the mapped owner.",
+  "source_sha256": "9bf6fd6c3baa7467fead8acc6dcc263b27a9f020cc39d9f166a730a3471130d6",
+  "workload": "Matched normal QEMU and RPi5 links versus 56afa42c8; maintained four-vCPU QEMU main boot, 24 concurrent stack layout and cache reuse, adjusted page-baseline recovery, and PTY shutdown.",
   "evidence": [
     "docs/MEMORY_SAFETY_CONTRACT.md",
     "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "Normal linked text and read-only data grow by 2880/2960 bytes on QEMU/RPi5 and usable RAM starts advance by 32 KiB. Eight shared L2 pages account for the fixed stack table reservation. Dynamic stack backing takes seven pages per run and L3 tables are released on last-slot eviction. Full workload and reuse verification remain separate from the linked reservation.",
-  "next_trigger": "Measure bounded-boot allocator occupancy and retained stack/cache pages with the completed runtime check, then repeat when stack backing or table reclamation changes."
+  "assessment": "Text and read-only data rise 2880/2960 bytes on QEMU/RPi5 and usable RAM starts advance 32 KiB. The boot recorded 261584 managed pages and 2047 live in its allocator sample, recovered the adjusted baseline and checked the same cached stack address. Fixed shared L2 is eight pages; each active run uses seven backing pages and a share of a lazy L3.",
+  "next_trigger": "Repeat when stack backing allocation, retention policy, page-table reclamation, or the managed physical identity window changes."
 }
