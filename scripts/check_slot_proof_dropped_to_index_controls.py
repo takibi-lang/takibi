@@ -105,6 +105,9 @@ def build(root, body):
                    "source_scan.py"):
         shutil.copy(REPO / "scripts" / script, root / "scripts" / script)
     (root / "kernel" / "kernel").mkdir(parents=True)
+    for file in ("ext2_file_position.tkb", "ext2_inode_cache.tkb"):
+        path = pathlib.Path("kernel/kernel") / file
+        shutil.copy(REPO / path, root / path)
     (root / SOURCE).write_text(DECLARED + body, encoding="ascii")
 
 

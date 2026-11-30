@@ -89,11 +89,16 @@ MUTATION_TAKES = {"ext2_mutation_take": MUTATION_LOCK_FILE,
                   "ext2_mkdir_mutation_take": "kernel/kernel/syscall.tkb"}
 RANK = {**dict.fromkeys(MUTATION_TAKES, 0), "syscall_slot_acquire": 1,
         "exec_window_slot_acquire": 1, "process_image_slot_acquire": 2,
-        "ext2_slot_acquire": 3, "block_slot_acquire": 4,
+        "ext2_slot_acquire": 3, "ext2_name_slot_take": 3, "block_slot_acquire": 4,
         "block_slot_acquire_from": 4}
 # memory.tkb's locality wrapper and block_slot.tkb's existing backing mint
 # acquire the same pool. This names an existing issuer, not another pool.
-ACQUIRE_ALIASES = {"block_slot_acquire": ("block_slot_acquire_from",)}
+# The namespace wrapper checks the mutation guard and hands the same slot
+# pool to the preflight caller. Track its callers as slot holders.
+ACQUIRE_ALIASES = {
+    "block_slot_acquire": ("block_slot_acquire_from",),
+    "ext2_slot_acquire": ("ext2_name_slot_take",),
+}
 # Guards of TaskMutexes that sit below every pool.
 INNER_GUARDS = ["BlockDeviceGuard", "TcpConnectionOwner", "XhciRingGuard",
                 "MscDmaGuard"]
@@ -278,7 +283,10 @@ def acquired_references(body, acquire):
     binding = re.compile(
         r"\s*let\s+(?:mut\s+)?(\w+)\s*"
         r"(?::\s*\w+\s*\[[^{};=]*\]\s*)?=\s*(?:" + names + r")\s*\(")
-    release = acquire.removesuffix("_acquire") + "_release"
+    releases = [acquire.removesuffix("_acquire") + "_release"]
+    if acquire == "ext2_slot_acquire":
+        releases.append("ext2_name_slot_give")
+    release = "|".join(map(re.escape, releases))
     rows = statements(body)
     held = set()
     for taken in take.finditer(body):
@@ -304,7 +312,7 @@ def acquired_references(body, acquire):
             name = re.escape(bound[1])
             changed = re.compile(r"\blet\s+(?:mut\s+)?" + name + r"\b|"
                                  r"\b" + name + r"\s*(?:[+*/%&|^\-]|<<|>>)?=(?!=)")
-            give = re.compile(r"\s*" + re.escape(release) +
+            give = re.compile(r"\s*" + r"(?:" + release + r")" +
                               r"\s*\(\s*" + name + r"\s*\)\s*;\s*")
             change = changed.search(body, stop)
             for after_start, after_stop, after_block in rows[index + 1:]:
@@ -460,6 +468,16 @@ def controls():
     _, errors = problems_in(during, "exec_window_slot_acquire", "ExecWindowSlot")
     if not errors:
         raise AssertionError("sleep while the boot slot is held was accepted")
+    name_slot = ("fn remove() { let s = ext2_name_slot_take(g); "
+                 "ext2_name_slot_give(s); kernel_process_block_wait(); }")
+    _, errors = problems_in(name_slot, "ext2_slot_acquire", "Ext2Slot", "holders")
+    if errors:
+        raise AssertionError("released namespace slot reported as held: " + str(errors))
+    moved = name_slot.replace("ext2_name_slot_give(s); kernel_process_block_wait();",
+                              "kernel_process_block_wait(); ext2_name_slot_give(s);")
+    _, errors = problems_in(moved, "ext2_slot_acquire", "Ext2Slot", "holders")
+    if not errors:
+        raise AssertionError("sleep before namespace slot release was accepted")
     """The check must see the shapes it exists to catch."""
     for _, acquire, token, _ in POOLS:
         base = (f"private fn {acquire}() -> {token}[0] {{ }}\n"
@@ -596,7 +614,7 @@ def main():
                 "a slot, no slot holder reaches another entry point or any of "
                 f"{len(sleepers)} functions that reach a scheduler sleep, and "
                 "no slot is returned or protected function captured as a "
-                f"value ({len(files)} files scanned, seventeen "
+                f"value ({len(files)} files scanned, nineteen "
                 "controls)",
                 entries=total, files=len(files), sleepers=len(sleepers))
 

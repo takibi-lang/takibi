@@ -661,7 +661,7 @@ private fn ext2_inode_retirement_reserve(
 }
 
 private fn ext2_inode_retirement_cancel(
-        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount,
+        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], cleanup: borrow mut Ext2InodeCleanup[scope],
         reservation: sink Ext2RetirementReservation[&ext2_inode_lifetime_pool, key, inode]) !{unsafe} {
     let admitted: bool = reservation.admitted;
     let held_record = reservation.held_record;
@@ -675,9 +675,7 @@ private fn ext2_inode_retirement_cancel(
         ext2_inode_pool_unlock(guard);
     }
     let mut operation: Ext2InodeOperation[&ext2_inode_lifetime_pool, key] = { held_record };
-    let mut cleanup = ext2_inode_cleanup_begin(0);
     ext2_inode_operation_end_in(cleanup, operation);
-    ext2_inode_cleanup_drain(namespace, mount, cleanup);
 }
 
 // The reservation itself keeps the namespace loan across I/O. The
@@ -697,7 +695,7 @@ private inline fn ext2_inode_retirement_admission(
 }
 
 private fn ext2_inode_retirement_publish(
-        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount,
+        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], cleanup: borrow mut Ext2InodeCleanup[scope],
         reservation: sink Ext2RetirementReservation[&ext2_inode_lifetime_pool, key, inode],
         admitted: sink Ext2RetirementAdmitted[key, inode],
         removed: sink Ext2LastNameRemoved[inode]) !{unsafe} {
@@ -706,9 +704,7 @@ private fn ext2_inode_retirement_publish(
     guarded_ref(guard, region_held_record(held_record).retirement_reserved) = false;
     ext2_inode_pool_unlock(guard);
     let mut operation: Ext2InodeOperation[&ext2_inode_lifetime_pool, key] = { held_record };
-    let mut cleanup = ext2_inode_cleanup_begin(0);
     ext2_inode_operation_end_in(cleanup, operation);
-    ext2_inode_cleanup_drain(namespace, mount, cleanup);
 }
 
 must_use variant TrialExt2RetainedUnlink[inode: usize] {
@@ -720,28 +716,26 @@ must_use variant TrialExt2RetainedUnlink[inode: usize] {
     Unsupported;
 }
 
-// Compile-only producer: mutation runs only after admission. The same
+// Mutation runs only after admission. The same
 // reservation brands the returned obligation and its publication.
 fn trial_ext2_unlink_reserving_retirement(
-        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount,
+        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], cleanup: borrow mut Ext2InodeCleanup[scope], mount: Ext2Mount,
         operation: sink Ext2InodeOperation[&ext2_inode_lifetime_pool, key],
-        slot: sink Ext2Slot[0], parent: usize, leaf: borrow []const u8,
+        slot: borrow Ext2Slot[0], parent: usize, leaf: borrow []const u8,
         target: Ext2UnlinkTarget, inode_number: usize @ inode)
         -> TrialExt2RetainedUnlink[inode] !{unsafe} {
     let reservation = ext2_inode_retirement_reserve(namespace, operation, inode_number);
     let Ext2RetirementAdmission::Admitted(admitted) = ext2_inode_retirement_admission(reservation) else {
         Ext2RetirementAdmission::Denied => {
-            ext2_name_slot_give(slot);
-            ext2_inode_retirement_cancel(namespace, mount, reservation);
+            ext2_inode_retirement_cancel(namespace, cleanup, reservation);
             return TrialExt2RetainedUnlink::Denied;
         }
     };
     let outcome = ext2_unlink_apply_prepared(
         namespace, slot, mount, parent, leaf, target, reservation.inode_number);
-    ext2_name_slot_give(slot);
     let result: TrialExt2RetainedUnlink[inode] = match outcome {
         Ext2RetainedUnlinkResult::Retained(removed) => {
-            ext2_inode_retirement_publish(namespace, mount, reservation, admitted, removed);
+            ext2_inode_retirement_publish(namespace, cleanup, reservation, admitted, removed);
             return TrialExt2RetainedUnlink::Unlinked;
         }
         Ext2RetainedUnlinkResult::Unlinked => { TrialExt2RetainedUnlink::Unlinked }
@@ -750,7 +744,7 @@ fn trial_ext2_unlink_reserving_retirement(
         Ext2RetainedUnlinkResult::IsDirectory => { TrialExt2RetainedUnlink::IsDirectory }
         Ext2RetainedUnlinkResult::Unsupported => { TrialExt2RetainedUnlink::Unsupported }
     };
-    ext2_inode_retirement_cancel(namespace, mount, reservation);
+    ext2_inode_retirement_cancel(namespace, cleanup, reservation);
     return result;
 }
 
@@ -767,26 +761,24 @@ must_use variant TrialExt2RetainedRename[inode: usize] {
 
 // The replacement target, rather than the source, carries the obligation.
 fn trial_ext2_rename_reserving_retirement(
-        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount,
+        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], cleanup: borrow mut Ext2InodeCleanup[scope], mount: Ext2Mount,
         operation: sink Ext2InodeOperation[&ext2_inode_lifetime_pool, key],
-        slot: sink Ext2Slot[0], old_parent: usize, old_name: borrow []const u8,
+        slot: borrow Ext2Slot[0], old_parent: usize, old_name: borrow []const u8,
         new_parent: usize, new_name: borrow []const u8, move: Ext2RenameReplacementTarget,
         target_inode: usize @ inode)
         -> TrialExt2RetainedRename[inode] !{unsafe} {
     let reservation = ext2_inode_retirement_reserve(namespace, operation, target_inode);
     let Ext2RetirementAdmission::Admitted(admitted) = ext2_inode_retirement_admission(reservation) else {
         Ext2RetirementAdmission::Denied => {
-            ext2_name_slot_give(slot);
-            ext2_inode_retirement_cancel(namespace, mount, reservation);
+            ext2_inode_retirement_cancel(namespace, cleanup, reservation);
             return TrialExt2RetainedRename::Denied;
         }
     };
     let outcome = ext2_rename_apply_prepared(namespace, slot, mount, old_parent, old_name,
         new_parent, new_name, move, reservation.inode_number);
-    ext2_name_slot_give(slot);
     let result: TrialExt2RetainedRename[inode] = match outcome {
         Ext2RetainedRenameResult::Retained(removed) => {
-            ext2_inode_retirement_publish(namespace, mount, reservation, admitted, removed);
+            ext2_inode_retirement_publish(namespace, cleanup, reservation, admitted, removed);
             return TrialExt2RetainedRename::Renamed;
         }
         Ext2RetainedRenameResult::Renamed => { TrialExt2RetainedRename::Renamed }
@@ -797,7 +789,7 @@ fn trial_ext2_rename_reserving_retirement(
         Ext2RetainedRenameResult::Unsupported => { TrialExt2RetainedRename::Unsupported }
         Ext2RetainedRenameResult::NoSpace => { TrialExt2RetainedRename::NoSpace }
     };
-    ext2_inode_retirement_cancel(namespace, mount, reservation);
+    ext2_inode_retirement_cancel(namespace, cleanup, reservation);
     return result;
 }
 

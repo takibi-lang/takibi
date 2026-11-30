@@ -55,6 +55,31 @@ FUNCTION_RE = function_header()
 # Functions that drop the proof and keep only a slot address, and why that is
 # the right answer there. Each entry is a claim that can stop being true.
 INDEX_ONLY_ALLOWED = {
+    "ext2_file_position_close_in":
+        "releases the view before freeing through the incoming RegionHeld "
+        "under the position pool guard; any inode reference retained is typed",
+    "ext2_position_operation_register":
+        "only refusal branches drop the checked view; success moves it "
+        "into the operation owner",
+    "ext2_position_offset_read":
+        "a file-offset number copied under the position pool guard",
+    "ext2_position_offset_write":
+        "a file-offset number supplied by the caller, stored under the pool guard",
+    "ext2_inode_index_lookup":
+        "the cursor and previous link are already generation-bearing RegionHeld values",
+    "ext2_inode_index_remove":
+        "updates generation-bearing links under the inode pool guard and returns a bool",
+    "ext2_inode_ofd_get_with":
+        "updates a reference count under the inode pool guard and returns the "
+        "index entry's existing RegionHeld on success",
+    "ext2_inode_ofd_put_with":
+        "drops the view before discard through the incoming RegionHeld "
+        "under the same inode pool guard; returns a bool",
+    "ext2_inode_ofd_number":
+        "copies the ext2 disk inode number while the inode pool guard holds",
+    "ext2_inode_operation_register":
+        "only refusal branches drop the view; success moves it into the operation owner",
+
     "scheduled_process_scalar_snapshot":
         "a value snapshot, not an index or payload pointer: it copies pid, "
         "state, wait reason, saved frame address and stack-run address before "

@@ -5443,8 +5443,9 @@ private fn syscall_ext2_unlink_retaining(
             return LINUX_EIO;
         }
     };
+    let mut cleanup = ext2_inode_cleanup_begin(0);
     let answer: usize = match trial_ext2_unlink_reserving_retirement(
-            guard, mount, operation, slot, parent, leaf, target, inode) {
+            guard, cleanup, mount, operation, slot, parent, leaf, target, inode) {
         TrialExt2RetainedUnlink::Denied => { LINUX_EAGAIN }
         TrialExt2RetainedUnlink::Unlinked => { 0 }
         TrialExt2RetainedUnlink::Invalid => { LINUX_EIO }
@@ -5452,6 +5453,8 @@ private fn syscall_ext2_unlink_retaining(
         TrialExt2RetainedUnlink::IsDirectory => { LINUX_EISDIR }
         TrialExt2RetainedUnlink::Unsupported => { LINUX_EPERM }
     };
+    ext2_name_slot_give(slot);
+    ext2_inode_cleanup_drain(guard, mount, cleanup);
     return answer;
 }
 
@@ -5519,8 +5522,9 @@ private fn syscall_ext2_rename_retaining(
             return LINUX_EIO;
         }
     };
+    let mut cleanup = ext2_inode_cleanup_begin(0);
     let answer: usize = match trial_ext2_rename_reserving_retirement(
-            guard, mount, operation, slot, old_directory, old_name, new_parent, new_name, move, inode) {
+            guard, cleanup, mount, operation, slot, old_directory, old_name, new_parent, new_name, move, inode) {
         TrialExt2RetainedRename::Denied => { LINUX_EAGAIN }
         TrialExt2RetainedRename::Renamed => { 0 }
         TrialExt2RetainedRename::Invalid => { LINUX_EIO }
@@ -5530,6 +5534,8 @@ private fn syscall_ext2_rename_retaining(
         TrialExt2RetainedRename::Unsupported => { LINUX_EPERM }
         TrialExt2RetainedRename::NoSpace => { LINUX_ENOSPC }
     };
+    ext2_name_slot_give(slot);
+    ext2_inode_cleanup_drain(guard, mount, cleanup);
     return answer;
 }
 
