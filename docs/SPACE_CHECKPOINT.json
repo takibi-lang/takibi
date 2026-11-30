@@ -1,12 +1,12 @@
 {
   "date": "2026-11-30",
-  "event": "incremental",
+  "event": "milestone",
   "decision": "measured",
-  "source_sha256": "e5f8c62070a7a5d90fd0a8b4527b5d9e501a330b120b64f517411f8ba0c5f4c6",
-  "workload": "Standard QEMU and RPi5 links following the shared ext2 fixture, with TCP scheduler waits and DDB wait names, plus matched RPi5 boot acquisition measurements.",
+  "source_sha256": "1777f0b6b816e534e74b94095944fd95c267ac411bf7223c5dc003be41decce6",
+  "workload": "Standard QEMU and RPi5 links, 22 matching QEMU bounded-boot pool rows, and isolated same-core TCP contention during exit(42) and self-SIGTERM.",
   "evidence": [
     "kernel/CONCURRENCY.md"
   ],
-  "assessment": "TCP and process record sizes and connection pool capacity stay fixed. Text grows by 4508 bytes on QEMU and 4468 bytes on RPi5. QEMU usable RAM starts 32 KiB later because of stack alignment; RPi5 usable RAM starts at the same address. Warm RPi5 uncontended acquire and release increases from 154.94 to 157.00 ns per pair.",
-  "next_trigger": "Repeat after changing socket acquisition, connection storage, continuation storage, or kernel image boundaries."
+  "assessment": "Framed syscall exit adds 976 text bytes on QEMU and 944 on RPi5. Data, BSS, usable RAM starts, and record sizes stay fixed on both. The 22 pool rows are unchanged. Both isolated teardown cases resume and return the expected child status.",
+  "next_trigger": "Repeat when changing ordinary exit continuation storage, connection teardown, or the generated exception-return path."
 }

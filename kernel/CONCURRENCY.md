@@ -612,6 +612,21 @@ unchanged. QEMU's aligned stack placement advances the start of usable
 RAM by 32 KiB. RPi5's BSS starts one page later and is one page smaller,
 with the stack and the start of usable RAM staying at the same addresses.
 
+A child exiting through a framed syscall completes connected-FD cleanup
+under the same wait protocol before destroying its descriptor table and
+publishing its zombie state. The retained frame permits a busy connection
+to park and resume with the original process and connection generation.
+Generated exception-return hooks use their existing cleanup path.
+
+Compared with the previous links, framed syscall exit adds 976 text bytes
+on QEMU and 944 on RPi5. Data, BSS and usable RAM starts stay fixed on both.
+Both normal builds retain 192-byte connections and 2496-byte process
+records. The standard QEMU bounded boot has identical accounting in all
+22 pool rows. In isolated QEMU runs, a same-core holder observed the exact
+generation's waiter blocked twice each for exit(42) and SIGTERM before
+unlocking. The parent checked the child status and completed the HTTP
+response. These runs exercise release and resume under contention on QEMU.
+
 The acquire revalidates the slot before producing an owner, and the open
 check happens under that owner. Receive and transmit additionally hold the
 sole network capability, which is behind a
