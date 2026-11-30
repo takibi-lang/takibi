@@ -161,6 +161,17 @@ check_model PipeWait NoLostWakeup 10 \
     unlocked:CInitUnlocked:NoLostWakeup:violated \
     norecheck:CInitNoRecheck:NoLostWakeup:violated
 
+# GitHub issue #1481: ext2 lock release racing Blocked publication.
+check_model Ext2KeyedWait NoLostWakeup 8 \
+    fixed:CInitFixed:pass:ok \
+    noearly:CInitNoEarly:NoLostWakeup:violated
+
+# GitHub issue #1481: a position-guarded reader waits out ext2 mutation.
+check_model Ext2ReaderAdmission Safety 6 \
+    fixed:CInitFixed:pass:ok \
+    norecheck:CInitNoRecheck:NoCancelledSleeper:violated \
+    noarm:CInitNoArm:NoCancelledSleeper:violated
+
 # GitHub issue #1000: signal delivery decided in one place. Each unfixed
 # variant is the kernel before one of the fixes that place holds together.
 check_model SignalDelivery Safety 6 \

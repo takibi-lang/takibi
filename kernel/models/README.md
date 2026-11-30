@@ -1529,3 +1529,44 @@ This model does not represent memory ordering or sequence wraparound.
 | `RecheckCommit` | `kernel_process_crash_trace_copy` | the ending sequence must equal the opening commit | skipped records -- irrelevant to `Coherent`: the invariant concerns accepted records only | `896aaa263e9b` |
 | `RecheckGeneration` | `kernel_process_crash_trace_copy` | discard the whole copy unless the opening generation was even and unchanged | zeroed destination tail -- irrelevant to `Coherent`: the count determines the returned prefix | `896aaa263e9b` |
 | `Done` | No kernel operation; a quiescent stutter | the reader has finished and the writer committed | later overwrites -- irrelevant to `Coherent`: the selected copy cannot run again | `e3b0c44298fc` |
+
+
+## Ext2KeyedWait.tla -- unlock racing a keyed wait (#1481)
+
+Two waiters pursue one live lock incarnation. The initial owner releases
+the lock and notifies in separate actions. The property excludes a
+Blocked waiter after that notification. The negative variant leaves a
+Running waiter's matching registration intact, allowing it to publish
+Blocked after the only wake. This checks the bounded lost-wake window.
+It omits later lock owners, retirement, task reuse, IRQ delivery and
+physical context-switch behavior.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `Register` | `kernel_process_ext2_keyed_wait_prepare` | Register before try, serialized by the process-run lock | Other keys and task generations -- irrelevant to `NoLostWakeup`: the two modeled waiters keep one live incarnation | `8119c8b882da` |
+| `TryAcquire` | `ext2_position_try_take` | Busy or success at the position lock | I/O and later acquisitions -- irrelevant to `NoLostWakeup`: the model ends this attempt once acquired | `93b7f8dfca22` |
+| `ClearAcquired` | `kernel_process_ext2_keyed_wait_clear` | Clear the successful waiter's registration in a separate critical section | User delivery -- irrelevant to `NoLostWakeup`: a successful waiter does not publish Blocked | `802ad5939ae2` |
+| `PublishBlocked` | `kernel_process_block_to_idle`, `kernel_process_block_would_miss` | Recheck the key under the same guard that publishes Blocked | Stack save and resume -- irrelevant to `NoLostWakeup`: this property is about Blocked publication under the run guard, before departure | `66396a7ccfc2` |
+| `Unlock` | `ext2_position_give`, `syscall_ext2_position_give` | Physical unlock precedes notification | Offset and position operations -- irrelevant to `NoLostWakeup`: only availability and the matching wake affect the property | `f49df827c2f5` |
+| `Notify` | `kernel_process_ext2_keyed_wake`, `ext2_wait_key_notify` | For each matching registration, clear the key and wake a Blocked task under the process-run guard | Each comparison's address and generation -- irrelevant to `NoLostWakeup`: all attempts target the same live key. Wrong-key cases are outside this model | `9dec816f87e9` |
+
+## Ext2ReaderAdmission.tla -- fatal interruption during guarded reader admission
+
+One reader retains its position guard while a mutation prevents admission.
+Ending the mutation and waking the reader are separate actions. A fatal
+signal wakes an already Blocked reader. The recheck of mutation and fatal
+state before publishing Blocked closes the earlier arrival windows.
+The reader opens the fatal-signal wait scope after failed admission.
+The model covers one mutation and one reader, with separate negative
+variants for a missing wait scope and a missing fatal recheck. It omits
+process reuse, guard teardown, and physical context switching.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `TryEnter` | `syscall_ext2_wait_for_position_reader`, `kernel_ext2_read_enter` | Reader admission observes whether a mutation prevents entry | Reader counts after successful admission -- irrelevant to `NoReleasedSleeper`: a counted reader leaves the admission loop | `f9f8b63b0337` |
+| `ArmWait` | `kernel_process_ext2_reader_park_with_position`, `kernel_process_ext2_reader_wait_mark` | Open the reader wait scope and latch a pending fatal signal under the process-run guard | Task identity failure -- irrelevant to `NoCancelledSleeper`: this exits before publishing Blocked | `6a2b61950eba` |
+| `PublishBlocked` | `kernel_process_ext2_reader_park_with_position`, `kernel_process_block_would_miss`, `kernel_process_block_to_idle` | Guarded reader rechecks mutation and fatal state under the guard that publishes Blocked | Register save and stack selection -- irrelevant to `NoCancelledSleeper`: the property concerns the published state | `db9e940f5585` |
+| `Release` | `kernel_ext2_mutation_give` | End mutation before notifying waiters | Filesystem writes before release -- irrelevant to `NoReleasedSleeper`: these precede the admission opening | `690e637d392f` |
+| `Wake` | `kernel_process_ext2_wake`, `scheduled_process_wake` | A mutation wake selects the Blocked guarded reader under the process-run guard | Waiters with other reasons -- irrelevant to `NoReleasedSleeper`: only the guarded reader is modeled | `0e247d944ea1` |
+| `Fatal` | `kernel_process_signal_deliver_to`, `scheduled_process_wake` | Latch fatal state and wake a Blocked reader under the process-run guard | Disposition and mask selection -- irrelevant to `NoCancelledSleeper`: the action starts after selection of a terminating signal | `db585d760005` |
+| `FinishWait` | `kernel_process_ext2_reader_park_result` | On retry the caller observes cancellation before attempting admission again | Delivery to userspace -- irrelevant to `NoCancelledSleeper`: the reader has already stopped waiting | `2fd1546a7e14` |

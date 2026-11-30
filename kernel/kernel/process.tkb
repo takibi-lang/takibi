@@ -15828,8 +15828,19 @@ fn kernel_process_ext2_reader_park_with_position(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         original: ProcessWaitIdentity) -> ProcessExt2ReaderAdmissionPark
         !{may_block, requires_irq_unmasked} {
+    let ProcessCurrentRead::Running(task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => { return ProcessExt2ReaderAdmissionPark::NoOrdinaryStack; }
+    };
+    let guard = process_run_lock();
+    if (process_wait_identity_matches(original, task) == false) {
+        process_run_unlock(guard);
+        return ProcessExt2ReaderAdmissionPark::NoOrdinaryStack;
+    }
+    kernel_process_ext2_reader_wait_mark(guard, task);
+    process_run_unlock(guard);
     let parked = kernel_process_ext2_limited_park(
         frame, original, ProcessWaitReason::Ext2GuardedReaderAdmission, 14);
+    kernel_process_ext2_reader_wait_finish(original);
     return kernel_process_ext2_reader_park_result(parked);
 }
 
@@ -16012,10 +16023,9 @@ private fn process_reader_pending_fatal(record: borrow &mut ProcessRecord) -> u8
     return 0;
 }
 
-fn kernel_process_ext2_reader_wait_begin(
-        current: sink ProcessCurrent[process, ProcessState::Running]) -> ProcessWaitIdentity {
-    let mut handle: ProcessHandle = process_current_handle(current);
-    let guard = process_run_lock();
+private fn kernel_process_ext2_reader_wait_mark(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        handle: ProcessHandle) {
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, handle);
     record.ext2_reader_waiting = true;
     // If a qualifying signal was pending before admission, commit the
@@ -16023,6 +16033,13 @@ fn kernel_process_ext2_reader_wait_begin(
     if (record.ext2_reader_fatal == 0) {
         record.ext2_reader_fatal = process_reader_pending_fatal(record);
     }
+}
+
+fn kernel_process_ext2_reader_wait_begin(
+        current: sink ProcessCurrent[process, ProcessState::Running]) -> ProcessWaitIdentity {
+    let mut handle: ProcessHandle = process_current_handle(current);
+    let guard = process_run_lock();
+    kernel_process_ext2_reader_wait_mark(guard, handle);
     process_run_unlock(guard);
     return kernel_process_ext2_wait_begin(current);
 }
