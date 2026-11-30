@@ -5297,17 +5297,17 @@ fn scheduled_process_table_probe() -> bool !{unsafe} {
     for i: usize in 0..<PROCESS_TABLE_PROBE_COUNT {
         let stack: usize = scheduled_process_stack_top(handles[i]);
         let pool_guard = process_pool_lock();
-        let mut held: RegionHeld(ProcessRecord) = region_held_at(pool_guard, process_slot_address(
-            process_slot_of(handles[i].pool_index)));
+        let mut held: RegionHeld(ProcessRecord) = handles[i].pool_index;
         let layout_ok: bool = match region_probe_held(pool_guard, held) {
             RegionHeldProbe(ProcessRecord)::Stale => { false }
             RegionHeldProbe(ProcessRecord)::Held(slot_view) => {
+                let mut verified: RegionHeld(ProcessRecord) = region_held_view_ref(slot_view);
                 let valid: bool = match place_borrow(pool_guard, region_held_record(slot_view).stack) {
                     Place::Empty => { false }
                     Place::Full(run) => { mmu_process_stack_layout_ok(run) }
                 };
                 region_held_view_drop(slot_view);
-                valid
+                valid && region_held_equal(verified, held)
             }
         };
         process_pool_unlock(pool_guard);
