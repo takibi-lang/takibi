@@ -590,9 +590,9 @@ For `wait4`, a supplied status pointer receives one checked four-byte
 status word when a child is delivered. The optional usage result is
 cleared across a checked 144-byte span before waiting or reaping, so it
 can change before the call returns a child. An invalid usage destination
-fails before reaping. The regular child fixture checks the status and
-reads the two microsecond fields from a previously filled usage buffer;
-it does not inspect the remaining usage bytes.
+fails before reaping. The successful child fixture checks the status,
+all 144 usage bytes and both adjacent eight-byte canaries on Takibi.
+The shared Linux payload checks the status, timeval bounds and canaries.
 
 `getcwd` writes only the root slash and trailing NUL and returns 2.
 A buffer smaller than two bytes returns `EFAULT` before output, and
