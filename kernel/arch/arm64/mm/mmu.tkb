@@ -36,7 +36,7 @@ private fn mmu_table_clear(base: usize) {
     }
 }
 
-fn mmu_pte_read(l3_physical: usize, index: usize) -> usize {
+fn mmu_pte_read(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize {
     return mmu_table_entry_read(l3_physical, index);
 }
 
@@ -56,7 +56,7 @@ fn mmu_tlb_invalidate(asid: usize, va: usize) {
 // ASID 0 names a root which has never been activated, so no PE can have a
 // cached translation for it. Such a root still takes the break store and
 // barriers, but has no translation to invalidate.
-fn mmu_pte_update(l3_physical: usize, index: usize, value: usize,
+fn mmu_pte_update(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, value: usize,
                   asid: usize, va: usize) !{changes_witness_CowMappingLoan} {
     let old: usize = mmu_table_entry_read(l3_physical, index);
     if (old == value) { return; }

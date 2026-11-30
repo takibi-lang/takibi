@@ -356,10 +356,13 @@ Both normal kernel builds check the resolved callers of the physical PTE
 read and its raw descriptor helper. Only the reviewed VM paths and stopped
 crash translation read PTEs by physical table address. Raw descriptor
 reads are limited to the architecture's PTE read, PTE update and L3 link
-lookup. The stopped crash path passes its existing complete-stop witness
-and selected root into the VM entry. That entry checks the backing
-generation and translates both captured virtual addresses under the same
-borrow. The resolved caller policy confines the private raw L2
+lookup. The L3 PTE read and update entries accept only a statically
+proven index in 0 through 511. Callers establish this through a bounded
+loop or the page-index remainder. This bounds the entry displacement
+within one table page. The stopped crash path passes its existing
+complete-stop witness and selected root into the VM entry. That entry
+checks the backing generation and translates both captured virtual
+addresses under the same borrow. The resolved caller policy confines the private raw L2
 translation leaf to this path. The QEMU oops lane verified the UART
 report and retained snapshot, including the faulting root's mapped
 ELR page in its ordinary fault modes. Physical readability and
