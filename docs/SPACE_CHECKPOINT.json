@@ -2,12 +2,12 @@
   "date": "2026-11-30",
   "event": "milestone",
   "decision": "measured",
-  "source_sha256": "84c552d2e1f8fcde1cea320549ed8ca2c58eff01cae82c8e73b50b6c0244f8e1",
-  "workload": "Matched normal QEMU and RPi5 links versus 56afa42c8; maintained four-vCPU QEMU main boot, 24 concurrent stack layout and cache reuse, adjusted page-baseline recovery, and PTY shutdown.",
+  "source_sha256": "257eb470d675b6dc33fa8af5e02e22c70b198cbfc24382ff8d9d4259e7b9a045",
+  "workload": "Matched normal QEMU and RPi5 links of the generation-checked stack fixture rebased onto 609612bac, versus published 56afa42c8. Reuse the preceding four-vCPU QEMU boot occupancy sample; the generation check changes only the stack layout fixture.",
   "evidence": [
     "docs/MEMORY_SAFETY_CONTRACT.md",
     "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "Text and read-only data rise 2880/2960 bytes on QEMU/RPi5 and usable RAM starts advance 32 KiB. The boot recorded 261584 managed pages and 2047 live in its allocator sample, recovered the adjusted baseline and checked the same cached stack address. Fixed shared L2 is eight pages; each active run uses seven backing pages and a share of a lazy L3.",
+  "assessment": "Text and read-only data rise 2960/3016 bytes on QEMU/RPi5; usable RAM starts advance 32 KiB. Exact normal ELFs match the standalone generation-checked links. The preceding QEMU boot recorded 261584 managed and 2047 live pages, recovered its adjusted baseline, and reused a cached stack address. Eight shared L2 pages and seven backing pages per mapped run plus a lazy L3 share account for the stack storage.",
   "next_trigger": "Repeat when stack backing allocation, retention policy, page-table reclamation, or the managed physical identity window changes."
 }

@@ -387,8 +387,8 @@ backing or an empty table to the allocator. A cache hit keeps the same alias
 and edits no descriptor. The stopped virtual reader checks the alias PTEs,
 while physical inspection retains its managed-RAM boundary.
 
-Matched normal links against 56afa42c8 add 2880 bytes of text and read-only
-data on QEMU and 2960 on RPi5. Writable data increases by 8 bytes on each.
+Matched normal links against 56afa42c8 add 2960 bytes of text and read-only
+data on QEMU and 3016 on RPi5, including the generation-checked boot probe. Writable data increases by 8 bytes on each.
 Eight shared L2 pages occupy 32 KiB, and both usable RAM starts advance by
 32 KiB. The QEMU BSS size increases by 32 KiB and the RPi5 BSS size by 28 KiB
 because of linked alignment. Each held stack costs seven pages plus its
