@@ -2266,17 +2266,18 @@ private fn kernel_connected_descriptor_close_owned(fd: usize,
     return true;
 }
 
-enum SyscallConnectedRelease: u8 { Descriptor; Transport; }
+enum SyscallConnectedRelease: u8 { Descriptor; Transport; Replace; }
 
 private fn syscall_connected_release_frame(
         entry: sink FrameRef[frame_process, ExceptionLevel::El0],
         current: sink ProcessCurrent[process, ProcessState::Running],
-        fd: usize, mode: SyscallConnectedRelease) -> SyscallAction !{unsafe} {
+        fd: usize, mode: SyscallConnectedRelease, source_fd: usize) -> SyscallAction !{unsafe} {
     let UnifiedSocketResult::Found(handle) = unified_socket_lookup(
             kernel_syscall_process_key(), fd, UnifiedFdKind::Connection) else {
         UnifiedSocketResult::Missing => {
             let missing = match mode {
                 SyscallConnectedRelease::Descriptor => { LINUX_EAGAIN }
+                SyscallConnectedRelease::Replace => { LINUX_EAGAIN }
                 SyscallConnectedRelease::Transport => { LINUX_EINVAL }
             };
             return syscall_finish_current(MaybeFrame::Frame(entry),
@@ -2338,6 +2339,12 @@ private fn syscall_connected_release_frame(
         }
     };
     if (closed) {
+        if (mode == SyscallConnectedRelease::Replace) {
+            let mut result: usize = LINUX_EINVAL;
+            if (kernel_connected_fd_duplicate(source_fd, fd)) { result = fd; }
+            return syscall_finish_current(MaybeFrame::Frame(entry),
+                SyscallAction::Resume(result), resumed);
+        }
         syscall_test_evidence_record_connected_close();
         return syscall_finish_current(MaybeFrame::Frame(entry),
             SyscallAction::Resume(0), resumed);
@@ -9984,8 +9991,24 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
         }
         if (kernel_connected_fd_is_open(new_fd)) {
-            if (kernel_connected_descriptor_close(new_fd) == false) {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+            match frame {
+                MaybeFrame::Frame(entry) => {
+                    if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
+                    return syscall_connected_release_frame(entry, current_authority,
+                        new_fd, SyscallConnectedRelease::Replace, old_fd);
+                }
+                MaybeFrame::NoFrame => {
+                    if (kernel_connected_descriptor_close(new_fd) == false) {
+                        return syscall_finish_current(MaybeFrame::NoFrame,
+                            SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+                    }
+                    if (kernel_connected_fd_duplicate(old_fd, new_fd) == false) {
+                        return syscall_finish_current(MaybeFrame::NoFrame,
+                            SyscallAction::Resume(LINUX_EINVAL), current_authority);
+                    }
+                    return syscall_finish_current(MaybeFrame::NoFrame,
+                        SyscallAction::Resume(new_fd), current_authority);
+                }
             }
         }
         if (kernel_connected_fd_duplicate(old_fd, new_fd) == false) {
@@ -10000,7 +10023,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 MaybeFrame::Frame(entry) => {
                     if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
                     return syscall_connected_release_frame(entry, current_authority,
-                        x0, SyscallConnectedRelease::Descriptor);
+                        x0, SyscallConnectedRelease::Descriptor, 0);
                 }
                 MaybeFrame::NoFrame => {
                     if (kernel_connected_descriptor_close(x0) == false) {
@@ -10151,7 +10174,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             match frame {
                 MaybeFrame::Frame(entry) => {
                     return syscall_connected_release_frame(entry, current_authority,
-                        x0, SyscallConnectedRelease::Transport);
+                        x0, SyscallConnectedRelease::Transport, 0);
                 }
                 MaybeFrame::NoFrame => {
                     let direct_shutdown_slot: usize =

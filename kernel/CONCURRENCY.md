@@ -581,8 +581,9 @@ address-space lock or a fault fixup on top of this.
 (GitHub issue #581), and so is the rest of the socket group since #598.
 Every `TcpConnection` field those two calls read or write is accessed under
 the connection's owner. Ordinary connected scalar and vectored I/O,
-`close`, and the supported connected `shutdown(1, SHUT_WR)` try the
-`TaskMutex` with a pin of the descriptor's transport generation. On contention they register that generation, publish a wake
+`close`, replacement of a connected target by `dup3`, and the supported
+connected `shutdown(1, SHUT_WR)` try the `TaskMutex` with a pin of the
+descriptor's transport generation. On contention they register that generation, publish a wake
 hint, retry the acquisition, then park with only the pin and the ordinary
 continuation if the lock is still busy. The unlock releases the lock before
 checking the hint while the pin still keeps the slot live. A pending hint
@@ -638,7 +639,7 @@ The rest of the group, and what each relies on (GitHub issue #598):
 
 - **Closing a connected descriptor** uses the same owner-based teardown in
   `close`, `dup3` over one, and an exiting process's reap. A framed `close`
-  can park before it edits the descriptor. The reference count is read
+  or connected-target `dup3` can park before editing the descriptor. The reference count is read
   under the owner. A shared descriptor is cleared before unlocking. The last
   reference retires the transport before clearing its descriptor. Two holders
   closing on two CPUs therefore serialize, and exactly one of them closes the
