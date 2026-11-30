@@ -11871,6 +11871,15 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
     // userspace ABI records are packed to 8-byte alignment and carry the
     // next directory offset in d_off.
     if (kernel_syscall_directory_is_open(x0) == false) {
+        match unified_fd_snapshot(kernel_syscall_process_key(), x0) {
+            UnifiedFdSnapshot::Missing => {}
+            UnifiedFdSnapshot::Found(fields) => {
+                let (kind, inode, flags) = fields;
+                if (kind != UnifiedFdKind::Directory) {
+                    return SyscallAction::Resume(LINUX_ENOTDIR);
+                }
+            }
+        }
         return SyscallAction::Resume(LINUX_EBADF);
     }
     if (x2 == 0) { return SyscallAction::Resume(0); }

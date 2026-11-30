@@ -201,7 +201,16 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), svc5(439, etc_fd, relative_program, 1, 0, 0) != 0);
     fail_if(src_loc(), svc5(48, hello_fd, relative_program, 0, 0, 0) != ENOTDIR_RC);
     fail_if(src_loc(), svc5(439, hello_fd, relative_program, 0, 0, 0) != ENOTDIR_RC);
+    let mut dirents: [u8; 32];
+    for byte: usize in 0..<32 { dirents[byte] = 0xA5; }
+    let dirents_addr: usize = dirents as *u8 as usize;
+    fail_if(src_loc(), svc5(61, hello_fd, dirents_addr, 32, 0, 0) != ENOTDIR_RC);
+    for byte: usize in 0..<32 { fail_if(src_loc(), dirents[byte] != 0xA5); }
     fail_if(src_loc(), svc5(57, hello_fd, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(61, hello_fd, dirents_addr, 32, 0, 0) != EBADF_RC);
+    for byte: usize in 0..<32 { fail_if(src_loc(), dirents[byte] != 0xA5); }
+    let directory_bytes: usize = svc5(61, etc_fd, dirents_addr, 32, 0, 0);
+    fail_if(src_loc(), directory_bytes == 0 || directory_bytes > 32);
     fail_if(src_loc(), svc5(48, hello_fd, relative_program, 0, 0, 0) != EBADF_RC);
     fail_if(src_loc(), svc5(439, hello_fd, relative_program, 0, 0, 0) != EBADF_RC);
     fail_if(src_loc(), svc5(48, hello_fd, hello_path, 0, 0, 0) != 0);
@@ -309,7 +318,7 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), payload_read_u64(previous_limit, 0) != 1024);
     fail_if(src_loc(), payload_read_u64(previous_limit, 8) != 4096);
 
-    let write_success: []const u8 = bs"userspace file syscalls: open/write/read/close and truncate+extend ok\nuserspace faccessat: relative dirfd distinguishes EBADF and ENOTDIR, absolute ignores dirfd\nuserspace prlimit64: get-and-set returns the previous pair, reversed limits preserve the output\n";
+    let write_success: []const u8 = bs"userspace file syscalls: open/write/read/close and truncate+extend ok\nuserspace faccessat: relative dirfd distinguishes EBADF and ENOTDIR, absolute ignores dirfd\nuserspace getdents64: directory returns records, non-directory and closed FD preserve output\nuserspace prlimit64: get-and-set returns the previous pair, reversed limits preserve the output\n";
     fail_if(src_loc(), svc5(64, 1, ((unsafe { write_success as *u8 })) as usize,
                             write_success.len, 0, 0) != write_success.len);
 
