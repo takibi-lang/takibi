@@ -2,11 +2,11 @@
   "date": "2026-11-30",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "99223f9d0512382b0efda1fb050837bddbc128f625f60a59251bb2615857d268",
-  "workload": "Standard QEMU and RPi5 production links with a generation-checked TCP poll hint and the existing connection pool reuse probe.",
+  "source_sha256": "372c6ed366c1fa94417266826a7aea9ae15745b847e46b08e194eb3af2ac85d0",
+  "workload": "Standard production links with the shared protocol-trace fixture for same-CPU ext2 position-lock parking and resumption.",
   "evidence": [
-    "docs/REGION_POOL_GENERATIONS.md"
+    "docs/EXT2_POSITION_RETIREMENT_MEASUREMENTS.md"
   ],
-  "assessment": "The llvm-size text total shrinks by 56 bytes on QEMU and 72 bytes on RPi5. Data, BSS, usable RAM starts, connection layout and allocation behavior are unchanged.",
-  "next_trigger": "Repeat after changing the connection payload, the retained receive-buffer representation, or the pool allocation workload."
+  "assessment": "Linked text grows by 1360 bytes on QEMU and 432 bytes on RPi5. Fixture data grows by 16 bytes on each target. BSS, usable RAM starts and the file-position allocation workload are unchanged.",
+  "next_trigger": "Repeat after changing the fixture reservation, the file-position record, or the continuation allocation workload."
 }

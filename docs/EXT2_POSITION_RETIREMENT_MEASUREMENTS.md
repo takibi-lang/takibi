@@ -253,3 +253,19 @@ snapshots and the stack-arrival CPU authority. Compared with
 `9e30e8aa5`, text and read-only data are 24 bytes smaller on
 QEMU and 32 bytes smaller on RPi5. The data, BSS, and usable RAM
 figures remain as in the earlier table.
+
+### Boot fixture for same-core position contention
+
+The protocol-trace executable uses a shared ext2 descriptor on CPU 1.
+Its holder keeps the position guard until the named child publishes
+Blocked on the same CPU. The trace view requires the holder entry,
+waiter publication, holder resume, and waiter resume in that order.
+The waiter also observes the changed shared offset before exiting.
+Both the QEMU main check and the RPi5 integration check observed the
+sequence. The RPi5 run used the standard 30000 kHz SWD loader setting.
+
+The fixture's standard production links, compared with 42c9b73d4,
+add 1360 bytes of llvm-size text on QEMU and 432 bytes on RPi5.
+Initialized data grows by 16 bytes on each target for fixture state.
+BSS and usable RAM starts remain unchanged. The file-position record
+and its allocation workload are unchanged.
