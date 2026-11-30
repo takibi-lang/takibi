@@ -1,12 +1,12 @@
 {
-  "date": "2026-11-29",
-  "event": "incremental",
+  "date": "2026-11-30",
+  "event": "milestone",
   "decision": "measured",
-  "source_sha256": "4eba659e3afc23fa6b70ce7c5d7e2f3852cea4f9856bda9a0118d9d0ac948c65",
-  "workload": "Normal QEMU and RPi5 production links with current-process authority for fresh MAP_SHARED leaf updates and signal-frame stack growth.",
+  "source_sha256": "9d8499db9e3740e83cd37d0f20f50976ed75d46e60a3f14d2346b62aa0c954e2",
+  "workload": "Maintained QEMU and RPi5 production links, ext2 open/unlink/close pool snapshots, and a physical shared-position acquisition workload.",
   "evidence": [
-    "docs/MEMORY_SAFETY_CONTRACT.md"
+    "docs/EXT2_POSITION_RETIREMENT_MEASUREMENTS.md"
   ],
-  "assessment": "Against 6c1bb7c0a, linked text decreases by 112 bytes on QEMU and 96 bytes on RPi5. Data, BSS and usable RAM start are unchanged. Both ELFs match 66af48c3c byte for byte, including the IRQ-masked signal-frame growth call sequence.",
-  "next_trigger": "Repeat when shared mapping or signal-frame growth changes its ownership, backing storage or page-table update path."
+  "assessment": "The integrated feature increases the QEMU reservation by 32 KiB and leaves the RPi5 reservation unchanged. Record layout and stack sizes are counted separately from linked image size. Earlier per-pool occupancy and current physical acquisition samples are attributed to their instrumented builds.",
+  "next_trigger": "Repeat when ext2 records or continuation layout changes, or when the workload spans multiple chunks or retains an operation past its last FD."
 }
