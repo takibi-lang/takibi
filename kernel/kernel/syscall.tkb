@@ -2400,6 +2400,102 @@ fn kernel_syscall_clone_files_reap() -> KernelFdReapResult {
     return KernelFdReapResult::Failed;
 }
 
+// A framed exit retains its private continuation while closing its sockets.
+private fn kernel_syscall_clone_files_reap_frame(
+        frame: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        initial: sink ProcessCurrent[process, ProcessState::Running])
+        -> ProcessRunningHere !{unsafe, may_block, requires_irq_unmasked} {
+    let mut child: ProcessSlot = kernel_process_slot_of_current(initial);
+    if (scheduled_process_slot_valid(child) == false) {
+        process_current_end(initial);
+        return ProcessRunningHere::Idle;
+    }
+    let guard = process_run_lock();
+    let mut state: CloneFileState = scheduled_process_clone_file_state(guard, child);
+    process_run_unlock(guard);
+    if (state.file_state_live == false) {
+        process_current_end(initial);
+        return ProcessRunningHere::Idle;
+    }
+    let process_key = process_slot_address(child);
+    let mut active: ProcessRunningHere = ProcessRunningHere::Running(initial);
+    let mut from: usize = 0;
+    let mut scanning: bool = true;
+    while (scanning) {
+        scanning = false;
+        let ProcessRunningHere::Running(current) = active else {
+            ProcessRunningHere::Idle => { return ProcessRunningHere::Idle; }
+        };
+        match unified_fd_next_open(process_key, from) {
+            UnifiedFdScanResult::Done => {
+                active = ProcessRunningHere::Running(current);
+            }
+            UnifiedFdScanResult::Found(fd) => {
+                let mut resumed_here: ProcessRunningHere = ProcessRunningHere::Running(current);
+                match unified_socket_lookup(process_key, fd, UnifiedFdKind::Connection) {
+                    UnifiedSocketResult::Missing => {}
+                    UnifiedSocketResult::Found(handle) => {
+                        let (address, generation) = unified_connection_key(handle);
+                        let taken = match tcp_connection_first_try(address, generation) {
+                            TcpConnectionFirstTry::Missing => { TcpConnectionTakeResult::Missing }
+                            TcpConnectionFirstTry::Ready(owner) => { TcpConnectionTakeResult::Ready(owner) }
+                            TcpConnectionFirstTry::Busy(pin) => {
+                                let ProcessRunningHere::Running(waiting) = resumed_here else {
+                                    ProcessRunningHere::Idle => {
+                                        tcp_connection_abandon_wait_pin(pin);
+                                        return ProcessRunningHere::Idle;
+                                    }
+                                };
+                                let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(waiting);
+                                let result = tcp_connection_take_parked(pin, frame, original);
+                                resumed_here = kernel_process_ext2_wait_complete(original);
+                                result
+                            }
+                        };
+                        let ProcessRunningHere::Running(resumed) = resumed_here else {
+                            ProcessRunningHere::Idle => {
+                                match taken {
+                                    TcpConnectionTakeResult::Missing => {}
+                                    TcpConnectionTakeResult::Ready(owner) => { tcp_connection_put(owner); }
+                                }
+                                return ProcessRunningHere::Idle;
+                            }
+                        };
+                        match taken {
+                            TcpConnectionTakeResult::Missing => { kernel_connected_fd_clear(fd); }
+                            TcpConnectionTakeResult::Ready(owner) => {
+                                if (kernel_connected_descriptor_close_owned(fd, handle, owner) == false) {
+                                    process_current_end(resumed);
+                                    return ProcessRunningHere::Idle;
+                                }
+                            }
+                        }
+                        resumed_here = ProcessRunningHere::Running(resumed);
+                    }
+                }
+                active = resumed_here;
+                from = fd + 1;
+                scanning = true;
+            }
+        }
+    }
+    match unified_fd_destroy(process_key) {
+        UnifiedFdResult::Invalid => {
+            match active {
+                ProcessRunningHere::Idle => {}
+                ProcessRunningHere::Running(current) => { process_current_end(current); }
+            }
+            return ProcessRunningHere::Idle;
+        }
+        UnifiedFdResult::Ok => {}
+    }
+    let mut reaped: CloneFileState = { false };
+    let guard = process_run_lock();
+    scheduled_process_set_clone_file_state(guard, child, reaped);
+    process_run_unlock(guard);
+    return active;
+}
+
 // Exercise the actual entry refusal before boot publishes a root filesystem.
 fn kernel_syscall_filesystem_unconfigured_probe() -> bool !{unsafe} {
     match syscall_filesystem_lookup() {
@@ -4851,24 +4947,60 @@ fn kernel_syscall_exit_current_process(current_authority: ProcessCurrent[current
             KernelFdReapResult::Failed => { process_current_end(current_authority); return SyscallAction::Unreachable; }
             KernelFdReapResult::Reaped => { }
         }
-        if (kernel_process_exec_image_live_for_pid(
-                kernel_process_current_pid()) == false) {
-            // GitHub issue #448: the clone being given back is the one made
-            // INTO this exiting process's own root, which it now has to
-            // name -- there is no longer a single clone in flight for the
-            // kernel to have meant implicitly.
-            match process_image_clone_vm_reap_exiting(current_authority) {
-                ProcessCloneVmReapResult::Missing => {
-                    process_current_end(current_authority); return SyscallAction::Unreachable;
-                }
-                ProcessCloneVmReapResult::Reaped => { }
-            }
-        }
-        return kernel_syscall_clone_parent_action(
-            kernel_process_child_exit(current_authority, status));
+        return kernel_syscall_exit_child_after_fds(current_authority, status);
     }
     process_current_end(current_authority);
     return SyscallAction::Exit(syscall_status_shell_code(status));
+}
+
+private fn kernel_syscall_exit_child_after_fds(
+        current_authority: sink ProcessCurrent[current_process, ProcessState::Running],
+        status: ProcessEnd) -> SyscallAction {
+    if (kernel_process_exec_image_live_for_pid(
+            kernel_process_current_pid()) == false) {
+        // GitHub issue #448: the clone being given back is the one made
+        // INTO this exiting process's own root, which it now has to
+        // name -- there is no longer a single clone in flight for the
+        // kernel to have meant implicitly.
+        match process_image_clone_vm_reap_exiting(current_authority) {
+            ProcessCloneVmReapResult::Missing => {
+                process_current_end(current_authority); return SyscallAction::Unreachable;
+            }
+            ProcessCloneVmReapResult::Reaped => { }
+        }
+    }
+    return kernel_syscall_clone_parent_action(
+        kernel_process_child_exit(current_authority, status));
+}
+
+private fn kernel_syscall_exit_current_process_frame(
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        current: sink ProcessCurrent[current_process, ProcessState::Running],
+        status: ProcessEnd) -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
+    if (kernel_process_is_child(current) == false) {
+        return kernel_syscall_exit_current_process(current, status);
+    }
+    kernel_syscall_note_init_child_exit(status);
+    match kernel_syscall_clone_files_reap_frame(frame, current) {
+        ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
+        ProcessRunningHere::Running(resumed) => {
+            return kernel_syscall_exit_child_after_fds(resumed, status);
+        }
+    }
+}
+
+private fn kernel_syscall_exit_current_process_maybe_frame(
+        frame: MaybeFrame,
+        current: sink ProcessCurrent[current_process, ProcessState::Running],
+        status: ProcessEnd) -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
+    match frame {
+        MaybeFrame::Frame(entry) => {
+            return kernel_syscall_exit_current_process_frame(entry, current, status);
+        }
+        MaybeFrame::NoFrame => {
+            return kernel_syscall_exit_current_process(current, status);
+        }
+    }
 }
 
 // The only asm-facing entry point (user_entry.S calls this exact name via
@@ -6947,7 +7079,7 @@ private fn syscall_signal_resume(current_authority: ProcessCurrent[current_proce
             process_current_end(current_authority); return SyscallAction::Resume(value);
         }
         SignalDelivery::Terminate(end) => {
-            return kernel_syscall_exit_current_process(current_authority, end);
+            return kernel_syscall_exit_current_process_frame(here, current_authority, end);
         }
     }
 }
@@ -7313,7 +7445,7 @@ private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_
     match user_range_check_read(current_authority, base,
                                 SIGFRAME_SIZE) {
         UserReadRangeResult::Fault => {
-            return kernel_syscall_exit_current_process(current_authority, process_end_signaled(LINUX_SIGSEGV));
+            return kernel_syscall_exit_current_process_frame(here, current_authority, process_end_signaled(LINUX_SIGSEGV));
         }
         UserReadRangeResult::Ok(range) => {
             let (magic_ok, magic) = user_read_u32(range, SIGFRAME_FPSIMD);
@@ -7327,7 +7459,7 @@ private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_
             let (stack_size_ok, stack_size) = user_read_u64(range, SIGFRAME_UC_STACK + 16);
             if (stack_sp_ok == false || stack_flags_ok == false ||
                 stack_size_ok == false) {
-                return kernel_syscall_exit_current_process(current_authority,
+                return kernel_syscall_exit_current_process_frame(here, current_authority,
                     process_end_signaled(LINUX_SIGSEGV));
             }
             if (magic_ok == false || size_ok == false || pc_ok == false ||
@@ -7335,7 +7467,7 @@ private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_
                 magic as usize != SIGFRAME_FPSIMD_MAGIC ||
                 size as usize != SIGFRAME_FPSIMD_SIZE ||
                 ((pc as usize) & 3) != 0) {
-                return kernel_syscall_exit_current_process(current_authority,
+                return kernel_syscall_exit_current_process_frame(here, current_authority,
                     process_end_signaled(LINUX_SIGSEGV));
             }
             let mut x0: usize = 0;
@@ -9512,7 +9644,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             // has to say which of the two happened (GitHub issue #600).
             let status: ProcessEnd = process_end_signaled(taken_signal_number(taken));
             if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
-            match kernel_syscall_exit_current_process(current_authority, status) {
+            match kernel_syscall_exit_current_process_maybe_frame(frame, current_authority, status) {
                 SyscallAction::WaitInterrupt => {
                     taken_signal_restore(taken);
                     return SyscallAction::WaitInterrupt;
@@ -10254,7 +10386,16 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_clone_current(current_authority, frame);
     }
     if (number == AARCH64_NR_EXIT || number == AARCH64_NR_EXIT_GROUP) {
-        return kernel_syscall_exit_current_process(current_authority, process_end_exited(x0));
+        let status = process_end_exited(x0);
+        match frame {
+            MaybeFrame::Frame(entry) => {
+                if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
+                return kernel_syscall_exit_current_process_frame(entry, current_authority, status);
+            }
+            MaybeFrame::NoFrame => {
+                return kernel_syscall_exit_current_process(current_authority, status);
+            }
+        }
     }
     if (number == AARCH64_NR_WAIT4) {
         let requested_pid: usize = x0;
@@ -10702,7 +10843,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
         if (x0 == kernel_process_current_pid() &&
             kernel_process_current_signal_terminates(x1)) {
-            return kernel_syscall_exit_current_process(current_authority, process_end_signaled(x1));
+            return kernel_syscall_exit_current_process_maybe_frame(frame, current_authority, process_end_signaled(x1));
         }
         match kernel_process_signal_send(x0, x1, kernel_process_current_pid()) {
             ProcessSignalSendResult::Missing => {
@@ -11515,7 +11656,7 @@ private fn syscall_finish_write(
         SyscallAction::Resume(value) => {
             if (value == LINUX_EPIPE &&
                 kernel_process_current_signal_terminates(LINUX_SIGPIPE)) {
-                return kernel_syscall_exit_current_process(
+                return kernel_syscall_exit_current_process_maybe_frame(frame,
                     current_authority, process_end_signaled(LINUX_SIGPIPE));
             }
             return syscall_finish_current(frame, SyscallAction::Resume(value), current_authority);
