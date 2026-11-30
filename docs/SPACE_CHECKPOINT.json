@@ -2,11 +2,12 @@
   "date": "2026-11-30",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "5db29d4fd9200a2c22b6d2297b2894cbf2c62c8bb671656f9f81c6827646b9fa",
-  "workload": "Existing descriptor, boot and allocation workloads with the RLIMIT_NOFILE input-validation copyout correction and the file-view probe.",
+  "source_sha256": "8114f392b04c2322f3e0f5fd2ff135ac91a8573147ae1b9dac13dee2a5f3b676",
+  "workload": "The same FD block pool growth and refusal paths, with the refused chunk address read from its returned region.",
   "evidence": [
-    "docs/MEMORY_SAFETY_CONTRACT.md"
+    "docs/SPACE_REVIEW.md",
+    "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "Two scalars hold the checked proposed limits before the existing 16-byte result copy. The EL0 probe reuses its existing 32-byte buffer. Existing descriptor limits and allocation workload remain applicable.",
-  "next_trigger": "Repeat when descriptor storage or allocation changes, or on the next kernel feature or roadmap stage."
+  "assessment": "Matched normal links against 6d1f1d713 reduce text and read-only data by 80 QEMU and 72 RPi5 bytes. Initialized data, BSS and usable RAM starts are unchanged. Chunk sizes, allocator release count and successful workload are unchanged, so the prior occupancy evidence is reused.",
+  "next_trigger": "Repeat when FD block pool chunk size, retention, or the allocation workload changes."
 }
