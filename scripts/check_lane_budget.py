@@ -129,7 +129,9 @@ QEMU_LANE_LIMIT = 25
 # provisional 13800 came from one loaded cicheck before the TcpAccept,
 # two-child Wait4Block and StackOwnership variants grew modelcheck (3977 ->
 # about 5200 CPU s).
-LANE_CPU_SECONDS_LIMIT = 14900.0
+# Provisional maintainer adjustment: the green 56afa42c8 aggregate used
+# 14913.3 CPU s over 35 receipts with unchanged normal kernel objects.
+LANE_CPU_SECONDS_LIMIT = 15000.0
 
 
 def rules(text: str) -> dict[str, list[str]]:
