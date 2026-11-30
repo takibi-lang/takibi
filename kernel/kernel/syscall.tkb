@@ -8486,10 +8486,16 @@ private fn syscall_faccessat_with(slot: borrow SyscallSlot[0],
     let path_view: [u8; 256..] = syscall_scratch[slot.index].path_buffer as [u8; 256..];
     let mut lookup_inode: usize = 2;
     if (path_view[0] != 0x2F && dirfd != LINUX_AT_FDCWD) {
-        if (kernel_syscall_directory_is_open(dirfd) == false) {
-            return SyscallAction::Resume(LINUX_EBADF);
+        match unified_fd_snapshot(kernel_syscall_process_key(), dirfd) {
+            UnifiedFdSnapshot::Missing => { return SyscallAction::Resume(LINUX_EBADF); }
+            UnifiedFdSnapshot::Found(fields) => {
+                let (kind, inode, flags) = fields;
+                if (kind != UnifiedFdKind::Directory) {
+                    return SyscallAction::Resume(LINUX_ENOTDIR);
+                }
+                lookup_inode = inode;
+            }
         }
-        lookup_inode = kernel_syscall_directory_inode(dirfd);
     }
     match ext2_lookup_path_from(
             mount,

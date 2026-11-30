@@ -1384,6 +1384,7 @@ must_use variant UnifiedObjectResult {
 }
 must_use variant UnifiedOffsetResult { Missing; Found(usize); }
 must_use variant UnifiedFdStatus { Missing; Found(u32); }
+must_use variant UnifiedFdSnapshot { Missing; Found((UnifiedFdKind, usize, u32)); }
 must_use variant UnifiedFileResult {
     Missing;
     Found(UnifiedObjectHandle);
@@ -2306,30 +2307,30 @@ fn unified_fd_duplicate(process: usize, old_fd: usize, new_fd: usize)
 }
 
 // Snapshot the open file description after validating the descriptor's
-// generation. The flags are initialized before publication and immutable.
-fn unified_fd_status(process: usize, fd: usize) -> UnifiedFdStatus !{unsafe} {
+// generation. The kind, inode and flags come from that same pinned object.
+fn unified_fd_snapshot(process: usize, fd: usize) -> UnifiedFdSnapshot !{unsafe} {
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
-        RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdStatus::Missing; }
+        RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdSnapshot::Missing; }
     };
     let ctx: &mut ProcessFdContext = region_pin_record(ctx_pin);
     let (block, block_generation) = fd_block_lookup(ctx, fd);
-    let result: UnifiedFdStatus = match fd_block_pin(&fd_block_pool, block, block_generation) {
-        RegionPinned(FdBlock)::Stale => { UnifiedFdStatus::Missing }
+    let result: UnifiedFdSnapshot = match fd_block_pin(&fd_block_pool, block, block_generation) {
+        RegionPinned(FdBlock)::Stale => { UnifiedFdSnapshot::Missing }
         RegionPinned(FdBlock)::Pinned(entries_pin) => {
             let entries: &mut FdBlock = region_pin_record(entries_pin);
             let index: {0..<FD_BLOCK_SLOTS as usize} = fd_slot_index(fd);
             let mut entry: FdEntry = entries.slot[index];
-            let status: UnifiedFdStatus = match object_pin_handle(&object_pool,
+            let status: UnifiedFdSnapshot = match object_pin_handle(&object_pool,
                     unified_object_handle_new(entry.object, entry.generation)) {
-                RegionPinned(SharedObject)::Stale => { UnifiedFdStatus::Missing }
+                RegionPinned(SharedObject)::Stale => { UnifiedFdSnapshot::Missing }
                 RegionPinned(SharedObject)::Pinned(object_pin) => {
                     let object: &mut SharedObject = region_pin_record(object_pin);
                     let kind_matches: usize =
                         (entry.kind != UnifiedFdKind::Empty && object.kind == entry.kind) as usize;
-                    let found: UnifiedFdStatus = match kind_matches {
-                        0 => { UnifiedFdStatus::Missing }
-                        _ => { UnifiedFdStatus::Found(object.status_flags) }
+                    let found: UnifiedFdSnapshot = match kind_matches {
+                        0 => { UnifiedFdSnapshot::Missing }
+                        _ => { UnifiedFdSnapshot::Found((object.kind, object.inode, object.status_flags)) }
                     };
                     object_unpin(object_pin);
                     found
@@ -2341,6 +2342,16 @@ fn unified_fd_status(process: usize, fd: usize) -> UnifiedFdStatus !{unsafe} {
     };
     fd_context_unpin(ctx_pin);
     return result;
+}
+
+fn unified_fd_status(process: usize, fd: usize) -> UnifiedFdStatus !{unsafe} {
+    match unified_fd_snapshot(process, fd) {
+        UnifiedFdSnapshot::Missing => { return UnifiedFdStatus::Missing; }
+        UnifiedFdSnapshot::Found(fields) => {
+            let (kind, inode, flags) = fields;
+            return UnifiedFdStatus::Found(flags);
+        }
+    }
 }
 
 fn unified_fd_set_close_on_exec(process: usize, fd: usize, value: bool)

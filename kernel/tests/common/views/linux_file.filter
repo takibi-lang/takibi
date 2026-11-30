@@ -1,4 +1,5 @@
 ^userspace file syscalls:
+^userspace faccessat:
 ^userspace prlimit64:
 ^userspace ext2 exhaustion:
 ^resource exhausted: ext2 blocks
