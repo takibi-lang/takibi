@@ -242,16 +242,16 @@ def measure_tree():
     counts["raw_deref_builtin_region"] = builtin
     counts["raw_deref_generated"] = generated
 
-    sources = kernel_sources()
+    sources = {path: code_only(path.read_text()) for path in kernel_sources()}
     unsafe = re.compile(r"\bunsafe\s*\{")
     extern = re.compile(r"^\s*(?:pub\s+)?extern\s+fn\b", re.M)
     stop = re.compile(r"\bkernel_invariant_stop(?:_with_frame)?\s*\(")
     counts["unsafe_blocks"] = counts["extern_fns"] = 0
     counts["invariant_stop_sites"] = 0
     counts["static_assert_premises"] = 0
-    for path in sources:
-        code = code_only(path.read_text())
-        counts["extern_fns"] += len(extern.findall(code))
+    for path, code in sources.items():
+        if "extern" in code:
+            counts["extern_fns"] += len(extern.findall(code))
         if production(path):
             counts["unsafe_blocks"] += len(unsafe.findall(code))
             counts["static_assert_premises"] += len(PREMISE.findall(code))
@@ -265,8 +265,8 @@ def measure_tree():
     sys.path.insert(0, str(ROOT / "scripts"))
     import check_per_cpu_arrays as per_cpu
     import check_raw_cpu_id_sites as cpu_id
-    texts = {str(p.relative_to(ROOT)): p.read_text() for p in sources}
-    found, stores = per_cpu.scan(texts)
+    found, stores = per_cpu.scan_code({
+        str(path.relative_to(ROOT)): code for path, code in sources.items()})
     counts["per_cpu_ordinary_arrays"] = len(per_cpu.LISTED)
     counts["per_cpu_stores"] = sum(1 for e in found.values() if e in stores)
     counts["raw_cpu_id_calls"] = sum(

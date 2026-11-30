@@ -110,14 +110,20 @@ def owned_globals(texts):
 def scan(texts):
     """{(file, global): element type} for top-level per-CPU-sized globals,
     and the set of per_cpu struct names."""
+    return scan_code({relative: code_only(text) for relative, text in texts.items()})
+
+
+def scan_code(sources):
+    """Scan sources already normalized by code_only."""
     found, per_cpu = {}, set()
-    for relative, text in texts.items():
-        code = code_only(text)
-        # A declaration may break after its colon.
-        joined = re.sub(r":\s*\n\s*\[", ": [", code)
-        for match in DECL.finditer(joined):
-            found[(relative, match.group(1))] = match.group(2)
-        per_cpu.update(PER_CPU.findall(code))
+    for relative, code in sources.items():
+        if "KERNEL_MAX_CORES" in code:
+            # A declaration may break after its colon.
+            joined = re.sub(r":\s*\n\s*\[", ": [", code)
+            for match in DECL.finditer(joined):
+                found[(relative, match.group(1))] = match.group(2)
+        if "per_cpu" in code:
+            per_cpu.update(PER_CPU.findall(code))
     return found, per_cpu
 
 
