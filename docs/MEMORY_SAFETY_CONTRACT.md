@@ -537,7 +537,10 @@ PID 1's resident-page accounting borrows its live
 `ProcessCurrent[process, ProcessState::Running]` and resolves the root
 within the walk. The compiled controls accept the call with a live
 witness and reject it after consumption. This proves the entry condition
-for that walk. A copied root value still has its own lifetime limitations.
+for that walk. Both normal kernel builds confine the copied-root PTE
+reader to the reviewed current-process, image construction and boot
+fixture callers. Freshness within each admitted caller depends on its
+existing process or fixture lifetime boundary.
 
 The lazy mmap population entry also borrows the running process.
 User-range admission, shared mmap, madvise and mprotect resolve the
