@@ -1,12 +1,12 @@
 {
   "date": "2026-11-30",
-  "event": "milestone",
+  "event": "incremental",
   "decision": "measured",
-  "source_sha256": "f112d343a98859d1df9fb8eec91b0ac9f06267d2be6b888cb4c92daeed30ff3c",
-  "workload": "Maintained QEMU and RPi5 production links, ext2 open/unlink/close pool snapshots, and a physical shared-position acquisition workload.",
+  "source_sha256": "062f65efc7cb2e65d16b529de19d30af3390a9a593a49f6b652390b6741f9eb4",
+  "workload": "Ordinary QEMU and RPi5 production links with explicitly scoped Virtio used-slot TaskMutex holds.",
   "evidence": [
-    "docs/EXT2_POSITION_RETIREMENT_MEASUREMENTS.md"
+    "docs/VIRTIO_USED_SPAN_SPACE.md"
   ],
-  "assessment": "The integrated feature increases the QEMU reservation by 32 KiB and leaves the RPi5 reservation unchanged. Record layout and stack sizes are counted separately from linked image size. Earlier per-pool occupancy and current physical acquisition samples are attributed to their instrumented builds.",
-  "next_trigger": "Repeat when ext2 records or continuation layout changes, or when the workload spans multiple chunks or retains an operation past its last FD."
+  "assessment": "Both links add 64 bytes of text and read-only data. Data, BSS, usable RAM start, slot layout and allocation workload are unchanged.",
+  "next_trigger": "Repeat if the slot layout, ring storage or allocation workload changes."
 }
