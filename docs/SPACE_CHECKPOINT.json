@@ -1,12 +1,13 @@
 {
   "date": "2026-11-30",
-  "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "10bee25a56df698bbbbd1ec8889a3a5e9de8160e408166db1ea0704317f440de",
-  "workload": "Normal QEMU and RPi5 main.o comparison against staged L1/L2/L3 tip 67177397b and published fc0213760; reuse boot storage and allocation evidence.",
+  "event": "milestone",
+  "decision": "measured",
+  "source_sha256": "f9ceb97fae8f1b7ddcdf84c1b1b9b6c16adc436d2dfbf7e8675390744a5cdb40",
+  "workload": "Matched normal QEMU and RPi5 links versus 56afa42c8; the 24-slot stack layout phase of the maintained boot; demand backing and L3 retention are derived from the mapped owner.",
   "evidence": [
-    "docs/MEMORY_SAFETY_CONTRACT.md"
+    "docs/MEMORY_SAFETY_CONTRACT.md",
+    "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "The private MMU descriptor bounds and fixed-root constant narrowing leave both normal objects byte-identical to the matched baseline. No page-table layout, retained state, or allocation changes.",
-  "next_trigger": "Repeat when page-table representation, boot MMIO layout or allocation workload changes, or on completion of the next kernel feature or roadmap stage."
+  "assessment": "Normal linked text and read-only data grow by 2880/2960 bytes on QEMU/RPi5 and usable RAM starts advance by 32 KiB. Eight shared L2 pages account for the fixed stack table reservation. Dynamic stack backing takes seven pages per run and L3 tables are released on last-slot eviction. Full workload and reuse verification remain separate from the linked reservation.",
+  "next_trigger": "Measure bounded-boot allocator occupancy and retained stack/cache pages with the completed runtime check, then repeat when stack backing or table reclamation changes."
 }
