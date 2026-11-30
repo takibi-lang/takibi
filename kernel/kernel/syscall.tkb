@@ -3718,17 +3718,16 @@ fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
         if (uart_user_write_room() != 0) { ready = ready | POLLOUT; }
         return (true, ready);
     }
-    if (kernel_connected_fd_is_open(fd)) {
-        match kernel_connection_fd_lookup(fd) {
-            KernelConnectionLookupResult::Missing => {
-                return (false, POLLNVAL);
+    match unified_socket_lookup(kernel_syscall_process_key(), fd,
+                                UnifiedFdKind::Connection) {
+        UnifiedSocketResult::Missing => {}
+        UnifiedSocketResult::Found(handle) => {
+            let (address, generation) = unified_connection_key(handle);
+            if (address == 0) { return (false, POLLNVAL); }
+            if (tcp_connection_has_pending_read(address, generation)) {
+                return (true, POLLIN);
             }
-            KernelConnectionLookupResult::Found(slot) => {
-                if (tcp_connection_has_pending_read(slot)) {
-                    return (true, POLLIN);
-                }
-                return (true, 0);
-            }
+            return (true, 0);
         }
     }
     // GitHub issue #768: a regular file or directory is always ready, as

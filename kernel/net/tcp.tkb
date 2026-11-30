@@ -1297,12 +1297,10 @@ fn tcp_connection_free_first_live(ready: borrow NetRxCanAcquire[net]) -> bool !{
 // connection lock, deliberately: poll must not wait behind a receive that
 // holds the owner, and its answer is only a readiness hint. Each field is
 // one aligned word, and the read that follows re-decides open and available
-// bytes under the owner (GitHub issue #581). The fd table keeps only the
-// address here, so this asks whoever occupies it now.
-fn tcp_connection_has_pending_read(address: usize) -> bool !{unsafe} {
-    let guard = tcp_connection_pool_lock(&tcp_connection_pool);
-    let pinned = region_pin(guard, region_handle_current(guard, address));
-    tcp_connection_pool_unlock(guard);
+// bytes under the owner (GitHub issue #581). The pin must still name the
+// descriptor's transport generation so reuse cannot supply another hint.
+fn tcp_connection_has_pending_read(address: usize, generation: usize) -> bool !{unsafe} {
+    let pinned = tcp_connection_pin(&tcp_connection_pool, address, generation);
     match pinned {
         RegionPinned(TcpConnection)::Stale => { return false; }
         RegionPinned(TcpConnection)::Pinned(pin) => {
@@ -1927,6 +1925,21 @@ fn tcp_connection_pool_probe(ready: borrow NetRxCanAcquire[net]) -> bool !{unsaf
             }
         };
 
+    let reused_ready: bool = match tcp_connection_alloc() {
+        TcpConnectionAllocResult::Full => { false }
+        TcpConnectionAllocResult::Allocated(reused) => {
+            let address: usize = tcp_connection_slot(reused);
+            let generation: usize = tcp_connection_identity(reused);
+            tcp_connection_of(reused).connection_open = true;
+            tcp_connection_of(reused).peer_fin = true;
+            let hint: bool = address == slot_a &&
+                tcp_connection_has_pending_read(address, generation) &&
+                tcp_connection_has_pending_read(address, stale_generation) == false;
+            tcp_connection_free(ready, reused);
+            hint
+        }
+    };
+
     tcp_connection_free(ready, owner_b);
     tcp_connection_free(ready, owner_c);
     tcp_connection_free(ready, owner_d);
@@ -1939,7 +1952,7 @@ fn tcp_connection_pool_probe(ready: borrow NetRxCanAcquire[net]) -> bool !{unsaf
         tcp_frame_live_count() == 0 &&
         tcp_retx_live_count() == 0 &&
         page_allocator_live_count() == pages_before;
-    return distinct && stale_refused && drained;
+    return distinct && stale_refused && reused_ready && drained;
 }
 
 // GitHub issue #180: drop the Nth data segment sent on this connection

@@ -2537,39 +2537,31 @@ fn unified_listener_set_pending(handle: UnifiedObjectHandle, slot: usize,
     return UnifiedFdResult::Invalid;
 }
 
-fn unified_connection_slot(handle: UnifiedObjectHandle) -> usize {
-    if (unified_object_matches(handle)) {
-        let RegionPinned(SharedObject)::Pinned(object_pin) =
-                object_pin_handle(&object_pool, handle) else {
-            RegionPinned(SharedObject)::Stale => { return 0; }
-        };
-        let object: &mut SharedObject = region_pin_record(object_pin);
-        if (object.kind == UnifiedFdKind::Connection) {
-            { let __object_result: usize = object.transport_slot; object_unpin(object_pin); return __object_result; }
+// Snapshot both words under one pin of the exact descriptor object.
+fn unified_connection_key(handle: UnifiedObjectHandle) -> (usize, usize) {
+    match object_pin_handle(&object_pool, handle) {
+        RegionPinned(SharedObject)::Stale => { return (0, 0); }
+        RegionPinned(SharedObject)::Pinned(object_pin) => {
+            let object: &mut SharedObject = region_pin_record(object_pin);
+            if (object.kind == UnifiedFdKind::Connection) {
+                let result = (object.transport_slot, object.transport_generation);
+                object_unpin(object_pin);
+                return result;
+            }
+            object_unpin(object_pin);
+            return (0, 0);
         }
-        object_unpin(object_pin);
     }
-    // GitHub issue #391: 0, not SHARED_OBJECT_MAX. The old sentinel was
-    // "one past the last valid index", which stopped meaning anything
-    // when the value became a transport POOL ADDRESS. 0 is the address
-    // no slot has, and is what kernel/net/tcp.tkb's own lookups already
-    // treat as "no connection".
-    return 0;
+}
+
+fn unified_connection_slot(handle: UnifiedObjectHandle) -> usize {
+    let (slot, generation) = unified_connection_key(handle);
+    return slot;
 }
 
 fn unified_connection_generation(handle: UnifiedObjectHandle) -> usize {
-    if (unified_object_matches(handle)) {
-        let RegionPinned(SharedObject)::Pinned(object_pin) =
-                object_pin_handle(&object_pool, handle) else {
-            RegionPinned(SharedObject)::Stale => { return 0; }
-        };
-        let object: &mut SharedObject = region_pin_record(object_pin);
-        if (object.kind == UnifiedFdKind::Connection) {
-            { let __object_result: usize = object.transport_generation; object_unpin(object_pin); return __object_result; }
-        }
-        object_unpin(object_pin);
-    }
-    return 0;
+    let (slot, generation) = unified_connection_key(handle);
+    return generation;
 }
 
 fn unified_file_lookup(process: usize, fd: usize) -> UnifiedFileResult {
