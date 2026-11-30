@@ -5860,10 +5860,7 @@ private inline fn kernel_process_stack_switch_claim(frame: borrow FrameRef[proce
     let mut incoming: ProcessHandle;
     let mut orphan_deferred: bool = false;
     preempt_off (execution_cpu) {
-        let core: usize = cpu_id();
-        if (core >= KERNEL_MAX_CORES) {
-            kernel_invariant_stop_with_frame(frame);
-        }
+        let core = cpu_here_index(execution_cpu);
         let guard = process_run_lock();
         if (execution_state[execution_cpu].stack_live) {
             let mut outgoing: ProcessHandle = execution_state[execution_cpu].stack_handle;
