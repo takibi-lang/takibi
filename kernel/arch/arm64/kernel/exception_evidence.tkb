@@ -2536,6 +2536,7 @@ private fn ddb_wait_reason_name(reason: usize) -> *u8 {
         12 => { return "ext2-keyed-read"; }
         13 => { return "ext2-guarded-mutation"; }
         14 => { return "ext2-guarded-reader-admission"; }
+        15 => { return "task-mutex"; }
         _ => { return "unknown"; }
     }
 }
