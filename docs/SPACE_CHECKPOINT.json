@@ -1,12 +1,12 @@
 {
   "date": "2026-11-30",
-  "event": "milestone",
+  "event": "incremental",
   "decision": "measured",
-  "source_sha256": "1777f0b6b816e534e74b94095944fd95c267ac411bf7223c5dc003be41decce6",
-  "workload": "Standard QEMU and RPi5 links, 22 matching QEMU bounded-boot pool rows, and isolated same-core TCP contention during exit(42) and self-SIGTERM.",
+  "source_sha256": "ffc85b2488fe7e180bc1d2b1c899d9c7adf615c2a9a5697b5e4e3575c3157a13",
+  "workload": "Standard QEMU and RPi5 links versus the published baseline, maintained QEMU and RPi5 boots, and a separate forced accept contention replay in QEMU.",
   "evidence": [
     "kernel/CONCURRENCY.md"
   ],
-  "assessment": "Framed syscall exit adds 976 text bytes on QEMU and 944 on RPi5. Data, BSS, usable RAM starts, and record sizes stay fixed on both. The 22 pool rows are unchanged. Both isolated teardown cases resume and return the expected child status.",
-  "next_trigger": "Repeat when changing ordinary exit continuation storage, connection teardown, or the generated exception-return path."
+  "assessment": "Accept retry adds 64 text bytes on both targets. Data, BSS, usable RAM starts and data/BSS symbol sizes are unchanged. The 22 bounded QEMU boot pool rows match between the standard candidate and the instrumented control. The control returned RX and reacquired the same slot and generation.",
+  "next_trigger": "Repeat when TCP accept retains new state, changes connection occupancy, or the final TaskMutex gate changes the waiting or acquisition workload."
 }
