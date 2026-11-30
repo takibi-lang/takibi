@@ -149,18 +149,23 @@ the two bulk copy-out entries. `copy_to_user` is reached from
 `copy_to_user_span`, `syscall_prlimit64_with`,
 `syscall_readlinkat_executable` and `syscall_uname_with`.
 `copy_to_user_span` is reached from `syscall_pipe_read`,
-`syscall_read_segment_with`, `syscall_syslog_copy`,
+`syscall_read_segment_with`, `syscall_ext2_read_chunk`,
+`syscall_syslog_copy`,
 `tcp_retained_rx_read` and `tcp_rx_copy`.
 The inventory covers these direct calls; scalar writes, mapped pages
 and external stores have separate boundaries below.
 
-`readv` reads each descriptor through the checked user read range and
-uses the same `syscall_read_segment` path as scalar `read`, with the
-live current-process witness. Empty segments do no writes. A short
-transfer stops the vector. A later fault or wait after a completed
-transfer returns the prefix already reported by the segment helper.
-The vectored loop has no separate payload store. Its export guarantee
-comes from each selected backend, including the deferred Pipe scope.
+`readv` reads each descriptor through the checked user read range.
+For regular ext2 files with a retained position, the vector keeps the
+same position guard and uses `syscall_read_position` per element.
+Scalar and vectored ext2 reads then share `syscall_ext2_read_chunk`,
+whose copyout uses the initialized prefix returned by the ext2 reader.
+Other backends use `syscall_read_segment` just as scalar `read` does.
+Both vector paths carry the live current-process witness. Empty
+segments do no writes, short transfers stop the vector, and a later
+fault returns a completed prefix if any. Neither vector loop stores
+payload directly. The selected backend supplies the export guarantee,
+including the deferred Pipe scope.
 
 The maintained TCP payload fixture checks an eight-byte transfer with
 an empty middle segment, then a separate eight-byte transfer before a
