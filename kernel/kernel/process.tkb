@@ -15927,6 +15927,8 @@ private fn kernel_process_ext2_limited_park(
     };
     let span = preempt_span_begin();
     let guard = process_run_lock();
+    let watched = reason == ProcessWaitReason::Ext2KeyedWrite &&
+        el1_position_probe_matches(scheduled_process_pid_of_handle(current_task));
     let parked: bool = kernel_process_block_to_idle(
         guard, current_task, frame, reason, trace_aux);
     process_run_unlock(guard);
@@ -15935,11 +15937,27 @@ private fn kernel_process_ext2_limited_park(
         return ProcessExt2Park::RetryAcquire;
     }
     let mut destination: ProcessOrdinaryDestination[process] = { address };
+    if (watched) {
+        preempt_off (cpu) {
+            if (cpu_here_index(cpu) == 1) {
+                kernel_boot_log("same-core ext2: waiter published Blocked on CPU 1\n");
+                el1_position_probe_note_blocked();
+            }
+        }
+    }
     preempt_span_resume(span);
     let from_irq: usize = arm64_ordinary_depart_idle(destination);
     kernel_process_ordinary_validate(frame, original);
     preempt_count_after_switch();
     kernel_process_ext2_drain_land(frame, from_irq);
+    if (watched) {
+        preempt_off (cpu) {
+            if (cpu_here_index(cpu) == 1) {
+                kernel_boot_log("same-core ext2: waiter resumed on CPU 1\n");
+            }
+        }
+        el1_position_probe_disarm();
+    }
     return ProcessExt2Park::RetryAcquire;
 }
 

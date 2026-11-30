@@ -8,6 +8,10 @@ crash trace: ring wrap oldest-to-newest ok
 scheduler: el1 preempt: 2 real switches, resumed through the el0 irq return and taken on another cpu
 scheduler: el1 preempt real: an ext2 read syscall preempted at EL1 and resumed, every answer intact
 scheduler: el1 preempt real: an ext2 read syscall preempted on one CPU and resumed on another, every answer intact
+same-core ext2: holder entered position guard on CPU 1
+same-core ext2: waiter published Blocked on CPU 1
+same-core ext2: holder resumed under position guard on CPU 1
+same-core ext2: waiter resumed on CPU 1
 resources: every pooled record resolved to the slot its handle named
 resources: page mappings within the address spaces that exist
 resources: shared-object refs within the descriptor slots that exist

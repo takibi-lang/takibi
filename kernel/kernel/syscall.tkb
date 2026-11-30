@@ -8999,6 +8999,53 @@ private fn syscall_with_position(reader: &mut SyscallExt2Reader,
     }
 }
 
+// Scratch fixture entry: the holder alone has the real EL1 window.
+private fn syscall_probe_ext2_position_holder(fd: usize, waiter: usize) -> usize !{unsafe} {
+    if (el1_preempt_window_admits(kernel_process_current_pid(), 0) == false) {
+        return LINUX_EINVAL;
+    }
+    let process_key = kernel_syscall_process_key();
+    let Ext2PositionOperationResult::Held(operation) =
+            unified_ext2_position_hold(process_key, fd) else {
+        Ext2PositionOperationResult::Missing => { return LINUX_EBADF; }
+        Ext2PositionOperationResult::Exhausted => { return LINUX_ENFILE; }
+    };
+    let mut cleanup = ext2_inode_cleanup_begin(process_key);
+    let answer: usize = match ext2_position_try_take(operation) {
+        Ext2PositionAcquire::Busy(back) => {
+            ext2_position_operation_end_in(cleanup, back);
+            LINUX_EAGAIN
+        }
+        Ext2PositionAcquire::Acquired(position) => {
+            preempt_off (cpu) {
+                if (cpu_here_index(cpu) == 1) {
+                    kernel_boot_log("same-core ext2: holder entered position guard on CPU 1\n");
+                }
+            }
+            el1_position_probe_arm(waiter);
+            let until: i64 = read_cntpct() + read_cntfrq() * 2;
+            while (el1_position_probe_has_blocked() == false && read_cntpct() < until) {}
+            let mut result: usize = LINUX_EAGAIN;
+            if (el1_position_probe_has_blocked()) {
+                preempt_off (cpu) {
+                    if (cpu_here_index(cpu) == 1) {
+                        kernel_boot_log("same-core ext2: holder resumed under position guard on CPU 1\n");
+                    }
+                }
+                ext2_position_set(position, 0x1481);
+                result = 0x1481;
+            } else {
+                el1_position_probe_disarm();
+            }
+            let done = syscall_ext2_position_give(position);
+            ext2_position_operation_end_in(cleanup, done);
+            result
+        }
+    };
+    ext2_inode_cleanup_expect_empty(cleanup);
+    return answer;
+}
+
 fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usize,
                            x2: usize, x3: usize, x4: usize, frame: MaybeFrame,
                            ext2_reader: &mut SyscallExt2Reader)
@@ -9125,6 +9172,15 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     // and the non-zero answer is that file telling the caller the
     // measurement is over.
     if (number == AARCH64_NR_TAKIBI_WORKLOAD_PROGRESS) {
+        if (x0 == 29) {
+            let mut result: usize = 0;
+            if (x2 == 0) {
+                if (el1_position_probe_matches(kernel_process_current_pid())) { result = 1; }
+            } else {
+                result = syscall_probe_ext2_position_holder(x1, x2);
+            }
+            return syscall_finish_current(frame, SyscallAction::Resume(result), current_authority);
+        }
         // /bin/spread: x1 names the child, x2 selects arm (1) or poll (0).
         // Integers here are the EL0 wire encoding of the closed result.
         if (x0 == 21) {

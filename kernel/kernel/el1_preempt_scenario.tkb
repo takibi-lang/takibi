@@ -56,6 +56,31 @@ private let mut el1_preempt_count_refusals: AtomicWord;
 // Resumes of an El1 frame through el0_irq_entry's return.
 private let mut el1_preempt_irq_return_resumes: AtomicWord;
 
+// The existing EL1 fixture names one waiter after taking the position lock.
+private let mut el1_position_probe_waiter: AtomicWord;
+private let mut el1_position_probe_blocked: AtomicWord;
+
+fn el1_position_probe_arm(pid: usize) {
+    atomic_word_store(&el1_position_probe_blocked, 0);
+    atomic_word_store(&el1_position_probe_waiter, pid);
+}
+
+fn el1_position_probe_matches(pid: usize) -> bool {
+    return pid != 0 && atomic_word_load(&el1_position_probe_waiter) == pid;
+}
+
+fn el1_position_probe_note_blocked() {
+    atomic_word_store(&el1_position_probe_blocked, 1);
+}
+
+fn el1_position_probe_has_blocked() -> bool {
+    return atomic_word_load(&el1_position_probe_blocked) != 0;
+}
+
+fn el1_position_probe_disarm() {
+    atomic_word_store(&el1_position_probe_waiter, 0);
+}
+
 // What a tick that switched tells its own entry's after_switch hook: the frame
 // it chose, 0 when none. A debug stop nesting into the tick returns through the
 // same entry with a frame on the IRQ stack, so the address is what is compared.

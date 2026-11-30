@@ -38,6 +38,10 @@ const PROTOCOL_TRACE_EL1_PREEMPT_TAG: usize = 25;
 const PROTOCOL_TRACE_EL1_REAL_OPEN_TAG: usize = 26;
 const PROTOCOL_TRACE_EL1_REAL_CLOSE_TAG: usize = 27;
 const PROTOCOL_TRACE_EL1_REAL_CROSS_CLOSE_TAG: usize = 28;
+const PROTOCOL_TRACE_EXT2_POSITION_HOLD_TAG: usize = 29;
+const PROTOCOL_TRACE_EXT2_POSITION: usize = 0x1481;
+const LSEEK_SYSCALL: usize = 62;
+const SEEK_CUR: usize = 1;
 const OPENAT_SYSCALL: usize = 56;
 const CLOSE_SYSCALL: usize = 57;
 const READ_SYSCALL: usize = 63;
@@ -164,11 +168,16 @@ private fn protocol_trace_el1_preempt() {
     }
 }
 
+// The syscall reads the borrowed constant path during the call.
+private inline fn protocol_trace_open_readonly(path: borrow []const u8) -> usize !{unsafe} {
+    return svc5(OPENAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize, 0, 0, 0);
+}
+
 // The first bytes of one ext2 file into `buffer`; the count read.
 private fn protocol_trace_read_file(path: borrow []const u8,
         buffer: borrow uninit []u8) -> usize !{unsafe}
         ensures init(buffer[0..<result]) {
-    let fd: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize, 0, 0, 0);
+    let fd: usize = protocol_trace_open_readonly(path);
     if (fd >= PROTOCOL_TRACE_ERROR_FLOOR) {
         protocol_trace_fail(bs"protocol-trace: file did not open\n");
     }
@@ -302,6 +311,50 @@ private fn protocol_trace_el1_real_cross() !{unsafe} {
     }
 }
 
+// The parent holds the shared open-file position across an EL1 tick. The
+// CPU 1 child takes the real lseek path, which must survive parking before
+// it can read the position written just before the parent released the guard.
+private fn protocol_trace_ext2_position() !{unsafe} {
+    if (protocol_trace_pin(2) != 0 || protocol_trace_reach(1) == false) {
+        protocol_trace_fail(bs"protocol-trace: ext2 position: did not reach cpu 1\n");
+    }
+    let path = bs"/etc/init.sh\0";
+    let fd = protocol_trace_open_readonly(path);
+    if (fd >= PROTOCOL_TRACE_ERROR_FLOOR) {
+        protocol_trace_fail(bs"protocol-trace: ext2 position: open failed\n");
+    }
+    let child = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let mut armed = false;
+        for poll: usize in 0..<PROTOCOL_TRACE_ARRIVAL_POLLS {
+            if (armed == false) {
+                armed = svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EXT2_POSITION_HOLD_TAG,
+                             0, 0, 0, 0) == 1;
+                if (armed) { break; }
+            }
+        }
+        if (armed == false ||
+            svc5(LSEEK_SYSCALL, fd, 0, SEEK_CUR, 0, 0) != PROTOCOL_TRACE_EXT2_POSITION) {
+            protocol_trace_fail(bs"protocol-trace: ext2 position: child saw the wrong offset\n");
+        }
+        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+        while (true) { }
+    }
+    if (child >= PROTOCOL_TRACE_ERROR_FLOOR ||
+        svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_OPEN_TAG, 0, 0, 0, 0) != 1 ||
+        svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EXT2_POSITION_HOLD_TAG, fd, child, 0, 0)
+            != PROTOCOL_TRACE_EXT2_POSITION ||
+        svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_EL1_REAL_CLOSE_TAG, 0, 0, 0, 0) == 0) {
+        protocol_trace_fail(bs"protocol-trace: ext2 position: the holder did not survive a switch\n");
+    }
+    let mut status: [u8; 4];
+    for index: usize in 0..<4 { status[index] = 0xFF; }
+    if (svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) != child ||
+        status[0] != 0 || status[1] != 0 || svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0) != 0) {
+        protocol_trace_fail(bs"protocol-trace: ext2 position: close or reap failed\n");
+    }
+}
+
 fn protocol_trace_probe() {
     let mut opened: bool = false;
     // GitHub issue #665: yield once whether or not the window is deferred.
@@ -353,5 +406,6 @@ fn protocol_trace_probe() {
     if (svc5(WORKLOAD_PROGRESS_SYSCALL, LOG_RING_TRACE_TAG, 0, 0, 0, 0) != 1) {
         protocol_trace_fail(bs"protocol-trace: the log-ring window did not run\n");
     }
+    protocol_trace_ext2_position();
     svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }
