@@ -49,6 +49,18 @@ state in this kernel is safe *because of* them:
   at zero switches. With the window shut no EL1 frame is produced, the quiesce
   state #1048 relies on, which the flip must keep reachable.
 
+Process stack aliases share kernel-only L2/L3 tables across all roots.
+The spare-stack guard serializes their edits. A cache miss publishes the
+initialized leaf descriptors and, if needed, the parent link before a
+stack becomes reachable through a process record. Eviction clears the
+leaf descriptors and detaches an empty L3 table, completes a broadcast
+inner-shareable invalidation, and only then returns either the table or
+the stack run. A cache hit edits neither table. Reaping first takes the
+generation's exclusive Reapable state under the run lock after the
+hardware stack-owner record has reached Unowned. The physical handoff,
+on the incoming or IRQ stack, publishes that change. A stale local SP
+check is not the cross-core retirement protocol.
+
 ### Target model: full kernel preemption (#638)
 
 The kernel targets full preemption: a timer interrupt taken at EL1 may

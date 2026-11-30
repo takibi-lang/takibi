@@ -156,6 +156,19 @@ fn init_root(l1_physical: usize, l2_physical: usize) {
         mmu_table_entry_write(l1_physical, user_index, l2_physical | 3);
     }
     platform_mmu_init_device_blocks(l1_physical);
+    static_assert(KERNEL_STACK_ALIAS_BASE == KERNEL_STACK_ALIAS_L1_FIRST << 30 &&
+                  KERNEL_STACK_ALIAS_BYTES == KERNEL_STACK_ALIAS_L1_COUNT << 30 &&
+                  KERNEL_STACK_ALIAS_L1_FIRST + KERNEL_STACK_ALIAS_L1_COUNT <= 128,
+                  "the process stack arena uses complete addressable L1 entries");
+    static_assert((KERNEL_IDENTITY_L1_INDEX < KERNEL_STACK_ALIAS_L1_FIRST ||
+                   KERNEL_IDENTITY_L1_INDEX >= KERNEL_STACK_ALIAS_L1_FIRST + KERNEL_STACK_ALIAS_L1_COUNT)
+                  && ((USER_TEXT_VA >> 30) < KERNEL_STACK_ALIAS_L1_FIRST ||
+                      (USER_TEXT_VA >> 30) >= KERNEL_STACK_ALIAS_L1_FIRST + KERNEL_STACK_ALIAS_L1_COUNT),
+                  "the stack arena cannot replace the kernel or user root link");
+    for i: usize in 0..<KERNEL_STACK_ALIAS_L1_COUNT {
+        mmu_table_entry_write(l1_physical, (KERNEL_STACK_ALIAS_L1_FIRST + i) % MMU_TABLE_ENTRY_COUNT,
+            (kernel_process_stack_l2_tables + i * PAGE_SIZE) | 3);
+    }
 }
 
 // GitHub issue #1032: the kernel identity GiB is no longer one W+X block.
@@ -185,6 +198,175 @@ extern symbol kernel_identity_l3_table;
 const KERNEL_BLOCK_RW_XN: usize = 0x0060000000000705;
 const KERNEL_PAGE_RW_XN: usize = 0x0060000000000707;
 const KERNEL_PAGE_TEXT_RX: usize = 0x0040000000000787;
+
+// The existing identity GiB supplies physical backing on each platform.
+// Every possible page in it gets a separate 32 KiB VA slot. There is no
+// live-slot limit smaller than the number of possible backing addresses.
+// TTBR0_EL1 uses a 37-bit VA (128 L1 entries). Entries 8 through 15 are
+// outside the kernel, user and device ranges on both maintained layouts.
+extern symbol kernel_process_stack_l2_tables;
+const KERNEL_STACK_ALIAS_L1_FIRST: usize = 8;
+const KERNEL_STACK_ALIAS_L1_COUNT: usize = 8;
+const KERNEL_STACK_ALIAS_BASE: usize = 0x200000000;
+const KERNEL_STACK_ALIAS_BYTES: usize = 0x200000000;
+const KERNEL_STACK_BACKING_PAGES: usize = 7;
+
+fn mmu_process_stack_va(run: borrow PageRunOwner[run_id]) -> usize {
+    let physical: usize = page_run_physical_address(run);
+    let identity: usize = KERNEL_IDENTITY_L1_INDEX << 30;
+    if (page_run_count(run) != KERNEL_STACK_BACKING_PAGES || physical < identity ||
+            physical - identity > 0x40000000 - KERNEL_STACK_BACKING_PAGES * PAGE_SIZE ||
+            physical % PAGE_SIZE != 0) { return 0; }
+    return KERNEL_STACK_ALIAS_BASE + (physical - identity) * 8;
+}
+
+private fn mmu_process_stack_l2(va: usize) -> usize {
+    return kernel_process_stack_l2_tables +
+           ((va - KERNEL_STACK_ALIAS_BASE) >> 30) * PAGE_SIZE;
+}
+
+private fn mmu_process_stack_branch(va: usize) -> {0..<512 as usize} {
+    return (va >> 21) % MMU_TABLE_ENTRY_COUNT;
+}
+
+// All descriptor operations are serialized by the process stack cache
+// guard. Stack users never need that guard after their record is published.
+private fn mmu_process_stack_l3(va: usize) -> usize {
+    return mmu_table_entry_read(mmu_process_stack_l2(va),
+                                mmu_process_stack_branch(va)) & 0x0000FFFFFFFFF000;
+}
+
+private fn mmu_process_stack_install(va: usize, physical: usize, l3: usize, new_table: bool) {
+    // The first entry remains invalid. The owner supplies only the seven
+    // pages above that guard. All aliases are global EL1 RW, UXN and PXN.
+    let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
+    for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
+        let index: usize = first + 1 + i;
+        mmu_table_entry_write(l3, index % MMU_TABLE_ENTRY_COUNT,
+                              (physical + i * PAGE_SIZE) | KERNEL_PAGE_RW_XN);
+    }
+    if (new_table) {
+        dsb_ishst();
+        mmu_table_entry_write(mmu_process_stack_l2(va), mmu_process_stack_branch(va), l3 | 3);
+    }
+    // Install before making the stack visible. Eviction uses the same
+    // all-ASID inner-shareable completion before returning backing pages.
+    mmu_tlb_invalidate_all();
+}
+
+// Return an empty L3 table to its owner only after detaching its L2 link and
+// completing invalidation. Otherwise the table still backs adjacent slots.
+private fn mmu_process_stack_remove(va: usize, l3: usize) -> bool {
+    let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
+    for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
+        mmu_table_entry_write(l3, (first + 1 + i) % MMU_TABLE_ENTRY_COUNT, 0);
+    }
+    let mut empty: bool = true;
+    for entry: usize in 0..<MMU_TABLE_ENTRY_COUNT {
+        if (mmu_table_entry_read(l3, entry) != 0) { empty = false; break; }
+    }
+    if (empty) {
+        mmu_table_entry_write(mmu_process_stack_l2(va), mmu_process_stack_branch(va), 0);
+    }
+    mmu_tlb_invalidate_all();
+    return empty;
+}
+must_use variant ProcessStackMapResult {
+    Mapped;
+    Unavailable;
+}
+
+fn mmu_process_stack_map(run: borrow PageRunOwner[run_id]) -> ProcessStackMapResult !{unsafe} {
+    let va: usize = mmu_process_stack_va(run);
+    if (va == 0) { return ProcessStackMapResult::Unavailable; }
+    let physical: usize = page_run_physical_address(run);
+    let l3: usize = mmu_process_stack_l3(va);
+    if (l3 != 0) {
+        let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
+        for i: usize in 0..<8 {
+            if (mmu_table_entry_read(l3, (first + i) % MMU_TABLE_ENTRY_COUNT) != 0) {
+                return ProcessStackMapResult::Unavailable;
+            }
+        }
+        mmu_process_stack_install(va, physical, l3, false);
+        return ProcessStackMapResult::Mapped;
+    }
+    match page_alloc(PageOwnerTag::PageTable) {
+        PageAllocResult::OutOfMemory => { return ProcessStackMapResult::Unavailable; }
+        PageAllocResult::Allocated(table) => {
+            let bytes = page_bytes(table);
+            zero_fill(bytes[0..<PAGE_SIZE]);
+            let table_physical: usize = page_physical_address(table);
+            mmu_process_stack_install(va, physical, table_physical, true);
+            page_owner_transfer_index(table);
+            return ProcessStackMapResult::Mapped;
+        }
+    }
+}
+
+fn mmu_process_stack_release(run: sink PageRunOwner[run_id]) !{unsafe} {
+    let va: usize = mmu_process_stack_va(run);
+    if (va != 0) {
+        let l3: usize = mmu_process_stack_l3(va);
+        if (l3 != 0 && mmu_process_stack_remove(va, l3)) {
+            page_transferred_release_physical(l3);
+        }
+    }
+    page_run_free(run);
+}
+
+// A sole cached slot retains its L3 page as well as its backing pages.
+fn mmu_process_stack_cache_pages(run: borrow PageRunOwner[run_id]) -> usize {
+    let va: usize = mmu_process_stack_va(run);
+    if (va == 0) { return 0; }
+    let l3: usize = mmu_process_stack_l3(va);
+    if (l3 == 0) { return 0; }
+    let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
+    for i: usize in 0..<MMU_TABLE_ENTRY_COUNT {
+        if ((i < first || i >= first + 8) && mmu_table_entry_read(l3, i) != 0) {
+            return KERNEL_STACK_BACKING_PAGES;
+        }
+    }
+    return KERNEL_STACK_BACKING_PAGES + 1;
+}
+
+fn mmu_process_stack_layout_ok(run: borrow PageRunOwner[run_id]) -> bool {
+    let va: usize = mmu_process_stack_va(run);
+    if (va == 0) { return false; }
+    let l3: usize = mmu_process_stack_l3(va);
+    if (l3 == 0) { return false; }
+    let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
+    if (mmu_table_entry_read(l3, first % MMU_TABLE_ENTRY_COUNT) != 0) { return false; }
+    let physical: usize = page_run_physical_address(run);
+    for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
+        if (mmu_table_entry_read(l3, (first + 1 + i) % MMU_TABLE_ENTRY_COUNT) !=
+             ((physical + i * PAGE_SIZE) | KERNEL_PAGE_RW_XN)) { return false; }
+    }
+    return true;
+}
+
+fn mmu_process_stack_readable(
+        stopped: borrow MachineStopped[&kernel_world_stop], va: usize, count: usize) -> bool {
+    if (count == 0 || va < KERNEL_STACK_ALIAS_BASE ||
+            va - KERNEL_STACK_ALIAS_BASE >= KERNEL_STACK_ALIAS_BYTES ||
+            count > KERNEL_STACK_ALIAS_BYTES - (va - KERNEL_STACK_ALIAS_BASE)) {
+        return false;
+    }
+    let offset: usize = va % PAGE_SIZE;
+    let pages: usize = (offset + count - 1) / PAGE_SIZE + 1;
+    let first: usize = va - offset;
+    for page: usize in 0..<pages {
+        let address: usize = first + page * PAGE_SIZE;
+        let l3: usize = mmu_process_stack_l3(address);
+        let index: usize = (address >> 12) % MMU_TABLE_ENTRY_COUNT;
+        if (l3 == 0 || mmu_table_entry_read(l3, index % MMU_TABLE_ENTRY_COUNT) == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+
 
 // GitHub issue #1032 point 5 (maintainer D1 (a), D2 (i)): the static
 // stacks' guard pages. Every stack in the linker's .stack block is one

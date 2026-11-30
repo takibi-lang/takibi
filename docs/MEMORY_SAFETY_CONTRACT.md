@@ -376,6 +376,26 @@ The private raw descriptor reader and writer enforce the same index
 bound. The fixed kernel and user L1 entries use platform constants.
 The clear and identity-table builders use bounded loops.
 
+Process kernel stacks use demand-mapped global aliases in the shared arena.
+A run's linear page owner remains with the process record or its one-entry
+cache. Seven backing pages cover the upper stack and poison band. The first
+virtual page has no backing. Reap releases an ordinary run only through the
+existing generation-specific Reapable phase after physical stack departure.
+Boot resets and unpublished allocation rollback use their existing admission
+boundaries. Eviction invalidates shared translations before returning either
+backing or an empty table to the allocator. A cache hit keeps the same alias
+and edits no descriptor. The stopped virtual reader checks the alias PTEs,
+while physical inspection retains its managed-RAM boundary.
+
+Matched normal links against 56afa42c8 add 2880 bytes of text and read-only
+data on QEMU and 2960 on RPi5. Writable data increases by 8 bytes on each.
+Eight shared L2 pages occupy 32 KiB, and both usable RAM starts advance by
+32 KiB. The QEMU BSS size increases by 32 KiB and the RPi5 BSS size by 28 KiB
+because of linked alignment. Each held stack costs seven pages plus its
+share of an on-demand L3 table, which covers a 2 MiB alias band. The linked
+images measure the fixed reservation. Runtime page occupancy depends on
+the workload, backing fragmentation, and reuse of L3 bands.
+
 The process record's backing handle has two reviewed writers. Publication
 zeroes a fresh region slot and records its address and generation. Release
 tries to pin the named slot and clears the handle. A successful pin is

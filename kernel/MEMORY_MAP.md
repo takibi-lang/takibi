@@ -283,7 +283,8 @@ handed out, or free. Nothing else lives in between.
 
 **Every kernel stack in this kernel has the same shape**: 16384 bytes of
 usable stack occupying the UPPER half of a 32768-byte-aligned 32768-byte
-region, with the lower half reserved, poisoned, and handed to nobody.
+virtual region. The lowest 4 KiB in the lower half are unmapped and
+the next 12 KiB are reserved and poisoned.
 
 That uniformity is load-bearing, not tidiness. It makes bit 14 of an
 address say which half it is in -- 1 inside a stack, 0 below it -- for
@@ -303,7 +304,18 @@ parking.
 | Secondary core | `.stack`, symbols above | same |
 | Overflow report | `.stack`, symbols above | same |
 | IRQ handler | `.stack`, symbols above | same |
-| Per process | a `page_alloc_contiguous(8)` run, anywhere at or above `usable_ram_start` | `scheduled_process_table_probe` |
+| Per process | a guarded alias backed by `page_alloc_contiguous(7)` on demand | `scheduled_process_table_probe` |
+
+Process stacks use L1 indices 8 through 15, shared by every root. The
+8 GiB virtual reservation represents one aligned slot for each potential
+backing start in the existing identity-mapped physical GiB. Eight shared
+L2 pages occupy 32 KiB in BSS. Each 2 MiB band gets a single L3 page on
+its first mapped slot and returns that page when its last slot is evicted.
+A stack needs seven contiguous physical pages. The guard VA has no
+backing page, and each backed alias is privileged, writable, UXN and PXN.
+The backing remains owned while an identity alias exists. Extents outside
+the present kernel identity window require a direct-map extension before
+they can supply process stacks.
 
 Pool chunks (`linux_user/intrusive_pool/intrusive_pool_lib.tkb`) are also aligned page runs,
 of 1 to 8 pages depending on the pooled type's size. They are not stacks,

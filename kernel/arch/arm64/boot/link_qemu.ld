@@ -46,6 +46,9 @@ SECTIONS {
         . = ALIGN(4096);
         kernel_identity_l2_table = .;
         . += 4096;
+        /* Eight shared L2 pages for the sparse process stack VA range. */
+        kernel_process_stack_l2_tables = .;
+        . += 8 * 4096;
         kernel_identity_l3_table = .;
         . += 4096;
         /* GitHub issue #1032 point 5: up to two more L3 pages for the 2 MiB

@@ -72,6 +72,13 @@ extern symbol kernel_image_start;
 fn page_ddb_kernel_address_readable(
         stopped: borrow MachineStopped[&kernel_world_stop], address: usize, count: usize)
         -> bool !{unsafe} {
+    if (mmu_process_stack_readable(stopped, address, count)) { return true; }
+    return page_ddb_identity_address_readable(stopped, address, count);
+}
+
+private fn page_ddb_identity_address_readable(
+        stopped: borrow MachineStopped[&kernel_world_stop], address: usize, count: usize)
+        -> bool !{unsafe} {
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
     let pool = memory_map_pool_record(unlocked, &boot_page_pool_cell);
     let result: bool = match place_borrow(unlocked, page_meta_store.metas) {
@@ -133,7 +140,7 @@ private fn page_ddb_kernel_address_readable_with(pool: borrow &mut BootPagePool,
 fn page_ddb_physical_address_readable(
         stopped: borrow MachineStopped[&kernel_world_stop], address: usize, count: usize)
         -> bool !{unsafe} {
-    return page_ddb_kernel_address_readable(stopped, address, count);
+    return page_ddb_identity_address_readable(stopped, address, count);
 }
 
 // GitHub issue #353: per-page storage whose MEANING belongs to whoever
