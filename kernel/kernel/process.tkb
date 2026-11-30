@@ -3092,14 +3092,13 @@ fn scheduled_process_publish_executable_path(
 
 fn scheduled_process_copy_executable_path(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        destination: borrow [u8; 256..]) -> {0..<257 as usize} !{unsafe} {
+        destination: borrow uninit [u8; 256..]) -> usize !{unsafe}
+        ensures init(destination[0..<result]) {
     let record = scheduled_process_record_current(current);
     let length = record.executable_path_length;
-    for index: usize in 0..<256 {
-        if (index >= length) { break; }
-        destination[index] = record.executable_path[index];
-    }
-    return length;
+    let source = record.executable_path[0..<length];
+    let copied: usize = slice_copy(destination, source);
+    return copied;
 }
 
 private fn scheduled_process_copy_signal_mask(parent: borrow ProcessCurrent[p, ProcessState::Running],

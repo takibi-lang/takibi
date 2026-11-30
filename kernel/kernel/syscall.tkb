@@ -2686,7 +2686,7 @@ private fn syscall_readlinkat_executable(
     match user_range_check_write(current, destination, count) {
         UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
         UserWriteRangeResult::Ok(range) => {
-            match copy_to_user(current, range, bytes[0..<count]) {
+            match copy_to_user_span(current, range, bytes as []const u8, 0, count) {
                 UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
                 UserWriteResult::Written => { return SyscallAction::Resume(count); }
             }
