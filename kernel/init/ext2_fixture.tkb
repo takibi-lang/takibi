@@ -953,11 +953,25 @@ private fn ext2_io_fence(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], m
     return ext2_io_restore(guard, mount, inode, base_blocks, base_inodes);
 }
 
-private fn ext2_io_failure_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool {
+enum Ext2IoFixturePhase: u8 {
+    Baseline;
+    SmallReference;
+    SmallRestore;
+    SmallWriteSweep;
+    SmallReadSweep;
+    SmallFence;
+    LargeReference;
+    LargeRestore;
+    LargeSweep;
+}
+
+must_use variant Ext2IoFixtureResult { Passed; Failed(Ext2IoFixturePhase); }
+
+private fn ext2_io_failure_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> Ext2IoFixtureResult {
     let mut base_blocks: usize = 0;
     let mut base_inodes: usize = 0;
     match ext2_free_counts(mount) {
-        Ext2FreeCountsResult::Invalid => { return false; }
+        Ext2FreeCountsResult::Invalid => { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::Baseline); }
         Ext2FreeCountsResult::Counts(counts) => {
             let (blocks, inodes) = counts;
             base_blocks = blocks;
@@ -966,43 +980,43 @@ private fn ext2_io_failure_check(guard: borrow Ext2MutationGuard[&ext2_mutation_
     }
     match ext2_block_bitmap_snapshot(
             mount, guarded_ref(guard, ext2_fixture_state.bitmap) as [u8; KERNEL_BLOCK_SIZE..]) {
-        Ext2ReadResult::Invalid => { return false; }
+        Ext2ReadResult::Invalid => { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::Baseline); }
         Ext2ReadResult::Read(length) => {
-            if (length != KERNEL_BLOCK_SIZE) { return false; }
+            if (length != KERNEL_BLOCK_SIZE) { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::Baseline); }
         }
     }
     let mut inode: usize = 0;
     match ext2_lookup_root(mount, bs"mutable.txt") {
-        Ext2LookupResult::Invalid => { return false; }
-        Ext2LookupResult::NotFound => { return false; }
+        Ext2LookupResult::Invalid => { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::Baseline); }
+        Ext2LookupResult::NotFound => { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::Baseline); }
         Ext2LookupResult::Found(found) => { inode = found; }
     }
     for index: usize in 0..<EXT2_WRITE_FIXTURE_BYTES {
         guarded_ref(guard, ext2_fixture_state.source)[index] = ((index * 53 + 7) % 251) as u8;
     }
-    if (ext2_io_file_is(guard, mount, inode, false, false) == false) { return false; }
+    if (ext2_io_file_is(guard, mount, inode, false, false) == false) { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::Baseline); }
     // Small payload: reference run, then a failed write and a failed read at
     // every position the mutation reaches.
     let small_before: usize = block_write_call_total();
     match ext2_io_case(guard, mount, inode, false, true, 1000000, false,
                        base_blocks, base_inodes) {
         Ext2IoCase::Clean => { }
-        Ext2IoCase::Broken => { return false; }
-        Ext2IoCase::Fenced => { return false; }
-        Ext2IoCase::RolledBack => { return false; }
-        Ext2IoCase::Committed => { return false; }
+        Ext2IoCase::Broken => { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::SmallReference); }
+        Ext2IoCase::Fenced => { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::SmallReference); }
+        Ext2IoCase::RolledBack => { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::SmallReference); }
+        Ext2IoCase::Committed => { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::SmallReference); }
     }
     let small_writes: usize = block_write_call_total() - small_before;
     if (ext2_io_restore(guard, mount, inode, base_blocks, base_inodes) == false) {
-        return false;
+        return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::SmallRestore);
     }
     if (ext2_io_sweep(guard, mount, inode, false, true, 0, EXT2_IO_SWEEP_LIMIT,
                       base_blocks, base_inodes) == false) {
-        return false;
+        return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::SmallWriteSweep);
     }
     if (ext2_io_sweep(guard, mount, inode, false, false, 0, EXT2_IO_SWEEP_LIMIT,
                       base_blocks, base_inodes) == false) {
-        return false;
+        return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::SmallReadSweep);
     }
     // A device that keeps failing: once early (a staged claim is left to
     // clean up) and once after the inode is published (old space is left).
@@ -1010,7 +1024,7 @@ private fn ext2_io_failure_check(guard: borrow Ext2MutationGuard[&ext2_mutation_
         ext2_io_fence(guard, mount, inode, 6, false, base_blocks, base_inodes) == false ||
         ext2_io_fence(guard, mount, inode, small_writes - 3, true,
                       base_blocks, base_inodes) == false) {
-        return false;
+        return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::SmallFence);
     }
 
     // Large payload: through the pointer block. A case costs a thirteen-block
@@ -1020,22 +1034,25 @@ private fn ext2_io_failure_check(guard: borrow Ext2MutationGuard[&ext2_mutation_
     match ext2_io_case(guard, mount, inode, true, true, 1000000, false,
                        base_blocks, base_inodes) {
         Ext2IoCase::Clean => { }
-        Ext2IoCase::Broken => { return false; }
-        Ext2IoCase::Fenced => { return false; }
-        Ext2IoCase::RolledBack => { return false; }
-        Ext2IoCase::Committed => { return false; }
+        Ext2IoCase::Broken => { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::LargeReference); }
+        Ext2IoCase::Fenced => { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::LargeReference); }
+        Ext2IoCase::RolledBack => { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::LargeReference); }
+        Ext2IoCase::Committed => { return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::LargeReference); }
     }
     let large_writes: usize = block_write_call_total() - large_before;
     if (ext2_io_restore(guard, mount, inode, base_blocks, base_inodes) == false ||
         large_writes < 16 || large_writes >= EXT2_IO_SWEEP_LIMIT) {
-        return false;
+        return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::LargeRestore);
     }
     // The last four writes are the old block's release, the one before them
     // is the inode, and the one before that is the pointer block.
-    return ext2_io_sweep(guard, mount, inode, true, true, large_writes - 6,
-                         large_writes - 5, base_blocks, base_inodes) &&
-           ext2_io_sweep(guard, mount, inode, true, true, large_writes - 3,
-                         large_writes - 3, base_blocks, base_inodes);
+    if (ext2_io_sweep(guard, mount, inode, true, true, large_writes - 6,
+                       large_writes - 5, base_blocks, base_inodes) == false ||
+        ext2_io_sweep(guard, mount, inode, true, true, large_writes - 3,
+                       large_writes - 3, base_blocks, base_inodes) == false) {
+        return Ext2IoFixtureResult::Failed(Ext2IoFixturePhase::LargeSweep);
+    }
+    return Ext2IoFixtureResult::Passed;
 }
 
 // GitHub issue #1088: O_TRUNC, the last unlink, rename over a file and rmdir
@@ -1561,10 +1578,48 @@ fn kernel_ext2_fixture_run(mount: Ext2Mount, phase: borrow TestDriverPhase[drive
         kernel_boot_log("ext2 write indirect: failed\n");
     }
     // GitHub issue #595. Last, after every fixture that counts free blocks.
-    if (ext2_io_failure_check(guard, mount)) {
-        kernel_boot_log("ext2 io failure: every phase rolled back or committed, fence+recover ok\n");
-    } else {
-        kernel_boot_log("ext2 io failure: failed\n");
+    let io_reads: usize = block_read_call_total();
+    let io_writes: usize = block_write_call_total();
+    let io_virtio_timeouts: usize = virtio_blk_timeout_count();
+    let io_usb_timeouts: usize = disk_timeout_count();
+    match ext2_io_failure_check(guard, mount) {
+        Ext2IoFixtureResult::Passed => {
+            kernel_boot_log("ext2 io failure: every phase rolled back or committed, fence+recover ok\n");
+        }
+        Ext2IoFixtureResult::Failed(failed_phase) => {
+            // Later fixtures require a consistent volume. Preserve the
+            // first failed phase and disk instead of running more writes.
+            // Device counters describe the whole interval, including any
+            // peer I/O. The result carries the fixture's own first failure.
+            let reads: usize = block_read_call_total() - io_reads;
+            let writes: usize = block_write_call_total() - io_writes;
+            let virtio_timeouts: usize = virtio_blk_timeout_count() - io_virtio_timeouts;
+            let usb_timeouts: usize = disk_timeout_count() - io_usb_timeouts;
+            kernel_ext2_mutation_give(guard);
+            kernel_boot_log("ext2 io failure: failed; phase=");
+            match failed_phase {
+                Ext2IoFixturePhase::Baseline => { kernel_boot_log("baseline"); }
+                Ext2IoFixturePhase::SmallReference => { kernel_boot_log("small-reference"); }
+                Ext2IoFixturePhase::SmallRestore => { kernel_boot_log("small-restore"); }
+                Ext2IoFixturePhase::SmallWriteSweep => { kernel_boot_log("small-write-sweep"); }
+                Ext2IoFixturePhase::SmallReadSweep => { kernel_boot_log("small-read-sweep"); }
+                Ext2IoFixturePhase::SmallFence => { kernel_boot_log("small-fence"); }
+                Ext2IoFixturePhase::LargeReference => { kernel_boot_log("large-reference"); }
+                Ext2IoFixturePhase::LargeRestore => { kernel_boot_log("large-restore"); }
+                Ext2IoFixturePhase::LargeSweep => { kernel_boot_log("large-sweep"); }
+            }
+            kernel_boot_log(" reads=");
+            uart_put_udec(reads);
+            kernel_boot_log(" writes=");
+            uart_put_udec(writes);
+            kernel_boot_log(" virtio_timeouts=");
+            uart_put_udec(virtio_timeouts);
+            kernel_boot_log(" usb_timeouts=");
+            uart_put_udec(usb_timeouts);
+            kernel_boot_log("; halting\n");
+            while (true) { }
+            return;
+        }
     }
     if (ext2_full_check(guard, mount)) {
         kernel_boot_log("ext2 full: block+inode NoSpace for mkdir+create, rolled back, control ok\n");

@@ -85,3 +85,9 @@ The QEMU endpoint sample and the existing FD/service and equal-object allocator
 comparisons retain different, explicit boundaries. Production keeps one empty
 FD-block/object chunk. The safety repair is accepted despite the fixed RPi5
 image reservation cost; it is not a claim of reduced whole-kernel RAM.
+
+Stopping at the first failed ext2 I/O fixture adds 416 QEMU and 384
+RPi5 bytes to the linked .text section relative to 56afa42c8. The
+diagnostic snapshots use local scalars and add no retained storage.
+Both usable RAM starts remain 0x40228000 and 0x7e0000, respectively.
+The kernel memory-map check passes on both links.
