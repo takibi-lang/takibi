@@ -2,11 +2,11 @@
   "date": "2026-11-30",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "a3c780afacf8ce9b0da01cf4b8cd07a0a99c616f452e76c17f209463cdc410e3",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 3e5a5e93: this branch's review, rebound to the merged sources (upstream's record was 2026-11-30 incremental/measured). Matched standard QEMU and RPi5 links against the published baseline and the maintained QEMU boot and shell checks with lazy mmap population guarded by the running process.",
+  "source_sha256": "5227c517b83a24ef67112dcac32f54f0f4aaba4263c5357cec7c9ec01d67810d",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 379a963c: this branch's review, rebound to the merged sources (upstream's record was 2026-11-30 incremental/measured). Matched standard AArch64 user payload and QEMU and RPi5 kernel links against the published baseline, with an extent check for the ext2 and procfs newfstatat results.",
   "evidence": [
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "Linked text adds 12 bytes on QEMU and drops 4 bytes on RPi5. Data, BSS, usable RAM starts and data/BSS symbol sizes are unchanged. The range admission leaves retain one root lookup. Population keeps the existing bitmap and table allocation workload.",
-  "next_trigger": "Repeat when the resident table lifetime boundary changes the held VM state, root lookup path or allocation workload."
+  "assessment": "EL0 linked text grows by 328 bytes with unchanged mapped pages. The one 304-byte fixture frame becomes a 176-byte caller and 176-byte extent check. The QEMU kernel ELF is byte-identical. RPi5 linked text grows by 128 embedded-fixture bytes, while data, BSS and the usable RAM start stay fixed.",
+  "next_trigger": "Repeat when the EL0 stat checks change mapped pages or stack use, or a syscall output changes the user allocation workload."
 }
