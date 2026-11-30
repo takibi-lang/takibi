@@ -207,3 +207,49 @@ initially used an unavailable shell command for poweroff after the
 workload and fixture cleanup had succeeded. The standard BusyBox
 driver then parked all cores without rebooting or rerunning the
 workload.
+
+## Atomic first try for the position mutex
+
+Measured the production links at `140bb839b` against `9e30e8aa5`
+(the baseline ELFs at `3ef410a9a` have the same production-source
+fingerprint). A successful first try skips wait registration and its
+clear. A busy try retains the position and follows the registered
+retry before it can publish Blocked.
+
+| Platform | Text and read-only data before / after | Initialized data | BSS | Usable RAM start |
+| --- | ---: | ---: | ---: | --- |
+| QEMU | 906348 / 906380 | 4640 | 1310720 | 0x40220000 |
+| RPi5 | 4302748 / 4302780 | 5616 | 1830912 | 0x7e0000 |
+
+The linked cost is 32 bytes on each target. The change adds no stack
+or pool reservation. These are size measurements. The acquisition
+timings above predate the first-try change.
+
+### Matched RPi5 acquisition measurement
+
+Two instrumented shell images used the same ext2 image and workload
+on the same RPi5. The baseline was `9e30e8aa5` and the first-try
+image was `12427ceca`. Both measured from entry to successful
+acquisition, through registration clear when present. The sample
+ended before the recording counters and before unlock/wake. There
+was no artificial hold.
+
+| Image | Uncontended requests | Counter ticks at 54 MHz | Mean |
+| --- | ---: | ---: | ---: |
+| Register first | 3072 | 85370 | 514.6 ns |
+| Try first | 3072 | 8593 | 51.8 ns |
+
+Each figure is the difference between the 1024th and 4096th
+successful acquisitions in the pinned single-core phase. The
+single-core and shared-position two-core workloads both completed
+successfully on each image, and both boots parked every core.
+The 462.8 ns reduction is for the instrumented acquisition interval
+in this pair. It does not quantify system-call throughput or
+contended latency. The earlier timing sample stopped before
+registration clear and uses a different interval.
+
+The combined production links at `a8acf9bfd` include single root
+snapshots and the stack-arrival CPU authority. Compared with
+`9e30e8aa5`, text and read-only data are 24 bytes smaller on
+QEMU and 32 bytes smaller on RPi5. The data, BSS, and usable RAM
+figures remain as in the earlier table.

@@ -2,12 +2,13 @@
   "date": "2026-11-30",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "8e76c92e8de366251413e3571c21dd6dfcbca53bf34632b873cff4b2cb92f5be",
-  "workload": "Production QEMU and RPi5 links with the stack-arrival CPU witness and single root backing snapshots.",
+  "source_sha256": "8ca35ca811def81ed4d4d6616eb1ffd940f8cc21c46b8f45fb5fb5283c57d1ad",
+  "workload": "Production links with the stack-arrival CPU witness, single root backing snapshots, and an atomic first try for the ext2 position mutex.",
   "evidence": [
     "docs/STACK_ARRIVAL_CPU_SPACE.md",
-    "docs/MEMORY_SAFETY_CONTRACT.md"
+    "docs/MEMORY_SAFETY_CONTRACT.md",
+    "docs/EXT2_POSITION_RETIREMENT_MEASUREMENTS.md"
   ],
-  "assessment": "Text and read-only data shrink by 56 bytes on QEMU and 64 bytes on RPi5. Data, BSS, usable RAM starts, and allocation workload are unchanged.",
-  "next_trigger": "Repeat if the stack layout, backing representation, or allocation workload changes."
+  "assessment": "Text and read-only data shrink by 24 bytes on QEMU and 32 bytes on RPi5. Data, BSS, usable RAM starts, and allocation workload are unchanged.",
+  "next_trigger": "Repeat if the stack layout, backing representation, position acquisition storage, or allocation workload changes."
 }
