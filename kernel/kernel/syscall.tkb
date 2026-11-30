@@ -209,6 +209,7 @@ const LINUX_SYSLOG_ACTION_SIZE_BUFFER: usize = 10;
 const LINUX_AT_FDCWD: usize = 0xFFFFFFFFFFFFFF9C;
 const LINUX_AT_EACCESS: usize = 0x200;
 const LINUX_F_DUPFD: usize = 0;
+const LINUX_F_GETFD: usize = 1;
 const LINUX_F_SETFD: usize = 2;
 const LINUX_F_GETFL: usize = 3;
 const LINUX_F_DUPFD_CLOEXEC: usize = 1030;
@@ -8495,11 +8496,10 @@ private fn syscall_faccessat_with(slot: borrow SyscallSlot[0],
         match unified_fd_snapshot(kernel_syscall_process_key(), dirfd) {
             UnifiedFdSnapshot::Missing => { return SyscallAction::Resume(LINUX_EBADF); }
             UnifiedFdSnapshot::Found(fields) => {
-                let (kind, inode, flags) = fields;
-                if (kind != UnifiedFdKind::Directory) {
+                if (fields.kind != UnifiedFdKind::Directory) {
                     return SyscallAction::Resume(LINUX_ENOTDIR);
                 }
-                lookup_inode = inode;
+                lookup_inode = fields.inode;
             }
         }
     }
@@ -10061,6 +10061,13 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // Descriptor duplication remains real and shares the open-file offset.
         let fd: usize = x0;
         let command: usize = x1;
+        if (command == LINUX_F_GETFD) {
+            let answer: usize = match unified_fd_snapshot(kernel_syscall_process_key(), fd) {
+                UnifiedFdSnapshot::Missing => { LINUX_EBADF }
+                UnifiedFdSnapshot::Found(fields) => { fields.close_on_exec as usize }
+            };
+            return syscall_finish_current(frame, SyscallAction::Resume(answer), current_authority);
+        }
         if (command == LINUX_F_GETFL) {
             let answer: usize = match unified_fd_status(kernel_syscall_process_key(), fd) {
                 UnifiedFdStatus::Missing => { LINUX_EBADF }
@@ -11864,8 +11871,7 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
         match unified_fd_snapshot(kernel_syscall_process_key(), x0) {
             UnifiedFdSnapshot::Missing => {}
             UnifiedFdSnapshot::Found(fields) => {
-                let (kind, inode, flags) = fields;
-                if (kind != UnifiedFdKind::Directory) {
+                if (fields.kind != UnifiedFdKind::Directory) {
                     return SyscallAction::Resume(LINUX_ENOTDIR);
                 }
             }

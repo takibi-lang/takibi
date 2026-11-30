@@ -1384,7 +1384,13 @@ must_use variant UnifiedObjectResult {
 }
 must_use variant UnifiedOffsetResult { Missing; Found(usize); }
 must_use variant UnifiedFdStatus { Missing; Found(u32); }
-must_use variant UnifiedFdSnapshot { Missing; Found((UnifiedFdKind, usize, u32)); }
+struct UnifiedFdFields {
+    kind: UnifiedFdKind;
+    inode: usize;
+    status_flags: u32;
+    close_on_exec: bool;
+}
+must_use variant UnifiedFdSnapshot { Missing; Found(UnifiedFdFields); }
 must_use variant UnifiedFileResult {
     Missing;
     Found(UnifiedObjectHandle);
@@ -2307,7 +2313,8 @@ fn unified_fd_duplicate(process: usize, old_fd: usize, new_fd: usize)
 }
 
 // Snapshot the open file description after validating the descriptor's
-// generation. The kind, inode and flags come from that same pinned object.
+// generation. Close-on-exec is copied with the descriptor entry; kind,
+// inode and status flags come from the corresponding pinned object.
 fn unified_fd_snapshot(process: usize, fd: usize) -> UnifiedFdSnapshot !{unsafe} {
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
@@ -2330,7 +2337,12 @@ fn unified_fd_snapshot(process: usize, fd: usize) -> UnifiedFdSnapshot !{unsafe}
                         (entry.kind != UnifiedFdKind::Empty && object.kind == entry.kind) as usize;
                     let found: UnifiedFdSnapshot = match kind_matches {
                         0 => { UnifiedFdSnapshot::Missing }
-                        _ => { UnifiedFdSnapshot::Found((object.kind, object.inode, object.status_flags)) }
+                        _ => {
+                            let mut fields: UnifiedFdFields = {
+                                object.kind, object.inode, object.status_flags, entry.close_on_exec
+                            };
+                            UnifiedFdSnapshot::Found(fields)
+                        }
                     };
                     object_unpin(object_pin);
                     found
@@ -2348,8 +2360,7 @@ fn unified_fd_status(process: usize, fd: usize) -> UnifiedFdStatus !{unsafe} {
     match unified_fd_snapshot(process, fd) {
         UnifiedFdSnapshot::Missing => { return UnifiedFdStatus::Missing; }
         UnifiedFdSnapshot::Found(fields) => {
-            let (kind, inode, flags) = fields;
-            return UnifiedFdStatus::Found(flags);
+            return UnifiedFdStatus::Found(fields.status_flags);
         }
     }
 }

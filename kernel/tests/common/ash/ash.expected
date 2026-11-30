@@ -213,6 +213,7 @@ mv2
 mv: can't rename '/etc/mva': No such file or directory
 mv: can't rename '/kept': Operation not permitted
 mva
+cloexec: F_GETFD reports flags per descriptor
 cloexec: execve closed fds 20 and 22, kept fd 21
 shell ppoll: uart blocked
 ppoll: stdin wait blocked beside a runnable process

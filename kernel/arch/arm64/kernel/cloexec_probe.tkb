@@ -21,6 +21,7 @@ const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const EXECVE_SYSCALL: usize = 221;
 const F_DUPFD: usize = 0;
+const F_GETFD: usize = 1;
 const F_SETFD: usize = 2;
 const F_DUPFD_CLOEXEC: usize = 1030;
 const LINUX_EBADF: usize = 0xFFFFFFFFFFFFFFF7;
@@ -48,6 +49,14 @@ fn cloexec_probe() {
         cloexec_say(bs"cloexec: could not place descriptors 20-22\n");
         svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
+    if (svc5(FCNTL_SYSCALL, source, F_GETFD, 0, 0, 0) != LINUX_EBADF ||
+        svc5(FCNTL_SYSCALL, cloexec, F_GETFD, 0, 0, 0) != 1 ||
+        svc5(FCNTL_SYSCALL, kept, F_GETFD, 0, 0, 0) != 0 ||
+        svc5(FCNTL_SYSCALL, flagged, F_GETFD, 0, 0, 0) != 1) {
+        cloexec_say(bs"cloexec: F_GETFD returned unexpected descriptor flags\n");
+        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    }
+    cloexec_say(bs"cloexec: F_GETFD reports flags per descriptor\n");
     let mut argv: [usize; 2];
     argv[0] = "/bin/cloexec-check" as *u8 as usize;
     argv[1] = 0;
