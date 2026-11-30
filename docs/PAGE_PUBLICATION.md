@@ -20,7 +20,10 @@ the COW copy or leaving the final byte of a zero replacement unwritten
 fails at the common map call. In the zero replacement on both targets,
 clearing and releasing a second allocation leaves the publication
 argument uninitialized. Clearing the actual publication argument as
-well allows the same code to compile.
+well allows the same code to compile. Clearing the intended page,
+releasing it, and acquiring another page also fails at the map call
+on both targets. Clearing the reacquired owner in its allocation
+branch makes the otherwise identical control compile.
 
 Fork and in-place COW retain existing page contents. Fork retains
 the source mapping reference before sharing its physical page. The
