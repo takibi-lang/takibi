@@ -505,6 +505,22 @@ bounded `StackOwnership.CloneParentExclusive` invariant checks that no
 peer can run or reserve that parent during construction. The model does
 not represent page-table entries or descriptor ordering.
 
+For an exiting task with a successor, the scheduler commits the
+successor's root before selecting its saved frame or ordinary continuation.
+The commit checks the prepared root slot, backing address and generation
+against the successor's owner, then installs TTBR0 with the architecture
+barriers. The landing hook clears the outgoing stack owner under the run
+lock. With no successor, the idle landing installs the permanent boot
+root before clearing that owner. Reaping takes the Exited record under the
+same lock and requires its stack to be unowned.
+
+The shared busy-pair view observes peer stack release before collection.
+The compiler checks the activation inputs and the owner used for reap.
+The order connecting those checks to TTBR0 follows from the scheduler
+and architecture code. Bulk L3 retirement unlinks each table, completes
+whole-ASID invalidation for an assigned ASID, and only then returns
+that batch of table pages to the allocator.
+
 With the COW loan, resident accounting, fork parent lookup and root
 span restriction included, the bounded QEMU boot matched all 22 pool
 rows against the TCP and zero-device base. Linked text grew by 1460
