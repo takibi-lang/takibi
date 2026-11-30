@@ -88,8 +88,8 @@ def check_writer_timeout():
 
     cases = (
         ("success", [(1, b"\n__PROFILE_DONE__\n")], (), b""),
-        ("no prompt", [(120, b""), (20, b"")], (b"\x14b",), b""),
-        ("PTY closed", [(120, b"")], (b"\x14b",), b""),
+        ("no prompt", [(120, b""), (20, b"")], (b"\x14b",), b"no DDB prompt"),
+        ("PTY closed", [(120, b"")], (b"\x14b",), b"PTY closed"),
         ("partial walk", [(120, b""), (3, b"\nddb> "),
                           (2, b"intr reply\nddb> "), (20, b"")],
          (b"\x14b", b"intr\n", b"sched\n"), b"intr reply"),

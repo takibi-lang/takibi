@@ -516,25 +516,26 @@ def capture_writer_timeout(session, path: Path) -> None:
         remaining = max(0, deadline - time.monotonic())
         return session.wait_for(lambda text: b"ddb> " in text[offset:], remaining)
 
+    problem = ""
     try:
         # The shell transport turns this key sequence into a finite BREAK.
         if send_and_wait(b"\x14b") is None:
-            print("[profile] no DDB prompt after the writer timeout BREAK", flush=True)
-            return
-        for command in PROFILE_POSTMORTEM_COMMANDS:
-            if time.monotonic() >= deadline or send_and_wait(command + b"\n") is None:
-                print(f"[profile] incomplete DDB walk at {command.decode('ascii')}",
-                      flush=True)
-                break
+            problem = "no DDB prompt after the writer timeout BREAK"
+        else:
+            for command in PROFILE_POSTMORTEM_COMMANDS:
+                if time.monotonic() >= deadline or send_and_wait(command + b"\n") is None:
+                    problem = f"incomplete DDB walk at {command.decode('ascii')}"
+                    break
     except (OSError, RuntimeError) as error:
-        print(f"[profile] writer timeout DDB unavailable: {error}", flush=True)
-    finally:
-        evidence = bytes(session.transcript[start:])
-        if evidence:
-            try:
-                path.write_bytes(evidence)
-            except OSError as error:
-                print(f"[profile] could not save writer timeout DDB: {error}", flush=True)
+        problem = f"writer timeout DDB unavailable: {error}"
+    if problem:
+        print(f"[profile] {problem}", flush=True)
+    evidence = bytes(session.transcript[start:])
+    try:
+        path.write_bytes(evidence if not problem else
+                         problem.encode("ascii", "replace") + b"\n" + evidence)
+    except OSError as error:
+        print(f"[profile] could not save writer timeout DDB: {error}", flush=True)
 
 
 def shell_command(session, command: str, seconds: float = 120, *,
@@ -559,14 +560,15 @@ def capture(args) -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     postmortem = None
-    if args.two_writers and args.target == "qemu":
+    if args.target == "qemu":
         path = out / "writer-timeout-ddb.log"
         try:
             path.unlink(missing_ok=True)
         except OSError as error:
             print(f"[profile] could not clear old writer timeout DDB: {error}", flush=True)
         else:
-            postmortem = path
+            if args.two_writers and not args.races_only:
+                postmortem = path
     runner = ("scripts/run_kernel_shell_qemu.sh" if args.target == "qemu"
               else "scripts/run_kernel_shell_rpi5.sh")
     env_key = ("KERNEL_QEMU_SHELL_ARTIFACT_DIR" if args.target == "qemu"
