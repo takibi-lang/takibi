@@ -84,7 +84,7 @@ runs: pinned Alpine `busybox-static`/`busybox-extras` 1.37.0-r31 (ash +
 | 200 | bind | Implemented | IPv4/IPv6 sockaddr validated through the user-memory boundary |
 | 201 | listen | Implemented | |
 | 202/242 | accept/accept4 | Implemented | takes one bounded step toward the three-way handshake, then returns the physical RX capability. An incomplete handshake remains on the listener; the caller blocks on `ProcessWaitReason::NetRx` and retries the same syscall after a timer wake. This lets a child on another CPU use the RX capability while the parent waits. An incomplete handshake does not return `EAGAIN` to userspace |
-| 205 | getpeername | Implemented | fixed `AF_INET` reply (single-peer-per-connection model) |
+| 205 | getpeername | Implemented | fixed `AF_INET` reply for fd 0, clipped to input capacity, reports full length (single-peer-per-connection model) |
 | 206 | sendto | Partial | with no destination address (`dest_addr` NULL) it is `write` on the same descriptor, which is what musl's `send` issues, and BusyBox httpd reaches it; `MSG_NOSIGNAL` keeps the `EPIPE` of a broken socket without raising `SIGPIPE` (#1113), and other `flags` are ignored. A destination address returns `ENOSYS`, since every socket here is a connected stream |
 | 208 | setsockopt | Partial | `optval`/`optlen` validated through the user-memory boundary when `optlen != 0`; no `level`/`optname` is actually honored, but none is meaningfully actionable in this kernel's single-listener-per-port/single-connection model either (the two real calls reached, `SO_REUSEADDR` on the listener and `SO_KEEPALIVE` on each accepted connection, are both genuinely no-ops here) |
 | 210 | shutdown | Implemented | `SHUT_WR` on a connected fd 1; anything else is `EINVAL` |

@@ -672,15 +672,15 @@ on either side of the result.
 Neither fixture checks partial-store behavior.
 
 `accept` and `accept4` return the descriptor without accessing their
-address and length arguments. The implemented `getpeername` first
-clears a checked 16-byte address and sets its first byte to 2
-(`AF_INET`), then writes 16 to a separately checked four-byte length.
-The output length is fixed. The syscall does not read the caller's input
-length, so a mapped destination declared shorter than 16 bytes can still
-receive all 16. A length fault can follow a successful address write. If
-the destinations overlap, the length store can overwrite part of the
-address. The socket views check connections and descriptors without
-comparing the address and length bytes.
+address and length arguments. The implemented `getpeername` reads the
+caller's four-byte capacity, rejects a negative Linux capacity, and
+writes the full 16-byte result length to the checked length destination.
+A zero capacity skips address access. Otherwise the syscall copies the
+initialized prefix of the fixed `AF_INET` address into a checked span
+of at most the supplied capacity. An address fault can follow a
+successful length store. If the destinations overlap, the address
+copy can overwrite part of the length. The userspace file view checks
+both outputs with zero, short and full capacities.
 
 For `wait4`, a supplied status pointer receives one checked four-byte
 status word when a child is delivered. The optional usage result is

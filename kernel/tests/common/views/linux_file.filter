@@ -6,6 +6,7 @@
 ^userspace sigaltstack SS_AUTODISARM:
 ^userspace shared mmap:
 ^userspace statfs and umask:
+^userspace getpeername:
 ^userspace mmap region: 
 ^userspace mmap region limits: 
 ^userspace clocks:

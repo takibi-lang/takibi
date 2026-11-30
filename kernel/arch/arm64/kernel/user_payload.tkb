@@ -2052,10 +2052,37 @@ fn statfs_umask_kernel_probe() !{unsafe} {
     fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, "/umask-file" as *u8 as usize, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, "/umask-dir" as *u8 as usize, 0x200, 0, 0) != 0);
     fail_if(src_loc(), svc5(UMASK_SYSCALL, 0x12, 0, 0, 0, 0) != 0x3F);
+    getpeername_kernel_probe();
     let message: []const u8 =
-        bs"userspace statfs and umask: ext2 0xEF53 and procfs 0x9FA0, umask 077 gives 0600 and 0700 ok\n";
+        bs"userspace statfs and umask: ext2 0xEF53 and procfs 0x9FA0, umask 077 gives 0600 and 0700 ok\nuserspace getpeername: zero, short and full capacity report the full address length\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
+}
+
+// The kernel's single-peer socket model exposes its fixed address on fd 0.
+fn getpeername_kernel_probe() !{unsafe} {
+    let mut address: [u8; 16];
+    let mut length: [u32; 1];
+    for test: usize in 0..<3 {
+        let mut capacity: usize = 0;
+        if (test == 1) { capacity = 1; }
+        if (test == 2) { capacity = 16; }
+        for byte: usize in 0..<16 { address[byte] = 0xFF; }
+        length[0] = capacity as u32;
+        let address_arg: usize = address as *u8 as usize;
+        let length_arg: usize = length as *u32 as usize;
+        fail_if(src_loc(), svc5(205, 0, address_arg, length_arg, 0, 0) != 0);
+        fail_if(src_loc(), length[0] != 16);
+        for byte: usize in 0..<16 {
+            let mut expected: u8 = 0xFF;
+            if (byte < capacity) {
+                expected = 0;
+                if (byte == 0) { expected = 2; }
+            }
+            fail_if(src_loc(), address[byte] != expected);
+        }
+    }
+
 }
 
 // Fork a child that exits with `code`, or kills itself with SIGTERM when

@@ -10884,15 +10884,19 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
     if (number == 205) {
         if (x0 != 0) { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-        match user_range_check_write(current_authority, x1, 16) {
-            UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-            UserWriteRangeResult::Ok(peer_range) => {
-                match user_write_join(user_zero_fill(current_authority, peer_range),
-                                      user_write_byte(current_authority, peer_range, 0, 2)) {
-                    UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-                    UserWriteResult::Written => {}
+        // Linux takes a 32-bit capacity in and reports the full length back.
+        let capacity: i32 = match user_range_check_read(current_authority, x2, 4) {
+            UserReadRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
+            UserReadRangeResult::Ok(length_range) => {
+                let (read_ok, provided) = user_read_u32(length_range, 0);
+                if (read_ok == false) {
+                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
                 }
+                provided as i32
             }
+        };
+        if (capacity < 0) {
+            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
         match user_range_check_write(current_authority, x2, 4) {
             UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
@@ -10900,6 +10904,26 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 match user_write_u32(current_authority, length_range, 0, 16) {
                     UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
                     UserWriteResult::Written => {}
+                }
+            }
+        }
+        let mut clipped: usize = 16;
+        if (capacity < 16) { clipped = capacity as usize; }
+        let copy_length: usize = clipped;
+        if (copy_length != 0) {
+            match user_range_check_write(current_authority, x1, copy_length) {
+                UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
+                UserWriteRangeResult::Ok(peer_range) => {
+                    let mut peer: [u8; 16];
+                    for index: usize in 0..<16 {
+                        peer[index] = 0;
+                    }
+                    peer[0] = 2; // AF_INET in the little-endian sockaddr.
+                    match copy_to_user_span(current_authority, peer_range, peer as []const u8,
+                                            0, copy_length) {
+                        UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
+                        UserWriteResult::Written => {}
+                    }
                 }
             }
         }
