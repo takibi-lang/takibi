@@ -38,11 +38,13 @@ class Guest:
     order: the first `reachable` stages are reached within one tick; at the
     next, each `continue` takes `after` ticks (0: STALLED, many: QUIET)."""
 
-    def __init__(self, reachable: int, after: int, physical: int = 0):
+    def __init__(self, reachable: int, after: int, physical: int = 0,
+                 reservation_stops: bool = False):
         self.reachable = reachable
         self.after = after
         self.ticks = 0
         self.physical = physical
+        self.reservation_stops = reservation_stops
         self.created = []
         self.reservations = []
         guest = self
@@ -80,6 +82,14 @@ class Guest:
             return "received: \"OK\"\n"
         if command == "continue":
             stage = self.created[-1]
+            if self.reservation_stops and stage.stage == 0:
+                for reservation in self.reservations:
+                    if not reservation.reached:
+                        reservation.observed = (0, 1, 2, 2)
+                        reservation.reached = True
+                        # A GDB stop at a planned reservation can precede
+                        # the next tick on every CPU.
+                        return ""
             if stage.stage < self.reachable:
                 stage.hit_count += 1
                 stage.reached = True
@@ -138,9 +148,10 @@ def affinity_case(reachable: int, after: int, expected: str):
     check("affinity-gdb", reachable, after, text, expected, guest)
 
 
-def peer_exit_case(reachable: int, after: int, expected: str):
+def peer_exit_case(reachable: int, after: int, expected: str,
+                   reservation_stops: bool = False):
     CASES.note()
-    guest = Guest(reachable, after)
+    guest = Guest(reachable, after, reservation_stops=reservation_stops)
     with patch.dict(os.environ, {"KERNEL_PEER_EXIT_TIMEOUT": "180"}), fresh(guest):
         try:
             with contextlib.redirect_stdout(io.StringIO()):
@@ -194,6 +205,8 @@ def main():
                            else "was not reached within")
         exec_enomem_case(after, INCONCLUSIVE if stalled else
                          "was not reached within")
+    peer_exit_case(1, 1000, "was not reached within", reservation_stops=True)
+    peer_exit_case(0, 0, INCONCLUSIVE, reservation_stops=True)
     report_pass("gdb_progress verdict controls",
                 "affinity-gdb (ask, handler, return), peer-exit (armed, reply) and "
                 "exec-enomem read a stalled guest as inconclusive and a quiet "

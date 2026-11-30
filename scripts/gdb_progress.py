@@ -153,17 +153,21 @@ def all_threads() -> tuple:
 def continue_by_ticks(done, threads, ticks: int, resume=None,
                       slice_seconds: float = SLICE_SECONDS,
                       cap_seconds: float = CAP_SECONDS,
-                      progress=None):
+                      progress=None, intermediate=None):
     """Resume until done() holds, the listed gdb threads each took `ticks`
     ticks, or the guest stalls. Returns (outcome, least ticks taken).
 
     `resume` runs one slice (default: resume_slice()). `progress`, when
     given, replaces the tick count as the measure of guest progress: a
-    callable returning a number that grows while the listed vCPUs run."""
+    callable returning a number that grows while the listed vCPUs run.
+    `intermediate` counts deliberate stops before the target boundary.
+    Those stops can explain a slice with no ticks without spending its
+    tick budget or resetting the host-time cap."""
     measure = tick_progress(threads) if progress is None else progress
     waited = 0.0
     while waited < cap_seconds:
         before = measure()
+        prior_stops = intermediate() if intermediate is not None else 0
         if resume is None:
             resume_slice(slice_seconds)
         else:
@@ -175,5 +179,6 @@ def continue_by_ticks(done, threads, ticks: int, resume=None,
         if taken >= ticks:
             return QUIET, taken
         if taken == before:
-            return STALLED, taken
+            if intermediate is None or intermediate() == prior_stops:
+                return STALLED, taken
     return STALLED, measure()

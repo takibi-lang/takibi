@@ -59,11 +59,17 @@ class PeerExitBoundary(gdb.Breakpoint):
         return True
 
 
-def reach(boundary):
+def reach(boundary, reservations=()):
     threads = all_threads()
+    # A deliberate reservation stop may occur before every CPU has taken
+    # another tick. It is progress only once for each captured claim.
+    def captured_reservations():
+        return sum(reservation.reached for reservation in reservations)
+
     outcome, ticks = continue_by_ticks(
         lambda: boundary.reached, threads, STEP_TICKS,
-        cap_seconds=float(os.environ["KERNEL_PEER_EXIT_TIMEOUT"]))
+        cap_seconds=float(os.environ["KERNEL_PEER_EXIT_TIMEOUT"]),
+        intermediate=captured_reservations if reservations else None)
     if outcome == DONE:
         return
     if outcome == QUIET:
@@ -144,7 +150,7 @@ class ProcessReservation(gdb.Breakpoint):
 
 reservations = (ProcessReservation("schedule"), ProcessReservation("block"))
 armed = PeerExitArmed()
-reach(armed)
+reach(armed, reservations)
 armed.delete()
 for reservation in reservations:
     reservation.verify()
