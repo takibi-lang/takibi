@@ -521,6 +521,13 @@ and architecture code. Bulk L3 retirement unlinks each table, completes
 whole-ASID invalidation for an assigned ASID, and only then returns
 that batch of table pages to the allocator.
 
+The normal builds constrain the whole-process reset to the boot test
+driver and its probes. The reset closes local scheduling, and table
+clear installs the permanent boot root before releasing the records.
+The secondary-start gate keeps peers from dispatching until the first
+CPU 0 start after boot handoff. This supplies peer exclusion for the
+fixture reset interval.
+
 With the COW loan, resident accounting, fork parent lookup and root
 span restriction included, the bounded QEMU boot matched all 22 pool
 rows against the TCP and zero-device base. Linked text grew by 1460
