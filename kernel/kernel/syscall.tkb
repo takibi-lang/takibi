@@ -4820,14 +4820,13 @@ fn syscall_read_uart(current_authority: borrow ProcessCurrent[current_process, P
     }
 }
 
-// Issue #196: writes `value` into one fixed 65-byte struct utsname field.
-// The field was already zero-filled by the caller (see the uname(2)
-// handler below) before any field write, so a value shorter than 65
-// bytes leaves real zero padding, not leftover scratch-buffer content
-// from a previous uname(2) call.
-fn uname_write_field(
-        field_view: borrow [u8; UTSNAME_FIELD_SIZE..], value: []const u8) {
-    let copied: usize = slice_copy(field_view, value);
+// A field producer initializes all exported bytes, including its zero tail.
+private fn uname_write_field(
+        field_view: borrow uninit [u8; UTSNAME_FIELD_SIZE..], value: []const u8)
+        ensures init(field_view[0..<UTSNAME_FIELD_SIZE]) {
+    let field = field_view[0..<UTSNAME_FIELD_SIZE];
+    zero_fill(field);
+    slice_copy(field, value);
 }
 
 // The frame-based cases map to user_entry.S's syscall action table.
@@ -8811,43 +8810,27 @@ private fn syscall_uname_with(slot: borrow SyscallSlot[0],
     match user_range_check_write(current_authority, x0, sizeof(Utsname)) {
         UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
         UserWriteRangeResult::Ok(range) => {
-            // GitHub issue #203: zero every byte, the unused tail of each
-            // field included, before any view of the buffer exists;
-            // without this fill the copy-out is rejected.
-            zero_fill(syscall_scratch[slot.index].uname_buffer as []u8);
+            static_assert(offsetof(Utsname, sysname) == 0 * UTSNAME_FIELD_SIZE &&
+                          offsetof(Utsname, nodename) == 1 * UTSNAME_FIELD_SIZE &&
+                          offsetof(Utsname, release) == 2 * UTSNAME_FIELD_SIZE &&
+                          offsetof(Utsname, version) == 3 * UTSNAME_FIELD_SIZE &&
+                          offsetof(Utsname, machine) == 4 * UTSNAME_FIELD_SIZE &&
+                          offsetof(Utsname, domainname) == 5 * UTSNAME_FIELD_SIZE);
             let uname_bytes = syscall_scratch[slot.index].uname_buffer as []u8;
-            uname_write_field(uname_bytes[
-                                  offsetof(Utsname, sysname)..<
-                                  offsetof(Utsname, sysname) +
-                                      UTSNAME_FIELD_SIZE],
+            uname_write_field(uname_bytes[0 * UTSNAME_FIELD_SIZE..<1 * UTSNAME_FIELD_SIZE],
                               bs"Linux");
-            uname_write_field(uname_bytes[
-                                  offsetof(Utsname, nodename)..<
-                                  offsetof(Utsname, nodename) +
-                                      UTSNAME_FIELD_SIZE],
+            uname_write_field(uname_bytes[1 * UTSNAME_FIELD_SIZE..<2 * UTSNAME_FIELD_SIZE],
                               bs"takibi");
-            uname_write_field(uname_bytes[
-                                  offsetof(Utsname, release)..<
-                                  offsetof(Utsname, release) +
-                                      UTSNAME_FIELD_SIZE],
+            uname_write_field(uname_bytes[2 * UTSNAME_FIELD_SIZE..<3 * UTSNAME_FIELD_SIZE],
                               bs"6.1.0-takibi");
-            uname_write_field(uname_bytes[
-                                  offsetof(Utsname, version)..<
-                                  offsetof(Utsname, version) +
-                                      UTSNAME_FIELD_SIZE],
+            uname_write_field(uname_bytes[3 * UTSNAME_FIELD_SIZE..<4 * UTSNAME_FIELD_SIZE],
                               bs"#1");
-            uname_write_field(uname_bytes[
-                                  offsetof(Utsname, machine)..<
-                                  offsetof(Utsname, machine) +
-                                      UTSNAME_FIELD_SIZE],
+            uname_write_field(uname_bytes[4 * UTSNAME_FIELD_SIZE..<5 * UTSNAME_FIELD_SIZE],
                               bs"aarch64");
-            uname_write_field(uname_bytes[
-                                  offsetof(Utsname, domainname)..<
-                                  offsetof(Utsname, domainname) +
-                                      UTSNAME_FIELD_SIZE],
+            uname_write_field(uname_bytes[5 * UTSNAME_FIELD_SIZE..<6 * UTSNAME_FIELD_SIZE],
                               bs"(none)");
-            let source: []u8 = uname_bytes[0..<sizeof(Utsname)];
-            match copy_to_user(current_authority, range, source) {
+            match copy_to_user_span(current_authority, range, uname_bytes as []const u8,
+                                    0, sizeof(Utsname)) {
                 UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
                 UserWriteResult::Written => {
                     return SyscallAction::Resume(0);
