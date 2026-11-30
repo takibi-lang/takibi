@@ -598,8 +598,16 @@ Success requires all the stores to report success, so padding and fields
 without explicit values are zero. Lookup failures before output leave the
 result untouched. A fault once output starts can leave earlier writes
 visible. The BusyBox shell checks exercise pathname metadata such as
-directory size, without comparing every output byte or the surrounding
-extent. The kernel has no separate `fstat` dispatcher arm.
+directory size. The kernel-only umask fixture checks the returned mode,
+20 reserved bytes and eight adjacent bytes on either side of the 128-byte
+result for an ext2 file, an ext2 directory and the procfs root. The applet
+link and faulting outputs are outside that check. The kernel has no
+separate `fstat` dispatcher arm. Compared with the preceding fixture,
+linked EL0 text grows by 328 bytes within the same mapped pages.
+The old 304-byte fixture frame becomes 176 bytes in the caller and
+176 in the extent check. The QEMU kernel ELF is byte-identical. The
+RPi5 link adds 128 bytes of embedded fixture data in its text accounting
+without changing data, BSS or the start of usable RAM.
 
 The `getresuid` and `getresgid` paths write real, effective and saved
 IDs in order, each to a separately checked four-byte destination. A
@@ -622,10 +630,12 @@ Neither fixture checks partial-store behavior.
 address and length arguments. The implemented `getpeername` first
 clears a checked 16-byte address and sets its first byte to 2
 (`AF_INET`), then writes 16 to a separately checked four-byte length.
-The output length is fixed, and a length fault can follow a successful
-address write. If the destinations overlap, the length store can overwrite
-part of the address. The socket views check connections and descriptors
-without comparing the address and length bytes.
+The output length is fixed. The syscall does not read the caller's input
+length, so a mapped destination declared shorter than 16 bytes can still
+receive all 16. A length fault can follow a successful address write. If
+the destinations overlap, the length store can overwrite part of the
+address. The socket views check connections and descriptors without
+comparing the address and length bytes.
 
 For `wait4`, a supplied status pointer receives one checked four-byte
 status word when a child is delivered. The optional usage result is
