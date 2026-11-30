@@ -1,12 +1,13 @@
 {
   "date": "2026-11-30",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "2ff428b03fa9926619a6456117321c9d2d751a3b76e86c10b9ad064a329f23d3",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 0d551a39: this branch's review, rebound to the merged sources (upstream's record was 2026-11-30 incremental/reuse). Existing boot, ext2 and descriptor workloads with a read-only current directory position query and an EL0 file-view probe.",
+  "decision": "measured",
+  "source_sha256": "9ac4f29469b964da1da03c2ab2353863def532e46b8a62bae9d46e847dde1138",
+  "workload": "Production QEMU and RPi5 links against 34752134, with existing uname scratch and no allocation changes.",
   "evidence": [
+    "docs/SPACE_REVIEW.md",
     "kernel/SYSCALLS.md"
   ],
-  "assessment": "The query reuses the checked open-description offset read. The probe reuses the existing directory descriptor and 32-byte buffer. No persistent storage or allocation workload is added.",
-  "next_trigger": "Repeat when directory position storage, descriptor ownership or allocation changes, or on completion of the next kernel feature or roadmap stage."
+  "assessment": "QEMU text and read-only data grow by 16 bytes; RPi5 stays at the baseline. Initialized data, BSS, and usable_ram_start are unchanged on both.",
+  "next_trigger": "Repeat on a scratch layout or allocation change, or at the next completed kernel feature or roadmap stage."
 }

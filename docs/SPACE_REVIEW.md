@@ -133,3 +133,10 @@ base gives the same linked deltas on both targets and the same usable
 RAM starts and writable symbol sizes. The QEMU and RPi5 .text sections
 themselves grow 544 and 512 bytes respectively. The RPi5 .rodata section
 contains the compressed EL0 fixture and falls by 3,168 bytes.
+
+The per-field uname initialization contract and copied-root PTE reader
+caller policy were compared with the published 34752134 production links.
+The QEMU text and read-only size grew from 917812 to 917828 bytes, while
+RPi5 stayed at 4309564 bytes. Initialized data, BSS and usable RAM starts
+were unchanged on both targets (0x40230000 and 0x7e8000). The existing
+scratch buffer and allocation workload are retained.
