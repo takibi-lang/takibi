@@ -3,10 +3,10 @@
   "event": "incremental",
   "decision": "measured",
   "source_sha256": "5227c517b83a24ef67112dcac32f54f0f4aaba4263c5357cec7c9ec01d67810d",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 379a963c: this branch's review, rebound to the merged sources (upstream's record was 2026-11-30 incremental/measured). Matched standard AArch64 user payload and QEMU and RPi5 kernel links against the published baseline, with an extent check for the ext2 and procfs newfstatat results.",
+  "workload": "Matched standard links against 3e5a5e938 for combined lazy mmap admission and EL0 newfstatat extent coverage.",
   "evidence": [
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "EL0 linked text grows by 328 bytes with unchanged mapped pages. The one 304-byte fixture frame becomes a 176-byte caller and 176-byte extent check. The QEMU kernel ELF is byte-identical. RPi5 linked text grows by 128 embedded-fixture bytes, while data, BSS and the usable RAM start stay fixed.",
-  "next_trigger": "Repeat when the EL0 stat checks change mapped pages or stack use, or a syscall output changes the user allocation workload."
+  "assessment": "Combined links add 12 text bytes on QEMU and 132 on RPi5. Data, BSS, data/BSS symbol sizes and usable RAM starts are unchanged. The stat fixture adds 328 bytes of EL0 text within the same mapped pages in its individual comparison.",
+  "next_trigger": "Repeat when the lazy mmap root path, stat fixture mapped pages or stack use, or user output allocation workload changes."
 }

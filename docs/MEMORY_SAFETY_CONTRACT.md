@@ -607,7 +607,10 @@ linked EL0 text grows by 328 bytes within the same mapped pages.
 The old 304-byte fixture frame becomes 176 bytes in the caller and
 176 in the extent check. The QEMU kernel ELF is byte-identical. The
 RPi5 link adds 128 bytes of embedded fixture data in its text accounting
-without changing data, BSS or the start of usable RAM.
+without changing data, BSS or the start of usable RAM. The combined
+lazy mmap admission and stat fixture changes add 12 linked text bytes
+on QEMU and 132 on RPi5. Data, BSS, individual data/BSS symbol sizes,
+and usable RAM starts remain unchanged in the combined comparison.
 
 The `getresuid` and `getresgid` paths write real, effective and saved
 IDs in order, each to a separately checked four-byte destination. A
