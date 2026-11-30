@@ -91,3 +91,13 @@ RPi5 bytes to the linked .text section relative to 56afa42c8. The
 diagnostic snapshots use local scalars and add no retained storage.
 Both usable RAM starts remain 0x40228000 and 0x7e0000, respectively.
 The kernel memory-map check passes on both links.
+
+With guarded process stacks included, matched QEMU and RPi5 links add 3680
+and 3704 bytes of text and read-only data against 56afa42c8. The ext2
+containment change adds 416 and 384 bytes of .text and 304 bytes of .rodata
+on each target relative to the guarded-stack-only links. Initialized data,
+BSS, the eight shared L2 pages, and usable RAM starts are unchanged from
+that stack-only comparison. The stack-only QEMU boot measured 261584
+managed pages and 2047 live pages at the allocator sample, and recovered
+the adjusted page baseline. The ext2 change does not alter the successful
+fixture's storage operations, and it retains no new runtime data.

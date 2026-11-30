@@ -2,12 +2,13 @@
   "date": "2026-11-30",
   "event": "milestone",
   "decision": "measured",
-  "source_sha256": "257eb470d675b6dc33fa8af5e02e22c70b198cbfc24382ff8d9d4259e7b9a045",
-  "workload": "Matched normal QEMU and RPi5 links of the generation-checked stack fixture rebased onto 609612bac, versus published 56afa42c8. Reuse the preceding four-vCPU QEMU boot occupancy sample; the generation check changes only the stack layout fixture.",
+  "source_sha256": "cc541523699f4b33f465c37a8e55e00201b24618d68d725dec7e2146e69fd6fb",
+  "workload": "Exact joint normal QEMU and RPi5 links with guarded process stacks and ext2 fixture containment, against the matched stack-only links and published 56afa42c8. Reuse the stack-only dcdf1b702 four-vCPU QEMU occupancy and adjusted baseline evidence for the unchanged successful workload.",
   "evidence": [
     "docs/MEMORY_SAFETY_CONTRACT.md",
+    "docs/SPACE_REVIEW.md",
     "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "Text and read-only data rise 2960/3016 bytes on QEMU/RPi5; usable RAM starts advance 32 KiB. Exact normal ELFs match the standalone generation-checked links. The preceding QEMU boot recorded 261584 managed and 2047 live pages, recovered its adjusted baseline, and reused a cached stack address. Eight shared L2 pages and seven backing pages per mapped run plus a lazy L3 share account for the stack storage.",
-  "next_trigger": "Repeat when stack backing allocation, retention policy, page-table reclamation, or the managed physical identity window changes."
+  "assessment": "Against 56afa42c8 joint text and read-only data rise 3680/3704 bytes on QEMU/RPi5, initialized data rise 8 bytes and usable RAM starts advance 32 KiB on each. Ext2 containment contributes 720/688 read-only bytes over stack-only links with identical writable sizes and arena placement. Previously measured stack occupancy was 261584 managed and 2047 live pages at the allocator sample, with adjusted baseline recovery.",
+  "next_trigger": "Repeat when stack backing, cache retention or table reclamation changes, or when the ext2 fixture changes its successful allocation workload."
 }
