@@ -1533,8 +1533,9 @@ This model does not represent memory ordering or sequence wraparound.
 
 ## Ext2KeyedWait.tla -- unlock racing a keyed wait (#1481)
 
-Two waiters pursue one live lock incarnation. The initial owner releases
-the lock and notifies in separate actions. The property excludes a
+Two waiters pursue one live lock incarnation. Each tries once without
+registering. A Busy result must register before retrying. The initial owner
+releases the lock and notifies in separate actions. The property excludes a
 Blocked waiter after that notification. The negative variant leaves a
 Running waiter's matching registration intact, allowing it to publish
 Blocked after the only wake. This checks the bounded lost-wake window.
@@ -1543,7 +1544,8 @@ physical context-switch behavior.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `Register` | `kernel_process_ext2_keyed_wait_prepare` | Register before try, serialized by the process-run lock | Other keys and task generations -- irrelevant to `NoLostWakeup`: the two modeled waiters keep one live incarnation | `8119c8b882da` |
+| `FastTry` | `syscall_ext2_position_take`, `ext2_position_try_take` | One atomic try before taking the run lock | I/O after success -- irrelevant to `NoLostWakeup`: acquisition ends the attempt | `6c8d6a30d28d` |
+| `Register` | `kernel_process_ext2_keyed_wait_prepare` | Register a contending attempt before retry, serialized by the process-run lock | Other keys and task generations -- irrelevant to `NoLostWakeup`: the two modeled waiters keep one live incarnation | `8119c8b882da` |
 | `TryAcquire` | `ext2_position_try_take` | Busy or success at the position lock | I/O and later acquisitions -- irrelevant to `NoLostWakeup`: the model ends this attempt once acquired | `93b7f8dfca22` |
 | `ClearAcquired` | `kernel_process_ext2_keyed_wait_clear` | Clear the successful waiter's registration in a separate critical section | User delivery -- irrelevant to `NoLostWakeup`: a successful waiter does not publish Blocked | `802ad5939ae2` |
 | `PublishBlocked` | `kernel_process_block_to_idle`, `kernel_process_block_would_miss` | Recheck the key under the same guard that publishes Blocked | Stack save and resume -- irrelevant to `NoLostWakeup`: this property is about Blocked publication under the run guard, before departure | `66396a7ccfc2` |

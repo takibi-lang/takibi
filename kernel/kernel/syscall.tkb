@@ -7663,7 +7663,14 @@ private fn syscall_ext2_position_take(
         initial: sink Ext2PositionOperation[records, key])
         -> Ext2PositionGuardTake[records, key]
         !{unsafe, may_block, requires_irq_unmasked, acquires_lock_18_ext2_position} {
-    let mut operation: Ext2PositionOperation[records, key] = initial;
+    // A retained position can take its mutex without touching the run lock.
+    // On contention, register before retrying to cover an early unlock.
+    let mut operation: Ext2PositionOperation[records, key] = match ext2_position_try_take(initial) {
+        Ext2PositionAcquire::Acquired(position) => {
+            return Ext2PositionGuardTake::Acquired(position);
+        }
+        Ext2PositionAcquire::Busy(retry) => { retry }
+    };
     let mut wait_key: Ext2WaitKey = ext2_position_wait_key(operation);
     while (kernel_process_ext2_keyed_wait_prepare(original, wait_key)) {
         match ext2_position_try_take(operation) {

@@ -26,8 +26,15 @@ Init ==
     /\ phase = [p \in Waiters |-> "new"]
     /\ named = [p \in Waiters |-> FALSE]
 
+\* An uncontended first try needs no scheduler registration. A Busy result
+\* must register and try again before it can publish Blocked.
+FastTry(p) ==
+    /\ phase[p] = "new"
+    /\ phase' = [phase EXCEPT ![p] = IF held THEN "retry" ELSE "done"]
+    /\ UNCHANGED <<held, wakeDue, named>>
+
 Register(p) ==
-    /\ phase[p] \in {"new", "retry"}
+    /\ phase[p] = "retry"
     /\ phase' = [phase EXCEPT ![p] = "try"]
     /\ named' = [named EXCEPT ![p] = TRUE]
     /\ UNCHANGED <<held, wakeDue>>
@@ -66,7 +73,7 @@ Notify ==
 Next ==
     \/ Unlock
     \/ Notify
-    \/ \E p \in Waiters: Register(p) \/ TryAcquire(p) \/ ClearAcquired(p) \/ PublishBlocked(p)
+    \/ \E p \in Waiters: FastTry(p) \/ Register(p) \/ TryAcquire(p) \/ ClearAcquired(p) \/ PublishBlocked(p)
 
 Spec == Init /\ [][Next]_vars
 NoLostWakeup == (held \/ wakeDue) \/ \A p \in Waiters: phase[p] # "blocked"
