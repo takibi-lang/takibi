@@ -13,6 +13,7 @@ import serial
 from await_timing import AwaitTiming
 from qmp_wire import qmp_reply
 from uart_break import hold_break
+from validate_kernel_dmesg_timestamps import VIRTIO_WAIT
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kernel/tests/common"))
 from terminal_driver import TerminalScenario
@@ -436,6 +437,42 @@ def write_uart_line(connection, line: bytes) -> None:
         time.sleep(0.01)
 
 
+def capture_virtio_timeout(connection, request_break, budget: float,
+                           log_path: str) -> None:
+    """Read the retained device snapshot without extending the UART verdict."""
+    deadline = time.monotonic() + budget
+    transcript = bytearray()
+    prompts = 0
+    try:
+        detail = request_break(min(5.0, budget))
+        while not detail and time.monotonic() < deadline:
+            transcript.extend(connection.read(4096))
+            seen = transcript.count(DDB_PROMPT)
+            if not prompts and seen:
+                write_uart_line(connection, b"sched")
+            prompts = seen
+            if prompts > 1:
+                break
+        if not detail:
+            if not prompts:
+                detail = "no DDB prompt after BREAK"
+            elif prompts == 1:
+                detail = "incomplete DDB sched reply"
+            elif b"ddb: virtio-blk timeouts=" not in transcript:
+                detail = "no timeout snapshot in the DDB reply"
+    except OSError as error:
+        detail = str(error)
+    try:
+        if transcript:
+            with Path(log_path).open("xb") as capture:
+                capture.write(transcript)
+    except OSError as error:
+        print(f"[kernel/uart] could not save the virtio DDB snapshot: {error}",
+              flush=True)
+    if detail:
+        print(f"[kernel/uart] virtio DDB snapshot unavailable: {detail}", flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", required=True,
@@ -477,6 +514,7 @@ def main() -> int:
     # a lane that never sees a prompt -- and this only decides whether its
     # transcript also gets a file of its own beside the capture.
     parser.add_argument("--postmortem-log")
+    parser.add_argument("--virtio-timeout-postmortem", action="store_true")
     # Without this the driver can still answer a prompt the guest reached on
     # its own; with it, it can also ask for one. Only the QEMU lanes have a
     # QMP monitor to ask through, which is why it is optional rather than
@@ -542,6 +580,8 @@ def main() -> int:
             # or prevent the existing bounded serial BREAK/DDB walk.
             print(f"[kernel/uart] console snapshot unavailable: {error}", flush=True)
 
+    if args.virtio_timeout_postmortem and not (args.qmp_port and args.postmortem_log):
+        parser.error("--virtio-timeout-postmortem requires --qmp-port and --postmortem-log")
     if args.qmp_port and args.serial_break:
         raise RuntimeError("--qmp-port and --serial-break are two BREAK paths; give one")
     can_break = bool(args.qmp_port or args.serial_break)
@@ -682,6 +722,7 @@ def main() -> int:
         milestones=(capture_await,))
     last_chunk_at = capture_started
     peer_guard_until = capture_started
+    diagnostic_started_at = None
     timing_pending = bytearray()
     timing_capture = (open(args.timing_log, "w", encoding="ascii")
                       if args.timing_log else None)
@@ -969,6 +1010,16 @@ def main() -> int:
                     if httpd_done_seen_at is None:
                         httpd_done_seen_at = time.monotonic()
                     elif time.monotonic() - httpd_done_seen_at >= 0.5:
+                        if args.virtio_timeout_postmortem:
+                            # Honor the validator's first summary. Capture only
+                            # a complete wire line, before closing the live UART.
+                            wait = VIRTIO_WAIT.search(output)
+                            if (wait is not None and wait[4].lstrip(b"0") and
+                                    output[wait.end():].startswith((b"\r\n", b"\n"))):
+                                diagnostic_started_at = time.monotonic()
+                                capture_virtio_timeout(connection, request_break,
+                                                       postmortem_budget(args.timeout),
+                                                       args.postmortem_log)
                         break
                 elif (can_break and not break_asked and
                         postmortem_at is None and
@@ -993,11 +1044,14 @@ def main() -> int:
                       args.stop_marker.encode() in output):
                     break
     finally:
-        capture_timing.finish(time.monotonic())
+        capture_timing.finish(diagnostic_started_at if diagnostic_started_at is not None
+                              else time.monotonic())
         connection.close()
         if timing_capture is not None:
             if timing_pending:
-                elapsed = time.monotonic() - capture_started
+                ended_at = (diagnostic_started_at if diagnostic_started_at is not None
+                            else time.monotonic())
+                elapsed = ended_at - capture_started
                 text_line = timing_pending.decode(
                     "ascii", errors="replace").replace("\r", "")
                 timing_capture.write(f"{elapsed:9.3f}\t{text_line}\n")
@@ -1045,7 +1099,7 @@ def main() -> int:
     # A missing lifecycle boundary carries this timing context alongside its
     # own diagnosis; GitHub issue #509 established the silence distinction.
     silence = ""
-    now = time.monotonic()
+    now = diagnostic_started_at if diagnostic_started_at is not None else time.monotonic()
     if now >= deadline:
         ceiling_reached = (not break_asked and
                            now >= capture_started + args.ceiling)

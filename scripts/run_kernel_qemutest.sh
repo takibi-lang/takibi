@@ -259,6 +259,7 @@ python3 "$REPO_ROOT/scripts/run_kernel_uart_driver.py" \
     --port "socket://127.0.0.1:$SERIAL_PORT" --log "$UART_LOG" \
     --timing-log "$UART_TIMING_LOG" \
     --postmortem-log "$ARTIFACT_DIR/ddb-postmortem.log" \
+    --virtio-timeout-postmortem \
     --qmp-port "$QMP_PORT" \
     --console-elf "$ELF" --console-log "$ARTIFACT_DIR/console-state.log" \
     --stdin "$ASH_DIR/ash.stdin" --expected "$ASH_DIR/ash.expected" \

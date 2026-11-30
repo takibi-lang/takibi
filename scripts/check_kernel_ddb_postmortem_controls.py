@@ -204,7 +204,7 @@ def drive(driver, uart, workdir, *, timeout, qmp_port=None,
           break_reaches_guest=True, break_failure="", peer_settings=False,
           break_delay=0.0, ash_only=True, console_snapshots=None, console_failure=False,
           serial_break=False, request_reason=None, swd_snapshots=None,
-          interactive=False):
+          interactive=False, virtio_timeout_postmortem=False):
     """Run the driver's own main() against a scripted endpoint.
 
     Returns what the lane would have reported, plus how far the clock moved,
@@ -252,6 +252,8 @@ def drive(driver, uart, workdir, *, timeout, qmp_port=None,
             "--postmortem-request-file", str(workdir / "httpd.request"),
             "--workload-marker", "workload: busy pair done",
         ]
+    if virtio_timeout_postmortem:
+        argv += ["--virtio-timeout-postmortem"]
     if peer_settings:
         argv += ["--peer-settings"]
     if qmp_port is not None:
@@ -431,14 +433,25 @@ def check_planned_httpd_idle(driver) -> list[str]:
 def check_interactive_completion_at_ceiling(driver) -> list[str]:
     """The real capture loop must not interrupt its own completion settle."""
     class FinishingUart(FakeUart):
-        def __init__(self, workdir, workload, request_walk):
+        def __init__(self, workdir, workload, request_walk, timeout_count=None,
+                     extra_summary=None):
             super().__init__(BOOT_FIRST, driver.DDB_PROMPT, at_prompt=False)
             self.done = workdir / "httpd.done"
             self.request = workdir / "httpd.request" if request_walk else None
+            wait_summary = (() if timeout_count is None else (
+                (241.0, b"virtio-blk wait: completions=42 total_ticks=7 max_ticks=1 "),
+                (242.0, b"timeouts=" + str(timeout_count).encode("ascii") + b"\r\n"),
+            ))
+            if extra_summary is not None:
+                wait_summary += (
+                    (242.5, b"virtio-blk wait: completions=42 total_ticks=7 max_ticks=1 "
+                     b"timeouts=" + str(extra_summary).encode("ascii") + b"\n"),
+                )
             self.updates = iter((
                 (80.0, BOOT_LAST),
                 (160.0, b"persistent server: listener ready port=8080\n"),
                 (160.0, b"persistent shell: uart blocked\n"),
+                *wait_summary,
                 (243.0, b"resources: pages=0\n"),
                 (243.0, workload),
             ))
@@ -475,6 +488,45 @@ def check_interactive_completion_at_ceiling(driver) -> list[str]:
                                     f"breaks={outcome.breaks!r}, elapsed={outcome.elapsed:g}")
             elif len(outcome.breaks) != 1 or "stopped at a DDB prompt" not in outcome.verdict:
                 failures.append(f"incomplete capture lost its BREAK: {outcome.verdict!r}")
+    for count, extra, delivered, answered, break_error in (
+            (0, 1, True, True, ""), (1, 0, True, True, ""),
+            (1, None, True, False, ""), (1, None, False, False, ""),
+            (1, None, False, False, "QMP refused BREAK")):
+        with tempfile.TemporaryDirectory() as raw:
+            workdir = pathlib.Path(raw)
+            uart = FinishingUart(workdir, b"workload: busy pair done\n", False, count, extra)
+            # Force prompt and answer to span multiple physical reads.
+            read = uart.read
+            uart.read = lambda size: read(min(size, 4))
+            uart.answers = answered
+            prior_sched = ANSWERS[b"sched"]
+            ANSWERS[b"sched"] += (
+                b"ddb: virtio-blk timeouts=1 first avail=42 used=41 seen=41 status=15 "
+                b"isr=0 used-at-reset=41 last avail=42 used=41 seen=41 status=15 isr=0 "
+                b"used-at-reset=41\r\n")
+            try:
+                outcome = drive(driver, uart, workdir, timeout=90.0, qmp_port=4444,
+                                break_reaches_guest=delivered, break_failure=break_error,
+                                break_delay=4.0, ash_only=False,
+                                interactive=True, virtio_timeout_postmortem=True)
+            finally:
+                ANSWERS[b"sched"] = prior_sched
+            capture = (workdir / "uart.log").read_bytes()
+            if (outcome.verdict or len(outcome.breaks) != bool(count)
+                    or b"ddb>" in capture
+                    or f"timeouts={count}".encode("ascii") not in capture):
+                failures.append(f"virtio postmortem changed the capture or verdict: "
+                                f"{count=}, {delivered=}, {outcome.verdict!r}")
+            if count and delivered:
+                transcript = outcome.walk_log.read_bytes()
+                snapshot = b"ddb: virtio-blk timeouts=1" in transcript
+                if outcome.commands.count(b"sched") != 1 or snapshot != answered:
+                    failures.append("virtio postmortem lost or invented the sched snapshot")
+            elif outcome.walk_log.exists():
+                failures.append("virtio postmortem invented a DDB reply")
+            if (count and not answered and not break_error
+                    and not 289.5 <= outcome.elapsed < 290.0):
+                failures.append(f"virtio postmortem missed its bound: {outcome.elapsed:g}")
     return failures
 
 
@@ -908,7 +960,8 @@ def main() -> int:
         "does not; a complete settings-wake failure requests one bounded "
         "walk and retains its original reason; a completed HTTPd capture "
         "can finish its drain without BREAK while incomplete and explicit "
-        "failure cases still request one",
+        "failure cases still request one; a completed nonzero virtio timeout "
+        "requests sched and keeps the snapshot and its deadline separate",
         cases=CASES.ran)
     return 0
 
