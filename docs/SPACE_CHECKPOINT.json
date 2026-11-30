@@ -2,11 +2,12 @@
   "date": "2026-11-30",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "364df7685e2c5a848828d1c2693ab7cf5fc9addd94bd69a9f803d1cfcabd0169",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 2f2aa463: this branch's review, rebound to the merged sources (upstream's record was 2026-11-30 incremental/reuse). Existing boot, ext2 and descriptor workloads with getdents64 descriptor error classification and an EL0 file-view probe.",
+  "source_sha256": "b752c096601a5eb5ad0ed3cad5b16dbcf537a89d5fa2971ddf18250a67c0a47f",
+  "workload": "The same ext2 file-position and inode-lifetime pool growth and refusal paths, with the refused one-page chunk base read from its returned region.",
   "evidence": [
-    "kernel/SYSCALLS.md"
+    "docs/SPACE_REVIEW.md",
+    "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "The failure path reuses a bounded descriptor snapshot. The probe uses an existing pair of open descriptors and a local 32-byte array. Reuse the existing allocation evidence.",
-  "next_trigger": "Repeat when directory iteration storage, descriptor ownership or allocation changes, or on completion of the next kernel feature or roadmap stage."
+  "assessment": "Matched normal links against 25441886a reduce text and read-only data by 152 bytes on each target. Data, BSS, usable RAM starts, one-page chunk sizes, release counts and successful workloads are unchanged. Reuse existing occupancy evidence.",
+  "next_trigger": "Repeat when either ext2 pool chunk size, retention or allocation workload changes."
 }
