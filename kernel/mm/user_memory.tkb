@@ -241,11 +241,12 @@ fn user_range_check_read(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, length: usize)
         -> UserReadRangeResult[process] !{unsafe} {
-    let mut root: AddressSpaceRoot = kernel_process_current_root(current);
     // GitHub issue #1151: an mmap page not yet touched is mapped first, as
     // the EL0 fault of the same access would have; one with no page left
     // fails the span check below.
-    let populated: bool = mmap_region_populate(root, address, length);
+    let mut population: MmapRegionPopulation =
+        mmap_region_populate_current(current, address, length);
+    let mut root: AddressSpaceRoot = population.root;
     if (user_range_span_ok(root, address, length, UserAccessMode::Read) == false) {
         return UserReadRangeResult::Fault;
     }
@@ -262,8 +263,9 @@ fn user_range_check_write(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, length: usize)
         -> UserWriteRangeResult[process] !{unsafe} {
-    let mut root: AddressSpaceRoot = kernel_process_current_root(current);
-    let populated: bool = mmap_region_populate(root, address, length);
+    let mut population: MmapRegionPopulation =
+        mmap_region_populate_current(current, address, length);
+    let mut root: AddressSpaceRoot = population.root;
     if (user_range_span_ok(root, address, length, UserAccessMode::Write) == false) {
         return UserWriteRangeResult::Fault;
     }

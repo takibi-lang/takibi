@@ -3482,7 +3482,7 @@ fn mmap_region_fault_in(target: AddressSpaceRoot, page: usize) -> bool !{unsafe}
 // check, mprotect, a shared mmap and MADV_POPULATE_* call it before they
 // read the PTEs. False when a page could not be had; a range that misses
 // the region costs two compares.
-fn mmap_region_populate(target: AddressSpaceRoot, address: usize,
+private fn mmap_region_populate(target: AddressSpaceRoot, address: usize,
                         length: usize) -> bool !{unsafe} {
     if (length == 0 || address < USER_TEXT_VA) { return true; }
     let (span_ok, first, last) = user_range_l3_span(address, length);
@@ -3518,15 +3518,23 @@ fn mmap_region_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     return sample;
 }
 
-// GitHub issue #1151: the boot suite's end-of-run page accounting. The
-// region pages `target` has mapped with the L3 tables that map them, and the
-// pages the bitmap pool holds.
-inline fn mmap_region_populate_current(
-        current: borrow ProcessCurrent[process, ProcessState::Running],
-        address: usize, length: usize) -> bool !{unsafe} {
-    return mmap_region_populate(kernel_process_current_root(current), address, length);
+struct MmapRegionPopulation {
+    root: AddressSpaceRoot;
+    populated: bool;
 }
 
+// Return the same root to range validation so admission needs one lookup.
+inline fn mmap_region_populate_current(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, length: usize) -> MmapRegionPopulation !{unsafe} {
+    let mut root: AddressSpaceRoot = kernel_process_current_root(current);
+    let populated: bool = mmap_region_populate(root, address, length);
+    let mut result: MmapRegionPopulation = { root, populated };
+    return result;
+}
+
+// GitHub issue #1151: the boot suite's end-of-run page accounting. The
+// region pages and the L3 tables that map them.
 fn mmap_region_resident_pages(
         current: borrow ProcessCurrent[process, ProcessState::Running]) -> usize !{unsafe} {
     let mut target: AddressSpaceRoot = kernel_process_current_root(current);

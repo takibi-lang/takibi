@@ -497,6 +497,19 @@ within the walk. The compiled controls accept the call with a live
 witness and reject it after consumption. This proves the entry condition
 for that walk. A copied root value still has its own lifetime limitations.
 
+The lazy mmap population entry also borrows the running process.
+User-range admission, shared mmap, madvise and mprotect resolve the
+root through that entry. The raw-root population helper is private.
+The bitmap pin keeps the bitmap record live for the walk. Physical
+table lifetime still relies on exclusive process execution and on the
+scheduler and VM boundaries below. The returned root gives ordinary
+range validation and madvise one root lookup. Shared mmap already
+resolves a root to reserve its range and resolves it again when
+populating the reservation. The linked read and write validation
+functions each call the root lookup once on both targets. Linked text
+grows by 12 bytes on QEMU and shrinks by 4 bytes on RPi5, with the
+same data, BSS and usable RAM start.
+
 The fork walk derives its source from the constructing child's parent
 handle. It validates that handle and resolves the parent root under the
 run lock. The walk itself holds the existing preemption span and runs
@@ -539,6 +552,11 @@ Stopped crash translation borrows `MachineStopped` and checks backing and
 table addresses before reading. The `WorldStop.NoUnstoppedRead` invariant
 checks stop admission in the bounded model. Actual peer quiescence and the
 visibility of page-table updates still rely on the stop and VM protocols.
+
+The crash path copies the backing snapshot under nonblocking inspection
+and drops the inspection before the L2 and L3 reads. The same complete
+stop borrow encloses both the snapshot and the reads. The recorded
+translation retains only the numeric address for later rendering.
 
 Both initial exec stack builders clear the stack page, then write the
 16-byte `AT_RANDOM` payload between the auxiliary vector and argument

@@ -1363,7 +1363,9 @@ fn syscall_mmap_anonymous(current_authority: borrow ProcessCurrent[current_proce
         MmapRegionTake::Taken(first) => {
             let address: usize = USER_TEXT_VA + first * PAGE_SIZE;
             if (shared) {
-                if (mmap_region_populate(root_space, address, rounded) == false ||
+                let mut population: MmapRegionPopulation =
+                    mmap_region_populate_current(current_authority, address, rounded);
+                if (population.populated == false ||
                     address_space_mark_shared(current_authority, address, rounded) == false) {
                     syscall_munmap_pages(current_authority, address, rounded);
                     return SyscallAction::Resume(LINUX_ENOMEM);
@@ -1441,13 +1443,18 @@ fn syscall_madvise(current_authority: borrow ProcessCurrent[current_process, Pro
     }
     let (span_ok, first, last) = user_range_l3_span(address, rounded);
     if (span_ok == false) { return SyscallAction::Resume(LINUX_ENOMEM); }
-    let mut root_space: AddressSpaceRoot = kernel_process_current_root(current_authority);
-    let root: usize = root_slot_word(address_space_root_slot(root_space));
+    let mut root_space: AddressSpaceRoot;
     if (advice == LINUX_MADV_POPULATE_READ || advice == LINUX_MADV_POPULATE_WRITE) {
-        if (mmap_region_populate(root_space, address, rounded) == false) {
+        let mut population: MmapRegionPopulation =
+            mmap_region_populate_current(current_authority, address, rounded);
+        if (population.populated == false) {
             return SyscallAction::Resume(LINUX_ENOMEM);
         }
+        root_space = population.root;
+    } else {
+        root_space = kernel_process_current_root(current_authority);
     }
+    let root: usize = root_slot_word(address_space_root_slot(root_space));
     let dontneed: bool = advice == LINUX_MADV_DONTNEED ||
                          advice == LINUX_MADV_DONTNEED_LOCKED;
     let mut unmapped: bool = false;
@@ -12495,7 +12502,9 @@ private inline fn syscall_mprotect_current(
         return SyscallAction::Resume(LINUX_EINVAL);
     }
     // GitHub issue #1151: an untouched mmap page has no PTE to change yet.
-    if (mmap_region_populate_current(current_authority, addr, len) == false) {
+    let mut population: MmapRegionPopulation =
+        mmap_region_populate_current(current_authority, addr, len);
+    if (population.populated == false) {
         return SyscallAction::Resume(LINUX_ENOMEM);
     }
     let class: usize = user_current_page_class_at(current_authority, first);
