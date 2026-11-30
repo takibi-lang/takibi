@@ -26,7 +26,7 @@ private fn mmu_table_entry_read(base: usize, index: usize) -> usize !{unsafe} {
 // Platform mmu_layout.tkb files use this name to populate their selected
 // device L1 entries. Its first argument is the resolved L1 physical address,
 // never an address-space slot.
-fn init_root_entry(base: usize, index: usize, value: usize) {
+fn init_root_entry(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, value: usize) {
     mmu_table_entry_write(base, index, value);
 }
 

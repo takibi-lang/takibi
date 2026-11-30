@@ -368,6 +368,11 @@ report and retained snapshot, including the faulting root's mapped
 ELR page in its ordinary fault modes. Physical readability and
 hardware page-table layout remain premises.
 
+The platform writer for L1 device blocks accepts only a statically
+bounded index in 0 through 511. The QEMU layout supplies a literal, and
+the RPi5 layout supplies two bounded loops. The architecture still
+trusts the physical backing address and the platform descriptor data.
+
 The process record's backing handle has two reviewed writers. Publication
 zeroes a fresh region slot and records its address and generation. Release
 tries to pin the named slot and clears the handle. A successful pin is
