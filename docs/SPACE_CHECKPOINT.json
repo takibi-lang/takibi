@@ -2,11 +2,11 @@
   "date": "2026-11-30",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "2f76a6c60e475ab5d7c11dd00eca13548fe4455597fa6c257149f04c1cd3a0eb",
+  "source_sha256": "e5f8c62070a7a5d90fd0a8b4527b5d9e501a330b120b64f517411f8ba0c5f4c6",
   "workload": "Standard QEMU and RPi5 links following the shared ext2 fixture, with TCP scheduler waits and DDB wait names, plus matched RPi5 boot acquisition measurements.",
   "evidence": [
     "kernel/CONCURRENCY.md"
   ],
-  "assessment": "TCP and process record sizes and connection pool capacity stay fixed. Text grows by 4396 bytes on QEMU and 4372 bytes on RPi5. QEMU usable RAM starts 32 KiB later because of stack alignment; RPi5 usable RAM starts at the same address. Warm RPi5 uncontended acquire and release increases from 154.94 to 157.00 ns per pair.",
+  "assessment": "TCP and process record sizes and connection pool capacity stay fixed. Text grows by 4508 bytes on QEMU and 4468 bytes on RPi5. QEMU usable RAM starts 32 KiB later because of stack alignment; RPi5 usable RAM starts at the same address. Warm RPi5 uncontended acquire and release increases from 154.94 to 157.00 ns per pair.",
   "next_trigger": "Repeat after changing socket acquisition, connection storage, continuation storage, or kernel image boundaries."
 }
