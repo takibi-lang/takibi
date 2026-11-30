@@ -128,7 +128,8 @@ el0_sync_body:
      * the exit syscall's own tail, so it gets the same action table and,
      * like that syscall, runs with IRQs unmasked (see #187 above). ESR and
      * FAR are read first: nothing between the exception and here wrote
-     * them. kernel_el0_fault_dispatch answers (0, 0) with no process
+     * them. The saved frame is passed as the third argument.
+     * kernel_el0_fault_dispatch answers (0, 0) with no process
      * running here or for PID 1, which the table's default fail-stops with
      * this frame's evidence, as before #1373. */
     mrs     x0, esr_el1
@@ -137,6 +138,7 @@ el0_sync_body:
     mov     x19, x0
     mov     x20, x1
     msr     DAIFClr, #0x2
+    mov     x2, sp
     bl      kernel_el0_fault_dispatch
     cbnz    x0, .Lsyscall_action
     /* The fail-stop answer enters the evidence path with IRQs masked, as
@@ -366,10 +368,37 @@ arm64_ordinary_context_save:
     br      x5
     .size arm64_ordinary_context_save, .-arm64_ordinary_context_save
 
+/* Compile-only close continuation. x0 names the process's saved-SP
+ * field and x1 names the caller's reserved 192-byte slot. */
+    .global arm64_close_depart_idle
+    .type arm64_close_depart_idle, %function
+arm64_close_depart_idle:
+    msr     DAIFSet, #0x2
+    stp     x19, x20, [x1, #0]
+    stp     x21, x22, [x1, #16]
+    stp     x23, x24, [x1, #32]
+    stp     x25, x26, [x1, #48]
+    stp     x27, x28, [x1, #64]
+    stp     x29, x30, [x1, #80]
+    stp     d8, d9, [x1, #96]
+    stp     d10, d11, [x1, #112]
+    stp     d12, d13, [x1, #128]
+    stp     d14, d15, [x1, #144]
+    mrs     x3, fpcr
+    mrs     x4, fpsr
+    stp     x3, x4, [x1, #160]
+    mov     x2, sp
+    str     x2, [x1, #176]
+    orr     x2, x1, #1
+    stlr    x2, [x0]
+    b       kernel_idle_block_enter
+    .size arm64_close_depart_idle, .-arm64_close_depart_idle
+
     .global arm64_ordinary_resume_from_process
     .type arm64_ordinary_resume_from_process, %function
 arm64_ordinary_resume_from_process:
     mov     x1, #0
+    tbnz    x0, #0, arm64_close_context_resume
     b       arm64_ordinary_context_resume
     .size arm64_ordinary_resume_from_process, .-arm64_ordinary_resume_from_process
 
@@ -377,6 +406,7 @@ arm64_ordinary_resume_from_process:
     .type arm64_ordinary_resume_from_irq, %function
 arm64_ordinary_resume_from_irq:
     mov     x1, #1
+    tbnz    x0, #0, arm64_close_context_resume
     b       arm64_ordinary_context_resume
     .size arm64_ordinary_resume_from_irq, .-arm64_ordinary_resume_from_irq
 
@@ -401,6 +431,29 @@ arm64_ordinary_context_resume:
     add     sp, sp, #176
     ret
     .size arm64_ordinary_context_resume, .-arm64_ordinary_context_resume
+
+    .type arm64_close_context_resume, %function
+arm64_close_context_resume:
+    msr     DAIFSet, #0x2
+    bic     x0, x0, #1
+    ldp     x19, x20, [x0, #0]
+    ldp     x21, x22, [x0, #16]
+    ldp     x23, x24, [x0, #32]
+    ldp     x25, x26, [x0, #48]
+    ldp     x27, x28, [x0, #64]
+    ldp     x29, x30, [x0, #80]
+    ldp     d8, d9, [x0, #96]
+    ldp     d10, d11, [x0, #112]
+    ldp     d12, d13, [x0, #128]
+    ldp     d14, d15, [x0, #144]
+    ldp     x3, x4, [x0, #160]
+    msr     fpcr, x3
+    msr     fpsr, x4
+    ldr     x2, [x0, #176]
+    mov     sp, x2
+    mov     x0, x1
+    ret
+    .size arm64_close_context_resume, .-arm64_close_context_resume
 
     .type el1_resume_probe_landing, %function
 el1_resume_probe_landing:

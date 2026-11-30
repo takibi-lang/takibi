@@ -45,6 +45,7 @@ MUTATORS = (
     "ext2_resize_small_file",
     "ext2_create_root_file",
     "ext2_unlink_root_file",
+    "ext2_retirement_try",
     "ext2_create_file_in",
     "ext2_create_empty_file_in",
     "ext2_truncate_regular_file",
@@ -52,7 +53,12 @@ MUTATORS = (
     "ext2_make_directory_in",
     "ext2_claim_directory",
     "ext2_unlink_name",
+    "ext2_unlink_apply_linked",
+    "ext2_unlink_apply_prepared",
     "ext2_rename_in",
+    "ext2_rename_apply_linked",
+    "ext2_rename_apply_new",
+    "ext2_rename_apply_prepared",
     "ext2_remove_directory_in",
     "ext2_write_regular_file_range",
     "ext2_replace_regular_file",
@@ -73,7 +79,7 @@ LOCK_FILE = "kernel/fs/ext2/mutation_lock.tkb"
 TAKES = {"ext2_mutation_take": LOCK_FILE,
          "ext2_mutation_try_take": LOCK_FILE,
          "ext2_mkdir_mutation_take": "kernel/kernel/syscall.tkb"}
-HELD = "guard: borrow Ext2MutationGuard[&ext2_mutation_lock]"
+HELD = "borrow Ext2MutationGuard[&ext2_mutation_lock]"
 
 # The files that define the mutators and the lock: they call each other
 # without the guard by design.
@@ -94,7 +100,8 @@ def mutators_called(row: dict, mutators=MUTATORS) -> list[str]:
 def takes_guard(row: dict) -> bool:
     return any(call_graph_table.callee_name(entry) in TAKES
                and call_graph_table.callee_file(entry) == TAKES[call_graph_table.callee_name(entry)]
-               for entry in row["callees"]) or HELD in row["params"]
+               for entry in row["callees"]) or any(
+                   parameter.partition(": ")[2] == HELD for parameter in row["params"])
 
 
 def block_writers(rows: list[dict]) -> set[str]:
@@ -186,7 +193,13 @@ def planted(rows: list[dict], name: str, column: str, change) -> list[dict]:
 
 
 DRAIN_PARK = "kernel_process_ext2_drain_park"
+LIMITED_PARK = "kernel_process_ext2_limited_park"
 DRAIN_LANDING = "kernel_process_ext2_drain_land"
+LIMITED_ENTRIES = (DRAIN_PARK, "kernel_process_ext2_keyed_park",
+    "kernel_process_ext2_keyed_park_with_position",
+    "kernel_process_ext2_guarded_mutation_park", "kernel_process_ext2_guarded_mutation_park_with_position",
+    "kernel_process_ext2_drain_park_with_inode", "kernel_process_ext2_drain_park_with_position",
+    "kernel_process_ext2_reader_park_with_position")
 DRAIN_FORBIDDEN = {
     "kernel_process_reap_zombie",
     "arm64_ordinary_depart_exception",
@@ -205,19 +218,29 @@ def drain_landing_problems(rows: list[dict]) -> list[str]:
     for row in rows:
         callees.setdefault(row["name"], set()).update(
             call_graph_table.callee_name(entry) for entry in row["callees"])
-    if DRAIN_PARK not in callees or DRAIN_LANDING not in callees[DRAIN_PARK]:
-        return ["reader-drain park must reach its dedicated landing directly"]
-    if "arm64_ordinary_depart_idle" not in callees[DRAIN_PARK]:
-        return ["reader-drain park must directly depart to idle"]
-    visited = set()
-    pending = [DRAIN_PARK]
-    while pending:
-        name = pending.pop()
-        if name not in visited:
-            visited.add(name)
-            pending.extend(callees.get(name, ()))
-    return [f"reader-drain park reaches {name} with the mutation guard held"
-            for name in sorted(visited & DRAIN_FORBIDDEN)]
+    if DRAIN_LANDING not in callees.get(LIMITED_PARK, ()):
+        return ["guarded ext2 park must reach its dedicated landing directly"]
+    if "arm64_ordinary_depart_idle" not in callees[LIMITED_PARK]:
+        return ["guarded ext2 park must directly depart to idle"]
+    problems = []
+    guarded_routes = {entry: LIMITED_PARK for entry in LIMITED_ENTRIES}
+    guarded_routes.update({
+        "trial_process_close_park_readers": "arm64_close_depart_idle",
+        "trial_process_close_land_limited": DRAIN_LANDING,
+    })
+    for entry, required in guarded_routes.items():
+        visited = set()
+        pending = [entry]
+        while pending:
+            name = pending.pop()
+            if name not in visited:
+                visited.add(name)
+                pending.extend(callees.get(name, ()))
+        if required not in visited:
+            problems.append(f"{entry} does not reach {required}")
+        problems.extend(f"{entry} reaches {name} with a guard held"
+                        for name in sorted(visited & DRAIN_FORBIDDEN))
+    return problems
 
 
 def controls_fail(rows: list[dict]) -> list[str]:
@@ -237,11 +260,12 @@ def controls_fail(rows: list[dict]) -> list[str]:
                       + [mutator_call])
     if not guard_problems(untaken)[0]:
         failed.append("a helper that no longer takes the guard")
-    # ext2_syscall_mkdir (kernel/fs/ext2/ext2_syscall.tkb, #1035) is handed it.
-    unborrowed = planted(rows, "ext2_syscall_mkdir", "params",
-                         lambda params: [p.replace(HELD, "guard: usize") for p in params])
-    if not guard_problems(unborrowed)[0]:
-        failed.append("a helper whose guard parameter is a plain word")
+    # Both callers borrow a mutation guard, with different parameter names.
+    for caller in ("ext2_syscall_mkdir", "trial_ext2_unlink_reserving_retirement"):
+        unborrowed = planted(rows, caller, "params",
+                             lambda params: [p.replace(HELD, "usize") for p in params])
+        if not any(f" {caller} calls " in problem for problem in guard_problems(unborrowed)[0]):
+            failed.append(f"{caller} with a plain word instead of the guard")
     # A mutator renamed out from under MUTATORS.
     renamed = planted(rows, "ext2_claim_directory", "name", lambda _: "ext2_claim_dir")
     if not guard_problems(renamed)[0]:

@@ -63,7 +63,12 @@ ALLOWED = {
                                      "process_resuming_new": 1,
                                      "process_constructing_new": 1,
                                      "kernel_process_clone_context_install": 2,
-                                     "kernel_process_clone_unselectable_probe": 1}),
+                                     "kernel_process_clone_unselectable_probe": 1,
+                                     # All three close paths verify the original
+                                     # task and retained frame before reminting.
+                                     "trial_process_close_park": 1,
+                                     "trial_process_close_land": 1,
+                                     "trial_process_close_land_limited": 1}),
 }
 
 

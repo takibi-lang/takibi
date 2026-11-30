@@ -15,8 +15,8 @@
 //                      CPU settles the continuation; a refused start yields
 //                      it back to ReadyWait4, so no other CPU reaps the
 //                      child while its exit is still on its kernel stack
-//   ReadyExt2Drain    an ext2 writer woken after its counted readers drain
-//   ResumingExt2Drain a drain continuation reserved for ordinary resume
+//   ReadyExt2Limited    an ext2 waiter retaining a ranked guard
+//   ResumingExt2Limited a guarded continuation reserved for limited resume
 //   Reaping            an Exited record one reaper has taken. It stays held
 //                      through the teardown, outside the run lock, and only
 //                      that reaper removes it, so a second take finds no
@@ -44,6 +44,44 @@
 // the DDB and crash reports print for the others are unchanged.
 enum ProcessWaitReason: u8 {
     None; UartRx; ChildExit; NetRx; Deadline; Signal; UartTx; Pipe; Ext2Mutation; Ext2ReaderDrain; Ext2ReaderAdmission;
+    Ext2KeyedWrite; Ext2KeyedRead; Ext2GuardedMutation; Ext2GuardedReaderAdmission;
+}
+
+fn process_wait_uses_ext2_limited_resume(reason: ProcessWaitReason) -> bool {
+    return reason == ProcessWaitReason::Ext2ReaderDrain ||
+           reason == ProcessWaitReason::Ext2KeyedWrite ||
+           reason == ProcessWaitReason::Ext2KeyedRead ||
+           reason == ProcessWaitReason::Ext2GuardedMutation ||
+           reason == ProcessWaitReason::Ext2GuardedReaderAdmission;
+}
+
+enum Ext2WaitDomain: u8 { None; Inode; Position; }
+
+// The two pools can reuse physical addresses over time, so both the domain
+// and the allocation generation are part of the wait identity.
+struct Ext2WaitKey {
+    domain: Ext2WaitDomain;
+    address: usize;
+    generation: usize;
+}
+
+fn ext2_wait_key_live(key: Ext2WaitKey) -> bool {
+    return key.domain != Ext2WaitDomain::None && key.address != 0 && key.generation != 0;
+}
+
+fn ext2_wait_key_matches(left: Ext2WaitKey, right: Ext2WaitKey) -> bool {
+    if (left.domain == Ext2WaitDomain::None || left.domain != right.domain) { return false; }
+    return ((left.address ^ right.address) | (left.generation ^ right.generation)) == 0;
+}
+
+fn ext2_wait_key_block_would_miss(registration: Ext2WaitKey, cancelled: bool) -> bool {
+    return registration.domain == Ext2WaitDomain::None || cancelled;
+}
+
+fn ext2_wait_key_notify(registration: &mut Ext2WaitKey, key: Ext2WaitKey) -> bool {
+    if (ext2_wait_key_matches(*registration, key) == false) { return false; }
+    registration.domain = Ext2WaitDomain::None;
+    return true;
 }
 
 // The kind of state, as readers compare it.
@@ -61,8 +99,8 @@ variant ProcessRecordState {
     ReadyWait4(usize);
     Resuming(usize);
     Reaping;
-    ReadyExt2Drain;
-    ResumingExt2Drain;
+    ReadyExt2Limited(ProcessWaitReason);
+    ResumingExt2Limited(ProcessWaitReason);
 }
 
 struct ProcessStateCell {
@@ -87,8 +125,8 @@ fn process_state_kind(cell: borrow &ProcessStateCell) -> ProcessSlotState {
         ProcessRecordState::ReadyWait4(_) => { return ProcessSlotState::Ready; }
         ProcessRecordState::Resuming(_) => { return ProcessSlotState::Running; }
         ProcessRecordState::Reaping => { return ProcessSlotState::Reaping; }
-        ProcessRecordState::ReadyExt2Drain => { return ProcessSlotState::Ready; }
-        ProcessRecordState::ResumingExt2Drain => { return ProcessSlotState::Running; }
+        ProcessRecordState::ReadyExt2Limited(_) => { return ProcessSlotState::Ready; }
+        ProcessRecordState::ResumingExt2Limited(_) => { return ProcessSlotState::Running; }
     }
 }
 
@@ -101,12 +139,8 @@ fn process_wait_reason(cell: borrow &ProcessStateCell) -> ProcessWaitReason {
         ProcessRecordState::Resuming(_) => {
             return ProcessWaitReason::ChildExit;
         }
-        ProcessRecordState::ReadyExt2Drain => {
-            return ProcessWaitReason::Ext2ReaderDrain;
-        }
-        ProcessRecordState::ResumingExt2Drain => {
-            return ProcessWaitReason::Ext2ReaderDrain;
-        }
+        ProcessRecordState::ReadyExt2Limited(reason) => { return reason; }
+        ProcessRecordState::ResumingExt2Limited(reason) => { return reason; }
         _ => { return ProcessWaitReason::None; }
     }
 }
@@ -163,30 +197,47 @@ fn process_state_reap(cell: &mut ProcessStateCell) {
 
 // A CPU takes a Ready process. A pending wait4 continuation goes with it
 // until process_state_settle.
+// Keep the uncommon ext2 payload store separate from the ordinary state.
+private noinline fn process_state_start_ext2(cell: &mut ProcessStateCell, reason: ProcessWaitReason) {
+    (*cell).value = ProcessRecordState::ResumingExt2Limited(reason);
+}
+
+private noinline fn process_state_yield_ext2(cell: &mut ProcessStateCell, reason: ProcessWaitReason) {
+    (*cell).value = ProcessRecordState::ReadyExt2Limited(reason);
+}
+
 fn process_state_start(cell: &mut ProcessStateCell) {
-    match (*cell).value {
+    let prior = (*cell).value;
+    match prior {
         ProcessRecordState::ReadyWait4(child) => {
             (*cell).value = ProcessRecordState::Resuming(child);
+            return;
         }
-        ProcessRecordState::ReadyExt2Drain => {
-            (*cell).value = ProcessRecordState::ResumingExt2Drain;
+        ProcessRecordState::ReadyExt2Limited(reason) => {
+            process_state_start_ext2(cell, reason);
+            return;
         }
-        _ => { (*cell).value = ProcessRecordState::Running; }
+        _ => {}
     }
+    (*cell).value = ProcessRecordState::Running;
 }
 
 // The process gives up the CPU. A continuation not yet settled is owed
 // again.
 fn process_state_yield(cell: &mut ProcessStateCell) {
-    match (*cell).value {
+    let prior = (*cell).value;
+    match prior {
         ProcessRecordState::Resuming(child) => {
             (*cell).value = ProcessRecordState::ReadyWait4(child);
+            return;
         }
-        ProcessRecordState::ResumingExt2Drain => {
-            (*cell).value = ProcessRecordState::ReadyExt2Drain;
+        ProcessRecordState::ResumingExt2Limited(reason) => {
+            process_state_yield_ext2(cell, reason);
+            return;
         }
-        _ => { (*cell).value = ProcessRecordState::Ready; }
+        _ => {}
     }
+    (*cell).value = ProcessRecordState::Ready;
 }
 
 // The one place a process becomes Blocked: state and reason change
@@ -200,8 +251,8 @@ fn process_state_block(cell: &mut ProcessStateCell, reason: ProcessWaitReason) {
 fn process_state_wake(cell: &mut ProcessStateCell) {
     match (*cell).value {
         ProcessRecordState::Blocked(reason) => {
-            if (reason == ProcessWaitReason::Ext2ReaderDrain) {
-                (*cell).value = ProcessRecordState::ReadyExt2Drain;
+            if (process_wait_uses_ext2_limited_resume(reason)) {
+                (*cell).value = ProcessRecordState::ReadyExt2Limited(reason);
             } else {
                 (*cell).value = ProcessRecordState::Ready;
             }
@@ -210,9 +261,9 @@ fn process_state_wake(cell: &mut ProcessStateCell) {
     }
 }
 
-fn process_state_commit_ext2_drain(cell: &mut ProcessStateCell) {
+fn process_state_commit_ext2_limited(cell: &mut ProcessStateCell) {
     match (*cell).value {
-        ProcessRecordState::ResumingExt2Drain => {
+        ProcessRecordState::ResumingExt2Limited(_) => {
             (*cell).value = ProcessRecordState::Running;
         }
         _ => {}

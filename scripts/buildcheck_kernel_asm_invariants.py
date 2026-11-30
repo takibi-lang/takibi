@@ -914,14 +914,38 @@ def ordinary_context_leaf_instructions():
     return {ORDINARY_SAVE: save, ORDINARY_RESUME: resume}
 
 
+CLOSE_SAVE = "arm64_close_depart_idle"
+CLOSE_RESUME = "arm64_close_context_resume"
+
+
+def close_context_leaf_instructions():
+    save = ["msr daifset, #0x2"]
+    resume = ["msr daifset, #0x2", "and x0, x0, #0xfffffffffffffffe"]
+    for index, (first, second) in enumerate(ORDINARY_CONTEXT_PAIRS):
+        offset = "" if index == 0 else f", #{index * 16:#x}"
+        if (first, second) == ("x3", "x4"):
+            save += ["mrs x3, fpcr", "mrs x4, fpsr"]
+        save.append(f"stp {first}, {second}, [x1{offset}]")
+        resume.append(f"ldp {first}, {second}, [x0{offset}]")
+    save += ["mov x2, sp", "str x2, [x1, #0xb0]", "orr x2, x1, #0x1",
+             "stlr x2, [x0]", "b <kernel_idle_block_enter>"]
+    resume += ["msr fpcr, x3", "msr fpsr, x4", "ldr x2, [x0, #0xb0]",
+               "mov sp, x2", "mov x0, x1", "ret"]
+    return {CLOSE_SAVE: save, CLOSE_RESUME: resume}
+
+
 def check_ordinary_context_leaves(insns):
     expected = ordinary_context_leaf_instructions()
+    if any(fn in (CLOSE_SAVE, CLOSE_RESUME) for _, _, fn in insns):
+        expected.update(close_context_leaf_instructions())
     bodies = {}
     referenced = set()
-    reference = re.compile(r"^(?:b|bl|adr)\s+.* <([\w.$]+)>$", re.I)
+    reference = re.compile(r"^(?:b|bl|adr|tbnz)\s+.* <([\w.$]+)>$", re.I)
     for _, text, fn in insns:
         if fn in expected:
             instruction = " ".join(text.split("//", 1)[0].lower().split())
+            if fn == CLOSE_SAVE:
+                instruction = re.sub(r"^b 0x[0-9a-f]+ <", "b <", instruction)
             bodies.setdefault(fn, []).append(instruction)
         match = reference.match(text)
         if match and match[1] in expected and match[1] != fn:
@@ -993,7 +1017,7 @@ ORDINARY_LANDINGS = {
 ORDINARY_EDGES = {
     **{name: {"kernel_process_ext2_ordinary_park"} for name in ORDINARY_DEPARTURES},
     "arm64_ordinary_depart_idle": {
-        "kernel_process_ext2_ordinary_park", "kernel_process_ext2_drain_park",
+        "kernel_process_ext2_ordinary_park", "kernel_process_ext2_limited_park",
     },
     "arm64_ordinary_resume_from_process": {
         "arm64_ordinary_depart_ordinary", "kernel_idle_loop",
@@ -1015,20 +1039,32 @@ def check_ordinary_context_predecessors(insns):
     by_address = {}
     edges = {}
     failures = []
+    expected_edges = ORDINARY_EDGES.copy()
+    if any(fn in (CLOSE_SAVE, CLOSE_RESUME) for _, _, fn in insns):
+        expected_edges[CLOSE_SAVE] = {"trial_process_close_park"}
+        expected_edges[CLOSE_RESUME] = set(ORDINARY_LANDINGS)
     for address, text, fn in insns:
-        if fn in ORDINARY_EDGES:
+        if fn in expected_edges:
             bodies.setdefault(fn, []).append(text)
         if text.startswith(("adr", "b")):
             by_address[address] = text
-            match = ORDINARY_LINK_TARGET.fullmatch(text)
-            if match and match[4] in ORDINARY_EDGES:
-                edges.setdefault(match[4], set()).add(fn)
-                if match[5] is not None:
-                    failures.append(f"ordinary context: {fn} targets an interior "
-                                    f"instruction of {match[4]}")
+        match = ORDINARY_LINK_TARGET.fullmatch(text)
+        if match:
+            target, offset = match[4], match[5]
+        else:
+            tagged = re.fullmatch(r"tbnz\s+w[0-9]+, #0x[0-9a-f]+, "
+                                  r"0x[0-9a-f]+ <([\w.$]+)(\+[^>]+)?>$", text)
+            if not tagged:
+                continue
+            target, offset = tagged.groups()
+        if target in expected_edges:
+            edges.setdefault(target, set()).add(fn)
+            if offset is not None:
+                failures.append(f"ordinary context: {fn} targets an interior "
+                                f"instruction of {target}")
     if not bodies and not edges:
         return []
-    for target, callers in ORDINARY_EDGES.items():
+    for target, callers in expected_edges.items():
         if edges.get(target, set()) != callers:
             failures.append(f"ordinary context: {target} must be reached from "
                             f"{', '.join(sorted(callers))}")
@@ -1052,11 +1088,16 @@ def check_ordinary_context_predecessors(insns):
         failures.append(f"ordinary context: {name} must select {target} "
                         "before entering the save leaf")
 
+    has_close_resume = any(fn == CLOSE_RESUME for _, _, fn in insns)
     for name, tag in ORDINARY_LANDINGS.items():
         body = bodies.get(name, [])
-        if len(body) == 2:
+        expected_size = 3 if has_close_resume else 2
+        if len(body) == expected_size:
             select = " ".join(body[0].split("//", 1)[0].split())
-            branch = ORDINARY_LINK_TARGET.fullmatch(body[1])
+            if has_close_resume and not re.fullmatch(
+                    r"tbnz\s+w0, #0x0, 0x[0-9a-f]+ <arm64_close_context_resume>", body[1]):
+                failures.append(f"ordinary context: {name} must select the tagged close resume")
+            branch = ORDINARY_LINK_TARGET.fullmatch(body[-1])
             if select == f"mov x1, #{tag:#x}" and branch and (
                     branch[1] == "b" and branch[4] == ORDINARY_RESUME):
                 continue
@@ -1081,7 +1122,7 @@ def ordinary_context_predecessor_controls():
         (40, f"b 0x600 <{ORDINARY_RESUME}>", "arm64_ordinary_resume_from_irq"),
         (44, "bl 0x4 <arm64_ordinary_depart_exception>", "kernel_process_ext2_ordinary_park"),
         (48, "bl 0xc <arm64_ordinary_depart_idle>", "kernel_process_ext2_ordinary_park"),
-        (50, "bl 0xc <arm64_ordinary_depart_idle>", "kernel_process_ext2_drain_park"),
+        (50, "bl 0xc <arm64_ordinary_depart_idle>", "kernel_process_ext2_limited_park"),
         (52, "bl 0x14 <arm64_ordinary_depart_ordinary>", "kernel_process_ext2_ordinary_park"),
         (56, "b 0x1c <arm64_ordinary_resume_from_process>", "kernel_idle_loop"),
         (68, "b 0x1c <arm64_ordinary_resume_from_process>", "kernel_syscall_block_return"),
@@ -1091,7 +1132,26 @@ def ordinary_context_predecessor_controls():
     ]
     if check_ordinary_context_predecessors(valid):
         return ["ordinary context control: complete predecessor set rejected"]
+    close_valid = [
+        *valid,
+        (30, f"tbnz w0, #0x0, 0x700 <{CLOSE_RESUME}>",
+         "arm64_ordinary_resume_from_process"),
+        (38, f"tbnz w0, #0x0, 0x700 <{CLOSE_RESUME}>",
+         "arm64_ordinary_resume_from_irq"),
+        (80, f"bl 0x800 <{CLOSE_SAVE}>", "trial_process_close_park"),
+        (0x700, "msr DAIFSet, #0x2", CLOSE_RESUME),
+        (0x800, "msr DAIFSet, #0x2", CLOSE_SAVE),
+    ]
+    close_valid.sort()
+    if check_ordinary_context_predecessors(close_valid):
+        return ["ordinary context control: complete tagged predecessor set rejected"]
     cases = (
+        ("unchecked close save", close_valid + [
+            (84, f"bl 0x800 <{CLOSE_SAVE}>", "unrelated_caller"),
+        ], f"{CLOSE_SAVE} must be reached from"),
+        ("unchecked close resume", close_valid + [
+            (88, f"b 0x700 <{CLOSE_RESUME}>", "unrelated_caller"),
+        ], f"{CLOSE_RESUME} must be reached from"),
         ("missing IRQ predecessor", valid[:-1], "must be reached from irq_resume_frame"),
         ("wrong exception target", valid[1:], "must select el0_context_resume"),
         ("direct unchecked restore", valid + [
@@ -1107,6 +1167,354 @@ def ordinary_context_predecessor_controls():
                    check_ordinary_context_predecessors(insns)):
             failures.append(f"ordinary context control: {label} was accepted")
     return failures
+
+CLOSE_SLOT_CALLER = "syscall_close_plain_with_slot"
+CLOSE_SLOT_ARGUMENTS = {
+    "kernel_process_close_slot_reserve": 1,
+    "trial_process_close_park_busy": 0,
+    "trial_process_close_park_readers": 1,
+}
+
+
+CLOSE_SLOT_FINALIZER = "syscall_finish_inode_retirement"
+
+
+def close_function_body(insns, name):
+    return {pc: " ".join(text.split("//", 1)[0].split())
+            for pc, text, fn in insns if fn == name}
+
+
+def close_calls(body, target):
+    return [pc for pc, text in body.items()
+            if re.fullmatch(rf"bl 0x[0-9a-f]+ <{target}>", text)]
+
+
+def close_slot_registers(body, entry, sources, expected, stack_slot=None):
+    """Follow one known address through register moves and direct call edges."""
+    pending = [(entry, frozenset(sources), stack_slot is not None)]
+    seen = set()
+    reached = set()
+    while pending:
+        pc, registers, frame_live = pending.pop()
+        if (pc, registers, frame_live) in seen:
+            continue
+        seen.add((pc, registers, frame_live))
+        if pc not in body:
+            return False
+        text = body[pc]
+        opcode, _, operands = text.partition(" ")
+        if stack_slot is not None and pc == stack_slot[1]:
+            registers, frame_live = frozenset(), False
+        if pc in expected:
+            if expected[pc] not in registers:
+                return False
+            reached.add(pc)
+        if opcode == "ret":
+            continue
+        if opcode in {"br", "blr", "braa", "brab", "blraa", "blrab"}:
+            return False
+        if opcode == "bl":
+            registers = frozenset(r for r in registers if 19 <= r <= 29)
+        elif opcode == "b" or opcode.startswith("b.") or opcode in {"cbz", "cbnz", "tbz", "tbnz"}:
+            target = re.search(r"0x([0-9a-f]+) <", operands)
+            if target is None:
+                return False
+            pending.append((int(target[1], 16), registers, frame_live))
+            if opcode == "b":
+                continue
+        elif opcode not in {"cmp", "cmn", "tst", "nop"} and not opcode.startswith("st"):
+            written = re.match(r"[wx](\d+)(?:, [wx](\d+))?", operands)
+            if written:
+                dest = int(written[1])
+                move = re.fullmatch(r"mov x\d+, x(\d+)", text)
+                keep = (move is not None and int(move[1]) in registers
+                        or frame_live
+                        and re.fullmatch(rf"add x\d+, sp, #0x{stack_slot[0]:x}", text))
+                killed = {dest}
+                if opcode in {"ldp", "ldnp"} and written[2]:
+                    killed.add(int(written[2]))
+                registers = (registers - killed) | ({dest} if keep else set())
+        pending.append((pc + 4, registers, frame_live))
+    return reached == expected.keys()
+
+
+def check_close_slot_out_of_line(insns, caller, finalizer_call):
+    reservation = close_calls(caller, "kernel_process_close_slot_reserve")
+    finalizer = close_function_body(insns, CLOSE_SLOT_FINALIZER)
+    if len(reservation) != 1 or not finalizer:
+        return ["close continuation: missing out-of-line reservation or finalizer"]
+    # Debug builds save registers first, then allocate a fixed local area.
+    local = [(pc, re.fullmatch(r"sub sp, sp, #(0x[0-9a-f]+)", text))
+             for pc, text in caller.items() if text.startswith("sub sp,")]
+    slot = [re.fullmatch(r"add x1, sp, #(0x[0-9a-f]+)", caller.get(pc, ""))
+            for pc in range(reservation[0] - 12, reservation[0], 4)]
+    slot = [match for match in slot if match]
+    if len(local) != 1 or not local[0][1] or len(slot) != 1:
+        return ["close continuation: missing debug local frame or reserved slot"]
+    frame_size = int(local[0][1][1], 16)
+    changes = [text for text in caller.values()
+               if re.match(r"\w+ sp,", text)
+               or re.search(r"\[sp(?:, [^]]+)?\](?:!|,)", text)]
+    if (len(changes) != 4
+            or not re.fullmatch(r"stp x29, x30, \[sp, #-0x60\]!", changes[0])
+            or changes[1] != f"sub sp, sp, #0x{frame_size:x}"
+            or changes[2] != f"add sp, sp, #0x{frame_size:x}"
+            or not re.fullmatch(r"ldp x29, x30, \[sp\], #0x60", changes[3])):
+        return ["close continuation: debug caller must keep one fixed local area"]
+    offset = int(slot[0][1], 16)
+    if offset % 16 or offset + 192 > frame_size:
+        return ["close continuation: debug slot exceeds its aligned local frame"]
+    release = next(pc for pc, text in caller.items() if text == changes[2])
+    if not close_slot_registers(caller, local[0][0] + 4, (),
+                                {reservation[0]: 1, finalizer_call: 2}, (offset, release)):
+        return ["close continuation: debug finalizer did not receive the reserved slot"]
+    parks = {}
+    for target, register in CLOSE_SLOT_ARGUMENTS.items():
+        if target == "kernel_process_close_slot_reserve":
+            continue
+        calls = close_calls(finalizer, target)
+        if len(calls) != 1:
+            return [f"close continuation: expected one debug finalizer call to {target}"]
+        parks[calls[0]] = register
+    if not close_slot_registers(finalizer, min(finalizer), (2,), parks):
+        return ["close continuation: debug finalizer did not preserve the slot into both parks"]
+    return []
+
+
+def check_close_slot_arguments(insns):
+    """Compare the stack slot passed in the three straight-line ABI setups."""
+    if not any(fn == CLOSE_SAVE for _, _, fn in insns):
+        return []
+    caller = close_function_body(insns, CLOSE_SLOT_CALLER)
+    finalizers = close_calls(caller, CLOSE_SLOT_FINALIZER)
+    if finalizers:
+        if len(finalizers) != 1:
+            return ["close continuation: expected one out-of-line finalizer"]
+        return check_close_slot_out_of_line(insns, caller, finalizers[0])
+    body = list(caller.values())
+    stack_changes = [text for text in body
+                     if re.match(r"\w+ sp,", text)
+                     or re.search(r"\[sp(?:, [^]]+)?\](?:!|,)", text)]
+    if len(stack_changes) != 2:
+        return ["close continuation: expected one fixed stack frame"]
+    allocate = re.fullmatch(r"sub sp, sp, #(0x[0-9a-f]+)", stack_changes[0])
+    release = re.fullmatch(r"add sp, sp, #(0x[0-9a-f]+)", stack_changes[1])
+    if not allocate or not release or allocate[1] != release[1]:
+        return ["close continuation: stack frame changes between calls"]
+    frame_bytes = int(allocate[1], 16)
+
+    offsets = []
+    for target, pointer in CLOSE_SLOT_ARGUMENTS.items():
+        calls = [i for i, text in enumerate(body)
+                 if re.fullmatch(rf"bl 0x[0-9a-f]+ <{target}>", text)]
+        if len(calls) != 1:
+            return [f"close continuation: expected one caller setup for {target}"]
+        index = calls[0]
+        setup = body[max(index - 4, 0):index]
+        address = [re.fullmatch(rf"add x{pointer}, sp, #(0x[0-9a-f]+)", text)
+                   for text in setup if re.match(rf"\w+ [wx]{pointer},", text)]
+        if len(address) != 1 or not address[0]:
+            return [f"close continuation: {target} must receive its stack slot by address"]
+        offsets.append(int(address[0][1], 16))
+
+    offset = offsets[0]
+    if any(candidate != offset for candidate in offsets) or offset % 16 or offset + 192 > frame_bytes:
+        return ["close continuation: reservation and both park paths need the same aligned slot"]
+    return []
+
+
+def check_close_slot_layout(insns, takibi_object):
+    if not any(fn == CLOSE_SAVE for _, _, fn in insns):
+        return []
+    if takibi_object is None:
+        return ["close continuation: compiler struct layout facts are required"]
+    from struct_layout_gdb import read_structs
+    try:
+        layouts = read_structs(takibi_object + ".facts/structs.tsv")
+    except OSError as error:
+        return [f"close continuation: cannot read struct layout facts: {error}"]
+    layout = layouts.get("CloseContinuationStorage", [])
+    if dict(layout) != {"words": "0", ".size": "192", ".members": "1"} or len(layout) != 3:
+        return ["close continuation: storage needs one 192-byte field at offset zero"]
+    return []
+
+
+def check_close_slot_order(insns):
+    """Require successful reservation before teardown, and teardown before park."""
+    if not any(fn == CLOSE_SAVE for _, _, fn in insns):
+        return []
+    body = {pc: " ".join(text.split("//", 1)[0].split())
+            for pc, text, fn in insns if fn == CLOSE_SLOT_CALLER}
+    if not body:
+        return ["close continuation: missing close caller"]
+
+    def call_site(target):
+        return [pc for pc, text in body.items()
+                if re.fullmatch(rf"bl 0x[0-9a-f]+ <{target}>", text)]
+
+    reservation = call_site("kernel_process_close_slot_reserve")
+    detach = call_site("unified_fd_close_in")
+    parks = (call_site("trial_process_close_park_busy")
+             + call_site("trial_process_close_park_readers"))
+    finalizers = call_site(CLOSE_SLOT_FINALIZER)
+    if not parks and len(finalizers) == 1:
+        parks = finalizers
+    elif finalizers or len(parks) != 2:
+        return ["close continuation: missing or duplicate retirement route"]
+    if len(reservation) != 1 or len(detach) != 1:
+        return ["close continuation: missing or duplicate reservation, detach or park"]
+    decision = reservation[0] + 8
+    if (body.get(decision - 4) != "cmp w0, #0x1"
+            or not body.get(decision, "").startswith("b.ne ")):
+        return ["close continuation: reservation success must take the fallthrough"]
+
+    pending = [(min(body), False, False)]
+    visited = set()
+    while pending:
+        pc, reserved, detached = pending.pop()
+        state = pc, reserved, detached
+        if state in visited:
+            continue
+        visited.add(state)
+        if pc not in body:
+            return ["close continuation: branch leaves the close caller"]
+        if pc == detach[0]:
+            if not reserved:
+                return ["close continuation: FD removal reachable before successful reservation"]
+            detached = True
+        if pc in parks and not (reserved and detached):
+            return ["close continuation: park reachable before reserved FD removal"]
+
+        text = body[pc]
+        opcode = text.split()[0]
+        if opcode == "ret":
+            continue
+        if opcode in {"br", "blr", "braa", "brab", "blraa", "blrab"}:
+            return ["close continuation: indirect branch in close caller"]
+        if opcode == "b" or opcode.startswith("b.") or opcode in {"cbz", "cbnz", "tbz", "tbnz"}:
+            target = re.search(r"0x([0-9a-f]+) <", text)
+            if target is None:
+                return ["close continuation: unrecognized branch target"]
+            destination = int(target[1], 16)
+            if destination in {decision - 4, decision}:
+                return ["close continuation: branch bypasses the reservation call or comparison"]
+            pending.append((destination, reserved, detached))
+        if opcode != "b":
+            pending.append((pc + 4, reserved or pc == decision, detached))
+    reached = {pc for pc, _, _ in visited}
+    if not set(detach + parks).issubset(reached):
+        return ["close continuation: caller lacks reachable FD removal or park"]
+    return []
+
+
+def close_slot_order_controls():
+    code = [
+        "cbz w1, 0x24 <close+0x24>",
+        "bl 0x100 <kernel_process_close_slot_reserve>",
+        "cmp w0, #0x1",
+        "b.ne 0x24 <close+0x24>",
+        "bl 0x200 <unified_fd_close_in>",
+        "cbz w1, 0x20 <close+0x20>",
+        "bl 0x300 <trial_process_close_park_busy>",
+        "b 0x24 <close+0x24>",
+        "bl 0x400 <trial_process_close_park_readers>",
+        "ret",
+    ]
+    complete = [(i * 4, text, CLOSE_SLOT_CALLER) for i, text in enumerate(code)]
+    complete.append((0x500, "msr DAIFSet, #0x2", CLOSE_SAVE))
+    if check_close_slot_order(complete):
+        return ["close continuation control: valid reservation order rejected"]
+    failures = []
+    for pc, replacement, diagnostic in (
+            (0, "cbz w1, 0x10 <close+0x10>", "FD removal reachable"),
+            (12, "b.ne 0x10 <close+0x10>", "FD removal reachable"),
+            (0, "cbz w1, 0x20 <close+0x20>", "park reachable"),
+            (0, "cbz w1, 0x0c <close+0x0c>", "bypasses the reservation")):
+        altered = [(address, replacement if address == pc else text, fn)
+                   for address, text, fn in complete]
+        if not any(diagnostic in problem for problem in check_close_slot_order(altered)):
+            failures.append(f"close continuation control: accepted {replacement}")
+    return failures
+
+
+def close_slot_argument_controls():
+    caller = CLOSE_SLOT_CALLER
+    code = [
+        "sub sp, sp, #0x1e0",
+        "add x1, sp, #0xb0",
+        "nop",
+        "bl 0x100 <kernel_process_close_slot_reserve>",
+        "nop",
+        "nop",
+        "nop",
+        "add x0, sp, #0xb0",
+        "nop",
+        "mov x2, x20",
+        "bl 0x200 <trial_process_close_park_busy>",
+        "nop",
+        "nop",
+        "nop",
+        "add x1, sp, #0xb0",
+        "nop",
+        "bl 0x300 <trial_process_close_park_readers>",
+        "add sp, sp, #0x1e0",
+    ]
+    complete = [(i * 4, text, caller) for i, text in enumerate(code)]
+    complete.append((0x400, "msr DAIFSet, #0x2", CLOSE_SAVE))
+    if check_close_slot_arguments(complete):
+        return ["close continuation control: valid stack slot setups rejected"]
+    failures = []
+    for pc, replacement, diagnostic in (
+            (28, "add x0, sp, #0xa0", "same aligned slot"),
+            (28, "mov x0, x19", "stack slot by address"),
+            (36, "sub sp, sp, #0x10", "fixed stack frame")):
+        altered = [(address, replacement if address == pc else text, fn)
+                   for address, text, fn in complete]
+        if not any(diagnostic in failure for failure in check_close_slot_arguments(altered)):
+            failures.append(f"close continuation control: accepted {replacement}")
+    # Debug builds pass the same stack address through the finalizer.
+    debug = [
+        "stp x29, x30, [sp, #-0x60]!",
+        "sub sp, sp, #0x1b0",
+        "add x1, sp, #0xd0",
+        "bl 0x100 <kernel_process_close_slot_reserve>",
+        "cmp w0, #0x1",
+        "b.ne 0x28 <close+0x28>",
+        "bl 0x200 <unified_fd_close_in>",
+        "add x2, sp, #0xd0",
+        "bl 0x300 <syscall_finish_inode_retirement>",
+        "nop",
+        "add sp, sp, #0x1b0",
+        "ldp x29, x30, [sp], #0x60",
+        "ret",
+    ]
+    finalizer = [
+        "mov x20, x2",
+        "bl 0x400 <syscall_close_retirement_drain>",
+        "mov x0, x20",
+        "bl 0x500 <trial_process_close_park_busy>",
+        "mov x1, x20",
+        "bl 0x600 <trial_process_close_park_readers>",
+        "ret",
+    ]
+    complete = ([(i * 4, text, caller) for i, text in enumerate(debug)]
+                + [(0x300 + i * 4, text, CLOSE_SLOT_FINALIZER)
+                   for i, text in enumerate(finalizer)]
+                + [(0x800, "msr DAIFSet, #0x2", CLOSE_SAVE)])
+    if check_close_slot_arguments(complete) or check_close_slot_order(complete):
+        failures.append("close continuation control: valid debug retirement rejected")
+    for pc, replacement, check in (
+            (28, "add x2, sp, #0xc0", check_close_slot_arguments),
+            (28, "sub sp, sp, #0x10", check_close_slot_arguments),
+            (0x308, "mov x0, x19", check_close_slot_arguments),
+            (0x310, "mov x1, x19", check_close_slot_arguments),
+            (20, "b.ne 0x20 <close+0x20>", check_close_slot_order)):
+        altered = [(address, replacement if address == pc else text, fn)
+                   for address, text, fn in complete]
+        if not check(altered):
+            failures.append(f"close continuation control: accepted debug {replacement}")
+    return failures
+
 
 def call_graph(insns):
     """Direct `bl` edges between the image's functions."""
@@ -1575,6 +1983,11 @@ def main():
         + check_ordinary_context_leaves(insns)
         + ordinary_context_predecessor_controls()
         + check_ordinary_context_predecessors(insns)
+        + close_slot_argument_controls()
+        + check_close_slot_arguments(insns)
+        + check_close_slot_layout(insns, takibi_object)
+        + close_slot_order_controls()
+        + check_close_slot_order(insns)
         + check_el0_return_resets_pmr(insns)
         + (check_mmu_off_from_graph(insns, takibi_object)
            if takibi_object is not None

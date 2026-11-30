@@ -12,13 +12,12 @@ registering that path. Nothing in the compiler stops the next mutating
 syscall from repeating it, so this check reads the --facts callgraph.tsv table
 (GitHub issue #987, scripts/call_graph_table.py) and refuses:
 
-1. a caller of syscall_ext2_reader_mark other than REGISTRAR, or a caller
+1. a caller of syscall_ext2_reader_mark other than the reviewed REGISTRARS, or a caller
    of syscall_ext2_reader_take other than RELEASERS -- either would move the
    registered window this check reasons about;
 2. any path from the registered window to ext2_mutation_take. The window is
-   every callee of REGISTRAR (the dispatch that runs the handler while the
-   registration is held), every callee of the releasers other than
-   REGISTRAR itself, and the call chains below them. A callee named in
+   every callee of the registrars and releasers, and the call chains below
+   them. Reviewed edges that require prior release end that window. A callee named in
    MUTATING_ARMS is allowed, with the syscall numbers it serves: those are
    numbers syscall_ext2_read_mode does not register;
 3. a MUTATING_ARMS entry that no longer reaches the guard (a claim about
@@ -47,7 +46,62 @@ TAKES = {TAKE: LOCK_FILE, MKDIR_TAKE: SYSCALL_FILE, "ext2_mutation_try_take": LO
 MARK = "syscall_ext2_reader_mark"
 RELEASE = "syscall_ext2_reader_take"
 REGISTRAR = "kernel_syscall_dispatch_action"
-RELEASERS = ("kernel_syscall_dispatch", "kernel_syscall_child_exec_return")
+POSITION = "syscall_with_position"
+POSITION_SEEK = "syscall_lseek_position_answer"
+POSITION_WRITE = "syscall_write_position"
+INACTIVE_RETIREMENT = "syscall_finish_inode_retirement_without_current"
+REGISTRARS = (REGISTRAR, POSITION, POSITION_SEEK)
+RELEASERS = (
+    "kernel_syscall_dispatch", "kernel_syscall_child_exec_return",
+    "kernel_syscall_dispatch_action", "syscall_finish_ext2_reader",
+)
+
+# The typed retirement cut is one caller-to-drain edge. These body digests
+# protect the mint and its immediate caller while the witness is private to
+# their shared source file. A change requires reviewing the release again.
+CLOSE_CALLER = "syscall_finish_inode_retirement"
+CLOSE_MINT = "syscall_close_release_ext2_reader"
+CLOSE_DRAIN = "syscall_close_retirement_drain"
+CLOSE_BODIES = {
+    CLOSE_CALLER: "3d752ffe69087c44dd886c2fae9d3b88",
+    CLOSE_MINT: "9fa81d084ca850bfe5db414fd62cdebe",
+}
+
+
+def close_release_edge(rows: dict[str, dict]) -> tuple[str, str] | None:
+    for name, digest in CLOSE_BODIES.items():
+        row = rows.get(name)
+        if row is None or row["file"] != SYSCALL_FILE or row["body_hash"] != digest:
+            return None
+    drain = rows.get(CLOSE_DRAIN)
+    if (drain is None or drain["file"] != SYSCALL_FILE
+            or "released: borrow CloseExt2ReaderReleased[frame_process]" not in drain["params"]
+            or "entry: borrow FrameRef[frame_process,ExceptionLevel::El0]" not in drain["params"]):
+        return None
+    return CLOSE_CALLER, CLOSE_DRAIN
+
+
+# These two bodies release the reader directly. A call graph cannot prove
+# statement order. Keep the reviewed release-to-call edges tied to the bodies
+# and keep inspecting every other edge.
+POSITION_RELEASE_BODIES = {
+    (POSITION, POSITION_WRITE): "05b54385920554ff175a564e953aa2a2",
+    (POSITION, "syscall_write_segment"): "05b54385920554ff175a564e953aa2a2",
+    (POSITION, "syscall_writev_current"): "05b54385920554ff175a564e953aa2a2",
+    (INACTIVE_RETIREMENT, TAKE): "61e830a5f4c8997537bc03cefaa95204",
+}
+
+
+def position_release_edges(rows: dict[str, dict]) -> set[tuple[str, str]]:
+    return {
+        (caller, callee)
+        for (caller, callee), digest in POSITION_RELEASE_BODIES.items()
+        if (row := rows.get(caller)) is not None
+        and row["file"] == SYSCALL_FILE
+        and row["body_hash"] == digest
+        and callee in names(row["callees"])
+    }
+
 
 # Callees of the registered window that do reach the guard, and the syscall
 # numbers they serve. Each number must be one syscall_ext2_read_mode
@@ -61,6 +115,7 @@ MUTATING_ARMS = {
                 "openat with O_CREAT or O_TRUNC (56, #967/#1016)",
     "syscall_write_segment": "write (64) and sendto with no address (206) "
                              "to an ext2 file, through syscall_ext2_write_locked",
+    "syscall_truncate_parked": "truncate (45) to a retained inode",
     "syscall_writev_current": "writev (66) to an ext2 file, through "
                               "syscall_ext2_write_locked",
 }
@@ -74,7 +129,8 @@ def names(entries: list[str]) -> list[str]:
     return [call_graph_table.callee_name(entry) for entry in entries]
 
 
-def chain_to_take(rows: dict[str, dict], start: str) -> list[str] | None:
+def chain_to_take(rows: dict[str, dict], start: str,
+                  release_edges: frozenset[tuple[str, str]] = frozenset()) -> list[str] | None:
     """A shortest call chain start -> ... -> TAKE, or None."""
     if start in TAKES:
         return [start]
@@ -88,6 +144,8 @@ def chain_to_take(rows: dict[str, dict], start: str) -> list[str] | None:
                 continue
             for entry in row["callees"]:
                 callee = call_graph_table.callee_name(entry)
+                if (name, callee) in release_edges and call_graph_table.callee_file(entry) == TAKES.get(callee, SYSCALL_FILE):
+                    continue
                 if callee in parent:
                     continue
                 if callee in TAKES and call_graph_table.callee_file(entry) != TAKES[callee]:
@@ -107,39 +165,50 @@ def self_wait_problems(table: list[dict]) -> tuple[list[str], int]:
     """Problems found, and how many window callees were checked."""
     rows = by_name(table)
     problems = []
+    release_edge = close_release_edge(rows)
+    position_edges = position_release_edges(rows)
+    release_edges = frozenset(position_edges | ({release_edge} if release_edge else set()))
+    releasers = RELEASERS + (POSITION, INACTIVE_RETIREMENT) + ((CLOSE_MINT,) if release_edge else ())
+    if release_edge is None:
+        problems.append("retirement drain needs the reviewed reader-release witness")
+    if position_edges != POSITION_RELEASE_BODIES.keys():
+        problems.append("position or inactive retirement reader release needs review")
     for name, file in (*TAKES.items(),
                        (MARK, SYSCALL_FILE),
-                       (RELEASE, SYSCALL_FILE), (REGISTRAR, SYSCALL_FILE),
-                       *((releaser, SYSCALL_FILE) for releaser in RELEASERS)):
+                       (RELEASE, SYSCALL_FILE),
+                       *((registrar, SYSCALL_FILE) for registrar in REGISTRARS),
+                       *((releaser, SYSCALL_FILE) for releaser in releasers)):
         if name not in rows or rows[name]["file"] != file:
             problems.append(f"{name} is not defined in {file}; a rename would "
                             "leave this check reasoning about nothing")
     if problems:
         return problems, 0
     marks = sorted(set(names(rows[MARK]["callers"])))
-    if marks != [REGISTRAR]:
+    if marks != sorted(REGISTRARS):
         problems.append(
             f"{MARK} is called by {', '.join(marks) or 'nothing'}, not by "
-            f"{REGISTRAR} alone. A new reader registration opens a window this "
+            f"{', '.join(REGISTRARS)}. A new reader registration opens a window this "
             "check does not see: register in the one dispatch, or extend "
             "REGISTRAR in this script with the window it opens")
     releases = sorted(set(names(rows[RELEASE]["callers"])))
-    if releases != sorted(RELEASERS):
+    if releases != sorted(releasers):
         problems.append(
             f"{RELEASE} is called by {', '.join(releases) or 'nothing'}, not by "
-            f"{', '.join(sorted(RELEASERS))}: the registration is now released "
+            f"{', '.join(sorted(releasers))}: the registration is now released "
             "somewhere this check does not include in the window; update RELEASERS")
     # MUTATING_ARMS are dispatch arms: allowed only as REGISTRAR's own
     # callees. A releaser runs for every registered syscall alike.
-    window = [(REGISTRAR, callee) for callee in sorted(set(names(rows[REGISTRAR]["callees"])))]
-    for releaser in RELEASERS:
-        window += [(releaser, callee) for callee in sorted(set(names(rows[releaser]["callees"])))]
+    window = [
+        (owner, callee)
+        for owner in sorted(set(REGISTRARS) | set(releasers))
+        for callee in sorted(set(names(rows[owner]["callees"])))
+    ]
     checked = 0
     for owner, callee in window:
-        if callee in (REGISTRAR, "*"):
+        if callee in (REGISTRAR, "*") or (owner, callee) in release_edges:
             continue
         checked += 1
-        chain = chain_to_take(rows, callee)
+        chain = chain_to_take(rows, callee, release_edges)
         if chain is None:
             continue
         if owner == REGISTRAR and callee in MUTATING_ARMS:
@@ -209,6 +278,29 @@ def controls_fail(table: list[dict]) -> list[str]:
                      lambda callees: callees + [mark_entry(table)])
     if not self_wait_problems(with_caller(second, MARK, "syscall_ext2_write_locked"))[0]:
         failed.append("a second reader registration")
+    for owner in sorted({caller for caller, _ in POSITION_RELEASE_BODIES}):
+        unreviewed = [dict(row, body_hash="unreviewed") if row["name"] == owner
+                      else row for row in table]
+        if not self_wait_problems(unreviewed)[0]:
+            failed.append(f"{owner} with an unreviewed release")
+    early = planted(table, POSITION, lambda callees: callees + [take])
+    if not self_wait_problems(early)[0]:
+        failed.append("position dispatcher with an additional direct acquisition")
+    seek_wait = planted(table, POSITION_SEEK, lambda callees: callees + [take])
+    if not self_wait_problems(seek_wait)[0]:
+        failed.append("seek reader window with a direct acquisition")
+    if close_release_edge(by_name(table)):
+        removed = [dict(row, params=[]) if row["name"] == CLOSE_DRAIN else row
+                   for row in table]
+        if not self_wait_problems(removed)[0]:
+            failed.append("close drain without the release witness")
+        changed_mint = [dict(row, body_hash="unreviewed") if row["name"] == CLOSE_MINT
+                        else row for row in table]
+        if not self_wait_problems(changed_mint)[0]:
+            failed.append("close reader release with an unreviewed mint body")
+        shortcut = planted(table, CLOSE_CALLER, lambda callees: callees + [take])
+        if not self_wait_problems(shortcut)[0]:
+            failed.append("close caller with an additional direct acquisition")
     return failed
 
 

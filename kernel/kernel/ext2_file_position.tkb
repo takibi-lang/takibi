@@ -1,0 +1,335 @@
+// Shared offset and admission lock of one regular ext2 open file description.
+//
+// Current limitations:
+// - The SharedObject publishing this record owns its open-file reference.
+// - Operation views must be registered under the pool guard before the
+//   corresponding descriptor or object pin is dropped.
+
+use "kernel/kernel/process_wait.tkb";
+use "kernel/lib/task_mutex.tkb";
+use "kernel/mm/page.tkb";
+
+struct Ext2OfdSnapshot {
+    inode: RegionHeld(Ext2InodeLifetime);
+    readable: bool;
+    writable: bool;
+}
+
+struct Ext2FilePosition {
+    private opened: Ext2OfdSnapshot;
+    private offset: usize;
+    private lock: TaskMutex;
+    private operations: usize;
+    private detached: bool;
+}
+
+private let mut ext2_file_position_pool: RegionPool(Ext2FilePosition);
+
+private fn ext2_position_pool_lock(pool: *RegionPool(Ext2FilePosition) @ records)
+        -> RegionPoolGuard(Ext2FilePosition)[records]
+        !{unsafe, acquires_lock_39_ext2_position_pool, single_instance_lock,
+          no_handler_lock, lock_guard_39_ext2_position_pool} {
+    preempt_lock_raise();
+    return region_pool_lock(pool);
+}
+
+private fn ext2_position_pool_unlock(guard: sink RegionPoolGuard(Ext2FilePosition)[records]) {
+    region_pool_unlock(guard);
+    preempt_lock_lower();
+}
+
+private fn ext2_position_pool_grow(guard: borrow RegionPoolGuard(Ext2FilePosition)[records])
+        -> bool !{unsafe} {
+    match page_alloc_contiguous(1, PageOwnerTag::PoolChunk) {
+        PageRunAllocResult::OutOfMemory => { return false; }
+        PageRunAllocResult::Allocated(owner) => {
+            let address: usize = page_run_physical_address(owner);
+            let RegionBytes::Assumed(chunk) = page_run_into_region(owner) else {};
+            match region_pool_grow(guard, chunk) {
+                RegionGrow(Ext2FilePosition)::Grown => { return true; }
+                RegionGrow(Ext2FilePosition)::TooSmall(back) => {
+                    region_release(back);
+                    page_run_transferred_release_physical(address, 1);
+                    return false;
+                }
+            }
+        }
+    }
+}
+
+must_use variant Ext2FilePositionReserve[records: addr] {
+    NoMemory;
+    GenerationExhausted;
+    Reserved(exists key: usize. RegionSlot(Ext2FilePosition)[records, key]);
+}
+
+private fn ext2_position_reserve_with(
+        guard: borrow RegionPoolGuard(Ext2FilePosition)[records], can_grow: bool)
+        -> Ext2FilePositionReserve[records] !{unsafe} {
+    match region_alloc(guard) {
+        RegionPoolAlloc(Ext2FilePosition)::Full => {
+            if (can_grow && ext2_position_pool_grow(guard)) {
+                return ext2_position_reserve_with(guard, false);
+            }
+            return Ext2FilePositionReserve::NoMemory;
+        }
+        RegionPoolAlloc(Ext2FilePosition)::Exhausted => {
+            return Ext2FilePositionReserve::GenerationExhausted;
+        }
+        RegionPoolAlloc(Ext2FilePosition)::Allocated(fresh) => {
+            return Ext2FilePositionReserve::Reserved(fresh);
+        }
+    }
+}
+
+must_use variant Ext2PositionOpen {
+    Invalid;
+    NoMemory;
+    GenerationExhausted;
+    Opened(RegionHeld(Ext2FilePosition));
+}
+
+fn ext2_file_position_open(inode: usize, readable: bool, writable: bool)
+        -> Ext2PositionOpen !{unsafe} {
+    let mut key: Ext2InodeKey = { Ext2InodeMount::Root, inode };
+    let Ext2InodeOfdResult::Held(reference) = ext2_inode_ofd_get(key) else {
+        Ext2InodeOfdResult::NoMemory => { return Ext2PositionOpen::NoMemory; }
+        Ext2InodeOfdResult::GenerationExhausted => { return Ext2PositionOpen::GenerationExhausted; }
+        Ext2InodeOfdResult::RefExhausted => { return Ext2PositionOpen::GenerationExhausted; }
+        Ext2InodeOfdResult::StaleLink => { return Ext2PositionOpen::Invalid; }
+    };
+    let mut opened: Ext2OfdSnapshot = { reference, readable, writable };
+    let guard = ext2_position_pool_lock(&ext2_file_position_pool);
+    let result = ext2_position_open_with(guard, opened);
+    ext2_position_pool_unlock(guard);
+    match result {
+        Ext2PositionOpen::Invalid => {
+            ext2_inode_ofd_put(reference);
+            return Ext2PositionOpen::Invalid;
+        }
+        Ext2PositionOpen::NoMemory => {
+            ext2_inode_ofd_put(reference);
+            return Ext2PositionOpen::NoMemory;
+        }
+        Ext2PositionOpen::GenerationExhausted => {
+            ext2_inode_ofd_put(reference);
+            return Ext2PositionOpen::GenerationExhausted;
+        }
+        Ext2PositionOpen::Opened(position) => { return Ext2PositionOpen::Opened(position); }
+    }
+}
+
+private fn ext2_position_open_with(
+        guard: borrow RegionPoolGuard(Ext2FilePosition)[records], opened: Ext2OfdSnapshot)
+        -> Ext2PositionOpen !{unsafe} {
+    match ext2_position_reserve_with(guard, true) {
+        Ext2FilePositionReserve::NoMemory => { return Ext2PositionOpen::NoMemory; }
+        Ext2FilePositionReserve::GenerationExhausted => {
+            return Ext2PositionOpen::GenerationExhausted;
+        }
+        Ext2FilePositionReserve::Reserved(fresh) => {
+            region_slot_zero(fresh);
+            region_slot_record(fresh).opened = opened;
+            return Ext2PositionOpen::Opened(region_hold(guard, fresh));
+        }
+    }
+}
+
+fn ext2_file_position_close(position: RegionHeld(Ext2FilePosition)) !{unsafe} {
+    let mut cleanup = ext2_inode_cleanup_begin(0);
+    ext2_file_position_close_in(cleanup, position);
+    ext2_inode_cleanup_expect_empty(cleanup);
+}
+
+fn ext2_file_position_close_in(cleanup: borrow mut Ext2InodeCleanup[scope],
+        position: RegionHeld(Ext2FilePosition)) !{unsafe} {
+    let guard = ext2_position_pool_lock(&ext2_file_position_pool);
+    let mut dropped: RegionHeld(Ext2InodeLifetime) = region_held_none__Ext2InodeLifetime();
+    match region_probe_held(guard, position) {
+        RegionHeldProbe(Ext2FilePosition)::Stale => {}
+        RegionHeldProbe(Ext2FilePosition)::Held(held_record) => {
+            let state = region_held_record(held_record);
+            state.detached = true;
+            let empty: bool = state.operations == 0;
+            if (empty) { dropped = state.opened.inode; }
+            region_held_view_drop(held_record);
+            if (empty) { ext2_position_free(guard, position); }
+        }
+    }
+    ext2_position_pool_unlock(guard);
+    if (region_held_address(dropped) != 0) { ext2_inode_ofd_put_in(cleanup, dropped); }
+}
+
+private fn ext2_position_free(
+        guard: borrow RegionPoolGuard(Ext2FilePosition)[records],
+        position: RegionHeld(Ext2FilePosition)) !{unsafe} {
+    match region_take_held(guard, position) {
+        RegionTake(Ext2FilePosition)::Stale => {}
+        RegionTake(Ext2FilePosition)::Taken(slot) => { region_free(guard, slot); }
+    }
+    if (region_pool_empty_chunks(guard) > 0) {
+        match region_pool_shrink(guard) {
+            RegionShrink(Ext2FilePosition)::Nothing => {}
+            RegionShrink(Ext2FilePosition)::Chunk(chunk) => {
+                let address: usize = region_bytes_address(chunk);
+                region_release(chunk);
+                page_run_transferred_release_physical(address, 1);
+            }
+        }
+    }
+}
+
+linear struct Ext2PositionOperation[records: addr, key: usize] {
+    private reference: RegionHeldView(Ext2FilePosition)[records, key];
+}
+
+must_use variant Ext2PositionOperationResult {
+    Missing;
+    Exhausted;
+    Held(exists key: usize. Ext2PositionOperation[&ext2_file_position_pool, key]);
+}
+
+fn ext2_position_operation_begin(position: RegionHeld(Ext2FilePosition))
+        -> Ext2PositionOperationResult !{unsafe} {
+    let guard = ext2_position_pool_lock(&ext2_file_position_pool);
+    let result: Ext2PositionOperationResult = match region_probe_held(guard, position) {
+        RegionHeldProbe(Ext2FilePosition)::Stale => { Ext2PositionOperationResult::Missing }
+        RegionHeldProbe(Ext2FilePosition)::Held(held_record) => {
+            ext2_position_operation_register(guard, held_record)
+        }
+    };
+    ext2_position_pool_unlock(guard);
+    return result;
+}
+
+private fn ext2_position_operation_register(
+        guard: borrow RegionPoolGuard(Ext2FilePosition)[&ext2_file_position_pool],
+        held_record: sink RegionHeldView(Ext2FilePosition)[&ext2_file_position_pool, key])
+        -> Ext2PositionOperationResult !{unsafe} {
+    let state = region_held_record(held_record);
+    if (state.detached) {
+        region_held_view_drop(held_record);
+        return Ext2PositionOperationResult::Missing;
+    }
+    let count: usize = state.operations;
+    if (count == 0xFFFFFFFFFFFFFFFF) {
+        region_held_view_drop(held_record);
+        return Ext2PositionOperationResult::Exhausted;
+    }
+    state.operations = count + 1;
+    let mut operation: Ext2PositionOperation[&ext2_file_position_pool, key] = { held_record };
+    return Ext2PositionOperationResult::Held(operation);
+}
+
+// The position operation retains the OFD's inode reference even if the
+// descriptor table removes or reuses the descriptor while the syscall parks.
+fn ext2_position_operation_snapshot(operation: borrow Ext2PositionOperation[records, key])
+        -> Ext2OfdSnapshot !{unsafe} {
+    return region_held_record(operation.reference).opened;
+}
+
+fn ext2_position_operation_end_in(cleanup: borrow mut Ext2InodeCleanup[scope],
+        operation: sink Ext2PositionOperation[&ext2_file_position_pool, key]) !{unsafe} {
+    let guard = ext2_position_pool_lock(&ext2_file_position_pool);
+    let mut position: RegionHeld(Ext2FilePosition) = region_held_view_ref(operation.reference);
+    let state = region_held_record(operation.reference);
+    let count: usize = state.operations;
+    if (count > 0) { state.operations = count - 1; }
+    let empty: bool = count == 1 && state.detached;
+    let mut dropped: RegionHeld(Ext2InodeLifetime) = state.opened.inode;
+    region_held_view_drop(operation.reference);
+    if (empty) { ext2_position_free(guard, position); }
+    ext2_position_pool_unlock(guard);
+    if (empty) { ext2_inode_ofd_put_in(cleanup, dropped); }
+}
+
+linear struct Ext2PositionGuard[records: addr, key: usize] {
+    private reference: RegionHeldView(Ext2FilePosition)[records, key];
+}
+
+must_use variant Ext2PositionAcquire[records: addr, key: usize] {
+    Busy(Ext2PositionOperation[records, key]);
+    Acquired(Ext2PositionGuard[records, key]);
+}
+
+// A failed try returns only the operation retain, not a rank-18 guard.
+private inline fn ext2_position_guard_from_locked(
+        operation: sink Ext2PositionOperation[records, key])
+        -> Ext2PositionGuard[records, key] !{lock_guard_18_ext2_position} {
+    let mut guard: Ext2PositionGuard[records, key] = { operation.reference };
+    return guard;
+}
+
+fn ext2_position_try_take(operation: sink Ext2PositionOperation[records, key])
+        -> Ext2PositionAcquire[records, key]
+        !{unsafe, acquires_lock_18_ext2_position} {
+    let state = region_held_record(operation.reference);
+    if (task_mutex_trylock(&state.lock) == false) {
+        return Ext2PositionAcquire::Busy(operation);
+    }
+    return Ext2PositionAcquire::Acquired(ext2_position_guard_from_locked(operation));
+}
+
+// Compatibility access while callers still use a short SharedObject pin.
+// An operation may retain this offset record after the last FD is gone.
+must_use variant Ext2PositionOffset { Missing; Found(usize); }
+
+fn ext2_position_offset_read(position: RegionHeld(Ext2FilePosition))
+        -> Ext2PositionOffset !{unsafe} {
+    let guard = ext2_position_pool_lock(&ext2_file_position_pool);
+    let result: Ext2PositionOffset = match region_probe_held(guard, position) {
+        RegionHeldProbe(Ext2FilePosition)::Stale => { Ext2PositionOffset::Missing }
+        RegionHeldProbe(Ext2FilePosition)::Held(record) => {
+            let offset: usize = region_held_record(record).offset;
+            region_held_view_drop(record);
+            Ext2PositionOffset::Found(offset)
+        }
+    };
+    ext2_position_pool_unlock(guard);
+    return result;
+}
+
+fn ext2_position_offset_write(position: RegionHeld(Ext2FilePosition), offset: usize)
+        -> Ext2PositionOffset !{unsafe} {
+    let guard = ext2_position_pool_lock(&ext2_file_position_pool);
+    let result: Ext2PositionOffset = match region_probe_held(guard, position) {
+        RegionHeldProbe(Ext2FilePosition)::Stale => { Ext2PositionOffset::Missing }
+        RegionHeldProbe(Ext2FilePosition)::Held(record) => {
+            region_held_record(record).offset = offset;
+            region_held_view_drop(record);
+            Ext2PositionOffset::Found(offset)
+        }
+    };
+    ext2_position_pool_unlock(guard);
+    return result;
+}
+
+fn ext2_position_get(guard: borrow Ext2PositionGuard[records, key]) -> usize !{unsafe} {
+    let pool = ext2_position_pool_lock(&ext2_file_position_pool);
+    let offset: usize = region_held_record(guard.reference).offset;
+    ext2_position_pool_unlock(pool);
+    return offset;
+}
+
+fn ext2_position_set(guard: borrow Ext2PositionGuard[records, key], offset: usize) !{unsafe} {
+    let pool = ext2_position_pool_lock(&ext2_file_position_pool);
+    region_held_record(guard.reference).offset = offset;
+    ext2_position_pool_unlock(pool);
+}
+
+fn ext2_position_wait_key(operation: borrow Ext2PositionOperation[records, key])
+        -> Ext2WaitKey {
+    let mut reference: RegionHeld(Ext2FilePosition) = region_held_view_ref(operation.reference);
+    let mut key: Ext2WaitKey = {
+        Ext2WaitDomain::Position, region_held_address(reference), region_held_generation(reference)
+    };
+    return key;
+}
+
+fn ext2_position_give(guard: sink Ext2PositionGuard[records, key])
+        -> Ext2PositionOperation[records, key] !{unsafe} {
+    let state = region_held_record(guard.reference);
+    task_mutex_release(&state.lock);
+    let mut operation: Ext2PositionOperation[records, key] = { guard.reference };
+    return operation;
+}

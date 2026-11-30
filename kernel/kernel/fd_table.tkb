@@ -9,6 +9,8 @@ use "kernel/lib/pool_lock.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/lib/locked_cell.tkb";
 use "kernel/kernel/pipe.tkb";
+use "kernel/kernel/process_wait.tkb";
+use "kernel/kernel/ext2_file_position.tkb";
 
 // Current limitations (2026-08-24, issues #295/#392/#391). Keep this list
 // current as call sites change; a limitation that goes stale here is
@@ -801,6 +803,7 @@ fn unified_fd_context_release_words(process: usize,
 struct SharedObject {
     kind: UnifiedFdKind;
     offset: usize;
+    private ext2_position: RegionHeld(Ext2FilePosition);
     inode: usize;
     readable: bool;
     writable: bool;
@@ -1010,6 +1013,13 @@ private fn unified_object_kind(handle: UnifiedObjectHandle) -> UnifiedFdKind !{u
 // Retires an object; whoever gives up its last pin frees it. Called when
 // its last descriptor reference goes (refs reached 0), or by the drain.
 private fn unified_object_free(slot: usize, generation: usize) !{unsafe} {
+    let mut cleanup = ext2_inode_cleanup_begin(0);
+    unified_object_free_in(cleanup, slot, generation);
+    ext2_inode_cleanup_expect_empty(cleanup);
+}
+
+private fn unified_object_free_in(cleanup: borrow mut Ext2InodeCleanup[scope],
+        slot: usize, generation: usize) !{unsafe} {
     let mut handle: UnifiedObjectHandle = unified_object_handle_new(slot, generation);
     let RegionPinned(SharedObject)::Pinned(pin) = object_pin_handle(&object_pool, handle) else {
         RegionPinned(SharedObject)::Stale => {
@@ -1017,6 +1027,8 @@ private fn unified_object_free(slot: usize, generation: usize) !{unsafe} {
             return;
         }
     };
+    let mut position: RegionHeld(Ext2FilePosition) = region_pin_record(pin).ext2_position;
+    if (region_held_address(position) != 0) { ext2_file_position_close_in(cleanup, position); }
     match region_retire(pin) {
         RegionRetire(SharedObject)::Pending => {}
         RegionRetire(SharedObject)::Retired(slot_owned) => { object_slot_free(slot_owned); }
@@ -1167,6 +1179,15 @@ fn unified_object_double_release_count() -> usize {
 }
 
 private fn unified_object_release(handle: UnifiedObjectHandle)
+        -> UnifiedObjectReleaseResult !{unsafe, invalidates_UnifiedObjectHandle} {
+    let mut cleanup = ext2_inode_cleanup_begin(0);
+    let result = unified_object_release_in(cleanup, handle);
+    ext2_inode_cleanup_expect_empty(cleanup);
+    return result;
+}
+
+private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope],
+        handle: UnifiedObjectHandle)
         -> UnifiedObjectReleaseResult
         !{unsafe, invalidates_UnifiedObjectHandle} {
     // GitHub issue #1042: what a pipe end's release must close once the
@@ -1175,7 +1196,7 @@ private fn unified_object_release(handle: UnifiedObjectHandle)
     let (kind, pipe_address, pipe_generation) = unified_object_pipe_of(handle);
     let guard = object_refcount_take();
     let result: UnifiedObjectReleaseResult =
-        unified_object_release_locked(guard, handle);
+        unified_object_release_locked(guard, cleanup, handle);
     object_refcount_give(guard);
     match result {
         UnifiedObjectReleaseResult::Invalid => { return UnifiedObjectReleaseResult::Invalid; }
@@ -1212,6 +1233,7 @@ private fn unified_object_pipe_of(handle: UnifiedObjectHandle)
 
 private fn unified_object_release_locked(
         guard: borrow GuardedFieldGuard[&object_refcount_lock],
+        cleanup: borrow mut Ext2InodeCleanup[scope],
         handle: UnifiedObjectHandle)
         -> UnifiedObjectReleaseResult !{unsafe} {
     if (unified_object_matches(handle) == false) {
@@ -1235,7 +1257,7 @@ private fn unified_object_release_locked(
     }
     guarded_ref(guard, object.refs) = held - 1;
     if (held < 2) {
-        unified_object_free(handle.slot, handle.generation);
+        unified_object_free_in(cleanup, handle.slot, handle.generation);
         { let __object_result: UnifiedObjectReleaseResult = UnifiedObjectReleaseResult::Freed; object_unpin(object_pin); return __object_result; }
     }
     { let __object_result: UnifiedObjectReleaseResult = UnifiedObjectReleaseResult::StillHeld; object_unpin(object_pin); return __object_result; }
@@ -1553,28 +1575,68 @@ fn unified_process_heap_limit(process: usize) -> UnifiedOffsetResult {
     return UnifiedOffsetResult::Missing;
 }
 
+must_use variant UnifiedExt2OpenResult { Invalid; NoMemory; Full; Ok; }
+
 fn unified_file_open(process: usize, fd: usize, inode: usize,
                      readable: bool, writable: bool) -> UnifiedOpenResult {
+    match unified_file_open_with_position(process, fd, inode, readable, writable, false) {
+        UnifiedExt2OpenResult::Invalid => { return UnifiedOpenResult::Invalid; }
+        UnifiedExt2OpenResult::NoMemory => { return UnifiedOpenResult::Full; }
+        UnifiedExt2OpenResult::Full => { return UnifiedOpenResult::Full; }
+        UnifiedExt2OpenResult::Ok => { return UnifiedOpenResult::Ok; }
+    }
+}
+
+fn unified_ext2_file_open(process: usize, fd: usize, inode: usize,
+                          readable: bool, writable: bool) -> UnifiedExt2OpenResult {
+    return unified_file_open_with_position(process, fd, inode, readable, writable, true);
+}
+
+private fn unified_file_open_with_position(process: usize, fd: usize, inode: usize,
+        readable: bool, writable: bool, ext2: bool) -> UnifiedExt2OpenResult {
     match unified_object_alloc_first(UnifiedFdKind::OpenFile) {
-        UnifiedObjectResult::Invalid => { return UnifiedOpenResult::Invalid; }
-        UnifiedObjectResult::Full => { return UnifiedOpenResult::Full; }
+        UnifiedObjectResult::Invalid => { return UnifiedExt2OpenResult::Invalid; }
+        UnifiedObjectResult::Full => { return UnifiedExt2OpenResult::Full; }
         UnifiedObjectResult::Allocated(handle) => {
+            let mut position: RegionHeld(Ext2FilePosition) =
+                region_held_none__Ext2FilePosition();
+            if (ext2) {
+                match ext2_file_position_open(inode, readable, writable) {
+                    Ext2PositionOpen::Invalid => {
+                        unified_object_free(handle.slot, handle.generation);
+                        return UnifiedExt2OpenResult::Invalid;
+                    }
+                    Ext2PositionOpen::NoMemory => {
+                        unified_object_free(handle.slot, handle.generation);
+                        return UnifiedExt2OpenResult::NoMemory;
+                    }
+                    Ext2PositionOpen::GenerationExhausted => {
+                        unified_object_free(handle.slot, handle.generation);
+                        return UnifiedExt2OpenResult::Full;
+                    }
+                    Ext2PositionOpen::Opened(opened) => { position = opened; }
+                }
+            }
             // Straight to the payload with no unified_object_matches
             // first: this handle was minted by the allocation two lines
             // up and nothing has run since that could invalidate it.
             let RegionPinned(SharedObject)::Pinned(object_pin) =
                     object_pin_handle(&object_pool, handle) else {
-                RegionPinned(SharedObject)::Stale => { return UnifiedOpenResult::Full; }
+                RegionPinned(SharedObject)::Stale => {
+                    if (ext2) { ext2_file_position_close(position); }
+                    return UnifiedExt2OpenResult::Full;
+                }
             };
             let object: &mut SharedObject = region_pin_record(object_pin);
             object.inode = inode;
+            object.ext2_position = position;
             object.readable = readable;
             object.writable = writable;
             match unified_fd_install(process, fd, handle.slot,
                                      handle.generation) {
                 UnifiedFdInstallResult::Invalid => {
                     unified_object_free(handle.slot, handle.generation);
-                    { let __object_result: UnifiedOpenResult = UnifiedOpenResult::Invalid; object_unpin(object_pin); return __object_result; }
+                    { let __object_result: UnifiedExt2OpenResult = UnifiedExt2OpenResult::Invalid; object_unpin(object_pin); return __object_result; }
                 }
                 // GitHub issue #393: the descriptor block could not be
                 // allocated. The object this function just created has no
@@ -1584,16 +1646,16 @@ fn unified_file_open(process: usize, fd: usize, inode: usize,
                 // empty.
                 UnifiedFdInstallResult::NoMemory => {
                     unified_object_free(handle.slot, handle.generation);
-                    { let __object_result: UnifiedOpenResult = UnifiedOpenResult::Full; object_unpin(object_pin); return __object_result; }
+                    { let __object_result: UnifiedExt2OpenResult = UnifiedExt2OpenResult::Full; object_unpin(object_pin); return __object_result; }
                 }
                 // Unreachable: object_pool just allocated this slot fresh,
                 // so its refcount is 0 -- see UnifiedFdInstallResult's own
                 // header comment. Handled the same as Invalid for totality.
                 UnifiedFdInstallResult::RefOverflow => {
                     unified_object_free(handle.slot, handle.generation);
-                    { let __object_result: UnifiedOpenResult = UnifiedOpenResult::Invalid; object_unpin(object_pin); return __object_result; }
+                    { let __object_result: UnifiedExt2OpenResult = UnifiedExt2OpenResult::Invalid; object_unpin(object_pin); return __object_result; }
                 }
-                UnifiedFdInstallResult::Ok => { let __object_result: UnifiedOpenResult = UnifiedOpenResult::Ok; object_unpin(object_pin); return __object_result; }
+                UnifiedFdInstallResult::Ok => { let __object_result: UnifiedExt2OpenResult = UnifiedExt2OpenResult::Ok; object_unpin(object_pin); return __object_result; }
             }
         }
     }
@@ -2256,6 +2318,12 @@ fn unified_fd_close_on_exec(process: usize, fd: usize) -> bool !{unsafe} {
 // create another, so restarting the scan from the fd after the one just
 // closed terminates.
 fn unified_fd_close_exec_descriptors(process: usize) !{unsafe} {
+    let mut cleanup = ext2_inode_cleanup_begin(process);
+    unified_fd_close_exec_descriptors_in(cleanup, process);
+    ext2_inode_cleanup_expect_empty(cleanup);
+}
+
+fn unified_fd_close_exec_descriptors_in(cleanup: borrow mut Ext2InodeCleanup[scope], process: usize) !{unsafe} {
     if (scheduled_process_slot_key_valid(process) == false) { return; }
     let mut from: usize = 0;
     let mut scanning: bool = true;
@@ -2265,7 +2333,7 @@ fn unified_fd_close_exec_descriptors(process: usize) !{unsafe} {
             UnifiedFdScanResult::Done => {}
             UnifiedFdScanResult::Found(fd) => {
                 if (unified_fd_close_on_exec(process, fd)) {
-                    match unified_fd_close(process, fd) {
+                    match unified_fd_close_in(cleanup, process, fd) {
                         UnifiedFdResult::Invalid => {}
                         UnifiedFdResult::Ok => {}
                     }
@@ -2532,6 +2600,9 @@ fn unified_file_lookup(process: usize, fd: usize) -> UnifiedFileResult {
     { let __ctx_result: UnifiedFileResult = UnifiedFileResult::Missing; fd_context_unpin(ctx_pin); { let __entries_result: UnifiedFileResult = __ctx_result; fd_block_unpin(entries_pin); return __entries_result; } }
 }
 
+// Make the logical position reference before dropping the last short FD
+// object pin. The returned operation owns no allocator or descriptor pin.
+
 fn unified_file_inode(handle: UnifiedObjectHandle) -> usize {
     if (unified_object_matches(handle)) {
         let RegionPinned(SharedObject)::Pinned(object_pin) =
@@ -2729,6 +2800,14 @@ fn unified_fd_install(process: usize, fd: usize, object_value: usize,
 }
 
 fn unified_fd_close(process: usize, fd: usize) -> UnifiedFdResult !{unsafe} {
+    let mut cleanup = ext2_inode_cleanup_begin(process);
+    let result = unified_fd_close_in(cleanup, process, fd);
+    ext2_inode_cleanup_expect_empty(cleanup);
+    return result;
+}
+
+fn unified_fd_close_in(cleanup: borrow mut Ext2InodeCleanup[scope],
+        process: usize, fd: usize) -> UnifiedFdResult !{unsafe} {
     let ctx_address: usize = fd_context_address(process);
     if (ctx_address == 0) { return UnifiedFdResult::Invalid; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
@@ -2749,7 +2828,7 @@ fn unified_fd_close(process: usize, fd: usize) -> UnifiedFdResult !{unsafe} {
     };
     if (entries.slot[index].kind != UnifiedFdKind::Empty &&
         unified_object_matches(handle)) {
-        match unified_object_release(handle) {
+        match unified_object_release_in(cleanup, handle) {
             UnifiedObjectReleaseResult::Invalid => { let __ctx_result: UnifiedFdResult = UnifiedFdResult::Invalid; fd_context_unpin(ctx_pin); { let __entries_result: UnifiedFdResult = __ctx_result; fd_block_unpin(entries_pin); return __entries_result; } }
             UnifiedObjectReleaseResult::StillHeld => {}
             // Nothing to write back on Freed: the record is gone rather
@@ -2859,6 +2938,13 @@ fn unified_fd_clone_undo_installs(undo: borrow UnifiedFdCloneUndo[child]) -> usi
 // TaskMutex. The same walk as fd_blocks_release, closing each live slot the
 // way unified_fd_close does before its block goes back.
 fn unified_fd_clone_undo_finish(undo: sink UnifiedFdCloneUndo[child]) !{unsafe} {
+    let mut cleanup = ext2_inode_cleanup_begin(0);
+    unified_fd_clone_undo_finish_in(cleanup, undo);
+    ext2_inode_cleanup_expect_empty(cleanup);
+}
+
+fn unified_fd_clone_undo_finish_in(cleanup: borrow mut Ext2InodeCleanup[scope],
+        undo: sink UnifiedFdCloneUndo[child]) !{unsafe} {
     let mut address: usize = undo.block_head;
     let mut generation: usize = undo.block_head_generation;
     while (fd_block_matches(address, generation)) {
@@ -2872,7 +2958,7 @@ fn unified_fd_clone_undo_finish(undo: sink UnifiedFdCloneUndo[child]) !{unsafe} 
                             block.slot[index].object, block.slot[index].generation
                         };
                         if (unified_object_matches(handle)) {
-                            match unified_object_release(handle) {
+                            match unified_object_release_in(cleanup, handle) {
                                 UnifiedObjectReleaseResult::Invalid => {}
                                 UnifiedObjectReleaseResult::StillHeld => {}
                                 UnifiedObjectReleaseResult::Freed => {}
@@ -3100,8 +3186,20 @@ fn unified_fd_set_offset(process: usize, fd: usize, offset: usize)
         let object: &mut SharedObject = region_pin_record(object_pin);
         if (object.kind == UnifiedFdKind::OpenFile ||
             object.kind == UnifiedFdKind::Directory) {
-            object.offset = offset;
-            { let __ctx_result: UnifiedFdResult = UnifiedFdResult::Ok; fd_context_unpin(ctx_pin); { let __entries_result: UnifiedFdResult = __ctx_result; fd_block_unpin(entries_pin); { let __object_result: UnifiedFdResult = __entries_result; object_unpin(object_pin); return __object_result; } } }
+            let posted: UnifiedFdResult = match region_held_address(object.ext2_position) {
+                0 => {
+                    object.offset = offset;
+                    UnifiedFdResult::Ok
+                }
+                _ => {
+                    let result = match ext2_position_offset_write(object.ext2_position, offset) {
+                        Ext2PositionOffset::Missing => { UnifiedFdResult::Invalid }
+                        Ext2PositionOffset::Found(value) => { UnifiedFdResult::Ok }
+                    };
+                    result
+                }
+            };
+            { let __ctx_result: UnifiedFdResult = posted; fd_context_unpin(ctx_pin); { let __entries_result: UnifiedFdResult = __ctx_result; fd_block_unpin(entries_pin); { let __object_result: UnifiedFdResult = __entries_result; object_unpin(object_pin); return __object_result; } } }
         }
         object_unpin(object_pin);
     }
@@ -3137,7 +3235,17 @@ fn unified_fd_offset(process: usize, fd: usize) -> UnifiedOffsetResult {
         let object: &mut SharedObject = region_pin_record(object_pin);
         if (object.kind == UnifiedFdKind::OpenFile ||
             object.kind == UnifiedFdKind::Directory) {
-            { let __ctx_result: UnifiedOffsetResult = UnifiedOffsetResult::Found(object.offset); fd_context_unpin(ctx_pin); { let __entries_result: UnifiedOffsetResult = __ctx_result; fd_block_unpin(entries_pin); { let __object_result: UnifiedOffsetResult = __entries_result; object_unpin(object_pin); return __object_result; } } }
+            let offset: UnifiedOffsetResult = match region_held_address(object.ext2_position) {
+                0 => { UnifiedOffsetResult::Found(object.offset) }
+                _ => {
+                    let result = match ext2_position_offset_read(object.ext2_position) {
+                        Ext2PositionOffset::Missing => { UnifiedOffsetResult::Missing }
+                        Ext2PositionOffset::Found(value) => { UnifiedOffsetResult::Found(value) }
+                    };
+                    result
+                }
+            };
+            { let __ctx_result: UnifiedOffsetResult = offset; fd_context_unpin(ctx_pin); { let __entries_result: UnifiedOffsetResult = __ctx_result; fd_block_unpin(entries_pin); { let __object_result: UnifiedOffsetResult = __entries_result; object_unpin(object_pin); return __object_result; } } }
         }
         object_unpin(object_pin);
     }
@@ -3145,6 +3253,13 @@ fn unified_fd_offset(process: usize, fd: usize) -> UnifiedOffsetResult {
 }
 
 fn unified_fd_destroy(process: usize) -> UnifiedFdResult !{unsafe} {
+    let mut cleanup = ext2_inode_cleanup_begin(process);
+    let result = unified_fd_destroy_in(cleanup, process);
+    ext2_inode_cleanup_expect_empty(cleanup);
+    return result;
+}
+
+fn unified_fd_destroy_in(cleanup: borrow mut Ext2InodeCleanup[scope], process: usize) -> UnifiedFdResult !{unsafe} {
     let ctx_address: usize = fd_context_address(process);
     if (ctx_address == 0) { return UnifiedFdResult::Invalid; }
     let mut from: usize = 0;
@@ -3154,7 +3269,7 @@ fn unified_fd_destroy(process: usize) -> UnifiedFdResult !{unsafe} {
         match unified_fd_next_open(process, from) {
             UnifiedFdScanResult::Done => {}
             UnifiedFdScanResult::Found(fd) => {
-                match unified_fd_close(process, fd) {
+                match unified_fd_close_in(cleanup, process, fd) {
                     UnifiedFdResult::Invalid => {
                         return UnifiedFdResult::Invalid;
                     }
@@ -4176,4 +4291,18 @@ fn object_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     let sample = region_pool_space_stats(guard);
     object_pool_unlock(guard);
     return sample;
+}
+
+fn unified_ext2_position_hold(process: usize, fd: usize)
+        -> Ext2PositionOperationResult !{unsafe} {
+    let UnifiedFileResult::Found(handle) = unified_file_lookup(process, fd) else {
+        UnifiedFileResult::Missing => { return Ext2PositionOperationResult::Missing; }
+    };
+    let RegionPinned(SharedObject)::Pinned(pin) = object_pin_handle(&object_pool, handle) else {
+        RegionPinned(SharedObject)::Stale => { return Ext2PositionOperationResult::Missing; }
+    };
+    let object = region_pin_record(pin);
+    let held = ext2_position_operation_begin(object.ext2_position);
+    object_unpin(pin);
+    return held;
 }

@@ -2301,6 +2301,101 @@ private fn ext2_release_file_logged(guard: borrow Ext2MutationGuard[&ext2_mutati
     }
 }
 
+// Reclamation owns the inode incarnation until the logged release commits.
+linear struct Ext2Retirement[inode: usize] {
+    private inode_number: usize @ inode;
+}
+
+// A checked registry claim authorizes one disk attempt. The actual
+// retirement obligation remains in its original guarded Place until commit.
+linear struct Ext2RetirementIo[inode: usize, generation: usize] {
+    private inode_number: usize @ inode;
+    private incarnation: usize @ generation;
+}
+
+affine struct Ext2RetirementCommitted[inode: usize, generation: usize] {
+    private inode_number: usize @ inode;
+    private incarnation: usize @ generation;
+}
+
+must_use variant Ext2RetirementAttempt[inode: usize, generation: usize] {
+    Pending;
+    Released(Ext2RetirementCommitted[inode, generation]);
+}
+
+private linear view Ext2LastNameRemoved[inode: usize];
+
+fn ext2_retirement_stage(inode_number: usize @ inode) -> Ext2Retirement[inode] {
+    let mut retirement: Ext2Retirement[inode] = { inode_number };
+    return retirement;
+}
+
+fn ext2_retirement_cancel_stage(retirement: sink Ext2Retirement[inode]) {}
+
+fn ext2_retirement_io_mint(inode_number: usize @ inode, incarnation: usize @ generation)
+        -> Ext2RetirementIo[inode, generation] {
+    let mut permit: Ext2RetirementIo[inode, generation] = { inode_number, incarnation };
+    return permit;
+}
+
+fn ext2_retirement_io_cancel(permit: sink Ext2RetirementIo[inode, generation]) {}
+
+fn ext2_retirement_committed_matches(
+        receipt: borrow Ext2RetirementCommitted[inode, generation],
+        inode_number: usize, incarnation: usize) -> bool {
+    return receipt.inode_number == inode_number && receipt.incarnation == incarnation;
+}
+
+// The caller compares the receipt with the exact still-claimed record
+// before taking the obligation from that record's Place.
+fn ext2_retirement_complete(retirement: sink Ext2Retirement[stored_inode],
+        receipt: sink Ext2RetirementCommitted[inode, generation]) {}
+
+private fn ext2_retirement_release_with(
+        guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
+        mount: Ext2Mount, inode_number: usize) -> Ext2ReleaseResult !{unsafe} {
+    match ext2_read_inode(slot, mount, inode_number) {
+        Ext2InodeResult::Invalid => { return Ext2ReleaseResult::RolledBack; }
+        Ext2InodeResult::Inode(file) => {
+            if (file.links != 0 || (file.mode & 0xF000) != 0x8000) {
+                return Ext2ReleaseResult::RolledBack;
+            }
+            return ext2_release_file_logged(guard, slot, mount, ext2_undo_begin(),
+                                            file, inode_number);
+        }
+    }
+}
+
+fn ext2_retirement_try(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        mount: Ext2Mount, permit: sink Ext2RetirementIo[inode, generation])
+        -> Ext2RetirementAttempt[inode, generation] !{unsafe} {
+    if (ext2_is_fenced()) {
+        ext2_retirement_io_cancel(permit);
+        return Ext2RetirementAttempt::Pending;
+    }
+    let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let result: Ext2ReleaseResult =
+        ext2_retirement_release_with(guard, slot, mount, permit.inode_number);
+    ext2_slot_release(slot);
+    match result {
+        Ext2ReleaseResult::RolledBack => {
+            ext2_retirement_io_cancel(permit);
+            return Ext2RetirementAttempt::Pending;
+        }
+        Ext2ReleaseResult::Fenced => {
+            ext2_retirement_io_cancel(permit);
+            return Ext2RetirementAttempt::Pending;
+        }
+        Ext2ReleaseResult::Committed => {
+            let mut receipt: Ext2RetirementCommitted[inode, generation] = {
+                permit.inode_number, permit.incarnation
+            };
+            ext2_retirement_io_cancel(permit);
+            return Ext2RetirementAttempt::Released(receipt);
+        }
+    }
+}
+
 fn ext2_bitmap_claim(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
         inode_bitmap: bool,
                      first_index: usize, item_count: usize)
@@ -4335,7 +4430,8 @@ private fn ext2_unlink_file_in_with(guard: borrow Ext2MutationGuard[&ext2_mutati
             if (found != inode_number) { return Ext2UnlinkResult::Invalid; }
         }
     }
-    match ext2_unlink_name_with(guard, slot, mount, directory_inode, name) {
+    let mut retention: Ext2NameRetention = { 0, false };
+    match ext2_unlink_read_and_apply(guard, slot, mount, directory_inode, name, &retention) {
         Ext2UnlinkNameResult::Unlinked => { return Ext2UnlinkResult::Unlinked; }
         Ext2UnlinkNameResult::Invalid => { return Ext2UnlinkResult::Invalid; }
         Ext2UnlinkNameResult::NotFound => { return Ext2UnlinkResult::Invalid; }
@@ -4615,67 +4711,177 @@ private inline fn ext2_claim_directory_with(slot: borrow Ext2Slot[0],
 // A symlink, or a file larger than the doubly-indirect reach, is
 // Unsupported. The last link of a file reaching an indirect block releases
 // its blocks through the O_TRUNC walk (GitHub issue #1020).
+// The syscall layer only requests retained unlink after a rank-20 lookup
+// has revalidated the exact regular inode. Zero selects immediate release
+// for existing block-layer callers.
+struct Ext2NameRetention {
+    private expected_inode: usize;
+    private retained: bool;
+}
+
+must_use variant Ext2RetainedUnlinkResult[inode: usize] {
+    Invalid;
+    NotFound;
+    IsDirectory;
+    Unsupported;
+    Unlinked;
+    Retained(Ext2LastNameRemoved[inode]);
+}
+
 fn ext2_unlink_name(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, parent_inode: usize,
                     name: borrow []const u8) -> Ext2UnlinkNameResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
-    let result: Ext2UnlinkNameResult = ext2_unlink_name_with(guard, slot, mount,
-            parent_inode, name);
+    let mut retention: Ext2NameRetention = { 0, false };
+    let result: Ext2UnlinkNameResult = ext2_unlink_read_and_apply(guard, slot, mount,
+            parent_inode, name, &retention);
     ext2_slot_release(slot);
     return result;
 }
 
-private fn ext2_unlink_name_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
-        parent_inode: usize,
-                    name: borrow []const u8) -> Ext2UnlinkNameResult !{unsafe} {
-    if (name.len == 0) { return Ext2UnlinkNameResult::Invalid; }
+struct Ext2UnlinkTarget {
+    private inode: usize;
+    private file: Ext2Inode;
+}
+
+must_use variant Ext2UnlinkPreparation {
+    Invalid;
+    NotFound;
+    IsDirectory;
+    Unsupported;
+    Ready(Ext2UnlinkTarget);
+}
+
+// Checks the original error cases before the first metadata write.
+private fn ext2_unlink_prepare(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+        parent_inode: usize, name: borrow []const u8, expected_inode: usize) -> Ext2UnlinkPreparation !{unsafe} {
+    if (name.len == 0) { return Ext2UnlinkPreparation::Invalid; }
     if (name.len == 1) {
-        if (name[0] == 0x2E) { return Ext2UnlinkNameResult::IsDirectory; }
+        if (name[0] == 0x2E) { return Ext2UnlinkPreparation::IsDirectory; }
     }
     if (name.len == 2) {
         if (name[0] == 0x2E && name[1] == 0x2E) {
-            return Ext2UnlinkNameResult::IsDirectory;
+            return Ext2UnlinkPreparation::IsDirectory;
         }
     }
     let mut inode_number: usize = 0;
     match ext2_lookup_directory_with(slot, mount, parent_inode, name) {
-        Ext2LookupResult::Invalid => { return Ext2UnlinkNameResult::Invalid; }
-        Ext2LookupResult::NotFound => { return Ext2UnlinkNameResult::NotFound; }
+        Ext2LookupResult::Invalid => { return Ext2UnlinkPreparation::Invalid; }
+        Ext2LookupResult::NotFound => { return Ext2UnlinkPreparation::NotFound; }
         Ext2LookupResult::Found(found) => { inode_number = found; }
     }
+    if (expected_inode != 0 && expected_inode != inode_number) {
+        return Ext2UnlinkPreparation::Invalid;
+    }
     match ext2_read_inode(slot, mount, inode_number) {
-        Ext2InodeResult::Invalid => { return Ext2UnlinkNameResult::Invalid; }
+        Ext2InodeResult::Invalid => { return Ext2UnlinkPreparation::Invalid; }
         Ext2InodeResult::Inode(file) => {
             if ((file.mode & 0xF000) == 0x4000) {
-                return Ext2UnlinkNameResult::IsDirectory;
+                return Ext2UnlinkPreparation::IsDirectory;
             }
             if ((file.mode & 0xF000) != 0x8000) {
-                return Ext2UnlinkNameResult::Unsupported;
+                return Ext2UnlinkPreparation::Unsupported;
             }
             if (file.links == 0 || inode_number < 2) {
-                return Ext2UnlinkNameResult::Invalid;
+                return Ext2UnlinkPreparation::Invalid;
             }
             // A file that keeps another link keeps its blocks, so its size
             // is no reason to refuse -- removing a BusyBox applet name is a
             // 1 MiB file losing one of its links.
             if (file.links == 1 && file.size > ext2_max_regular_file_size()) {
-                return Ext2UnlinkNameResult::Unsupported;
+                return Ext2UnlinkPreparation::Unsupported;
             }
-            // GitHub issue #1088: the entry goes first, then the inode or
-            // its link, all logged, so a rejected write puts the name back.
-            let mut undo: Ext2Undo[0] = ext2_undo_begin();
-            match ext2_directory_rewrite_logged(guard, slot, mount, undo,
-                    parent_inode, inode_number, name, 0) {
-                Ext2DirectoryResult::Invalid => {
-                    match ext2_release_abort(guard, slot, mount, undo) {
-                        Ext2ReleaseResult::RolledBack => { }
-                        Ext2ReleaseResult::Fenced => { }
-                        Ext2ReleaseResult::Committed => { }
-                    }
-                    return Ext2UnlinkNameResult::Invalid;
-                }
-                Ext2DirectoryResult::Updated => { }
+            let mut prepared: Ext2UnlinkTarget = { inode_number, file };
+            return Ext2UnlinkPreparation::Ready(prepared);
+        }
+    }
+}
+
+private fn ext2_unlink_read_and_apply(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+        parent_inode: usize, name: borrow []const u8, retention: &mut Ext2NameRetention)
+        -> Ext2UnlinkNameResult !{unsafe} {
+    let Ext2UnlinkPreparation::Ready(target) =
+        ext2_unlink_prepare(slot, mount, parent_inode, name, retention.expected_inode) else {
+        Ext2UnlinkPreparation::Invalid => { return Ext2UnlinkNameResult::Invalid; }
+        Ext2UnlinkPreparation::NotFound => { return Ext2UnlinkNameResult::NotFound; }
+        Ext2UnlinkPreparation::IsDirectory => { return Ext2UnlinkNameResult::IsDirectory; }
+        Ext2UnlinkPreparation::Unsupported => { return Ext2UnlinkNameResult::Unsupported; }
+    };
+    return ext2_unlink_name_with(guard, slot, mount, parent_inode, name, target, retention);
+}
+
+// The snapshot was read under the same namespace guard as this commit.
+private fn ext2_unlink_name_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        slot: borrow Ext2Slot[0], mount: Ext2Mount, parent_inode: usize,
+        name: borrow []const u8, target: Ext2UnlinkTarget,
+        retention: &mut Ext2NameRetention) -> Ext2UnlinkNameResult !{unsafe} {
+    let inode_number: usize = target.inode;
+    let mut file: Ext2Inode = target.file;
+    // GitHub issue #1088: the entry goes first, then the inode or
+    // its link, all logged, so a rejected write puts the name back.
+    let mut undo: Ext2Undo[0] = ext2_undo_begin();
+    match ext2_directory_rewrite_logged(guard, slot, mount, undo,
+            parent_inode, inode_number, name, 0) {
+        Ext2DirectoryResult::Invalid => {
+            match ext2_release_abort(guard, slot, mount, undo) {
+                Ext2ReleaseResult::RolledBack => { }
+                Ext2ReleaseResult::Fenced => { }
+                Ext2ReleaseResult::Committed => { }
             }
-            return ext2_unlink_release(guard, slot, mount, undo, file, inode_number);
+            return Ext2UnlinkNameResult::Invalid;
+        }
+        Ext2DirectoryResult::Updated => { }
+    }
+    return ext2_unlink_release(guard, slot, mount, undo, file, inode_number, retention);
+}
+
+fn ext2_name_slot_take(namespace: borrow Ext2MutationGuard[lock])
+        -> Ext2Slot[0] @ lock !{may_block} {
+    return ext2_slot_acquire();
+}
+
+fn ext2_name_slot_give(slot: sink Ext2Slot[0]) {
+    ext2_slot_release(slot);
+}
+
+fn ext2_unlink_preflight(namespace: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        slot: borrow Ext2Slot[0], mount: Ext2Mount, parent: usize,
+        name: borrow []const u8) -> Ext2UnlinkPreparation !{unsafe} {
+    return ext2_unlink_prepare(slot, mount, parent, name, 0);
+}
+
+inline fn ext2_unlink_target_retirement(target: Ext2UnlinkTarget) -> usize {
+    if (target.file.links == 1) { return target.inode; }
+    return 0;
+}
+
+fn ext2_unlink_apply_linked(
+        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
+        mount: Ext2Mount, parent: usize, name: borrow []const u8, target: Ext2UnlinkTarget)
+        -> Ext2UnlinkNameResult !{unsafe} {
+    if (target.file.links <= 1) { return Ext2UnlinkNameResult::Invalid; }
+    let mut retention: Ext2NameRetention = { 0, false };
+    return ext2_unlink_name_with(namespace, slot, mount, parent, name, target, &retention);
+}
+
+fn ext2_unlink_apply_prepared(
+        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
+        mount: Ext2Mount, parent: usize, name: borrow []const u8, target: Ext2UnlinkTarget,
+        retained_inode: usize @ inode) -> Ext2RetainedUnlinkResult[inode] !{unsafe} {
+    if (retained_inode != 0 && retained_inode != target.inode) {
+        return Ext2RetainedUnlinkResult::Invalid;
+    }
+    let mut retention: Ext2NameRetention = { retained_inode, false };
+    let result = ext2_unlink_name_with(namespace, slot, mount, parent, name, target, &retention);
+    match result {
+        Ext2UnlinkNameResult::Invalid => { return Ext2RetainedUnlinkResult::Invalid; }
+        Ext2UnlinkNameResult::NotFound => { return Ext2RetainedUnlinkResult::NotFound; }
+        Ext2UnlinkNameResult::IsDirectory => { return Ext2RetainedUnlinkResult::IsDirectory; }
+        Ext2UnlinkNameResult::Unsupported => { return Ext2RetainedUnlinkResult::Unsupported; }
+        Ext2UnlinkNameResult::Unlinked => {
+            if (retention.retained) {
+                return Ext2RetainedUnlinkResult::Retained(view Ext2LastNameRemoved[inode]);
+            }
+            return Ext2RetainedUnlinkResult::Unlinked;
         }
     }
 }
@@ -4683,10 +4889,18 @@ private fn ext2_unlink_name_with(guard: borrow Ext2MutationGuard[&ext2_mutation_
 // The rest of an unlink whose entry the log holds removed: one link fewer,
 // or, for the last, the file released (GitHub issues #1020, #1088).
 private fn ext2_unlink_release(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
-        undo: sink Ext2Undo[0], file: Ext2Inode, inode_number: usize)
-        -> Ext2UnlinkNameResult !{unsafe} {
+        undo: sink Ext2Undo[0], file: Ext2Inode, inode_number: usize,
+        retention: &mut Ext2NameRetention) -> Ext2UnlinkNameResult !{unsafe} {
     let mut log: Ext2Undo[0] = undo;
-    if (file.links > 1) {
+    if (file.links > 1 || retention.expected_inode != 0) {
+        if (file.links == 0) {
+            match ext2_release_abort(guard, slot, mount, log) {
+                Ext2ReleaseResult::RolledBack => {}
+                Ext2ReleaseResult::Fenced => {}
+                Ext2ReleaseResult::Committed => {}
+            }
+            return Ext2UnlinkNameResult::Invalid;
+        }
         if (ext2_inode_links_logged(guard, slot, mount, log, file,
                                     file.links - 1) == false) {
             match ext2_release_abort(guard, slot, mount, log) {
@@ -4697,6 +4911,7 @@ private fn ext2_unlink_release(guard: borrow Ext2MutationGuard[&ext2_mutation_lo
             return Ext2UnlinkNameResult::Invalid;
         }
         ext2_undo_commit(log);
+        retention.retained = file.links == 1;
         return Ext2UnlinkNameResult::Unlinked;
     }
     match ext2_release_file_logged(guard, slot, mount, log, file, inode_number) {
@@ -4785,6 +5000,32 @@ private fn ext2_name_is_dot_entry(name: borrow []const u8) -> bool {
     return false;
 }
 
+must_use variant Ext2RenameReplacement {
+    Invalid;
+    Unsupported;
+    Ready(Ext2UnlinkTarget);
+}
+
+private fn ext2_rename_replacement_prepare(slot: borrow Ext2Slot[0],
+        mount: Ext2Mount, target: usize) -> Ext2RenameReplacement !{unsafe} {
+    match ext2_read_inode(slot, mount, target) {
+        Ext2InodeResult::Invalid => { return Ext2RenameReplacement::Invalid; }
+        Ext2InodeResult::Inode(file) => {
+            if ((file.mode & 0xF000) != 0x8000) {
+                return Ext2RenameReplacement::Unsupported;
+            }
+            if (file.links == 0 || target < 2) {
+                return Ext2RenameReplacement::Invalid;
+            }
+            if (file.links == 1 && file.size > ext2_max_regular_file_size()) {
+                return Ext2RenameReplacement::Unsupported;
+            }
+            let mut replacement: Ext2UnlinkTarget = { target, file };
+            return Ext2RenameReplacement::Ready(replacement);
+        }
+    }
+}
+
 // GitHub issue #1088: rename over an existing regular file. The target's
 // entry is made to name the source in place, the source's entry goes, and
 // the target loses a link or, for its last, is released -- all through the
@@ -4794,57 +5035,46 @@ private fn ext2_name_is_dot_entry(name: borrow []const u8) -> bool {
 private fn ext2_rename_over(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
         old_parent: usize, old_name: borrow []const u8,
         new_parent: usize, new_name: borrow []const u8,
-        inode_number: usize, target: usize) -> Ext2RenameResult !{unsafe} {
-    match ext2_read_inode(slot, mount, target) {
-        Ext2InodeResult::Invalid => { return Ext2RenameResult::Invalid; }
-        Ext2InodeResult::Inode(file) => {
-            if ((file.mode & 0xF000) != 0x8000) {
-                return Ext2RenameResult::Unsupported;
-            }
-            if (file.links == 0 || target < 2) {
-                return Ext2RenameResult::Invalid;
-            }
-            if (file.links == 1 && file.size > ext2_max_regular_file_size()) {
-                return Ext2RenameResult::Unsupported;
-            }
-            let mut undo: Ext2Undo[0] = ext2_undo_begin();
-            let mut moved: bool = false;
-            match ext2_directory_rewrite_logged(guard, slot, mount, undo, new_parent,
-                    target, new_name, inode_number) {
+        inode_number: usize, replacement: Ext2UnlinkTarget, retention: &mut Ext2NameRetention)
+        -> Ext2RenameResult !{unsafe} {
+    let target: usize = replacement.inode;
+    let mut file: Ext2Inode = replacement.file;
+    let mut undo: Ext2Undo[0] = ext2_undo_begin();
+    let mut moved: bool = false;
+    match ext2_directory_rewrite_logged(guard, slot, mount, undo, new_parent,
+            target, new_name, inode_number) {
+        Ext2DirectoryResult::Invalid => { }
+        Ext2DirectoryResult::Updated => {
+            match ext2_directory_rewrite_logged(guard, slot, mount, undo,
+                    old_parent, inode_number, old_name, 0) {
                 Ext2DirectoryResult::Invalid => { }
-                Ext2DirectoryResult::Updated => {
-                    match ext2_directory_rewrite_logged(guard, slot, mount, undo,
-                            old_parent, inode_number, old_name, 0) {
-                        Ext2DirectoryResult::Invalid => { }
-                        Ext2DirectoryResult::Updated => { moved = true; }
-                    }
-                }
+                Ext2DirectoryResult::Updated => { moved = true; }
             }
-            if (moved == false) {
-                match ext2_release_abort(guard, slot, mount, undo) {
-                    Ext2ReleaseResult::RolledBack => { }
-                    Ext2ReleaseResult::Fenced => { }
-                    Ext2ReleaseResult::Committed => { }
-                }
-                return Ext2RenameResult::Invalid;
-            }
-            match ext2_unlink_release(guard, slot, mount, undo, file, target) {
-                Ext2UnlinkNameResult::Unlinked => {
-                    return Ext2RenameResult::Renamed;
-                }
-                Ext2UnlinkNameResult::Invalid => {
-                    return Ext2RenameResult::Invalid;
-                }
-                Ext2UnlinkNameResult::NotFound => {
-                    return Ext2RenameResult::Invalid;
-                }
-                Ext2UnlinkNameResult::IsDirectory => {
-                    return Ext2RenameResult::Invalid;
-                }
-                Ext2UnlinkNameResult::Unsupported => {
-                    return Ext2RenameResult::Invalid;
-                }
-            }
+        }
+    }
+    if (moved == false) {
+        match ext2_release_abort(guard, slot, mount, undo) {
+            Ext2ReleaseResult::RolledBack => { }
+            Ext2ReleaseResult::Fenced => { }
+            Ext2ReleaseResult::Committed => { }
+        }
+        return Ext2RenameResult::Invalid;
+    }
+    match ext2_unlink_release(guard, slot, mount, undo, file, target, retention) {
+        Ext2UnlinkNameResult::Unlinked => {
+            return Ext2RenameResult::Renamed;
+        }
+        Ext2UnlinkNameResult::Invalid => {
+            return Ext2RenameResult::Invalid;
+        }
+        Ext2UnlinkNameResult::NotFound => {
+            return Ext2RenameResult::Invalid;
+        }
+        Ext2UnlinkNameResult::IsDirectory => {
+            return Ext2RenameResult::Invalid;
+        }
+        Ext2UnlinkNameResult::Unsupported => {
+            return Ext2RenameResult::Invalid;
         }
     }
 }
@@ -4864,56 +5094,165 @@ fn ext2_rename_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: E
                   new_parent: usize, new_name: borrow []const u8)
         -> Ext2RenameResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let mut retention: Ext2NameRetention = { 0, false };
     let result: Ext2RenameResult = ext2_rename_in_with(guard, slot, mount, old_parent,
-            old_name, new_parent, new_name);
+            old_name, new_parent, new_name, &retention);
     ext2_slot_release(slot);
     return result;
 }
 
-private inline fn ext2_rename_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+must_use variant Ext2RetainedRenameResult[inode: usize] {
+    Invalid;
+    NotFound;
+    IsDirectory;
+    NotDirectory;
+    Unsupported;
+    NoSpace;
+    Renamed;
+    Retained(Ext2LastNameRemoved[inode]);
+}
+
+struct Ext2RenameReplacementTarget {
+    private source_inode: usize;
+    private target: Ext2UnlinkTarget;
+}
+
+must_use variant Ext2RenamePreparation {
+    Invalid;
+    NotFound;
+    Unsupported;
+    Renamed;
+    IsDirectory;
+    NotDirectory;
+    MoveNew(usize);
+    Replace(Ext2RenameReplacementTarget);
+}
+
+private fn ext2_rename_prepare(slot: borrow Ext2Slot[0], mount: Ext2Mount,
         old_parent: usize, old_name: borrow []const u8,
-                  new_parent: usize, new_name: borrow []const u8)
-        -> Ext2RenameResult !{unsafe} {
+        new_parent: usize, new_name: borrow []const u8,
+        expected_inode: usize) -> Ext2RenamePreparation !{unsafe} {
     if (old_name.len == 0 || new_name.len == 0 ||
         ext2_name_is_dot_entry(old_name) || ext2_name_is_dot_entry(new_name)) {
-        return Ext2RenameResult::Invalid;
+        return Ext2RenamePreparation::Invalid;
     }
     let mut inode_number: usize = 0;
     match ext2_lookup_directory_with(slot, mount, old_parent, old_name) {
-        Ext2LookupResult::Invalid => { return Ext2RenameResult::Invalid; }
-        Ext2LookupResult::NotFound => { return Ext2RenameResult::NotFound; }
+        Ext2LookupResult::Invalid => { return Ext2RenamePreparation::Invalid; }
+        Ext2LookupResult::NotFound => { return Ext2RenamePreparation::NotFound; }
         Ext2LookupResult::Found(found) => { inode_number = found; }
     }
     let mut source_is_directory: bool = false;
     match ext2_read_inode(slot, mount, inode_number) {
-        Ext2InodeResult::Invalid => { return Ext2RenameResult::Invalid; }
+        Ext2InodeResult::Invalid => { return Ext2RenamePreparation::Invalid; }
         Ext2InodeResult::Inode(source) => {
             source_is_directory = (source.mode & 0xF000) == 0x4000;
         }
     }
     if (source_is_directory && old_parent != new_parent) {
-        return Ext2RenameResult::Unsupported;
+        return Ext2RenamePreparation::Unsupported;
     }
     match ext2_lookup_directory_with(slot, mount, new_parent, new_name) {
-        Ext2LookupResult::Invalid => { return Ext2RenameResult::Invalid; }
-        Ext2LookupResult::NotFound => { }
+        Ext2LookupResult::Invalid => { return Ext2RenamePreparation::Invalid; }
+        Ext2LookupResult::NotFound => {
+            if (expected_inode != 0) { return Ext2RenamePreparation::Invalid; }
+        }
         Ext2LookupResult::Found(target) => {
-            if (target == inode_number) { return Ext2RenameResult::Renamed; }
+            if (expected_inode != 0 && expected_inode != target) {
+                return Ext2RenamePreparation::Invalid;
+            }
+            if (target == inode_number) { return Ext2RenamePreparation::Renamed; }
             if ((ext2_inode_mode_with(slot, mount,
                     target) & 0xF000) == 0x4000) {
                 if (source_is_directory) {
-                    return Ext2RenameResult::Unsupported;
+                    return Ext2RenamePreparation::Unsupported;
                 }
-                return Ext2RenameResult::IsDirectory;
+                return Ext2RenamePreparation::IsDirectory;
             }
-            if (source_is_directory) { return Ext2RenameResult::NotDirectory; }
-            return ext2_rename_over(guard, slot, mount, old_parent, old_name,
-                                    new_parent, new_name, inode_number,
-                                    target);
+            if (source_is_directory) { return Ext2RenamePreparation::NotDirectory; }
+            let Ext2RenameReplacement::Ready(replacement) =
+                ext2_rename_replacement_prepare(slot, mount, target) else {
+                Ext2RenameReplacement::Invalid => { return Ext2RenamePreparation::Invalid; }
+                Ext2RenameReplacement::Unsupported => { return Ext2RenamePreparation::Unsupported; }
+            };
+            let mut move: Ext2RenameReplacementTarget = { inode_number, replacement };
+            return Ext2RenamePreparation::Replace(move);
         }
     }
-    return ext2_rename_new(guard, slot, mount, old_parent, old_name, new_parent,
-                           new_name, inode_number);
+    return Ext2RenamePreparation::MoveNew(inode_number);
+}
+
+fn ext2_rename_preflight(namespace: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        slot: borrow Ext2Slot[0], mount: Ext2Mount, old_parent: usize, old_name: borrow []const u8,
+        new_parent: usize, new_name: borrow []const u8) -> Ext2RenamePreparation !{unsafe} {
+    return ext2_rename_prepare(slot, mount, old_parent, old_name, new_parent, new_name, 0);
+}
+
+inline fn ext2_rename_target_retirement(move: Ext2RenameReplacementTarget) -> usize {
+    return ext2_unlink_target_retirement(move.target);
+}
+
+fn ext2_rename_apply_new(namespace: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        slot: borrow Ext2Slot[0], mount: Ext2Mount, old_parent: usize, old_name: borrow []const u8,
+        new_parent: usize, new_name: borrow []const u8, source: usize) -> Ext2RenameResult !{unsafe} {
+    return ext2_rename_new(namespace, slot, mount, old_parent, old_name, new_parent, new_name, source);
+}
+
+fn ext2_rename_apply_linked(namespace: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        slot: borrow Ext2Slot[0], mount: Ext2Mount, old_parent: usize, old_name: borrow []const u8,
+        new_parent: usize, new_name: borrow []const u8,
+        move: Ext2RenameReplacementTarget) -> Ext2RenameResult !{unsafe} {
+    if (move.target.file.links <= 1) { return Ext2RenameResult::Invalid; }
+    let mut retention: Ext2NameRetention = { 0, false };
+    return ext2_rename_over(namespace, slot, mount, old_parent, old_name,
+        new_parent, new_name, move.source_inode, move.target, &retention);
+}
+
+fn ext2_rename_apply_prepared(namespace: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        slot: borrow Ext2Slot[0], mount: Ext2Mount, old_parent: usize, old_name: borrow []const u8,
+        new_parent: usize, new_name: borrow []const u8,
+        move: Ext2RenameReplacementTarget, retained_inode: usize @ inode)
+        -> Ext2RetainedRenameResult[inode] !{unsafe} {
+    if (retained_inode != move.target.inode) { return Ext2RetainedRenameResult::Invalid; }
+    let mut retention: Ext2NameRetention = { retained_inode, false };
+    match ext2_rename_over(namespace, slot, mount, old_parent, old_name,
+            new_parent, new_name, move.source_inode, move.target, &retention) {
+        Ext2RenameResult::Invalid => { return Ext2RetainedRenameResult::Invalid; }
+        Ext2RenameResult::NotFound => { return Ext2RetainedRenameResult::NotFound; }
+        Ext2RenameResult::IsDirectory => { return Ext2RetainedRenameResult::IsDirectory; }
+        Ext2RenameResult::NotDirectory => { return Ext2RetainedRenameResult::NotDirectory; }
+        Ext2RenameResult::Unsupported => { return Ext2RetainedRenameResult::Unsupported; }
+        Ext2RenameResult::NoSpace => { return Ext2RetainedRenameResult::NoSpace; }
+        Ext2RenameResult::Renamed => {
+            if (retention.retained) {
+                return Ext2RetainedRenameResult::Retained(view Ext2LastNameRemoved[inode]);
+            }
+            return Ext2RetainedRenameResult::Renamed;
+        }
+    }
+}
+
+private inline fn ext2_rename_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+        old_parent: usize, old_name: borrow []const u8,
+        new_parent: usize, new_name: borrow []const u8, retention: &mut Ext2NameRetention)
+        -> Ext2RenameResult !{unsafe} {
+    match ext2_rename_prepare(slot, mount, old_parent, old_name,
+            new_parent, new_name, retention.expected_inode) {
+        Ext2RenamePreparation::Invalid => { return Ext2RenameResult::Invalid; }
+        Ext2RenamePreparation::NotFound => { return Ext2RenameResult::NotFound; }
+        Ext2RenamePreparation::Unsupported => { return Ext2RenameResult::Unsupported; }
+        Ext2RenamePreparation::Renamed => { return Ext2RenameResult::Renamed; }
+        Ext2RenamePreparation::IsDirectory => { return Ext2RenameResult::IsDirectory; }
+        Ext2RenamePreparation::NotDirectory => { return Ext2RenameResult::NotDirectory; }
+        Ext2RenamePreparation::MoveNew(inode_number) => {
+            return ext2_rename_new(guard, slot, mount, old_parent, old_name,
+                new_parent, new_name, inode_number);
+        }
+        Ext2RenamePreparation::Replace(move) => {
+            return ext2_rename_over(guard, slot, mount, old_parent, old_name,
+                new_parent, new_name, move.source_inode, move.target, retention);
+        }
+    }
 }
 
 // GitHub issue #1120: rename to a name that does not exist. The new entry

@@ -5,6 +5,7 @@ use "kernel/mm/user_memory.tkb";
 use "kernel/arch/arm64/kernel/user_entry_extern.tkb";
 use "kernel/arch/arm64/kernel/frame_ref.tkb";
 use "kernel/fs/ext2/ext2.tkb";
+use "kernel/kernel/ext2_inode_cache.tkb";
 use "kernel/fs/ext2/ext2_syscall.tkb";
 use "kernel/fs/procfs.tkb";
 use "kernel/drivers/serial/uart_rx_ring.tkb";
@@ -406,7 +407,8 @@ struct SyscallExt2Reader {
     private reading: bool;
 }
 
-private fn syscall_ext2_reader_mark(reader: &mut SyscallExt2Reader) {
+private fn syscall_ext2_reader_mark(reader: &mut SyscallExt2Reader)
+        !{changes_witness_CloseExt2ReaderReleased} {
     reader.reading = true;
 }
 
@@ -2449,6 +2451,8 @@ private fn syscall_copy_path_name(
     return SyscallPathResult::Name(span);
 }
 
+struct SyscallPathSnapshot { bytes: [u8; 256]; }
+
 // The caller owns the array on its private kernel stack across any wait.
 private fn syscall_path_snapshot_capture(
         current: borrow ProcessCurrent[current_process, ProcessState::Running],
@@ -2912,6 +2916,26 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
     return SyscallAction::Resume(0);
 }
 
+must_use variant SyscallSeekOffset { Invalid; Position(usize); }
+
+private inline fn syscall_seek_offset(base: usize, offset: usize) -> SyscallSeekOffset {
+    let limit: usize = 0x7FFFFFFFFFFFFFFF;
+    let mut position: usize = 0;
+    if (offset > limit) {
+        // A negative offset, as two's complement: its magnitude.
+        let back: usize = (~offset) + 1;
+        if (back > base) { return SyscallSeekOffset::Invalid; }
+        position = base - back;
+    } else {
+        match checked_add_usize(base, offset) {
+            CheckedUsize::Overflow => { return SyscallSeekOffset::Invalid; }
+            CheckedUsize::Value(value) => { position = value; }
+        }
+        if (position > limit) { return SyscallSeekOffset::Invalid; }
+    }
+    return SyscallSeekOffset::Position(position);
+}
+
 // lseek(fd, offset, whence): an ext2 or procfs file moves its shared offset
 // (SEEK_SET, SEEK_CUR, and SEEK_END from the inode's size); a directory
 // accepts a rewind to 0 only; a pipe, socket or terminal is ESPIPE, as on
@@ -2948,20 +2972,9 @@ fn syscall_lseek(fd: usize, offset: usize, whence: usize) -> SyscallAction !{uns
     } else if (whence != 0) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }
-    let limit: usize = 0x7FFFFFFFFFFFFFFF;
-    let mut position: usize = 0;
-    if (offset > limit) {
-        // A negative offset, as two's complement: its magnitude.
-        let back: usize = (~offset) + 1;
-        if (back > base) { return SyscallAction::Resume(LINUX_EINVAL); }
-        position = base - back;
-    } else {
-        match checked_add_usize(base, offset) {
-            CheckedUsize::Overflow => { return SyscallAction::Resume(LINUX_EINVAL); }
-            CheckedUsize::Value(value) => { position = value; }
-        }
-        if (position > limit) { return SyscallAction::Resume(LINUX_EINVAL); }
-    }
+    let SyscallSeekOffset::Position(position) = syscall_seek_offset(base, offset) else {
+        SyscallSeekOffset::Invalid => { return SyscallAction::Resume(LINUX_EINVAL); }
+    };
     if (kernel_syscall_file_set_offset(fd, position) == false) {
         return SyscallAction::Resume(LINUX_EBADF);
     }
@@ -3341,6 +3354,59 @@ private fn syscall_tcp_copy_buffer(
     return SyscallIoResult::Transferred(count);
 }
 
+must_use variant SyscallExt2ReadChunkResult { Errno(usize); Transferred(usize); }
+
+private fn syscall_ext2_read_chunk(slot: borrow SyscallSlot[0],
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        mount: Ext2Mount, inode: usize, position: usize, address: usize,
+        copied: usize, chunk_limit: usize) -> SyscallExt2ReadChunkResult !{unsafe} {
+    let staging_buffer = syscall_scratch[slot.index].file_buffer as []u8;
+    if (chunk_limit > staging_buffer.len) {
+        return SyscallExt2ReadChunkResult::Errno(LINUX_EINVAL);
+    }
+    let staging = staging_buffer[0..<chunk_limit];
+    match ext2_read_file_chunk(
+            mount, inode, position,
+            staging) {
+        Ext2ReadResult::Invalid => {
+
+            return SyscallExt2ReadChunkResult::Errno(LINUX_EINVAL);
+        }
+        Ext2ReadResult::Read(chunk) => {
+            if (chunk == 0) { return SyscallExt2ReadChunkResult::Transferred(0); }
+            let target_address: usize =
+                match checked_add_usize(address, copied) {
+                    CheckedUsize::Overflow => {
+
+                        return SyscallExt2ReadChunkResult::Errno(LINUX_EFAULT);
+                    }
+                    CheckedUsize::Value(value) => { value }
+                };
+            match user_range_check_write(current_authority, target_address, chunk) {
+                UserWriteRangeResult::Fault => {
+
+                    return SyscallExt2ReadChunkResult::Errno(LINUX_EFAULT);
+                }
+                UserWriteRangeResult::Ok(range) => {
+                    match copy_to_user_span(
+                            current_authority, range,
+                            syscall_scratch[slot.index].file_buffer as []u8,
+                            0, chunk) {
+                        UserWriteResult::Fault => {
+                            // The file offset has not advanced past
+                            // this chunk; report the delivered prefix.
+
+                            return SyscallExt2ReadChunkResult::Errno(LINUX_EFAULT);
+                        }
+                        UserWriteResult::Written => {}
+                    }
+                }
+            }
+            return SyscallExt2ReadChunkResult::Transferred(chunk);
+        }
+    }
+}
+
 fn syscall_read_segment(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], fd: usize, address: usize, requested: usize)
         -> SyscallIoResult !{unsafe} {
     let slot: SyscallSlot[0] = syscall_slot_acquire();
@@ -3602,55 +3668,12 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
             if (chunk_limit > KERNEL_BLOCK_SIZE) {
                 chunk_limit = KERNEL_BLOCK_SIZE;
             }
-            let staging_buffer = syscall_scratch[slot.index].file_buffer as []u8;
-            if (chunk_limit > staging_buffer.len) {
-                return SyscallIoResult::Errno(LINUX_EINVAL);
-            }
-            let staging = staging_buffer[0..<chunk_limit];
-            match ext2_read_file_chunk(
-                    mount, kernel_syscall_file_inode(fd),
-                    kernel_syscall_file_offset(fd),
-                    staging) {
-                Ext2ReadResult::Invalid => {
-                    if (copied != 0) { return SyscallIoResult::Transferred(copied); }
-                    return SyscallIoResult::Errno(LINUX_EINVAL);
-                }
-                Ext2ReadResult::Read(chunk) => {
+            let result = syscall_ext2_read_chunk(slot, current_authority, mount,
+                kernel_syscall_file_inode(fd), kernel_syscall_file_offset(fd),
+                address, copied, chunk_limit);
+            match result {
+                SyscallExt2ReadChunkResult::Transferred(chunk) => {
                     if (chunk == 0) { return SyscallIoResult::Transferred(copied); }
-                    let target_address: usize =
-                        match checked_add_usize(address, copied) {
-                            CheckedUsize::Overflow => {
-                                if (copied != 0) {
-                                    return SyscallIoResult::Transferred(copied);
-                                }
-                                return SyscallIoResult::Errno(LINUX_EFAULT);
-                            }
-                            CheckedUsize::Value(value) => { value }
-                        };
-                    match user_range_check_write(current_authority, target_address, chunk) {
-                        UserWriteRangeResult::Fault => {
-                            if (copied != 0) {
-                                return SyscallIoResult::Transferred(copied);
-                            }
-                            return SyscallIoResult::Errno(LINUX_EFAULT);
-                        }
-                        UserWriteRangeResult::Ok(range) => {
-                            match copy_to_user_span(
-                                    current_authority, range,
-                                    syscall_scratch[slot.index].file_buffer as []u8,
-                                    0, chunk) {
-                                UserWriteResult::Fault => {
-                                    // The file offset has not advanced past
-                                    // this chunk; report the delivered prefix.
-                                    if (copied != 0) {
-                                        return SyscallIoResult::Transferred(copied);
-                                    }
-                                    return SyscallIoResult::Errno(LINUX_EFAULT);
-                                }
-                                UserWriteResult::Written => {}
-                            }
-                        }
-                    }
                     if (kernel_syscall_file_set_offset(
                             fd, kernel_syscall_file_offset(fd) + chunk) ==
                             false) {
@@ -3660,6 +3683,10 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
                         return SyscallIoResult::Errno(LINUX_EBADF);
                     }
                     copied = copied + chunk;
+                }
+                SyscallExt2ReadChunkResult::Errno(errno) => {
+                    if (copied != 0) { return SyscallIoResult::Transferred(copied); }
+                    return SyscallIoResult::Errno(errno);
                 }
             }
         }
@@ -5232,11 +5259,11 @@ private fn syscall_ext2_write_locked(current_authority: borrow ProcessCurrent[cu
     return answer;
 }
 
-private fn syscall_ext2_write_locked_with(slot: borrow SyscallSlot[0],
-        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+private fn syscall_ext2_write_chunk_at(slot: borrow SyscallSlot[0],
+        current: borrow ProcessCurrent[current_process, ProcessState::Running],
         mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
-        fd: usize, source: usize, chunk: usize) -> usize !{unsafe} {
-    match user_range_check_read(current_authority, source, chunk) {
+        inode: usize, offset: usize, source: usize, chunk: usize) -> usize !{unsafe} {
+    match user_range_check_read(current, source, chunk) {
         UserReadRangeResult::Fault => { return LINUX_EFAULT; }
         UserReadRangeResult::Ok(range) => {
             if (copy_from_user_span(
@@ -5252,10 +5279,17 @@ private fn syscall_ext2_write_locked_with(slot: borrow SyscallSlot[0],
         return LINUX_EINVAL;
     }
     let content = content_buffer[0..<chunk];
+    return ext2_syscall_write_at(mount, guard, inode, offset, content);
+}
+
+private fn syscall_ext2_write_locked_with(slot: borrow SyscallSlot[0],
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        fd: usize, source: usize, chunk: usize) -> usize !{unsafe} {
     let offset: usize = kernel_syscall_file_offset(fd);
     let inode: usize = kernel_syscall_file_inode(fd);
-    let mut answer: usize =
-        ext2_syscall_write_at(mount, guard, inode, offset, content);
+    let mut answer: usize = syscall_ext2_write_chunk_at(slot, current_authority,
+            mount, guard, inode, offset, source, chunk);
     if (answer == 0 &&
         kernel_syscall_file_set_offset(fd, offset + chunk) == false) {
         answer = LINUX_EBADF;
@@ -5360,11 +5394,145 @@ private fn syscall_mkdirat_under_with(slot: borrow SyscallSlot[0],
         ext2_syscall_mkdir(mount, guard, parent.inode, leaf, permissions);
 }
 
-// GitHub issue #597: unlinkat's whole arm, lookup included, under the
-// mutation guard its caller holds. With mutation admitted on a peer, the
-// parent a lookup finds could otherwise be renamed or removed by another
-// core before the mutation it gates -- the atomicity core 0's
-// non-preemptible dispatch used to give for free.
+// The same namespace guard protects validation, admission and commit.
+private fn syscall_ext2_unlink_retaining(
+        mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        parent: usize, leaf: borrow []u8) -> usize !{unsafe} {
+    let slot = ext2_name_slot_take(guard);
+    let Ext2UnlinkPreparation::Ready(target) =
+        ext2_unlink_preflight(guard, slot, mount, parent, leaf) else {
+        Ext2UnlinkPreparation::Invalid => {
+            ext2_name_slot_give(slot);
+            return LINUX_EIO;
+        }
+        Ext2UnlinkPreparation::NotFound => {
+            ext2_name_slot_give(slot);
+            return LINUX_ENOENT;
+        }
+        Ext2UnlinkPreparation::IsDirectory => {
+            ext2_name_slot_give(slot);
+            return LINUX_EISDIR;
+        }
+        Ext2UnlinkPreparation::Unsupported => {
+            ext2_name_slot_give(slot);
+            return LINUX_EPERM;
+        }
+    };
+    let inode: usize = ext2_unlink_target_retirement(target);
+    if (inode == 0) {
+        let outcome = ext2_unlink_apply_linked(guard, slot, mount, parent, leaf, target);
+        ext2_name_slot_give(slot);
+        return ext2_syscall_unlink_errno(outcome);
+    }
+    let Ext2InodePathOperationResult::Held(operation) =
+        ext2_inode_path_operation_begin(guard, inode) else {
+        Ext2InodePathOperationResult::NoMemory => {
+            ext2_name_slot_give(slot);
+            return LINUX_ENOMEM;
+        }
+        Ext2InodePathOperationResult::GenerationExhausted => {
+            ext2_name_slot_give(slot);
+            return LINUX_ENOMEM;
+        }
+        Ext2InodePathOperationResult::RefExhausted => {
+            ext2_name_slot_give(slot);
+            return LINUX_EAGAIN;
+        }
+        Ext2InodePathOperationResult::StaleLink => {
+            ext2_name_slot_give(slot);
+            return LINUX_EIO;
+        }
+    };
+    let answer: usize = match trial_ext2_unlink_reserving_retirement(
+            guard, mount, operation, slot, parent, leaf, target, inode) {
+        TrialExt2RetainedUnlink::Denied => { LINUX_EAGAIN }
+        TrialExt2RetainedUnlink::Unlinked => { 0 }
+        TrialExt2RetainedUnlink::Invalid => { LINUX_EIO }
+        TrialExt2RetainedUnlink::NotFound => { LINUX_ENOENT }
+        TrialExt2RetainedUnlink::IsDirectory => { LINUX_EISDIR }
+        TrialExt2RetainedUnlink::Unsupported => { LINUX_EPERM }
+    };
+    return answer;
+}
+
+private fn syscall_ext2_rename_retaining(
+        mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        old_directory: usize, old_name: borrow []u8,
+        new_parent: usize, new_name: borrow []u8) -> usize !{unsafe} {
+    let slot = ext2_name_slot_take(guard);
+    let Ext2RenamePreparation::Replace(move) =
+        ext2_rename_preflight(guard, slot, mount, old_directory, old_name, new_parent, new_name) else {
+        Ext2RenamePreparation::Invalid => {
+            ext2_name_slot_give(slot);
+            return LINUX_EIO;
+        }
+        Ext2RenamePreparation::NotFound => {
+            ext2_name_slot_give(slot);
+            return LINUX_ENOENT;
+        }
+        Ext2RenamePreparation::Unsupported => {
+            ext2_name_slot_give(slot);
+            return LINUX_EPERM;
+        }
+        Ext2RenamePreparation::Renamed => {
+            ext2_name_slot_give(slot);
+            return 0;
+        }
+        Ext2RenamePreparation::IsDirectory => {
+            ext2_name_slot_give(slot);
+            return LINUX_EISDIR;
+        }
+        Ext2RenamePreparation::NotDirectory => {
+            ext2_name_slot_give(slot);
+            return LINUX_ENOTDIR;
+        }
+        Ext2RenamePreparation::MoveNew(source) => {
+            let result = ext2_rename_apply_new(guard, slot, mount,
+                old_directory, old_name, new_parent, new_name, source);
+            ext2_name_slot_give(slot);
+            return ext2_syscall_rename_errno(result);
+        }
+    };
+    let inode: usize = ext2_rename_target_retirement(move);
+    if (inode == 0) {
+        let result = ext2_rename_apply_linked(guard, slot, mount,
+            old_directory, old_name, new_parent, new_name, move);
+        ext2_name_slot_give(slot);
+        return ext2_syscall_rename_errno(result);
+    }
+    let Ext2InodePathOperationResult::Held(operation) =
+        ext2_inode_path_operation_begin(guard, inode) else {
+        Ext2InodePathOperationResult::NoMemory => {
+            ext2_name_slot_give(slot);
+            return LINUX_ENOMEM;
+        }
+        Ext2InodePathOperationResult::GenerationExhausted => {
+            ext2_name_slot_give(slot);
+            return LINUX_ENOMEM;
+        }
+        Ext2InodePathOperationResult::RefExhausted => {
+            ext2_name_slot_give(slot);
+            return LINUX_EAGAIN;
+        }
+        Ext2InodePathOperationResult::StaleLink => {
+            ext2_name_slot_give(slot);
+            return LINUX_EIO;
+        }
+    };
+    let answer: usize = match trial_ext2_rename_reserving_retirement(
+            guard, mount, operation, slot, old_directory, old_name, new_parent, new_name, move, inode) {
+        TrialExt2RetainedRename::Denied => { LINUX_EAGAIN }
+        TrialExt2RetainedRename::Renamed => { 0 }
+        TrialExt2RetainedRename::Invalid => { LINUX_EIO }
+        TrialExt2RetainedRename::NotFound => { LINUX_ENOENT }
+        TrialExt2RetainedRename::IsDirectory => { LINUX_EISDIR }
+        TrialExt2RetainedRename::NotDirectory => { LINUX_ENOTDIR }
+        TrialExt2RetainedRename::Unsupported => { LINUX_EPERM }
+        TrialExt2RetainedRename::NoSpace => { LINUX_ENOSPC }
+    };
+    return answer;
+}
+
 private fn syscall_unlinkat_under(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
         x0: usize, x1: usize, x2: usize) -> usize !{unsafe} {
     let slot: SyscallSlot[0] = syscall_slot_acquire();
@@ -5404,8 +5572,7 @@ private fn syscall_unlinkat_under_with(slot: borrow SyscallSlot[0],
     let leaf: []u8 = kernel_syscall_leaf(path_name, parent);
     if (leaf.len == 0) { return LINUX_ENOENT; }
     if (x2 == 0) {
-        return
-            ext2_syscall_unlink(mount, guard, parent.inode, leaf);
+        return syscall_ext2_unlink_retaining(mount, guard, parent.inode, leaf);
     }
     // Linux's own answers: rmdir(".") is EINVAL, rmdir("..") ENOTEMPTY.
     if (kernel_syscall_leaf_is_dot(leaf)) {
@@ -5495,9 +5662,8 @@ private fn syscall_renameat_under_with(slot: borrow SyscallSlot[0],
         kernel_syscall_leaf_is_dot_dot(new_leaf)) {
         return LINUX_EBUSY;
     }
-    return
-        ext2_syscall_rename(mount, guard, old_directory, old_name,
-                                   new_parent.inode, new_leaf);
+    return syscall_ext2_rename_retaining(mount, guard, old_directory, old_name,
+                                          new_parent.inode, new_leaf);
 }
 
 // GitHub issue #598: bind's arm, run while its caller holds the
@@ -6957,7 +7123,7 @@ fn el0_fault_signal(esr: usize) -> usize {
 // Linux forces it (force_sig_fault), and running a handler is #946's.
 // The pair is kernel_syscall_dispatch's, for the same action table; with no
 // process running here, or for PID 1 (below), it is (0, 0), the fail-stop.
-fn kernel_el0_fault_dispatch(esr: usize, fault_address: usize)
+fn kernel_el0_fault_dispatch(esr: usize, fault_address: usize, frame_sp: usize)
         -> (usize, usize) !{unsafe} {
     kernel_activity_set(KernelActivity::Syscall);
     let ProcessRunningHere::Running(current_authority) = process_running_here() else {
@@ -6974,10 +7140,13 @@ fn kernel_el0_fault_dispatch(esr: usize, fault_address: usize)
         process_current_end(current_authority);
         return (0, 0);
     }
-    let (action_code, action_value) = syscall_action_encode(
-        kernel_syscall_exit_current_process(current_authority,
-                                            process_end_signaled(signal)), SyscallCompletion::None);
-    return (action_code, action_value);
+    match frame_ref_from_entry(frame_sp, kernel_process_entry_generation()) {
+        LeveledFrame::El0(frame) => {
+            signal_return_exit(current_authority, frame, process_end_signaled(signal));
+        }
+        LeveledFrame::El1(_) => { process_current_end(current_authority); }
+    }
+    return (0, 0);
 }
 
 // GitHub issue #1080: execve succeeded and is past its point of no return.
@@ -7150,6 +7319,19 @@ private fn syscall_openat_inode(mount: Ext2Mount, inode_number: usize,
                     UnifiedOpenResult::Ok => {
                         return SyscallAction::Resume(fd);
                     }
+                }
+            }
+            if ((inode_mode & 0xF000) == 0x8000) {
+                match unified_ext2_file_open(kernel_syscall_process_key(), fd,
+                        inode_number, access_mode != 1, access_mode != 0) {
+                    UnifiedExt2OpenResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
+                    UnifiedExt2OpenResult::NoMemory => { return SyscallAction::Resume(LINUX_ENOMEM); }
+                    UnifiedExt2OpenResult::Full => {
+                        kernel_boot_log_resource_exhausted(
+                            "shared object pool" as *u8, unified_object_max_files());
+                        return SyscallAction::Resume(LINUX_ENFILE);
+                    }
+                    UnifiedExt2OpenResult::Ok => { return SyscallAction::Resume(fd); }
                 }
             }
             match unified_file_open(
@@ -7326,6 +7508,303 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
     }
 }
 
+// The first rank-20 observation only reserves the incarnation. Release it
+// before rank 19, then re-resolve the same kernel-owned path at rank 20.
+private fn syscall_ext2_truncate_snapshot(
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, mount: Ext2Mount,
+        path: borrow &SyscallPathSnapshot, span: SyscallPathSpan, length: usize)
+        -> usize !{unsafe, may_block, requires_irq_unmasked} {
+    while (true) {
+        let Ext2MkdirMutationTake::Acquired(first) =
+                ext2_mkdir_mutation_take(frame, original) else {
+            Ext2MkdirMutationTake::Refused => { return LINUX_EIO; }
+        };
+        let Ext2LookupResult::Found(observed) =
+                ext2_lookup_path_from(mount, 2, path.bytes[span.start..<span.limit]) else {
+            Ext2LookupResult::Invalid => {
+                kernel_ext2_mutation_give(first);
+                return LINUX_EINVAL;
+            }
+            Ext2LookupResult::NotFound => {
+                kernel_ext2_mutation_give(first);
+                return LINUX_ENOENT;
+            }
+        };
+        let planned = ext2_inode_path_operation_begin(first, observed);
+        kernel_ext2_mutation_give(first);
+        let Ext2InodePathOperationResult::Held(operation) = planned else {
+            Ext2InodePathOperationResult::NoMemory => { return LINUX_ENOMEM; }
+            Ext2InodePathOperationResult::GenerationExhausted => { return LINUX_ENFILE; }
+            Ext2InodePathOperationResult::RefExhausted => { return LINUX_ENFILE; }
+            Ext2InodePathOperationResult::StaleLink => { return LINUX_EIO; }
+        };
+        let Ext2InodeGuardTake::Acquired(inode) =
+                syscall_ext2_inode_take(frame, original, operation) else {
+            Ext2InodeGuardTake::Refused => {
+                ext2_inode_operation_end(operation);
+                return LINUX_EIO;
+            }
+        };
+        let Ext2MkdirMutationTake::Acquired(second) =
+                syscall_ext2_mutation_take_with_inode(frame, original, inode) else {
+            Ext2MkdirMutationTake::Refused => {
+                let mut wake: Ext2WaitKey = ext2_inode_operation_give(operation, inode);
+                kernel_process_ext2_keyed_wake(wake);
+                ext2_inode_operation_end(operation);
+                return LINUX_EIO;
+            }
+        };
+        let inode_number: usize = ext2_inode_operation_number(operation);
+        let same: bool = syscall_ext2_root_path_matches(
+            second, mount, path.bytes[span.start..<span.limit], inode_number);
+        let mut answer: usize = 0;
+        if (same) {
+            answer = syscall_ext2_truncate_inode(second, mount, inode_number, length);
+        }
+        kernel_ext2_mutation_give(second);
+        let mut wake: Ext2WaitKey = ext2_inode_operation_give(operation, inode);
+        kernel_process_ext2_keyed_wake(wake);
+        ext2_inode_operation_end(operation);
+        if (same) { return answer; }
+    }
+    return LINUX_EIO;
+}
+
+private fn syscall_truncate_parked(entry: sink FrameRef[frame_process, ExceptionLevel::El0],
+        current_authority: sink ProcessCurrent[process, ProcessState::Running],
+        x0: usize, x1: usize) -> SyscallAction
+        !{unsafe, may_block, requires_irq_unmasked} {
+    let mount: Ext2Mount = match syscall_filesystem_lookup() {
+        SyscallFilesystemReady::Unconfigured => {
+            return syscall_finish_current(MaybeFrame::Frame(entry),
+                SyscallAction::Resume(LINUX_EBADF), current_authority);
+        }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    let mut path: SyscallPathSnapshot;
+    let span: SyscallPathSpan = match
+        syscall_path_snapshot_capture(current_authority, x0, path.bytes[0..<256]) {
+        SyscallPathResult::Fault => {
+            return syscall_finish_current(MaybeFrame::Frame(entry),
+                SyscallAction::Resume(LINUX_EFAULT), current_authority);
+        }
+        SyscallPathResult::Invalid => {
+            return syscall_finish_current(MaybeFrame::Frame(entry),
+                SyscallAction::Resume(LINUX_ENOENT), current_authority);
+        }
+        SyscallPathResult::Name(name) => { name }
+    };
+    let mut original: ProcessWaitIdentity =
+        kernel_process_ext2_wait_begin(current_authority);
+    let answer: usize =
+        syscall_ext2_truncate_snapshot(entry, original, mount, &path, span, x1);
+    match kernel_process_ext2_wait_complete(original) {
+        ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
+        ProcessRunningHere::Running(resumed) => {
+            return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(answer), resumed);
+        }
+    }
+}
+
+private fn syscall_ext2_root_path_matches(
+        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount,
+        path: borrow []const u8, inode: usize) -> bool !{unsafe} {
+    match ext2_lookup_path_from(mount, 2, path) {
+        Ext2LookupResult::Invalid => { return false; }
+        Ext2LookupResult::NotFound => { return false; }
+        Ext2LookupResult::Found(found) => { return found == inode; }
+    }
+}
+
+must_use variant Ext2InodeGuardTake[records: addr, key: usize] {
+    Refused;
+    Acquired(Ext2InodeGuard[records, key]);
+}
+
+private fn syscall_ext2_inode_take(
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, operation: borrow Ext2InodeOperation[records, key])
+        -> Ext2InodeGuardTake[records, key]
+        !{unsafe, may_block, requires_irq_unmasked, acquires_lock_19_ext2_inode,
+          lock_guard_19_ext2_inode} {
+    let mut wait_key: Ext2WaitKey = ext2_inode_operation_wait_key(operation);
+    while (kernel_process_ext2_keyed_wait_prepare(original, wait_key)) {
+        match ext2_inode_operation_try_take(operation) {
+            Ext2InodeAcquire::Busy => {}
+            Ext2InodeAcquire::Acquired(inode) => {
+                kernel_process_ext2_keyed_wait_clear(original);
+                return Ext2InodeGuardTake::Acquired(inode);
+            }
+        }
+        match kernel_process_ext2_keyed_park(frame, original, false) {
+            ProcessExt2ReaderAdmissionPark::Retry => {}
+            ProcessExt2ReaderAdmissionPark::Cancelled => { return Ext2InodeGuardTake::Refused; }
+            ProcessExt2ReaderAdmissionPark::NoOrdinaryStack => { return Ext2InodeGuardTake::Refused; }
+        }
+    }
+    return Ext2InodeGuardTake::Refused;
+}
+
+must_use variant Ext2PositionGuardTake[records: addr, key: usize] {
+    Refused(Ext2PositionOperation[records, key]);
+    Acquired(Ext2PositionGuard[records, key]);
+}
+
+private fn syscall_ext2_position_take(
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity,
+        initial: sink Ext2PositionOperation[records, key])
+        -> Ext2PositionGuardTake[records, key]
+        !{unsafe, may_block, requires_irq_unmasked, acquires_lock_18_ext2_position} {
+    let mut operation: Ext2PositionOperation[records, key] = initial;
+    let mut wait_key: Ext2WaitKey = ext2_position_wait_key(operation);
+    while (kernel_process_ext2_keyed_wait_prepare(original, wait_key)) {
+        match ext2_position_try_take(operation) {
+            Ext2PositionAcquire::Busy(retry) => { operation = retry; }
+            Ext2PositionAcquire::Acquired(position) => {
+                kernel_process_ext2_keyed_wait_clear(original);
+                return Ext2PositionGuardTake::Acquired(position);
+            }
+        }
+        match kernel_process_ext2_keyed_park(frame, original, false) {
+            ProcessExt2ReaderAdmissionPark::Retry => {}
+            ProcessExt2ReaderAdmissionPark::Cancelled => {
+                return Ext2PositionGuardTake::Refused(operation);
+            }
+            ProcessExt2ReaderAdmissionPark::NoOrdinaryStack => {
+                return Ext2PositionGuardTake::Refused(operation);
+            }
+        }
+    }
+    return Ext2PositionGuardTake::Refused(operation);
+}
+
+// Notify only after the guard has released the position mutex.
+private inline fn syscall_ext2_position_give(
+        guard: sink Ext2PositionGuard[records, key])
+        -> Ext2PositionOperation[records, key] !{unsafe} {
+    let operation = ext2_position_give(guard);
+    let mut wait_key: Ext2WaitKey = ext2_position_wait_key(operation);
+    kernel_process_ext2_keyed_wake(wait_key);
+    return operation;
+}
+
+private fn syscall_ext2_mutation_take_with_inode(
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, inode: borrow Ext2InodeGuard[records, key])
+        -> Ext2MkdirMutationTake
+        !{unsafe, may_block, requires_irq_unmasked, acquires_lock_20_ext2_mutation,
+          lock_guard_20_ext2_mutation} {
+    while (true) {
+        match ext2_mutation_try_take() {
+            Ext2DrainAcquire::Busy => {}
+            Ext2DrainAcquire::Held(admission) => {
+                return syscall_ext2_drain_with_inode(frame, original, inode, admission);
+            }
+        }
+        match kernel_process_ext2_guarded_mutation_park(inode, frame, original) {
+            ProcessExt2Park::RetryAcquire => {}
+            ProcessExt2Park::NoOrdinaryStack => { return Ext2MkdirMutationTake::Refused; }
+        }
+    }
+    return Ext2MkdirMutationTake::Refused;
+}
+
+private fn syscall_ext2_drain_with_inode(
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, inode: borrow Ext2InodeGuard[records, key],
+        initial: sink Ext2DrainGuard[&ext2_mutation_lock])
+        -> Ext2MkdirMutationTake !{unsafe, may_block, requires_irq_unmasked, lock_guard_20_ext2_mutation} {
+    let mut admission: Ext2DrainGuard[&ext2_mutation_lock] = initial;
+    while (true) {
+        match ext2_mutation_check_drain(admission) {
+            Ext2DrainCheck::Drained(guard) => { return Ext2MkdirMutationTake::Acquired(guard); }
+            Ext2DrainCheck::ActiveReaders(waiting) => { admission = waiting; }
+        }
+        match kernel_process_ext2_drain_park_with_inode(inode, admission, frame, original) {
+            ProcessExt2Park::RetryAcquire => {}
+            ProcessExt2Park::NoOrdinaryStack => {
+                kernel_ext2_mutation_abort_drain(admission);
+                return Ext2MkdirMutationTake::Refused;
+            }
+        }
+    }
+    kernel_ext2_mutation_abort_drain(admission);
+    return Ext2MkdirMutationTake::Refused;
+}
+
+private fn syscall_ext2_inode_take_under_position(
+        position: borrow Ext2PositionGuard[position_records, position_key],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, operation: borrow Ext2InodeOperation[records, key])
+        -> Ext2InodeGuardTake[records, key]
+        !{unsafe, may_block, requires_irq_unmasked, acquires_lock_19_ext2_inode,
+          lock_guard_19_ext2_inode} {
+    let mut wait_key: Ext2WaitKey = ext2_inode_operation_wait_key(operation);
+    while (kernel_process_ext2_keyed_wait_prepare(original, wait_key)) {
+        match ext2_inode_operation_try_take(operation) {
+            Ext2InodeAcquire::Busy => {}
+            Ext2InodeAcquire::Acquired(inode) => {
+                kernel_process_ext2_keyed_wait_clear(original);
+                return Ext2InodeGuardTake::Acquired(inode);
+            }
+        }
+        match kernel_process_ext2_keyed_park_with_position(position, frame, original, false) {
+            ProcessExt2ReaderAdmissionPark::Retry => {}
+            ProcessExt2ReaderAdmissionPark::Cancelled => { return Ext2InodeGuardTake::Refused; }
+            ProcessExt2ReaderAdmissionPark::NoOrdinaryStack => { return Ext2InodeGuardTake::Refused; }
+        }
+    }
+    return Ext2InodeGuardTake::Refused;
+}
+
+private fn syscall_ext2_mutation_take_with_position(
+        position: borrow Ext2PositionGuard[position_records, position_key],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, inode: borrow Ext2InodeGuard[records, key])
+        -> Ext2MkdirMutationTake
+        !{unsafe, may_block, requires_irq_unmasked, acquires_lock_20_ext2_mutation,
+          lock_guard_20_ext2_mutation} {
+    while (true) {
+        match ext2_mutation_try_take() {
+            Ext2DrainAcquire::Busy => {}
+            Ext2DrainAcquire::Held(admission) => {
+                return syscall_ext2_drain_with_position(position, frame, original, inode, admission);
+            }
+        }
+        match kernel_process_ext2_guarded_mutation_park_with_position(position, inode, frame, original) {
+            ProcessExt2Park::RetryAcquire => {}
+            ProcessExt2Park::NoOrdinaryStack => { return Ext2MkdirMutationTake::Refused; }
+        }
+    }
+    return Ext2MkdirMutationTake::Refused;
+}
+
+private fn syscall_ext2_drain_with_position(
+        position: borrow Ext2PositionGuard[position_records, position_key],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, inode: borrow Ext2InodeGuard[records, key],
+        initial: sink Ext2DrainGuard[&ext2_mutation_lock])
+        -> Ext2MkdirMutationTake !{unsafe, may_block, requires_irq_unmasked, lock_guard_20_ext2_mutation} {
+    let mut admission: Ext2DrainGuard[&ext2_mutation_lock] = initial;
+    while (true) {
+        match ext2_mutation_check_drain(admission) {
+            Ext2DrainCheck::Drained(guard) => { return Ext2MkdirMutationTake::Acquired(guard); }
+            Ext2DrainCheck::ActiveReaders(waiting) => { admission = waiting; }
+        }
+        match kernel_process_ext2_drain_park_with_position(position, inode, admission, frame, original) {
+            ProcessExt2Park::RetryAcquire => {}
+            ProcessExt2Park::NoOrdinaryStack => {
+                kernel_ext2_mutation_abort_drain(admission);
+                return Ext2MkdirMutationTake::Refused;
+            }
+        }
+    }
+    kernel_ext2_mutation_abort_drain(admission);
+    return Ext2MkdirMutationTake::Refused;
+}
+
 // GitHub issue #1022: truncate(path, length) and ftruncate(fd, length), to
 // length 0 only, through openat O_TRUNC's walk (#1016) and under the
 // mutation guard their caller holds; any other length is EINVAL, which
@@ -7378,7 +7857,13 @@ private fn syscall_truncate_under_with(slot: borrow SyscallSlot[0],
             Ext2LookupResult::Found(found) => { inode_number = found; }
         }
     }
-    if (x1 != 0) { return LINUX_EINVAL; }
+    return syscall_ext2_truncate_inode(guard, mount, inode_number, x1);
+}
+
+private fn syscall_ext2_truncate_inode(
+        guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount,
+        inode_number: usize, length: usize) -> usize !{unsafe} {
+    if (length != 0) { return LINUX_EINVAL; }
     let mode: usize = ext2_inode_mode(mount, inode_number) & 0xF000;
     if (mode == 0x4000) { return LINUX_EISDIR; }
     if (mode != 0x8000) { return LINUX_EINVAL; }
@@ -7848,6 +8333,660 @@ private fn syscall_ext2_wait_for_reader(
     return SyscallExt2ReaderWait::Refused;
 }
 
+private fn syscall_ext2_wait_for_position_reader(
+        position: borrow Ext2PositionGuard[records, key],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity) -> SyscallExt2ReaderWait
+        !{may_block, requires_irq_unmasked, unsafe} {
+    while (true) {
+        if (kernel_ext2_read_enter()) { return SyscallExt2ReaderWait::Counted; }
+        match kernel_process_ext2_reader_park_with_position(position, frame, original) {
+            ProcessExt2ReaderAdmissionPark::Cancelled => { return SyscallExt2ReaderWait::Cancelled; }
+            ProcessExt2ReaderAdmissionPark::NoOrdinaryStack => { return SyscallExt2ReaderWait::Refused; }
+            ProcessExt2ReaderAdmissionPark::Retry => {}
+        }
+    }
+    return SyscallExt2ReaderWait::Refused;
+}
+
+// Compile-only boundary: it has deliberately no linked implementation.
+// The slow path must eventually take an owned continuation, not a raw slice.
+extern fn trial_close_retirement_wait(
+        entry: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        cleanup: sink Ext2InodeCleanup[scope],
+        current_authority: sink ProcessCurrent[process, ProcessState::Running])
+        -> ProcessCurrent[process, ProcessState::Running] !{may_block, requires_irq_unmasked};
+
+private linear view CloseExt2ReaderReleased[process: usize];
+
+private inline fn syscall_close_release_ext2_reader(
+        reader: &mut SyscallExt2Reader,
+        entry: borrow FrameRef[process, ExceptionLevel::El0])
+        -> CloseExt2ReaderReleased[process] {
+    if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
+    return view CloseExt2ReaderReleased[process];
+}
+
+private inline fn syscall_close_reader_release_end(
+        released: sink CloseExt2ReaderReleased[process]) {}
+
+must_use variant TrialCloseDrain {
+    Busy;
+    Readers(Ext2DrainGuard[&ext2_mutation_lock]);
+    Drained(Ext2MutationGuard[&ext2_mutation_lock]);
+}
+
+private fn syscall_close_retirement_drain(
+        released: borrow CloseExt2ReaderReleased[frame_process],
+        entry: borrow FrameRef[frame_process, ExceptionLevel::El0])
+        -> TrialCloseDrain !{acquires_lock_20_ext2_mutation, lock_guard_20_ext2_mutation} {
+    match ext2_mutation_try_take() {
+        Ext2DrainAcquire::Busy => { return TrialCloseDrain::Busy; }
+        Ext2DrainAcquire::Held(admission) => {
+            match ext2_mutation_check_drain(admission) {
+                Ext2DrainCheck::ActiveReaders(waiting) => {
+                    return TrialCloseDrain::Readers(waiting);
+                }
+                Ext2DrainCheck::Drained(guard) => { return TrialCloseDrain::Drained(guard); }
+            }
+        }
+    }
+}
+
+private fn syscall_finish_plain_close(reader: &mut SyscallExt2Reader,
+        frame: MaybeFrame, current_authority: sink ProcessCurrent[process, ProcessState::Running],
+        result: UnifiedFdResult) -> SyscallAction {
+    match result {
+        UnifiedFdResult::Invalid => {
+            return syscall_finish_ext2_reader(reader, frame, SyscallAction::Resume(LINUX_EBADF),
+                current_authority);
+        }
+        UnifiedFdResult::Ok => {
+            return syscall_finish_ext2_reader(reader, frame, SyscallAction::Resume(0),
+                current_authority);
+        }
+    }
+}
+
+variant SyscallPositionAnswer {
+    Value(usize);
+    TerminalWait;
+}
+
+private inline fn syscall_position_action(answer: SyscallPositionAnswer,
+        current: borrow ProcessCurrent[process, ProcessState::Running]) -> SyscallAction {
+    match answer {
+        SyscallPositionAnswer::Value(value) => { return SyscallAction::Resume(value); }
+        SyscallPositionAnswer::TerminalWait => { return syscall_terminal_write_wait(current); }
+    }
+}
+
+private inline fn syscall_finish_inode_retirement(reader: &mut SyscallExt2Reader,
+        entry: sink FrameRef[frame_process, ExceptionLevel::El0],
+        current_authority: sink ProcessCurrent[process, ProcessState::Running],
+        reserved: sink CloseContinuationReserved[frame_process, storage],
+        storage_area: borrow &mut CloseContinuationStorage @ storage,
+        mount: Ext2Mount, cleanup: sink Ext2InodeCleanup[scope],
+        answer: SyscallPositionAnswer) -> SyscallAction !{unsafe} {
+    match ext2_inode_cleanup_finish(cleanup) {
+        Ext2InodeCleanupFinish::Done => {
+            kernel_process_close_slot_end(reserved);
+            return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                        syscall_position_action(answer, current_authority), current_authority);
+        }
+        Ext2InodeCleanupFinish::Outstanding(pending) => {
+            // Close may itself be an admitted reader. Leave before
+            // the retirement can wait for the reader count to drain.
+            let released = syscall_close_release_ext2_reader(reader, entry);
+            let mut running: ProcessCurrent[process, ProcessState::Running] =
+                current_authority;
+            while (true) {
+                match syscall_close_retirement_drain(released, entry) {
+                    TrialCloseDrain::Busy => {
+                        let parked = trial_process_close_park_busy(
+                            reserved, storage_area, entry, running);
+                        let next = match parked {
+                            TrialClosePark::Retry(ready) => { ready }
+                            TrialClosePark::Resumed(landing) => {
+                                trial_process_close_land(entry, landing)
+                            }
+                        };
+                        running = next;
+                    }
+                    TrialCloseDrain::Readers(waiting) => {
+                        let mut admission: Ext2DrainGuard[&ext2_mutation_lock] = waiting;
+                        while (true) {
+                            let parked = trial_process_close_park_readers(
+                                admission, reserved, storage_area,
+                                entry, running);
+                            let next = match parked {
+                                TrialClosePark::Retry(ready) => { ready }
+                                TrialClosePark::Resumed(landing) => {
+                                    trial_process_close_land_limited(admission, entry, landing)
+                                }
+                            };
+                            running = next;
+                            match ext2_mutation_check_drain(admission) {
+                                Ext2DrainCheck::ActiveReaders(still_waiting) => {
+                                    admission = still_waiting;
+                                }
+                                Ext2DrainCheck::Drained(guard) => {
+                                    ext2_inode_cleanup_drain(guard, mount, pending);
+                                    kernel_ext2_mutation_give(guard);
+                                    kernel_process_close_slot_end(reserved);
+                                    syscall_close_reader_release_end(released);
+                                    return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                        syscall_position_action(answer, running), running);
+                                }
+                            }
+                        }
+                        kernel_ext2_mutation_abort_drain(admission);
+                        kernel_process_close_slot_end(reserved);
+                        syscall_close_reader_release_end(released);
+                        let resumed = trial_close_retirement_wait(entry, pending, running);
+                        return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                        syscall_position_action(answer, resumed), resumed);
+                    }
+                    TrialCloseDrain::Drained(guard) => {
+                        ext2_inode_cleanup_drain(guard, mount, pending);
+                        kernel_ext2_mutation_give(guard);
+                        kernel_process_close_slot_end(reserved);
+                        syscall_close_reader_release_end(released);
+                        return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                        syscall_position_action(answer, running), running);
+                    }
+                }
+            }
+            kernel_process_close_slot_end(reserved);
+            syscall_close_reader_release_end(released);
+            let resumed = trial_close_retirement_wait(entry, pending, running);
+            return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                        syscall_position_action(answer, resumed), resumed);
+        }
+    }
+}
+
+// Keep the compile-only continuation reservation off the common syscall frame.
+private fn syscall_close_plain_with_slot(reader: &mut SyscallExt2Reader,
+        frame: MaybeFrame, fd: usize,
+        current_authority: sink ProcessCurrent[process, ProcessState::Running])
+        -> SyscallAction !{unsafe} {
+    match frame {
+        MaybeFrame::NoFrame => {
+            return syscall_finish_plain_close(reader, MaybeFrame::NoFrame, current_authority,
+                unified_fd_close(kernel_syscall_process_key(), fd));
+        }
+        MaybeFrame::Frame(entry) => {
+            let mut close_context: CloseContinuationStorage align(16);
+            zero_fill(close_context.words as [usize; 24..]);
+            let ProcessCloseSlot::Reserved(reserved) =
+                kernel_process_close_slot_reserve(
+                    current_authority, entry, &close_context) else {
+                ProcessCloseSlot::Refused => {
+                    return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                        SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+                }
+            };
+            let mount: Ext2Mount = match syscall_filesystem_lookup() {
+                SyscallFilesystemReady::Configured(found) => { found }
+                SyscallFilesystemReady::Unconfigured => {
+                    kernel_process_close_slot_end(reserved);
+                    return syscall_finish_plain_close(reader, MaybeFrame::Frame(entry),
+                        current_authority, unified_fd_close(kernel_syscall_process_key(), fd));
+                }
+            };
+            let process_key = kernel_syscall_process_key();
+            let mut cleanup = ext2_inode_cleanup_begin(process_key);
+            let result = unified_fd_close_in(cleanup, process_key, fd);
+            let answer: usize = match result {
+                UnifiedFdResult::Invalid => { LINUX_EBADF }
+                UnifiedFdResult::Ok => { 0 }
+            };
+            return syscall_finish_inode_retirement(reader, entry, current_authority,
+                reserved, &close_context, mount, cleanup, SyscallPositionAnswer::Value(answer));
+        }
+    }
+}
+
+private fn syscall_lseek_position_answer(
+        position: borrow Ext2PositionGuard[records, key],
+        reader: &mut SyscallExt2Reader, entry: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, mount: Ext2Mount, inode: usize,
+        offset: usize, whence: usize) -> usize !{unsafe, may_block, requires_irq_unmasked} {
+    let mut base: usize = 0;
+    if (whence == 1) {
+        base = ext2_position_get(position);
+    } else if (whence == 2) {
+        match syscall_ext2_wait_for_position_reader(position, entry, original) {
+            SyscallExt2ReaderWait::Counted => { syscall_ext2_reader_mark(reader); }
+            SyscallExt2ReaderWait::Cancelled => { return LINUX_EINTR; }
+            SyscallExt2ReaderWait::Bypass => { return LINUX_EIO; }
+            SyscallExt2ReaderWait::Refused => { return LINUX_EAGAIN; }
+        }
+        base = ext2_inode_size(mount, inode);
+    } else if (whence != 0) {
+        return LINUX_EINVAL;
+    }
+    let SyscallSeekOffset::Position(next) = syscall_seek_offset(base, offset) else {
+        SyscallSeekOffset::Invalid => { return LINUX_EINVAL; }
+    };
+    ext2_position_set(position, next);
+    return next;
+}
+
+private fn syscall_read_position(
+        position: borrow Ext2PositionGuard[records, key],
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        mount: Ext2Mount, inode: usize, address: usize, requested: usize) -> usize !{unsafe} {
+    let slot = syscall_slot_acquire();
+    let mut copied: usize = 0;
+    let mut answer: usize = 0;
+    let mut reading: bool = true;
+    while (reading && copied < requested) {
+        let limit: usize = min(requested - copied, KERNEL_BLOCK_SIZE);
+        let offset: usize = ext2_position_get(position);
+        match syscall_ext2_read_chunk(slot, current, mount, inode, offset,
+                                     address, copied, limit) {
+            SyscallExt2ReadChunkResult::Errno(errno) => {
+                if (copied == 0) { answer = errno; }
+                reading = false;
+            }
+            SyscallExt2ReadChunkResult::Transferred(amount) => {
+                if (amount == 0) {
+                    reading = false;
+                } else {
+                    ext2_position_set(position, offset + amount);
+                    copied = copied + amount;
+                    answer = copied;
+                }
+            }
+        }
+    }
+    syscall_slot_release(slot);
+    return answer;
+}
+
+private fn syscall_finish_inode_retirement_without_current(reader: &mut SyscallExt2Reader,
+        reserved: sink CloseContinuationReserved[frame_process, storage], mount: Ext2Mount,
+        cleanup: sink Ext2InodeCleanup[scope]) -> SyscallAction !{unsafe} {
+    kernel_process_close_slot_end(reserved);
+    if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
+    match ext2_inode_cleanup_finish(cleanup) {
+        Ext2InodeCleanupFinish::Done => {}
+        Ext2InodeCleanupFinish::Outstanding(pending) => {
+            let guard = ext2_mutation_take();
+            ext2_inode_cleanup_drain(guard, mount, pending);
+            kernel_ext2_mutation_give(guard);
+        }
+    }
+    return SyscallAction::Unreachable;
+}
+
+enum SyscallPositionIo { Seek; Read; ReadVector; Write; WriteVector; Sendfile; }
+
+private fn syscall_readv_position(
+        position: borrow Ext2PositionGuard[records, key],
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        mount: Ext2Mount, inode: usize, address: usize, count: {0..<IOV_MAX as usize}, readable: bool) -> usize !{unsafe} {
+    let bytes: usize = count * sizeof(Iovec);
+    let UserReadRangeResult::Ok(range) = user_range_check_read(current, address, bytes) else {
+        UserReadRangeResult::Fault => { return LINUX_EFAULT; }
+    };
+    let mut total: usize = 0;
+    for index: usize in 0..<count {
+        let (base_ok, base) = user_read_u64(range, index * sizeof(Iovec) + offsetof(Iovec, iov_base));
+        let (len_ok, len) = user_read_u64(range, index * sizeof(Iovec) + offsetof(Iovec, iov_len));
+        if (base_ok == false || len_ok == false) {
+            if (total == 0) { return LINUX_EFAULT; }
+            return total;
+        }
+        if (len == 0) { continue; }
+        if (readable == false) { return LINUX_EBADF; }
+        let transferred = syscall_read_position(position, current, mount, inode, base as usize, len as usize);
+        if ((transferred as isize) < 0) {
+            if (total == 0) { return transferred; }
+            return total;
+        }
+        match checked_add_usize(total, transferred) {
+            CheckedUsize::Overflow => { return total; }
+            CheckedUsize::Value(next) => { total = next; }
+        }
+        if (transferred < len as usize) { return total; }
+    }
+    return total;
+}
+
+private fn syscall_write_position_chunk(
+        position: borrow Ext2PositionGuard[position_records, position_key],
+        inode_guard: borrow Ext2InodeGuard[inode_records, inode_key],
+        entry: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, mount: Ext2Mount, inode: usize,
+        source: usize, chunk: usize) -> usize !{unsafe} {
+    let Ext2MkdirMutationTake::Acquired(mutation) =
+            syscall_ext2_mutation_take_with_position(position, entry, original, inode_guard) else {
+        Ext2MkdirMutationTake::Refused => { return LINUX_EAGAIN; }
+    };
+    let mut answer: usize = LINUX_EIO;
+    match kernel_process_ext2_wait_complete(original) {
+        ProcessRunningHere::Idle => {}
+        ProcessRunningHere::Running(current) => {
+            let offset: usize = ext2_position_get(position);
+            let slot = syscall_slot_acquire();
+            answer = syscall_ext2_write_chunk_at(slot, current, mount, mutation,
+                inode, offset, source, chunk);
+            syscall_slot_release(slot);
+            if (answer == 0) { ext2_position_set(position, offset + chunk); }
+            process_current_end(current);
+        }
+    }
+    kernel_ext2_mutation_give(mutation);
+    if (answer == LINUX_ENOSPC) {
+        kernel_boot_log_resource_exhausted("ext2 blocks" as *u8, ext2_block_capacity(mount));
+    }
+    return answer;
+}
+
+private fn syscall_write_position_buffer(
+        position: borrow Ext2PositionGuard[position_records, position_key],
+        inode_guard: borrow Ext2InodeGuard[inode_records, inode_key],
+        entry: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, mount: Ext2Mount, inode: usize,
+        address: usize, length: usize) -> usize !{unsafe} {
+    let mut written: usize = 0;
+    let mut error: usize = 0;
+    while (written < length && error == 0) {
+        let chunk: usize = min(length - written, KERNEL_BLOCK_SIZE);
+        match checked_add_usize(address, written) {
+            CheckedUsize::Overflow => { error = LINUX_EFAULT; }
+            CheckedUsize::Value(source) => {
+                error = syscall_write_position_chunk(position, inode_guard, entry,
+                    original, mount, inode, source, chunk);
+            }
+        }
+        if (error == 0) {
+            written = written + chunk;
+            workload_peer_mutation_note(8);
+        }
+    }
+    if (written != 0) { return written; }
+    return error;
+}
+
+
+struct SyscallWriteSpan {
+    address: usize;
+    length: usize;
+}
+
+must_use variant SyscallWriteIovec {
+    Fault;
+    Span(SyscallWriteSpan);
+}
+
+private fn syscall_write_position_iovec(
+        original: ProcessWaitIdentity, address: usize, bytes: usize, index: usize)
+        -> SyscallWriteIovec !{unsafe} {
+    match kernel_process_ext2_wait_complete(original) {
+        ProcessRunningHere::Idle => { return SyscallWriteIovec::Fault; }
+        ProcessRunningHere::Running(current) => {
+            match user_range_check_read(current, address, bytes) {
+                UserReadRangeResult::Fault => {
+                    process_current_end(current);
+                    return SyscallWriteIovec::Fault;
+                }
+                UserReadRangeResult::Ok(range) => {
+                    let (base_ok, base) = user_read_u64(
+                        range, index * sizeof(Iovec) + offsetof(Iovec, iov_base));
+                    let (len_ok, len) = user_read_u64(
+                        range, index * sizeof(Iovec) + offsetof(Iovec, iov_len));
+                    process_current_end(current);
+                    if (base_ok == false || len_ok == false) { return SyscallWriteIovec::Fault; }
+                    let mut span: SyscallWriteSpan;
+                    span.address = base as usize;
+                    span.length = len as usize;
+                    return SyscallWriteIovec::Span(span);
+                }
+            }
+        }
+    }
+}
+
+private fn syscall_writev_position_buffers(
+        position: borrow Ext2PositionGuard[position_records, position_key],
+        inode_guard: borrow Ext2InodeGuard[inode_records, inode_key],
+        entry: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, mount: Ext2Mount, inode: usize,
+        address: usize, count: {0..<IOV_MAX as usize}, writable: bool) -> usize !{unsafe} {
+    let mut total: usize = 0;
+    for index: usize in 0..<count {
+        let SyscallWriteIovec::Span(span) =
+                syscall_write_position_iovec(original, address, count * sizeof(Iovec), index) else {
+            SyscallWriteIovec::Fault => {
+                if (total == 0) { return LINUX_EFAULT; }
+                return total;
+            }
+        };
+        if (span.length == 0) { continue; }
+        if (writable == false) { return LINUX_EBADF; }
+        let n = syscall_write_position_buffer(position, inode_guard, entry, original,
+            mount, inode, span.address, span.length);
+        if ((n as isize) < 0) {
+            if (total == 0) { return n; }
+            return total;
+        }
+        match checked_add_usize(total, n) {
+            CheckedUsize::Overflow => { return total; }
+            CheckedUsize::Value(next) => { total = next; }
+        }
+        if (n < span.length) { return total; }
+    }
+    return total;
+}
+
+private fn syscall_write_position(
+        position: borrow Ext2PositionGuard[records, key],
+        entry: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, mount: Ext2Mount,
+        reference: RegionHeld(Ext2InodeLifetime), address: usize, length: usize,
+        cleanup: borrow mut Ext2InodeCleanup[scope], vector: bool, writable: bool) -> usize !{unsafe} {
+    let Ext2InodeOperationResult::Held(operation) = ext2_inode_operation_begin(reference) else {
+        Ext2InodeOperationResult::Stale => { return LINUX_EIO; }
+        Ext2InodeOperationResult::Exhausted => { return LINUX_ENFILE; }
+    };
+    let Ext2InodeGuardTake::Acquired(inode_guard) =
+            syscall_ext2_inode_take_under_position(position, entry, original, operation) else {
+        Ext2InodeGuardTake::Refused => {
+            ext2_inode_operation_end_in(cleanup, operation);
+            return LINUX_EAGAIN;
+        }
+    };
+    let inode: usize = ext2_inode_operation_number(operation);
+    let mut answer: usize = LINUX_EINVAL;
+    if (vector) {
+        if (length < IOV_MAX) {
+            answer = syscall_writev_position_buffers(position, inode_guard, entry, original,
+                mount, inode, address, length, writable);
+        }
+    } else {
+        answer = syscall_write_position_buffer(position, inode_guard, entry, original,
+            mount, inode, address, length);
+    }
+    let mut key: Ext2WaitKey = ext2_inode_operation_give(operation, inode_guard);
+    kernel_process_ext2_keyed_wake(key);
+    ext2_inode_operation_end_in(cleanup, operation);
+    return answer;
+}
+
+private fn syscall_with_position(reader: &mut SyscallExt2Reader,
+        entry: sink FrameRef[frame_process, ExceptionLevel::El0],
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        fd: usize, offset: usize, whence: usize, mode: SyscallPositionIo) -> SyscallAction !{unsafe} {
+    let mount: Ext2Mount = match syscall_filesystem_lookup() {
+        SyscallFilesystemReady::Unconfigured => {
+            if (mode == SyscallPositionIo::WriteVector) {
+                if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
+                return syscall_finish_write(MaybeFrame::Frame(entry),
+                    syscall_writev_current(current, fd, offset, whence), current);
+            }
+            if (mode == SyscallPositionIo::Write) {
+                if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
+                return syscall_finish_write(MaybeFrame::Frame(entry),
+                    syscall_io_action(current, syscall_write_segment(current, fd, offset, whence)), current);
+            }
+            if (mode == SyscallPositionIo::Sendfile) {
+                return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                    syscall_sendfile_current(current, offset, fd, 0, whence), current);
+            }
+            if (mode == SyscallPositionIo::ReadVector) {
+                return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                    syscall_readv_current(current, fd, offset, whence), current);
+            }
+            if (mode == SyscallPositionIo::Read) {
+                return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                    syscall_io_action(current, syscall_read_segment(current, fd, offset, whence)), current);
+            }
+            return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                syscall_lseek(fd, offset, whence), current);
+        }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    let mut storage_area: CloseContinuationStorage align(16);
+    zero_fill(storage_area.words as [usize; 24..]);
+    let ProcessCloseSlot::Reserved(reserved) =
+            kernel_process_close_slot_reserve(current, entry, &storage_area) else {
+        ProcessCloseSlot::Refused => {
+            return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                SyscallAction::Resume(LINUX_EAGAIN), current);
+        }
+    };
+    let process_key = kernel_syscall_process_key();
+    let Ext2PositionOperationResult::Held(operation) =
+            unified_ext2_position_hold(process_key, fd) else {
+        Ext2PositionOperationResult::Missing => {
+            kernel_process_close_slot_end(reserved);
+            if (mode == SyscallPositionIo::WriteVector) {
+                if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
+                return syscall_finish_write(MaybeFrame::Frame(entry),
+                    syscall_writev_current(current, fd, offset, whence), current);
+            }
+            if (mode == SyscallPositionIo::Write) {
+                if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
+                return syscall_finish_write(MaybeFrame::Frame(entry),
+                    syscall_io_action(current, syscall_write_segment(current, fd, offset, whence)), current);
+            }
+            if (mode == SyscallPositionIo::Sendfile) {
+                return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                    syscall_sendfile_current(current, offset, fd, 0, whence), current);
+            }
+            if (mode == SyscallPositionIo::ReadVector) {
+                return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                    syscall_readv_current(current, fd, offset, whence), current);
+            }
+            if (mode == SyscallPositionIo::Read) {
+                return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                    syscall_io_action(current, syscall_read_segment(current, fd, offset, whence)), current);
+            }
+            return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                syscall_lseek(fd, offset, whence), current);
+        }
+        Ext2PositionOperationResult::Exhausted => {
+            kernel_process_close_slot_end(reserved);
+            return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                SyscallAction::Resume(LINUX_ENFILE), current);
+        }
+    };
+    let mut cleanup = ext2_inode_cleanup_begin(process_key);
+    let mut snapshot: Ext2OfdSnapshot = ext2_position_operation_snapshot(operation);
+    let Ext2OfdInodeNumber::Found(inode) = ext2_inode_ofd_number(snapshot.inode) else {
+        Ext2OfdInodeNumber::Missing => {
+            ext2_position_operation_end_in(cleanup, operation);
+            return syscall_finish_inode_retirement(reader, entry, current, reserved,
+                &storage_area, mount, cleanup, SyscallPositionAnswer::Value(LINUX_EIO));
+        }
+    };
+    if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
+    let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(current);
+    let answer: usize = match syscall_ext2_position_take(entry, original, operation) {
+        Ext2PositionGuardTake::Refused(back) => {
+            ext2_position_operation_end_in(cleanup, back);
+            LINUX_EAGAIN
+        }
+        Ext2PositionGuardTake::Acquired(position) => {
+            if (mode == SyscallPositionIo::Read || mode == SyscallPositionIo::ReadVector ||
+                mode == SyscallPositionIo::Sendfile) {
+                let mut read_error: usize = LINUX_EBADF;
+                if (mode == SyscallPositionIo::ReadVector && snapshot.readable == false) {
+                    read_error = 0;
+                }
+                if (snapshot.readable) {
+                    match syscall_ext2_wait_for_position_reader(position, entry, original) {
+                        SyscallExt2ReaderWait::Counted => {
+                            syscall_ext2_reader_mark(reader);
+                            read_error = 0;
+                        }
+                        SyscallExt2ReaderWait::Cancelled => { read_error = LINUX_EINTR; }
+                        SyscallExt2ReaderWait::Bypass => { read_error = LINUX_EIO; }
+                        SyscallExt2ReaderWait::Refused => { read_error = LINUX_EAGAIN; }
+                    }
+                }
+                match kernel_process_ext2_wait_complete(original) {
+                    ProcessRunningHere::Running(resumed) => {
+                        let mut read_answer: SyscallPositionAnswer = SyscallPositionAnswer::Value(read_error);
+                        if (read_error == 0) {
+                            if (mode == SyscallPositionIo::Sendfile) {
+                                read_answer = syscall_sendfile_position(position, mount, inode, whence);
+                            } else if (mode == SyscallPositionIo::ReadVector) {
+                                if (whence < IOV_MAX) {
+                                    read_error = syscall_readv_position(position, resumed,
+                                        mount, inode, offset, whence, snapshot.readable);
+                                } else {
+                                    read_error = LINUX_EINVAL;
+                                }
+                            } else {
+                                read_error = syscall_read_position(position, resumed, mount, inode, offset, whence);
+                            }
+                        }
+                        if (mode != SyscallPositionIo::Sendfile) {
+                            read_answer = SyscallPositionAnswer::Value(read_error);
+                        }
+                        let done = syscall_ext2_position_give(position);
+                        ext2_position_operation_end_in(cleanup, done);
+                        return syscall_finish_inode_retirement(reader, entry, resumed, reserved,
+                            &storage_area, mount, cleanup, read_answer);
+                    }
+                    ProcessRunningHere::Idle => {}
+                }
+                let done = syscall_ext2_position_give(position);
+                ext2_position_operation_end_in(cleanup, done);
+                return syscall_finish_inode_retirement_without_current(reader, reserved, mount, cleanup);
+            }
+            let mut result: usize = LINUX_EBADF;
+            if (mode == SyscallPositionIo::Write || mode == SyscallPositionIo::WriteVector) {
+                if (snapshot.writable || mode == SyscallPositionIo::WriteVector) {
+                    result = syscall_write_position(position, entry, original, mount,
+                        snapshot.inode, offset, whence, cleanup,
+                        mode == SyscallPositionIo::WriteVector, snapshot.writable);
+                }
+            } else {
+                result = syscall_lseek_position_answer(
+                    position, reader, entry, original, mount, inode, offset, whence);
+            }
+            let done = syscall_ext2_position_give(position);
+            ext2_position_operation_end_in(cleanup, done);
+            result
+        }
+    };
+    match kernel_process_ext2_wait_complete(original) {
+        ProcessRunningHere::Running(resumed) => {
+            return syscall_finish_inode_retirement(reader, entry, resumed, reserved,
+                &storage_area, mount, cleanup, SyscallPositionAnswer::Value(answer));
+        }
+        ProcessRunningHere::Idle => {
+            return syscall_finish_inode_retirement_without_current(reader, reserved, mount, cleanup);
+        }
+    }
+}
+
 fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usize,
                            x2: usize, x3: usize, x4: usize, frame: MaybeFrame,
                            ext2_reader: &mut SyscallExt2Reader)
@@ -7910,6 +9049,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             // see the signal it was for. TakenSignal is linear, so each arm
             // has to say which of the two happened (GitHub issue #600).
             let status: ProcessEnd = process_end_signaled(taken_signal_number(taken));
+            if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
             match kernel_syscall_exit_current_process(current_authority, status) {
                 SyscallAction::WaitInterrupt => {
                     taken_signal_restore(taken);
@@ -8129,6 +9269,19 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     if (number == 142) { return syscall_finish_current(frame, syscall_reboot(x0, x1, x2), current_authority); }
 
     if (number == AARCH64_NR_WRITE) {
+        if (syscall_write_reaches_ext2(x0, x2)) {
+            match frame {
+                MaybeFrame::Frame(entry) => {
+                    return syscall_with_position(ext2_reader, entry, current_authority,
+                        x0, x1, x2, SyscallPositionIo::Write);
+                }
+                MaybeFrame::NoFrame => {
+                    return syscall_finish_write(MaybeFrame::NoFrame,
+                        syscall_io_action(current_authority, syscall_write_segment(current_authority, x0, x1, x2)),
+                        current_authority);
+                }
+            }
+        }
         return syscall_finish_write(frame, syscall_io_action(current_authority, syscall_write_segment(current_authority, x0, x1, x2)), current_authority);
     }
 
@@ -8148,9 +9301,23 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
 
     let mutating_open: bool = number == 56 && (x2 & LINUX_O_MUTATING) != 0;
     if (number == 56 && mutating_open == false) {
-        return syscall_finish_current(frame, syscall_openat(current_authority, x0, x1, x2), current_authority);
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_openat(current_authority, x0, x1, x2), current_authority);
     }
 
+    let truncate_frame: MaybeFrame = match number {
+        45 => {
+            let selected_frame = match frame {
+                MaybeFrame::NoFrame => { MaybeFrame::NoFrame }
+                MaybeFrame::Frame(entry) => {
+                    return syscall_truncate_parked(entry, current_authority, x0, x1);
+                }
+            };
+            selected_frame
+        }
+        _ => { frame }
+    };
+
+    let frame: MaybeFrame = truncate_frame;
     if (mutating_open || number == 34 || number == 35 || number == 38 ||
         number == AARCH64_NR_TRUNCATE || number == AARCH64_NR_FTRUNCATE) {
         let selected_mutation = match frame {
@@ -8190,11 +9357,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == 61) {
-        return syscall_finish_current(frame, syscall_getdents64_current(current_authority, x0, x1, x2), current_authority);
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_getdents64_current(current_authority, x0, x1, x2), current_authority);
     }
 
     if (number == 21 || number == 48 || number == 439) {
-        return syscall_finish_current(frame, syscall_faccessat(current_authority, number, x0, x1, x2, x3), current_authority);
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_faccessat(current_authority, number, x0, x1, x2, x3), current_authority);
     }
 
     if (number == AARCH64_NR_READLINKAT) {
@@ -8204,7 +9371,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == 79) {
-        return syscall_finish_current(frame, syscall_newfstatat(current_authority, x0, x1, x2), current_authority);
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_newfstatat(current_authority, x0, x1, x2), current_authority);
     }
 
     if (number == AARCH64_NR_IOCTL) {
@@ -8212,7 +9379,21 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == 63) {
-        return syscall_finish_current(frame, syscall_io_action(current_authority, syscall_read_segment(current_authority, x0, x1, x2)), current_authority);
+        if (kernel_syscall_file_is_open(x0) &&
+                procfs_inode_is_ours(kernel_syscall_file_inode(x0)) == false) {
+            match frame {
+                MaybeFrame::Frame(entry) => {
+                    return syscall_with_position(ext2_reader, entry, current_authority,
+                        x0, x1, x2, SyscallPositionIo::Read);
+                }
+                MaybeFrame::NoFrame => {
+                    return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
+                        syscall_io_action(current_authority, syscall_read_segment(current_authority, x0, x1, x2)),
+                        current_authority);
+                }
+            }
+        }
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_io_action(current_authority, syscall_read_segment(current_authority, x0, x1, x2)), current_authority);
     }
 
     if (number == AARCH64_NR_PIPE2) {
@@ -8220,7 +9401,21 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == AARCH64_NR_LSEEK) {
-        return syscall_finish_current(frame, syscall_lseek(x0, x1, x2), current_authority);
+        if (kernel_syscall_file_is_open(x0) == false ||
+                procfs_inode_is_ours(kernel_syscall_file_inode(x0))) {
+            return syscall_finish_ext2_reader(ext2_reader, frame,
+                syscall_lseek(x0, x1, x2), current_authority);
+        }
+        match frame {
+            MaybeFrame::NoFrame => {
+                return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
+                    syscall_lseek(x0, x1, x2), current_authority);
+            }
+            MaybeFrame::Frame(entry) => {
+                return syscall_with_position(ext2_reader, entry, current_authority,
+                    x0, x1, x2, SyscallPositionIo::Seek);
+            }
+        }
     }
 
     if (number == AARCH64_NR_FCNTL) {
@@ -8325,10 +9520,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     if (number == 57) {
         if (kernel_connected_fd_is_open(x0)) {
             if (kernel_connected_descriptor_close(x0) == false) {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+                return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
             }
             syscall_test_evidence_record_connected_close();
-            return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
+            return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(0), current_authority);
         }
         match kernel_listener_fd_lookup(x0) {
           KernelListenerLookupResult::Missing => {}
@@ -8336,24 +9531,21 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             let listener_state: UnifiedListenerState =
                 kernel_listener_state(close_listener_fd);
             if (listener_state == UnifiedListenerState::Closed) {
-              return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
+              return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
             }
             match unified_fd_close(kernel_syscall_process_key(),
                                    close_listener_fd) {
-                UnifiedFdResult::Invalid => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority); }
+                UnifiedFdResult::Invalid => { return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(LINUX_EBADF), current_authority); }
                 UnifiedFdResult::Ok => {}
             }
             syscall_test_evidence_record_socket_close(listener_state);
-            return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
+            return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(0), current_authority);
           }
         }
         if (syscall_fd_is_plain(x0) == false) {
-            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
+            return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
         }
-        match unified_fd_close(kernel_syscall_process_key(), x0) {
-            UnifiedFdResult::Invalid => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority); }
-            UnifiedFdResult::Ok => { return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority); }
-        }
+        return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
     }
 
     if (number == 198) {
@@ -8449,7 +9641,19 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == 71) {
-        return syscall_finish_current(frame, syscall_sendfile_current(current_authority, x0, x1, x2, x3), current_authority);
+        if (x2 == 0 && kernel_syscall_terminal_is_open(x0)) {
+            match frame {
+                MaybeFrame::Frame(entry) => {
+                    return syscall_with_position(ext2_reader, entry, current_authority,
+                        x1, x0, x3, SyscallPositionIo::Sendfile);
+                }
+                MaybeFrame::NoFrame => {
+                    return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
+                        syscall_sendfile_current(current_authority, x0, x1, x2, x3), current_authority);
+                }
+            }
+        }
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_sendfile_current(current_authority, x0, x1, x2, x3), current_authority);
     }
 
     if (number == 210) {
@@ -8490,14 +9694,14 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // before anything is decided; no probe issues execve.
         let entry_frame = match frame {
             MaybeFrame::NoFrame => {
-                return syscall_finish_current(MaybeFrame::NoFrame,
+                return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
                     SyscallAction::Resume(LINUX_ENOSYS), current_authority);
             }
             MaybeFrame::Frame(found) => { found }
         };
         match syscall_execve_current(current_authority, number, x0, x1, x2) {
             SyscallExecveResult::Refused(errno) => {
-                return syscall_finish_current(MaybeFrame::Frame(entry_frame),
+                return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::Frame(entry_frame),
                     SyscallAction::Resume(errno), current_authority);
             }
             SyscallExecveResult::ChildExec(args_page) => {
@@ -9232,9 +10436,33 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_current(frame, syscall_madvise(current_authority, x0, x1, x2), current_authority);
     }
     if (number == AARCH64_NR_READV) {
-        return syscall_finish_current(frame, syscall_readv_current(current_authority, x0, x1, x2), current_authority);
+        if (x2 > 0 && x2 < IOV_MAX) {
+            match frame {
+                MaybeFrame::Frame(entry) => {
+                    return syscall_with_position(ext2_reader, entry, current_authority,
+                        x0, x1, x2, SyscallPositionIo::ReadVector);
+                }
+                MaybeFrame::NoFrame => {
+                    return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
+                        syscall_readv_current(current_authority, x0, x1, x2), current_authority);
+                }
+            }
+        }
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_readv_current(current_authority, x0, x1, x2), current_authority);
     }
     if (number == AARCH64_NR_WRITEV) {
+        if (x2 > 0 && x2 < IOV_MAX) {
+            match frame {
+                MaybeFrame::Frame(entry) => {
+                    return syscall_with_position(ext2_reader, entry, current_authority,
+                        x0, x1, x2, SyscallPositionIo::WriteVector);
+                }
+                MaybeFrame::NoFrame => {
+                    return syscall_finish_write(MaybeFrame::NoFrame,
+                        syscall_writev_current(current_authority, x0, x1, x2), current_authority);
+                }
+            }
+        }
         return syscall_finish_write(frame, syscall_writev_current(current_authority, x0, x1, x2), current_authority);
     }
     if (number == AARCH64_NR_PPOLL) {
@@ -9734,6 +10962,16 @@ private fn syscall_finish_current(
     return syscall_signal_deliver(current_authority, frame, action);
 }
 
+// The reader's filesystem work has finished. Signal delivery may end the
+// process and close its files, which must be outside its own reader count.
+private fn syscall_finish_ext2_reader(reader: &mut SyscallExt2Reader,
+        frame: MaybeFrame, action: SyscallAction,
+        current: ProcessCurrent[process, ProcessState::Running])
+        -> SyscallAction !{unsafe} {
+    if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
+    return syscall_finish_current(frame, action, current);
+}
+
 // GitHub issue #1042: the write family's return. A write that met a pipe
 // with no reader answers EPIPE and has raised SIGPIPE (syscall_io_action);
 // when that signal ends the writer, it ends it here, on the way out of the
@@ -10207,62 +11445,96 @@ private inline fn syscall_sendfile_current_with(slot: borrow SyscallSlot[0],
         SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
         SyscallFilesystemReady::Configured(found) => { found }
     };
-    // GitHub issue #975: the bytes queued are the chunk the file read
-    // initialized; no zero fill.
     let mut copied: usize = 0;
     while (copied < requested) {
-        let mut chunk_limit: usize = requested - copied;
-        if (chunk_limit > KERNEL_BLOCK_SIZE) {
-            chunk_limit = KERNEL_BLOCK_SIZE;
-        }
-        let staging_buffer = syscall_scratch[slot.index].file_buffer as []u8;
-        if (chunk_limit > staging_buffer.len) {
-            return SyscallAction::Resume(LINUX_EINVAL);
-        }
-        let staging = staging_buffer[0..<chunk_limit];
-        match ext2_read_file_chunk(
-            mount, kernel_syscall_file_inode(input_fd),
-            kernel_syscall_file_offset(input_fd),
-            staging) {
-            Ext2ReadResult::Invalid => {
+        let offset = kernel_syscall_file_offset(input_fd);
+        match syscall_sendfile_chunk(slot, mount, kernel_syscall_file_inode(input_fd),
+                offset, requested - copied) {
+            SyscallSendfileChunk::Invalid => {
                 if (copied != 0) { return SyscallAction::Resume(copied); }
                 return SyscallAction::Resume(LINUX_EINVAL);
             }
-            Ext2ReadResult::Read(chunk) => {
-                if (chunk == 0) { return SyscallAction::Resume(copied); }
-                // GitHub issue #598: through the terminal's own queue,
-                // as write(1) goes -- on a peer that is its console
-                // ring, which core 0 drains (#534). The raw per-byte
-                // UART write this replaces would have driven the
-                // device from a peer. Only the bytes the queue took
-                // advance the file position.
-                if (chunk > staging.len) {
-                    return SyscallAction::Resume(LINUX_EINVAL);
-                }
-                let queued: usize = uart_user_write(staging[0..<chunk]);
-                if (queued == 0) {
-                    if (copied != 0) {
-                        return SyscallAction::Resume(copied);
-                    }
-                    return syscall_terminal_write_wait(current_authority);
-                }
-                if (kernel_syscall_file_set_offset(
-                    input_fd,
-                    kernel_syscall_file_offset(input_fd) + queued) ==
-                    false) {
-                    if (copied != 0) {
-                        return SyscallAction::Resume(copied);
-                    }
+            SyscallSendfileChunk::End => { return SyscallAction::Resume(copied); }
+            SyscallSendfileChunk::Wait => {
+                if (copied != 0) { return SyscallAction::Resume(copied); }
+                return syscall_terminal_write_wait(current_authority);
+            }
+            SyscallSendfileChunk::Queued(sent) => {
+                if (kernel_syscall_file_set_offset(input_fd, offset + sent.count) == false) {
+                    if (copied != 0) { return SyscallAction::Resume(copied); }
                     return SyscallAction::Resume(LINUX_EBADF);
                 }
-                copied = copied + queued;
-                if (queued < chunk) {
-                    return SyscallAction::Resume(copied);
-                }
+                copied = copied + sent.count;
+                if (sent.short) { return SyscallAction::Resume(copied); }
             }
         }
     }
     return SyscallAction::Resume(copied);
+}
+
+struct SyscallSendfileCount {
+    count: usize;
+    short: bool;
+}
+
+must_use variant SyscallSendfileChunk {
+    Invalid;
+    End;
+    Wait;
+    Queued(SyscallSendfileCount);
+}
+
+private fn syscall_sendfile_chunk(slot: borrow SyscallSlot[0],
+        mount: Ext2Mount, inode: usize, offset: usize, remaining: usize)
+        -> SyscallSendfileChunk !{unsafe} {
+    let limit: usize = min(remaining, KERNEL_BLOCK_SIZE);
+    let buffer = syscall_scratch[slot.index].file_buffer as []u8;
+    if (limit > buffer.len) { return SyscallSendfileChunk::Invalid; }
+    let staging = buffer[0..<limit];
+    match ext2_read_file_chunk(mount, inode, offset, staging) {
+        Ext2ReadResult::Invalid => { return SyscallSendfileChunk::Invalid; }
+        Ext2ReadResult::Read(chunk) => {
+            if (chunk == 0) { return SyscallSendfileChunk::End; }
+            if (chunk > staging.len) { return SyscallSendfileChunk::Invalid; }
+            // Publish only the initialized bytes accepted by the terminal.
+            let queued: usize = uart_user_write(staging[0..<chunk]);
+            if (queued == 0) { return SyscallSendfileChunk::Wait; }
+            let mut sent: SyscallSendfileCount = { queued, queued < chunk };
+            return SyscallSendfileChunk::Queued(sent);
+        }
+    }
+}
+
+private fn syscall_sendfile_position(
+        position: borrow Ext2PositionGuard[records, key],
+        mount: Ext2Mount, inode: usize, requested: usize)
+        -> SyscallPositionAnswer !{unsafe} {
+    let slot = syscall_slot_acquire();
+    let mut copied: usize = 0;
+    let mut answer: SyscallPositionAnswer = SyscallPositionAnswer::Value(0);
+    let mut sending: bool = true;
+    while (sending && copied < requested) {
+        let offset = ext2_position_get(position);
+        match syscall_sendfile_chunk(slot, mount, inode, offset, requested - copied) {
+            SyscallSendfileChunk::Invalid => {
+                if (copied == 0) { answer = SyscallPositionAnswer::Value(LINUX_EINVAL); }
+                sending = false;
+            }
+            SyscallSendfileChunk::End => { sending = false; }
+            SyscallSendfileChunk::Wait => {
+                if (copied == 0) { answer = SyscallPositionAnswer::TerminalWait; }
+                sending = false;
+            }
+            SyscallSendfileChunk::Queued(sent) => {
+                ext2_position_set(position, offset + sent.count);
+                copied = copied + sent.count;
+                answer = SyscallPositionAnswer::Value(copied);
+                if (sent.short) { sending = false; }
+            }
+        }
+    }
+    syscall_slot_release(slot);
+    return answer;
 }
 
 // Borrow current through the execve operation; ownership stays at dispatch.

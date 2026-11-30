@@ -197,7 +197,7 @@ fn host_leaf_op(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation
             };
             if (op == 0) { return ext2_syscall_mkdir(mount, guard, parent, target, 0x1ED); }
             if (op == 1) { return ext2_syscall_rmdir(mount, guard, parent, target); }
-            return ext2_syscall_unlink(mount, guard, parent, target);
+            return ext2_syscall_unlink_errno(ext2_unlink_name(guard, mount, parent, target));
         }
     }
 }
@@ -237,7 +237,7 @@ fn host_rename(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_
         HostSpan::Outside => { return LINUX_EINVAL; }
         HostSpan::Inside(copy) => { copy }
     };
-    return ext2_syscall_rename(mount, guard, old_parent, old_name, new_parent, new_name);
+    return ext2_syscall_rename_errno(ext2_rename_in(guard, mount, old_parent, old_name, new_parent, new_name));
 }
 
 // write(2)s of LEN pattern bytes from OFF, at most WRITE_CHUNK each.

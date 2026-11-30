@@ -11,6 +11,8 @@ use "kernel/lib/freelist.tkb";
 use "kernel/lib/pool_lock.tkb";
 use "kernel/kernel/process_test_evidence.tkb";
 use "kernel/kernel/process_wait.tkb";
+use "kernel/kernel/ext2_inode_cache.tkb";
+use "kernel/kernel/ext2_file_position.tkb";
 use "kernel/kernel/protocol_trace.tkb";
 use "kernel/kernel/el1_preempt_scenario.tkb";
 // A process slot remains the temporary address-space key, but process.tkb
@@ -485,6 +487,7 @@ struct ProcessRecord {
     // the process-run lock. The Blocked publication re-checks it: 0 there
     // means the wake came first, and the call reruns instead of sleeping.
     pipe_wait: usize;
+    ext2_wait_key: Ext2WaitKey;
     parent: ProcessHandle;
     has_parent: bool;
     // GitHub issue #1310: this process had a parent and it has been reaped,
@@ -1783,6 +1786,10 @@ private fn scheduled_process_ddb_record(
         ProcessWaitReason::Ext2Mutation => { result.wait_reason = 8; }
         ProcessWaitReason::Ext2ReaderDrain => { result.wait_reason = 9; }
         ProcessWaitReason::Ext2ReaderAdmission => { result.wait_reason = 10; }
+        ProcessWaitReason::Ext2KeyedWrite => { result.wait_reason = 11; }
+        ProcessWaitReason::Ext2KeyedRead => { result.wait_reason = 12; }
+        ProcessWaitReason::Ext2GuardedMutation => { result.wait_reason = 13; }
+        ProcessWaitReason::Ext2GuardedReaderAdmission => { result.wait_reason = 14; }
     }
     result.saved_sp = record.saved_sp;
     result.stack_bottom = 0;
@@ -1949,6 +1956,10 @@ private fn kernel_process_protocol_reason(reason: ProcessWaitReason)
         ProcessWaitReason::Ext2Mutation => { return 8; }
         ProcessWaitReason::Ext2ReaderDrain => { return 9; }
         ProcessWaitReason::Ext2ReaderAdmission => { return 10; }
+        ProcessWaitReason::Ext2KeyedWrite => { return 11; }
+        ProcessWaitReason::Ext2KeyedRead => { return 12; }
+        ProcessWaitReason::Ext2GuardedMutation => { return 13; }
+        ProcessWaitReason::Ext2GuardedReaderAdmission => { return 14; }
     }
 }
 
@@ -3001,6 +3012,10 @@ fn kernel_process_monitor_proc(stopped: borrow MachineStopped[&kernel_world_stop
         ProcessWaitReason::Ext2Mutation => { ddb_put_udec(8); }
         ProcessWaitReason::Ext2ReaderDrain => { ddb_put_udec(9); }
         ProcessWaitReason::Ext2ReaderAdmission => { ddb_put_udec(10); }
+        ProcessWaitReason::Ext2KeyedWrite => { ddb_put_udec(11); }
+        ProcessWaitReason::Ext2KeyedRead => { ddb_put_udec(12); }
+        ProcessWaitReason::Ext2GuardedMutation => { ddb_put_udec(13); }
+        ProcessWaitReason::Ext2GuardedReaderAdmission => { ddb_put_udec(14); }
     }
     ddb_puts(" saved_sp=");
     ddb_put_hex(saved_sp);
@@ -3772,6 +3787,7 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[lock],
     record.wait4_status_ptr = 0;
     record.wait4_pid = 0;
     record.pipe_wait = 0;
+    record.ext2_wait_key.domain = Ext2WaitDomain::None;
     record.has_parent = false;
     record.orphaned = false;
     record.has_first_child = false;
@@ -9584,6 +9600,10 @@ private fn kernel_process_block_would_miss(
         reason != ProcessWaitReason::Ext2Mutation &&
         reason != ProcessWaitReason::Ext2ReaderDrain &&
         reason != ProcessWaitReason::Ext2ReaderAdmission &&
+        reason != ProcessWaitReason::Ext2KeyedWrite &&
+        reason != ProcessWaitReason::Ext2KeyedRead &&
+        reason != ProcessWaitReason::Ext2GuardedMutation &&
+        reason != ProcessWaitReason::Ext2GuardedReaderAdmission &&
         process_signal_interrupt_of(scheduled_process_record_live_locked(guard, from)) != 0) {
         return true;
     }
@@ -9640,10 +9660,24 @@ private fn kernel_process_block_would_miss(
             return scheduled_process_record_live_locked(guard, from).pipe_wait == 0;
         }
         ProcessWaitReason::Ext2Mutation => { return ext2_mutation_in_flight() == false; }
+        ProcessWaitReason::Ext2GuardedMutation => { return ext2_mutation_in_flight() == false; }
         ProcessWaitReason::Ext2ReaderDrain => { return ext2_readers_drained(); }
         ProcessWaitReason::Ext2ReaderAdmission => {
             return ext2_mutation_in_flight() == false ||
                 scheduled_process_record_live_locked(guard, from).ext2_reader_fatal != 0;
+        }
+        ProcessWaitReason::Ext2GuardedReaderAdmission => {
+            return ext2_mutation_in_flight() == false ||
+                scheduled_process_record_live_locked(guard, from).ext2_reader_fatal != 0;
+        }
+        ProcessWaitReason::Ext2KeyedWrite => {
+            return ext2_wait_key_block_would_miss(
+                scheduled_process_record_live_locked(guard, from).ext2_wait_key, false);
+        }
+        ProcessWaitReason::Ext2KeyedRead => {
+            let record = scheduled_process_record_live_locked(guard, from);
+            return ext2_wait_key_block_would_miss(record.ext2_wait_key,
+                                                 record.ext2_reader_fatal != 0);
         }
         // Delivered again: the same list's next tick
         // (kernel_process_tick_wake_scan) wakes a Blocked waiter whose
@@ -10981,7 +11015,11 @@ private fn kernel_process_signal_deliver_traced(
         let reason: ProcessWaitReason = scheduled_process_wait_reason_of_locked(guard, target);
         if (reason == ProcessWaitReason::Ext2Mutation ||
             reason == ProcessWaitReason::Ext2ReaderDrain ||
-            (reason == ProcessWaitReason::Ext2ReaderAdmission && record.ext2_reader_fatal == 0)) {
+            reason == ProcessWaitReason::Ext2KeyedWrite ||
+            reason == ProcessWaitReason::Ext2GuardedMutation ||
+            ((reason == ProcessWaitReason::Ext2ReaderAdmission ||
+              reason == ProcessWaitReason::Ext2GuardedReaderAdmission ||
+              reason == ProcessWaitReason::Ext2KeyedRead) && record.ext2_reader_fatal == 0)) {
             return ProcessSignalSendResult::Delivered;
         }
     }
@@ -11718,7 +11756,7 @@ fn kernel_ext2_mutation_abort_drain(guard: sink Ext2DrainGuard[&ext2_mutation_lo
 
 // Recheck and Blocked publication hold the same run lock as this wake.
 // An early wake cannot select a task whose private stack is still owned.
-fn kernel_ext2_read_enter() -> bool !{unsafe} {
+fn kernel_ext2_read_enter() -> bool !{unsafe, changes_witness_CloseExt2ReaderReleased} {
     match ext2_read_admit() {
         Ext2ReaderAdmission::Counted => { return true; }
         Ext2ReaderAdmission::Refused => { return false; }
@@ -11749,7 +11787,9 @@ private fn kernel_process_ext2_wake(reason: ProcessWaitReason) !{unsafe} {
                         ProcessSlotState::Blocked &&
                     (waiting == reason ||
                      (reason == ProcessWaitReason::Ext2Mutation &&
-                      waiting == ProcessWaitReason::Ext2ReaderAdmission))) {
+                      (waiting == ProcessWaitReason::Ext2ReaderAdmission ||
+                       waiting == ProcessWaitReason::Ext2GuardedReaderAdmission ||
+                       waiting == ProcessWaitReason::Ext2GuardedMutation)))) {
                     match scheduled_process_blocked_take_slot(guard, slot) {
                         ScheduledProcessBlockedTakeResult::Missing => {}
                         ScheduledProcessBlockedTakeResult::Blocked(resources) => {
@@ -11760,6 +11800,84 @@ private fn kernel_process_ext2_wake(reason: ProcessWaitReason) !{unsafe} {
                     }
                 }
                 cursor = scheduled_process_next_slot(slot);
+            }
+        }
+    }
+    process_run_unlock(guard);
+}
+
+// Prepare before retrying the keyed acquisition. A releasing owner clears
+// the exact registration under the same lock as Blocked publication.
+fn kernel_process_ext2_keyed_wait_prepare(original: ProcessWaitIdentity,
+        key: Ext2WaitKey) -> bool {
+    if (ext2_wait_key_live(key) == false) { return false; }
+    let ProcessCurrentRead::Running(task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => { return false; }
+    };
+    let guard = process_run_lock();
+    if (process_wait_identity_matches(original, task) == false) {
+        process_run_unlock(guard);
+        return false;
+    }
+    let record = scheduled_process_record_live_locked(guard, task);
+    if (record.ext2_wait_key.domain != Ext2WaitDomain::None) {
+        process_run_unlock(guard);
+        return false;
+    }
+    record.ext2_wait_key = key;
+    process_run_unlock(guard);
+    return true;
+}
+
+fn kernel_process_ext2_keyed_wait_clear(original: ProcessWaitIdentity) {
+    let ProcessCurrentRead::Running(task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => { return; }
+    };
+    let guard = process_run_lock();
+    if (process_wait_identity_matches(original, task)) {
+        scheduled_process_record_live_locked(guard, task).ext2_wait_key.domain =
+            Ext2WaitDomain::None;
+    }
+    process_run_unlock(guard);
+}
+
+// Called after the releasing owner publishes availability. A matching
+// Running registrant records the early wake without giving up its stack.
+fn kernel_process_ext2_keyed_wake(key: Ext2WaitKey) !{unsafe} {
+    let guard = process_run_lock();
+    let mut cursor = scheduled_process_first_slot();
+    let mut walking: bool = true;
+    while (walking) {
+        match cursor {
+            ProcessSlotCursor::Done => { walking = false; }
+            ProcessSlotCursor::At(slot) => {
+                let next = scheduled_process_next_slot(slot);
+                let state: ProcessSlotState = scheduled_process_record_state_locked(guard, slot);
+                if (state == ProcessSlotState::Running || state == ProcessSlotState::Ready ||
+                    state == ProcessSlotState::Blocked) {
+                    match scheduled_process_record_locked(guard, slot) {
+                        ProcessRecordLookup::Absent => {}
+                        ProcessRecordLookup::Found(found) => {
+                            let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+                            if (ext2_wait_key_notify(&record.ext2_wait_key, key)) {
+                                let reason = scheduled_process_record_wait_reason_locked(guard, slot);
+                                if (state == ProcessSlotState::Blocked &&
+                                    (reason == ProcessWaitReason::Ext2KeyedWrite ||
+                                     reason == ProcessWaitReason::Ext2KeyedRead)) {
+                                    match scheduled_process_blocked_take_slot(guard, slot) {
+                                        ScheduledProcessBlockedTakeResult::Missing => {}
+                                        ScheduledProcessBlockedTakeResult::Blocked(resources) => {
+                                            let (owner, blocked) = resources;
+                                            let ready = scheduled_process_wake(guard, owner, blocked);
+                                            scheduled_process_release(owner, ready);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                cursor = next;
             }
         }
     }
@@ -13729,6 +13847,10 @@ fn kernel_process_crash_wait_reason() -> usize !{unsafe} {
         ProcessWaitReason::Ext2Mutation => { return 8; }
         ProcessWaitReason::Ext2ReaderDrain => { return 9; }
         ProcessWaitReason::Ext2ReaderAdmission => { return 10; }
+        ProcessWaitReason::Ext2KeyedWrite => { return 11; }
+        ProcessWaitReason::Ext2KeyedRead => { return 12; }
+        ProcessWaitReason::Ext2GuardedMutation => { return 13; }
+        ProcessWaitReason::Ext2GuardedReaderAdmission => { return 14; }
     }
 }
 
@@ -14217,8 +14339,8 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                     ScheduledProcessReadyTakeResult::Missing => {}
                     ScheduledProcessReadyTakeResult::Ready(parent_resources) => {
                         let (parent_owner, parent_ready) = parent_resources;
-                        if (scheduled_process_wait_reason_of_locked(exit_guard, parent) ==
-                                ProcessWaitReason::Ext2ReaderDrain) {
+                        if (process_wait_uses_ext2_limited_resume(
+                                scheduled_process_wait_reason_of_locked(exit_guard, parent))) {
                             scheduled_process_release(parent_owner, parent_ready);
                             idle_before_drain = true;
                         } else {
@@ -14242,8 +14364,8 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                             ScheduledProcessReadyTakeResult::Missing => {}
                             ScheduledProcessReadyTakeResult::Ready(successor_resources) => {
                                 let (successor_owner, successor_ready) = successor_resources;
-                                if (scheduled_process_wait_reason_of_locked(exit_guard, successor) ==
-                                        ProcessWaitReason::Ext2ReaderDrain) {
+                                if (process_wait_uses_ext2_limited_resume(
+                                        scheduled_process_wait_reason_of_locked(exit_guard, successor))) {
                                     scheduled_process_release(successor_owner, successor_ready);
                                 } else {
                                     let successor_running = scheduled_process_start_on(
@@ -15401,8 +15523,11 @@ private fn process_resume_admit(
         return ProcessResumeAdmission::Refused;
     }
     let record = scheduled_process_record_owned(owner);
-    let sp: usize = record.ordinary_saved_sp;
-    if (sp == 0) { return ProcessResumeAdmission::Legacy; }
+    let saved: usize = record.ordinary_saved_sp;
+    if (saved == 0) { return ProcessResumeAdmission::Legacy; }
+    // Bit zero distinguishes the aligned caller-owned close slot.
+    let sp: usize = saved & 0xFFFFFFFFFFFFFFFE;
+    let required: usize = match saved & 1 { 0 => { 176 } _ => { 192 } };
 
     let frame: usize = record.saved_sp;
     let bottom: usize = kernel_stack_bottom(process_slot_of(handle.pool_index));
@@ -15412,10 +15537,10 @@ private fn process_resume_admit(
         frame < bottom ||
         frame - bottom > KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE ||
         frame % 16 != 0 || sp % 16 != 0 || sp < bottom ||
-        sp >= frame || frame - sp < 176) {
+        sp >= frame || frame - sp < required) {
         return ProcessResumeAdmission::Refused;
     }
-    let mut permit: ProcessOrdinaryPermit[process] = { sp };
+    let mut permit: ProcessOrdinaryPermit[process] = { saved };
     return ProcessResumeAdmission::Ordinary(permit);
 }
 
@@ -15460,7 +15585,7 @@ private fn kernel_process_ext2_drain_land(
     let mut reap: ProcessDeferredReap = kernel_process_stack_switch_claim(frame, false);
     kernel_process_root_authorities_check(reap.incoming, frame);
     let guard = process_run_lock();
-    process_state_commit_ext2_drain(
+    process_state_commit_ext2_limited(
         &scheduled_process_record_live_locked(guard, reap.incoming).state);
     process_run_unlock(guard);
     if (from_irq != 0) { el1_preempt_irq_return_resume_note(); }
@@ -15527,6 +15652,148 @@ private fn kernel_process_ext2_save_address(frame: borrow FrameRef[process, Exce
     return address;
 }
 
+// Compile-only trial: validate the reserved slot while the original
+// frame and running-process authority are both still present.
+struct CloseContinuationStorage { words: [usize; 24]; }
+
+private linear view CloseContinuationReserved[process: usize, storage: addr];
+
+must_use variant ProcessCloseSlot[process: usize, storage: addr] {
+    Refused;
+    Reserved(CloseContinuationReserved[process, storage]);
+}
+
+inline fn kernel_process_close_slot_end(reserved: sink CloseContinuationReserved[process, storage]) {}
+
+fn kernel_process_close_slot_reserve(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        words: borrow &mut CloseContinuationStorage @ storage) -> ProcessCloseSlot[process, storage] !{unsafe} {
+    static_assert(24 * sizeof(usize) == 192, "ordinary continuation size");
+    let area = (*words).words as [usize; 24..];
+    let address: usize = area as *usize as usize;
+    let frame_address = frame_ref_address(frame);
+    if (address % 16 != 0 || address >= frame_address ||
+        frame_address - address < 192) { return ProcessCloseSlot::Refused; }
+
+    let mut current: ProcessHandle = process_current_handle(current_authority);
+    let mut slot: ProcessSlot = process_slot_of(current.pool_index);
+    let mut original: ProcessWaitIdentity = { slot, current.generation };
+    let bottom = kernel_stack_bottom(slot);
+    let mut valid = false;
+    preempt_off (cpu) {
+        let guard = process_run_lock();
+        let mut stack: ProcessHandle = execution_state[cpu].stack_handle;
+        let sp = kernel_stack_read_sp_el1();
+        valid = bottom != 0 && sp >= bottom && address >= sp &&
+            execution_state[cpu].stack_live &&
+            process_wait_identity_matches(original, stack) &&
+            scheduled_process_record_live_locked(guard, current).stack_owner_cpu ==
+                cpu_here_index(cpu) &&
+            kernel_process_frame_belongs_to(current, frame);
+        process_run_unlock(guard);
+    }
+    if (valid) {
+        return ProcessCloseSlot::Reserved(view CloseContinuationReserved[process, storage]);
+    }
+    return ProcessCloseSlot::Refused;
+}
+
+// The architecture borrows the slot until this task resumes. The dispatch
+// record stops naming it before the save call returns.
+extern fn arm64_close_depart_idle(
+        destination: sink ProcessOrdinaryDestination[process],
+        words: borrow [usize; 24..]) -> usize !{may_block};
+
+private linear struct TrialCloseLanding[process: usize] {
+    private original: ProcessWaitIdentity;
+    private from_irq: usize;
+}
+
+must_use variant TrialClosePark[process: usize] {
+    Retry(ProcessCurrent[process, ProcessState::Running]);
+    Resumed(TrialCloseLanding[process]);
+}
+
+private fn trial_process_close_park(
+        reserved: borrow CloseContinuationReserved[frame_process, storage],
+        words: borrow &mut CloseContinuationStorage @ storage,
+        frame: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        reason: ProcessWaitReason)
+        -> TrialClosePark[process]
+        !{may_block, changes_witness_ProcessCurrent, unsafe} {
+    let mut task: ProcessHandle = process_current_handle(current);
+    let mut original: ProcessWaitIdentity = {
+        process_slot_of(task.pool_index), task.generation };
+    process_current_end(current);
+    let span = preempt_span_begin();
+    let guard = process_run_lock();
+    let parked: bool = kernel_process_block_to_idle(guard, task, frame, reason, 8);
+    process_run_unlock(guard);
+    if (parked == false) {
+        kernel_process_ordinary_validate(frame, original);
+        preempt_span_end(span);
+        return TrialClosePark::Retry(view ProcessCurrent[process, ProcessState::Running]);
+    }
+    let address: usize = region_held_address(task.pool_index) +
+        offsetof(ProcessRecord, ordinary_saved_sp);
+    let mut destination: ProcessOrdinaryDestination[frame_process] = { address };
+    preempt_span_resume(span);
+    let from_irq: usize = arm64_close_depart_idle(destination, (*words).words as [usize; 24..]);
+    let mut landing: TrialCloseLanding[process] = { original, from_irq };
+    return TrialClosePark::Resumed(landing);
+}
+
+fn trial_process_close_park_busy(
+        reserved: borrow CloseContinuationReserved[frame_process, storage],
+        words: borrow &mut CloseContinuationStorage @ storage,
+        frame: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        current: sink ProcessCurrent[process, ProcessState::Running])
+        -> TrialClosePark[process] !{may_block, requires_irq_unmasked} {
+    return trial_process_close_park(reserved, words, frame, current,
+        ProcessWaitReason::Ext2Mutation);
+}
+
+fn trial_process_close_park_readers(
+        admission: borrow Ext2DrainGuard[&ext2_mutation_lock],
+        reserved: borrow CloseContinuationReserved[frame_process, storage],
+        words: borrow &mut CloseContinuationStorage @ storage,
+        frame: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        current: sink ProcessCurrent[process, ProcessState::Running])
+        -> TrialClosePark[process] !{may_block} {
+    return trial_process_close_park(reserved, words, frame, current,
+        ProcessWaitReason::Ext2ReaderDrain);
+}
+
+fn trial_process_close_land(
+        frame: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        landing: sink TrialCloseLanding[process])
+        -> ProcessCurrent[process, ProcessState::Running] {
+    let mut original: ProcessWaitIdentity = landing.original;
+    let from_irq: usize = landing.from_irq;
+    trial_process_close_landing_end(landing);
+    kernel_process_ordinary_complete(frame, original, from_irq);
+    return view ProcessCurrent[process, ProcessState::Running];
+}
+
+fn trial_process_close_land_limited(
+        admission: borrow Ext2DrainGuard[&ext2_mutation_lock],
+        frame: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        landing: sink TrialCloseLanding[process])
+        -> ProcessCurrent[process, ProcessState::Running] {
+    let mut original: ProcessWaitIdentity = landing.original;
+    let from_irq: usize = landing.from_irq;
+    trial_process_close_landing_end(landing);
+    kernel_process_ordinary_validate(frame, original);
+    preempt_count_after_switch();
+    kernel_process_ext2_drain_land(frame, from_irq);
+    return view ProcessCurrent[process, ProcessState::Running];
+}
+
+private inline fn trial_process_close_landing_end(
+        landing: sink TrialCloseLanding[process]) {}
+
 fn kernel_process_ext2_mutex_park(frame: borrow FrameRef[process, ExceptionLevel::El0],
         original: ProcessWaitIdentity) -> ProcessExt2Park !{may_block, requires_irq_unmasked} {
     return kernel_process_ext2_ordinary_park(
@@ -15550,11 +15817,58 @@ inline fn kernel_process_ext2_reader_park(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         original: ProcessWaitIdentity) -> ProcessExt2ReaderAdmissionPark
         !{may_block, requires_irq_unmasked} {
-    match kernel_process_ext2_ordinary_park(
-            frame, original, ProcessWaitReason::Ext2ReaderAdmission, 10) {
+    let parked = kernel_process_ext2_ordinary_park(
+        frame, original, ProcessWaitReason::Ext2ReaderAdmission, 10);
+    return kernel_process_ext2_reader_park_result(parked);
+}
+
+
+fn kernel_process_ext2_reader_park_with_position(
+        position: borrow Ext2PositionGuard[records, key],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity) -> ProcessExt2ReaderAdmissionPark
+        !{may_block, requires_irq_unmasked} {
+    let parked = kernel_process_ext2_limited_park(
+        frame, original, ProcessWaitReason::Ext2GuardedReaderAdmission, 14);
+    return kernel_process_ext2_reader_park_result(parked);
+}
+
+private fn kernel_process_ext2_reader_park_result(parked: ProcessExt2Park)
+        -> ProcessExt2ReaderAdmissionPark {
+    match parked {
         ProcessExt2Park::NoOrdinaryStack => { return ProcessExt2ReaderAdmissionPark::NoOrdinaryStack; }
         ProcessExt2Park::RetryAcquire => {
             if (kernel_process_ext2_reader_cancelled()) {
+                return ProcessExt2ReaderAdmissionPark::Cancelled;
+            }
+            return ProcessExt2ReaderAdmissionPark::Retry;
+        }
+    }
+}
+
+// The reader path uses the existing sticky fatal-signal admission state.
+// Writer waits defer signal delivery through the syscall completion path.
+fn kernel_process_ext2_keyed_park(frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, reader: bool) -> ProcessExt2ReaderAdmissionPark
+        !{may_block, requires_irq_unmasked} {
+    return kernel_process_ext2_keyed_park_inner(frame, original, reader);
+}
+
+
+
+private fn kernel_process_ext2_keyed_park_inner(
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, reader: bool) -> ProcessExt2ReaderAdmissionPark
+        !{may_block} {
+    let mut reason: ProcessWaitReason = ProcessWaitReason::Ext2KeyedWrite;
+    let mut trace_aux: usize = 11;
+    if (reader) { reason = ProcessWaitReason::Ext2KeyedRead; trace_aux = 12; }
+    let result = kernel_process_ext2_limited_park(frame, original, reason, trace_aux);
+    kernel_process_ext2_keyed_wait_clear(original);
+    match result {
+        ProcessExt2Park::NoOrdinaryStack => { return ProcessExt2ReaderAdmissionPark::NoOrdinaryStack; }
+        ProcessExt2Park::RetryAcquire => {
+            if (reader && kernel_process_ext2_reader_cancelled()) {
                 return ProcessExt2ReaderAdmissionPark::Cancelled;
             }
             return ProcessExt2ReaderAdmissionPark::Retry;
@@ -15592,13 +15906,12 @@ private fn kernel_process_ext2_ordinary_park(
     return ProcessExt2Park::RetryAcquire;
 }
 
-// Do not reserve a successor here: installing that successor can require an
-// ASID rollover on the caller's rank-20 stack.
-fn kernel_process_ext2_drain_park(
-        admission: borrow Ext2DrainGuard[&ext2_mutation_lock],
+// A guarded wait departs to idle. Reserving a successor on this stack
+// could enter ASID rollover before the filesystem guards are released.
+private fn kernel_process_ext2_limited_park(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
-        original: ProcessWaitIdentity) -> ProcessExt2Park
-        !{may_block, requires_irq_unmasked} {
+        original: ProcessWaitIdentity, reason: ProcessWaitReason, trace_aux: usize)
+        -> ProcessExt2Park !{may_block} {
     let address: usize = kernel_process_ext2_save_address(frame, original);
     if (address == 0) { return ProcessExt2Park::NoOrdinaryStack; }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
@@ -15607,7 +15920,7 @@ fn kernel_process_ext2_drain_park(
     let span = preempt_span_begin();
     let guard = process_run_lock();
     let parked: bool = kernel_process_block_to_idle(
-        guard, current_task, frame, ProcessWaitReason::Ext2ReaderDrain, 9);
+        guard, current_task, frame, reason, trace_aux);
     process_run_unlock(guard);
     if (parked == false) {
         preempt_span_end(span);
@@ -15620,6 +15933,65 @@ fn kernel_process_ext2_drain_park(
     preempt_count_after_switch();
     kernel_process_ext2_drain_land(frame, from_irq);
     return ProcessExt2Park::RetryAcquire;
+}
+
+fn kernel_process_ext2_drain_park(
+        admission: borrow Ext2DrainGuard[&ext2_mutation_lock],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity) -> ProcessExt2Park
+        !{may_block, requires_irq_unmasked} {
+    return kernel_process_ext2_limited_park(
+        frame, original, ProcessWaitReason::Ext2ReaderDrain, 9);
+}
+
+fn kernel_process_ext2_guarded_mutation_park(
+        inode: borrow Ext2InodeGuard[records, key],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity) -> ProcessExt2Park
+        !{may_block, requires_irq_unmasked} {
+    return kernel_process_ext2_limited_park(
+        frame, original, ProcessWaitReason::Ext2GuardedMutation, 13);
+}
+
+
+fn kernel_process_ext2_drain_park_with_inode(
+        inode: borrow Ext2InodeGuard[records, key],
+        admission: borrow Ext2DrainGuard[&ext2_mutation_lock],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity) -> ProcessExt2Park
+        !{may_block, requires_irq_unmasked} {
+    return kernel_process_ext2_limited_park(
+        frame, original, ProcessWaitReason::Ext2ReaderDrain, 9);
+}
+
+
+fn kernel_process_ext2_keyed_park_with_position(
+        position: borrow Ext2PositionGuard[records, key],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity, reader: bool) -> ProcessExt2ReaderAdmissionPark
+        !{may_block, requires_irq_unmasked} {
+    return kernel_process_ext2_keyed_park_inner(frame, original, reader);
+}
+
+fn kernel_process_ext2_guarded_mutation_park_with_position(
+        position: borrow Ext2PositionGuard[position_records, position_key],
+        inode: borrow Ext2InodeGuard[inode_records, inode_key],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity) -> ProcessExt2Park
+        !{may_block, requires_irq_unmasked} {
+    return kernel_process_ext2_limited_park(
+        frame, original, ProcessWaitReason::Ext2GuardedMutation, 13);
+}
+
+fn kernel_process_ext2_drain_park_with_position(
+        position: borrow Ext2PositionGuard[position_records, position_key],
+        inode: borrow Ext2InodeGuard[inode_records, inode_key],
+        admission: borrow Ext2DrainGuard[&ext2_mutation_lock],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity) -> ProcessExt2Park
+        !{may_block, requires_irq_unmasked} {
+    return kernel_process_ext2_limited_park(
+        frame, original, ProcessWaitReason::Ext2ReaderDrain, 9);
 }
 
 fn kernel_process_ext2_wait_begin(
