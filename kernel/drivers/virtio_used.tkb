@@ -99,9 +99,11 @@ private let mut virtio_used_slots: [VirtioUsedSlot; 3];
 
 private linear struct VirtioUsedGuard[lock: addr] { private held: usize; }
 
-private fn virtio_used_lock(lock: *TaskMutex @ address) -> VirtioUsedGuard[address]
-        !{may_block, acquires_lock_30_virtio_used, lock_guard_30_virtio_used} {
-    task_mutex_acquire(lock);
+private fn virtio_used_lock(lock: *TaskMutex @ address,
+                              span: borrow PreemptOff[unit])
+        -> VirtioUsedGuard[address] @ unit
+        !{no_handler_lock, acquires_lock_30_virtio_used, lock_guard_30_virtio_used} {
+    task_mutex_acquire_short(lock);
     let mut guard: VirtioUsedGuard[address] = { 1 };
     return guard;
 }
@@ -116,10 +118,12 @@ private fn virtio_used_lost(held: sink VirtioUsedHeld) { kernel_invariant_stop()
 
 private fn virtio_used_take(i: usize) -> Place(VirtioUsedHeld) {
     if (i >= VIRTIO_USED_QUEUES) { return Place::Empty; }
-    let guard = virtio_used_lock(&virtio_used_slots[i].mutex);
+    let slot_span = preempt_span_begin();
+    let guard = virtio_used_lock(&virtio_used_slots[i].mutex, slot_span);
     let taken: Place(VirtioUsedHeld) = place_take(
         guard, &virtio_used_slots[i].mutex, virtio_used_slots[i].value);
     virtio_used_unlock(guard, &virtio_used_slots[i].mutex);
+    preempt_span_end(slot_span);
     return taken;
 }
 
@@ -128,10 +132,12 @@ private fn virtio_used_park(i: usize, held: VirtioUsedHeld) {
         virtio_used_lost(held);
         return;
     }
-    let guard = virtio_used_lock(&virtio_used_slots[i].mutex);
+    let slot_span = preempt_span_begin();
+    let guard = virtio_used_lock(&virtio_used_slots[i].mutex, slot_span);
     let previous: Place(VirtioUsedHeld) = place_put(
         guard, &virtio_used_slots[i].mutex, virtio_used_slots[i].value, held);
     virtio_used_unlock(guard, &virtio_used_slots[i].mutex);
+    preempt_span_end(slot_span);
     match previous {
         Place::Empty => {}
         Place::Full(other) => { virtio_used_lost(other); }

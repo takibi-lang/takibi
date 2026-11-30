@@ -15,6 +15,20 @@ let mut packet: [u8; 1514];
 fn virtio_fixture_notify() {}
 fn mutex_irq_save() -> usize { return 0; }
 fn mutex_irq_restore(flags: usize) {}
+// Native counterpart of the kernel's existing linear span API. This fixture
+// has one host thread and checks balance and wait boundaries only; it cannot
+// establish scheduler pinning, interrupt timing or physical cache behavior.
+linear struct PreemptOff[unit: usize] { private held: usize; }
+let mut fixture_preempt_depth: usize;
+fn preempt_span_begin() -> PreemptOff[0] {
+    fixture_preempt_depth = fixture_preempt_depth + 1;
+    let mut span: PreemptOff[0] = { 1 };
+    return span;
+}
+fn preempt_span_end(span: sink PreemptOff[0]) {
+    check(fixture_preempt_depth > 0, "preemption span underflow");
+    fixture_preempt_depth = fixture_preempt_depth - 1;
+}
 // The driver's DDB look names the stop authority (#1164); nothing here calls it.
 linear struct MachineStopped[stop: addr] { private owner: usize; }
 let mut kernel_world_stop: usize;
@@ -68,6 +82,7 @@ fn packet_tx_used(p: borrow NetPacket[pb, po, net]) -> VirtioRingIndex {
 }
 
 fn workload_profile_interrupt_wait() !{may_block} {
+    check(fixture_preempt_depth == 0, "completion wait retained preemption span");
     check(task_mutex_is_held(&block_device_lock) == false, "completion wait retained queue guard");
     waits = waits + 1;
     // An old unbounded wait fails quickly rather than hanging the host suite.
@@ -465,6 +480,7 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
     check(waits == wakes_before + 1 && timeout_logs == 1,
           "disabled RX wait still yields to periodic deadline checks");
     net_shutdown(ready);
+    check(fixture_preempt_depth == 0, "driver teardown retained preemption span");
 }
 
 // The kernel's address mint (kernel/drivers/dma_address.tkb, which
