@@ -104,13 +104,28 @@ fn tcp_connection_contention_probe(ready: borrow NetRxCanAcquire[net]) -> bool !
     let peers: usize = peer_tally_peers(&tcp_owner_probe_done);
     let held_phase: bool = tcp_owner_probe_run_phase(1, online);
     let busy: usize = peer_tally_peers_sum(&tcp_owner_probe_seen);
+    // Exercise the actual accept entry while this exact pending owner is
+    // held. A blocking acquisition here cannot return to release it.
+    let accept_busy: bool = match kernel_tcp_accept_resume_or_begin(
+            ready, slot, generation, 0) {
+        KernelTcpAcceptOwnerResult::Busy => { true }
+        KernelTcpAcceptOwnerResult::Full => { false }
+        KernelTcpAcceptOwnerResult::Allocated(other) => {
+            tcp_connection_put(other);
+            false
+        }
+    };
     tcp_connection_put(owner);
     let released_phase: bool = tcp_owner_probe_run_phase(2, online);
     let advanced: usize = peer_tally_peers_sum(&tcp_owner_probe_seen);
-    let final_owner = match tcp_connection_take(slot, generation) {
-        TcpConnectionTakeResult::Missing => { return false; }
-        TcpConnectionTakeResult::Ready(value) => { value }
+    let final_owner = match kernel_tcp_accept_resume_or_begin(
+            ready, slot, generation, 0) {
+        KernelTcpAcceptOwnerResult::Full => { return false; }
+        KernelTcpAcceptOwnerResult::Busy => { return false; }
+        KernelTcpAcceptOwnerResult::Allocated(value) => { value }
     };
+    let same_connection = tcp_connection_slot(final_owner) == slot &&
+                          tcp_connection_identity(final_owner) == generation;
     let after: u32 = tcp_connection_of(final_owner).snd_nxt;
     tcp_connection_free(ready, final_owner);
     kernel_boot_log("tcp owner contention counts: busy=");
@@ -121,7 +136,11 @@ fn tcp_connection_contention_probe(ready: borrow NetRxCanAcquire[net]) -> bool !
     if (held_phase == false || released_phase == false) {
         kernel_boot_log("tcp owner contention stage: secondary-never-finished\n");
     }
-    return held_phase && released_phase && peers >= 1 && busy == peers &&
+    if (accept_busy == false || same_connection == false) {
+        kernel_boot_log("tcp owner contention stage: pending accept did not preserve identity\n");
+    }
+    return held_phase && released_phase && accept_busy && same_connection &&
+           peers >= 1 && busy == peers &&
            advanced == peers && after == before + (peers as u32);
 }
 

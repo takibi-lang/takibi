@@ -621,9 +621,11 @@ Generated exception-return hooks use their existing cleanup path.
 Accept tries the pending connection lock once while holding the receive
 capability. On contention it releases that capability and parks on NetRx
 with the listener's original slot and generation. The retry checks that
-identity before resuming the handshake. The linked change adds 64 text
-bytes on both targets. Initialized data, BSS, usable RAM starts and
-data/BSS symbol sizes stay fixed.
+identity before resuming the handshake. The boot contention probe checks
+the real accept entry against its held connection, then reopens the exact
+slot and generation after release. The linked implementation and probe
+add 320 text bytes on QEMU and 304 on RPi5. Initialized data, BSS, usable
+RAM starts and data/BSS symbol sizes stay fixed.
 
 Compared with the previous links, framed syscall exit adds 976 text bytes
 on QEMU and 944 on RPi5. Data, BSS and usable RAM starts stay fixed on both.
