@@ -15,6 +15,13 @@ COW copy, ELF load and exec stack builders. Opaque writes through
 a tracked owner or its view discard prior coverage. A direct
 forwarding wrapper inherits the requirement at its callers.
 
+In compile-only controls based on the QEMU replacement paths, omitting
+the COW copy or leaving the final byte of a zero replacement unwritten
+fails at the common map call. In the zero replacement on both targets,
+clearing and releasing a second allocation leaves the publication
+argument uninitialized. Clearing the actual publication argument as
+well allows the same code to compile.
+
 Fork and in-place COW retain existing page contents. Fork retains
 the source mapping reference before sharing its physical page. The
 single-reference COW path changes the existing mapping's permissions.
