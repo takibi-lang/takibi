@@ -198,9 +198,11 @@ not check the contents of unused destination bytes.
 
 For the five scratch-backed paths in this table,
 `owned_by(SyscallSlot.index, 1)` ties the staging buffer and copy source to
-the same live slot borrow. The procfs, ext2 and syslog paths use
-`copy_to_user_span`. The prlimit64 and uname paths establish initialization
-within the invocation and use `copy_to_user` before releasing the slot.
+the same live slot borrow. The procfs, ext2, syslog and uname paths use
+`copy_to_user_span`. Each uname field producer establishes initialization
+of its full field, including padding, for the complete export span.
+The prlimit64 path establishes initialization within the invocation and
+uses `copy_to_user` before releasing the slot.
 The maintained compiler controls exercise a live slot's local view and
 reject a different selector or borrowed slot, a wrong token type, a
 contract on a consuming parameter, and a read without initialization in
