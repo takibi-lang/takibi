@@ -2,12 +2,12 @@
   "date": "2026-11-30",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "9ac4f29469b964da1da03c2ab2353863def532e46b8a62bae9d46e847dde1138",
-  "workload": "Production QEMU and RPi5 links against 34752134, with existing uname scratch and no allocation changes.",
+  "source_sha256": "9153e04cdf8227d344f11d378e99909c33737a254455c65b3b7cf41de2c538af",
+  "workload": "Production QEMU and RPi5 links against 82c68db26, with the existing ash close-on-exec fixture and resident L3 accounting.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "kernel/SYSCALLS.md"
   ],
-  "assessment": "QEMU text and read-only data grow by 16 bytes; RPi5 stays at the baseline. Initialized data, BSS, and usable_ram_start are unchanged on both.",
-  "next_trigger": "Repeat on a scratch layout or allocation change, or at the next completed kernel feature or roadmap stage."
+  "assessment": "Text and read-only data grow by 48 bytes on QEMU and 224 bytes on RPi5. Initialized data, BSS and usable RAM starts remain unchanged.",
+  "next_trigger": "Repeat when descriptor storage, allocation or L3 accounting changes, or at the next completed kernel feature or roadmap stage."
 }

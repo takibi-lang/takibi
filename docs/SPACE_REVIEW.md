@@ -140,3 +140,9 @@ The QEMU text and read-only size grew from 917812 to 917828 bytes, while
 RPi5 stayed at 4309564 bytes. Initialized data, BSS and usable RAM starts
 were unchanged on both targets (0x40230000 and 0x7e8000). The existing
 scratch buffer and allocation workload are retained.
+
+The F_GETFD descriptor query and the refined L3 branch query were compared
+with the 82c68db26 production links. Text and read-only data grew from
+917828 to 917876 bytes on QEMU and from 4309564 to 4309788 bytes on RPi5.
+The two links retained their initialized data, BSS and usable RAM starts
+(0x40230000 and 0x7e8000).
