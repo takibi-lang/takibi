@@ -2,11 +2,12 @@
   "date": "2026-11-30",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "8eff418a5067dab4e57f86710706039116f3c0cb489b414e0a847b071d4e20b4",
-  "workload": "Ordinary QEMU and RPi5 production links with scoped Virtio used-ring, packet and block owner-slot mutex holds.",
+  "source_sha256": "8e76c92e8de366251413e3571c21dd6dfcbca53bf34632b873cff4b2cb92f5be",
+  "workload": "Production QEMU and RPi5 links with the stack-arrival CPU witness and single root backing snapshots.",
   "evidence": [
-    "docs/VIRTIO_USED_SPAN_SPACE.md"
+    "docs/STACK_ARRIVAL_CPU_SPACE.md",
+    "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "Packet and block owner spans add 336 bytes of text and read-only data on QEMU and 96 bytes on RPi5 versus the previous used-ring span. Data, BSS, usable RAM start, and slot allocation are unchanged.",
-  "next_trigger": "Repeat if the slot layout, ring storage or allocation workload changes."
+  "assessment": "Text and read-only data shrink by 56 bytes on QEMU and 64 bytes on RPi5. Data, BSS, usable RAM starts, and allocation workload are unchanged.",
+  "next_trigger": "Repeat if the stack layout, backing representation, or allocation workload changes."
 }

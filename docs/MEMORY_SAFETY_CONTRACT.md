@@ -437,6 +437,14 @@ Against b92584b65, this removes 16 text bytes on QEMU and keeps RPi5
 text size fixed. The snapshot copies scalar metadata and makes no
 claim about a physical table's lifetime after the backing pin ends.
 
+The L1 and L2 physical address and ASID projections likewise use one
+backing snapshot for each live check and scalar read. The ordinary QEMU
+and RPi5 objects each call the backing reader once per projection, down
+from twice. Compared with the production source at `9e30e8aa5`, linked
+text and read-only data shrink by 48 bytes on QEMU and 64 bytes on RPi5.
+Initialized data, BSS and usable RAM start are unchanged. The scalar
+results still rely on their callers to keep the corresponding root live.
+
 The root-only user span walker is private. The compiler checks its
 resolved callers against the two live-process range constructors and
 five boot probe helpers. Ordinary callers use the typed range constructors
