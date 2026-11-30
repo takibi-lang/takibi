@@ -27,7 +27,7 @@ work from the current milestone. Land finished branches one at a time.
 
 | Milestone | Territory A | Territory B | Integration dependencies |
 | --- | --- | --- | --- |
-| 1: kernel landed | Complete the scoped memory-safety contract (#1513), then the remaining globals ratchet (#1159) and preemption integration (#638). | Complete the approved TaskMutex sequence (#1481). Triage #667 when a qualifying capture is available. Board-free preparation for the matched cold-boot comparison (#1158) is complete. Run the RPi5 benchmark on the final Milestone 1 candidate. | #638 flips after #1159 and #1481 meet their gates. Coordinate shared scheduler interfaces and four-core RPi5 regression evidence at these boundaries. |
+| 1: kernel landed | Complete the scoped memory-safety contract (#1513) and preemption integration (#638). | Complete the approved TaskMutex sequence (#1481). Triage #667 when a qualifying capture is available. Board-free preparation for the matched cold-boot comparison (#1158) is complete. Run the RPi5 benchmark on the final Milestone 1 candidate. | The reviewed global protection gate has passed. #1481 must meet its gate before the #638 flip. Coordinate shared scheduler interfaces and four-core RPi5 regression evidence at these boundaries. |
 | 2: language settled | Implement the lossless printer and formatter entry point (#1010). | Develop round-trip and linked-kernel equivalence checks (#1010) against the agreed printer interface. Prepare source inventories and acceptance controls for #1009. | Integrate the printer and its checks before #1009. Use one branch for the syntax migration in the approved order, with the other territory reviewing round-trip and generated-code evidence. Review #1514 before finalizing the relevant syntax. |
 
 Lean work starts in Milestone 3, after the Milestone 2 syntax release.
@@ -97,9 +97,8 @@ lane (`kernelcheck-race-window-*-qemu`) before its issue closes.
 - #742 stages 2 and 3 (CLONE_VM, futex, TLS, TLB shootdown) wait for
   the #638 flip. Use `make load-qemu` and `make hwcheck-load-rpi5` to
   find defects. QEMU records timing; RPi5 decides timing verdicts.
-  The stress-ng exec stressor waits for `readlinkat` on
-  `/proc/self/exe` (#1190). Record matched Linux evidence in
-  `docs/LOAD_SERIES.md` under #1158. #1014 measures run-lock contention
+  The stress-ng exec stressor has run on both kernels in QEMU.
+  Record the matched RPi5 results in `docs/LOAD_SERIES.md` under #1158. #1014 measures run-lock contention
   on this workload and remains parked.
 - #584 is the load and soak workload. Dedicated soak hardware (#702)
   is the maintainer's decision. Maintained QEMU lanes default to four vCPUs.
@@ -107,35 +106,31 @@ lane (`kernelcheck-race-window-*-qemu`) before its issue closes.
 
 ### Territory A: the trunk, in this order
 
-1. **Scoped memory safety (#1513).** Fresh user pages and newly published
-   L3 tables have initialization checks. Bounded L3 retirement orders
-   descriptor unlink, invalidation and reuse at runtime. The static
-   lifetime of resident tables remains open. The complete Pipe static
-   guarantee is deferred. The approved TCP receive contract carries the
-   initialized extent with the queued frame owner. The approved COW
-   contract borrows the old mapping through the copy. Verify the
-   integration and check the remaining resident-table readers against
-   the existing process and complete-stop authorities. Use #203, #637,
-   #954, #986 and #132 for the supporting evidence and contracts.
-2. **Global protection (#1159).** The milestone gate passed with zero
-   unreviewed globals and four approved named-reader allowances. Keep the
-   diagnostic ring, synthetic scheduler frames and freelist fixture under the revisit
-   conditions in `DECISIONS.md`. The build reports the current count;
-   `docs/GLOBAL_PROTECTION.md` describes the ratchet.
-3. **Preemption (#638).** The raw CPU reader audit leaves three reads in
-   the stack-arrival and task-start paths. Decide how to cover both with
-   the existing CPU authority while preserving the unlocked negative
-   control. Measure the approved migration path at matched internal
-   boundaries and end to end before the flip. The flip requires #1159
-   and #1481 to meet their gates. Keep the existing #1323 lifecycle spans.
-4. **Stored authority (#637).** Continue the remaining L3 ownership and raw
+1. **Scoped memory safety (#1513).** The TCP receive path retains the
+   owned buffer and its initialized extent across reads. The ordinary COW
+   copy carries the existing process authority and borrows the old
+   mapping. Fresh user pages and newly published L3 tables have
+   initialization checks. Bounded L3 retirement orders descriptor unlink,
+   invalidation and reuse at runtime. Finish reviewing ordinary root
+   retirement and the lifetime of resident tables across peer walks.
+   Check the remaining readers against existing process and complete-stop
+   authorities before adding a type. The complete Pipe static guarantee
+   remains deferred. Use #203, #637, #954, #986 and #132 for the
+   supporting evidence and contracts.
+2. **Preemption (#638).** Ordinary task starts and incoming-stack claims
+   carry caller-held CPU authority. Preserve the deliberately unlocked
+   negative control. Measure the approved migration path at matched
+   internal boundaries and end to end before the flip. The reviewed
+   global protection gate has passed, and the #1481 gate still precedes
+   the flip. Keep the existing #1323 lifecycle spans.
+3. **Stored authority (#637).** Continue the remaining L3 ownership and raw
    exports. The clone saved-SP trial reached a decision on retaining
    parent evidence across the run guard or copying inside that guard.
    The DDB ring reads in `rp1_gem` and `virtio_net` wait on #1286.
    Section regions (#777) need a decision for `stack_poison.tkb` and the
    DTB. Use `make raw-site-counts` to select the next applicable site.
    The frame and built-in consolidation work remains in #1017 and #750.
-5. **Hardware isolation (#1032).** The linked PAN, WXN and PXN checks and
+4. **Hardware isolation (#1032).** The linked PAN, WXN and PXN checks and
    QEMU permission controls are in use. The RPi5 RP1 inbound window
    confines DMA to one arena. QEMU PCI virtio and SMMUv3 remain staged
    block-first, with MMIO coverage retained. The compile-only capability
@@ -150,14 +145,15 @@ reaches a decision. #799 waits under #954 until a real site needs it.
 ### Territory B: supporting the pillars, by priority
 
 **Milestone 1 first.** Finish the #1481 TaskMutex sequence before the
-#638 flip. The existing ext2 mutation and getdents64 admission paths can
-park. The retained-inode retirement prototype keeps the obligation in its
-guarded place and passes a generation-indexed I/O permit. The approved
-continuation admission starts before irreversible FD teardown and remains
-valid through save. The implementation is paused. After the eligible
-reader and writer paths are connected, measure uncontended and contended
-acquisition on RPi5. #667 waits for a qualifying capture, and #1158 waits
-for the final Milestone 1 candidate.
+#638 flip. Ext2 mutation and getdents64 admission can park. The ext2
+position lock has same-CPU blocking and resume coverage on QEMU and RPi5. Connected TCP
+read, write, close, shutdown, dup3 and ordinary syscall exit can wait
+on the transport lock. Continue the accept contention work and resolve
+the generated exception-return and Pipe admission decisions. Preserve
+the approved continuation authority from before FD teardown through
+save. Complete the matched RPi5 acquisition evidence for the final wait
+paths. #667 waits for a qualifying capture, and #1158 waits for the
+final Milestone 1 candidate.
 
 **Standing queue (maintainer, 2026-10-23, re-cut 2026-10-25).**
 Low-dependency items in this order. Park each design decision and advance
@@ -190,9 +186,6 @@ independent work.
 6. **Other compiler and language work.** #203 stage 3 covers cross-call
    contracts and byte ranges. #732 has later slices, #752 covers kernel
    typestate, and #751 waits for a consumer. #747 remains deferred.
-   The switch and block DDB diagnostics (#898) are published. Follow-up
-   regressions are tracked for alternate-stack signal frame zeroing
-   (#1521) and exit-to-successor DDB visibility (#1522).
 7. **Measurement before optimization.** #520 (TCP throughput, with #972),
    #741 (RPi5 HTTP SYN retransmission tails), then #680, #682, #711,
    #718 and #386.
@@ -219,8 +212,8 @@ assigned to the maintainer, when a milestone's last issue closes) rather
 than noticed by whoever happens to be reading.
 
 - **kernel landed** (milestone 1): remaining milestone issues are the
-  scoped memory-safety contract (#1513), reviewed global protection (#1159), the
-  preemption flip (#638), the settings-wake intermittent (#667), and the
+  scoped memory-safety contract (#1513), the preemption flip (#638),
+  the settings-wake intermittent (#667), and the
   final distribution-benchmark comparison with Linux (#1158). The
   TaskMutex sequence (#1481) is a prerequisite for the flip. When the
   milestone closes, the maintainer posts the kernel to Hacker News and
