@@ -127,3 +127,9 @@ RAM starts stay at 0x40230000 and 0x7e8000. SharedObject stays at
 112 bytes on both targets. This comparison measures the two normal
 links and the object layout. The added ash probe changes the executed
 descriptor workload, whose occupancy was not measured in this comparison.
+
+Measuring the shared status change again on the virtio timeout snapshot
+base gives the same linked deltas on both targets and the same usable
+RAM starts and writable symbol sizes. The QEMU and RPi5 .text sections
+themselves grow 544 and 512 bytes respectively. The RPi5 .rodata section
+contains the compressed EL0 fixture and falls by 3,168 bytes.

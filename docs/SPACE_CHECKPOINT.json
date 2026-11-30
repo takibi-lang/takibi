@@ -1,14 +1,13 @@
 {
   "date": "2026-11-30",
-  "event": "milestone",
+  "event": "incremental",
   "decision": "measured",
-  "source_sha256": "f1ac6f43cc22a3f3baa60f67ddd26a61878e7d6b44f5fa3aaf5152c497e15358",
-  "workload": "Exact joint normal QEMU and RPi5 links with guarded process stacks and ext2 fixture containment, against the matched stack-only links and published 56afa42c8. Reuse the stack-only dcdf1b702 four-vCPU QEMU occupancy and adjusted baseline evidence for the unchanged successful workload. Measure the failure-only virtio timeout diagnostic against the exact joint links.",
+  "source_sha256": "b2da5f922b3ecf8f1bd2fcbce8c0e7f7d021dff53711d27291c9ca957cf606ee",
+  "workload": "Matched normal QEMU and RPi5 links and SharedObject layout against 6ca8775f3, which adds the retained virtio timeout snapshot to the guarded stacks and ext2 fixture containment. Runtime descriptor occupancy is outside this comparison.",
   "evidence": [
-    "docs/MEMORY_SAFETY_CONTRACT.md",
     "docs/SPACE_REVIEW.md",
     "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "Against 56afa42c8 joint text and read-only data rise 3680/3704 bytes on QEMU/RPi5, initialized data rise 8 bytes and usable RAM starts advance 32 KiB on each. Ext2 containment contributes 720/688 read-only bytes over stack-only links with identical writable sizes and arena placement. Previously measured stack occupancy was 261584 managed and 2047 live pages at the allocator sample, with adjusted baseline recovery. The timeout diagnostic adds another 360/376 text and read-only bytes with unchanged writable sizes and usable RAM starts.",
-  "next_trigger": "Repeat when stack backing, cache retention or table reclamation changes, or when the ext2 fixture changes its successful allocation workload."
+  "assessment": "QEMU llvm-size text rises 688 bytes; RPi5 text falls 2544 bytes including the compressed EL0 fixture. RPi5 BSS grows 4096 bytes of padding with its earlier start and unchanged stack boundary. Writable symbol sizes, the 112-byte SharedObject and both usable RAM starts are unchanged.",
+  "next_trigger": "Repeat when descriptor pool occupancy, the shared object layout, the stack arena or a linked memory reservation changes."
 }
