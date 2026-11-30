@@ -600,36 +600,24 @@ fn address_space_root_slot(root: AddressSpaceRoot) -> RootSlot {
 }
 
 fn address_space_l1_physical(root: AddressSpaceRoot) -> usize {
-    let slot: usize = root.slot;
-    if (address_space_root_key_valid(slot)) {
-        let checked: usize = slot;
-        if (address_space_backing_read(root).live) {
-            return address_space_backing_read(root).l1_physical;
-        }
-    }
-    return 0;
+    if (address_space_root_key_valid(root.slot) == false) { return 0; }
+    let mut backing: AddressSpaceBacking = address_space_backing_read(root);
+    if (backing.live == false) { return 0; }
+    return backing.l1_physical;
 }
 
 fn address_space_l2_physical(root: AddressSpaceRoot) -> usize {
-    let slot: usize = root.slot;
-    if (address_space_root_key_valid(slot)) {
-        let checked: usize = slot;
-        if (address_space_backing_read(root).live) {
-            return address_space_backing_read(root).l2_physical;
-        }
-    }
-    return 0;
+    if (address_space_root_key_valid(root.slot) == false) { return 0; }
+    let mut backing: AddressSpaceBacking = address_space_backing_read(root);
+    if (backing.live == false) { return 0; }
+    return backing.l2_physical;
 }
 
 fn address_space_asid(root: AddressSpaceRoot) -> usize {
-    let slot: usize = root.slot;
-    if (address_space_root_key_valid(slot)) {
-        let checked: usize = slot;
-        if (address_space_backing_read(root).live) {
-            return address_space_backing_read(root).asid;
-        }
-    }
-    return 0;
+    if (address_space_root_key_valid(root.slot) == false) { return 0; }
+    let mut backing: AddressSpaceBacking = address_space_backing_read(root);
+    if (backing.live == false) { return 0; }
+    return backing.asid;
 }
 
 struct AddressSpaceDiagnosticSnapshot {
