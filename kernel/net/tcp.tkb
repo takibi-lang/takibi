@@ -3863,6 +3863,12 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
     return KernelTcpAcceptStep::Pending(ready);
 }
 
+must_use variant KernelTcpAcceptOwnerResult {
+    Full;
+    Busy;
+    Allocated(exists pool: addr. exists connection: usize. TcpConnectionOwner[pool, connection]);
+}
+
 // GitHub issue #469: resume the handshake this listener already had in
 // progress, or start a new one. The caller has only an address and a
 // generation to name it by -- the pool validates both, and a slot that no
@@ -3870,22 +3876,25 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
 fn kernel_tcp_accept_resume_or_begin(ready: borrow NetRxCanAcquire[net],
                                      slot_value: usize, generation: usize,
                                      port: u16)
-        -> TcpConnectionAllocResult !{unsafe} {
+        -> KernelTcpAcceptOwnerResult !{unsafe} {
     if (slot_value != 0) {
-        match tcp_connection_take(slot_value, generation) {
-            TcpConnectionTakeResult::Missing => {}
-            TcpConnectionTakeResult::Ready(owner) => {
-                return TcpConnectionAllocResult::Allocated(owner);
+        match tcp_connection_try_take(slot_value, generation) {
+            TcpConnectionTryTakeResult::Missing => {}
+            TcpConnectionTryTakeResult::Busy => {
+                return KernelTcpAcceptOwnerResult::Busy;
+            }
+            TcpConnectionTryTakeResult::Ready(owner) => {
+                return KernelTcpAcceptOwnerResult::Allocated(owner);
             }
         }
     }
     match tcp_connection_alloc() {
         TcpConnectionAllocResult::Full => {
-            return TcpConnectionAllocResult::Full;
+            return KernelTcpAcceptOwnerResult::Full;
         }
         TcpConnectionAllocResult::Allocated(owner) => {
             kernel_tcp_accept_begin(ready, owner, port);
-            return TcpConnectionAllocResult::Allocated(owner);
+            return KernelTcpAcceptOwnerResult::Allocated(owner);
         }
     }
 }

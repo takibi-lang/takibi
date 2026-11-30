@@ -645,6 +645,12 @@ abandoned SYN-ACK with backoff (`AbandonedRetry`). The `busy` and
 `AckReachesListener`; `busynoretx`, the kernel before #1399, loses it: a
 Busy drop after the give-up leaves the peer connected for good.
 
+When accept itself finds its pending connection Busy before receiving a
+frame, it returns RX and parks on NetRx with the listener's existing slot
+and generation. The model leaves that step out as stuttering: it changes
+neither the network queues nor the handshake. It does not model the
+scheduler's eventual retry.
+
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
 | `StepRecv` | `kernel_tcp_accept_step`, `tcp_ack_completes_handshake` | one acquired frame for the listener's port: a SYN in Listen (or abandoned) starts a handshake and answers SYN-ACK, a matching final ACK in SynRcvd or abandoned completes it | sequence and tuple matching -- irrelevant to `DeliveredAckCompletes`: the model's one peer sends only matching segments, and the ISN is a function of the tuple, so a repeated SYN rebuilds the same numbers; data on the final ACK -- irrelevant to `NoForgottenPeer`: it is kept with the completion and changes no state; RST -- irrelevant to `NoForgottenPeer`: the model's peer never resets, and a reset peer is not connected; the injected SYN-ACK drop fixture -- irrelevant to `NoForgottenPeer`: it is one `LoseToP` | `77243a583840` |

@@ -618,6 +618,13 @@ publishing its zombie state. The retained frame permits a busy connection
 to park and resume with the original process and connection generation.
 Generated exception-return hooks use their existing cleanup path.
 
+Accept tries the pending connection lock once while holding the receive
+capability. On contention it releases that capability and parks on NetRx
+with the listener's original slot and generation. The retry checks that
+identity before resuming the handshake. The linked change adds 64 text
+bytes on both targets. Initialized data, BSS, usable RAM starts and
+data/BSS symbol sizes stay fixed.
+
 Compared with the previous links, framed syscall exit adds 976 text bytes
 on QEMU and 944 on RPi5. Data, BSS and usable RAM starts stay fixed on both.
 Both normal builds retain 192-byte connections and 2496-byte process

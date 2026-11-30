@@ -6375,7 +6375,7 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
     match kernel_tcp_accept_resume_or_begin(
             ready, pending_slot, pending_generation,
             kernel_listener_port(accept_listener_fd)) {
-      TcpConnectionAllocResult::Full => {
+      KernelTcpAcceptOwnerResult::Full => {
         match network_capability_put(ready) {
             NetworkCapabilityPutResult::Stored => {}
             NetworkCapabilityPutResult::Conflict => {}
@@ -6384,7 +6384,20 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
             "TCP connection pool" as *u8, 0);
         return SyscallAction::Resume(LINUX_EAGAIN);
       }
-      TcpConnectionAllocResult::Allocated(owner) => {
+      KernelTcpAcceptOwnerResult::Busy => {
+        // Retry the same listener slot and generation after releasing RX.
+        match network_capability_put(ready) {
+            NetworkCapabilityPutResult::Conflict => {
+                return SyscallAction::Resume(LINUX_EINVAL);
+            }
+            NetworkCapabilityPutResult::Stored => {
+                kernel_process_current_set_pending_block(current_authority,
+                    ProcessWaitReason::NetRx, 0);
+                return SyscallAction::Block;
+            }
+        }
+      }
+      KernelTcpAcceptOwnerResult::Allocated(owner) => {
        let slot: usize = tcp_connection_slot(owner);
        let generation: usize = tcp_connection_identity(owner);
             match kernel_tcp_accept_step(owner, ready) {
