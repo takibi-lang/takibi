@@ -372,6 +372,9 @@ The platform writer for L1 device blocks accepts only a statically
 bounded index in 0 through 511. The QEMU layout supplies a literal, and
 the RPi5 layout supplies two bounded loops. The architecture still
 trusts the physical backing address and the platform descriptor data.
+The private raw descriptor reader and writer enforce the same index
+bound. The fixed kernel and user L1 entries use platform constants.
+The clear and identity-table builders use bounded loops.
 
 The process record's backing handle has two reviewed writers. Publication
 zeroes a fresh region slot and records its address and generation. Release

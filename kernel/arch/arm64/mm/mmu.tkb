@@ -10,14 +10,14 @@ const MMU_TABLE_ENTRY_COUNT: usize = 512;
 const UXN_BIT: usize = 0x40000000000000;
 const PXN_BIT: usize = 0x20000000000000;
 
-private fn mmu_table_entry_write(base: usize, index: usize, value: usize) !{unsafe} {
+private fn mmu_table_entry_write(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, value: usize) !{unsafe} {
     // `base` is a resolved physical page-table address.  The architecture
     // boundary, rather than ordinary memory, establishes that it is mapped.
     let entry: *usize = unsafe { (base + index * 8) as *usize };
     *entry = value;
 }
 
-private fn mmu_table_entry_read(base: usize, index: usize) -> usize !{unsafe} {
+private fn mmu_table_entry_read(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize !{unsafe} {
     // See mmu_table_entry_write: this is a physical page-table trust root.
     let entry: *usize = unsafe { (base + index * 8) as *usize };
     return *entry;
@@ -143,11 +143,18 @@ fn mmu_asid_bits() -> usize {
 // User L3 pages are installed by address_space.tkb when a branch first
 // receives a mapping.
 fn init_root(l1_physical: usize, l2_physical: usize) {
-    mmu_table_entry_write(
-        l1_physical, KERNEL_IDENTITY_L1_INDEX,
-        kernel_identity_l2_table | 3);
-    mmu_table_entry_write(l1_physical, USER_TEXT_VA >> 30,
-                          l2_physical | 3);
+    // Check the platform constants at build time and narrow the local values
+    // for the descriptor writer.
+    static_assert(KERNEL_IDENTITY_L1_INDEX >= 0 &&
+                  KERNEL_IDENTITY_L1_INDEX < MMU_TABLE_ENTRY_COUNT &&
+                  (USER_TEXT_VA >> 30) < MMU_TABLE_ENTRY_COUNT,
+                  "the platform kernel and user indices fit in the root table");
+    let kernel_index: usize = KERNEL_IDENTITY_L1_INDEX;
+    let user_index: usize = USER_TEXT_VA >> 30;
+    if (kernel_index < MMU_TABLE_ENTRY_COUNT && user_index < MMU_TABLE_ENTRY_COUNT) {
+        mmu_table_entry_write(l1_physical, kernel_index, kernel_identity_l2_table | 3);
+        mmu_table_entry_write(l1_physical, user_index, l2_physical | 3);
+    }
     platform_mmu_init_device_blocks(l1_physical);
 }
 
