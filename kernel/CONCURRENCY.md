@@ -579,11 +579,24 @@ address-space lock or a fault fixup on top of this.
 
 `read` and `write` on a connected TCP descriptor are admitted on any CPU
 (GitHub issue #581), and so is the rest of the socket group since #598.
-Every `TcpConnection` field those two calls read or
-write is accessed under the connection's owner: `tcp_connection_take` takes
-the connection's `TaskMutex` and revalidates the pool generation after the
-acquire, and the open check happens after that, not before. Receive and
-transmit additionally hold the sole network capability, which is behind a
+Every `TcpConnection` field those two calls read or write is accessed under
+the connection's owner. Ordinary connected scalar and vectored I/O,
+`close`, and the supported connected `shutdown(1, SHUT_WR)` try the
+`TaskMutex` with a pin of the descriptor's transport generation. On contention they register that generation, publish a wake
+hint, retry the acquisition, then park with only the pin and the ordinary
+continuation if the lock is still busy. The unlock releases the lock before
+checking the hint while the pin still keeps the slot live. A pending hint
+prompts a wake of waiters registered for the connection address and
+generation. The scheduler rechecks registration when it publishes Blocked,
+so an early wake causes the caller to retry. The internal wait defers signal
+delivery to the syscall return boundary. Both target compilers refuse the
+actual park call when placed inside a `preempt_off` block. The connection
+receive-routing and retransmit paths continue to use their nonblocking
+try-acquire entry.
+
+The acquire revalidates the slot before producing an owner, and the open
+check happens under that owner. Receive and transmit additionally hold the
+sole network capability, which is behind a
 `Mutex`, so two connections serialize there. The stack-wide retransmit
 chain is walked by take, filter and put back, so every walker -- a free, a
 drain, an accept begin, an ACK pass, a record -- takes a borrow of that
@@ -606,12 +619,12 @@ here.
 
 The rest of the group, and what each relies on (GitHub issue #598):
 
-- **Closing a connected descriptor** -- `close`, `dup3` over one, and an
-  exiting process's reap -- goes through `kernel_connected_descriptor_close`.
-  It takes the connection's owner first, then reads the object's reference
-  count, then closes the transport if this is the last reference, and
-  clears the descriptor before giving the owner back. Two holders closing
-  on two CPUs therefore serialize, and exactly one of them closes the
+- **Closing a connected descriptor** uses the same owner-based teardown in
+  `close`, `dup3` over one, and an exiting process's reap. A framed `close`
+  can park before it edits the descriptor. The reference count is read
+  under the owner. A shared descriptor is cleared before unlocking. The last
+  reference retires the transport before clearing its descriptor. Two holders
+  closing on two CPUs therefore serialize, and exactly one of them closes the
   transport. The count cannot rise under the owner, because only a holder
   can duplicate a descriptor. Before #598 the count was read before the
   owner was taken, and a peer exit's reap could race a close on core 0.

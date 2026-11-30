@@ -487,7 +487,7 @@ struct ProcessRecord {
     // the process-run lock. The Blocked publication re-checks it: 0 there
     // means the wake came first, and the call reruns instead of sleeping.
     pipe_wait: usize;
-    ext2_wait_key: Ext2WaitKey;
+    ext2_wait_key: TaskMutexWaitKey;
     parent: ProcessHandle;
     has_parent: bool;
     // GitHub issue #1310: this process had a parent and it has been reaped,
@@ -1790,6 +1790,7 @@ private fn scheduled_process_ddb_record(
         ProcessWaitReason::Ext2KeyedRead => { result.wait_reason = 12; }
         ProcessWaitReason::Ext2GuardedMutation => { result.wait_reason = 13; }
         ProcessWaitReason::Ext2GuardedReaderAdmission => { result.wait_reason = 14; }
+        ProcessWaitReason::TaskMutex => { result.wait_reason = 15; }
     }
     result.saved_sp = record.saved_sp;
     result.stack_bottom = 0;
@@ -1960,6 +1961,7 @@ private fn kernel_process_protocol_reason(reason: ProcessWaitReason)
         ProcessWaitReason::Ext2KeyedRead => { return 12; }
         ProcessWaitReason::Ext2GuardedMutation => { return 13; }
         ProcessWaitReason::Ext2GuardedReaderAdmission => { return 14; }
+        ProcessWaitReason::TaskMutex => { return 15; }
     }
 }
 
@@ -3016,6 +3018,7 @@ fn kernel_process_monitor_proc(stopped: borrow MachineStopped[&kernel_world_stop
         ProcessWaitReason::Ext2KeyedRead => { ddb_put_udec(12); }
         ProcessWaitReason::Ext2GuardedMutation => { ddb_put_udec(13); }
         ProcessWaitReason::Ext2GuardedReaderAdmission => { ddb_put_udec(14); }
+        ProcessWaitReason::TaskMutex => { ddb_put_udec(15); }
     }
     ddb_puts(" saved_sp=");
     ddb_put_hex(saved_sp);
@@ -3787,7 +3790,7 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[lock],
     record.wait4_status_ptr = 0;
     record.wait4_pid = 0;
     record.pipe_wait = 0;
-    record.ext2_wait_key.domain = Ext2WaitDomain::None;
+    record.ext2_wait_key.domain = TaskMutexWaitDomain::None;
     record.has_parent = false;
     record.orphaned = false;
     record.has_first_child = false;
@@ -9601,6 +9604,7 @@ private fn kernel_process_block_would_miss(
         reason != ProcessWaitReason::Ext2KeyedRead &&
         reason != ProcessWaitReason::Ext2GuardedMutation &&
         reason != ProcessWaitReason::Ext2GuardedReaderAdmission &&
+        reason != ProcessWaitReason::TaskMutex &&
         process_signal_interrupt_of(scheduled_process_record_live_locked(guard, from)) != 0) {
         return true;
     }
@@ -9666,6 +9670,10 @@ private fn kernel_process_block_would_miss(
         ProcessWaitReason::Ext2GuardedReaderAdmission => {
             return ext2_mutation_in_flight() == false ||
                 scheduled_process_record_live_locked(guard, from).ext2_reader_fatal != 0;
+        }
+        ProcessWaitReason::TaskMutex => {
+            return ext2_wait_key_block_would_miss(
+                scheduled_process_record_live_locked(guard, from).ext2_wait_key, false);
         }
         ProcessWaitReason::Ext2KeyedWrite => {
             return ext2_wait_key_block_would_miss(
@@ -11007,12 +11015,13 @@ private fn kernel_process_signal_deliver_traced(
             record.ext2_reader_fatal = signum as u8;
         }
     }
-    // Both ext2 writer waits defer fatal and caught signals to syscall return.
+    // Internal mutex and ext2 writer waits defer signals to syscall return.
     if (scheduled_process_state_of_locked(guard, target) == ProcessSlotState::Blocked) {
         let reason: ProcessWaitReason = scheduled_process_wait_reason_of_locked(guard, target);
         if (reason == ProcessWaitReason::Ext2Mutation ||
             reason == ProcessWaitReason::Ext2ReaderDrain ||
             reason == ProcessWaitReason::Ext2KeyedWrite ||
+            reason == ProcessWaitReason::TaskMutex ||
             reason == ProcessWaitReason::Ext2GuardedMutation ||
             ((reason == ProcessWaitReason::Ext2ReaderAdmission ||
               reason == ProcessWaitReason::Ext2GuardedReaderAdmission ||
@@ -11806,7 +11815,7 @@ private fn kernel_process_ext2_wake(reason: ProcessWaitReason) !{unsafe} {
 // Prepare before retrying the keyed acquisition. A releasing owner clears
 // the exact registration under the same lock as Blocked publication.
 fn kernel_process_ext2_keyed_wait_prepare(original: ProcessWaitIdentity,
-        key: Ext2WaitKey) -> bool {
+        key: TaskMutexWaitKey) -> bool {
     if (ext2_wait_key_live(key) == false) { return false; }
     let ProcessCurrentRead::Running(task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return false; }
@@ -11817,7 +11826,7 @@ fn kernel_process_ext2_keyed_wait_prepare(original: ProcessWaitIdentity,
         return false;
     }
     let record = scheduled_process_record_live_locked(guard, task);
-    if (record.ext2_wait_key.domain != Ext2WaitDomain::None) {
+    if (record.ext2_wait_key.domain != TaskMutexWaitDomain::None) {
         process_run_unlock(guard);
         return false;
     }
@@ -11833,14 +11842,14 @@ fn kernel_process_ext2_keyed_wait_clear(original: ProcessWaitIdentity) {
     let guard = process_run_lock();
     if (process_wait_identity_matches(original, task)) {
         scheduled_process_record_live_locked(guard, task).ext2_wait_key.domain =
-            Ext2WaitDomain::None;
+            TaskMutexWaitDomain::None;
     }
     process_run_unlock(guard);
 }
 
 // Called after the releasing owner publishes availability. A matching
 // Running registrant records the early wake without giving up its stack.
-fn kernel_process_ext2_keyed_wake(key: Ext2WaitKey) !{unsafe} {
+fn kernel_process_ext2_keyed_wake(key: TaskMutexWaitKey) !{unsafe} {
     let guard = process_run_lock();
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
@@ -11860,7 +11869,8 @@ fn kernel_process_ext2_keyed_wake(key: Ext2WaitKey) !{unsafe} {
                                 let reason = scheduled_process_record_wait_reason_locked(guard, slot);
                                 if (state == ProcessSlotState::Blocked &&
                                     (reason == ProcessWaitReason::Ext2KeyedWrite ||
-                                     reason == ProcessWaitReason::Ext2KeyedRead)) {
+                                     reason == ProcessWaitReason::Ext2KeyedRead ||
+                                     reason == ProcessWaitReason::TaskMutex)) {
                                     match scheduled_process_blocked_take_slot(guard, slot) {
                                         ScheduledProcessBlockedTakeResult::Missing => {}
                                         ScheduledProcessBlockedTakeResult::Blocked(resources) => {
@@ -13848,6 +13858,7 @@ fn kernel_process_crash_wait_reason() -> usize !{unsafe} {
         ProcessWaitReason::Ext2KeyedRead => { return 12; }
         ProcessWaitReason::Ext2GuardedMutation => { return 13; }
         ProcessWaitReason::Ext2GuardedReaderAdmission => { return 14; }
+        ProcessWaitReason::TaskMutex => { return 15; }
     }
 }
 
@@ -15912,6 +15923,14 @@ private fn kernel_process_ext2_ordinary_park(
         }
     }
     return ProcessExt2Park::RetryAcquire;
+}
+
+fn kernel_process_task_mutex_park(frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity) -> ProcessExt2Park !{may_block, requires_irq_unmasked} {
+    let result = kernel_process_ext2_ordinary_park(
+        frame, original, ProcessWaitReason::TaskMutex, 15);
+    kernel_process_ext2_keyed_wait_clear(original);
+    return result;
 }
 
 // A guarded wait departs to idle. Reserving a successor on this stack

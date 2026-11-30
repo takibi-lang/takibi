@@ -2233,31 +2233,117 @@ fn kernel_connected_descriptor_close(fd: usize) -> bool {
                     return true;
                 }
                 TcpConnectionTakeResult::Ready(owner) => {
-                    let references: usize = unified_object_references(handle);
-                    if (references == 0) {
-                        tcp_connection_put(owner);
-                        return false;
-                    }
-                    if (references > 1) {
-                        kernel_connected_fd_clear(fd);
-                        tcp_connection_put(owner);
-                        workload_peer_socket_teardown(false);
-                        return true;
-                    }
-                    match kernel_connected_transport_release_owned(owner) {
-                        KernelTransportReleaseResult::Failed => {
-                            return false;
-                        }
-                        KernelTransportReleaseResult::Released => {}
-                        KernelTransportReleaseResult::NotOpen => {}
-                    }
-                    kernel_connected_fd_clear(fd);
-                    workload_peer_socket_teardown(false);
-                    return true;
+                    return kernel_connected_descriptor_close_owned(fd, handle, owner);
                 }
             }
         }
     }
+}
+
+private fn kernel_connected_descriptor_close_owned(fd: usize,
+        handle: UnifiedObjectHandle,
+        owner: sink TcpConnectionOwner[connection_pool, connection]) -> bool {
+    let references: usize = unified_object_references(handle);
+    if (references == 0) {
+        tcp_connection_put(owner);
+        return false;
+    }
+    if (references > 1) {
+        kernel_connected_fd_clear(fd);
+        tcp_connection_put(owner);
+        workload_peer_socket_teardown(false);
+        return true;
+    }
+    match kernel_connected_transport_release_owned(owner) {
+        KernelTransportReleaseResult::Failed => {
+            return false;
+        }
+        KernelTransportReleaseResult::Released => {}
+        KernelTransportReleaseResult::NotOpen => {}
+    }
+    kernel_connected_fd_clear(fd);
+    workload_peer_socket_teardown(false);
+    return true;
+}
+
+enum SyscallConnectedRelease: u8 { Descriptor; Transport; }
+
+private fn syscall_connected_release_frame(
+        entry: sink FrameRef[frame_process, ExceptionLevel::El0],
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        fd: usize, mode: SyscallConnectedRelease) -> SyscallAction !{unsafe} {
+    let UnifiedSocketResult::Found(handle) = unified_socket_lookup(
+            kernel_syscall_process_key(), fd, UnifiedFdKind::Connection) else {
+        UnifiedSocketResult::Missing => {
+            let missing = match mode {
+                SyscallConnectedRelease::Descriptor => { LINUX_EAGAIN }
+                SyscallConnectedRelease::Transport => { LINUX_EINVAL }
+            };
+            return syscall_finish_current(MaybeFrame::Frame(entry),
+                SyscallAction::Resume(missing), current);
+        }
+    };
+    let (address, generation) = unified_connection_key(handle);
+    let mut resumed_here: ProcessRunningHere = ProcessRunningHere::Running(current);
+    let taken = match tcp_connection_first_try(address, generation) {
+        TcpConnectionFirstTry::Missing => { TcpConnectionTakeResult::Missing }
+        TcpConnectionFirstTry::Ready(owner) => { TcpConnectionTakeResult::Ready(owner) }
+        TcpConnectionFirstTry::Busy(pin) => {
+            let ProcessRunningHere::Running(waiting) = resumed_here else {
+                ProcessRunningHere::Idle => {
+                    tcp_connection_abandon_wait_pin(pin);
+                    return SyscallAction::Unreachable;
+                }
+            };
+            let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(waiting);
+            let result = tcp_connection_take_parked(pin, entry, original);
+            resumed_here = kernel_process_ext2_wait_complete(original);
+            result
+        }
+    };
+    let ProcessRunningHere::Running(resumed) = resumed_here else {
+        ProcessRunningHere::Idle => {
+            match taken {
+                TcpConnectionTakeResult::Missing => {}
+                TcpConnectionTakeResult::Ready(owner) => { tcp_connection_put(owner); }
+            }
+            return SyscallAction::Unreachable;
+        }
+    };
+    if (mode == SyscallConnectedRelease::Transport) {
+        match taken {
+            TcpConnectionTakeResult::Missing => {}
+            TcpConnectionTakeResult::Ready(owner) => {
+                match kernel_connected_transport_release_owned(owner) {
+                    KernelTransportReleaseResult::NotOpen => {}
+                    KernelTransportReleaseResult::Failed => {}
+                    KernelTransportReleaseResult::Released => {
+                        workload_peer_socket_teardown(true);
+                        return syscall_finish_current(MaybeFrame::Frame(entry),
+                            SyscallAction::Resume(0), resumed);
+                    }
+                }
+            }
+        }
+        return syscall_finish_current(MaybeFrame::Frame(entry),
+            SyscallAction::Resume(LINUX_EAGAIN), resumed);
+    }
+    let closed: bool = match taken {
+        TcpConnectionTakeResult::Missing => {
+            kernel_connected_fd_clear(fd);
+            true
+        }
+        TcpConnectionTakeResult::Ready(owner) => {
+            kernel_connected_descriptor_close_owned(fd, handle, owner)
+        }
+    };
+    if (closed) {
+        syscall_test_evidence_record_connected_close();
+        return syscall_finish_current(MaybeFrame::Frame(entry),
+            SyscallAction::Resume(0), resumed);
+    }
+    return syscall_finish_current(MaybeFrame::Frame(entry),
+        SyscallAction::Resume(LINUX_EAGAIN), resumed);
 }
 
 // Only ever called from the EXIT handler, while the exiting child is
@@ -3119,6 +3205,9 @@ fn syscall_write_segment(current_authority: borrow ProcessCurrent[current_proces
     if (syscall_write_reaches_ext2(fd, length)) {
         return syscall_ext2_write_segment(current_authority, fd, address, length);
     }
+    if (kernel_connected_fd_is_open(fd)) {
+        return syscall_write_connected(current_authority, fd, address, length);
+    }
     return syscall_write_segment_slotted(current_authority, fd, address, length);
 }
 
@@ -3130,119 +3219,122 @@ private fn syscall_write_segment_slotted(current_authority: borrow ProcessCurren
     return result;
 }
 
+// Connected TCP transfers use the connection and frame owners for storage.
+private fn syscall_write_connected(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        fd: usize, address: usize, length: usize) -> SyscallIoResult !{unsafe} {
+    syscall_test_evidence_record_connected_write();
+    if (kernel_connected_fd_is_open(fd) == false) {
+        return SyscallIoResult::Errno(LINUX_EBADF);
+    }
+    let write_slot: usize =
+        match kernel_connection_fd_lookup(fd) {
+            KernelConnectionLookupResult::Missing => {
+                return SyscallIoResult::Errno(LINUX_EBADF);
+            }
+            KernelConnectionLookupResult::Found(found) => { found }
+        };
+    let write_generation: usize = kernel_connection_fd_identity(fd);
+    match tcp_connection_take(write_slot, write_generation) {
+        TcpConnectionTakeResult::Missing => { return SyscallIoResult::PipeBroken; }
+        TcpConnectionTakeResult::Ready(owner) => {
+            return syscall_write_connected_owned(current_authority, owner, address, length);
+        }
+    }
+}
+
+// Connection state and the transmit frame stay under the same owner.
+private fn syscall_write_connected_owned(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        owner: sink TcpConnectionOwner[p, connection], address: usize, length: usize)
+        -> SyscallIoResult !{unsafe} {
+    let mut amount: usize = length;
+    if (amount > 1460) { amount = 1460; }
+    if (tcp_connection_of(owner).connection_open == false) {
+        tcp_connection_put(owner);
+        return SyscallIoResult::PipeBroken;
+    }
+    // GitHub issue #1121 (#1117): after a peer reset the
+    // first write is ECONNRESET without SIGPIPE, unless a
+    // read reported it first; every later one is EPIPE with
+    // SIGPIPE, for any length, as tcp_sendmsg's do_error.
+    match tcp_connection_peer_write_answer(tcp_connection_of(owner)) {
+        TcpPeerWriteAnswer::Open => {}
+        TcpPeerWriteAnswer::Reset => {
+            tcp_connection_put(owner);
+            return SyscallIoResult::Errno(LINUX_ECONNRESET);
+        }
+        TcpPeerWriteAnswer::Broken => {
+            tcp_connection_put(owner);
+            return SyscallIoResult::PipeBroken;
+        }
+    }
+    // GitHub issue #1112: Linux's tcp_sendmsg checks the
+    // connection state first, then sends nothing and returns
+    // 0 for an empty buffer; it is not EINVAL.
+    if (length == 0) {
+        tcp_connection_put(owner);
+        return SyscallIoResult::Transferred(0);
+    }
+    match network_capability_take() {
+      NetworkCapabilityTakeResult::Empty => {
+          tcp_connection_put(owner);
+          return SyscallIoResult::NetWait;
+      }
+      NetworkCapabilityTakeResult::Ready(ready) => {
+      let UserReadRangeResult::Ok(range) =
+              user_range_check_read(current_authority, address, amount) else {
+          UserReadRangeResult::Fault => {
+              tcp_connection_put(owner);
+              match network_capability_put(ready) {
+                  NetworkCapabilityPutResult::Stored => {}
+                  NetworkCapabilityPutResult::Conflict => {}
+              }
+              return SyscallIoResult::Errno(LINUX_EFAULT);
+          }
+      };
+      match kernel_tcp_send_user(owner, ready, range, amount) {
+          KernelTcpSendResult::SourceFault(after_fault) => {
+              tcp_connection_put(owner);
+              match network_capability_put(after_fault) {
+                  NetworkCapabilityPutResult::Stored => {}
+                  NetworkCapabilityPutResult::Conflict => {}
+              }
+              return SyscallIoResult::Errno(LINUX_EFAULT);
+          }
+          KernelTcpSendResult::Invalid(after_invalid) => {
+              match network_capability_put(after_invalid) {
+                  NetworkCapabilityPutResult::Stored => {
+                      tcp_connection_put(owner);
+                      return SyscallIoResult::Errno(LINUX_EINVAL);
+                  }
+                  NetworkCapabilityPutResult::Conflict => {
+                      kernel_connection_free_capped(owner);
+                      return SyscallIoResult::Errno(LINUX_EINVAL);
+                  }
+              }
+          }
+          KernelTcpSendResult::Sent(after_send) => {
+              match network_capability_put(after_send) {
+                  NetworkCapabilityPutResult::Conflict => {
+                      kernel_connection_free_capped(owner);
+                      return SyscallIoResult::Errno(LINUX_EINVAL);
+                  }
+                  NetworkCapabilityPutResult::Stored => {
+                      tcp_connection_put(owner);
+                      workload_peer_socket_served(true);
+                      return SyscallIoResult::Transferred(amount);
+                  }
+              }
+          }
+      }
+      }
+    }
+}
+
 fn syscall_write_segment_with(slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], fd: usize, address: usize, length: usize)
         -> SyscallIoResult !{unsafe} {
-        if (kernel_connected_fd_is_open(fd)) {
-            syscall_test_evidence_record_connected_write();
-            if (kernel_connected_fd_is_open(fd) == false) {
-                return SyscallIoResult::Errno(LINUX_EBADF);
-            }
-            let write_slot: usize =
-                match kernel_connection_fd_lookup(fd) {
-                    KernelConnectionLookupResult::Missing => {
-                        return SyscallIoResult::Errno(LINUX_EBADF);
-                    }
-                    KernelConnectionLookupResult::Found(found) => { found }
-                };
-            let write_generation: usize = kernel_connection_fd_identity(fd);
-            let mut amount: usize = length;
-            if (amount > 1460) { amount = 1460; }
-            // GitHub issue #581: the open check and the received-length
-            // snapshot are taken under the connection's owner, not before
-            // it, so a peer's write cannot act on a state the owning core
-            // is changing.
-            // GitHub issue #1113: a connection that is gone (retired, or
-            // no longer open) is Linux's EPIPE with SIGPIPE, as for a pipe
-            // with no reader; it was EINVAL.
-            match tcp_connection_take(write_slot, write_generation) {
-                TcpConnectionTakeResult::Missing => {
-                    return SyscallIoResult::PipeBroken;
-                }
-                TcpConnectionTakeResult::Ready(owner) => {
-                  if (tcp_connection_of(owner).connection_open == false) {
-                      tcp_connection_put(owner);
-                      return SyscallIoResult::PipeBroken;
-                  }
-                  // GitHub issue #1121 (#1117): after a peer reset the
-                  // first write is ECONNRESET without SIGPIPE, unless a
-                  // read reported it first; every later one is EPIPE with
-                  // SIGPIPE, for any length, as tcp_sendmsg's do_error.
-                  match tcp_connection_peer_write_answer(tcp_connection_of(owner)) {
-                      TcpPeerWriteAnswer::Open => {}
-                      TcpPeerWriteAnswer::Reset => {
-                          tcp_connection_put(owner);
-                          return SyscallIoResult::Errno(LINUX_ECONNRESET);
-                      }
-                      TcpPeerWriteAnswer::Broken => {
-                          tcp_connection_put(owner);
-                          return SyscallIoResult::PipeBroken;
-                      }
-                  }
-                  // GitHub issue #1112: Linux's tcp_sendmsg checks the
-                  // connection state first, then sends nothing and returns
-                  // 0 for an empty buffer; it is not EINVAL.
-                  if (length == 0) {
-                      tcp_connection_put(owner);
-                      return SyscallIoResult::Transferred(0);
-                  }
-                  match network_capability_take() {
-                    NetworkCapabilityTakeResult::Empty => {
-                        tcp_connection_put(owner);
-                        return SyscallIoResult::NetWait;
-                    }
-                    NetworkCapabilityTakeResult::Ready(ready) => {
-                    let UserReadRangeResult::Ok(range) =
-                            user_range_check_read(current_authority, address, amount) else {
-                        UserReadRangeResult::Fault => {
-                            tcp_connection_put(owner);
-                            match network_capability_put(ready) {
-                                NetworkCapabilityPutResult::Stored => {}
-                                NetworkCapabilityPutResult::Conflict => {}
-                            }
-                            return SyscallIoResult::Errno(LINUX_EFAULT);
-                        }
-                    };
-                    match kernel_tcp_send_user(owner, ready, range, amount) {
-                        KernelTcpSendResult::SourceFault(after_fault) => {
-                            tcp_connection_put(owner);
-                            match network_capability_put(after_fault) {
-                                NetworkCapabilityPutResult::Stored => {}
-                                NetworkCapabilityPutResult::Conflict => {}
-                            }
-                            return SyscallIoResult::Errno(LINUX_EFAULT);
-                        }
-                        KernelTcpSendResult::Invalid(after_invalid) => {
-                            match network_capability_put(after_invalid) {
-                                NetworkCapabilityPutResult::Stored => {
-                                    tcp_connection_put(owner);
-                                    return SyscallIoResult::Errno(LINUX_EINVAL);
-                                }
-                                NetworkCapabilityPutResult::Conflict => {
-                                    kernel_connection_free_capped(owner);
-                                    return SyscallIoResult::Errno(LINUX_EINVAL);
-                                }
-                            }
-                        }
-                        KernelTcpSendResult::Sent(after_send) => {
-                            match network_capability_put(after_send) {
-                                NetworkCapabilityPutResult::Conflict => {
-                                    kernel_connection_free_capped(owner);
-                                    return SyscallIoResult::Errno(LINUX_EINVAL);
-                                }
-                                NetworkCapabilityPutResult::Stored => {
-                                    tcp_connection_put(owner);
-                                    workload_peer_socket_served(true);
-                                    return SyscallIoResult::Transferred(amount);
-                                }
-                            }
-                        }
-                    }
-                    }
-                  }
-                }
-            }
-        }
         // GitHub issue #1113: a socket that is listening or never
         // connected is Linux's LISTEN or CLOSE state, where tcp_sendmsg's
         // sk_stream_wait_connect answers EPIPE (with SIGPIPE) for any
@@ -3409,174 +3501,478 @@ private fn syscall_ext2_read_chunk(slot: borrow SyscallSlot[0],
 
 fn syscall_read_segment(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], fd: usize, address: usize, requested: usize)
         -> SyscallIoResult !{unsafe} {
+    if (kernel_connected_fd_is_open(fd)) {
+        return syscall_read_connected(current_authority, fd, address, requested);
+    }
     let slot: SyscallSlot[0] = syscall_slot_acquire();
     let result: SyscallIoResult = syscall_read_segment_with(slot, current_authority, fd, address, requested);
     syscall_slot_release(slot);
     return result;
 }
 
+// Connected TCP transfers use the connection and frame owners for storage.
+private fn syscall_read_connected(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        fd: usize, address: usize, requested: usize) -> SyscallIoResult !{unsafe} {
+    let read_slot: usize =
+        match kernel_connection_fd_lookup(fd) {
+            KernelConnectionLookupResult::Missing => {
+                return SyscallIoResult::Errno(LINUX_EBADF);
+            }
+            KernelConnectionLookupResult::Found(found) => { found }
+        };
+    let read_generation: usize = kernel_connection_fd_identity(fd);
+    match tcp_connection_take(read_slot, read_generation) {
+        TcpConnectionTakeResult::Missing => { return SyscallIoResult::Errno(LINUX_EBADF); }
+        TcpConnectionTakeResult::Ready(owner) => {
+            return syscall_read_connected_owned(current_authority, owner, address, requested);
+        }
+    }
+}
+
+// Open, reset, and copyout are serialized by the connection's owner.
+private fn syscall_read_connected_owned(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        owner: sink TcpConnectionOwner[p, connection], address: usize, requested: usize)
+        -> SyscallIoResult !{unsafe} {
+    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    if (conn.connection_open == false) {
+        tcp_connection_put(owner);
+        return SyscallIoResult::Errno(LINUX_EBADF);
+    }
+    // GitHub issue #1121: with nothing buffered, a peer FIN is
+    // EOF and a peer reset is ECONNRESET once, then EOF, for
+    // any length (tcp_recvmsg's rcvlowat is at least 1). It
+    // used to wait out the 30-second receive timeout.
+    if (conn.socket_buffer_offset >= conn.socket_buffer_length) {
+        match tcp_connection_peer_read_answer(conn) {
+            TcpPeerReadAnswer::Open => {}
+            TcpPeerReadAnswer::Eof => {
+                // A new logical read counts once, as below.
+                if (conn.receive_waiting == false) {
+                    syscall_test_evidence_record_connected_read();
+                }
+                conn.receive_waiting = false;
+                tcp_connection_put(owner);
+                return SyscallIoResult::Transferred(0);
+            }
+            TcpPeerReadAnswer::Reset => {
+                // A new logical read counts once, as below.
+                if (conn.receive_waiting == false) {
+                    syscall_test_evidence_record_connected_read();
+                }
+                conn.receive_waiting = false;
+                tcp_connection_put(owner);
+                return SyscallIoResult::Errno(LINUX_ECONNRESET);
+            }
+        }
+    }
+    // GitHub issue #1116: Linux's tcp_recvmsg copies nothing
+    // and returns 0 for a zero-length read on an open
+    // connection; it was EBADF.
+    if (requested == 0) {
+        tcp_connection_put(owner);
+        return SyscallIoResult::Transferred(0);
+    }
+    // A NetRx wake retries this same EL0 read syscall. Keep the
+    // evidence count and timeout window attached to that logical
+    // read rather than counting each handler re-entry as a new
+    // userspace operation.
+    if (conn.receive_waiting == false) {
+        syscall_test_evidence_record_connected_read();
+        conn.receive_started_at = read_cntpct();
+        conn.receive_waiting = true;
+    }
+    if (conn.socket_buffer_offset < conn.socket_buffer_length) {
+        conn.receive_waiting = false;
+        let result = syscall_tcp_copy_buffer(current_authority, owner, address, requested);
+        tcp_connection_put(owner);
+        return result;
+    }
+    let ready = match network_capability_take() {
+      NetworkCapabilityTakeResult::Empty => {
+         tcp_connection_put(owner);
+         return SyscallIoResult::NetWait;
+      }
+      NetworkCapabilityTakeResult::Ready(r) => { r }
+    };
+    let received_once = kernel_tcp_receive_once(owner, ready);
+    match received_once {
+     KernelTcpReceiveResult::Pending(next) => {
+         match network_capability_put(next) {
+             NetworkCapabilityPutResult::Stored => {
+                 tcp_connection_put(owner);
+                 return SyscallIoResult::NetWait;
+             }
+             NetworkCapabilityPutResult::Conflict => {
+                 kernel_connection_free_capped(owner);
+                 return SyscallIoResult::Errno(LINUX_EINVAL);
+             }
+         }
+     }
+     KernelTcpReceiveResult::Routed(next) => {
+         match network_capability_put(next) {
+             NetworkCapabilityPutResult::Stored => {
+                 tcp_connection_put(owner);
+                 return SyscallIoResult::NetWait;
+             }
+             NetworkCapabilityPutResult::Conflict => {
+                 kernel_connection_free_capped(owner);
+                 return SyscallIoResult::Errno(LINUX_EINVAL);
+             }
+         }
+     }
+     KernelTcpReceiveResult::PeerClosed(next) => {
+         match network_capability_put(next) {
+             NetworkCapabilityPutResult::Stored => {
+                 let answer: TcpPeerReadAnswer =
+                     tcp_connection_peer_read_answer(
+                         tcp_connection_of(owner));
+                 tcp_connection_put(owner);
+                 match answer {
+                     TcpPeerReadAnswer::Open => {
+                         return SyscallIoResult::NetWait;
+                     }
+                     TcpPeerReadAnswer::Eof => {
+                         return SyscallIoResult::Transferred(0);
+                     }
+                     TcpPeerReadAnswer::Reset => {
+                         return SyscallIoResult::Errno(LINUX_ECONNRESET);
+                     }
+                 }
+             }
+             NetworkCapabilityPutResult::Conflict => {
+                 kernel_connection_free_capped(owner);
+                 return SyscallIoResult::Errno(LINUX_EINVAL);
+             }
+         }
+     }
+     KernelTcpReceiveResult::TimedOut(next) => {
+         match network_capability_put(next) {
+             NetworkCapabilityPutResult::Stored => {
+                 tcp_connection_put(owner);
+                 return SyscallIoResult::Errno(LINUX_EAGAIN);
+             }
+             NetworkCapabilityPutResult::Conflict => {
+                 kernel_connection_free_capped(owner);
+                 return SyscallIoResult::Errno(LINUX_EINVAL);
+             }
+         }
+     }
+     KernelTcpReceiveResult::Received(next) => {
+         match network_capability_put(next) {
+             NetworkCapabilityPutResult::Stored => {
+                 let result = syscall_tcp_copy_buffer(current_authority, owner, address, requested);
+                 tcp_connection_put(owner);
+                 return result;
+             }
+             NetworkCapabilityPutResult::Conflict => {
+                 kernel_connection_free_capped(owner);
+                 return SyscallIoResult::Errno(LINUX_EINVAL);
+             }
+         }
+     }
+    }
+}
+
+enum SyscallConnectedIo: u8 { Read; Write; WriteNoSignal; }
+
+private fn syscall_finish_connected_io(
+        frame: MaybeFrame, current: sink ProcessCurrent[process, ProcessState::Running],
+        operation: SyscallConnectedIo, result: SyscallIoResult) -> SyscallAction !{unsafe} {
+    match operation {
+        SyscallConnectedIo::Read => {
+            return syscall_finish_current(frame, syscall_io_action(current, result), current);
+        }
+        SyscallConnectedIo::Write => {
+            return syscall_finish_write(frame, syscall_io_action(current, result), current);
+        }
+        SyscallConnectedIo::WriteNoSignal => {
+            return syscall_finish_current(frame, syscall_io_action_nosignal(current, result), current);
+        }
+    }
+}
+
+private fn syscall_connected_parked(
+        frame: MaybeFrame, current: sink ProcessCurrent[process, ProcessState::Running],
+        fd: usize, address: usize, length: usize, operation: SyscallConnectedIo) -> SyscallAction
+        !{unsafe, may_block, requires_irq_unmasked} {
+    let MaybeFrame::Frame(entry) = frame else {
+        MaybeFrame::NoFrame => {
+            let result = match operation {
+                SyscallConnectedIo::Read => { syscall_read_connected(current, fd, address, length) }
+                SyscallConnectedIo::Write => { syscall_write_connected(current, fd, address, length) }
+                SyscallConnectedIo::WriteNoSignal => { syscall_write_connected(current, fd, address, length) }
+            };
+            return syscall_finish_connected_io(MaybeFrame::NoFrame, current, operation, result);
+        }
+    };
+    if (operation != SyscallConnectedIo::Read) {
+        syscall_test_evidence_record_connected_write();
+        if (kernel_connected_fd_is_open(fd) == false) {
+            return syscall_finish_current(MaybeFrame::Frame(entry),
+                SyscallAction::Resume(LINUX_EBADF), current);
+        }
+    }
+    let slot: usize = match kernel_connection_fd_lookup(fd) {
+        KernelConnectionLookupResult::Missing => {
+            return syscall_finish_current(MaybeFrame::Frame(entry),
+                SyscallAction::Resume(LINUX_EBADF), current);
+        }
+        KernelConnectionLookupResult::Found(found) => { found }
+    };
+    let generation = kernel_connection_fd_identity(fd);
+    let mut resumed_here: ProcessRunningHere = ProcessRunningHere::Running(current);
+    let taken = match tcp_connection_first_try(slot, generation) {
+        TcpConnectionFirstTry::Missing => {
+            TcpConnectionTakeResult::Missing
+        }
+        TcpConnectionFirstTry::Ready(owner) => {
+            TcpConnectionTakeResult::Ready(owner)
+        }
+        TcpConnectionFirstTry::Busy(pin) => {
+            let ProcessRunningHere::Running(waiting) = resumed_here else {
+                ProcessRunningHere::Idle => {
+                    tcp_connection_abandon_wait_pin(pin);
+                    return SyscallAction::Unreachable;
+                }
+            };
+            let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(waiting);
+            let result = tcp_connection_take_parked(pin, entry, original);
+            resumed_here = kernel_process_ext2_wait_complete(original);
+            result
+        }
+    };
+    let ProcessRunningHere::Running(resumed) = resumed_here else {
+        ProcessRunningHere::Idle => {
+            match taken {
+                TcpConnectionTakeResult::Missing => {}
+                TcpConnectionTakeResult::Ready(owner) => { tcp_connection_put(owner); }
+            }
+            return SyscallAction::Unreachable;
+        }
+    };
+    match taken {
+        TcpConnectionTakeResult::Missing => {
+            if (operation == SyscallConnectedIo::Read) {
+                return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed,
+                    operation, SyscallIoResult::Errno(LINUX_EBADF));
+            }
+            return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed,
+                operation, SyscallIoResult::PipeBroken);
+        }
+        TcpConnectionTakeResult::Ready(owner) => {
+            let result = match operation {
+                SyscallConnectedIo::Read => { syscall_read_connected_owned(resumed, owner, address, length) }
+                SyscallConnectedIo::Write => { syscall_write_connected_owned(resumed, owner, address, length) }
+                SyscallConnectedIo::WriteNoSignal => { syscall_write_connected_owned(resumed, owner, address, length) }
+            };
+            return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed, operation, result);
+        }
+    }
+}
+
+must_use variant SyscallConnectedIovec {
+    Fault;
+    Item((usize, usize));
+}
+
+// Read the address and length while current is live. No user view
+// crosses the connection mutex's ordinary park.
+private fn syscall_connected_iovec(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        iov_address: usize, index: {0..<IOV_MAX as usize})
+        -> SyscallConnectedIovec !{unsafe} {
+    let cursor = match checked_add_usize(iov_address, index * sizeof(Iovec)) {
+        CheckedUsize::Overflow => { return SyscallConnectedIovec::Fault; }
+        CheckedUsize::Value(value) => { value }
+    };
+    match user_range_check_read(current, cursor, sizeof(Iovec)) {
+        UserReadRangeResult::Fault => { return SyscallConnectedIovec::Fault; }
+        UserReadRangeResult::Ok(item) => {
+            let (base_ok, base) = user_read_u64(item, offsetof(Iovec, iov_base));
+            let (len_ok, length) = user_read_u64(item, offsetof(Iovec, iov_len));
+            if (base_ok == false || len_ok == false) { return SyscallConnectedIovec::Fault; }
+            return SyscallConnectedIovec::Item((base as usize, length as usize));
+        }
+    }
+}
+
+private fn syscall_finish_connected_vector_stop(
+        entry: sink FrameRef[frame_process, ExceptionLevel::El0],
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        operation: SyscallConnectedIo, total: usize, result: SyscallIoResult) -> SyscallAction !{unsafe} {
+    if (total != 0) {
+        match result {
+            SyscallIoResult::Errno(e) => {}
+            SyscallIoResult::NetWait => {}
+            SyscallIoResult::UartWait => {}
+            SyscallIoResult::InterruptWait => {}
+            SyscallIoResult::TerminalWait => {}
+            SyscallIoResult::PipeWait => {}
+            SyscallIoResult::PipeBroken => {}
+            SyscallIoResult::Transferred(n) => {}
+        }
+        return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(total), current);
+    }
+    return syscall_finish_connected_io(MaybeFrame::Frame(entry), current, operation, result);
+}
+
+private fn syscall_connected_vector_parked(
+        entry: sink FrameRef[frame_process, ExceptionLevel::El0],
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        fd: usize, iov: usize, count: {0..<IOV_MAX as usize}, operation: SyscallConnectedIo)
+        -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
+    // Preserve the whole-array address check before any transfer.
+    match user_range_check_read(current, iov, count * sizeof(Iovec)) {
+        UserReadRangeResult::Fault => {
+            return syscall_finish_current(MaybeFrame::Frame(entry),
+                SyscallAction::Resume(LINUX_EFAULT), current);
+        }
+        UserReadRangeResult::Ok(array) => {}
+    }
+    let mut active: ProcessRunningHere = ProcessRunningHere::Running(current);
+    let mut total: usize = 0;
+    for index: usize in 0..<count {
+        let ProcessRunningHere::Running(before) = active else {
+            ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
+        };
+        let iovec = match syscall_connected_iovec(before, iov, index) {
+            SyscallConnectedIovec::Fault => {
+                if (total == 0) { total = LINUX_EFAULT; }
+                return syscall_finish_current(MaybeFrame::Frame(entry),
+                    SyscallAction::Resume(total), before);
+            }
+            SyscallConnectedIovec::Item(pair) => { pair }
+        };
+        let (address, length) = iovec;
+        if (length == 0) {
+            active = ProcessRunningHere::Running(before);
+        } else {
+            if (operation == SyscallConnectedIo::Write) { syscall_test_evidence_record_connected_write(); }
+            let slot: usize = match kernel_connection_fd_lookup(fd) {
+                KernelConnectionLookupResult::Missing => {
+                    if (total == 0) { total = LINUX_EBADF; }
+                    return syscall_finish_current(MaybeFrame::Frame(entry),
+                        SyscallAction::Resume(total), before);
+                }
+                KernelConnectionLookupResult::Found(found) => { found }
+            };
+            let generation = kernel_connection_fd_identity(fd);
+            let mut resumed_here: ProcessRunningHere = ProcessRunningHere::Running(before);
+            let taken = match tcp_connection_first_try(slot, generation) {
+                TcpConnectionFirstTry::Missing => {
+                            TcpConnectionTakeResult::Missing
+                }
+                TcpConnectionFirstTry::Ready(owner) => {
+                            TcpConnectionTakeResult::Ready(owner)
+                }
+                TcpConnectionFirstTry::Busy(pin) => {
+                    let ProcessRunningHere::Running(waiting) = resumed_here else {
+                        ProcessRunningHere::Idle => {
+                            tcp_connection_abandon_wait_pin(pin);
+                            return SyscallAction::Unreachable;
+                        }
+                    };
+                    let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(waiting);
+                    let result = tcp_connection_take_parked(pin, entry, original);
+                    resumed_here = kernel_process_ext2_wait_complete(original);
+                    result
+                }
+            };
+            let ProcessRunningHere::Running(resumed) = resumed_here else {
+                ProcessRunningHere::Idle => {
+                    match taken {
+                        TcpConnectionTakeResult::Missing => {}
+                        TcpConnectionTakeResult::Ready(owner) => { tcp_connection_put(owner); }
+                    }
+                    return SyscallAction::Unreachable;
+                }
+            };
+            match taken {
+                TcpConnectionTakeResult::Missing => {
+                    if (total != 0) {
+                        return syscall_finish_current(MaybeFrame::Frame(entry),
+                            SyscallAction::Resume(total), resumed);
+                    }
+                    if (operation == SyscallConnectedIo::Read) {
+                        return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed,
+                            operation, SyscallIoResult::Errno(LINUX_EBADF));
+                    }
+                    return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed,
+                        operation, SyscallIoResult::PipeBroken);
+                }
+                TcpConnectionTakeResult::Ready(owner) => {
+                    let segment_result = match operation {
+                        SyscallConnectedIo::Read => {
+                            syscall_read_connected_owned(resumed, owner, address, length)
+                        }
+                        SyscallConnectedIo::Write => {
+                            syscall_write_connected_owned(resumed, owner, address, length)
+                        }
+                        SyscallConnectedIo::WriteNoSignal => {
+                            syscall_write_connected_owned(resumed, owner, address, length)
+                        }
+                    };
+                    match segment_result {
+                        SyscallIoResult::Transferred(n) => {
+                            match checked_add_usize(total, n) {
+                                CheckedUsize::Overflow => {
+                                    return syscall_finish_current(MaybeFrame::Frame(entry),
+                                        SyscallAction::Resume(total), resumed);
+                                }
+                                CheckedUsize::Value(next) => { total = next; }
+                            }
+                            if (n < length) {
+                                return syscall_finish_current(MaybeFrame::Frame(entry),
+                                    SyscallAction::Resume(total), resumed);
+                            }
+                            active = ProcessRunningHere::Running(resumed);
+                        }
+                        SyscallIoResult::Errno(e) => {
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                                SyscallIoResult::Errno(e));
+                        }
+                        SyscallIoResult::NetWait => {
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                                SyscallIoResult::NetWait);
+                        }
+                        SyscallIoResult::UartWait => {
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                                SyscallIoResult::UartWait);
+                        }
+                        SyscallIoResult::InterruptWait => {
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                                SyscallIoResult::InterruptWait);
+                        }
+                        SyscallIoResult::TerminalWait => {
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                                SyscallIoResult::TerminalWait);
+                        }
+                        SyscallIoResult::PipeWait => {
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                                SyscallIoResult::PipeWait);
+                        }
+                        SyscallIoResult::PipeBroken => {
+                            return syscall_finish_connected_vector_stop(entry, resumed, operation, total,
+                                SyscallIoResult::PipeBroken);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    match active {
+        ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
+        ProcessRunningHere::Running(last) => {
+            return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(total), last);
+        }
+    }
+}
+
 fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], fd: usize, address: usize, requested: usize)
         -> SyscallIoResult !{unsafe} {
-        if (kernel_connected_fd_is_open(fd)) {
-            let read_slot: usize =
-                match kernel_connection_fd_lookup(fd) {
-                    KernelConnectionLookupResult::Missing => {
-                        return SyscallIoResult::Errno(LINUX_EBADF);
-                    }
-                    KernelConnectionLookupResult::Found(found) => { found }
-                };
-            let read_generation: usize = kernel_connection_fd_identity(fd);
-            // GitHub issue #581: every connection field below is read and
-            // written under the connection's owner. A peer may make this
-            // call, so an open check or a buffered-copy cursor update taken
-            // before the owner would race the core that holds it.
-            match tcp_connection_take(read_slot, read_generation) {
-              TcpConnectionTakeResult::Missing => {
-                return SyscallIoResult::Errno(LINUX_EBADF);
-              }
-              TcpConnectionTakeResult::Ready(owner) => {
-               let conn: &mut TcpConnection = tcp_connection_of(owner);
-               if (conn.connection_open == false) {
-                   tcp_connection_put(owner);
-                   return SyscallIoResult::Errno(LINUX_EBADF);
-               }
-               // GitHub issue #1121: with nothing buffered, a peer FIN is
-               // EOF and a peer reset is ECONNRESET once, then EOF, for
-               // any length (tcp_recvmsg's rcvlowat is at least 1). It
-               // used to wait out the 30-second receive timeout.
-               if (conn.socket_buffer_offset >= conn.socket_buffer_length) {
-                   match tcp_connection_peer_read_answer(conn) {
-                       TcpPeerReadAnswer::Open => {}
-                       TcpPeerReadAnswer::Eof => {
-                           // A new logical read counts once, as below.
-                           if (conn.receive_waiting == false) {
-                               syscall_test_evidence_record_connected_read();
-                           }
-                           conn.receive_waiting = false;
-                           tcp_connection_put(owner);
-                           return SyscallIoResult::Transferred(0);
-                       }
-                       TcpPeerReadAnswer::Reset => {
-                           // A new logical read counts once, as below.
-                           if (conn.receive_waiting == false) {
-                               syscall_test_evidence_record_connected_read();
-                           }
-                           conn.receive_waiting = false;
-                           tcp_connection_put(owner);
-                           return SyscallIoResult::Errno(LINUX_ECONNRESET);
-                       }
-                   }
-               }
-               // GitHub issue #1116: Linux's tcp_recvmsg copies nothing
-               // and returns 0 for a zero-length read on an open
-               // connection; it was EBADF.
-               if (requested == 0) {
-                   tcp_connection_put(owner);
-                   return SyscallIoResult::Transferred(0);
-               }
-               // A NetRx wake retries this same EL0 read syscall. Keep the
-               // evidence count and timeout window attached to that logical
-               // read rather than counting each handler re-entry as a new
-               // userspace operation.
-               if (conn.receive_waiting == false) {
-                   syscall_test_evidence_record_connected_read();
-                   conn.receive_started_at = read_cntpct();
-                   conn.receive_waiting = true;
-               }
-               if (conn.socket_buffer_offset < conn.socket_buffer_length) {
-                   conn.receive_waiting = false;
-                   let result = syscall_tcp_copy_buffer(current_authority, owner, address, requested);
-                   tcp_connection_put(owner);
-                   return result;
-               }
-               let ready = match network_capability_take() {
-                 NetworkCapabilityTakeResult::Empty => {
-                    tcp_connection_put(owner);
-                    return SyscallIoResult::NetWait;
-                 }
-                 NetworkCapabilityTakeResult::Ready(r) => { r }
-               };
-               let received_once = kernel_tcp_receive_once(owner, ready);
-               match received_once {
-                KernelTcpReceiveResult::Pending(next) => {
-                    match network_capability_put(next) {
-                        NetworkCapabilityPutResult::Stored => {
-                            tcp_connection_put(owner);
-                            return SyscallIoResult::NetWait;
-                        }
-                        NetworkCapabilityPutResult::Conflict => {
-                            kernel_connection_free_capped(owner);
-                            return SyscallIoResult::Errno(LINUX_EINVAL);
-                        }
-                    }
-                }
-                KernelTcpReceiveResult::Routed(next) => {
-                    match network_capability_put(next) {
-                        NetworkCapabilityPutResult::Stored => {
-                            tcp_connection_put(owner);
-                            return SyscallIoResult::NetWait;
-                        }
-                        NetworkCapabilityPutResult::Conflict => {
-                            kernel_connection_free_capped(owner);
-                            return SyscallIoResult::Errno(LINUX_EINVAL);
-                        }
-                    }
-                }
-                KernelTcpReceiveResult::PeerClosed(next) => {
-                    match network_capability_put(next) {
-                        NetworkCapabilityPutResult::Stored => {
-                            let answer: TcpPeerReadAnswer =
-                                tcp_connection_peer_read_answer(
-                                    tcp_connection_of(owner));
-                            tcp_connection_put(owner);
-                            match answer {
-                                TcpPeerReadAnswer::Open => {
-                                    return SyscallIoResult::NetWait;
-                                }
-                                TcpPeerReadAnswer::Eof => {
-                                    return SyscallIoResult::Transferred(0);
-                                }
-                                TcpPeerReadAnswer::Reset => {
-                                    return SyscallIoResult::Errno(LINUX_ECONNRESET);
-                                }
-                            }
-                        }
-                        NetworkCapabilityPutResult::Conflict => {
-                            kernel_connection_free_capped(owner);
-                            return SyscallIoResult::Errno(LINUX_EINVAL);
-                        }
-                    }
-                }
-                KernelTcpReceiveResult::TimedOut(next) => {
-                    match network_capability_put(next) {
-                        NetworkCapabilityPutResult::Stored => {
-                            tcp_connection_put(owner);
-                            return SyscallIoResult::Errno(LINUX_EAGAIN);
-                        }
-                        NetworkCapabilityPutResult::Conflict => {
-                            kernel_connection_free_capped(owner);
-                            return SyscallIoResult::Errno(LINUX_EINVAL);
-                        }
-                    }
-                }
-                KernelTcpReceiveResult::Received(next) => {
-                    match network_capability_put(next) {
-                        NetworkCapabilityPutResult::Stored => {
-                            let result = syscall_tcp_copy_buffer(current_authority, owner, address, requested);
-                            tcp_connection_put(owner);
-                            return result;
-                        }
-                        NetworkCapabilityPutResult::Conflict => {
-                            kernel_connection_free_capped(owner);
-                            return SyscallIoResult::Errno(LINUX_EINVAL);
-                        }
-                    }
-                }
-               }
-              }
-            }
-        }
         // GitHub issue #1116: a socket that is listening or never
         // connected is Linux's LISTEN or CLOSE state, where tcp_recvmsg
         // answers ENOTCONN for any length; it was EBADF.
@@ -7554,7 +7950,7 @@ private fn syscall_ext2_truncate_snapshot(
         let Ext2MkdirMutationTake::Acquired(second) =
                 syscall_ext2_mutation_take_with_inode(frame, original, inode) else {
             Ext2MkdirMutationTake::Refused => {
-                let mut wake: Ext2WaitKey = ext2_inode_operation_give(operation, inode);
+                let mut wake: TaskMutexWaitKey = ext2_inode_operation_give(operation, inode);
                 kernel_process_ext2_keyed_wake(wake);
                 ext2_inode_operation_end(operation);
                 return LINUX_EIO;
@@ -7568,7 +7964,7 @@ private fn syscall_ext2_truncate_snapshot(
             answer = syscall_ext2_truncate_inode(second, mount, inode_number, length);
         }
         kernel_ext2_mutation_give(second);
-        let mut wake: Ext2WaitKey = ext2_inode_operation_give(operation, inode);
+        let mut wake: TaskMutexWaitKey = ext2_inode_operation_give(operation, inode);
         kernel_process_ext2_keyed_wake(wake);
         ext2_inode_operation_end(operation);
         if (same) { return answer; }
@@ -7633,7 +8029,7 @@ private fn syscall_ext2_inode_take(
         -> Ext2InodeGuardTake[records, key]
         !{unsafe, may_block, requires_irq_unmasked, acquires_lock_19_ext2_inode,
           lock_guard_19_ext2_inode} {
-    let mut wait_key: Ext2WaitKey = ext2_inode_operation_wait_key(operation);
+    let mut wait_key: TaskMutexWaitKey = ext2_inode_operation_wait_key(operation);
     while (kernel_process_ext2_keyed_wait_prepare(original, wait_key)) {
         match ext2_inode_operation_try_take(operation) {
             Ext2InodeAcquire::Busy => {}
@@ -7670,7 +8066,7 @@ private fn syscall_ext2_position_take(
         }
         Ext2PositionAcquire::Busy(retry) => { retry }
     };
-    let mut wait_key: Ext2WaitKey = ext2_position_wait_key(operation);
+    let mut wait_key: TaskMutexWaitKey = ext2_position_wait_key(operation);
     while (kernel_process_ext2_keyed_wait_prepare(original, wait_key)) {
         match ext2_position_try_take(operation) {
             Ext2PositionAcquire::Busy(retry) => { operation = retry; }
@@ -7697,7 +8093,7 @@ private inline fn syscall_ext2_position_give(
         guard: sink Ext2PositionGuard[records, key])
         -> Ext2PositionOperation[records, key] !{unsafe} {
     let operation = ext2_position_give(guard);
-    let mut wait_key: Ext2WaitKey = ext2_position_wait_key(operation);
+    let mut wait_key: TaskMutexWaitKey = ext2_position_wait_key(operation);
     kernel_process_ext2_keyed_wake(wait_key);
     return operation;
 }
@@ -7753,7 +8149,7 @@ private fn syscall_ext2_inode_take_under_position(
         -> Ext2InodeGuardTake[records, key]
         !{unsafe, may_block, requires_irq_unmasked, acquires_lock_19_ext2_inode,
           lock_guard_19_ext2_inode} {
-    let mut wait_key: Ext2WaitKey = ext2_inode_operation_wait_key(operation);
+    let mut wait_key: TaskMutexWaitKey = ext2_inode_operation_wait_key(operation);
     while (kernel_process_ext2_keyed_wait_prepare(original, wait_key)) {
         match ext2_inode_operation_try_take(operation) {
             Ext2InodeAcquire::Busy => {}
@@ -8823,7 +9219,7 @@ private fn syscall_write_position(
         answer = syscall_write_position_buffer(position, inode_guard, entry, original,
             mount, inode, address, length);
     }
-    let mut key: Ext2WaitKey = ext2_inode_operation_give(operation, inode_guard);
+    let mut key: TaskMutexWaitKey = ext2_inode_operation_give(operation, inode_guard);
     kernel_process_ext2_keyed_wake(key);
     ext2_inode_operation_end_in(cleanup, operation);
     return answer;
@@ -9337,6 +9733,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     if (number == 142) { return syscall_finish_current(frame, syscall_reboot(x0, x1, x2), current_authority); }
 
     if (number == AARCH64_NR_WRITE) {
+        if (kernel_connected_fd_is_open(x0)) {
+            return syscall_connected_parked(frame, current_authority, x0, x1, x2,
+                SyscallConnectedIo::Write);
+        }
         if (syscall_write_reaches_ext2(x0, x2)) {
             match frame {
                 MaybeFrame::Frame(entry) => {
@@ -9360,6 +9760,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     // of a broken socket but raises no SIGPIPE, as Linux's sk_stream_error.
     // A destination address on a stream socket is left to ENOSYS below.
     if (number == 206 && x4 == 0) {
+        if (kernel_connected_fd_is_open(x0)) {
+            let mut operation = SyscallConnectedIo::Write;
+            if ((x3 & LINUX_MSG_NOSIGNAL) != 0) { operation = SyscallConnectedIo::WriteNoSignal; }
+            return syscall_connected_parked(frame, current_authority, x0, x1, x2, operation);
+        }
         let sent: SyscallIoResult = syscall_write_segment(current_authority, x0, x1, x2);
         if ((x3 & LINUX_MSG_NOSIGNAL) != 0) {
             return syscall_finish_current(frame, syscall_io_action_nosignal(current_authority, sent), current_authority);
@@ -9447,6 +9852,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == 63) {
+        if (kernel_connected_fd_is_open(x0)) {
+            return syscall_connected_parked(frame, current_authority, x0, x1, x2,
+                SyscallConnectedIo::Read);
+        }
         if (kernel_syscall_file_is_open(x0) &&
                 procfs_inode_is_ours(kernel_syscall_file_inode(x0)) == false) {
             match frame {
@@ -9587,11 +9996,22 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
 
     if (number == 57) {
         if (kernel_connected_fd_is_open(x0)) {
-            if (kernel_connected_descriptor_close(x0) == false) {
-                return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+            match frame {
+                MaybeFrame::Frame(entry) => {
+                    if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
+                    return syscall_connected_release_frame(entry, current_authority,
+                        x0, SyscallConnectedRelease::Descriptor);
+                }
+                MaybeFrame::NoFrame => {
+                    if (kernel_connected_descriptor_close(x0) == false) {
+                        return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
+                            SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+                    }
+                    syscall_test_evidence_record_connected_close();
+                    return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
+                        SyscallAction::Resume(0), current_authority);
+                }
             }
-            syscall_test_evidence_record_connected_close();
-            return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(0), current_authority);
         }
         match kernel_listener_fd_lookup(x0) {
           KernelListenerLookupResult::Missing => {}
@@ -9728,30 +10148,38 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // shutdown(1, SHUT_WR) is a connected stream's end-of-response
         // boundary. Its writes are transmitted independently of RX ownership.
         if (x0 == 1 && kernel_connected_fd_is_open(1) && x1 == 1) {
-            let direct_shutdown_slot: usize =
-                match kernel_connection_fd_lookup(1) {
-                    KernelConnectionLookupResult::Missing => {
-                        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+            match frame {
+                MaybeFrame::Frame(entry) => {
+                    return syscall_connected_release_frame(entry, current_authority,
+                        x0, SyscallConnectedRelease::Transport);
+                }
+                MaybeFrame::NoFrame => {
+                    let direct_shutdown_slot: usize =
+                        match kernel_connection_fd_lookup(1) {
+                            KernelConnectionLookupResult::Missing => {
+                                return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+                            }
+                            KernelConnectionLookupResult::Found(found) => { found }
+                        };
+                    let direct_shutdown_generation: usize =
+                        kernel_connection_fd_identity(1);
+                    match kernel_connected_transport_release(
+                            direct_shutdown_slot, direct_shutdown_generation) {
+                        KernelTransportReleaseResult::NotOpen => {
+                            return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+                        }
+                        KernelTransportReleaseResult::Failed => {
+                            return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+                        }
+                        KernelTransportReleaseResult::Released => {}
                     }
-                    KernelConnectionLookupResult::Found(found) => { found }
-                };
-            let direct_shutdown_generation: usize =
-                kernel_connection_fd_identity(1);
-            match kernel_connected_transport_release(
-                    direct_shutdown_slot, direct_shutdown_generation) {
-                KernelTransportReleaseResult::NotOpen => {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+                    // The release above freed the connection; the flag it used to
+                    // clear here goes out with it (see the identical site in
+                    // kernel_connected_descriptor_close).
+                    workload_peer_socket_teardown(true);
+                    return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(0), current_authority);
                 }
-                KernelTransportReleaseResult::Failed => {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
-                }
-                KernelTransportReleaseResult::Released => {}
             }
-            // The release above freed the connection; the flag it used to
-            // clear here goes out with it (see the identical site in
-            // kernel_connected_descriptor_close).
-            workload_peer_socket_teardown(true);
-            return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
         }
         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
     }
@@ -10507,6 +10935,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         if (x2 > 0 && x2 < IOV_MAX) {
             match frame {
                 MaybeFrame::Frame(entry) => {
+                    if (kernel_connected_fd_is_open(x0)) {
+                        let count: {0..<IOV_MAX as usize} = x2;
+                        return syscall_connected_vector_parked(entry, current_authority, x0, x1,
+                            count, SyscallConnectedIo::Read);
+                    }
                     return syscall_with_position(ext2_reader, entry, current_authority,
                         x0, x1, x2, SyscallPositionIo::ReadVector);
                 }
@@ -10522,6 +10955,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         if (x2 > 0 && x2 < IOV_MAX) {
             match frame {
                 MaybeFrame::Frame(entry) => {
+                    if (kernel_connected_fd_is_open(x0)) {
+                        let count: {0..<IOV_MAX as usize} = x2;
+                        return syscall_connected_vector_parked(entry, current_authority, x0, x1,
+                            count, SyscallConnectedIo::Write);
+                    }
                     return syscall_with_position(ext2_reader, entry, current_authority,
                         x0, x1, x2, SyscallPositionIo::WriteVector);
                 }

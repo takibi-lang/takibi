@@ -44,7 +44,7 @@
 // the DDB and crash reports print for the others are unchanged.
 enum ProcessWaitReason: u8 {
     None; UartRx; ChildExit; NetRx; Deadline; Signal; UartTx; Pipe; Ext2Mutation; Ext2ReaderDrain; Ext2ReaderAdmission;
-    Ext2KeyedWrite; Ext2KeyedRead; Ext2GuardedMutation; Ext2GuardedReaderAdmission;
+    Ext2KeyedWrite; Ext2KeyedRead; Ext2GuardedMutation; Ext2GuardedReaderAdmission; TaskMutex;
 }
 
 fn process_wait_uses_ext2_limited_resume(reason: ProcessWaitReason) -> bool {
@@ -55,32 +55,32 @@ fn process_wait_uses_ext2_limited_resume(reason: ProcessWaitReason) -> bool {
            reason == ProcessWaitReason::Ext2GuardedReaderAdmission;
 }
 
-enum Ext2WaitDomain: u8 { None; Inode; Position; }
+enum TaskMutexWaitDomain: u8 { None; Inode; Position; TcpConnection; }
 
-// The two pools can reuse physical addresses over time, so both the domain
+// The pools can reuse physical addresses over time, so both the domain
 // and the allocation generation are part of the wait identity.
-struct Ext2WaitKey {
-    domain: Ext2WaitDomain;
+struct TaskMutexWaitKey {
+    domain: TaskMutexWaitDomain;
     address: usize;
     generation: usize;
 }
 
-fn ext2_wait_key_live(key: Ext2WaitKey) -> bool {
-    return key.domain != Ext2WaitDomain::None && key.address != 0 && key.generation != 0;
+fn ext2_wait_key_live(key: TaskMutexWaitKey) -> bool {
+    return key.domain != TaskMutexWaitDomain::None && key.address != 0 && key.generation != 0;
 }
 
-fn ext2_wait_key_matches(left: Ext2WaitKey, right: Ext2WaitKey) -> bool {
-    if (left.domain == Ext2WaitDomain::None || left.domain != right.domain) { return false; }
+fn ext2_wait_key_matches(left: TaskMutexWaitKey, right: TaskMutexWaitKey) -> bool {
+    if (left.domain == TaskMutexWaitDomain::None || left.domain != right.domain) { return false; }
     return ((left.address ^ right.address) | (left.generation ^ right.generation)) == 0;
 }
 
-fn ext2_wait_key_block_would_miss(registration: Ext2WaitKey, cancelled: bool) -> bool {
-    return registration.domain == Ext2WaitDomain::None || cancelled;
+fn ext2_wait_key_block_would_miss(registration: TaskMutexWaitKey, cancelled: bool) -> bool {
+    return registration.domain == TaskMutexWaitDomain::None || cancelled;
 }
 
-fn ext2_wait_key_notify(registration: &mut Ext2WaitKey, key: Ext2WaitKey) -> bool {
+fn ext2_wait_key_notify(registration: &mut TaskMutexWaitKey, key: TaskMutexWaitKey) -> bool {
     if (ext2_wait_key_matches(*registration, key) == false) { return false; }
-    registration.domain = Ext2WaitDomain::None;
+    registration.domain = TaskMutexWaitDomain::None;
     return true;
 }
 

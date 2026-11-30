@@ -227,6 +227,24 @@ struct TcpConnection {
     // The blocked read's bounded retry window survives syscall re-entry
     // after the receive capability has been returned to the shared store.
     receive_waiting: bool;
+    // Pack the byte-sized flags before the next aligned counter.
+    connection_open: bool;
+    // GitHub issue #1121: how the peer ended its side. peer_fin is a FIN
+    // taken in sequence (Linux's SOCK_DONE: every later read is EOF, 0);
+    // peer_reset is an in-sequence RST (the connection is gone: reads are
+    // 0, writes EPIPE). reset_error_pending is Linux's sk_err =
+    // ECONNRESET, set by a reset that came before any FIN and reported
+    // once, by whichever of read or write meets it first. All three are
+    // zero (false) in a freshly zeroed slot.
+    peer_fin: bool;
+    peer_reset: bool;
+    reset_error_pending: bool;
+    // GitHub issue #672 layer 3: set by tcp_connection_free before it lets
+    // go of the lock, so a taker that was waiting for the lock and finds
+    // this gives up instead of minting an owner for a freed connection.
+    retired: bool;
+    // The accept retry budget, including the abandoned state, fits in a byte.
+    accept_syn_ack_retries: u8;
     receive_started_at: i64;
     data_segment_counter: usize;
     // GitHub issue #257: the syscall layer's own per-connection state,
@@ -245,23 +263,6 @@ struct TcpConnection {
     // records which connection it belongs to, and with no index left there
     // is nothing else to record.
     self_address: usize;
-    connection_open: bool;
-    // GitHub issue #1121: how the peer ended its side. peer_fin is a FIN
-    // taken in sequence (Linux's SOCK_DONE: every later read is EOF, 0);
-    // peer_reset is an in-sequence RST (the connection is gone: reads are
-    // 0, writes EPIPE). reset_error_pending is Linux's sk_err =
-    // ECONNRESET, set by a reset that came before any FIN and reported
-    // once, by whichever of read or write meets it first. All three are
-    // zero (false) in a freshly zeroed slot.
-    peer_fin: bool;
-    peer_reset: bool;
-    reset_error_pending: bool;
-    // GitHub issue #672 layer 3: set by tcp_connection_free before it lets
-    // go of the lock, so a taker that was waiting for the lock and finds
-    // this gives up instead of minting an owner for a freed connection.
-    retired: bool;
-    // The accept retry budget, including the abandoned state, fits in a byte.
-    accept_syn_ack_retries: u8;
     // No queued segment can exceed the 1460-byte TCP payload limit.
     socket_buffer_length: u16;
     socket_buffer_offset: u16;
@@ -325,6 +326,8 @@ struct TcpConnection {
     // lock taken twice on that path. Order: this one, then frames_mutex,
     // never the reverse.
     private lock: TaskMutex;
+    // Set after wait registration, before the acquire retry. Zeroed on allocation.
+    private lock_wait_pending: AtomicWord;
     private frames_mutex: TaskMutex;
     private tx: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]);
     private rx: Place(exists p: addr. exists k: usize. TcpRxPacket[p, k]);
@@ -1463,13 +1466,37 @@ fn tcp_connection_identity(owner: borrow TcpConnectionOwner[p, connection])
     return region_pin_generation(owner.pin);
 }
 
+private fn tcp_connection_wait_key(pin: borrow RegionPin(TcpConnection)[p, k])
+        -> TaskMutexWaitKey !{unsafe} {
+    let mut key: TaskMutexWaitKey = {
+        TaskMutexWaitDomain::TcpConnection, region_pin_address(pin), region_pin_generation(pin)
+    };
+    return key;
+}
+
+private fn tcp_connection_unlock(pin: borrow RegionPin(TcpConnection)[p, k]) !{unsafe} {
+    let record = region_pin_record(pin);
+    task_mutex_release(&record.lock);
+    // The release followed by this acquire load pairs with the waiter's
+    // release publication followed by its acquire try. One side must see
+    // the other, even when the lock becomes free before the waiter blocks.
+    if (atomic_word_load(&record.lock_wait_pending) == 0) { return; }
+    match atomic_word_compare_swap_acq_rel(&record.lock_wait_pending, 1, 0) {
+        CasResult::Swapped => {
+            let mut key: TaskMutexWaitKey = tcp_connection_wait_key(pin);
+            kernel_process_ext2_keyed_wake(key);
+        }
+        CasResult::Observed(seen) => {}
+    }
+}
+
 // The release. Linear, so every path out of every syscall that took a
 // connection reaches exactly one of these (GitHub issue #462). The lock
 // goes first: the pin is what keeps the lock's memory there.
 fn tcp_connection_put(owner: sink TcpConnectionOwner[p, connection])
         !{unsafe} {
     let pin = tcp_connection_owner_release(owner);
-    task_mutex_release(&region_pin_record(pin).lock);
+    tcp_connection_unlock(pin);
     tcp_connection_unpin(pin);
 }
 
@@ -1488,17 +1515,88 @@ fn tcp_connection_take(slot_value: usize, generation: usize)
     };
     task_mutex_acquire(&region_pin_record(pin).lock);
     if (region_pin_record(pin).retired) {
-        task_mutex_release(&region_pin_record(pin).lock);
+        tcp_connection_unlock(pin);
         tcp_connection_unpin(pin);
         return TcpConnectionTakeResult::Missing;
     }
     return TcpConnectionTakeResult::Ready(tcp_connection_owner_new(pin));
 }
 
-// Try to own a scanned connection without waiting for its lock. A receiver
-// already owns another connection while it routes a frame; waiting on this
-// lock would hold the sole RX token behind a long user copy on the target
-// socket.
+must_use variant TcpConnectionPinnedTry[pool: addr, connection: usize] {
+    Missing;
+    Busy(RegionPin(TcpConnection)[pool, connection]);
+    Ready(TcpConnectionOwner[pool, connection]);
+}
+
+// Busy retains the original generation but no connection lock.
+private fn tcp_connection_try_take_pinned(pin: sink RegionPin(TcpConnection)[p, k])
+        -> TcpConnectionPinnedTry[p, k] !{unsafe} {
+    if (task_mutex_trylock(&region_pin_record(pin).lock) == false) {
+        return TcpConnectionPinnedTry::Busy(pin);
+    }
+    if (region_pin_record(pin).retired) {
+        tcp_connection_unlock(pin);
+        tcp_connection_unpin(pin);
+        return TcpConnectionPinnedTry::Missing;
+    }
+    return TcpConnectionPinnedTry::Ready(tcp_connection_owner_new(pin));
+}
+
+must_use variant TcpConnectionFirstTry {
+    Missing;
+    Busy(exists pool: addr. exists connection: usize. RegionPin(TcpConnection)[pool, connection]);
+    Ready(exists pool: addr. exists connection: usize. TcpConnectionOwner[pool, connection]);
+}
+
+fn tcp_connection_first_try(slot_value: usize, generation: usize)
+        -> TcpConnectionFirstTry !{unsafe} {
+    let RegionPinned(TcpConnection)::Pinned(initial) =
+            tcp_connection_pin(&tcp_connection_pool, slot_value, generation) else {
+        RegionPinned(TcpConnection)::Stale => { return TcpConnectionFirstTry::Missing; }
+    };
+    match tcp_connection_try_take_pinned(initial) {
+        TcpConnectionPinnedTry::Missing => { return TcpConnectionFirstTry::Missing; }
+        TcpConnectionPinnedTry::Ready(owner) => { return TcpConnectionFirstTry::Ready(owner); }
+        TcpConnectionPinnedTry::Busy(retry) => { return TcpConnectionFirstTry::Busy(retry); }
+    }
+}
+
+fn tcp_connection_abandon_wait_pin(pin: sink RegionPin(TcpConnection)[p, k]) !{unsafe} {
+    tcp_connection_unpin(pin);
+}
+
+fn tcp_connection_take_parked(initial: sink RegionPin(TcpConnection)[p, k],
+        frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
+        -> TcpConnectionTakeResult !{unsafe, may_block, requires_irq_unmasked} {
+    let mut pin: RegionPin(TcpConnection)[p, k] = initial;
+    let mut key: TaskMutexWaitKey = tcp_connection_wait_key(pin);
+    while (kernel_process_ext2_keyed_wait_prepare(original, key)) {
+        atomic_word_store(&region_pin_record(pin).lock_wait_pending, 1);
+        match tcp_connection_try_take_pinned(pin) {
+            TcpConnectionPinnedTry::Missing => {
+                kernel_process_ext2_keyed_wait_clear(original);
+                return TcpConnectionTakeResult::Missing;
+            }
+            TcpConnectionPinnedTry::Ready(owner) => {
+                kernel_process_ext2_keyed_wait_clear(original);
+                return TcpConnectionTakeResult::Ready(owner);
+            }
+            TcpConnectionPinnedTry::Busy(retry) => { pin = retry; }
+        }
+        match kernel_process_task_mutex_park(frame, original) {
+            ProcessExt2Park::NoOrdinaryStack => {
+                tcp_connection_unpin(pin);
+                return TcpConnectionTakeResult::Missing;
+            }
+            ProcessExt2Park::RetryAcquire => {}
+        }
+    }
+    tcp_connection_unpin(pin);
+    return TcpConnectionTakeResult::Missing;
+}
+
+// A receiver may own another connection while routing the frame. Keep this
+// entry nonblocking and drop the temporary pin on Busy as before.
 fn tcp_connection_try_take(slot_value: usize, generation: usize)
         -> TcpConnectionTryTakeResult !{unsafe} {
     let RegionPinned(TcpConnection)::Pinned(pin) =
@@ -1507,16 +1605,16 @@ fn tcp_connection_try_take(slot_value: usize, generation: usize)
             return TcpConnectionTryTakeResult::Missing;
         }
     };
-    if (task_mutex_trylock(&region_pin_record(pin).lock) == false) {
-        tcp_connection_unpin(pin);
-        return TcpConnectionTryTakeResult::Busy;
+    match tcp_connection_try_take_pinned(pin) {
+        TcpConnectionPinnedTry::Missing => { return TcpConnectionTryTakeResult::Missing; }
+        TcpConnectionPinnedTry::Busy(retry) => {
+            tcp_connection_unpin(retry);
+            return TcpConnectionTryTakeResult::Busy;
+        }
+        TcpConnectionPinnedTry::Ready(owner) => {
+            return TcpConnectionTryTakeResult::Ready(owner);
+        }
     }
-    if (region_pin_record(pin).retired) {
-        task_mutex_release(&region_pin_record(pin).lock);
-        tcp_connection_unpin(pin);
-        return TcpConnectionTryTakeResult::Missing;
-    }
-    return TcpConnectionTryTakeResult::Ready(tcp_connection_owner_new(pin));
 }
 
 // Test-only nonblocking entry through the same pin and connection lock as
@@ -1826,7 +1924,7 @@ fn tcp_connection_free(ready: borrow NetRxCanAcquire[net], owner: sink TcpConnec
     tcp_connection_frames_release(conn);
     conn.retired = true;
     let pin = tcp_connection_owner_release(owner);
-    task_mutex_release(&region_pin_record(pin).lock);
+    tcp_connection_unlock(pin);
     match region_retire(pin) {
         RegionRetire(TcpConnection)::Pending => {}
         RegionRetire(TcpConnection)::Retired(slot) => { tcp_connection_slot_free(slot); }

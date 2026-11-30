@@ -422,10 +422,10 @@ private fn ext2_inode_discard(
 }
 
 private fn ext2_inode_wait_key(held_record: borrow RegionHeldView(Ext2InodeLifetime)[records, key])
-        -> Ext2WaitKey {
+        -> TaskMutexWaitKey {
     let mut reference: RegionHeld(Ext2InodeLifetime) = region_held_view_ref(held_record);
-    let mut identity: Ext2WaitKey = {
-        Ext2WaitDomain::Inode, region_held_address(reference), region_held_generation(reference)
+    let mut identity: TaskMutexWaitKey = {
+        TaskMutexWaitDomain::Inode, region_held_address(reference), region_held_generation(reference)
     };
     return identity;
 }
@@ -452,7 +452,7 @@ private fn ext2_inode_try_take(held_record: borrow RegionHeldView(Ext2InodeLifet
 }
 
 private fn ext2_inode_guard_give(held_record: borrow RegionHeldView(Ext2InodeLifetime)[records, key],
-        guard: sink Ext2InodeGuard[records, key]) -> Ext2WaitKey !{unsafe} {
+        guard: sink Ext2InodeGuard[records, key]) -> TaskMutexWaitKey !{unsafe} {
     let record = region_held_record(held_record);
     task_mutex_release(&record.inode_lock);
     ext2_inode_guard_end(guard);
@@ -507,7 +507,7 @@ fn ext2_inode_operation_number(operation: borrow Ext2InodeOperation[records, key
 }
 
 fn ext2_inode_operation_wait_key(operation: borrow Ext2InodeOperation[records, key])
-        -> Ext2WaitKey {
+        -> TaskMutexWaitKey {
     return ext2_inode_wait_key(operation.held_record);
 }
 
@@ -518,7 +518,7 @@ fn ext2_inode_operation_try_take(operation: borrow Ext2InodeOperation[records, k
 }
 
 fn ext2_inode_operation_give(operation: borrow Ext2InodeOperation[records, key],
-        guard: sink Ext2InodeGuard[records, key]) -> Ext2WaitKey !{unsafe} {
+        guard: sink Ext2InodeGuard[records, key]) -> TaskMutexWaitKey !{unsafe} {
     return ext2_inode_guard_give(operation.held_record, guard);
 }
 

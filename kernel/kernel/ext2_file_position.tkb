@@ -318,10 +318,10 @@ fn ext2_position_set(guard: borrow Ext2PositionGuard[records, key], offset: usiz
 }
 
 fn ext2_position_wait_key(operation: borrow Ext2PositionOperation[records, key])
-        -> Ext2WaitKey {
+        -> TaskMutexWaitKey {
     let mut reference: RegionHeld(Ext2FilePosition) = region_held_view_ref(operation.reference);
-    let mut key: Ext2WaitKey = {
-        Ext2WaitDomain::Position, region_held_address(reference), region_held_generation(reference)
+    let mut key: TaskMutexWaitKey = {
+        TaskMutexWaitDomain::Position, region_held_address(reference), region_held_generation(reference)
     };
     return key;
 }

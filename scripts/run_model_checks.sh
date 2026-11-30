@@ -166,6 +166,13 @@ check_model Ext2KeyedWait NoLostWakeup 8 \
     fixed:CInitFixed:pass:ok \
     noearly:CInitNoEarly:NoLostWakeup:violated
 
+# The TCP lock uses a wake hint and allows later owners to overlap an
+# outstanding unlock notification. Keep both publication controls.
+check_model TcpMutexWakeRepeat NoLostWakeup 11 \
+    fixed:CInitFixed:pass:ok \
+    noearly:CInitNoEarly:NoLostWakeup:violated \
+    nohint:CInitNoHint:NoLostWakeup:violated
+
 # GitHub issue #1481: a position-guarded reader waits out ext2 mutation.
 check_model Ext2ReaderAdmission Safety 6 \
     fixed:CInitFixed:pass:ok \

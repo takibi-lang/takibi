@@ -160,11 +160,14 @@ For regular ext2 files with a retained position, the vector keeps the
 same position guard and uses `syscall_read_position` per element.
 Scalar and vectored ext2 reads then share `syscall_ext2_read_chunk`,
 whose copyout uses the initialized prefix returned by the ext2 reader.
-Other backends use `syscall_read_segment` just as scalar `read` does.
-Both vector paths carry the live current-process witness. Empty
-segments do no writes, short transfers stop the vector, and a later
-fault returns a completed prefix if any. Neither vector loop stores
-payload directly. The selected backend supplies the export guarantee,
+Ordinary connected TCP vector reads check the user iovec before any wait
+for the connection owner. Only the element's numeric address and length
+survive from the iovec check. The wait keeps the connection pin and the
+original process identity. The resumed process witness is used to check and write the destination
+in the same owner-based read body as scalar `read`. Other backends use
+`syscall_read_segment` as scalar `read` does. Empty segments do no writes,
+short transfers stop the vector, and a later fault returns any completed
+prefix. The vector loops delegate payload stores to the selected backend,
 including the deferred Pipe scope.
 
 The maintained TCP payload fixture checks an eight-byte transfer with
