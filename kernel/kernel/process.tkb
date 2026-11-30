@@ -139,26 +139,16 @@ struct CloneFileState {
 const KERNEL_STACK_PAGES: usize = 4;
 const KERNEL_PROCESS_STACK_SIZE: usize = KERNEL_STACK_PAGES * PAGE_SIZE;
 
-// ...and the page RUN behind each stack is twice that, with the stack in
-// its UPPER half. Two properties fall out of one allocation:
+// The virtual run is twice the stack size, with the stack in its upper
+// half. The lowest page is invalid and the three pages below the stack
+// hold poison so the kernel can report a shallow overflow before it hits
+// the guard.
 //
-// - Containment. The lower half belongs to the same run, so the
-//   allocator never hands it to anyone else. A stack that runs past its
-//   end writes into 16384 bytes that are nobody's -- which is precisely
-//   what issue #373 did not have, when it wrote into a process's text
-//   and the process executed kernel frames.
-// - Detection, in one bit. page_alloc_contiguous aligns a power-of-two
-//   run to its own size, so bit 14 of an address is 1 everywhere in the
-//   upper half and 0 everywhere in the lower half. That single bit is
-//   Linux arm64's kernel-stack overflow test
-//   (https://lkml.iu.edu/hypermail/linux/kernel/1708.0/05410.html), and
-//   it needs no per-stack base to compare against.
-//
-// Linux puts the stack in the LOWER half and relies on an unmapped guard
-// page below it. There is no unmapped page to be had here -- this
-// kernel's identity map is block-mapped, so punching a 4K hole means
-// splitting a 2 MB block -- so the halves are swapped: the same one bit
-// answers, and an overflow is CONTAINED rather than trapped.
+// The virtual stride and alignment, not the physical run alignment, make
+// bit 14 of a stack address one in the upper half and zero below it. The
+// generated entry uses that bit to switch to the overflow stack without
+// loading a per-process base. The guarded alias retains the single-bit
+// test while the physical allocator supplies only the seven backed pages.
 const KERNEL_STACK_RUN_PAGES: usize = KERNEL_STACK_PAGES * 2;
 const KERNEL_STACK_RUN_BYTES: usize = KERNEL_STACK_RUN_PAGES * PAGE_SIZE;
 
@@ -838,10 +828,9 @@ private let mut scheduled_process_stale_first_generation: AtomicWord;
 // slots stopped being 16.
 //
 // So ONE run can be held with no live process owning it, including at the
-// end of the boot suite -- measured, it is. kernel/init/test_driver.tkb's
-// `resources: pages=0` still means what it says because that is a constant
-// eight pages on both sides of its comparison, not because nothing is
-// held; its own comment says so where the baseline is taken.
+// end of the boot suite. The test driver's `resources: pages=0` subtracts
+// the spare's seven backing pages and any L3 page retained only by it.
+// Live stack mappings remain in the measured workload's allocations.
 // A masking Mutex, not a TaskMutex (GitHub issue #1096, 2026-10-26): it is
 // taken under the rank-40 run lock by scheduled_process_slot_remove, and by
 // kernel_stack_owner_name on the stack-overflow fail-stop path.
@@ -3930,11 +3919,9 @@ private fn scheduled_process_park_stack_run(
     }
 }
 
-// The pages the parked run holds: a whole run, or none. The boot suite's
-// page check leaves them out on both sides of its comparison, because which
-// side of the baseline a run happens to be parked on is the allocator's
-// business: PID 1 takes the run the boot probes parked (GitHub issue #831),
-// and a child reaped later parks another.
+// The boot suite discounts the cached run and any L3 page it alone
+// retains. PID 1 takes the run the boot probes parked, and a child can
+// leave another when it is reaped.
 fn kernel_process_spare_stack_run_pages() -> usize {
     let guard = scheduled_process_spare_lock(
         &scheduled_process_spare.mutex);
@@ -3990,18 +3977,17 @@ private fn scheduled_process_stack_backed(
     return backed;
 }
 
-// A new record's run: poisoned whole (the guard, the high-water mark and
-// the overflow depth then answer about this process, GitHub issues
-// #375/#376), its base copied for address comparisons, and its permission
-// moved into the record.
+// Poison all backed bytes, keep the guard virtual, and move the run owner
+// into the new process record. Its copied base is the virtual alias used
+// for stack comparisons.
 private fn scheduled_process_adopt_stack_run(
         creating: borrow ScheduledProcessOwner[process],
         run: sink PageRunOwner[r]) !{unsafe} {
     stack_run_poison_fill(run, 0, KERNEL_STACK_RUN_BYTES - KERNEL_STACK_GUARD_BYTES,
                           KERNEL_STACK_POISON);
     // The preempt word starts at zero (#638).
-    stack_run_poison_fill(run, KERNEL_STACK_RUN_BYTES - KERNEL_STACK_GUARD_BYTES
-                          - KERNEL_STACK_TOP_RESERVE,
+    stack_run_poison_fill(run, KERNEL_STACK_RUN_BYTES - KERNEL_STACK_TOP_RESERVE
+                          - KERNEL_STACK_GUARD_BYTES,
                           KERNEL_STACK_TOP_RESERVE, 0);
     scheduled_process_record_owned(creating).stack_run = mmu_process_stack_va(run);
     // The record accessor takes the pool lock itself, so it is called

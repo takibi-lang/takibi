@@ -393,8 +393,12 @@ Eight shared L2 pages occupy 32 KiB, and both usable RAM starts advance by
 32 KiB. The QEMU BSS size increases by 32 KiB and the RPi5 BSS size by 28 KiB
 because of linked alignment. Each held stack costs seven pages plus its
 share of an on-demand L3 table, which covers a 2 MiB alias band. The linked
-images measure the fixed reservation. Runtime page occupancy depends on
-the workload, backing fragmentation, and reuse of L3 bands.
+images measure the fixed reservation. The maintained four-vCPU QEMU boot
+checked 24 concurrent aligned guarded runs, reused the same cached stack
+address, and returned to its adjusted page baseline. At the page-allocator
+walk it recorded 261584 managed pages and 2047 live pages. The deepest
+sampled process stack used 8336 of 16384 bytes. Occupancy and fragmentation
+remain workload dependent.
 
 The process record's backing handle has two reviewed writers. Publication
 zeroes a fresh region slot and records its address and generation. Release
