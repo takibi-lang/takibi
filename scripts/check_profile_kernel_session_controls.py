@@ -12,6 +12,7 @@ names a stopped chain's reason, and marks EL0 samples leaf-only.
 """
 
 import sys
+import tempfile
 from pathlib import Path
 
 from pass_line import CaseCount, report_pass
@@ -55,6 +56,74 @@ def refused(text):
     except ValueError:
         return True
     return False
+
+
+def check_writer_timeout():
+    class FakeSession:
+        def __init__(self, replies):
+            self.transcript = bytearray(b"\n__PROFILE_DONE__\nddb> ")
+            self.replies = iter(replies)
+            self.sent = []
+            self.waits = []
+            self.now = 0
+
+        def normalized(self):
+            return bytes(self.transcript)
+
+        def send(self, data):
+            self.sent.append(data)
+            if data == b"\x14b" and self.break_unavailable:
+                raise OSError("PTY closed")
+
+        def wait_for(self, done, seconds):
+            self.waits.append(seconds)
+            assert not done(self.normalized()), "matched an old command marker or prompt"
+            delay, data = next(self.replies)
+            if delay >= seconds:
+                self.now += seconds
+                return None
+            self.now += delay
+            self.transcript.extend(data)
+            return done(self.normalized()) or None
+
+    cases = (
+        ("success", [(1, b"\n__PROFILE_DONE__\n")], (), b""),
+        ("no prompt", [(120, b""), (20, b"")], (b"\x14b",), b""),
+        ("PTY closed", [(120, b"")], (b"\x14b",), b""),
+        ("partial walk", [(120, b""), (3, b"\nddb> "),
+                          (2, b"intr reply\nddb> "), (20, b"")],
+         (b"\x14b", b"intr\n", b"sched\n"), b"intr reply"),
+        ("full walk", [(120, b""), (1, b"\nddb> ")] +
+         [(1, b"reply\nddb> ")] * len(tool.PROFILE_POSTMORTEM_COMMANDS),
+         (b"\x14b",) + tuple(command + b"\n" for command in
+                             tool.PROFILE_POSTMORTEM_COMMANDS), b"reply"),
+    )
+    passed = True
+    saved_clock = tool.time.monotonic
+    try:
+        for label, replies, commands, evidence in cases:
+            with tempfile.TemporaryDirectory() as raw:
+                output = Path(raw) / "postmortem.log"
+                session = FakeSession(replies)
+                session.break_unavailable = label == "PTY closed"
+                tool.time.monotonic = lambda: session.now
+                failure = ""
+                try:
+                    tool.shell_command(session, "writers", timeout_postmortem=output)
+                except RuntimeError as error:
+                    failure = str(error)
+                passed &= expect(f"writer postmortem {label}: verdict and commands",
+                                 failure == ("shell command did not finish: writers"
+                                             if commands else "") and
+                                 tuple(session.sent[1:]) == commands)
+                passed &= expect(f"writer postmortem {label}: bounded separate evidence",
+                                 session.waits[0] == 120 and session.now <= 140
+                                 and (evidence in output.read_bytes()
+                                      and b"__PROFILE_DONE__" not in output.read_bytes()
+                                      if evidence else not output.exists()))
+    finally:
+        tool.time.monotonic = saved_clock
+    return passed
 
 
 def main():
@@ -184,6 +253,7 @@ def main():
                  bool(tool.double_winner_problems(two_stops + won)))
     ok &= expect("control: an empty console refused",
                  bool(tool.double_winner_problems("")))
+    ok &= check_writer_timeout()
     if not ok:
         return 1
     report_pass(
@@ -196,7 +266,8 @@ def main():
         "symbolize at -4 up to the first 0, and a check refuses a missing "
         "span or an unsymbolized site; two writers racing for a start or a stop "
         "must leave exactly one winner per round, and the non-atomic control "
-        "must show two of each",
+        "must show two of each; a writer timeout keeps its verdict after "
+        "one bounded DDB capture, and a completed command requests no BREAK",
         cases=CASES.ran)
     return 0
 

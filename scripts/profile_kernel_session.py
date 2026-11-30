@@ -500,14 +500,73 @@ class StopCapture(Exception):
     """--races-only: the race fixtures ran, and no session follows them."""
 
 
+PROFILE_POSTMORTEM_SECONDS = 20
+PROFILE_POSTMORTEM_COMMANDS = (b"intr", b"sched", b"ps", b"wait", b"bt cpu 0",
+                               b"bt cpu 1", b"bt cpu 2", b"bt cpu 3")
+
+
+def capture_writer_timeout(session, path: Path) -> None:
+    """Collect bounded read-only evidence after a failed two-writer command."""
+    start = len(session.transcript)
+    deadline = time.monotonic() + PROFILE_POSTMORTEM_SECONDS
+
+    def send_and_wait(data):
+        offset = len(session.normalized())
+        session.send(data)
+        remaining = max(0, deadline - time.monotonic())
+        return session.wait_for(lambda text: b"ddb> " in text[offset:], remaining)
+
+    try:
+        # The shell transport turns this key sequence into a finite BREAK.
+        if send_and_wait(b"\x14b") is None:
+            print("[profile] no DDB prompt after the writer timeout BREAK", flush=True)
+            return
+        for command in PROFILE_POSTMORTEM_COMMANDS:
+            if time.monotonic() >= deadline or send_and_wait(command + b"\n") is None:
+                print(f"[profile] incomplete DDB walk at {command.decode('ascii')}",
+                      flush=True)
+                break
+    except (OSError, RuntimeError) as error:
+        print(f"[profile] writer timeout DDB unavailable: {error}", flush=True)
+    finally:
+        evidence = bytes(session.transcript[start:])
+        if evidence:
+            try:
+                path.write_bytes(evidence)
+            except OSError as error:
+                print(f"[profile] could not save writer timeout DDB: {error}", flush=True)
+
+
+def shell_command(session, command: str, seconds: float = 120, *,
+                  timeout_postmortem: Path | None = None) -> str:
+    from typed_marker import typed_marker
+
+    start = len(session.normalized())
+    session.send(command.encode() + b"; echo " + typed_marker(PROFILE_DONE) + b"\n")
+    if session.wait_for(lambda text: (b"\n" + PROFILE_DONE + b"\n") in text[start:]
+                        or None, seconds) is None:
+        if timeout_postmortem is not None:
+            capture_writer_timeout(session, timeout_postmortem)
+        raise RuntimeError(f"shell command did not finish: {command}")
+    return session.normalized()[start:].decode("ascii", "replace")
+
+
 def capture(args) -> int:
     sys.path.insert(0, str(HERE))
     from run_kernel_churn import Session, has_prompt, terminate
-    from typed_marker import typed_marker
 
     root = Path(args.root).resolve()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    postmortem = None
+    if args.two_writers and args.target == "qemu":
+        path = out / "writer-timeout-ddb.log"
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            print(f"[profile] could not clear old writer timeout DDB: {error}", flush=True)
+        else:
+            postmortem = path
     runner = ("scripts/run_kernel_shell_qemu.sh" if args.target == "qemu"
               else "scripts/run_kernel_shell_rpi5.sh")
     env_key = ("KERNEL_QEMU_SHELL_ARTIFACT_DIR" if args.target == "qemu"
@@ -525,15 +584,6 @@ def capture(args) -> int:
                             or None, args.boot_seconds) is None:
             raise RuntimeError("shell did not come up")
 
-        def shell(command: str, seconds: float = 120) -> str:
-            start = len(session.normalized())
-            session.send(command.encode() + b"; echo " +
-                         typed_marker(PROFILE_DONE) + b"\n")
-            if session.wait_for(lambda text: (b"\n" + PROFILE_DONE + b"\n") in text[start:]
-                                or None, seconds) is None:
-                raise RuntimeError(f"shell command did not finish: {command}")
-            return session.normalized()[start:].decode("ascii", "replace")
-
         url = None
         if args.target == "qemu":
             found = BRIDGE_RE.search(bytes(session.transcript))
@@ -546,11 +596,12 @@ def capture(args) -> int:
                 reply.read()
         if args.two_writers:
             # Stops first: a control kernel's double start may not survive.
-            print(shell(two_stopper_command(args.two_writers)), flush=True)
-            print(shell(two_writer_command(args.two_writers)), flush=True)
+            print(shell_command(session, two_stopper_command(args.two_writers)), flush=True)
+            print(shell_command(session, two_writer_command(args.two_writers),
+                                timeout_postmortem=postmortem), flush=True)
         if args.races_only:
             raise StopCapture
-        print(shell(f"echo {args.start} > /proc/takibi/profile; "
+        print(shell_command(session, f"echo {args.start} > /proc/takibi/profile; "
                     "cat /proc/takibi/profile"), flush=True)
         time.sleep(0.1)
         timings = []
@@ -564,8 +615,8 @@ def capture(args) -> int:
                 timings.append({"bytes": size,
                                 "seconds": time.monotonic() - began})
             if args.command:
-                print(shell(args.command, args.command_seconds), flush=True)
-            print(shell("echo stop > /proc/takibi/profile; "
+                print(shell_command(session, args.command, args.command_seconds), flush=True)
+            print(shell_command(session, "echo stop > /proc/takibi/profile; "
                         "cat /proc/takibi/profile"), flush=True)
         except (OSError, RuntimeError) as error:
             # Break in anyway: the stopped machine says why the workload
@@ -601,7 +652,10 @@ def capture(args) -> int:
         print(f"FAIL profile capture: {error}", file=sys.stderr)
     finally:
         (out / "console.log").write_bytes(bytes(session.transcript))
-        session.send(b"\x1d")
+        try:
+            session.send(b"\x1d")
+        except OSError as error:
+            print(f"[profile] shell connection closed during teardown: {error}", flush=True)
         time.sleep(1)
         terminate(pid)
         os.close(terminal)
