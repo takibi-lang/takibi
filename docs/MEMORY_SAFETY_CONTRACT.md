@@ -443,6 +443,13 @@ Against b92584b65, this removes 16 text bytes on QEMU and keeps RPi5
 text size fixed. The snapshot copies scalar metadata and makes no
 claim about a physical table's lifetime after the backing pin ends.
 
+Looking up, installing, and removing user L3 links use a statically
+bounded L2 entry index in 0 through 511. Callers prove that range by
+loop bounds or by checking the selected branch. The stopped translation
+and PTE write paths retain their user-window checks and narrow the
+computed branch at the call boundary. The owner-checked publisher
+passes the narrowed index through to the architecture layer.
+
 The L1 and L2 physical address and ASID projections likewise use one
 backing snapshot for each live check and scalar read. The ordinary QEMU
 and RPi5 objects each call the backing reader once per projection, down

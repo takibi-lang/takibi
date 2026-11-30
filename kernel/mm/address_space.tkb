@@ -678,7 +678,9 @@ private fn address_space_diagnostic_translate(
     let index: usize = (virtual - USER_TEXT_VA) / PAGE_SIZE;
     if (index >= USER_SPACE_PAGE_COUNT ||
             page_ddb_kernel_address_readable(stopped, l2, PAGE_SIZE) == false) { return 0; }
-    let l3: usize = mmu_user_l3_physical(l2, index / USER_L3_PAGE_COUNT);
+    let branch: usize = index / USER_L3_PAGE_COUNT;
+    if (branch >= USER_L2_BRANCH_COUNT) { return 0; }
+    let l3: usize = mmu_user_l3_physical(l2, branch);
     if (l3 == 0 || page_ddb_kernel_address_readable(stopped, l3, PAGE_SIZE) == false) { return 0; }
     return mmu_pte_read(l3, index % USER_L3_PAGE_COUNT) & USER_PAGE_PHYS_MASK;
 }
@@ -1119,8 +1121,9 @@ private fn address_space_l3_physical_for_index(root: AddressSpaceRoot, index: us
 }
 
 // Derive the physical descriptor from the same live, initialized owner.
-private inline fn address_space_publish_l3(l2_physical: usize, branch: usize,
-                                           l3: borrow PageOwner[page]) -> usize !{unsafe}
+private inline fn address_space_publish_l3(
+        l2_physical: usize, branch: {0..<USER_L2_BRANCH_COUNT as usize},
+        l3: borrow PageOwner[page]) -> usize !{unsafe}
         requires init(page_bytes(l3)[0..<PAGE_SIZE]) {
     let physical: usize = page_physical_address(l3);
     mmu_user_l3_install(l2_physical, branch, physical);
@@ -1141,6 +1144,7 @@ fn address_space_pte_write(root: AddressSpaceRoot, index: usize, value: usize, r
         return AddressSpacePteWriteResult::Invalid;
     }
     let branch: usize = index / USER_L3_PAGE_COUNT;
+    if (branch >= USER_L2_BRANCH_COUNT) { return AddressSpacePteWriteResult::Invalid; }
     let entry: usize = index % USER_L3_PAGE_COUNT;
     let l2_physical: usize = address_space_backing_read(root).l2_physical;
     let mut l3_physical: usize =

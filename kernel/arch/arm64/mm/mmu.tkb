@@ -78,7 +78,7 @@ fn mmu_clear_user_table(l3_physical: usize) !{changes_witness_CowMappingLoan} {
     mmu_table_clear(l3_physical);
 }
 
-fn mmu_user_l3_physical(l2_physical: usize, l2_index: usize) -> usize {
+fn mmu_user_l3_physical(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize {
     let entry: usize = mmu_table_entry_read(l2_physical, l2_index);
     if ((entry & 3) != 3) { return 0; }
     return entry & 0x0000FFFFFFFFF000;
@@ -86,14 +86,14 @@ fn mmu_user_l3_physical(l2_physical: usize, l2_index: usize) -> usize {
 
 // All allocation and lifetime decisions stay above this architecture layer.
 // These operations only construct and dismantle resolved physical links.
-fn mmu_user_l3_install(l2_physical: usize, l2_index: usize,
+fn mmu_user_l3_install(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize},
                        l3_physical: usize) {
     // The caller has checked full initialization of this L3 page.
     mmu_table_entry_write(l2_physical, l2_index, l3_physical | 3);
     dsb_ishst();
 }
 
-fn mmu_user_l3_remove(l2_physical: usize, l2_index: usize) !{changes_witness_CowMappingLoan} {
+fn mmu_user_l3_remove(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) !{changes_witness_CowMappingLoan} {
     mmu_table_entry_write(l2_physical, l2_index, 0);
     dsb_ishst();
 }
