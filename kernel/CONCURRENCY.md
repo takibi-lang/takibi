@@ -602,6 +602,15 @@ The first-try path with the packed wake hint measured 157.00 ns
 (156.94 to 157.05 ns). The interval includes pin/unpin and the owner
 match, without transferring network data or switching tasks.
 
+Both targets keep a 192-byte TCP connection payload and 20 connections
+per pool page. The hint uses the space recovered by grouping byte-sized
+flags. The process record stays at 2496 bytes. Against the same-core
+ext2 fixture alone (56c547776), the standard links add 4396 bytes to
+llvm-size text on QEMU and 4372 bytes on RPi5. Initialized data is
+unchanged. QEMU's aligned stack placement advances the start of usable
+RAM by 32 KiB. RPi5's BSS starts one page later and is one page smaller,
+with the stack and the start of usable RAM staying at the same addresses.
+
 The acquire revalidates the slot before producing an owner, and the open
 check happens under that owner. Receive and transmit additionally hold the
 sole network capability, which is behind a

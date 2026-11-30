@@ -2,11 +2,11 @@
   "date": "2026-11-30",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "372c6ed366c1fa94417266826a7aea9ae15745b847e46b08e194eb3af2ac85d0",
-  "workload": "Standard production links with the shared protocol-trace fixture for same-CPU ext2 position-lock parking and resumption.",
+  "source_sha256": "2f76a6c60e475ab5d7c11dd00eca13548fe4455597fa6c257149f04c1cd3a0eb",
+  "workload": "Standard QEMU and RPi5 links following the shared ext2 fixture, with TCP scheduler waits and DDB wait names, plus matched RPi5 boot acquisition measurements.",
   "evidence": [
-    "docs/EXT2_POSITION_RETIREMENT_MEASUREMENTS.md"
+    "kernel/CONCURRENCY.md"
   ],
-  "assessment": "Linked text grows by 1360 bytes on QEMU and 432 bytes on RPi5. Fixture data grows by 16 bytes on each target. BSS, usable RAM starts and the file-position allocation workload are unchanged.",
-  "next_trigger": "Repeat after changing the fixture reservation, the file-position record, or the continuation allocation workload."
+  "assessment": "TCP and process record sizes and connection pool capacity stay fixed. Text grows by 4396 bytes on QEMU and 4372 bytes on RPi5. QEMU usable RAM starts 32 KiB later because of stack alignment; RPi5 usable RAM starts at the same address. Warm RPi5 uncontended acquire and release increases from 154.94 to 157.00 ns per pair.",
+  "next_trigger": "Repeat after changing socket acquisition, connection storage, continuation storage, or kernel image boundaries."
 }
