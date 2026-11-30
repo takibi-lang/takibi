@@ -1513,7 +1513,8 @@ fn address_space_user_window_is_clear(root: AddressSpaceRoot) -> bool !{unsafe} 
     return true;
 }
 
-fn address_space_l3_branch_present(root: AddressSpaceRoot, branch: usize) -> bool {
+fn address_space_l3_branch_present(root: AddressSpaceRoot,
+        branch: {0..<USER_L2_BRANCH_COUNT as usize}) -> bool {
     return address_space_l3_physical_for_branch(root, branch) != 0;
 }
 
