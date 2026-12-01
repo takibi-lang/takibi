@@ -123,12 +123,12 @@ private fn contention_pool_init() !{unsafe} {
     match page_alloc_contiguous(CONTENTION_CHUNK_PAGES, PageOwnerTag::PoolChunk) {
         PageRunAllocResult::OutOfMemory => {}
         PageRunAllocResult::Allocated(run_owner) => {
-            let base: usize = page_run_physical_address(run_owner);
             let RegionBytes::Assumed(chunk) = page_run_into_region(run_owner) else {};
             let guard = contention_pool_lock();
             match region_pool_grow(guard, chunk) {
                 RegionGrow(ContentionItem)::Grown => { atomic_word_store(&contention_pool_grown, 1); }
                 RegionGrow(ContentionItem)::TooSmall(back) => {
+                    let base: usize = region_bytes_address(back);
                     region_release(back);
                     page_run_transferred_release_physical(base, CONTENTION_CHUNK_PAGES);
                 }
