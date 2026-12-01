@@ -883,13 +883,19 @@ rules globally.
   LLVM's final frame layout remains trusted. This bounded temporary lifetime
   does not prove total stack fit (see `docs/PUBLISH_COPY_STORAGE_REVIEW.md`).
 
-- Kernel stack bytes (#637, #672) are read and written only in
-  kernel/kernel/stack_poison.tkb. A process stack is reached through its
-  run's own `PageRunOwner`, held in the process record from adoption to the
-  reap: the range is checked against the run and the base comes from the
-  owner, so a process-stack range cannot name other memory. Trusted there:
-  the arithmetic from a run's base to its bytes, and the linker-bounded
-  stacks (boot, secondary, overflow, IRQ), which are still integer ranges
+- Kernel stack bytes (#637, #672) are accessed for poison fills and
+  watermark scans in `kernel/kernel/stack_poison.tkb`. These operations
+  borrow a live `StackBacking` bundle of seven independent page owners.
+  Adoption fills the stack before storing its bundle in the process
+  record. Watermark scans borrow the bundle from that record. The
+  operations check the requested range against the backed extent,
+  intersect it with each page in virtual stack order,
+  and use that page's owner-derived physical base. The compiler's exact
+  caller policy confines the anchor export to alias calculation and the
+  seven-address export to mapping, poison operations, and the layout and
+  fragmentation checks. The per-page address arithmetic and the identity
+  mapping remain trusted. The linker-bounded boot, secondary, overflow,
+  and IRQ poison ranges still rely on integer addresses from the linker
   until a section region source exists (#777).
 
 Private files and narrow interfaces help contain these assumptions, but
