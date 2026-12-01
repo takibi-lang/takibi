@@ -1,4 +1,5 @@
 use "kernel/mm/page.tkb";
+use "kernel/arch/arm64/kernel/user_entry_extern.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/process.tkb";
@@ -2478,9 +2479,7 @@ private fn process_image_map_segments(slot: borrow ProcessImageSlot[0],
                                 match header.access {
                                     DistroElfAccess::ReadExecute => {
                                         flags = USER_TEXT_RX_FLAGS;
-                                        user_code_sync(
-                                            page_physical_address(page),
-                                            PAGE_SIZE);
+                                        user_code_sync_page(page);
                                     }
                                     DistroElfAccess::Read => {
                                         flags = USER_RODATA_R_FLAGS;

@@ -1,7 +1,17 @@
 use "kernel/arch/arm64/kernel/frame_ref.tkb";
 use "kernel/arch/arm64/kernel/cpu_stop_extern.tkb";
+use "kernel/mm/page.tkb";
 
 extern fn user_code_sync(address: usize, length: usize);
+
+// The allocator's kernel view is identity mapped. Synchronize only the
+// owned page before publishing its executable user mapping.
+inline fn user_code_sync_page(page: borrow PageOwner[id])
+        requires init(page_bytes(page)[0..<PAGE_SIZE])
+        ensures init(page_bytes(page)[0..<PAGE_SIZE]) {
+    user_code_sync(page_physical_address(page), PAGE_SIZE);
+}
+
 extern fn el0_context_set_x0(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
 extern fn el0_context_set_elr_el1(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
 extern fn el0_context_set_sp_el0(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
