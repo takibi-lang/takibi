@@ -664,11 +664,22 @@ Success requires all the stores to report success, so padding and fields
 without explicit values are zero. Lookup failures before output leave the
 result untouched. A fault once output starts can leave earlier writes
 visible. The BusyBox shell checks exercise pathname metadata such as
-directory size. The kernel-only umask fixture checks the returned mode,
-20 reserved bytes and eight adjacent bytes on either side of the 128-byte
-result for an ext2 file, an ext2 directory and the procfs root. The applet
-link and faulting outputs are outside that check. The kernel has no
-separate `fstat` dispatcher arm. Compared with the preceding fixture,
+directory size. For regular ext2 files, the size and allocated 512-byte
+sector count come from the same inode read while its table block remains
+in the borrowed ext2 slot. The syscall passes those values directly to
+the checked scalar writers. The extent guarantee relies on the checked
+user range, the zero-fill loop and the scalar-store implementations.
+The sector count relies on the ext2 inode layout and the retained slot
+contents.
+
+The kernel-only umask fixture checks mode, 20 reserved bytes, and eight
+adjacent bytes on either side of the 128-byte result for two ext2 files,
+an ext2 directory and the procfs root. It also checks the regular-file
+size and sector count together. The empty file reports 0 bytes and 0
+sectors, and the indirect-block fixture reports 13,312 bytes and 28
+sectors. The applet link and faulting outputs are outside that check.
+The kernel has no separate `fstat` dispatcher arm. Compared with the
+preceding fixture,
 linked EL0 text grows by 328 bytes within the same mapped pages.
 The old 304-byte fixture frame becomes 176 bytes in the caller and
 176 in the extent check. The QEMU kernel ELF is byte-identical. The
