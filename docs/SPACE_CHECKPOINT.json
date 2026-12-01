@@ -1,12 +1,12 @@
 {
   "date": "2026-12-01",
   "event": "incremental",
-  "decision": "reuse",
+  "decision": "measured",
   "source_sha256": "e8772ebd749a6305ba4be43a40d0caae7f812c5d77df6b7087647099faf96472",
-  "workload": "Existing ash close-on-exec fixture with regular-file SEEK_END boundary checks.",
+  "workload": "Compare ordinary QEMU and RPi5 links against b11c843c5 after adding SEEK_END checks to the existing ash fixture.",
   "evidence": [
     "kernel/tests/common/ash/ash.expected"
   ],
-  "assessment": "The fixture reuses its open file and descriptor aliases. Three position syscalls add no storage or allocation workload.",
+  "assessment": "Both normal links retain their section sizes, BSS bounds and usable RAM starts. The fixture adds seek operations on the existing file and descriptor.",
   "next_trigger": "Repeat when descriptor storage, allocation or position ownership changes, or at the next completed kernel feature or roadmap stage."
 }
