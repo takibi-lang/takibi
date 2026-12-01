@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "e8772ebd749a6305ba4be43a40d0caae7f812c5d77df6b7087647099faf96472",
-  "workload": "Compare ordinary QEMU and RPi5 links against b11c843c5 after adding SEEK_END checks to the existing ash fixture.",
+  "source_sha256": "58b9a78bc262a6829d4ee555002af788388e5e395f0615ec8c7d272c2a202960",
+  "workload": "Compare both normal production links with cb7ecba18 after deriving the TCP connection pool refusal address from the returned region.",
   "evidence": [
-    "kernel/tests/common/ash/ash.expected"
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both normal links retain their section sizes, BSS bounds and usable RAM starts. The fixture adds seek operations on the existing file and descriptor.",
-  "next_trigger": "Repeat when descriptor storage, allocation or position ownership changes, or at the next completed kernel feature or roadmap stage."
+  "assessment": "Both links lose 64 bytes of executable text. Unwind information shrinks by 8 bytes on QEMU and 16 bytes on RPi5. Read-only payload, writable storage and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat when TCP connection pool geometry or allocation changes, or at the next completed feature or milestone."
 }

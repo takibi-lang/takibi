@@ -175,3 +175,10 @@ e0d6fc3a2. RPi5 .rodata decreases by 2352 bytes with the updated compressed
 fixture. RPi5 .bss begins one page earlier and ends at the same address.
 Initialized data sizes are unchanged and usable RAM starts remain
 0x40230000 for QEMU and 0x7e8000 for RPi5.
+
+Deriving the refused TCP connection pool chunk address from the returned
+region reduces linked executable text by 64 bytes on both targets
+relative to `cb7ecba18`. Unwind information shrinks by 8 bytes on QEMU
+and 16 bytes on RPi5. Read-only payload, writable storage and usable RAM
+starts are unchanged. Each normal one-page chunk still admits 20
+192-byte records under the current pool layout.
