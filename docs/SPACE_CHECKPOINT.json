@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "ddaf385701d31e88c76fed1114d0d59569db3b083fd3a6e222ddbd9a450a6ce5",
-  "workload": "Compare both normal kernel links and the existing EL0 fixture against eb72224c9 after checking procfs statfs block and inode counts.",
+  "source_sha256": "0088e2b3a5dd40aacea7734a942f9b6bcbf3bbe7663a258ade01e785372fc9e8",
+  "workload": "Compare both normal kernel links and the existing EL0 shared mapping fixture against 25ddd3bd3 after checking invalid getrusage selector output preservation.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "EL0 executable text grows by 96 bytes and its statfs probe frame stays at 176 bytes. The QEMU kernel ELF is byte-identical. RPi5 read-only data grows by 16 bytes. Writable section sizes, BSS placement and usable RAM starts are unchanged.",
+  "assessment": "EL0 executable text grows by 96 bytes and the shared mapping probe frame remains 368 bytes. QEMU kernel ELF is byte-identical. RPi5 linked read-only data grows by 112 bytes. Writable section sizes, BSS placement and RAM starts are unchanged.",
   "next_trigger": "Repeat when the scalar fixture storage or workload changes, or at the next completed milestone."
 }
