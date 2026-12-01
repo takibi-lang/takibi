@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "c3dffa957561641de45f847fad3c877add5d1083b370c4dc28e5c8e220a5f2ac",
-  "workload": "Compare both normal kernel links and the existing EL0 fixture against e21629d02 after guarding the affinity mask output.",
+  "source_sha256": "6208a692b6e8a22ce1d68508cc1b5ed0f36a6e91e2e1716548beeaab29842e9d",
+  "workload": "Compare both normal kernel links and the existing EL0 fixture against b72c2864f after guarding the two getcpu outputs.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "EL0 text grows by 160 bytes and the initial payload frame by 16 bytes. QEMU linked section sizes are unchanged. RPi5 read-only data grows by 80 bytes. Writable storage sizes, BSS placement and usable RAM starts are unchanged.",
+  "assessment": "EL0 text grows by 64 bytes and the initial payload frame by 16 bytes. QEMU linked section sizes are unchanged. RPi5 read-only data grows by 48 bytes. Writable storage sizes, BSS placement and usable RAM starts are unchanged.",
   "next_trigger": "Repeat when the fixture changes its stack or mapped extent, or at the next completed milestone."
 }

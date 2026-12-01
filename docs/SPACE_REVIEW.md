@@ -265,3 +265,9 @@ of EL0 executable text and 16 bytes to the initial payload's stack frame
 relative to `e21629d02`. The QEMU kernel link has identical section sizes.
 The updated compressed fixture adds 80 read-only bytes on RPi5. Writable
 storage sizes, BSS placement and usable RAM starts are unchanged.
+
+Checking the words beside the two getcpu outputs adds 64 bytes of EL0
+executable text and 16 bytes to the initial payload's stack frame relative
+to `b72c2864f`. The QEMU kernel link has identical section sizes. The
+updated compressed fixture adds 48 read-only bytes on RPi5. Writable
+storage sizes, BSS placement and usable RAM starts are unchanged.

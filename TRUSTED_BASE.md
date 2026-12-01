@@ -811,7 +811,7 @@ rules globally.
   blanket clearing. Their callers retain checked reads and prefix contracts.
 - Additional ABI fixture assertions are deliberately syscall-specific.
   `kernel/arch/arm64/kernel/user_payload.tkb:payload_getcpu_pair` trusts
-  successful getcpu to write two adjacent u32 outputs (eight bytes).
+  successful getcpu to write one u32 to each of its two output slices.
   `kernel/arch/arm64/kernel/user_payload.tkb:payload_getrlimit` trusts
   successful prlimit64 to copy the sixteen-byte old limit.
   `kernel/arch/arm64/kernel/user_payload.tkb:payload_pipe` trusts successful

@@ -101,12 +101,13 @@ fn initial_user_payload() !{unsafe} {
     /* getcpu(2): both outputs are optional. The process may run on any online
      * CPU now, so compare the reported CPU with its allowed affinity mask
      * instead of assuming core 0. This non-NUMA kernel reports node 0. */
-    let mut cpu_node: [u8; 8];
-    payload_getcpu_pair(src_loc(), cpu_node as []u8);
-    let cpu_node_base: *u8 = cpu_node as *u8;
-    let cpu_and_node: usize = payload_read_u64(cpu_node_base, 0);
-    let reported_cpu: usize = cpu_and_node & 0xFFFFFFFF;
-    fail_if(src_loc(), (cpu_and_node >> 32) != 0);
+    let mut cpu_node: [u32; 5] = { 0xA5A5A5A5, 0xFFFFFFFF, 0xA5A5A5A5,
+                                   0xFFFFFFFF, 0xA5A5A5A5 };
+    payload_getcpu_pair(src_loc(), cpu_node[1..<2], cpu_node[3..<4]);
+    fail_if(src_loc(), cpu_node[0] != 0xA5A5A5A5 || cpu_node[2] != 0xA5A5A5A5 ||
+                       cpu_node[4] != 0xA5A5A5A5);
+    let reported_cpu: usize = cpu_node[1] as usize;
+    fail_if(src_loc(), cpu_node[3] != 0);
     let mut affinity_output: [u8; 24];
     for index: usize in 0..<24 { affinity_output[index] = 0xA5; }
     payload_getaffinity(src_loc(), affinity_output[8..<16]);
@@ -2668,13 +2669,20 @@ fn payload_put_u64(output: borrow uninit [u8; 8..], value: usize)
 }
 
 // Audited getcpu pair: each non-null output receives a u32 on success.
-fn payload_getcpu_pair(loc: SrcLoc, output: borrow uninit [u8; 8..])
-        !{unsafe} ensures init(output[0..<8]) {
-    let raw: *u8 = unsafe { output as *u8 };
-    if (svc5(168, (raw as usize), ((raw + 4) as usize), 0, 0, 0) != 0) {
+fn payload_getcpu_pair(loc: SrcLoc, cpu: borrow uninit [u32; 1..],
+        node: borrow uninit [u32; 1..]) !{unsafe}
+        ensures init(cpu[0..<1])
+        ensures init(node[0..<1]) {
+    let result: usize = unsafe {
+        svc5(168, cpu as *u32 as usize, node as *u32 as usize, 0, 0, 0)
+    };
+    if (result != 0) {
         fail_halt_at(loc);
     }
-    unsafe { assume_init(output[0..<8]); }
+    unsafe {
+        assume_init(cpu[0..<1]);
+        assume_init(node[0..<1]);
+    }
 }
 
 fn payload_getaffinity(loc: SrcLoc, output: borrow uninit [u8; 8..])

@@ -751,8 +751,9 @@ optional four-byte CPU and node results separately, so failure of the
 second write can leave the first visible. `sched_getaffinity` writes
 one eight-byte mask and returns 8 even when the accepted buffer is
 larger. The EL0 CPU fixture checks node zero and the reported CPU's
-membership in the mask. The affinity mask occupies an eight-byte slice
-with eight untouched bytes checked on each side.
+membership in the mask. It checks untouched words before, between and
+after the CPU and node outputs. The affinity mask occupies an eight-byte
+slice with eight untouched bytes checked on each side.
 
 The `TIOCGWINSZ` ioctl clears its checked eight-byte reply and writes
 the fixed row and column counts. `TCGETS` copies all 36 settings bytes
