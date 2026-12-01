@@ -351,3 +351,9 @@ Exercising bulk release with a mapped leaf on an unactivated root adds
 root-isolation probe's wrapper frame grows from 208 to 224 bytes, and
 its helper and the bulk retirement routine keep their previous frames.
 Writable sizes, the BSS placement and the usable RAM starts are unchanged.
+
+Checking that procfs statfs overwrites all five block and inode counts
+adds 96 bytes of EL0 payload text relative to `eb72224c9`. The statfs
+fixture frame stays at 176 bytes and the normal QEMU kernel ELF is
+byte-identical. RPi5 linked read-only data grows by 16 bytes. Writable
+section sizes, BSS placement and usable RAM starts are unchanged.

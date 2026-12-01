@@ -2131,8 +2131,13 @@ fn statfs_umask_kernel_probe() !{unsafe} {
         fail_if(src_loc(), fs[index] != 0);
         fs[index] = 0xFF;
     }
+    // The five block and inode counts precede f_fsid at offset 56.
+    for index: usize in 16..<56 { fs[index] = 0xFF; }
     fail_if(src_loc(), svc5(STATFS_SYSCALL, "/proc" as *u8 as usize, ptr_of(fs_base, 0), 0, 0, 0) != 0);
     fail_if(src_loc(), payload_read_u64(fs_base, 0) != 0x9FA0);
+    for index: usize in 16..<56 {
+        fail_if(src_loc(), fs[index] != 0);
+    }
     for index: usize in 88..<120 {
         fail_if(src_loc(), fs[index] != 0);
     }
