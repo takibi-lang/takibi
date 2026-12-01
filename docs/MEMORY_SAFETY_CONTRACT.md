@@ -465,6 +465,19 @@ reap after ending the loan. These exercise transitive invalidation in
 one compiler-checked execution context. A different CPU's software
 walker is outside that lexical check.
 
+The two models cover separate parts of reaping. StackOwnership checks
+stack departure before reaping an Exited process, with two cores and two
+or three processes. RecordLifetime checks locked record reads, exclusive
+teardown and removal across slot reuse, with one record, one reader, and
+two reapers. The model lane runs the finite configurations in TLC and
+checks eight StackOwnership variants at Apalache lengths 6 to 8 and six
+RecordLifetime variants at length 6. The compiled action map checks
+reviewed functions, body hashes, and documented omissions on both
+targets. Trace replay checks the observed locked removal; it does not
+observe reader loads or resource teardown. The models have separate
+state spaces. Local root activation and table retirement ordering
+remain scheduler and architecture premises.
+
 Whole-table fixture resets use a separate path. The compiler caller
 policy restricts table initialization to the PID wrap, process-table
 and scheduler contention probes. Clear is limited to the boot workload
