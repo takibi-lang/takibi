@@ -20,6 +20,8 @@ const OPENAT_SYSCALL: usize = 56;
 const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const EXECVE_SYSCALL: usize = 221;
+const PRLIMIT64_SYSCALL: usize = 261;
+const RLIMIT_NOFILE: usize = 7;
 const F_DUPFD: usize = 0;
 const F_GETFD: usize = 1;
 const F_SETFD: usize = 2;
@@ -27,6 +29,7 @@ const FD_CLOEXEC: usize = 1;
 const UNUSED_FD_FLAG: usize = 0x80;
 const F_DUPFD_CLOEXEC: usize = 1030;
 const LINUX_EBADF: usize = 0xFFFFFFFFFFFFFFF7;
+const LINUX_EINVAL: usize = 0xFFFFFFFFFFFFFFEA;
 const CLOEXEC_DUPFD: usize = 20;
 const KEPT_DUPFD: usize = 21;
 const SETFD_FD: usize = 22;
@@ -66,6 +69,22 @@ fn cloexec_probe() {
         svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     cloexec_say(bs"cloexec: F_GETFD reports flags per descriptor\n");
+    let mut limits: [usize; 2] = { 0, 0 };
+    if (svc5(PRLIMIT64_SYSCALL, 0, RLIMIT_NOFILE, 0, limits as *usize as usize, 0) != 0) {
+        cloexec_say(bs"cloexec: could not read RLIMIT_NOFILE\n");
+        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    }
+    let soft: usize = limits[0];
+    if (svc5(FCNTL_SYSCALL, kept, F_DUPFD, soft, 0, 0) != LINUX_EINVAL ||
+        svc5(FCNTL_SYSCALL, kept, F_DUPFD_CLOEXEC, soft, 0, 0) != LINUX_EINVAL ||
+        svc5(FCNTL_SYSCALL, kept, F_DUPFD, soft + 1, 0, 0) != LINUX_EINVAL ||
+        svc5(FCNTL_SYSCALL, kept, F_DUPFD_CLOEXEC, soft + 1, 0, 0) != LINUX_EINVAL ||
+        svc5(FCNTL_SYSCALL, source, F_DUPFD, soft, 0, 0) != LINUX_EBADF ||
+        svc5(FCNTL_SYSCALL, source, F_DUPFD_CLOEXEC, soft, 0, 0) != LINUX_EBADF) {
+        cloexec_say(bs"cloexec: fcntl duplication returned the wrong limit error\n");
+        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    }
+    cloexec_say(bs"cloexec: fcntl duplication checks the current descriptor limit\n");
     let mut argv: [usize; 2];
     argv[0] = "/bin/cloexec-check" as *u8 as usize;
     argv[1] = 0;

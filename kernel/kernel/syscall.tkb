@@ -10090,9 +10090,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         if (command == LINUX_F_DUPFD || command == LINUX_F_DUPFD_CLOEXEC) {
             match unified_fd_alloc(kernel_syscall_process_key(), x2) {
                 UnifiedFdAllocResult::Full => {
-                    kernel_boot_log_resource_exhausted(
-                        "process fd table" as *u8,
-                        kernel_syscall_fd_limit_soft());
+                    let limit: usize = kernel_syscall_fd_limit_soft();
+                    if (x2 >= limit) {
+                        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+                    }
+                    kernel_boot_log_resource_exhausted("process fd table" as *u8, limit);
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EMFILE), current_authority);
                 }
                 UnifiedFdAllocResult::Allocated(new_fd) => {
