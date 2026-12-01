@@ -69,10 +69,11 @@ fn memory_map_frames(base: usize, count: usize) -> RegionTyped(PageFrame) !{unsa
     return region_bytes_typed__PageFrame(bytes);
 }
 
-// Copy a page the allocator manages (page_copy_mapped_physical has checked
-// that `source_physical` names one) into a page the caller owns.
-fn memory_map_copy_managed_page(source_physical: usize,
-                                destination: borrow PageOwner[page]) !{unsafe} {
+// The caller has checked that the borrowed mapping names a managed page.
+fn memory_map_copy_managed_page(
+        source: borrow CowMappingLoan[slot, backing, table, index, pte],
+        descriptor: usize @ pte, destination: borrow PageOwner[page]) !{unsafe} {
+    let source_physical: usize = descriptor & USER_PAGE_PHYS_MASK;
     static_assert(PAGE_SIZE == 4096, "the managed copy covers one page");
     let source_base: *u8 = unsafe { source_physical as *u8 };
     unsafe {

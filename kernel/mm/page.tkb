@@ -2699,7 +2699,7 @@ fn page_copy_cow_mapping(source: borrow CowMappingLoan[slot, backing, table, ind
     };
     locked_cell_give(&boot_page_pool_cell, guard);
     if (managed == false) { return false; }
-    memory_map_copy_managed_page(source_physical, destination);
+    memory_map_copy_managed_page(source, descriptor, destination);
     return true;
 }
 
