@@ -876,6 +876,16 @@ under its production filter. The additional RPi5 site is the reviewed
 setup-only xHCI address conversion next to the cache clean. Source
 counts and compiler site counts describe different review surfaces.
 
+The normal builds for published `3cc00c7fb` retain 146 QEMU and 157
+RPi5 raw sites (78 and 89 under the same filter). Independent stack
+backing adds 26 lines in the existing mint files. The QEMU build records
+three additional initialization obligations, for 1,806 initialization
+obligations out of 2,430 total. In published `9ce06b760`, both normal
+builds pass the resolved caller checks for the backing anchor and the
+seven-address projection. Those checks restrict which callers receive
+addresses from the live backing owner. The identity-map correspondence
+and correct mapping retirement remain reviewed premises.
+
 No trust premise is retired or added by this document. Before making the
 final scoped claim, complete each matrix row's source-backed controls,
 export inventory, compiler/external trust justification, measured migration
