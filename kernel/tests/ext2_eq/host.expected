@@ -14,6 +14,13 @@ row base
   base/c absent
 7 rmdir base/d -> 0
   base/d absent
+8 mkdir base/old -> 0
+  base/old dir
+9 write base/old/child retained -> 0
+  base/old/child file size=8
+10 rename base/old base/new -> 0
+  base/old absent
+  base/new dir
 row otrunc
 1 mkdir otrunc -> 0
   otrunc dir
