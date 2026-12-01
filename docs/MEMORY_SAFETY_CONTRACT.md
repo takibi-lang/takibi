@@ -146,12 +146,13 @@ was still open. The later RX contracts are described below.
 
 The linked QEMU and RPi5 compiler call graphs agree on the callers of
 the two bulk copy-out entries. `copy_to_user` is reached from
-`copy_to_user_span`, `syscall_prlimit64_with`,
-`syscall_readlinkat_executable` and `syscall_uname_with`.
+`copy_to_user_span`, `syscall_prlimit64_with` and the
+`getcwd` arm of `kernel_syscall_dispatch_action`.
 `copy_to_user_span` is reached from `syscall_pipe_read`,
 `syscall_read_segment_with`, `syscall_ext2_read_chunk`,
-`syscall_syslog_copy`,
-`tcp_retained_rx_read` and `tcp_rx_copy`.
+`syscall_syslog_copy`, `syscall_readlinkat_executable`, `syscall_uname_with`,
+`tcp_retained_rx_read`, `tcp_rx_copy` and the `getpeername` arm of
+`kernel_syscall_dispatch_action`.
 The inventory covers these direct calls; scalar writes, mapped pages
 and external stores have separate boundaries below.
 
@@ -187,7 +188,7 @@ not check the contents of unused destination bytes.
 | syslog snapshot reads | `kernel_log_snapshot_copy` initializes the prefix it returns. The syscall holds one snapshot guard and copies a chunk from the selected scratch slot only after checking `staged == chunk` | Snapshot construction and guard implementation, destination faults and partial-result semantics |
 | prlimit64 | Two checked 8-byte stores initialize the full 16-byte output in the borrowed scratch slot before `copy_to_user`. The RLIMIT_NOFILE fixture checks a read with adjacent sentinels, a combined update and old-pair read, and a reversed input pair that leaves the output and live limit unchanged | Physical slot exclusion, destination faults and other rejected updates |
 | procfs executable link | The path snapshot initializes the input workspace. The executable-path producer accepts an uninitialized destination and proves that it initializes the prefix counted by its result, independently of what bytes the workspace contained. The syscall clips that count to capacity and exports it with `copy_to_user_span` | The zeroed record starts with length zero. Successful exec and fork fill the stored prefix before setting the private length. The nested exec fixture checks short-copy canaries, failed exec and fork. Prefix/length agreement follows from these record writers; destination mapping remains a separate premise |
-| uname | The syscall clears its borrowed scratch buffer, writes six fixed-width fields and passes the first 390 bytes to `copy_to_user`. The successful peer TTY fixture checks all six field tails and adjacent sentinels | Physical slot exclusion, other field values and faulting destinations |
+| uname | Each of the six field producers clears its own 65-byte scratch slice, writes its value and establishes initialization of the full field. The syscall exports the composed 390-byte span with `copy_to_user_span`. The successful peer TTY fixture checks all six field tails and adjacent sentinels | Physical slot exclusion, other field values and faulting destinations |
 | `/dev/zero` reads | The shared segment path checks the entire user destination and writes constant zero through `user_zero_fill` after COW resolution. Zero-length reads write nothing. The nested exec fixture checks eight zero bytes and eight untouched tail bytes through duplicated and inherited descriptors on both targets | Destination mapping, COW, and the PAN window remain the same premises as for other zero-fill paths; this fixture covers a short successful read |
 | UART reads | A run-guarded pop returns a scalar byte and a delimiter flag. The syscall checks pending input under the same guard before exporting the scalar. The byte and mark arrays are part of the zeroed terminal BSS frames in both links | Queue cursor and canonical-mode publication must ensure the selected byte represents current input. The scalar type and BSS zeroing establish no ring freshness claim |
 | user_write_byte/u16/u32/u64 and user_zero_fill | Typed scalar inputs or constant zero; range/COW checks and access windows | All callers and all padding/holes of user ABI records; untouched user bytes are not kernel disclosure |
