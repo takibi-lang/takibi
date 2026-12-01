@@ -1,12 +1,12 @@
 {
   "date": "2026-12-01",
-  "event": "incremental",
+  "event": "milestone",
   "decision": "measured",
-  "source_sha256": "9160e2171dac46401e0c2ad704bfb64d6cd1fc18c479583f261569ddae025e3f",
-  "workload": "Compare both normal production links with 0a5855a88 after deriving the two contention fixture refusal addresses from returned regions.",
+  "source_sha256": "efa9ab3dfb093eaf34ed0de6fb091443dff8e6e72cc348f4c9dd9a6680683de4",
+  "workload": "Compare normal QEMU and RPi5 production links with 6165c43e0 and measure boot/churn occupancy in the same maintained QEMU 24-process workload.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Executable text shrinks by 80 bytes on QEMU and 64 bytes on RPi5. Unwind information shrinks by eight bytes on both. Read-only and writable storage sizes and usable RAM starts are unchanged.",
-  "next_trigger": "Repeat when the contention fixture allocation geometry changes, or at the next completed feature or milestone."
+  "assessment": "Independent backing removes the requirement for seven adjacent pages. The mapped stack and spare retain seven backing pages each. QEMU retained process-record chunks increase by 16 KiB in this workload. Text grows by 11536 bytes on QEMU and 11296 bytes on RPi5. Usable RAM starts stay unchanged.",
+  "next_trigger": "Repeat occupancy when the stack cache, ProcessRecord layout, or workload changes. Measure physical allocator lock and retirement costs at a hardware performance boundary."
 }

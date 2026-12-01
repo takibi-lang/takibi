@@ -200,3 +200,43 @@ the returned regions reduces executable text by 80 bytes on QEMU and 64
 bytes on RPi5 relative to `0a5855a88`. Unwind information shrinks by eight
 bytes on both. Read-only and writable storage sizes, usable RAM starts
 and both one-page fixture chunk sizes are unchanged.
+
+### Independently backed guarded process stacks
+
+Compare the normal production links with the released `6165c43e0` links.
+The seven mapped pages can come from distinct physical extents. A cache miss
+requires seven individual allocator acquisitions. An eviction requires seven
+individual returns. The single-slot cache preserves its mapped backing on a
+hit, so hits still perform neither operation.
+
+| Linked measure (bytes) | QEMU before | QEMU after | RPi5 before | RPi5 after |
+| --- | ---: | ---: | ---: | ---: |
+| Executable text | 724372 | 735908 | 768952 | 780248 |
+| Read-only data | 56584 | 56584 | 3388584 | 3388584 |
+| Unwind information | 136844 | 137172 | 147944 | 148280 |
+| Initialized data | 136 | 136 | 336 | 336 |
+| BSS section | 950272 | 950272 | 1470464 | 1458176 |
+| Process record | 2496 | 2728 | 2496 | 2728 |
+| Spare cell | 64 | 296 | 64 | 296 |
+
+The BSS start moves three pages later on each target. Its end moves three
+pages on QEMU and stays at 0x784000 on RPi5, where the smaller section
+reflects padding absorbed by the new layout. Usable RAM still begins at
+0x40230000 and 0x7e8000, respectively.
+
+Each cache entry or unreaped process still owns seven physical backing
+pages and consumes one 32 KiB alias slot with a physically unbacked 4 KiB
+guard. The first physical page selects the alias, which also selects its L3
+table. Occupancy across L3 bands depends on the distribution of those first
+pages. The 8 GiB virtual arena and 32 KiB of shared L2 storage are unchanged.
+
+The maintained QEMU boot reached the same 24-process probe and measured
+the process-record pool at one 16 KiB chunk with one live record at boot
+in both builds. Capacity per chunk falls from six records to five.
+After churn, the old pool retained four chunks (65536 bytes, capacity 24,
+one nonfree record) and the new pool retains five (81920 bytes, capacity
+25, one nonfree record). The retained cost for this workload is 16 KiB.
+The new probe also maps a stack whose backing includes two pages
+separated by an allocated page, checks its guard and backing PTEs, then
+returns all pages to its starting live-page count. This run measures occupancy and exercises mapping and release. Hardware
+allocator lock latency remains unmeasured.
