@@ -13901,10 +13901,15 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         raise (TypeError (eloc,
           "record mutation annotations require a Takibi function body"))
     | _ -> map) StringMap.empty prog in
-  let record_mutation_reach = StringMap.map (fun seed_kind ->
-    let reach = ref (StringMap.fold (fun key kind set ->
-      if kind = seed_kind then StringSet.add key set else set)
-      record_mutators StringSet.empty) in
+  (* A kind's transitive footprint starts from all its declarations, so
+     compute it once per kind. Keep the declaration map for direct authority. *)
+  let record_mutation_seeds = StringMap.fold (fun key kind by_kind ->
+    let seeds = Option.value (StringMap.find_opt kind by_kind)
+      ~default:StringSet.empty in
+    StringMap.add kind (StringSet.add key seeds) by_kind
+  ) record_mutators StringMap.empty in
+  let record_mutation_reach = StringMap.map (fun seeds ->
+    let reach = ref seeds in
     let changed = ref true in
     while !changed do
       changed := false;
@@ -13913,7 +13918,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
            && not (StringSet.is_empty (StringSet.inter callees !reach)) then
           (reach := StringSet.add caller !reach; changed := true)) lock_callees
     done;
-    !reach) record_mutators in
+    !reach) record_mutation_seeds in
   let invalidators = StringMap.map (fun seeds ->
     let reach = ref seeds in
     let changed = ref true in
@@ -15640,12 +15645,11 @@ let infer_program (prog : Ast.toplevel list) : program_types =
              loan of a possibly identical authority. Other authority kinds may
              alias even when accessors use different pointee types or casts.
              Only same-kind literal first indices establish separation. *)
-          let record_kinds = StringMap.fold (fun seed kind kinds ->
-            let reach = StringMap.find seed record_mutation_reach in
+          let record_kinds = StringMap.fold (fun kind reach kinds ->
             if StringSet.mem target reach || StringSet.mem target may_call_indirect
                || opaque_indirect_call e
             then StringSet.add kind kinds else kinds)
-            record_mutators StringSet.empty in
+            record_mutation_reach StringSet.empty in
           StringSet.iter (fun kind ->
               let rec indexed = function
                 | Ast.TypeBorrow t | Ast.TypeBorrowMut t -> indexed t
