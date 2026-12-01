@@ -8,6 +8,7 @@ import re
 import socket
 import os
 import subprocess
+import tempfile
 import time
 
 from await_timing import AwaitTiming
@@ -244,12 +245,26 @@ def send_break(args, deadline):
 
 def arm_hung_core(args):
     """Ask HUNG_CORE to spin with interrupts masked on its next interrupt."""
-    result = subprocess.run([
-        "gdb-multiarch", "-q", "-batch", args.elf,
-        "-ex", f"target remote 127.0.0.1:{args.gdb_port}",
-        "-ex", f"set {{unsigned long}}&uart_irq_hang_request = {HUNG_CORE + 1}",
-        "-ex", "detach",
-    ], capture_output=True, text=True, timeout=60)
+    scripts = Path(__file__).resolve().parent
+    # A sourced command file stops at the first error. Separate -ex commands
+    # can report a failed memory access and still exit zero after detach.
+    # The selected CPU can be in EL0; this writable kernel symbol has an
+    # identity-mapped load address.
+    with tempfile.TemporaryDirectory(prefix="takibi-ddb-hang-") as directory:
+        commands = Path(directory) / "arm.gdb"
+        prelude = (
+            f"target remote 127.0.0.1:{args.gdb_port}\n"
+            f"set $takibi_hang_request = {HUNG_CORE + 1}\n"
+            f"python import sys; sys.path.insert(0, {str(scripts)!a})\n"
+        )
+        commands.write_text(
+            prelude + (scripts / "kernel_ddb_hung_core.gdb").read_text(encoding="ascii"),
+            encoding="ascii",
+        )
+        result = subprocess.run([
+            "gdb-multiarch", "-nx", "-q", "-batch", args.elf,
+            "-x", str(commands),
+        ], capture_output=True, text=True, timeout=60)
     with open(args.log + ".hang-gdb.log", "w") as hang_log:
         hang_log.write(result.stdout + result.stderr)
     if result.returncode != 0:

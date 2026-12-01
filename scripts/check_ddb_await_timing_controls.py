@@ -9,6 +9,9 @@ from pathlib import Path
 import sys
 import tempfile
 from types import SimpleNamespace
+from unittest.mock import patch
+
+import run_kernel_ddb_driver
 
 from check_oops_await_timing_controls import Clock, Socket, ReadTimeout
 from pass_line import CaseCount, report_pass
@@ -87,7 +90,88 @@ def require(condition, message):
         raise SystemExit('FAIL ddb await timing controls: ' + message)
 
 
+def check_hung_core_arm():
+    for initial, fault, expected in (
+            (0, None, ["mode=1", "write", "read", "mode=0", "detach"]),
+            (1, None, ["write", "read", "detach"]),
+            (0, "enable", ["mode=1", "mode=0"]),
+            (0, "write", ["mode=1", "write", "mode=0"]),
+            (0, "read", ["mode=1", "write", "read", "mode=0"]),
+            (0, "restore", ["mode=1", "write", "read", "mode=0"])):
+        CASES.note()
+        mode = initial
+        events = []
+
+        def execute(command, to_string=False):
+            nonlocal mode
+            if command == "maintenance packet qqemu.PhyMemMode":
+                return f'received: "{mode}"'
+            if command.startswith("maintenance packet Qqemu.PhyMemMode:"):
+                requested = int(command[-1])
+                events.append(f"mode={requested}")
+                if fault != ("enable" if requested else "restore"):
+                    mode = requested
+                return 'received: "OK"'
+            require(command == "set {unsigned long}&uart_irq_hang_request = $takibi_hang_request" and mode == 1,
+                    "the arm wrote an unexpected value or used virtual mode")
+            events.append("write")
+            if fault == "write":
+                raise RuntimeError("Cannot access memory")
+
+        def read(expression):
+            if expression == "$takibi_hang_request":
+                return 2
+            require(expression == "*(unsigned long *)&uart_irq_hang_request" and mode == 1,
+                    "the arm did not read the same word in physical mode")
+            events.append("read")
+            return 0 if fault == "read" else 2
+
+        stub = SimpleNamespace(Breakpoint=object, GdbError=RuntimeError,
+                               execute=execute, parse_and_eval=read)
+
+        def fake_gdb(command, **kwargs):
+            require(command[-2] == "-x" and "-ex" not in command and kwargs["timeout"] == 60,
+                    "the arm lost its fail-fast command file or timeout")
+            script = Path(command[-1]).read_text()
+            require(script.startswith("target remote 127.0.0.1:1234\n"
+                                      "set $takibi_hang_request = 2\n")
+                    and script.endswith("\nend\ndetach\n"),
+                    "the connection, check and detach must use one command file")
+            body = script.split("\npython\n", 1)[1].rsplit("\nend\n", 1)[0]
+            with patch.dict(sys.modules, {"gdb": stub}):
+                for module in ("gdb_progress", "gdb_tick_count"):
+                    sys.modules.pop(module, None)
+                saved_path = sys.path[:]
+                try:
+                    exec(body, {})
+                except RuntimeError as error:
+                    return SimpleNamespace(returncode=1, stdout="", stderr=str(error))
+                finally:
+                    sys.path[:] = saved_path
+            events.append("detach")
+            return SimpleNamespace(returncode=0, stdout="detached", stderr="")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            log = Path(temporary) / "uart.log"
+            args = SimpleNamespace(log=str(log), elf="kernel.elf", gdb_port=1234)
+            with patch.object(run_kernel_ddb_driver.subprocess, "run", fake_gdb):
+                try:
+                    run_kernel_ddb_driver.arm_hung_core(args)
+                except SystemExit as error:
+                    require(fault is not None and "could not arm" in str(error),
+                            "unexpected arming failure verdict")
+                else:
+                    require(fault is None, "arming continued past a debugger failure")
+            reason = {"enable": "did not enable", "write": "Cannot access memory",
+                      "read": "readback mismatch", "restore": "did not restore",
+                      None: "detached"}[fault]
+            require(reason in Path(str(log) + ".hang-gdb.log").read_text(),
+                    "the arming log lost the debugger verdict")
+        require(events == expected, f"wrong arming order for {fault}: {events}")
+
+
 def main():
+    check_hung_core_arm()
     CASES.note()
     runner = (ROOT / 'scripts/run_kernel_ddb_qemutest.sh').read_text()
     require('--await-timing-log "$ARTIFACT_DIR/await-timing.jsonl"' in runner,
@@ -159,7 +243,7 @@ def main():
             in status, 'a stall before the fixture did not say the peer had not reached it')
     status, rows, post, sent, elapsed, output = run(unavailable=True)
     require(status == 0 and 'timing unavailable' in output, 'artifact failure replaced the capture verdict')
-    report_pass('ddb await timing controls', 'UART progress renews capture within its ceiling; silence and continuous output remain bounded, and postmortem output cannot renew its separate budget', cases=CASES.ran)
+    report_pass('ddb await timing controls', 'UART progress renews capture within its ceiling; silence and continuous output remain bounded, postmortem output cannot renew its separate budget, and hung-core arming verifies and restores physical memory mode', cases=CASES.ran)
     return 0
 
 
