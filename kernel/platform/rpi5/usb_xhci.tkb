@@ -1503,7 +1503,8 @@ fn usb_disk_initialize_stages(guard: borrow BlockDeviceGuard[&block_device_lock]
     // storage stack's own fixed assumption.
     let cbw: MscCbw[0] = msc_cbw_header(guard, 8, true, 10);
     msc_cbw_set(cbw, 15, 0x25);
-    match msc_run_command(guard, cbw) {
+    let mut capacity: [u8; 8];
+    match msc_run_fixed_read(guard, cbw, capacity[0..<8]) {
         MscCommandResult::Ok => { }
         MscCommandResult::CompletedError(status) => {
             return UsbInitOutcome::ReadCapacity(status);
@@ -1516,17 +1517,8 @@ fn usb_disk_initialize_stages(guard: borrow BlockDeviceGuard[&block_device_lock]
         }
     }
     let mut block_size: u32 = 0;
-    match msc_data_take() {
-        MscDataReceiveAuthority::Cpu(cpu) => {
-            let bytes = dma_cpu_slice(cpu, MscDataReceive);
-            for i: usize in 4..<8 {
-                block_size = (block_size << 8) | (bytes[i] as u32);
-            }
-            msc_data_put(MscDataReceiveAuthority::Cpu(cpu));
-        }
-        MscDataReceiveAuthority::Device(stale) => {
-            msc_data_fail_device(stale);
-        }
+    for index: usize in 4..<8 {
+        block_size = (block_size << 8) | (capacity[index] as u32);
     }
     if (block_size != 512) {
         return UsbInitOutcome::UnsupportedBlockSize(block_size);
@@ -1623,8 +1615,8 @@ fn msc_scsi_lba_cdb(cbw: borrow MscCbw[0], op: u8, sector: u32, sectors: usize) 
     msc_cbw_set(cbw, 23, (sectors & 0xFF) as u8);
 }
 
-// READ(10) keeps the data CPU token until the matching CSW settles.
-private fn msc_run_read10(guard: borrow BlockDeviceGuard[&block_device_lock],
+// A fixed-size read keeps the data CPU token until the matching CSW settles.
+private fn msc_run_fixed_read(guard: borrow BlockDeviceGuard[&block_device_lock],
                           cbw: sink MscCbw[0], output: borrow uninit []u8)
         -> MscCommandResult
         ensures match result { MscCommandResult::Ok => init(output), _ => true } {
@@ -1695,7 +1687,7 @@ fn disk_read_sectors(guard: borrow BlockDeviceGuard[&block_device_lock], sector:
     let cbw: MscCbw[0] = msc_cbw_header(guard, transfer_len, true, 10);
     msc_scsi_lba_cdb(cbw, 0x28, sector, sectors);
     let mut retry: bool = false;
-    match msc_run_read10(guard, cbw, buf) {
+    match msc_run_fixed_read(guard, cbw, buf) {
         MscCommandResult::Ok => { }
         MscCommandResult::CompletedError(_) => { retry = true; }
         MscCommandResult::RestartRequired => { return DiskIoResult::Err(-1); }
@@ -1705,7 +1697,7 @@ fn disk_read_sectors(guard: borrow BlockDeviceGuard[&block_device_lock], sector:
         msc_recover_transport(guard);
         let cbw: MscCbw[0] = msc_cbw_header(guard, transfer_len, true, 10);
         msc_scsi_lba_cdb(cbw, 0x28, sector, sectors);
-        match msc_run_read10(guard, cbw, buf) {
+        match msc_run_fixed_read(guard, cbw, buf) {
             MscCommandResult::Ok => { }
             MscCommandResult::CompletedError(_) => {
                 return DiskIoResult::Err(-1);

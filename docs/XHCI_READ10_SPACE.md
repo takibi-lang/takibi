@@ -36,3 +36,18 @@ These are board-free build measurements.
 Protocol sources: [Intel xHCI 1.2b, section 4.10.1.1.2](https://cdrdv2-public.intel.com/625472/625472_xHCI_Rev1_2b.pdf),
 [Intel Normal TRB layout, section 6.4.1](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf),
 and [USB-IF BOT 1.0, sections 6.3 and 6.7.2](https://www.usb.org/sites/default/files/usbmassbulk_10.pdf).
+
+## READ CAPACITY(10)
+
+READ CAPACITY(10) now uses the same fixed-size receive receipt. The
+eight-byte local output is initialized only on success and the block
+size is decoded from its final four bytes. The driver retains the data
+token while collecting the CSW through its separate DMA allocation.
+The existing error, restart and unusable outcomes still return before
+the local data is decoded.
+
+Compared with `dfdef46fb`, the normal QEMU ELF is byte-identical. RPi5
+linked executable text drops from 780440 to 780408 bytes. Read-only and
+writable section sizes, the DMA aperture and usable RAM start are
+unchanged. The RPi5 initializer, fixed-read helper and checked copy
+retain their 96-, 64- and 64-byte static frames respectively.

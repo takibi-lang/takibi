@@ -306,11 +306,12 @@ only the successful first span. The projected-lock and cursor-store checks
 cover parts of this path. The prototypes left cursor continuity across
 user mapping and COW unproved and were left out of the maintained kernel.
 
-On RPi5, a fixed-size USB READ(10) finishes with a checked destination
-only after the current receive reports the full byte extent and the
-matching CSW reports a complete successful command. The linear receipt
-holds the DMA CPU token until copy or discard. The aligned receive
-placement, event fields, and cache assumptions are recorded in
+On RPi5, fixed-size USB READ(10) and READ CAPACITY(10) finish with a
+checked destination only after the current receive reports the full byte
+extent and the matching CSW reports a complete successful command. The linear receipt
+holds the DMA CPU token until copy or discard. READ CAPACITY(10) decodes
+the block size from its eight-byte local output after success. The aligned
+receive placement, event fields, and cache assumptions are recorded in
 [the READ(10) evidence](XHCI_READ10_SPACE.md).
 
 The remaining review includes ring and frame consumers, allocation-backed
