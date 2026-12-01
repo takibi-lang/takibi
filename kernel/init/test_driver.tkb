@@ -1358,7 +1358,7 @@ fn kernel_test_common_probes() !{unsafe} {
         kernel_boot_log("user memory: failed\n");
     }
     if (user_memory_root_isolation_probe()) {
-        kernel_boot_log("user memory root isolation: two roots, divergent same-index mappings, each validated against its own table\n");
+        kernel_boot_log("user memory root isolation: two roots, divergent same-index mappings, each validated against its own table; ASID 0 live-leaf bulk cleanup returned its pages\n");
     } else {
         kernel_boot_log("user memory root isolation: failed\n");
     }

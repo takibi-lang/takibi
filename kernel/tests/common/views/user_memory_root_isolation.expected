@@ -1,1 +1,1 @@
-user memory root isolation: two roots, divergent same-index mappings, each validated against its own table
+user memory root isolation: two roots, divergent same-index mappings, each validated against its own table; ASID 0 live-leaf bulk cleanup returned its pages

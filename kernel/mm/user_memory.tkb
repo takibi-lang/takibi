@@ -745,6 +745,8 @@ fn user_memory_root_isolation_probe() -> bool !{unsafe} {
         scheduled_process_probe_slot_release(root_a_slot);
         return false;
     }
+    // Count only the root tables and mappings, after reserving both records.
+    let pages_before: usize = page_allocator_live_count();
     let mut roots_ok: bool = true;
     match address_space_ensure_root(root_a_slot) {
         AddressSpaceEnsureResult::Ok => {}
@@ -787,11 +789,20 @@ fn user_memory_root_isolation_probe() -> bool !{unsafe} {
                 PageAllocResult::Allocated(page_b) => {
                     let ok: bool = user_memory_root_isolation_probe_run(
                         root_a_root, root_b_root, index, va, page_a, page_b);
+                    let never_activated: bool =
+                        address_space_is_live(root_a_root) &&
+                        address_space_is_live(root_b_root) &&
+                        address_space_asid(root_a_root) == 0 &&
+                        address_space_asid(root_b_root) == 0;
                     address_space_release_root(root_b_root);
                     address_space_release_root(root_a_root);
+                    let reclaimed: bool =
+                        address_space_is_live(root_b_root) == false &&
+                        address_space_is_live(root_a_root) == false &&
+                        page_allocator_live_count() == pages_before;
                     scheduled_process_probe_slot_release(root_b_slot);
                     scheduled_process_probe_slot_release(root_a_slot);
-                    return ok;
+                    return ok && never_activated && reclaimed;
                 }
             }
         }
@@ -842,7 +853,9 @@ fn user_memory_root_isolation_probe_run(root_a: AddressSpaceRoot, root_b: Addres
     if (user_page_class_at(checked_root_a, index) != 3) { ok = false; }
     if (user_page_class_at(checked_root_b, index) != 2) { ok = false; }
 
+    // Keep one explicit leaf clear and let bulk release retire the other
+    // root's still-mapped leaf and its L3 table.
     address_space_pte_clear(root_a, index);
-    address_space_pte_clear(root_b, index);
-    return ok;
+    return ok && user_page_class_at(root_a, index) == 0 &&
+        user_page_class_at(root_b, index) == 2;
 }
