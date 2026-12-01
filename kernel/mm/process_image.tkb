@@ -3462,7 +3462,7 @@ private fn mmap_region_page_in(target: AddressSpaceRoot,
 
 // The EL0 translation fault of region page `page`. False (a SIGSEGV for
 // the caller to deliver) when no mmap holds the page.
-fn mmap_region_fault_in(target: AddressSpaceRoot, page: usize) -> bool !{unsafe} {
+private fn mmap_region_fault_in(target: AddressSpaceRoot, page: usize) -> bool !{unsafe} {
     let root: usize = root_slot_word(address_space_root_slot(target));
     let mut words: ProcessPoolHandleWords = mmap_region_words_of(root);
     if (words.address == 0) { return false; }
