@@ -1517,8 +1517,9 @@ fn address_space_l3_branch_present(root: AddressSpaceRoot,
     return address_space_l3_physical_for_branch(root, branch) != 0;
 }
 
-// Ready carries the exact checked backing snapshot. Ordinary retirement
-// never takes a replacement root or a separate physical table address.
+// Ready carries the checked backing snapshot through the ordinary reap
+// phase sequence. Replaying it relies on exclusive Reaping, a live root
+// handle, and the existing transferred-page ownership contract.
 linear struct OrdinaryRootReady[process: usize] {
     private root: AddressSpaceRoot;
     private snapshot: AddressSpaceBacking;
@@ -1567,8 +1568,8 @@ private fn address_space_end_ready_root(ready: sink OrdinaryRootReady[process]) 
 private fn address_space_retire_reapable_tables(ready: sink OrdinaryRootReady[process])
         -> OrdinaryRootTablesGone[process] !{unsafe} {
     let mut root: AddressSpaceRoot = ready.root;
-    // Replaying the checked snapshot does not validate new storage. The
-    // same Reaping owner excludes another writer or reconstruction here.
+    // Reuse the checked snapshot under the existing exclusive Reaping
+    // premise. The helper uses that evidence for table retirement.
     let backing = address_space_backing_evidence(root.slot, root, ready.snapshot);
     address_space_release_root_tables(backing);
     let mut retired: OrdinaryRootTablesGone[process] = { root };
@@ -1625,7 +1626,6 @@ fn address_space_release_root(root: AddressSpaceRoot) {
         }
         AddressSpaceBackingReady::Ready(value) => { value }
     };
-    if (evidence.value.live == false) { return; }
     if (evidence.value.live == false) { return; }
     address_space_release_root_tables(evidence);
 }

@@ -475,6 +475,17 @@ and accept ordinary reap after ending the loan. These exercise transitive
 invalidation within one compiler-checked execution context. A different
 CPU's software walker is outside that lexical check.
 
+On the ordinary reap path, the process-indexed linear phases carry the
+checked root and backing snapshot through the table-retirement helper.
+Backing release uses the root from that phase. Ordinary record removal
+requires a completion value produced after these helper calls. An
+invalid, missing or non-live root follows the existing recovery path
+without issuing that value. The phase sequence relies on exclusive
+reaping, the checked live handle, and the existing transferred-page
+ownership contract. The helpers return void, so physical reclamation
+relies on their implementations. Remote TTBR0 use, last-pin ownership,
+and hardware walk completion remain outside this type check.
+
 The two models cover separate parts of reaping. StackOwnership checks
 stack departure before reaping an Exited process, with two cores and two
 or three processes. RecordLifetime checks locked record reads, exclusive
