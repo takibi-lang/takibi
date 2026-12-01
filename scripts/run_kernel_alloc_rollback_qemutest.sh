@@ -50,7 +50,7 @@ case "$ALLOC_ROLLBACK_POINT" in
         ;;
     stack-run)
         ALLOC_ROLLBACK_POINT_ID=2
-        ALLOC_ROLLBACK_VARIANT='PageRunAllocResult::OutOfMemory'
+        ALLOC_ROLLBACK_VARIANT='PageAllocResult::OutOfMemory'
         ;;
     address-space-root)
         ALLOC_ROLLBACK_POINT_ID=3

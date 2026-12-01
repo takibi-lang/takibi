@@ -304,14 +304,15 @@ parking.
 | Secondary core | `.stack`, symbols above | same |
 | Overflow report | `.stack`, symbols above | same |
 | IRQ handler | `.stack`, symbols above | same |
-| Per process | a guarded alias backed by `page_alloc_contiguous(7)` on demand | `scheduled_process_table_probe` |
+| Per process | a guarded alias backed by seven independently allocated pages on demand | `scheduled_process_table_probe` |
 
 Process stacks use L1 indices 8 through 15, shared by every root. The
 8 GiB virtual reservation represents one aligned slot for each potential
-backing start in the existing identity-mapped physical GiB. Eight shared
+first backing page in the existing identity-mapped physical GiB. Eight shared
 L2 pages occupy 32 KiB in BSS. Each 2 MiB band gets a single L3 page on
 its first mapped slot and returns that page when its last slot is evicted.
-A stack needs seven contiguous physical pages. The guard VA has no
+The first physical page anchors the slot. Seven independently owned pages
+back the stack and poison band in logical order. The guard VA has no
 backing page, and each backed alias is privileged, writable, UXN and PXN.
 The backing remains owned while an identity alias exists. Extents outside
 the present kernel identity window require a direct-map extension before

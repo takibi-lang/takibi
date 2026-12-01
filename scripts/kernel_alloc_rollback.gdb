@@ -40,16 +40,17 @@ else
     break scheduled_process_alloc_finish
     continue
     delete
-    # Only this core's kernel stack run: the region_pools (#672) grow
-    # through page_alloc_contiguous too (owner PoolChunk), and a reused
-    # spare run means alloc_finish asks for no stack at all on some boots,
-    # which forced the address-space backing's chunk instead.
-    # PageOwnerTag::KernelStack is 5.
+    # Catch the miss before asking for any of its backing pages.
     set $alloc_thread = $_thread
-    break page_alloc_contiguous thread $alloc_thread if (int)owner == 5
+    break page_stack_backing_alloc thread $alloc_thread
     continue
     delete
-    takibi-force-variant-return PageRunAllocResult OutOfMemory
+    # Interrupt the seventh request with the six-page prefix still held.
+    break page_alloc thread $alloc_thread if (int)owner == 5
+    ignore $bpnum 6
+    continue
+    delete
+    takibi-force-variant-return PageAllocResult OutOfMemory
     printf "alloc-rollback: forced point=stack-run\n"
   else
     if $alloc_rollback_point == 3

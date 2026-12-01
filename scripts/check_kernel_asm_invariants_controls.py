@@ -40,7 +40,7 @@ def check_stack_retirement_controls():
         (0x110, "b 0x124 <mmu_process_stack_release+0x24>", release),
         (0x114, "tbz w0, #0, 0x11c <mmu_process_stack_release+0x1c>", release),
         (0x118, "bl 0x600 <page_transferred_release_physical>", release),
-        (0x11c, "bl 0x700 <page_run_free>", release),
+        (0x11c, "bl 0x700 <page_stack_backing_free>", release),
         (0x120, "ret", release),
         (0x124, "bl 0x200 <mmu_process_stack_remove>", release),
         (0x128, "b 0x114 <mmu_process_stack_release+0x14>", release),
@@ -55,11 +55,16 @@ def check_stack_retirement_controls():
         (0x30c, "isb", invalidate),
         (0x310, "ret", invalidate),
     ]
+    code.extend((0x700 + page * 4, "bl 0x900 <page_free>", "page_stack_backing_free")
+                for page in range(7))
+    code.append((0x71c, "ret", "page_stack_backing_free"))
     CASES.note()
     assert not checker.check_process_stack_retirement(code)
     for site, change, reason in (
+            (0x710, "nop", "expected seven straight-line"),
+            (0x110, "bl 0x900 <page_free>", "bypasses bundle cleanup"),
             (0x104, "cbnz x0, 0x11c <release+0x1c>", "lacks its immediate zero test"),
-            (0x110, "b 0x11c <release+0x1c>", "page_run_free before alias removal"),
+            (0x110, "b 0x11c <release+0x1c>", "page_stack_backing_free before alias removal"),
             (0x110, "b 0x118 <release+0x18>", "page_transferred_release_physical before alias removal"),
             (0x204, "cbnz x0, 0x210 <remove+0x10>", "before mmu_tlb_invalidate_all"),
             (0x210, "bl 0x800 <mmu_table_entry_write>", "descriptor write after invalidation"),

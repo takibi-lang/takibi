@@ -209,13 +209,12 @@ const KERNEL_STACK_ALIAS_L1_FIRST: usize = 8;
 const KERNEL_STACK_ALIAS_L1_COUNT: usize = 8;
 const KERNEL_STACK_ALIAS_BASE: usize = 0x200000000;
 const KERNEL_STACK_ALIAS_BYTES: usize = 0x200000000;
-const KERNEL_STACK_BACKING_PAGES: usize = 7;
 
-fn mmu_process_stack_va(run: borrow PageRunOwner[run_id]) -> usize {
-    let physical: usize = page_run_physical_address(run);
+fn mmu_process_stack_va(run: borrow StackBacking[run_id]) -> usize {
+    let physical: usize = page_stack_backing_anchor(run);
     let identity: usize = KERNEL_IDENTITY_L1_INDEX << 30;
-    if (page_run_count(run) != KERNEL_STACK_BACKING_PAGES || physical < identity ||
-            physical - identity > 0x40000000 - KERNEL_STACK_BACKING_PAGES * PAGE_SIZE ||
+    if (physical < identity ||
+            physical - identity >= 0x40000000 ||
             physical % PAGE_SIZE != 0) { return 0; }
     return KERNEL_STACK_ALIAS_BASE + (physical - identity) * 8;
 }
@@ -236,18 +235,18 @@ private fn mmu_process_stack_l3(va: usize) -> usize {
                                 mmu_process_stack_branch(va)) & 0x0000FFFFFFFFF000;
 }
 
-private fn mmu_process_stack_write_aliases(va: usize, physical: usize, l3: usize) {
+private fn mmu_process_stack_write_aliases(va: usize, physical: StackBackingAddresses, l3: usize) {
     // The first entry remains invalid. The owner supplies only the seven
     // pages above that guard. All aliases are global EL1 RW, UXN and PXN.
     let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
     for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
         let index: usize = first + 1 + i;
         mmu_table_entry_write(l3, index % MMU_TABLE_ENTRY_COUNT,
-                              (physical + i * PAGE_SIZE) | KERNEL_PAGE_RW_XN);
+                              physical.pages[i] | KERNEL_PAGE_RW_XN);
     }
 }
 
-private inline fn mmu_process_stack_publish_l3(va: usize, physical: usize,
+private inline fn mmu_process_stack_publish_l3(va: usize, physical: StackBackingAddresses,
         table: borrow PageOwner[page]) !{unsafe}
         requires init(page_bytes(table)[0..<PAGE_SIZE]) {
     let l3: usize = page_physical_address(table);
@@ -278,10 +277,15 @@ must_use variant ProcessStackMapResult {
     Unavailable;
 }
 
-fn mmu_process_stack_map(run: borrow PageRunOwner[run_id]) -> ProcessStackMapResult !{unsafe} {
+fn mmu_process_stack_map(run: borrow StackBacking[run_id]) -> ProcessStackMapResult !{unsafe} {
     let va: usize = mmu_process_stack_va(run);
     if (va == 0) { return ProcessStackMapResult::Unavailable; }
-    let physical: usize = page_run_physical_address(run);
+    let mut physical: StackBackingAddresses = page_stack_backing_addresses(run);
+    let identity: usize = KERNEL_IDENTITY_L1_INDEX << 30;
+    for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
+        if (physical.pages[i] < identity || physical.pages[i] - identity >= 0x40000000 ||
+                physical.pages[i] % PAGE_SIZE != 0) { return ProcessStackMapResult::Unavailable; }
+    }
     let l3: usize = mmu_process_stack_l3(va);
     if (l3 != 0) {
         let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
@@ -308,7 +312,7 @@ fn mmu_process_stack_map(run: borrow PageRunOwner[run_id]) -> ProcessStackMapRes
     }
 }
 
-fn mmu_process_stack_release(run: sink PageRunOwner[run_id]) !{unsafe} {
+fn mmu_process_stack_release(run: sink StackBacking[run_id]) !{unsafe} {
     let va: usize = mmu_process_stack_va(run);
     if (va != 0) {
         let l3: usize = mmu_process_stack_l3(va);
@@ -316,11 +320,11 @@ fn mmu_process_stack_release(run: sink PageRunOwner[run_id]) !{unsafe} {
             page_transferred_release_physical(l3);
         }
     }
-    page_run_free(run);
+    page_stack_backing_free(run);
 }
 
 // A sole cached slot retains its L3 page as well as its backing pages.
-fn mmu_process_stack_cache_pages(run: borrow PageRunOwner[run_id]) -> usize {
+fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize {
     let va: usize = mmu_process_stack_va(run);
     if (va == 0) { return 0; }
     let l3: usize = mmu_process_stack_l3(va);
@@ -334,17 +338,17 @@ fn mmu_process_stack_cache_pages(run: borrow PageRunOwner[run_id]) -> usize {
     return KERNEL_STACK_BACKING_PAGES + 1;
 }
 
-fn mmu_process_stack_layout_ok(run: borrow PageRunOwner[run_id]) -> bool {
+fn mmu_process_stack_layout_ok(run: borrow StackBacking[run_id]) -> bool {
     let va: usize = mmu_process_stack_va(run);
     if (va == 0) { return false; }
     let l3: usize = mmu_process_stack_l3(va);
     if (l3 == 0) { return false; }
     let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
     if (mmu_table_entry_read(l3, first % MMU_TABLE_ENTRY_COUNT) != 0) { return false; }
-    let physical: usize = page_run_physical_address(run);
+    let mut physical: StackBackingAddresses = page_stack_backing_addresses(run);
     for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
         if (mmu_table_entry_read(l3, (first + 1 + i) % MMU_TABLE_ENTRY_COUNT) !=
-             ((physical + i * PAGE_SIZE) | KERNEL_PAGE_RW_XN)) { return false; }
+             (physical.pages[i] | KERNEL_PAGE_RW_XN)) { return false; }
     }
     return true;
 }

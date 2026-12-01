@@ -3,14 +3,15 @@
 // rest of that file is checked code.
 //
 // A process stack is reached through its run's own permission (#672): the
-// stack_run_* functions take a borrowed PageRunOwner and a range inside
-// that run, refuse a range that leaves it, and read the run's base from the
-// owner, so a process stack range cannot name other memory.
+// stack_run_* functions take a borrowed StackBacking and a range inside
+// that run, refuse a range that leaves it, and intersect the request with
+// each backing page in virtual stack order. That page's owner supplies the
+// physical base, so a process stack range cannot name other memory.
 //
 // Trusted here, and only here: the linker-bounded stacks (boot, secondary,
 // overflow, IRQ) are still plain integer ranges -- the stack_poison_*
 // functions -- because they have no region source yet (#777); and the
-// address arithmetic from a run's base to its bytes.
+// per-page address arithmetic from each owner's base to its bytes.
 //
 // Current limitations (2026-10-13):
 // - The linker-bounded ranges are plain integers: a wrong range from a
@@ -22,26 +23,47 @@
 use "kernel/mm/page.tkb";
 
 // Whether [offset, offset + count) lies inside the run.
-private fn stack_run_range_inside(run: borrow PageRunOwner[r], offset: usize,
-                                  count: usize) -> bool {
-    let total: usize = page_run_count(run) * PAGE_SIZE;
+private fn stack_run_range_inside(offset: usize, count: usize) -> bool {
+    let total: usize = KERNEL_STACK_BACKING_PAGES * PAGE_SIZE;
     return offset <= total && count <= total - offset;
 }
 
 // Fill [offset, offset + count) of the run with `poison`; nothing outside.
-fn stack_run_poison_fill(run: borrow PageRunOwner[r], offset: usize,
+fn stack_run_poison_fill(run: borrow StackBacking[r], offset: usize,
                          count: usize, poison: u8) !{unsafe} {
-    if (stack_run_range_inside(run, offset, count) == false) { return; }
-    let from: usize = page_run_physical_address(run) + offset;
-    stack_poison_fill(from, from + count, poison);
+    if (stack_run_range_inside(offset, count) == false) { return; }
+    let mut pages: StackBackingAddresses = page_stack_backing_addresses(run);
+    let end: usize = offset + count;
+    for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
+        let base: usize = i * PAGE_SIZE;
+        if (offset < base + PAGE_SIZE && end > base) {
+            let mut first: usize = 0;
+            if (offset > base) { first = offset - base; }
+            let mut last: usize = PAGE_SIZE;
+            if (end < base + PAGE_SIZE) { last = end - base; }
+            stack_poison_fill(pages.pages[i] + first, pages.pages[i] + last, poison);
+        }
+    }
 }
 
 // stack_poison_depth over [offset, offset + count) of the run; 0 outside.
-fn stack_run_poison_depth(run: borrow PageRunOwner[r], offset: usize,
+fn stack_run_poison_depth(run: borrow StackBacking[r], offset: usize,
                           count: usize, poison: u8) -> usize !{unsafe} {
-    if (stack_run_range_inside(run, offset, count) == false) { return 0; }
-    return stack_poison_depth(page_run_physical_address(run) + offset,
-                              count, poison);
+    if (stack_run_range_inside(offset, count) == false) { return 0; }
+    let mut pages: StackBackingAddresses = page_stack_backing_addresses(run);
+    let end: usize = offset + count;
+    for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
+        let base: usize = i * PAGE_SIZE;
+        if (offset < base + PAGE_SIZE && end > base) {
+            let mut first: usize = 0;
+            if (offset > base) { first = offset - base; }
+            let mut last: usize = PAGE_SIZE;
+            if (end < base + PAGE_SIZE) { last = end - base; }
+            let depth: usize = stack_poison_depth(pages.pages[i] + first, last - first, poison);
+            if (depth != 0) { return depth + end - (base + last); }
+        }
+    }
+    return 0;
 }
 
 // Fill [from, to) with `poison`.

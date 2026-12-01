@@ -552,7 +552,7 @@ struct ProcessRecord {
     // Every byte of the stack is reached through it (stack_poison.tkb);
     // stack_run above is the same base, kept as a plain copy for the
     // stack-pointer comparisons and diagnostics that only compare addresses.
-    private stack: Place(exists run: usize. PageRunOwner[run])
+    private stack: Place(exists run: usize. StackBacking[run])
         guarded_by(scheduled_process_pool);
     // GitHub issue #392: this process's fd context, as the pooled slot
     // address and the occupant generation that says the slot is still
@@ -836,7 +836,7 @@ private let mut scheduled_process_stale_first_generation: AtomicWord;
 // kernel_stack_owner_name on the stack-overflow fail-stop path.
 struct SpareStackRunCell {
     private mutex: Mutex;
-    private value: Place(exists run: usize. PageRunOwner[run]);
+    private value: Place(exists run: usize. StackBacking[run]);
 }
 
 private let mut scheduled_process_spare: SpareStackRunCell;
@@ -3383,7 +3383,7 @@ fn scheduled_process_record_wait4_status_ptr_owned(
 // written only through kernel/kernel/stack_poison.tkb (#637).
 
 // GitHub issue #377: one KERNEL_STACK_RUN_BYTES page run per process.
-// Its PageRunOwner lives in the record's `stack` place for the process's
+// Its StackBacking lives in the record's `stack` place for the process's
 // life (#672), read under the process pool's lock; ProcessRecord.stack_run
 // is a plain copy of its base (0 = none) for address comparisons. The reap
 // parks the owner in scheduled_process_spare for the next process.
@@ -3852,7 +3852,7 @@ private fn scheduled_process_slot_remove(
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
     let run_guard = process_pool_lock();
-    let run: Place(exists run: usize. PageRunOwner[run]) = place_take(
+    let run: Place(exists run: usize. StackBacking[run]) = place_take(
         run_guard, record.stack);
     process_pool_unlock(run_guard);
     scheduled_process_park_stack_run(run);
@@ -3878,13 +3878,13 @@ private fn scheduled_process_slot_remove(
 // this one -- checked anyway, since the cost of being wrong is the
 // allocator handing out memory a live stack is standing on.
 private fn scheduled_process_park_stack_run(
-        incoming_place: Place(exists run: usize. PageRunOwner[run])) !{unsafe} {
+        incoming_place: Place(exists run: usize. StackBacking[run])) !{unsafe} {
     match incoming_place {
         Place::Empty => { return; }
         Place::Full(incoming) => {
             let guard = scheduled_process_spare_lock(
                 &scheduled_process_spare.mutex);
-            let previous: Place(exists run: usize. PageRunOwner[run]) = place_take(
+            let previous: Place(exists run: usize. StackBacking[run]) = place_take(
                 guard, &scheduled_process_spare.mutex,
                 scheduled_process_spare.value);
             match previous {
@@ -3935,10 +3935,10 @@ fn kernel_process_spare_stack_run_pages() -> usize {
 
 // The parked run, unless the calling CPU is still standing on it.
 private fn scheduled_process_take_spare_stack_run()
-        -> Place(exists run: usize. PageRunOwner[run]) !{unsafe} {
+        -> Place(exists run: usize. StackBacking[run]) !{unsafe} {
     let guard = scheduled_process_spare_lock(
         &scheduled_process_spare.mutex);
-    let previous: Place(exists run: usize. PageRunOwner[run]) = place_take(
+    let previous: Place(exists run: usize. StackBacking[run]) = place_take(
         guard, &scheduled_process_spare.mutex,
         scheduled_process_spare.value);
     match previous {
@@ -3981,7 +3981,7 @@ private fn scheduled_process_stack_backed(
 // for stack comparisons.
 private fn scheduled_process_adopt_stack_run(
         creating: borrow ScheduledProcessOwner[process],
-        run: sink PageRunOwner[r]) !{unsafe} {
+        run: sink StackBacking[r]) !{unsafe} {
     stack_run_poison_fill(run, 0, KERNEL_STACK_RUN_BYTES - KERNEL_STACK_GUARD_BYTES,
                           KERNEL_STACK_POISON);
     // The preempt word starts at zero (#638).
@@ -4168,9 +4168,8 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
             scheduled_process_adopt_stack_run(creating, spare);
         }
         Place::Empty => {
-            match page_alloc_contiguous(KERNEL_STACK_BACKING_PAGES,
-                                        PageOwnerTag::KernelStack) {
-                PageRunAllocResult::OutOfMemory => {
+            match page_stack_backing_alloc() {
+                StackBackingAlloc::OutOfMemory => {
                     kernel_boot_log_resource_exhausted(
                         "physical page allocator" as *u8,
                         page_allocator_total_count());
@@ -4179,7 +4178,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
                     process_run_unlock(rollback_guard);
                     { let mut __creating_result: ScheduledProcessAllocResult = ScheduledProcessAllocResult::Full; scheduled_process_owner_drop(creating); return __creating_result; }
                 }
-                PageRunAllocResult::Allocated(run) => {
+                StackBackingAlloc::Allocated(run) => {
                     let cache_guard = scheduled_process_spare_lock(&scheduled_process_spare.mutex);
                     let mapping: ProcessStackMapResult = mmu_process_stack_map(run);
                     scheduled_process_spare_unlock(cache_guard, &scheduled_process_spare.mutex);
@@ -4188,7 +4187,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
                             scheduled_process_adopt_stack_run(creating, run);
                         }
                         ProcessStackMapResult::Unavailable => {
-                            page_run_free(run);
+                            page_stack_backing_free(run);
                             kernel_boot_log_resource_exhausted(
                                 "process kernel stack mapping" as *u8, page_allocator_total_count());
                             let rollback_guard = process_run_lock();
@@ -5256,7 +5255,73 @@ fn scheduled_process_pid_wrap_probe() -> bool !{unsafe} {
     return ok;
 }
 
+// Keep a physical page between two returned pages while taking a normal
+// stack. The boot fixture checks the real alias PTEs of that backing.
+private fn process_stack_fragmented_pair(held: sink PageOwner[held_id],
+        left: sink PageOwner[left_id], right: sink PageOwner[right_id]) -> bool !{unsafe} {
+    let low: usize = page_physical_address(left);
+    let high: usize = page_physical_address(right);
+    page_free(left);
+    page_free(right);
+    let valid: bool = match page_stack_backing_alloc() {
+        StackBackingAlloc::OutOfMemory => { false }
+        StackBackingAlloc::Allocated(backing) => {
+            let mut addresses: StackBackingAddresses = page_stack_backing_addresses(backing);
+            let mut low_found: bool = false;
+            let mut high_found: bool = false;
+            for page: usize in 0..<KERNEL_STACK_BACKING_PAGES {
+                if (addresses.pages[page] == low) { low_found = true; }
+                if (addresses.pages[page] == high) { high_found = true; }
+            }
+            let guard = scheduled_process_spare_lock(&scheduled_process_spare.mutex);
+            let ok: bool = match mmu_process_stack_map(backing) {
+                ProcessStackMapResult::Unavailable => {
+                    page_stack_backing_free(backing);
+                    false
+                }
+                ProcessStackMapResult::Mapped => {
+                    let layout: bool = mmu_process_stack_layout_ok(backing);
+                    mmu_process_stack_release(backing);
+                    layout && low_found && high_found
+                }
+            };
+            scheduled_process_spare_unlock(guard, &scheduled_process_spare.mutex);
+            ok
+        }
+    };
+    page_free(held);
+    return valid;
+}
+
+private fn process_stack_fragmentation_probe() -> bool !{unsafe} {
+    let a = match page_alloc(PageOwnerTag::BootFixture) {
+        PageAllocResult::OutOfMemory => { return false; }
+        PageAllocResult::Allocated(page) => { page }
+    };
+    let b = match page_alloc(PageOwnerTag::BootFixture) {
+        PageAllocResult::OutOfMemory => { page_free(a); return false; }
+        PageAllocResult::Allocated(page) => { page }
+    };
+    let c = match page_alloc(PageOwnerTag::BootFixture) {
+        PageAllocResult::OutOfMemory => { page_free(b); page_free(a); return false; }
+        PageAllocResult::Allocated(page) => { page }
+    };
+    let pa: usize = page_physical_address(a);
+    let pb: usize = page_physical_address(b);
+    let pc: usize = page_physical_address(c);
+    if ((pb < pa && pa < pc) || (pc < pa && pa < pb)) {
+        return process_stack_fragmented_pair(a, b, c);
+    }
+    if ((pa < pb && pb < pc) || (pc < pb && pb < pa)) {
+        return process_stack_fragmented_pair(b, a, c);
+    }
+    return process_stack_fragmented_pair(c, a, b);
+}
+
 fn scheduled_process_table_probe() -> bool !{unsafe} {
+    let pages_before: usize = page_allocator_live_count();
+    if (process_stack_fragmentation_probe() == false ||
+        page_allocator_live_count() != pages_before) { return false; }
     scheduled_process_table_init();
     let records_before: usize = process_image_record_live_count();
     let mut handles: [ProcessHandle; PROCESS_TABLE_PROBE_COUNT];
@@ -8896,7 +8961,7 @@ private fn kernel_stack_owner_name(sp: usize) -> *u8 {
     // an SP inside one is still worth naming rather than calling unknown.
     let spare_guard = scheduled_process_spare_lock(
         &scheduled_process_spare.mutex);
-    let spare_value: Place(exists run: usize. PageRunOwner[run]) = place_take(
+    let spare_value: Place(exists run: usize. StackBacking[run]) = place_take(
         spare_guard, &scheduled_process_spare.mutex,
         scheduled_process_spare.value);
     match spare_value {

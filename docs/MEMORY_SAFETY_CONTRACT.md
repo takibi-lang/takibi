@@ -380,9 +380,10 @@ bound. The fixed kernel and user L1 entries use platform constants.
 The clear and identity-table builders use bounded loops.
 
 Process kernel stacks use demand-mapped global aliases in the shared arena.
-A run's linear page owner remains with the process record or its one-entry
-cache. Seven backing pages cover the upper stack and poison band. The first
-virtual page has no backing. Reap releases an ordinary run only through the
+A linear bundle of seven independent page owners remains with the process
+record or its one-entry cache. The first backing page anchors the alias. The
+seven mapped pages cover the upper stack and poison band. The first virtual
+page has no backing. Reap releases the backing only through the
 existing generation-specific Reapable phase after physical stack departure.
 Boot resets and unpublished allocation rollback use their existing admission
 boundaries. Eviction invalidates shared translations before returning either

@@ -2535,6 +2535,129 @@ fn page_physical_address(owner: borrow PageOwner[page]) -> usize {
     return owner.physical;
 }
 
+const KERNEL_STACK_BACKING_PAGES: usize = 7;
+
+linear struct StackBacking[anchor: usize] {
+    private first: PageOwner[anchor];
+    private second: exists page: usize. PageOwner[page];
+    private third: exists page: usize. PageOwner[page];
+    private fourth: exists page: usize. PageOwner[page];
+    private fifth: exists page: usize. PageOwner[page];
+    private sixth: exists page: usize. PageOwner[page];
+    private seventh: exists page: usize. PageOwner[page];
+}
+
+must_use variant StackBackingAlloc {
+    OutOfMemory;
+    Allocated(exists anchor: usize. StackBacking[anchor]);
+}
+
+fn page_stack_backing_alloc() -> StackBackingAlloc !{allocates, unsafe} {
+    match page_alloc(PageOwnerTag::KernelStack) {
+        PageAllocResult::OutOfMemory => { return StackBackingAlloc::OutOfMemory; }
+        PageAllocResult::Allocated(first) => { return page_stack_backing_alloc_tail(first); }
+    }
+}
+
+private fn page_stack_backing_alloc_tail(first: sink PageOwner[anchor])
+        -> StackBackingAlloc !{allocates, unsafe} {
+    let second = match page_alloc(PageOwnerTag::KernelStack) {
+        PageAllocResult::OutOfMemory => {
+            page_free(first);
+            return StackBackingAlloc::OutOfMemory;
+        }
+        PageAllocResult::Allocated(page) => { page }
+    };
+    let third = match page_alloc(PageOwnerTag::KernelStack) {
+        PageAllocResult::OutOfMemory => {
+            page_free(second);
+            page_free(first);
+            return StackBackingAlloc::OutOfMemory;
+        }
+        PageAllocResult::Allocated(page) => { page }
+    };
+    let fourth = match page_alloc(PageOwnerTag::KernelStack) {
+        PageAllocResult::OutOfMemory => {
+            page_free(third);
+            page_free(second);
+            page_free(first);
+            return StackBackingAlloc::OutOfMemory;
+        }
+        PageAllocResult::Allocated(page) => { page }
+    };
+    let fifth = match page_alloc(PageOwnerTag::KernelStack) {
+        PageAllocResult::OutOfMemory => {
+            page_free(fourth);
+            page_free(third);
+            page_free(second);
+            page_free(first);
+            return StackBackingAlloc::OutOfMemory;
+        }
+        PageAllocResult::Allocated(page) => { page }
+    };
+    let sixth = match page_alloc(PageOwnerTag::KernelStack) {
+        PageAllocResult::OutOfMemory => {
+            page_free(fifth);
+            page_free(fourth);
+            page_free(third);
+            page_free(second);
+            page_free(first);
+            return StackBackingAlloc::OutOfMemory;
+        }
+        PageAllocResult::Allocated(page) => { page }
+    };
+    let seventh = match page_alloc(PageOwnerTag::KernelStack) {
+        PageAllocResult::OutOfMemory => {
+            page_free(sixth);
+            page_free(fifth);
+            page_free(fourth);
+            page_free(third);
+            page_free(second);
+            page_free(first);
+            return StackBackingAlloc::OutOfMemory;
+        }
+        PageAllocResult::Allocated(page) => { page }
+    };
+    let mut backing: StackBacking[anchor] = { first, second, third, fourth, fifth, sixth, seventh };
+    return StackBackingAlloc::Allocated(backing);
+}
+
+fn page_stack_backing_free(backing: sink StackBacking[anchor]) !{unsafe} {
+    let seventh = field_take(backing.seventh);
+    page_free(seventh);
+    let sixth = field_take(backing.sixth);
+    page_free(sixth);
+    let fifth = field_take(backing.fifth);
+    page_free(fifth);
+    let fourth = field_take(backing.fourth);
+    page_free(fourth);
+    let third = field_take(backing.third);
+    page_free(third);
+    let second = field_take(backing.second);
+    page_free(second);
+    let first = field_take(backing.first);
+    page_free(first);
+}
+
+fn page_stack_backing_anchor(backing: borrow StackBacking[anchor]) -> usize {
+    return page_physical_address(backing.first);
+}
+
+struct StackBackingAddresses { pages: [usize; KERNEL_STACK_BACKING_PAGES]; }
+
+fn page_stack_backing_addresses(backing: borrow StackBacking[anchor]) -> StackBackingAddresses {
+    let mut addresses: StackBackingAddresses = {{
+        page_physical_address(backing.first),
+        page_physical_address(backing.second),
+        page_physical_address(backing.third),
+        page_physical_address(backing.fourth),
+        page_physical_address(backing.fifth),
+        page_physical_address(backing.sixth),
+        page_physical_address(backing.seventh)
+    }};
+    return addresses;
+}
+
 // The page's bytes, reached through its permission (#746).
 fn page_bytes(owner: borrow PageOwner[page]) -> [u8; PAGE_SIZE..] @ page !{unsafe} {
     // Bare integer literal: Const_env.bound_value folds only a bare IntLit

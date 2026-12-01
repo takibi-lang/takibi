@@ -729,7 +729,7 @@ def check_process_stack_retirement(insns):
     remove = "mmu_process_stack_remove"
     invalidate = "mmu_tlb_invalidate_all"
     write = "mmu_table_entry_write"
-    run_free = "page_run_free"
+    run_free = "page_stack_backing_free"
     table_free = "page_transferred_release_physical"
 
     body = linked_function_body(insns, invalidate)
@@ -741,8 +741,23 @@ def check_process_stack_retirement(insns):
     if not body or list(body.values())[-1] != "ret" or list(body.values()).count("ret") != 1:
         return ["process stack retirement: expected one return after invalidation"]
 
+    frees = linked_function_body(insns, run_free)
+    free_sites = set(linked_calls(frees, "page_free"))
+    # The disassembler can include one zero alignment word after this symbol.
+    tail = list(frees.items())[-2:]
+    if len(tail) == 2 and tail[0][1] == "ret" and tail[1][1] == "udf #0x0":
+        del frees[tail[1][0]]
+    if (len(free_sites) != 7
+            or list(frees.values()).count("ret") != 1
+            or not frees or list(frees.values())[-1] != "ret"
+            or any(linked_transfer(text) for pc, text in frees.items()
+                   if text != "ret" and pc not in free_sites)):
+        return ["process stack retirement: expected seven straight-line backing page releases"]
+
     def trace(name, prerequisite, checked_calls, zero_results=()):
         body = linked_function_body(insns, name)
+        if name == release and linked_calls(body, "page_free"):
+            return ["process stack retirement: direct backing page release bypasses bundle cleanup"]
         required = {*checked_calls, prerequisite, *zero_results}
         sites = {pc: target for target in required for pc in linked_calls(body, target)}
         if not required.issubset(sites.values()):
