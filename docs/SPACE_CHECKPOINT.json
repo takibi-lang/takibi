@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "05ed07dc4696eabd985569689c5684442a560e73c895a16d7f8e47728b75e9d7",
-  "workload": "Compare both normal production links with a8337bf8e after deriving the pin-sharing fixture chunk base from its byte region.",
+  "source_sha256": "312812a67ae5932a1c2a836b17e21715e5178b08005d1c774c9190e7a645afe7",
+  "workload": "Compare both normal links and the existing EL0 fixture with a8337bf8e after the pin-sharing region projection and oversized getpeername output witness.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Executable text shrinks by 32 bytes on QEMU and 64 bytes on RPi5. The 1632-byte setup frame, read-only and writable sections, unwind information and usable RAM starts are unchanged. The one-page layout is unchanged.",
-  "next_trigger": "Repeat when the pin-sharing fixture allocation geometry changes, or at the next completed feature or milestone."
+  "assessment": "Kernel text falls by 32 bytes on QEMU and 64 bytes on RPi5. RPi5 read-only data grows by 144 bytes; writable symbol sizes, BSS and usable RAM starts are unchanged. The EL0 fixture adds 96 text bytes and 48 bytes to the local probe frame.",
+  "next_trigger": "Repeat when either fixture changes its allocation or output workload, or at the next completed feature or milestone."
 }
