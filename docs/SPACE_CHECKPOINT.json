@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "9f71d335dba7103b6245d59c525a82f1086a0abe8c45006420a2876fb52a5218",
-  "workload": "Compare the ordinary prlimit64 payload and both normal kernel links against 0a0a8fdb7 after using bounded byte slices for the fixture words.",
+  "source_sha256": "27496197aade8f007f08040e61b641ad2f2bff84b2183bf2995be5c8af013a17",
+  "workload": "Compare the two production links against 418b167f3 after carrying the indexed mapping loan and old descriptor to the COW page copy leaf.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The EL0 payload size and frame and the QEMU kernel ELF are unchanged. The compressed RPi5 fixture reduces linked read-only data by 80 bytes. The linked writable storage sizes, BSS placement and usable RAM starts are unchanged.",
-  "next_trigger": "Repeat when the fixture changes its stack or mapped extent, or at the next completed milestone."
+  "assessment": "Both normal link sections and placements, the stack budgets of both changed helpers, and both usable RAM starts are unchanged. The same physical-address mask is now applied in the leaf.",
+  "next_trigger": "Repeat on the next COW storage or allocation change, or at the next completed milestone."
 }

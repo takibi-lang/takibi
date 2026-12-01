@@ -332,3 +332,9 @@ EL0 payload text size and its 7456-byte frame unchanged relative to
 external ext2 image carries the checked payload, and the compressed RPi5
 fixture reduces linked read-only data by 80 bytes. The linked writable
 storage sizes, BSS placement and usable RAM starts are unchanged.
+
+Passing the indexed COW descriptor and its mapping loan to the managed
+page copy leaf leaves both normal link section sizes and addresses
+unchanged relative to `418b167f3`. The existing address mask moves from
+the caller to the leaf. The COW wrapper and leaf retain their 128- and
+32-byte frames, and both usable RAM starts are unchanged.
