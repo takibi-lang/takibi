@@ -1659,9 +1659,13 @@ fn shared_mapping_probe(check_wait4_zero_fill: bool) !{unsafe} {
         fail_if(src_loc(), usage[index] != 0xFF || usage[152 + index] != 0xFF);
     }
 
+    // The invalid selector must leave the valid output buffer untouched.
+    for index: usize in 8..<152 { usage[index] = 0xA5; }
+    fail_if(src_loc(), svc5(GETRUSAGE_SYSCALL, 5, (usage_base as usize), 0, 0, 0) != EINVAL_RC);
+    for index: usize in 8..<152 { fail_if(src_loc(), usage[index] != 0xA5); }
+
     fail_if(src_loc(), svc5(GETRUSAGE_SYSCALL, 0, (usage_base as usize), 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(GETRUSAGE_SYSCALL, 0xFFFFFFFFFFFFFFFF, (usage_base as usize), 0, 0, 0) != 0);
-    fail_if(src_loc(), svc5(GETRUSAGE_SYSCALL, 5, (usage_base as usize), 0, 0, 0) != EINVAL_RC);
     fail_if(src_loc(), svc5(GETRUSAGE_SYSCALL, 0, 1, 0, 0, 0) != EFAULT_RC);
     // GitHub issue #1309: CPU used shows in RUSAGE_SELF, and a child's in
     // RUSAGE_CHILDREN once it has been waited for. Each burns until the kernel

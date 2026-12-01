@@ -357,3 +357,10 @@ adds 96 bytes of EL0 payload text relative to `eb72224c9`. The statfs
 fixture frame stays at 176 bytes and the normal QEMU kernel ELF is
 byte-identical. RPi5 linked read-only data grows by 16 bytes. Writable
 section sizes, BSS placement and usable RAM starts are unchanged.
+
+Checking that an invalid getrusage selector preserves its supplied
+output adds 96 bytes of EL0 payload text relative to `25ddd3bd3`.
+The shared mapping fixture frame stays at 368 bytes, and the normal
+QEMU kernel ELF is byte-identical. RPi5 linked read-only data grows
+by 112 bytes. Writable section sizes, BSS placement and usable RAM
+starts are unchanged.
