@@ -1952,9 +1952,8 @@ fn itimer_probe() !{unsafe} {
     fail_if(src_loc(), itimer_probe_us(old_base, 0) != 0 || itimer_probe_us(old_base, 16) != 0);
     let (armed_interval, armed_left) = itimer_probe_get(old[8..<40]);
     fail_if(src_loc(), armed_interval != 0 || armed_left == 0 || armed_left > 500000);
-    // Disarming answers the time that was left.
-    itimer_probe_store(value as []u8, 0, 0);
-    fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, ptr_of(value_base, 0),
+    // A null new value disarms and returns the time that was left.
+    fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, 0,
                             old_base as usize, 0, 0) != 0);
     let left: usize = itimer_probe_us(old_base, 16);
     fail_if(src_loc(), left == 0 || left > 500000);

@@ -319,3 +319,9 @@ EL0 executable text relative to `37b92f41c`. The fixture frame and QEMU
 link sections are unchanged. RPi5 embeds the updated compressed fixture
 and adds 96 read-only bytes. Writable storage sizes, BSS placement and
 usable RAM starts are unchanged.
+
+Exercising a null input in the existing one-shot timer disarm removes
+32 bytes of EL0 executable text relative to `ac78c108e`. The fixture
+frame and QEMU link sections are unchanged. The compressed fixture
+reduces RPi5 read-only data by 16 bytes. Writable storage sizes, BSS
+placement and usable RAM starts are unchanged.
