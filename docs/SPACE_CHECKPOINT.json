@@ -1,13 +1,13 @@
 {
   "date": "2026-12-01",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "94c952edc2ce8ac60ad1c5449c7bf9655f37c782035195cb9c0d267b97534a75",
-  "workload": "Compare production QEMU and RPi5 links against 83900c721 after guarded stack L3 publication and descriptor duplication limit checks.",
+  "decision": "reuse",
+  "source_sha256": "ae3ba182561b5f7ff3a821305fc30c73b09d144e9d0f45bfa37d56a67f54241b",
+  "workload": "Reuse the guarded stack and descriptor-limit space review at e0d6fc3a2 after narrowing mmap fault-walk source visibility.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "kernel/SYSCALLS.md"
   ],
-  "assessment": "QEMU .text grows by 16 bytes and RPi5 .rodata grows by 336 bytes with the embedded fixture. Initialized data, BSS and usable RAM starts are unchanged.",
+  "assessment": "The QEMU and RPi5 production ELFs are byte-identical to e0d6fc3a2, and the source change only changes Takibi visibility. The allocation and retained storage workload is unchanged.",
   "next_trigger": "Repeat on stack backing, page-table allocation, or descriptor storage changes, or at the next completed kernel feature or roadmap stage."
 }
