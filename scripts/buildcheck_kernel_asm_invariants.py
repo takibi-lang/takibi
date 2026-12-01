@@ -1384,6 +1384,25 @@ def linked_branch_targets(text):
     return (int(target[1], 16),)
 
 
+def check_crash_snapshot_output(insns):
+    """Check the handwritten leaf's 32-byte output through incoming x1."""
+    name = "crash_snapshot_copy_saved_frame"
+    body = linked_function_body(insns, name)
+    if not body:
+        return [f"crash snapshot output: missing {name}"]
+    code = list(body.values())
+    if (len(code) != 9 or code[-1] != "ret"
+            or list(body) != list(range(min(body), min(body) + 9 * 4, 4))):
+        return ["crash snapshot output: expected four load/store pairs and one return"]
+    for pair, offset in enumerate((0, 8, 16, 24)):
+        load, store = code[2 * pair:2 * pair + 2]
+        source = re.fullmatch(r"ldr (x(?:[2-9]|1[0-7])), \[x0(?:, #0x[0-9a-f]+)?\]", load)
+        address = "[x1]" if offset == 0 else f"[x1, #0x{offset:x}]"
+        if source is None or store != f"str {source[1]}, {address}":
+            return [f"crash snapshot output: expected a 64-bit store at x1 + {offset}"]
+    return []
+
+
 def check_user_l3_retirement(insns):
     """Check the linked ASID gate before bulk L3 table returns."""
     invalidate = "mmu_tlb_invalidate_asid"
@@ -2263,6 +2282,7 @@ def main():
         + check_tlb_invalidate_all_is_broadcast(insns)
         + check_process_stack_cache_dispatch(insns)
         + check_process_stack_retirement(insns)
+        + check_crash_snapshot_output(insns)
         + check_user_l3_retirement(insns)
         + check_exception_stacks_are_per_core(insns)
         + check_process_stack_handoff_hook(insns)
@@ -2290,7 +2310,7 @@ def main():
           "before it takes, the whole-TLB invalidate broadcasting "
           "while MMU activation stays local, mapped stack retirement "
           "ordering before backing or table return, bulk L3 return behind its ASID guard, "
-          "and every exception entry "
+          "the exact crash snapshot output extent, and every exception entry "
           "switching to a stack of its own core, with every EL0 process "
           "return crossing the physical stack-handoff hook and resetting the GIC priority mask (only the interrupt return reaching the TCP retransmit pass), and no misaligned "
           "q-register store in the MMU-off page allocator, all verified "

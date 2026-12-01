@@ -100,6 +100,37 @@ def check_stack_retirement_controls():
         assert any(reason in finding for finding in findings), (change, findings)
 
 
+def check_crash_snapshot_output_controls():
+    name = "crash_snapshot_copy_saved_frame"
+    body = [
+        "ldr x2, [x0, #0xf8]", "str x2, [x1]",
+        "ldr x2, [x0, #0x100]", "str x2, [x1, #0x8]",
+        "ldr x2, [x0, #0x108]", "str x2, [x1, #0x10]",
+        "ldr x2, [x0, #0x320]", "str x2, [x1, #0x18]",
+        "ret",
+    ]
+    code = [(0x100 + index * 4, insn, name) for index, insn in enumerate(body)]
+    CASES.note()
+    assert not checker.check_crash_snapshot_output(code)
+    CASES.note()
+    assert checker.check_crash_snapshot_output([]) == [f"crash snapshot output: missing {name}"]
+    for index, replacement, reason in (
+            (3, "nop", "64-bit store at x1 + 8"),
+            (3, "str w2, [x1, #0x8]", "64-bit store at x1 + 8"),
+            (3, "str x2, [x3, #0x8]", "64-bit store at x1 + 8"),
+            (7, "str x2, [x1, #0x20]", "64-bit store at x1 + 24"),
+            (0, "str x2, [x0]", "64-bit store at x1 + 0"),
+            (0, "mov x1, x0", "64-bit store at x1 + 0"),
+            (0, "ret", "64-bit store at x1 + 0"),
+            (0, "ldr x30, [x0, #0xf8]", "64-bit store at x1 + 0"),
+            (8, "b 0x100 <crash_snapshot_copy_saved_frame>", "one return")):
+        CASES.note()
+        changed = [(pc, replacement if i == index else insn, fn)
+                   for i, (pc, insn, fn) in enumerate(code)]
+        findings = checker.check_crash_snapshot_output(changed)
+        assert findings and reason in findings[0], (replacement, findings)
+
+
 def check_user_l3_retirement_controls():
     release = "address_space_release_user_mappings"
     unlink = "mmu_user_l3_remove"
@@ -449,6 +480,7 @@ def main():
 
     check_stack_cache_dispatch_controls()
     check_stack_retirement_controls()
+    check_crash_snapshot_output_controls()
     check_user_l3_retirement_controls()
     report_pass(
         "kernel-asm-alignment controls",
@@ -456,7 +488,7 @@ def main():
         "paths select the returned frame and call with IRQs masked; a syscall return "
         "reaching the TCP retransmit pass, a cache hit reaching the fresh mapper, "
         "a mapped stack release bypassing its broadcast, and an L3 return "
-        "bypassing its ASID guard are refused",
+        "bypassing its ASID guard or a crash output lacking its exact extent are refused",
         cases=CASES.ran)
     return 0
 
