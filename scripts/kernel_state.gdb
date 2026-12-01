@@ -113,6 +113,8 @@ def _tk_thread_cpus():
     selected = gdb.selected_thread()
     stopped_threads = []
     stopped_cpus = []
+    selected_cpu = None
+    selected_cpu_source = "unknown"
     try:
         for thread in threads:
             if not thread.is_stopped():
@@ -120,9 +122,11 @@ def _tk_thread_cpus():
             stopped_threads.append(thread.num)
             thread.switch()
             cpu = None
+            cpu_source = "unknown"
             for register in ("$mpidr_el1", "$mpidr"):
                 try:
                     cpu = _tk_int(gdb.parse_and_eval(register)) & 0xff
+                    cpu_source = "mpidr"
                     break
                 except gdb.error:
                     continue
@@ -131,11 +135,16 @@ def _tk_thread_cpus():
                     r"(?:CPU|cpu|core)[ #]*([0-9]+)", thread.name)
                 if match:
                     cpu = int(match.group(1))
+                    cpu_source = "thread-name"
             if cpu is None:
                 remote_id = thread.ptid[1]
                 max_cpus = _tk_constant("KERNEL_MAX_CORES")
                 if 1 <= remote_id <= max_cpus:
                     cpu = remote_id - 1
+                    cpu_source = "ptid"
+            if selected is not None and thread.ptid == selected.ptid:
+                selected_cpu = cpu
+                selected_cpu_source = cpu_source
             if cpu is not None and cpu not in stopped_cpus:
                 stopped_cpus.append(cpu)
     finally:
@@ -150,7 +159,8 @@ def _tk_thread_cpus():
         cpu = int(match.group(1))
         if cpu not in stopped_cpus:
             stopped_cpus.append(cpu)
-    return [thread.num for thread in threads], stopped_threads, stopped_cpus
+    return ([thread.num for thread in threads], stopped_threads, stopped_cpus,
+            selected_cpu, selected_cpu_source)
 
 
 # kernel_secondary_boot_state has one slot per core, and a started core
@@ -379,8 +389,12 @@ def _tk_collect_kernel(pid_argument):
         trace_records.append(_tk_trace_record(
             snapshot["trace"], item, trace_positions, trace_words))
 
-    frame = _tk_eval(
-        f"*(struct ExceptionFrame *){_tk_int(snapshot['frame_sp'])}")
+    # Record the context of the existing DWARF read before the thread walk.
+    frame_thread = gdb.selected_thread()
+    frame_ptid = (".".join(map(str, frame_thread.ptid))
+                  if frame_thread is not None else "unknown")
+    frame_sp = _tk_int(snapshot["frame_sp"])
+    frame = _tk_eval(f"*(struct ExceptionFrame *){frame_sp}")
     frame_fields = {
         name: _tk_int(frame[name])
         for name in ("elr_el1", "spsr_el1", "sp_el0", "tpidr_el0")
@@ -408,7 +422,8 @@ def _tk_collect_kernel(pid_argument):
             *_tk_read_crash(),
         ]
 
-    all_threads, stopped_threads, stopped_cpus = _tk_thread_cpus()
+    (all_threads, stopped_threads, stopped_cpus,
+     selected_cpu, selected_cpu_source) = _tk_thread_cpus()
     online_cpus = _tk_online_cpus()
     coherent = set(online_cpus).issubset(stopped_cpus)
     selected_pid = (
@@ -431,6 +446,11 @@ def _tk_collect_kernel(pid_argument):
         f"entry={fields['entry_kind']} source={fields['entry_source']} "
         f"live_daif={_tk_hex(fields['live_daif'])} "
         f"saved_daif={_tk_hex(fields['saved_daif'])}",
+        f"takibi-kernel: frame-source seq={sequence_before} "
+        f"snapshot_cpu={fields['cpu'] & 0xff} selected_ptid={frame_ptid} "
+        f"selected_cpu={selected_cpu if selected_cpu is not None else 'unknown'} "
+        f"selected_cpu_source={selected_cpu_source} "
+        f"frame_sp={_tk_hex(frame_sp)} reader=dwarf-va",
         f"takibi-kernel: regs elr={_tk_hex(frame_fields['elr_el1'])} "
         f"spsr={_tk_hex(frame_fields['spsr_el1'])} "
         f"sp_el0={_tk_hex(frame_fields['sp_el0'])} "
