@@ -51,6 +51,33 @@ else
     continue
     delete
     takibi-force-variant-return PageAllocResult OutOfMemory
+    python
+tail = gdb.selected_frame()
+if tail.name() != "page_stack_backing_alloc_tail":
+    raise gdb.GdbError("stack rollback: refusal did not return to the backing allocator tail")
+thread = gdb.selected_thread().global_num
+tail_return = gdb.Breakpoint("*%#x" % tail.older().pc(), internal=True)
+free = gdb.Breakpoint("page_free", internal=True)
+tail_return.thread = thread
+free.thread = thread
+try:
+    for _ in range(6):
+        gdb.execute("continue", to_string=True)
+        frame = gdb.selected_frame()
+        if (frame.name() != "page_free"
+                or frame.older().name() != "page_stack_backing_alloc_tail"):
+            raise gdb.GdbError("stack rollback: expected a page free from the backing allocator tail")
+    gdb.execute("continue", to_string=True)
+    if gdb.selected_frame().name() != "page_stack_backing_alloc":
+        raise gdb.GdbError("stack rollback: expected the tail to return after six page frees")
+finally:
+    free.delete()
+    tail_return.delete()
+gdb.execute("finish", to_string=True)
+if gdb.selected_frame().name() != "scheduled_process_alloc_finish":
+    raise gdb.GdbError("stack rollback: backing allocator did not return to admission")
+gdb.write("alloc-rollback: stack prefix freed=6\n")
+end
     printf "alloc-rollback: forced point=stack-run\n"
   else
     if $alloc_rollback_point == 3

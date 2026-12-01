@@ -119,6 +119,10 @@ TAKIBI_COMMANDS = {"takibi-enum", "takibi-constant", "takibi-variant-layout",
 # it is bound through a literal tuple loop or a constant, or listed here;
 # an entry no call matches any more fails too.
 DYNAMIC = {
+    "kernel_alloc_rollback.gdb": [
+        (r'^tail_return = gdb\.Breakpoint\("\*%#x" % tail\.older\(\)\.pc\(\), internal=True\)$',
+         "the caller resume PC from the verified backing allocator tail; it names no kernel symbol"),
+    ],
     "kernel_debug_metadata.gdb": [
         (r"^value = _takibi_value\(expression\)$",
          "takibi-enum and takibi-constant evaluate the EXPRESSION their "

@@ -269,7 +269,10 @@ for _ in $(seq 1 50); do
     fi
     if grep -q "takibi-force-variant-return: $ALLOC_ROLLBACK_VARIANT via $expected_return_abi" "$gdb_log" &&
        grep -q "alloc-rollback: forced point=$ALLOC_ROLLBACK_POINT" "$gdb_log"; then
-        armed=true
+        if [ "$ALLOC_ROLLBACK_POINT" != stack-run ] ||
+           grep -qx 'alloc-rollback: stack prefix freed=6' "$gdb_log"; then
+            armed=true
+        fi
     fi
     break
 done
