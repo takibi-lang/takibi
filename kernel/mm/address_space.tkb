@@ -302,13 +302,6 @@ private fn address_space_backing_pin(
 //
 // Root 0 is exempt: its backing is a static, not a pool allocation, for
 // the MMU-off reason stated below.
-// Reap keeps the process record and its state through backing retirement.
-inline fn address_space_release_reapable_backing(
-        owner: borrow ScheduledProcessOwner[process],
-        reaping: borrow ScheduledProcessState[process, ProcessState::Reapable]) !{unsafe} {
-    address_space_backing_release(scheduled_process_address_space_root_owned(owner));
-}
-
 fn address_space_backing_release(root: AddressSpaceRoot) !{unsafe, changes_witness_CowMappingLoan} {
     let mut process: ProcessSlot = match scheduled_process_slot_of_root(
             address_space_root_slot(root)) {
@@ -352,12 +345,18 @@ must_use variant AddressSpaceBackingReady {
     Ready(exists slot: usize. AddressSpaceBackingExists[slot]);
 }
 
+private fn address_space_backing_evidence(slot: usize @ identity,
+        root: AddressSpaceRoot, value: AddressSpaceBacking)
+        -> AddressSpaceBackingExists[identity] {
+    let mut evidence: AddressSpaceBackingExists[identity] = { slot, root, value };
+    return evidence;
+}
+
 private fn address_space_backing_exists(slot: usize @ identity,
                                         root: AddressSpaceRoot,
                                         value: AddressSpaceBacking)
         -> AddressSpaceBackingReady {
-    let mut evidence: AddressSpaceBackingExists[identity] = { slot, root, value };
-    return AddressSpaceBackingReady::Ready(evidence);
+    return AddressSpaceBackingReady::Ready(address_space_backing_evidence(slot, root, value));
 }
 
 private fn address_space_backing_ensure(root: AddressSpaceRoot)
@@ -1518,14 +1517,84 @@ fn address_space_l3_branch_present(root: AddressSpaceRoot,
     return address_space_l3_physical_for_branch(root, branch) != 0;
 }
 
-// Root 0 is the early-boot TTBR0_EL1 fallback and is deliberately retained
-// across scheduler resets. All other fixed backing pages and their ASID are
-// released only after the boundary has switched away from that root.
-// The ordinary reaper must hold the exact record's Reapable state.
+// Ready carries the exact checked backing snapshot. Ordinary retirement
+// never takes a replacement root or a separate physical table address.
+linear struct OrdinaryRootReady[process: usize] {
+    private root: AddressSpaceRoot;
+    private snapshot: AddressSpaceBacking;
+}
+
+linear struct OrdinaryRootTablesGone[process: usize] {
+    private root: AddressSpaceRoot;
+}
+
+private linear view OrdinaryReapComplete[process: usize];
+
+fn ordinary_reap_complete_end(complete: sink OrdinaryReapComplete[process]) {}
+
+must_use variant OrdinaryRootTeardown[process: usize] {
+    TablesGone(OrdinaryRootTablesGone[process]);
+    Legacy(ScheduledProcessState[process, ProcessState::Reapable]);
+}
+
 fn address_space_release_reapable_root(
         owner: borrow ScheduledProcessOwner[process],
+        reaping: sink ScheduledProcessState[process, ProcessState::Reapable])
+        -> OrdinaryRootTeardown[process] !{unsafe} {
+    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
+    let slot: usize = root.slot;
+    if (slot == 0 || address_space_root_key_valid(slot) == false) {
+        return OrdinaryRootTeardown::Legacy(reaping);
+    }
+    match address_space_backing_read_checked(root) {
+        AddressSpaceBackingReady::Missing => {
+            address_space_backing_missing_note();
+            return OrdinaryRootTeardown::Legacy(reaping);
+        }
+        AddressSpaceBackingReady::Ready(backing) => {
+            if (backing.value.live == false) {
+                return OrdinaryRootTeardown::Legacy(reaping);
+            }
+            scheduled_process_state_drop(reaping);
+            let mut ready: OrdinaryRootReady[process] = { root, backing.value };
+            return OrdinaryRootTeardown::TablesGone(address_space_retire_reapable_tables(ready));
+        }
+    }
+}
+
+private fn address_space_end_ready_root(ready: sink OrdinaryRootReady[process]) {}
+
+private fn address_space_retire_reapable_tables(ready: sink OrdinaryRootReady[process])
+        -> OrdinaryRootTablesGone[process] !{unsafe} {
+    let mut root: AddressSpaceRoot = ready.root;
+    // Replaying the checked snapshot does not validate new storage. The
+    // same Reaping owner excludes another writer or reconstruction here.
+    let backing = address_space_backing_evidence(root.slot, root, ready.snapshot);
+    address_space_release_root_tables(backing);
+    let mut retired: OrdinaryRootTablesGone[process] = { root };
+    address_space_end_ready_root(ready);
+    return retired;
+}
+
+fn address_space_retired_root_for_image(retired: borrow OrdinaryRootTablesGone[process])
+        -> AddressSpaceRoot {
+    return retired.root;
+}
+
+private fn address_space_end_retired_tables(retired: sink OrdinaryRootTablesGone[process]) {}
+
+fn address_space_finish_reapable_root(
+        owner: borrow ScheduledProcessOwner[process],
+        retired: sink OrdinaryRootTablesGone[process]) -> OrdinaryReapComplete[process] !{unsafe} {
+    address_space_backing_release(retired.root);
+    address_space_end_retired_tables(retired);
+    return view OrdinaryReapComplete[process];
+}
+
+fn address_space_finish_legacy_reap(
+        owner: borrow ScheduledProcessOwner[process],
         reaping: borrow ScheduledProcessState[process, ProcessState::Reapable]) !{unsafe} {
-    address_space_release_root(scheduled_process_address_space_root_owned(owner));
+    address_space_backing_release(scheduled_process_address_space_root_owned(owner));
 }
 
 // Only the synthetic root acquisition uses a Running reservation without
@@ -1557,12 +1626,18 @@ fn address_space_release_root(root: AddressSpaceRoot) {
         AddressSpaceBackingReady::Ready(value) => { value }
     };
     if (evidence.value.live == false) { return; }
+    if (evidence.value.live == false) { return; }
+    address_space_release_root_tables(evidence);
+}
+
+private fn address_space_release_root_tables(evidence: borrow AddressSpaceBackingExists[slot]) {
+    let mut root: AddressSpaceRoot = evidence.target;
+    let checked: usize = root.slot;
     if (address_space_active_slot_here() == checked) {
         address_space_activate_boot_root();
     }
     let l1_physical: usize = evidence.value.l1_physical;
     let l2_physical: usize = evidence.value.l2_physical;
-    let asid: usize = evidence.value.asid;
     address_space_release_user_mappings(root);
     let mut cleared: AddressSpaceBacking = { false, 0, 0, 0,
         evidence.value.asid_generation };

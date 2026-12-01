@@ -4,7 +4,7 @@
 GitHub issue #614. StackOwnership.tla's StartsOnFreeStack says a process is
 started, or reaped, only while no other core stands on its kernel stack. The
 type checker enforces half of that: `scheduled_process_start_on` takes a
-`ProcessState::Startable` token and `scheduled_process_reap_remove` a
+`ProcessState::Startable` token and `scheduled_process_reap_teardown` a
 `ProcessState::Reapable` one, and a Ready or Exited token is rejected as a
 static value mismatch. It cannot enforce the other half: the tokens are made
 by a few functions in kernel/kernel/process.tkb, and it is those functions'
@@ -55,7 +55,8 @@ STARTABLE_MINTS = {"scheduled_process_ready_take",
 REAPABLE_MINTS = {"scheduled_process_exited_take"}
 CONSUMERS = {
     "scheduled_process_start_on": "Startable",
-    "scheduled_process_reap_remove": "Reapable",
+    "scheduled_process_reap_teardown": "Reapable",
+    "scheduled_process_reap_remove_legacy": "Reapable",
 }
 CONSTRUCTORS = {"scheduled_process_startable_state": STARTABLE_MINTS,
                 "scheduled_process_reapable_state": REAPABLE_MINTS}

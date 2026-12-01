@@ -60,59 +60,80 @@ private fn current_phase_control(
     return pid;
 }
 ''', True))
-    # Teardown ends the root before the owner is sunk into removal. Exercise
-    # the real API, including borrowed invalidation rather than only a sink.
+    # These controls compile the real phase and completion boundaries.
     cases.extend([
         ('teardown requires Reapable', """
 private fn root_teardown_control(
-        owner: borrow ScheduledProcessOwner[process],
-        state: borrow ScheduledProcessState[process, ProcessState::Running]) {
-    scheduled_process_reap_teardown(owner, state);
+        owner: sink ScheduledProcessOwner[process],
+        state: sink ScheduledProcessState[process, ProcessState::Running]) {
+    let guard = scheduled_process_reap_teardown(owner, state);
+    process_run_unlock(guard);
 }
-""", False, 'static'),
+""", False, 'static value mismatch'),
         ('teardown rejects another generation', """
 private fn root_teardown_control(
-        owner: borrow ScheduledProcessOwner[process],
-        state: borrow ScheduledProcessState[other, ProcessState::Reapable]) {
-    scheduled_process_reap_teardown(owner, state);
+        owner: sink ScheduledProcessOwner[process],
+        state: sink ScheduledProcessState[other, ProcessState::Reapable]) {
+    let guard = scheduled_process_reap_teardown(owner, state);
+    process_run_unlock(guard);
 }
-""", False, 'static'),
+""", False, 'static value mismatch'),
         ('root release rejects Running state', """
 private fn root_teardown_control(
         owner: borrow ScheduledProcessOwner[process],
-        state: borrow ScheduledProcessState[process, ProcessState::Running]) {
-    address_space_release_reapable_root(owner, state);
+        state: sink ScheduledProcessState[process, ProcessState::Running])
+        -> OrdinaryRootTeardown[process] {
+    return address_space_release_reapable_root(owner, state);
 }
 """, False, 'static value mismatch'),
         ('root release rejects another generation', """
 private fn root_teardown_control(
         owner: borrow ScheduledProcessOwner[process],
-        state: borrow ScheduledProcessState[other, ProcessState::Reapable]) {
-    address_space_release_reapable_root(owner, state);
+        state: sink ScheduledProcessState[other, ProcessState::Reapable])
+        -> OrdinaryRootTeardown[process] {
+    return address_space_release_reapable_root(owner, state);
 }
 """, False, 'static value mismatch'),
         ('root backing release rejects another generation', """
 private fn root_teardown_control(
         owner: borrow ScheduledProcessOwner[process],
-        state: borrow ScheduledProcessState[other, ProcessState::Reapable]) {
-    address_space_release_reapable_backing(owner, state);
+        retired: sink OrdinaryRootTablesGone[other])
+        -> OrdinaryReapComplete[process] {
+    return address_space_finish_reapable_root(owner, retired);
 }
 """, False, 'static value mismatch'),
+        ('root backing release rejects a caller supplied root', """
+private fn root_teardown_control(
+        owner: borrow ScheduledProcessOwner[process], alternate: AddressSpaceRoot)
+        -> OrdinaryReapComplete[process] {
+    return address_space_finish_reapable_root(owner, alternate);
+}
+""", False, 'OrdinaryRootTablesGone'),
+        ('record removal requires ordinary completion', """
+private fn root_teardown_control(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        owner: sink ScheduledProcessOwner[process],
+        state: sink ScheduledProcessState[process, ProcessState::Reapable]) {
+    scheduled_process_reap_remove(guard, owner, state);
+}
+""", False, 'OrdinaryReapComplete'),
         ('teardown invalidates borrowed record', """
 private fn root_teardown_control(
-        owner: borrow ScheduledProcessOwner[process],
-        state: borrow ScheduledProcessState[process, ProcessState::Reapable]) -> usize {
+        owner: sink ScheduledProcessOwner[process],
+        state: sink ScheduledProcessState[process, ProcessState::Reapable]) -> usize {
     let record = scheduled_process_record_owned(owner);
-    scheduled_process_reap_teardown(owner, state);
+    let guard = scheduled_process_reap_teardown(owner, state);
+    process_run_unlock(guard);
     return record.pid;
 }
-""", False, 'may invalidate live derived value'),
+""", False, "derived"),
         ('teardown after completed loan', """
 private fn root_teardown_control(
-        owner: borrow ScheduledProcessOwner[process],
-        state: borrow ScheduledProcessState[process, ProcessState::Reapable]) -> usize {
+        owner: sink ScheduledProcessOwner[process],
+        state: sink ScheduledProcessState[process, ProcessState::Reapable]) -> usize {
     let pid: usize = scheduled_process_record_owned(owner).pid;
-    scheduled_process_reap_teardown(owner, state);
+    let guard = scheduled_process_reap_teardown(owner, state);
+    process_run_unlock(guard);
     return pid;
 }
 """, True, ''),
@@ -162,7 +183,7 @@ private fn root_entry_control(
     }
 }
 """, True, ''),
-        ('prepared expiry through real borrowed teardown', """
+        ('prepared expiry through real teardown', """
 private fn root_entry_control(
         owner: sink ScheduledProcessOwner[process],
         running: sink ScheduledProcessState[process, ProcessState::Running]) -> bool {
@@ -183,11 +204,9 @@ private fn root_entry_control(
                 ScheduledProcessExitedTakeResult::Exited(resources) => {
                     let (reaper, reaping) = resources;
                     process_run_unlock(guard);
-                    scheduled_process_reap_teardown(reaper, reaping);
-                    let committed: AddressSpaceActivationCommitResult = process_image_commit_activation(reaper, reaping, prepared);
-                    let removal = process_run_lock();
-                    scheduled_process_reap_remove(removal, reaper, reaping);
+                    let removal = scheduled_process_reap_teardown(reaper, reaping);
                     process_run_unlock(removal);
+                    let committed: AddressSpaceActivationCommitResult = process_image_commit_activation(reaper, reaping, prepared);
                     match committed {
                         AddressSpaceActivationCommitResult::Invalid => { return false; }
                         AddressSpaceActivationCommitResult::Activated(_) => { return true; }

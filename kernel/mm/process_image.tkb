@@ -1774,62 +1774,55 @@ fn process_image_exec_reap_evidence() -> (usize, usize, usize) {
 // GitHub issue #392: split in two, because the two halves belong to two
 // different moments once a root's record dies with its process.
 //
-// The TEARDOWN half is about the child's own image, and now runs from
-// scheduled_process_reap_teardown -- immediately after address_space_release_root,
-// so the window-is-clear evidence still measures a fully torn-down root,
-// and before process_image_record_release, which is what makes it the last
-// moment the installed flag and page count still exist.
-//
-// It clears the target on EVERY path, installed or not. Leaving it
-// pointing at the dead child's root is not a tidiness question: the next
-// EL0 COW permission fault resolves against whatever the target names, and
-// against the wrong root it cannot resolve at all. That was one fail-stop in
-// the busybox fixture, found the first time this release was wired in. Since
-// GitHub issue #516 a CLEARED target refuses the fault outright instead of
-// resolving it against root 0, which is the better of the two failures: it
-// names the fault rather than PID 1's next write.
+// Reap accounts the image after table retirement and before releasing
+// the image record. Exec still clears the mappings of its current root.
 fn process_image_exec_teardown(target: AddressSpaceRoot,
                                words: ProcessPoolHandleWords) !{unsafe} {
+    if (process_image_teardown_take(target, words)) {
+        address_space_release_user_mappings(target);
+        process_image_teardown_finish(target, words);
+    }
+}
+
+fn process_image_reap_teardown(retired: borrow OrdinaryRootTablesGone[process],
+                               words: ProcessPoolHandleWords) !{unsafe} {
+    let mut target: AddressSpaceRoot = address_space_retired_root_for_image(retired);
+    if (process_image_teardown_take(target, words)) {
+        process_image_teardown_finish(target, words);
+    }
+}
+
+private fn process_image_teardown_take(target: AddressSpaceRoot,
+                                       words: ProcessPoolHandleWords) -> bool !{unsafe} {
     match process_image_root_checked(target) {
-        ProcessImageTargetRootResult::Missing => {
-            return;
-        }
-        ProcessImageTargetRootResult::Ready(root) => {
-            let root_index: usize = process_image_root_index(root);
-            // GitHub issue #693 step 5: the record is reached by the handle
-            // the reaper read through its owner, never by the root's slot:
-            // the reap runs both with and without the run guard, so a
-            // self-locking read here would be rejected (#694).
-            let mut before: ProcessImageRecord = process_image_record_value(
-                process_image_record_pin_words(&process_image_pool, words), true);
-            // Take before acting, so an image is reaped once even though what
-            // says it exists is now a bool rather than a linear value.
-            let installed: bool = before.exec_image_installed;
-            let count: usize = before.exec_image_page_count;
-            process_image_set_exec_image_installed_pinned(
-                process_image_record_pin_words(&process_image_pool, words), false);
-            process_image_set_exec_image_page_count_pinned(
-                process_image_record_pin_words(&process_image_pool, words), 0);
-            if (installed) {
-                if (before.stack_growth_active && before.active_page_count > count) {
-                    atomic_word_fetch_add(&process_image_exec_reap_stack_growth_count, 1);
-                }
-                // process_image_unmap_pages for this root, whose resets
-                // process_image_cleanup_root repeats unconditionally.
-                address_space_release_user_mappings(target);
-                process_image_set_active_page_count_pinned(
-                    process_image_record_pin_words(&process_image_pool, words), 0);
-                process_image_set_stack_growth_active_pinned(
-                    process_image_record_pin_words(&process_image_pool, words), false);
-                process_image_set_stack_lowest_l3_pinned(
-                    process_image_record_pin_words(&process_image_pool, words),
-                    process_stack_top_page());
-                atomic_word_fetch_add(&process_image_exec_reap_count, 1);
-                if (process_image_root_window_is_clear(target)) {
-                    atomic_word_fetch_add(&process_image_exec_reap_clean_count, 1);
-                }
-            }
-        }
+        ProcessImageTargetRootResult::Missing => { return false; }
+        ProcessImageTargetRootResult::Ready(root) => {}
+    }
+    // The record comes from the caller's handle, even outside the run lock.
+    let mut before: ProcessImageRecord = process_image_record_value(
+        process_image_record_pin_words(&process_image_pool, words), true);
+    process_image_set_exec_image_installed_pinned(
+        process_image_record_pin_words(&process_image_pool, words), false);
+    process_image_set_exec_image_page_count_pinned(
+        process_image_record_pin_words(&process_image_pool, words), 0);
+    if (before.exec_image_installed &&
+            before.stack_growth_active && before.active_page_count > before.exec_image_page_count) {
+        atomic_word_fetch_add(&process_image_exec_reap_stack_growth_count, 1);
+    }
+    return before.exec_image_installed;
+}
+
+private fn process_image_teardown_finish(target: AddressSpaceRoot,
+                                          words: ProcessPoolHandleWords) !{unsafe} {
+    process_image_set_active_page_count_pinned(
+        process_image_record_pin_words(&process_image_pool, words), 0);
+    process_image_set_stack_growth_active_pinned(
+        process_image_record_pin_words(&process_image_pool, words), false);
+    process_image_set_stack_lowest_l3_pinned(
+        process_image_record_pin_words(&process_image_pool, words), process_stack_top_page());
+    atomic_word_fetch_add(&process_image_exec_reap_count, 1);
+    if (process_image_root_window_is_clear(target)) {
+        atomic_word_fetch_add(&process_image_exec_reap_clean_count, 1);
     }
 }
 

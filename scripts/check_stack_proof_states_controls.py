@@ -49,12 +49,14 @@ def main() -> int:
             "        cpu: CpuHere) -> ScheduledProcessState[process, ProcessState::Running] borrows(cpu) {"),
         "scheduled_process_start_on must take a ProcessState::Startable")
     failures += case(
-        "reap_remove takes an Exited token again",
+        "reap teardown takes an Exited token again",
         replace_once(
             source,
-            "        state: sink ScheduledProcessState[process, ProcessState::Reapable])\n",
-            "        state: sink ScheduledProcessState[process, ProcessState::Exited])\n"),
-        "scheduled_process_reap_remove must take a ProcessState::Reapable")
+            "        reaping: sink ScheduledProcessState[process, ProcessState::Reapable])\n"
+            "        -> ProcessRunGuard[&scheduled_process_run_lock]\n",
+            "        reaping: sink ScheduledProcessState[process, ProcessState::Exited])\n"
+            "        -> ProcessRunGuard[&scheduled_process_run_lock]\n"),
+        "scheduled_process_reap_teardown must take a ProcessState::Reapable")
     failures += case(
         "a function that is not a mint builds a Startable token",
         source + "\nfn scheduled_process_forge(\n"

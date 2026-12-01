@@ -4902,16 +4902,13 @@ fn scheduled_process_exit(
 // guard, and a reader that holds the lock sees the record either whole or
 // already gone.
 //
-// Every reaper calls the two itself, releasing the run lock between them
-// (#693 step 5): there is no combined form, because one that took the guard
-// let a caller run the teardown under the lock.
-// Root lifetime ends here, before the owner itself is removed. Requiring the
-// same generation's Reapable state excludes a reserved Running root; the
-// destructive effect also rejects a record loan kept across this boundary.
+// Teardown runs without the run lock. The returned guard covers the
+// removal and lets each caller finish its existing locked bookkeeping.
 fn scheduled_process_reap_teardown(
-        owner: borrow ScheduledProcessOwner[process],
-        reaping: borrow ScheduledProcessState[process, ProcessState::Reapable])
-        !{unsafe, record_mutates_ScheduledProcessOwner} {
+        owner: sink ScheduledProcessOwner[process],
+        reaping: sink ScheduledProcessState[process, ProcessState::Reapable])
+        -> ProcessRunGuard[&scheduled_process_run_lock]
+        !{unsafe, invalidates_ProcessHandle, record_mutates_ScheduledProcessOwner} {
     // GitHub issue #488: see scheduled_process_reaped_current_count.
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
@@ -4927,19 +4924,37 @@ fn scheduled_process_reap_teardown(
         scheduled_process_record_owned(owner).saved_sp, 0);
     unified_fd_context_release_words(region_held_address(owner.pool_index),
         scheduled_process_fd_context_handle_owned(owner));
-    address_space_release_reapable_root(owner, reaping);
-    // GitHub issue #392: a root's image record dies with the process, as
-    // the fd context above already does -- so this is the last moment its
-    // installed exec image can be torn down and accounted for, and the
-    // teardown moved here from the parent's return for exactly that
-    // reason. Root 0 is exempt inside the release itself.
-    process_image_exec_teardown(scheduled_process_address_space_root_owned(owner),
-        scheduled_process_image_record_handle_owned(owner));
+    match address_space_release_reapable_root(owner, reaping) {
+        OrdinaryRootTeardown::TablesGone(retired) => {
+            process_image_reap_teardown(retired, scheduled_process_image_record_handle_owned(owner));
+            scheduled_process_reap_release_image_record(owner);
+            let complete = address_space_finish_reapable_root(owner, retired);
+            scheduled_process_reap_measure_stack(owner);
+            let guard = process_run_lock();
+            scheduled_process_reap_remove(guard, owner, complete);
+            return guard;
+        }
+        OrdinaryRootTeardown::Legacy(recovery) => {
+            process_image_exec_teardown(scheduled_process_address_space_root_owned(owner),
+                scheduled_process_image_record_handle_owned(owner));
+            scheduled_process_reap_release_image_record(owner);
+            address_space_finish_legacy_reap(owner, recovery);
+            scheduled_process_reap_measure_stack(owner);
+            let guard = process_run_lock();
+            scheduled_process_reap_remove_legacy(guard, owner, recovery);
+            return guard;
+        }
+    }
+}
+
+private fn scheduled_process_reap_release_image_record(
+        owner: borrow ScheduledProcessOwner[process]) !{unsafe} {
     process_image_record_release_words(region_held_address(owner.pool_index),
         scheduled_process_image_record_handle_owned(owner));
-    // GitHub issue #414: last, because process_image_exec_teardown above
-    // still resolves against this root.
-    address_space_release_reapable_backing(owner, reaping);
+}
+
+private fn scheduled_process_reap_measure_stack(
+        owner: borrow ScheduledProcessOwner[process]) !{unsafe} {
     // Read the watermark before the run is recycled -- see
     // scheduled_process_stack_deepest_reaped.
     let used: usize = kernel_stack_used_bytes(process_slot_of(owner.pool_index));
@@ -4957,13 +4972,28 @@ fn scheduled_process_reap_teardown(
 // first (scheduled_process_record_reset): the reset is written into memory
 // about to be handed back, which costs a few stores. The record annotation
 // checks live loans before any reset, even though the guard itself is borrowed.
-fn scheduled_process_reap_remove(
+private fn scheduled_process_reap_remove(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        owner: sink ScheduledProcessOwner[process],
+        complete: sink OrdinaryReapComplete[process])
+        !{unsafe, invalidates_ProcessHandle, record_mutates_ScheduledProcessOwner} {
+    ordinary_reap_complete_end(complete);
+    scheduled_process_reap_remove_record(guard, owner);
+}
+
+private fn scheduled_process_reap_remove_legacy(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: sink ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Reapable])
-        !{unsafe, invalidates_ProcessHandle,
-           record_mutates_ScheduledProcessOwner} {
+        !{unsafe, invalidates_ProcessHandle, record_mutates_ScheduledProcessOwner} {
     scheduled_process_state_drop(state);
+    scheduled_process_reap_remove_record(guard, owner);
+}
+
+private fn scheduled_process_reap_remove_record(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        owner: sink ScheduledProcessOwner[process])
+        !{unsafe, invalidates_ProcessHandle, record_mutates_ScheduledProcessOwner} {
     scheduled_process_pin_release(guard, owner);
     scheduled_process_record_reset(guard, process_slot_of(owner.pool_index));
     scheduled_process_slot_remove(guard, process_slot_of(owner.pool_index));
@@ -5134,9 +5164,7 @@ fn scheduled_process_probe_cycle(handle: ProcessHandle) -> bool !{unsafe} {
             let (owner, exited) = resources;
             process_run_unlock(guard);
             scheduled_process_probe_second_reaper(handle);
-            scheduled_process_reap_teardown(owner, exited);
-            let remove_guard = process_run_lock();
-            scheduled_process_reap_remove(remove_guard, owner, exited);
+            let remove_guard = scheduled_process_reap_teardown(owner, exited);
             process_run_unlock(remove_guard);
             return true;
         }
@@ -13588,10 +13616,7 @@ fn kernel_process_clone_rollback(current_authority: ProcessCurrent[process, Proc
                 ScheduledProcessExitedTakeResult::Exited(done) => {
                     let (exited_owner, exited_state) = done;
                     process_run_unlock(guard);
-                    scheduled_process_reap_teardown(exited_owner, exited_state);
-                    let remove_guard = process_run_lock();
-                    scheduled_process_reap_remove(
-                        remove_guard, exited_owner, exited_state);
+                    let remove_guard = scheduled_process_reap_teardown(exited_owner, exited_state);
                     process_test_evidence_release_clone();
                     process_run_unlock(remove_guard);
                     parent = kernel_process_current_required();
@@ -14694,10 +14719,7 @@ private fn kernel_process_reap_zombie(parent: ProcessHandle,
             workload_peer_read_reaped(pid);
             // The teardown outside the lock, as before; the removal under
             // it (#482, see scheduled_process_reap_teardown).
-            scheduled_process_reap_teardown(exited_owner, exited_state);
-            let removal_guard = process_run_lock();
-            scheduled_process_reap_remove(removal_guard, exited_owner,
-                                          exited_state);
+            let removal_guard = scheduled_process_reap_teardown(exited_owner, exited_state);
             process_run_unlock(removal_guard);
             parent = process_handle_new(parent_slot, parent_generation);
             // A deferred reap's parent may have been reaped since the child's
