@@ -2,11 +2,12 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "94906f969b8c24965a1cc6682f0cc8eecf889599df5938d4fbf8ef8706d6f82e",
-  "workload": "Compare both production links with 2bc9b0f02 after changing three VM pool growth refusal paths.",
+  "source_sha256": "41bacb6c5e9bfd1c270d4a75909525dabde361f61cb558c04d864ec7d94539d4",
+  "workload": "Compare QEMU and RPi5 production links with 265a06601 after the F_SETFD argument mask and executable-page cache sync boundary.",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/SPACE_REVIEW.md",
+    "kernel/SYSCALLS.md"
   ],
-  "assessment": "Text and read-only data shrink by 224 bytes on QEMU and 232 bytes on RPi5. Initialized data, BSS and usable RAM starts are unchanged.",
-  "next_trigger": "Repeat when VM pool storage or allocation changes, or at the next completed kernel feature or roadmap stage."
+  "assessment": "Linked text and read-only size shrink by 20 bytes on QEMU and 2636 bytes on RPi5, which includes changes to the embedded compressed fixture. Initialized data, BSS and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat on descriptor or executable-page storage changes, or at the next completed kernel feature or roadmap stage."
 }

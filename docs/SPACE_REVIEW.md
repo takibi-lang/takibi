@@ -151,3 +151,9 @@ Deriving the three VM pool growth-refusal addresses from the returned
 regions reduces text and read-only data by 224 bytes on QEMU and 232 bytes
 on RPi5 compared with the 2bc9b0f02 production links. Initialized data, BSS
 and usable RAM starts (0x40230000 and 0x7e8000) remain unchanged.
+
+The F_SETFD flag mask and typed executable-page cache sync boundary were
+measured against the 265a06601 production links. Linked text and read-only
+size decreased by 20 bytes on QEMU and 2636 bytes on RPi5. The RPi5 result
+includes the changed compressed fixture container. Initialized data, BSS
+and usable RAM starts (0x40230000 and 0x7e8000) are the same on both targets.
