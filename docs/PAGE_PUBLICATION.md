@@ -53,6 +53,24 @@ functions. The architecture layer clears a replacement L3 table
 before linking it. That table initialization has a separate boundary
 from the user payload predicate.
 
+## Executable page cache synchronization
+
+After a successful streamed ELF load, the executable segment path
+borrows the live page in `user_code_sync_page` before installing its
+user mapping. Its checked precondition and postcondition require and
+preserve initialization of all 4096 bytes of that same owner. The page
+remains owned by the loader until it is passed to the common map entry.
+
+Both normal kernel builds allow only this adapter to call or take the
+raw `user_code_sync` function as a value from Takibi. The adapter is inlined.
+The linked loader passes the allocator page address and one page of
+length directly to the assembly leaf. The allocator's kernel identity mapping makes that
+physical address a valid cache-maintenance virtual address. The leaf
+uses `dc cvau`, `dsb ish`, `ic ivau`, `dsb ish`, and `isb`.
+The checked byte-initialization contract relies on the assembly leaf
+preserving memory contents. The identity mapping and cache-maintenance
+semantics remain architecture premises.
+
 ## Linked space
 
 Comparison against `8f1dbc934` using `scripts/space_delta.py` and the
