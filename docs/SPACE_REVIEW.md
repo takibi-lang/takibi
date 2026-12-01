@@ -306,3 +306,10 @@ adds 64 bytes of EL0 executable text relative to `9aa56d8b6`. The
 fixture frame and QEMU link sections are unchanged. RPi5 embeds the
 updated compressed fixture and adds 32 read-only bytes. Writable
 storage sizes, BSS placement and usable RAM starts are unchanged.
+
+Using length-bearing byte literals for the retained-log snapshot prefixes
+and summaries removes two raw reads. Relative to `51347be0f`, linked
+executable text grows by 48 bytes on QEMU and 64 bytes on RPi5. The
+snapshot text helper frame grows from 32 to 48 bytes on both targets.
+Read-only data, unwind data, writable storage, BSS and usable RAM starts
+are unchanged.

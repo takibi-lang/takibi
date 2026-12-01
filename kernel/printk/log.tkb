@@ -1876,10 +1876,10 @@ private fn kernel_log_snapshot_push(snapshot: borrow &mut KernelLogSnapshot, val
     }
 }
 
-private fn kernel_log_snapshot_text(snapshot: borrow &mut KernelLogSnapshot, text: *u8) {
-    while (*text != 0) {
-        kernel_log_snapshot_push(snapshot, *text);
-        text = text + 1;
+private fn kernel_log_snapshot_text(snapshot: borrow &mut KernelLogSnapshot,
+                                    text: []const u8) {
+    for byte in text {
+        kernel_log_snapshot_push(snapshot, byte);
     }
 }
 
@@ -2069,7 +2069,7 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
         // core 0's, so its dmesg is unchanged -- and a peer's line is the one
         // that could not previously be told from core 0's at all.
         if (line_cpu != 0) { // core-role: dmesg keeps core 0's lines unprefixed, the pre-#465 format
-            kernel_log_snapshot_text(snapshot, "cpu" as *u8);
+            kernel_log_snapshot_text(snapshot, bs"cpu");
             kernel_log_snapshot_push(snapshot, ((line_cpu % 10) + 48) as u8);
             kernel_log_snapshot_push(snapshot, 32);
         }
@@ -2174,7 +2174,7 @@ private fn kernel_log_snapshot_fill(snapshot: borrow &mut KernelLogSnapshot, flo
     }
     if (floor > begin && floor <= end) { begin = floor; }
     if (begin != 0) {
-        kernel_log_snapshot_text(snapshot, "<4>kernel log: overwritten records=" as *u8);
+        kernel_log_snapshot_text(snapshot, bs"<4>kernel log: overwritten records=");
         kernel_log_snapshot_decimal6(snapshot, begin % 1000000);
         kernel_log_snapshot_push(snapshot, 10);
     }
@@ -2196,20 +2196,20 @@ private fn kernel_log_snapshot_fill(snapshot: borrow &mut KernelLogSnapshot, flo
     }
     let discarded: usize = kernel_log_observe(&kernel_log_discarded);
     if (discarded != 0) {
-        kernel_log_snapshot_text(snapshot, "<4>kernel log: discarded records=" as *u8);
+        kernel_log_snapshot_text(snapshot, bs"<4>kernel log: discarded records=");
         kernel_log_snapshot_decimal6(snapshot, discarded % 1000000);
         let last: usize = kernel_log_observe(&kernel_log_last_discarded);
         if (last != 0) {
-            kernel_log_snapshot_text(snapshot, " last seq=" as *u8);
+            kernel_log_snapshot_text(snapshot, bs" last seq=");
             kernel_log_snapshot_decimal6(snapshot, (last - 1) % 1000000);
         }
         kernel_log_snapshot_push(snapshot, 10);
     }
     if (lost != 0) {
         kernel_log_snapshot_text(snapshot,
-            "<4>kernel log: records in flight or overwritten while read=" as *u8);
+            bs"<4>kernel log: records in flight or overwritten while read=");
         kernel_log_snapshot_decimal6(snapshot, lost % 1000000);
-        kernel_log_snapshot_text(snapshot, " first seq=" as *u8);
+        kernel_log_snapshot_text(snapshot, bs" first seq=");
         kernel_log_snapshot_decimal6(snapshot, first_lost % 1000000);
         kernel_log_snapshot_push(snapshot, 10);
     }

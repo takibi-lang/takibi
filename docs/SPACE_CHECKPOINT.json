@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "502a28041c7457f91cb9624396030693c89cc176e50c4c30901161e95ce9ade1",
-  "workload": "Compare both normal links and the ordinary one-shot signal fixture against 9aa56d8b6 after checking its returned restorer field.",
+  "source_sha256": "06bd3b0bc7f6f62c678f1a43afefaf0df4a702a56a8ed11f88ad9731e1d92f84",
+  "workload": "Compare standard QEMU and RPi5 links and the retained-log snapshot text helper in 51347be0f.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "EL0 text grows by 64 bytes. The fixture frame and QEMU link sections are unchanged. RPi5 read-only data grows by 32 bytes. Writable storage sizes, BSS placement and usable RAM starts are unchanged.",
-  "next_trigger": "Repeat when the fixture changes its stack or mapped extent, or at the next completed milestone."
+  "assessment": "Length-bearing fixed literals remove two raw dereferences. Text grows by 48 QEMU and 64 RPi5 bytes, and the helper frame grows by 16 bytes on both. Read-only data, unwind data, writable regions, BSS placement and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat when snapshot storage, record text construction or mapped extent changes, or at the next completed milestone."
 }
