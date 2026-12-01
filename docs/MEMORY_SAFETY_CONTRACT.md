@@ -436,8 +436,8 @@ four bytes on each target, with data, BSS and usable RAM start fixed.
 
 Ordinary reaping uses the outgoing stack release as a runtime ordering
 boundary. On the successor path, the scheduler commits the successor's
-root before resuming its frame. The generated return code switches the
-physical stack before the stack-switch hook publishes the outgoing
+root before selecting its saved frame or continuation. The return code
+switches the physical stack before the landing publishes the outgoing
 stack as unowned. On the no-successor path the idle-stack hook selects
 the boot root before publishing that release under the run lock. Both
 activations use the architecture's TTBR0 write followed by ISB. The
@@ -448,14 +448,17 @@ The Reapable index itself carries record identity; software loans and
 translation-walk completion depend on the caller and architecture
 boundaries described here. The StackOwnership model requires an
 unowned exited stack before Wait4Reap and models the idle-stack release,
-with no TTBR0 or page-walk state. Both compiled kernels resolve the
-successor activation, idle root selection, stack-handoff and matched
-reap calls. The normal linked images also contain the TTBR0 write
-between DSB ISH and ISB, and the ASIDE1IS invalidation followed by
-DSB ISH and ISB. The idle hook calls root activation before clearing
-the physical stack publication. In the L3 batch, the assigned-ASID
-invalidation sits between the unlink and frame return. The source
-bodies supply the path conditions for this linked evidence. Real
+with no TTBR0 or page-walk state. The reviewed QEMU and RPi5 links at
+`0a5855a88` show DSB ISH, the TTBR0 write, and ISB before the outgoing
+stack becomes unowned on the idle path and the successful successor
+paths. The review covers the shared EL0/EL1 frame restore, ordinary
+and busy-close landings, and the separate reader-drain landing. The
+successor's root diagnostic runs after the release. This evidence
+covers local instruction order. Runtime path reachability, remote
+TTBR0 use, and page-walk completion remain outside its scope. In the
+L3 batch, the normal links show ASIDE1IS followed by DSB ISH and ISB.
+The assigned-ASID invalidation sits between the unlink and frame return.
+The source bodies supply the path conditions for this linked evidence. Real
 kernel compile controls also reject calls to ordinary reap and
 allocation rollback with a live CowMappingLoan, and accept ordinary
 reap after ending the loan. These exercise transitive invalidation in
