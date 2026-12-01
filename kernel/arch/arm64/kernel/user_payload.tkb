@@ -2528,6 +2528,24 @@ fn signal_conformance_probe() !{unsafe} {
     fail_if(src_loc(), svc5(57, read_fd, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(57, write_fd, 0, 0, 0, 0) != 0);
 
+    // A self-sent blocked signal is pending before the temporary mask is used.
+    let alarm_bit: u64 = (1 << (SIGALRM - 1)) as u64;
+    let mut mask: [u64; 1] = { alarm_bit };
+    let mut saved: [u64; 1] = { 0 };
+    fail_if(src_loc(), svc5(135, 0, mask as *u64 as usize,
+                            saved as *u64 as usize, 8, 0) != 0);
+    let me: usize = svc5(172, 0, 0, 0, 0, 0);
+    fail_if(src_loc(), svc5(129, me, SIGALRM, 0, 0, 0) != 0);
+    fail_if(src_loc(), payload_read_u64(record_base, 0) != 3);
+    mask[0] = saved[0] & ~alarm_bit;
+    fail_if(src_loc(), svc5(133, mask as *u64 as usize, 8, 0, 0, 0) != EINTR_RC);
+    fail_if(src_loc(), payload_read_u64(record_base, 0) != 4 ||
+                       payload_read_u64(record_base, 8) != SIGALRM);
+    mask[0] = 0;
+    fail_if(src_loc(), svc5(135, 0, 0, mask as *u64 as usize, 8, 0) != 0 ||
+                       mask[0] != (saved[0] | alarm_bit));
+    fail_if(src_loc(), svc5(135, 2, saved as *u64 as usize, 0, 8, 0) != 0);
+
     let mut action: [u8; 32];
     for index: usize in 0..<32 { action[index] = 0; }
     let action_base: *u8 = action as *u8;

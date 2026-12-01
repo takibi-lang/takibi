@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "27496197aade8f007f08040e61b641ad2f2bff84b2183bf2995be5c8af013a17",
-  "workload": "Compare the two production links against 418b167f3 after carrying the indexed mapping loan and old descriptor to the COW page copy leaf.",
+  "source_sha256": "d6adf1352be00d27edbe4e8132ae530464fafe9105e6d2900123f169282f94d9",
+  "workload": "Compare both normal links and the signal conformance fixture against 1419abc17 after adding the pending-signal suspension case.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both normal link sections and placements, the stack budgets of both changed helpers, and both usable RAM starts are unchanged. The same physical-address mask is now applied in the leaf.",
-  "next_trigger": "Repeat on the next COW storage or allocation change, or at the next completed milestone."
+  "assessment": "EL0 text grows by 352 bytes and the signal probe frame by 16 bytes. QEMU sections are unchanged. RPi5 read-only data grows by 1,584 bytes. Writable symbol sizes, BSS placement and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat when the fixture changes its stack or mapped extent, or at the next completed milestone."
 }

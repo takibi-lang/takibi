@@ -338,3 +338,9 @@ page copy leaf leaves both normal link section sizes and addresses
 unchanged relative to `418b167f3`. The existing address mask moves from
 the caller to the leaf. The COW wrapper and leaf retain their 128- and
 32-byte frames, and both usable RAM starts are unchanged.
+
+Checking temporary signal mask restoration adds 352 bytes of EL0
+executable text and 16 bytes to the signal conformance probe's frame
+relative to `1419abc17`. The QEMU kernel link sections are unchanged.
+The compressed fixture adds 1,584 read-only bytes on RPi5. Writable
+symbol sizes, BSS placement and usable RAM starts are unchanged.
