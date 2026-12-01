@@ -387,7 +387,10 @@ existing generation-specific Reapable phase after physical stack departure.
 Boot resets and unpublished allocation rollback use their existing admission
 boundaries. Eviction invalidates shared translations before returning either
 backing or an empty table to the allocator. A cache hit keeps the same alias
-and edits no descriptor. The stopped virtual reader checks the alias PTEs,
+and edits no descriptor. A fresh stack L3 table enters publication
+through an initialized page owner. See [User page publication](PAGE_PUBLICATION.md)
+for its checked precondition and the architecture ordering.
+The stopped virtual reader checks the alias PTEs,
 while physical inspection retains its managed-RAM boundary.
 
 Matched normal links against 56afa42c8 add 2960 bytes of text and read-only
@@ -548,6 +551,10 @@ existing process or fixture lifetime boundary.
 The lazy mmap population entry also borrows the running process.
 User-range admission, shared mmap, madvise and mprotect resolve the
 root through that entry. The raw-root population helper is private.
+The raw mmap first-touch helper is also file-private and only the
+shared translation-fault handler calls it. Ordinary fault admission
+borrows the running process. The private translation handler also
+serves the explicit-root boot probe.
 The bitmap pin keeps the bitmap record live for the walk. Physical
 table lifetime still relies on exclusive process execution and on the
 scheduler and VM boundaries below. The returned root gives ordinary
@@ -557,6 +564,13 @@ populating the reservation. The linked read and write validation
 functions each call the root lookup once on both targets. Linked text
 grows by 12 bytes on QEMU and shrinks by 4 bytes on RPi5, with the
 same data, BSS and usable RAM start.
+
+The compiled caller policy confines the raw user-window scan to the
+image window check. Only image teardown accounting and the boot HTTPd
+mapping check may call that check. Image teardown itself is limited
+to current-process exec and process reaping through the reaper's owner.
+These checks constrain caller admission. Physical table lifetime still
+depends on each caller's existing VM and scheduler boundary.
 
 The fork walk derives its source from the constructing child's parent
 handle. It validates that handle and resolves the parent root under the

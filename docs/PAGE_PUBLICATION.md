@@ -53,6 +53,18 @@ functions. The architecture layer clears a replacement L3 table
 before linking it. That table initialization has a separate boundary
 from the user payload predicate.
 
+## Guarded process-stack L3 publication
+
+On a cache miss that needs a fresh L3 table, the stack mapper clears
+the full 4096-byte page through its `PageOwner`. The private publication
+entry borrows that same owner and requires the initialized page before
+it writes the seven backed alias entries and links the L3 from L2.
+The low guard entry stays invalid. The mapper completes the broadcast
+TLB invalidation before transferring the table owner and returning the
+new mapping. The initialization check covers fresh-table admission.
+Descriptor ordering and translation visibility rely on the Arm MMU
+operations and the existing stack-cache protocol.
+
 ## Executable page cache synchronization
 
 After a successful streamed ELF load, the executable segment path
