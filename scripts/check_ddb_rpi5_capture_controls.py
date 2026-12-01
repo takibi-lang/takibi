@@ -122,10 +122,11 @@ def main():
                      (0, 1, False, True, 1, "held guard"),
                      (1, 1, False, False, 1000, "was not reached within"),
                      (1, 1, False, False, 0, "inconclusive"))
-            for phase, held, valid, hits, step, expected in cases:
+            for initial_mode, case in ((mode, case) for mode in (0, 1) for case in cases):
+                phase, held, valid, hits, step, expected = case
                 count.note()
                 ready.unlink(missing_ok=True)
-                guest = {"ticks": 0}
+                guest = {"ticks": 0, "physical": initial_mode, "detaches": []}
 
                 class Breakpoint:
                     def __init__(self, spec, internal=False):
@@ -139,6 +140,8 @@ def main():
                         return f'received: "{guest.get("physical", 0)}"\n'
                     if command.startswith("maintenance packet Qqemu.PhyMemMode:"):
                         guest["physical"] = int(command[-1])
+                    if command == "detach":
+                        guest["detaches"].append(guest["physical"])
                     if command == "continue":
                         guest["ticks"] += step
                         if hits:
@@ -169,6 +172,10 @@ def main():
                 if accepted != valid or ready.exists() != valid:
                     raise SystemExit("FAIL console BREAK observer accepted an unheld "
                                      "phase or mutex, or an unreached hold")
+                if (guest["physical"] != initial_mode or
+                        guest["detaches"] != ([initial_mode] if valid else [])):
+                    raise SystemExit("FAIL console BREAK observer did not restore "
+                                     "the initial memory mode before detach or on failure")
                 if expected is not None and expected not in reason:
                     raise SystemExit(f"FAIL console BREAK observer: expected {expected!r}, "
                                      f"got {reason!r}")
@@ -193,7 +200,7 @@ def main():
         count.note()
         if software.shell_resumed(capture) != expected:
             raise SystemExit("FAIL software DDB capture control: prompt or output ordering")
-    report_pass("ddb-rpi5 capture controls", "LF/CRLF pass; missing hold, missing release, timeout-only evidence, unheld mutex or phase, an unreached hold (QUIET) and a stalled guest (inconclusive), echoed commands, invalid stopped-world evidence and a missing, partial, wrongly entered or incomplete hung-core stop (#957) fail",
+    report_pass("ddb-rpi5 capture controls", "LF/CRLF pass; missing hold, missing release, timeout-only evidence, unheld mutex or phase, an unreached hold (QUIET) and a stalled guest (inconclusive), echoed commands, invalid stopped-world evidence and a missing, partial, wrongly entered or incomplete hung-core stop (#957) fail; console observer restores both incoming memory modes before detach or on failure",
                 cases=count.ran)
     return 0
 
