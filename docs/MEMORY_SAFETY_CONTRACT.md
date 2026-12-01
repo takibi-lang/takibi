@@ -727,8 +727,11 @@ A zero capacity skips address access. Otherwise the syscall copies the
 initialized prefix of the fixed `AF_INET` address into a checked span
 of at most the supplied capacity. An address fault can follow a
 successful length store. If the destinations overlap, the address
-copy can overwrite part of the length. The userspace file view checks
-both outputs with zero, short and full capacities.
+copy can overwrite part of the length. For the fixed fd 0 reply, the
+userspace file view checks capacities of 0, 1, 16 and 24 bytes. It
+checks the exact address prefix and a returned length of 16 in each
+case, including the untouched eight-byte tail at capacity 24 and the
+unchanged words on either side of the four-byte length field.
 
 For `wait4`, a supplied status pointer receives one checked four-byte
 status word when a child is delivered. The optional usage result is
