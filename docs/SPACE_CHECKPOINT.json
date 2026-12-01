@@ -1,12 +1,12 @@
 {
   "date": "2026-12-01",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "8034ce3aac4bfa599c9c01477387a16c606de6ce613cb8521c6abcd9c3a257ba",
-  "workload": "Reuse the normal-kernel and EL0 fixture space measurements at 58a5b719a after sharing record-mutation reachability by authority kind.",
+  "decision": "measured",
+  "source_sha256": "25e2587d9a70e7cec40885e7dc261aa3121538f5b5deb12c8e71fc863535ceca",
+  "workload": "Compare both normal kernel links and the existing EL0 fixture against 616984eb1 after guarding the timer result. Both links match the independently measured fixtures compiled before record-mutation sharing.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The QEMU and RPi5 normal main objects and linked ELFs are byte-identical to the same kernel sources using the previous compiler. The QEMU allocation check passes at 936,239,409 OCaml words against the unchanged 946,000,000-word ceiling.",
-  "next_trigger": "Repeat when generated code or a storage workload changes, or at the next completed milestone."
+  "assessment": "EL0 text grows by 128 bytes and the timer probe frame by 32 bytes. QEMU linked section sizes are unchanged. RPi5 read-only data grows by 64 bytes. Writable storage sizes, BSS placement and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat when the fixture changes its stack or mapped extent, or at the next completed milestone."
 }
