@@ -45,17 +45,36 @@ else
     break page_stack_backing_alloc thread $alloc_thread
     continue
     delete
-    # Interrupt the seventh request with the six-page prefix still held.
-    break page_alloc thread $alloc_thread if (int)owner == 5
-    ignore $bpnum 6
-    continue
-    delete
-    takibi-force-variant-return PageAllocResult OutOfMemory
     python
+# The first allocation is in the entry. The last of the tail's six linked
+# calls is the seventh overall. Arm on its return PC, independent of stops
+# at the same callee from other call sites.
+thread = gdb.selected_thread().global_num
+tail_entry = int(gdb.parse_and_eval("&page_stack_backing_alloc_tail"))
+tail_block = gdb.block_for_pc(tail_entry)
+instructions = gdb.selected_frame().architecture().disassemble(tail_block.start, tail_block.end - 1)
+calls = [insn for insn in instructions
+         if insn["asm"].split()[0] == "bl" and insn["asm"].endswith("<page_alloc>")]
+if len(calls) != 6 or any(insn["length"] != 4 for insn in calls):
+    raise gdb.GdbError("stack rollback: expected six direct page allocations in the backing allocator tail")
+return_pc = calls[-1]["addr"] + calls[-1]["length"]
+request = gdb.Breakpoint("page_alloc", internal=True)
+request.thread = thread
+request.condition = "$x30 == %#x" % return_pc
+try:
+    gdb.execute("continue", to_string=True)
+    callee = gdb.selected_frame()
+    caller = callee.older()
+    if (gdb.selected_thread().global_num != thread or callee.name() != "page_alloc"
+            or caller.name() != "page_stack_backing_alloc_tail" or caller.pc() != return_pc):
+        raise gdb.GdbError("stack rollback: did not reach the seventh request from the backing allocator tail")
+finally:
+    request.delete()
+gdb.write("alloc-rollback: seventh stack request at %#x\n" % calls[-1]["addr"])
+gdb.execute("takibi-force-variant-return PageAllocResult OutOfMemory")
 tail = gdb.selected_frame()
 if tail.name() != "page_stack_backing_alloc_tail":
     raise gdb.GdbError("stack rollback: refusal did not return to the backing allocator tail")
-thread = gdb.selected_thread().global_num
 tail_return = gdb.Breakpoint("*%#x" % tail.older().pc(), internal=True)
 free = gdb.Breakpoint("page_free", internal=True)
 tail_return.thread = thread

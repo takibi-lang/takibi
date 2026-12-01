@@ -93,6 +93,8 @@ LLVM_NM = "llvm-nm-19"
 # Subscript keys of a helper's own Python dicts, not a kernel value: the
 # file, then the keys it may use.
 HELPER_KEYS = {
+    # GDB Architecture.disassemble() result rows.
+    "kernel_alloc_rollback.gdb": {"addr", "asm", "length"},
     # takibi-churn's per-sample record, built from WorldStop's words.
     "kernel_churn.gdb": {"acks", "owner_cpu", "asid_next"},
 }
@@ -1087,10 +1089,10 @@ CONTROLS = [
      '"struct IntrusiveSlot$ProcessRecord"', "IntrusiveSlot$ProcessRecord"),
     ("kernel_peer_exit_check.py", 'parse_and_eval("execution_state")',
      'parse_and_eval("execution_states")', "execution_states"),
-    ("kernel_alloc_rollback.gdb", "break page_alloc thread $alloc_thread if (int)owner == 5",
-     "break page_alloc_run thread $alloc_thread if (int)owner == 5", "page_alloc_run"),
-    ("kernel_alloc_rollback.gdb", "if (int)owner == 5",
-     "if (int)owner_tag == 5", "owner_tag"),
+    ("kernel_alloc_rollback.gdb", 'gdb.Breakpoint("page_alloc", internal=True)',
+     'gdb.Breakpoint("page_alloc_run", internal=True)', "page_alloc_run"),
+    ("kernel_alloc_rollback.gdb", 'parse_and_eval("&page_stack_backing_alloc_tail")',
+     'parse_and_eval("&page_stack_backing_tail")', "page_stack_backing_tail"),
     ("kernel_churn.gdb", 'offset("AsidState", "next")',
      'offset("AsidState", "next_asid")', "next_asid"),
     ("kernel_uart_wake_check.py", 'gdb.Breakpoint("timer_irq_handler")',
