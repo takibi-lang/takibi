@@ -100,6 +100,54 @@ def check_stack_retirement_controls():
         assert any(reason in finding for finding in findings), (change, findings)
 
 
+def check_user_l3_retirement_controls():
+    release = "address_space_release_user_mappings"
+    unlink = "mmu_user_l3_remove"
+    invalidate = "mmu_tlb_invalidate_asid"
+    code = [
+        (0x100, "bl 0x500 <mmu_user_l3_physical>", release),
+        (0x104, "nop", release),
+        (0x108, "bl 0x200 <mmu_user_l3_remove>", release),
+        (0x10c, "bl 0x400 <address_space_backing_read>", release),
+        (0x110, "str x3, [sp, #0x10]", release),
+        (0x114, "cbz x3, 0x120 <release+0x20>", release),
+        (0x118, "mov x0, x3", release),
+        (0x11c, "bl 0x300 <mmu_tlb_invalidate_asid>", release),
+        (0x120, "bl 0x600 <page_transferred_release_physical>", release),
+        (0x124, "b.eq 0x120 <release+0x20>", release),
+        (0x128, "b.ne 0x100 <release>", release),
+        (0x12c, "ret", release),
+        (0x200, "bl 0x700 <mmu_table_entry_write>", unlink),
+        (0x204, "dsb ishst", unlink),
+        (0x208, "ret", unlink),
+        (0x300, "tlbi aside1is, x8", invalidate),
+        (0x304, "dsb ish", invalidate),
+        (0x308, "isb", invalidate),
+        (0x30c, "ret", invalidate),
+    ]
+    normal = [(pc, "nop" if pc == 0x10c else
+               "bl 0x400 <address_space_backing_read>" if pc == 0x110 else insn, fn)
+              for pc, insn, fn in code]
+    for positive in (normal, code):
+        CASES.note()
+        assert not checker.check_user_l3_retirement(positive)
+
+    for site, change, reason in (
+            (0x104, "b.eq 0x120 <release+0x20>", "table return bypasses"),
+            (0x104, "bl 0x600 <page_transferred_release_physical>", "table return bypasses"),
+            (0x108, "nop", "missing lookup, unlink"),
+            (0x104, "b 0x10c <release+0xc>", "unreachable lookup, unlink"),
+            (0x104, "b.eq 0x118 <release+0x18>", "branch enters"),
+            (0x114, "cbz x3, 0x124 <release+0x24>", "unsupported ASID guard"),
+            (0x118, "b 0x120 <release+0x20>", "unsupported ASID guard"),
+            (0x204, "nop", "unexpected unlink emission"),
+            (0x304, "nop", "unexpected invalidate emission")):
+        CASES.note()
+        mutated = [(pc, change if pc == site else text, fn) for pc, text, fn in code]
+        findings = checker.check_user_l3_retirement(mutated)
+        assert any(reason in finding for finding in findings), (change, findings)
+
+
 def main():
     accepted = [
         "and x8, x8, #0xfffffffffffffffd",
@@ -401,12 +449,14 @@ def main():
 
     check_stack_cache_dispatch_controls()
     check_stack_retirement_controls()
+    check_user_l3_retirement_controls()
     report_pass(
         "kernel-asm-alignment controls",
         "A-bit clear accepted and set rejected; both physical stack-handoff "
         "paths select the returned frame and call with IRQs masked; a syscall return "
         "reaching the TCP retransmit pass, a cache hit reaching the fresh mapper, "
-        "and a mapped stack release bypassing its broadcast are refused",
+        "a mapped stack release bypassing its broadcast, and an L3 return "
+        "bypassing its ASID guard are refused",
         cases=CASES.ran)
     return 0
 

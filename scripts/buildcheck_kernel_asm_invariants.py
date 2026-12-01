@@ -1384,6 +1384,97 @@ def linked_branch_targets(text):
     return (int(target[1], 16),)
 
 
+def check_user_l3_retirement(insns):
+    """Check the linked ASID gate before bulk L3 table returns."""
+    invalidate = "mmu_tlb_invalidate_asid"
+    unlink = linked_function_body(insns, "mmu_user_l3_remove")
+    writer = set(linked_calls(unlink, "mmu_table_entry_write"))
+    flush = linked_function_body(insns, invalidate)
+    for name, code, effects in (
+            ("unlink", unlink, [*writer, "dsb ishst", "ret"]),
+            ("invalidate", flush, ["tlbi aside1is", "dsb ish", "isb", "ret"])):
+        # llvm-objdump can attribute the final zero alignment word to the leaf.
+        tail = list(code.items())[-2:]
+        if len(tail) == 2 and [text for _, text in tail] == ["ret", "udf #0x0"]:
+            del code[tail[1][0]]
+        actual = [pc if pc in writer and name == "unlink"
+                  else "tlbi aside1is" if text.startswith("tlbi aside1is, ")
+                  else text for pc, text in code.items()
+                  if linked_transfer(text) or text.startswith(("tlbi ", "dsb ", "isb"))]
+        if (actual != effects or not code or list(code.values())[-1] != "ret"
+                or name == "unlink" and len(writer) != 1):
+            return [f"user L3 retirement: unexpected {name} emission"]
+
+    body = linked_function_body(insns, "address_space_release_user_mappings")
+    lookups = set(linked_calls(body, "mmu_user_l3_physical"))
+    backing = set(linked_calls(body, "address_space_backing_read"))
+    returns = set(linked_calls(body, "page_transferred_release_physical"))
+    flushes = set(linked_calls(body, invalidate))
+    unlinks = set(linked_calls(body, "mmu_user_l3_remove"))
+    if not (lookups and unlinks and returns and flushes):
+        return ["user L3 retirement: missing lookup, unlink, invalidate or table return"]
+
+    # The backing snapshot returns its ASID in x3. Debug may spill it once.
+    # Accept a flush only with both paths of the observed ASID check.
+    guarded = {}
+    previous = {}
+    for pc in flushes:
+        test = pc - 8
+        read = test - 4
+        if re.fullmatch(r"str x3, \[sp(?:, #0x[0-9a-f]+)?\]", body.get(read, "")):
+            previous[read] = read - 4
+            read -= 4
+        try:
+            zero = linked_branch_targets(body.get(test, "nop"))
+        except ValueError:
+            zero = ()
+        if (read not in backing or body.get(pc - 4) != "mov x0, x3"
+                or not body.get(test, "").startswith("cbz x3, ")
+                or zero != (pc + 4,)):
+            return ["user L3 retirement: unsupported ASID guard"]
+        previous.update({test: test - 4, pc - 4: test, pc: pc - 4})
+        guarded[test] = pc + 4
+
+    # The lookup starts a branch iteration, so a completed gate from an
+    # earlier batch cannot authorize a new batch. Returns within one batch
+    # leave its completed gate available for the rest of that return loop.
+    pending = [(min(body), False)]
+    visited = set()
+    reached_returns = set()
+    while pending:
+        pc, gated = pending.pop()
+        if (pc, gated) in visited:
+            continue
+        visited.add((pc, gated))
+        text = body.get(pc)
+        if text is None:
+            return ["user L3 retirement: control leaves bulk retirement"]
+        if pc in returns:
+            if not gated:
+                return ["user L3 retirement: table return bypasses the ASID guard"]
+            reached_returns.add(pc)
+        if text == "ret":
+            continue
+        try:
+            targets = linked_branch_targets(text)
+        except ValueError:
+            return ["user L3 retirement: unsupported branch in bulk retirement"]
+        if not text.startswith("b "):
+            targets += (pc + 4,)
+        for dest in targets:
+            if dest in previous and previous[dest] != pc:
+                return ["user L3 retirement: branch enters the ASID guard"]
+            crossed_guard = pc in flushes or guarded.get(pc) == dest
+            next_gated = crossed_guard or (gated and pc not in lookups)
+            pending.append((dest, next_gated))
+    reachable = {pc for pc, _ in visited}
+    if not (lookups | unlinks | flushes) <= reachable:
+        return ["user L3 retirement: unreachable lookup, unlink or invalidate"]
+    if reached_returns != returns:
+        return ["user L3 retirement: unreachable table return"]
+    return []
+
+
 def close_slot_registers(body, entry, sources, expected, stack_slot=None):
     """Follow one known address through register moves and direct call edges."""
     pending = [(entry, frozenset(sources), stack_slot is not None)]
@@ -2172,6 +2263,7 @@ def main():
         + check_tlb_invalidate_all_is_broadcast(insns)
         + check_process_stack_cache_dispatch(insns)
         + check_process_stack_retirement(insns)
+        + check_user_l3_retirement(insns)
         + check_exception_stacks_are_per_core(insns)
         + check_process_stack_handoff_hook(insns)
         + ordinary_context_leaf_controls()
@@ -2197,7 +2289,8 @@ def main():
           "target-selected compare-exchange, mutex_acquire masking "
           "before it takes, the whole-TLB invalidate broadcasting "
           "while MMU activation stays local, mapped stack retirement "
-          "ordering before backing or table return, and every exception entry "
+          "ordering before backing or table return, bulk L3 return behind its ASID guard, "
+          "and every exception entry "
           "switching to a stack of its own core, with every EL0 process "
           "return crossing the physical stack-handoff hook and resetting the GIC priority mask (only the interrupt return reaching the TCP retransmit pass), and no misaligned "
           "q-register store in the MMU-off page allocator, all verified "
