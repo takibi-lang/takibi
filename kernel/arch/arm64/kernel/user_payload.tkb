@@ -1953,10 +1953,11 @@ fn itimer_probe() !{unsafe} {
     let (armed_interval, armed_left) = itimer_probe_get(old[8..<40]);
     fail_if(src_loc(), armed_interval != 0 || armed_left == 0 || armed_left > 500000);
     // A null new value disarms and returns the time that was left.
+    for index: usize in 8..<40 { old[index] = 0xFF; }
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, 0,
                             old_base as usize, 0, 0) != 0);
     let left: usize = itimer_probe_us(old_base, 16);
-    fail_if(src_loc(), left == 0 || left > 500000);
+    fail_if(src_loc(), itimer_probe_us(old_base, 0) != 0 || left == 0 || left > 500000);
     for index: usize in 0..<8 {
         fail_if(src_loc(), old[index] != 0xA5 || old[index + 40] != 0xA5);
     }

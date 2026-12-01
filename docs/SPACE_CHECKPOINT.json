@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "91547dfce8c14407f407d91b7c0f6c07e2aae46a45eb393e34726363e7196017",
-  "workload": "Compare both normal links and the timer fixture against ac78c108e after exercising a null input in the ordinary one-shot disarm.",
+  "source_sha256": "be0129701e8eb0b84fa6628fedb5a6344acb2f2680d5707e1c763f6c27045075",
+  "workload": "Compare both normal links and the timer fixture against ac78c108e after checking the previous timer value on a null-input disarm.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "EL0 text shrinks by 32 bytes. The fixture frame and QEMU link sections are unchanged. RPi5 read-only data shrinks by 16 bytes. Writable storage sizes, BSS placement and usable RAM starts are unchanged.",
+  "assessment": "EL0 text grows by 32 bytes. The fixture frame and QEMU link sections are unchanged. RPi5 read-only data grows by 48 bytes. Writable storage sizes, BSS placement and usable RAM starts are unchanged.",
   "next_trigger": "Repeat when the fixture changes its stack or mapped extent, or at the next completed milestone."
 }
