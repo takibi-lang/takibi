@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "d6adf1352be00d27edbe4e8132ae530464fafe9105e6d2900123f169282f94d9",
-  "workload": "Compare both normal links and the signal conformance fixture against 1419abc17 after adding the pending-signal suspension case.",
+  "source_sha256": "6961ee781eb5f92b2e9d892bae441e27eeaa7da76b6ee6ecbf867503cba3a3b4",
+  "workload": "Compare both normal kernel links against be4d3f61e for the existing root-isolation fixture with a live leaf at ASID-zero bulk retirement.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "EL0 text grows by 352 bytes and the signal probe frame by 16 bytes. QEMU sections are unchanged. RPi5 read-only data grows by 1,584 bytes. Writable symbol sizes, BSS placement and usable RAM starts are unchanged.",
-  "next_trigger": "Repeat when the fixture changes its stack or mapped extent, or at the next completed milestone."
+  "assessment": "QEMU and RPi5 text grow by 224 and 192 bytes, respectively. Read-only data grows by 48 bytes on each target, and the root-isolation wrapper frame grows from 208 to 224 bytes. Other reviewed frames, writable sizes, BSS placement and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat when the retirement batch representation or root-isolation allocation workload changes, or at the next completed milestone."
 }

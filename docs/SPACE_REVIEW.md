@@ -344,3 +344,10 @@ executable text and 16 bytes to the signal conformance probe's frame
 relative to `1419abc17`. The QEMU kernel link sections are unchanged.
 The compressed fixture adds 1,584 read-only bytes on RPi5. Writable
 symbol sizes, BSS placement and usable RAM starts are unchanged.
+
+Exercising bulk release with a mapped leaf on an unactivated root adds
+224 bytes of QEMU text and 192 bytes of RPi5 text relative to
+`be4d3f61e`. Read-only data grows by 48 bytes on each target. The
+root-isolation probe's wrapper frame grows from 208 to 224 bytes, and
+its helper and the bulk retirement routine keep their previous frames.
+Writable sizes, the BSS placement and the usable RAM starts are unchanged.
