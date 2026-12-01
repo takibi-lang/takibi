@@ -1,13 +1,12 @@
 {
-  "date": "2026-11-30",
+  "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "9153e04cdf8227d344f11d378e99909c33737a254455c65b3b7cf41de2c538af",
-  "workload": "Production QEMU and RPi5 links against 82c68db26, with the existing ash close-on-exec fixture and resident L3 accounting.",
+  "source_sha256": "94906f969b8c24965a1cc6682f0cc8eecf889599df5938d4fbf8ef8706d6f82e",
+  "workload": "Compare both production links with 2bc9b0f02 after changing three VM pool growth refusal paths.",
   "evidence": [
-    "docs/SPACE_REVIEW.md",
-    "kernel/SYSCALLS.md"
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text and read-only data grow by 48 bytes on QEMU and 224 bytes on RPi5. Initialized data, BSS and usable RAM starts remain unchanged.",
-  "next_trigger": "Repeat when descriptor storage, allocation or L3 accounting changes, or at the next completed kernel feature or roadmap stage."
+  "assessment": "Text and read-only data shrink by 224 bytes on QEMU and 232 bytes on RPi5. Initialized data, BSS and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat when VM pool storage or allocation changes, or at the next completed kernel feature or roadmap stage."
 }

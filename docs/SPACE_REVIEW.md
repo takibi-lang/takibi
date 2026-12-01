@@ -146,3 +146,8 @@ with the 82c68db26 production links. Text and read-only data grew from
 917828 to 917876 bytes on QEMU and from 4309564 to 4309788 bytes on RPi5.
 The two links retained their initialized data, BSS and usable RAM starts
 (0x40230000 and 0x7e8000).
+
+Deriving the three VM pool growth-refusal addresses from the returned
+regions reduces text and read-only data by 224 bytes on QEMU and 232 bytes
+on RPi5 compared with the 2bc9b0f02 production links. Initialized data, BSS
+and usable RAM starts (0x40230000 and 0x7e8000) remain unchanged.
