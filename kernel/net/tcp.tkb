@@ -1788,9 +1788,9 @@ fn pin_sharing_setup() -> PinSharingSetupResult !{unsafe} {
         PageRunAllocResult::OutOfMemory => { return PinSharingSetupResult::NoMemory; }
         PageRunAllocResult::Allocated(owner) => { owner }
     };
-    let base: usize = page_run_physical_address(run);
-    atomic_word_store(&pin_sharing_page, base);
     let RegionBytes::Assumed(chunk) = page_run_into_region(run) else {};
+    let base: usize = region_bytes_address(chunk);
+    atomic_word_store(&pin_sharing_page, base);
     let guard = pin_sharing_lock();
     match region_pool_grow(guard, chunk) {
         RegionGrow(PinSharingCell)::TooSmall(back) => {
