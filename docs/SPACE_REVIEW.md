@@ -168,3 +168,10 @@ Guarded stack L3 publication and descriptor duplication limit checks add
 The RPi5 link includes the updated compressed fixture. Initialized data
 and BSS stay unchanged on each target, and the usable RAM starts remain
 0x40230000 for QEMU and 0x7e8000 for RPi5.
+
+Private mmap admission, reviewed image teardown callers and duplicate
+descriptor result coverage leave QEMU section sizes unchanged against
+e0d6fc3a2. RPi5 .rodata decreases by 2352 bytes with the updated compressed
+fixture. RPi5 .bss begins one page earlier and ends at the same address.
+Initialized data sizes are unchanged and usable RAM starts remain
+0x40230000 for QEMU and 0x7e8000 for RPi5.

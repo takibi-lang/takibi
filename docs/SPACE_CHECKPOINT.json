@@ -1,12 +1,13 @@
 {
   "date": "2026-12-01",
   "event": "incremental",
-  "decision": "reuse",
+  "decision": "measured",
   "source_sha256": "a6abfb865b61b24f82811566fa3f217e0f906088bdd321d7fec22bf573c8cd71",
-  "workload": "Existing ash close-on-exec fixture with a single offset change and two alias position queries.",
+  "workload": "Compare ordinary QEMU and RPi5 links against e0d6fc3a2 after private mmap admission, reviewed image teardown callers and expanded descriptor duplication coverage.",
   "evidence": [
+    "docs/SPACE_REVIEW.md",
     "kernel/tests/common/ash/ash.expected"
   ],
-  "assessment": "The fixture uses the same file and three descriptor aliases. It observes initial flags and the shared position without changing storage and allocation workloads.",
+  "assessment": "QEMU section sizes stay unchanged. RPi5 .rodata decreases by 2352 bytes with the updated compressed fixture. RPi5 .bss starts one page earlier and ends at the same address. Initialized data sizes and usable RAM starts stay unchanged.",
   "next_trigger": "Repeat when descriptor storage, allocation or offset ownership changes, or at the next completed kernel feature or roadmap stage."
 }
