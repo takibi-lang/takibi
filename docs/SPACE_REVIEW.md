@@ -284,3 +284,10 @@ to `58a5b719a`. QEMU linked sections are unchanged. RPi5 embeds the
 updated compressed fixture and adds 1,056 read-only bytes. Alignment
 moves the RPi5 BSS start one page up and reduces its span by one page.
 The BSS end, writable symbol sizes, and usable RAM starts stay unchanged.
+
+The combined timer and window-size fixtures were linked on both targets
+against the unchanged normal kernels at `30dc0395f`. Each updated EL0
+binary matches the corresponding isolated fixture build. QEMU kernel
+section sizes are unchanged. On RPi5 the compressed fixtures add 1,104
+read-only bytes together. Alignment moves the BSS start up one page
+while its end, stack placement and writable symbol sizes stay fixed.

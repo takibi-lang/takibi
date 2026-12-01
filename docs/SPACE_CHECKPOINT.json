@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "25e2587d9a70e7cec40885e7dc261aa3121538f5b5deb12c8e71fc863535ceca",
-  "workload": "Compare both normal kernel links and the existing EL0 fixture against 616984eb1 after guarding the timer result. Both links match the independently measured fixtures compiled before record-mutation sharing.",
+  "source_sha256": "918246e413f0e96190c89afac91af075bf8a434a4afebb1761861136d23f2b5a",
+  "workload": "Compare both normal kernel links and both guarded EL0 fixtures against 30dc0395f and the individually built fixtures.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "EL0 text grows by 128 bytes and the timer probe frame by 32 bytes. QEMU linked section sizes are unchanged. RPi5 read-only data grows by 64 bytes. Writable storage sizes, BSS placement and usable RAM starts are unchanged.",
+  "assessment": "Both EL0 binaries match their individually built versions. QEMU linked section sizes are unchanged. RPi5 read-only data grows by 1104 bytes. Alignment moves BSS start one page up while its end, stack placement and writable symbol sizes are unchanged.",
   "next_trigger": "Repeat when the fixture changes its stack or mapped extent, or at the next completed milestone."
 }
