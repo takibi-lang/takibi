@@ -4,10 +4,10 @@
  * /bin/cloexec opens /hello.txt and puts three copies of it at fixed
  * numbers. Descriptor 20 comes from F_DUPFD_CLOEXEC and 22 is flagged with
  * F_SETFD, so both must close at execve. Descriptor 21 is a plain F_DUPFD
- * and must survive. It then execs /bin/cloexec-check. fcntl here has no
- * F_GETFD, so the check asks F_SETFD of each number: EBADF means closed,
- * zero means still open. The one line it prints is compared by the ash
- * transcript.
+ * and must survive. Before exec, F_GETFD checks the flags, including the
+ * result of F_SETFD arguments with unused bits. After exec, F_SETFD of
+ * each number checks which descriptors survived. The ash transcript
+ * checks both results.
  *
  * GitHub issue #540 found execve ignoring the flag. The helper that honors
  * it was left without a caller when the kernel-driven exec it lived in was
@@ -23,6 +23,8 @@ const EXECVE_SYSCALL: usize = 221;
 const F_DUPFD: usize = 0;
 const F_GETFD: usize = 1;
 const F_SETFD: usize = 2;
+const FD_CLOEXEC: usize = 1;
+const UNUSED_FD_FLAG: usize = 0x80;
 const F_DUPFD_CLOEXEC: usize = 1030;
 const LINUX_EBADF: usize = 0xFFFFFFFFFFFFFFF7;
 const CLOEXEC_DUPFD: usize = 20;
@@ -44,9 +46,16 @@ fn cloexec_probe() {
     let flagged: usize = svc5(FCNTL_SYSCALL, source, F_DUPFD, SETFD_FD, 0, 0);
     svc5(CLOSE_SYSCALL, source, 0, 0, 0, 0);
     if (cloexec != CLOEXEC_DUPFD || kept != KEPT_DUPFD ||
-        flagged != SETFD_FD ||
-        svc5(FCNTL_SYSCALL, SETFD_FD, F_SETFD, 1, 0, 0) != 0) {
+        flagged != SETFD_FD) {
         cloexec_say(bs"cloexec: could not place descriptors 20-22\n");
+        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    }
+    if (svc5(FCNTL_SYSCALL, source, F_SETFD, UNUSED_FD_FLAG | FD_CLOEXEC, 0, 0) != LINUX_EBADF ||
+        svc5(FCNTL_SYSCALL, flagged, F_SETFD, UNUSED_FD_FLAG | FD_CLOEXEC, 0, 0) != 0 ||
+        svc5(FCNTL_SYSCALL, kept, F_SETFD, FD_CLOEXEC, 0, 0) != 0 ||
+        svc5(FCNTL_SYSCALL, kept, F_GETFD, 0, 0, 0) != FD_CLOEXEC ||
+        svc5(FCNTL_SYSCALL, kept, F_SETFD, UNUSED_FD_FLAG, 0, 0) != 0) {
+        cloexec_say(bs"cloexec: F_SETFD did not mask unused flag bits\n");
         svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     if (svc5(FCNTL_SYSCALL, source, F_GETFD, 0, 0, 0) != LINUX_EBADF ||

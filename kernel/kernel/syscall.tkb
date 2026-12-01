@@ -10079,9 +10079,9 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
         }
         if (command == LINUX_F_SETFD) {
-            if (x2 != 0 && x2 != 1) { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority); }
+            // F_SETFD only consumes the FD_CLOEXEC bit.
             match unified_fd_set_close_on_exec(
-                    kernel_syscall_process_key(), fd, x2 != 0) {
+                    kernel_syscall_process_key(), fd, (x2 & 1) != 0) {
                 UnifiedFdResult::Invalid => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority); }
                 UnifiedFdResult::Ok => {}
             }
