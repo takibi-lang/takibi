@@ -604,8 +604,43 @@ def self_test():
     assert len(errors) == 1 and errors[0].startswith(destination + ":"), errors
     errors = row_differences("cat_copy", expected, expected, failure, success)
     assert len(errors) == 1 and errors[0].startswith("log:"), errors
-    report_pass("ext2-eq self-test", "parser, generator, log and row diff",
-                cases=16)
+    # Exercise the actual listing parser and snapshot normalization. Only
+    # the directory listing order or membership differs across these inputs.
+    from unittest.mock import patch
+
+    def directory_snapshot(names):
+        entries = {
+            "/": "/12/040755/0/0/eq//",
+            "/eq": "/13/040755/0/0/order//",
+            "/eq/order": "\n".join(
+                f"/{inode}/100644/0/0/{name}/1/"
+                for inode, name in names),
+        }
+
+        def listing_output(_image, commands):
+            sections = []
+            for cmd in commands:
+                directory = cmd.removeprefix('ls -p "').removesuffix('"')
+                sections.append(f"debugfs: {cmd}\n{entries[directory]}")
+            return "\n".join(sections), ""
+
+        with patch.multiple(
+                sys.modules[__name__], debugfs=listing_output,
+                inode_facts=lambda _image, inodes: {i: (1, 2) for i in inodes},
+                contents=lambda _image, paths: {path: b"x" for path in paths},
+                counts=lambda _image: None):
+            return snapshot("unused")[0]
+
+    ordered = directory_snapshot([(14, "a"), (15, "b")])
+    reordered = directory_snapshot([(15, "b"), (14, "a")])
+    assert row_differences("order", ordered, reordered, {}, {}) == []
+    missing = directory_snapshot([(14, "a")])
+    errors = row_differences("order", ordered, missing, {}, {})
+    assert [error.split(": ", 1)[0] for error in errors] == [
+        "/eq/order", "/eq/order/b"], errors
+
+    report_pass("ext2-eq self-test", "parser, generator, log, row diff and directory replay",
+                cases=18)
 
 
 def main(argv):
