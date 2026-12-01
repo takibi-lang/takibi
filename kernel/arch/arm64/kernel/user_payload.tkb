@@ -1910,32 +1910,39 @@ fn itimer_probe_wait(seconds: usize) -> usize !{unsafe} {
 
 fn itimer_probe() !{unsafe} {
     let mut value: [u8; 32];
-    let mut old: [u8; 32];
+    let mut old: [u8; 48];
+    for index: usize in 0..<48 { old[index] = 0xA5; }
     // Nothing armed.
-    let (idle_interval, idle_left) = itimer_probe_get(old as []u8);
-    let old_base: *u8 = old as *u8;
+    let (idle_interval, idle_left) = itimer_probe_get(old[8..<40]);
+    let old_base: *u8 = old[8..<40] as *u8;
     fail_if(src_loc(), idle_interval != 0 || idle_left != 0);
+    for index: usize in 0..<8 {
+        fail_if(src_loc(), old[index] != 0xA5 || old[index + 40] != 0xA5);
+    }
     // A one-shot 500 ms timer: the old value is zero, and getitimer reports
     // no interval and at most 500 ms left.
     itimer_probe_store(value as []u8, 0, 500000);
     let value_base: *u8 = value as *u8;
-    for index: usize in 0..<32 { old[index] = 0xFF; }
+    for index: usize in 8..<40 { old[index] = 0xFF; }
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, ptr_of(value_base, 0),
-                            ptr_of(old_base, 0), 0, 0) != 0);
+                            old_base as usize, 0, 0) != 0);
     fail_if(src_loc(), itimer_probe_us(old_base, 0) != 0 || itimer_probe_us(old_base, 16) != 0);
-    let (armed_interval, armed_left) = itimer_probe_get(old as []u8);
+    let (armed_interval, armed_left) = itimer_probe_get(old[8..<40]);
     fail_if(src_loc(), armed_interval != 0 || armed_left == 0 || armed_left > 500000);
     // Disarming answers the time that was left.
     itimer_probe_store(value as []u8, 0, 0);
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, ptr_of(value_base, 0),
-                            ptr_of(old_base, 0), 0, 0) != 0);
+                            old_base as usize, 0, 0) != 0);
     let left: usize = itimer_probe_us(old_base, 16);
     fail_if(src_loc(), left == 0 || left > 500000);
-    let (off_interval, off_left) = itimer_probe_get(old as []u8);
+    for index: usize in 0..<8 {
+        fail_if(src_loc(), old[index] != 0xA5 || old[index + 40] != 0xA5);
+    }
+    let (off_interval, off_left) = itimer_probe_get(old[8..<40]);
     fail_if(src_loc(), off_interval != 0 || off_left != 0);
     // An unknown `which` and a tv_usec of a whole second are EINVAL.
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, 3, ptr_of(value_base, 0), 0, 0, 0) != EINVAL_RC);
-    fail_if(src_loc(), svc5(GETITIMER_SYSCALL, 3, ptr_of(old_base, 0), 0, 0, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(GETITIMER_SYSCALL, 3, old_base as usize, 0, 0, 0) != EINVAL_RC);
     itimer_probe_store(value as []u8, 0, 0);
     payload_write_u64(value_base, 24, 1000000);
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, ptr_of(value_base, 0), 0, 0, 0) != EINVAL_RC);
@@ -1948,7 +1955,7 @@ fn itimer_probe() !{unsafe} {
     itimer_probe_store(value as []u8, 0, 20000);
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, ptr_of(value_base, 0), 0, 0, 0) != 0);
     fail_if(src_loc(), itimer_probe_wait(2) != SIGALRM);
-    let (fired_interval, fired_left) = itimer_probe_get(old as []u8);
+    let (fired_interval, fired_left) = itimer_probe_get(old[8..<40]);
     fail_if(src_loc(), fired_interval != 0 || fired_left != 0);
     // A 10 ms interval timer fires again and again, and keeps its interval.
     itimer_probe_store(value as []u8, 10000, 10000);
@@ -1956,7 +1963,7 @@ fn itimer_probe() !{unsafe} {
     for round: usize in 0..<3 { fail_if(src_loc(), itimer_probe_wait(2) != SIGALRM); }
     itimer_probe_store(value as []u8, 0, 0);
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, ptr_of(value_base, 0),
-                            ptr_of(old_base, 0), 0, 0) != 0);
+                            old_base as usize, 0, 0) != 0);
     fail_if(src_loc(), itimer_probe_us(old_base, 0) != 10000);
     // An expiry before the disarm may still be pending; take it.
     let drained: usize = itimer_probe_wait(0);
@@ -1991,7 +1998,7 @@ fn itimer_probe() !{unsafe} {
     // The parent's own timer survived the fork; disarm it.
     itimer_probe_store(value as []u8, 0, 0);
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, ptr_of(value_base, 0),
-                            ptr_of(old_base, 0), 0, 0) != 0);
+                            old_base as usize, 0, 0) != 0);
     fail_if(src_loc(), itimer_probe_us(old_base, 16) == 0);
     let message: []const u8 =
         bs"userspace itimer: ITIMER_REAL one-shot and interval SIGALRM, getitimer and old value, bad which and usec EINVAL, fork child unarmed, default SIGALRM ends a sleeper ok\n";

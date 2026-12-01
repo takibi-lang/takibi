@@ -792,7 +792,9 @@ The shared `getitimer` and `setitimer` output helper checks a
 32-byte span and writes four eight-byte interval and remaining-time
 fields. A write fault can leave earlier fields visible. The ordinary
 timer fixture checks `getitimer` and the previous timer value returned
-by `setitimer`; it does not compare adjacent bytes.
+by `setitimer`. It checks eight untouched bytes on either side of the
+32-byte result when reading an idle timer and when disarming a timer
+with a previous-value output.
 
 The kernel-only EL0 fixture checks successful scalar ABI output in the
 existing userspace view. For statfs, both the ext2 root and procfs overwrite
