@@ -833,12 +833,12 @@ fn tcp_frame_take() -> (Place(exists p: addr. exists k: usize. RegionSlot(NetFra
                                             PageOwnerTag::PoolChunk) {
                     PageRunAllocResult::OutOfMemory => { attempts = 2; }
                     PageRunAllocResult::Allocated(run_owner) => {
-                        let base: usize = page_run_physical_address(run_owner);
                         let RegionBytes::Assumed(chunk) =
                             page_run_into_region(run_owner) else {};
                         match region_pool_grow(guard, chunk) {
                             RegionGrow(NetFrame)::Grown => {}
                             RegionGrow(NetFrame)::TooSmall(back) => {
+                                let base: usize = region_bytes_address(back);
                                 region_release(back);
                                 page_run_transferred_release_physical(
                                     base, TCP_FRAME_CHUNK_PAGES);
@@ -2372,12 +2372,12 @@ fn tcp_retx_take() -> Place(exists p: addr. exists k: usize. RegionSlot(RetxEntr
                                             PageOwnerTag::PoolChunk) {
                     PageRunAllocResult::OutOfMemory => { attempts = 2; }
                     PageRunAllocResult::Allocated(run_owner) => {
-                        let base: usize = page_run_physical_address(run_owner);
                         let RegionBytes::Assumed(chunk) =
                             page_run_into_region(run_owner) else {};
                         match region_pool_grow(guard, chunk) {
                             RegionGrow(RetxEntry)::Grown => {}
                             RegionGrow(RetxEntry)::TooSmall(back) => {
+                                let base: usize = region_bytes_address(back);
                                 region_release(back);
                                 page_run_transferred_release_physical(
                                     base, TCP_RETX_CHUNK_PAGES);
