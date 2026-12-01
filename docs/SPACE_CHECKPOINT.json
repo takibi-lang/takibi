@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "918246e413f0e96190c89afac91af075bf8a434a4afebb1761861136d23f2b5a",
-  "workload": "Compare both normal kernel links and both guarded EL0 fixtures against 30dc0395f and the individually built fixtures.",
+  "source_sha256": "01779aaf32fbda74a2c226be6e8902396d9338fa974d07e24bc327883f168629",
+  "workload": "Compare the existing EL0 alternate-stack probe and both normal kernel links against eebc3c901.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both EL0 binaries match their individually built versions. QEMU linked section sizes are unchanged. RPi5 read-only data grows by 1104 bytes. Alignment moves BSS start one page up while its end, stack placement and writable symbol sizes are unchanged.",
-  "next_trigger": "Repeat when the fixture changes its stack or mapped extent, or at the next completed milestone."
+  "assessment": "The guarded Takibi-only query adds 384 EL0 executable bytes and one 80-byte helper frame. The shared frame and mapped end are unchanged. QEMU kernel ELF is identical; the RPi5 embedded fixture adds 256 read-only bytes. Writable storage sizes, BSS placement and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat when the output fixture changes its stack or mapped extent, or when the milestone completes."
 }

@@ -768,12 +768,13 @@ and input behavior without inspecting every raw output byte.
 For a requested old-stack result, `sigaltstack` clears its checked
 24-byte destination and writes the stack address at offset 0, the
 32-bit flags at 8, and the stack size at 16. On success, offsets 12
-through 15 are therefore zero. The shared query fixture compares the
-three defined fields and masks off those four padding bytes, so the
-padding conclusion comes from the store sequence. The separate
-alternate-stack signal-frame check covers `uc_stack` padding in the
-delivered frame. A failed old-stack write can follow a successful
-installation of the new stack.
+through 15 are therefore zero. The Linux-compatible query fixture
+compares the three defined fields. The Takibi installed-stack query
+also checks the four padding bytes against zero in a prefilled
+24-byte result between two eight-byte sentinels. The alternate-stack
+signal-frame check separately covers `uc_stack` padding in the delivered
+frame. A failed old-stack write can follow a successful installation
+of the new stack.
 
 The old `rt_sigaction` result is a checked 32-byte span, cleared
 before four scalar stores of handler, flags, restorer and mask. The

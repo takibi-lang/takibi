@@ -291,3 +291,12 @@ binary matches the corresponding isolated fixture build. QEMU kernel
 section sizes are unchanged. On RPi5 the compressed fixtures add 1,104
 read-only bytes together. Alignment moves the BSS start up one page
 while its end, stack placement and writable symbol sizes stay fixed.
+
+Checking the padding and the bytes beside the installed sigaltstack
+query adds 384 bytes of linked EL0 executable text relative to
+`eebc3c901`. The shared probe's frame is unchanged. Its Takibi-only
+helper adds an 80-byte frame at that query, with the same syscall count
+and mapped payload end. The QEMU kernel ELF is byte-identical and its
+external test image carries the updated payload. The compressed RPi5
+test image adds 256 read-only bytes. Both kernel writable storage sizes,
+BSS placement and usable RAM starts are unchanged.
