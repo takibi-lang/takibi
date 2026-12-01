@@ -245,3 +245,10 @@ Checking that F_DUPFD skips an occupied minimum leaves both normal
 kernel links' section sizes and addresses unchanged relative to
 `3cc00c7fb`. Writable symbol sizes and usable RAM starts are unchanged.
 The cloexec fixture uses the existing three duplicates.
+
+The pin-sharing fixture derives its one-page chunk base from the byte
+region before passing it to the pool. Relative to `a8337bf8e`, executable
+text decreases by 32 bytes on QEMU and 64 bytes on RPi5. The fixture's
+1632-byte local frame, read-only data, unwind information, writable
+storage and usable RAM starts are unchanged. The fixture still uses one
+4096-byte pool chunk and the same slot layout.

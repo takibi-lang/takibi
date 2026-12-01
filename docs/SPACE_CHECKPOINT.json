@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "52fd22b86d0c1d2276036df79591c96d672c8fbd21cbc659783079df819346ba",
-  "workload": "Compare both normal kernel links with 3cc00c7fb after changing the occupied minimum in the existing cloexec probe.",
+  "source_sha256": "05ed07dc4696eabd985569689c5684442a560e73c895a16d7f8e47728b75e9d7",
+  "workload": "Compare both normal production links with a8337bf8e after deriving the pin-sharing fixture chunk base from its byte region.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "All linked section sizes and addresses, writable symbol sizes, and usable RAM starts are unchanged. The fixture still creates three duplicates.",
-  "next_trigger": "Repeat when the fixture changes its descriptor allocation workload, or at the next completed feature or milestone."
+  "assessment": "Executable text shrinks by 32 bytes on QEMU and 64 bytes on RPi5. The 1632-byte setup frame, read-only and writable sections, unwind information and usable RAM starts are unchanged. The one-page layout is unchanged.",
+  "next_trigger": "Repeat when the pin-sharing fixture allocation geometry changes, or at the next completed feature or milestone."
 }
