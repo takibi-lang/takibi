@@ -15,12 +15,13 @@ re-audit are in [the scoped inventory](docs/MEMORY_SAFETY_CONTRACT.md). It
 separates language-subset obligations from maintained-kernel build evidence;
 unresolved obligations there are not additional trusted exemptions.
 
-## Five outcomes
+## Six outcomes
 
 | Outcome | Meaning |
 | --- | --- |
 | Static rejection | Parsing, typing, ownership, effect, exhaustiveness, or an enabled build policy rejects the program. No executable is produced. |
 | Generated runtime check | The compiler accepts the program but emits a check whose failure calls `llvm.trap`. This is development-time containment, not the finished form of kernel code. |
+| Explicit invariant stop | A kernel stop contains a detected failure of a trusted premise and provides diagnostic evidence. Its assurance is limited to containment and diagnosis. The [stop-site inventory](scripts/invariant_stop_sites.tsv) records the classified call sites and their counts, which the build checks. |
 | Bounded model check | A TLA+ model under `kernel/models/` checks a protocol's design over a bounded state space (`make modelcheck`). A pass is evidence for the design within those bounds, not a proof. It says something about the code only through a stated tie. Every model maps each action to the functions it abstracts, and a review stamp fails the build when those functions change. `StackOwnership.tla` is also replayed against a window of real runs on every kernel lane. `kernel/models/README.md` states each model's tie and how narrow a pass is. |
 | Explicit trusted boundary | An `unsafe` block, raw pointer, MMIO operation, DMA/cache operation, extern declaration, ABI bridge, or assembly file relies on a locally reviewed assumption the checker cannot establish. |
 | Outside the language model | Toolchain correctness, hardware behavior, concurrency protocols with no model, resource exhaustion, and other facts described below are not proved by Takibi. |
