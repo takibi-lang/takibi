@@ -2,12 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "ae3ba182561b5f7ff3a821305fc30c73b09d144e9d0f45bfa37d56a67f54241b",
-  "workload": "Reuse the guarded stack and descriptor-limit space review at e0d6fc3a2 after narrowing mmap fault-walk source visibility.",
+  "source_sha256": "a6abfb865b61b24f82811566fa3f217e0f906088bdd321d7fec22bf573c8cd71",
+  "workload": "Existing ash close-on-exec fixture with a single offset change and two alias position queries.",
   "evidence": [
-    "docs/SPACE_REVIEW.md",
-    "kernel/SYSCALLS.md"
+    "kernel/tests/common/ash/ash.expected"
   ],
-  "assessment": "The QEMU and RPi5 production ELFs are byte-identical to e0d6fc3a2, and the source change only changes Takibi visibility. The allocation and retained storage workload is unchanged.",
-  "next_trigger": "Repeat on stack backing, page-table allocation, or descriptor storage changes, or at the next completed kernel feature or roadmap stage."
+  "assessment": "The fixture uses the same file and three descriptor aliases. It observes initial flags and the shared position without changing storage and allocation workloads.",
+  "next_trigger": "Repeat when descriptor storage, allocation or offset ownership changes, or at the next completed kernel feature or roadmap stage."
 }

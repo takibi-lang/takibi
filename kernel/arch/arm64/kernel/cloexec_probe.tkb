@@ -4,7 +4,8 @@
  * /bin/cloexec opens /hello.txt and puts three copies of it at fixed
  * numbers. Descriptor 20 comes from F_DUPFD_CLOEXEC and 22 is flagged with
  * F_SETFD, so both must close at execve. Descriptor 21 is a plain F_DUPFD
- * and must survive. Before exec, F_GETFD checks the flags, including the
+ * and must survive. The duplicates share a file offset. Before exec,
+ * F_GETFD checks the flags on both duplicates of a flagged source and the
  * result of F_SETFD arguments with unused bits. After exec, F_SETFD of
  * each number checks which descriptors survived. The ash transcript
  * checks both results.
@@ -15,6 +16,9 @@
  */
 
 const FCNTL_SYSCALL: usize = 25;
+const LSEEK_SYSCALL: usize = 62;
+const SEEK_SET: usize = 0;
+const SEEK_CUR: usize = 1;
 const CLOSE_SYSCALL: usize = 57;
 const OPENAT_SYSCALL: usize = 56;
 const WRITE_SYSCALL: usize = 64;
@@ -43,16 +47,33 @@ private fn cloexec_say(line: borrow []const u8) !{unsafe} {
 fn cloexec_probe() {
     let source: usize = svc5(OPENAT_SYSCALL, 0, "/hello.txt" as *u8 as usize,
                              0, 0, 0);
+    if (svc5(FCNTL_SYSCALL, source, F_SETFD, FD_CLOEXEC, 0, 0) != 0) {
+        cloexec_say(bs"cloexec: could not flag the source descriptor\n");
+        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    }
     let cloexec: usize = svc5(FCNTL_SYSCALL, source, F_DUPFD_CLOEXEC,
                               CLOEXEC_DUPFD, 0, 0);
     let kept: usize = svc5(FCNTL_SYSCALL, source, F_DUPFD, KEPT_DUPFD, 0, 0);
     let flagged: usize = svc5(FCNTL_SYSCALL, source, F_DUPFD, SETFD_FD, 0, 0);
-    svc5(CLOSE_SYSCALL, source, 0, 0, 0, 0);
     if (cloexec != CLOEXEC_DUPFD || kept != KEPT_DUPFD ||
         flagged != SETFD_FD) {
         cloexec_say(bs"cloexec: could not place descriptors 20-22\n");
         svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
+    if (svc5(FCNTL_SYSCALL, source, F_GETFD, 0, 0, 0) != FD_CLOEXEC ||
+        svc5(FCNTL_SYSCALL, cloexec, F_GETFD, 0, 0, 0) != FD_CLOEXEC ||
+        svc5(FCNTL_SYSCALL, kept, F_GETFD, 0, 0, 0) != 0) {
+        cloexec_say(bs"cloexec: duplicate has the wrong initial descriptor flag\n");
+        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    }
+    if (svc5(LSEEK_SYSCALL, kept, 1, SEEK_SET, 0, 0) != 1 ||
+        svc5(LSEEK_SYSCALL, cloexec, 0, SEEK_CUR, 0, 0) != 1 ||
+        svc5(LSEEK_SYSCALL, source, 0, SEEK_CUR, 0, 0) != 1) {
+        cloexec_say(bs"cloexec: duplicate did not share the original file offset\n");
+        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    }
+    cloexec_say(bs"cloexec: both fcntl duplicates share the original file offset\n");
+    svc5(CLOSE_SYSCALL, source, 0, 0, 0, 0);
     if (svc5(FCNTL_SYSCALL, source, F_SETFD, UNUSED_FD_FLAG | FD_CLOEXEC, 0, 0) != LINUX_EBADF ||
         svc5(FCNTL_SYSCALL, flagged, F_SETFD, UNUSED_FD_FLAG | FD_CLOEXEC, 0, 0) != 0 ||
         svc5(FCNTL_SYSCALL, kept, F_SETFD, FD_CLOEXEC, 0, 0) != 0 ||
