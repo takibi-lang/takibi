@@ -1193,6 +1193,32 @@ private inline fn ext2_inode_size_with(slot: borrow Ext2Slot[0], mount: Ext2Moun
     }
 }
 
+must_use variant Ext2RegularFileStat { Invalid; Found((usize, usize)); }
+
+fn ext2_regular_file_stat(mount: Ext2Mount, inode_number: usize)
+        -> Ext2RegularFileStat {
+    let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let result: Ext2RegularFileStat = ext2_regular_file_stat_with(slot, mount, inode_number);
+    ext2_slot_release(slot);
+    return result;
+}
+
+private fn ext2_regular_file_stat_with(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+        inode_number: usize) -> Ext2RegularFileStat {
+    match ext2_read_inode(slot, mount, inode_number) {
+        Ext2InodeResult::Invalid => { return Ext2RegularFileStat::Invalid; }
+        Ext2InodeResult::Inode(inode) => {
+            if ((inode.mode & 0xF000) != 0x8000) {
+                return Ext2RegularFileStat::Invalid;
+            }
+            // The slot still holds the inode table block read above.
+            let mut inode_bytes: Ext2Bytes = ext2_at(ext2_metadata(), inode.table_offset);
+            let sectors: usize = ext2_u32(slot, inode_bytes, 28) as usize;
+            return Ext2RegularFileStat::Found((inode.size, sectors));
+        }
+    }
+}
+
 fn ext2_regular_file_allocated_sectors(mount: Ext2Mount,
                                        inode_number: usize)
         -> Ext2CountResult {

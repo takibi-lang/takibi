@@ -2056,13 +2056,18 @@ fn pipe_wrap_kernel_probe() !{unsafe} {
 }
 
 // Keep eight canary bytes on either side of the 128-byte AArch64 stat.
-private fn payload_stat_check_extent(path: usize, expected_mode: usize) !{unsafe} {
+private fn payload_stat_check_extent(path: usize, expected_mode: usize,
+        expected_size: usize, expected_sectors: usize) !{unsafe} {
     let mut bytes: [u8; 144];
     for index: usize in 0..<144 { bytes[index] = 0xAD; }
     let output = bytes[8..<136];
     payload_stat(src_loc(), path, output);
     let base: *u8 = bytes as *u8;
     fail_if(src_loc(), (payload_read_u64(base, 24) & 0xFFFFFFFF) != expected_mode);
+    if ((expected_mode & 0xF000) == 0x8000) {
+        fail_if(src_loc(), payload_read_u64(base, 56) != expected_size);
+        fail_if(src_loc(), payload_read_u64(base, 72) != expected_sectors);
+    }
     for index: usize in 0..<8 {
         fail_if(src_loc(), bytes[index] != 0xAD || bytes[136 + index] != 0xAD);
     }
@@ -2104,9 +2109,10 @@ fn statfs_umask_kernel_probe() !{unsafe} {
     fail_if(src_loc(), file >= 64);
     fail_if(src_loc(), svc5(57, file, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(34, 0xFFFFFFFFFFFFFF9C, "/umask-dir" as *u8 as usize, 0x1FF, 0, 0) != 0);
-    payload_stat_check_extent("/umask-file" as *u8 as usize, 0x8180);
-    payload_stat_check_extent("/umask-dir" as *u8 as usize, 0x41C0);
-    payload_stat_check_extent("/proc" as *u8 as usize, 0x416D);
+    payload_stat_check_extent("/umask-file" as *u8 as usize, 0x8180, 0, 0);
+    payload_stat_check_extent("/read_indirect.txt" as *u8 as usize, 0x81A4, 13312, 28);
+    payload_stat_check_extent("/umask-dir" as *u8 as usize, 0x41C0, 0, 0);
+    payload_stat_check_extent("/proc" as *u8 as usize, 0x416D, 0, 0);
     fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, "/umask-file" as *u8 as usize, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, "/umask-dir" as *u8 as usize, 0x200, 0, 0) != 0);
     fail_if(src_loc(), svc5(UMASK_SYSCALL, 0x12, 0, 0, 0, 0) != 0x3F);

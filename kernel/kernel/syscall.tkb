@@ -8647,12 +8647,14 @@ private fn syscall_newfstatat_with(slot: borrow SyscallSlot[0],
                     // create's mode and umask decide; it read 0644 always.
                     written = user_write_join(written, user_write_u32(current_authority, range, 16, inode_mode as u32));
                     written = user_write_join(written, user_write_u32(current_authority, range, 20, 1));
-                    written = user_write_join(written, user_write_u64(current_authority, range, 48,
-                                   ext2_inode_size(
-                                       mount,
-                                       inode_number) as u64));
+                    let metadata: (usize, usize) = match ext2_regular_file_stat(mount, inode_number) {
+                        Ext2RegularFileStat::Invalid => { (0, 2) }
+                        Ext2RegularFileStat::Found(fields) => { fields }
+                    };
+                    let (size, sectors) = metadata;
+                    written = user_write_join(written, user_write_u64(current_authority, range, 48, size as u64));
                     written = user_write_join(written, user_write_u32(current_authority, range, 56, 1024));
-                    written = user_write_join(written, user_write_u64(current_authority, range, 64, 2));
+                    written = user_write_join(written, user_write_u64(current_authority, range, 64, sectors as u64));
                     match written {
                         UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
                         UserWriteResult::Written => { return SyscallAction::Resume(0); }
