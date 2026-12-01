@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "755371dddda440409aa241eaef879edbc9ba30ea111b7ec3da86208db40594de",
-  "workload": "Compare both normal production links with 61b43966e after deriving TCP frame and retransmit pool refusal addresses from their returned regions.",
+  "source_sha256": "9160e2171dac46401e0c2ad704bfb64d6cd1fc18c479583f261569ddae025e3f",
+  "workload": "Compare both normal production links with 0a5855a88 after deriving the two contention fixture refusal addresses from returned regions.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Executable text shrinks by 112 bytes on QEMU and 96 bytes on RPi5. Unwind information shrinks by 24 bytes on both. Read-only and writable storage sizes and usable RAM starts are unchanged.",
-  "next_trigger": "Repeat when TCP frame or retransmit pool geometry or allocation changes, or at the next completed feature or milestone."
+  "assessment": "Executable text shrinks by 80 bytes on QEMU and 64 bytes on RPi5. Unwind information shrinks by eight bytes on both. Read-only and writable storage sizes and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat when the contention fixture allocation geometry changes, or at the next completed feature or milestone."
 }

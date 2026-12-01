@@ -194,3 +194,9 @@ bytes on RPi5 relative to `61b43966e`. Unwind information shrinks by 24
 bytes on both targets. Read-only and writable storage sizes and usable RAM
 starts are unchanged. A two-page chunk still admits five records in either
 pool.
+
+Deriving refused contention and pool-walk fixture chunk addresses from
+the returned regions reduces executable text by 80 bytes on QEMU and 64
+bytes on RPi5 relative to `0a5855a88`. Unwind information shrinks by eight
+bytes on both. Read-only and writable storage sizes, usable RAM starts
+and both one-page fixture chunk sizes are unchanged.
