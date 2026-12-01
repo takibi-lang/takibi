@@ -718,6 +718,85 @@ def check_tlb_invalidate_all_is_broadcast(insns):
     return failures
 
 
+def check_process_stack_cache_dispatch(insns):
+    """Check direct calls up to root admission; cycles do not prove progress."""
+    name = "scheduled_process_alloc_finish"
+    body = linked_function_body(insns, name)
+    take = linked_calls(body, "scheduled_process_take_spare_stack_run")
+    joins = linked_calls(body, "address_space_ensure_root")
+    unknown = ["process stack cache: unrecognized spare result dispatch"]
+    if len(take) != 1 or len(joins) != 1:
+        return unknown
+    take, = take
+    join, = joins
+    # AAPCS64 x8 supplies the result address. Bind the discriminator load
+    # to that same stack slot and its comparison register. Place::Full is 1.
+    slot = re.fullmatch(r"add x8, sp, (#0x[0-9a-f]+)", body.get(take - 4, ""))
+    tag = re.fullmatch(r"ldr (w[0-9]+), \[sp, (#0x[0-9a-f]+)\]",
+                       body.get(take + 4, ""))
+    branch = body.get(take + 12, "")
+    if (not slot or not tag or slot[1] != tag[2]
+            or body.get(take + 8) != f"cmp {tag[1]}, #0x1"
+            or not branch.startswith("b.ne ")):
+        return unknown
+    try:
+        miss, = linked_branch_targets(branch)
+    except ValueError:
+        return unknown
+
+    adopt = set(linked_calls(body, "scheduled_process_adopt_stack_run"))
+    allocate = set(linked_calls(body, "page_stack_backing_alloc"))
+    mapper = set(linked_calls(body, "mmu_process_stack_map"))
+
+    def trace(entry, hit):
+        pending = [(entry, False)]
+        seen = set()
+        reached = False
+        while pending:
+            pc, prepared = pending.pop()
+            if (pc, prepared) in seen:
+                continue
+            seen.add((pc, prepared))
+            if pc == join:
+                if hit:
+                    if not prepared:
+                        return ["process stack cache: Full bypasses backing adoption"]
+                    reached = True
+                continue
+            text = body.get(pc)
+            if not text:
+                return ["process stack cache: decoded branch leaves allocation body"]
+            if hit and pc in mapper:
+                return ["process stack cache: Full reaches fresh stack mapper"]
+            if hit and text.startswith("bl "):
+                if pc not in adopt or prepared:
+                    return ["process stack cache: Full calls outside single backing adoption"]
+                prepared = True
+            if not hit:
+                prepared |= pc in allocate
+                if pc in mapper:
+                    if not prepared:
+                        return ["process stack cache: miss maps before allocating backing"]
+                    reached = True
+            if text == "ret":
+                if hit:
+                    return ["process stack cache: Full returns before root admission"]
+                continue
+            try:
+                pending.extend((dest, prepared) for dest in linked_branch_targets(text))
+            except ValueError:
+                return ["process stack cache: unsupported branch before root admission"]
+            if not text.startswith("b "):
+                pending.append((pc + 4, prepared))
+        if not reached:
+            if hit:
+                return ["process stack cache: Full misses root admission"]
+            return ["process stack cache: miss lacks mapping"]
+        return []
+
+    return trace(take + 16, True) + trace(miss, False)
+
+
 def check_process_stack_retirement(insns):
     """Check invalidation before mapped-alias reuse, using linked direct edges.
 
@@ -2091,6 +2170,7 @@ def main():
         + check_pan_leaf_frame(elf_path)
         + check_mutex_masks_before_taking(insns)
         + check_tlb_invalidate_all_is_broadcast(insns)
+        + check_process_stack_cache_dispatch(insns)
         + check_process_stack_retirement(insns)
         + check_exception_stacks_are_per_core(insns)
         + check_process_stack_handoff_hook(insns)

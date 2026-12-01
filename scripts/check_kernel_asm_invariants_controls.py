@@ -28,6 +28,29 @@ def verdict(insns):
     return checker.check_sctlr_allows_normal_memory_unaligned_access(insns)
 
 
+def check_stack_cache_dispatch_controls():
+    name = "scheduled_process_alloc_finish"
+    code = [
+        (0x100, "add x8, sp, #0x100", name),
+        (0x104, "bl 0x200 <scheduled_process_take_spare_stack_run>", name),
+        (0x108, "ldr w9, [sp, #0x100]", name),
+        (0x10c, "cmp w9, #0x1", name),
+        (0x110, "b.ne 0x11c <scheduled_process_alloc_finish+0x1c>", name),
+        (0x114, "bl 0x300 <scheduled_process_adopt_stack_run>", name),
+        (0x118, "b 0x128 <scheduled_process_alloc_finish+0x28>", name),
+        (0x11c, "bl 0x400 <page_stack_backing_alloc>", name),
+        (0x120, "bl 0x500 <mmu_process_stack_map>", name),
+        (0x124, "b 0x114 <scheduled_process_alloc_finish+0x14>", name),
+        (0x128, "bl 0x600 <address_space_ensure_root>", name),
+    ]
+    CASES.note()
+    assert not checker.check_process_stack_cache_dispatch(code)
+    CASES.note()
+    code[6] = (0x118, "b 0x120 <scheduled_process_alloc_finish+0x20>", name)
+    assert checker.check_process_stack_cache_dispatch(code) == [
+        "process stack cache: Full reaches fresh stack mapper"]
+
+
 def check_stack_retirement_controls():
     release = "mmu_process_stack_release"
     remove = "mmu_process_stack_remove"
@@ -376,13 +399,14 @@ def main():
         CASES.note()
         assert checker.check_invariant_stop_capture(mutated), replacement
 
+    check_stack_cache_dispatch_controls()
     check_stack_retirement_controls()
     report_pass(
         "kernel-asm-alignment controls",
         "A-bit clear accepted and set rejected; both physical stack-handoff "
         "paths select the returned frame and call with IRQs masked; a syscall return "
-        "reaching the TCP retransmit pass and a mapped stack release bypassing "
-        "its broadcast are refused",
+        "reaching the TCP retransmit pass, a cache hit reaching the fresh mapper, "
+        "and a mapped stack release bypassing its broadcast are refused",
         cases=CASES.ran)
     return 0
 
