@@ -2,12 +2,12 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "41bacb6c5e9bfd1c270d4a75909525dabde361f61cb558c04d864ec7d94539d4",
-  "workload": "Compare QEMU and RPi5 production links with 265a06601 after the F_SETFD argument mask and executable-page cache sync boundary.",
+  "source_sha256": "97c8e291eb90dfc7f71f64b1ab8e634934990b6b8a13d2ac2c6176381de65382",
+  "workload": "Compare production QEMU and RPi5 links against ce3ae7889 after the ordinary signal action readback change.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "kernel/SYSCALLS.md"
   ],
-  "assessment": "Linked text and read-only size shrink by 20 bytes on QEMU and 2636 bytes on RPi5, which includes changes to the embedded compressed fixture. Initialized data, BSS and usable RAM starts are unchanged.",
-  "next_trigger": "Repeat on descriptor or executable-page storage changes, or at the next completed kernel feature or roadmap stage."
+  "assessment": "Linked text and read-only size stays the same on QEMU and grows by 272 bytes on RPi5, which embeds the updated fixture. Initialized data, BSS and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat on signal action storage or fixture placement changes, or at the next completed kernel feature or roadmap stage."
 }

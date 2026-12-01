@@ -157,3 +157,8 @@ measured against the 265a06601 production links. Linked text and read-only
 size decreased by 20 bytes on QEMU and 2636 bytes on RPi5. The RPi5 result
 includes the changed compressed fixture container. Initialized data, BSS
 and usable RAM starts (0x40230000 and 0x7e8000) are the same on both targets.
+
+The ordinary one-shot signal action readback change leaves QEMU's linked
+text and read-only size at 917632 bytes and adds 272 bytes on RPi5, where
+the link embeds the updated fixture, relative to ce3ae7889. Initialized
+data, BSS and usable RAM starts are unchanged on both targets.
