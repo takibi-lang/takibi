@@ -240,3 +240,8 @@ The new probe also maps a stack whose backing includes two pages
 separated by an allocated page, checks its guard and backing PTEs, then
 returns all pages to its starting live-page count. This run measures occupancy and exercises mapping and release. Hardware
 allocator lock latency remains unmeasured.
+
+Checking that F_DUPFD skips an occupied minimum leaves both normal
+kernel links' section sizes and addresses unchanged relative to
+`3cc00c7fb`. Writable symbol sizes and usable RAM starts are unchanged.
+The cloexec fixture uses the existing three duplicates.

@@ -57,7 +57,8 @@ fn cloexec_probe() {
     let cloexec: usize = svc5(FCNTL_SYSCALL, source, F_DUPFD_CLOEXEC,
                               CLOEXEC_DUPFD, 0, 0);
     let kept: usize = svc5(FCNTL_SYSCALL, source, F_DUPFD, KEPT_DUPFD, 0, 0);
-    let flagged: usize = svc5(FCNTL_SYSCALL, source, F_DUPFD, SETFD_FD, 0, 0);
+    // The occupied minimum must be skipped in favor of the first free slot.
+    let flagged: usize = svc5(FCNTL_SYSCALL, source, F_DUPFD, KEPT_DUPFD, 0, 0);
     if (cloexec != CLOEXEC_DUPFD || kept != KEPT_DUPFD ||
         flagged != SETFD_FD) {
         cloexec_say(bs"cloexec: could not place descriptors 20-22\n");

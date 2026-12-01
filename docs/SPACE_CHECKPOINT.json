@@ -1,12 +1,12 @@
 {
   "date": "2026-12-01",
-  "event": "milestone",
+  "event": "incremental",
   "decision": "measured",
-  "source_sha256": "efa9ab3dfb093eaf34ed0de6fb091443dff8e6e72cc348f4c9dd9a6680683de4",
-  "workload": "Compare normal QEMU and RPi5 production links with 6165c43e0 and measure boot/churn occupancy in the same maintained QEMU 24-process workload.",
+  "source_sha256": "52fd22b86d0c1d2276036df79591c96d672c8fbd21cbc659783079df819346ba",
+  "workload": "Compare both normal kernel links with 3cc00c7fb after changing the occupied minimum in the existing cloexec probe.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Independent backing removes the requirement for seven adjacent pages. The mapped stack and spare retain seven backing pages each. QEMU retained process-record chunks increase by 16 KiB in this workload. Text grows by 11536 bytes on QEMU and 11296 bytes on RPi5. Usable RAM starts stay unchanged.",
-  "next_trigger": "Repeat occupancy when the stack cache, ProcessRecord layout, or workload changes. Measure physical allocator lock and retirement costs at a hardware performance boundary."
+  "assessment": "All linked section sizes and addresses, writable symbol sizes, and usable RAM starts are unchanged. The fixture still creates three duplicates.",
+  "next_trigger": "Repeat when the fixture changes its descriptor allocation workload, or at the next completed feature or milestone."
 }
