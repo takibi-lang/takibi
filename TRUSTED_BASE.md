@@ -789,8 +789,11 @@ rules globally.
   (ten usize words);
   `kernel/arch/arm64/kernel/user_entry_extern.tkb:crash_snapshot_copy_leveled_frame`
   trusts four usize
-  stores in `crash_snapshot_copy_saved_frame`. The resume probe retains a
-  private pointer during the invocation: no use after return, before a new
+  stores in `crash_snapshot_copy_saved_frame`. The linked ELF check verifies
+  eight-byte stores at offsets 0, 8, 16 and 24 from the incoming output
+  pointer and a straight-line return. The source frame offsets and the
+  wrapper's pointer lifetime remain audited premises. The resume probe
+  retains a private pointer during the invocation: no use after return, before a new
   invocation overwrites it, is an audited premise. Neither the instructions
   nor that lifetime premise are proved by Z3. Callers receive only the
   specified initialized prefix; no runtime clearing or init flag is added.
