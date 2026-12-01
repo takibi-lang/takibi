@@ -236,7 +236,7 @@ private fn mmu_process_stack_l3(va: usize) -> usize {
                                 mmu_process_stack_branch(va)) & 0x0000FFFFFFFFF000;
 }
 
-private fn mmu_process_stack_install(va: usize, physical: usize, l3: usize, new_table: bool) {
+private fn mmu_process_stack_write_aliases(va: usize, physical: usize, l3: usize) {
     // The first entry remains invalid. The owner supplies only the seven
     // pages above that guard. All aliases are global EL1 RW, UXN and PXN.
     let first: usize = (va >> 12) % MMU_TABLE_ENTRY_COUNT;
@@ -245,13 +245,15 @@ private fn mmu_process_stack_install(va: usize, physical: usize, l3: usize, new_
         mmu_table_entry_write(l3, index % MMU_TABLE_ENTRY_COUNT,
                               (physical + i * PAGE_SIZE) | KERNEL_PAGE_RW_XN);
     }
-    if (new_table) {
-        dsb_ishst();
-        mmu_table_entry_write(mmu_process_stack_l2(va), mmu_process_stack_branch(va), l3 | 3);
-    }
-    // Install before making the stack visible. Eviction uses the same
-    // all-ASID inner-shareable completion before returning backing pages.
-    mmu_tlb_invalidate_all();
+}
+
+private inline fn mmu_process_stack_publish_l3(va: usize, physical: usize,
+        table: borrow PageOwner[page]) !{unsafe}
+        requires init(page_bytes(table)[0..<PAGE_SIZE]) {
+    let l3: usize = page_physical_address(table);
+    mmu_process_stack_write_aliases(va, physical, l3);
+    dsb_ishst();
+    mmu_table_entry_write(mmu_process_stack_l2(va), mmu_process_stack_branch(va), l3 | 3);
 }
 
 // Return an empty L3 table to its owner only after detaching its L2 link and
@@ -288,7 +290,8 @@ fn mmu_process_stack_map(run: borrow PageRunOwner[run_id]) -> ProcessStackMapRes
                 return ProcessStackMapResult::Unavailable;
             }
         }
-        mmu_process_stack_install(va, physical, l3, false);
+        mmu_process_stack_write_aliases(va, physical, l3);
+        mmu_tlb_invalidate_all();
         return ProcessStackMapResult::Mapped;
     }
     match page_alloc(PageOwnerTag::PageTable) {
@@ -296,8 +299,9 @@ fn mmu_process_stack_map(run: borrow PageRunOwner[run_id]) -> ProcessStackMapRes
         PageAllocResult::Allocated(table) => {
             let bytes = page_bytes(table);
             zero_fill(bytes[0..<PAGE_SIZE]);
-            let table_physical: usize = page_physical_address(table);
-            mmu_process_stack_install(va, physical, table_physical, true);
+            mmu_process_stack_publish_l3(va, physical, table);
+            // Complete broadcast invalidation before exposing the stack.
+            mmu_tlb_invalidate_all();
             page_owner_transfer_index(table);
             return ProcessStackMapResult::Mapped;
         }
