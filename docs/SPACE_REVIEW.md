@@ -325,3 +325,10 @@ the existing one-shot timer disarm adds 32 bytes of EL0 executable text
 relative to `ac78c108e`. The fixture frame and QEMU link sections are
 unchanged. The compressed fixture adds 48 read-only bytes on RPi5.
 Writable storage sizes, BSS placement and usable RAM starts are unchanged.
+
+Using checked byte slices for the ordinary prlimit64 fixture leaves the
+EL0 payload text size and its 7456-byte frame unchanged relative to
+`0a0a8fdb7`. The QEMU kernel ELF is byte-identical. The fixed-size
+external ext2 image carries the checked payload, and the compressed RPi5
+fixture reduces linked read-only data by 80 bytes. The linked writable
+storage sizes, BSS placement and usable RAM starts are unchanged.

@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "be0129701e8eb0b84fa6628fedb5a6344acb2f2680d5707e1c763f6c27045075",
-  "workload": "Compare both normal links and the timer fixture against ac78c108e after checking the previous timer value on a null-input disarm.",
+  "source_sha256": "9f71d335dba7103b6245d59c525a82f1086a0abe8c45006420a2876fb52a5218",
+  "workload": "Compare the ordinary prlimit64 payload and both normal kernel links against 0a0a8fdb7 after using bounded byte slices for the fixture words.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "EL0 text grows by 32 bytes. The fixture frame and QEMU link sections are unchanged. RPi5 read-only data grows by 48 bytes. Writable storage sizes, BSS placement and usable RAM starts are unchanged.",
+  "assessment": "The EL0 payload size and frame and the QEMU kernel ELF are unchanged. The compressed RPi5 fixture reduces linked read-only data by 80 bytes. The linked writable storage sizes, BSS placement and usable RAM starts are unchanged.",
   "next_trigger": "Repeat when the fixture changes its stack or mapped extent, or at the next completed milestone."
 }
