@@ -1268,9 +1268,11 @@ fn sigchld_siginfo_probe() !{unsafe} {
     fail_if(src_loc(), svc5(129, my_pid, SIGUSR1, 0, 0, 0) != 0);
     fail_if(src_loc(), payload_read_u64(record_base, 0) != 7);
     fail_if(src_loc(), payload_read_u64(record_base, 8) != SIGUSR1);
+    payload_write_u64(action_base, 16, 0);
     fail_if(src_loc(), svc5(134, SIGUSR1, 0, ptr_of(action_base, 0), 8, 0) != 0);
     fail_if(src_loc(), payload_read_u64(action_base, 0) != 0);
     fail_if(src_loc(), (payload_read_u64(action_base, 8) & SA_RESETHAND) == 0);
+    fail_if(src_loc(), payload_read_u64(action_base, 16) != sigchld_probe_restorer_address());
     fail_if(src_loc(), payload_read_u64(action_base, 24) != usr2_mask);
     for index: usize in 0..<32 { action[index] = 0; }
     fail_if(src_loc(), svc5(134, SIGUSR1, ptr_of(action_base, 0), 0, 8, 0) != 0);

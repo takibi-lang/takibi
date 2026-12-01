@@ -300,3 +300,9 @@ and mapped payload end. The QEMU kernel ELF is byte-identical and its
 external test image carries the updated payload. The compressed RPi5
 test image adds 256 read-only bytes. Both kernel writable storage sizes,
 BSS placement and usable RAM starts are unchanged.
+
+Checking the retained restorer in the ordinary one-shot signal fixture
+adds 64 bytes of EL0 executable text relative to `9aa56d8b6`. The
+fixture frame and QEMU link sections are unchanged. RPi5 embeds the
+updated compressed fixture and adds 32 read-only bytes. Writable
+storage sizes, BSS placement and usable RAM starts are unchanged.
