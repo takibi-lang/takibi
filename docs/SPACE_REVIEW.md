@@ -162,3 +162,9 @@ The ordinary one-shot signal action readback change leaves QEMU's linked
 text and read-only size at 917632 bytes and adds 272 bytes on RPi5, where
 the link embeds the updated fixture, relative to ce3ae7889. Initialized
 data, BSS and usable RAM starts are unchanged on both targets.
+
+Guarded stack L3 publication and descriptor duplication limit checks add
+16 bytes of QEMU .text and 336 bytes of RPi5 .rodata against 83900c721.
+The RPi5 link includes the updated compressed fixture. Initialized data
+and BSS stay unchanged on each target, and the usable RAM starts remain
+0x40230000 for QEMU and 0x7e8000 for RPi5.

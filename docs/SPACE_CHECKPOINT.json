@@ -2,12 +2,12 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "97c8e291eb90dfc7f71f64b1ab8e634934990b6b8a13d2ac2c6176381de65382",
-  "workload": "Compare production QEMU and RPi5 links against ce3ae7889 after the ordinary signal action readback change.",
+  "source_sha256": "94c952edc2ce8ac60ad1c5449c7bf9655f37c782035195cb9c0d267b97534a75",
+  "workload": "Compare production QEMU and RPi5 links against 83900c721 after guarded stack L3 publication and descriptor duplication limit checks.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "kernel/SYSCALLS.md"
   ],
-  "assessment": "Linked text and read-only size stays the same on QEMU and grows by 272 bytes on RPi5, which embeds the updated fixture. Initialized data, BSS and usable RAM starts are unchanged.",
-  "next_trigger": "Repeat on signal action storage or fixture placement changes, or at the next completed kernel feature or roadmap stage."
+  "assessment": "QEMU .text grows by 16 bytes and RPi5 .rodata grows by 336 bytes with the embedded fixture. Initialized data, BSS and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat on stack backing, page-table allocation, or descriptor storage changes, or at the next completed kernel feature or roadmap stage."
 }
