@@ -279,24 +279,22 @@ fn initial_user_payload() !{unsafe} {
     payload_getrlimit(src_loc(), 7, rlimit_buf[8..<24]);
     for index: usize in 0..<8 { fail_if(src_loc(), rlimit_buf[index] != 0xFF); }
     for index: usize in 24..<32 { fail_if(src_loc(), rlimit_buf[index] != 0xFF); }
-    let rlimit_base: *u8 = rlimit_buf[8..<24] as *u8;
-    let rlimit_addr: usize = rlimit_base as usize;
-    fail_if(src_loc(), payload_read_u64(rlimit_base, 0) != 1024);
-    fail_if(src_loc(), payload_read_u64(rlimit_base, 8) != 4096);
-    let proposed_limit: *u8 = rlimit_buf[0..<16] as *u8;
-    let previous_limit: *u8 = rlimit_buf[16..<32] as *u8;
-    let previous_address: usize = previous_limit as usize;
-    payload_write_u64(proposed_limit, 0, 64);
-    payload_write_u64(proposed_limit, 8, 4096);
-    fail_if(src_loc(), svc5(261, 0, 7, proposed_limit as usize, previous_address, 0) != 0);
-    fail_if(src_loc(), payload_read_u64(previous_limit, 0) != 1024);
-    fail_if(src_loc(), payload_read_u64(previous_limit, 8) != 4096);
-    payload_write_u64(rlimit_base, 0, 0);
-    payload_write_u64(rlimit_base, 8, 0);
+    let rlimit_addr: usize = rlimit_buf[8..<24] as *u8 as usize;
+    fail_if(src_loc(), payload_get_u64(rlimit_buf[8..<16]) != 1024);
+    fail_if(src_loc(), payload_get_u64(rlimit_buf[16..<24]) != 4096);
+    let proposed_address: usize = rlimit_buf[0..<16] as *u8 as usize;
+    let previous_address: usize = rlimit_buf[16..<32] as *u8 as usize;
+    payload_put_u64(rlimit_buf[0..<8], 64);
+    payload_put_u64(rlimit_buf[8..<16], 4096);
+    fail_if(src_loc(), svc5(261, 0, 7, proposed_address, previous_address, 0) != 0);
+    fail_if(src_loc(), payload_get_u64(rlimit_buf[16..<24]) != 1024);
+    fail_if(src_loc(), payload_get_u64(rlimit_buf[24..<32]) != 4096);
+    payload_put_u64(rlimit_buf[8..<16], 0);
+    payload_put_u64(rlimit_buf[16..<24], 0);
     fail_if(src_loc(), svc5(261, 0, 7, 0, rlimit_addr, 0) != 0);
-    fail_if(src_loc(), payload_read_u64(rlimit_base, 0) != 64);
-    payload_write_u64(rlimit_base, 0, 1024);
-    payload_write_u64(rlimit_base, 8, 4096);
+    fail_if(src_loc(), payload_get_u64(rlimit_buf[8..<16]) != 64);
+    payload_put_u64(rlimit_buf[8..<16], 1024);
+    payload_put_u64(rlimit_buf[16..<24], 4096);
     fail_if(src_loc(), svc5(261, 0, 7, rlimit_addr, 0, 0) != 0);
 
     /* The two refusals, which the happy path above cannot show. A resource
@@ -311,24 +309,24 @@ fn initial_user_payload() !{unsafe} {
      * derived (pages x FD_BLOCK_SLOTS); 1 << 32 is above it on any
      * configuration this kernel runs on, and the limits it already has are
      * unchanged afterwards. */
-    payload_write_u64(rlimit_base, 0, 4294967296);
-    payload_write_u64(rlimit_base, 8, 4294967296);
+    payload_put_u64(rlimit_buf[8..<16], 4294967296);
+    payload_put_u64(rlimit_buf[16..<24], 4294967296);
     fail_if(src_loc(), svc5(261, 0, 7, rlimit_addr, 0, 0) != EINVAL_RC);
-    payload_write_u64(rlimit_base, 0, 0);
-    payload_write_u64(rlimit_base, 8, 0);
+    payload_put_u64(rlimit_buf[8..<16], 0);
+    payload_put_u64(rlimit_buf[16..<24], 0);
     fail_if(src_loc(), svc5(261, 0, 7, 0, rlimit_addr, 0) != 0);
-    fail_if(src_loc(), payload_read_u64(rlimit_base, 0) != 1024);
-    fail_if(src_loc(), payload_read_u64(rlimit_base, 8) != 4096);
+    fail_if(src_loc(), payload_get_u64(rlimit_buf[8..<16]) != 1024);
+    fail_if(src_loc(), payload_get_u64(rlimit_buf[16..<24]) != 4096);
 
     // A rejected proposal must leave the separately supplied old pair alone.
-    payload_write_u64(proposed_limit, 0, 2);
-    payload_write_u64(proposed_limit, 8, 1);
+    payload_put_u64(rlimit_buf[0..<8], 2);
+    payload_put_u64(rlimit_buf[8..<16], 1);
     for index: usize in 16..<32 { rlimit_buf[index] = 0xFF; }
-    fail_if(src_loc(), svc5(261, 0, 7, proposed_limit as usize, previous_address, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(261, 0, 7, proposed_address, previous_address, 0) != EINVAL_RC);
     for index: usize in 16..<32 { fail_if(src_loc(), rlimit_buf[index] != 0xFF); }
     payload_getrlimit(src_loc(), 7, rlimit_buf[16..<32]);
-    fail_if(src_loc(), payload_read_u64(previous_limit, 0) != 1024);
-    fail_if(src_loc(), payload_read_u64(previous_limit, 8) != 4096);
+    fail_if(src_loc(), payload_get_u64(rlimit_buf[16..<24]) != 1024);
+    fail_if(src_loc(), payload_get_u64(rlimit_buf[24..<32]) != 4096);
 
     let write_success: []const u8 = bs"userspace file syscalls: open/write/read/close and truncate+extend ok\nuserspace faccessat: relative dirfd distinguishes EBADF and ENOTDIR, absolute ignores dirfd\nuserspace getdents64: directory returns records, non-directory and closed FD preserve output\nuserspace lseek: directory reports its current position before and after rewind\nuserspace prlimit64: get-and-set returns the previous pair, reversed limits preserve the output\n";
     fail_if(src_loc(), svc5(64, 1, ((unsafe { write_success as *u8 })) as usize,
