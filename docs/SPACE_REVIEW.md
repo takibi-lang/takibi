@@ -313,3 +313,9 @@ executable text grows by 48 bytes on QEMU and 64 bytes on RPi5. The
 snapshot text helper frame grows from 32 to 48 bytes on both targets.
 Read-only data, unwind data, writable storage, BSS and usable RAM starts
 are unchanged.
+
+Checking the old mask after an ordinary SIGCHLD unblock adds 32 bytes of
+EL0 executable text relative to `37b92f41c`. The fixture frame and QEMU
+link sections are unchanged. RPi5 embeds the updated compressed fixture
+and adds 96 read-only bytes. Writable storage sizes, BSS placement and
+usable RAM starts are unchanged.

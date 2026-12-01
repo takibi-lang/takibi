@@ -1224,7 +1224,10 @@ fn sigchld_siginfo_probe() !{unsafe} {
     let second: usize = sigchld_probe_child(6);
     sigchld_probe_reap(second);
     fail_if(src_loc(), payload_read_u64(record_base, 0) != 2);
-    fail_if(src_loc(), svc5(135, 1, ptr_of(signal_base, 0), 0, 8, 0) != 0);
+    let mut old_mask: [u64; 1] = { 0 };
+    fail_if(src_loc(), svc5(135, 1, ptr_of(signal_base, 0),
+                            old_mask as *u64 as usize, 8, 0) != 0);
+    fail_if(src_loc(), (old_mask[0] as usize & (1 << (SIGCHLD - 1))) == 0);
     sigchld_probe_expect(record_base, 3, CLD_EXITED, first, 5);
 
     // A SIGCHLD sent by kill names no child: SI_USER with si_pid the
