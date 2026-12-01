@@ -2,11 +2,11 @@
   "date": "2026-12-01",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "58b9a78bc262a6829d4ee555002af788388e5e395f0615ec8c7d272c2a202960",
-  "workload": "Compare both normal production links with cb7ecba18 after deriving the TCP connection pool refusal address from the returned region.",
+  "source_sha256": "dd992a1b7c7bb72eb769de76ffb10908b42d26ef7359d76a7a5bf7ae1a00e981",
+  "workload": "Compare ordinary QEMU and RPi5 links against cb7ecba18 after TCP connection pool rollback and ext2 regular pathname stat changes.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both links lose 64 bytes of executable text. Unwind information shrinks by 8 bytes on QEMU and 16 bytes on RPi5. Read-only payload, writable storage and usable RAM starts are unchanged.",
-  "next_trigger": "Repeat when TCP connection pool geometry or allocation changes, or at the next completed feature or milestone."
+  "assessment": "Linked text and read-only bytes increase by 376 on QEMU and 496 on RPi5, which embeds the updated fixture. Initialized data, BSS and usable RAM starts stay unchanged.",
+  "next_trigger": "Repeat on TCP pool storage or ext2 inode stat layout changes, or at the next completed kernel feature or roadmap stage."
 }

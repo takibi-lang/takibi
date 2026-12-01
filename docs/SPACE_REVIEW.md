@@ -182,3 +182,8 @@ relative to `cb7ecba18`. Unwind information shrinks by 8 bytes on QEMU
 and 16 bytes on RPi5. Read-only payload, writable storage and usable RAM
 starts are unchanged. Each normal one-page chunk still admits 20
 192-byte records under the current pool layout.
+
+TCP connection pool rollback and ext2 regular pathname stat together add
+376 QEMU and 496 RPi5 bytes of linked text and read-only data against
+cb7ecba18. RPi5 embeds the updated fixture. Initialized data and BSS sizes
+stay unchanged, and usable RAM starts remain 0x40230000 and 0x7e8000.
