@@ -2126,28 +2126,31 @@ fn statfs_umask_kernel_probe() !{unsafe} {
 
 // The kernel's single-peer socket model exposes its fixed address on fd 0.
 fn getpeername_kernel_probe() !{unsafe} {
-    let mut address: [u8; 16];
-    let mut length: [u32; 1];
-    for test: usize in 0..<3 {
+    let mut address: [u8; 24];
+    let mut length: [u32; 3];
+    for test: usize in 0..<4 {
         let mut capacity: usize = 0;
         if (test == 1) { capacity = 1; }
         if (test == 2) { capacity = 16; }
-        for byte: usize in 0..<16 { address[byte] = 0xFF; }
-        length[0] = capacity as u32;
+        if (test == 3) { capacity = 24; }
+        for byte: usize in 0..<24 { address[byte] = 0xFF; }
+        length[0] = 0xBAD0CAFE;
+        length[1] = capacity as u32;
+        length[2] = 0xF00DBABE;
         let address_arg: usize = address as *u8 as usize;
-        let length_arg: usize = length as *u32 as usize;
+        let length_arg: usize = length[1..<2] as *u32 as usize;
         fail_if(src_loc(), svc5(205, 0, address_arg, length_arg, 0, 0) != 0);
-        fail_if(src_loc(), length[0] != 16);
-        for byte: usize in 0..<16 {
+        fail_if(src_loc(), length[0] != 0xBAD0CAFE ||
+                           length[1] != 16 || length[2] != 0xF00DBABE);
+        for byte: usize in 0..<24 {
             let mut expected: u8 = 0xFF;
-            if (byte < capacity) {
+            if (byte < capacity && byte < 16) {
                 expected = 0;
                 if (byte == 0) { expected = 2; }
             }
             fail_if(src_loc(), address[byte] != expected);
         }
     }
-
 }
 
 fn getcwd_kernel_probe() !{unsafe} {

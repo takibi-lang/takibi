@@ -252,3 +252,10 @@ text decreases by 32 bytes on QEMU and 64 bytes on RPi5. The fixture's
 1632-byte local frame, read-only data, unwind information, writable
 storage and usable RAM starts are unchanged. The fixture still uses one
 4096-byte pool chunk and the same slot layout.
+
+Checking oversized getpeername capacity and both sides of the length
+word adds 96 bytes of EL0 executable text and 48 bytes to the probe's
+stack frame relative to `a8337bf8e`. The QEMU kernel link has identical
+section sizes. RPi5 embeds the updated compressed fixture and adds 144
+read-only bytes. Writable storage sizes, BSS placement and usable RAM
+starts are unchanged on both targets.
