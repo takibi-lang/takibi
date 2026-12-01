@@ -259,11 +259,14 @@ boot COW read fixture follows the same retain-before-share order.
 The shared-mark, reprotection and single-reference COW paths preserve
 the existing frame address. The syscall reprotection path first
 populates the range and checks the page class. The descriptor writer's
-caller policy names these paths. Within the COW copy, the only caller
-of the raw managed-page copy is the adapter that borrows the old PTE
-loan. The fresh destination still goes through checked publication.
-These use-site checks leave physical alias identity, external writes,
-and the meaning of the reference increment as trusted premises.
+caller policy names these paths. The managed COW copy leaf borrows the
+existing mapping loan and requires the old PTE descriptor value used
+as the loan's static index. It masks that descriptor to obtain the
+physical source. The sole caller checks that the page is managed.
+The fresh destination still goes through checked publication. Physical
+alias identity, scheduler exclusion of other software walkers on the
+running-root path, external writes and the meaning of the reference
+increment remain trusted premises.
 
 The normal QEMU and RPi5 `rawderef.tsv` artifacts identify the same
 nine maintained Takibi functions with a direct raw store. Four are
@@ -455,15 +458,21 @@ paths. The review covers the shared EL0/EL1 frame restore, ordinary
 and busy-close landings, and the separate reader-drain landing. The
 successor's root diagnostic runs after the release. This evidence
 covers local instruction order. Runtime path reachability, remote
-TTBR0 use, and page-walk completion remain outside its scope. In the
-L3 batch, the normal links show ASIDE1IS followed by DSB ISH and ISB.
-The assigned-ASID invalidation sits between the unlink and frame return.
-The source bodies supply the path conditions for this linked evidence. Real
-kernel compile controls also reject calls to ordinary reap and
-allocation rollback with a live CowMappingLoan, and accept ordinary
-reap after ending the loan. These exercise transitive invalidation in
-one compiler-checked execution context. A different CPU's software
-walker is outside that lexical check.
+TTBR0 use, and page-walk completion remain outside its scope. On the
+normal and debug links, the bulk L3 check requires a reachable unlink
+call, the direct descriptor writer followed by DSB ISHST, and the ASID
+guard before each direct table return. The nonzero ASID path calls the
+helper that emits ASIDE1IS, DSB ISH and ISB. The source supplies the
+batch slot identities and the ordering of each unlink before that
+table's return. The shared root-isolation fixture bulk releases an
+unactivated ASID-zero root with a live read-only leaf. It preserves an
+explicit leaf clear on the other root and checks that both roots are
+dead and the allocator live count returns to baseline. This observes
+reclamation in the fixture. Real kernel compile controls also reject
+calls to ordinary reap and allocation rollback with a live CowMappingLoan,
+and accept ordinary reap after ending the loan. These exercise transitive
+invalidation within one compiler-checked execution context. A different
+CPU's software walker is outside that lexical check.
 
 The two models cover separate parts of reaping. StackOwnership checks
 stack departure before reaping an Exited process, with two cores and two
