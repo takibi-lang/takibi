@@ -7258,7 +7258,7 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
     }
     kernel_process_current_set_signal_mask(handler_mask);
     if ((handler.flags & LINUX_SA_RESETHAND) != 0) {
-        let mut reset: SignalAction = { 0, 0, 0, 0 };
+        let mut reset: SignalAction = { 0, handler.flags, handler.restorer, handler.mask };
         kernel_process_current_set_signal_action(current_authority, signum, reset);
     }
     frame_general_set(here, 1, base);
