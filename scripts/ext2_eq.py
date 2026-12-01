@@ -554,8 +554,8 @@ def self_test():
             continue
         raise AssertionError(f"accepted {bad!r}")
     # Every file write uses an external BusyBox applet. Keep printf out
-    # while its fcntl probe is unsupported. The dedicated copy operation
-    # must exercise cat with redirected stdout.
+    # of this fixture so the external writer path stays covered. The
+    # dedicated copy operation must exercise cat with redirected stdout.
     every = parse("row a match -\nmkdir a\nwrite a/f x\nfill a/g 13\n"
                   "overwrite a/f a/g\ncopy a/copy a/f\ntruncate a/g\nfiles a 2\npeer a/p\n")
     generated = gen_sh(every)
@@ -568,7 +568,7 @@ def self_test():
             if re.search(r'>"\$R/', part) and not part.strip().startswith(("$B ", "exec 3<>")):
                 raise AssertionError(f"a file written by a non-external command: {line!r}")
             if re.search(r'\bprintf\b', part):
-                raise AssertionError(f"printf is unsupported: {line!r}")
+                raise AssertionError(f"printf is outside the external-writer fixture policy: {line!r}")
     # `adopt` moves the planted fixture, once (#1021); the fixture reaches
     # past the singly-indirect range, or the row tests no doubly-indirect
     # release
