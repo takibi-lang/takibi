@@ -136,12 +136,14 @@ lane (`kernelcheck-race-window-*-qemu`) before its issue closes.
    block-first, with MMIO coverage retained. The compile-only capability
    experiment checked access bounds. The transport still needs decisions
    on capability selection and who assigns and validates BAR extents.
-   Process kernel stacks (#1226) now use demand-backed shared mappings
-   with unbacked guards and a one-stack cache. Cache hits preserve the
-   mapping, and eviction after safe retirement invalidates translations
-   before releasing backing. The published build passed the shared stack
-   guard view on QEMU and RPi5, plus the QEMU rollback and DDB checks.
-   Link and workload measurements are recorded in the space review.
+   Process kernel stacks (#1226) use demand-backed shared mappings
+   with seven independently allocated backing pages, unbacked guards,
+   and a one-stack cache. Cache hits preserve the mapping. Eviction after
+   safe retirement invalidates translations before releasing backing.
+   The shared QEMU boot probe exercises separated physical pages and the
+   allocation rollback lane observes all six prior pages returned when the
+   seventh request fails. Both target links and the retained record-pool
+   cost under the QEMU workload are recorded in the space review.
 
 A red allcheck takes precedence. Advance independent work when an item
 reaches a decision. #799 waits under #954 until a real site needs it.
