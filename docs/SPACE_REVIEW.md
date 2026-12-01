@@ -187,3 +187,10 @@ TCP connection pool rollback and ext2 regular pathname stat together add
 376 QEMU and 496 RPi5 bytes of linked text and read-only data against
 cb7ecba18. RPi5 embeds the updated fixture. Initialized data and BSS sizes
 stay unchanged, and usable RAM starts remain 0x40230000 and 0x7e8000.
+
+Deriving refused TCP frame and retransmit pool chunk addresses from their
+returned regions reduces executable text by 112 bytes on QEMU and 96
+bytes on RPi5 relative to `61b43966e`. Unwind information shrinks by 24
+bytes on both targets. Read-only and writable storage sizes and usable RAM
+starts are unchanged. A two-page chunk still admits five records in either
+pool.
