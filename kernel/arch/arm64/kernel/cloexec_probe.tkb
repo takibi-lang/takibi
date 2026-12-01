@@ -19,6 +19,9 @@ const FCNTL_SYSCALL: usize = 25;
 const LSEEK_SYSCALL: usize = 62;
 const SEEK_SET: usize = 0;
 const SEEK_CUR: usize = 1;
+const SEEK_END: usize = 2;
+// The ext2 fixture installs kernel/tests/ext2/hello.txt at /hello.txt.
+const HELLO_FIXTURE_LENGTH: usize = 16;
 const CLOSE_SYSCALL: usize = 57;
 const OPENAT_SYSCALL: usize = 56;
 const WRITE_SYSCALL: usize = 64;
@@ -73,6 +76,13 @@ fn cloexec_probe() {
         svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     cloexec_say(bs"cloexec: both fcntl duplicates share the original file offset\n");
+    if (svc5(LSEEK_SYSCALL, kept, 0xFFFFFFFFFFFFFFFF, SEEK_END, 0, 0) != HELLO_FIXTURE_LENGTH - 1 ||
+        svc5(LSEEK_SYSCALL, kept, ~HELLO_FIXTURE_LENGTH, SEEK_END, 0, 0) != LINUX_EINVAL ||
+        svc5(LSEEK_SYSCALL, kept, 0, SEEK_CUR, 0, 0) != HELLO_FIXTURE_LENGTH - 1) {
+        cloexec_say(bs"cloexec: SEEK_END returned the wrong offset or moved it on EINVAL\n");
+        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    }
+    cloexec_say(bs"cloexec: SEEK_END uses the file extent and preserves the offset on EINVAL\n");
     svc5(CLOSE_SYSCALL, source, 0, 0, 0, 0);
     if (svc5(FCNTL_SYSCALL, source, F_SETFD, UNUSED_FD_FLAG | FD_CLOEXEC, 0, 0) != LINUX_EBADF ||
         svc5(FCNTL_SYSCALL, flagged, F_SETFD, UNUSED_FD_FLAG | FD_CLOEXEC, 0, 0) != 0 ||
