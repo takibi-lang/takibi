@@ -107,14 +107,19 @@ fn initial_user_payload() !{unsafe} {
     let cpu_and_node: usize = payload_read_u64(cpu_node_base, 0);
     let reported_cpu: usize = cpu_and_node & 0xFFFFFFFF;
     fail_if(src_loc(), (cpu_and_node >> 32) != 0);
-    let mut allowed_cpus: [u8; 8];
-    payload_getaffinity(src_loc(), allowed_cpus as []u8);
+    let mut affinity_output: [u8; 24];
+    for index: usize in 0..<24 { affinity_output[index] = 0xA5; }
+    payload_getaffinity(src_loc(), affinity_output[8..<16]);
+    for index: usize in 0..<8 {
+        fail_if(src_loc(), affinity_output[index] != 0xA5 ||
+                           affinity_output[index + 16] != 0xA5);
+    }
     let mut reported_cpu_is_allowed: bool = false;
     for byte_index: usize in 0..<8 {
         for bit_index: usize in 0..<8 {
             let bit: u8 = (1 << bit_index) as u8;
             if (reported_cpu == byte_index * 8 + bit_index &&
-                (allowed_cpus[byte_index] & bit) != 0) {
+                (affinity_output[byte_index + 8] & bit) != 0) {
                 reported_cpu_is_allowed = true;
             }
         }

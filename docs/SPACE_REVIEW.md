@@ -259,3 +259,9 @@ stack frame relative to `a8337bf8e`. The QEMU kernel link has identical
 section sizes. RPi5 embeds the updated compressed fixture and adds 144
 read-only bytes. Writable storage sizes, BSS placement and usable RAM
 starts are unchanged on both targets.
+
+Checking the bytes beside the eight-byte affinity mask adds 160 bytes
+of EL0 executable text and 16 bytes to the initial payload's stack frame
+relative to `e21629d02`. The QEMU kernel link has identical section sizes.
+The updated compressed fixture adds 80 read-only bytes on RPi5. Writable
+storage sizes, BSS placement and usable RAM starts are unchanged.
