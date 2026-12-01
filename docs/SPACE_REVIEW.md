@@ -277,3 +277,10 @@ executable text and 32 bytes to the timer probe's stack frame relative
 to `58a5b719a`. The QEMU kernel link has identical section sizes. The
 updated compressed fixture adds 64 read-only bytes on RPi5. Writable
 storage sizes, BSS placement and usable RAM starts are unchanged.
+
+Checking the bytes beside the window-size reply adds 144 bytes of EL0
+executable text and 16 bytes to the terminal probe's stack frame relative
+to `58a5b719a`. QEMU linked sections are unchanged. RPi5 embeds the
+updated compressed fixture and adds 1,056 read-only bytes. Alignment
+moves the RPi5 BSS start one page up and reduces its span by one page.
+The BSS end, writable symbol sizes, and usable RAM starts stay unchanged.

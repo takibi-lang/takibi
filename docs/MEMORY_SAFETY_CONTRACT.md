@@ -756,7 +756,9 @@ after the CPU and node outputs. The affinity mask occupies an eight-byte
 slice with eight untouched bytes checked on each side.
 
 The `TIOCGWINSZ` ioctl clears its checked eight-byte reply and writes
-the fixed row and column counts. `TCGETS` copies all 36 settings bytes
+the fixed row and column counts. The terminal fixture checks all eight
+result bytes and eight untouched bytes on either side. `TCGETS` copies
+all 36 settings bytes
 under the process-run lock. The UART read writes received bytes
 individually and counts them after successful stores. Bytes after a
 successful read's returned extent stay caller-owned. A failed store
