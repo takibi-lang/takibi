@@ -63,16 +63,21 @@ def capture(port, elf, output, phase, gdb_endpoint=None):
         stream.flush()
         was_running = None
         owned_stub = False
+        qmp_phase = None
         try:
             for sidecar in ("kernel-debug-metadata.json", "kernel-console-layout.gdb"):
                 if not (repo / "_build" / sidecar).is_file():
                     raise RuntimeError("missing compiler sidecar: " + sidecar)
+            qmp_phase = "query-status"
             was_running = qmp(port, "query-status")["running"]
+            qmp_phase = None
             with tempfile.TemporaryDirectory(prefix="tk-console-") as directory:
                 endpoint = gdb_endpoint or str(Path(directory) / "gdb")
                 if gdb_endpoint is None:
+                    qmp_phase = "create GDB stub"
                     reply = qmp(port, "human-monitor-command", {
                         "command-line": f"gdbserver unix:{endpoint},server=on,wait=off"})
+                    qmp_phase = None
                     if not Path(endpoint).is_socket():
                         raise RuntimeError("cannot open GDB stub: " + reply.strip())
                     owned_stub = True
@@ -108,6 +113,9 @@ def capture(port, elf, output, phase, gdb_endpoint=None):
                 stream.write("console snapshot status: captured\n")
         except Exception as error:  # A diagnostic must preserve the original lane verdict.
             stream.write(f"console snapshot status: unavailable: {error}\n")
+            if qmp_phase is not None and (
+                    isinstance(error, TimeoutError) or isinstance(error.__cause__, TimeoutError)):
+                stream.write(f"console snapshot QMP timeout: {qmp_phase}\n")
         finally:
             if owned_stub:
                 try:

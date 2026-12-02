@@ -37,6 +37,7 @@ def main():
                         patch.object(collector.subprocess, "run", gdb):
                     collector.capture(1, "fixture.elf", output, "before-break")
                 text = output.read_text()
+                assert "console snapshot QMP timeout:" not in text, text
                 assert requests[-2] == "human-monitor-command", requests
                 assert requests[-1] == ("cont" if running else "stop"), requests
                 if outcome == "complete":
@@ -44,6 +45,30 @@ def main():
                 else:
                     assert "console snapshot status: unavailable:" in text, text
                     assert "console snapshot status: captured" not in text, text
+        for request, phase, expected in (
+                ("query-status", "query-status", ["query-status"]),
+                ("human-monitor-command", "create GDB stub",
+                 ["query-status", "human-monitor-command", "stop"])):
+            cases.note()
+            requests = []
+
+            def qmp(port, command, arguments=None):
+                requests.append(command)
+                if command == "query-status" and request == command:
+                    raise TimeoutError("timed out")
+                if command == "human-monitor-command" and request == command:
+                    raise RuntimeError("timed out") from TimeoutError("timed out")
+                return {"running": False}
+
+            with patch.object(collector, "qmp", qmp), \
+                    patch.object(Path, "is_file", return_value=True), \
+                    patch.object(collector.subprocess, "run") as gdb:
+                collector.capture(1, "fixture.elf", output, "fixture-empty")
+            text = output.read_text()
+            assert not gdb.called
+            assert requests == expected, requests
+            assert "console snapshot status: unavailable: timed out\n" in text, text
+            assert f"console snapshot QMP timeout: {phase}\n" in text, text
         cases.note()
         with patch.object(Path, "is_file", return_value=False), \
                 patch.object(collector, "qmp") as monitor:
