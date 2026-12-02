@@ -605,7 +605,7 @@ fn address_space_l1_physical(root: AddressSpaceRoot) -> usize {
     return backing.l1_physical;
 }
 
-fn address_space_l2_physical(root: AddressSpaceRoot) -> usize {
+private fn address_space_l2_physical(root: AddressSpaceRoot) -> usize {
     if (address_space_root_key_valid(root.slot) == false) { return 0; }
     let mut backing: AddressSpaceBacking = address_space_backing_read(root);
     if (backing.live == false) { return 0; }
