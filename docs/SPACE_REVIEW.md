@@ -503,3 +503,17 @@ The normal QEMU kernel ELF is byte-identical. The RPi5 link embeds the
 package, with 80 more read-only bytes and unchanged text and writable
 symbol sizes. The BSS start moves up 4096 bytes and its reported span
 decreases by the same amount. Its end and the usable RAM start stay fixed.
+
+## L1 and L2 root initialization
+
+The boot root and ordinary root constructors borrow both live page owners
+at the initialization entry. They still record the physical addresses for
+later use. The normal links inline the entry and retain a private scalar
+routine with the same clear, descriptor construction and barrier order.
+
+Relative to the prior normal links, text grows by 112 bytes on QEMU and
+128 bytes on RPi5. Read-only, unwind and writable symbol sizes, BSS bounds
+and usable RAM starts are unchanged. The direct frame of each constructor
+grows by 16 bytes on both targets, and the scalar initializer retains its
+32-byte frame. The allocation workload is unchanged. Debug links keep
+the typed wrapper out of line.

@@ -2,11 +2,11 @@
   "date": "2026-12-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "ae66cbca1dcdb47a75d09fae35a6de506b035814daaa99f79b48fe539d131771",
-  "workload": "Compare normal QEMU and RPi5 links and ext2 packages for the existing shell ppoll output probe.",
+  "source_sha256": "8d1b0ddea45c2eb27c095c8e7aa7d0190691804d0f66393c5259589f459312af",
+  "workload": "Compare both normal kernel links and the existing QEMU boot and ordinary root-isolation workload.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The probe ELF remains 6296 bytes and seven ext2 data blocks; each compressed package grows 71 bytes. Its direct frame grows from 32 to 64 bytes with no new allocation or syscall. QEMU normal ELF is byte-identical. RPi5 read-only size grows 80 bytes; text, writable symbol sizes, BSS end and usable RAM start are unchanged.",
-  "next_trigger": "Repeat when the shell probe storage or packaged image changes, or at the next milestone."
+  "assessment": "Root initialization borrows the same two owners. Normal text grows 112 QEMU and 128 RPi5 bytes. Read-only, unwind and writable symbol sizes, BSS bounds and usable RAM starts are unchanged. Both constructor frames grow 16 bytes; the private initializer frame and allocation workload are unchanged.",
+  "next_trigger": "Measure again when root table allocation, constructor storage or MMU layout changes, or at the next milestone."
 }
