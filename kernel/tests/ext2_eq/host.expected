@@ -12,13 +12,20 @@ row base
   base/c file size=3
 6 unlink base/c -> 0
   base/c absent
-7 rmdir base/d -> 0
+7 write base/d/replacement fresh -> 0
+  base/d/replacement file size=5
+8 write base/replaced stale -> 0
+  base/replaced file size=5
+9 rename base/d/replacement base/replaced -> 0
+  base/d/replacement absent
+  base/replaced file size=5
+10 rmdir base/d -> 0
   base/d absent
-8 mkdir base/old -> 0
+11 mkdir base/old -> 0
   base/old dir
-9 write base/old/child retained -> 0
+12 write base/old/child retained -> 0
   base/old/child file size=8
-10 rename base/old base/new -> 0
+13 rename base/old base/new -> 0
   base/old absent
   base/new dir
 row otrunc

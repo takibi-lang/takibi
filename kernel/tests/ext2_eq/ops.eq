@@ -33,6 +33,9 @@ write base/d/a hello
 rename base/d/a base/b
 write base/c one
 unlink base/c
+write base/d/replacement fresh
+write base/replaced stale
+rename base/d/replacement base/replaced
 rmdir base/d
 mkdir base/old
 write base/old/child retained
