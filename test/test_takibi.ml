@@ -9199,8 +9199,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
           expect_ok "fn f1393() -> usize {
               return sizeof(SrcLoc) + sizeof(u32);
             }" ();
-          Target_info.configure "aarch64-none-elf";
-          Fun.protect ~finally:Target_info.reset (fun () ->
+          with_codegen_target "aarch64-none-elf" (fun () ->
             expect_codegen_ok {|struct packed ByteView { a: u8; b: u16; }
 fn view_bytes(value: &mut ByteView) -> u8 {
     let bytes = value as [u8; 3..];
@@ -9227,11 +9226,18 @@ struct packed PackedArraySize { prefix: u8; values: [u16; 3]; }
 fn packed_array_size() -> usize {
     return sizeof(PackedArraySize);
 }
-|} ());
-          let lowered = Llvm.lookup_function "packed_array_size" !Llvm_gen.the_module in
-          let ir = Llvm.string_of_llvalue (Option.get lowered) in
-          Alcotest.(check bool) "backend packed array size" true
-            (String.split_on_char '\n' ir |> List.exists (fun line -> String.trim line = "ret i64 7"));
+|} ();
+            let lowered = Llvm.lookup_function "packed_array_size" !Llvm_gen.the_module in
+            let entry = Llvm.entry_block (Option.get lowered) in
+            match Llvm.block_terminator entry with
+            | Some ret when Llvm.instr_opcode ret = Llvm.Opcode.Ret &&
+                            Llvm.num_operands ret = 1 ->
+                let value = Llvm.operand ret 0 in
+                Alcotest.(check int) "backend packed array result width" 64
+                  (Llvm.integer_bitwidth (Llvm.type_of value));
+                Alcotest.(check (option int64)) "backend packed array size" (Some 7L)
+                  (Llvm.int64_of_const value)
+            | _ -> Alcotest.fail "packed_array_size did not lower to a direct return");
           Range_obligation.write_dir dir;
           let report = In_channel.with_open_text omission_file In_channel.input_all in
           let rows = String.split_on_char '\n' report in
