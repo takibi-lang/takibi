@@ -40,10 +40,13 @@ TARGETS = re.compile(r"^(cicheck(?: cicheck-[a-z]+)*):\n", re.M)
 MATRIX = re.compile(r"^\s+part: \[([^\]]*)\]\s*$", re.M)
 # #1193: allcheck builds first (allcheck-prebuild), then runs its lanes.
 MODEL_JOB_ARG = r'(?: MODELCHECK_JOBS="\$\$\{MODELCHECK_JOBS\}")?'
-ALLCHECK = re.compile(r"resource_lease_run_suite allcheck bash -c \\\n\t+"
-                      r"'\$\(MAKE\)" + MODEL_JOB_ARG +
-                      r" allcheck-prebuild && \$\(MAKE\)" + MODEL_JOB_ARG +
-                      r" ([a-z ]+?)' \\\n\t+\|\|")
+ALLCHECK = re.compile(
+    r"resource_lease_run_suite allcheck bash -c \\\n\t+"
+    r"'\$\(MAKE\)" + MODEL_JOB_ARG + r" allcheck-prebuild \|\| exit \$\$\?; \\\n\t+"
+    r"model_status=0; \$\(MAKE\)" + MODEL_JOB_ARG +
+    r" (modelcheck) \|\| model_status=\$\$\?; \\\n\t+"
+    r"\$\(MAKE\)" + MODEL_JOB_ARG + r" ([a-z ]+?) \|\| exit \$\$\?; \\\n\t+"
+    r"exit \$\$model_status' \\\n\t+\|\|")
 RUN = "make cicheck-${{ matrix.part }}"
 BUDGET = 'python3 scripts/ci_time_budget.py "$CI_JOB_START"'
 UPLOAD = "      - name: Preserve failure evidence\n        if: failure() || cancelled()\n"
@@ -129,7 +132,7 @@ def problems(makefile, ci, part_lanes, qemu_lanes):
         found.append(f"{MAKEFILE}: cannot find allcheck's lane list")
     else:
         want = []
-        for lane in allcheck.group(1).split():
+        for lane in (allcheck.group(1) + " " + allcheck.group(2)).split():
             want += qemu_lanes if lane == "kernelcheck" else [lane]
         got = [lane for p in parts for lane in part_lanes.get(p, [])]
         for lane in sorted(set(want) - set(got)):
@@ -191,6 +194,9 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
         "budget step removed": (makefile, swap(ci, BUDGET, "true"), part_lanes),
         "evidence on failure only": (makefile, swap(ci, "failure() || cancelled()",
                                                     "failure()"), part_lanes),
+        "model failure skips remaining lanes": (swap(
+            makefile, "modelcheck || model_status=$$?;",
+            "modelcheck || exit $$?;"), ci, part_lanes),
         "lane in two parts": (makefile, ci, moved),
         "lane in no part": (makefile, ci, dropped),
         "herd7 built for every part": (makefile, swap(

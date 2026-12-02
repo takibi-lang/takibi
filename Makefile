@@ -3006,8 +3006,8 @@ kernelcheck: $(KERNELCHECK_LANES)
 ## therefore serializes `dune build`) at most once regardless of how many
 ## targets reach it concurrently -- see "Known dune footgun" above for why
 ## that invariant matters and must not be bypassed by a future change. In
-## particular, do NOT split this single `$(MAKE) langcheck test linuxcheck
-## kernelcheck` call into several separate `$(MAKE) <target>` invocations
+## particular, do NOT split the remaining lane fan-out into concurrent
+## `$(MAKE) <target>` invocations
 ## (e.g. one recursive make per lane) to add output locking -- that was
 ## tried (issue #295 session) and each lane became an independent make
 ## process with its own view of $(TAKIBI), so up to four genuinely
@@ -3061,6 +3061,8 @@ allcheck-prebuild: build
 .PHONY: allcheck
 # Keep model jobs below the measured allcheck contention point. Empty values
 # follow the runner's unset convention; explicit nonempty overrides survive.
+# Drain the model workers before starting the remaining lanes. Keep both
+# phases in the same suite lease, and run the remaining lanes if a model fails.
 allcheck: override export MODELCHECK_JOBS := $(or $(strip $(MODELCHECK_JOBS)),$(shell nproc | awk '{print ($$1 < 8 ? $$1 : 8)}'))
 allcheck:
 	@status=0; . scripts/resource_lease.sh; \
@@ -3071,7 +3073,10 @@ allcheck:
 	rm -rf "$(AWAIT_TIMING_DIR)"; mkdir -p "$(AWAIT_TIMING_DIR)"; \
 	export TAKIBI_AWAIT_TIMING_DIR="$(AWAIT_TIMING_DIR)"; \
 	resource_lease_run_suite allcheck bash -c \
-		'$(MAKE) MODELCHECK_JOBS="$${MODELCHECK_JOBS}" allcheck-prebuild && $(MAKE) MODELCHECK_JOBS="$${MODELCHECK_JOBS}" langcheck slowcheck test linuxcheck modelcheck kernelcheck' \
+		'$(MAKE) MODELCHECK_JOBS="$${MODELCHECK_JOBS}" allcheck-prebuild || exit $$?; \
+		model_status=0; $(MAKE) MODELCHECK_JOBS="$${MODELCHECK_JOBS}" modelcheck || model_status=$$?; \
+		$(MAKE) MODELCHECK_JOBS="$${MODELCHECK_JOBS}" langcheck slowcheck test linuxcheck kernelcheck || exit $$?; \
+		exit $$model_status' \
 		|| status=$$?; \
 	echo; \
 	python3 scripts/summarize_lane_timing.py "$(LANE_TIMING_DIR)" || true; \
