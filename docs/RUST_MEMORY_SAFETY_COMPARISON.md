@@ -19,7 +19,7 @@ controls below. It includes no performance or hardware measurements.
 | Representation, alignment and provenance | Comparable for ordinary typed values with checked construction. Arbitrary raw conversions remain unresolved. [Rust raw slices][raw-slice] [Rust pointer contracts][pointers] | References and slices require valid storage. Integer addresses, FFI, raw physical memory and backend placement retain their own premises. |
 | Aliasing and write footprints | Takibi's checked direct-call separation and bounded concrete heap checks have narrower coverage than Rust's ordinary safe reference rules. [Rust borrow checker][borrowck] [Rust `Sync` and interior mutation][sync] | Stored and indirect aliases, integer addresses and raw hardware aliases are outside the compared Takibi evidence. |
 | Lifetime and reclamation | Comparable for the demonstrated direct helpers and indexed owner-derived views under their named premises. General Takibi reclamation coverage remains narrower than the ordinary Rust ownership comparison. [Rust borrow checker][borrowck] | Legacy Takibi `@` contracts, shared backing and raw views need specific evidence. Either language depends on the correctness of custom allocators and unsafe abstractions. |
-| Reuse and freshness | General verdict unresolved. Ordinary Rust borrowing constrains live references to the owner lifetime. Takibi ties supported initialized byte facts to the current ownership interval and requires all 4096 bytes at fresh user page publication. [Rust borrow checker][borrowck] | The COW copy borrows the existing old-PTE reference and blocks a conflicting local retirement while that loan lives. Physical frame mint identity, scheduler exclusion of peer software walkers and architectural table-walk completion remain separate premises. |
+| Reuse and freshness | General verdict unresolved. Ordinary Rust borrowing constrains live references to the owner lifetime. Takibi ties supported initialized byte facts to the current ownership interval and requires all 4096 bytes at fresh user page publication. [Rust borrow checker][borrowck] | The COW copy blocks a conflicting local retirement while its existing old-PTE loan lives. The ordinary reaper also checks the order of its retirement phases for the same root snapshot. Neither check governs another CPU's walker. |
 | Concurrency and preemption | Takibi's guard identities and selected bounded code/model ties have narrower coverage than ordinary safe Rust thread sharing and transfer under sound abstractions. [Rust `Sync`][sync] | Interrupt and preemption transitions, raw kernel scheduling, publication and reclamation require independent evidence. |
 | Devices and visibility | Integrated device behavior remains unresolved on both sides. Takibi checks selected ownership and completion lengths, including modern virtio block completion. Rust volatile operations supply no thread synchronization. [Rust pointer contracts][pointers] | Physical completion, DMA and cache ordering, walker visibility and cross-core instruction first use are separate from initialized CPU-visible storage. |
 | Independent checking | Takibi has an independent check for selected extracted arithmetic and finite obligations beyond the ordinary rustc comparison. | This evidence depends on correct extraction and cannot validate an arbitrary supplied premise. Optional Rust model checking and interpretation tools are outside this baseline. |
@@ -34,6 +34,17 @@ TCP reads use a checked initialized interval before user copyout.
 The interval is stored with its packet owner in the queue. Incoming
 DMA completion, cache visibility and physical buffer identity remain
 separate premises.
+
+For ordinary reaping, Takibi's process-indexed linear phases carry a
+checked root and backing snapshot through table retirement. Backing
+release uses that same root, and ordinary record removal requires the
+completion value produced after both helpers. The existing missing,
+invalid or non-live root recovery path issues no completion value. This
+checks the order of the reaper's own operations under exclusive reaping,
+a checked live handle and the transferred-page ownership contract.
+Physical reclamation depends on the helper bodies. Physical frame
+identity, exclusion of peer software walks, remote TTBR0 use, last-pin
+ownership and hardware table-walk completion remain separate premises.
 
 ## Small compiler controls
 
