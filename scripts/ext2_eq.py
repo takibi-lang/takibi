@@ -489,8 +489,15 @@ def row_differences(name, kernel_files, host_files, kernel_log, host_log):
     for path in paths:
         k, h = kernel_files.get(path), host_files.get(path)
         if k != h:
-            diffs.append(f"{path}: kernel {describe(k) if k else 'absent'}; "
-                         f"host {describe(h) if h else 'absent'}")
+            detail = (f"{path}: kernel {describe(k) if k else 'absent'}; "
+                      f"host {describe(h) if h else 'absent'}")
+            if k and h and k[0] == h[0] == "dir" and k[5] != h[5]:
+                kernel_names, host_names = set(k[5]), set(h[5])
+                kernel_only = sorted(kernel_names - host_names)
+                host_only = sorted(host_names - kernel_names)
+                detail += (f"; kernel-only names {kernel_only[:6]!r} ({len(kernel_only)} total)"
+                           f"; host-only names {host_only[:6]!r} ({len(host_only)} total)")
+            diffs.append(detail)
     return diffs
 
 
@@ -652,8 +659,13 @@ def self_test():
     assert [error.split(": ", 1)[0] for error in errors] == [
         "/eq/order", "/eq/order/b"], errors
 
+    renamed = directory_snapshot([(14, "a"), (15, "c")])
+    errors = row_differences("order", ordered, renamed, {}, {})
+    assert errors[0].startswith("/eq/order: "), errors
+    assert "kernel-only names ['b'] (1 total); host-only names ['c'] (1 total)" in errors[0], errors
+
     report_pass("ext2-eq self-test", "parser, generator, log, row diff and directory replay",
-                cases=18)
+                cases=19)
 
 
 def main(argv):
