@@ -1117,10 +1117,18 @@ What the index does not say is where it comes from at an entry: the entry
 mint is given the CPU's current generation, so that a frame entering on this
 CPU is indexed by whichever process this CPU runs, and the scheduler, which
 writes `saved_sp` from the entered frame, still relies on that being the same
-process as `current_handle`. A clone child's frame is minted on the
-parent's stack before the child's owner exists, so `finish_clone` takes it
-under its own index. `scripts/allowed_callers.tsv` holds the callers of each to a declared
-set and `scripts/check_stack_proof_states.py` lists the few seams where a frame address is still a bare `usize` (an
+process as `current_handle`. The clone continuation runs on the parent's
+stack while logical current names the constructing child. Its run-locked
+snapshot checks the child's parent handle against the physical stack handle
+by slot and generation, the parent's running state and stack owner, and
+the whole source-frame extent. It uses the child's existing saved stack
+top. The frame copy runs after unlocking, with separate parent and child
+indices and the clone preemption span still live. It relies on the assembly
+entry for the scalar address and alignment, on the child's established
+stack layout for the destination extent, and on the existing scheduler
+stack exclusion after unlocking. `scripts/allowed_callers.tsv` holds the
+callers of each mint and `scripts/check_stack_proof_states.py` lists the few
+seams where a frame address is still a bare `usize` (an
 assembly ABI, a stack-bound comparison, the debugger). What a block's result
 was is a closed variant (`BlockSwitch`, `TimerSwitch`, `ExitSwitch`,
 `CloneInstall`), not an integer with sentinel values; only the assembly's own

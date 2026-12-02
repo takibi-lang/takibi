@@ -5472,34 +5472,44 @@ private fn kernel_syscall_resume_tail(frame: sink FrameRef[process, ExceptionLev
     }
 }
 
-// Step 4/8: action 3 (.Lsyscall_clone_child). Replaces the hand-written
-// EXC_CONTEXT_SIZE-word copy loop with slice_copy over two raw byte views of
-// the same two addresses, and folds two redundant
-// kernel_process_clone_child_stack_top() calls (the original asm called it
-// once for the copy destination and again, unnecessarily, right before
-// install) into one. Ends by sharing kernel_syscall_resume_return -- clone's
-// return to the child is "resume with x0=0", exactly like an ordinary
-// syscall return, and must not skip the same reschedule check.
+// Keep the two frame indices separate at the one copy. The active clone
+// span is an argument of the operation, so it cannot be ended before the copy.
+private inline fn kernel_syscall_copy_clone_frames(
+        span: borrow PreemptOff[0],
+        parent_generation: usize @ parent, child_generation: usize @ child,
+        parent_frame: borrow FrameRef[parent, ExceptionLevel::El0],
+        child_frame: borrow FrameRef[child, ExceptionLevel::El0]) !{unsafe} {
+    frame_copy(child_frame, parent_frame);
+}
+
+private inline fn kernel_syscall_require_clone_frames(
+        span: borrow PreemptOff[0], parent_frame_sp: usize) -> CloneFrameInputs {
+    let CloneFrameInputsResult::Ready(inputs) =
+        kernel_process_clone_frame_inputs(span, parent_frame_sp) else {
+            CloneFrameInputsResult::Missing => {
+                kernel_invariant_stop();
+                let mut unreachable: CloneFrameInputs = { 0, 0, 0 };
+                return unreachable;
+            }
+        };
+    return inputs;
+}
+
+// Action 3 (.Lsyscall_clone_child) copies one frame after the run lock has
+// been released, then uses the ordinary child resume tail.
 fn kernel_syscall_clone_child_return(parent_frame_sp: usize, child_pid: usize)
         !{unsafe} {
     let span = preempt_span_adopt();
-    let parent_frame = frame_ref_from_el0_entry(
-        parent_frame_sp, kernel_process_entry_generation());
-    // The suspended parent observes clone() == child PID whenever it is
-    // first selected; the copied child frame's own X0 is overwritten to 0
-    // below via kernel_syscall_resume_return.
+    let mut inputs: CloneFrameInputs = kernel_syscall_require_clone_frames(span, parent_frame_sp);
+    let parent_generation: usize = inputs.parent_generation;
+    let child_generation: usize = inputs.child_generation;
+    let parent_frame = frame_ref_from_el0_entry(parent_frame_sp, parent_generation);
+    // The suspended parent observes clone() == child PID when selected.
+    // The copied child's X0 is overwritten to 0 by the resume tail.
     el0_context_set_x0(parent_frame, child_pid);
-    let child_stack_top: usize = kernel_process_clone_child_stack_top();
-    if (child_stack_top == 0) {
-        kernel_invariant_stop_with_frame(parent_frame);
-    }
-    // The exception entry assembly supplies `parent_frame`; the process
-    // stack allocator supplies where the child's frame goes. The copy is
-    // between two ABI-owned exception-frame bounds, not ordinary slice
-    // provenance, and frame_copy is where that is said.
-    let child_frame = frame_ref_fresh(
-        child_stack_top - EXC_CONTEXT_SIZE, kernel_process_entry_generation());
-    frame_copy(child_frame, parent_frame);
+    let child_frame = frame_ref_fresh(inputs.child_top - EXC_CONTEXT_SIZE, child_generation);
+    kernel_syscall_copy_clone_frames(span, parent_generation, child_generation,
+                                    parent_frame, child_frame);
     let ProcessConstructingHere::Constructing(child_authority) = process_constructing_here() else {};
     match kernel_process_clone_context_install(child_authority, parent_frame, child_frame) {
         CloneInstall::Failed(retained) => { process_current_end(retained); kernel_invariant_stop_with_frame(parent_frame); }

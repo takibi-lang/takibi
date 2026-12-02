@@ -40,6 +40,8 @@ LISTED = {
     "kernel_process_block_reserved": WRITER,
     "kernel_process_block_to_idle": WRITER,
     "kernel_process_boot_handoff": WRITER,
+    "kernel_process_clone_frame_inputs": "the adopted clone span and CpuHere keep the pre-lock current-live check on this core",
+    "kernel_process_clone_frame_inputs_locked": "the same CpuHere and run guard pair logical current with the physical stack handle",
     "kernel_process_core0_leave_excluded": WRITER,
     "kernel_process_crash_frame_usable": STOPPED,
     "kernel_process_current_read_here": ACCESSOR,

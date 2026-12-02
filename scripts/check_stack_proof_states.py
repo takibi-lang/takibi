@@ -78,6 +78,8 @@ FRAME_USIZE_SEAMS = {
     "kernel_syscall_block_return", "kernel_syscall_block_choose",
     "kernel_syscall_resume_return",
     "kernel_syscall_clone_child_return",
+    # The scalar assembly input reaches the clone stack-bound comparison.
+    "kernel_process_clone_frame_inputs", "kernel_process_clone_frame_inputs_locked",
     "kernel_syscall_clone_parent_return",
     "kernel_process_stack_switch_complete", "platform_irq_dispatch",
     "platform_el0_irq_dispatch", "kernel_syscall_dispatch",

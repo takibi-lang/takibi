@@ -13535,14 +13535,69 @@ fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, Process
     }
 }
 
-fn kernel_process_clone_child_stack_top() -> usize {
-    match kernel_process_current_read() {
-        ProcessCurrentRead::Idle => {}
-        ProcessCurrentRead::Running(current_task) => {
-            return scheduled_process_stack_top(current_task);
-        }
+struct CloneFrameInputs {
+    parent_generation: usize;
+    child_generation: usize;
+    child_top: usize;
+}
+
+must_use variant CloneFrameInputsResult {
+    Missing;
+    Ready(CloneFrameInputs);
+}
+
+private fn kernel_process_clone_frame_inputs_locked(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        cpu: CpuHere, parent_sp: usize) -> CloneFrameInputsResult !{unsafe} {
+    let mut child: ProcessHandle = execution_state[cpu].current_handle;
+    let mut physical: ProcessHandle = execution_state[cpu].stack_handle;
+    let ProcessRecordLookup::Found(found_child) =
+        scheduled_process_record_of_locked(guard, child) else {
+            ProcessRecordLookup::Absent => { return CloneFrameInputsResult::Missing; }
+        };
+    let child_record = scheduled_process_record_found(found_child, guard);
+    let mut parent: ProcessHandle = child_record.parent;
+    if (child_record.has_parent == false ||
+            scheduled_process_same_slot(parent, physical) == false ||
+            scheduled_process_same_generation(parent, physical) == false ||
+            scheduled_process_same_slot(child, physical) ||
+            child_record.saved_sp == 0) {
+        return CloneFrameInputsResult::Missing;
     }
-    return 0;
+    let ProcessRecordLookup::Found(found_parent) =
+        scheduled_process_record_of_locked(guard, physical) else {
+            ProcessRecordLookup::Absent => { return CloneFrameInputsResult::Missing; }
+        };
+    let parent_record = scheduled_process_record_found(found_parent, guard);
+    let base: usize = parent_record.stack_run;
+    let bottom: usize = base + KERNEL_PROCESS_STACK_SIZE;
+    let top: usize = bottom + KERNEL_PROCESS_STACK_SIZE;
+    if (parent_record.stack_owner_cpu != cpu_here_index(cpu) ||
+            process_state_kind(&parent_record.state) != ProcessSlotState::Running ||
+            kernel_stack_run_usable(base) == false || top <= bottom ||
+            parent_sp < bottom || parent_sp >= top ||
+            top - parent_sp < EXC_CONTEXT_SIZE) {
+        return CloneFrameInputsResult::Missing;
+    }
+    let mut inputs: CloneFrameInputs =
+        { physical.generation, child.generation, child_record.saved_sp };
+    return CloneFrameInputsResult::Ready(inputs);
+}
+
+// Reuse the existing child stack lookup's run guard. The enclosing clone
+// span keeps this CPU on the same physical stack until the frame copy ends.
+fn kernel_process_clone_frame_inputs(span: borrow PreemptOff[0],
+        parent_sp: usize) -> CloneFrameInputsResult !{unsafe} {
+    preempt_off (cpu) {
+        if (execution_state[cpu].current_live == false ||
+                execution_state[cpu].stack_live == false) {
+            return CloneFrameInputsResult::Missing;
+        }
+        let guard = process_run_lock();
+        let result = kernel_process_clone_frame_inputs_locked(guard, cpu, parent_sp);
+        process_run_unlock(guard);
+        return result;
+    }
 }
 
 // GitHub issue #245: undoes kernel_process_clone_begin() when a later
