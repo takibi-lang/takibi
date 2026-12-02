@@ -9199,18 +9199,44 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
           expect_ok "fn f1393() -> usize {
               return sizeof(SrcLoc) + sizeof(u32);
             }" ();
+          Target_info.configure "aarch64-none-elf";
+          Fun.protect ~finally:Target_info.reset (fun () ->
+            expect_codegen_ok {|struct packed ByteView { a: u8; b: u16; }
+fn view_bytes(value: &mut ByteView) -> u8 {
+    let bytes = value as [u8; 3..];
+    return bytes[0];
+}
+let mut status: [u8; 64] align(64);
+fn receive() {
+    dma_prepare_rx(status, 64);
+    dma_finish_rx(status, 64);
+}
+|} ());
           Range_obligation.write_dir dir;
           let report = In_channel.with_open_text omission_file In_channel.input_all in
           let rows = String.split_on_char '\n' report in
           Alcotest.(check int) "header and one omission" 3 (List.length rows);
           Alcotest.(check bool) "SrcLoc size omitted" true
             (contains_substring report ":2:22\tsize-value\tsizeof(Ast.TypeSrcLoc) = 4\n");
-          let emitted = Sys.readdir dir |> Array.exists (fun file ->
-              Filename.check_suffix file ".smt2" &&
-              contains_substring
-                (In_channel.with_open_text (Filename.concat dir file) In_channel.input_all)
-                "; rule: size-value\n; claim: sizeof(Ast.TypeU32) = 4") in
-          Alcotest.(check bool) "u32 size emitted" true emitted;
+          let emitted = Sys.readdir dir |> Array.to_list
+              |> List.filter (fun file -> Filename.check_suffix file ".smt2")
+              |> List.map (fun file ->
+                In_channel.with_open_text (Filename.concat dir file) In_channel.input_all) in
+          let check_site label site rule claim =
+            let count = List.length (List.filter (fun text ->
+              contains_substring text (site ^ "\n; rule: " ^ rule ^ "\n; claim: " ^ claim ^ "\n"))
+              emitted) in
+            Alcotest.(check int) label 1 count in
+          Alcotest.(check bool) "u32 size emitted" true
+            (List.exists (fun text ->
+              contains_substring text "; rule: size-value\n; claim: sizeof(Ast.TypeU32) = 4")
+              emitted);
+          check_site "bounded byte view" ":3:17" "size-byte-view"
+            "sizeof(ByteView) >= 3";
+          check_site "DMA preparation extent" ":8:28" "size-dma-range"
+            "dma_prepare_rx range 64 <= sizeof((Ast.TypeArray (Ast.TypeU8, 64)))";
+          check_site "DMA completion extent" ":9:27" "size-dma-range"
+            "dma_finish_rx range 64 <= sizeof((Ast.TypeArray (Ast.TypeU8, 64)))";
           Range_obligation.omissions := Range_obligation.OmissionSet.empty;
           Range_obligation.write_dir dir;
           Alcotest.(check string) "previous omissions cleared" "site\trule\tclaim\n"
