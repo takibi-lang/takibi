@@ -355,11 +355,15 @@ fn affinity_probe() !{unsafe} {
     // so this is a real content check rather than a return code a zeroed
     // struct would also satisfy: the kernel wrote the mask, and no signal
     // this kernel accepts lives in the top byte.
-    let mut sigset_buffer: [u8; SIGSET_BYTES];
-    for index: usize in 0..<SIGSET_BYTES { sigset_buffer[index] = 0xFF; }
-    if (svc5(RT_SIGPROCMASK_SYSCALL, SIG_BLOCK, 0,
-             sigset_buffer as *u8 as usize, SIGSET_BYTES, 0) != 0 ||
-        sigset_buffer[SIGSET_BYTES - 1] != 0) {
+    let canary: usize = 0xA5A5A5A5A5A5A5A5;
+    let mut sigset_buffer: [usize; 3];
+    sigset_buffer[0] = canary;
+    sigset_buffer[1] = 0xFFFFFFFFFFFFFFFF;
+    sigset_buffer[2] = canary;
+    let oldset: usize = sigset_buffer[1..<2] as *usize as usize;
+    if (svc5(RT_SIGPROCMASK_SYSCALL, SIG_BLOCK, 0, oldset, SIGSET_BYTES, 0) != 0 ||
+        sigset_buffer[0] != canary || (sigset_buffer[1] >> 56) != 0 ||
+        sigset_buffer[2] != canary) {
         affinity_fail(
             bs"affinity: rt_sigprocmask asked from cpu 1 did not answer\n");
     }

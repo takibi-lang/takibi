@@ -829,6 +829,9 @@ before four scalar stores of handler, flags, restorer and mask. The
 old action may be visible even when reading or validating a supplied
 new action later fails. The old `rt_sigprocmask` result is a single
 checked 64-bit store, made before applying a requested new mask.
+The existing peer affinity fixture queries the mask with a null new
+mask. It checks the top result byte and eight untouched bytes on each
+side of the eight-byte result.
 `rt_sigtimedwait` rejects a nonnull siginfo pointer because it does
 not produce that result.
 
