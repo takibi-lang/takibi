@@ -427,3 +427,17 @@ selected nested retirement frames shrinks by 32 bytes. Writable storage
 sizes and usable RAM starts are unchanged. QEMU BSS moves down a page
 without moving the aligned boot stack. Both debug images load identical
 bytes because debug builds keep the calls.
+
+## Dynamic exec auxiliary payload fixture
+
+The shared HTTPd boot test temporarily allocates one 4096-byte page for
+the ordinary dynamic stack builder. It reads the checked view before
+returning the page and starting the existing combined image mapping.
+The test adds no retained page or writable symbol storage. Its linked
+text adds 704 bytes on QEMU and 736 bytes on RPi5, and read-only and
+unwind data rise by 64 and 48 bytes on each. The boot test driver's
+frame grows from 1120 to 1184 bytes. The isolated probe adds a 192-byte
+frame and calls the unchanged 144-byte builder. Link alignment moves
+the start of BSS up a page on both targets. QEMU's BSS end also moves
+up a page. The aligned boot stack and usable RAM start are unchanged
+on both targets.

@@ -2,11 +2,11 @@
   "date": "2026-12-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "50bd6445a89c12a41dfcae16d37830a3c9f9858c2f03a42e2c81d80a583e9d20",
-  "workload": "Compare QEMU and RPi5 production and debug links against the adopted ordinary root retirement before marking its three empty sinks inline.",
+  "source_sha256": "ba90c8a28f642f221bbc4052a86fb5eb18a36bdec631f20c0716c1c631b8f449",
+  "workload": "Compare QEMU and RPi5 normal links and the shared HTTPd boot fixture against the original combined image check.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Normal linked text falls by 208 bytes on QEMU and 192 bytes on RPi5, unwind by 108 bytes each, and the selected nested retirement frame sum by 32 bytes on both. Writable storage sizes, aligned stack locations and usable RAM starts are unchanged. Debug loadable bytes are unchanged. This comparison does not sample runtime high-water.",
-  "next_trigger": "Repeat when the retirement phases or reaper call path change, or at the next completed milestone."
+  "assessment": "The boot-only dynamic stack readback uses one temporary 4096-byte page, returned before existing image mapping. Text adds 704 bytes on QEMU and 736 bytes on RPi5, read-only data adds 64 bytes and unwind adds 48 bytes on both. The boot driver and separate probe frames are measured. Link alignment moves BSS boundaries but writable symbol sizes, aligned stack placement and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat when the boot fixture allocation, stack builder or bounded workload changes, or at the next milestone."
 }
