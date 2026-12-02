@@ -113,6 +113,13 @@ counterexample under the internal fault flag. Slot controls test extraction
 by comparing distinct selectors, consumption, selector mutation and branches;
 the solver alone cannot detect a collapsed selector supplied as a premise.
 
+For size and overlay decisions, the [extraction controls](RANGE_OBLIGATIONS.md#the-other-type-size-decisions-github-issue-1233)
+check the emitted formula and omission report independently of Z3. The
+`sizeof(SrcLoc)` control records an unsupported recount, and the
+`sizeof(u32)` control emits its formula. The report covers decisions
+that reach the extractor. A census of accepted decisions that bypass
+the extractor remains an open compiler evidence obligation.
+
 The historical procfs_put_usize omitted-digit-store mutation was also
 re-run on both complete target source sets. Both now reject at digits[at]
 with the uninitialized-read diagnostic. The historical accepted result in
