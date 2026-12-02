@@ -448,6 +448,13 @@ def counts(image):
 
 # -------------------------------------------------------------- verdicts
 
+def check_completion(log):
+    lines = log.splitlines()
+    if not lines or lines[-1] != "eq done" or lines.count("eq done") != 1:
+        raise EqError(f"the kernel's /{LOG} must end with one 'eq done' record "
+                      f"({log[-200:]!r})")
+
+
 def split_log(log):
     """{row: [lines]} from a log."""
     rows = {}
@@ -491,11 +498,9 @@ def compare(rows, expected_log, kernel_image, host_image):
     kernel_files, kernel_counts, kernel_reach, kernel_inodes = snapshot(kernel_image)
     host_files, host_counts, host_reach, host_inodes = snapshot(host_image)
     log_bytes, _err = debugfs(kernel_image, [f"cat /{LOG}"])
+    check_completion(log_bytes)
     kernel_log = split_log(log_bytes)
     host_log = split_log(expected_log)
-    if "eq done" not in log_bytes.splitlines():
-        raise EqError(f"the kernel's /{LOG} does not end with 'eq done': "
-                      f"the guest did not run the whole script ({log_bytes[-200:]!r})")
     failures = []
     table = []
     for name, expect, issue, _ops in rows:
@@ -583,6 +588,14 @@ def self_test():
     assert max(k for k, _b in DIND_BLOCKS) >= SINGLE_LIMIT_KIB
     log = "row a\n1 mkdir a -> 0\n  a dir\nrow b\neq done\n"
     assert split_log(log) == {"a": ["1 mkdir a -> 0", "  a dir"], "b": []}
+    check_completion(log)
+    for incomplete in ("", "row a\n", "eq done\nrow a\n",
+                       log + "unexpected trailer\n", log + "eq done\n"):
+        try:
+            check_completion(incomplete)
+        except EqError:
+            continue
+        raise AssertionError(f"accepted invalid completion record: {incomplete!r}")
     files = {"/eq/a": ("dir", 0o755, None, 2, None, ("f",), None),
              "/eq/a/f": ("reg", 0o644, 1, 1, 2, None, b"x")}
     other = dict(files)
