@@ -111,8 +111,9 @@ lane (`kernelcheck-race-window-*-qemu`) before its issue closes.
    copy carries the existing process authority and borrows the old
    mapping. Fresh user pages and newly published L3 tables have
    initialization checks. Bounded L3 retirement orders descriptor unlink,
-   invalidation and reuse at runtime. Finish reviewing ordinary root
-   retirement and the lifetime of resident tables across peer walks.
+   invalidation and reuse at runtime. Ordinary root retirement carries
+   process-indexed linear phases through table and backing release to
+   record removal. Finish reviewing resident table lifetimes across peer walks.
    Check the remaining readers against existing process and complete-stop
    authorities before adding a type. The complete Pipe static guarantee
    remains deferred. Use #203, #637, #954, #986 and #132 for the
