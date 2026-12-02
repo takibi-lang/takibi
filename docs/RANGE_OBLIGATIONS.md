@@ -227,6 +227,12 @@ decision's conclusion over that recount is asserted false.
 | `size-dma-lines` | a fixed DMA allocation's extent | `sizeof(allocation) mod L = 0` |
 | `size-value` | `sizeof(T)` as a refined constant | `sizeof(T) = v` |
 
+When the checker makes a size or overlay decision but the extractor cannot
+recount its type, `--facts` records the source site, rule and claim in
+`rangeobl/size-omissions.tsv`. The file is sorted, deduplicated and has a
+header even when no omissions were recorded. It reports missing solver
+evidence. The solver still checks the emitted SMT-LIB files.
+
 A type whose size depends on the target layout (an unpacked struct) has no
 recount and writes nothing; `const_type_size` refuses those too. `make
 range-obligation-control` plants a size one byte short (a cast then accepts

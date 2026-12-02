@@ -934,14 +934,15 @@ let rec overlay_size_smt (senv : senv) (ty : Ast.type_expr) : string option =
 
 and record_overlay_obligation (senv : senv) loc (ty : Ast.type_expr) (n : int) =
   if !Range_obligation.enabled then
+    let claim = Printf.sprintf "sizeof(%s) <= %d"
+        (match ty with Ast.TypeNamed name -> name | _ -> Ast.show_type_expr ty) n in
     match overlay_size_smt senv ty with
-    | None -> ()
+    | None -> Range_obligation.record_size_omission loc ~rule:"overlay" ~claim
     | Some size ->
         let text = String.concat "\n" [
           "; takibi-init-obligation v1";
           "; rule: overlay";
-          Printf.sprintf "; claim: sizeof(%s) <= %d"
-            (match ty with Ast.TypeNamed name -> name | _ -> Ast.show_type_expr ty) n;
+          "; claim: " ^ claim;
           "(set-logic QF_LIA)";
           Printf.sprintf "(assert (not (<= %s %d)))" size n;
           "(check-sat)"; "" ] in
@@ -958,7 +959,7 @@ and record_size_obligation (senv : senv) loc ~rule ~claim (ty : Ast.type_expr)
     (assertion : string -> string) =
   if !Range_obligation.enabled then
     match overlay_size_smt senv ty with
-    | None -> ()
+    | None -> Range_obligation.record_size_omission loc ~rule ~claim
     | Some size ->
         Range_obligation.record_text loc (String.concat "\n" [
           "; takibi-init-obligation v1";

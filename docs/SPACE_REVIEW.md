@@ -388,3 +388,9 @@ of text, retains its file size and grows its stack frame from 128 to
 144 bytes. The raw ext2 image remains 6 MiB and its packed image grows
 by 119 bytes. The IRQ guard and tick frames, both writable section
 sizes, BSS placement and usable RAM starts are unchanged.
+
+Reporting size and overlay extraction omissions in compiler facts leaves
+both normal kernel ELFs byte-identical to the unmodified compiler's links.
+The comparison used `ab5c10906`, whose kernel and compiler inputs match
+`ce30f13de`. The sidecar is a host build artifact. The normal QEMU and
+RPi5 solver input formula sets and linked firmware space are unchanged.

@@ -52,7 +52,7 @@ let fact_files = [
   ("fields.tsv", "each struct field, with reads and writes of that field name (docs/GLOBAL_PROTECTION.md)");
   ("heldguards.tsv", "the guards held at each call");
   ("overflow.tsv", "each checked arithmetic site and its operand facts");
-  ("rangeobl", "a directory: one SMT-LIB file per range obligation (docs/RANGE_OBLIGATIONS.md)");
+  ("rangeobl", "SMT-LIB obligations and size-omissions.tsv (docs/RANGE_OBLIGATIONS.md)");
   ("structs.tsv", "every struct's LLVM field offsets, then its .size and .members");
   ("frame-offsets.inc", "each exception frame's offsets as GAS .equ constants");
   ("debug-metadata.json", "debugger metadata: discriminant names and variant layout");

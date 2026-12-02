@@ -175,6 +175,16 @@ let site_of_loc (loc : Lexing.position) =
   Printf.sprintf "%s:%d:%d" (Ast.source_file_of_loc loc) loc.Lexing.pos_lnum
     (loc.Lexing.pos_cnum - loc.Lexing.pos_bol + 1)
 
+module OmissionSet = Set.Make (String)
+
+let omissions = ref OmissionSet.empty
+
+let record_size_omission loc ~rule ~claim =
+  if !enabled then
+    let row = Printf.sprintf "%s\t%s\t%s"
+        (String.escaped (site_of_loc loc)) rule (String.escaped claim) in
+    omissions := OmissionSet.add row !omissions
+
 let record (loc : Lexing.position) (o : t) =
   if !enabled then begin
     let text = body o in
@@ -207,7 +217,11 @@ let write_dir dir =
            output_string oc (String.sub text (i + 1) (String.length text - i - 1))
        | None -> output_string oc text);
       close_out oc)
-    table
+    table;
+  Out_channel.with_open_text (Filename.concat dir "size-omissions.tsv")
+    (fun oc ->
+      output_string oc "site\trule\tclaim\n";
+      OmissionSet.iter (fun row -> output_string oc (row ^ "\n")) !omissions)
 
 (* Fault control only (--internal-range-obligation-fault-control): plants #935's
    rule, an unsigned base keeping a negative lower bound, so

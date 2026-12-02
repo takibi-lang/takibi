@@ -9181,6 +9181,42 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
             (has "; rule: max\n; claim: {5..<9 as u8}")));
 
   Alcotest.test_case
+    "issue #1393: size facts report a missing recount alongside an emitted obligation" `Quick
+    (fun () ->
+      let dir = Filename.temp_dir "takibi-size-obligations-" "" in
+      let omission_file = Filename.concat dir "size-omissions.tsv" in
+      Hashtbl.reset Range_obligation.table;
+      Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+      Range_obligation.enabled := true;
+      Fun.protect ~finally:(fun () ->
+          Range_obligation.enabled := false;
+          Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+          Hashtbl.reset Range_obligation.table;
+          Array.iter (fun file -> Sys.remove (Filename.concat dir file))
+            (Sys.readdir dir);
+          Sys.rmdir dir)
+        (fun () ->
+          expect_ok "fn f1393() -> usize {
+              return sizeof(SrcLoc) + sizeof(u32);
+            }" ();
+          Range_obligation.write_dir dir;
+          let report = In_channel.with_open_text omission_file In_channel.input_all in
+          let rows = String.split_on_char '\n' report in
+          Alcotest.(check int) "header and one omission" 3 (List.length rows);
+          Alcotest.(check bool) "SrcLoc size omitted" true
+            (contains_substring report ":2:22\tsize-value\tsizeof(Ast.TypeSrcLoc) = 4\n");
+          let emitted = Sys.readdir dir |> Array.exists (fun file ->
+              Filename.check_suffix file ".smt2" &&
+              contains_substring
+                (In_channel.with_open_text (Filename.concat dir file) In_channel.input_all)
+                "; rule: size-value\n; claim: sizeof(Ast.TypeU32) = 4") in
+          Alcotest.(check bool) "u32 size emitted" true emitted;
+          Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+          Range_obligation.write_dir dir;
+          Alcotest.(check string) "previous omissions cleared" "site\trule\tclaim\n"
+            (In_channel.with_open_text omission_file In_channel.input_all)));
+
+  Alcotest.test_case
     "issue #1232: global and enum atoms in a region identity are distinct z3 constants" `Quick
     (fun () ->
       Hashtbl.reset Range_obligation.table;
