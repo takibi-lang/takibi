@@ -117,6 +117,14 @@ private fn root_teardown_control(
     scheduled_process_reap_remove(guard, owner, state);
 }
 """, False, 'OrdinaryReapComplete'),
+        ('record removal rejects another generation completion', """
+private fn root_teardown_control(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        owner: sink ScheduledProcessOwner[process],
+        complete: sink OrdinaryReapComplete[other]) {
+    scheduled_process_reap_remove(guard, owner, complete);
+}
+""", False, 'static value mismatch'),
         ('teardown invalidates borrowed record', """
 private fn root_teardown_control(
         owner: sink ScheduledProcessOwner[process],
