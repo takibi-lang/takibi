@@ -1,12 +1,12 @@
 {
   "date": "2026-12-02",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "8d1b0ddea45c2eb27c095c8e7aa7d0190691804d0f66393c5259589f459312af",
-  "workload": "Compare both normal kernel links and the existing QEMU boot and ordinary root-isolation workload.",
+  "decision": "reuse",
+  "source_sha256": "21e2e001d9ba316830d15c632d15a86c28b51f2e6dd22a1cf6ae92d399385951",
+  "workload": "Reuse the published normal kernel links and root-isolation workload after a comment-only correction.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Root initialization borrows the same two owners. Normal text grows 112 QEMU and 128 RPi5 bytes. Read-only, unwind and writable symbol sizes, BSS bounds and usable RAM starts are unchanged. Both constructor frames grow 16 bytes; the private initializer frame and allocation workload are unchanged.",
-  "next_trigger": "Measure again when root table allocation, constructor storage or MMU layout changes, or at the next milestone."
+  "assessment": "Only the seven retransmit fixture comment lines changed, with no line-count or executable source change. The recorded storage and allocation workload remains applicable.",
+  "next_trigger": "Measure again when production storage or the allocation workload changes, or at the next milestone."
 }
