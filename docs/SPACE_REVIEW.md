@@ -474,3 +474,13 @@ succeeded with IRQs previously unmasked. Median guarded work rose by 7.5 to 10.5
 across cores at 54 MHz, including the matched counter instrumentation.
 That comparison excludes lock wait, mask and restore, frame copy and
 subsequent scheduling.
+
+## Kernel page ownership transfer
+
+The kernel transfer consumes the same PageOwner at each publication and
+keeps the existing frame release. It returns no allocator index. Against
+the prior normal links, text decreases by 16 bytes on QEMU and 32 bytes
+on RPi5. The transfer frame decreases from 32 to 16 bytes on both. The
+read-only, unwind and writable sections, BSS boundaries, and usable RAM
+starts are unchanged. The handoff keeps the same allocation and release
+workload.

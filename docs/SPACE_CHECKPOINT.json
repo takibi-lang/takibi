@@ -2,11 +2,11 @@
   "date": "2026-12-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "66be68c2e73104990bd99d993caa2c0b0a5f90252aa301b50e65a2131780d542",
-  "workload": "Compare the ordinary clone continuation on both normal kernels with the prior saved-SP lookup. Measure linked sections and direct lookup stack frames.",
+  "source_sha256": "1c12f4daa6f7620f320c9f1b89503563629e8e1a20305ab826bcaf038f7a8e3b",
+  "workload": "Compare the common kernel page ownership transfer against the previous normal QEMU and RPi5 links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The checked lookup adds 768 QEMU and 800 RPi5 text bytes and 56 and 64 unwind bytes. The direct continuation and lookup stack subtotal grows from 96 to 240 bytes on both targets before deeper calls. BSS, writable symbol sizes, usable RAM and persistent allocation are unchanged.",
-  "next_trigger": "Repeat when the clone guarded lookup, exception-frame ABI, stack layout or allocation workload changes, or at the next milestone."
+  "assessment": "The transfer keeps region_release and drops the unused allocator index result. Linked text shrinks by 16 bytes on QEMU and 32 bytes on RPi5. Its direct frame drops from 32 to 16 bytes on both. Read-only, unwind and writable section sizes, BSS bounds and usable RAM starts are unchanged. Allocation and release workload is unchanged.",
+  "next_trigger": "Repeat when the transferred page ownership path or page table allocation workload changes, or at the next milestone."
 }
