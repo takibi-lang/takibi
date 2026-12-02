@@ -29,7 +29,9 @@ fn report(outcome: UsbInitOutcome) {
         uart_puts("ok    ");
     }
     uart_puts(" stage=");
-    uart_puts(usb_init_stage_name(description.stage));
+    for byte in usb_init_stage_name(description.stage) {
+        uart_putc(byte);
+    }
     if (description.has_code) {
         uart_puts(" code=");
         uart_print(description.code);
