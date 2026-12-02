@@ -370,3 +370,12 @@ relative to `ea2523880`. The initial payload's 7456-byte frame is
 unchanged. The normal QEMU kernel ELF is byte-identical and RPi5 linked
 read-only data grows by 64 bytes. Writable section sizes, BSS placement
 and usable RAM starts are unchanged.
+
+The combined bounded USB diagnostic labels and node-only getcpu fixture
+were linked against the normal `a72517b65` baseline. The QEMU kernel ELF
+is byte-identical. The RPi5 link adds 160 bytes of text, 176 bytes of
+read-only data and eight bytes of unwind data. The xHCI refusal frame
+grows from 32 to 48 bytes. The other USB diagnostic frames stay the
+same. The initial EL0 payload adds 96 bytes of text and retains its
+7456-byte frame. Writable section sizes, BSS placement and usable RAM
+starts remain unchanged on both targets.

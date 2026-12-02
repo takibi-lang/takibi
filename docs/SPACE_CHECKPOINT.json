@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-01",
+  "date": "2026-12-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "73eeb4cdf6b5183439e2b28d98b0b8a585d6258e03980c6cfb75cc09520fde1a",
-  "workload": "Compare both normal links and the existing RPi5 USB initialization frames against dfdef46fb after adopting the fixed-size receive receipt for READ CAPACITY(10).",
+  "source_sha256": "a63f8bc3e949d52fe0a792a4f2a50cbd09670a5eba2d86910da10f93752c6a32",
+  "workload": "Compare both normal kernel links, the RPi5 USB diagnostic helper frames and the shared initial EL0 payload against a72517b65.",
   "evidence": [
-    "docs/XHCI_READ10_SPACE.md"
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Normal QEMU kernel ELF is byte-identical. RPi5 executable text falls by 32 bytes. The initializer, shared receive helper, checked copy, writable section sizes, DMA aperture and usable RAM start are unchanged in size.",
-  "next_trigger": "Repeat when fixed-size receive storage, its DMA aperture or USB initialization changes, or at the next completed milestone."
+  "assessment": "The normal QEMU kernel ELF is byte-identical. RPi5 adds 160 bytes of text, 176 bytes of read-only data and eight bytes of unwind data. Its xHCI refusal frame grows by 16 bytes. The initial EL0 payload adds 96 bytes of text with its frame unchanged. Both targets retain their writable section sizes, BSS placement and usable RAM starts.",
+  "next_trigger": "Repeat when USB diagnostic storage, the initial EL0 payload or the next completed milestone changes the measured boundary."
 }
