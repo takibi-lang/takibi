@@ -47,6 +47,24 @@ def checked_metadata(metadata):
     return metadata
 
 
+def fixture_sgi_note(text, problems):
+    missing = "fixture SGI counted on CPU 1: expected 1 matching line(s), found 0"
+    if missing not in problems:
+        return None
+    boot, banner, _ = text.replace("\r", "").partition(
+        "\nddb: interrupt-safe UART debugger\n")
+    if not banner:
+        return None
+    reports = [line for line in boot.splitlines()
+               if line.startswith("smp bringup: core1 ")]
+    if reports == ["smp bringup: core1 failed"]:
+        return "CPU 1 startup was not confirmed during bring-up; the boot skipped the SGI fixture"
+    if reports in (["smp bringup: core1 psci+el1+takibi+own-timer ok"],
+                   ["smp bringup: core1 idle but no ticks"]):
+        return "CPU 1 startup was confirmed during bring-up; the required SGI count is missing"
+    return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--log", type=Path)
@@ -90,6 +108,9 @@ def main(argv=None):
     for problem in problems:
         print("FAIL kernel/qemu ddb: " + problem, file=sys.stderr)
     if problems:
+        note = fixture_sgi_note(text, problems)
+        if note is not None:
+            print("NOTE kernel/qemu ddb: " + note, file=sys.stderr)
         # Retain the existing triage symptom only for failures of the old
         # enclosing shell chain. Individual requirements are printed first.
         if any(problem.startswith(name + ":") for problem in problems

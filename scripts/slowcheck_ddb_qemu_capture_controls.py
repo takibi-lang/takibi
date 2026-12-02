@@ -23,7 +23,7 @@ FIXTURES = ROOT / "scripts/fixtures"
 CASES = CaseCount()
 
 
-def run(text, metadata, hold, expected=None, *, external=False):
+def run(text, metadata, hold, expected=None, *, external=False, absent=None):
     CASES.note()
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
@@ -43,6 +43,8 @@ def run(text, metadata, hold, expected=None, *, external=False):
         else:
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                 status = validator.main(arguments)
+    if absent is not None and absent in output.getvalue():
+        raise SystemExit(f"FAIL ddb-qemu capture unexpected {absent}: {output.getvalue()}")
     if expected is None:
         if status != 0 or "capture predicates satisfied" not in output.getvalue():
             raise SystemExit("FAIL ddb-qemu capture positive: " + output.getvalue())
@@ -77,6 +79,22 @@ def main():
                                  ([], "validation inputs")):
             run(text, wrong, hold, diagnosis)
         if source == "uart":
+            missing_sgi = text.replace("ddb: intr count cpu=1 intid=2 count=8\n", "")
+            failed_boot = "smp bringup: core1 failed\n"
+            started = "smp bringup: core1 psci+el1+takibi+own-timer ok\n"
+            predicates = ("fixture SGI counted on CPU 1: expected 1 matching line(s), found 0",
+                          "BREAK inspection did not resume boot (individual capture predicates above)")
+            note = "NOTE kernel/qemu ddb:"
+            run(failed_boot + missing_sgi, metadata, hold,
+                (*predicates, f"{note} CPU 1 startup was not confirmed"))
+            for report in (started, "smp bringup: core1 idle but no ticks\n"):
+                run(report + missing_sgi, metadata, hold,
+                    (*predicates, f"{note} CPU 1 startup was confirmed"))
+            for uncertain in (failed_boot + started + missing_sgi,
+                              missing_sgi + failed_boot,
+                              "[000000.951121] " + failed_boot + missing_sgi):
+                run(uncertain, metadata, hold, predicates, absent=note)
+            run(started + text, metadata, hold, absent=note)
             for mutated, witness, diagnosis in (
                     (text, "", "console BREAK injection"),
                     (text.replace("masked=sigint", "masked=none"), hold, "PID 1 signal mask"),
