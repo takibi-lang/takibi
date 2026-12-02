@@ -453,3 +453,24 @@ and the usable RAM start stay unchanged. On both targets, the driver
 frame stays at 1184 bytes, the probe frame grows from 192 to 256 bytes,
 and each builder frame stays at 144 bytes. The two builder frames are
 used sequentially.
+
+## Clone parent frame provenance
+
+The clone continuation retains the scalar assembly interface and copies
+the frame once outside the run lock. The checked stack lookup adds 768
+QEMU and 800 RPi5 text bytes, and 56 and 64 unwind bytes, respectively.
+Read-only and writable sizes, BSS bounds and usable RAM starts stay the
+same. No persistent allocation or saved stack record is added.
+
+The linked continuation frame grows from 32 to 48 bytes on both
+targets. The old lookup wrappers use 16 and 48 bytes, and the new
+wrapper and locked helper use 64 and 128. The direct continuation and
+lookup subtotal therefore grows from 96 to 240 bytes, before deeper
+calls. These static frames do not measure a boot watermark.
+
+Earlier matched RPi5 measurements of the same guard-held mechanism
+sampled the first 32 acquisitions from one boot per variant. They all
+succeeded with IRQs previously unmasked. Median guarded work rose by 7.5 to 10.5 ticks
+across cores at 54 MHz, including the matched counter instrumentation.
+That comparison excludes lock wait, mask and restore, frame copy and
+subsequent scheduling.
