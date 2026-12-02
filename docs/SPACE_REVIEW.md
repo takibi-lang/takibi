@@ -411,12 +411,18 @@ frames grow from 16 + 240 bytes to 176 + 160 + 144 bytes. The common
 reaper frame remains 96 bytes. The nested sum is a static call-path
 measurement.
 
-In the earlier paired ordinary workload, QEMU's whole-process stack
-high-water mark rose from 8448 to 8800 bytes of 16384. RPi5 measured
-8704 bytes for both runs. Both targets kept identical sampled pool
-occupancy and passed end-of-workload page accounting. The high-water
-marks include more than the retirement helpers. The occupancy samples
-are boot and end-of-workload snapshots.
+In the earlier trial (23bac88a to 23d136e3b), QEMU's whole-process
+stack high-water mark rose from 8448 to 8800 bytes of 16384. RPi5
+measured 8704 bytes for both runs. Both targets kept identical sampled
+pool occupancy and passed end-of-workload page accounting.
+
+The published adoption comparison (003dfa1c to e09f6346d) used the
+same ext2 input in the normal workload. QEMU's observed process stack
+high-water mark went from 9184 to 8768 bytes, and RPi5 stayed at 8704
+bytes. Boot and bounded-end pool occupancy matched within each target.
+The final live-page census stayed at 2052 on QEMU and 2037 on RPi5.
+These workload-wide stack observations are separate from the static
+frame sums above. The occupancy snapshots give no intervening peak.
 
 Inlining the three empty ownership sinks in ordinary root retirement
 removes 212 bytes of named text on both targets relative to the adopted
