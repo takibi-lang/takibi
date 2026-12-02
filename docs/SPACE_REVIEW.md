@@ -557,3 +557,16 @@ and the former 16-byte out-of-line install frame disappears. Both
 debug links shrink by 32 text bytes. The debug caller stays at 192
 bytes and the install frame is 96 bytes, replacing the former
 96-byte adapter and 16-byte scalar install frames.
+
+## Ext2 short-read destination suffix
+
+The existing EL0 probe now verifies the untouched byte beyond an ext2
+one-byte read at end of file. The syscall and allocation workload is
+unchanged. Compared with the owner-checked L3 publication links, the
+initial payload text grows by 32 bytes with its 7456-byte frame
+unchanged. Both raw ext2 images remain 6 MiB. Each compressed package
+grows from 3333149 to 3333195 bytes.
+
+The normal QEMU kernel ELF is byte-identical. The RPi5 link adds 48
+read-only bytes. Kernel text, unwind and writable section sizes, BSS
+bounds and usable RAM starts are unchanged on both targets.

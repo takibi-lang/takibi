@@ -2,11 +2,11 @@
   "date": "2026-12-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "923e4615f04675d659ea22cfc6702af464d8a0ba89a0d9a1ab7f6fd8ed914398",
-  "workload": "Compare both normal and debug linked kernels for the existing lazy user L3 allocation path.",
+  "source_sha256": "e4ca271ea4ac3045be4cac4c7fd7b61813fde4602a075dc6e4dad6cd2b272c3b",
+  "workload": "Existing regular ext2 file short read in the normal initial EL0 payload.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Normal QEMU text decreases 32 bytes and RPi5 text is unchanged. Debug text decreases 32 bytes on both. Unwind decreases 24 and 32 bytes across the targets. Writable sizes, BSS bounds and usable RAM are unchanged. Each selected nested install path saves 16 bytes; the lazy allocation workload and publication order are unchanged.",
-  "next_trigger": "Repeat when lazy L3 publication, table allocator workload or linked layout changes, or at the next milestone."
+  "assessment": "Payload text grows 32 bytes with unchanged frame. Raw ext2 size is unchanged, compressed images add 46 bytes and RPi5 read-only adds 48, with unchanged usable RAM. QEMU ELF is identical.",
+  "next_trigger": "Repeat when the fixture image, copyout workload or reserved-memory boundary changes, or at the next milestone."
 }
