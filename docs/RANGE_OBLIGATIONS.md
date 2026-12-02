@@ -209,6 +209,10 @@ slice one byte short, and requires z3 to refute each. On the QEMU kernel
 
 ## The other type-size decisions (GitHub issue #1233)
 
+The trust ledger category `judge_obligations_region_overlay` counts the
+`region`, `overlay`, and `size-*` obligations in the normal QEMU
+`main.o` facts. Both normal target builds run the solver gate.
+
 Every other decision that reads `const_type_size`'s figure for memory safety
 writes an obligation of the same shape: z3 recounts the size from the field
 types as written (packed structs, integers, `bool`, arrays) and the
