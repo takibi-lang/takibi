@@ -624,8 +624,17 @@ handle. It validates that handle and resolves the parent root under the
 run lock. The walk itself holds the existing preemption span and runs
 outside the lock. The parent stack stays on the cloning core, and the
 bounded `StackOwnership.CloneParentExclusive` invariant checks that no
-peer can run or reserve that parent during construction. The model does
-not represent page-table entries or descriptor ordering.
+peer can run or reserve that parent during construction. The bounded
+`CloneParentWalk.WalkRootLive` invariant connects this exclusion to
+ordinary root retirement for one parent root incarnation, three process
+roles and two CPUs. Its fixed model reaches ordinary removal after clone
+install and after rollback both before and after the first leaf
+observation. The early-departure control violates the invariant. The
+reviewed action map ties these steps to scheduler and reaper code. The
+result relies on that correspondence and covers a representative
+parent software walk. Other walkers, descriptor contents and ordering,
+reference counts, slot reuse and translation hardware remain outside
+this model.
 
 For an exiting task with a successor, the scheduler commits the
 successor's root before selecting its saved frame or ordinary continuation.
