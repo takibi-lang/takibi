@@ -122,17 +122,23 @@ private fn ppoll_probe_pause() {
 // queue time to drain should a burst of boot output have filled it. A
 // kernel that never reported POLLOUT answered 0 after the timeout.
 private fn ppoll_probe_writable() {
-    let mut pollfd: [u8; 8];
-    for index: usize in 0..<8 { pollfd[index] = 0; }
-    pollfd[0] = 1;
-    pollfd[4] = POLLOUT;
+    // One little-endian pollfd between two eight-byte sentinels.
+    let canary: usize = 0xA5A5A5A5A5A5A5A5;
+    let inputs: usize = 1 | ((POLLOUT as usize) << 32);
+    let mut guarded: [usize; 3];
+    guarded[0] = canary;
+    guarded[1] = inputs | (0xA5A5 << 48);
+    guarded[2] = canary;
+    let pollfd: usize = guarded[1..<2] as *usize as usize;
     let mut timeout: [usize; 2];
     timeout[0] = 1;
     timeout[1] = 0;
-    let ready: usize = svc5(PPOLL_SYSCALL, pollfd as *u8 as usize, 1,
+    let ready: usize = svc5(PPOLL_SYSCALL, pollfd, 1,
                             timeout as *usize as usize, 0, 0);
-    if (ready != 1 || (pollfd[6] & POLLOUT) == 0) {
-        ppoll_probe_say(bs"ppoll-probe: the terminal did not report POLLOUT\n");
+    let expected: usize = inputs | ((POLLOUT as usize) << 48);
+    if (ready != 1 || guarded[0] != canary || guarded[1] != expected ||
+            guarded[2] != canary) {
+        ppoll_probe_say(bs"ppoll-probe: unexpected POLLOUT result or write extent\n");
         svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     ppoll_probe_say(bs"ppoll-probe: the terminal reported POLLOUT\n");

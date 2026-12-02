@@ -688,7 +688,10 @@ that also spans `revents`. The result store writes only the two-byte
 unchanged. The ready count includes entries with nonzero reported events.
 Earlier stores can remain visible if a later access faults or the call
 blocks. A zero-descriptor call has no descriptor array output. Physical
-access retains the common user-range and access-window premises.
+access retains the common user-range and access-window premises. The shared
+shell probe seeds both result bytes, then checks the exact two-byte writable
+terminal result, the six unchanged input bytes and the sixteen unchanged
+bytes immediately around the record.
 
 For `getdents64`, fixed procfs entries, numeric procfs entries and ext2
 entries all write the header fields, name bytes and trailing NUL directly
