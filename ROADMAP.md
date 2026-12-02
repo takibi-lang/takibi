@@ -113,9 +113,12 @@ lane (`kernelcheck-race-window-*-qemu`) before its issue closes.
    initialization checks. Bounded L3 retirement orders descriptor unlink,
    invalidation and reuse at runtime. Ordinary root retirement carries
    process-indexed linear phases through table and backing release to
-   record removal. Finish reviewing resident table lifetimes across peer walks.
-   Check the remaining readers against existing process and complete-stop
-   authorities before adding a type. The complete Pipe static guarantee
+   record removal. The resident peer software-walk caller review is complete.
+   The bounded clone model relates the parent's walk to ordinary reap.
+   Stopped diagnostics borrow complete-stop authority and rely on the stop
+   and VM protocols for quiescence and visibility. Remote TTBR0 detachment,
+   hardware walk completion and last-pin exclusion remain trusted premises.
+   The complete Pipe static guarantee
    remains deferred. Use #203, #637, #954, #986 and #132 for the
    supporting evidence and contracts.
 2. **Preemption (#638).** Ordinary task starts and incoming-stack claims
