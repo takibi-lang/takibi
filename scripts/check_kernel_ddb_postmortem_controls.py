@@ -625,6 +625,15 @@ SETTINGS_FAILURE = (b"workload: settings wake FAILED: the reader is still asleep
 
 
 def check_fixture_failure(driver) -> list[str]:
+    failure_chunk = BOOT_FIRST + SETTINGS_FAILURE
+    reader = b"workload: reader pid=27 state=2 wait=3 delivery=0\r\n"
+    queue = b"workload: settings wake queued=1 pending=0 canonical=0\r\n"
+
+    class QueuedSettingsUart(FakeUart):
+        def read(self, size):
+            # Deliver the failure first, with its diagnostic rows still queued.
+            return super().read(min(size, len(failure_chunk)))
+
     failures = []
     for prompt, answers, reaches, transport, delay in (
             (True, True, True, "", 0.0),
@@ -632,12 +641,15 @@ def check_fixture_failure(driver) -> list[str]:
             (False, False, False, "", 0.0),
             (False, False, False, "monitor unavailable", 3.0)):
         with tempfile.TemporaryDirectory() as temporary:
-            uart = FakeUart(BOOT_FIRST + SETTINGS_FAILURE,
+            uart = QueuedSettingsUart(failure_chunk + reader + queue,
                 driver.DDB_PROMPT if prompt else None,
                 at_prompt=False, answers=answers)
             result = drive(driver, uart, pathlib.Path(temporary), timeout=90.0,
                 qmp_port=4444, break_reaches_guest=reaches,
                 break_failure=transport, peer_settings=True, break_delay=delay)
+            capture = (pathlib.Path(temporary) / "uart.log").read_bytes()
+            if not capture.startswith(failure_chunk + reader + queue):
+                failures.append("fixture failure lost queued UART diagnostics")
             if len(result.breaks) != 1:
                 failures.append("fixture failure did not request exactly one BREAK")
             if not result.verdict.startswith(
