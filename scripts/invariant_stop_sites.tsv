@@ -112,7 +112,7 @@ kernel/platform/rpi5/usb_xhci_dma.tkb	xhci_control_fail_cpu	ladder	1	-	#720	stal
 kernel/platform/rpi5/usb_xhci_dma.tkb	xhci_control_fail_device	ladder	1	-	#720	stale device-side authority, as virtio_blk_receive_fail_device
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_data_take	ladder	1	-	#720	owner Place empty on take, as virtio_blk_receive_take
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_data_fail_cpu	ladder	1	-	#720	stale CPU-side authority, as virtio_blk_receive_fail_cpu
-kernel/platform/rpi5/usb_xhci_dma.tkb	msc_data_fail_device	ladder	1	-	#720	stale device-side authority, as virtio_blk_receive_fail_device
+kernel/platform/rpi5/usb_xhci_dma.tkb	msc_data_fail_device	ladder	1	-	#720	receive entry finds retained device authority, or put displaces a device token from an unexpectedly occupied slot
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_cbw_take	ladder	1	-	#720	owner Place empty on take, as virtio_blk_receive_take
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_cbw_fail_cpu	ladder	1	-	#720	stale CPU-side authority, as virtio_blk_receive_fail_cpu
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_cbw_fail_device	ladder	1	-	#720	stale device-side authority, as virtio_blk_receive_fail_device
