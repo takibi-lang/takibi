@@ -9219,6 +9219,10 @@ fn spans(device: borrow *SplitDmaBufferDevice) -> usize {
     let mut status = dma_device_span(device, SplitDmaBuffer, 1024, 1);
     return dma_span_length(data) + dma_span_length(status);
 }
+fn checked_cast(s: borrow [u8; 3..]) -> bool {
+    let ptr = s as *ByteView;
+    return ptr == ptr;
+}
 |} ());
           Range_obligation.write_dir dir;
           let report = In_channel.with_open_text omission_file In_channel.input_all in
@@ -9245,6 +9249,8 @@ fn spans(device: borrow *SplitDmaBufferDevice) -> usize {
             "dma_prepare_rx range 64 <= sizeof((Ast.TypeArray (Ast.TypeU8, 64)))";
           check_site "DMA completion extent" ":9:27" "size-dma-range"
             "dma_finish_rx range 64 <= sizeof((Ast.TypeArray (Ast.TypeU8, 64)))";
+          check_site "checked byte slice pointer cast" ":20:15" "size-cast"
+            "sizeof(ByteView) <= 3\n(set-logic QF_LIA)\n(assert (not (<= (+ 0 1 2) 3)))\n(check-sat)";
           let check_dma_span label site end_byte =
             let expected = Printf.sprintf
                 "%s\n; rule: size-dma-span\n; claim: dma span end %d <= sizeof((Ast.TypeArray (Ast.TypeU8, 1088)))\n(set-logic QF_LIA)\n(assert (not (<= %d (* 1088 1))))\n"
