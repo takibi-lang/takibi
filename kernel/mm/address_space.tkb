@@ -1531,7 +1531,7 @@ linear struct OrdinaryRootTablesGone[process: usize] {
 
 private linear view OrdinaryReapComplete[process: usize];
 
-fn ordinary_reap_complete_end(complete: sink OrdinaryReapComplete[process]) {}
+inline fn ordinary_reap_complete_end(complete: sink OrdinaryReapComplete[process]) {}
 
 must_use variant OrdinaryRootTeardown[process: usize] {
     TablesGone(OrdinaryRootTablesGone[process]);
@@ -1563,7 +1563,7 @@ fn address_space_release_reapable_root(
     }
 }
 
-private fn address_space_end_ready_root(ready: sink OrdinaryRootReady[process]) {}
+private inline fn address_space_end_ready_root(ready: sink OrdinaryRootReady[process]) {}
 
 private fn address_space_retire_reapable_tables(ready: sink OrdinaryRootReady[process])
         -> OrdinaryRootTablesGone[process] !{unsafe} {
@@ -1582,7 +1582,7 @@ fn address_space_retired_root_for_image(retired: borrow OrdinaryRootTablesGone[p
     return retired.root;
 }
 
-private fn address_space_end_retired_tables(retired: sink OrdinaryRootTablesGone[process]) {}
+private inline fn address_space_end_retired_tables(retired: sink OrdinaryRootTablesGone[process]) {}
 
 fn address_space_finish_reapable_root(
         owner: borrow ScheduledProcessOwner[process],
