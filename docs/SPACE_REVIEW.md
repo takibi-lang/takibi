@@ -394,3 +394,26 @@ both normal kernel ELFs byte-identical to the unmodified compiler's links.
 The comparison used `ab5c10906`, whose kernel and compiler inputs match
 `ce30f13de`. The sidecar is a host build artifact. The normal QEMU and
 RPi5 solver input formula sets and linked firmware space are unchanged.
+
+## Ordinary process root retirement
+
+The paired normal links add 1344 bytes of QEMU text, 1312 bytes of RPi5
+text and 540 bytes of unwind data on each target. Read-only data and
+writable symbol sizes are unchanged. QEMU's BSS starts and ends one
+page higher. The aligned boot stack and usable RAM start stay fixed.
+RPi5 BSS boundaries, stack placement and usable RAM start stay fixed.
+The linked allocator expectations remain 261584 pages on QEMU and
+259096 on RPi5.
+
+ProcessRecord stays at 2728 bytes. The two temporary retirement phases
+occupy 64 and 24 bytes. On each target the selected nested retirement
+frames grow from 16 + 240 bytes to 176 + 160 + 144 bytes. The common
+reaper frame remains 96 bytes. The nested sum is a static call-path
+measurement.
+
+In the earlier paired ordinary workload, QEMU's whole-process stack
+high-water mark rose from 8448 to 8800 bytes of 16384. RPi5 measured
+8704 bytes for both runs. Both targets kept identical sampled pool
+occupancy and passed end-of-workload page accounting. The high-water
+marks include more than the retirement helpers. The occupancy samples
+are boot and end-of-workload snapshots.

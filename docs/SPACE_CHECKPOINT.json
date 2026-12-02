@@ -1,12 +1,12 @@
 {
   "date": "2026-12-02",
-  "event": "incremental",
+  "event": "milestone",
   "decision": "measured",
-  "source_sha256": "39ec2b565b8f57aa93ccfc3f4435132cde221ccea2c13006b28e7218e0847b82",
-  "workload": "Compare normal QEMU and RPi5 kernel links and SMT formula sets with unmodified compiler artifacts from ab5c10906, which has the kernel and compiler sources of ce30f13de.",
+  "source_sha256": "3c26945d97cad243f31352921ddf69430b04993f484dd5d798cf220ebcebe2ae",
+  "workload": "Compare the normal QEMU and RPi5 links at 003dfa1c3 and the adopted ordinary root retirement, with exact shared-workload stack and occupancy comparison on the earlier prototype.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both kernel ELFs and both sets of SMT formula keys are identical. The omission report is a host artifact and changes no linked space.",
-  "next_trigger": "Repeat when obligation extraction changes compiler judgments or generated code, or at the next completed milestone."
+  "assessment": "Text grows by 1344 bytes on QEMU and 1312 bytes on RPi5. Unwind grows by 540 bytes each. QEMU BSS moves one page, with no change to aligned stack or usable RAM starts on either target. Linked writable sizes and ProcessRecord size are fixed. Selected static nested frames grow by 224 bytes. Earlier matched trial runs retain identical sampled occupancy on each target and show aggregate process high-water 8448 to 8800 bytes on QEMU and 8704 bytes on both RPi5 runs.",
+  "next_trigger": "Repeat when retirement phase storage, reaper frames, or the bounded workload changes."
 }
