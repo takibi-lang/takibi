@@ -142,7 +142,7 @@ fn mmu_asid_bits() -> usize {
 // pure construction operation over its two fixed resolved backing pages.
 // User L3 pages are installed by address_space.tkb when a branch first
 // receives a mapping.
-fn init_root(l1_physical: usize, l2_physical: usize) {
+private fn init_root(l1_physical: usize, l2_physical: usize) {
     // Check the platform constants at build time and narrow the local values
     // for the descriptor writer.
     static_assert(KERNEL_IDENTITY_L1_INDEX >= 0 &&
@@ -448,7 +448,11 @@ fn mmu_init_kernel_identity_tables() {
 // the old growable pools' zero-on-grow pages. Clear the fixed L1/L2 backing
 // before publishing the root. Lazily allocated L3 pages are initialized
 // through their page owner before the L2 descriptor is written.
-fn mmu_init_root(l1_physical: usize, l2_physical: usize) {
+inline fn mmu_init_root(l1: borrow PageOwner[l1_page], l2: borrow PageOwner[l2_page]) {
+    mmu_init_root_physical(page_physical_address(l1), page_physical_address(l2));
+}
+
+private fn mmu_init_root_physical(l1_physical: usize, l2_physical: usize) {
     mmu_table_clear(l1_physical);
     mmu_table_clear(l2_physical);
     init_root(l1_physical, l2_physical);

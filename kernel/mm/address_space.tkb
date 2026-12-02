@@ -735,7 +735,7 @@ private fn address_space_record_backing(
 
     // Build before dropping the fine-grained owners into this coarser
     // record. mmu_init_root has no allocation or fallible operation.
-    mmu_init_root(l1_physical, l2_physical);
+    mmu_init_root(l1, l2);
     let mut recorded: AddressSpaceBacking = { true, l1_physical, l2_physical, 0, 0 };
     address_space_backing_write(evidence, recorded);
     page_owner_transfer(l1);
@@ -819,7 +819,7 @@ private fn address_space_initialize_boot_root()
                     // yet for a rollover to alias -- the counter is at 1.
                     let (numeric_asid, generation) = asid_assign_boot();
                     mmu_init_kernel_identity_tables();
-                    mmu_init_root(l1_physical, l2_physical);
+                    mmu_init_root(l1, l2);
                     address_space_backing_root0.secondary.l1_physical = l1_physical;
                     address_space_backing_root0.secondary.asid = numeric_asid;
                     kernel_boot_publish_secondary_root(&address_space_backing_root0.secondary);

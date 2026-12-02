@@ -78,7 +78,7 @@ BOOT_CONSTRUCTION = '''private fn address_space_initialize_boot_root()
                     let l2_physical: usize = page_physical_address(l2);
                     let (numeric_asid, generation) = asid_assign_boot();
                     mmu_init_kernel_identity_tables();
-                    mmu_init_root(l1_physical, l2_physical);
+                    mmu_init_root(l1, l2);
                     address_space_backing_root0.secondary.l1_physical = l1_physical;
                     address_space_backing_root0.secondary.asid = numeric_asid;
                     kernel_boot_publish_secondary_root(&address_space_backing_root0.secondary);
