@@ -517,3 +517,13 @@ and usable RAM starts are unchanged. The direct frame of each constructor
 grows by 16 bytes on both targets, and the scalar initializer retains its
 32-byte frame. The allocation workload is unchanged. Debug links keep
 the typed wrapper out of line.
+
+## Peer signal mask query fixture
+
+The same affinity probe checks an eight-byte old signal mask between two
+sentinels. Its ELF still occupies 15776 bytes, with unchanged load spans.
+The probe frame grows from 400 to 416 bytes. Both raw ext2 images keep
+their original size and the fixture uses the same file blocks. The
+compressed packages grow by 31 bytes each. QEMU uses the same kernel
+ELF. The RPi5 linked read-only section grows by 32 bytes, with unchanged
+text and writable symbol sizes, BSS bounds and usable RAM start.
