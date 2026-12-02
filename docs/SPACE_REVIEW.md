@@ -541,3 +541,19 @@ packages grow from 3333107 to 3333149 bytes each. The normal QEMU
 kernel ELF is byte-identical. The RPi5 link gains 32 read-only bytes
 with unchanged text, unwind size, writable symbol sizes, BSS bounds
 and usable RAM start.
+
+## Owner-checked dynamic L3 installation
+
+The architecture install entry now borrows the same initialized page
+owner that the lazy allocation path already supplied. The page clear,
+descriptor store, barrier, owner transfer and allocation workload keep
+their original order.
+
+Against the prior normal links, QEMU text shrinks by 32 bytes and
+RPi5 text is unchanged. Unwind data shrinks by 24 and 32 bytes,
+respectively. Read-only data, writable symbol sizes, BSS bounds and
+usable RAM starts are unchanged. The caller frame remains 128 bytes
+and the former 16-byte out-of-line install frame disappears. Both
+debug links shrink by 32 text bytes. The debug caller stays at 192
+bytes and the install frame is 96 bytes, replacing the former
+96-byte adapter and 16-byte scalar install frames.

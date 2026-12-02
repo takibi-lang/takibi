@@ -2,11 +2,11 @@
   "date": "2026-12-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "eb8950ac31378108b8a8d717b1e0cc1d8d05de36fb22902ace69eb5d4c3b90e9",
-  "workload": "Compare the peer signal action fixture with the preceding signal mask fixture, using both normal kernel links and ordinary and shell ext2 images.",
+  "source_sha256": "923e4615f04675d659ea22cfc6702af464d8a0ba89a0d9a1ab7f6fd8ed914398",
+  "workload": "Compare both normal and debug linked kernels for the existing lazy user L3 allocation path.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The probe helper frame grows 16 bytes and the four shared ELFs shrink 48 bytes each, staying in the same mapped pages and allocated ext2 blocks. Relative to the signal mask fixture, the raw image sizes are unchanged and the compressed packages grow 42 bytes. QEMU normal ELF is byte-identical. RPi5 read-only size grows 32 bytes with unchanged text, unwind size, writable sizes, BSS bounds and usable RAM.",
-  "next_trigger": "Repeat when the peer fixture allocation or mapped extent changes, or at the next milestone."
+  "assessment": "Normal QEMU text decreases 32 bytes and RPi5 text is unchanged. Debug text decreases 32 bytes on both. Unwind decreases 24 and 32 bytes across the targets. Writable sizes, BSS bounds and usable RAM are unchanged. Each selected nested install path saves 16 bytes; the lazy allocation workload and publication order are unchanged.",
+  "next_trigger": "Repeat when lazy L3 publication, table allocator workload or linked layout changes, or at the next milestone."
 }
