@@ -1024,10 +1024,11 @@ fn initial_user_payload() !{unsafe} {
                                       "/creat-file" as *u8 as usize,
                                       O_CREAT_RDONLY, 0x1A4, 0);
         fail_if(src_loc(), reopened_fd >= 64);
+        read_block[1] = 0xa5;
         match el0_read(reopened_fd, read_block[0..<2]) {
             El0ReadResult::Read(count) => {
                 if (count != 1) { fail_halt_at(src_loc()); }
-                fail_if(src_loc(), read_block[0] != 0x43);
+                fail_if(src_loc(), read_block[0] != 0x43 || read_block[1] != 0xa5);
             }
             El0ReadResult::Failed(code) => { fail_halt_at(src_loc()); }
         }
