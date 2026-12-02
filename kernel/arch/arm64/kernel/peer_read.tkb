@@ -70,7 +70,6 @@ const RT_SIGACTION_SYSCALL: usize = 134;
 // aarch64. Both come back zero-filled, which is what makes an untouched
 // 0xFF buffer a failure rather than a pass.
 const PEER_IDENT_ITIMER_BYTES: usize = 32;
-const PEER_IDENT_SIGACTION_BYTES: usize = 32;
 const PEER_IDENT_SIGACTION_SIGNUM: usize = 15;
 
 private fn peer_read_cpu() -> usize  {
@@ -548,16 +547,18 @@ private fn peer_identity(peer_cpu: usize)
     }
     if (itimer_clean == false) { return 0; }
     if (peer_read_cpu() != peer_cpu) { return 0; }
-    let mut sigaction: [u8; PEER_IDENT_SIGACTION_BYTES];
-    for index: usize in 0..<PEER_IDENT_SIGACTION_BYTES {
-        sigaction[index] = 0xFF;
-    }
-    if (svc5(RT_SIGACTION_SYSCALL, PEER_IDENT_SIGACTION_SIGNUM, 0,
-             sigaction as *u8 as usize, 8, 0) != 0) {
+    let sigaction_canary: usize = 0xA5A5A5A5A5A5A5A5;
+    let mut sigaction: [usize; 6];
+    sigaction[0] = sigaction_canary;
+    for index: usize in 1..<5 { sigaction[index] = 0xFFFFFFFFFFFFFFFF; }
+    sigaction[5] = sigaction_canary;
+    let oldact: usize = sigaction[1..<5] as *usize as usize;
+    if (svc5(RT_SIGACTION_SYSCALL, PEER_IDENT_SIGACTION_SIGNUM, 0, oldact, 8, 0) != 0) {
         return 0;
     }
-    let mut sigaction_clean: bool = true;
-    for index: usize in 0..<PEER_IDENT_SIGACTION_BYTES {
+    let mut sigaction_clean: bool = sigaction[0] == sigaction_canary &&
+                                   sigaction[5] == sigaction_canary;
+    for index: usize in 1..<5 {
         if (sigaction[index] != 0) { sigaction_clean = false; }
     }
     if (sigaction_clean == false) { return 0; }
