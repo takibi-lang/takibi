@@ -417,3 +417,13 @@ high-water mark rose from 8448 to 8800 bytes of 16384. RPi5 measured
 occupancy and passed end-of-workload page accounting. The high-water
 marks include more than the retirement helpers. The occupancy samples
 are boot and end-of-workload snapshots.
+
+Inlining the three empty ownership sinks in ordinary root retirement
+removes 212 bytes of named text on both targets relative to the adopted
+path. The linked text sections shrink by 208 bytes on QEMU and 192 bytes
+on RPi5. Unwind data shrinks by 108 bytes on each target. Each of the
+three direct caller frames shrinks by 32 bytes. The deepest of the
+selected nested retirement frames shrinks by 32 bytes. Writable storage
+sizes and usable RAM starts are unchanged. QEMU BSS moves down a page
+without moving the aligned boot stack. Both debug images load identical
+bytes because debug builds keep the calls.
