@@ -2,11 +2,12 @@
 
 An allocated L3 table is initialized through its live page owner. In
 `address_space_pte_write`, the clear is `zero_fill(bytes[0..<PAGE_SIZE])`,
-where `bytes` is the byte view borrowed from the new L3 owner. The private
-`address_space_publish_l3` adapter requires
-`init(page_bytes(l3)[0..<PAGE_SIZE])` and obtains the physical address from
-that same owner. The normal QEMU and RPi5 build gates confine the resolved
-raw install call to this adapter.
+where `bytes` is the byte view borrowed from the new L3 owner. The
+architecture install function borrows that owner and requires
+`init(page_bytes(l3)[0..<PAGE_SIZE])`. It derives the descriptor's physical
+address from the same owner and returns that address for the subsequent
+leaf write. The normal QEMU and RPi5 build gates confine the install
+function to the reviewed lazy allocation path in `address_space_pte_write`.
 
 Initialization has no runtime certificate or check. The allocator's physical
 address correspondence, the parent descriptor store, and hardware
@@ -40,8 +41,8 @@ b.ls <loop>
 
 The loop executes 512 eight-byte stores. It removes a call to
 `mmu_table_entry_write` from each old clear iteration and adds one
-`page_bytes` call during setup. There is one clearing pass. The published
-path still calls the raw install after the loop. The outer frame stays
+`page_bytes` call during setup. There is one clearing pass. At that revision the
+path called the raw install after the loop. The outer frame stays
 128 bytes and the install frame decreases from 48 to 16 bytes. Frame
 sizes and instructions describe generated code; physical time and walk
 visibility were not measured here.

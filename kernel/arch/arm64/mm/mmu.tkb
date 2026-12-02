@@ -84,13 +84,16 @@ fn mmu_user_l3_physical(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT
     return entry & 0x0000FFFFFFFFF000;
 }
 
-// All allocation and lifetime decisions stay above this architecture layer.
-// These operations only construct and dismantle resolved physical links.
-fn mmu_user_l3_install(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize},
-                       l3_physical: usize) {
-    // The caller has checked full initialization of this L3 page.
+// The allocator and lifetime decisions stay above this layer. Install
+// the initialized owner's physical address in the resolved parent table.
+inline fn mmu_user_l3_install(
+        l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize},
+        l3: borrow PageOwner[page]) -> usize !{unsafe}
+        requires init(page_bytes(l3)[0..<PAGE_SIZE]) {
+    let l3_physical: usize = page_physical_address(l3);
     mmu_table_entry_write(l2_physical, l2_index, l3_physical | 3);
     dsb_ishst();
+    return l3_physical;
 }
 
 fn mmu_user_l3_remove(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) !{changes_witness_CowMappingLoan} {
