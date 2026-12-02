@@ -482,6 +482,15 @@ and accept ordinary reap after ending the loan. These exercise transitive
 invalidation within one compiler-checked execution context. A different
 CPU's software walker is outside that lexical check.
 
+L1/L2 root initialization takes two indexed `PageOwner` borrows.
+`mmu_init_root` derives the physical addresses from those owners. Its
+private physical helper clears both tables, installs the initial entries
+and executes DSB ISHST before the ordinary backing record is published
+or the boot root is handed to secondary CPUs. Distinct pages and the
+assignment of L1 and L2 roles rely on the two allocator acquisitions
+and reviewed constructor paths. Physical mapping, descriptor semantics
+and retirement remain separate premises.
+
 On the ordinary reap path, the process-indexed linear phases carry the
 checked root and backing snapshot through the table-retirement helper.
 Backing release uses the root from that phase. Ordinary record removal
