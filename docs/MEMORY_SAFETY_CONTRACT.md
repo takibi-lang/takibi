@@ -492,9 +492,11 @@ or three processes. RecordLifetime checks locked record reads, exclusive
 teardown and removal across slot reuse, with one record, one reader, and
 two reapers. The model lane runs the finite configurations in TLC and
 checks eight StackOwnership variants at Apalache lengths 6 to 8 and six
-RecordLifetime variants at length 6. The compiled action map checks
-reviewed functions, body hashes, and documented omissions on both
-targets. Trace replay checks the observed locked removal; it does not
+RecordLifetime variants at length 6. The action-map gate checks named
+definitions and their body hashes across the combined QEMU and RPi5
+call-graph tables. It requires a justification for each documented
+omission. Reviewers confirm that mapped code still matches the model.
+Trace replay checks the observed locked removal; it does not
 observe reader loads or resource teardown. The models have separate
 state spaces. Local root activation and table retirement ordering
 remain scheduler and architecture premises.
