@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise allcheck's real model-job default and recursive make propagation.
 
-Only probe recipes run: the production target-specific variable and the two
+Only probe recipes run: the production target-specific variable and the three
 recursive command texts are retained, while their child makefile reports its
 inputs. No aggregate, compiler, solver, lease or guest is started.
 """
@@ -26,8 +26,8 @@ def main() -> int:
         print("FAIL model-job-budget: cannot locate allcheck's recursive commands")
         return 1
     command = found.group(1)
-    if command.count("$(MAKE)") != 2:
-        print("FAIL model-job-budget: allcheck must retain both recursive makes")
+    if command.count("$(MAKE)") != 3:
+        print("FAIL model-job-budget: allcheck must run prebuild, modelcheck and the remaining lanes in three recursive makes")
         return 1
     count = CaseCount()
     with tempfile.TemporaryDirectory(prefix="takibi-model-budget-") as tmp:
@@ -42,10 +42,11 @@ def main() -> int:
             'import os,sys\n'
             'raw=os.environ.get("MODELCHECK_JOBS", "<unset>")\n'
             'effective=raw if raw not in ("", "<unset>") else os.environ["CONTROL_CPUS"]\n'
-            'print("BUDGET",sys.argv[1],raw or "<empty>",effective)\n')
+            'print("BUDGET",sys.argv[1],raw or "<empty>",effective,sys.argv[2])\n')
         child = scratch / "child.mk"
-        goals = "allcheck-prebuild langcheck slowcheck test linuxcheck modelcheck kernelcheck"
-        child.write_text(f".PHONY: {goals}\n{goals}:\n\t@python3 {probe} $@\n")
+        goals = "allcheck-prebuild modelcheck langcheck slowcheck test linuxcheck kernelcheck"
+        child.write_text(f'.PHONY: {goals}\n{goals}:\n'
+                         f'\t@python3 {probe} $@ "$(origin MODELCHECK_JOBS)"\n')
         overlay = scratch / "probe.mk"
         # These override recipes only, retaining production target-specific
         # variables. The allcheck body is the actual production command text.
@@ -71,10 +72,10 @@ def main() -> int:
                 args.append("MODELCHECK_JOBS=" + cli)
             result = subprocess.run(args, cwd=ROOT, env=env, text=True,
                                     capture_output=True)
-            rows = [row.split() for row in result.stdout.splitlines()
+            rows = [row.split(maxsplit=4) for row in result.stdout.splitlines()
                     if row.startswith("BUDGET ")]
             expected_goals = goals.split() if goal == "allcheck" else ["modelcheck"]
-            observed = [(row[1], row[3]) for row in rows if len(row) == 4]
+            observed = [(row[1], row[3]) for row in rows if len(row) == 5]
             wanted = [(name, expected) for name in expected_goals]
             if result.returncode != 0 or observed != wanted:
                 print(f"FAIL model-job-budget: {goal} cores={cpus} env={supplied!r} "
@@ -82,8 +83,8 @@ def main() -> int:
                       f"exit {result.returncode}\n{result.stdout}\n{result.stderr}")
                 return False
             # Effective defaults alone cannot show the value was exported.
-            if goal == "allcheck" and any(row[2] != expected for row in rows):
-                print("FAIL model-job-budget: recursive allcheck value was not exported")
+            if goal == "allcheck" and any(row[2] != expected or row[4] != "command line" for row in rows):
+                print("FAIL model-job-budget: recursive allcheck value was not passed and exported")
                 return False
             count.note()
             return True
@@ -102,7 +103,7 @@ def main() -> int:
                 if not case(goal, cpus, supplied, cli, expected):
                     return 1
     report_pass("model-job-budget",
-                "allcheck bounds its default and propagates both recursive values; "
+                "allcheck bounds its default and propagates the value through prebuild, modelcheck and the remaining lanes in order; "
                 "explicit overrides and standalone/CI defaults survive",
                 scenarios=count.ran)
     return 0
