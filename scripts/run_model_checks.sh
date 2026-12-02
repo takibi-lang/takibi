@@ -197,6 +197,12 @@ check_model SlotPool NoDeadlock 4 \
     innerouter:CInitInnerOuter:NoDeadlock:violated:16 \
     masked:CInitMasked:deadlock:ok
 
+# Three process roles and one parent root, with a completed reap on both
+# clone outcomes. The weakened variant must reach actual root retirement.
+check_model CloneParentWalk WalkRootLive 8 \
+    fixed:CInitFixed:pass:ok \
+    earlyleave:CInitEarlyLeave:WalkRootLive:violated
+
 check_model RecordLifetime RecordInvariants 6 \
     fixed:CInitFixed:pass:ok \
     unfixed:CInitUnfixed:ReadsOnlyLiveRecords:violated \

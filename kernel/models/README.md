@@ -474,6 +474,40 @@ the source by `scripts/check_slot_pool_entries.py`.
 | `Finish` | `syscall_slot_release`, `ext2_slot_release`, `block_slot_release`, `ext2_mutation_give`, `kernel_ext2_mutation_give`, `ext2_read_leave` | everything the operation holds becomes free | the order of the releases and the subsequent ordinary waiter notification -- irrelevant to `NoDeadlock`: they only enable others | `0470a65b212a` |
 | `Switch` | negative variant only: the tick's switch at IRQ return, which no kernel code performs before the EL1 switch stage | any preemption point reaches the next process in turn | which process comes next -- irrelevant to `EveryAcquireEnds`: the run queue serves every Ready process in bounded rounds | `e3b0c44298fc` |
 
+## CloneParentWalk.tla -- an ordinary parent walk and later reap (#1513)
+
+Three process roles share the check: the parent, its constructing child and
+the parent's own parent, which reaps it. The model follows one parent record
+and root incarnation on two CPUs. The walk remains active while the clone
+CPU retains its parent-stack claim. A peer can reserve that parent after
+clone success and physical stack departure. Rollback restores the parent on
+the clone CPU. Both outcomes allow the same parent to exit, leave its
+stack, and pass through the ordinary reaper.
+
+`WalkRootLive` requires the parent root to remain live during the walk.
+The early-leave control weakens only the clone stack departure admission.
+It permits the still-walking parent to run on the peer and then follows the
+same exit and reap steps to violate the invariant. TLC must take each
+removal action in the fixed variant, witnessing a completed reap after
+install, rollback before the first leaf, and rollback after observing a
+leaf. These are reachability witnesses. The safety check covers one representative leaf
+observation; descriptor contents, reference accounting, remote walkers,
+translation hardware and slot reuse are outside its state space.
+
+| Action | Kernel functions | What it abstracts | Dropped | Reviewed |
+| --- | --- | --- | --- | --- |
+| `Begin` | `kernel_process_clone_begin` | the constructing child becomes current while the clone CPU retains the parent stack | other clone resources -- irrelevant to `WalkRootLive`: these do not release the parent stack claim | `f9bb17e7ed1a` |
+| `WalkLeaf` | `process_image_clone_vm_begin_constructing`, `process_image_clone_vm_begin` | a representative source PTE observation under the existing clone span | leaf descriptors and counts -- irrelevant to `WalkRootLive`: the modeled lifetime depends on the parent root identity and admission | `3fb8a5c3696a` |
+| `Install` | `kernel_process_clone_context_install` | the child installs its frame and the suspended parent becomes Ready while the claim is retained | the frame bytes -- irrelevant to `WalkRootLive`: frame contents do not release the stack claim | `a555f25a81a5` |
+| `Rollback` | `kernel_process_clone_rollback` | the clone CPU restores its parent after ending the walk | child resource cleanup -- irrelevant to `WalkRootLive`: it does not retire the parent's root | `5e326e60ff2d` |
+| `LeaveCloneStack`, `HandoffParent` | `kernel_process_stack_switch_complete` | a physical stack handoff releases the outgoing claim and installs the selected stack | alternative interruption and handoff routes -- modelled elsewhere: `StackOwnership.SwitchComplete` | `bdab0d6e5fc4` |
+| `ReserveParent` | `kernel_process_schedule`, `kernel_process_secondary_start` | a peer reserves the Ready parent only after its stack is free | affinity -- irrelevant to `WalkRootLive`: the model permits any peer once the stack is free | `84c2d3ed8d0e` |
+| `ParentExit` | `kernel_process_child_exit` | the running parent exits and still owns its stack | parent notifications -- irrelevant to `WalkRootLive`: the model already lets its own parent attempt the reap | `dab0f4fd6480` |
+| `LeaveExitedStack` | `kernel_process_stack_idle_complete` | departing the exited parent's stack ends its claim | successor selection -- modelled elsewhere: `StackOwnership.IdleEnter` | `9a14612c3b65` |
+| `ReaperTake` | `kernel_syscall_wait4_deliver`, `kernel_process_reap_zombie`, `scheduled_process_exited_take` | ordinary wait4 reaps the selected Exited record with no stack owner | wait4 child selection -- irrelevant to `WalkRootLive`: the model starts with one fixed parent and its own parent as the reaper; competing reapers and record reuse -- modelled elsewhere: `RecordLifetime.ReaperTake` | `c43df0adc443` |
+| `RetireParentRoot` | `address_space_release_reapable_root`, `address_space_finish_reapable_root` | the ordinary reaper retires the same root and finishes backing retirement | intermediate table/backing phases -- irrelevant to `WalkRootLive`: either phase follows the same already-admitted reaper and no modeled clone start intervenes | `5bcb1a6d449b` |
+| `RemoveAfterInstall`, `RemoveAfterEarlyRollback`, `RemoveAfterWalkRollback` | `scheduled_process_reap_remove` | ordinary removal after completed root retirement, with separate coverage by clone outcome | slot reuse -- modelled elsewhere: `RecordLifetime.SlotReuse` | `210f9693b37d` |
+
 ## RecordLifetime.tla -- a process record read while another CPU reaps it (#482)
 
 One record, one reader, two reapers, and the process's own execve. The
