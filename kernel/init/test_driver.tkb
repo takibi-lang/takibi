@@ -1666,6 +1666,10 @@ irq_uart_rx_unmask();
                             HttpdImageMapCheckResult::Verified => {}
                         }
                         let ordinary_reservation = page_allocation_ordinary();
+                        let stack_ok: bool = process_dynamic_stack_boot_probe(
+                                images.primary.plan,
+                                kernel_exec_interpreter_bias(images.primary.plan),
+                                ordinary_reservation);
                         let mapped = process_image_pair_map_ext2_in_root(
                                 images.primary.plan,
                                 mount,
@@ -1685,7 +1689,9 @@ irq_uart_rx_unmask();
                             ProcessImagePairProbeResult::Ready(dynamic_pages) => {
                                 // The mapper no longer asserts these numbers
                                 // (#591), so the line claims only what it checks.
-                                if (process_image_page_count(dynamic_pages) == 331 &&
+                                if (stack_ok == false) {
+                                    kernel_boot_log("httpd map: auxv stack check failed\n");
+                                } else if (process_image_page_count(dynamic_pages) == 331 &&
                                     kernel_exec_interpreter_bias(
                                         images.primary.plan) == 0x40000) {
                                     kernel_boot_log("httpd map: combined pages=331 musl-bias=0x40000 auxv ready clean\n");

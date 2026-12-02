@@ -665,8 +665,12 @@ payload store checks its index, and an out-of-range index returns
 `Invalid` before publication. The page uses the common full-initialization
 mapping gate, with its existing allocator and architecture premises.
 The payload bytes come from fixed patterns and provide no entropy.
-The existing distro image and httpd loader views check auxiliary vector
-setup for static and dynamic exec. They do not compare the payload bytes.
+The distro image and HTTPd loader views check static and dynamic stack
+setup. The combined HTTPd boot fixture also runs the dynamic builder on
+an owned scratch page. Before releasing it, the fixture checks the
+`AT_RANDOM` tag, the pointer to its full 16-byte extent and both
+eight-byte fixture words. This observes the builder's bytes before
+publication. The static fixture checks layout only.
 
 For a supported, nonempty `ppoll` descriptor array, the syscall checks
 the writable span of all 8-byte `Pollfd` records. Each visited record

@@ -2076,6 +2076,38 @@ fn process_dynamic_prepare_stack(page: borrow PageOwner[page],
     return ProcessImageStackResult::Ready;
 }
 
+// The combined HTTPd boot fixture checks the real dynamic stack builder
+// before publication, using a scratch page it releases on every outcome.
+fn process_dynamic_stack_boot_probe(application: DistroElfLoadPlan,
+        interpreter_bias: usize, reservation: borrow PageReservation[mode])
+        -> bool borrows(application) {
+    match page_alloc_with_reservation(PageOwnerTag::UserPage, reservation) {
+        PageAllocResult::OutOfMemory => { return false; }
+        PageAllocResult::Allocated(page) => {
+            let ok: bool = match process_dynamic_prepare_stack(
+                    page, application, interpreter_bias, bs"check\0", 1) {
+                ProcessImageStackResult::Invalid => { false }
+                ProcessImageStackResult::Ready => {
+                    let bytes = page_bytes(page);
+                    let stack = bytes[PAGE_SIZE - PROCESS_STACK_LAYOUT_BYTES..<PAGE_SIZE];
+                    static_assert(1 + PROCESS_STACK_HEAD_WORDS == 4 &&
+                                  4 + PROCESS_STACK_AUXV_WORDS_DYNAMIC == 32,
+                                  "the one-argument fixture has its payload at word 32");
+                    let stack_base: usize =
+                        USER_TEXT_VA + USER_SPACE_PAGE_COUNT * PAGE_SIZE -
+                        PROCESS_STACK_LAYOUT_BYTES;
+                    process_stack_load_word(stack, 16) == 25 &&
+                    process_stack_load_word(stack, 17) == (stack_base + 256) as u64 &&
+                    process_stack_load_word(stack, 32) == 0x5d5c5f5e59585b5a &&
+                    process_stack_load_word(stack, 33) == 0x5554575651505352
+                }
+            };
+            page_free(page);
+            return ok;
+        }
+    }
+}
+
 private fn process_image_load_page(slot: borrow ProcessImageSlot[0],
                            page: borrow PageOwner[page],
                            plan: DistroElfLoadPlan,
