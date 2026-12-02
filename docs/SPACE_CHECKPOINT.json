@@ -2,11 +2,11 @@
   "date": "2026-12-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "91195180067a8faa7d1f1f7029523f0956f3a24bfdc523f41c4ca6aebd598fc7",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto c9cf7a0e: this branch's review, rebound to the merged sources (upstream's record was 2026-12-02 incremental/reuse). Compare the maintained affinity ELF and ext2 packages with the preceding normal QEMU and RPi5 links.",
+  "source_sha256": "eb8950ac31378108b8a8d717b1e0cc1d8d05de36fb22902ace69eb5d4c3b90e9",
+  "workload": "Compare the peer signal action fixture with the preceding signal mask fixture, using both normal kernel links and ordinary and shell ext2 images.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The fixture keeps its 15776-byte ELF, load spans and ext2 blocks; its frame grows 16 bytes. Both raw ext2 images keep their size and compressed packages grow 31 bytes. QEMU kernel ELF is identical; RPi5 read-only data grows 32 bytes with no change to text, writable sizes, BSS bounds or usable RAM.",
-  "next_trigger": "Repeat when the affinity fixture allocation or mapped extent changes, or at the next milestone."
+  "assessment": "The probe helper frame grows 16 bytes and the four shared ELFs shrink 48 bytes each, staying in the same mapped pages and allocated ext2 blocks. Relative to the signal mask fixture, the raw image sizes are unchanged and the compressed packages grow 42 bytes. QEMU normal ELF is byte-identical. RPi5 read-only size grows 32 bytes with unchanged text, unwind size, writable sizes, BSS bounds and usable RAM.",
+  "next_trigger": "Repeat when the peer fixture allocation or mapped extent changes, or at the next milestone."
 }

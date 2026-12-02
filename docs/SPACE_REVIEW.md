@@ -527,3 +527,17 @@ their original size and the fixture uses the same file blocks. The
 compressed packages grow by 31 bytes each. QEMU uses the same kernel
 ELF. The RPi5 linked read-only section grows by 32 bytes, with unchanged
 text and writable symbol sizes, BSS bounds and usable RAM start.
+
+## Peer signal action query fixture
+
+The existing peer terminal query checks its 32-byte default action
+between two sentinels. Relative to the signal-mask fixture revision
+68156eff6, the helper frame grows from 688 to 704 bytes. The four ELFs
+built from the shared fixture object each shrink from 13456 to 13408
+file bytes and keep the same mapped pages and ext2 block counts.
+
+The two 6 MiB raw ext2 images keep their size, and their compressed
+packages grow from 3333107 to 3333149 bytes each. The normal QEMU
+kernel ELF is byte-identical. The RPi5 link gains 32 read-only bytes
+with unchanged text, unwind size, writable symbol sizes, BSS bounds
+and usable RAM start.
