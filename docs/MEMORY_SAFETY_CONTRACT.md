@@ -774,7 +774,9 @@ checks four untouched bytes after its initial reply and compares all
 the alias descriptor, excluding that reply's tail.
 The UART read writes received bytes individually and counts them after
 successful stores. Bytes after a successful read's returned extent stay
-caller-owned. A failed store can leave earlier bytes visible.
+caller-owned. A failed store can leave earlier bytes visible. The raw peer
+TTY fixture requests two bytes and requires one returned byte, with its
+unreturned byte and both surrounding canaries unchanged.
 
 For a requested old-stack result, `sigaltstack` clears its checked
 24-byte destination and writes the stack address at offset 0, the
