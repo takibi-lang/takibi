@@ -9223,7 +9223,15 @@ fn checked_cast(s: borrow [u8; 3..]) -> bool {
     let ptr = s as *ByteView;
     return ptr == ptr;
 }
+struct packed PackedArraySize { prefix: u8; values: [u16; 3]; }
+fn packed_array_size() -> usize {
+    return sizeof(PackedArraySize);
+}
 |} ());
+          let lowered = Llvm.lookup_function "packed_array_size" !Llvm_gen.the_module in
+          let ir = Llvm.string_of_llvalue (Option.get lowered) in
+          Alcotest.(check bool) "backend packed array size" true
+            (String.split_on_char '\n' ir |> List.exists (fun line -> String.trim line = "ret i64 7"));
           Range_obligation.write_dir dir;
           let report = In_channel.with_open_text omission_file In_channel.input_all in
           let rows = String.split_on_char '\n' report in
@@ -9251,6 +9259,8 @@ fn checked_cast(s: borrow [u8; 3..]) -> bool {
             "dma_finish_rx range 64 <= sizeof((Ast.TypeArray (Ast.TypeU8, 64)))";
           check_site "checked byte slice pointer cast" ":20:15" "size-cast"
             "sizeof(ByteView) <= 3\n(set-logic QF_LIA)\n(assert (not (<= (+ 0 1 2) 3)))\n(check-sat)";
+          check_site "frontend packed array size" ":25:12" "size-value"
+            "sizeof(PackedArraySize) = 7\n(set-logic QF_LIA)\n(assert (not (= (+ 0 1 (* 3 2)) 7)))\n(check-sat)";
           let check_dma_span label site end_byte =
             let expected = Printf.sprintf
                 "%s\n; rule: size-dma-span\n; claim: dma span end %d <= sizeof((Ast.TypeArray (Ast.TypeU8, 1088)))\n(set-logic QF_LIA)\n(assert (not (<= %d (* 1088 1))))\n"
