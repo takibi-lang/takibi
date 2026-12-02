@@ -152,13 +152,13 @@ fn rpi5_xhci_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
                             sizeof(XhciRuntimeRegs),
                             sizeof(XhciDoorbellRegs)) {
         XhciBlockPlacement::Operational(offset) => {
-            rpi5_xhci_refuse("caplength", offset);
+            rpi5_xhci_refuse(bs"caplength", offset);
         }
         XhciBlockPlacement::Runtime(offset) => {
-            rpi5_xhci_refuse("rtsoff", offset);
+            rpi5_xhci_refuse(bs"rtsoff", offset);
         }
         XhciBlockPlacement::Doorbell(offset) => {
-            rpi5_xhci_refuse("dboff", offset);
+            rpi5_xhci_refuse(bs"dboff", offset);
         }
         XhciBlockPlacement::Placed(placed) => {
             boot_once_set(&rp1_xhci_caps, phase, placed);
@@ -187,9 +187,9 @@ fn rpi5_xhci_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
     }
 }
 
-fn rpi5_xhci_refuse(register: *u8, offset: u32) {
+fn rpi5_xhci_refuse(register: borrow []const u8, offset: u32) {
     kernel_boot_log("usb xhci: block outside the device window ");
-    uart_puts(register);
+    for byte in register { uart_putc(byte); }
     kernel_boot_log("=");
     uart_put_hex(offset as usize);
     kernel_boot_log("\n");

@@ -124,25 +124,25 @@ enum UsbInitStage {
 // The name a log line uses. Kept beside the enum so that adding a stage
 // without naming it is a non-exhaustive match rather than a stage that
 // prints as a number.
-fn usb_init_stage_name(stage: UsbInitStage) -> *u8 {
+fn usb_init_stage_name(stage: UsbInitStage) -> []const u8 {
     match stage {
-        UsbInitStage::Ok => { return "ok"; }
-        UsbInitStage::PortAbsent => { return "port-absent"; }
-        UsbInitStage::Reset => { return "reset"; }
-        UsbInitStage::RingSetup => { return "ring-setup"; }
-        UsbInitStage::EnableSlot => { return "enable-slot"; }
-        UsbInitStage::SlotIdOutOfRange => { return "slot-id-out-of-range"; }
-        UsbInitStage::PortReset => { return "port-reset"; }
-        UsbInitStage::AddressDevice => { return "address-device"; }
-        UsbInitStage::Configure => { return "configure"; }
-        UsbInitStage::ConfigureMalformed => { return "configure-malformed"; }
+        UsbInitStage::Ok => { return bs"ok"; }
+        UsbInitStage::PortAbsent => { return bs"port-absent"; }
+        UsbInitStage::Reset => { return bs"reset"; }
+        UsbInitStage::RingSetup => { return bs"ring-setup"; }
+        UsbInitStage::EnableSlot => { return bs"enable-slot"; }
+        UsbInitStage::SlotIdOutOfRange => { return bs"slot-id-out-of-range"; }
+        UsbInitStage::PortReset => { return bs"port-reset"; }
+        UsbInitStage::AddressDevice => { return bs"address-device"; }
+        UsbInitStage::Configure => { return bs"configure"; }
+        UsbInitStage::ConfigureMalformed => { return bs"configure-malformed"; }
         UsbInitStage::ConfigureNoBulkEndpoints => {
-            return "configure-no-bulk-endpoints";
+            return bs"configure-no-bulk-endpoints";
         }
-        UsbInitStage::TestUnitReady => { return "test-unit-ready"; }
-        UsbInitStage::ReadCapacity => { return "read-capacity"; }
+        UsbInitStage::TestUnitReady => { return bs"test-unit-ready"; }
+        UsbInitStage::ReadCapacity => { return bs"read-capacity"; }
         UsbInitStage::UnsupportedBlockSize => {
-            return "unsupported-block-size";
+            return bs"unsupported-block-size";
         }
     }
 }

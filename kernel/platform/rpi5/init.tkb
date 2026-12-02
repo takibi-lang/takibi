@@ -165,7 +165,9 @@ fn kernel_boot_log_usb_init_failure() {
         }
         UsbInitReportResult::Report(description) => {
             kernel_boot_log("usb msc: initialization failed stage=");
-            uart_puts(usb_init_stage_name(description.stage));
+            for byte in usb_init_stage_name(description.stage) {
+                uart_putc(byte);
+            }
             if (description.has_code) {
                 kernel_boot_log(" code=");
                 uart_put_hex(description.code as usize);
