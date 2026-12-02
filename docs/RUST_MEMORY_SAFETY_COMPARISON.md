@@ -42,8 +42,13 @@ completion value produced after both helpers. The existing missing,
 invalid or non-live root recovery path issues no completion value. This
 checks the order of the reaper's own operations under exclusive reaping,
 a checked live handle and the transferred-page ownership contract.
-Physical reclamation depends on the helper bodies. Physical frame
-identity, exclusion of peer software walks, remote TTBR0 use, last-pin
+Physical reclamation depends on the helper bodies.
+
+The bounded `CloneParentWalk.WalkRootLive` check relates the cloning
+parent's software walk to ordinary reaping for one parent root
+incarnation, three process roles and two CPUs. The checked invariant
+relies on the reviewed action correspondence. Physical frame identity,
+exclusion of other peer software walks, remote TTBR0 use, last-pin
 ownership and hardware table-walk completion remain separate premises.
 
 ## Small compiler controls
