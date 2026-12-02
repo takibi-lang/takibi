@@ -107,9 +107,9 @@ compiled Takibi source set.
 
 It does not inspect raw-pointer accesses, handwritten assembly, extern
 implementations, arbitrary LLVM behavior, or hardware exceptions. It cannot
-promise that the CPU will never fault. The maintained kernel targets use this
-flag, and the exact source union is recovered from their emitted depfiles by
-`make trustedbasecheck`.
+promise that the CPU will never fault. The maintained kernel targets retain
+this default in normal and debug builds. `make trustedbasecheck` recovers
+the exact source union from the emitted depfiles.
 
 `--forbid-unsafe` rejects a whole program when an unsafe effect is reachable.
 It is stronger than merely requiring each local `unsafe` block to be necessary
