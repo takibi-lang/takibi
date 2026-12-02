@@ -1,12 +1,12 @@
 {
   "date": "2026-12-02",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "21e2e001d9ba316830d15c632d15a86c28b51f2e6dd22a1cf6ae92d399385951",
-  "workload": "Reuse the published normal kernel links and root-isolation workload after a comment-only correction.",
+  "decision": "measured",
+  "source_sha256": "91195180067a8faa7d1f1f7029523f0956f3a24bfdc523f41c4ca6aebd598fc7",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto c9cf7a0e: this branch's review, rebound to the merged sources (upstream's record was 2026-12-02 incremental/reuse). Compare the maintained affinity ELF and ext2 packages with the preceding normal QEMU and RPi5 links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Only the seven retransmit fixture comment lines changed, with no line-count or executable source change. The recorded storage and allocation workload remains applicable.",
-  "next_trigger": "Measure again when production storage or the allocation workload changes, or at the next milestone."
+  "assessment": "The fixture keeps its 15776-byte ELF, load spans and ext2 blocks; its frame grows 16 bytes. Both raw ext2 images keep their size and compressed packages grow 31 bytes. QEMU kernel ELF is identical; RPi5 read-only data grows 32 bytes with no change to text, writable sizes, BSS bounds or usable RAM.",
+  "next_trigger": "Repeat when the affinity fixture allocation or mapped extent changes, or at the next milestone."
 }
