@@ -1,12 +1,12 @@
 {
   "date": "2026-12-02",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "1e054782fd7d5158a42c48c06c77d573d43c22ef33a2573d45253990963941f8",
+  "decision": "reuse",
+  "source_sha256": "61dd7188d51b508ddfb23e2ac292057e2f1c68751fee714d7aa9524c02baa0bb",
   "workload": "Existing terminal alias query and ext2 base operation row on both normal fixture images.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Terminal probe adds 192 text bytes and a 16-byte frame increase. Generated shell adds 466 bytes within the same six data blocks. Compressed images add 232 bytes each. QEMU ELF is identical and RPi5 read-only grows 240 bytes with unchanged usable RAM.",
+  "assessment": "Reuse the linked and ext2 measurements for 07389cea7. Only the order of host allcheck phases changes. Both phases use the existing prebuilt images, fixture workloads and memory layout.",
   "next_trigger": "Repeat when these fixture workloads, compressed image reservation or linked layout change, or at the next milestone."
 }
