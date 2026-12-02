@@ -441,3 +441,15 @@ frame and calls the unchanged 144-byte builder. Link alignment moves
 the start of BSS up a page on both targets. QEMU's BSS end also moves
 up a page. The aligned boot stack and usable RAM start are unchanged
 on both targets.
+
+The static payload check reuses the same scratch page after the dynamic
+builder and before mapping. Both builders clear the page before use. The
+test checks each builder's AT_RANDOM tag, address, and 16 payload bytes
+through the page's owned view. The one-page peak for this fixture stays
+4096 bytes, with no retained page. Against the dynamic-only fixture,
+linked text grows by 544 bytes on QEMU and 448 on RPi5, and read-only
+data grows by 112 bytes on each. Unwind and writable sizes, BSS bounds,
+and the usable RAM start stay unchanged. On both targets, the driver
+frame stays at 1184 bytes, the probe frame grows from 192 to 256 bytes,
+and each builder frame stays at 144 bytes. The two builder frames are
+used sequentially.

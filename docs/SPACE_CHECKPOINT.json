@@ -2,11 +2,11 @@
   "date": "2026-12-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "ba90c8a28f642f221bbc4052a86fb5eb18a36bdec631f20c0716c1c631b8f449",
-  "workload": "Compare QEMU and RPi5 normal links and the shared HTTPd boot fixture against the original combined image check.",
+  "source_sha256": "7a5eacb857fc364cfc48bf4bc8ea09cd0bfb632c3641290bad6edd84ecc05e1f",
+  "workload": "Compare QEMU and RPi5 normal links and owned scratch extent for static and dynamic HTTPd auxiliary-payload checks against the dynamic-only fixture.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The boot-only dynamic stack readback uses one temporary 4096-byte page, returned before existing image mapping. Text adds 704 bytes on QEMU and 736 bytes on RPi5, read-only data adds 64 bytes and unwind adds 48 bytes on both. The boot driver and separate probe frames are measured. Link alignment moves BSS boundaries but writable symbol sizes, aligned stack placement and usable RAM starts are unchanged.",
+  "assessment": "One temporary 4096-byte page is reused by both builders and returned before mapping. Linked text adds 544 bytes on QEMU and 448 bytes on RPi5, and read-only data adds 112 bytes on both. The probe frame grows by 64 bytes; the driver and sequential builder frames stay unchanged. Unwind and writable sizes, BSS boundaries and usable RAM starts are unchanged.",
   "next_trigger": "Repeat when the boot fixture allocation, stack builder or bounded workload changes, or at the next milestone."
 }
