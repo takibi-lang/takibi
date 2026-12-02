@@ -768,12 +768,13 @@ slice with eight untouched bytes checked on each side.
 The `TIOCGWINSZ` ioctl clears its checked eight-byte reply and writes
 the fixed row and column counts. The terminal fixture checks all eight
 result bytes and eight untouched bytes on either side. `TCGETS` copies
-all 36 settings bytes
-under the process-run lock. The UART read writes received bytes
-individually and counts them after successful stores. Bytes after a
-successful read's returned extent stay caller-owned. A failed store
-can leave earlier bytes visible. The terminal views check settings
-and input behavior without inspecting every raw output byte.
+all 36 settings bytes under the process-run lock. The terminal probe
+checks four untouched bytes after its initial reply and compares all
+36 settings bytes against the supplied settings when it reads through
+the alias descriptor. The alias comparison covers the settings bytes.
+The UART read writes received bytes individually and counts them after
+successful stores. Bytes after a successful read's returned extent stay
+caller-owned. A failed store can leave earlier bytes visible.
 
 For a requested old-stack result, `sigaltstack` clears its checked
 24-byte destination and writes the stack address at offset 0, the
