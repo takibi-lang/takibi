@@ -1384,6 +1384,50 @@ def linked_branch_targets(text):
     return (int(target[1], 16),)
 
 
+def check_identity_table_publication(insns):
+    """Require the linked boot identity constructor to complete its stores."""
+    name = "mmu_init_kernel_identity_tables"
+    body = linked_function_body(insns, name)
+    writers = set(linked_calls(body, "mmu_table_entry_write"))
+    fills = set(linked_calls(body, "mmu_init_identity_l3"))
+    if not (writers and fills):
+        return ["identity table publication: missing descriptor writer or L3 fill"]
+
+    pending = [(min(body), False)]
+    visited = set()
+    returned = False
+    while pending:
+        pc, complete = pending.pop()
+        if (pc, complete) in visited:
+            continue
+        visited.add((pc, complete))
+        text = body.get(pc)
+        if text is None:
+            return ["identity table publication: control leaves the constructor"]
+        if text == "ret":
+            if not complete:
+                return ["identity table publication: return before a post-write dsb ishst"]
+            returned = True
+            continue
+        if pc in writers or pc in fills:
+            complete = False
+        elif text == "dsb ishst":
+            complete = True
+        elif text.startswith("bl "):
+            return ["identity table publication: unexpected direct call"]
+        try:
+            targets = linked_branch_targets(text)
+        except ValueError:
+            return ["identity table publication: unsupported branch"]
+        if not text.startswith("b "):
+            targets += (pc + 4,)
+        pending.extend((dest, complete) for dest in targets)
+
+    if not returned or not (writers | fills) <= {pc for pc, _ in visited}:
+        return ["identity table publication: unreachable writer, fill or return"]
+    return []
+
+
 def check_crash_snapshot_output(insns):
     """Check the handwritten leaf's 32-byte output through incoming x1."""
     name = "crash_snapshot_copy_saved_frame"
@@ -2271,6 +2315,7 @@ def main():
         entry_failures
         + check_invariant_stop_capture(insns)
         + check_uxn(insns, expected_uxn_and_pxn_count)
+        + check_identity_table_publication(insns)
         + check_eret_daif_mask(insns)
         + check_spinlock_is_atomic(insns, elf_path)
         + check_sctlr_allows_normal_memory_unaligned_access(insns)
@@ -2304,7 +2349,7 @@ def main():
         for f in failures:
             print("FAIL kernel/asm-invariants: %s" % f, file=sys.stderr)
         return 1
-    report_pass("kernel/asm-invariants", "UXN identity-block bits, eret DAIF.I "
+    report_pass("kernel/asm-invariants", "UXN identity-block bits, boot identity-table publication barrier, eret DAIF.I "
           "masking, SCTLR_EL1.A clear, WXN set and SPAN clear, PSTATE.PAN written only by the user-access leaves, the spinlock's "
           "target-selected compare-exchange, mutex_acquire masking "
           "before it takes, the whole-TLB invalidate broadcasting "

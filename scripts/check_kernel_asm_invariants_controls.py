@@ -131,6 +131,27 @@ def check_crash_snapshot_output_controls():
         assert findings and reason in findings[0], (replacement, findings)
 
 
+def check_identity_table_publication_controls():
+    name = "mmu_init_kernel_identity_tables"
+    code = [
+        (0x100, "bl 0x200 <mmu_init_identity_l3>", name),
+        (0x104, "bl 0x300 <mmu_table_entry_write>", name),
+        (0x108, f"b.ne 0x100 <{name}>", name),
+        (0x10c, "dsb ishst", name),
+        (0x110, "ret", name),
+    ]
+    CASES.note()
+    assert not checker.check_identity_table_publication(code)
+    for changes in (
+            {0x10c: "nop"},
+            {0x108: f"b.ne 0x110 <{name}+0x10>"},
+            {0x104: "dsb ishst", 0x10c: "bl 0x300 <mmu_table_entry_write>"}):
+        CASES.note()
+        changed = [(pc, changes.get(pc, text), fn) for pc, text, fn in code]
+        findings = checker.check_identity_table_publication(changed)
+        assert findings and "return before a post-write dsb ishst" in findings[0], findings
+
+
 def check_user_l3_retirement_controls():
     release = "address_space_release_user_mappings"
     unlink = "mmu_user_l3_remove"
@@ -481,13 +502,15 @@ def main():
     check_stack_cache_dispatch_controls()
     check_stack_retirement_controls()
     check_crash_snapshot_output_controls()
+    check_identity_table_publication_controls()
     check_user_l3_retirement_controls()
     report_pass(
         "kernel-asm-alignment controls",
         "A-bit clear accepted and set rejected; both physical stack-handoff "
         "paths select the returned frame and call with IRQs masked; a syscall return "
         "reaching the TCP retransmit pass, a cache hit reaching the fresh mapper, "
-        "a mapped stack release bypassing its broadcast, and an L3 return "
+        "a mapped stack release bypassing its broadcast, a boot identity-table "
+        "return bypassing its post-write barrier, and an L3 return "
         "bypassing its ASID guard or a crash output lacking its exact extent are refused",
         cases=CASES.ran)
     return 0
