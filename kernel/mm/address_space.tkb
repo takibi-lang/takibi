@@ -738,8 +738,8 @@ private fn address_space_record_backing(
     mmu_init_root(l1_physical, l2_physical);
     let mut recorded: AddressSpaceBacking = { true, l1_physical, l2_physical, 0, 0 };
     address_space_backing_write(evidence, recorded);
-    page_owner_transfer_index(l1);
-    page_owner_transfer_index(l2);
+    page_owner_transfer(l1);
+    page_owner_transfer(l2);
 }
 
 // GitHub issue #295: address_space_allocate_root/_ensure_root used to return
@@ -829,8 +829,8 @@ private fn address_space_initialize_boot_root()
                     address_space_backing_root0.backing.asid = numeric_asid;
                     address_space_backing_root0.backing.asid_generation = generation;
                     address_space_backing_root0.backing.live = true;
-                    page_owner_transfer_index(l1);
-                    page_owner_transfer_index(l2);
+                    page_owner_transfer(l1);
+                    page_owner_transfer(l2);
                     return AddressSpaceAllocateResult::Ok;
                 }
             }
@@ -1160,7 +1160,7 @@ fn address_space_pte_write(root: AddressSpaceRoot, index: usize, value: usize, r
                 let bytes = page_bytes(l3);
                 zero_fill(bytes[0..<PAGE_SIZE]);
                 l3_physical = address_space_publish_l3(l2_physical, branch, l3);
-                page_owner_transfer_index(l3);
+                page_owner_transfer(l3);
             }
         }
     }

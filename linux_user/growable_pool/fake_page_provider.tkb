@@ -1,13 +1,8 @@
 // Small fixed-page allocator standing in for kernel/mm/page.tkb's real
 // physical pages (not available in this host-native environment). Exposes
-// exactly the subset of that file's public API its consumers need --
-// PageOwner[page]/PageAllocResult/page_alloc/page_allocator_init/
-// page_physical_address/page_owner_transfer_index/
-// page_transferred_release_physical/page_allocator_live_count, same names
-// and shapes -- so growable_pool_core.tkb's own source ports to
-// kernel/lib/growable_pool.tkb unchanged except for this file's `use` line
-// being swapped for "kernel/mm/page.tkb" (see that file for the real
-// implementation this one deliberately mirrors).
+// the allocator operations needed by its host-native consumers. The
+// simulated GrowablePool keeps the index returned by its transfer helper
+// for chunk bookkeeping.
 use "kernel/lib/slotmap.tkb";
 use "kernel/lib/freelist.tkb";
 
@@ -159,10 +154,8 @@ fn page_physical_address(owner: borrow PageOwner[page]) -> usize {
     return base + owner.index * PAGE_SIZE;
 }
 
-// Transfers per-page responsibility to a coarser owner (here,
-// growable_pool_core.tkb's own chunk bookkeeping), matching page.tkb's own
-// page_owner_transfer_index -- the caller keeps only the index from this
-// point on, never the generation.
+// Transfers per-page responsibility to a coarser owner. The native
+// GrowablePool keeps the index in its own bookkeeping without a generation.
 fn page_owner_transfer_index(owner: sink PageOwner[page])
         -> {0..<PAGE_COUNT as usize} {
     return owner.index;
@@ -172,9 +165,8 @@ fn page_owner_transfer_index(owner: sink PageOwner[page])
 // owner via page_owner_transfer_index (so the caller kept only the
 // address, not the PageOwner). Mirrors kernel/mm/page.tkb's own
 // page_transferred_release_physical, same name and same
-// plain-physical-address argument, so a file prototyped against this
-// provider still ports there by swapping one `use` line. Added for
-// GitHub issue #346, the first caller that ever gives a page back.
+// plain-physical-address argument. Added for GitHub issue #346, the first
+// caller that ever gives a page back.
 fn page_transferred_release_physical(physical: usize) !{unsafe} {
     let base: usize = (fake_pages as *u8) as usize;
     let pool_bytes: usize = PAGE_SIZE * PAGE_COUNT;

@@ -306,7 +306,7 @@ fn mmu_process_stack_map(run: borrow StackBacking[run_id]) -> ProcessStackMapRes
             mmu_process_stack_publish_l3(va, physical, table);
             // Complete broadcast invalidation before exposing the stack.
             mmu_tlb_invalidate_all();
-            page_owner_transfer_index(table);
+            page_owner_transfer(table);
             return ProcessStackMapResult::Mapped;
         }
     }

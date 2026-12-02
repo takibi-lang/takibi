@@ -88,8 +88,8 @@ BOOT_CONSTRUCTION = '''private fn address_space_initialize_boot_root()
                     address_space_backing_root0.backing.asid = numeric_asid;
                     address_space_backing_root0.backing.asid_generation = generation;
                     address_space_backing_root0.backing.live = true;
-                    page_owner_transfer_index(l1);
-                    page_owner_transfer_index(l2);
+                    page_owner_transfer(l1);
+                    page_owner_transfer(l2);
                     return AddressSpaceAllocateResult::Ok;
                 }
             }

@@ -575,7 +575,7 @@ private fn page_frames_give(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fs
     }
 }
 
-// A page whose owner was transferred away (page_owner_transfer_index,
+// A page whose owner was transferred away (page_owner_transfer,
 // page_mapping_install) goes back by address: its permission is minted
 // again from the address the holder kept (kernel/mm/memory_map.tkb) and put
 // back, which refuses it when the page is already back.
@@ -2705,11 +2705,8 @@ fn page_copy_cow_mapping(source: borrow CowMappingLoan[slot, backing, table, ind
 
 // Transfers per-page responsibility into a coarser linear owner such as a
 // whole process image. Only such an owner may later call the paired release.
-fn page_owner_transfer_index(owner: sink PageOwner[page])
-        -> usize {
-    let index: usize = owner.index;
+fn page_owner_transfer(owner: sink PageOwner[page]) {
     region_release(owner.frame);
-    return index;
 }
 
 // A user PTE owns one mapping reference rather than a PageOwner. The first
@@ -2738,7 +2735,7 @@ private fn page_mapping_install_locked(pool: borrow &mut BootPagePool, metas: bo
     let index: usize = owner.index;
     let meta: &mut PageMeta = page_meta_at(metas, index);
     meta.map_refcount = 1;
-    let _transferred: usize = page_owner_transfer_index(owner);
+    page_owner_transfer(owner);
 }
 
 // GitHub issue #295: `occupied == false`/`current == 0` mean the caller
@@ -3038,8 +3035,8 @@ fn page_mapping_release_physical(physical: usize) !{unsafe, changes_witness_CowM
 }
 
 // Generation-agnostic: the double-free check below only reads the occupancy
-// bit. The coarser owner that called page_owner_transfer_index only kept the
-// index, so a fabricated generation is still used for the free-list link.
+// bit. The coarser owner keeps the physical address without a generation,
+// so a fabricated generation is still used for the free-list link.
 // GitHub issue #479: the shared body. Callers that already hold the lock
 // use this. page_mapping_release_physical and
 // page_transferred_release_physical both call THIS, which is why the split
