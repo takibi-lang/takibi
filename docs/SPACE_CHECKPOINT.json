@@ -2,11 +2,11 @@
   "date": "2026-12-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "1c12f4daa6f7620f320c9f1b89503563629e8e1a20305ab826bcaf038f7a8e3b",
-  "workload": "Compare the common kernel page ownership transfer against the previous normal QEMU and RPi5 links.",
+  "source_sha256": "ae66cbca1dcdb47a75d09fae35a6de506b035814daaa99f79b48fe539d131771",
+  "workload": "Compare normal QEMU and RPi5 links and ext2 packages for the existing shell ppoll output probe.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The transfer keeps region_release and drops the unused allocator index result. Linked text shrinks by 16 bytes on QEMU and 32 bytes on RPi5. Its direct frame drops from 32 to 16 bytes on both. Read-only, unwind and writable section sizes, BSS bounds and usable RAM starts are unchanged. Allocation and release workload is unchanged.",
-  "next_trigger": "Repeat when the transferred page ownership path or page table allocation workload changes, or at the next milestone."
+  "assessment": "The probe ELF remains 6296 bytes and seven ext2 data blocks; each compressed package grows 71 bytes. Its direct frame grows from 32 to 64 bytes with no new allocation or syscall. QEMU normal ELF is byte-identical. RPi5 read-only size grows 80 bytes; text, writable symbol sizes, BSS end and usable RAM start are unchanged.",
+  "next_trigger": "Repeat when the shell probe storage or packaged image changes, or at the next milestone."
 }

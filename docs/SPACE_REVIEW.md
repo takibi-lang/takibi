@@ -484,3 +484,16 @@ on RPi5. The transfer frame decreases from 32 to 16 bytes on both. The
 read-only, unwind and writable sections, BSS boundaries, and usable RAM
 starts are unchanged. The handoff keeps the same allocation and release
 workload.
+
+## Terminal ppoll output extent
+
+The existing shell probe checks the writable terminal result and canaries
+around one poll record on its own stack. The probe ELF stays at 6296 bytes,
+using seven data blocks in both ext2 images. Each raw image remains 6291456
+bytes and each compressed package grows by 71 bytes. The probe leaf frame
+grows from 32 to 64 bytes. The probe adds no allocation or syscall.
+
+The normal QEMU kernel ELF is byte-identical. The RPi5 link embeds the
+package, with 80 more read-only bytes and unchanged text and writable
+symbol sizes. The BSS start moves up 4096 bytes and its reported span
+decreases by the same amount. Its end and the usable RAM start stay fixed.
