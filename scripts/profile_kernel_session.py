@@ -502,7 +502,7 @@ class StopCapture(Exception):
 
 PROFILE_POSTMORTEM_SECONDS = 20
 PROFILE_POSTMORTEM_COMMANDS = (b"intr", b"sched", b"ps", b"wait", b"bt cpu 0",
-                               b"bt cpu 1", b"bt cpu 2", b"bt cpu 3")
+                               b"bt cpu 1", b"bt cpu 2", b"bt cpu 3", b"stacks")
 
 
 def capture_writer_timeout(session, path: Path) -> None:

@@ -86,6 +86,11 @@ def check_writer_timeout():
             self.transcript.extend(data)
             return done(self.normalized()) or None
 
+    full_commands = (b"\x14b", b"intr\n", b"sched\n", b"ps\n", b"wait\n",
+                     b"bt cpu 0\n", b"bt cpu 1\n", b"bt cpu 2\n", b"bt cpu 3\n",
+                     b"stacks\n")
+    earlier_replies = [(120, b""), (1, b"\nddb> ")] + [
+        (2, b"earlier reply\nddb> ")] * 8
     cases = (
         ("success", [(1, b"\n__PROFILE_DONE__\n")], (), b""),
         ("no prompt", [(120, b""), (20, b"")], (b"\x14b",), b"no DDB prompt"),
@@ -93,10 +98,10 @@ def check_writer_timeout():
         ("partial walk", [(120, b""), (3, b"\nddb> "),
                           (2, b"intr reply\nddb> "), (20, b"")],
          (b"\x14b", b"intr\n", b"sched\n"), b"intr reply"),
-        ("full walk", [(120, b""), (1, b"\nddb> ")] +
-         [(1, b"reply\nddb> ")] * len(tool.PROFILE_POSTMORTEM_COMMANDS),
-         (b"\x14b",) + tuple(command + b"\n" for command in
-                             tool.PROFILE_POSTMORTEM_COMMANDS), b"reply"),
+        ("full walk", earlier_replies + [(1, b"stacks reply\nddb> ")],
+         full_commands, b"stacks reply"),
+        ("stacks budget exhausted", earlier_replies + [(3, b"")],
+         full_commands, b"incomplete DDB walk at stacks\n\nddb> earlier reply"),
     )
     passed = True
     saved_clock = tool.time.monotonic
