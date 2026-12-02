@@ -2,11 +2,11 @@
   "date": "2026-12-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "7bbce98d699c01cc826da71ffefc50dccb856d46ee6f4a4a7f63f5f6911ce95a",
-  "workload": "Compare both normal kernel links, IRQ guard frames and the shared peer TTY payload and image against c17b649dc.",
+  "source_sha256": "39ec2b565b8f57aa93ccfc3f4435132cde221ccea2c13006b28e7218e0847b82",
+  "workload": "Compare normal QEMU and RPi5 kernel links and SMT formula sets with unmodified compiler artifacts from ab5c10906, which has the kernel and compiler sources of ce30f13de.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "QEMU text falls by 16 bytes. RPi5 text is unchanged and read-only data grows by 112 bytes. Peer TTY adds 80 bytes of text, retains its ELF file size and grows its frame by 16 bytes. The raw ext2 image retains its size and the packed image grows by 119 bytes. Writable sizes, BSS placement, RAM starts and IRQ guard frames stay unchanged.",
-  "next_trigger": "Repeat when the measured IRQ guard, peer TTY payload, ext2 image or milestone boundary changes."
+  "assessment": "Both kernel ELFs and both sets of SMT formula keys are identical. The omission report is a host artifact and changes no linked space.",
+  "next_trigger": "Repeat when obligation extraction changes compiler judgments or generated code, or at the next completed milestone."
 }
