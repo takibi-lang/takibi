@@ -588,3 +588,12 @@ packages grow from 3333195 to 3333427 bytes each.
 The normal QEMU kernel ELF is byte-identical. The RPi5 link adds 240
 read-only bytes. Kernel text, unwind and writable section sizes, BSS
 bounds and usable RAM starts are unchanged on both normal links.
+
+## Region obligation logic selection
+
+Reused the terminal alias query and ext2 base workload measurements.
+The region emitter changes the logic declaration for the one linear
+region obligation in each normal build and retains the original
+equation. Compared with the measured combined fixture build, both
+normal kernel objects and linked ELFs are byte-identical. The fixture
+inputs, memory layout and allocation workload are the same.

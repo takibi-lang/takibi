@@ -193,9 +193,13 @@ budget):
   different static terms are equal -- the offset and count arithmetic that
   makes a wrong-order `region_merge` or a count mismatch a type error -- the
   terms as written become `(assert (not (= s1 s2)))` over integer atoms
-  (`x_p<id>` a rigid parameter, `x_v<id>` an unbound one), in QF_NIA. A
-  variable solved by linking, and two identical terms, write nothing: there
-  is no conclusion to check.
+  (`x_p<id>` a rigid parameter, `x_v<id>` an unbound one). The emitter uses
+  QF_LIA when both original operands consist of integer constants, atoms,
+  sums, differences, or products of a nonnegative numeral and a constant
+  or atom. Other expressions retain QF_NIA, even when nonlinear terms
+  cancel in the normal form of the difference. The solver rechecks the
+  original equation. A variable solved by linking and two identical
+  terms have no derived identity to recheck.
 - `rule: overlay`. An accepted header overlay (`bytes as &T`) writes the
   header's size as z3 sums it from the field types as written (a recount,
   not `const_type_size`) against the slice's proven minimum length:
