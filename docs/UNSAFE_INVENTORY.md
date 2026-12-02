@@ -63,6 +63,14 @@ they are test machinery and do not decide the design.
    | `scheduled_process_record_peek` | 6 |
    | `tcp_frame_slice` | 3 |
 
+   The historical escapes were retired by the process-record migrations
+   (`47de278c3`, `9bbfd2562`), image and address-space backing migrations
+   (`bb97d103e`, `d23e700cb`), descriptor-context, descriptor-block and
+   shared-object migrations (`eec1e386d`, `ea17c9055`, `1f1279a79`), and TCP
+   connection and frame migrations (`7fb86997d`, `1507bc48b`). Ten
+   accessor names were removed. `tcp_connection_alloc` kept its name
+   and now returns a connection owner with a pool pin on success.
+
    The raw-pointer types follow the same pools: `*ProcessFdContext` (38),
    `*TcpConnection` (36), `*ProcessRecord` (32), `*SharedObject` (24),
    `*FdBlock` (22), `*PageMeta` (21).
@@ -162,7 +170,10 @@ These trusted boundaries are unchanged by any of the mechanisms above.
 block totals, and the syntactic categories. The production and probe split,
 the regrouping by mechanism, and the escape call-site counts were produced
 with a one-off script built on `measure_trusted_base.py`, which was not
-committed. The rules are:
+committed. Use a checkout of `14c4747b` for the historical rules below.
+The current liveness escape checker has an empty allowlist. It rejects
+the two legacy IntrusivePool escape names outside their defining file
+and checks public generic payload returns in the listed pool files.
 
 - A block is a probe block when its file is a `kernel/kernel/*_evidence.tkb`
   other than `exception_evidence.tkb`, or when its body names
