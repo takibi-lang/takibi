@@ -308,23 +308,29 @@ CHECK_CPU_BUDGET_REFS    := 18
 langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control
 	@bash scripts/lane_timing.sh begin langcheck
 	@bash scripts/run_check_lane.sh check $(CHECK_TIMEOUT_SECONDS) $(CHECK_CPU_BUDGET_MS) $(CHECK_CPU_BUDGET_REFS)
-# -I skips binary files. Without it a build directory left in the worktree
-# under any name but `_build` -- a copy taken for diagnosis, say -- makes grep
-# match dune's preprocessed .pp.ml files, which carry NUL. That reports
-# "binary file matches" on stderr, which this recipe discards, so the run ends
-# with "found (see above)" and nothing above it. The check is about source
-# text, and a file grep calls binary is not source text.
+# Preserve the source scan in this checkout, including its Git metadata.
+# Exclude only the nested worker checkouts along with the build directories.
+# Grep exit 1 means no match. A read or traversal error fails the gate.
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" bash -c ' \
 		echo "Checking for non-ASCII characters in source files..."; \
-		if LC_ALL=C grep -rnPI "[^\x00-\x7F]" \
-		       --exclude-dir=_build --exclude-dir=_opam \
-		       --include="*.ml" --include="*.mll" --include="*.mly" \
-		       --include="*.tkb" --include="*.S" --include="*.md" \
-		       --include="*.sh" --include="*.ld" --include="*.py" \
-		       --include="*.yml" --include="*.yaml" \
-		       . Makefile 2>/dev/null; then \
-		    echo "ERROR: non-ASCII characters found (see above)"; exit 1; \
-		fi; \
+		scan_ascii() { \
+		    if LC_ALL=C grep -HnPI "[^\x00-\x7F]" -- "$$@"; then \
+		        echo "ERROR: non-ASCII characters found (see above)"; return 1; \
+		    else \
+		        status=$$?; \
+		        if [ "$$status" -ne 1 ]; then \
+		            echo "ERROR: could not read source files for ASCII check" >&2; return "$$status"; \
+		        fi; \
+		    fi; \
+		}; \
+		export -f scan_ascii; \
+		find . -type d \( -name _build -o -name _opam -o -path ./.claude/worktrees \) -prune -o \
+		    -type f \( -name "*.ml" -o -name "*.mll" -o -name "*.mly" \
+		        -o -name "*.tkb" -o -name "*.S" -o -name "*.md" \
+		        -o -name "*.sh" -o -name "*.ld" -o -name "*.py" \
+		        -o -name "*.yml" -o -name "*.yaml" \) \
+		    -exec bash -c "scan_ascii \"\$$@\"" scan-ascii {} + || exit 1; \
+		scan_ascii Makefile || exit 1; \
 		echo "OK: all files are ASCII-clean" \
 	'
 	@bash scripts/lane_timing.sh end langcheck 0
