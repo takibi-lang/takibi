@@ -2021,9 +2021,10 @@ run, not a specification.
   BusyBox HTTPd uses that Linux rule for its per-connection workers.
   A child exit queues SIGCHLD for a parent that blocked it, wakes a parent in
   `rt_sigtimedwait`, and lets BusyBox `init` reap and respawn the child without
-  spinning. `rt_sigtimedwait` supports a null/infinite timeout, a zero poll,
-  and a finite timeout at scheduler-tick resolution; its `siginfo` output is
-  not implemented. `kill(pid, 0)` performs an existence check, and `kill`
+  spinning. With a null `siginfo` pointer, `rt_sigtimedwait` supports a
+  null timeout for an indefinite wait, a zero timeout for polling, and a
+  finite timeout at scheduler-tick resolution. It returns `EINVAL` when
+  `siginfo` is non-null. `kill(pid, 0)` performs an existence check, and `kill`
   sends any standard signal 1-31 except the job-control ones (`SIGCONT`,
   `SIGSTOP`, `SIGTTIN`, `SIGTTOU`). Every standard signal keeps its own
   `rt_sigaction` action: an ignored one is discarded, one with no handler
