@@ -2,11 +2,11 @@
   "date": "2026-12-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "e4ca271ea4ac3045be4cac4c7fd7b61813fde4602a075dc6e4dad6cd2b272c3b",
-  "workload": "Existing regular ext2 file short read in the normal initial EL0 payload.",
+  "source_sha256": "1e054782fd7d5158a42c48c06c77d573d43c22ef33a2573d45253990963941f8",
+  "workload": "Existing terminal alias query and ext2 base operation row on both normal fixture images.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Payload text grows 32 bytes with unchanged frame. Raw ext2 size is unchanged, compressed images add 46 bytes and RPi5 read-only adds 48, with unchanged usable RAM. QEMU ELF is identical.",
-  "next_trigger": "Repeat when the fixture image, copyout workload or reserved-memory boundary changes, or at the next milestone."
+  "assessment": "Terminal probe adds 192 text bytes and a 16-byte frame increase. Generated shell adds 466 bytes within the same six data blocks. Compressed images add 232 bytes each. QEMU ELF is identical and RPi5 read-only grows 240 bytes with unchanged usable RAM.",
+  "next_trigger": "Repeat when these fixture workloads, compressed image reservation or linked layout change, or at the next milestone."
 }

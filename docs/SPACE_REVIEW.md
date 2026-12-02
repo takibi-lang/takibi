@@ -570,3 +570,21 @@ grows from 3333149 to 3333195 bytes.
 The normal QEMU kernel ELF is byte-identical. The RPi5 link adds 48
 read-only bytes. Kernel text, unwind and writable section sizes, BSS
 bounds and usable RAM starts are unchanged on both targets.
+
+## TCGETS alias output and ext2 cross-directory replacement fixtures
+
+The existing terminal probe now checks the whole 36-byte reply through
+the alias. The existing ext2 base row adds two short writes and one
+cross-directory file replacement, retaining the resulting file for the
+snapshot. The external BusyBox writer path is the same.
+
+Compared with the prior trust-policy revision, the terminal probe text
+grows by 192 bytes and its main frame grows from 416 to 432 bytes.
+Its mapped page and ext2 block counts are unchanged. The generated
+ext2 operation script grows from 5655 to 6121 bytes, within the same
+six 1 KiB data blocks. The raw images remain 6 MiB and their compressed
+packages grow from 3333195 to 3333427 bytes each.
+
+The normal QEMU kernel ELF is byte-identical. The RPi5 link adds 240
+read-only bytes. Kernel text, unwind and writable section sizes, BSS
+bounds and usable RAM starts are unchanged on both normal links.
