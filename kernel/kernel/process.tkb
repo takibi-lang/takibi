@@ -8765,7 +8765,7 @@ must_use variant KernelStackGuardResult {
     Failed((*u8, usize, bool, usize));
 }
 
-private fn kernel_stack_guard_inspect(current_sp: usize)
+private fn kernel_stack_guard_inspect()
         -> KernelStackGuardResult !{unsafe} {
     // The boot stack first, and unconditionally: it is the stack every
     // path that is not a running process stands on, so the test below --
@@ -8812,7 +8812,7 @@ private fn kernel_stack_guard_inspect(current_sp: usize)
 }
 
 fn kernel_stack_guard_check(current_sp: usize) !{unsafe} {
-    match kernel_stack_guard_inspect(current_sp) {
+    match kernel_stack_guard_inspect() {
         KernelStackGuardResult::Intact => {}
         KernelStackGuardResult::Failed(details) => {
             let (reason, slot, process_stack, base) = details;
@@ -8824,8 +8824,8 @@ fn kernel_stack_guard_check(current_sp: usize) !{unsafe} {
 
 // IRQ entry must not invoke the UART while it may have interrupted another
 // writer. The shared inspection remains identical; its fail-stop is silent.
-fn kernel_stack_guard_check_interrupt(current_sp: usize) !{unsafe} {
-    match kernel_stack_guard_inspect(current_sp) {
+fn kernel_stack_guard_check_interrupt() !{unsafe} {
+    match kernel_stack_guard_inspect() {
         KernelStackGuardResult::Intact => {}
         KernelStackGuardResult::Failed(details) => {
             let (reason, slot, process_stack, base) = details;

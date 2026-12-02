@@ -375,7 +375,7 @@ fn kernel_tick(frame: sink FrameRef[process, level])
     // from its SPSR, not a flag the entry passed beside it.
     match frame_level(frame) {
         LeveledFrame::El0(user_frame) => {
-            kernel_stack_guard_check_interrupt(frame_ref_address(user_frame));  // issue #375
+            kernel_stack_guard_check_interrupt();  // issue #375
             kernel_process_tick_charge(true);
             return kernel_process_timer_schedule(user_frame);
         }
