@@ -9309,6 +9309,36 @@ fn packed_array_size() -> usize {
             (has "(declare-const x__eE1232_SY Int)")));
 
   Alcotest.test_case
+    "issue #1055: classify the emitted operands of region identities" `Quick
+    (fun () ->
+      Range_obligation.enabled := true;
+      Fun.protect ~finally:(fun () ->
+          Range_obligation.enabled := false;
+          Hashtbl.reset Range_obligation.table)
+        (fun () ->
+          let open Types in
+          let check_region_logic label left right logic formula =
+            Hashtbl.reset Range_obligation.table;
+            unify_static_poly left right;
+            let texts = Hashtbl.fold (fun _ (t, _) acc -> t :: acc)
+                Range_obligation.table [] in
+            match texts with
+            | [ text ] ->
+                Alcotest.(check bool) (label ^ " logic") true (contains_substring text logic);
+                Alcotest.(check bool) (label ^ " formula") true (contains_substring text formula)
+            | _ -> Alcotest.failf "%s: expected one obligation, got %d" label (List.length texts) in
+          check_region_logic "constant subtraction is linear"
+            (SSub (SConst 2, SConst 1)) (SConst 1) "(set-logic QF_LIA)"
+            "(assert (not (= (- 2 1) 1)))";
+          let x = SParam (12321, "x") and y = SParam (12322, "y") in
+          check_region_logic "numeral coefficient is linear"
+            (SMul (SConst 2, x)) (SAdd (x, x)) "(set-logic QF_LIA)"
+            "(assert (not (= (* 2 x__p12321) (+ x__p12321 x__p12321))))";
+          check_region_logic "cancelled symbolic multiplication stays nonlinear"
+            (SMul (x, y)) (SMul (y, x)) "(set-logic QF_NIA)"
+            "(assert (not (= (* x__p12321 x__p12322) (* x__p12322 x__p12321))))"));
+
+  Alcotest.test_case
     "issue #983: a literal index past 2^63 is out of bounds, not -1" `Quick
     (expect_type_error "index 18446744073709551615 is out of bounds for array of size 4"
        "fn f983(a: [u8; 4]) -> u8 { return a[0xFFFFFFFFFFFFFFFF]; }");

@@ -866,6 +866,19 @@ and static_atoms t acc =
   | SAdd (a, b) | SSub (a, b) | SMul (a, b) -> static_atoms a (static_atoms b acc)
   | _ -> acc
 
+(* Classify the operands as serialized, before their difference can
+   cancel nonlinear terms. Only numeral times atom is needed here. *)
+and static_smt_linear t =
+  match static_repr t with
+  | SAdd (a, b) | SSub (a, b) ->
+      static_smt_linear a && static_smt_linear b
+  | SMul (a, b) ->
+      (match static_repr a, static_repr b with
+       | SConst n, (SConst _ | SParam _ | SVar _ | SGlobal _ | SEnum _)
+       | (SParam _ | SVar _ | SGlobal _ | SEnum _), SConst n -> n >= 0
+       | _ -> false)
+  | SConst _ | SParam _ | SVar _ | SGlobal _ | SEnum _ -> true
+
 and record_static_identity s1 s2 =
   if !Range_obligation.enabled && static_smt s1 <> static_smt s2 then begin
     let atoms = List.sort_uniq compare (static_atoms s1 (static_atoms s2 [])) in
@@ -874,7 +887,8 @@ and record_static_identity s1 s2 =
     line "; takibi-init-obligation v1";
     line "; rule: region";
     line (Printf.sprintf "; claim: %s = %s" (static_to_string s1) (static_to_string s2));
-    line "(set-logic QF_NIA)";
+    line (if static_smt_linear s1 && static_smt_linear s2
+          then "(set-logic QF_LIA)" else "(set-logic QF_NIA)");
     List.iter (fun a -> line (Printf.sprintf "(declare-const %s Int)" a)) atoms;
     line (Printf.sprintf "(assert (not (= %s %s)))" (static_smt s1) (static_smt s2));
     line "(check-sat)";
