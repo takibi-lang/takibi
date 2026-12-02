@@ -379,3 +379,12 @@ grows from 32 to 48 bytes. The other USB diagnostic frames stay the
 same. The initial EL0 payload adds 96 bytes of text and retains its
 7456-byte frame. Writable section sizes, BSS placement and usable RAM
 starts remain unchanged on both targets.
+
+Dropping the unused IRQ stack guard argument and extending the raw peer
+TTY fixture were measured together against `c17b649dc`. Normal QEMU
+text decreases by 16 bytes. Normal RPi5 text is unchanged and read-only
+data grows by 112 bytes. The shared peer TTY executable gains 80 bytes
+of text, retains its file size and grows its stack frame from 128 to
+144 bytes. The raw ext2 image remains 6 MiB and its packed image grows
+by 119 bytes. The IRQ guard and tick frames, both writable section
+sizes, BSS placement and usable RAM starts are unchanged.

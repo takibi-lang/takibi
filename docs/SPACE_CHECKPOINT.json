@@ -2,11 +2,11 @@
   "date": "2026-12-02",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "a63f8bc3e949d52fe0a792a4f2a50cbd09670a5eba2d86910da10f93752c6a32",
-  "workload": "Compare both normal kernel links, the RPi5 USB diagnostic helper frames and the shared initial EL0 payload against a72517b65.",
+  "source_sha256": "7bbce98d699c01cc826da71ffefc50dccb856d46ee6f4a4a7f63f5f6911ce95a",
+  "workload": "Compare both normal kernel links, IRQ guard frames and the shared peer TTY payload and image against c17b649dc.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The normal QEMU kernel ELF is byte-identical. RPi5 adds 160 bytes of text, 176 bytes of read-only data and eight bytes of unwind data. Its xHCI refusal frame grows by 16 bytes. The initial EL0 payload adds 96 bytes of text with its frame unchanged. Both targets retain their writable section sizes, BSS placement and usable RAM starts.",
-  "next_trigger": "Repeat when USB diagnostic storage, the initial EL0 payload or the next completed milestone changes the measured boundary."
+  "assessment": "QEMU text falls by 16 bytes. RPi5 text is unchanged and read-only data grows by 112 bytes. Peer TTY adds 80 bytes of text, retains its ELF file size and grows its frame by 16 bytes. The raw ext2 image retains its size and the packed image grows by 119 bytes. Writable sizes, BSS placement, RAM starts and IRQ guard frames stay unchanged.",
+  "next_trigger": "Repeat when the measured IRQ guard, peer TTY payload, ext2 image or milestone boundary changes."
 }
