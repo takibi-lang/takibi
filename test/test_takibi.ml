@@ -9211,6 +9211,14 @@ fn receive() {
     dma_prepare_rx(status, 64);
     dma_finish_rx(status, 64);
 }
+struct no_copy TaskMutex { private word: usize; }
+struct dma_fixed SplitDmaBuffer { private bytes: [u8; 1088]; }
+private let mut split_dma_buffer: SplitDmaBuffer align(64);
+fn spans(device: borrow *SplitDmaBufferDevice) -> usize {
+    let mut data = dma_device_span(device, SplitDmaBuffer, 0, 1024);
+    let mut status = dma_device_span(device, SplitDmaBuffer, 1024, 1);
+    return dma_span_length(data) + dma_span_length(status);
+}
 |} ());
           Range_obligation.write_dir dir;
           let report = In_channel.with_open_text omission_file In_channel.input_all in
@@ -9237,6 +9245,15 @@ fn receive() {
             "dma_prepare_rx range 64 <= sizeof((Ast.TypeArray (Ast.TypeU8, 64)))";
           check_site "DMA completion extent" ":9:27" "size-dma-range"
             "dma_finish_rx range 64 <= sizeof((Ast.TypeArray (Ast.TypeU8, 64)))";
+          let check_dma_span label site end_byte =
+            let expected = Printf.sprintf
+                "%s\n; rule: size-dma-span\n; claim: dma span end %d <= sizeof((Ast.TypeArray (Ast.TypeU8, 1088)))\n(set-logic QF_LIA)\n(assert (not (<= %d (* 1088 1))))\n"
+                site end_byte end_byte in
+            Alcotest.(check int) label 1
+              (List.length (List.filter (fun text -> contains_substring text expected)
+                 emitted)) in
+          check_dma_span "DMA data span" ":15:20" 1024;
+          check_dma_span "DMA status span with nonzero offset" ":16:22" 1025;
           Range_obligation.omissions := Range_obligation.OmissionSet.empty;
           Range_obligation.write_dir dir;
           Alcotest.(check string) "previous omissions cleared" "site\trule\tclaim\n"
