@@ -126,6 +126,11 @@ fn initial_user_payload() !{unsafe} {
         }
     }
     fail_if(src_loc(), reported_cpu_is_allowed == false);
+    // Omitting the CPU output must still write the independent node output.
+    cpu_node[3] = 0xFFFFFFFF;
+    fail_if(src_loc(), svc5(168, 0, cpu_node[3..<4] as *u32 as usize, 0, 0, 0) != 0);
+    fail_if(src_loc(), cpu_node[3] != 0);
+    fail_if(src_loc(), cpu_node[2] != 0xA5A5A5A5 || cpu_node[4] != 0xA5A5A5A5);
     fail_if(src_loc(), svc5(168, 0, 0, 0, 0, 0) != 0);
 
     /* The scheduler-preemption probe below needs this process and its child

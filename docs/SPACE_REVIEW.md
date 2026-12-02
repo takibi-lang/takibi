@@ -364,3 +364,9 @@ The shared mapping fixture frame stays at 368 bytes, and the normal
 QEMU kernel ELF is byte-identical. RPi5 linked read-only data grows
 by 112 bytes. Writable section sizes, BSS placement and usable RAM
 starts are unchanged.
+
+Checking the node-only getcpu output adds 96 bytes of EL0 payload text
+relative to `ea2523880`. The initial payload's 7456-byte frame is
+unchanged. The normal QEMU kernel ELF is byte-identical and RPi5 linked
+read-only data grows by 64 bytes. Writable section sizes, BSS placement
+and usable RAM starts are unchanged.
