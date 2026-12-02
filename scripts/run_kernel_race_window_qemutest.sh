@@ -167,6 +167,16 @@ if [ "$WINDOW" = 633 ] && [ "$WORKLOAD" = churn ] &&
 fi
 if ! grep -aEq "$SIGNATURE" "$(signature_file)"; then
     echo "FAIL $LABEL: with the check reverted the $WORKLOAD failed, but no line matched $SIGNATURE" >&2
+    # The boot report's core 1 Started result admits the freelist probe.
+    # A later EL0 run on that core cannot recover the missing control.
+    if [ "$WINDOW" = 678 ] && [ "$WORKLOAD" = suite ] &&
+            [ -f "$ROOT/reverted/pool_contention.actual" ] &&
+            [ ! -s "$ROOT/reverted/pool_contention.actual" ] &&
+            [ -r "$ROOT/reverted/smp_bringup.actual" ] &&
+            grep -aqx 'smp bringup: core1 failed' "$ROOT/reverted/smp_bringup.actual" &&
+            ! grep -aEq '^smp bringup: core1 psci\+el1\+takibi\+own-timer ok$' "$ROOT/reverted/smp_bringup.actual"; then
+        echo "RECORDED $LABEL: core 1 startup was not confirmed; no freelist phase was observed" >&2
+    fi
     grep -aE '^(oops: (fail-stop|activity)|sched: STARVED|ddb: wait pid)' "$(signature_file)" | sed 's/^/  /' >&2 || true
     exit 1
 fi
