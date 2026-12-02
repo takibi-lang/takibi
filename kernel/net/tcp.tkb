@@ -2563,13 +2563,13 @@ fn pending_tcp_record(ready: borrow NetRxCanAcquire[net], connection_owner: borr
 // Drives the queue directly rather than through real TCP timing, for the
 // same reason the old probe did: reaching this through genuine network
 // loss and retry would need a materially larger QEMU-peer-driven test.
-// GitHub issue #257 step 4a: pending_tcp_record copies the connection's
-// transmit frame into each entry, so a connection without one is not a
-// state this probe should exercise -- it would take the missing-frame
-// fallback and prove nothing about the copy. The frames are acquired here,
-// exactly as accept() does, and given back on every exit; the body is a
-// separate function purely so that its eight failure returns cannot each
-// forget to.
+// This fixture passes NET_KEPT_NONE to pending_tcp_record, so each entry
+// receives a copy of the connection's transmit frame. A queued segment
+// with a kept driver slot takes a different path. The fixture acquires
+// the transmit frames as accept() does, ensuring that it reaches the
+// copy, and gives them back on every exit. A separate body keeps that
+// cleanup shared across all eight failure returns in the body.
+// The frame ownership stays with the connection.
 fn pending_tcp_chain_probe(ready: borrow NetRxCanAcquire[net]) -> bool !{unsafe} {
     let owner_a: exists a_pool: addr. exists a: usize. TcpConnectionOwner[a_pool, a] =
             match tcp_connection_alloc() {
