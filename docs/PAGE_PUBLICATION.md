@@ -15,6 +15,17 @@ COW copy, ELF load and exec stack builders. Opaque writes through
 a tracked owner or its view discard prior coverage. A direct
 forwarding wrapper inherits the requirement at its callers.
 
+The map entry consumes the fresh owner in every outcome. It returns
+the owner to the allocator when the descriptor write reports
+`Invalid` or `OutOfMemory`. On `Written`, this sole admitted caller
+passes the same owner to `page_mapping_install`. With the allocator
+metadata and extent storage present,
+the install sets the initial mapping reference count to one under the
+allocator guard, then transfers the page. The checked initialization
+and owner consumption govern the map interface. Metadata availability
+and the correspondence between the owner and the installed frame
+remain allocator premises.
+
 In compile-only controls based on the QEMU replacement paths, omitting
 the COW copy or leaving the final byte of a zero replacement unwritten
 fails at the common map call. In the zero replacement on both targets,
