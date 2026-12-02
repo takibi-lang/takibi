@@ -2,11 +2,11 @@
   "date": "2026-12-02",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "15801a06fee81c6bb0472b734d6e2b0c73c3fb7d4781bc90fedda1f77ec212a4",
+  "source_sha256": "e815c7042fa70376d620be872dd11d4ee19edc639f14d8f242c1a06b75a3d0d8",
   "workload": "Existing terminal alias query and ext2 base operation row on both normal fixture images.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse the measurements for 07389cea7. The region emitter changes a solver logic declaration, with byte-identical normal objects and ELFs on both targets. The inherited host gate changes share the same fixture inputs and memory layout. The L2 root query becomes file-private with the same query body, caller and storage workload.",
+  "assessment": "Reuse the measurements for 07389cea7. The region emitter changes a solver logic declaration, with byte-identical normal objects and ELFs on both targets. The inherited host gate changes share the same fixture inputs and memory layout. The L2 root query becomes file-private with the same query body, caller and storage workload. The ASCII gate changes host traversal and retains the same build inputs and layout.",
   "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
 }
