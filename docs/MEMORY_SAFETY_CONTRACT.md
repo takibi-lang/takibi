@@ -666,11 +666,10 @@ payload store checks its index, and an out-of-range index returns
 mapping gate, with its existing allocator and architecture premises.
 The payload bytes come from fixed patterns and provide no entropy.
 The distro image and HTTPd loader views check static and dynamic stack
-setup. The combined HTTPd boot fixture also runs the dynamic builder on
-an owned scratch page. Before releasing it, the fixture checks the
-`AT_RANDOM` tag, the pointer to its full 16-byte extent and both
-eight-byte fixture words. This observes the builder's bytes before
-publication. The static fixture checks layout only.
+setup. The combined HTTPd boot fixture runs both builders in sequence on
+one owned scratch page. For each builder it checks the `AT_RANDOM` tag,
+the pointer to its full 16-byte extent and both eight-byte fixture words
+before publication. It returns the page before the ordinary image map.
 
 For a supported, nonempty `ppoll` descriptor array, the syscall checks
 the writable span of all 8-byte `Pollfd` records. Each visited record
