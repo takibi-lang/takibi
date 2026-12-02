@@ -375,9 +375,9 @@ rules globally.
   (a) Raw-pointer cache maintenance, `dma_prepare_tx` (clean) and
   `dma_prepare_rx`/`dma_finish_rx` (invalidate): direct calls only in
   `exception_evidence.tkb` (crash-snapshot writeback, no DMA transition)
-  and `usb_xhci_bus.tkb`'s `xhci_dcbaa_clean` (the session-long DCBAA
-  uses an audited raw clean), both mint-listed. Protocol and dma_fixed
-  cache work reaches the same
+  and `usb_xhci_bus.tkb`'s `xhci_dcbaa_store` (guarded DCBAA stores
+  followed by an audited raw clean), both mint-listed. Protocol and
+  dma_fixed cache work reaches the same
   lowerings only through generated wrappers (`__protocol_dma_*`) on their
   checked publish/finish edges. Under `--confine-raw-authority` each direct
   call is a counted raw site, an error outside `kernel/RAW_MINT_FILES`. (b) Zero-argument ordering (`dma_publish`,
@@ -474,8 +474,11 @@ rules globally.
   rewrites for the whole session, are rx owners read through snapshot
   observations: trusted, the event TRB's Cycle bit as the mark of a whole
   entry, and that the output context's slot and EP0 words are written when
-  Address Device completes. The DCBAA remains a session-long checked array
-  whose bus address is taken by a pointer cast. For the configured single
+  Address Device completes. The DCBAA remains a session-long checked array.
+  `xhci_dcbaa_program` converts the table address while borrowing the
+  block-device guard and programs DCBAAP. The compiled caller policy
+  confines programming to setup and `xhci_dcbaa_store` to setup and matched
+  slot publication. For the configured single
   slot, a successful matching Enable Slot completion with an ID in 1..64
   permits a private linear update view indexed by slot and guarded command
   generation. The two checked table stores and the clean produce the
