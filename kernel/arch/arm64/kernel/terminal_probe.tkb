@@ -149,11 +149,22 @@ fn terminal_probe() {
         terminal_probe_word(settings as [u8; 40..], 1, 5);
         terminal_probe_word(settings as [u8; 40..], 3, 0x8A3B);
         terminal_probe_set(settings as [u8; 40..], 0x5404);
-        let mut alias: [u8; 40];
-        for index: usize in 0..<40 { alias[index] = 0xA5; }
-        if (svc5(29, 1, 0x5401, alias as *u8 as usize, 0, 0) != 0) { terminal_probe_fail(src_loc()); }
+        // Keep the reply at an 8-byte offset with a leading canary.
+        let mut alias: [u8; 52];
+        let reply = alias[8..<44];
+        for index: usize in 0..<8 { alias[index] = 0xA5; }
+        for index: usize in 44..<52 { alias[index] = 0xA5; }
+        // Complement the expected bytes so every omitted store is observable.
+        for index: usize in 0..<36 { reply[index] = settings[index] ^ 0xFF; }
+        if (svc5(29, 1, 0x5401, reply as *u8 as usize, 0, 0) != 0) { terminal_probe_fail(src_loc()); }
         for index: usize in 0..<36 {
-            if (alias[index] != settings[index]) { terminal_probe_fail(src_loc()); }
+            if (reply[index] != settings[index]) { terminal_probe_fail(src_loc()); }
+        }
+        for index: usize in 0..<8 {
+            if (alias[index] != 0xA5) { terminal_probe_fail(src_loc()); }
+        }
+        for index: usize in 44..<52 {
+            if (alias[index] != 0xA5) { terminal_probe_fail(src_loc()); }
         }
         terminal_probe_write(bs"termios: canonical input\n");
         terminal_probe_pin(cpu);
