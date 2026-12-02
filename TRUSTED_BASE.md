@@ -173,6 +173,18 @@ handed out again, so a generation is never issued twice; `region_free` and
 linux_user/region_table_retire through a test-only flag, not proved; and references the name-based check
 cannot see -- symbol names inside inline assembly strings and linker-script
 symbol references -- which the check does not inspect.
+
+The normal kernel builds confine `memory_map_metadata_bytes` to
+`page_allocator_apply_memory`. They confine `memory_map_frames` to
+bootstrap frame setup, the empty region in runtime allocator setup,
+discovered extent installation, and transferred-frame reclamation.
+These caller checks also reject function-value references outside those paths.
+The boot planner must select a valid metadata range inside discovered RAM
+that excludes the live DTB and occupied bootstrap pages. Frame mints
+depend on the physical base and count, the one-time handover of newly
+admitted RAM, and the returned address identifying the frames whose
+authority was transferred.
+
 Shared-reference direct stores and writable field-address aliases are rejected,
 including nested and explicitly dereferenced places. Slices derived from
 shared-reference array fields retain readonly permission through aliases,
