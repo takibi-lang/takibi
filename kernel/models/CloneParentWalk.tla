@@ -80,7 +80,7 @@ Rollback ==
     /\ child' = "RolledBack"
     /\ parent' = "Running"
     /\ stack' = "Parent"
-    /\ UNCHANGED <<walked, rootLive>>
+    /\ UNCHANGED <<walked, walkOpen, rootLive>>
 
 LeaveCloneStack ==
     /\ stack = "Clone"
