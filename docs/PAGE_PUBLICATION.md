@@ -60,9 +60,17 @@ the frame view and the owner's physical address, the caller's
 permission bits, and the Arm descriptor write and TLB protocol are
 trusted here. The build's resolved caller policy confines the existing
 leaf writer, update and mapping-reference operations to reviewed
-functions. The architecture layer clears a replacement L3 table
-before linking it. That table initialization has a separate boundary
-from the user payload predicate.
+functions.
+
+For an ordinary lazy user L3 allocation, `address_space_pte_write`
+clears the entire new table through its `PageOwner`. It then lends
+that owner to `mmu_user_l3_install`, which requires the same owner's
+full page to be initialized. The architecture helper writes the L2
+descriptor for that page, executes `DSB ISHST`, and returns. The
+caller then transfers the table owner. This checks table initialization
+independently of the user payload page. The physical correspondence
+of the owner and L2 base, and descriptor visibility to hardware walkers,
+remain trusted premises.
 
 ## Guarded process-stack L3 publication
 
