@@ -252,6 +252,17 @@ a 7-byte slice for an 8-byte struct) and one byte long (`sizeof` answers 9)
 and requires z3 to refute both. On the QEMU kernel (2026-10-30): 3
 `size-dma-lines`, 4 `size-dma-span` and 5 `size-value` obligations.
 
+For the normal builds of `80004360d`, the fixed-DMA allocation census
+starts from the `dma_fixed` declarations in each build's source set.
+All three QEMU allocations appear at their declaration sites in three
+`size-dma-lines` formulas. All eight RPi5 allocations appear in five
+formulas because equal size claims share a formula and retain each
+source site. The pinned Z3 returned `unsat` for every formula. Separately,
+each linked allocation had its declared size and a 64-byte-aligned base.
+This covers cache-line divisibility and linked placement for this set
+of allocations. The [trusted base](../TRUSTED_BASE.md) records the
+separate premises for DMA bus translation, cache behavior and completion.
+
 ## Not covered
 
 - A wire-endian cast (`u16be <-> u16`) keeps the logical value's range and has
