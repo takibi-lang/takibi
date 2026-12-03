@@ -8756,7 +8756,7 @@ const KERNEL_STACK_WITNESS_BYTES: usize = 64;
 // it instead, because a sentinel that has to be out of range needs a range.
 private fn kernel_stack_guard_fail(reason: *u8, word: usize,
                                    process_stack: bool, base: usize,
-                                   sp: usize) !{unsafe} {
+                                   frame: borrow FrameRef[process, ExceptionLevel::El0]) !{unsafe} {
     // The process the failure is about; none for the boot stack.
     let mut slot: ProcessSlot = process_slot_from_pool(word);
     kernel_log_enter_emergency();
@@ -8771,7 +8771,7 @@ private fn kernel_stack_guard_fail(reason: *u8, word: usize,
     kernel_boot_log(" bottom=");
     uart_put_udec(base);
     kernel_boot_log(" sp=");
-    uart_put_udec(sp);
+    uart_put_udec(frame_ref_address(frame));
     kernel_boot_log(" size=");
     uart_put_udec(KERNEL_PROCESS_STACK_SIZE);
     // How far past the bottom, when it is already past: the number a
@@ -8839,13 +8839,12 @@ private fn kernel_stack_guard_inspect()
     return KernelStackGuardResult::Intact;
 }
 
-fn kernel_stack_guard_check(current_sp: usize) !{unsafe} {
+fn kernel_stack_guard_check(frame: borrow FrameRef[process, ExceptionLevel::El0]) !{unsafe} {
     match kernel_stack_guard_inspect() {
         KernelStackGuardResult::Intact => {}
         KernelStackGuardResult::Failed(details) => {
             let (reason, slot, process_stack, base) = details;
-            kernel_stack_guard_fail(
-                reason, slot, process_stack, base, current_sp);
+            kernel_stack_guard_fail(reason, slot, process_stack, base, frame);
         }
     }
 }

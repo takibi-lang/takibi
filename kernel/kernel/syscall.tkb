@@ -5441,7 +5441,7 @@ fn kernel_syscall_resume_return(frame_sp: usize, value: usize) {
 private fn kernel_syscall_resume_tail(frame: sink FrameRef[process, ExceptionLevel::El0],
         value: usize, span: sink PreemptOff[0]) {
     el0_context_set_x0(frame, value);
-    kernel_stack_guard_check(frame_ref_address(frame));  // issue #375
+    kernel_stack_guard_check(frame);  // issue #375
     match kernel_process_syscall_return_schedule(frame) {
         FrameSwitch::Stay => {
             // GitHub issue #592: no successor, and core 0 may not keep this
