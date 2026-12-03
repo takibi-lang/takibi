@@ -659,3 +659,15 @@ file-private changes its visibility in the compiler call graph on QEMU
 and RPi5. Both normal kernel objects and linked ELFs, the initial EL0
 payload ELF and both raw and compressed ext2 fixtures are byte-identical
 to c0ece0143. The preceding workload and space evidence apply.
+
+## Ext2 regular-parent mkdir refusal comparison
+
+Against 34e7ba936, the existing comparison script grows from 6209 to
+6313 bytes and still occupies seven data blocks in each ext2 image.
+Both raw images remain 6291456 bytes. Each compressed package grows
+from 3333686 to 3333717 bytes.
+
+The normal QEMU kernel object and ELF and the initial EL0 payload ELF
+are byte-identical. Normal RPi5 read-only data grows by 32 bytes after
+alignment. Kernel text, writable data, BSS and stack section sizes and
+the usable RAM start are unchanged on both targets.

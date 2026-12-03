@@ -1,12 +1,12 @@
 {
   "date": "2026-12-03",
   "event": "incremental",
-  "decision": "reuse",
+  "decision": "measured",
   "source_sha256": "17c547650e09e871dc0936454ca69f9a920f26ba46363b453fb9a279b5c37165",
-  "workload": "Existing user range constructors and boot probes, with the base normalization helper file-private.",
+  "workload": "Existing ext2 comparison with a mkdir refusal under a regular file.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both normal kernel objects and ELFs, the initial EL0 payload ELF and all four fixture images match c0ece0143 byte for byte. Reuse its workload and space evidence.",
+  "assessment": "The comparison script retains seven ext2 blocks in each image. Each compressed package grows 31 bytes and normal RPi5 read-only data grows 32 bytes. Raw image sizes and usable RAM starts are unchanged.",
   "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
 }
