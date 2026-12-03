@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "d42c44b6194d12a0a232f0bc7e2f686cda80d59cccc29e10a5fd8933fdca4f4a",
-  "workload": "Existing user mapping, clone, and page allocation workloads in both normal kernel links.",
+  "source_sha256": "84536541aa245e8b221e0dfc0b5e391ac7882f3a8ce147b48fa4e17f49bdaf20",
+  "workload": "Existing EL0 clone frame copy in both normal linked kernels.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Combined text grows 16 bytes on QEMU and 64 on RPi5. Clone frame grows 16 bytes on both. Retained evidence adds no fields; linked writable sizes, fixture media and RAM boundaries are unchanged. Both maps pass.",
-  "next_trigger": "Repeat when publication evidence, page-pool layout, clone workload, or linked reservation changes, or at the next milestone."
+  "assessment": "Against 8fbe50ba6, both normal text totals grow 32 bytes. The copy reads 808 declared frame bytes and clears the 8-byte alignment tail with one zero store. Its frame, linked writable sizes, usable RAM starts and fixture media are unchanged.",
+  "next_trigger": "Repeat when frame layout, clone workload or linked stack reservations change, or at the next milestone."
 }

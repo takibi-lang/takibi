@@ -822,3 +822,20 @@ under the 946000000-word budget. Cold initialization replay takes
 limits. These are whole-build observations for the combined inputs.
 The source census stays at 13425 frame lines, 15 raw mint files,
 and 179 unsafe blocks.
+
+## Clone exception-frame alignment tail
+
+The existing clone frame copy reads the 808 bytes declared by
+ExceptionFrame and clears the final eight bytes of the child's slot.
+The 816-byte stack slot still gives the exception entry and restore
+code their required alignment. Static assertions tie the checked
+destination slice to both the ABI slot size and the declared payload.
+
+Compared with the normal links at 8fbe50ba6, frame_copy grows by 24
+bytes on each platform and keeps its 16-byte frame. The llvm-size text
+total grows from 932416 to 932448 bytes on QEMU and from 4324728 to
+4324760 bytes on RPi5. The copy drops eight source byte loads and eight
+destination byte stores, then clears the alignment tail with one zero
+word store. Writable sections and symbol sizes, usable RAM starts,
+generated frame offsets, the EL0 payload, and both raw and packed ext2
+images are unchanged. Both memory maps pass.
