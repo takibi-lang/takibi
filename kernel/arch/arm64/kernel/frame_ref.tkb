@@ -288,7 +288,7 @@ fn frame_general_set(frame: borrow FrameRef[process, ExceptionLevel::El0], index
 }
 
 // q0..q31 as 64 words of eight bytes.
-fn frame_vector_word(frame: borrow FrameRef[process, level], word: {0..<64 as usize}) -> usize
+fn frame_vector_word(frame: borrow FrameRef[process, ExceptionLevel::El0], word: {0..<64 as usize}) -> usize
         !{unsafe} {
     static_assert(offsetof(ExceptionFrame, q31) ==
                   offsetof(ExceptionFrame, q0) + 31 * 16,
@@ -304,7 +304,7 @@ fn frame_vector_word_set(frame: borrow FrameRef[process, ExceptionLevel::El0], w
     frame_word_set(frame, offsetof(ExceptionFrame, q0) + word * 8, value);
 }
 
-fn frame_sp_el0(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+fn frame_sp_el0(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize !{unsafe} {
     return frame_word(frame, offsetof(ExceptionFrame, sp_el0));
 }
 
@@ -329,7 +329,7 @@ fn frame_spsr_el1_set(frame: borrow FrameRef[process, ExceptionLevel::El0], valu
     frame_word_set(frame, offsetof(ExceptionFrame, spsr_el1), value & ~(0x1F as usize));
 }
 
-fn frame_fpsr(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+fn frame_fpsr(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize !{unsafe} {
     return frame_word(frame, offsetof(ExceptionFrame, fpsr));
 }
 
@@ -338,7 +338,7 @@ fn frame_fpsr_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: u
 }
 
 // fpcr is the word after fpsr.
-fn frame_fpcr(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+fn frame_fpcr(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize !{unsafe} {
     static_assert(offsetof(ExceptionFrame, fpcr) ==
                   offsetof(ExceptionFrame, fpsr) + 8,
                   "fpsr and fpcr must be adjacent in ExceptionFrame");
