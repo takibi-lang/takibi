@@ -182,7 +182,9 @@ The maintained TCP payload fixture checks an eight-byte transfer with
 an empty middle segment, then a separate eight-byte transfer before a
 faulting one-byte null tail. The fixture checks both returned counts
 and asserts initialization of the first eight bytes only. It does
-not check the contents of unused destination bytes.
+not check the contents of unused destination bytes. The subsequent
+ordinary TCP read requests and returns eight bytes and preserves
+eight prefilled bytes immediately after the destination.
 
 | Boundary / consumers | Current check | Remaining audit |
 | --- | --- | --- |

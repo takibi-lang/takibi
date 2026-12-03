@@ -467,7 +467,12 @@ fn initial_user_payload() !{unsafe} {
     io_span_end(response_body);
     io_span_end(response_empty_left);
     fail_if(src_loc(), response_written != 8);
+    // The ordinary scalar read must leave the caller's suffix intact.
+    for index: usize in 8..<16 { user_payload_rx_buf[index] = 0xA5; }
     fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 8, 0, 0) != 8);
+    for index: usize in 8..<16 {
+        fail_if(src_loc(), user_payload_rx_buf[index] != 0xA5);
+    }
     // Connection A's peer collects a byte stream, so split its header into
     // two real TCP writev segments and retain the exact response content.
     let header_first = io_write_span(socket_response[0..<9]);
