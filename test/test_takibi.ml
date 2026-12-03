@@ -9263,6 +9263,8 @@ fn packed_array_size() -> usize {
             "dma_prepare_rx range 64 <= sizeof((Ast.TypeArray (Ast.TypeU8, 64)))";
           check_site "DMA completion extent" ":9:27" "size-dma-range"
             "dma_finish_rx range 64 <= sizeof((Ast.TypeArray (Ast.TypeU8, 64)))";
+          check_site "fixed DMA allocation extent" ":13:1" "size-dma-lines"
+            "sizeof((Ast.TypeArray (Ast.TypeU8, 1088))) is a multiple of 64\n(set-logic QF_LIA)\n(assert (not (= (mod (* 1088 1) 64) 0)))\n(check-sat)";
           check_site "checked byte slice pointer cast" ":20:15" "size-cast"
             "sizeof(ByteView) <= 3\n(set-logic QF_LIA)\n(assert (not (<= (+ 0 1 2) 3)))\n(check-sat)";
           check_site "frontend packed array size" ":25:12" "size-value"
