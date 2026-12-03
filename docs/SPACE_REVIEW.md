@@ -725,3 +725,15 @@ The uname frame drops from 96 to 80 bytes on both targets, and this path
 bypasses the 16-byte span adapter. The scratch reservation, all other
 loaded section sizes and the usable RAM starts are unchanged. The
 memory-map check passes for both links.
+
+## Ext2 zero-byte read destination
+
+The initial EL0 payload checks all five prefilled destination bytes
+after the existing /mutable.txt read at EOF returns zero. Against
+80004360d, the payload adds 96 text bytes, retains its 7456-byte entry
+frame, and maps the same executable and writable pages. Both raw ext2
+images remain 6 MiB. Each compressed package grows from 3333738 to
+3333767 bytes. The normal QEMU kernel ELF is byte-identical. RPi5
+.rodata grows 32 bytes, with unchanged kernel text, unwind and writable
+section sizes. Both kernels retain their usable RAM starts and pass
+the memory-map check.

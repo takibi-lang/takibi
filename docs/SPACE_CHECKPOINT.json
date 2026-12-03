@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "ebfb57c21144dea04f05c264b85e4283ab23134c175308c4805498dccae14565",
-  "workload": "Existing uname copyout on both normal kernel links.",
+  "source_sha256": "8c491e70e3f900ca88049e9b45acc36f1fcfeb80d1f1b664a7a7f3f0c7121804",
+  "workload": "Existing initial EL0 regular ext2 read at EOF, with a prefilled five-byte destination.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text drops 16 bytes on QEMU and 32 on RPi5. The uname frame drops 16 bytes and this path skips the 16-byte span adapter. Scratch storage, other loaded section sizes and usable RAM starts are unchanged.",
+  "assessment": "The EL0 payload adds 96 text bytes with the same frame and mapped pages. Each packed test image grows 29 bytes. The normal QEMU ELF is byte-identical and RPi5 read-only data grows 32 bytes. Raw image size and usable RAM starts stay the same.",
   "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
 }
