@@ -132,7 +132,7 @@ fn parse_number(word: borrow []const u8) -> usize {
 }
 
 // A path's directory, resolved, and where its last component starts.
-must_use variant HostParent { Missing; Found((usize, usize)); }
+must_use variant HostParent { Missing; NotDirectory; Found((usize, usize)); }
 
 fn host_parent(mount: Ext2Mount, path: borrow []const u8) -> HostParent !{unsafe} {
     let mut slash: usize = path.len;
@@ -145,9 +145,9 @@ fn host_parent(mount: Ext2Mount, path: borrow []const u8) -> HostParent !{unsafe
     if (slash == 0 || slash >= path.len) { return HostParent::Missing; }
     match ext2_lookup_path(mount, path[0..<slash]) {
         Ext2LookupResult::Found(inode) => {
-            if ((ext2_inode_mode(mount, inode) & 0xF000) != 0x4000) {
-                return HostParent::Missing;
-            }
+            let mode: usize = ext2_inode_mode(mount, inode);
+            if (mode == 0) { return HostParent::Missing; }
+            if ((mode & 0xF000) != 0x4000) { return HostParent::NotDirectory; }
             return HostParent::Found((inode, slash + 1));
         }
         Ext2LookupResult::NotFound => { return HostParent::Missing; }
@@ -162,6 +162,7 @@ fn host_open(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lo
              path: borrow []const u8, truncate: bool) -> HostOpen !{unsafe} {
     match host_parent(mount, path) {
         HostParent::Missing => { return HostOpen::Errno(LINUX_ENOENT); }
+        HostParent::NotDirectory => { return HostOpen::Errno(LINUX_ENOTDIR); }
         HostParent::Found(found) => {
             let (parent, leaf_start) = found;
             if (leaf_start >= path.len) { return HostOpen::Errno(LINUX_ENOENT); }
@@ -186,6 +187,7 @@ fn host_leaf_op(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation
                 op: usize, path: borrow []const u8) -> usize !{unsafe} {
     match host_parent(mount, path) {
         HostParent::Missing => { return LINUX_ENOENT; }
+        HostParent::NotDirectory => { return LINUX_ENOTDIR; }
         HostParent::Found(found) => {
             let (parent, leaf_start) = found;
             if (leaf_start >= path.len) { return LINUX_ENOENT; }
@@ -208,6 +210,7 @@ fn host_rename(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_
     let mut old_start: usize = 0;
     match host_parent(mount, old_path) {
         HostParent::Missing => { return LINUX_ENOENT; }
+        HostParent::NotDirectory => { return LINUX_ENOTDIR; }
         HostParent::Found(found) => {
             let (parent, start) = found;
             old_parent = parent;
@@ -218,6 +221,7 @@ fn host_rename(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_
     let mut new_start: usize = 0;
     match host_parent(mount, new_path) {
         HostParent::Missing => { return LINUX_ENOENT; }
+        HostParent::NotDirectory => { return LINUX_ENOTDIR; }
         HostParent::Found(found) => {
             let (parent, start) = found;
             new_parent = parent;
