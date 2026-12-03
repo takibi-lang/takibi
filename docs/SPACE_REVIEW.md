@@ -650,3 +650,12 @@ The normal QEMU kernel object and ELF are byte-identical. Normal RPi5
 read-only data grows by 80 bytes after alignment. Kernel text, writable
 data, BSS and stack section sizes, and the usable RAM start remain the
 same on both targets.
+
+## File-private user range base normalization
+
+The typed read and write range constructors and the three existing probes
+remain the callers of the base normalization helper. Making that helper
+file-private changes its visibility in the compiler call graph on QEMU
+and RPi5. Both normal kernel objects and linked ELFs, the initial EL0
+payload ELF and both raw and compressed ext2 fixtures are byte-identical
+to c0ece0143. The preceding workload and space evidence apply.
