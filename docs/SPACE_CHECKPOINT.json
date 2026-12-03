@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "d1719268aabbc26b35533988b61906f443c53654231caff605dc16b3603dbcf2",
-  "workload": "Existing initial EL0 ext2 directory record fixture, both normal images, and both linked kernels.",
+  "source_sha256": "6220f0ab42c988a2205c4bcfea5a7f7110426be9a66506e07ce14c552b36a519",
+  "workload": "Existing bounded user L3 branch lookups in both normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The initial EL0 payload adds 96 text bytes with unchanged frame, mapped pages and ext2 block allocation. Each compressed image grows by 16 bytes. QEMU kernel ELF is byte-identical. RPi5 read-only data grows by 16 bytes and usable RAM starts are unchanged on both links.",
+  "assessment": "Normal text shrinks 16 bytes on QEMU and 32 on RPi5. Both lookup frames, other loaded section sizes and usable RAM starts match 23f065aeb. Existing fixture images and lookup workload are unchanged.",
   "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
 }

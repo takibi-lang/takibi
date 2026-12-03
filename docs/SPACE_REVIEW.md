@@ -615,3 +615,13 @@ unchanged. The two changes in the relocatable executable sections pass
 the new compressed extent into the existing USB provisioning helpers.
 Writable section sizes, BSS and stack bounds, and the usable RAM starts
 are unchanged on both normal links.
+
+## Refined user L3 branch lookup
+
+Normal links against 23f065aeb retain the page-index precheck and
+remove the redundant branch comparison in the private L3 lookup.
+Linked QEMU text drops 16 bytes and RPi5 text drops 32 bytes. The lookup
+and index helper frames remain 48 and 16 bytes, respectively, on both
+targets. Read-only data, unwind, writable sections, BSS and the start
+of usable RAM are unchanged. The lookup workload and fixture images
+are unchanged.
