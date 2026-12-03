@@ -212,18 +212,20 @@ function-value references to these entries. The inventory includes
 boot-only writes from `kernel_syscall_subset_probe`,
 `syscall_vectored_connected_read_probe` and
 `syscall_vectored_prefix_wait_probe`, as well as the root-isolation
-fixture described below. The dispatcher arms were reviewed separately
-against the ABI descriptions. The graph deduplicates calls from the
-same function to the same writer, so another dispatcher arm using an
-existing writer would leave that edge unchanged.
+fixture described below. The graph deduplicates calls from the same
+function to the same writer. The ordinary dispatcher has 18 direct
+write calls across nine syscall arms: one each to the two bulk copy-out
+entries, four 32-bit stores, nine 64-bit stores and three zero-fills.
+This source count excludes writers reached through helper calls, including
+delivery to a resumed wait4 caller.
 
 For the five scratch-backed paths in this table,
 `owned_by(SyscallSlot.index, 1)` ties the staging buffer and copy source to
-the same live slot borrow. The procfs, ext2, syslog and uname paths use
-`copy_to_user_span`. Each uname field producer establishes initialization
-of its full field, including padding, for the complete export span.
-The prlimit64 path establishes initialization within the invocation and
-uses `copy_to_user` before releasing the slot.
+the same live slot borrow. Procfs and ext2 reads export a producer's
+initialized prefix through `copy_to_user_span`. Syslog, prlimit64 and
+uname pass their initialized views directly to `copy_to_user` before
+releasing the slot. Each uname producer initializes the full 65-byte
+field before the six-field view is exported.
 The maintained compiler controls exercise a live slot's local view and
 reject a different selector or borrowed slot, a wrong token type, a
 contract on a consuming parameter, and a read without initialization in
