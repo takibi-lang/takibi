@@ -27,7 +27,7 @@ work from the current milestone. Land finished branches one at a time.
 
 | Milestone | Territory A | Territory B | Integration dependencies |
 | --- | --- | --- | --- |
-| 1: kernel landed | Complete the scoped memory-safety contract (#1513) and preemption integration (#638). | Complete the approved TaskMutex sequence (#1481). Triage #667 when a qualifying capture is available. Board-free preparation for the matched cold-boot comparison (#1158) is complete. Run the RPi5 benchmark on the final Milestone 1 candidate. | The reviewed global protection gate has passed. #1481 must meet its gate before the #638 flip. Coordinate shared scheduler interfaces and four-core RPi5 regression evidence at these boundaries. |
+| 1: kernel landed | Complete the scoped memory-safety contract (#1513) and preemption integration (#638). | The approved TaskMutex sequence (#1481) is deferred. Triage #667 when a qualifying capture is available. Board-free preparation for the matched cold-boot comparison (#1158) is complete. Run the RPi5 benchmark on the final Milestone 1 candidate. | The reviewed global protection gate has passed. #1481 must meet its gate before the #638 flip. Coordinate shared scheduler interfaces and four-core RPi5 regression evidence at these boundaries. |
 | 2: language settled | Implement the lossless printer and formatter entry point (#1010). | Develop round-trip and linked-kernel equivalence checks (#1010) against the agreed printer interface. Prepare source inventories and acceptance controls for #1009. | Integrate the printer and its checks before #1009. Use one branch for the syntax migration in the approved order, with the other territory reviewing round-trip and generated-code evidence. Review #1514 before finalizing the relevant syntax. |
 
 Lean work starts in Milestone 3, after the Milestone 2 syntax release.
@@ -115,6 +115,8 @@ lane (`kernelcheck-race-window-*-qemu`) before its issue closes.
    process-indexed linear phases through table and backing release to
    record removal. The resident peer software-walk caller review is complete.
    The bounded clone model relates the parent's walk to ordinary reap.
+   The compiled caller policy admits the production clone walk from
+   `syscall_clone_current`.
    Stopped diagnostics borrow complete-stop authority and rely on the stop
    and VM protocols for quiescence and visibility. Remote TTBR0 detachment,
    hardware walk completion and last-pin exclusion remain trusted premises.
@@ -123,13 +125,14 @@ lane (`kernelcheck-race-window-*-qemu`) before its issue closes.
    supporting evidence and contracts.
 2. **Preemption (#638).** Ordinary task starts and incoming-stack claims
    carry caller-held CPU authority. Preserve the deliberately unlocked
-   negative control. Measure the approved migration path at matched
-   internal boundaries and end to end before the flip. The reviewed
-   global protection gate has passed, and the #1481 gate still precedes
-   the flip. Keep the existing #1323 lifecycle spans.
+   negative control. The global protection gate has passed. After #1481,
+   compare the pre-CpuHere reconstruction at matched internal boundaries
+   and end to end before the flip. Use the reread-only control if needed
+   to interpret the result. Keep the existing #1323 lifecycle spans.
 3. **Stored authority (#637).** Continue the remaining L3 ownership and raw
-   exports. The clone saved-SP trial reached a decision on retaining
-   parent evidence across the run guard or copying inside that guard.
+   exports. The adopted clone saved-SP path checks parent and stack
+   provenance under the run guard and copies the frame once after unlock
+   with a live preemption span.
    The DDB ring reads in `rp1_gem` and `virtio_net` wait on #1286.
    Section regions (#777) need a decision for `stack_poison.tkb` and the
    DTB. Use `make raw-site-counts` to select the next applicable site.
@@ -140,29 +143,22 @@ lane (`kernelcheck-race-window-*-qemu`) before its issue closes.
    block-first, with MMIO coverage retained. The compile-only capability
    experiment checked access bounds. The transport still needs decisions
    on capability selection and who assigns and validates BAR extents.
-   Process kernel stacks (#1226) use demand-backed shared mappings
-   with seven independently allocated backing pages, unbacked guards,
-   and a one-stack cache. Cache hits preserve the mapping. Eviction after
-   safe retirement invalidates translations before releasing backing.
-   The shared QEMU boot probe exercises separated physical pages and the
-   allocation rollback lane observes all six prior pages returned when the
-   seventh request fails. Both target links and the retained record-pool
-   cost under the QEMU workload are recorded in the space review.
 
 A red allcheck takes precedence. Advance independent work when an item
 reaches a decision. #799 waits under #954 until a real site needs it.
 
 ### Territory B: supporting the pillars, by priority
 
-**Milestone 1 first.** Finish the #1481 TaskMutex sequence before the
-#638 flip. Ext2 mutation and getdents64 admission can park. The ext2
-position lock has same-CPU blocking and resume coverage on QEMU and RPi5. Connected TCP
-read, write, close, shutdown, dup3 and ordinary syscall exit can wait
+**Milestone 1 first.** Continue independent work while the deferred
+#1481 TaskMutex sequence holds the #638 flip. Ext2 mutation and
+getdents64 admission can park. The ext2 position lock has same-CPU
+blocking and resume coverage on QEMU and RPi5. Connected TCP read, write,
+close, shutdown, dup3 and ordinary syscall exit can wait
 on the transport lock. Continue the accept contention work and resolve
 the generated exception-return and Pipe admission decisions. Preserve
 the approved continuation authority from before FD teardown through
 save. Complete the matched RPi5 acquisition evidence for the final wait
-paths. #667 waits for a qualifying capture, and #1158 waits for the
+paths. #667 waits for a qualifying natural capture. #1158 waits for the
 final Milestone 1 candidate.
 
 **Standing queue (maintainer, 2026-10-23, re-cut 2026-10-25).**
@@ -180,8 +176,8 @@ independent work.
    for the existing proof boundaries.
 2. **Equivalence oracles.** Maintain the ext2 image, operation and
    host-driver comparisons and the signal conformance suite. Keep
-   #1067's ext2 writer fixture constraint and the #946 signal-handler
-   contract visible at these boundaries.
+   the pinned external BusyBox writer for ext2 byte comparisons and
+   retain the #946 signal-handler contract.
 3. **Compiler consolidation.** #750 follows #732. The remaining #1027
    CLI steps wait for #1006 and #1009.
 4. **Fixed DMA lifecycle.** #720 retains the remaining multi-command and
