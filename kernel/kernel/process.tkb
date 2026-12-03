@@ -4523,7 +4523,7 @@ private fn scheduled_process_constructing_state(
 private fn scheduled_process_finish_clone(
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Constructing],
-        frame: borrow FrameRef[frame_process, level])
+        frame: borrow FrameRef[frame_process, ExceptionLevel::El0])
         -> ScheduledProcessState[process, ProcessState::Running] !{changes_witness_ProcessCurrent} {
     scheduled_process_state_drop(state);
     scheduled_process_record_owned(owner).saved_sp =
@@ -12451,8 +12451,8 @@ fn kernel_process_uart_block_evidence() -> bool {
 // The two probes below stand in frames that are not real ones, so they mint
 // FrameRefs from bare addresses; these three helpers are where they do.
 private fn kernel_process_probe_installed(child_authority: ProcessCurrent[child_generation, ProcessState::Constructing],
-        parent: borrow FrameRef[parent_process, level],
-        child: borrow FrameRef[child_process, level]) -> bool {
+        parent: borrow FrameRef[parent_process, ExceptionLevel::El0],
+        child: borrow FrameRef[child_process, ExceptionLevel::El0]) -> bool {
     let installed: bool = match kernel_process_clone_context_install(child_authority, parent, child) {
         CloneInstall::Failed(retained) => { process_current_end(retained); false }
         CloneInstall::Installed(running) => { process_current_end(running); true }
@@ -13704,8 +13704,8 @@ must_use variant CloneInstall[process: usize] {
 }
 
 fn kernel_process_clone_context_install(current_authority: ProcessCurrent[process, ProcessState::Constructing],
-        parent: borrow FrameRef[parent_process, level],
-        child: borrow FrameRef[child_process, level]) -> CloneInstall[process] !{changes_witness_ProcessCurrent} {
+        parent: borrow FrameRef[parent_process, ExceptionLevel::El0],
+        child: borrow FrameRef[child_process, ExceptionLevel::El0]) -> CloneInstall[process] !{changes_witness_ProcessCurrent} {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return CloneInstall::Failed(current_authority); }
     };
