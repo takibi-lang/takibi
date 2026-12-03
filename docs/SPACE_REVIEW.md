@@ -625,3 +625,15 @@ and index helper frames remain 48 and 16 bytes, respectively, on both
 targets. Read-only data, unwind, writable sections, BSS and the start
 of usable RAM are unchanged. The lookup workload and fixture images
 are unchanged.
+
+## Nonempty ext2 directory removal comparison
+
+Against 35529c194, the existing comparison script grows from 6121 to
+6209 bytes and uses seven data blocks instead of six in each ext2 image.
+Both raw images remain 6291456 bytes. Each compressed package grows
+from 3333443 to 3333613 bytes.
+
+The normal QEMU kernel object and ELF and the initial EL0 payload ELF
+are byte-identical. Normal RPi5 read-only data grows by 160 bytes after
+alignment. Its text, writable data, BSS and stack section sizes are
+unchanged. The usable RAM start is unchanged on both targets.
