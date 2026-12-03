@@ -41,7 +41,7 @@ fn mmu_pte_read(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize})
     return mmu_table_entry_read(l3_physical, index);
 }
 
-fn mmu_tlb_invalidate(asid: usize, va: usize) {
+private fn mmu_tlb_invalidate(asid: usize, va: usize) {
     dsb_ishst();
     tlbi_vae1is((asid << 48) | (va >> 12));
     dsb_ish();
