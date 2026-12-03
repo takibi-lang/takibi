@@ -874,3 +874,7 @@ The EL0 payload and raw and packed ext2 images match.
 Restricting the signal context readers to EL0 frame operands leaves both
 normal main objects and linked kernels byte-identical to 6af648f23.
 The raw and packed ext2 images also match.
+
+Restricting the boot identity L3 fill to its MMU file leaves both normal
+main objects and linked kernels byte-identical to e80a396e0. The raw and
+packed ext2 images also match.

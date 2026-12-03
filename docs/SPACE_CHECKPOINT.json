@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "71870c0fdcea89d0a5dec49aeb39f177f384259ca199722f81885fb819c55375",
+  "source_sha256": "0ba0564f111df7b70ba9966a322eeada18f5af7e4ec7d8258e78923792eec9b0",
   "workload": "Existing allocator, clone and leaf retirement workloads in both normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The signal context reader frame refinements leave both normal objects, linked kernels and raw and packed ext2 images byte-identical to 6af648f23. The existing allocator, clone and leaf retirement observations remain applicable.",
+  "assessment": "The boot identity L3 fill visibility change leaves both normal objects, linked kernels and raw and packed ext2 images byte-identical to e80a396e0. The existing allocator, clone and leaf retirement observations remain applicable.",
   "next_trigger": "Recheck at the next milestone or when frame layout, leaf transitions, retirement workload or linked reservation changes."
 }
