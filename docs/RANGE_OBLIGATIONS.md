@@ -211,6 +211,14 @@ slice one byte short, and requires z3 to refute each. On the QEMU kernel
 (2026-10-30): 1 region and 8 overlay obligations; the init share is
 3.41 s (68% of 5 s).
 
+In the normal QEMU and RPi5 builds of `c0ece0143`, the cast in
+`arp_prepare_reply` (kernel/net/arp.tkb) from `frame[14..<42]` to
+`&mut ArpHdr` emitted the same site-tagged QF_LIA claim,
+`sizeof(ArpHdr) <= 28`. Z3 returned `unsat` for the negated inequality
+using the serialized field-size sum. This checks the recount against the
+minimum length supplied by the compiler. The source-to-fact trace depends
+on correct slice-bound extraction and layout, and covers this emitted site.
+
 ## The other type-size decisions (GitHub issue #1233)
 
 The trust ledger category `judge_obligations_region_overlay` counts the
