@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "79c2763355e948d414e7f9a1098021fd02625ac3a52db462acc09d39c13738d3",
-  "workload": "Existing ordinary syscall return and stack guard on both normal kernel links.",
+  "source_sha256": "3a68c9b141d09b19a201a95c4e0aed8600ff36fbbadf7ae15261ff9e18c8baf0",
+  "workload": "Existing ext2 mutation comparisons and syscall stack-guard checks in the combined normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "QEMU .text grows 16 bytes and RPi5 .text stays the same. The return, guard and report frames remain 32, 32 and 64 bytes. Other loaded section sizes, writable symbol sizes, usable RAM starts and test images are unchanged.",
-  "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
+  "assessment": "Both memory maps pass. Text grows 320 bytes on QEMU and 256 on RPi5. Both packed fixtures grow 157 bytes. Writable section sizes, stack reservations and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat when the ext2 fixture workload, stack-guard lowering or linked layout changes, or at the next milestone."
 }

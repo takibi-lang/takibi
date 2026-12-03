@@ -766,3 +766,11 @@ is unchanged. The syscall return, guard check and fatal report frames
 remain 32, 32 and 64 bytes on both targets. Other loaded section sizes,
 writable symbol sizes, usable RAM starts and test images are unchanged.
 Both linked kernels pass the memory-map check.
+
+## Ext2 parent lookup and borrowed stack guard together
+
+Against be44a9ad6, the combined normal links add 320 QEMU and 256
+RPi5 bytes of text, 16 and 176 bytes of read-only data, and 108 and
+100 bytes of unwind records. Writable sections, stack reservations,
+and usable RAM starts are unchanged. The ext2 fixtures stay at 6 MiB
+unpacked and gain 157 bytes each when packed. Both memory maps pass.
