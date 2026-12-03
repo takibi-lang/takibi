@@ -263,6 +263,32 @@ This covers cache-line divisibility and linked placement for this set
 of allocations. The [trusted base](../TRUSTED_BASE.md) records the
 separate premises for DMA bus translation, cache behavior and completion.
 
+The normal builds of `6fda43a69` account for every explicit
+`dma_device_span` call in their tracked kernel source sets. QEMU has four
+Virtio block sites and four formulas. RPi5 has the same four Virtio sites
+and five xHCI sites. Its eight formulas retain all nine source locations,
+including both xHCI data-transfer sites on the shared 65536-byte formula.
+The four Virtio formulas are byte-identical across targets.
+
+| Span | Largest end | Fixed allocation bytes |
+|---|---:|---:|
+| Virtio request header | 16 | 64 |
+| Virtio output data | 1024 | 1024 |
+| Virtio input data | 1024 | 1088 |
+| Virtio status byte at offset 1024 | 1025 | 1088 |
+| xHCI configuration receive | 256 | 256 |
+| xHCI mass-storage data receive and transmit | 65536 | 65536 each |
+| xHCI mass-storage status wrapper | 13 | 64 |
+| xHCI mass-storage command wrapper | 31 | 64 |
+
+The call arguments and the declared upper bounds on the three variable
+lengths give the listed ends. The fixed array declarations and linked
+symbol sizes independently agree on the allocation sizes. Pinned Z3
+returned `unsat` for every negated end-within-allocation inequality. This
+covers the extracted spatial upper bounds at these direct calls. The
+solver takes the extracted end as input. Device addressing, completion,
+ownership and cache visibility retain their separate premises.
+
 ## Not covered
 
 - A wire-endian cast (`u16be <-> u16`) keeps the logical value's range and has
