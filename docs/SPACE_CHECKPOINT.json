@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "dc9e9de3bffeb3c44027a8b790e41e0d0f99fa7f65d6e7c11598f19533d05724",
+  "source_sha256": "10a82dc31f43a954f0cbf14dd875fe0b46aec18459b3ef368a4b43ec0e59d17a",
   "workload": "Existing allocator, clone and leaf retirement workloads in both normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The allocator constructor visibility change leaves both normal objects, linked kernels and fixture media byte-identical to c4ceb47ed. The preceding combined workload and space observations remain applicable.",
+  "assessment": "The clone frame operand refinement leaves both normal objects, linked kernels and fixture media byte-identical to 5a51efc81. The existing allocator, clone and leaf retirement observations remain applicable.",
   "next_trigger": "Recheck at the next milestone or when frame layout, leaf transitions, retirement workload or linked reservation changes."
 }
