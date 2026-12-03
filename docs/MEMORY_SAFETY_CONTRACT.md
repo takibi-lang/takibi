@@ -185,10 +185,19 @@ not check the contents of unused destination bytes. The subsequent
 ordinary TCP read requests and returns eight bytes and preserves
 eight prefilled bytes immediately after the destination.
 
+The 2026-12-03 audit of the normal QEMU and RPi5 builds at `e80a396e0`
+matched eight direct `copy_to_user_span` call sites. Both builds emit
+caller initialization obligations for readlink, getpeername, ext2 chunk
+reads, procfs segment reads and pooled TCP copyout. The two Pipe ring
+segments and the retained TCP RX call pass untracked source views and
+emit no caller initialization obligation. The Pipe ranges rely on the
+locked ring cursor and its written ranges. Retained TCP relies on the
+driver's completed-buffer view and its DMA and cache premises.
+
 | Boundary / consumers | Current check | Remaining audit |
 | --- | --- | --- |
 | copy_to_user | borrow init []const u8; length check, COW resolution, UserAccessWindow | Source construction/provenance and actual source lifetime; destination mapping/assembly are trusted |
-| copy_to_user_span | borrow uninit source with requires init(source[offset..<offset + length]); checked tail forwards to copy_to_user | Every producer's range fact and alias/lease identity |
+| copy_to_user_span | borrow uninit source with requires init(source[offset..<offset + length]); checked tail forwards to copy_to_user | Untracked source ranges and the alias or lease identity each path relies on |
 | Pipe reads (two wrap segments) | Projected lock identity, bounded cursor stores, and copy_to_user_span from pipe_of(owner).buffer | Written ring ranges across wrap/reuse and exact consumption of the successful prefix from the same locked cursor across VM and COW |
 | TCP reads (pooled frame or retained DMA buffer) | The pooled path checks offset and count against the initialized prefix carried by `TcpRxPacket`. The retained path checks that the saved payload window fits in the driver's initialized view, then bounds offset and count within that window. Both use `copy_to_user_span` | Raw pooled frame view, incoming packet provenance, and DMA completion and cache visibility for the retained view |
 | procfs file reads | `procfs_render_file` initializes `[0, total)`. With `offset < total`, the read copies `min(total - offset, requested)` bytes from the selected scratch slot and then updates the offset | Renderer input provenance, destination faults and file-offset semantics |
