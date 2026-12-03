@@ -9226,6 +9226,9 @@ struct packed PackedArraySize { prefix: u8; values: [u16; 3]; }
 fn packed_array_size() -> usize {
     return sizeof(PackedArraySize);
 }
+fn packed_array_size_again() -> usize {
+    return sizeof(PackedArraySize);
+}
 |} ();
             let lowered = Llvm.lookup_function "packed_array_size" !Llvm_gen.the_module in
             let entry = Llvm.entry_block (Option.get lowered) in
@@ -9267,8 +9270,23 @@ fn packed_array_size() -> usize {
             "sizeof((Ast.TypeArray (Ast.TypeU8, 1088))) is a multiple of 64\n(set-logic QF_LIA)\n(assert (not (= (mod (* 1088 1) 64) 0)))\n(check-sat)";
           check_site "checked byte slice pointer cast" ":20:15" "size-cast"
             "sizeof(ByteView) <= 3\n(set-logic QF_LIA)\n(assert (not (<= (+ 0 1 2) 3)))\n(check-sat)";
-          check_site "frontend packed array size" ":25:12" "size-value"
-            "sizeof(PackedArraySize) = 7\n(set-logic QF_LIA)\n(assert (not (= (+ 0 1 (* 3 2)) 7)))\n(check-sat)";
+          let packed_array_claim =
+            "; rule: size-value\n; claim: sizeof(PackedArraySize) = 7\n" in
+          (match List.filter (fun text -> contains_substring text packed_array_claim)
+              emitted with
+          | [text] ->
+              Alcotest.(check bool) "frontend packed array size" true
+                (contains_substring text
+                   (packed_array_claim ^
+                    "(set-logic QF_LIA)\n(assert (not (= (+ 0 1 (* 3 2)) 7)))\n(check-sat)"));
+              let sites = String.split_on_char '\n' text
+                |> List.filter (String.starts_with ~prefix:"; site: ") in
+              Alcotest.(check int) "two source sites for one size claim" 2 (List.length sites);
+              List.iter (fun site ->
+                Alcotest.(check bool) ("size claim includes " ^ site) true
+                  (List.exists (String.ends_with ~suffix:site) sites))
+                [":25:12"; ":28:12"]
+          | _ -> Alcotest.fail "expected one shared packed array size obligation");
           let check_dma_span label site end_byte =
             let expected = Printf.sprintf
                 "%s\n; rule: size-dma-span\n; claim: dma span end %d <= sizeof((Ast.TypeArray (Ast.TypeU8, 1088)))\n(set-logic QF_LIA)\n(assert (not (<= %d (* 1088 1))))\n"
