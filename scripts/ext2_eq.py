@@ -261,6 +261,7 @@ def run_host(rows, busybox, workdir):
                           capture_output=True, text=True, timeout=120)
     if done.returncode != 0 or not done.stdout.endswith("eq done\n"):
         raise EqError(f"host run failed (status {done.returncode}): {done.stderr}")
+    split_log(done.stdout, [row[0] for row in rows], "host run")
     return done.stdout, tree
 
 
@@ -448,25 +449,30 @@ def counts(image):
 
 # -------------------------------------------------------------- verdicts
 
-def check_completion(log):
+def check_completion(log, source):
     lines = log.splitlines()
     if not lines or lines[-1] != "eq done" or lines.count("eq done") != 1:
-        raise EqError(f"the kernel's /{LOG} must end with one 'eq done' record "
+        raise EqError(f"{source} must end with one 'eq done' record "
                       f"({log[-200:]!r})")
 
 
-def split_log(log):
-    """{row: [lines]} from a log."""
+def split_log(log, expected_rows, source):
+    """Read row contents after validating the log envelope."""
+    check_completion(log, source)
     rows = {}
+    seen = []
     current = None
     for line in log.splitlines():
         if line.startswith("row "):
             current = line[4:]
+            seen.append(current)
             rows[current] = []
         elif line == "eq done":
             current = None
         elif current is not None:
             rows[current].append(line)
+    if seen != expected_rows:
+        raise EqError(f"{source} row sequence: expected {expected_rows!r}, got {seen!r}")
     return rows
 
 
@@ -505,9 +511,9 @@ def compare(rows, expected_log, kernel_image, host_image):
     kernel_files, kernel_counts, kernel_reach, kernel_inodes = snapshot(kernel_image)
     host_files, host_counts, host_reach, host_inodes = snapshot(host_image)
     log_bytes, _err = debugfs(kernel_image, [f"cat /{LOG}"])
-    check_completion(log_bytes)
-    kernel_log = split_log(log_bytes)
-    host_log = split_log(expected_log)
+    expected_rows = [row[0] for row in rows]
+    kernel_log = split_log(log_bytes, expected_rows, "kernel log")
+    host_log = split_log(expected_log, expected_rows, "host log")
     failures = []
     table = []
     for name, expect, issue, _ops in rows:
@@ -593,13 +599,23 @@ def self_test():
     assert adopted(adopting) and not adopted(rows)
     assert f'mv "$F/{DIND_FIXTURE}" "$R/a/f"' in gen_sh(adopting)
     assert max(k for k, _b in DIND_BLOCKS) >= SINGLE_LIMIT_KIB
-    log = "row a\n1 mkdir a -> 0\n  a dir\nrow b\neq done\n"
-    assert split_log(log) == {"a": ["1 mkdir a -> 0", "  a dir"], "b": []}
-    check_completion(log)
+    log = "preamble\nrow a\n1 mkdir a -> 0\n  a dir\nrow b\neq done\n"
+    expected_rows = ["a", "b"]
+    assert split_log(log, expected_rows, "test log") == {
+        "a": ["1 mkdir a -> 0", "  a dir"], "b": []
+    }
+    for invalid_rows in (["a"], ["a", "a", "b"], ["b", "a"], ["a", "b", "c"]):
+        invalid_log = "".join(f"row {name}\n" for name in invalid_rows) + "eq done\n"
+        try:
+            split_log(invalid_log, expected_rows, "test log")
+        except EqError as error:
+            assert str(error).startswith("test log row sequence:"), error
+        else:
+            raise AssertionError(f"accepted invalid row sequence: {invalid_rows!r}")
     for incomplete in ("", "row a\n", "eq done\nrow a\n",
                        log + "unexpected trailer\n", log + "eq done\n"):
         try:
-            check_completion(incomplete)
+            check_completion(incomplete, "test log")
         except EqError:
             continue
         raise AssertionError(f"accepted invalid completion record: {incomplete!r}")
