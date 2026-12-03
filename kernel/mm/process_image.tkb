@@ -1217,9 +1217,9 @@ private fn process_image_clone_vm_begin(source_space: AddressSpaceRoot,
         let parent_pte: usize = address_space_pte_read(source_space, l3_index);
         if (parent_pte != 0) {
             let parent_physical: usize = parent_pte & USER_PAGE_PHYS_MASK;
-            match page_mapping_retain_physical(parent_physical,
+            let retained = match page_mapping_retain_physical(parent_physical,
                                                address_space_live_count()) {
-                PageMappingRetainResult::Retained => {}
+                PageMappingRetainResult::Retained(reference) => { reference }
                 PageMappingRetainResult::NotMapped => {
                     process_clone_vm_rollback(dest_space);
                     return ProcessCloneVmResult::OutOfMemory;
@@ -1235,7 +1235,7 @@ private fn process_image_clone_vm_begin(source_space: AddressSpaceRoot,
                     process_clone_vm_rollback(dest_space);
                     return ProcessCloneVmResult::OutOfMemory;
                 }
-            }
+            };
             // GitHub issue #1147: a shared mapping's page stays writable in
             // both, the same physical page; only private pages go COW.
             let cow: bool = address_space_pte_is_writable(parent_pte) &&
@@ -1244,27 +1244,22 @@ private fn process_image_clone_vm_begin(source_space: AddressSpaceRoot,
             if (cow) {
                 child_pte = address_space_pte_cow_value(parent_pte);
             }
-            let ordinary_reservation = page_allocation_ordinary();
-            let write_result = address_space_pte_write(dest_space, l3_index, child_pte, ordinary_reservation);
-            page_allocation_ordinary_end(ordinary_reservation);
+            let write_result = address_space_map_retained(dest_space, l3_index,
+                    parent_physical, child_pte, retained);
             match write_result {
                 AddressSpacePteWriteResult::Invalid => {
-                    page_mapping_release_physical(parent_physical);
                     process_clone_vm_rollback(dest_space);
                     return ProcessCloneVmResult::OutOfMemory;
                 }
                 AddressSpacePteWriteResult::OutOfMemory => {
-                    page_mapping_release_physical(parent_physical);
                     process_clone_vm_rollback(dest_space);
                     return ProcessCloneVmResult::OutOfMemory;
                 }
                 AddressSpacePteWriteResult::Written => {
                     if (cow) {
-                        let ordinary_reservation = page_allocation_ordinary();
-                        let write_result = address_space_pte_write(
+                        let write_result = address_space_reprotect_leaf(
                                 source_space, l3_index,
-                                address_space_pte_cow_value(parent_pte), ordinary_reservation);
-                        page_allocation_ordinary_end(ordinary_reservation);
+                                address_space_pte_cow_value(parent_pte));
                         match write_result {
                             AddressSpacePteWriteResult::Invalid => {
                                 process_clone_vm_rollback(dest_space);

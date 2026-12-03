@@ -25,11 +25,12 @@ identity and device tables are separate table construction paths. The
 lazily allocated user L3 table has its own initialization check below.
 
 The [resolved-caller policy](../scripts/allowed_callers.tsv) restricts
-calls into the user leaf writer, PTE updater, mapping-reference install
-and lazy user L3 install to their reviewed functions on both targets.
-The policy also checks function-value references and required edges.
-Its unit is a caller function. An extra descriptor-write occurrence
-inside an already admitted caller may leave that set unchanged.
+confines the private user leaf writer to the fresh and retained
+publication entries. Permission changes use a separate updater.
+The policy also covers the PTE updater, mapping-reference installation,
+and lazy user L3 installation on both targets. It checks function-value
+references and required edges at function granularity. An extra write
+inside an admitted caller or trusted store may leave that set unchanged.
 
 A fresh variant payload starts without initialization knowledge.
 Direct moves carry the allocation's knowledge to the destination
@@ -66,13 +67,24 @@ targets. The unchanged full-page copy compiles. The maintained
 same-owner full and partial copies, distinct owners, release and
 reacquisition, and invalidation after opaque writes.
 
-Fork and in-place COW retain existing page contents. Fork retains
-the source mapping reference before sharing its physical page. The
-single-reference COW path changes the existing mapping's permissions.
-During a COW copy, the current root's old PTE keeps its mapping
-reference. The copy initializes a new owner, and successful publication
-of the replacement PTE precedes dropping the old reference. Failure
-before publication leaves the old mapping in place.
+Fork and in-place COW retain existing page contents. Fork acquires
+a separate physical mapping reference before sharing the page. A
+successful retain returns an erased linear view indexed by that
+physical address. The retained publication entry requires the same
+address. It consumes the view on successful installation or drops
+its reference on failure, before the caller rolls back any child
+leaves already installed.
+
+The permission entry reads the existing leaf and derives its frame
+from that descriptor. An absent leaf returns invalid without
+allocating a table. The fresh, retained and permission entries all
+exclude physical-address bits from their caller-supplied flags.
+Single-reference COW uses the permission entry to keep the same
+mapping. When COW must copy, the current root's old PTE keeps its
+mapping reference. The copy initializes a new owner, and successful
+publication of the replacement PTE precedes dropping the old
+reference. Failure before publication leaves the old mapping in
+place.
 
 The copy relies on the current process's exclusive mutation of its
 root. Fork creates a distinct child root, and teardown of another

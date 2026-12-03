@@ -273,15 +273,16 @@ the boot root-isolation fixture. The window inventory covers direct EL1
 access through PAN. The publication and raw-authority audits account
 separately for writes through kernel mappings of physical frames.
 
-Both compiler graphs resolve the six direct callers of
+Both compiler graphs resolve two direct callers of the private
 `address_space_pte_write`. The fresh-page path is
 `address_space_map_page`, the sole caller of `page_mapping_install`.
-Fork retains the parent frame before publishing it in the child; the
-boot COW read fixture follows the same retain-before-share order.
-The shared-mark, reprotection and single-reference COW paths preserve
-the existing frame address. The syscall reprotection path first
-populates the range and checks the page class. The descriptor writer's
-caller policy names these paths. The managed COW copy leaf borrows the
+The other caller installs a frame whose new mapping reference was
+retained first. It consumes an erased linear view indexed by the
+physical frame, or drops that reference on failure.
+Shared-mark, reprotection and single-reference COW use the separate
+permission entry. It reads the current leaf and preserves its frame
+address. The syscall reprotection path first populates the range and
+checks the page class. The caller policy names these paths. The managed COW copy leaf borrows the
 existing mapping loan and requires the old PTE descriptor value used
 as the loan's static index. It masks that descriptor to obtain the
 physical source. The sole caller checks that the page is managed.
@@ -290,15 +291,16 @@ alias identity, scheduler exclusion of other software walkers on the
 running-root path, external writes and the meaning of the reference
 increment remain trusted premises.
 
-Both normal call graphs resolve three physical mapping retain callers
-and six release callers, with no function-value references. Ordinary
-clone and two boot probes retain. Leaf clear and whole-root teardown
-release after clearing the old PTE. Copying COW and zero replacement
-release only after successful publication of the new mapping. The
-single-reference COW path restores permissions on the same frame.
-Clone returns an extra reference directly if child PTE installation
-fails. The boot COW probe uses the same retain/install pattern.
-Rollback clears any child leaves already installed.
+Ordinary clone and the COW boot probe are the two direct callers
+that obtain a retained mapping view. The ceiling probe exercises
+the underlying count check without producing a publication view
+from its fixture counts. Both normal graphs resolve five callers
+of physical mapping release, with no function-value references.
+Leaf clear and whole-root teardown release after clearing the old
+PTE. Copying COW and zero replacement release only after successful
+publication. The remaining caller releases the unused reference
+when retained publication fails. Clone rollback clears any child
+leaves already installed.
 
 When changing a nonzero old PTE, both linked kernels clear it before
 the leaf invalidation sequence for a nonzero ASID (DSB ISHST, TLBI

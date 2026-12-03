@@ -2748,10 +2748,18 @@ private fn page_mapping_install_locked(pool: borrow &mut BootPagePool, metas: bo
 // not tell "this hit a documented ceiling" from "page metadata is
 // corrupted" -- exactly the kind of misdiagnosis this issue is about, even
 // though the ceiling itself is not expected to be hit by any real workload.
-must_use variant PageMappingRetainResult {
+must_use variant PageMappingRetainCount {
     NotMapped;
     RefCeilingReached;
     Retained;
+}
+
+private linear view RetainedUserMapping[frame: usize];
+
+must_use variant PageMappingRetainResult[frame: usize] {
+    NotMapped;
+    RefCeilingReached;
+    Retained(RetainedUserMapping[frame]);
 }
 
 // GitHub issue #406: a page's mapping refcount is bounded by how many
@@ -2790,15 +2798,15 @@ fn page_mapping_ref_bound_break() {
 // parameter rather than read here because how many address spaces there
 // are is not this file's business, the same shape issue #401 gave
 // refcount_pool_retain.
-fn page_mapping_retain_physical(physical: usize, limit: usize)
-        -> PageMappingRetainResult !{unsafe} {
+private fn page_mapping_retain_count(physical: usize, limit: usize)
+        -> PageMappingRetainCount !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
-    let result: PageMappingRetainResult = match place_borrow(guard, page_meta_store.metas) {
-        Place::Empty => { PageMappingRetainResult::NotMapped }
+    let result: PageMappingRetainCount = match place_borrow(guard, page_meta_store.metas) {
+        Place::Empty => { PageMappingRetainCount::NotMapped }
         Place::Full(metas) => {
-            let inner: PageMappingRetainResult = match place_borrow(guard, page_meta_store.extents) {
-                Place::Empty => { PageMappingRetainResult::NotMapped }
+            let inner: PageMappingRetainCount = match place_borrow(guard, page_meta_store.extents) {
+                Place::Empty => { PageMappingRetainCount::NotMapped }
                 Place::Full(extents) => { page_mapping_retain_physical_locked(pool, metas, extents, physical, limit) }
             };
             inner
@@ -2810,27 +2818,49 @@ fn page_mapping_retain_physical(physical: usize, limit: usize)
 
 private fn page_mapping_retain_physical_locked(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
         physical: usize, limit: usize)
-        -> PageMappingRetainResult !{unsafe} {
+        -> PageMappingRetainCount !{unsafe} {
     if (physical % PAGE_SIZE != 0) {
-        return PageMappingRetainResult::NotMapped;
+        return PageMappingRetainCount::NotMapped;
     }
     match page_index_for_physical(pool, metas, extents, physical) {
         PageIndexResult::NotManaged => {
-            return PageMappingRetainResult::NotMapped;
+            return PageMappingRetainCount::NotMapped;
         }
         PageIndexResult::Found(index) => {
             let meta: &mut PageMeta = page_meta_at(metas, index);
             let current: usize = meta.map_refcount as usize;
             if (meta.occupied == false || current == 0) {
-                return PageMappingRetainResult::NotMapped;
+                return PageMappingRetainCount::NotMapped;
             }
             if (current >= limit || current >= PAGE_MAP_REF_CEILING) {
-                return PageMappingRetainResult::RefCeilingReached;
+                return PageMappingRetainCount::RefCeilingReached;
             }
             meta.map_refcount = (current + 1) as u32;
-            return PageMappingRetainResult::Retained;
+            return PageMappingRetainCount::Retained;
         }
     }
+}
+
+// A successful retain gives the prospective mapping its own reference.
+inline fn page_mapping_retain_physical(physical: usize @ frame, limit: usize)
+        -> PageMappingRetainResult[frame] !{unsafe} {
+    match page_mapping_retain_count(physical, limit) {
+        PageMappingRetainCount::NotMapped => { return PageMappingRetainResult::NotMapped; }
+        PageMappingRetainCount::RefCeilingReached => {
+            return PageMappingRetainResult::RefCeilingReached;
+        }
+        PageMappingRetainCount::Retained => {
+            return PageMappingRetainResult::Retained(view RetainedUserMapping[frame]);
+        }
+    }
+}
+
+// The installed PTE now owns the retained reference.
+inline fn page_mapping_install_retained(retained: sink RetainedUserMapping[frame]) {}
+
+inline fn page_mapping_cancel_retained(physical: usize @ frame,
+        retained: sink RetainedUserMapping[frame]) !{unsafe, changes_witness_CowMappingLoan} {
+    page_mapping_release_physical(physical);
 }
 
 // GitHub issue #295 boundary test, reworked by issue #406. It used to
@@ -2876,12 +2906,12 @@ fn page_mapping_ref_ceiling_probe() -> bool !{unsafe} {
             // At the bound: refused, and the count is not touched.
             page_mapping_refcount_set_probe(index, bound);
             let mut ceiling_ok: bool = false;
-            match page_mapping_retain_physical(physical, bound) {
-                PageMappingRetainResult::RefCeilingReached => {
+            match page_mapping_retain_count(physical, bound) {
+                PageMappingRetainCount::RefCeilingReached => {
                     ceiling_ok = true;
                 }
-                PageMappingRetainResult::NotMapped => {}
-                PageMappingRetainResult::Retained => {}
+                PageMappingRetainCount::NotMapped => {}
+                PageMappingRetainCount::Retained => {}
             }
             if (ceiling_ok == false ||
                     page_mapping_refcount_physical(physical) != bound) {
@@ -2893,10 +2923,10 @@ fn page_mapping_ref_ceiling_probe() -> bool !{unsafe} {
             // One below: allowed, and lands exactly on the bound.
             page_mapping_refcount_set_probe(index, bound - 1);
             let mut below_ceiling_ok: bool = false;
-            match page_mapping_retain_physical(physical, bound) {
-                PageMappingRetainResult::Retained => { below_ceiling_ok = true; }
-                PageMappingRetainResult::NotMapped => {}
-                PageMappingRetainResult::RefCeilingReached => {}
+            match page_mapping_retain_count(physical, bound) {
+                PageMappingRetainCount::Retained => { below_ceiling_ok = true; }
+                PageMappingRetainCount::NotMapped => {}
+                PageMappingRetainCount::RefCeilingReached => {}
             }
             if (below_ceiling_ok == false ||
                     page_mapping_refcount_physical(physical) != bound) {
@@ -2913,10 +2943,10 @@ fn page_mapping_ref_ceiling_probe() -> bool !{unsafe} {
             let mut tracks_ok: bool =
                 extra != 0 && grown == bound + 1;
             if (tracks_ok) {
-                match page_mapping_retain_physical(physical, grown) {
-                    PageMappingRetainResult::Retained => {}
-                    PageMappingRetainResult::NotMapped => { tracks_ok = false; }
-                    PageMappingRetainResult::RefCeilingReached => {
+                match page_mapping_retain_count(physical, grown) {
+                    PageMappingRetainCount::Retained => {}
+                    PageMappingRetainCount::NotMapped => { tracks_ok = false; }
+                    PageMappingRetainCount::RefCeilingReached => {
                         tracks_ok = false;
                     }
                 }

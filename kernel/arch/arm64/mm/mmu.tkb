@@ -3,6 +3,7 @@
 // backing table, belongs to kernel/mm/address_space.tkb above this layer.
 
 const MMU_TABLE_ENTRY_COUNT: usize = 512;
+const USER_PAGE_PHYS_MASK: usize = 0x0000FFFFFFFFF000;
 
 // GitHub issue #231: AP[2:1]=00 on a block/page descriptor denies EL0 data
 // access but says nothing about EL0 instruction fetch. UXN/PXN remain
@@ -56,9 +57,9 @@ fn mmu_tlb_invalidate(asid: usize, va: usize) {
 // ASID 0 names a root which has never been activated, so no PE can have a
 // cached translation for it. Such a root still takes the break store and
 // barriers, but has no translation to invalidate.
-fn mmu_pte_update(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, value: usize,
-                  asid: usize, va: usize) !{changes_witness_CowMappingLoan} {
-    let old: usize = mmu_table_entry_read(l3_physical, index);
+private inline fn mmu_pte_replace(l3_physical: usize,
+        index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, old: usize, value: usize,
+        asid: usize, va: usize) {
     if (old == value) { return; }
     if (old != 0) {
         mmu_table_entry_write(l3_physical, index, 0);
@@ -72,6 +73,22 @@ fn mmu_pte_update(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize
         mmu_table_entry_write(l3_physical, index, value);
         dsb_ishst();
     }
+}
+
+fn mmu_pte_update(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, value: usize,
+                  asid: usize, va: usize) !{changes_witness_CowMappingLoan} {
+    let old: usize = mmu_table_entry_read(l3_physical, index);
+    mmu_pte_replace(l3_physical, index, old, value, asid, va);
+}
+
+// Change attributes without supplying another physical frame.
+fn mmu_pte_reprotect(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize},
+        flags: usize, asid: usize, va: usize) -> bool !{changes_witness_CowMappingLoan} {
+    let old: usize = mmu_table_entry_read(l3_physical, index);
+    if (old == 0) { return false; }
+    let value: usize = (old & USER_PAGE_PHYS_MASK) | (flags & ~(USER_PAGE_PHYS_MASK as usize));
+    mmu_pte_replace(l3_physical, index, old, value, asid, va);
+    return true;
 }
 
 fn mmu_clear_user_table(l3_physical: usize) !{changes_witness_CowMappingLoan} {

@@ -11499,25 +11499,17 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
                                                address_space_live_count()) {
                 PageMappingRetainResult::NotMapped => {}
                 PageMappingRetainResult::RefCeilingReached => {}
-                PageMappingRetainResult::Retained => {
+                PageMappingRetainResult::Retained(retained) => {
                     let cow_pte: usize = address_space_pte_cow_value(
                         shared_physical | USER_RW_XN_FLAGS);
-                    let ordinary_reservation = page_allocation_ordinary();
-                    let write_result = address_space_pte_write(sibling_root, probe_index,
-                                                  cow_pte, ordinary_reservation);
-                    page_allocation_ordinary_end(ordinary_reservation);
+                    let write_result = address_space_map_retained(sibling_root, probe_index,
+                            shared_physical, cow_pte, retained);
                     match write_result {
-                        AddressSpacePteWriteResult::Invalid => {
-                            page_mapping_release_physical(shared_physical);
-                        }
-                        AddressSpacePteWriteResult::OutOfMemory => {
-                            page_mapping_release_physical(shared_physical);
-                        }
+                        AddressSpacePteWriteResult::Invalid => {}
+                        AddressSpacePteWriteResult::OutOfMemory => {}
                         AddressSpacePteWriteResult::Written => {
-                            let ordinary_reservation = page_allocation_ordinary();
-                            let write_result = address_space_pte_write(root, probe_index,
-                                                          cow_pte, ordinary_reservation);
-                            page_allocation_ordinary_end(ordinary_reservation);
+                            let write_result = address_space_reprotect_leaf(root, probe_index,
+                                                          cow_pte);
                             match write_result {
                                 AddressSpacePteWriteResult::Invalid => {}
                                 AddressSpacePteWriteResult::OutOfMemory => {}
