@@ -32,6 +32,13 @@ and lazy user L3 installation on both targets. It checks function-value
 references and required edges at function granularity. An extra write
 inside an admitted caller or trusted store may leave that set unchanged.
 
+Single-leaf and bulk teardown use the zero-only `mmu_pte_clear` entry.
+The caller policy admits only the private publication bridge to
+`mmu_pte_update`. Teardown passes the table, index, ASID and virtual
+address without a replacement descriptor. All three physical leaf
+entries share the existing replacement helper, including its barrier
+ordering for an assigned ASID and the unassigned ASID-zero case.
+
 A fresh variant payload starts without initialization knowledge.
 Direct moves carry the allocation's knowledge to the destination
 binding. Consumption ends that record. A later allocation has to

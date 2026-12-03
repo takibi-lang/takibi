@@ -81,6 +81,13 @@ fn mmu_pte_update(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize
     mmu_pte_replace(l3_physical, index, old, value, asid, va);
 }
 
+// Teardown can clear a leaf without supplying a replacement descriptor.
+fn mmu_pte_clear(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize},
+        asid: usize, va: usize) !{changes_witness_CowMappingLoan} {
+    let old: usize = mmu_table_entry_read(l3_physical, index);
+    mmu_pte_replace(l3_physical, index, old, 0, asid, va);
+}
+
 must_use variant MmuPteReprotectResult { Absent; Reprotected; }
 
 // Change attributes without supplying another physical frame.

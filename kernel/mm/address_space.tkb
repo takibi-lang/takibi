@@ -1167,7 +1167,7 @@ fn address_space_pte_clear(root: AddressSpaceRoot, index: usize) !{changes_witne
         let entry: usize = index % USER_L3_PAGE_COUNT;
         let pte: usize = mmu_pte_read(l3_physical, entry);
         if (pte != 0) {
-            mmu_pte_update(l3_physical, entry, 0,
+            mmu_pte_clear(l3_physical, entry,
                            address_space_asid(root),
                            USER_TEXT_VA + index * PAGE_SIZE);
             page_mapping_release_physical(pte & USER_PAGE_PHYS_MASK);
@@ -1469,8 +1469,8 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
             for entry: usize in 0..<USER_L3_PAGE_COUNT {
                 let pte: usize = mmu_pte_read(l3_physical, entry);
                 if (pte != 0) {
-                    mmu_pte_update(
-                        l3_physical, entry, 0,
+                    mmu_pte_clear(
+                        l3_physical, entry,
                         address_space_backing_read(root).asid,
                         USER_TEXT_VA +
                             (branch * USER_L3_PAGE_COUNT + entry) * PAGE_SIZE);
