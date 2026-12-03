@@ -311,28 +311,51 @@ identifies local ordering. Physical frame correspondence, remote
 detachment, last-pin exclusion and hardware walker completion remain
 premises.
 
-The normal QEMU and RPi5 `rawderef.tsv` artifacts identify the same
-nine maintained Takibi functions with a direct raw store. Four are
-the PAN scalar and zero-fill leaves above. The others write a page
-table entry, a DDB exception frame, a kernel frame word, a poisoned
-kernel stack, and the tail of an allocator probe run. This count covers
-source functions under `kernel/` with a compiler-reported store form.
-It excludes compiler-generated code, typed views derived from raw
-addresses (including the bulk PAN destination), and assembly stores.
-Those forms require their own destination-provenance evidence.
+The normal QEMU and RPi5 `rawderef.tsv` artifacts at `8fbe50ba6`
+report ten direct raw store occurrences in nine maintained Takibi
+functions on each target. Four are the PAN scalar and zero-fill leaves.
+One writes a page table descriptor, which controls which frame becomes
+visible to EL0. The remaining writes target kernel exception frames,
+kernel stack poison, or an allocator probe run. These are source store
+facts. Bulk copy-out uses an ordinary slice copy into a raw destination
+view derived from the checked `UserWriteRange` after COW resolution.
+Its source must carry the initialized-slice contract.
 
-For the bulk PAN store, the raw destination slice comes from the
-checked `UserWriteRange`, after COW resolution. Its source has the
-initialized-slice contract. The managed-page copy has a raw source
-only; its destination is `page_bytes` of the live destination owner.
-That view projects the frame stored in the owner and remains tied to
-it by the return index. In the page allocator, `memory_map_frames`
-creates frame storage from physical ranges for bootstrap, extent
-installation and reclaim. Reclaim reconstructs the permission by
-address after ownership was transferred. These are the points that
-must establish that the typed frame and mapped physical page coincide.
-A successful slice check uses that correspondence; it does not
-establish exclusivity of the initial raw ranges or of a re-mint.
+The ordinary link uses six handwritten assembly objects on each target.
+The boot entry, context and FPSIMD probe objects contain stores for
+bootstrap state, kernel stacks and saved frames, EL1 state, or one of
+two caller-owned kernel outputs. The resume probe writes ten machine
+words and the crash-frame reader writes four. Their wrappers declare
+those extents, and the linked check verifies the four crash-frame stores.
+The generated exception entries save on kernel stacks. The linked PAN
+leaves change PAN and return without storing bytes. The reviewed
+generated slice and protocol writes take their destination from the
+caller's checked user range or backing owner. The linked assembly and raw
+store inventory found no additional direct EL0 byte writer in this
+population. Machine address correspondence remains an explicit premise
+for the kernel store destinations and the user mapping paths.
+
+For mapped output, `page_bytes` borrows the frame stored in a live
+`PageOwner`, and the initial descriptor takes the numeric physical
+address stored in that same owner. The two-target caller policy
+confines `memory_map_frames` to bootstrap setup, the zero-length
+bootstrap replacement, extent installation, and reclaim of a
+transferred page or run. The PageFrame specialization checks alignment.
+Extent installation keeps occupied and unavailable frames out of the
+new free places. Allocation takes the singleton permission selected by
+the physical address before constructing the owner. The fresh mapping
+requires the full byte extent initialized in the current ownership
+interval. A retained mapping spends a reference indexed by the frame
+address without constructing another frame or another initialization
+record. The [publication evidence](PAGE_PUBLICATION.md) records the
+install and rollback routes.
+
+The frame permission and the numeric physical address are separate
+fields in the owner. Their correspondence, the disjointness and
+exclusivity of admitted physical ranges, and safe reconstruction on
+reclaim depend on the allocator, linker and platform. Remote detachment,
+last-pin exclusion and hardware walker completion remain separate
+premises.
 
 The UART producer writes the byte, mark and column at the chosen head
 before advancing it. The consumer reads the byte and mark at the tail
@@ -356,9 +379,6 @@ holds the DMA CPU token until copy or discard. READ CAPACITY(10) decodes
 the block size from its eight-byte local output after success. The aligned
 receive placement, event fields, and cache assumptions are recorded in
 [the READ(10) evidence](XHCI_READ10_SPACE.md).
-
-The remaining review includes ring and frame consumers, allocation-backed
-exports and scalar ABI writers.
 
 TCP RX stores the checked initialized prefix with the frame owner, and
 copyout borrows it in place. The bounded QEMU boot had identical pool
