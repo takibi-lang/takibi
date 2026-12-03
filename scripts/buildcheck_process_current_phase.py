@@ -331,11 +331,16 @@ private fn task_start_span_expiry_control(span: sink PreemptOff[1]) -> usize {{
     clone_cases = [
         ('close parent walk before its span', f'{walk}\n{close}', True),
         ('close parent span before its walk', f'{close}\n{walk}', False),
+        ('close a different span with the same index', f'{walk}\n{close}', True),
     ]
     for name, body, accepts in clone_cases:
+        other = ''
+        if name == 'close a different span with the same index':
+            other = 'other: sink PreemptOff[0], '
+            body = '    preempt_span_end(other);\n' + body
         cases.append((name, f'''
 private fn clone_parent_walk_scope_control(
-        span: sink PreemptOff[0], parent: AddressSpaceRoot,
+        {other}span: sink PreemptOff[0], parent: AddressSpaceRoot,
         destination: AddressSpaceRoot) -> ProcessCloneVmResult !{{unsafe}} {{
     let slot: usize = root_slot_word(address_space_root_slot(parent));
     let generation: usize = address_space_root_generation(parent);

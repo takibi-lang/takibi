@@ -7681,6 +7681,37 @@
         "range_obligations_qemu": "#1513: clone frame payload extent adds the checked 808-byte literal obligation. Leaf teardown adds no arithmetic certificate.",
         "judge_obligations_init": "#1513: the clone frame payload size adds one emitted initialization literal obligation for 808 bytes."
       }
+    },
+    {
+      "date": "2026-12-03",
+      "head": "40da23ebc",
+      "counts": {
+        "raw_mint_files": 15,
+        "frame_lines": 13434,
+        "device_semantics_files": 4,
+        "raw_deref_plain": 78,
+        "raw_deref_io": 8,
+        "raw_deref_builtin_region": 113,
+        "raw_deref_generated": 0,
+        "unsafe_blocks": 179,
+        "extern_fns": 82,
+        "invariant_stop_sites": 148,
+        "static_assert_premises": 11,
+        "assembly_lines": 3071,
+        "per_cpu_ordinary_arrays": 46,
+        "per_cpu_stores": 17,
+        "raw_cpu_id_calls": 124,
+        "trust_build_checks": 24,
+        "tla_review_stamps": 231,
+        "judge_defects_range": 1,
+        "judge_defects_init": 0,
+        "judge_defects_region_overlay": 0,
+        "unprotected_globals": 4,
+        "frame_api_ratchet": 6
+      },
+      "changes": {
+        "tla_review_stamps": "#1513 Map the explicit parent-walk authority end before install or rollback; bounded scheduler model evidence."
+      }
     }
   ]
 }

@@ -893,3 +893,9 @@ Writable section sizes, BSS placement and usable RAM starts are unchanged.
 Restricting the single-leaf TLB invalidation to the MMU file leaves both
 normal main objects, linked kernels, the EL0 payload, and both ext2
 fixtures byte-identical to 2a393a2be.
+
+The scoped parent clone walk reuses the 24-byte root snapshot. Compared
+with bfffc8b2d, normal text grows by 16 bytes on QEMU and is unchanged
+on RPi5. The clone worker's 560-byte stack frame, caller and boot
+probe frame sizes, writable sections and usable RAM starts are
+unchanged. The EL0 payload and both ext2 fixtures are byte-identical.
