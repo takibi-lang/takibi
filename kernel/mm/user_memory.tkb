@@ -380,25 +380,14 @@ fn user_probe_root_read_byte(
     }
 }
 
-// GitHub issue #199 follow-up: a write-validated range's underlying page
-// is always also readable on this architecture -- a writable user
-// mapping's AP bits already imply read access (USER_RW_XN_FLAGS is the
-// one class both user_page_writable and user_page_readable accept), and
-// the other path user_range_check_write's permission check accepts (a
-// not-yet-resolved COW page) is read-only until the write that triggers
-// its copy, so it is trivially readable too. Downgrading costs nothing
-// and re-validates nothing. Kept as an explicit, named conversion (not
-// an implicit coercion) so a call site reading through a write-validated
-// range -- e.g. ppoll's pollfd array, read for fd/events and written for
-// revents in the same syscall -- says so visibly, rather than the type
-// system silently accepting either range kind anywhere a read is
-// needed: issue #199's whole point was making a mismatched DIRECTION a
-// compile error, not making the read/write distinction disappear again.
-fn user_write_range_as_read(range: borrow UserWriteRange[process])
-        -> UserReadRange[process] {
+// A write-validated page is readable: both writable AP bits and an
+// unresolved read-only COW mapping admit reads. Reuse the checked u32
+// load without exporting a second range or revalidating the mapping.
+inline fn user_read_u32_from_write_range(
+        range: borrow UserWriteRange[process], offset: usize) -> (bool, u32) !{unsafe} {
     let mut read_range: UserReadRange[process] =
         { range.root, range.address, range.length };
-    return read_range;
+    return user_read_u32(read_range, offset);
 }
 
 // Only ever needed by the write side: a read never modifies a COW page,

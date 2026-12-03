@@ -4490,11 +4490,11 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
             let mut pipe_wait_events: usize = 0;
             let mut pipe_wait: bool = false;
             for index: usize in 0..<nfds {
-                let (fd_ok, fd_raw) = user_read_u32(
-                    user_write_range_as_read(array_range),
+                let (fd_ok, fd_raw) = user_read_u32_from_write_range(
+                    array_range,
                     index * sizeof(Pollfd) + offsetof(Pollfd, fd));
-                let (events_ok, events_raw) = user_read_u32(
-                    user_write_range_as_read(array_range),
+                let (events_ok, events_raw) = user_read_u32_from_write_range(
+                    array_range,
                     index * sizeof(Pollfd) + offsetof(Pollfd, events));
                 if (fd_ok == false || events_ok == false) {
                     return SyscallAction::Resume(LINUX_EFAULT);
