@@ -290,6 +290,25 @@ alias identity, scheduler exclusion of other software walkers on the
 running-root path, external writes and the meaning of the reference
 increment remain trusted premises.
 
+Both normal call graphs resolve three physical mapping retain callers
+and six release callers, with no function-value references. Ordinary
+clone and two boot probes retain. Leaf clear and whole-root teardown
+release after clearing the old PTE. Copying COW and zero replacement
+release only after successful publication of the new mapping. The
+single-reference COW path restores permissions on the same frame.
+Clone returns an extra reference directly if child PTE installation
+fails. The boot COW probe uses the same retain/install pattern.
+Rollback clears any child leaves already installed.
+
+When changing a nonzero old PTE, both linked kernels clear it before
+the leaf invalidation sequence for a nonzero ASID (DSB ISHST, TLBI
+VAE1IS, DSB ISH, ISB). ASID zero denotes an unassigned backing and
+takes the store barrier without a TLBI. The allocator keeps one pool
+guard across decrement and last-reference reclamation. This evidence
+identifies local ordering. Physical frame correspondence, remote
+detachment, last-pin exclusion and hardware walker completion remain
+premises.
+
 The normal QEMU and RPi5 `rawderef.tsv` artifacts identify the same
 nine maintained Takibi functions with a direct raw store. Four are
 the PAN scalar and zero-fill leaves above. The others write a page
