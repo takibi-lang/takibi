@@ -433,7 +433,7 @@ fn mmu_identity_page_is_stack_guard(pa: usize) -> bool {
 
 // One L3 page for the 2 MiB block at block_base: text pages read-only and
 // executable, guard pages invalid, everything else RW execute-never.
-fn mmu_init_identity_l3(l3: usize, block_base: usize) {
+private fn mmu_init_identity_l3(l3: usize, block_base: usize) {
     for i: usize in 0..<MMU_TABLE_ENTRY_COUNT {
         let pa: usize = block_base + (i << 12);
         // [kernel_text_start, kernel_text_end) rounded out to whole pages;
