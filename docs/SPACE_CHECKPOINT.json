@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "81f08adfea7e7a5e0a19090555e12eb6658265455df1bd33ab2e4a3c03108d62",
-  "workload": "Existing read-range consumers in normal QEMU and RPi5 kernel links.",
+  "source_sha256": "52f937dd84b1dbb6078141d01f80f0e1cf4c5c5647b72ad238a2dbd426b5ea96",
+  "workload": "Existing bounded syslog snapshot copyout on both normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Read ranges shrink from 40 to 16 bytes. Normal text drops 1792 bytes on QEMU and 1728 on RPi5. RPi5 BSS includes one extra placement page with the same sized symbols and end address. Both usable RAM starts and workload allocations are unchanged.",
+  "assessment": "Text drops 16 bytes on QEMU and 32 on RPi5. The syslog copy frame drops 16 bytes and this path skips the 16-byte span adapter. Scratch storage, other loaded section sizes and usable RAM starts are unchanged.",
   "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
 }

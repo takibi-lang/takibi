@@ -695,3 +695,14 @@ drop from 64 to 48 and from 96 to 64 bytes.
 Read-only data and sized writable symbols are unchanged. The RPi5 BSS
 section starts one page earlier and grows by one page at the same end
 address. Both usable RAM starts and workload allocations are unchanged.
+
+## Direct syslog staging copyout
+
+Against 9ace8caa9, both normal links pass the same staging pointer and
+chunk length from the snapshot producer to checked copyout, using the
+existing equality and destination checks. QEMU text drops 16 bytes
+and RPi5 text drops 32 bytes. The syslog copy frame drops from 96 to
+80 bytes on both targets, and this path no longer calls the 16-byte
+span adapter. The common writer stays at 48 bytes. Other loaded
+section sizes, writable symbols and usable RAM starts are unchanged.
+The snapshot workload and scratch storage are unchanged.
