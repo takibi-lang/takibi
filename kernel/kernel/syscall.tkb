@@ -5169,10 +5169,7 @@ private fn syscall_syslog_copy(slot: borrow SyscallSlot[0],
                 return SyscallAction::Resume(LINUX_EFAULT);
             }
             UserWriteRangeResult::Ok(range) => {
-                match copy_to_user_span(
-                        current_authority, range,
-                        syscall_scratch[slot.index].file_buffer as []u8,
-                        0, chunk) {
+                match copy_to_user(current_authority, range, staging) {
                     UserWriteResult::Fault => {
                         if (copied != 0) { return SyscallAction::Resume(copied); }
                         return SyscallAction::Resume(LINUX_EFAULT);
