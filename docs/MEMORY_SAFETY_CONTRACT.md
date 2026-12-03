@@ -198,11 +198,23 @@ not check the contents of unused destination bytes.
 | uname | Each of the six field producers clears its own 65-byte scratch slice, writes its value and establishes initialization of the full field. The syscall exports the composed 390-byte span with `copy_to_user_span`. The successful peer TTY fixture checks all six field tails and adjacent sentinels | Physical slot exclusion, other field values and faulting destinations |
 | `/dev/zero` reads | The shared segment path checks the entire user destination and writes constant zero through `user_zero_fill` after COW resolution. Zero-length reads write nothing. The nested exec fixture checks eight zero bytes and eight untouched tail bytes through duplicated and inherited descriptors on both targets | Destination mapping, COW, and the PAN window remain the same premises as for other zero-fill paths; this fixture covers a short successful read |
 | UART reads | A run-guarded pop returns a scalar byte and a delimiter flag. The syscall checks pending input under the same guard before exporting the scalar. The byte and mark arrays are part of the zeroed terminal BSS frames in both links | Queue cursor and canonical-mode publication must ensure the selected byte represents current input. The scalar type and BSS zeroing establish no ring freshness claim |
-| user_write_byte/u16/u32/u64 and user_zero_fill | Typed scalar inputs or constant zero; range/COW checks and access windows | All callers and all padding/holes of user ABI records; untouched user bytes are not kernel disclosure |
+| user_write_byte/u16/u32/u64 and user_zero_fill | Typed scalar inputs or constant zero; range/COW checks and access windows | Individual store offsets, ABI padding and untouched caller bytes |
 | Fresh user pages, including exec/stack and COW copies | [User page publication](PAGE_PUBLICATION.md) checks full initialization of the incoming `PageOwner` at `address_space_map_page` | Allocator and frame identity, COW source lifetime, descriptor visibility and TLB ordering |
 | Signal frames on the ordinary or alternate user stack | `signal_handler_enter` uses the common `syscall_signal_frame_write` to clear the checked 4688-byte user span and store the ABI fields before installing the handler's SP and PC. Successful ordinary and alternate-stack fixtures check the 3560-byte reserved suffix and `uc_stack` padding. The ordinary fixture also checks the FPSIMD terminator | Unsuccessful writes are outside these fixtures; destination mapping, COW and the user access window remain premises |
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
+
+The normal QEMU and RPi5 call graphs agree on 39 direct edges into
+`user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
+`user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
+function-value references to these entries. The inventory includes
+boot-only writes from `kernel_syscall_subset_probe`,
+`syscall_vectored_connected_read_probe` and
+`syscall_vectored_prefix_wait_probe`, as well as the root-isolation
+fixture described below. The dispatcher arms were reviewed separately
+against the ABI descriptions. The graph deduplicates calls from the
+same function to the same writer, so another dispatcher arm using an
+existing writer would leave that edge unchanged.
 
 For the five scratch-backed paths in this table,
 `owned_by(SyscallSlot.index, 1)` ties the staging buffer and copy source to
