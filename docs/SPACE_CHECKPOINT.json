@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "3a68c9b141d09b19a201a95c4e0aed8600ff36fbbadf7ae15261ff9e18c8baf0",
-  "workload": "Existing ext2 mutation comparisons and syscall stack-guard checks in the combined normal kernel links.",
+  "source_sha256": "fe57a3e60060e17922b5f3208d5057e979f112978000fb2091958374b397ef8e",
+  "workload": "Matched ordinary clone mapping and current-leaf permission operations in both normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both memory maps pass. Text grows 320 bytes on QEMU and 256 on RPi5. Both packed fixtures grow 157 bytes. Writable section sizes, stack reservations and usable RAM starts are unchanged.",
-  "next_trigger": "Repeat when the ext2 fixture workload, stack-guard lowering or linked layout changes, or at the next milestone."
+  "assessment": "QEMU text/unwind grow 240/80 bytes and RPi5 grow 256/72 bytes. The ordinary clone walk frame grows 16 bytes to 560 bytes on both. Retained references add no runtime fields. Loaded writable sizes, fixture images and usable RAM starts are unchanged.",
+  "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
 }

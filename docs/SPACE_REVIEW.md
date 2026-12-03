@@ -774,3 +774,15 @@ RPi5 bytes of text, 16 and 176 bytes of read-only data, and 108 and
 100 bytes of unwind records. Writable sections, stack reservations,
 and usable RAM starts are unchanged. The ext2 fixtures stay at 6 MiB
 unpacked and gain 157 bytes each when packed. Both memory maps pass.
+
+## Typed user leaf publication
+
+The matched normal links against be44a9ad6 carry an erased reference
+from successful retain to installation or rollback. QEMU .text and
+.eh_frame grow 240 and 80 bytes. RPi5 .text and .eh_frame grow 256
+and 72 bytes. Inlining the retained bridges removes their separate
+frames. The ordinary clone walk frame grows from 544 to 560 bytes
+on both links. The architecture permission operation uses one
+descriptor read and the existing break-before-make instructions.
+Other loaded section sizes, writable symbol sizes and usable RAM
+starts stay the same. Both links pass the memory-map check.
