@@ -194,7 +194,7 @@ must_use variant UserRangeBase {
     Base({USER_TEXT_VA..<USER_RANGE_END as usize});
 }
 
-fn user_range_base(address: usize, length: usize) -> UserRangeBase {
+private fn user_range_base(address: usize, length: usize) -> UserRangeBase {
     if (address >= USER_TEXT_VA && address < USER_RANGE_END) {
         let base: {USER_TEXT_VA..<USER_RANGE_END as usize} = address;
         return UserRangeBase::Base(base);
