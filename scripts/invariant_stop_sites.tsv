@@ -49,7 +49,7 @@ kernel/drivers/net/virtio_net.tkb	virtio_net_tx_finish	ladder	1	handler	#740	TX 
 kernel/drivers/net/virtio_net_tx_dma.tkb	virtio_pkt_lost	ladder	1	-	#131	a displaced or misplaced packet owner: a slot never holds two owners
 kernel/drivers/virtio_used.tkb	virtio_used_lost	ladder	1	-	#131	a displaced used-ring owner: a slot never holds two owners
 kernel/kernel/cpu_authority.tkb	preempt_off_enter	unmodelled	2	-	#638	TPIDR_EL1 and MPIDR name the same CPU, and the CPU is active: register facts no type states
-kernel/kernel/cpu_authority.tkb	preempt_off_exit	ladder	1	-	#638	an exit with no open region: the compiler emits enter/exit pairs, so the count is balanced by construction and the stop restates a compile-time fact
+kernel/kernel/cpu_authority.tkb	preempt_off_exit	ladder	1	-	#638	a decrement when the preemption count is zero: the compiler pairs lexical regions; short-hold lock wrappers and carried spans also use this leaf and rely on their existing count balance
 kernel/kernel/cpu_authority.tkb	preempt_span_begin_for_start	unmodelled	1	-	#638	MPIDR must name an active CPU when the lifecycle span captures the index for task start
 kernel/kernel/cpu_authority.tkb	preempt_span_adopt	unmodelled	1	-	#1323	the assembly hop arrives with exactly the clone span open: the token crossed assembly as a count, which no type states
 kernel/kernel/cpu_authority.tkb	preempt_assert_blockable	ladder	1	-	#638	blocking inside a preempt_off region: the may_block effect inside a preempt_off block could be refused by the compiler
