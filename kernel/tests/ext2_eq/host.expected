@@ -28,6 +28,8 @@ row base
 13 rename base/old base/new -> 0
   base/old absent
   base/new dir
+14 rmdir base/new -> 1
+  base/new dir
 row otrunc
 1 mkdir otrunc -> 0
   otrunc dir

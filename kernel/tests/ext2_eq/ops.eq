@@ -40,6 +40,7 @@ rmdir base/d
 mkdir base/old
 write base/old/child retained
 rename base/old base/new
+rmdir base/new
 
 row otrunc match #1016
 mkdir otrunc
