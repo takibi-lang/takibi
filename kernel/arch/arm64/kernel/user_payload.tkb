@@ -178,8 +178,16 @@ fn initial_user_payload() !{unsafe} {
     payload_read_exact(src_loc(), fd4, short_readback as []u8);
     for i: usize in 0..<5 {
         fail_if(src_loc(), short_readback[i] != short_content[i]);
+        short_readback[i] = 0xA5;
     }
-    fail_if(src_loc(), svc5(63, fd4, short_readback as *u8 as usize, 1, 0, 0) != 0);
+    // A nonempty read at EOF returns zero without writing its destination.
+    match el0_read(fd4, short_readback as []u8) {
+        El0ReadResult::Read(count) => { fail_if(src_loc(), count != 0); }
+        El0ReadResult::Failed(code) => { fail_halt_at(src_loc()); }
+    }
+    for i: usize in 0..<5 {
+        fail_if(src_loc(), short_readback[i] != 0xA5);
+    }
     fail_if(src_loc(), svc5(57, fd4, 0, 0, 0, 0) != 0);
 
     /* access and faccessat must inspect inode mode. /hello.txt is 0644,
