@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "65e2bfede4342d03300d5d241f50ea6db08f13a57d89436af1fe5a0517558d2d",
-  "workload": "Existing EL0 mkdirat and ext2 equivalence workloads with regular and missing intermediate components.",
+  "source_sha256": "79c2763355e948d414e7f9a1098021fd02625ac3a52db462acc09d39c13738d3",
+  "workload": "Existing ordinary syscall return and stack guard on both normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The refused native operations leave the entire backing image unchanged. Initial EL0 adds 96 text and 64 read-only bytes without changing probe frame or load pages. Packed images grow 157 bytes. Linked kernel text totals grow 428 and 532 bytes on QEMU and RPi5 with unchanged writable sizes and usable RAM starts.",
-  "next_trigger": "Repeat when the lookup result changes the storage or allocation workload, when the linked image reservation changes, or at the next milestone."
+  "assessment": "QEMU .text grows 16 bytes and RPi5 .text stays the same. The return, guard and report frames remain 32, 32 and 64 bytes. Other loaded section sizes, writable symbol sizes, usable RAM starts and test images are unchanged.",
+  "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
 }

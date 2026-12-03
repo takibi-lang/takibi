@@ -755,3 +755,14 @@ normal QEMU and RPi5 links grow by 428 and 532 bytes in the
 llvm-size text column, respectively. Data and BSS sizes and symbols
 are unchanged. The usable RAM starts remain 0x40230000 and 0x7e8000,
 respectively, and both memory-map checks pass.
+
+## Syscall return stack guard frame
+
+The normal syscall return now borrows its existing EL0 frame through
+the stack guard. The numerical projection occurs only in the fatal
+report, immediately before printing the same frame address. Compared
+with be44a9ad6, the normal QEMU .text grows 16 bytes and RPi5 .text
+is unchanged. The syscall return, guard check and fatal report frames
+remain 32, 32 and 64 bytes on both targets. Other loaded section sizes,
+writable symbol sizes, usable RAM starts and test images are unchanged.
+Both linked kernels pass the memory-map check.
