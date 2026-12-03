@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "fe57a3e60060e17922b5f3208d5057e979f112978000fb2091958374b397ef8e",
+  "source_sha256": "cae7ee627b416a695c2c85fd500b7bb694164b37efe2f1f1fc6beb74625f79af",
   "workload": "Matched ordinary clone mapping and current-leaf permission operations in both normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "QEMU text/unwind grow 240/80 bytes and RPi5 grow 256/72 bytes. The ordinary clone walk frame grows 16 bytes to 560 bytes on both. Retained references add no runtime fields. Loaded writable sizes, fixture images and usable RAM starts are unchanged.",
+  "assessment": "Both normal links add 288 text bytes and 72 unwind bytes. The ordinary clone walk frame grows 16 bytes to 560 bytes on both. Permission updates use one backing and descriptor read. Retained references add no runtime fields. Loaded writable sizes, fixture images and usable RAM starts are unchanged.",
   "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
 }

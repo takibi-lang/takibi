@@ -778,11 +778,11 @@ unpacked and gain 157 bytes each when packed. Both memory maps pass.
 ## Typed user leaf publication
 
 The matched normal links against be44a9ad6 carry an erased reference
-from successful retain to installation or rollback. QEMU .text and
-.eh_frame grow 240 and 80 bytes. RPi5 .text and .eh_frame grow 256
-and 72 bytes. Inlining the retained bridges removes their separate
-frames. The ordinary clone walk frame grows from 544 to 560 bytes
-on both links. The architecture permission operation uses one
-descriptor read and the existing break-before-make instructions.
+from successful retain to installation or rollback. In both links,
+.text grows 288 bytes and .eh_frame grows 72 bytes. Inlining the
+retained bridges removes their separate frames. The ordinary clone
+walk frame grows from 544 to 560 bytes on both links. The permission
+operation uses one backing snapshot and one descriptor read before
+the existing break-before-make sequence.
 Other loaded section sizes, writable symbol sizes and usable RAM
 starts stay the same. Both links pass the memory-map check.

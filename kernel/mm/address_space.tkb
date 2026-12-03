@@ -1341,9 +1341,16 @@ private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bo
 // supplied by the caller cannot substitute a different physical address.
 fn address_space_reprotect_leaf(root: AddressSpaceRoot, index: usize,
         flags: usize) -> AddressSpacePteWriteResult !{changes_witness_CowMappingLoan} {
-    let l3: usize = address_space_l3_physical_for_index(root, index);
+    if (address_space_root_key_valid(root.slot) == false || index >= USER_SPACE_PAGE_COUNT) {
+        return AddressSpacePteWriteResult::Invalid;
+    }
+    let mut backing: AddressSpaceBacking = address_space_backing_read(root);
+    if (backing.live == false) { return AddressSpacePteWriteResult::Invalid; }
+    let branch: usize = index / USER_L3_PAGE_COUNT;
+    if (branch >= USER_L2_BRANCH_COUNT) { return AddressSpacePteWriteResult::Invalid; }
+    let l3: usize = mmu_user_l3_physical(backing.l2_physical, branch);
     if (l3 == 0) { return AddressSpacePteWriteResult::Invalid; }
-    if (mmu_pte_reprotect(l3, index % USER_L3_PAGE_COUNT, flags, address_space_asid(root),
+    if (mmu_pte_reprotect(l3, index % USER_L3_PAGE_COUNT, flags, backing.asid,
                          USER_TEXT_VA + index * PAGE_SIZE) == false) {
         return AddressSpacePteWriteResult::Invalid;
     }
