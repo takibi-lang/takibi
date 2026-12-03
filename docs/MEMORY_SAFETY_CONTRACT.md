@@ -448,6 +448,16 @@ root creation. Against 076bf40ab, linked text changes by +32 bytes on
 QEMU and -32 bytes on RPi5. Data, BSS and usable RAM start stay fixed on
 both targets.
 
+The existing QEMU address-space-backing and address-space-root refusal
+lanes cover earlier points in the same construction. A missing backing
+record prevents table allocation. If the L2 allocation fails after L1
+allocation, the source returns the L1 owner before propagating the
+refusal. The root lane selects the allocation by order on the chosen
+thread. Both lanes observe the refusal, restoration of the record and
+page counts, and no reported double free. The unpublished-state premise
+comes from the allocation sequence. The accounting has no per-page
+physical identity witness.
+
 The synthetic boot root acquisition releases its temporary root through
 the existing process owner and a matching Running reservation. The
 compiled controls accept a matching reservation and reject another
