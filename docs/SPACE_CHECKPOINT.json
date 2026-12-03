@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "95f05c2c5af1c90bd78ebb652c71a38676db5576dcf035a3b4380f21c82ac42e",
+  "source_sha256": "9c6d27abd5d640f7033a245b80addffadc9d9f77b90e474197ab3c16762b9921",
   "workload": "Compare the ordinary one-shot signal payload, both ext2 fixtures and both normal kernel links against eb86329d4.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Page run owner visibility has no linked or fixture cost. The EL0 signal fixture adds 32 text bytes with the same stack frame and mapped payload end. The QEMU ELF is identical. Each packed ext2 fixture grows by 34 bytes and RPi5 read-only data by 32 bytes. Writable section sizes, BSS placement and usable RAM starts are unchanged.",
+  "assessment": "The leaf TLB invalidation visibility change leaves both normal objects, linked kernels, the EL0 payload and both raw and packed ext2 fixtures byte-identical to 2a393a2be. The preceding allocator and signal fixture measurements still apply.",
   "next_trigger": "Recheck at the next milestone or when frame layout, leaf transitions, retirement workload, fixture stack or mapped extent, or linked reservation changes."
 }

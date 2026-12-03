@@ -889,3 +889,7 @@ The probe still uses a 128-byte stack frame, and the mapped payload end
 is unchanged. The QEMU kernel ELF is byte-identical. The packed ext2
 fixture grows by 34 bytes, and the RPi5 link adds 32 read-only bytes.
 Writable section sizes, BSS placement and usable RAM starts are unchanged.
+
+Restricting the single-leaf TLB invalidation to the MMU file leaves both
+normal main objects, linked kernels, the EL0 payload, and both ext2
+fixtures byte-identical to 2a393a2be.
