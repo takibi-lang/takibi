@@ -368,6 +368,30 @@ accounting in all 22 rows before and after this change. The frame remains
 400 bytes on QEMU and 456 bytes on RPi5. Linked data, BSS and usable RAM
 boundaries were unchanged.
 
+Both normal compiler graphs resolve five direct pooled-frame fill callers.
+Ordinary calls cover local accept, routed handshake and in-order data,
+the active receive's FIN-with-data path, and both ways the retained
+receive falls back to copying. The parser bounds the IPv4 total length by
+the reported frame length. These routes use a 20-byte TCP header and
+take at most 1460 bytes from byte 54. The fallback from an unparked
+retained ticket checks the available driver view again. The fifth
+caller is the connected-read boot fixture. It seeds two known bytes,
+checks the short readv result, and separately checks a successful prefix
+before a would-block segment on the same connection.
+
+The pooled packet starts with an empty prefix. Fill copies the input
+slice into the frame it received and packages that owner with the slice
+length. The compiler checks the initialized prefix at construction and
+recovers it when the same packet yields the owner and length after
+the protected `Place` transfer. Copyout checks offset and count against
+that length, passes only the selected initialized range to
+`copy_to_user_span`, and restores the same packet and length. Both normal
+links agree on the fill loop, range tests and cursor update after success.
+The extracted fill, copyout and restoration obligations pass the pinned
+solver on both targets. The region-slot projection and physical
+exclusion remain trusted. The driver's reported frame length, DMA
+completion and cache visibility remain premises for the incoming bytes.
+
 TCP can also keep the completed DMA buffer when the driver can spare
 it. The queued ticket names the retained owner, and the read checks the
 saved payload window against the driver's initialized view before
