@@ -71,15 +71,18 @@ Fork and in-place COW retain existing page contents. Fork acquires
 a separate physical mapping reference before sharing the page. A
 successful retain returns an erased linear view indexed by that
 physical address. The retained publication entry requires the same
-address. It consumes the view on successful installation or drops
-its reference on failure, before the caller rolls back any child
-leaves already installed.
+address. The compiler checks consumption of the view. The confined
+adapter consumes it on successful installation or drops its reference
+on failure, before the caller rolls back any child leaves already
+installed. Source and linked review establish that ordering inside
+the adapter.
 
 The permission entry reads the existing leaf and derives its frame
 from that descriptor. An absent leaf returns invalid without
 allocating a table. The fresh, retained and permission entries all
 exclude physical-address bits from their caller-supplied flags.
-Single-reference COW uses the permission entry to keep the same
+The supported attribute encoding and live backing remain reviewed
+caller obligations. Single-reference COW uses the permission entry to keep the same
 mapping. When COW must copy, the current root's old PTE keeps its
 mapping reference. The copy initializes a new owner, and successful
 publication of the replacement PTE precedes dropping the old

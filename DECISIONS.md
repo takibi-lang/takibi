@@ -1,5 +1,17 @@
 # Maintainer decisions
 
+- 2026-12-03 Separate ordinary user leaf updates into fresh publication,
+  permission changes of an existing leaf, and retained publication.
+  Fresh mappings keep the full-page initialization clause on the
+  incoming PageOwner. A permission change derives the physical frame
+  from the existing descriptor. A retained installation consumes an
+  erased linear witness indexed by the retained frame, or releases
+  that reference on failure. Keep the existing break-before-make and
+  rollback ordering, add no runtime ownership fields, and verify the
+  footprint on both normal links. This uses existing language rules
+  and leaves physical frame and hardware visibility premises explicit.
+  [active] #1513
+
 - 2026-11-29 Keep one retained TCP receive buffer per DMA backend when
   the receive ring and transmit reserve can both be maintained. Use
   the checked pooled-frame path when the handoff is occupied or the

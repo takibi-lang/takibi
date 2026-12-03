@@ -2,7 +2,7 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "cae7ee627b416a695c2c85fd500b7bb694164b37efe2f1f1fc6beb74625f79af",
+  "source_sha256": "9666d12bb101a711403e249ea11a1a688a07ff5cb79c247c850f413fc41f40fb",
   "workload": "Matched ordinary clone mapping and current-leaf permission operations in both normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"

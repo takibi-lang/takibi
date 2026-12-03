@@ -1350,11 +1350,11 @@ fn address_space_reprotect_leaf(root: AddressSpaceRoot, index: usize,
     if (branch >= USER_L2_BRANCH_COUNT) { return AddressSpacePteWriteResult::Invalid; }
     let l3: usize = mmu_user_l3_physical(backing.l2_physical, branch);
     if (l3 == 0) { return AddressSpacePteWriteResult::Invalid; }
-    if (mmu_pte_reprotect(l3, index % USER_L3_PAGE_COUNT, flags, backing.asid,
-                         USER_TEXT_VA + index * PAGE_SIZE) == false) {
-        return AddressSpacePteWriteResult::Invalid;
+    match mmu_pte_reprotect(l3, index % USER_L3_PAGE_COUNT, flags, backing.asid,
+                            USER_TEXT_VA + index * PAGE_SIZE) {
+        MmuPteReprotectResult::Absent => { return AddressSpacePteWriteResult::Invalid; }
+        MmuPteReprotectResult::Reprotected => { return AddressSpacePteWriteResult::Written; }
     }
-    return AddressSpacePteWriteResult::Written;
 }
 
 // A new leaf for an existing frame spends its separately retained
