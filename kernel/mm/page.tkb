@@ -745,7 +745,7 @@ must_use variant PageAllocResult {
     Allocated(exists page: usize. PageOwner[page]);
 }
 
-fn page_owner_new(frame: sink region(PageFrame)[c, 1], index: usize, physical: usize,
+private fn page_owner_new(frame: sink region(PageFrame)[c, 1], index: usize, physical: usize,
                   generation: usize @ page) -> PageOwner[page] {
     let mut owner: PageOwner[page] = { frame, index, physical, generation };
     return owner;
