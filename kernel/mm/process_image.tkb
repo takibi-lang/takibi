@@ -1134,6 +1134,26 @@ fn process_image_narrow_root(value: usize) -> usize !{unsafe} {
     return 0;
 }
 
+// A parent root snapshot for a single clone walk. The ordinary mint borrows
+// the existing preemption span that keeps the parent stack claimed. The
+// backing generation identifies the root incarnation within its slot.
+private linear struct CloneParentWalk[slot: usize, generation: usize] {
+    private root: AddressSpaceRoot;
+}
+
+// The sole ordinary caller derives both indices from the snapshot obtained
+// under the run lock. That correspondence is trusted at this private mint;
+// the returned guard's lifetime is checked against the supplied span.
+private inline fn clone_parent_walk(
+        root: AddressSpaceRoot, slot: usize @ source_slot,
+        generation: usize @ source_generation, span: borrow PreemptOff[unit])
+        -> CloneParentWalk[source_slot, source_generation] @ unit {
+    let mut walk: CloneParentWalk[source_slot, source_generation] = { root };
+    return walk;
+}
+
+private inline fn clone_parent_walk_end(walk: sink CloneParentWalk[slot, generation]) {}
+
 // The constructing child identifies both the destination and its source.
 inline fn process_image_clone_vm_begin_constructing(
         child: borrow ProcessCurrent[process, ProcessState::Constructing],
@@ -1142,22 +1162,28 @@ inline fn process_image_clone_vm_begin_constructing(
     match kernel_process_clone_parent_root(child, span) {
         ProcessCloneParentRoot::Missing => { return ProcessCloneVmResult::OutOfMemory; }
         ProcessCloneParentRoot::Found(source) => {
-            return process_image_clone_vm_begin(source, kernel_process_current_root(child));
+            let slot: usize = root_slot_word(address_space_root_slot(source));
+            let generation: usize = address_space_root_generation(source);
+            let walk = clone_parent_walk(source, slot, generation, span);
+            let result = process_image_clone_vm_begin(walk, kernel_process_current_root(child));
+            clone_parent_walk_end(walk);
+            return result;
         }
     }
 }
 
-private fn process_image_clone_vm_begin(source_space: AddressSpaceRoot,
-                                dest_space: AddressSpaceRoot) -> ProcessCloneVmResult !{unsafe} {
+private fn process_image_clone_vm_begin(
+        parent: borrow CloneParentWalk[slot, generation],
+        dest_space: AddressSpaceRoot) -> ProcessCloneVmResult !{unsafe} {
     let dest_root: usize = root_slot_word(address_space_root_slot(dest_space));
     if (address_space_root_key_valid(dest_root) == false ||
-        dest_root == root_slot_word(address_space_root_slot(source_space)) ||
+        dest_root == root_slot_word(address_space_root_slot(parent.root)) ||
         address_space_is_live(dest_space) == false) {
         return ProcessCloneVmResult::OutOfMemory;
     }
     let dest: usize =
         process_image_narrow_root(dest_root);
-    let source: usize = root_slot_word(address_space_root_slot(source_space));
+    let source: usize = root_slot_word(address_space_root_slot(parent.root));
     // GitHub issue #448: a clone already owed back on this root would be
     // leaked by overwriting its bookkeeping. It cannot happen (a root
     // belongs to one process, and that process cannot fork into itself),
@@ -1209,12 +1235,12 @@ private fn process_image_clone_vm_begin(source_space: AddressSpaceRoot,
     // reads per fork, and forks are what this kernel does most. Same
     // answer, same order (l3_index still ascends), ~200x less of it.
     for branch: usize in 0..<USER_L2_BRANCH_COUNT {
-      if (address_space_l3_branch_present(source_space, branch) == false) {
+      if (address_space_l3_branch_present(parent.root, branch) == false) {
         continue;
       }
       for entry: usize in 0..<USER_L3_PAGE_COUNT {
         let l3_index: usize = branch * USER_L3_PAGE_COUNT + entry;
-        let parent_pte: usize = address_space_pte_read(source_space, l3_index);
+        let parent_pte: usize = address_space_pte_read(parent.root, l3_index);
         if (parent_pte != 0) {
             let parent_physical: usize = parent_pte & USER_PAGE_PHYS_MASK;
             let retained = match page_mapping_retain_physical(parent_physical,
@@ -1258,7 +1284,7 @@ private fn process_image_clone_vm_begin(source_space: AddressSpaceRoot,
                 AddressSpacePteWriteResult::Written => {
                     if (cow) {
                         let write_result = address_space_reprotect_leaf(
-                                source_space, l3_index,
+                                parent.root, l3_index,
                                 address_space_pte_cow_value(parent_pte));
                         match write_result {
                             AddressSpacePteWriteResult::Invalid => {
@@ -1543,7 +1569,11 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
 
     let mut ok: bool = true;
     let mut cow_parent_physical: usize = 0;
-    match process_image_clone_vm_begin(address_space_boot_root(), child_root_root) {
+    // The boot root has permanent backing and is never retired.
+    let mut boot_walk: CloneParentWalk[0, 0] = { address_space_boot_root() };
+    let cloned = process_image_clone_vm_begin(boot_walk, child_root_root);
+    clone_parent_walk_end(boot_walk);
+    match cloned {
         ProcessCloneVmResult::OutOfMemory => { ok = false; }
         ProcessCloneVmResult::Copied => {}
     }

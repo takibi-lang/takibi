@@ -323,11 +323,33 @@ private fn task_start_span_expiry_control(span: sink PreemptOff[1]) -> usize {{
     {body}
 }}
 """, accept, "value 'cpu' is derived from linear value 'span'"))
+    image = Path('kernel/mm/process_image.tkb')
+    image_source = (repo / image).read_text(encoding='ascii')
+    walk = """    let result = process_image_clone_vm_begin(walk, destination);
+    clone_parent_walk_end(walk);"""
+    close = "    preempt_span_end(span);"
+    clone_cases = [
+        ('close parent walk before its span', f'{walk}\n{close}', True),
+        ('close parent span before its walk', f'{close}\n{walk}', False),
+    ]
+    for name, body, accepts in clone_cases:
+        cases.append((name, f'''
+private fn clone_parent_walk_scope_control(
+        span: sink PreemptOff[0], parent: AddressSpaceRoot,
+        destination: AddressSpaceRoot) -> ProcessCloneVmResult !{{unsafe}} {{
+    let slot: usize = root_slot_word(address_space_root_slot(parent));
+    let generation: usize = address_space_root_generation(parent);
+    let walk = clone_parent_walk(parent, slot, generation, span);
+{body}
+    return result;
+}}
+''', accepts, "cannot end authority 'span' while derived guard 'walk' is live", image))
+
     def judge(case, result):
         name, _, accepts = case[:3]
         output = result.stdout + result.stderr
         status_ok = (result.returncode == 0) == accepts
-        expected = case[3] if len(case) == 4 else 'contains a live ProcessCurrent witness'
+        expected = case[3] if len(case) >= 4 else 'contains a live ProcessCurrent witness'
         diagnostic_ok = accepts or expected in output
         if status_ok and diagnostic_ok:
             return None
@@ -335,7 +357,8 @@ private fn task_start_span_expiry_control(span: sink PreemptOff[1]) -> usize {{
 
     failures = run_overlay_cases(
         repo, 'takibi-current-phase-', cases,
-        lambda case: (process, source + case[1]),
+        lambda case: (image, image_source + case[1]) if len(case) == 5
+        else (process, source + case[1]),
         lambda overlay: [str(compiler), *args.sources, *kernel_compile_flags(), '--internal-allow-unused',
                          '-o', str(overlay / 'check.o')],
         judge)
@@ -347,7 +370,7 @@ private fn task_start_span_expiry_control(span: sink PreemptOff[1]) -> usize {{
     if any(failures):
         return 1
     report_pass('process-current-phase',
-                'current phases, borrowed teardown, reconstructed roots, wrong-generation commits, prepared expiry and task-start CPU expiry are checked on real kernel APIs',
+                'current phases, borrowed teardown, reconstructed roots, wrong-generation commits, prepared expiry, task-start CPU expiry and clone walk scope are checked on real kernel APIs',
                 cases=ran.ran)
     return 0
 

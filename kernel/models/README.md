@@ -478,8 +478,9 @@ the source by `scripts/check_slot_pool_entries.py`.
 
 Three process roles share the check: the parent, its constructing child and
 the parent's own parent, which reaps it. The model follows one parent record
-and root incarnation on two CPUs. The walk remains active while the clone
-CPU retains its parent-stack claim. A peer can reserve that parent after
+and root incarnation on two CPUs. The walk requires the clone CPU to retain its parent-stack claim. The
+wrapper ends its walk authority before either clone result reaches the
+later install or rollback transition. A peer can reserve that parent after
 clone success and physical stack departure. Rollback restores the parent on
 the clone CPU. Both outcomes allow the same parent to exit, leave its
 stack, and pass through the ordinary reaper.
@@ -497,7 +498,8 @@ translation hardware and slot reuse are outside its state space.
 | Action | Kernel functions | What it abstracts | Dropped | Reviewed |
 | --- | --- | --- | --- | --- |
 | `Begin` | `kernel_process_clone_begin` | the constructing child becomes current while the clone CPU retains the parent stack | other clone resources -- irrelevant to `WalkRootLive`: these do not release the parent stack claim | `f9bb17e7ed1a` |
-| `WalkLeaf` | `process_image_clone_vm_begin_constructing`, `process_image_clone_vm_begin` | a representative source PTE observation under the existing clone span | leaf descriptors and counts -- irrelevant to `WalkRootLive`: the modeled lifetime depends on the parent root identity and admission | `331074961066` |
+| `WalkLeaf` | `process_image_clone_vm_begin_constructing`, `process_image_clone_vm_begin` | a representative source PTE observation through the borrowed parent walk authority | leaf descriptors and counts -- irrelevant to `WalkRootLive`: the modeled lifetime depends on the parent root identity and admission | `a1df75ac293f` |
+| `EndWalk` | `process_image_clone_vm_begin_constructing` | success or failure leaves the parent walk before the caller installs or rolls back the child | a lookup that fails before minting the authority -- irrelevant to `WalkRootLive`: it makes no source observation and leaves no authority behind | `3318bb165001` |
 | `Install` | `kernel_process_clone_context_install` | the child installs its frame and the suspended parent becomes Ready while the claim is retained | the frame bytes -- irrelevant to `WalkRootLive`: frame contents do not release the stack claim | `4cf39abdb662` |
 | `Rollback` | `kernel_process_clone_rollback` | the clone CPU restores its parent after ending the walk | child resource cleanup -- irrelevant to `WalkRootLive`: it does not retire the parent's root | `5e326e60ff2d` |
 | `LeaveCloneStack`, `HandoffParent` | `kernel_process_stack_switch_complete`, `kernel_process_stack_switch_claim` | a physical stack handoff releases the outgoing claim and installs the selected stack | alternative interruption and handoff routes -- modelled elsewhere: `StackOwnership.SwitchComplete` | `474b94623950` |

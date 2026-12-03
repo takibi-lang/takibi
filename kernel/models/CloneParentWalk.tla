@@ -25,15 +25,18 @@ VARIABLES
     \* @type: Bool;
     walked,
     \* @type: Bool;
+    walkOpen,
+    \* @type: Bool;
     rootLive
 
-vars == <<child, parent, stack, walked, rootLive>>
+vars == <<child, parent, stack, walked, walkOpen, rootLive>>
 
 Init ==
     /\ child = "Absent"
     /\ parent = "Running"
     /\ stack = "Parent"
     /\ walked = FALSE
+    /\ walkOpen = FALSE
     /\ rootLive = TRUE
 
 Begin ==
@@ -43,25 +46,35 @@ Begin ==
     /\ child' = "Walking"
     /\ parent' = "Suspended"
     /\ stack' = "Clone"
+    /\ walkOpen' = TRUE
     /\ UNCHANGED <<walked, rootLive>>
 
 WalkLeaf ==
     /\ child = "Walking"
+    /\ walkOpen
     /\ ~walked
     /\ walked' = TRUE
-    /\ UNCHANGED <<child, parent, stack, rootLive>>
+    /\ UNCHANGED <<child, parent, stack, walkOpen, rootLive>>
+
+EndWalk ==
+    /\ child = "Walking"
+    /\ walkOpen
+    /\ walkOpen' = FALSE
+    /\ UNCHANGED <<child, parent, stack, walked, rootLive>>
 
 Install ==
     /\ child = "Walking"
     /\ walked
+    /\ ~walkOpen
     /\ parent = "Suspended"
     /\ stack = "Clone"
     /\ child' = "Installed"
     /\ parent' = "Ready"
-    /\ UNCHANGED <<stack, walked, rootLive>>
+    /\ UNCHANGED <<stack, walked, walkOpen, rootLive>>
 
 Rollback ==
     /\ child = "Walking"
+    /\ ~walkOpen
     /\ parent = "Suspended"
     /\ stack = "Clone"
     /\ child' = "RolledBack"
@@ -72,53 +85,53 @@ Rollback ==
 LeaveCloneStack ==
     /\ stack = "Clone"
     /\ \/ child = "Installed"
-       \/ ~KEEP_CLAIM /\ child = "Walking"
+       \/ ~KEEP_CLAIM /\ walkOpen
     /\ parent' = "Ready"
     /\ stack' = "Free"
-    /\ UNCHANGED <<child, walked, rootLive>>
+    /\ UNCHANGED <<child, walked, walkOpen, rootLive>>
 
 ReserveParent ==
     /\ parent = "Ready"
     /\ stack = "Free"
     /\ parent' = "Reserved"
-    /\ UNCHANGED <<child, stack, walked, rootLive>>
+    /\ UNCHANGED <<child, stack, walked, walkOpen, rootLive>>
 
 HandoffParent ==
     /\ parent = "Reserved"
     /\ stack = "Free"
     /\ parent' = "Running"
     /\ stack' = "Parent"
-    /\ UNCHANGED <<child, walked, rootLive>>
+    /\ UNCHANGED <<child, walked, walkOpen, rootLive>>
 
 ParentExit ==
     /\ parent = "Running"
     /\ child # "Absent"
     /\ parent' = "Exited"
-    /\ UNCHANGED <<child, stack, walked, rootLive>>
+    /\ UNCHANGED <<child, stack, walked, walkOpen, rootLive>>
 
 LeaveExitedStack ==
     /\ parent = "Exited"
     /\ stack = "Parent"
     /\ stack' = "Free"
-    /\ UNCHANGED <<child, parent, walked, rootLive>>
+    /\ UNCHANGED <<child, parent, walked, walkOpen, rootLive>>
 
 ReaperTake ==
     /\ parent = "Exited"
     /\ stack = "Free"
     /\ parent' = "Reaping"
-    /\ UNCHANGED <<child, stack, walked, rootLive>>
+    /\ UNCHANGED <<child, stack, walked, walkOpen, rootLive>>
 
 RetireParentRoot ==
     /\ parent = "Reaping"
     /\ rootLive
     /\ rootLive' = FALSE
-    /\ UNCHANGED <<child, parent, stack, walked>>
+    /\ UNCHANGED <<child, parent, stack, walked, walkOpen>>
 
 RemoveParent ==
     /\ parent = "Reaping"
     /\ ~rootLive
     /\ parent' = "Removed"
-    /\ UNCHANGED <<child, stack, walked, rootLive>>
+    /\ UNCHANGED <<child, stack, walked, walkOpen, rootLive>>
 
 \* Separate labels give TLC coverage of completed reaps of the same
 \* parent after success, early rollback, and rollback after observation.
@@ -133,6 +146,7 @@ Done ==
 Next ==
     \/ Begin
     \/ WalkLeaf
+    \/ EndWalk
     \/ Install
     \/ Rollback
     \/ LeaveCloneStack
@@ -153,9 +167,10 @@ TypeOK ==
                     "Exited", "Reaping", "Removed"}
     /\ stack \in {"Parent", "Clone", "Free"}
     /\ walked \in BOOLEAN
+    /\ walkOpen \in BOOLEAN
     /\ rootLive \in BOOLEAN
 
-WalkRootLive == child = "Walking" => rootLive
+WalkRootLive == walkOpen => rootLive
 
 Spec == Init /\ [][Next]_vars
 

@@ -596,6 +596,10 @@ fn address_space_root_slot(root: AddressSpaceRoot) -> RootSlot {
     return root_slot_of_key(root.slot);
 }
 
+inline fn address_space_root_generation(root: AddressSpaceRoot) -> usize {
+    return root.backing.generation;
+}
+
 fn address_space_l1_physical(root: AddressSpaceRoot) -> usize {
     if (address_space_root_key_valid(root.slot) == false) { return 0; }
     let mut backing: AddressSpaceBacking = address_space_backing_read(root);
