@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "40abcc3b2eb126947ccf515f00cb767dfc89a281f5c813ebce61215ef6d6f62c",
-  "workload": "Existing allocator, clone and leaf retirement workloads in both normal kernel links.",
+  "source_sha256": "95f05c2c5af1c90bd78ebb652c71a38676db5576dcf035a3b4380f21c82ac42e",
+  "workload": "Compare the ordinary one-shot signal payload, both ext2 fixtures and both normal kernel links against eb86329d4.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The page run owner constructor visibility change leaves both normal objects, linked kernels and raw and packed ext2 images byte-identical to eb86329d4. The existing allocator, clone and leaf retirement observations remain applicable.",
-  "next_trigger": "Recheck at the next milestone or when frame layout, leaf transitions, retirement workload or linked reservation changes."
+  "assessment": "Page run owner visibility has no linked or fixture cost. The EL0 signal fixture adds 32 text bytes with the same stack frame and mapped payload end. The QEMU ELF is identical. Each packed ext2 fixture grows by 34 bytes and RPi5 read-only data by 32 bytes. Writable section sizes, BSS placement and usable RAM starts are unchanged.",
+  "next_trigger": "Recheck at the next milestone or when frame layout, leaf transitions, retirement workload, fixture stack or mapped extent, or linked reservation changes."
 }

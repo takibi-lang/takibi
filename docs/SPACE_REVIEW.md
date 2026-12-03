@@ -882,3 +882,10 @@ packed ext2 images also match.
 Restricting the page run owner constructor to its allocator file leaves
 both normal main objects, linked kernels and the raw and packed ext2
 images byte-identical to eb86329d4.
+
+Checking the returned flags and mask in the existing one-shot signal
+fixture adds 32 bytes of EL0 executable text relative to `eb86329d4`.
+The probe still uses a 128-byte stack frame, and the mapped payload end
+is unchanged. The QEMU kernel ELF is byte-identical. The packed ext2
+fixture grows by 34 bytes, and the RPi5 link adds 32 read-only bytes.
+Writable section sizes, BSS placement and usable RAM starts are unchanged.
