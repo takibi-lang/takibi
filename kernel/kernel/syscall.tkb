@@ -8825,7 +8825,8 @@ private fn syscall_uname_with(slot: borrow SyscallSlot[0],
                           offsetof(Utsname, version) == 3 * UTSNAME_FIELD_SIZE &&
                           offsetof(Utsname, machine) == 4 * UTSNAME_FIELD_SIZE &&
                           offsetof(Utsname, domainname) == 5 * UTSNAME_FIELD_SIZE);
-            let uname_bytes = syscall_scratch[slot.index].uname_buffer as []u8;
+            let uname_buffer = syscall_scratch[slot.index].uname_buffer as []u8;
+            let uname_bytes = uname_buffer[0..<sizeof(Utsname)];
             uname_write_field(uname_bytes[0 * UTSNAME_FIELD_SIZE..<1 * UTSNAME_FIELD_SIZE],
                               bs"Linux");
             uname_write_field(uname_bytes[1 * UTSNAME_FIELD_SIZE..<2 * UTSNAME_FIELD_SIZE],
@@ -8838,8 +8839,7 @@ private fn syscall_uname_with(slot: borrow SyscallSlot[0],
                               bs"aarch64");
             uname_write_field(uname_bytes[5 * UTSNAME_FIELD_SIZE..<6 * UTSNAME_FIELD_SIZE],
                               bs"(none)");
-            match copy_to_user_span(current_authority, range, uname_bytes as []const u8,
-                                    0, sizeof(Utsname)) {
+            match copy_to_user(current_authority, range, uname_bytes) {
                 UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
                 UserWriteResult::Written => {
                     return SyscallAction::Resume(0);
