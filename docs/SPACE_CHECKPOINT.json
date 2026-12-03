@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "0ba0564f111df7b70ba9966a322eeada18f5af7e4ec7d8258e78923792eec9b0",
+  "source_sha256": "40abcc3b2eb126947ccf515f00cb767dfc89a281f5c813ebce61215ef6d6f62c",
   "workload": "Existing allocator, clone and leaf retirement workloads in both normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The boot identity L3 fill visibility change leaves both normal objects, linked kernels and raw and packed ext2 images byte-identical to e80a396e0. The existing allocator, clone and leaf retirement observations remain applicable.",
+  "assessment": "The page run owner constructor visibility change leaves both normal objects, linked kernels and raw and packed ext2 images byte-identical to eb86329d4. The existing allocator, clone and leaf retirement observations remain applicable.",
   "next_trigger": "Recheck at the next milestone or when frame layout, leaf transitions, retirement workload or linked reservation changes."
 }

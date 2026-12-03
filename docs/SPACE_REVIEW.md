@@ -878,3 +878,7 @@ The raw and packed ext2 images also match.
 Restricting the boot identity L3 fill to its MMU file leaves both normal
 main objects and linked kernels byte-identical to e80a396e0. The raw and
 packed ext2 images also match.
+
+Restricting the page run owner constructor to its allocator file leaves
+both normal main objects, linked kernels and the raw and packed ext2
+images byte-identical to eb86329d4.
