@@ -29847,6 +29847,7 @@ let init_record_contract_tests =
   let t name f = Alcotest.test_case name `Quick f in
   let record = "struct P1511 { a: u8; b: usize; }\n" in
   let fields = record ^ "fn fill(p: borrow uninit &mut P1511) ensures init_fields(p) { p.a = 1; p.b = 2; }\n" in
+  let whole = record ^ "fn fill(p: borrow uninit &mut P1511) ensures init(p) { zero_fill(p); p.a = 1; p.b = 2; }" in
   let bytes = "fn read() -> u8 { let mut p: P1511; fill(&p); let bytes: []const u8 = &p as []const u8; if (bytes.len > 1) { return bytes[1]; } return 0; }" in
   let conditional = record ^ "variant R1511 { Ready; Busy; }\n"
     ^ "fn fill(p: borrow uninit &mut P1511, ok: bool) -> R1511 ensures match result { R1511::Ready => init_fields(p), R1511::Busy => true } { if (ok) { p.a = 1; p.b = 2; return R1511::Ready; } return R1511::Busy; }\n" in
@@ -29908,7 +29909,51 @@ let init_record_contract_tests =
       (fields ^ "fn read() -> usize { let mut p: P1511; fill(&p); return p.b; }"));
     t "field contract does not permit byte view" (expect_type_error "padding" (fields ^ bytes));
     t "whole init permits byte read after actual zeroing" (expect_codegen_ok
-      (record ^ "fn fill(p: borrow uninit &mut P1511) ensures init(p) { zero_fill(p); p.a = 1; p.b = 2; }" ^ bytes));
+      (whole ^ bytes));
+    t "whole and field init emit their exact leaf footprints" (fun () ->
+      let dir = Filename.temp_dir "takibi-init-obligations-" "" in
+      Hashtbl.reset Range_obligation.table;
+      Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+      Range_obligation.enabled := true;
+      Fun.protect ~finally:(fun () ->
+          Range_obligation.enabled := false;
+          Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+          Hashtbl.reset Range_obligation.table;
+          Array.iter (fun file -> Sys.remove (Filename.concat dir file))
+            (Sys.readdir dir);
+          Sys.rmdir dir)
+        (fun () ->
+          let check_footprint source expected_leaves =
+            expect_ok source ();
+            Range_obligation.write_dir dir;
+            let claim =
+              "; rule: init-leaves\n; claim: fill: the ensures clause needs it initialized: p\n" in
+            let matching = Sys.readdir dir |> Array.to_list
+              |> List.filter (fun file -> Filename.check_suffix file ".smt2")
+              |> List.filter_map (fun file ->
+                  let body = In_channel.with_open_text (Filename.concat dir file)
+                      In_channel.input_all in
+                  if contains_substring body claim then Some body else None) in
+            let body = match matching with
+              | [body] -> body
+              | _ -> Alcotest.fail "expected exactly one emitted leaf-coverage claim" in
+            let lines = String.split_on_char '\n' body in
+            let with_prefix prefix = List.filter (String.starts_with ~prefix) lines in
+            let sites = with_prefix "; site: " in
+            Alcotest.(check int) "one source site" 1 (List.length sites);
+            Alcotest.(check bool) "ensures source position" true
+              (List.exists (String.ends_with ~suffix:":2:1") sites);
+            Alcotest.(check (list string)) "required leaf identities"
+              expected_leaves (with_prefix "; leaf: ");
+            let footprint = Printf.sprintf "(and (<= 0 k) (< k %d))"
+                (List.length expected_leaves) in
+            let assertions = Printf.sprintf "(assert %s)\n(assert (not %s))\n(check-sat)"
+                footprint footprint in
+            Alcotest.(check bool) "required and initialized footprint agree" true
+              (contains_substring body assertions);
+            Hashtbl.reset Range_obligation.table in
+          check_footprint whole ["; leaf: 0 p.a"; "; leaf: 1 p.b"; "; leaf: 2 p.#pad"];
+          check_footprint fields ["; leaf: 0 p.a"; "; leaf: 1 p.b"]));
     t "field contract does not preserve pre-call padding" (expect_type_error "padding"
       (fields ^ "fn read() -> u8 { let mut p: P1511; zero_fill(&p); fill(&p); let bytes: []const u8 = &p as []const u8; if (bytes.len > 1) { return bytes[1]; } return 0; }"));
     t "field requires accepts fields without padding" (expect_codegen_ok
