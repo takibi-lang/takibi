@@ -12,6 +12,12 @@
   and leaves physical frame and hardware visibility premises explicit.
   [active] #1513
 
+- 2026-12-03 Allow a concrete global address on a returned pointer or
+  reference when exactly one matching borrowed linear indexed authority
+  supplies its lifetime. Reject ambiguous, expired and escaping loans.
+  Apply this relation to the page-pool accessor while retaining its layout
+  and reference-mint premises. Measure both linked kernels. [active] #637
+
 - 2026-11-29 Keep one retained TCP receive buffer per DMA backend when
   the receive ring and transmit reserve can both be maintained. Use
   the checked pooled-frame path when the handoff is occupied or the

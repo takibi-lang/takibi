@@ -786,3 +786,22 @@ operation uses one backing snapshot and one descriptor read before
 the existing break-before-make sequence.
 Other loaded section sizes, writable symbol sizes and usable RAM
 starts stay the same. Both links pass the memory-map check.
+
+## Concrete guard on the page-pool accessor
+
+The normal page allocator and boot initialization use a concrete
+page-pool guard at the record accessor. Both graphs retain the same
+33 callers. Representative boot and locked allocation calls stop
+passing the redundant cell pointer. The accessor still returns the
+linked cell base, with the value at offset 0 and the lock at 16608
+in the 16624-byte cell. The compiler ties the returned reference to the
+guard's lifetime. The reference conversion still depends on this layout
+and the caller's exclusion.
+
+Against be44a9ad6, the normal links reduce the llvm-size text totals
+by 272 bytes on QEMU and 224 bytes on RPi5. Writable symbol sizes and
+usable RAM starts stay at the previous boundaries. The initial EL0
+payload and the raw and compressed ext2 images are byte-identical.
+The QEMU compiler allocates 940250187 words against its 946000000-word
+limit, up from 938666526 words. Cold initialization replay takes
+3.85 seconds on QEMU and 4.44 seconds on RPi5 against each 5-second limit.

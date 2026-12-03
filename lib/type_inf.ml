@@ -859,6 +859,30 @@ let holds_stored_owner ty =
 let indexed_struct_kinds : (string, Ast.opaque_kind) Hashtbl.t =
   Hashtbl.create 8
 
+(* Concrete return ties use the same declaration identity as ordinary
+   static addr arguments. Their source locations are for diagnostics. *)
+let region_return_authority_indices arg params =
+  let matches = match arg with
+    | Ast.StaticName name -> fun _ args -> List.mem (Ast.StaticName name) args
+    | Ast.StaticGlobal _ ->
+        let scope = create_static_scope () in
+        let target = Types.static_of_ast scope arg in
+        fun kind args ->
+          kind = Some Ast.KindLinear && List.exists (function
+            | Ast.StaticGlobal _ as identity ->
+                Types.static_of_ast scope identity = target
+            | _ -> false) args
+    | _ -> fun _ _ -> false
+  in
+  List.filter_map Fun.id (List.mapi (fun index (_, ty) -> match ty with
+    | Some (Ast.TypeBorrow (Ast.TypeIndexed (name, args)))
+    | Some (Ast.TypeBorrowMut (Ast.TypeIndexed (name, args)))
+      when matches (Hashtbl.find_opt indexed_struct_kinds name) args -> Some index
+    | Some (Ast.TypeBorrow (Ast.TypeView (name, args)))
+    | Some (Ast.TypeBorrowMut (Ast.TypeView (name, args)))
+      when matches (Hashtbl.find_opt view_kinds name) args -> Some index
+    | _ -> None) params)
+
 let field_type_for_instance sname args field_ast =
   match Hashtbl.find_opt indexed_struct_params sname with
   | None -> Types.of_ast field_ast
@@ -11307,8 +11331,9 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         (* Authority-derived region annotation on a slice or pointer return
            type (`-> [T; N..] @ name` / `-> *T @ name`, issues #106/#128):
            accepted ONLY here, as the whole return type of a function
-           definition. The name must be a static index of a borrowed indexed
-           owner or view. The callee body has no new obligation; this is a
+           definition. The identity must occur in a borrowed indexed owner
+           or view. Concrete pointer identities require one matching linear
+           authority. The callee body has no new obligation; this is a
            reviewed API contract restricting the CALLER's use of the result.
            Pointer singleton parameters retain their ordinary addr-identity
            meaning because this branch is return-position-only. *)
@@ -11324,6 +11349,17 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                   "authority-derived guard returns require a linear indexed owner or view"))
               | _ -> ());
              (match arg with
+              | Ast.StaticGlobal (name, _) when kind = RegionPointer ->
+                  check_static_arg f.def_loc (Ast.TypeNamed "addr") arg;
+                  (match region_return_authority_indices arg f.params with
+                   | [_] -> ()
+                   | [] -> raise (TypeError (f.def_loc, Printf.sprintf
+                       "pointer return annotation '@ &%s' requires a matching borrowed linear indexed authority"
+                       name))
+                   | _ -> raise (TypeError (f.def_loc, Printf.sprintf
+                       "pointer return annotation '@ &%s' is ambiguous between borrowed linear indexed authorities"
+                       name)));
+                  validate_nonparam_type ~allow_ref:true f.def_loc base
               | Ast.StaticGlobal _ ->
                   raise (TypeError (f.def_loc,
                     "a region return annotation must name a borrowed authority's static parameter, not a global address"))
@@ -11342,16 +11378,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                     "%s return annotation: a region annotation must name a \
                      static parameter, not an arithmetic term" value_kind))
               | Ast.StaticName n ->
-                  let names_authority_index = function
-                    | Some (Ast.TypeBorrow (Ast.TypeIndexed (_, args)))
-                    | Some (Ast.TypeBorrowMut (Ast.TypeIndexed (_, args)))
-                    | Some (Ast.TypeBorrow (Ast.TypeView (_, args)))
-                    | Some (Ast.TypeBorrowMut (Ast.TypeView (_, args))) ->
-                        List.mem (Ast.StaticName n) args
-                    | _ -> false
-                  in
-                  if not (List.exists (fun (_, ty) -> names_authority_index ty)
-                            f.params) then begin
+                  if region_return_authority_indices arg f.params = [] then begin
                     let authority_desc = match kind with
                       | RegionSlice -> "indexed-owner parameter"
                       | RegionPointer | RegionGuard -> "indexed-owner or indexed-view parameter"
@@ -11376,6 +11403,9 @@ let infer_program (prog : Ast.toplevel list) : program_types =
            || Option.fold ~none:false ~some:type_contains_owner_prefix ret then
           raise (TypeError (eloc, "an extern function cannot carry an owner prefix invariant"));
         if (match Option.bind ret region_return_annotation with
+            | Some (_, Ast.StaticGlobal _, RegionPointer) ->
+                raise (TypeError (eloc,
+                  "concrete-global pointer return annotations require a Takibi function body"))
             | Some (_, _, RegionGuard) -> true | _ -> false)
            || List.exists (fun (_, ty) -> Option.bind ty scoped_callback_signature <> None) params then
           raise (TypeError (eloc,
@@ -13251,28 +13281,18 @@ let infer_program (prog : Ast.toplevel list) : program_types =
      matching parameter indices plus returned value kind. Same overload_key
      keying as call_params, resolved per call site through
      resolved_call_targets, so overloads cannot mismatch. Declaration
-     validation already guaranteed that the named static index belongs to a
-     borrowed indexed owner/view. *)
+     validation already guaranteed that the identity belongs to a borrowed
+     indexed owner/view. *)
   let region_return_info = List.fold_left (fun m -> function
     | Ast.FuncDef f ->
         (match f.ret_type with
          | Some ret ->
              (match region_return_annotation ret with
-              | Some (_, Ast.StaticName n, kind) ->
-                  let authority_indices = ref [] in
-                  List.iteri (fun i (_, ty) -> match ty with
-                    | Some (Ast.TypeBorrow (Ast.TypeIndexed (_, args)))
-                    | Some (Ast.TypeBorrowMut (Ast.TypeIndexed (_, args)))
-                    | Some (Ast.TypeBorrow (Ast.TypeView (_, args)))
-                    | Some (Ast.TypeBorrowMut (Ast.TypeView (_, args))) ->
-                        if List.mem (Ast.StaticName n) args then
-                          authority_indices := i :: !authority_indices
-                    | _ -> ()
-                  ) f.params;
+              | Some (_, ((Ast.StaticName _ | Ast.StaticGlobal _) as arg), kind) ->
                   let indices = match StringMap.find_opt
                       (overload_key f.name f.params) loan_transfers with
                     | Some _ -> [1]
-                    | None -> List.rev !authority_indices in
+                    | None -> region_return_authority_indices arg f.params in
                   (match indices with
                    | _ :: _ as indices ->
                        StringMap.add (overload_key f.name f.params)

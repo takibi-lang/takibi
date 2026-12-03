@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "9666d12bb101a711403e249ea11a1a688a07ff5cb79c247c850f413fc41f40fb",
-  "workload": "Matched ordinary clone mapping and current-leaf permission operations in both normal kernel links.",
+  "source_sha256": "6bb87f0c88427e7907de23b305bb8f62d5a7d1e73a29846131b966b1c6e8ef10",
+  "workload": "Existing page allocator and boot initialization on normal QEMU and RPi5 links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both normal links add 288 text bytes and 72 unwind bytes. The ordinary clone walk frame grows 16 bytes to 560 bytes on both. Permission updates use one backing and descriptor read. Retained references add no runtime fields. Loaded writable sizes, fixture images and usable RAM starts are unchanged.",
-  "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
+  "assessment": "Linked text totals decrease by 272 bytes on QEMU and 224 bytes on RPi5. Writable sizes, usable RAM boundaries and cell layout match the baseline. Initial payload and ext2 images are byte-identical.",
+  "next_trigger": "Repeat when allocator storage or the projection's layout changes, or at the next milestone."
 }

@@ -80,7 +80,7 @@ private fn page_ddb_identity_address_readable(
         stopped: borrow MachineStopped[&kernel_world_stop], address: usize, count: usize)
         -> bool !{unsafe} {
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(unlocked, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(unlocked);
     let result: bool = match place_borrow(unlocked, page_meta_store.metas) {
         Place::Empty => { false }
         Place::Full(metas) => {
@@ -864,7 +864,7 @@ fn page_alloc_contiguous_with_reservation(count: usize, owner: PageOwnerTag,
 private fn page_alloc_contiguous_with(count: usize, owner: PageOwnerTag, debit: PageDebit)
         -> PageRunAllocResult !{allocates, requires_mmu, unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let started: i64 = read_cntpct();
     let result: PageRunAllocResult = match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { PageRunAllocResult::OutOfMemory }
@@ -994,7 +994,7 @@ private fn page_reserve_consume(pool: borrow &mut BootPagePool, count: usize, de
 // CPU's reservation, or this CPU already holds one.
 fn page_reserve(count: usize) -> PageReserveResult !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let cpu: {0..<KERNEL_MAX_CORES as usize} = page_reserve_cpu();
     let mut granted: bool = false;
     if (pool.runtime_applied && pool.reserve_active[cpu] == false &&
@@ -1017,7 +1017,7 @@ fn page_reserve(count: usize) -> PageReserveResult !{unsafe} {
 fn page_reservation_release(reservation: sink PageReservation[0]) -> usize !{unsafe} {
     let cpu: {0..<KERNEL_MAX_CORES as usize} = reservation.cpu;
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let left: usize = pool.reserved_by_cpu[cpu];
     if (left <= pool.reserved_total) {
         pool.reserved_total = pool.reserved_total - left;
@@ -1187,7 +1187,7 @@ private fn page_run_claim(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso,
 
 fn page_run_free(owner: sink PageRunOwner[run]) !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { page_run_owner_abandon(owner); }
         Place::Full(metas) => {
@@ -1233,7 +1233,7 @@ fn page_run_transferred_release_physical(physical: usize, count: usize)
         return;
     }
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => {}
         Place::Full(metas) => {
@@ -1321,7 +1321,7 @@ fn page_allocator_init() !{unsafe} {
     // The allocator is initialized before PSCI starts a peer and while the
     // MMU-off caller cannot use AArch64 exclusives: an unlocked guard.
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(unlocked, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(unlocked);
     let RegionOf(PageMeta)::Taken(boot) = region_of(page_bootstrap_meta) else {
         RegionOf(PageMeta)::Gone => {
             locked_cell_give_unlocked(&boot_page_pool_cell, unlocked);
@@ -1434,7 +1434,7 @@ fn page_allocator_apply_memory(memory: FdtMemoryMap)
         -> PageAllocatorMemoryResult !{unsafe} {
     // Runtime memory discovery is still single-core boot construction.
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(unlocked, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(unlocked);
     let plan: PageMetadataPlan = match place_borrow(unlocked, page_meta_store.metas) {
         Place::Empty => { page_metadata_plan_invalid() }
         Place::Full(boot) => { page_allocator_plan_metadata(boot, memory) }
@@ -1934,7 +1934,7 @@ private fn page_extent_frames_install(metas: borrow region(PageMeta)[mb, mn],
 fn page_discontiguous_extent_probe() -> PageDiscontiguousProbeResult
         !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let result: PageDiscontiguousProbeResult = match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { PageDiscontiguousProbeResult::Invalid }
         Place::Full(metas) => {
@@ -2228,7 +2228,7 @@ fn page_alloc_boot(owner: PageOwnerTag) -> PageAllocResult
         return PageAllocResult::OutOfMemory;
     }
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(unlocked, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(unlocked);
     let result: PageAllocResult = match place_borrow(unlocked, page_meta_store.metas) {
         Place::Empty => { PageAllocResult::OutOfMemory }
         Place::Full(metas) => {
@@ -2251,7 +2251,7 @@ fn page_alloc_boot(owner: PageOwnerTag) -> PageAllocResult
 
 fn page_free_boot(owner: sink PageOwner[page]) !{mmu_off, unsafe} {
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(unlocked, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(unlocked);
     match place_borrow(unlocked, page_meta_store.metas) {
         Place::Empty => { page_owner_abandon(owner); }
         Place::Full(metas) => {
@@ -2284,7 +2284,7 @@ private fn page_alloc_with(owner: PageOwnerTag, debit: PageDebit) -> PageAllocRe
         return PageAllocResult::OutOfMemory;
     }
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let result: PageAllocResult = match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { PageAllocResult::OutOfMemory }
         Place::Full(metas) => {
@@ -2437,7 +2437,7 @@ private fn page_generation_exhaustion_locked(
 
 fn page_generation_exhaustion_probe() -> bool !{allocates, requires_mmu, unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let result: bool = match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { false }
         Place::Full(metas) => {
@@ -2490,7 +2490,7 @@ private fn page_owner_from_places(frames: borrow PageFrameStore[fbc, fbo, fbn, f
 // its source instead of silently corrupting the chain a second time.
 fn page_free(owner: sink PageOwner[page]) !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { page_owner_abandon(owner); }
         Place::Full(metas) => {
@@ -2684,7 +2684,7 @@ fn page_copy_cow_mapping(source: borrow CowMappingLoan[slot, backing, table, ind
         return false;
     }
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let managed: bool = match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { false }
         Place::Full(metas) => {
@@ -2715,7 +2715,7 @@ fn page_owner_transfer(owner: sink PageOwner[page]) {
 // page from this allocator.
 fn page_mapping_install(owner: sink PageOwner[page]) !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { page_owner_abandon(owner); }
         Place::Full(metas) => {
@@ -2801,7 +2801,7 @@ fn page_mapping_ref_bound_break() {
 private fn page_mapping_retain_count(physical: usize, limit: usize)
         -> PageMappingRetainCount !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let result: PageMappingRetainCount = match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { PageMappingRetainCount::NotMapped }
         Place::Full(metas) => {
@@ -2963,7 +2963,7 @@ fn page_mapping_ref_ceiling_probe() -> bool !{unsafe} {
 private fn page_mapping_refcount_set_probe(index: usize, value: usize)
         !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => {}
         Place::Full(metas) => {
@@ -2992,7 +2992,7 @@ inline fn page_mapping_refcount_cow(
 
 fn page_mapping_refcount_physical(physical: usize) -> usize !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let result: usize = match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { 0 }
         Place::Full(metas) => {
@@ -3030,7 +3030,7 @@ fn page_mapping_release_physical(physical: usize) !{unsafe, changes_witness_CowM
     // release it may trigger. Locking them separately would let another
     // core see map_refcount reach 0 and free the page underneath this one.
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => {}
         Place::Full(metas) => {
@@ -3096,7 +3096,7 @@ fn page_transferred_release_physical(physical: usize) !{unsafe, changes_witness_
         return;
     }
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => {}
         Place::Full(metas) => {
@@ -3128,7 +3128,7 @@ fn page_transferred_release_physical(physical: usize) !{unsafe, changes_witness_
 // is a wrong answer rather than a compile error.
 fn page_owner_tag_at(address: usize) -> PageOwnerTag !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let result: PageOwnerTag = match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { PageOwnerTag::Unavailable }
         Place::Full(metas) => {
@@ -3165,7 +3165,7 @@ private fn page_owner_tag_at_locked(pool: borrow &mut BootPagePool, metas: borro
 // same word.
 fn page_owner_description(address: usize) -> *u8 !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let result: *u8 = match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { "page allocator not initialized" as *u8 }
         Place::Full(metas) => {
@@ -3184,7 +3184,7 @@ fn page_owner_description(address: usize) -> *u8 !{unsafe} {
 // These answers are diagnostic only and may span concurrent mutations.
 fn page_owner_tag_at_reporter(address: usize) -> PageOwnerTag !{unsafe} {
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(unlocked, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(unlocked);
     let tag: PageOwnerTag = match place_borrow(unlocked, page_meta_store.metas) {
         Place::Empty => { PageOwnerTag::Unavailable }
         Place::Full(metas) => {
@@ -3201,7 +3201,7 @@ fn page_owner_tag_at_reporter(address: usize) -> PageOwnerTag !{unsafe} {
 
 fn page_owner_description_reporter(address: usize) -> *u8 !{unsafe} {
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(unlocked, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(unlocked);
     let text: *u8 = match place_borrow(unlocked, page_meta_store.metas) {
         Place::Empty => { "page allocator not initialized" as *u8 }
         Place::Full(metas) => {
@@ -3279,7 +3279,7 @@ private fn page_owner_description_locked(pool: borrow &mut BootPagePool, metas: 
 // the bootstrap pages exist and the walk is over those.
 fn page_allocator_total_count() -> usize !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     if (pool.runtime_applied) {
         let applied: usize = pool.available_pages;
         locked_cell_give(&boot_page_pool_cell, guard);
@@ -3318,7 +3318,7 @@ private fn page_allocator_total_count_locked(pool: borrow &mut BootPagePool, met
 // lock. Two walks, so they may span concurrent mutations.
 fn page_allocator_counts_reporter() -> (usize, usize) !{unsafe} {
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(unlocked, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(unlocked);
     let mut live: usize = 0;
     let mut total: usize = 0;
     match place_borrow(unlocked, page_meta_store.metas) {
@@ -3342,7 +3342,7 @@ fn page_allocator_counts_reporter() -> (usize, usize) !{unsafe} {
 // that may straddle one call.
 fn page_run_stats_reporter() -> (usize, usize, usize, usize) !{unsafe} {
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(unlocked, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(unlocked);
     let calls: usize = pool.run_calls;
     let visits: usize = pool.run_visits;
     let ticks: usize = pool.run_ticks;
@@ -3354,7 +3354,7 @@ fn page_run_stats_reporter() -> (usize, usize, usize, usize) !{unsafe} {
 // Candidate runs examined so far, under the lock (page_run_probe).
 fn page_run_visits() -> usize {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let visits: usize = pool.run_visits;
     locked_cell_give(&boot_page_pool_cell, guard);
     return visits;
@@ -3367,7 +3367,7 @@ fn page_run_visits() -> usize {
 // runtime tables exist (the bootstrap list is FreelistCore's).
 fn page_free_list_consistent() -> bool !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let result: bool = match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { false }
         Place::Full(metas) => {
@@ -3436,7 +3436,7 @@ private fn page_allocator_total_count_log() !{unsafe} {
     let recorded: usize = page_allocator_total_count();
     let (live, walked) = page_allocator_counts_reporter();
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(unlocked, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(unlocked);
     let ticks: usize = pool.available_walk_ticks;
     locked_cell_give_unlocked(&boot_page_pool_cell, unlocked);
     if (recorded == walked) {
@@ -3461,7 +3461,7 @@ fn page_allocator_page_bytes() -> usize {
 
 fn page_allocator_live_count() -> usize !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let result: usize = match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { 0 }
         Place::Full(metas) => {
@@ -3496,7 +3496,7 @@ private fn page_allocator_live_count_locked(pool: borrow &mut BootPagePool, meta
 // not idempotent the way that scan was).
 fn page_allocator_double_free_count() -> usize {
     let guard = locked_cell_take(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(guard, &boot_page_pool_cell);
+    let pool = memory_map_pool_record(guard);
     let result: usize = match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { 0 }
         Place::Full(metas) => {

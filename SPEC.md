@@ -3848,6 +3848,15 @@ unusable once that authority is possibly consumed. In particular, consuming
 error. Returning the tied pointer or storing it durably has the same escape
 rejection as a tied slice.
 
+A pointer or reference result may also name a concrete global address,
+for example `fn shared_access(g: borrow KGuard[&shared_lock]) -> &Shared @ &shared_lock`.
+The declaration must be a Takibi function body and have exactly one
+`borrow` or `borrow mut` linear indexed owner or view with that same
+global address among its static indices. An ordinary pointer argument
+with the same address identity does not satisfy this rule. The call must
+use a tracked authority binding, and the result has the same expiry
+and non-escape rules as a named-index result.
+
 Only return position gives `*T @ name` this region meaning. In parameter
 position it retains the static address-identity meaning described under
 "Static address/place identities": the pointer is still an ordinary runtime

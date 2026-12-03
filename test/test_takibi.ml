@@ -3090,6 +3090,19 @@ let owner_derived_fixture =
    }
    "
 
+let concrete_guard_prelude = {|
+  struct SharedWords { words: [usize; 2]; }
+  linear struct GlobalGuard[cell: addr] { private held: usize; }
+  let mut shared_words: SharedWords;
+  let mut other_words: SharedWords;
+  fn close_guard(g: sink GlobalGuard[id]) {}
+|}
+
+let concrete_guard_accessor = concrete_guard_prelude ^ {|
+  fn shared_access(g: borrow GlobalGuard[&shared_words])
+      -> &SharedWords @ &shared_words { return &shared_words; }
+|}
+
 (* GitHub issue #1159: an owned_by fixture, four slots of four elements. *)
 let owned_by_fixture =
   "const SETS: usize = 4;
@@ -6676,6 +6689,94 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
         fn bad(owner: borrow Owner[c]) -> usize {
           return keep(conn_of(owner));
         }"));
+
+  Alcotest.test_case "concrete-global guard return lowers field indexing" `Quick
+    (expect_codegen_ok (concrete_guard_accessor ^ {|
+      fn read_word(g: sink GlobalGuard[&shared_words]) -> usize {
+        let p = shared_access(g);
+        let value = p.words[1];
+        close_guard(g);
+        return value;
+      }
+    |}));
+
+  Alcotest.test_case "concrete-global guard return rejects another issuer" `Quick
+    (expect_type_error "static value mismatch" (concrete_guard_accessor ^ {|
+      fn read_word(g: sink GlobalGuard[&other_words]) -> usize {
+        let p = shared_access(g);
+        let value = p.words[0];
+        close_guard(g);
+        return value;
+      }
+    |}));
+
+  Alcotest.test_case "concrete-global return requires borrowed authority" `Quick
+    (expect_type_error "requires a matching borrowed linear indexed authority"
+       (concrete_guard_prelude ^ {|
+        fn no_authority(p: borrow &SharedWords @ &shared_words)
+            -> &SharedWords @ &shared_words { return &shared_words; }
+       |}));
+
+  Alcotest.test_case "concrete-global return does not match a sink guard" `Quick
+    (expect_type_error "requires a matching borrowed linear indexed authority"
+       (concrete_guard_prelude ^ {|
+        fn no_authority(g: sink GlobalGuard[&shared_words])
+            -> &SharedWords @ &shared_words {
+          close_guard(g); return &shared_words;
+        }
+       |}));
+
+  Alcotest.test_case "concrete-global return does not match a different global" `Quick
+    (expect_type_error "requires a matching borrowed linear indexed authority"
+       (concrete_guard_prelude ^ {|
+        fn no_authority(g: borrow GlobalGuard[&other_words])
+            -> &SharedWords @ &shared_words { return &shared_words; }
+       |}));
+
+  Alcotest.test_case "concrete-global return rejects ambiguous authorities" `Quick
+    (expect_type_error "is ambiguous between borrowed linear indexed authorities"
+       (concrete_guard_prelude ^ {|
+        fn two_guards(g: borrow GlobalGuard[&shared_words],
+                      h: borrow GlobalGuard[&shared_words])
+            -> &SharedWords @ &shared_words { return &shared_words; }
+       |}));
+
+  Alcotest.test_case "concrete-global guard return expires with its guard" `Quick
+    (expect_type_error "cannot be used after" (concrete_guard_accessor ^ {|
+      fn read_after_close(g: sink GlobalGuard[&shared_words]) -> usize {
+        let p = shared_access(g);
+        close_guard(g);
+        return p.words[1];
+      }
+    |}));
+
+  Alcotest.test_case "concrete-global guard return requires a tracked argument" `Quick
+    (expect_type_error "require directly tracked authority bindings"
+       (concrete_guard_accessor ^ {|
+        fn pass_guard(g: sink GlobalGuard[&shared_words]) -> GlobalGuard[&shared_words] {
+          return g;
+        }
+        fn read_temporary(g: sink GlobalGuard[&shared_words]) -> usize {
+          let p = shared_access(pass_guard(g));
+          return p.words[1];
+        }
+       |}));
+
+  Alcotest.test_case "concrete-global guard return cannot escape a wrapper" `Quick
+    (expect_type_error "cannot be returned" (concrete_guard_prelude ^ {|
+      fn shared_raw(g: borrow GlobalGuard[&shared_words])
+          -> *SharedWords @ &shared_words { return &shared_words; }
+      fn retain(g: borrow GlobalGuard[&shared_words]) -> *SharedWords {
+        return shared_raw(g);
+      }
+    |}));
+
+  Alcotest.test_case "concrete-global pointer return rejects extern declarations" `Quick
+    (expect_type_error "concrete-global pointer return annotations require a Takibi function body"
+       (concrete_guard_prelude ^ {|
+        extern fn external_access(g: borrow GlobalGuard[&shared_words])
+          -> *SharedWords @ &shared_words;
+       |}));
 
   (* GitHub issue #669: kernel/lib/atomic_word.tkb. Two files, because privacy
      is per file. *)

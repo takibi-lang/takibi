@@ -29,11 +29,10 @@ let mut boot_page_pool_cell: LockedCell(BootPagePool);
 // it is read through a reference instead. A LockedCell keeps its value as
 // its first field (kernel/lib/locked_cell.tkb, "why the value is the first
 // field"), so the cell's address is the pool's.
-// `cell` only pins the guard to this cell: its identity must be
-// &boot_page_pool_cell, so another cell's guard does not fit.
-fn memory_map_pool_record(g: borrow LockedCellGuard[id],
-                          cell: borrow &mut LockedCell(BootPagePool) @ id)
-        -> &mut BootPagePool @ id !{unsafe} {
+// The concrete return identity ties this reference to a borrowed guard
+// for boot_page_pool_cell.
+fn memory_map_pool_record(g: borrow LockedCellGuard[&boot_page_pool_cell])
+        -> &mut BootPagePool @ &boot_page_pool_cell !{unsafe} {
     return unsafe {
         (((&boot_page_pool_cell) as usize) as *BootPagePool) as &mut BootPagePool
     };
