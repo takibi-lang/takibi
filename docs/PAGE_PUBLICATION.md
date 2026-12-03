@@ -24,8 +24,8 @@ than minting a fresh payload owner. L1/L2 root setup and the bootstrap
 identity and device tables are separate table construction paths. The
 lazily allocated user L3 table has its own initialization check below.
 
-The [resolved-caller policy](../scripts/allowed_callers.tsv) restricts
-confines the private user leaf writer to the fresh and retained
+The [resolved-caller policy](../scripts/allowed_callers.tsv) confines
+the private user leaf writer to the fresh and retained
 publication entries. Permission changes use a separate updater.
 The policy also covers the PTE updater, mapping-reference installation,
 and lazy user L3 installation on both targets. It checks function-value
