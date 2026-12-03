@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "6bb87f0c88427e7907de23b305bb8f62d5a7d1e73a29846131b966b1c6e8ef10",
-  "workload": "Existing page allocator and boot initialization on normal QEMU and RPi5 links.",
+  "source_sha256": "d42c44b6194d12a0a232f0bc7e2f686cda80d59cccc29e10a5fd8933fdca4f4a",
+  "workload": "Existing user mapping, clone, and page allocation workloads in both normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Linked text totals decrease by 272 bytes on QEMU and 224 bytes on RPi5. Writable sizes, usable RAM boundaries and cell layout match the baseline. Initial payload and ext2 images are byte-identical.",
-  "next_trigger": "Repeat when allocator storage or the projection's layout changes, or at the next milestone."
+  "assessment": "Combined text grows 16 bytes on QEMU and 64 on RPi5. Clone frame grows 16 bytes on both. Retained evidence adds no fields; linked writable sizes, fixture media and RAM boundaries are unchanged. Both maps pass.",
+  "next_trigger": "Repeat when publication evidence, page-pool layout, clone workload, or linked reservation changes, or at the next milestone."
 }

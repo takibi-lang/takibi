@@ -805,3 +805,20 @@ payload and the raw and compressed ext2 images are byte-identical.
 The QEMU compiler allocates 940250187 words against its 946000000-word
 limit, up from 938666526 words. Cold initialization replay takes
 3.85 seconds on QEMU and 4.44 seconds on RPi5 against each 5-second limit.
+
+## Typed publication and concrete page-pool guard together
+
+Against 6fda43a69, the combined normal links add 16 QEMU and 64
+RPi5 text bytes and 72 unwind bytes on both targets. Read-only
+data, writable sections and symbols, stack reservations, and usable
+RAM starts are unchanged. The clone walk frame grows from 544 to
+560 bytes on both targets. The EL0 payload and both pairs of raw
+and packed ext2 images are byte-identical. Both memory maps and
+the model correspondence check pass.
+
+QEMU compiler allocation grows from 938906478 to 940722866 words
+under the 946000000-word budget. Cold initialization replay takes
+3.85 seconds on QEMU and 4.44 seconds on RPi5 under the 5-second
+limits. These are whole-build observations for the combined inputs.
+The source census stays at 13425 frame lines, 15 raw mint files,
+and 179 unsafe blocks.
