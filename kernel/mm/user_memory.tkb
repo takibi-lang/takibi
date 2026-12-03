@@ -90,7 +90,6 @@ enum UserAccessMode: u8 { Read; Write; }
 // its assembly continuation: no range survives a block, and the rerun
 // checks again.
 affine struct UserReadRange[process: usize] {
-    private root: AddressSpaceRoot;
     private address: {USER_TEXT_VA..<USER_RANGE_END as usize};
     private length: usize;
 }
@@ -253,7 +252,7 @@ fn user_range_check_read(
     match user_range_base(address, length) {
         UserRangeBase::Refused => { return UserReadRangeResult::Fault; }
         UserRangeBase::Base(base) => {
-            let mut range: UserReadRange[process] = { root, base, length };
+            let mut range: UserReadRange[process] = { base, length };
             return UserReadRangeResult::Ok(range);
         }
     }
@@ -303,7 +302,7 @@ fn user_probe_boot_read_matches(address: usize, expected: borrow [const u8; 8..]
     match user_range_base(address, 8) {
         UserRangeBase::Refused => { return false; }
         UserRangeBase::Base(base) => {
-            let mut range: UserReadRange[0] = { root, base, 8 };
+            let mut range: UserReadRange[0] = { base, 8 };
             for index: usize in 0..<8 {
                 if (user_read_byte(range, index) != expected[index]) { return false; }
             }
@@ -372,7 +371,7 @@ fn user_probe_root_read_byte(
             return (false, 0);
         }
         UserRangeBase::Base(base) => {
-            let mut range: UserReadRange[0] = { root, base, 1 };
+            let mut range: UserReadRange[0] = { base, 1 };
             let value: u8 = user_read_byte(range, 0);
             preempt_span_end(span);
             return (true, value);
@@ -386,7 +385,7 @@ fn user_probe_root_read_byte(
 inline fn user_read_u32_from_write_range(
         range: borrow UserWriteRange[process], offset: usize) -> (bool, u32) !{unsafe} {
     let mut read_range: UserReadRange[process] =
-        { range.root, range.address, range.length };
+        { range.address, range.length };
     return user_read_u32(read_range, offset);
 }
 
