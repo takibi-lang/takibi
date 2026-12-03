@@ -681,3 +681,17 @@ frames stay at 192 and 48 bytes, respectively. Both field reads still
 use the range-checked 32-bit load with one PAN window per load.
 Read-only data, writable section sizes, BSS and usable RAM starts
 are unchanged. The existing ppoll workload is unchanged.
+
+## Validated user read ranges
+
+Against 1228e2c94, the process-indexed read range shrinks from 40 to 16
+bytes on both targets. The write range stays at 40 bytes. The normal
+links reduce text by 1792 bytes on QEMU and 1728 bytes on RPi5, and
+unwind data by 56 and 48 bytes, respectively. The checked read leaves
+and ordinary range constructor keep their frame sizes. The ppoll
+dispatch frame drops from 192 to 176 bytes. Two boot read probe frames
+drop from 64 to 48 and from 96 to 64 bytes.
+
+Read-only data and sized writable symbols are unchanged. The RPi5 BSS
+section starts one page earlier and grows by one page at the same end
+address. Both usable RAM starts and workload allocations are unchanged.

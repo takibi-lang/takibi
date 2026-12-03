@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "963615093a06dca8479274c1ca874f712d2860dd3afceb0444843a86edc24379",
-  "workload": "Existing ppoll descriptor field reads using the validated write range.",
+  "source_sha256": "81f08adfea7e7a5e0a19090555e12eb6658265455df1bd33ab2e4a3c03108d62",
+  "workload": "Existing read-range consumers in normal QEMU and RPi5 kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both normal links reduce text by 32 bytes and unwind by 28 bytes. The conversion frame is removed, dispatch and load frames stay 192/48 bytes, and writable sizes and usable RAM starts are unchanged.",
+  "assessment": "Read ranges shrink from 40 to 16 bytes. Normal text drops 1792 bytes on QEMU and 1728 on RPi5. RPi5 BSS includes one extra placement page with the same sized symbols and end address. Both usable RAM starts and workload allocations are unchanged.",
   "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
 }
