@@ -1081,12 +1081,13 @@ safe; choosing which files are mint sites is the later stages of the design.
 A saved exception frame is a `FrameRef` (`kernel/arch/arm64/kernel/frame_ref.tkb`),
 one private `usize`, so one register at the assembly boundary. Its words are
 read and written only through accessors named for what they hold, each bounded
-by a refined index, and the generic word access is private to that file. Three
-functions make one, and each trusts something the compiler cannot see:
-`frame_ref_from_entry` believes an assembly or generated entry's x0 is the frame
-it just saved, `frame_ref_from_saved` believes a process record's `saved_sp`
-is the frame that process last left the CPU with, and `maybe_frame_from_entry`
-is the first for the syscall dispatcher, which boot probes call with no frame.
+by a refined index, and the generic word access is private to that file.
+`frame_ref_from_entry` trusts the address handed over by an exception entry.
+`frame_ref_from_el0_entry` trusts the lower-EL entry or its probe stand-in.
+`frame_ref_from_saved` trusts the owning process record's `saved_sp`.
+`frame_ref_fresh` trusts the construction path to write the frame whole before
+resume. `maybe_frame_from_entry` handles the syscall dispatcher's optional
+frame and forwards a nonzero address to the EL0 entry mint.
 `frame_interrupted_stack_word` (GitHub issue #497, the sampling profiler's
 frame-pointer walk) reads a word above an EL1 frame, on the kernel stack the
 frame interrupted, only inside [frame + EXC_CONTEXT_SIZE, top of the frame's
@@ -1095,22 +1096,27 @@ upper half, which the generated entry's stack guard checks, and that the
 whole run is mapped RAM. The profile dump (`profile_session_dump`) walks every
 core's buffer from DDB with the other cores stopped; it takes each buffer's
 lock, so the trust is the world stop's, as for every DDB reporter.
-Private affine fields do not themselves prevent zero initialization. The
-stack-proof source gate rejects direct default `FrameRef` declarations in the
-kernel; it is a lexical build check, not a general compiler guarantee for
-default-initialized aggregates. The explicit mints still trust the address.
-A frame is also indexed by a process (`FrameRef[process]`, affine): each mint
-takes a generation, which supplies the index. The saved-frame mint has one
-caller, `scheduled_process_saved_frame`, which takes the process's
+The compiler rejects default construction of a private ownership-bearing
+representation outside its declaring file. For `FrameRef`, this includes
+direct declarations and by-value construction through tuples, variants and
+generic substitution, including within `unsafe` (SPEC.md, "Weakening";
+`private-default-construction` compiler tests). Same-file defaults remain
+legal to the compiler. The lexical `check_stack_proof_states.py` gate also
+rejects direct default `FrameRef` declarations in the maintained kernel.
+The mint's address-to-frame correspondence remains trusted.
+A frame is affine and carries the process and exception-level indices as
+`FrameRef[process, level]`. Each mint takes a generation, which supplies
+the process index. The saved-frame mint has one caller,
+`scheduled_process_saved_frame`, which takes the process's
 `ScheduledProcessOwner`, so a delivery into a parked process (wait4's status
 and pid, a signal wake, a UART byte, a deadline result) writes a frame whose
 index is that owner's, and a frame of another process is a static mismatch.
 `el0_context_resume` consumes its frame, so a frame used after it is refused.
-A frame also carries the level it returns to (`FrameRef[process, level]`,
-`ExceptionLevel::El0` or `El1`, GitHub issue #992; the spelling is
-provisional until #1006). The level is defined as the mode field of the SPSR
-word in the frame: `frame_ref_from_entry`, `frame_ref_from_saved` and
-`frame_level` read that word and return a `LeveledFrame`, so a process
+The level names where the frame returns (`ExceptionLevel::El0` or `El1`,
+GitHub issue #992; the spelling is provisional until #1006). Its value
+comes from the mode field of the SPSR word in the frame.
+`frame_ref_from_entry`, `frame_ref_from_saved` and `frame_level` read that word
+and return a `LeveledFrame`, so a process
 preempted inside the kernel comes back from its record as an El1 frame.
 Every writer of a frame word takes the El0 form, and the SPSR writer keeps
 M at EL0t, so no write moves a frame between levels and a delivery into an
