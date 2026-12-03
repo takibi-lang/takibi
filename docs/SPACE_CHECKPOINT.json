@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "6220f0ab42c988a2205c4bcfea5a7f7110426be9a66506e07ce14c552b36a519",
-  "workload": "Existing ext2 comparison with a nonempty directory removal refusal.",
+  "source_sha256": "ad649eee0760382c5b02869ad5ae27e452cd3e2d25286853d67a15abfd0afc54",
+  "workload": "Existing eight-byte TCP read with a destination suffix assertion in the initial EL0 payload.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The comparison script occupies one additional ext2 block in each image. Each compressed package grows 170 bytes and normal RPi5 read-only data grows 160 bytes. Both raw image sizes and usable RAM starts are unchanged.",
+  "assessment": "EL0 payload text grows 96 bytes with the same entry frame and ext2 block count. Each compressed package grows 73 bytes and normal RPi5 read-only data grows 80 bytes. Both raw image sizes and usable RAM starts are unchanged.",
   "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
 }

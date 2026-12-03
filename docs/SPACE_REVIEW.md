@@ -637,3 +637,16 @@ The normal QEMU kernel object and ELF and the initial EL0 payload ELF
 are byte-identical. Normal RPi5 read-only data grows by 160 bytes after
 alignment. Its text, writable data, BSS and stack section sizes are
 unchanged. The usable RAM start is unchanged on both targets.
+
+## Ordinary TCP read destination suffix fixture
+
+Against b4f8e710a, the initial EL0 payload text and ELF each grow by
+96 bytes. The initial entry frame remains 7456 bytes. The payload
+occupies 61 ext2 blocks including its indirect block in both images.
+Both raw images remain 6291456 bytes, and each compressed package
+grows from 3333613 to 3333686 bytes.
+
+The normal QEMU kernel object and ELF are byte-identical. Normal RPi5
+read-only data grows by 80 bytes after alignment. Kernel text, writable
+data, BSS and stack section sizes, and the usable RAM start remain the
+same on both targets.
