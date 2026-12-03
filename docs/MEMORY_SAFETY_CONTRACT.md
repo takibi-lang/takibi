@@ -958,6 +958,15 @@ seven-address projection. Those checks restrict which callers receive
 addresses from the live backing owner. The identity-map correspondence
 and correct mapping retirement remain reviewed premises.
 
+For published `dfb94fe14`, the normal-build depfiles cover 184 files and
+108,356 lines (147 QEMU, 168 RPi5 and four EL0 payload files, with overlap).
+That source inventory includes 116 explicit unsafe blocks, 472 raw pointer
+casts and 117 extern function or symbol declarations. The compiler facts
+report 144 QEMU and 155 RPi5 raw sites, or 76 and 87 after excluding the
+named probe-evidence files. The separate QEMU extraction inventory reports
+2,435 obligations (603 range, 1,811 initialization and 21 region/overlay).
+Each count describes the coverage of its own inventory.
+
 No trust premise is retired or added by this document. Before making the
 final scoped claim, complete each matrix row's source-backed controls,
 export inventory, compiler/external trust justification, measured migration
