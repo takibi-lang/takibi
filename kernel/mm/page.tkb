@@ -781,7 +781,7 @@ must_use variant PageRunAllocResult {
     Allocated(exists run: usize. PageRunOwner[run]);
 }
 
-fn page_run_owner_new(frames: sink region(PageFrame)[c, n], first: usize,
+private fn page_run_owner_new(frames: sink region(PageFrame)[c, n], first: usize,
                       physical: usize, count: usize,
                       generation: usize @ run) -> PageRunOwner[run] {
     let mut owner: PageRunOwner[run] = {
