@@ -701,7 +701,10 @@ Usable RAM boundaries stayed unchanged.
 
 Stopped crash translation borrows `MachineStopped` and checks backing and
 table addresses before reading. The `WorldStop.NoUnstoppedRead` invariant
-checks stop admission in the bounded model. Actual peer quiescence and the
+checks stop admission in the bounded model. The shared
+[stopped-root boot probe](STOPPED_DIAGNOSTIC_AUTHORITY.md) uses a complete
+stop to read usable unwind roots for every participating CPU across three
+stop and release rounds on both platforms. Actual peer quiescence and the
 visibility of page-table updates still rely on the stop and VM protocols.
 
 The crash path copies the backing snapshot under nonblocking inspection
