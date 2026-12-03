@@ -66,7 +66,7 @@ coverage. Existing source tests are in test/test_takibi.ml unless named.
 | Reuse/freshness: old view reaches a removed/reinserted slot | Linear consumption and generation-indexed API rules | Allocator freshness, failed/partial construction, teardown and shared backing require real-consumer coverage | #637, #638, #132 |
 | Concurrency: use wrong guard or expose guarded payload through bytes | guarded_by identity, no_copy and typed bulk gates; matching-guard access | Physical mutual exclusion, guard mints, interrupt/preemption transitions, publication/reclamation and raw paths remain distinct obligations | #638, #1159, #986 |
 | Devices: CPU reads before DMA completion or reuses an in-flight buffer | Typed device/protocol owners and cache/DMA APIs; bounded models and selected instruction ties | Physical coherence, actual completion, hardware ordering and storage lifetime; QEMU is not hardware evidence | #637, #986 |
-| Independent checking: feed a wrong place/transfer fact to Z3 | Arithmetic/finite coverage re-check plus planted-fault controls; concrete heap oracle for Init_link | Z3 does not reconstruct execution or validate arbitrary extractor/transfer rules; LLVM/assembly correctness is trusted | #986, #954, #955 |
+| Independent checking: an extracted arithmetic or coverage claim admits a counterexample | Arithmetic/finite coverage re-check plus planted-fault controls; concrete heap oracle for Init_link | Z3 does not reconstruct execution or validate arbitrary extractor/transfer rules; LLVM/assembly correctness is trusted | #986, #954, #955 |
 
 Bounded protocol checks are evidence only at their stated bounds and code
 ties (kernel/models/README.md). The matrix does not promote a modeled
