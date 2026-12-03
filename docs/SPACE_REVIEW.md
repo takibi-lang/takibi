@@ -706,3 +706,12 @@ and RPi5 text drops 32 bytes. The syslog copy frame drops from 96 to
 span adapter. The common writer stays at 48 bytes. Other loaded
 section sizes, writable symbols and usable RAM starts are unchanged.
 The snapshot workload and scratch storage are unchanged.
+
+## Ext2 rename refusal after replacement
+
+Against f39516f27, repeating the rename after the source has been removed
+grows the existing comparison script from 6313 to 6574 bytes. It still
+occupies seven data blocks in each 6291456-byte ext2 image. Each packed
+image grows 21 bytes. The ordinary QEMU kernel ELF is byte-identical.
+RPi5 read-only data grows 16 bytes after alignment. Other loaded section
+sizes and both usable RAM starts are unchanged. Both memory maps pass.

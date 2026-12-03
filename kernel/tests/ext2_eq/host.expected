@@ -102,4 +102,7 @@ row rename_over_indirect
 4 rename rename_over_indirect/src rename_over_indirect/dst -> 0
   rename_over_indirect/src absent
   rename_over_indirect/dst file size=11
+5 rename rename_over_indirect/src rename_over_indirect/dst -> 1
+  rename_over_indirect/src absent
+  rename_over_indirect/dst file size=11
 eq done

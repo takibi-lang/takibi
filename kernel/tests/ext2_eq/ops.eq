@@ -95,3 +95,4 @@ mkdir rename_over_indirect
 write rename_over_indirect/src replacement
 fill rename_over_indirect/dst 14
 rename rename_over_indirect/src rename_over_indirect/dst
+rename rename_over_indirect/src rename_over_indirect/dst
