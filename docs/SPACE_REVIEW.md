@@ -862,3 +862,7 @@ additional initialization certificate for the 808-byte frame
 payload and none for the teardown entry. The combined QEMU compile
 uses 941432723 allocation words of its 946000000 limit. Cold
 initialization recheck takes 3.92 seconds on QEMU and 4.52 on RPi5.
+
+Restricting `page_owner_new` to its allocator file leaves both
+normal main objects and linked kernels byte-identical to c4ceb47ed.
+The EL0 payload and the raw and packed ext2 images also match.

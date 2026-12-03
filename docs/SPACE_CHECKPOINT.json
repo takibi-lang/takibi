@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "fc38868bcee560998a0295618599bdf3b258acf1e4d417c4860e79b4d8a3dd7a",
-  "workload": "Existing clone frame copy and single-leaf and bulk retirement in both normal kernel links.",
+  "source_sha256": "dc9e9de3bffeb3c44027a8b790e41e0d0f99fa7f65d6e7c11598f19533d05724",
+  "workload": "Existing allocator, clone and leaf retirement workloads in both normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Against 8fbe50ba6, text grows 128 bytes on each target. The leaf teardown frame shrinks 16 bytes and clone copy frame is unchanged. RPi5 BSS placement moves one page with unchanged writable symbol sizes. Fixture media and usable RAM starts are unchanged. Both maps pass.",
+  "assessment": "The allocator constructor visibility change leaves both normal objects, linked kernels and fixture media byte-identical to c4ceb47ed. The preceding combined workload and space observations remain applicable.",
   "next_trigger": "Recheck at the next milestone or when frame layout, leaf transitions, retirement workload or linked reservation changes."
 }
