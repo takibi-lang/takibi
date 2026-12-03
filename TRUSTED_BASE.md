@@ -998,10 +998,17 @@ window dereferences only an address proven inside the user window. The
 QEMU oops lane's `el1_read_user` mode is the negative control. Trusted: the
 three assembly leaves in `user_entry.S` (`scripts/buildcheck_kernel_asm_invariants.py`
 refuses a PAN write anywhere else and an SCTLR write that leaves SPAN set),
-their callers (`scripts/allowed_callers.tsv`), and the per-access extent,
-which stays a runtime check (`user_range_span_ok`). That a kernel raw
-dereference outside a window never names a user address is enforced by PAN
-in hardware, not proven: kernel addresses are not one interval on RPi5
+and their callers (`scripts/allowed_callers.tsv`).
+
+The range constructors use `user_range_span_ok` to check the requested
+address span and its page permissions at runtime. Scalar and bulk-copy
+accessors separately check their width or copy length against the admitted
+range. Write access resolves copy-on-write before opening the PAN window.
+These checks return ordinary fault results. For bulk copy-out, the
+source initialization requirement is checked at compile time. The raw
+destination view and the PAN assembly remain trusted boundaries.
+Hardware PAN prevents a raw kernel dereference outside a window from
+accessing EL0 pages. Kernel addresses are not one interval on RPi5
 (#1184).
 
 Tests and hardware integration checks provide evidence for these properties;
