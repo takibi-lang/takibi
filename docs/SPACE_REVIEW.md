@@ -870,3 +870,7 @@ The EL0 payload and the raw and packed ext2 images also match.
 Requiring EL0 frame operands during clone publication leaves both
 normal main objects and linked kernels byte-identical to 5a51efc81.
 The EL0 payload and raw and packed ext2 images match.
+
+Restricting the signal context readers to EL0 frame operands leaves both
+normal main objects and linked kernels byte-identical to 6af648f23.
+The raw and packed ext2 images also match.
