@@ -733,8 +733,11 @@ written no records, or returns the completed prefix. A store fault can
 leave part of the attempted record changed. Procfs PID enumeration and
 ext2 exclude that record from any returned prefix. The affinity fixture
 checks the fixed `takibi` entry's six padding bytes and the next byte
-after the returned extent when it fits in the buffer. The BusyBox `ls`
-and `ps` checks exercise enumeration without inspecting raw padding.
+after the returned extent when it fits in the buffer. The initial EL0
+fixture requests 32 bytes from ext2 `/etc` and checks the first 24-byte
+record's length, dot name and NUL, with three unchanged alignment bytes
+and an eight-byte unchanged suffix. The BusyBox `ls` and `ps` checks
+exercise enumeration without inspecting raw padding.
 
 The implemented `newfstatat` routes for procfs nodes and ext2
 directories, applet links and files each validate a 128-byte result, zero

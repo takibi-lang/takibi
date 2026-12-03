@@ -222,7 +222,13 @@ fn initial_user_payload() !{unsafe} {
     for byte: usize in 0..<32 { fail_if(src_loc(), dirents[byte] != 0xA5); }
     fail_if(src_loc(), svc5(62, etc_fd, 0, 1, 0, 0) != 0);
     let directory_bytes: usize = svc5(61, etc_fd, dirents_addr, 32, 0, 0);
-    fail_if(src_loc(), directory_bytes == 0 || directory_bytes > 32);
+    // The fixture starts with ".". A 32-byte request fits its aligned
+    // 24-byte record but cannot fit a second record.
+    fail_if(src_loc(), directory_bytes != 24);
+    fail_if(src_loc(), dirents[16] != 24 || dirents[17] != 0);
+    fail_if(src_loc(), dirents[19] != 0x2E || dirents[20] != 0);
+    // Keep the caller-owned alignment bytes and the unreturned suffix.
+    for byte: usize in 21..<32 { fail_if(src_loc(), dirents[byte] != 0xA5); }
     let directory_position: usize = svc5(62, etc_fd, 0, 1, 0, 0);
     fail_if(src_loc(), directory_position == 0 || directory_position >= 0x8000000000000000);
     fail_if(src_loc(), svc5(62, etc_fd, 0, 1, 0, 0) != directory_position);
