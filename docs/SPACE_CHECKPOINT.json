@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "84536541aa245e8b221e0dfc0b5e391ac7882f3a8ce147b48fa4e17f49bdaf20",
-  "workload": "Existing EL0 clone frame copy in both normal linked kernels.",
+  "source_sha256": "fc38868bcee560998a0295618599bdf3b258acf1e4d417c4860e79b4d8a3dd7a",
+  "workload": "Existing clone frame copy and single-leaf and bulk retirement in both normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Against 8fbe50ba6, both normal text totals grow 32 bytes. The copy reads 808 declared frame bytes and clears the 8-byte alignment tail with one zero store. Its frame, linked writable sizes, usable RAM starts and fixture media are unchanged.",
-  "next_trigger": "Repeat when frame layout, clone workload or linked stack reservations change, or at the next milestone."
+  "assessment": "Against 8fbe50ba6, text grows 128 bytes on each target. The leaf teardown frame shrinks 16 bytes and clone copy frame is unchanged. RPi5 BSS placement moves one page with unchanged writable symbol sizes. Fixture media and usable RAM starts are unchanged. Both maps pass.",
+  "next_trigger": "Recheck at the next milestone or when frame layout, leaf transitions, retirement workload or linked reservation changes."
 }

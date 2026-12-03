@@ -839,3 +839,26 @@ destination byte stores, then clears the alignment tail with one zero
 word store. Writable sections and symbol sizes, usable RAM starts,
 generated frame offsets, the EL0 payload, and both raw and packed ext2
 images are unchanged. Both memory maps pass.
+
+## Zero-only leaf teardown with the clone frame tail
+
+Compared with the measured clone-frame-tail build, the clear-only
+entry adds 96 executable bytes on each platform and adds 32 QEMU
+and 40 RPi5 unwind bytes. Against 8fbe50ba6 the two changes together
+add 128 executable bytes per target. The RPi5 read-only segment and
+BSS start each move up one page. The BSS section is one page
+smaller, with identical sized writable symbols and an unchanged
+usable RAM start. QEMU writable section sizes and usable RAM start
+are unchanged. The EL0 payload and raw and packed ext2 images
+are byte-identical. Both normal maps and the model correspondence
+check pass.
+
+The physical leaf teardown frame is 48 bytes on both targets,
+down from 64. Its callers retain their 64-byte and 240-byte frames.
+The clone frame copy retains its 16-byte frame. Teardown clears a
+nonzero entry before the same ASID-dependent maintenance, and adds
+no raw access sites or retained fields. The compiler records one
+additional initialization certificate for the 808-byte frame
+payload and none for the teardown entry. The combined QEMU compile
+uses 941432723 allocation words of its 946000000 limit. Cold
+initialization recheck takes 3.92 seconds on QEMU and 4.52 on RPi5.
