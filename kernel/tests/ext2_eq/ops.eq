@@ -42,6 +42,8 @@ write base/old/child retained
 rename base/old base/new
 rmdir base/new
 mkdir base/b/child
+mkdir base/b/subdir/child
+mkdir base/missing/subdir/child
 
 row otrunc match #1016
 mkdir otrunc

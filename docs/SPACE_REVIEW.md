@@ -737,3 +737,21 @@ images remain 6 MiB. Each compressed package grows from 3333738 to
 .rodata grows 32 bytes, with unchanged kernel text, unwind and writable
 section sizes. Both kernels retain their usable RAM starts and pass
 the memory-map check.
+
+## Ext2 mutation parent lookup
+
+The normal EL0 payload checks that mkdirat reports ENOTDIR when a
+regular file precedes the final parent component, and ENOENT when that
+component is missing. The ext2 equivalence rows also check both refused
+operations. The shared walker reads the same inode and directory blocks,
+with no new on-disk metadata or retained storage. The native driver
+produces a byte-identical backing image with or without the refusals.
+
+Against be44a9ad6, the initial EL0 payload grows by 96 text and 64
+read-only bytes. Its probe frame is still 176 bytes and the load
+segments cover the same pages. Both raw ext2 images remain 6 MiB and
+each compressed package grows from 3333767 to 3333924 bytes. The
+normal QEMU and RPi5 links grow by 428 and 532 bytes in the
+llvm-size text column, respectively. Data and BSS sizes and symbols
+are unchanged. The usable RAM starts remain 0x40230000 and 0x7e8000,
+respectively, and both memory-map checks pass.

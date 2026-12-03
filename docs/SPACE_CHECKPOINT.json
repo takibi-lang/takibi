@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "8c491e70e3f900ca88049e9b45acc36f1fcfeb80d1f1b664a7a7f3f0c7121804",
-  "workload": "Existing initial EL0 regular ext2 read at EOF, with a prefilled five-byte destination.",
+  "source_sha256": "65e2bfede4342d03300d5d241f50ea6db08f13a57d89436af1fe5a0517558d2d",
+  "workload": "Existing EL0 mkdirat and ext2 equivalence workloads with regular and missing intermediate components.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The EL0 payload adds 96 text bytes with the same frame and mapped pages. Each packed test image grows 29 bytes. The normal QEMU ELF is byte-identical and RPi5 read-only data grows 32 bytes. Raw image size and usable RAM starts stay the same.",
-  "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
+  "assessment": "The refused native operations leave the entire backing image unchanged. Initial EL0 adds 96 text and 64 read-only bytes without changing probe frame or load pages. Packed images grow 157 bytes. Linked kernel text totals grow 428 and 532 bytes on QEMU and RPi5 with unchanged writable sizes and usable RAM starts.",
+  "next_trigger": "Repeat when the lookup result changes the storage or allocation workload, when the linked image reservation changes, or at the next milestone."
 }

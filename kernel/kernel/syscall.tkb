@@ -2739,15 +2739,17 @@ fn kernel_syscall_parent_of(mount: Ext2Mount, dirfd: usize, absolute: bool, path
             return SyscallParentResult::Errno(LINUX_EINVAL);
         }
         let parent_path = path_name[0..<parent_end];
-        match ext2_lookup_path_from(mount, start_inode,
-                                    parent_path) {
-            Ext2LookupResult::Invalid => {
+        match ext2_lookup_path_detailed_from(mount, start_inode, parent_path) {
+            Ext2DetailedLookupResult::Invalid => {
                 return SyscallParentResult::Errno(LINUX_ENOENT);
             }
-            Ext2LookupResult::NotFound => {
+            Ext2DetailedLookupResult::NotFound => {
                 return SyscallParentResult::Errno(LINUX_ENOENT);
             }
-            Ext2LookupResult::Found(found) => { parent_inode = found; }
+            Ext2DetailedLookupResult::NotDirectory => {
+                return SyscallParentResult::Errno(LINUX_ENOTDIR);
+            }
+            Ext2DetailedLookupResult::Found(found) => { parent_inode = found; }
         }
     }
     if ((ext2_inode_mode(mount, parent_inode) & 0xF000) !=
