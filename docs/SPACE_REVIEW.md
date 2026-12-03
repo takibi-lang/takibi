@@ -715,3 +715,13 @@ occupies seven data blocks in each 6291456-byte ext2 image. Each packed
 image grows 21 bytes. The ordinary QEMU kernel ELF is byte-identical.
 RPi5 read-only data grows 16 bytes after alignment. Other loaded section
 sizes and both usable RAM starts are unchanged. Both memory maps pass.
+
+## Direct uname copyout
+
+The existing uname workload writes six 65-byte fields in the borrowed
+syscall scratch slot. In matched normal links against f39516f27, the
+direct copyout reduces QEMU .text by 16 bytes and RPi5 .text by 32 bytes.
+The uname frame drops from 96 to 80 bytes on both targets, and this path
+bypasses the 16-byte span adapter. The scratch reservation, all other
+loaded section sizes and the usable RAM starts are unchanged. The
+memory-map check passes for both links.

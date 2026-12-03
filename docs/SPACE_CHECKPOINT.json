@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "52f937dd84b1dbb6078141d01f80f0e1cf4c5c5647b72ad238a2dbd426b5ea96",
-  "workload": "Existing ext2 comparison repeats rename after successful replacement removed the source.",
+  "source_sha256": "ebfb57c21144dea04f05c264b85e4283ab23134c175308c4805498dccae14565",
+  "workload": "Existing uname copyout on both normal kernel links.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The test script still uses seven data blocks in each raw ext2 image. Each packed image grows 21 bytes and normal RPi5 read-only data grows 16 bytes. The normal QEMU ELF is byte-identical and usable RAM starts are unchanged.",
+  "assessment": "Text drops 16 bytes on QEMU and 32 on RPi5. The uname frame drops 16 bytes and this path skips the 16-byte span adapter. Scratch storage, other loaded section sizes and usable RAM starts are unchanged.",
   "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
 }
