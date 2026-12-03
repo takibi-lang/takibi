@@ -2,11 +2,11 @@
   "date": "2026-12-03",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "17c547650e09e871dc0936454ca69f9a920f26ba46363b453fb9a279b5c37165",
-  "workload": "Existing ext2 comparison with a mkdir refusal under a regular file.",
+  "source_sha256": "963615093a06dca8479274c1ca874f712d2860dd3afceb0444843a86edc24379",
+  "workload": "Existing ppoll descriptor field reads using the validated write range.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The comparison script retains seven ext2 blocks in each image. Each compressed package grows 31 bytes and normal RPi5 read-only data grows 32 bytes. Raw image sizes and usable RAM starts are unchanged.",
+  "assessment": "Both normal links reduce text by 32 bytes and unwind by 28 bytes. The conversion frame is removed, dispatch and load frames stay 192/48 bytes, and writable sizes and usable RAM starts are unchanged.",
   "next_trigger": "Repeat when the emitted kernel or fixture workload, compressed image reservation or linked layout changes, or at the next milestone."
 }

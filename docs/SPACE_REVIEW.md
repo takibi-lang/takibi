@@ -671,3 +671,13 @@ The normal QEMU kernel object and ELF and the initial EL0 payload ELF
 are byte-identical. Normal RPi5 read-only data grows by 32 bytes after
 alignment. Kernel text, writable data, BSS and stack section sizes and
 the usable RAM start are unchanged on both targets.
+
+## Scalar reads from the ppoll write range
+
+Against 13787efdb, removing the exported range conversion reduces
+normal text by 32 bytes and unwind data by 28 bytes on each target.
+The 16-byte conversion frame is gone. The dispatch and checked read
+frames stay at 192 and 48 bytes, respectively. Both field reads still
+use the range-checked 32-bit load with one PAN window per load.
+Read-only data, writable section sizes, BSS and usable RAM starts
+are unchanged. The existing ppoll workload is unchanged.
