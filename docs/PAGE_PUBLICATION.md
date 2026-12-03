@@ -6,6 +6,31 @@ pass their live `PageOwner` to this entry. The init clause names the
 owner's full 4096-byte view. The compiler checks the accessor body and
 uses that view as a specification term.
 
+## User payload entry coverage
+
+Both normal compiler call graphs agree on the two direct callers of
+`address_space_map_page`.
+
+| Caller | Fresh user payload paths |
+| --- | --- |
+| `address_space_map_page_ordinary` | Copying COW replacement, zero replacement, and six boot probe functions |
+| `process_image_install_page` | Streamed ELF segments, initial heap and stack, and an image-pair probe. Its ordinary wrapper also admits lazy stack growth and mmap page-in |
+
+The ordinary wrappers carry the same full-page precondition. Fork
+sharing, in-place COW, shared-marking and reprotection keep a frame
+already mapped. The boot COW probe also shares a retained frame. These
+descriptor paths rely on the existing frame and its reference rather
+than minting a fresh payload owner. L1/L2 root setup and the bootstrap
+identity and device tables are separate table construction paths. The
+lazily allocated user L3 table has its own initialization check below.
+
+The [resolved-caller policy](../scripts/allowed_callers.tsv) restricts
+calls into the user leaf writer, PTE updater, mapping-reference install
+and lazy user L3 install to their reviewed functions on both targets.
+The policy also checks function-value references and required edges.
+Its unit is a caller function. An extra descriptor-write occurrence
+inside an already admitted caller may leave that set unchanged.
+
 A fresh variant payload starts without initialization knowledge.
 Direct moves carry the allocation's knowledge to the destination
 binding. Consumption ends that record. A later allocation has to
@@ -36,7 +61,10 @@ releasing it, and acquiring another page also fails at the map call
 on both targets. Clearing the reacquired owner in its allocation
 branch makes the otherwise identical control compile. Shortening the
 managed COW copy to 4095 bytes also fails at the map call on both
-targets. The unchanged full-page copy compiles.
+targets. The unchanged full-page copy compiles. The maintained
+[owner-publication compiler controls](../test/test_takibi.ml) cover
+same-owner full and partial copies, distinct owners, release and
+reacquisition, and invalidation after opaque writes.
 
 Fork and in-place COW retain existing page contents. Fork retains
 the source mapping reference before sharing its physical page. The
@@ -58,9 +86,8 @@ The compiler follows the storage selected by the owner accessor.
 The allocator's unique frame authority, the correspondence between
 the frame view and the owner's physical address, the caller's
 permission bits, and the Arm descriptor write and TLB protocol are
-trusted here. The build's resolved caller policy confines the existing
-leaf writer, update and mapping-reference operations to reviewed
-functions.
+trusted here. The [scoped contract](MEMORY_SAFETY_CONTRACT.md)
+describes the retention and retirement of existing mappings.
 
 For an ordinary lazy user L3 allocation, `address_space_pte_write`
 clears the entire new table through its `PageOwner`. It then lends
