@@ -597,3 +597,21 @@ region obligation in each normal build and retains the original
 equation. Compared with the measured combined fixture build, both
 normal kernel objects and linked ELFs are byte-identical. The fixture
 inputs, memory layout and allocation workload are the same.
+
+## Ordinary ext2 directory record fixture
+
+Compared with the normal links at `4622f8db9`, the existing initial EL0
+payload uses the same 32-byte getdents64 buffer for the first ext2 record.
+Its text grows by 96 bytes and the initial function frame remains 7456
+bytes. The 4 KiB page coverage of each load segment is unchanged. Both
+normal ext2 images contain the matching payload ELF, which grows from
+60840 to 60936 bytes and retains 61 allocated filesystem blocks including
+its indirect block. Both raw images remain 6291456 bytes and their
+compressed packages grow from 3333427 to 3333443 bytes.
+
+The normal QEMU kernel object and ELF are byte-identical. RPi5 kernel
+read-only data grows by 16 bytes. Its executable section sizes are
+unchanged. The two changes in the relocatable executable sections pass
+the new compressed extent into the existing USB provisioning helpers.
+Writable section sizes, BSS and stack bounds, and the usable RAM starts
+are unchanged on both normal links.
