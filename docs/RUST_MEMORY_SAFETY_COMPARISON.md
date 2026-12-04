@@ -1,7 +1,7 @@
 # Scoped memory-safety comparison with Rust 1.91.0
 
 Rust controls reviewed on 2026-11-19 at Takibi `6a364041f`. The Takibi
-consumer evidence below includes published `341938f8b`. The fixed Rust
+consumer evidence includes public `12381c671`. The fixed Rust
 baseline is stable 1.91.0, compiler revision `f8297e351`. The comparison
 covers ordinary safe Rust with `core`, safe APIs whose implementations
 use unsafe operations, and the additional premises at raw kernel and
@@ -19,7 +19,7 @@ controls below. It includes no performance or hardware measurements.
 | Representation, alignment and provenance | Comparable for ordinary typed values with checked construction. Arbitrary raw conversions remain unresolved. [Rust raw slices][raw-slice] [Rust pointer contracts][pointers] | References and slices require valid storage. Integer addresses, FFI, raw physical memory and backend placement retain their own premises. |
 | Aliasing and write footprints | Takibi's checked direct-call separation and bounded concrete heap checks have narrower coverage than Rust's ordinary safe reference rules. [Rust borrow checker][borrowck] [Rust `Sync` and interior mutation][sync] | Stored and indirect aliases, integer addresses and raw hardware aliases are outside the compared Takibi evidence. |
 | Lifetime and reclamation | Comparable for the demonstrated direct helpers and indexed owner-derived views under their named premises. General Takibi reclamation coverage remains narrower than the ordinary Rust ownership comparison. [Rust borrow checker][borrowck] | Legacy Takibi `@` contracts, shared backing and raw views need specific evidence. Either language depends on the correctness of custom allocators and unsafe abstractions. |
-| Reuse and freshness | General verdict unresolved. Ordinary Rust borrowing constrains live references to the owner lifetime. Takibi ties supported initialized byte facts to the current ownership interval and requires all 4096 bytes at fresh user page publication. [Rust borrow checker][borrowck] | The COW copy blocks a conflicting local retirement while its existing old-PTE loan lives. The ordinary reaper also checks the order of its retirement phases for the same root snapshot. Neither check governs another CPU's walker. |
+| Reuse and freshness | General verdict unresolved. Ordinary Rust borrowing constrains live references to the owner lifetime. Takibi ties supported initialized byte facts to the current ownership interval and requires all 4096 bytes at fresh user page publication. [Rust borrow checker][borrowck] | The COW copy blocks a conflicting local retirement while its existing old-PTE loan lives. The clone parent walk is tied to its borrowed preemption span, and ordinary reap checks the phase order for the same root snapshot. Independent cross-CPU exclusion relies on the bounded model and reviewed runtime correspondence. |
 | Concurrency and preemption | Takibi's guard identities and selected bounded code/model ties have narrower coverage than ordinary safe Rust thread sharing and transfer under sound abstractions. [Rust `Sync`][sync] | Interrupt and preemption transitions, raw kernel scheduling, publication and reclamation require independent evidence. |
 | Devices and visibility | Integrated device behavior remains unresolved on both sides. Takibi checks selected ownership and completion lengths, including modern virtio block completion. Rust volatile operations supply no thread synchronization. [Rust pointer contracts][pointers] | Physical completion, DMA and cache ordering, walker visibility and cross-core instruction first use are separate from initialized CPU-visible storage. |
 | Independent checking | Takibi has an independent check for selected extracted arithmetic and finite obligations beyond the ordinary rustc comparison. | This evidence depends on correct extraction and cannot validate an arbitrary supplied premise. Optional Rust model checking and interpretation tools are outside this baseline. |
@@ -29,27 +29,34 @@ consumer coverage and premises. [User page publication](PAGE_PUBLICATION.md)
 distinguishes fresh destination initialization from retained mappings and
 physical visibility. The [trusted base](../TRUSTED_BASE.md) and [model
 correspondence](../kernel/models/README.md) state the compiler and bounded
-protocol evidence limits. Buffered, freshly received and retained DMA
-TCP reads use a checked initialized interval before user copyout.
-The interval is stored with its packet owner in the queue. Incoming
-DMA completion, cache visibility and physical buffer identity remain
-separate premises.
+protocol evidence limits. The pooled TCP path bounds the copy by the
+initialized prefix carried with its packet owner. Retained DMA TCP
+reads bound the copy by the driver's completed-buffer view and rely on
+that view for source initializedness. Device completion, cache
+visibility and physical buffer identity are premises of that view.
 
 For ordinary reaping, Takibi's process-indexed linear phases carry a
 checked root and backing snapshot through table retirement. Backing
 release uses that same root, and ordinary record removal requires the
-completion value produced after both helpers. The existing missing,
-invalid or non-live root recovery path issues no completion value. This
-checks the order of the reaper's own operations under exclusive reaping,
-a checked live handle and the transferred-page ownership contract.
-Physical reclamation depends on the helper bodies.
+completion value produced after both helpers. Image accounting borrows
+the owner of the retired generation. Both reap outcomes derive the slot
+and handle for FD and image record release from their process owner.
+Recovery borrows a Reapable reservation of the same generation and
+uses its existing cleanup path. The checked local sequence relies on
+exclusive reaping, the correspondence of stored handles to their
+records and the transferred-page ownership contract. Physical
+reclamation depends on the helper bodies.
 
-The bounded `CloneParentWalk.WalkRootLive` check relates the cloning
-parent's software walk to ordinary reaping for one parent root
-incarnation, three process roles and two CPUs. The checked invariant
-relies on the reviewed action correspondence. Physical frame identity,
-exclusion of other peer software walks, remote TTBR0 use, last-pin
-ownership and hardware table-walk completion remain separate premises.
+The ordinary clone parent walk borrows its actual preemption span. The
+compiler accepts closing an unrelated span with the same type index
+and rejects closing the borrowed span before the walk ends. The
+bounded `CloneParentWalk.WalkRootLive` check relates that walk to
+ordinary reaping for one parent root incarnation, three process roles
+and two CPUs. The invariant relies on the reviewed action
+correspondence. The private walk mint's root/index correspondence,
+physical frame identity, exclusion of other peer software walks,
+remote TTBR0 use, last-pin ownership and hardware table-walk
+completion remain separate premises.
 
 ## Small compiler controls
 
