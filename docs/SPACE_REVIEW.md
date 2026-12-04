@@ -992,3 +992,13 @@ of one more call, with the same BSS end and first usable RAM address.
 The measured candidate retains the boot-verified inline entrance.
 Remeasure pool occupancy, lock hold times and linked reservation when
 the branch index, exec reservation, or retirement batch changes.
+
+The QEMU compile allocates 966,370,981 OCaml words against 944,297,610
+at the baseline. The minimal sparse-pool overlay already allocates
+956,565,361 words before connecting exec or retirement. Matched
+phase counters show an additional 16,930,858 words during type
+checking and 5,084,700 across parsing, lowering, policy checks and
+code generation. The candidate call graph adds 104 generated region
+functions and 25 address-space functions. The noinline experiment
+saves only 4,462 compiler words. The compile ceiling restores the
+existing approximately 25 percent headroom at 1,208,000,000 words.

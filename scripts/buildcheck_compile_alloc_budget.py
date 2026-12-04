@@ -47,8 +47,13 @@ from pass_line import report_pass
 # the ceiling; no new quadratic scan was found in the small new traversal.
 # Restore the existing policy's approximately 25 percent headroom. The final
 # source-bound compile measurement is recorded with the space review.
+# The sparse user L3 owner pool adds one RegionPool specialization and its
+# reservation and retirement paths. QEMU measures 966,370,981 words against
+# 944,297,610 at c6dfb02bd. Matched phase counters locate most of the increase
+# in type checking. The noinline trial saves only 4,462 words. Restore the
+# existing policy's approximately 25 percent headroom.
 BUDGET_WORDS = {
-    "qemu": 946_000_000,
+    "qemu": 1_208_000_000,
 }
 
 
