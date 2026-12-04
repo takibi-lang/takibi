@@ -2,12 +2,11 @@
   "date": "2026-12-04",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "bb68491ab6243ff1d71f921e7f17dad30be8d0ef1b47fd8b73ed8e70af39b707",
-  "workload": "Compare reap image record release and mmap bitmap return in both normal links against 9fcfbebfc.",
+  "source_sha256": "8c91e95300f2fae827c5e5416c53dfef76fa6f39cb679602254f067b93fdcf85",
+  "workload": "Compare the dedicated selected EL0 stack-adoption entry and generated hook in both normal links against 997e194bf.",
   "evidence": [
-    "docs/SPACE_REVIEW.md",
-    "docs/PUBLISH_COPY_STORAGE_REVIEW.md"
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both linked section sizes and usable RAM starts stay unchanged. The adapter remains 92 bytes with a 48-byte frame. Slot projection adds a 16-byte call frame below the later image release paths. Fixture media are byte-identical.",
-  "next_trigger": "Recheck when retirement, continuation placement, crash snapshot storage or linked reservation changes, and at the next completed milestone."
+  "assessment": "QEMU and RPi5 text grow by 692 and 676 bytes, respectively, and both gain 112 unwind bytes. The new return-target call frame is 32 bytes. Data sizes, BSS placement, usable RAM starts, EL0 payload and ext2 fixtures are unchanged.",
+  "next_trigger": "Recheck when selected fatal delivery adds a live continuation or changes linked stack depth, and at the next completed milestone."
 }
