@@ -449,9 +449,17 @@ struct no_copy SecondaryBootstrapHandoff {
     private asid: usize;
 }
 
+struct BootRootBacking {
+    private live: bool;
+    private l1_physical: usize;
+    private l2_physical: usize;
+    private asid: usize;
+    private asid_generation: usize;
+}
+
 struct no_copy BootRootStorage {
     private secondary: SecondaryBootstrapHandoff;
-    private backing: AddressSpaceBacking;
+    private backing: BootRootBacking;
 }
 
 // Both projections retain the permanent root's existing static storage
@@ -1140,6 +1148,9 @@ struct AddressSpaceL3Record {
 
 private let mut address_space_l3_pool: RegionPool(AddressSpaceL3Record);
 
+// Root 0's runtime user-table index is distinct from its boot publication.
+private let mut address_space_l3_root0_head: LockedCell(ProcessPoolHandleWords);
+
 linear struct AddressSpaceL3ExecSlots[process: usize] {
     private head_address: usize;
     private head_generation: usize;
@@ -1355,9 +1366,10 @@ private fn address_space_l3_slot_for_publication(
 // The current/constructing/reaping owner serializes each root's list.
 private fn address_space_l3_head(root: AddressSpaceRoot) -> ProcessPoolHandleWords {
     if (root.slot == 0) {
-        let mut words: ProcessPoolHandleWords = {
-            address_space_backing_root0.backing.l3_head_address,
-            address_space_backing_root0.backing.l3_head_generation };
+        let guard = locked_cell_take(&address_space_l3_root0_head);
+        let mut words: ProcessPoolHandleWords =
+            locked_cell_load(guard, &address_space_l3_root0_head);
+        locked_cell_give(&address_space_l3_root0_head, guard);
         return words;
     }
     let RegionPinned(AddressSpaceBacking)::Pinned(pin) =
@@ -1377,8 +1389,9 @@ private fn address_space_l3_head(root: AddressSpaceRoot) -> ProcessPoolHandleWor
 
 private fn address_space_l3_set_head(root: AddressSpaceRoot, words: ProcessPoolHandleWords) {
     if (root.slot == 0) {
-        address_space_backing_root0.backing.l3_head_address = words.address;
-        address_space_backing_root0.backing.l3_head_generation = words.generation;
+        let guard = locked_cell_take(&address_space_l3_root0_head);
+        locked_cell_store(guard, &address_space_l3_root0_head, words);
+        locked_cell_give(&address_space_l3_root0_head, guard);
         return;
     }
     let RegionPinned(AddressSpaceBacking)::Pinned(pin) =

@@ -117,9 +117,10 @@ through its `PageOwner`, then lends that same owner to
 `mmu_user_l3_install`. The helper requires full initialization and
 publishes the L2 descriptor before returning through DSB ISHST.
 The caller puts the owner in the guarded record. The root's list holds
-one live record per populated branch, ordered by branch. Updating an
-existing L3 leaf uses the existing lookup and does not enter the owner
-pool.
+one live record per populated branch, ordered by branch. The permanent
+boot root keeps its mutable list head in a separate locked cell. This
+cell is accessed outside the sparse pool guard. Updating an existing
+L3 leaf uses the existing lookup and does not enter the owner pool.
 
 The sparse record names the backing handle's address and generation,
 or the permanent zero-pair boot backing, and the L2 branch. The bulk

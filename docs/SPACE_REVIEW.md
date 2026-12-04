@@ -1002,3 +1002,14 @@ code generation. The candidate call graph adds 104 generated region
 functions and 25 address-space functions. The noinline experiment
 saves only 4,462 compiler words. The compile ceiling restores the
 existing approximately 25 percent headroom at 1,208,000,000 words.
+
+The root-zero list head now lives in a separate 24-byte locked cell.
+The boot-published BSS symbol restores the original 56-byte layout,
+including its first 16 bytes for the secondary handoff. Compared with
+the previously measured sparse-owner implementation, both normal
+links add 304 bytes to the llvm-size text total and eight to the
+data total. Both BSS totals and first usable RAM addresses stay
+fixed. The revised QEMU compile allocates 966,633,949 words within
+the existing refreshed ceiling. The previous QEMU boot exercised the
+same allocation and retirement workload. The split's verification
+uses the linked boot layout and both normal global-protection tables.

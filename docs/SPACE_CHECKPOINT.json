@@ -1,14 +1,14 @@
 {
   "date": "2026-12-04",
-  "event": "milestone",
+  "event": "incremental",
   "decision": "measured",
-  "source_sha256": "92d5217c618463371e241b1e6268bb5a416fe71c06c953d0f91bcc46f7d32e72",
-  "workload": "Normal QEMU and RPi5 links against c6dfb02bd and the bounded QEMU boot, including two temporary roots, 18 live user L3 records across the fixture, one full retirement batch and its tail, exec reservation and final cleanup.",
+  "source_sha256": "23a6221fcb615a221c2cb05654069a8dfc186f7fb34a3945458f61453c60f6c5",
+  "workload": "Compare the root-zero boot storage split in both normal links against 54fe6bd25 and retain the prior bounded QEMU L3 allocation and retirement workload.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "docs/PAGE_PUBLICATION.md",
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "Sparse records use 96 bytes plus the pool stamp and fit 38 to one page. Root backing adds 16 bytes. The normal QEMU bulk retirement frame rises from 240 to 416 bytes. Aggregate linked text grows 9120 bytes on QEMU and 9384 on RPi5. Existing stack alignment adds eight fixed QEMU pages; RPi5 usable RAM start is unchanged. The QEMU fixture returns allocator and metadata counts to their previous values.",
+  "assessment": "BootRootStorage restores its 56-byte layout, including unchanged 16-byte secondary publication. The runtime list head uses a distinct 24-byte locked cell. Aggregate linked text grows 304 bytes and data grows eight on each target. BSS totals and usable RAM start are unchanged. Both normal global-protection gates and linked boot layout checks pass.",
   "next_trigger": "Remeasure pool occupancy, lock hold times and linked pool reservation when the root branch index, exec reservation or retirement batch changes."
 }
