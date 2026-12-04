@@ -4934,8 +4934,7 @@ fn scheduled_process_reap_teardown(
             return guard;
         }
         OrdinaryRootTeardown::Legacy(recovery) => {
-            process_image_exec_teardown(scheduled_process_address_space_root_owned(owner),
-                scheduled_process_image_record_handle_owned(owner));
+            process_image_reap_legacy_teardown(owner, recovery);
             scheduled_process_reap_release_image_record(owner);
             address_space_finish_legacy_reap(owner, recovery);
             scheduled_process_reap_measure_stack(owner);

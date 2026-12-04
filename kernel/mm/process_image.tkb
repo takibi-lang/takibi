@@ -1801,12 +1801,20 @@ fn process_image_exec_reap_evidence() -> (usize, usize, usize) {
 //
 // Reap accounts the image after table retirement and before releasing
 // the image record. Exec still clears the mappings of its current root.
-fn process_image_exec_teardown(target: AddressSpaceRoot,
-                               words: ProcessPoolHandleWords) !{unsafe} {
+private fn process_image_exec_teardown(target: AddressSpaceRoot,
+                                       words: ProcessPoolHandleWords) !{unsafe} {
     if (process_image_teardown_take(target, words)) {
         address_space_release_user_mappings(target);
         process_image_teardown_finish(target, words);
     }
+}
+
+// Recovery still clears mappings when the old root remains usable.
+inline fn process_image_reap_legacy_teardown(
+        owner: borrow ScheduledProcessOwner[process],
+        recovery: borrow ScheduledProcessState[process, ProcessState::Reapable]) !{unsafe} {
+    process_image_exec_teardown(scheduled_process_address_space_root_owned(owner),
+        scheduled_process_image_record_handle_owned(owner));
 }
 
 fn process_image_reap_teardown(retired: borrow OrdinaryRootTablesGone[process],

@@ -345,6 +345,22 @@ private fn fd_context_owner_control(key: usize, words: ProcessPoolHandleWords) !
 """, False, "'unified_fd_context_release_words' is a private function"),
     ])
 
+    for recovery_index, accepts in [('process', True), ('other', False)]:
+        cases.append((f'reap image recovery with {recovery_index} reservation', f"""
+private fn reap_image_recovery_control(
+        owner: borrow ScheduledProcessOwner[process],
+        recovery: borrow ScheduledProcessState[{recovery_index}, ProcessState::Reapable])
+        !{{unsafe}} {{
+    process_image_reap_legacy_teardown(owner, recovery);
+}}
+""", accepts, 'static value mismatch'))
+    cases.append(('image teardown rejects a foreign root and handle', """
+private fn reap_image_root_control(
+        root: AddressSpaceRoot, words: ProcessPoolHandleWords) !{unsafe} {
+    process_image_exec_teardown(root, words);
+}
+""", False, "'process_image_exec_teardown' is a private function"))
+
     image = Path('kernel/mm/process_image.tkb')
     image_source = (repo / image).read_text(encoding='ascii')
     walk = """    let result = process_image_clone_vm_begin(walk, destination);

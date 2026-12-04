@@ -598,7 +598,11 @@ still relies on the reviewed record-to-image association.
 Backing release uses the root from the retirement phase. Ordinary record removal
 requires a completion value produced after these helper calls. An
 invalid, missing or non-live root follows the existing recovery path
-without issuing that value. The phase sequence relies on exclusive
+without issuing that value. Recovery derives its root and image handle
+from the same owner after borrowing the matching Reapable reservation.
+Exec derives its image handle from the chosen current root's slot. The
+shared teardown helper is private to those paths.
+The phase sequence relies on exclusive
 reaping, the checked live handle, and the existing transferred-page
 ownership contract. The helpers return void, so physical reclamation
 relies on their implementations. Remote TTBR0 use, last-pin ownership,
