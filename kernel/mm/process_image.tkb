@@ -1810,7 +1810,8 @@ fn process_image_exec_teardown(target: AddressSpaceRoot,
 }
 
 fn process_image_reap_teardown(retired: borrow OrdinaryRootTablesGone[process],
-                               words: ProcessPoolHandleWords) !{unsafe} {
+                               owner: borrow ScheduledProcessOwner[process]) !{unsafe} {
+    let mut words: ProcessPoolHandleWords = scheduled_process_image_record_handle_owned(owner);
     let mut target: AddressSpaceRoot = address_space_retired_root_for_image(retired);
     if (process_image_teardown_take(target, words)) {
         process_image_teardown_finish(target, words);

@@ -592,7 +592,10 @@ and retirement remain separate premises.
 
 On the ordinary reap path, the process-indexed linear phases carry the
 checked root and backing snapshot through the table-retirement helper.
-Backing release uses the root from that phase. Ordinary record removal
+Image accounting borrows the retired root and the same process owner.
+It reads the image handle from that owner's record, whose stored handle
+still relies on the reviewed record-to-image association.
+Backing release uses the root from the retirement phase. Ordinary record removal
 requires a completion value produced after these helper calls. An
 invalid, missing or non-live root follows the existing recovery path
 without issuing that value. The phase sequence relies on exclusive

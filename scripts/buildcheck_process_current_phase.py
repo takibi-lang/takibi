@@ -323,6 +323,15 @@ private fn task_start_span_expiry_control(span: sink PreemptOff[1]) -> usize {{
     {body}
 }}
 """, accept, "value 'cpu' is derived from linear value 'span'"))
+    for owner_index, accepts in [('process', True), ('other', False)]:
+        cases.append((f'reap image with {owner_index} owner', f"""
+private fn reap_image_owner_control(
+        retired: borrow OrdinaryRootTablesGone[process],
+        owner: borrow ScheduledProcessOwner[{owner_index}]) !{{unsafe}} {{
+    process_image_reap_teardown(retired, owner);
+}}
+""", accepts, 'static value mismatch'))
+
     image = Path('kernel/mm/process_image.tkb')
     image_source = (repo / image).read_text(encoding='ascii')
     walk = """    let result = process_image_clone_vm_begin(walk, destination);

@@ -4926,7 +4926,7 @@ fn scheduled_process_reap_teardown(
         scheduled_process_fd_context_handle_owned(owner));
     match address_space_release_reapable_root(owner, reaping) {
         OrdinaryRootTeardown::TablesGone(retired) => {
-            process_image_reap_teardown(retired, scheduled_process_image_record_handle_owned(owner));
+            process_image_reap_teardown(retired, owner);
             scheduled_process_reap_release_image_record(owner);
             let complete = address_space_finish_reapable_root(owner, retired);
             scheduled_process_reap_measure_stack(owner);
