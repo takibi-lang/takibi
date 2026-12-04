@@ -582,6 +582,14 @@ the selected restore as a wait boundary for all five scratch-slot pools.
 The linked gate checks that the compiler-recorded declaration supplies
 the actual hook and that the selected restore is its sole linked caller.
 
+Before committing a syscall-return switch, the scheduler checks that a
+selected EL0 frame is aligned and starts at the canonical top-of-stack
+frame slot. The normal 16 KiB usable stack, 16-byte top reserve, and
+816-byte saved frame leave 15,552 bytes below that slot. Refusal uses the
+same reservation cancellation as ordinary resume refusal, before changing
+the outgoing saved frame or publishing the incoming task. Generic
+scheduler callers retain their existing admission.
+
 Signal exit at this entry uses the nonwaiting teardown path. The ordinary
 plain close path reserves its own aligned continuation slot before
 detaching an FD. The transport wait path currently uses the ordinary

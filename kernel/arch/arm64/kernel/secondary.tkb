@@ -383,7 +383,7 @@ fn kernel_tick(frame: sink FrameRef[process, level])
             kernel_process_tick_charge(false);
             // GitHub issue #638 stage 8: the IRQ-return consult.
             if (kernel_process_el1_preempt_consult(kernel_frame)) {
-                match kernel_process_schedule(kernel_frame) {
+                match kernel_process_schedule(kernel_frame, FrameScheduleAdmission::Generic) {
                     FrameSwitch::Stay => {}
                     FrameSwitch::Switch(switched) => {
                         let (next, span) = switched;

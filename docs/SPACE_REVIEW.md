@@ -943,3 +943,11 @@ The selected adoption hook and its signal delivery helper each use
 32 bytes. These are individual frame sizes. Read-only and writable
 data sizes, BSS placement, usable RAM starts, the EL0 payload and
 both raw and packed ext2 fixtures are unchanged.
+
+Checking the canonical selected EL0 frame before scheduler commit adds
+240 QEMU text bytes and 224 RPi5 text bytes relative to 05c602a5b,
+and 36 unwind bytes on each target. The scheduler selection frame grows
+from 128 to 144 bytes. The reservation body retains its 192-byte frame.
+The selected-only headroom helper uses 48 bytes. Read-only and writable
+section sizes, BSS placement, usable RAM starts, the EL0 payload and
+both raw and packed ext2 fixtures are unchanged.

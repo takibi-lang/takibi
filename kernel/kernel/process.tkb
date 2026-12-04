@@ -7879,9 +7879,12 @@ must_use variant FrameSwitch {
     Ordinary(exists next: usize. (ProcessOrdinaryTarget[next], PreemptOff[0]));
 }
 
+enum FrameScheduleAdmission { Generic; SelectedEl0; }
+
 // The reserved-successor and switch-tail spans of #1323: open before the
 // reservation, and on Switch handed to the caller for its resume.
-fn kernel_process_schedule(current: borrow FrameRef[process, level]) -> FrameSwitch {
+fn kernel_process_schedule(current: borrow FrameRef[process, level],
+        admission: FrameScheduleAdmission) -> FrameSwitch {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return FrameSwitch::Stay;
@@ -7911,7 +7914,7 @@ fn kernel_process_schedule(current: borrow FrameRef[process, level]) -> FrameSwi
                             cpu, scheduled_process_record_owned(owner).pid);
                         process_run_unlock(guard);
                         let decision: FrameSwitch = kernel_process_schedule_reserved(
-                            from, owner, running, current, span);
+                            from, owner, running, current, span, admission);
                         kernel_process_claim_end(cpu, claim);
                         return decision;
                     }
@@ -8254,7 +8257,8 @@ private fn kernel_process_schedule_reserved(
         owner: sink ScheduledProcessOwner[process],
         running: sink ScheduledProcessState[process, ProcessState::Running],
         current: borrow FrameRef[from_process, level],
-        span: sink PreemptOff[0]) -> FrameSwitch !{changes_witness_ProcessCurrent} {
+        span: sink PreemptOff[0],
+        admission: FrameScheduleAdmission) -> FrameSwitch !{changes_witness_ProcessCurrent} {
     preempt_off (execution_cpu) {
         match process_image_prepare_activation(owner, running) {
             AddressSpaceActivationPrepareResult::Invalid => {
@@ -8279,7 +8283,7 @@ private fn kernel_process_schedule_reserved(
                         if (asid_rollover_stopped(stopped)) {}
                         machine_stop_release(stopped, &kernel_world_stop);
                         return kernel_process_schedule_reserved(
-                            from, owner, running, current, span);
+                            from, owner, running, current, span, admission);
                     }
                 }
             }
@@ -8306,7 +8310,7 @@ private fn kernel_process_schedule_reserved(
                     return FrameSwitch::Stay;
                 }
                 let admitted: ProcessResumePrepared[process] =
-                        match process_resume_admit(guard, owner, running) {
+                        match process_resume_admit_scheduled(guard, owner, running, admission) {
                     ProcessResumeAdmission::Refused => {
                         process_image_cancel_activation(prepared);
                         let ready = scheduled_process_yield(owner, running);
@@ -9402,7 +9406,7 @@ fn kernel_process_timer_schedule(current: sink FrameRef[process, ExceptionLevel:
         let has_relative: bool = kernel_process_current_has_relative(current_authority);
         process_current_end(current_authority);
         if (has_relative) {
-            match kernel_process_schedule(current) {
+            match kernel_process_schedule(current, FrameScheduleAdmission::Generic) {
                 FrameSwitch::Stay => {}
                 FrameSwitch::Switch(switched) => {
                     let (next, span) = switched;
@@ -9607,8 +9611,8 @@ fn kernel_process_el1_preempt_scenario(target: usize) -> usize !{unsafe} {
     return 1;
 }
 
-fn kernel_process_syscall_return_schedule(current: borrow FrameRef[process, level])
-        -> FrameSwitch {
+private fn kernel_process_syscall_return_schedule(current: borrow FrameRef[process, level],
+        admission: FrameScheduleAdmission) -> FrameSwitch {
     preempt_off (execution_cpu) {
         if (execution_state[execution_cpu].scheduler_enabled == false) {
             return FrameSwitch::Stay;
@@ -9625,7 +9629,7 @@ fn kernel_process_syscall_return_schedule(current: borrow FrameRef[process, leve
         if (has_relative == false) {
             return FrameSwitch::Stay;
         }
-        match kernel_process_schedule(current) {
+        match kernel_process_schedule(current, admission) {
             FrameSwitch::Stay => { return FrameSwitch::Stay; }
             FrameSwitch::Switch(switched) => {
                 process_test_evidence_record_deferred_switch();
@@ -9821,7 +9825,7 @@ private fn syscall_return_selected_el0(frame: sink FrameRef[process, ExceptionLe
 
 fn kernel_process_syscall_return_target(current: borrow FrameRef[process, ExceptionLevel::El0])
         -> SyscallReturnTarget {
-    match kernel_process_syscall_return_schedule(current) {
+    match kernel_process_syscall_return_schedule(current, FrameScheduleAdmission::SelectedEl0) {
         FrameSwitch::Stay => { return SyscallReturnTarget::Stay; }
         FrameSwitch::Switch(switched) => {
             let (next, span) = switched;
@@ -12550,7 +12554,7 @@ private fn kernel_process_probe_tick_address(sp: usize) -> usize
 // otherwise sit in the probe's frame.
 private noinline fn kernel_process_probe_deferred_address(
         frame: borrow FrameRef[process, level]) -> usize {
-    match kernel_process_syscall_return_schedule(frame) {
+    match kernel_process_syscall_return_schedule(frame, FrameScheduleAdmission::Generic) {
         FrameSwitch::Stay => { return frame_ref_address(frame); }
         FrameSwitch::Switch(switched) => {
             let (resumed, span) = switched;
@@ -15727,6 +15731,48 @@ private fn process_resume_admit(
     }
     let mut permit: ProcessOrdinaryPermit[process] = { saved };
     return ProcessResumeAdmission::Ordinary(permit);
+}
+
+// The selected EL0 hook uses stack space below its saved frame. Check
+// that geometry while the scheduler still owns the outgoing stack and can
+// cancel the reservation. Generic and ordinary continuations keep their
+// existing admission. An EL1 frame can legitimately sit below the top slot.
+private inline fn process_resume_admit_scheduled(
+        guard: borrow ProcessRunGuard[lock],
+        owner: borrow ScheduledProcessOwner[process],
+        running: borrow ScheduledProcessState[process, ProcessState::Running],
+        admission: FrameScheduleAdmission) -> ProcessResumeAdmission[process] {
+    if (admission == FrameScheduleAdmission::Generic) {
+        return process_resume_admit(guard, owner, running);
+    }
+    match process_resume_admit(guard, owner, running) {
+        ProcessResumeAdmission::Ordinary(permit) => {
+            return ProcessResumeAdmission::Ordinary(permit);
+        }
+        ProcessResumeAdmission::Refused => { return ProcessResumeAdmission::Refused; }
+        ProcessResumeAdmission::Legacy => {}
+    }
+    if (process_selected_frame_headroom(owner) == false) {
+        return ProcessResumeAdmission::Refused;
+    }
+    return ProcessResumeAdmission::Legacy;
+}
+
+private fn process_selected_frame_headroom(
+        owner: borrow ScheduledProcessOwner[process]) -> bool {
+    let frame_sp: usize = scheduled_process_record_owned(owner).saved_sp;
+    let bottom: usize = kernel_stack_bottom(process_slot_of(owner.pool_index));
+    let top_frame_offset: usize =
+        KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE;
+    if (bottom == 0 || frame_sp < bottom || frame_sp % 16 != 0 ||
+        frame_sp - bottom > top_frame_offset) {
+        return false;
+    }
+    if (frame_sp - bottom == top_frame_offset) { return true; }
+    match scheduled_process_saved_frame(owner) {
+        LeveledFrame::El0(_) => { return false; }
+        LeveledFrame::El1(_) => { return true; }
+    }
 }
 
 must_use variant ProcessResumePrepared[process: usize] {
