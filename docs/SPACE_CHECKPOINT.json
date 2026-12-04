@@ -2,12 +2,12 @@
   "date": "2026-12-04",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "714b56583feec10ee541a05eaae9461f70d41bd319831974b84cd7d27cb16cd7",
-  "workload": "Compare image recovery and current exec in both normal links against be498d045.",
+  "source_sha256": "bb68491ab6243ff1d71f921e7f17dad30be8d0ef1b47fd8b73ed8e70af39b707",
+  "workload": "Compare reap image record release and mmap bitmap return in both normal links against 9fcfbebfc.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "docs/PUBLISH_COPY_STORAGE_REVIEW.md"
   ],
-  "assessment": "Both normal ELFs, the EL0 payload and both ext2 fixtures remain byte-identical. A 108-byte inline adapter copy in each relocatable object is discarded by the final link.",
+  "assessment": "Both linked section sizes and usable RAM starts stay unchanged. The adapter remains 92 bytes with a 48-byte frame. Slot projection adds a 16-byte call frame below the later image release paths. Fixture media are byte-identical.",
   "next_trigger": "Recheck when retirement, continuation placement, crash snapshot storage or linked reservation changes, and at the next completed milestone."
 }

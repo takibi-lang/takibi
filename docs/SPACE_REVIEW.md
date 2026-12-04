@@ -927,3 +927,10 @@ both ext2 fixtures byte-identical to be498d045. Each relocatable
 object emits a 108-byte copy of the inline adapter, discarded by
 the final link. The object files grow by 688 bytes on QEMU and
 560 bytes on RPi5, including object metadata.
+
+Deriving reap image record release from the process owner preserves
+both linked section sizes and usable RAM starts relative to 9fcfbebfc.
+The moved adapter remains 92 bytes of code with a 48-byte frame. Its
+slot projection adds one 16-byte call frame under the existing
+adapter, below the later image release path. The reaper and raw release
+frames, EL0 payload and raw and packed ext2 fixtures are unchanged.
