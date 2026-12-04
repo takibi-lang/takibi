@@ -6019,6 +6019,43 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
       let record_of_ptr ?(wrap = `RefMut) arg what =
         record_of_ty (infer_record_arg arg wrap) arg what
       in
+      let check_copy_records src dst =
+        let src_name = record_of_ptr ~wrap:`Ref src "a source" in
+        let dst_name = record_of_ptr dst "a destination" in
+        if src_name <> dst_name then
+          raise (TypeError (e.loc, Printf.sprintf
+            "publish_copy copies '%s' into '%s': the operands must have the same record type" src_name dst_name));
+        src_name
+      in
+      (* Deliberately require separate by-value storage roots. Following a
+         pointer, a slice, or a returned place could hide overlap and would
+         require a different alias proof. *)
+      let rec copy_storage_root (place : Ast.expr) =
+        let not_owned () =
+          raise (TypeError (place.loc,
+            "staged publish_copy requires direct addresses with separate storage roots"))
+        in
+        match place.desc with
+        | Var name ->
+            (match repr (lookup place.loc name tyenv) with
+             | TStruct _ | TArray _ -> name
+             | _ -> not_owned ())
+        | FieldGet (base, _) ->
+            (match repr (infer_expr senv eenv tyenv fenv base) with
+             | TStruct _ -> copy_storage_root base
+             | _ -> not_owned ())
+        | Index (base, _) ->
+            (match repr (place_undecayed_type senv eenv tyenv fenv base) with
+             | TArray _ -> copy_storage_root base
+             | _ -> not_owned ())
+        | _ -> not_owned ()
+      in
+      let copy_root (arg : Ast.expr) =
+        match arg.desc with
+        | AddrOf place -> copy_storage_root place
+        | _ -> raise (TypeError (arg.loc,
+            "staged publish_copy requires direct addresses with separate storage roots"))
+      in
       let token_record arg =
         let t = infer_expr senv eenv tyenv fenv arg in
         match strip_singleton (repr t) with
@@ -6073,18 +6110,22 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
           nonzero, so ignoring the result reads whatever `out` already held
           rather than half a record. *)
        | "publish_copy", [src; dst] ->
-           let src_name = record_of_ptr ~wrap:`Ref src "a source" in
-           let dst_name = record_of_ptr dst "a destination" in
-           if src_name <> dst_name then
-             raise (TypeError (e.loc, Printf.sprintf
-               "publish_copy copies '%s' into '%s': the source and \
-                destination are the same record type, because the copy is \
-                the record's own layout" src_name dst_name));
+           ignore (check_copy_records src dst);
+           TUsize
+       | "publish_copy", [src; dst; scratch] ->
+           let src_name = check_copy_records src dst in
+           let scratch_name = record_of_ptr scratch "scratch storage" in
+           if src_name <> scratch_name then
+             raise (TypeError (scratch.loc,
+               "publish_copy scratch must have the source publication record type"));
+           let roots = List.map copy_root [src; dst; scratch] in
+           if List.length (List.sort_uniq String.compare roots) <> 3 then
+             raise (TypeError (e.loc,
+               "staged publish_copy requires direct addresses with separate storage roots"));
            TUsize
        | "publish_copy", _ ->
            raise (TypeError (e.loc,
-             "publish_copy expects two arguments: \
-              publish_copy(&source, &destination)"))
+             "publish_copy expects a source and destination, with optional scratch storage"))
        | _, _ -> assert false)
 
   | Call ("dma_cpu_slice" as operation,

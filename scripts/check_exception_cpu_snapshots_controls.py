@@ -53,6 +53,17 @@ def main():
     ])
     cases.append(replace_in_function(source, 'fn crash_world_stop_report(',
         'crash_snapshot_shared_stopped(cpu, stopped);', 'crash_snapshot_shared_stopped(cpu, stopped); crash_snapshot_publish(cpu);'))
+    cases.extend([
+        replace_in_function(source, 'fn crash_snapshot_render_cached(',
+                            'crash_snapshot_read_claim(&crash_snapshot_reading_per_core[cpu].active)',
+                            'crash_snapshot_read_claim(&foreign.active)'),
+        replace_in_function(source, 'fn crash_snapshot_render(',
+                            'crash_snapshot_read_release(&crash_snapshot_reading_per_core[cpu].active, reader);', ''),
+        replace_in_function(source, 'fn crash_snapshot_copy_published(',
+                            '&crash_snapshot_reading_per_core[cpu].staging',
+                            '&crash_snapshot_per_core[cpu].observed'),
+        source + '\nfn escape(cpu: CpuHere) { let p = &crash_snapshot_reading_per_core[cpu].staging; }\n',
+    ])
     rules = read_list()
     row = dict(file=PATH, name=MIRROR, visibility='private', qualifier='-',
                type='[CrashSnapshot;4]', protection='none')

@@ -5132,15 +5132,34 @@ The reader:
 let taken: usize = publish_copy(&records[slot], &out);
 ```
 
-Acquire-load the commit word, copy the payload, acquire-load it again,
-compare. Returns the sequence the copy is consistent at, or `0` for
+Acquire-load the commit word, read the payload into temporary values, then
+order those reads before acquiring the commit word again. Compare the two
+sequence values before writing the destination. Returns the sequence the copy is consistent at, or `0` for
 "nothing valid here" -- already this protocol's unpublished value, since a
-committed sequence is never 0. Payload stores can occur before a failed
-sequence re-check; only a nonzero result guarantees a complete copied
-record. For tracked uninitialized destinations, the checker grants
+committed sequence is never 0. A zero result leaves the destination
+unchanged, including its sequence field. A nonzero result writes the
+staged payload fields and the matched sequence. For tracked uninitialized destinations, the checker grants
 field-only initialization under `taken > 0`. A zero or ignored result
 provides no initialization guarantee; padding is never certified by the
 publication operation.
+
+For an unusually large record, use
+`publish_copy(&source, &destination, &scratch)` to choose the temporary
+storage explicitly. All three operands must be direct addresses of records
+of the same publication type, rooted in three distinct by-value storage
+bindings. Field access through ordinary records and indexing fixed arrays
+preserve the root. Raw or borrowed references, slices, returned places,
+and multiple fields or elements of one root cannot establish this
+separation. The destination has the same guarantees as in the two-argument
+form. The scratch payload may be overwritten even when the copy returns
+zero. If the first sequence load was nonzero, the operation clears the
+scratch publication word before writing the payload, so a touched scratch
+record remains unpublished. Its padding is untouched. The checker discards
+tracked initialization facts for the scratch place and grants none in
+return. Three separate roots prevent operand overlap; the caller must also
+keep the scratch exclusively accessible during the operation. The explicit form keeps the payload
+in that storage across the re-check, rather than holding its fields live
+in the function.
 
 **The re-check after the copy is the part being bought.** The copy is not
 atomic; a writer that wrapped onto the slot while it ran leaves a mixture

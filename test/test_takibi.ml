@@ -24157,6 +24157,126 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
            2 (count_substring ir "ldar $0, [$1]")));
 
   Alcotest.test_case
+    "issue #1487: publish_copy writes the destination only on a matched recheck"
+    `Quick
+    (fun () ->
+       List.iter (fun target -> with_codegen_target target (fun () ->
+         List.iter (fun staged ->
+         let copy_args = if staged then "&slot, &out, &scratch" else "&slot, &out" in
+         expect_codegen_ok
+           ("struct publish Ev { seq: usize; cpu: usize; bytes: [u8; 8]; }
+             let mut slot: Ev;
+             let mut out: Ev;
+             let mut scratch: Ev;
+             fn publish_checked_copy() -> usize {
+               return publish_copy(" ^ copy_args ^ ");
+             }") ();
+         let open Llvm in
+         let fn = Option.get
+           (lookup_function "publish_checked_copy" !Llvm_gen.the_module) in
+         let find_block name =
+           fold_left_blocks (fun found block ->
+             if value_name (value_of_block block) = name then Some block
+             else found) None fn
+           |> Option.get
+         in
+         let copy = find_block "publish.copy" in
+         let recheck = find_block "publish.recheck" in
+         let committed = find_block "publish.ok" in
+         let done_ = find_block "publish.done" in
+         let check_branch name predicate block yes no =
+           let branch = Option.get (block_terminator block) in
+           Alcotest.(check bool) name true
+             (num_successors branch = 2
+              && value_name (operand branch 0) = predicate
+              && successor branch 0 = yes && successor branch 1 = no)
+         in
+         check_branch "an unpublished source exits without a copy" "publish.live"
+           (entry_block fn) copy done_;
+         check_branch "a mismatch skips the destination writes" "publish.same"
+           recheck committed done_;
+         let rec root addr =
+           match classify_value addr with
+           | ValueKind.GlobalVariable -> value_name addr
+           | ValueKind.ConstantExpr when constexpr_opcode addr = Opcode.GetElementPtr ->
+               root (operand addr 0)
+           | ValueKind.Instruction Opcode.GetElementPtr -> root (operand addr 0)
+           | _ -> ""
+         in
+         let destination_writes = ref [] in
+         let stage_transfers = ref [] in
+         iter_blocks (fun block ->
+           iter_instrs (fun instr ->
+             match instr_opcode instr with
+             | Opcode.Store ->
+                 let into = root (operand instr 1) in
+                 if into = "out" then
+                   destination_writes := block :: !destination_writes;
+                 let value = operand instr 0 in
+                 if staged && classify_value value = ValueKind.Instruction Opcode.Load then begin
+                   let from = root (operand value 0) in
+                   if into = "out" || into = "scratch" then
+                     stage_transfers := (block, from, into) :: !stage_transfers
+                 end
+             | Opcode.Call when num_arg_operands instr = 4 &&
+                 String.starts_with ~prefix:"llvm.memcpy.inline."
+                   (value_name (operand instr 4)) ->
+                 let into = root (operand instr 0) in
+                 let from = root (operand instr 1) in
+                 if into = "out" then
+                   destination_writes := block :: !destination_writes;
+                 stage_transfers := (block, from, into) :: !stage_transfers
+             | _ -> ()) block
+         ) fn;
+         Alcotest.(check int) "two payload writes and one sequence write"
+           3 (List.length !destination_writes);
+         Alcotest.(check bool) "only the success block writes the destination"
+           true (List.for_all ((=) committed) !destination_writes);
+         Alcotest.(check int) "explicit staging moves exactly the payload twice"
+           (if staged then 4 else 0) (List.length !stage_transfers);
+         Alcotest.(check bool) "first transfer reads the source, second reads scratch"
+           true (List.for_all (function
+             | block, "slot", "scratch" -> block = copy
+             | block, "scratch", "out" -> block = committed
+             | _ -> false) !stage_transfers)
+       ) [false; true])) ["aarch64-none-elf"; "x86_64-pc-linux-gnu"]);
+
+  Alcotest.test_case
+    "issue #1487: explicit staging requires separate direct storage roots"
+    `Quick
+    (fun () ->
+       let storage =
+         "struct publish Ev { seq: usize; count: usize; }
+          struct publish Other { seq: usize; count: usize; }
+          let mut source: Ev;
+          let mut destination: Ev;
+          let mut stage: Ev;
+          let mut other: Other;
+          let mut shared: [Ev; 2];
+         " in
+       List.iter (fun args ->
+         expect_type_error "direct addresses with separate storage roots"
+           (storage ^ "fn copy() -> usize { return publish_copy(" ^ args ^ "); }") ())
+         ["&source, &destination, &source";
+          "&source, &destination, &destination";
+          "&source, &shared[0], &shared[1]"];
+       expect_type_error "direct addresses with separate storage roots"
+         (storage ^
+          "fn copy(p: &mut Ev) -> usize { return publish_copy(&source, &destination, p); }") ();
+       expect_type_error "scratch must have the source publication record type"
+         (storage ^
+          "fn copy() -> usize { return publish_copy(&source, &destination, &other); }") ();
+       expect_type_error "uninitialized"
+         (storage ^
+          "fn copy() -> usize {
+             let mut mine: Ev;
+             let taken = publish_copy(&source, &mine);
+             if (taken == 0) { return 0; }
+             publish_copy(&source, &destination, &mine);
+             return mine.count;
+           }") ());
+
+  Alcotest.test_case
     "issue #1498: publish_copy in a loop reuses entry storage and resets each copy"
     `Quick
     (fun () ->

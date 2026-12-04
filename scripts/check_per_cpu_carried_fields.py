@@ -83,7 +83,7 @@ def blocks_of(code):
 def scan_file(code, path=None):
     """One file's declared fields, its uses {key: (writers, readers, regions)},
     and its refused shapes."""
-    # Only the two already-reviewed snapshot borrows are admitted. Their
+    # Only the reviewed snapshot borrows are admitted. Their
     # complete adapters/whole-file alias boundary are validated by the same
     # bounded policy as publication admission, not by file or store alone.
     borrowed = {}
@@ -92,6 +92,9 @@ def scan_file(code, path=None):
         borrowed = {
             ('crash_snapshot_per_core', 'crash_snapshot_copy_published', 'observed'): 'write',
             ('crash_snapshot_per_core', 'crash_snapshot_render_core', 'observed'): 'read',
+            ('crash_snapshot_reading_per_core', 'crash_snapshot_copy_published', 'staging'): 'write',
+            ('crash_snapshot_reading_per_core', 'crash_snapshot_render', 'active'): 'read-write',
+            ('crash_snapshot_reading_per_core', 'crash_snapshot_render_cached', 'active'): 'read-write',
         }
     fields = set()
     for name, body in STRUCT.findall(code):
@@ -144,9 +147,9 @@ def scan_file(code, path=None):
                 entry[3].add(function)
             assign = match.group(4)
             stopped_destination = match.start() in stopped_destinations
-            if assign or stopped_destination or borrow_mode == 'write':
+            if assign or stopped_destination or borrow_mode in ('write', 'read-write'):
                 entry[0].add(function)
-            if borrow_mode == 'read' or (borrow_mode is None and
+            if borrow_mode in ('read', 'read-write') or (borrow_mode is None and
                                          not stopped_destination and
                                          (not assign or assign.strip() != "=")):
                 entry[1].add(function)

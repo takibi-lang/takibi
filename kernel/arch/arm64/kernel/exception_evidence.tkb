@@ -154,6 +154,12 @@ private let mut crash_snapshot_per_core: [CrashSnapshotCell; KERNEL_MAX_CORES];
 private let mut crash_snapshot_published: [CrashSnapshot; KERNEL_MAX_CORES];
 struct per_cpu CrashCaptureFlag { private active: bool; }
 private let mut crash_snapshot_capturing_per_core: [CrashCaptureFlag; KERNEL_MAX_CORES];
+// A separate allocation keeps scratch disjoint from the source and output.
+struct per_cpu CrashReadCell {
+    private active: AtomicWord;
+    private staging: CrashSnapshot;
+}
+private let mut crash_snapshot_reading_per_core: [CrashReadCell; KERNEL_MAX_CORES];
 
 
 // GitHub issue #486: the machine-wide fault ticket.
@@ -3267,7 +3273,8 @@ fn crash_snapshot_put_data_abort(esr: usize) {
 // dispatch, which claims around every command's output. The claim is not
 // reentrant, so taking it here as well would spin this core against itself
 // until the bound ran out.
-private fn crash_snapshot_render_every_core(cpu: CpuHere) !{unsafe} {
+private fn crash_snapshot_render_every_core(cpu: CpuHere,
+        reader: borrow CrashSnapshotReader[slot]) !{unsafe} {
     let mut rendered: usize = 0;
     let mut previous: usize = 0;
     for round: usize in 0..<KERNEL_MAX_CORES {
@@ -3276,7 +3283,7 @@ private fn crash_snapshot_render_every_core(cpu: CpuHere) !{unsafe} {
         for core: usize in 0..<KERNEL_MAX_CORES {
             // Acquire, so a record this reads is one whose payload the
             // publishing core had finished writing.
-            match crash_snapshot_copy_published(cpu, core) {
+            match crash_snapshot_copy_published(cpu, core, reader) {
                 CrashSnapshotReadResult::Unpublished => { continue; }
                 CrashSnapshotReadResult::Ready => {}
             }
@@ -3290,7 +3297,7 @@ private fn crash_snapshot_render_every_core(cpu: CpuHere) !{unsafe} {
         let chosen: usize = best_core;
         if (chosen < KERNEL_MAX_CORES) {
             previous = best_order;
-            if (crash_snapshot_render_core(cpu, chosen)) { rendered = rendered + 1; }
+            if (crash_snapshot_render_core(cpu, chosen, reader)) { rendered = rendered + 1; }
         } else {
             break;
         }
@@ -3465,23 +3472,56 @@ private fn crash_snapshot_render_from(record: borrow &CrashSnapshot,
 // output: this is what a single-core boot has always printed.
 must_use variant CrashSnapshotReadResult { Unpublished; Ready; }
 
+private linear struct CrashSnapshotReader[slot: addr] {
+    private held: usize;
+}
+
+must_use variant CrashSnapshotClaim[slot: addr] {
+    Busy;
+    Acquired(CrashSnapshotReader[slot]);
+}
+
 private fn crash_snapshot_copy_published(cpu: CpuHere,
-        core: {0..<KERNEL_MAX_CORES as usize}) -> CrashSnapshotReadResult {
+        core: {0..<KERNEL_MAX_CORES as usize},
+        reader: borrow CrashSnapshotReader[slot]) -> CrashSnapshotReadResult {
     let taken: usize = publish_copy(&crash_snapshot_published[core],
-                                    &crash_snapshot_per_core[cpu].observed);
+                                    &crash_snapshot_per_core[cpu].observed,
+                                    &crash_snapshot_reading_per_core[cpu].staging);
     if (taken == 0) { return CrashSnapshotReadResult::Unpublished; }
     return CrashSnapshotReadResult::Ready;
 }
 
+// A reader owns the cell selected by its CpuHere even if its source is a
+// different, running CPU. A nested reader must not wait for the interrupted
+// reader, and only the successful claim is released.
+private fn crash_snapshot_read_claim(active: &mut AtomicWord @ slot)
+        -> CrashSnapshotClaim[slot] {
+    if (atomic_word_swap(active, 1) != 0) { return CrashSnapshotClaim::Busy; }
+    let mut reader: CrashSnapshotReader[slot] = { 1 };
+    return CrashSnapshotClaim::Acquired(reader);
+}
+
+private fn crash_snapshot_read_release(active: &mut AtomicWord @ slot,
+        reader: sink CrashSnapshotReader[slot]) {
+    atomic_word_store(active, 0);
+}
+
 fn crash_snapshot_render(cpu: CpuHere) !{unsafe} {
-    crash_snapshot_render_core(cpu, cpu_here_index(cpu));
+    match crash_snapshot_read_claim(&crash_snapshot_reading_per_core[cpu].active) {
+        CrashSnapshotClaim::Busy => {}
+        CrashSnapshotClaim::Acquired(reader) => {
+            crash_snapshot_render_core(cpu, cpu_here_index(cpu), reader);
+            crash_snapshot_read_release(&crash_snapshot_reading_per_core[cpu].active, reader);
+        }
+    }
 }
 
 
 // One named core's published record, for the reader that walks them all.
 private fn crash_snapshot_render_core(cpu: CpuHere,
-        core: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
-    match crash_snapshot_copy_published(cpu, core) {
+        core: {0..<KERNEL_MAX_CORES as usize},
+        reader: borrow CrashSnapshotReader[slot]) -> bool !{unsafe} {
+    match crash_snapshot_copy_published(cpu, core, reader) {
         CrashSnapshotReadResult::Unpublished => { return false; }
         CrashSnapshotReadResult::Ready => {
             crash_snapshot_render_from(&crash_snapshot_per_core[cpu].observed,
@@ -3531,12 +3571,22 @@ private fn crash_console_parse_proc(
     return CrashConsolePidResult::Parsed(pid);
 }
 
-private fn crash_console_dispatch_cached(cpu: CpuHere, 
+private fn crash_snapshot_render_cached(cpu: CpuHere) !{unsafe} {
+    match crash_snapshot_read_claim(&crash_snapshot_reading_per_core[cpu].active) {
+        CrashSnapshotClaim::Busy => { ddb_puts("oops: snapshot reader busy\n"); }
+        CrashSnapshotClaim::Acquired(reader) => {
+            crash_snapshot_render_every_core(cpu, reader);
+            crash_snapshot_read_release(&crash_snapshot_reading_per_core[cpu].active, reader);
+        }
+    }
+}
+
+private fn crash_console_dispatch_cached(cpu: CpuHere,
         line: borrow uninit [u8; CRASH_CONSOLE_LINE_BYTES..], length: usize)
         -> bool !{unsafe}
         requires init(line[0..<length]) {
     if (crash_console_command_is(line, length, bs"oops")) {
-        crash_snapshot_render_every_core(cpu);
+        crash_snapshot_render_cached(cpu);
         return true;
     }
     if (crash_console_command_is(line, length, bs"trace")) {

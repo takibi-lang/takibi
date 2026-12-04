@@ -38,6 +38,7 @@ struct publish Line {
 
 let mut line_slot: Line;
 let mut line_copy: Line;
+let mut line_stage: Line;
 
 fn write_line(first: u8, len: usize, sequence: usize) {
     let w = publish_begin(&line_slot);
@@ -152,18 +153,24 @@ fn app_main() {
     }
 
     // GitHub issue #534: the byte-array record, through the same states.
-    report_line("line empty", publish_copy(&line_slot, &line_copy));
+    report_line("line empty", publish_copy(&line_slot, &line_copy, &line_stage));
     write_line(65, 8, 1);
-    report_line("line committed", publish_copy(&line_slot, &line_copy));
+    let stale = publish_begin(&line_stage);
+    stale.len = 0;
+    publish_commit(stale, 99);
+    report_line("line committed", publish_copy(&line_slot, &line_copy, &line_stage));
+    if (publish_copy(&line_stage, &line_copy) != 0) {
+        uart_puts("staging remained published\r\n");
+    }
     // Shorter than the last: the three bytes this write does not reach
     // read 0, because publish_begin scrubs an array field as it scrubs a
     // scalar one, rather than showing the previous line's tail.
     write_line(97, 5, 2);
-    report_line("line shorter", publish_copy(&line_slot, &line_copy));
+    report_line("line shorter", publish_copy(&line_slot, &line_copy, &line_stage));
     let w = publish_begin(&line_slot);
     w.bytes[0] = 120;
     w.len = 1;
-    report_line("line in-flight", publish_copy(&line_slot, &line_copy));
+    report_line("line in-flight", publish_copy(&line_slot, &line_copy, &line_stage));
     publish_commit(w, 3);
-    report_line("line after commit", publish_copy(&line_slot, &line_copy));
+    report_line("line after commit", publish_copy(&line_slot, &line_copy, &line_stage));
 }

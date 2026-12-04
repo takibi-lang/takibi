@@ -2073,7 +2073,7 @@ let entry_alloca llty name =
     | At_end bb -> builder_at_end context bb in
   build_alloca llty name b
 
-let copy_aggregate_inline ~at ~src_align dst src llty =
+let copy_aggregate_inline ?(volatile = false) ~at ~src_align dst src llty =
   let dl = match !target_data with
     | Some dl -> dl
     | None -> raise (Error "BUG: #943 aggregate copy before the data layout") in
@@ -2085,7 +2085,8 @@ let copy_aggregate_inline ~at ~src_align dst src llty =
     | Some fn -> fn
     | None -> declare_function "llvm.memcpy.inline.p0.p0.i64" fty !the_module in
   let call = build_call fty fn
-      [| dst; src; const_of_int64 i64 size false; const_int (i1_type context) 0 |]
+      [| dst; src; const_of_int64 i64 size false;
+         const_int (i1_type context) (if volatile then 1 else 0) |]
       "" at in
   let attr n = create_enum_attr context "align" (Int64.of_int (max 1 n)) in
   add_call_site_attr call (attr (alignment dst)) (AttrIndex.Param 0);
@@ -5281,9 +5282,13 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         raise (Error (Printf.sprintf
           "publication records are not implemented for target '%s'" triple));
       let ity = usize_lltype () in
-      let load_acquire addr label =
+      let load_acquire ?(after_payload = false) addr label =
         let fty = function_type ity [| ity |] in
-        let asm = if is_aarch64 then "ldar $0, [$1]" else "movq ($1), $0" in
+        let asm =
+          if not is_aarch64 then "movq ($1), $0"
+          else if after_payload then "dmb ishld\nldar $0, [$1]"
+          else "ldar $0, [$1]"
+        in
         let inline = const_inline_asm fty asm "=r,r,~{memory}" true false in
         build_call fty inline [| addr |] label builder
       in
@@ -5366,9 +5371,15 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
           and callers would contort around the linear check. *)
        | "publish_abandon", [_] ->
            (TypeVoid, const_null (i1_type context))
-       | "publish_copy", [src_e; dst_e] ->
+       | "publish_copy", (src_e :: dst_e :: scratch_arg) ->
            let (sname, src_ptr, src_seq_addr) = record_and_seq src_e in
            let (_, dst_ptr) = gen_expr locals dst_e in
+           let scratch_storage = match scratch_arg with
+             | [] -> None
+             | [scratch] ->
+                 let (_, ptr, seq_addr) = record_and_seq scratch in
+                 Some (ptr, seq_addr)
+             | _ -> assert false in
            let (seq_idx, _) = field_info sname
              (Option.get (Publish_registry.publication_field sname)) in
            let llty = Hashtbl.find struct_lltypes sname in
@@ -5386,31 +5397,56 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              "publish.live" builder in
            ignore (build_cond_br live copy_bb done_bb builder);
            position_at_end copy_bb builder;
-           List.iter (fun (fname, _) ->
-             let (idx, fty) = field_info sname fname in
-             let src_f = build_in_bounds_gep llty src_ptr
+           let field_address ptr idx label =
+             build_in_bounds_gep llty ptr
                [| const_int (i32_type context) 0;
-                  const_int (i32_type context) idx |]
-               ("publish.src." ^ fname) builder in
-             let dst_f = build_in_bounds_gep llty dst_ptr
-               [| const_int (i32_type context) 0;
-                  const_int (i32_type context) idx |]
-               ("publish.dst." ^ fname) builder in
-             let v = build_load (ltype_of_ast fty) src_f
-               ("publish.v." ^ fname) builder in
-             ignore (build_store v dst_f builder))
-             (Publish_registry.payload_fields sname);
+                  const_int (i32_type context) idx |] label builder in
+           let fields = List.map (fun (fname, _) ->
+             let idx, fty = field_info sname fname in
+             (fname, idx, ltype_of_ast fty))
+             (Publish_registry.payload_fields sname) in
+           let copy_fields src dst prefix =
+             List.iter (fun (fname, idx, fty) ->
+               let from = field_address src idx ("publish.src." ^ fname) in
+               let into = field_address dst idx (prefix ^ fname) in
+               if classify_type fty = TypeKind.Array then
+                 copy_aggregate_inline ~volatile:true ~at:builder ~src_align:1 into from fty
+               else begin
+                 let value = build_load fty from ("publish.v." ^ fname) builder in
+                 set_volatile true value;
+                 set_volatile true (build_store value into builder)
+               end) fields in
+           (* Small copies can stage fields in SSA. An explicit scratch
+              uses fixed inline memory transfers to avoid an aggregate live
+              across the recheck. Mark the transfers volatile so the
+              optimizer cannot forward them back into live SSA values. *)
+           let payload = match scratch_storage with
+             | None ->
+                 List.map (fun (fname, idx, fty) ->
+                   let addr = field_address src_ptr idx ("publish.src." ^ fname) in
+                   (fname, idx, build_load fty addr ("publish.v." ^ fname) builder))
+                   fields
+             | Some (scratch, scratch_seq) ->
+                 store_release scratch_seq (const_int ity 0);
+                 copy_fields src_ptr scratch "publish.stage.";
+                 [] in
            ignore (build_br recheck_bb builder);
            position_at_end recheck_bb builder;
-           (* THE STEP A HAND-WRITTEN READER LEAVES OUT. The copy above is
-              not atomic; a writer that wrapped onto this slot while it ran
-              leaves a mixture of two records that each look complete. The
-              only evidence of that is the commit word changing underneath,
-              so it is read again and the copy is thrown away if it did. *)
-           let second = load_acquire src_seq_addr "publish.second" in
+           (* The recheck discards an unconfirmed snapshot. On AArch64,
+              order the earlier payload loads before this sequence load,
+              whose acquire alone orders only later accesses. *)
+           let second = load_acquire ~after_payload:true src_seq_addr
+             "publish.second" in
            let same = build_icmp Icmp.Eq first second "publish.same" builder in
            ignore (build_cond_br same ok_bb done_bb builder);
            position_at_end ok_bb builder;
+           (match scratch_storage with
+            | None ->
+                List.iter (fun (fname, idx, value) ->
+                  let dst_f = field_address dst_ptr idx ("publish.dst." ^ fname) in
+                  ignore (build_store value dst_f builder)) payload
+            | Some (scratch, _) ->
+                copy_fields scratch dst_ptr "publish.dst.");
            let dst_seq = build_in_bounds_gep llty dst_ptr
              [| const_int (i32_type context) 0;
                 const_int (i32_type context) seq_idx |]

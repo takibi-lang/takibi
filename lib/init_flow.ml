@@ -1567,15 +1567,25 @@ let check
   let unsafe_depth = ref 0 in
   let unsafe_uses = ref 0 in
   let bound_gs : (int, guarded list) Hashtbl.t = Hashtbl.create 8 in
+  let discard_guarded_init affected =
+    Hashtbl.filter_map_inplace (fun _ gs ->
+      let gs = List.filter (function GBool (_, fs) | GPositive (_, fs) | GCase (_, _, fs) ->
+        not (List.exists affected fs)) gs in
+      if gs = [] then None else Some gs) bound_gs in
+  let forget_place_init st p =
+    let st = touch_root st p.root in
+    let overlaps (root, path) = root = p.root &&
+      (is_prefix p.path path || is_prefix path p.path) in
+    discard_guarded_init (fun (view, _) -> overlaps (view.vp.root, view.vp.path));
+    let u = List.fold_left (fun u leaf ->
+      if overlaps leaf then Leaves.add leaf u else u) st.u (all_leaves p.root) in
+    { st with u; iv = List.filter (fun (leaf, _) -> not (overlaps leaf)) st.iv } in
   let invalidate_selector st id =
     let keys = Hashtbl.fold (fun key (_, owner) acc ->
       if owner = Some id then key :: acc else acc) selected_roots [] in
     if keys = [] then st else begin
       let affected (v, _) = List.mem v.vp.root keys in
-      Hashtbl.filter_map_inplace (fun _ gs ->
-        let gs = List.filter (function GBool (_, fs) | GPositive (_, fs) | GCase (_, _, fs) ->
-          not (List.exists affected fs)) gs in
-        if gs = [] then None else Some gs) bound_gs;
+      discard_guarded_init affected;
       let u = List.fold_left (fun u key ->
         List.fold_left (fun u l -> Leaves.add l u) u (all_leaves key)) st.u keys in
       { st with u; iv = List.filter (fun ((r, _), _) -> not (List.mem r keys)) st.iv;
@@ -2056,9 +2066,15 @@ let check
       | _ -> st in
     match e.desc with
     | Ast.Call ("io_read_span", [a]) -> (place_subexprs_view st a, [])
-    | Ast.Call ("publish_copy", [src; { desc = Ast.AddrOf dst; _ }]) ->
+    | Ast.Call ("publish_copy", src :: { desc = Ast.AddrOf dst; _ } :: scratch) ->
         let st = expr st src in
         let st = place_subexprs_any st dst in
+        let st = List.fold_left (fun st arg ->
+          match arg.Ast.desc with
+          | Ast.AddrOf target ->
+              let st = place_subexprs_any st target in
+              (match place target with Some p -> forget_place_init st p | None -> st)
+          | _ -> expr st arg) st scratch in
         let fact = match dst.desc with
           | Ast.Index (base, index) -> (match view_of st base, lin st index with
               | Some v, Some index ->

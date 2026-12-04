@@ -47,6 +47,18 @@ def main():
                 result_type + ' { return ' + store + '[core].' + field + '; }\n')
         cases.append((store + ' integer index', code, False,
                       ('per-CPU store', 'indexed only by a CpuHere value')))
+    cases.append(('claim released against another flag', """
+private fn exception_read_flag_control(cpu: CpuHere, other: CpuHere) {
+    match crash_snapshot_read_claim(&crash_snapshot_reading_per_core[cpu].active) {
+        CrashSnapshotClaim::Busy => {}
+        CrashSnapshotClaim::Acquired(reader) => {
+            crash_snapshot_read_release(&crash_snapshot_reading_per_core[other].active, reader);
+        }
+    }
+}
+""", False, ('static value mismatch',
+              'crash_snapshot_reading_per_core[cpu.id].active',
+              'crash_snapshot_reading_per_core[other.id].active')))
     for authority, accepts in [('MachineStopped', True), ('MachineStopPartial', False)]:
         code = ('\nprivate fn exception_stopped_control(stopped: borrow ' + authority +
                 '[&kernel_world_stop], core: {0..<KERNEL_MAX_CORES as usize}) -> usize { '
@@ -73,7 +85,7 @@ def main():
     if any(failures):
         return 1
     report_pass('exception-cpu-access',
-                'real arrays/global alias/integer CPU/partial-stop controls reject; complete-stop scalar read accepts; plain capture escape needs source policy',
+                'real array, alias, CPU, reader-identity and stop controls match their checked boundaries',
                 cases=len(cases))
     return 0
 

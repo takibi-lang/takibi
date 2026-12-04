@@ -440,8 +440,8 @@ PYLINE
         #    cores 2 and 3, parked until then, do not fault as well.
         #    Core 1 alone runs, faults at EL1 and enters the fail-stop path.
         #    It is held once it has taken fault ticket 1 and the report
-        #    claim, at the start of its own render. The ticket fixes the
-        #    order the console must list.
+        #    claim. After exercising the staging controls, hold it just
+        #    before printing its report. The ticket fixes the output order.
         # 3. Core 0 alone runs into its BRK, through the same path, and is
         #    held at its own report claim. Both are now past the fault entry
         #    with interrupts masked, so neither can acknowledge a world stop
@@ -489,6 +489,41 @@ PYLINE
             -ex "delete"
             -ex "break *crash_snapshot_render thread 2"
             -ex "takibi-bounded-continue $STAGE_SECONDS"
+            -ex "delete"
+            # Claim the local cell on behalf of a suspended reader. This
+            # attempted render must return without copying or releasing it.
+            -ex "set \$reader_pc = \$pc"
+            -ex "set \$reader_return = \$x30"
+            -ex "set \$reader_cpu = \$x0"
+            -ex "set \$local_reader = &crash_snapshot_reading_per_core[1]"
+            -ex "set \$peer_reader = &crash_snapshot_reading_per_core[0]"
+            -ex 'python assert int(gdb.parse_and_eval("$local_reader->active.value")) == int(gdb.parse_and_eval("$peer_reader->active.value")) == 0'
+            -ex "set \$local_marker = \$local_reader->staging.valid"
+            -ex "set \$peer_cpu = \$peer_reader->staging.cpu"
+            -ex "set \$local_reader->active.value = 1"
+            -ex "set \$local_reader->staging.valid = 0x1487"
+            -ex "set \$reader_observed = crash_snapshot_per_core[1].observed.valid"
+            -ex "break *\$reader_return thread 2"
+            -ex "takibi-bounded-continue $STAGE_SECONDS"
+            -ex 'python assert int(gdb.parse_and_eval("$local_reader->active.value == 1 && $local_reader->staging.valid == 0x1487 && crash_snapshot_per_core[1].observed.valid == $reader_observed")); print("takibi-crash-stage: busy preserves local reader")'
+            -ex "delete"
+            # Replay the call with a peer claim. The real copy must update
+            # the inspecting CPU's stage and leave the peer's sentinel alone.
+            -ex "set \$local_reader->active.value = 0"
+            -ex "set \$local_reader->staging.valid = \$local_marker"
+            -ex "set \$peer_reader->active.value = 1"
+            -ex "set \$peer_reader->staging.cpu = 0x1487"
+            -ex "set \$pc = \$reader_pc"
+            -ex "set \$x0 = \$reader_cpu"
+            -ex "set \$x30 = \$reader_return"
+            -ex "break *crash_snapshot_copy_published thread 2"
+            -ex "takibi-bounded-continue $STAGE_SECONDS"
+            -ex "delete"
+            -ex "break *\$x30 thread 2"
+            -ex "takibi-bounded-continue $STAGE_SECONDS"
+            -ex 'python assert int(gdb.parse_and_eval("$local_reader->active.value == 1 && $local_reader->staging.cpu == 1 && $peer_reader->active.value == 1 && $peer_reader->staging.cpu == 0x1487")); print("takibi-crash-stage: distinct peer workspace")'
+            -ex "set \$peer_reader->active.value = 0"
+            -ex "set \$peer_reader->staging.cpu = \$peer_cpu"
             -ex "delete"
             -ex "break *crash_report_claim thread 1"
             -ex "thread 1"
@@ -542,7 +577,7 @@ PYLINE
         fi
     fi
     # Bounded: a breakpoint the kernel never reaches leaves gdb waiting in
-    # `continue` for good, and concurrent_fault stages five of them. The
+    # `continue` for good during the concurrent_fault stages. The
     # bound is well past the console driver's, which has failed by then.
     gdb_status=0
     timeout 300 gdb-multiarch -q -batch "$ELF" \
@@ -716,6 +751,12 @@ fi
 # `contended` of at least one says the claim was actually asked the
 # question: GDB left core 0 spinning on the claim core 1 held.
 if [ "$MODE" = concurrent_fault ]; then
+    if ! grep -Fxq "takibi-crash-stage: busy preserves local reader" "$ARTIFACT_DIR/arm-gdb.log" ||
+       ! grep -Fxq "takibi-crash-stage: distinct peer workspace" "$ARTIFACT_DIR/arm-gdb.log"; then
+        echo "FAIL kernel/qemu oops: local Busy or independent peer staging control missing" >&2
+        sed 's/^/  /' "$ARTIFACT_DIR/arm-gdb.log" >&2 || true
+        exit 1
+    fi
     if ! grep -Eq "^oops: fail-stop seq=1 cpu=1 slot=0 ec=0x00000000000000$expected_ec " "$UART_LOG" ||
             ! grep -Eq "^oops: fail-stop seq=1 cpu=0 slot=8 ec=0x00000000000000$expected_ec " "$UART_LOG" ||
             ! grep -q '^oops: console owned by another core; parking$' "$UART_LOG" ||

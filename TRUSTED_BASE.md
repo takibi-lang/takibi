@@ -607,11 +607,18 @@ rules globally.
 - Exception retained CPU stores use that same approved manual authority.
   Complete-stop DDB readers use scalar `stopped_read` plus sequence freshness;
   sequence freshness alone grants no complete-stop authority. Crash reporters
-  retain their own capture and reader scratch and use the compiler publication
-  protocol for the flat debugger-visible mirror. Readers check `publish_copy`
-  success before consuming output, without relying on destination preservation
-  on failure. `scripts/check_exception_cpu_snapshots.py` closes the exact
-  publisher, checked adapters, terminal no-rearm flag and nested-array aliases.
+  retain their own capture, observed copy, and preallocated staging. The flat
+  debugger-visible mirror uses the compiler publication protocol. Readers
+  check `publish_copy` success before consuming output. A failed recheck
+  leaves the observed destination unchanged.
+  A single atomic claim protects both reader cells from same-CPU reentry;
+  different CPUs claim different cells. A checked, address-indexed linear
+  reader token is required by the copy and render helpers and can only be
+  consumed by release against the same claim word. The terminal exception
+  context supplies physical CPU stability. The exact adapters connect the
+  reader's claim to the same `CpuHere` used for staging and observed access.
+  `scripts/check_exception_cpu_snapshots.py` closes the exact publisher,
+  reader adapters, terminal no-rearm flag and nested-array aliases.
   `scripts/buildcheck_global_protection.py` admits only that private mirror
   when this policy and its compiled caller evidence hold on both platforms.
   These are bounded source/caller trust boundaries, not a generic published
@@ -900,8 +907,12 @@ rules globally.
   The private `publish_copy` result uses function-entry storage, with its
   reset still emitted at each copy; a real builtin-in-loop IR regression
   checks placement and confines its address to the internal stores/load.
-  LLVM's final frame layout remains trusted. This bounded temporary lifetime
-  does not prove total stack fit (see `docs/PUBLISH_COPY_STORAGE_REVIEW.md`).
+  The staged overload verifies three disjoint operand roots. It relies on
+  the caller's exclusive use of scratch, the lowerer's ordered sequence
+  recheck and destination stores, and LLVM's field-copy and frame lowering.
+  A scratch record is left unpublished when staging touches it. Bounded
+  internal temporary lifetime does not prove total stack fit
+  (see `docs/PUBLISH_COPY_STORAGE_REVIEW.md`).
 
 - Kernel stack bytes (#637, #672) are accessed for poison fills and
   watermark scans in `kernel/kernel/stack_poison.tkb`. These operations

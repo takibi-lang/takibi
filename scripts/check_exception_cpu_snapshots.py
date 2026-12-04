@@ -16,7 +16,8 @@ from source_scan import code_skeleton, per_file
 
 PATH = 'kernel/arch/arm64/kernel/exception_evidence.tkb'
 STORES = ('crash_snapshot_per_core', 'crash_snapshot_capturing_per_core',
-          'kernel_ddb_memory_access', 'ddb_stopped_root')
+          'kernel_ddb_memory_access', 'ddb_stopped_root',
+          'crash_snapshot_reading_per_core')
 MIRROR = 'crash_snapshot_published'
 CALLERS = {
     'crash_snapshot_capture': ('el1_exception_evidence', 'el1_exception_evidence_from_frame', 'kernel_invariant_evidence'),
@@ -24,15 +25,25 @@ CALLERS = {
     'crash_snapshot_publish': ('crash_world_stop_report',),
     'crash_snapshot_copy_published': ('crash_snapshot_render_every_core', 'crash_snapshot_render_core'),
     'crash_snapshot_render_from': ('crash_snapshot_render_core',),
+    'crash_snapshot_render_core': ('crash_snapshot_render', 'crash_snapshot_render_every_core'),
+    'crash_snapshot_render_every_core': ('crash_snapshot_render_cached',),
+    'crash_snapshot_read_claim': ('crash_snapshot_render', 'crash_snapshot_render_cached'),
+    'crash_snapshot_read_release': ('crash_snapshot_render', 'crash_snapshot_render_cached'),
 }
 
 OBSERVED = '&crash_snapshot_per_core[cpu].observed'
+READER = 'crash_snapshot_reading_per_core'
+STAGING = '&' + READER + '[cpu].staging'
+ACTIVE = '&' + READER + '[cpu].active'
+COPY = 'publish_copy(&crash_snapshot_published[core],' + OBSERVED + ',' + STAGING + ')'
 ADDRESSES = {
-    'crash_snapshot_copy_published':
-        'publish_copy(&crash_snapshot_published[core],' + OBSERVED + ')',
-    'crash_snapshot_render_core':
+    (STORES[0], 'crash_snapshot_copy_published'): COPY,
+    (STORES[0], 'crash_snapshot_render_core'):
         'crash_snapshot_render_from(' + OBSERVED +
         ',crash_snapshot_per_core[cpu].observed.root_slot)',
+    (READER, 'crash_snapshot_copy_published'): COPY,
+    (READER, 'crash_snapshot_render'): 'crash_snapshot_read_claim(' + ACTIVE + ')',
+    (READER, 'crash_snapshot_render_cached'): 'crash_snapshot_read_claim(' + ACTIVE + ')',
 }
 TRACE_ARGS = {
     'crash_snapshot_capture':
@@ -71,9 +82,18 @@ def publisher_body(schema):
 
 # Reviewed success-before-read adapters; changes require explicit policy review.
 CLOSED_ADAPTERS = {
-    'crash_snapshot_render_every_core': '{letmutrendered:usize=0;letmutprevious:usize=0;forround:usizein0..<KERNEL_MAX_CORES{letmutbest_core:usize=KERNEL_MAX_CORES;letmutbest_order:usize=0;forcore:usizein0..<KERNEL_MAX_CORES{matchcrash_snapshot_copy_published(cpu,core){CrashSnapshotReadResult::Unpublished=>{continue;}CrashSnapshotReadResult::Ready=>{}}letorder:usize=crash_snapshot_per_core[cpu].observed.fault_order;if(order<=previous){continue;}if(best_core==KERNEL_MAX_CORES||order<best_order){best_core=core;best_order=order;}}letchosen:usize=best_core;if(chosen<KERNEL_MAX_CORES){previous=best_order;if(crash_snapshot_render_core(cpu,chosen)){rendered=rendered+1;}}else{break;}}ddb_puts();ddb_put_udec(rendered);ddb_puts();ddb_put_udec(atomic_word_load(&crash_fault_order));ddb_puts();ddb_put_udec(atomic_word_load(&crash_report_contended));ddb_puts();ddb_put_udec(atomic_word_load(&crash_report_abandoned));ddb_puts();}',
-    'crash_snapshot_copy_published': '{lettaken:usize=publish_copy(&crash_snapshot_published[core],&crash_snapshot_per_core[cpu].observed);if(taken==0){returnCrashSnapshotReadResult::Unpublished;}returnCrashSnapshotReadResult::Ready;}',
-    'crash_snapshot_render_core': '{matchcrash_snapshot_copy_published(cpu,core){CrashSnapshotReadResult::Unpublished=>{returnfalse;}CrashSnapshotReadResult::Ready=>{crash_snapshot_render_from(&crash_snapshot_per_core[cpu].observed,crash_snapshot_per_core[cpu].observed.root_slot);returntrue;}}}',
+    'crash_snapshot_render_every_core': '{letmutrendered:usize=0;letmutprevious:usize=0;forround:usizein0..<KERNEL_MAX_CORES{letmutbest_core:usize=KERNEL_MAX_CORES;letmutbest_order:usize=0;forcore:usizein0..<KERNEL_MAX_CORES{matchcrash_snapshot_copy_published(cpu,core,reader){CrashSnapshotReadResult::Unpublished=>{continue;}CrashSnapshotReadResult::Ready=>{}}letorder:usize=crash_snapshot_per_core[cpu].observed.fault_order;if(order<=previous){continue;}if(best_core==KERNEL_MAX_CORES||order<best_order){best_core=core;best_order=order;}}letchosen:usize=best_core;if(chosen<KERNEL_MAX_CORES){previous=best_order;if(crash_snapshot_render_core(cpu,chosen,reader)){rendered=rendered+1;}}else{break;}}ddb_puts();ddb_put_udec(rendered);ddb_puts();ddb_put_udec(atomic_word_load(&crash_fault_order));ddb_puts();ddb_put_udec(atomic_word_load(&crash_report_contended));ddb_puts();ddb_put_udec(atomic_word_load(&crash_report_abandoned));ddb_puts();}',
+    'crash_snapshot_copy_published': '{lettaken:usize=' + COPY +
+        ';if(taken==0){returnCrashSnapshotReadResult::Unpublished;}returnCrashSnapshotReadResult::Ready;}',
+    'crash_snapshot_render': '{matchcrash_snapshot_read_claim(' + ACTIVE +
+        '){CrashSnapshotClaim::Busy=>{}CrashSnapshotClaim::Acquired(reader)=>{crash_snapshot_render_core(cpu,cpu_here_index(cpu),reader);crash_snapshot_read_release(' + ACTIVE +
+        ',reader);}}}',
+    'crash_snapshot_render_cached': '{matchcrash_snapshot_read_claim(' + ACTIVE +
+        '){CrashSnapshotClaim::Busy=>{ddb_puts();}CrashSnapshotClaim::Acquired(reader)=>{crash_snapshot_render_every_core(cpu,reader);crash_snapshot_read_release(' + ACTIVE +
+        ',reader);}}}',
+    'crash_snapshot_read_claim': '{if(atomic_word_swap(active,1)!=0){returnCrashSnapshotClaim::Busy;}letmutreader:CrashSnapshotReader[slot]={1};returnCrashSnapshotClaim::Acquired(reader);}',
+    'crash_snapshot_read_release': '{atomic_word_store(active,0);}',
+    'crash_snapshot_render_core': '{matchcrash_snapshot_copy_published(cpu,core,reader){CrashSnapshotReadResult::Unpublished=>{returnfalse;}CrashSnapshotReadResult::Ready=>{crash_snapshot_render_from(&crash_snapshot_per_core[cpu].observed,crash_snapshot_per_core[cpu].observed.root_slot);returntrue;}}}',
 }
 
 # Exactly one publication in each disjoint stop-result arm.
@@ -120,9 +140,14 @@ def problems(source):
             if re.search(r'\b' + store + r'\b(?!\s*\[)', body):
                 found.append(f'{name}: no bare per_cpu array alias')
             addresses = len(re.findall(r'&\s*\(*\s*' + store + r'\s*\[', body))
-            expected = int(store == STORES[0] and name in ADDRESSES)
-            if addresses != expected or (expected and ADDRESSES[name] not in compact):
+            admitted = ADDRESSES.get((store, name))
+            address_count = int(admitted is not None)
+            if store == READER and name in ('crash_snapshot_render', 'crash_snapshot_render_cached'):
+                address_count = 2
+            if addresses != address_count or (admitted and admitted not in compact):
                 found.append(f'{name}: per_cpu payload address must remain in its exact borrowed call')
+            if store == READER and len(re.findall(r'\b' + READER + r'\b', body)) != address_count:
+                found.append(f'{name}: reader staging and its claim remain private')
             if re.search(store + r'\s*\[[^]]+\](?:\s*\.\s*\w+|\s*\[[^]]+\])*\s+as\s*\*', body):
                 found.append(f'{name}: no raw pointer decay from per_cpu payload')
         for section in ('capture', 'observed'):
@@ -165,7 +190,7 @@ def main():
             print('FAIL exception-cpu-snapshots: ' + message)
         return 1
     report_pass('exception-cpu-snapshots',
-                'four CPU stores expose only exact borrowed payloads; publication fields match own capture and terminal slots never rearm',
+                'CPU-local staging stays within claimed readers; publication fields match own capture and terminal slots never rearm',
                 stores=sum(bool(re.search(r'\blet\s+mut\s+' + name + r'\s*:', code)) for name in STORES),
                 schemas=len([name for name in ('CrashCapture', 'CrashSnapshot') if fields(code, name)]))
     return 0
