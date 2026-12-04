@@ -65,9 +65,7 @@ const QNUM: isize = 8; // virtqueue depth for both the RX and TX queues
 // goes back only to the capability of the device it came from and a
 // shadow advances only through a `borrow mut` of that device's token.
 private linear struct NetPacket[pb: addr, po: usize, net: addr] {
-    private len: {0..<1515 as i32};
-    private slot: usize;
-    private pkt: VirtioPkt_Filled[pb, po, 1];
+    private held: NetRxRetained[pb, po];
     private ready: NetRxCanAcquire[net];
 }
 private linear struct NetRxReplyReady[pb: addr, po: usize, net: addr] {
@@ -135,11 +133,10 @@ const VIRTIO_PKT_RESERVE: usize = 9;
 // The slot net_tx_keep_slot names when nothing may be kept.
 const NET_KEPT_NONE: usize = 10;
 
-fn net_rx_packet(len: {0..<1515 as i32}, slot: usize,
-                 pkt: VirtioPkt_Filled[pb, po, 1], ready: sink NetRxCanAcquire[net])
-        -> NetPacket[pb, po, net] {
-    workload_profile_note_network_rx(len as usize);
-    let mut packet: NetPacket[pb, po, net] = { len, slot, pkt, ready };
+private fn net_rx_packet(held: sink NetRxRetained[pb, po],
+        ready: sink NetRxCanAcquire[net]) -> NetPacket[pb, po, net] {
+    workload_profile_note_network_rx(net_rx_retained_len(held) as usize);
+    let mut packet: NetPacket[pb, po, net] = { held, ready };
     return packet;
 }
 
@@ -213,7 +210,6 @@ const RX_BUF_SIZE: isize = 1536; // 12-byte virtio_net_hdr + max 1514-byte Ether
 const RX_BUF_SIZE_USIZE: usize = 1536;
 // With VIRTIO_F_VERSION_1 the header always carries num_buffers (virtio
 // 1.x, 5.1.6): 12 bytes, not the legacy 10.
-const VIRTIO_NET_HDR_LEN: usize = 12;
 
 // The RX (0) and TX (1) queues.
 struct VirtioNetQueueStorage {
@@ -481,9 +477,8 @@ private fn virtio_net_rx_acquire_locked(guard: borrow BlockDeviceGuard[&block_de
     atomic_word_store(&virtio_rx_irq_flag, 1); // drain coalesced used-ring entries
     let slot: {0..<8 as usize} = ((r.rx_used_seen as u16) as usize) % 8;
     let index: {0..<8 as usize} = min(ring.ring[slot].id, 7) as usize;
-    let frame_total_len: i32 = min(ring.ring[slot].len, 0x7FFFFFFF) as i32;
-    let raw_len: i32 = frame_total_len - (VIRTIO_NET_HDR_LEN as i32);
-    let safe_len: {0..<1515 as i32} = max(min(raw_len, 1514), 0);
+    let frame_total_len: {0..<2147483648 as i64} =
+        min(ring.ring[slot].len, 0x7FFFFFFF) as i64;
     // The used entry names descriptor `index`: its buffer comes back Filled.
     let pool_slot: usize = r.rx_desc_pkt.slot[index] as usize;
     r.rx_desc_pkt.slot[index] = VIRTIO_PKT_NONE as u8;
@@ -508,14 +503,14 @@ private fn virtio_net_rx_acquire_locked(guard: borrow BlockDeviceGuard[&block_de
             return NetRxAcquire::None(r);
         }
         VirtioPkt_virtio_pkt_received_Outcome::PktReceived(witness) => {
-            let filled = VirtioPkt_virtio_pkt_fill(posted, witness);
+            let captured = net_rx_complete(frame_total_len, pool_slot as u8, posted, witness);
             // The used entry is consumed and its descriptor goes back to
             // the device with another Free buffer now, not when the stack
             // lets go of this one.
             r.rx_used_seen = virtio_ring_index_next(r.rx_used_seen);
             atomic_word_store(&virtio_net_rx_used_published, (r.rx_used_seen as u16) as usize);
             virtio_net_rx_refill_locked(guard, r);
-            return NetRxAcquire::Acquired(net_rx_packet(safe_len, pool_slot, filled, r));
+            return NetRxAcquire::Acquired(net_rx_packet(captured, r));
         }
     }
 }
@@ -581,29 +576,20 @@ private fn virtio_net_rx_post(guard: borrow BlockDeviceGuard[&block_device_lock]
 }
 
 fn net_rx_len(packet: borrow NetPacket[pb, po, net]) -> {0..<1515 as i32} {
-    return packet.len;
+    return net_rx_retained_len(packet.held) as i32;
 }
 
 fn net_rx_frame(packet: borrow NetPacket[pb, po, net]) -> [u8; 1514..] @ pb {
-    let bytes = VirtioPkt_Filled_bytes(packet.pkt, 0);
-    return bytes[VIRTIO_NET_HDR_LEN..<VIRTIO_NET_HDR_LEN + 1514];
+    return net_rx_held_frame(packet.held);
 }
 
 fn net_rx_release(packet: sink NetPacket[pb, po, net]) -> NetRxCanAcquire[net] {
-    let slot: usize = packet.slot;
-    let pkt = field_take(packet.pkt);
+    let held = field_take(packet.held);
+    let (slot, pkt) = net_rx_retained_unpack(held);
     let mut r = field_take(packet.ready);
     virtio_pkt_park(slot, VirtioPktHeld::Free(VirtioPkt_virtio_pkt_recycle(pkt)));
     virtio_net_rx_refill(r);
     return r;
-}
-
-// A completed RX buffer can outlive the receive turn, with its checked
-// length and recycle slot still alongside the DMA owner.
-private linear struct NetRxRetained[pb: addr, po: usize] {
-    private len: {0..<1515 as u16};
-    private slot: u8;
-    private pkt: VirtioPkt_Filled[pb, po, 1];
 }
 
 must_use variant NetRxRetain[pb: addr, po: usize, net: addr] {
@@ -619,25 +605,16 @@ fn net_rx_retain(packet: sink NetPacket[pb, po, net]) -> NetRxRetain[pb, po, net
     if (posted == false || virtio_pkt_is_free(VIRTIO_PKTS - 1) == false) {
         return NetRxRetain::Copy(packet);
     }
-    let position: usize = packet.slot;
+    let position: usize = net_rx_retained_slot(packet.held);
     if (position >= VIRTIO_PKTS) { return NetRxRetain::Copy(packet); }
-    let len: {0..<1515 as u16} = packet.len as u16;
-    let slot: u8 = position as u8;
-    let pkt = field_take(packet.pkt);
+    let held = field_take(packet.held);
     let ready = field_take(packet.ready);
-    let mut held: NetRxRetained[pb, po] = { len, slot, pkt };
     return NetRxRetain::Retained((held, ready));
 }
 
-fn net_rx_retained_bytes(held: borrow NetRxRetained[pb, po]) -> [const u8; 0..] @ pb {
-    let length: {0..<1515 as usize} = held.len as usize;
-    let bytes = VirtioPkt_Filled_bytes(held.pkt, 0);
-    return bytes[VIRTIO_NET_HDR_LEN..<VIRTIO_NET_HDR_LEN + length] as [const u8; 0..];
-}
-
 fn net_rx_retained_free(held: sink NetRxRetained[pb, po]) {
-    let slot: usize = held.slot as usize;
-    virtio_pkt_park(slot, VirtioPktHeld::Free(VirtioPkt_virtio_pkt_recycle(held.pkt)));
+    let (slot, pkt) = net_rx_retained_unpack(held);
+    virtio_pkt_park(slot, VirtioPktHeld::Free(VirtioPkt_virtio_pkt_recycle(pkt)));
 }
 
 // This linear ticket names the one parked RX owner. The slot cannot
@@ -654,7 +631,7 @@ must_use variant NetRxTicketResult[pb: addr, po: usize] {
 }
 
 fn net_rx_park(held: sink NetRxRetained[pb, po]) -> NetRxTicketResult[pb, po] {
-    let wire_length: u16 = held.len;
+    let wire_length: u16 = net_rx_retained_len(held);
     match virtio_pkt_park_rx(held, false) {
         NetRxStore::Stored => {
             let mut ticket: NetRxTicket[0] = { wire_length };
@@ -685,12 +662,13 @@ fn net_rx_begin_read(ticket: sink NetRxTicket[0]) -> NetRxOpened {
     }
 }
 
-fn net_rx_read_bytes(reading: borrow NetRxReading[pb, po]) -> [const u8; 0..] @ pb {
+fn net_rx_read_bytes(reading: borrow NetRxReading[pb, po]) -> [const u8; 0..] @ pb
+        ensures init(result[0..<result.len]) {
     return net_rx_retained_bytes(reading.held);
 }
 
 fn net_rx_restore(reading: sink NetRxReading[pb, po]) -> NetRxTicketResult[pb, po] {
-    let wire_length: u16 = reading.held.len;
+    let wire_length: u16 = net_rx_retained_len(reading.held);
     match virtio_pkt_park_rx(reading.held, true) {
         NetRxStore::Stored => {
             let mut ticket: NetRxTicket[0] = { wire_length };
@@ -755,8 +733,8 @@ fn net_packet_free(kept: sink NetPacketKept[pb, po]) {
 fn net_rx_reply_ready(packet: sink NetPacket[pb, po, net], len: i32)
         -> NetRxReplyReady[pb, po, net] {
     let safe_len: {0..<1515 as i32} = max(min(len, 1514), 0);
-    let slot: usize = packet.slot;
-    let pkt = field_take(packet.pkt);
+    let held = field_take(packet.held);
+    let (slot, pkt) = net_rx_retained_unpack(held);
     let ready = field_take(packet.ready);
     let mut reply: NetRxReplyReady[pb, po, net] = { safe_len, slot, pkt, ready };
     return reply;

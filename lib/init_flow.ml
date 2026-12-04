@@ -160,10 +160,11 @@ type guarded =
   | GCase of string option * string option * (view * Init_pred.interval) list
       (* case (None: any other case), payload binder atom, facts *)
 
-type owner_storage = OwnerBytes of int | SlotFields
+type owner_storage = OwnerBytes of int | ReadonlyDmaPrefix | SlotFields
 
 let owner_leaf_type = function
   | OwnerBytes size -> Ast.TypeArray (Ast.TypeU8, size)
+  | ReadonlyDmaPrefix -> Ast.TypeSlice (Ast.TypeU8, 0, Ast.SliceReadonly)
   | SlotFields -> Ast.TypeBool
 
 type call_where_goal = {
@@ -188,6 +189,7 @@ let check
     ?(write_footprint : Ast.expr -> Init_writes.t = fun _ -> Init_writes.Unknown)
     ?(pointer_store_origin : Ast.expr -> string option = fun _ -> None)
     ?(owner_view_call : Ast.expr -> int option = fun _ -> None)
+    ?(checked_readonly_result = false)
     ?(owner_type : Ast.type_expr -> owner_storage option = fun _ -> None)
     ?(inferred_owner_requirement : Ast.expr -> int option option = fun _ -> None)
     ?(projected_contract_owner : Ast.expr -> (string * Ast.expr) option = fun _ -> None)
@@ -292,7 +294,9 @@ let check
             array_root = false; out_param = true };
         List.fold_left (fun s l -> Leaves.add l s) st (all_leaves key)
     | _ -> st) entry_u fdef.Ast.params bindings.Local_bindings.param_ids in
-  let contracts = Init_state.contracts_of fdef.Ast.def_loc in
+  let contracts = Init_state.contracts_of fdef.Ast.def_loc
+    |> List.filter (fun c ->
+      not (checked_readonly_result && Init_state.readonly_result_prefix c)) in
   (* Initialization clauses name tracked output parameters. In particular,
      a plain &mut input promises fields, not padding: an unchecked ensures
      on that input must not manufacture a whole-byte guarantee. *)
@@ -558,11 +562,20 @@ let check
     | Some ty when numeric_field ty field -> Some (Init_pred.atom (field_name st id field))
     | _ -> None in
   let aliases : (int, view) Hashtbl.t = Hashtbl.create 8 in
+  let dma_lengths = Hashtbl.create 4 in
+  let record_dma_length storage root =
+    if storage = ReadonlyDmaPrefix then
+      Hashtbl.replace dma_lengths root (Init_pred.atom ("dma_len:" ^ root)) in
+  let initial_dma_interval root =
+    match Hashtbl.find_opt dma_lengths root with
+    | Some len -> [((root, []), (Init_pred.const 0, len))]
+    | None -> [] in
   let entry_owners = List.fold_left (fun owners (name, storage) ->
     match List.assoc_opt name param_ids with
     | None -> owners
     | Some id ->
         let root = "owner-param:" ^ string_of_int id in
+        record_dma_length storage root;
         Hashtbl.replace roots root
           { display = name; leaves = [[], owner_leaf_type storage];
             array_root = false; out_param = false };
@@ -585,17 +598,21 @@ let check
       iv = List.filter (fun (location, _) -> location <> leaf) st.iv } in
   let projected_view st id = Option.map (fun root ->
     { vp = { root; path = []; inside = false };
-      off = Init_pred.const 0; len = leaf_len {root; path = []; inside = false} })
+      off = Init_pred.const 0;
+      len = (match Hashtbl.find_opt dma_lengths root with
+        | Some _ as len -> len
+        | None -> leaf_len {root; path = []; inside = false}) })
     (Types.IntMap.find_opt id st.extras.owners) in
   let register_owner st id name storage =
     let root = "owner-local:" ^ string_of_int id in
     let leaf = root, [] in
+    record_dma_length storage root;
     Hashtbl.replace roots root
       { display = name; leaves = [[], owner_leaf_type storage];
         array_root = false; out_param = false };
     let st = forget_owner_guards st root in
     let st = { st with u = Leaves.add leaf st.u;
-      iv = List.filter (fun (key, _) -> key <> leaf) st.iv } in
+      iv = initial_dma_interval root @ List.filter (fun (key, _) -> key <> leaf) st.iv } in
     with_owners st (Types.IntMap.add id root st.extras.owners) in
   (* Keep possible record aliases for the opaque-write check. A rebind
      adds a possibility, so a branch or loop cannot erase an older alias. *)
@@ -1190,7 +1207,7 @@ let check
          | `OwnerProjection x ->
              if not (match List.assoc_opt x owner_parameters with
                | Some SlotFields -> fields
-               | Some (OwnerBytes _) -> not fields
+               | Some (OwnerBytes _ | ReadonlyDmaPrefix) -> not fields
                | None -> false) then
                error loc "initialization projection needs a matching tracked owner parameter"
          | `Global (g, idx, _) ->
@@ -2850,7 +2867,9 @@ let check
                     field_name st id field, term) equations } in
                   let st = match owner_type ty with
                     | Some (OwnerBytes _ as storage) -> register_owner st id name storage
-                    | Some SlotFields | None -> st in
+                    | Some ReadonlyDmaPrefix when immutable id ->
+                        register_owner st id name ReadonlyDmaPrefix
+                    | Some (ReadonlyDmaPrefix | SlotFields) | None -> st in
                   let key = "L" ^ string_of_int id in
                   let leaves = leaves_of [] [] ty in
                   Hashtbl.replace roots key
@@ -2985,7 +3004,7 @@ let check
            empty interval so a later precondition can name its storage. *)
         let register st (name, id) =
           match Option.bind (id_type id) owner_type with
-          | Some (OwnerBytes _ as storage) -> register_owner st id name storage
+          | Some ((OwnerBytes _ | ReadonlyDmaPrefix) as storage) -> register_owner st id name storage
           | Some SlotFields | None -> st in
         let locals = List.combine names (Local_bindings.ids_for_stmt bindings s) in
         (List.fold_left register st locals, noreturn e)
@@ -3076,7 +3095,7 @@ let check
           | Ast.Call _ -> call st d ~result:None
           | Ast.Var _ -> (expr st d, Option.value ~default:[] (bound_guarded st d))
           | _ -> (expr st d, []) in
-        merge (List.mapi (fun i a ->
+        let st, dead = merge (List.mapi (fun i a ->
           (* GitHub issue #975: the binder's payload type, for its facts. *)
           (match a, Local_bindings.id_for_arm bindings s.loc i with
            | Ast.ArmVariant (vname, case, Some (Ast.PayloadBind (_, false)), _), Some id ->
@@ -3108,14 +3127,9 @@ let check
           match storage, Local_bindings.id_for_arm bindings s.loc i with
           | Some (name, storage), Some id ->
               let root = "owner-local:" ^ string_of_int id in
-              Hashtbl.replace roots root
-                { display = name; leaves = [[], owner_leaf_type storage];
-                  array_root = false; out_param = false };
-              let st = with_owners (forget_owner_guards st root)
-                (Types.IntMap.add id root st.extras.owners) in
               let leaf = root, [] in
               let clear st = { st with iv = List.filter (fun (k, _) -> k <> leaf) st.iv } in
-              let initial = clear { st with u = Leaves.add leaf st.u } in
+              let initial = register_owner st id name storage in
               let result, dead = Fun.protect
                 ~finally:(fun () ->
                   Hashtbl.filter_map_inplace (fun _ v ->
@@ -3124,7 +3138,15 @@ let check
               let result = with_owners result (Types.IntMap.filter
                 (fun _ owned_root -> owned_root <> root) result.extras.owners) in
               (clear { result with u = Leaves.remove leaf result.u }, dead)
-          | _ -> run ()) arms)
+          | _ -> run ()) arms) in
+        (* A let-else yields a fresh owner rather than keeping its hidden
+           arm binder alive. The sealed RX type carries its own interval. *)
+        let st = match s.desc, Local_bindings.ids_for_stmt bindings s with
+          | Ast.LetMatch (false, name, _, _, _), [id]
+            when Option.bind (id_type id) owner_type = Some ReadonlyDmaPrefix ->
+              register_owner st id name ReadonlyDmaPrefix
+          | _ -> st in
+        (st, dead)
     | Ast.Break | Ast.Continue -> (st, true)
     | Ast.StaticAssert _ -> (st, false)
   (* GitHub issue #978: the state at a loop's head. The versioned locals
@@ -3268,7 +3290,9 @@ let check
     if List.exists (fun name -> List.assoc_opt name param_ids = Some id) initialized_owner_parameters
     then uninit
     else Leaves.add (root, []) uninit) entry_owners entry_u in
-  let entry = { extras = {empty_extras with owners = entry_owners}; u = entry_u; iv = []; eqs = []; facts = Init_pred.no_facts;
+  let entry_iv = Types.IntMap.fold (fun _ root iv -> initial_dma_interval root @ iv)
+      entry_owners [] in
+  let entry = { extras = {empty_extras with owners = entry_owners}; u = entry_u; iv = entry_iv; eqs = []; facts = Init_pred.no_facts;
                 vers = Types.IntMap.empty } in
   let entry = if not prove_affine_paths then entry else
     List.fold_left (fun st (name, id) ->

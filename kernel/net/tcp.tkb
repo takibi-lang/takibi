@@ -1110,6 +1110,15 @@ must_use variant TcpRetainedRead {
     Lost;
 }
 
+// Keep the initialization requirement on the exact retained owner.
+private inline fn tcp_retained_rx_copy_span(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        reading: borrow NetRxReading[pb, po], range: borrow UserWriteRange[process],
+        start: usize, count: usize) -> UserWriteResult !{unsafe}
+        requires init(net_rx_read_bytes(reading)[0..<start + count]) {
+    return copy_to_user_span(current, range, net_rx_read_bytes(reading), start, count);
+}
+
 // The TCP receive path records the payload window when it parses the packet.
 private fn tcp_retained_rx_read(
         current: borrow ProcessCurrent[process, ProcessState::Running],
@@ -1123,7 +1132,7 @@ private fn tcp_retained_rx_read(
     let mut written = false;
     if (payload_start <= bytes.len && payload_length <= bytes.len - payload_start &&
         offset <= payload_length && count <= payload_length - offset) {
-        match copy_to_user_span(current, range, bytes, payload_start + offset, count) {
+        match tcp_retained_rx_copy_span(current, reading, range, payload_start + offset, count) {
             UserWriteResult::Fault => {}
             UserWriteResult::Written => { written = true; }
         }

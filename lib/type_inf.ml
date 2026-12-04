@@ -3079,6 +3079,12 @@ let check_zero_admissible (senv : senv) loc name ty =
   in
   walk [] ty
 
+let dma_prefix_constructors : (string, Ast.loc) Hashtbl.t = Hashtbl.create 4
+let dma_prefix_owner_candidates = ref StringSet.empty
+let certified_dma_rx_mints = ref StringSet.empty
+
+let readonly_dma_owner name = StringSet.mem name !dma_prefix_owner_candidates
+
 let check_private_type_construction (loc : Ast.loc) (target : Ast.type_expr) =
   let rec walk = function
     | Ast.TypeNamed n ->
@@ -3102,6 +3108,8 @@ let check_private_type_construction (loc : Ast.loc) (target : Ast.type_expr) =
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) -> walk t
     | Ast.TypeIndexed (n, _) when
         Hashtbl.find_opt indexed_struct_kinds n <> Some Ast.KindPlain ->
+        if readonly_dma_owner n then
+          raise (TypeError (loc, "a cast cannot construct a sealed DMA receive owner"));
         (match Hashtbl.find_opt private_struct_lit n with
          | Some file when file <> Ast.source_file_of_loc loc ->
              raise (TypeError (loc, Printf.sprintf
@@ -5955,6 +5963,9 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
             let base_ty = infer_expr senv eenv tyenv fenv base in
             (match struct_instance (repr base_ty) with
              | Some (sname, _) when Hashtbl.mem stored_owner_fields (sname, fld) ->
+                 if readonly_dma_owner sname then
+                   raise (TypeError (place.Ast.loc,
+                     "cannot take or refill a field of a sealed DMA receive owner"));
                  if is_owner_prefix_field sname fld then
                    raise (TypeError (place.loc,
                      "cannot change the stored owner of a prefix invariant; consume the whole packet"));
@@ -7248,6 +7259,8 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
                    Printf.sprintf "field assignment '.%s' on non-struct type '%s'"
                      fname (to_string bt)))
            in
+           if readonly_dma_owner sname then
+             raise (TypeError (e.loc, "cannot assign a field of a sealed DMA receive owner"));
            if is_owner_prefix_field sname fname then
              raise (TypeError (lhs.loc, "cannot assign a field of an owner prefix invariant"));
            (* GitHub issue #299: the two halves of the publication rule,
@@ -7526,6 +7539,8 @@ and infer_addrof_wrapped senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
              Printf.sprintf "field address '.%s' on non-struct type '%s'"
                fname (to_string bt)))
        in
+       if wrap <> `Ref && readonly_dma_owner sname then
+         raise (TypeError (e.loc, "cannot take a writable address of a sealed DMA receive owner field"));
        if wrap <> `Ref && is_owner_prefix_field sname fname then
          raise (TypeError (e.loc, "cannot take a writable address of an owner prefix invariant field"));
        (* GitHub issue #534: a pointer to a payload field is a store with
@@ -8022,6 +8037,7 @@ and check_expr senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : ty =
         raise (TypeError (e.loc, "construct an owner prefix invariant in a checked local initializer"));
       if Projected_lock_decl.owner_field sname <> None then
         Hashtbl.replace projected_lock_constructors e.loc sname;
+      if readonly_dma_owner sname then Hashtbl.add dma_prefix_constructors sname e.loc;
       let fields = match StringMap.find_opt sname senv with
         | Some (fs, _, _) -> fs
         | None -> raise (TypeError (e.loc,
@@ -9890,6 +9906,9 @@ let validate_per_cpu (prog : Ast.toplevel list) =
    without type-checking first never sees an earlier compilation's. *)
 let reset_compilation_state () =
   Hashtbl.clear projected_lock_constructors;
+  Hashtbl.clear dma_prefix_constructors;
+  dma_prefix_owner_candidates := StringSet.empty;
+  certified_dma_rx_mints := StringSet.empty;
   Hashtbl.clear projected_lock_addresses;
   Line_owner.reset ();
   Hashtbl.reset stopped_read_indices;
@@ -10246,16 +10265,26 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     type_contains_authority ~fields_by_name:ordinary_struct_fields
       ~matches:(fun _ -> Dma_fixed_registry.type_mentions_token)
       StringSet.empty ty in
+  dma_prefix_owner_candidates := List.fold_left (fun names -> function
+    | Ast.FuncDef f when List.exists Init_state.readonly_result_prefix
+        (Init_state.contracts_of f.def_loc) ->
+        (match f.params with
+         | [_, Some (Ast.TypeBorrow (Ast.TypeIndexed (name, _)))] ->
+             StringSet.add name names
+         | _ -> names)
+    | _ -> names) StringSet.empty prog;
+  let has_prefix_owners = Init_state.has_owner_prefixes () ||
+    not (StringSet.is_empty !dma_prefix_owner_candidates) in
   let prefix_fields_by_name =
-    if not (Init_state.has_owner_prefixes ()) then StringMap.empty else
+    if not has_prefix_owners then StringMap.empty else
     List.fold_left (fun fields -> function
       | Ast.OwnedStructDef (name, _, _, declared, _, _, _, _, _) ->
           StringMap.add name declared fields
       | _ -> fields) ordinary_struct_fields prog in
   let type_contains_owner_prefix ty =
-    Init_state.has_owner_prefixes () &&
+    has_prefix_owners &&
     type_contains_authority ~fields_by_name:prefix_fields_by_name
-      ~matches:(fun name _ -> Init_state.owner_prefix name <> None)
+      ~matches:(fun name _ -> Init_state.owner_prefix name <> None || readonly_dma_owner name)
       StringSet.empty ty in
   let affine_names = List.fold_left (fun names -> function
     | Ast.OpaqueStructDef (name, Ast.KindAffine, _, _) -> StringSet.add name names
@@ -12785,6 +12814,75 @@ let infer_program (prog : Ast.toplevel list) : program_types =
               "owner prefix invariant needs a body-checked byte accessor for its owner field")
               :: !collected_type_errors) (Init_state.owner_prefix name)
     | _ -> ()) prog;
+  let dma_candidates = if StringSet.is_empty !dma_prefix_owner_candidates then [] else
+    StringMap.fold (fun key _ found ->
+      match init_definition key with
+      | Some (f, info) when List.exists Init_state.readonly_result_prefix
+          (Init_state.contracts_of f.def_loc) -> (key, f, info) :: found
+      | _ -> found) functions [] in
+  let dma_owner (f : Ast.func) (info : Types.func_info) =
+    match f.params, Init_writes.strip info.ret_type with
+    | [_, Some (Ast.TypeBorrow (Ast.TypeIndexed (owner, _)))],
+      Ast.TypeSlice (Ast.TypeU8, 0, Ast.SliceReadonly)
+      when init_linear_owner owner -> Some owner
+    | _ -> None in
+  let generated_dma table call =
+    match Option.bind (init_call_target call) init_definition with
+    | Some (f, _) ->
+        (match Device_protocol_registry.name_of_loc f.def_loc,
+                Hashtbl.find_opt table f.name with
+         | Some protocol, Some registered when protocol = registered ->
+             Some protocol
+         | _ -> None)
+    | None -> None in
+  let sealed_dma_owner protocol owner buffer extent origin =
+    match init_struct_fields owner, Hashtbl.find_opt private_struct_lit owner,
+          List.sort_uniq compare (Hashtbl.find_all dma_prefix_constructors owner),
+          Hashtbl.find_opt Device_protocol_registry.table protocol with
+    | Some fields, Some owner_file, [constructor], Some declaration
+      when owner_file = Ast.source_file_of_loc declaration.loc &&
+           Hashtbl.mem private_struct_fields (owner, buffer) &&
+           Hashtbl.mem private_struct_fields (owner, extent) ->
+        StringMap.exists (fun key _ ->
+          match init_definition key with
+          | Some (f, info)
+            when Ast.source_file_of_loc f.def_loc = owner_file &&
+              (match Init_writes.strip info.ret_type with
+               | Ast.TypeIndexed (returned, _) -> returned = owner | _ -> false) ->
+              (match Init_origin.readonly_dma_mint info f ~fields ~buffer ~extent with
+               | Some (site, transition, sealed_origin)
+                 when site = constructor && origin = sealed_origin ->
+                   if generated_dma Device_protocol_registry.rx_completions transition = Some protocol then begin
+                     certified_dma_rx_mints := StringSet.add f.name !certified_dma_rx_mints;
+                     true
+                   end else false
+               | _ -> false)
+          | _ -> false) functions
+    | _ -> false in
+  let dma_projections = List.filter_map (fun (key, f, info) ->
+    match dma_owner f info, Init_origin.readonly_dma_clip info f with
+    | Some owner, Some clip ->
+        (match generated_dma Device_protocol_registry.byte_accessors clip.access with
+         | Some protocol when sealed_dma_owner protocol owner clip.buffer clip.extent clip.origin ->
+             Some (f.Ast.name, key, owner)
+         | _ -> None)
+    | _ -> None) dma_candidates in
+  let dma_projections = List.fold_left (fun selections (key, f, info) ->
+    match dma_owner f info, Init_origin.readonly_dma_forward info f with
+    | Some owner, Some call ->
+        (match init_call_target call with
+         | Some callee when List.exists (fun (_, certified, _) -> callee = certified)
+             dma_projections -> (f.Ast.name, key, owner) :: selections
+         | _ -> selections)
+    | _ -> selections) dma_projections dma_candidates in
+  let dma_projections = List.filter (fun (_, _, owner) ->
+    List.length (List.filter (fun (_, _, other) -> owner = other) dma_projections) = 1)
+    dma_projections in
+  List.iter (fun (key, (f : Ast.func), _) ->
+    if not (List.exists (fun (_, checked, _) -> checked = key) dma_projections) then
+      collected_type_errors := (f.def_loc,
+        "initialized readonly result needs a clipped projection of the exact sealed DMA RX owner")
+        :: !collected_type_errors) dma_candidates;
   let slot_expr (e : Ast.expr) = match e.desc with
     | Ast.Call ("region_slot_record", [{desc = Ast.Var owner; _}]) -> Some owner
     | _ -> None in
@@ -12822,7 +12920,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
       else None in
   let slot_contract_owner e =
     match slot_type with Some _ -> slot_expr e | None -> None in
-  let track_projected_owners = projections <> [] || Option.is_some slot_type in
+  let track_projected_owners = projections <> [] || dma_projections <> [] || Option.is_some slot_type in
   let has_projected_ensures (f : Ast.func) =
     List.exists (fun (clause : Init_state.clause) ->
       match clause.requires, clause.body with
@@ -12837,13 +12935,15 @@ let infer_program (prog : Ast.toplevel list) : program_types =
   let projected_contract_owner e =
     match projection_expr e with
     | Some (name, owner, high)
-        when List.exists (fun (accessor, _, _, _) -> name = accessor) projections ->
+        when List.exists (fun (accessor, _, _, _) -> name = accessor) projections ||
+             List.exists (fun (accessor, _, _) -> name = accessor) dma_projections ->
         Some (owner, high)
     | _ -> None in
   let owner_view_call (info : Types.func_info) call =
     match init_call_target call, call.Ast.desc with
     | Some resolved, Ast.Call (_, [owner])
-        when List.exists (fun (_, accessor, _, _) -> accessor = resolved) projections ->
+        when List.exists (fun (_, accessor, _, _) -> accessor = resolved) projections ||
+             List.exists (fun (_, accessor, _) -> accessor = resolved) dma_projections ->
         Local_bindings.id_for_expr info.bindings owner
     | _ -> None in
   let explicit_publication (f : Ast.func) =
@@ -12883,6 +12983,8 @@ let infer_program (prog : Ast.toplevel list) : program_types =
   let projected_owner_type ty =
     match owner_name ty with
     | Some name when slot_type = Some name -> Some Init_flow.SlotFields
+    | Some name when List.exists (fun (_, _, owner) -> name = owner) dma_projections ->
+        Some Init_flow.ReadonlyDmaPrefix
     | Some name ->
         List.find_map (fun (_, _, owner_type, size) ->
           if name = owner_type then Some (Init_flow.OwnerBytes size) else None)
@@ -12890,8 +12992,12 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | _ -> None in
   let owner_params (f : Ast.func) =
     List.filter_map (fun (name, ty) ->
-      Option.map (fun storage -> name, storage) (Option.bind ty projected_owner_type))
-      f.params in
+      match Option.bind ty projected_owner_type, ty with
+      | Some Init_flow.ReadonlyDmaPrefix, Some (Ast.TypeBorrow _) ->
+          Some (name, Init_flow.ReadonlyDmaPrefix)
+      | Some Init_flow.ReadonlyDmaPrefix, _ -> None
+      | Some storage, _ -> Some (name, storage)
+      | None, _ -> None) f.params in
   let projected_init_requirements =
     if not track_projected_owners then StringMap.empty else
     StringMap.filter_map (fun key _ ->
@@ -12936,7 +13042,8 @@ let infer_program (prog : Ast.toplevel list) : program_types =
           finfo.Types.binding_types in
       if track || constructs_prefix || has_projected_ensures fdef
           || StringMap.mem key projected_init_requirements then params
-      else List.filter (fun (_, storage) -> storage = Init_flow.SlotFields) params)
+      else List.filter (fun (_, storage) ->
+        storage = Init_flow.SlotFields || storage = Init_flow.ReadonlyDmaPrefix) params)
     ~initialized_owner_parameters:(if not track_projected_owners || explicit_publication fdef <> None then [] else
       match Option.bind (projected_requirement StringSet.empty (overload_key fdef.name fdef.params))
           (List.nth_opt fdef.params) with
@@ -12966,6 +13073,8 @@ let infer_program (prog : Ast.toplevel list) : program_types =
             summaries
       | _ -> [])
     ~owner_view_call:(owner_view_call finfo)
+    ~checked_readonly_result:
+      (List.exists (fun (_, key, _) -> key = overload_key fdef.name fdef.params) dma_projections)
     ~owner_type:projected_owner_type
     ~inferred_owner_requirement:(fun call ->
       match init_call_target call, call.Ast.desc with

@@ -46,14 +46,28 @@ let read_rules path =
           | _ -> bad "expected five nonempty tab-separated fields"
     in read 1 Names.empty [])
 
-let check path (graph : Call_graph.graph) =
+let check ?(required_rx_mints = Names.empty) ?(rx_mints_only = false) path (graph : Call_graph.graph) =
   try
     let rules = read_rules path in
+    let rules = if rx_mints_only then
+        List.filter (fun rule -> Names.mem rule.target required_rx_mints) rules
+      else rules in
     let rows = List.map List.hd graph.definitions in
     if rows = [] then raise (Rule_error "compiled call graph has no rows");
     let ids f = Call_graph.function_file f, Call_graph.function_name f in
     let files = List.fold_left (fun set f -> Names.add (fst (ids f)) set) Names.empty rows in
     let targets = List.fold_left (fun set rule -> Names.add rule.target set) Names.empty rules in
+    let global_targets = Names.map Call_graph.reference_name graph.globals in
+    Names.iter (fun mint ->
+      if Names.mem mint global_targets then
+        raise (Rule_error ("global initializer cannot reference certified DMA RX mint " ^ mint));
+      let matching = List.filter (fun rule -> rule.target = mint) rules in
+      match matching with
+      | [rule] when Callers.cardinal
+          (Callers.filter (fun (file, _) -> Names.mem file files) rule.allowed) = 1 -> ()
+      | _ -> raise (Rule_error
+          ("certified DMA RX mint " ^ mint ^ " needs exactly one reviewed caller on this target")))
+      required_rx_mints;
     let add found row label =
       let name = Call_graph.reference_name label in
       if Names.mem name targets then
@@ -71,6 +85,8 @@ let check path (graph : Call_graph.graph) =
     let count, problems = List.fold_left (fun (count, issues) rule ->
       let allowed = Callers.filter (fun (file, _) -> Names.mem file files) rule.allowed in
       let direct = find calls rule.target and indirect_uses = find values rule.target in
+      if Names.mem rule.target required_rx_mints && not (Callers.is_empty indirect_uses) then
+        raise (Rule_error ("certified DMA RX mint " ^ rule.target ^ " cannot be a function value"));
       let differences direct indirect_uses =
         let seen = Callers.union direct indirect_uses in
         Callers.diff seen allowed, Callers.diff allowed seen in

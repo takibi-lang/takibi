@@ -32,6 +32,7 @@ use "kernel/lib/mutex.tkb";
 use "kernel/lib/task_mutex.tkb";
 use "kernel/drivers/virtio_used.tkb";
 
+const VIRTIO_NET_HDR_LEN: usize = 12;
 const VIRTIO_PKT_ONE: usize = 1;
 const VIRTIO_PKTS: usize = 10;
 const VIRTIO_PKT_NONE: usize = 10;
@@ -96,6 +97,53 @@ fn virtio_pkt_sent(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) -> VirtioPkt_virtio
 fn virtio_pkt_done(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) {}
 fn virtio_pkt_kept(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) {}
 fn virtio_pkt_expire(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) {}
+// A completed RX buffer can outlive the receive turn, with its checked
+// length and recycle slot still alongside the DMA owner.
+private linear struct NetRxRetained[pb: addr, po: usize] {
+    private len: {0..<1515 as u16};
+    private slot: u8;
+    private pkt: VirtioPkt_Filled[pb, po, 1];
+}
+
+// Only the RX completion can seal an extent with this packet. A
+// retransmission's Filled owner cannot enter this boundary.
+fn net_rx_complete(length: {0..<2147483648 as i64}, slot: u8,
+        posted: sink VirtioPkt_RxPosted[pb, po, 1, request],
+        witness: sink VirtioPkt_PktReceived[request]) -> NetRxRetained[pb, po] {
+    let pkt = VirtioPkt_virtio_pkt_fill(posted, witness);
+    let payload_len: i32 = (length as i32) - (VIRTIO_NET_HDR_LEN as i32);
+    let clipped: {0..<1515 as i32} = max(min(payload_len, 1514), 0);
+    let len: {0..<1515 as u16} = clipped as u16;
+    let mut held: NetRxRetained[pb, po] = { len, slot, pkt };
+    return held;
+}
+
+fn net_rx_retained_len(held: borrow NetRxRetained[pb, po]) -> {0..<1515 as u16} {
+    return held.len;
+}
+
+fn net_rx_retained_slot(held: borrow NetRxRetained[pb, po]) -> usize {
+    return held.slot as usize;
+}
+
+fn net_rx_retained_unpack(held: sink NetRxRetained[pb, po])
+        -> (usize, VirtioPkt_Filled[pb, po, 1]) {
+    let slot: usize = held.slot as usize;
+    return (slot, held.pkt);
+}
+
+fn net_rx_held_frame(held: borrow NetRxRetained[pb, po]) -> [u8; 1514..] @ pb {
+    let bytes = VirtioPkt_Filled_bytes(held.pkt, 0);
+    return bytes[VIRTIO_NET_HDR_LEN..<VIRTIO_NET_HDR_LEN + 1514];
+}
+
+fn net_rx_retained_bytes(held: borrow NetRxRetained[pb, po]) -> [const u8; 0..] @ pb
+        ensures init(result[0..<result.len]) {
+    let length: {0..<1515 as usize} = held.len as usize;
+    let bytes = VirtioPkt_Filled_bytes(held.pkt, 0);
+    return bytes[VIRTIO_NET_HDR_LEN..<VIRTIO_NET_HDR_LEN + length] as [const u8; 0..];
+}
+
 fn virtio_pkt_recycle(s: borrow VirtioPkt_Filled[b, o, 1]) {}
 
 // virtio_net.tkb read, from a snapshot whose idx is `used`, the used RX

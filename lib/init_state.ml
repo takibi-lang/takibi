@@ -43,6 +43,15 @@ type cbody =
 
 type clause = { requires : bool; body : cbody; cloc : Ast.loc }
 
+(* A readonly result may export the initialization of its exact extent.
+   Checking which producer can establish this clause belongs to Init_origin. *)
+let readonly_result_prefix c =
+  match c.requires, c.body with
+  | false, CPlain (PInit { Ast.desc = Ast.SliceOf
+      ({ desc = Ast.Var "result"; _ }, { desc = Ast.IntLit 0L; _ },
+       { desc = Ast.FieldGet ({ desc = Ast.Var "result"; _ }, "len"); _ }); _ }) -> true
+  | _ -> false
+
 let contracts : (string * int * int, clause list) Hashtbl.t = Hashtbl.create 16
 
 

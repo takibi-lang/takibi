@@ -1009,6 +1009,9 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
          derived from the owner's borrow, so header overlays can view it;
          the slice dies with the borrow. A read-only state gets a const one. *)
       Option.iter (fun m ->
+        if p.direction <> None then
+          Hashtbl.replace Device_protocol_registry.byte_accessors
+            (pn ^ "_" ^ s.s_name ^ "_bytes") pn;
         add "inline fn %s_%s_bytes(s: borrow %s, i: usize @ k) -> [%su8; %d..] @ %s where k < %s {"
           pn s.s_name owner (if s.s_write then "" else "const ") m b count;
         add "    let element = region_at(s.memory, i);";
@@ -1132,6 +1135,15 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
   List.iter (fun (name, (input : proto_ref), (witness : proto_ref option), vs, alts) ->
     let vargs = value_args vs in
     let t = List.find (fun t -> t.t_name = name) p.transitions in
+    let rx_completion =
+      List.assoc_opt input.pr_name p.state_dirs = Some Device_protocol_registry.Rx &&
+      match t.t_witness with
+      | Some name ->
+          List.exists (fun outcome -> outcome.o_name = name &&
+            outcome.o_effect = `Completes) p.outcomes
+      | None -> false in
+    if rx_completion then
+      Hashtbl.replace Device_protocol_registry.rx_completions (pn ^ "_" ^ name) pn;
     let in_args = List.map fst input.pr_args in
     let params = Printf.sprintf "s: %s%s" (ty input.pr_name in_args)
       (match witness with

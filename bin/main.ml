@@ -104,6 +104,7 @@ let () =
   let show_version = ref false in
   let facts_dir = ref "" in
   let kernel_caller_rules = ref "" in
+  let dma_rx_caller_rules = ref "" in
   let check_ext2_release_log = ref false in
   let generate = ref None in
   let tla_omit = ref None in
@@ -147,6 +148,8 @@ let () =
       "check that ext2 release and create write through the undo log";
     flag "--kernel-allowed-callers" Policy ~arg:path (set kernel_caller_rules)
       "enforce the kernel caller policy compiled from this TSV in the repository root";
+    flag "--dma-rx-allowed-callers" Policy ~arg:path (set dma_rx_caller_rules)
+      "enforce the RX extent mint rows of the kernel caller policy";
     flag "--device-semantics-file" Policy ~arg:path (add device_semantics_files)
       "a file allowed to declare device semantics (repeatable)";
     flag "--regions" Policy (on regions) "enable the region built-ins";
@@ -307,6 +310,9 @@ let () =
         ~policy:(Use_resolver.policy_inputs ~closure:(List.map fst resolved)
                    ~policy_files:(List.rev !device_semantics_files
                                   @ List.rev !raw_mint_files
+                                  @ (if !kernel_caller_rules <> "" then [!kernel_caller_rules]
+                                     else if !dma_rx_caller_rules <> "" then [!dma_rx_caller_rules]
+                                     else [])
                                   @ (if !execution_model_file = "" then []
                                      else [!execution_model_file])))
         (fact "deps.d") !output_file (List.map fst resolved);
@@ -484,10 +490,24 @@ let () =
       Out_channel.with_open_bin (fact "generated-switches.tsv") (fun out ->
         Call_graph.write_generated_switches out prog);
 
-    if facts_on || !kernel_caller_rules <> "" || !check_ext2_release_log then begin
+    let rx_mints = !Type_inf.certified_dma_rx_mints in
+    List.iter (fun name ->
+      if Kernel_caller_policy.Names.mem name rx_mints then begin
+        Printf.eprintf "Error: certified DMA RX mint %s cannot be an external entry\n" name;
+        exit 1
+      end) !external_entries;
+    let caller_rules, rx_mints_only =
+      if !kernel_caller_rules <> "" then !kernel_caller_rules, false
+      else if Kernel_caller_policy.Names.is_empty rx_mints then "", false
+      else !dma_rx_caller_rules, true in
+    if rx_mints_only && caller_rules = "" then begin
+      Printf.eprintf "Error: a certified DMA RX extent requires a kernel caller policy for its device observation mint\n";
+      exit 1
+    end;
+    if facts_on || caller_rules <> "" || !check_ext2_release_log then begin
       let graph = Call_graph.collect prog prog_types in
-      if !kernel_caller_rules <> "" then begin
-        match Kernel_caller_policy.check !kernel_caller_rules graph with
+      if caller_rules <> "" then begin
+        match Kernel_caller_policy.check ~required_rx_mints:rx_mints ~rx_mints_only caller_rules graph with
         | Ok (rules, callers) ->
             Printf.printf "PASS allowed-callers: %d guarded functions and %d reviewed callers; per rule, planted calls, function values and missing callers are checked\n%!"
               rules callers

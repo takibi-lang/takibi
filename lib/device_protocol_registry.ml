@@ -36,11 +36,18 @@ let reaching : (string, string * int * Ast.loc) Hashtbl.t = Hashtbl.create 8
    (so its body may write the private field) but is private to the
    DECLARING file: Type_inf records this file, not the def_loc's, for it.
    Any protocol, device or not. *)
+(* The actual generated read projections and RX completion transitions.
+   Their names alone are never sufficient evidence at a source call. *)
+let byte_accessors : (string, string) Hashtbl.t = Hashtbl.create 8
+let rx_completions : (string, string) Hashtbl.t = Hashtbl.create 8
+
 let field_setters : (string, string) Hashtbl.t = Hashtbl.create 8
 let private_file_of_setter name = Hashtbl.find_opt field_setters name
 
 let reset () =
   Hashtbl.reset field_setters;
+  Hashtbl.reset byte_accessors;
+  Hashtbl.reset rx_completions;
   Hashtbl.reset table;
   Hashtbl.reset span_functions;
   Hashtbl.reset reaching

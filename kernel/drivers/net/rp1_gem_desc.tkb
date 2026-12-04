@@ -354,6 +354,51 @@ fn gem_pkt_halted(s: borrow GemPkt_TxPosted[b, o, 1, r]) -> GemPkt_gem_pkt_halte
 }
 fn gem_pkt_reclaim(s: borrow GemPkt_TxPosted[b, o, 1, r]) {}
 fn gem_pkt_expire(s: borrow GemPkt_TxPosted[b, o, 1, r]) {}
+// A completed RX buffer can outlive the receive turn, with its checked
+// length and recycle slot still alongside the DMA owner.
+private linear struct NetRxRetained[pb: addr, po: usize] {
+    private len: {0..<1515 as u16};
+    private index: u8;
+    private pkt: GemPkt_Filled[pb, po, 1];
+}
+
+// Only the RX completion can seal an extent with this packet. A
+// retransmission's Filled owner cannot enter this boundary.
+fn net_rx_complete(length: {0..<1515 as i32}, index: u8,
+        posted: sink GemPkt_RxPosted[pb, po, 1, request],
+        witness: sink GemPkt_PktReceived[request]) -> NetRxRetained[pb, po] {
+    let pkt = GemPkt_gem_pkt_fill(posted, witness);
+    let len: {0..<1515 as u16} = length as u16;
+    let mut held: NetRxRetained[pb, po] = { len, index, pkt };
+    return held;
+}
+
+fn net_rx_retained_len(held: borrow NetRxRetained[pb, po]) -> {0..<1515 as u16} {
+    return held.len;
+}
+
+fn net_rx_retained_slot(held: borrow NetRxRetained[pb, po]) -> usize {
+    return held.index as usize;
+}
+
+fn net_rx_retained_unpack(held: sink NetRxRetained[pb, po])
+        -> (usize, GemPkt_Filled[pb, po, 1]) {
+    let index: usize = held.index as usize;
+    return (index, held.pkt);
+}
+
+fn net_rx_held_frame(held: borrow NetRxRetained[pb, po]) -> [u8; 1514..] @ pb {
+    let bytes = GemPkt_Filled_bytes(held.pkt, 0);
+    return bytes[0..<1514];
+}
+
+fn net_rx_retained_bytes(held: borrow NetRxRetained[pb, po]) -> [const u8; 0..] @ pb
+        ensures init(result[0..<result.len]) {
+    let length: {0..<1515 as usize} = held.len as usize;
+    let bytes = GemPkt_Filled_bytes(held.pkt, 0);
+    return bytes[0..<length] as [const u8; 0..];
+}
+
 fn gem_pkt_recycle(s: borrow GemPkt_Filled[b, o, 1]) {}
 
 // The bus address a posted buffer gives its descriptor, from its owner.

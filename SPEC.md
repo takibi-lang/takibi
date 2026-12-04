@@ -999,6 +999,23 @@ fn path_view(slot: borrow SyscallSlot[0]) -> [u8; 256..]
   specific Boolean or variant outcomes. A direct forwarding wrapper
   inherits the condition. A function value or external entry cannot
   erase the condition.
+- A device RX accessor can declare
+  `ensures init(result[0..<result.len])` for a readonly byte slice. Its
+  body must project the registered byte view of one borrowed, indexed
+  linear owner and clip it to that owner's private immutable extent.
+  The owner has one constructor in an authorized device semantics file.
+  The constructor must pair the result of a registered RX completion
+  transition with the extent from the same completion boundary. The
+  projection starts at zero for a reported payload extent or after the
+  same constant header subtracted from a reported total extent. The
+  latter clips a negative payload extent to zero and caps it at the
+  declared maximum. Each owner has one certified projection. A direct
+  readonly forwarding accessor through a field of the same borrowed
+  owner preserves the contract, and a copy can use its initialized
+  prefix only within that owner's live loan. The kernel caller policy
+  confines each such constructor to one reviewed receiver per target.
+  The reported extent, device completion, and cache visibility are
+  premises of the device boundary.
 - An indexed linear struct can preserve an initialized owner prefix through
   storage and moves. Declare the owner and the extent as distinct private
   fields and attach `requires init(bytes(owner)[0..<length])` after the

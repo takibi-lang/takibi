@@ -188,11 +188,12 @@ eight prefilled bytes immediately after the destination.
 The 2026-12-03 audit of the normal QEMU and RPi5 builds at `e80a396e0`
 matched eight direct `copy_to_user_span` call sites. Both builds emit
 caller initialization obligations for readlink, getpeername, ext2 chunk
-reads, procfs segment reads and pooled TCP copyout. The two Pipe ring
-segments and the retained TCP RX call pass untracked source views and
-emit no caller initialization obligation. The Pipe ranges rely on the
-locked ring cursor and its written ranges. Retained TCP relies on the
-driver's completed-buffer view and its DMA and cache premises.
+reads, procfs segment reads and pooled TCP copyout. That audit also
+found three untracked source views. The two Pipe ring segments still
+rely on the locked ring cursor and its written ranges. The retained TCP
+RX call now checks its copy against the initialized prefix of the exact
+driver RX owner on both targets. The receiver supplies the reported DMA
+extent and the completion and cache transition remain trusted premises.
 
 | Boundary / consumers | Current check | Remaining audit |
 | --- | --- | --- |
@@ -424,11 +425,36 @@ completion and cache visibility remain premises for the incoming bytes.
 TCP can also keep the completed DMA buffer when the driver can spare
 it. The queued ticket names the retained owner, and the read checks the
 saved payload window against the driver's initialized view before
-copyout. A short read or destination fault restores the same owner.
+copyout. The compiler checks the requested span against the exact live
+RX loan's readonly prefix. GEM uses the validated reported frame
+extent. Virtio uses the device-reported total, with the same header
+deducted from the extent and skipped in the buffer. The caller policy
+confines owner construction to the actual RX completion function on
+each target. A short read or destination fault restores the same owner.
 The final read or close recycles the owner before releasing the handoff
 reservation. Receives that cannot retain a buffer use the checked
 pooled-frame path. The driver completion and cache transition remain
 trusted premises for the initialized view.
+
+The linked-space comparison against `997e194bf` uses the normal images,
+the compiler's structure layout, and the static stack-size tables. This
+tracks the representation and copyout code without charging the retained
+DMA payload to the short-lived receive owner.
+
+| Measure | QEMU before / after | RPi5 before / after |
+| --- | ---: | ---: |
+| Executable text and readonly data, bytes | 934496 / 934696 | 4326808 / 4327496 |
+| Writable data, bytes | 4672 / 4672 | 5648 / 5648 |
+| BSS, bytes | 1351680 / 1351680 | 1847296 / 1847296 |
+| First usable RAM address | 0x40230000 / 0x40230000 | 0x7e8000 / 0x7e8000 |
+| Acquired packet owner, bytes | 56 / 48 | 48 / 40 |
+| Retained owner and reading loan, bytes each | 32 / 32 | 32 / 32 |
+| Retained read static stack frame, bytes | 144 / 144 | 144 / 144 |
+
+The normal links inline the checked copy wrapper into the retained
+read. The receiver's extent mint has a 32-byte static frame.
+The bytes stored in either receive pool and the linked writable symbol
+sizes are unchanged.
 
 QEMU reached the retained read body under a debugger, and the ordinary
 network test passed the close with unread data. The bounded boot's 22

@@ -115,3 +115,120 @@ let owner_projection ~checked_storage (info : Types.func_info) (f : Ast.func) =
             else None)
             (List.mapi (fun i arg -> (i, arg)) info.bindings.param_ids)))
   | _ -> None
+
+(* The narrow source shapes for a retained DMA receive. The extent comes
+   from the same enclosed packet as the source storage, never a parameter
+   or sibling owner. The ordinary checker verifies the slice arithmetic. *)
+type dma_clip = { buffer : string; extent : string; origin : int64; access : Ast.expr }
+
+let same_binding info a b =
+  match Local_bindings.id_for_expr info.Types.bindings a with
+  | Some id -> Local_bindings.id_for_expr info.bindings b = Some id
+  | None -> false
+
+let is_parameter info index e =
+  match Local_bindings.id_for_expr info.Types.bindings e with
+  | Some id -> List.nth_opt info.bindings.param_ids index = Some id
+  | None -> false
+
+let is_local info statement e =
+  match Local_bindings.ids_for_stmt info.Types.bindings statement with
+  | [id] -> Local_bindings.id_for_expr info.bindings e = Some id
+  | _ -> false
+
+let rec dma_constant (e : Ast.expr) =
+  match e.desc with
+  | Ast.IntLit value -> Some value
+  | Ast.Var name -> Option.map Int64.of_int (Const_env.find name)
+  | Ast.Cast ((Ast.TypeI32 | Ast.TypeI64), inner) -> dma_constant inner
+  | _ -> None
+
+let readonly_dma_clip info (f : Ast.func) =
+  let endpoint length lo (hi : Ast.expr) = match hi.desc with
+    | Ast.Var _ -> lo = 0L && is_local info length hi
+    | Ast.BinOp (Ast.Add, origin, value) ->
+        dma_constant origin = Some lo && is_local info length value
+    | _ -> false in
+  match f.body with
+  | [({ desc = Ast.Let (false, _, _, Some
+       { desc = Ast.Cast (Ast.TypeUsize,
+           { desc = Ast.FieldGet (extent_owner, extent); _ }); _ }, _); _ } as length);
+     ({ desc = Ast.Let (false, _, _, Some
+       ({ desc = Ast.Call (_, [{ desc = Ast.FieldGet (buffer_owner, buffer); _ };
+                               { desc = Ast.IntLit 0L; _ }]); _ } as access), _); _ } as bytes);
+     { desc = Ast.Return (Some { desc = Ast.Cast
+       (Ast.TypeSlice (Ast.TypeU8, 0, Ast.SliceReadonly),
+        { desc = Ast.SliceOf (source, origin, hi); _ }); _ }); _ }]
+      when is_parameter info 0 extent_owner &&
+           same_binding info extent_owner buffer_owner && is_local info bytes source ->
+      (match dma_constant origin with
+       | Some lo when lo >= 0L && endpoint length lo hi ->
+           Some { buffer; extent; origin = lo; access }
+       | _ -> None)
+  | _ -> None
+
+let readonly_dma_forward info (f : Ast.func) =
+  match f.body with
+  | [{ desc = Ast.Return (Some ({ desc = Ast.Call (_,
+         [{ desc = Ast.FieldGet (owner, _); _ }]); _ } as call)); _ }]
+      when is_parameter info 0 owner -> Some call
+  | _ -> None
+
+(* The only constructor of the sealed owner must pass both the Posted
+   token and its matching completion witness through a generated receive
+   transition. The extent input belongs to the device observation boundary. *)
+let readonly_dma_mint info (f : Ast.func) ~fields ~buffer ~extent =
+  let report_bound = match info.Types.param_types with
+    | (_, Ast.TypeRefined (lo, hi, (Ast.TypeI32 | Ast.TypeI64))) :: _
+      when lo >= 0 -> Some hi
+    | _ -> None in
+  let zero_origin (value : Ast.expr) =
+    is_parameter info 0 value &&
+    Option.fold ~none:false ~some:(fun hi -> hi <= 65536) report_bound in
+  let clipped_origin (raw : Ast.expr) (clip : Ast.expr) (raw_stmt : Ast.stmt) =
+    match raw.desc, clip.desc with
+    | Ast.BinOp (Ast.Sub, { desc = Ast.Cast (Ast.TypeI32, reported); _ }, header),
+      Ast.Call ("max",
+        [{ desc = Ast.Call ("min", [subtracted; cap]); _ };
+         { desc = Ast.IntLit 0L; _ }])
+      when is_parameter info 0 reported && is_local info raw_stmt subtracted &&
+           Option.fold ~none:false ~some:(fun hi -> hi <= 2147483648) report_bound ->
+        (match dma_constant cap, dma_constant header with
+         | Some cap, Some header
+           when cap >= 0L && cap <= 65535L && header >= 0L && header <= 65535L ->
+             Some header
+         | _ -> None)
+    | _ -> None in
+  let length_binding (prefix : Ast.stmt list) =
+    let cast (statement : Ast.stmt) = match statement.desc with
+      | Ast.Let (false, _, _, Some { desc = Ast.Cast (Ast.TypeU16, observed); _ }, _) ->
+          Some observed
+      | _ -> None in
+    match prefix with
+    | [length] ->
+        Option.bind (cast length) (fun observed ->
+          if zero_origin observed then Some (length, 0L) else None)
+    | [({ desc = Ast.Let (false, _, Some Ast.TypeI32, Some raw, _); _ } as raw_stmt);
+       ({ desc = Ast.Let (false, _, _, Some clip, _); _ } as clipped); length] ->
+        Option.bind (cast length) (fun value ->
+          if is_local info clipped value then
+            Option.map (fun origin -> length, origin) (clipped_origin raw clip raw_stmt)
+          else None)
+    | _ -> None in
+  match f.body with
+  | ({ desc = Ast.Let (false, _, _, Some
+      ({ desc = Ast.Call (_, [posted; witness]); _ } as transition), _); _ } as pkt) :: rest
+    when is_parameter info 2 posted && is_parameter info 3 witness ->
+      (match List.rev rest with
+       | { Ast.desc = Ast.Return (Some returned); _ } ::
+         ({ desc = Ast.Let (_, _, _, Some
+             ({ desc = Ast.StructLit values; _ } as literal), _); _ } as held) :: prefix
+         when is_local info held returned && List.length fields = List.length values ->
+           Option.bind (length_binding (List.rev prefix)) (fun (length, origin) ->
+             let values = List.combine (List.map fst fields) values in
+             match List.assoc_opt buffer values, List.assoc_opt extent values with
+             | Some b, Some n when is_local info pkt b && is_local info length n ->
+                 Some (literal.Ast.loc, transition, origin)
+             | _ -> None)
+       | _ -> None)
+  | _ -> None

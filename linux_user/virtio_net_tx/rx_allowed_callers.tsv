@@ -1,0 +1,2 @@
+# Check	Target	Caller file:function	Issue	Reason
+retained-dma-rx-native-mint	net_rx_complete	_build/virtio-net-native/driver.tkb:virtio_net_rx_acquire_locked	#954	The native fixture preserves the actual driver RX observation boundary.

@@ -263,6 +263,7 @@ type graph = {
   callees : func -> StringSet.t;
   values : func -> StringSet.t;
   callers : func -> StringSet.t;
+  globals : StringSet.t;
 }
 
 let function_name (f : func) =
@@ -297,12 +298,15 @@ let collect (prog : toplevel list) (types : program_types) =
       (StringSet.add item (Option.value (Hashtbl.find_opt table id) ~default:empty)) in
   let callees = Hashtbl.create 1024 and callers = Hashtbl.create 1024
   and values = Hashtbl.create 1024 in
+  let global_references = ref StringSet.empty in
   let target_label key = match Hashtbl.find_opt row_of_key key with
     | Some id -> Some id, label id
     | None -> None, key ^ "@-" in
   iter_references (fun from reference key ->
     match Option.bind from (Hashtbl.find_opt row_of_key) with
-    | None -> ()
+    | None ->
+        if from = None && (reference = Call || reference = Value) then
+          global_references := StringSet.add (snd (target_label key)) !global_references
     | Some id -> match reference with
       | Indirect -> add callees id "*"
       | Builtin -> add callees id (key ^ "@-")
@@ -316,7 +320,8 @@ let collect (prog : toplevel list) (types : program_types) =
   { definitions = List.rev_map (Hashtbl.find rows) !order;
     callees = get callees;
     values = get values;
-    callers = get callers }
+    callers = get callers;
+    globals = !global_references }
 
 let reference_name label =
   match String.index_opt label '@' with

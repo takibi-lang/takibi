@@ -427,6 +427,13 @@ rules globally.
   there may call them and which device observation each trusts (descriptor
   ownership bits, a used-ring advance, a reset read back, GEM's halt report).
   The compiler-created owner slot starts with the one CPU token.
+- Retained Ethernet RX initialization carries the clipped extent with the
+  exact RX completion owner. The verifier checks the sealed constructor,
+  its generated completion and readonly byte accessor, and the span copied
+  under the live loan. The resolved caller policy confines the constructor
+  to the receiver on each target. Trust stays with that receiver's reported
+  device length and its association with the matching descriptor, the
+  completion observation, and the existing generated cache work.
 - Device protocols (a `protocol` whose region is `tx` or `rx`, SPEC.md
   "Device protocols") put the cache work in generated wrappers on the
   publishing and finishing edges, and give an address only as a span of a
