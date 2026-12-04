@@ -9087,7 +9087,7 @@ private inline fn syscall_finish_inode_retirement(reader: &mut SyscallExt2Reader
     }
 }
 
-// Keep the compile-only continuation reservation off the common syscall frame.
+// Keep the close continuation storage off the common syscall frame.
 private fn syscall_close_plain_with_slot(reader: &mut SyscallExt2Reader,
         frame: MaybeFrame, fd: usize,
         current_authority: sink ProcessCurrent[process, ProcessState::Running])

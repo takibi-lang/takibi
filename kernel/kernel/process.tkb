@@ -15799,8 +15799,8 @@ private fn kernel_process_ext2_save_address(frame: borrow FrameRef[process, Exce
     return address;
 }
 
-// Compile-only trial: validate the reserved slot while the original
-// frame and running-process authority are both still present.
+// Validate the close continuation slot before FD teardown while the
+// original frame and running-process authority are both still present.
 struct CloseContinuationStorage { words: [usize; 24]; }
 
 private linear view CloseContinuationReserved[process: usize, storage: addr];
