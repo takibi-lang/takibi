@@ -1026,7 +1026,7 @@ sparse L3 occupancy still apply.
 
 Compared with `75adf0335`, the normal QEMU link adds 16 bytes to
 aggregate readonly size. The RPi5 aggregate readonly size falls by
-112 bytes, including the effect of a packed fixture that is 177 bytes
+112 bytes, including the effect of a packed fixture that is 174 bytes
 smaller. Writable sections, BSS, first usable RAM, and the direct
 stack frames of the parent adapter and shared walker are unchanged
 on both targets. The raw ext2 fixtures remain 6 MiB. The EL0 payload

@@ -7,6 +7,6 @@
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "QEMU aggregate readonly size increases 16 bytes and RPi5 falls 112 bytes. The EL0 payload adds 288 bytes and the packed fixtures shrink 177 bytes. Raw fixture capacity, writable sections, first usable RAM, and the parent-walk frames are unchanged.",
+  "assessment": "QEMU aggregate readonly size increases 16 bytes and RPi5 falls 112 bytes. The EL0 payload adds 288 bytes and the packed fixtures shrink 174 bytes. Raw fixture capacity, writable sections, first usable RAM, and the parent-walk frames are unchanged.",
   "next_trigger": "Remeasure when ext2 path ownership, parent resolution, fixture layout, or the completed milestone changes."
 }

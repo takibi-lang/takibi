@@ -116,6 +116,12 @@ def write_fixture(path):
     os.chmod(path, 0o644)
 
 
+def observed_path(op, path):
+    # The mkdir operation uses the original spelling. Observe the result
+    # through the canonical path because stat uses the legacy lookup.
+    return re.sub(r"/+", "/", path) if op == "mkdir" else path
+
+
 def parse(text):
     """Rows as (name, expect, issue, [(lineno, op, args)])."""
     rows = []
@@ -143,12 +149,11 @@ def parse(text):
             raise EqError(f"line {lineno}: {op} takes {len(kinds)} arguments")
         row = rows[-1][0]
         for kind, arg in zip(kinds, args):
-            # Validate mkdir's spelling with separator runs collapsed, but
-            # keep the actual operation unchanged for both filesystems.
-            path = re.sub(r"/+", "/", arg) if op == "mkdir" else arg
-            if kind == "path" and not (NAME_RE.match(path) and
-                                       (path == row or path.startswith(row + "/"))):
-                raise EqError(f"line {lineno}: path {arg!r} is not under row {row}/")
+            if kind == "path":
+                path = observed_path(op, arg)
+                if not (NAME_RE.match(path) and
+                        (path == row or path.startswith(row + "/"))):
+                    raise EqError(f"line {lineno}: path {arg!r} is not under row {row}/")
             if kind == "text" and not TEXT_RE.match(arg):
                 raise EqError(f"line {lineno}: text {arg!r} is not [A-Za-z0-9_.-]+")
             if kind == "count" and not re.fullmatch(r"[0-9]{1,4}", arg):
@@ -227,7 +232,7 @@ def gen_sh(rows):
             out.append(f'echo "{label} -> $?"')
             for arg, kind in zip(args, OPS[op][0]):
                 if kind == "path":
-                    out.append(f't "$R/{arg}" {arg}')
+                    out.append(f't "$R/{observed_path(op, arg)}" {arg}')
     out.append("echo 'eq done'")
     return "\n".join(out) + "\n"
 
@@ -566,7 +571,9 @@ def self_test():
     script = gen_sh(rows)
     assert "$B echo -n x >\"$R/a/f\"" in script, script
     repeated = parse("row a match -\nmkdir a//parent//child\n")
-    assert '"$R/a//parent//child"' in gen_sh(repeated)
+    repeated_script = gen_sh(repeated)
+    assert 'mkdir "$R/a//parent//child" 2>/dev/null' in repeated_script
+    assert 't "$R/a/parent/child" a//parent//child' in repeated_script
     for bad in ("row a match -\nmkdir a2//child\n",
                 "row a match -\nwrite a//child x\n", "mkdir a\n", "row a maybe -\n", "row a match -\nmkdir b\n",
                 "row a match -\nwrite a/f 'x y'\n", "row a match -\nrow a match -\n",
