@@ -332,6 +332,19 @@ private fn reap_image_owner_control(
 }}
 """, accepts, 'static value mismatch'))
 
+    cases.extend([
+        ('FD context release takes the process owner', """
+private fn fd_context_owner_control(owner: borrow ScheduledProcessOwner[process]) !{unsafe} {
+    unified_fd_context_release_owned(owner);
+}
+""", True, ''),
+        ('FD context release rejects a separate key and handle', """
+private fn fd_context_owner_control(key: usize, words: ProcessPoolHandleWords) !{unsafe} {
+    unified_fd_context_release_words(key, words);
+}
+""", False, "'unified_fd_context_release_words' is a private function"),
+    ])
+
     image = Path('kernel/mm/process_image.tkb')
     image_source = (repo / image).read_text(encoding='ascii')
     walk = """    let result = process_image_clone_vm_begin(walk, destination);

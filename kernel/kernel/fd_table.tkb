@@ -754,9 +754,14 @@ fn unified_fd_context_release(process: usize) !{unsafe} {
         scheduled_process_fd_context_handle(process));
 }
 
-// The same, with the handle already read under the caller's authority over
-// the record (the reap's owner, which may run under the run guard).
-fn unified_fd_context_release_words(process: usize,
+// The reaper derives both identities from the same exclusive process owner.
+inline fn unified_fd_context_release_owned(owner: borrow ScheduledProcessOwner[process])
+        !{unsafe} {
+    let process: usize = process_slot_address(scheduled_process_owner_slot(owner));
+    unified_fd_context_release_words(process, scheduled_process_fd_context_handle_owned(owner));
+}
+
+private fn unified_fd_context_release_words(process: usize,
                                     words: ProcessPoolHandleWords) !{unsafe} {
     let RegionPinned(ProcessFdContext)::Pinned(pin) =
             fd_context_pin_words(&fd_context_pool, words) else {

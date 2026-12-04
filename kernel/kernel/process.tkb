@@ -4922,8 +4922,7 @@ fn scheduled_process_reap_teardown(
         ProcessTraceReap, scheduled_process_pid_of_slot(process_slot_of(owner.pool_index)),
         owner.generation, 0, 0, 4, 0, region_held_address(owner.pool_index),
         scheduled_process_record_owned(owner).saved_sp, 0);
-    unified_fd_context_release_words(region_held_address(owner.pool_index),
-        scheduled_process_fd_context_handle_owned(owner));
+    unified_fd_context_release_owned(owner);
     match address_space_release_reapable_root(owner, reaping) {
         OrdinaryRootTeardown::TablesGone(retired) => {
             process_image_reap_teardown(retired, owner);
