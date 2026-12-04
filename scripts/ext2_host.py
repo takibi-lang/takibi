@@ -322,6 +322,19 @@ def image_differences(kernel_image, other_image, prefix=f"/{ROOT}"):
     return diffs
 
 
+def result_sequence_error(lines, results, fault_index=None):
+    """Check the native line number and echoed operation before replay."""
+    if len(results) != len(lines):
+        return f"{len(results)} results for {len(lines)} operations"
+    for index, (operation, result) in enumerate(zip(lines, results)):
+        # The injected command occupies an input line but reports no result.
+        number = index + 1 + int(fault_index is not None and index >= fault_index)
+        if result["line"] != number or result["op"] != operation:
+            return (f"result {index + 1}: expected line {number} {operation!r}, "
+                    f"got line {result['line']} {result['op']!r}")
+    return None
+
+
 def compare_run(pristine, lines, work, exe=EXE, fault=None):
     """Run LINES on the kernel and on host Linux; return the problems.
     FAULT, as (index, armed line), arms a disk-write fault before
@@ -345,8 +358,9 @@ def compare_run(pristine, lines, work, exe=EXE, fault=None):
                         (" (kernel_invariant_stop)" if status == STOP_STATUS else "") +
                         f"; tail: {out[-300:]!r}")
         return problems, results
-    if len(results) != len(lines):
-        problems.append(f"{len(results)} results for {len(lines)} operations")
+    mismatch = result_sequence_error(lines, results, fault[0] if fault is not None else None)
+    if mismatch is not None:
+        problems.append(mismatch)
         return problems, results
     tree = os.path.join(work, "tree")
     shutil.rmtree(tree, ignore_errors=True)
@@ -475,8 +489,11 @@ def compare_run_rows(pristine, lines, spans, rows, work):
     kernel = os.path.join(work, "kernel.img")
     shutil.copyfile(pristine, kernel)
     status, free, results, out = run_program(kernel, lines)
-    if status != 0 or len(results) != len(lines):
-        return [f"program status {status}, {len(results)} results: {out[-300:]!r}"], results
+    if status != 0:
+        return [f"program status {status}: {out[-300:]!r}"], results
+    mismatch = result_sequence_error(lines, results)
+    if mismatch is not None:
+        return [mismatch], results
     tree = os.path.join(work, "tree")
     os.mkdir(tree)
     os.mkdir(os.path.join(tree, ROOT))
@@ -903,6 +920,15 @@ def self_test():
     match = RESULT_RE.match("3 pwrite eq/a 0 10 1 -> ENOSPC written=4 free=2/9")
     assert match and match.group(3) == "ENOSPC" and match.group(4) == "4", match
     assert RESULT_RE.match("1 mkdir eq/a -> 0 free=700/90")
+    operations = ["mkdir eq/a", "mkdir eq/b"]
+    first = {"line": 1, "op": operations[0]}
+    second = {"line": 2, "op": operations[1]}
+    assert result_sequence_error(operations, [first, second]) is None
+    assert result_sequence_error(operations, [second, first]).startswith("result 1:")
+    assert result_sequence_error(operations, [first, {**second, "line": 1}]).startswith("result 2:")
+    assert result_sequence_error(operations, [first, {**second, "op": operations[0]}]).startswith("result 2:")
+    assert result_sequence_error(operations, [first, {**second, "line": 3}], 1) is None
+    assert result_sequence_error(operations, [first, second], 1).startswith("result 2:")
     assert pattern(0, 2, 0) == bytes([7, 38]), pattern(0, 2, 0)
     a, b = generate(5, 60), generate(5, 60)
     assert a == b and len(a) == 60, "the generator is not a function of its seed"
