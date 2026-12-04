@@ -129,8 +129,10 @@ lane (`kernelcheck-race-window-*-qemu`) before its issue closes.
    compare the pre-CpuHere reconstruction at matched internal boundaries
    and end to end before the flip. Use the reread-only control if needed
    to interpret the result. Keep the existing #1323 lifecycle spans.
-3. **Stored authority (#637).** Continue the remaining L3 ownership and raw
-   exports. The adopted clone saved-SP path checks parent and stack
+3. **Stored authority (#637).** Ordinary user L3 tables retain their
+   sparse owners through checked descriptor matching, unlink and batched
+   retirement. Continue reviewing the remaining raw exports.
+   The adopted clone saved-SP path checks parent and stack
    provenance under the run guard and copies the frame once after unlock
    with a live preemption span.
    The DDB ring reads in `rp1_gem` and `virtio_net` wait on #1286.

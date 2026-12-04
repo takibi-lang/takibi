@@ -611,6 +611,12 @@ ASID-zero root with a live read-only leaf. It preserves an explicit
 leaf clear on the other root, accounts for sparse metadata chunks
 during live use, and checks that both roots are dead and allocation
 counts return to baseline. This observes reclamation in the fixture.
+The existing QEMU exec-ENOMEM lane observes one Held L3 metadata slot
+and forces refusal of the second reservation. At the same process's
+pre-teardown ENOMEM return, the sparse slot states, chunk set and
+physical-page credits match their preflight values. The old image
+continues and a later unforced exec succeeds. The fixture leaves natural
+concurrent pressure and rollback of newly grown chunks untested.
 Real kernel compile controls also reject
 calls to ordinary reap and allocation rollback with a live CowMappingLoan,
 and accept ordinary reap after ending the loan. These exercise transitive
