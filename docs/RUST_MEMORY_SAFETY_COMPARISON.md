@@ -14,7 +14,7 @@ controls below. It includes no performance or hardware measurements.
 | --- | --- | --- |
 | Array and slice bounds | Comparable for valid ordinary arrays and slices. Rust indexing checks the bound and `get` reports failure explicitly. Takibi can require static discharge where the maintained build rejects residual traps, a static requirement beyond ordinary Rust indexing in that subcase. [Rust slice indexing][index] | Unsafe slice construction on either side still depends on live storage, extent and alignment. [Rust raw slices][raw-slice] |
 | Initialization of typed locals | Comparable for ordinary typed locals. Rust checks definite initialization. Takibi checks the finite leaves or intervals it tracks, including complete counted fills. [Rust borrow checker][borrowck] | External writers, recycled storage and raw initialization assertions need separate evidence. [Rust `MaybeUninit`][uninit] |
-| Padding and initialized prefixes | Takibi can enforce an explicit initialized byte range or count-dependent prefix on supported paths. Rust typed initialization alone leaves padding outside that guarantee. Safe Rust can construct an initialized byte buffer for the same output. [Rust `MaybeUninit`][uninit] | Published statfs, sysinfo, uname, prlimit64 and signal fixtures observe only their specified successful bytes or extent. The TCP queue carries its checked initialized prefix with the owned frame through storage and reacquisition. Complete export coverage remains unresolved. |
+| Padding and initialized prefixes | Takibi can enforce an explicit initialized byte range or count-dependent prefix on supported paths. Rust typed initialization alone leaves padding outside that guarantee. Safe Rust can construct an initialized byte buffer for the same output. [Rust `MaybeUninit`][uninit] | Published statfs, sysinfo, uname, prlimit64 and signal fixtures observe only their specified successful bytes or extent. TCP copyout checks the initialized prefix carried by either the pooled frame or the retained DMA owner. Complete export coverage remains unresolved. |
 | Selected storage | Comparable for the demonstrated current-owner or same-slot case. Takibi checks the selected storage in supported lease paths, including the checked Pipe fields. A valid Rust typed value still needs the pool API's handle-to-object invariant. [Rust borrow checker][borrowck] | Slot mint freshness, exclusivity, physical correspondence and Pipe buffer contents across wrap and reuse are separate premises. |
 | Representation, alignment and provenance | Comparable for ordinary typed values with checked construction. Arbitrary raw conversions remain unresolved. [Rust raw slices][raw-slice] [Rust pointer contracts][pointers] | References and slices require valid storage. Integer addresses, FFI, raw physical memory and backend placement retain their own premises. |
 | Aliasing and write footprints | Takibi's checked direct-call separation and bounded concrete heap checks have narrower coverage than Rust's ordinary safe reference rules. [Rust borrow checker][borrowck] [Rust `Sync` and interior mutation][sync] | Stored and indirect aliases, integer addresses and raw hardware aliases are outside the compared Takibi evidence. |
@@ -31,9 +31,13 @@ physical visibility. The [trusted base](../TRUSTED_BASE.md) and [model
 correspondence](../kernel/models/README.md) state the compiler and bounded
 protocol evidence limits. The pooled TCP path bounds the copy by the
 initialized prefix carried with its packet owner. Retained DMA TCP
-reads bound the copy by the driver's completed-buffer view and rely on
-that view for source initializedness. Device completion, cache
-visibility and physical buffer identity are premises of that view.
+reads check the copied interval against the initialized prefix of the
+same borrowed RX owner. Both normal kernel builds emit the caller
+initialization obligations for that interval. The driver certificate
+takes the observed device length, descriptor-to-buffer correspondence,
+DMA completion and cache visibility as premises. A Rust abstraction
+that exposes the result as an initialized slice likewise relies on its
+construction boundary to establish which bytes the device wrote.
 
 For ordinary reaping, Takibi's process-indexed linear phases carry a
 checked root and backing snapshot through table retirement. Backing
