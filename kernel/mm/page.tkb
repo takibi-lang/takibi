@@ -3126,7 +3126,7 @@ fn page_transferred_release_physical(physical: usize) !{unsafe, changes_witness_
 // holding a faulting address or a stack pointer, and requiring it to round
 // first would put the arithmetic at the call site, where getting it wrong
 // is a wrong answer rather than a compile error.
-fn page_owner_tag_at(address: usize) -> PageOwnerTag !{unsafe} {
+private fn page_owner_tag_at(address: usize) -> PageOwnerTag !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let result: PageOwnerTag = match place_borrow(guard, page_meta_store.metas) {
