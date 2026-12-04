@@ -1,14 +1,12 @@
 {
   "date": "2026-12-04",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "ab4fd185295ddb592b5e82e81b325ee70aec909444bfb1f39d5577b5f4259291",
-  "workload": "Compare the normal QEMU and RPi5 links and main objects for a file-private allocator tag probe. Reuse the prior bounded QEMU L3 allocation and retirement workload.",
+  "decision": "measured",
+  "source_sha256": "539b342ee130208ec5084aadc3f0c306db219f11a2b51b71ab55314dc1b16a48",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 040b7cb1: this branch's review, rebound to the merged sources (upstream's record was 2026-12-04 incremental/reuse). Compare the alternate signal stack terminator check in the EL0 fixture and both normal links against d28290120.",
   "evidence": [
-    "docs/SPACE_REVIEW.md",
-    "docs/PAGE_PUBLICATION.md",
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "Both normal kernel ELFs and main objects are byte-identical to the public baseline. The single caller and raw-site inventory are unchanged; image layout and allocation behavior retain the earlier evidence.",
-  "next_trigger": "Remeasure pool occupancy, lock hold times and linked pool reservation when the root branch index, exec reservation or retirement batch changes."
+  "assessment": "The EL0 payload changes one byte with no size change. Both raw and packed fixture sizes are unchanged. The QEMU kernel ELF is identical and the RPi5 linked section sizes and first usable RAM address are unchanged.",
+  "next_trigger": "Remeasure when the signal-frame fixture, EL0 payload, linked memory reservation, or completed milestone changes."
 }
