@@ -2,11 +2,12 @@
   "date": "2026-12-04",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "8a785c7061ed1eab9b3ebb7fd23a262092ece135d3a783a5063e100ddbe920dc",
-  "workload": "Compare selected EL0 frame admission in both normal kernel links against 05c602a5b.",
+  "source_sha256": "8e871216c29cb1a4bfa89859a5893513bf0dd884defd0187ee0ffbb29e2a990f",
+  "workload": "Measure normal QEMU and RPi5 links combining selected EL0 admission and retained DMA TCP RX initialization against selected-admission base 52024d3d3.",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/SPACE_REVIEW.md",
+    "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "Text grows by 240 QEMU and 224 RPi5 bytes. The scheduler adds 16 stack bytes and a selected-only 48-byte helper. Image reservation, usable RAM starts, and all fixture media stay unchanged.",
-  "next_trigger": "Recheck when selected fatal delivery adds live continuation storage or changes linked call-chain depth, and at the next completed milestone."
+  "assessment": "RX adds 200 QEMU and 688 RPi5 text and readonly bytes. Writable symbols, initial usable RAM, selected admission frame sizes, and fixture images are unchanged. Acquired packet owners shrink by 8 bytes; the retained owner remains 32 bytes and the retained read stays at 144 stack bytes.",
+  "next_trigger": "Remeasure when selected fatal delivery changes continuation storage or linked call depth, when RX ownership or copyout changes, and at the next completed milestone."
 }

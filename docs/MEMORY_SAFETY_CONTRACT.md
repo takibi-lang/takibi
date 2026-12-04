@@ -436,14 +436,14 @@ reservation. Receives that cannot retain a buffer use the checked
 pooled-frame path. The driver completion and cache transition remain
 trusted premises for the initialized view.
 
-The linked-space comparison against `997e194bf` uses the normal images,
+The linked-space comparison against `52024d3d3` uses the normal images,
 the compiler's structure layout, and the static stack-size tables. This
 tracks the representation and copyout code without charging the retained
 DMA payload to the short-lived receive owner.
 
 | Measure | QEMU before / after | RPi5 before / after |
 | --- | ---: | ---: |
-| Executable text and readonly data, bytes | 934496 / 934696 | 4326808 / 4327496 |
+| Executable text and readonly data, bytes | 935576 / 935776 | 4327856 / 4328544 |
 | Writable data, bytes | 4672 / 4672 | 5648 / 5648 |
 | BSS, bytes | 1351680 / 1351680 | 1847296 / 1847296 |
 | First usable RAM address | 0x40230000 / 0x40230000 | 0x7e8000 / 0x7e8000 |
@@ -454,7 +454,9 @@ DMA payload to the short-lived receive owner.
 The normal links inline the checked copy wrapper into the retained
 read. The receiver's extent mint has a 32-byte static frame.
 The bytes stored in either receive pool and the linked writable symbol
-sizes are unchanged.
+sizes are unchanged. The selected EL0 headroom and reservation frames
+stay at 48 and 192 bytes respectively. The raw and compressed fixture
+images are byte-identical.
 
 QEMU reached the retained read body under a debugger, and the ordinary
 network test passed the close with unread data. The bounded boot's 22
