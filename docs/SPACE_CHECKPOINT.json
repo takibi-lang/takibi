@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-03",
+  "date": "2026-12-04",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "75610d33f51d4d9870632f2c97a3cf0cb83cf4652b1f62663ac6d56055be2fea",
-  "workload": "Compare the ordinary parent clone walk and boot clone fixture in both normal links against bfffc8b2d.",
+  "source_sha256": "5e83e3397dfd7b72597f9752058eeb91a067c94ff5363c203495c0b51e335e9d",
+  "workload": "Normal linked QEMU and RPi5 kernels with the same bounded boot, user payload and ext2 images. Static copy and wrapper frames come from both normal and debug objects.",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/PUBLISH_COPY_STORAGE_REVIEW.md"
   ],
-  "assessment": "The clone parent walk reuses the 24-byte root snapshot with no per-root storage. QEMU text adds 16 bytes and RPi5 text is unchanged. Worker, caller and boot probe stack frames, writable sections, usable RAM starts, and fixture media are unchanged.",
-  "next_trigger": "Recheck at the next milestone or when frame layout, leaf transitions, retirement workload, fixture stack or mapped extent, or linked reservation changes."
+  "assessment": "Retain the independent crash reader cells. Each target gains 8320 bytes of symbol storage, 8192 bytes of BSS after alignment and 1888 bytes of linked text, and preserves usable RAM start. The copy frame is 16 bytes normal and 48 bytes debug on both targets, with no multi-KiB stack staging.",
+  "next_trigger": "Measure again if CPU count, snapshot shape, exception stack layout or retained image requirements change, and at the next kernel milestone."
 }
