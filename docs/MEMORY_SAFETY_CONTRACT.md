@@ -180,10 +180,15 @@ including the deferred Pipe scope.
 The maintained TCP payload fixture checks an eight-byte transfer with
 an empty middle segment, then a separate eight-byte transfer before a
 faulting one-byte null tail. The fixture checks both returned counts
-and asserts initialization of the first eight bytes only. It does
-not check the contents of unused destination bytes. The subsequent
-ordinary TCP read requests and returns eight bytes and preserves
-eight prefilled bytes immediately after the destination.
+and checks after each call that the following eight prefilled bytes
+retain their value. It attributes initialization of the first eight
+bytes to the reads. The subsequent ordinary TCP read also requests and
+returns eight bytes and checks the eight prefilled bytes after them.
+The fixture-only change adds 160 bytes to the payload ELF against
+`375b0a596`. Both raw ext2 images stay at 6 MiB. The packed fixtures
+shrink by 73 bytes, and the RPi5 linked read-only size drops by 80
+bytes. The QEMU ELF is byte-identical. Writable sections and first
+usable RAM addresses stay the same on both targets.
 
 The 2026-12-03 audit of the normal QEMU and RPi5 builds at `e80a396e0`
 matched eight direct `copy_to_user_span` call sites. Both builds emit

@@ -2,12 +2,11 @@
   "date": "2026-12-04",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "8e871216c29cb1a4bfa89859a5893513bf0dd884defd0187ee0ffbb29e2a990f",
-  "workload": "Measure normal QEMU and RPi5 links combining selected EL0 admission and retained DMA TCP RX initialization against selected-admission base 52024d3d3.",
+  "source_sha256": "c1757841471b3cd7be82151b62aab65da6322b886ac9a3f234f9a915437a59a4",
+  "workload": "Compare the TCP readv sentinel checks in the bounded boot payload and the normal QEMU and RPi5 links against 375b0a596.",
   "evidence": [
-    "docs/SPACE_REVIEW.md",
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "RX adds 200 QEMU and 688 RPi5 text and readonly bytes. Writable symbols, initial usable RAM, selected admission frame sizes, and fixture images are unchanged. Acquired packet owners shrink by 8 bytes; the retained owner remains 32 bytes and the retained read stays at 144 stack bytes.",
-  "next_trigger": "Remeasure when selected fatal delivery changes continuation storage or linked call depth, when RX ownership or copyout changes, and at the next completed milestone."
+  "assessment": "The EL0 payload ELF adds 160 bytes. Both raw ext2 images remain 6 MiB and the packed fixtures shrink 73 bytes. The QEMU ELF is byte-identical; the RPi5 linked read-only size falls 80 bytes. Writable sections and first usable RAM addresses are unchanged.",
+  "next_trigger": "Remeasure when the readv fixture, EL0 payload, linked memory reservation, or next completed milestone changes."
 }

@@ -2883,10 +2883,12 @@ fn payload_altstack_output(output: borrow uninit [u8; 24..])
 }
 
 // Audited readv fixture: each successful call transfers exactly eight bytes.
-// The second call stops before the invalid next segment. Only that prefix
-// becomes readable; the remaining eight destination bytes stay uninitialized.
+// The second call stops before the invalid next segment. Both calls must
+// preserve the initialized suffix. Only the returned prefix is attributed
+// to the syscall.
 fn payload_readv_probe(loc: SrcLoc, output: borrow uninit [u8; 16..]) !{unsafe}
         ensures init(output[0..<8]) {
+    for index: usize in 8..<16 { output[index] = 0xA5; }
     // Each descriptor retains the source loan until explicitly ended.
     let first = io_read_span(output[0..<3]);
     let empty = io_read_span(output[3..<3]);
@@ -2896,9 +2898,15 @@ fn payload_readv_probe(loc: SrcLoc, output: borrow uninit [u8; 16..]) !{unsafe}
     io_span_end(empty);
     io_span_end(last);
     if (code != 8) { fail_halt_at(loc); }
+    for index: usize in 8..<16 {
+        fail_if(src_loc(), output[index] != 0xA5);
+    }
     // Only the negative ABI fixture can construct the invalid null tail.
     let raw: *u8 = unsafe { output as *u8 };
     if (user_payload_readv_invalid_tail(6, raw, 16) != 8) { fail_halt_at(loc); }
+    for index: usize in 8..<16 {
+        fail_if(src_loc(), output[index] != 0xA5);
+    }
     unsafe { assume_init(output[0..<8]); }
 }
 
