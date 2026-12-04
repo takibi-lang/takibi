@@ -3,10 +3,9 @@
 Run by the maintained affinity GDB runner in exec-enomem mode. Select the
 caller by its register-only marker and exception-frame address, then refuse
 only its ExecArgs allocation using compiler-owned variant return metadata.
-No kernel injection switch, allocator corruption or MMIO read is needed.
-The refused exec holds no argv page afterwards by construction: since #1080
-the page exists only inside execve's ChildExec result, and there is no
-per-CPU slot left for this script to read.
+Also refuse sparse L3 metadata admission after a real Held slot. Compare the
+stopped VM's metadata and physical reservation before and after the refusal.
+No kernel injection switch, allocator write or MMIO read is needed.
 """
 
 import json
@@ -102,12 +101,12 @@ def register(name):
     return int(gdb.parse_and_eval("$" + name)) & 0xFFFFFFFFFFFFFFFF
 
 
-def reach(breakpoint, phase):
+def reach(breakpoint, phase, hits=1):
     budget = max(0, DEADLINE - time.monotonic())
     if budget <= 0:
         raise RuntimeError(f"{phase}: GDB batch ceiling reached")
     threads = all_threads()
-    outcome, ticks = continue_by_ticks(lambda: breakpoint.hit_count > 0,
+    outcome, ticks = continue_by_ticks(lambda: breakpoint.hit_count >= hits,
                                        threads, STEP_TICKS,
                                        cap_seconds=budget)
     if outcome == DONE:
@@ -176,6 +175,7 @@ def run():
         await_uart(lambda data: kept in data and replaced in data and
                    data.count(b"\x1b[6n") > queries, f"cpu-{cpu}-preserved-and-retried")
     reserve_refused(serial)
+    metadata_refused(serial)
     read_error_after_commit(serial)
     serial.close()
 
@@ -195,6 +195,7 @@ def exec_after_marker(serial, phase):
     execute.condition = f"$x1 == 221 && $x7 == {frame} && $_thread == 1"
     reach(execute, f"{phase}-execve")
     execute.delete()
+    return frame
 
 
 def reserve_refused(serial):
@@ -213,6 +214,106 @@ def reserve_refused(serial):
     gdb.execute("detach")
     await_uart(lambda data: data.count(kept) > before[0] and
                data.count(replaced) > before[1], "reserve-preserved-and-retried")
+
+
+def l3_pool_snapshot():
+    """Read the checked QEMU RAM extent of each stopped, unlocked pool chunk."""
+    inferior = gdb.selected_inferior()
+    threads = inferior.threads()
+    if not threads or any(not thread.is_stopped() for thread in threads):
+        raise RuntimeError("metadata: expected all vCPUs stopped")
+    pool = gdb.parse_and_eval("address_space_l3_pool")
+    if int(pool["lock"]) != 0:
+        raise RuntimeError("metadata: L3 pool lock still held")
+    stride = gdb.lookup_type("struct AddressSpaceL3Record").sizeof
+    capacity = (4096 - 48) // (stride + 8)
+    chunks = set()
+    slots = {}
+    chunk = int(pool["first"])
+    while chunk:
+        if (chunk % 4096 or not 0x40000000 <= chunk <= 0x7FFFF000 or
+                chunk in chunks or len(chunks) >= 256):
+            raise RuntimeError("metadata: invalid QEMU L3 chunk chain")
+        chunks.add(chunk)
+        header_bytes = 24 + capacity * 8
+        # This is one private RAM chunk in the stopped, unlocked L3 pool.
+        data = bytes(inferior.read_memory(chunk, header_bytes))  # gdb-memory-read: bounded RAM header
+        chunk_next, count, size = (int.from_bytes(data[i:i + 8], "little")
+                                   for i in (0, 8, 16))
+        if count != capacity or size != 4096:
+            raise RuntimeError("metadata: unexpected L3 chunk layout")
+        base = (chunk + header_bytes + 15) & ~15
+        for i in range(count):
+            offset = 24 + i * 8
+            slots[base + i * stride] = int.from_bytes(data[offset:offset + 8], "little")
+        chunk = chunk_next
+    return chunks, slots
+
+
+def metadata_credits():
+    pool = gdb.parse_and_eval("boot_page_pool_cell")["value"]
+    return (int(pool["reserved_total"]), int(pool["reserved_by_cpu"][0]),
+            bool(pool["reserve_active"][0]))
+
+
+def metadata_refused(serial):
+    kept = b"exec-enomem: cpu 0 returned ENOMEM and this image kept running\n"
+    replaced = b"exec-enomem: cpu 0 retry replaced the image\n"
+    before = (text().count(kept), text().count(replaced))
+    frame = exec_after_marker(serial, "metadata")
+    preflight = gdb.Breakpoint("*kernel_process_child_exec_reserved")
+    preflight.thread = 1
+    reach(preflight, "metadata-preflight")
+    preflight.delete()
+    baseline = l3_pool_snapshot()
+    credits = metadata_credits()
+    if credits[1:] != (0, False):
+        raise RuntimeError("metadata: CPU 0 already held a reservation")
+
+    # These are calls in the selected syscall, running on its private stack.
+    stack = register("sp") & ~0x7FFF
+    hold = gdb.Breakpoint("*address_space_l3_exec_hold_slot")
+    hold.thread = 1
+    slot_type = gdb.lookup_type("struct AddressSpaceL3ExecSlots")
+
+    def head():
+        address = register("x0")
+        if register("sp") & ~0x7FFF != stack or address & ~0x7FFF != stack:
+            raise RuntimeError("metadata: reservation left the selected process stack")
+        holder = gdb.Value(address).cast(slot_type.pointer()).dereference()
+        return address, int(holder["head_address"]), int(holder["head_generation"])
+
+    reach(hold, "metadata-first-hold")
+    initial, slot, generation = head()
+    if slot != 0 or generation != 0:
+        raise RuntimeError("metadata: first hold did not start empty")
+    reach(hold, "metadata-second-hold", hits=2)
+    address, slot, generation = head()
+    hold.delete()
+    if address != initial:
+        raise RuntimeError("metadata: the hold changed reservation object")
+    _, held = l3_pool_snapshot()
+    # RegionPool Held uses the reserved low 18 bits and a fresh generation.
+    if generation == 0 or held.get(slot) != ((generation << 18) | 0x3FFFE):
+        raise RuntimeError("metadata: first slot was not genuinely Held")
+    charged = metadata_credits()
+    if not charged[2] or charged[1] == 0 or charged[0] - credits[0] != charged[1]:
+        raise RuntimeError("metadata: missing physical exec credits")
+    print("exec-enomem: first sparse slot Held with physical credits", flush=True)
+
+    gdb.execute("takibi-force-variant-return AddressSpaceL3HoldSlot Refused")
+    refused = gdb.Breakpoint("*kernel_syscall_child_exec_refused")
+    refused.thread = 1
+    reach(refused, "metadata-caller-return")
+    refused.delete()
+    if register("x0") != frame or register("sp") & ~0x7FFF != stack:
+        raise RuntimeError("metadata: refusal did not return to the selected exec frame")
+    if l3_pool_snapshot() != baseline or metadata_credits() != credits:
+        raise RuntimeError("metadata: Held records, chunks or credits did not return")
+    print("exec-enomem: metadata refusal returned the sparse pool and physical credits", flush=True)
+    gdb.execute("detach")
+    await_uart(lambda data: data.count(kept) > before[0] and
+               data.count(replaced) > before[1], "metadata-preserved-and-retried")
 
 
 def read_error_after_commit(serial):
@@ -242,7 +343,8 @@ def read_error_after_commit(serial):
 try:
     run()
     message = ("both CPUs returned ENOMEM, preserved their EL0 image and placement, then completed an unforced exec; "
-               "a refused page reservation was ENOMEM before the teardown (#1079); an image read error after it ended the caller by SIGSEGV (status 139) and the shell ran on")
+               "refused page and partial L3 metadata reservations were ENOMEM before the teardown, with sparse records, chunks and credits restored; "
+               "an image read error after it ended the caller by SIGSEGV (status 139) and the shell ran on")
     passed = True
 except Exception as error:
     message = str(error)
