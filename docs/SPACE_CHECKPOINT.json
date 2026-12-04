@@ -2,12 +2,12 @@
   "date": "2026-12-04",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "e7a38f9b15389be5e034cb5ff1276b7d9db6911512fd51da0132617436b07260",
-  "workload": "Compare ordinary reap FD context release and the existing close continuation in both normal links against fa636af60.",
+  "source_sha256": "714b56583feec10ee541a05eaae9461f70d41bd319831974b84cd7d27cb16cd7",
+  "workload": "Compare image recovery and current exec in both normal links against be498d045.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "docs/PUBLISH_COPY_STORAGE_REVIEW.md"
   ],
-  "assessment": "The reaper adds four code bytes per target within unchanged linked text. Slot projection adds one existing 16-byte frame below the later teardown paths. The close reservation and image reap bodies retain their linked instructions. Writable sizes, usable RAM starts and fixture media are unchanged; the preceding crash reader storage measurement remains applicable.",
+  "assessment": "Both normal ELFs, the EL0 payload and both ext2 fixtures remain byte-identical. A 108-byte inline adapter copy in each relocatable object is discarded by the final link.",
   "next_trigger": "Recheck when retirement, continuation placement, crash snapshot storage or linked reservation changes, and at the next completed milestone."
 }

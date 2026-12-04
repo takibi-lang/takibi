@@ -920,3 +920,10 @@ starts remain unchanged. The slot projection has one additional
 teardown, image teardown, and close reservation bodies have identical
 linked instructions. The EL0 payload and raw and packed ext2 fixtures
 match byte for byte.
+
+Requiring the matching process owner and Reapable reservation for
+image recovery leaves both normal kernel ELFs, the EL0 payload and
+both ext2 fixtures byte-identical to be498d045. Each relocatable
+object emits a 108-byte copy of the inline adapter, discarded by
+the final link. The object files grow by 688 bytes on QEMU and
+560 bytes on RPi5, including object metadata.
