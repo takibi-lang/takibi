@@ -911,3 +911,12 @@ image record, so the getter does not raise the ordinary returning
 peak. The existing stale-owner stop enters its fatal path with the
 additional 64-byte frame. Writable sections, usable RAM starts,
 the EL0 payload and the raw and packed ext2 fixtures are unchanged.
+
+Combining the FD reap owner adapter with the live close continuation
+description adds four bytes to the reaper on each target relative to
+fa636af60. Total linked text, writable section sizes, and usable RAM
+starts remain unchanged. The slot projection has one additional
+16-byte call frame below the later teardown paths. The existing FD
+teardown, image teardown, and close reservation bodies have identical
+linked instructions. The EL0 payload and raw and packed ext2 fixtures
+match byte for byte.

@@ -1,12 +1,13 @@
 {
   "date": "2026-12-04",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "26e410d71a15de23a7dd9d890987093a519cafdb7bb80e2452d968d2c3072ee2",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto fa636af6: this branch's review, rebound to the merged sources (upstream's record was 2026-12-04 incremental/measured). Retain the measured 203350c1 normal linked QEMU and RPi5 workload and normal/debug crash reader frame review.",
+  "decision": "measured",
+  "source_sha256": "e7a38f9b15389be5e034cb5ff1276b7d9db6911512fd51da0132617436b07260",
+  "workload": "Compare ordinary reap FD context release and the existing close continuation in both normal links against fa636af60.",
   "evidence": [
+    "docs/SPACE_REVIEW.md",
     "docs/PUBLISH_COPY_STORAGE_REVIEW.md"
   ],
-  "assessment": "Reuse the measured linked image, stack, and storage evidence from 203350c1. Exactly three standalone comment lines change; all executable source lines and source line numbers are identical.",
-  "next_trigger": "Measure again if CPU count, snapshot shape, exception stack layout or retained image requirements change, and at the next kernel milestone."
+  "assessment": "The reaper adds four code bytes per target within unchanged linked text. Slot projection adds one existing 16-byte frame below the later teardown paths. The close reservation and image reap bodies retain their linked instructions. Writable sizes, usable RAM starts and fixture media are unchanged; the preceding crash reader storage measurement remains applicable.",
+  "next_trigger": "Recheck when retirement, continuation placement, crash snapshot storage or linked reservation changes, and at the next completed milestone."
 }
