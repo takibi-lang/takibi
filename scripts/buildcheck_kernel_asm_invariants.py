@@ -1529,6 +1529,99 @@ def check_crash_snapshot_output(insns):
     return []
 
 
+def check_l3_linked_order(body, before, after, reset):
+    """Check that each reachable protected edge passes its boundary first."""
+    pending = [(min(body), False)]
+    seen = set()
+    reached = set()
+    terminal = set(linked_calls(body, "kernel_invariant_stop"))
+    while pending:
+        pc, ready = pending.pop()
+        if (pc, ready) in seen:
+            continue
+        seen.add((pc, ready))
+        text = body.get(pc)
+        if text is None:
+            return False
+        if pc in after:
+            if not ready:
+                return False
+            reached.add(pc)
+        if text == "ret" or pc in terminal:
+            continue
+        try:
+            targets = linked_branch_targets(text)
+        except ValueError:
+            return False
+        if not text.startswith("b "):
+            targets += (pc + 4,)
+        pending.extend((dest, pc in before or ready and pc not in reset)
+                       for dest in targets)
+    reachable = {pc for pc, _ in seen}
+    return reached == after and before <= reachable
+
+
+def check_owned_user_l3_retirement(insns, release):
+    """Check the scoped batch, architecture guard and physical owner return."""
+    complete_name = "address_space_l3_complete_batch"
+    flush_name = "address_space_l3_flush_batch"
+    return_name = "address_space_l3_return_detached"
+    complete = linked_function_body(insns, complete_name)
+    flush = linked_function_body(insns, flush_name)
+    owner_return = linked_function_body(insns, return_name)
+    lookup = set(linked_calls(release, "mmu_user_l3_physical"))
+    unlink = set(linked_calls(release, "mmu_user_l3_remove"))
+    detached = set(linked_calls(release, "address_space_l3_mark_detached"))
+    completed = set(linked_calls(release, complete_name))
+    if not (lookup and unlink and detached and completed):
+        return ["user L3 retirement: missing lookup, unlink, detach or batch completion"]
+    if any(linked_calls(release, target) for target in
+           ("page_transferred_release_physical", "page_free", return_name, flush_name)):
+        return ["user L3 retirement: bulk return can bypass scoped completion"]
+    if not check_l3_linked_order(release, unlink, detached, lookup):
+        return ["user L3 retirement: detach bypasses L2 unlink"]
+    for site in detached:
+        for pc in range(site + 4, site + 64, 4):
+            text = release.get(pc, "ret")
+            if re.fullmatch(r"stp x0, x1, \[x\d+(?:, #0x[0-9a-f]+)?\]", text):
+                break
+            if linked_transfer(text) or re.match(r"\w+ [xw][01],", text):
+                return ["user L3 retirement: missing detached handle pair store"]
+        else:
+            return ["user L3 retirement: missing detached handle pair store"]
+
+    flushes = set(linked_calls(complete, flush_name))
+    returns = set(linked_calls(complete, return_name))
+    if not (len(flushes) == len(returns) == 1 and
+            check_l3_linked_order(complete, flushes, returns, set())):
+        return ["user L3 retirement: table return bypasses the scoped flush"]
+    if not close_slot_registers(complete, min(complete), (0,),
+                                {pc: 0 for pc in flushes | returns}):
+        return ["user L3 retirement: flush and return use different batch storage"]
+    if len(linked_calls(owner_return, "page_free")) != 1 or linked_calls(
+            owner_return, "page_transferred_release_physical"):
+        return ["user L3 retirement: detached record must return its owner"]
+
+    read = linked_calls(flush, "address_space_asid")
+    invalidate = linked_calls(flush, "mmu_tlb_invalidate_asid")
+    if len(read) != 1 or len(invalidate) != 1:
+        return ["user L3 retirement: missing scoped ASID read or invalidate"]
+    test = read[0] + 4
+    # DWARF records the observed ASID in a stack slot without changing x0.
+    if re.fullmatch(r"str x0, \[sp(?:, #0x[0-9a-f]+)?\]", flush.get(test, "")):
+        test += 4
+    test_text = flush.get(test, "")
+    try:
+        branches = linked_branch_targets(test_text) if test_text else ()
+    except ValueError:
+        branches = ()
+    if (not test_text.startswith("cbz x0, ") or branches != (invalidate[0] + 4,)
+            or test + 4 != invalidate[0]
+            or not check_l3_linked_order(flush, set(read), set(invalidate), set())):
+        return ["user L3 retirement: unexpected scoped ASID zero guard"]
+    return []
+
+
 def check_user_l3_retirement(insns):
     """Check the linked ASID gate before bulk L3 table returns."""
     invalidate = "mmu_tlb_invalidate_asid"
@@ -1551,6 +1644,8 @@ def check_user_l3_retirement(insns):
             return [f"user L3 retirement: unexpected {name} emission"]
 
     body = linked_function_body(insns, "address_space_release_user_mappings")
+    if linked_function_body(insns, "address_space_l3_complete_batch"):
+        return check_owned_user_l3_retirement(insns, body)
     lookups = set(linked_calls(body, "mmu_user_l3_physical"))
     backing = set(linked_calls(body, "address_space_backing_read"))
     returns = set(linked_calls(body, "page_transferred_release_physical"))

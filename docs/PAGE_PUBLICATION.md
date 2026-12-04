@@ -111,15 +111,37 @@ permission bits, and the Arm descriptor write and TLB protocol are
 trusted here. The [scoped contract](MEMORY_SAFETY_CONTRACT.md)
 describes the retention and retirement of existing mappings.
 
-For an ordinary lazy user L3 allocation, `address_space_pte_write`
-clears the entire new table through its `PageOwner`. It then lends
-that owner to `mmu_user_l3_install`, which requires the same owner's
-full page to be initialized. The architecture helper writes the L2
-descriptor for that page, executes `DSB ISHST`, and returns. The
-caller then transfers the table owner. This checks table initialization
-independently of the user payload page. The physical correspondence
-of the owner and L2 base, and descriptor visibility to hardware walkers,
-remain trusted premises.
+For a lazy user L3 allocation, the map path obtains a sparse owner
+record before any descriptor write. It clears the entire new table
+through its `PageOwner`, then lends that same owner to
+`mmu_user_l3_install`. The helper requires full initialization and
+publishes the L2 descriptor before returning through DSB ISHST.
+The caller puts the owner in the guarded record. The root's list holds
+one live record per populated branch, ordered by branch. Updating an
+existing L3 leaf uses the existing lookup and does not enter the owner
+pool.
+
+The sparse record names the backing handle's address and generation,
+or the permanent zero-pair boot backing, and the L2 branch. The bulk
+L2 walk checks those keys and compares the physical frame carried by
+the stored owner with the actual descriptor before clearing that
+branch. It holds the detached record until the same root's batch
+completes. The confined batch helper takes a read-only borrow, derives
+the ASID from the batch root, and mints an address-indexed witness
+after the existing ASID gate. The return call requires that witness
+and the same batch storage. It consumes the original owner through
+`page_free`. The compiled controls reject a write through that
+shared borrow and a return through another batch address.
+
+Exec holds empty sparse records before old-image teardown. Its
+validated segment, heap and stack spans bound the required branch
+count separately from the physical-page reservation. Initial admission
+failure drains the held slots and leaves the old image intact. All
+exec outcomes release unused records. Ordinary allocation may grow
+the pool before publishing a new L3. Root mutation and storage
+correspondence rely on the existing exclusive root window. The
+physical correspondence of the owner and the visibility or completion
+of descriptor operations on hardware remain trusted premises.
 
 ## Guarded process-stack L3 publication
 

@@ -951,3 +951,44 @@ from 128 to 144 bytes. The reservation body retains its 192-byte frame.
 The selected-only headroom helper uses 48 bytes. Read-only and writable
 section sizes, BSS placement, usable RAM starts, the EL0 payload and
 both raw and packed ext2 fixtures are unchanged.
+
+## Sparse user L3 table owners
+
+Normal links against `c6dfb02bd` add 7472 QEMU and 7744 RPi5 bytes
+of .text, plus 1648 and 1640 bytes of unwind data. The aggregate
+llvm-size text increases are 9120 and 9384 bytes. Both data totals
+increase eight bytes. The QEMU BSS total is unchanged. The RPi5 BSS
+total is 8192 bytes smaller because of section placement. Its physical
+end and the first usable RAM address, 0x7e8000, are unchanged. On QEMU
+the BSS end moves from 0x401d0000 to 0x401d3000. The existing 32 KiB
+stack alignment moves the whole stack region and the first usable RAM
+address from 0x40230000 to 0x40238000. This adds eight pages to the
+fixed QEMU reservation.
+
+Both compiler layout tables report a 96-byte sparse owner record, an
+eight-byte state word per allocator slot, a 24-byte pool head and a
+24-byte exec reservation. One 4096-byte pool chunk fits 38 records.
+The backing record grows from 40 to 56 bytes. The temporary 280-byte
+retirement batch holds 16 handle pairs and the root. The normal bulk
+retirement frame grows from 240 to 416 bytes on QEMU. The completion
+and flush helpers use 48 and 16 bytes. These are direct frame sizes.
+The first sealed by-value batch trial used a 2400-byte bulk frame and
+was replaced by a scoped read-only borrow.
+
+The bounded QEMU boot exercises 17 L3 branches on one temporary root
+and one branch on a second root. It checks the live allocator count
+against the measured sparse chunk delta, then requires both counts
+to return to their prior values after a full batch and its tail. It
+passes the existing 76 views, including root isolation, exec reserve
+accounting, and final allocation cleanup. The same lane observes the
+existing pre-prepare argv allocation refusal. It does not inject
+metadata reservation failure or print an overall owner-pool peak. The
+proof of pre-teardown metadata refusal comes from the Held allocation
+and cleanup path. No paired hardware timing was measured.
+
+A QEMU-only compile and link trial disabled inlining at the fresh
+page map entrance. It saved 824 bytes of aggregate text at the cost
+of one more call, with the same BSS end and first usable RAM address.
+The measured candidate retains the boot-verified inline entrance.
+Remeasure pool occupancy, lock hold times and linked reservation when
+the branch index, exec reservation, or retirement batch changes.

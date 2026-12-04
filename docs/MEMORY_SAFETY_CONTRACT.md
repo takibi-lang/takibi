@@ -599,16 +599,19 @@ and busy-close landings, and the separate reader-drain landing. The
 successor's root diagnostic runs after the release. This evidence
 covers local instruction order. Runtime path reachability, remote
 TTBR0 use, and page-walk completion remain outside its scope. On the
-normal and debug links, the bulk L3 check requires a reachable unlink
-call, the direct descriptor writer followed by DSB ISHST, and the ASID
-guard before each direct table return. The nonzero ASID path calls the
-helper that emits ASIDE1IS, DSB ISH and ISB. The source supplies the
-batch slot identities and the ordering of each unlink before that
-table's return. The shared root-isolation fixture bulk releases an
-unactivated ASID-zero root with a live read-only leaf. It preserves an
-explicit leaf clear on the other root and checks that both roots are
-dead and the allocator live count returns to baseline. This observes
-reclamation in the fixture. Real kernel compile controls also reject
+normal and debug links, the bulk L3 check requires a reachable unlink,
+the direct descriptor writer followed by DSB ISHST, and a detached
+handle store before scoped batch completion. The flush and owner return
+take the same batch pointer, with the nonzero ASID path emitting
+ASIDE1IS, DSB ISH and ISB. The compiler checks the read-only batch
+borrow and index match. The source supplies the match between a
+branch's hardware descriptor, its root backing and the stored owner.
+The shared root-isolation fixture bulk releases an unactivated
+ASID-zero root with a live read-only leaf. It preserves an explicit
+leaf clear on the other root, accounts for sparse metadata chunks
+during live use, and checks that both roots are dead and allocation
+counts return to baseline. This observes reclamation in the fixture.
+Real kernel compile controls also reject
 calls to ordinary reap and allocation rollback with a live CowMappingLoan,
 and accept ordinary reap after ending the loan. These exercise transitive
 invalidation within one compiler-checked execution context. A different

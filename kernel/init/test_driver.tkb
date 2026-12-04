@@ -972,24 +972,24 @@ private fn kernel_process_child_exec_prepare_with(current_authority: borrow Proc
             return KernelChildExecPrepareResult::DynamicResolveInvalid;
         }
         ExecImageResolveResult::Static(image) => {
-            let bound: usize = process_image_exec_bound_static(image.plan);
+            let (bound, l3_bound) = process_image_exec_bound_static(image.plan);
             return kernel_process_child_exec_reserved(current_authority,
-                argv, mount, bound,
+                argv, mount, bound, l3_bound,
                 ExecImageResolveResult::Static(image));
         }
         ExecImageResolveResult::Dynamic(images) => {
-            let bound: usize = process_image_exec_bound_pair(
+            let (bound, l3_bound) = process_image_exec_bound_pair(
                 images.primary.plan, images.interpreter.plan,
                 kernel_exec_interpreter_bias(images.primary.plan));
             return kernel_process_child_exec_reserved(current_authority,
-                argv, mount, bound,
+                argv, mount, bound, l3_bound,
                 ExecImageResolveResult::Dynamic(images));
         }
     }
 }
 
 private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
-        mount: Ext2Mount, bound: usize,
+        mount: Ext2Mount, bound: usize, l3_bound: usize,
         resolved: ExecImageResolveResult)
         -> KernelChildExecPrepareResult borrows(resolved) {
     match page_reserve(bound) {
@@ -1003,9 +1003,24 @@ private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessC
             return KernelChildExecPrepareResult::ReserveOutOfMemory;
         }
         PageReserveResult::Reserved(reservation) => {
+            let mut slots: AddressSpaceL3ExecSlots[current_process] =
+                match address_space_l3_exec_reserve(current_authority, l3_bound) {
+                AddressSpaceL3ExecReserve::Refused => {
+                    match resolved {
+                        ExecImageResolveResult::NoInode => {}
+                        ExecImageResolveResult::Invalid => {}
+                        ExecImageResolveResult::Static(_) => {}
+                        ExecImageResolveResult::Dynamic(_) => {}
+                    }
+                    let unused: usize = page_reservation_release(reservation);
+                    return KernelChildExecPrepareResult::ReserveOutOfMemory;
+                }
+                AddressSpaceL3ExecReserve::Reserved(held) => { held }
+            };
             let result: KernelChildExecPrepareResult =
                 kernel_process_child_exec_commit(current_authority, argv,
-                    mount, resolved, reservation);
+                    mount, resolved, reservation, slots);
+            address_space_l3_exec_reserve_end(current_authority, slots);
             if (page_reservation_release(reservation) != 0) {
                 atomic_word_fetch_add(&kernel_exec_reserve_undercount, 1);
             }
@@ -1023,7 +1038,8 @@ private let mut kernel_exec_reserve_undercount: AtomicWord;
 // every failure after it ends the process (kernel_syscall_child_exec_return).
 private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
         mount: Ext2Mount, resolved: ExecImageResolveResult,
-        reservation: borrow PageReservation[0])
+        reservation: borrow PageReservation[0],
+        l3_slots: borrow mut AddressSpaceL3ExecSlots[current_process])
         -> KernelChildExecPrepareResult borrows(resolved) {
     let mut child_space: AddressSpaceRoot =
         match process_image_exec_clear_current(current_authority, reservation) {
@@ -1050,7 +1066,7 @@ private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCur
             return kernel_process_child_exec_map_result(current_authority,
                 process_image_map_ext2_in_root(
                     image.plan, mount, image.inode, image.file_length, argv,
-                    kernel_syscall_exec_argc(), child_space, reservation), child_space, reservation);
+                    kernel_syscall_exec_argc(), child_space, reservation, l3_slots), child_space, reservation);
         }
         ExecImageResolveResult::Dynamic(images) => {
             match process_image_pair_map_ext2_in_root(
@@ -1065,7 +1081,7 @@ private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCur
                     kernel_exec_interpreter_bias(images.primary.plan),
                     argv,
                     kernel_syscall_exec_argc(),
-                    child_space, reservation) {
+                    child_space, reservation, l3_slots) {
                 ProcessImagePairProbeResult::Invalid => {
                     return KernelChildExecPrepareResult::DynamicPairInvalid;
                 }
@@ -1685,6 +1701,8 @@ irq_uart_rx_unmask();
                             }
                             ProcessStackBootProbeResult::Verified => { true }
                         };
+                        let mut l3_slots: AddressSpaceL3ExecSlots[0] =
+                            address_space_l3_slots_ordinary();
                         let mapped = process_image_pair_map_ext2_in_root(
                                 images.primary.plan,
                                 mount,
@@ -1695,7 +1713,8 @@ irq_uart_rx_unmask();
                                 images.interpreter.inode,
                                 images.interpreter.file_length,
                                 kernel_exec_interpreter_bias(images.primary.plan),
-                                bs"check\0", 1, address_space_boot_root(), ordinary_reservation);
+                                bs"check\0", 1, address_space_boot_root(), ordinary_reservation, l3_slots);
+                        address_space_l3_slots_ordinary_end(l3_slots);
                         page_allocation_ordinary_end(ordinary_reservation);
                         match mapped {
                             ProcessImagePairProbeResult::Invalid => {
@@ -1820,10 +1839,12 @@ private fn kernel_init_process_start(mount: Ext2Mount,
     };
     let mut init_slot: ProcessSlot = kernel_process_init_slot(init);
     let ordinary_reservation = page_allocation_ordinary();
+    let mut l3_slots: AddressSpaceL3ExecSlots[0] = address_space_l3_slots_ordinary();
     let mapped = process_image_map_ext2_in_root(
             image.plan, mount, image.inode, image.file_length,
             bs"bin/busybox.static\0init\0", 2,
-            scheduled_process_address_space_root_lookup(init_slot), ordinary_reservation);
+            scheduled_process_address_space_root_lookup(init_slot), ordinary_reservation, l3_slots);
+    address_space_l3_slots_ordinary_end(l3_slots);
     page_allocation_ordinary_end(ordinary_reservation);
     match mapped {
         ProcessImageMapResult::InvalidImage => {

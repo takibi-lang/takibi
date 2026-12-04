@@ -200,6 +200,62 @@ def check_user_l3_retirement_controls():
         assert any(reason in finding for finding in findings), (change, findings)
 
 
+def check_owned_user_l3_retirement_controls():
+    release = "address_space_release_user_mappings"
+    unlink = "mmu_user_l3_remove"
+    invalidate = "mmu_tlb_invalidate_asid"
+    complete = "address_space_l3_complete_batch"
+    flush = "address_space_l3_flush_batch"
+    returned = "address_space_l3_return_detached"
+    code = [
+        (0x100, "bl 0x500 <mmu_user_l3_physical>", release),
+        (0x104, f"bl 0x200 <{unlink}>", release),
+        (0x108, "bl 0x900 <address_space_l3_mark_detached>", release),
+        (0x10c, "stp x0, x1, [x9, #0x18]", release),
+        (0x110, f"bl 0x400 <{complete}>", release),
+        (0x114, "ret", release),
+        (0x200, "bl 0x700 <mmu_table_entry_write>", unlink),
+        (0x204, "dsb ishst", unlink),
+        (0x208, "ret", unlink),
+        (0x300, "tlbi aside1is, x8", invalidate),
+        (0x304, "dsb ish", invalidate),
+        (0x308, "isb", invalidate),
+        (0x30c, "ret", invalidate),
+        (0x400, "mov x19, x0", complete),
+        (0x404, f"bl 0x600 <{flush}>", complete),
+        (0x408, "mov x0, x19", complete),
+        (0x40c, f"bl 0x800 <{returned}>", complete),
+        (0x410, "ret", complete),
+        (0x600, "bl 0xa00 <address_space_asid>", flush),
+        (0x604, f"cbz x0, 0x60c <{flush}+0xc>", flush),
+        (0x608, f"bl 0x300 <{invalidate}>", flush),
+        (0x60c, "ret", flush),
+        (0x800, "bl 0xb00 <page_free>", returned),
+        (0x804, "ret", returned),
+    ]
+    CASES.note()
+    assert not checker.check_user_l3_retirement(code)
+    debug = [(0x5fc, text, fn) if pc == 0x600 else (pc, text, fn)
+             for pc, text, fn in code]
+    debug.append((0x600, "str x0, [sp, #0x8]", flush))
+    debug.sort()
+    CASES.note()
+    assert not checker.check_user_l3_retirement(debug)
+
+    for site, change, reason in (
+            (0x100, f"b.eq 0x108 <{release}+0x8>", "missing lookup"),
+            (0x104, f"b.eq 0x108 <{release}+0x8>", "missing lookup, unlink"),
+            (0x10c, "nop", "missing detached handle pair store"),
+            (0x400, f"b.eq 0x408 <{complete}+0x8>", "table return bypasses the scoped flush"),
+            (0x408, "mov x0, x20", "different batch storage"),
+            (0x604, f"cbz x1, 0x60c <{flush}+0xc>", "unexpected scoped ASID zero guard"),
+            (0x800, "bl 0xb00 <page_transferred_release_physical>", "must return its owner")):
+        CASES.note()
+        mutated = [(pc, change if pc == site else text, fn) for pc, text, fn in code]
+        findings = checker.check_user_l3_retirement(mutated)
+        assert any(reason in finding for finding in findings), (change, findings)
+
+
 def main():
     accepted = [
         "and x8, x8, #0xfffffffffffffffd",
@@ -504,6 +560,7 @@ def main():
     check_crash_snapshot_output_controls()
     check_identity_table_publication_controls()
     check_user_l3_retirement_controls()
+    check_owned_user_l3_retirement_controls()
     report_pass(
         "kernel-asm-alignment controls",
         "A-bit clear accepted and set rejected; both physical stack-handoff "

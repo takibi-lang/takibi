@@ -952,16 +952,19 @@ private inline fn process_image_install_page_ordinary(target: AddressSpaceRoot,
                               index: usize, flags: usize) -> bool
         requires init(page_bytes(page)[0..<PAGE_SIZE]) {
     let reservation = page_allocation_ordinary();
-    let result = process_image_install_page(target, page, index, flags, reservation);
+    let mut l3_slots: AddressSpaceL3ExecSlots[0] = address_space_l3_slots_ordinary();
+    let result = process_image_install_page(target, page, index, flags, reservation, l3_slots);
+    address_space_l3_slots_ordinary_end(l3_slots);
     page_allocation_ordinary_end(reservation);
     return result;
 }
 
 private fn process_image_install_page(target: AddressSpaceRoot,
                               page: sink PageOwner[page_id],
-                              index: usize, flags: usize, reservation: borrow PageReservation[mode]) -> bool {
+                              index: usize, flags: usize, reservation: borrow PageReservation[mode],
+        l3_slots: borrow mut AddressSpaceL3ExecSlots[process]) -> bool {
     match address_space_map_page(
-            target, index, page, flags, reservation) {
+            target, index, page, flags, reservation, l3_slots) {
         AddressSpacePteWriteResult::Invalid => {
             return false;
         }
@@ -2518,7 +2521,8 @@ private fn process_image_map_segments(slot: borrow ProcessImageSlot[0],
                               target: AddressSpaceRoot,
                               plan: DistroElfLoadPlan,
                               load_bias: usize,
-                              already_mapped: usize, reservation: borrow PageReservation[mode])
+                              already_mapped: usize, reservation: borrow PageReservation[mode],
+        l3_slots: borrow mut AddressSpaceL3ExecSlots[process])
         -> ProcessImageSegmentsResult borrows(plan) {
     if (plan.extent > USER_SPACE_BYTES ||
         load_bias > USER_SPACE_BYTES - plan.extent) {
@@ -2582,7 +2586,7 @@ private fn process_image_map_segments(slot: borrow ProcessImageSlot[0],
                                     DistroElfAccess::ReadWrite => {}
                                 }
                                 if (process_image_install_page(target,
-                                        page, l3_index, flags, reservation) == false) {
+                                        page, l3_index, flags, reservation, l3_slots) == false) {
                                     process_image_cleanup_root(target, reservation);
                                     return ProcessImageSegmentsResult::OutOfMemory;
                                 }
@@ -2604,7 +2608,8 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                             interpreter: DistroElfLoadPlan,
                             interpreter_bias: usize,
                             argv: borrow []const u8,
-                            argc: usize, reservation: borrow PageReservation[mode])
+                            argc: usize, reservation: borrow PageReservation[mode],
+        l3_slots: borrow mut AddressSpaceL3ExecSlots[process])
         -> ProcessImagePairProbeResult borrows(primary,interpreter) {
     // GitHub issue #258 step 2: this path's own layout, seeded before any
     // consumer reads it. Its stack floor is higher than the static path's
@@ -2633,7 +2638,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
     process_image_set_stack_top_page(root, evidence, process_stack_top_page());
     process_image_set_stack_low_page(root, evidence, PROCESS_STACK_LOW);
     process_image_set_heap_page_count(root, evidence, PROCESS_HEAP_PAGES_DEFAULT);
-    match process_image_map_segments(slot, target, primary, 0, 0, reservation) {
+    match process_image_map_segments(slot, target, primary, 0, 0, reservation, l3_slots) {
         ProcessImageSegmentsResult::Invalid => {
             return ProcessImagePairProbeResult::Invalid;
         }
@@ -2649,7 +2654,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                 }
             }
             match process_image_map_segments(
-                    slot, target, interpreter, interpreter_bias, primary_count, reservation) {
+                    slot, target, interpreter, interpreter_bias, primary_count, reservation, l3_slots) {
                 ProcessImageSegmentsResult::Invalid => {
                     return ProcessImagePairProbeResult::Invalid;
                 }
@@ -2694,7 +2699,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                                 for i: usize in 0..<4096 { bytes[i] = 0; }
                                 if (process_image_install_page(target,
                                         heap_page, l3_index,
-                                        USER_RW_XN_FLAGS, reservation) == false) {
+                                        USER_RW_XN_FLAGS, reservation, l3_slots) == false) {
                                     process_image_cleanup_root(target, reservation);
                                     return ProcessImagePairProbeResult::Invalid;
                                 }
@@ -2725,7 +2730,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                                 for i: usize in 0..<4096 { bytes[i] = 0; }
                                 if (process_image_install_page(target,
                                         stack_page, l3_index,
-                                        USER_RW_XN_FLAGS, reservation) == false) {
+                                        USER_RW_XN_FLAGS, reservation, l3_slots) == false) {
                                     process_image_cleanup_root(target, reservation);
                                     return ProcessImagePairProbeResult::Invalid;
                                 }
@@ -2750,7 +2755,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                                 ProcessImageStackResult::Ready => {
                                         if (process_image_install_page(target,
                                                 stack, process_stack_top_page(),
-                                                USER_RW_XN_FLAGS, reservation) == false) {
+                                                USER_RW_XN_FLAGS, reservation, l3_slots) == false) {
                                             process_image_cleanup_root(target, reservation);
                                             return ProcessImagePairProbeResult::Invalid;
                                         }
@@ -2804,7 +2809,8 @@ fn process_image_pair_map_ext2_in_root(
         interpreter_bias: usize,
         argv: borrow []const u8,
         argc: usize,
-        target: AddressSpaceRoot, reservation: borrow PageReservation[mode]) -> ProcessImagePairProbeResult borrows(primary,interpreter) {
+        target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
+        l3_slots: borrow mut AddressSpaceL3ExecSlots[process]) -> ProcessImagePairProbeResult borrows(primary,interpreter) {
     let root: usize = root_slot_word(address_space_root_slot(target));
     if (address_space_root_key_valid(root) == false ||
         address_space_is_live(target) == false) {
@@ -2816,7 +2822,7 @@ fn process_image_pair_map_ext2_in_root(
     process_image_set_pair_source(
         slot, interpreter_mount, interpreter_inode, interpreter_length);
     let result = process_image_pair_probe(
-        slot, target, primary, interpreter, interpreter_bias, argv, argc, reservation);
+        slot, target, primary, interpreter, interpreter_bias, argv, argc, reservation, l3_slots);
     process_image_slot_release(slot);
     return result;
 }
@@ -2827,7 +2833,9 @@ private inline fn process_image_map_current_ordinary(slot: borrow ProcessImageSl
                              argv: borrow []const u8,
                              argc: usize) -> ProcessImageMapResult borrows(plan) {
     let reservation = page_allocation_ordinary();
-    let result = process_image_map_current(slot, target, plan, argv, argc, reservation);
+    let mut l3_slots: AddressSpaceL3ExecSlots[0] = address_space_l3_slots_ordinary();
+    let result = process_image_map_current(slot, target, plan, argv, argc, reservation, l3_slots);
+    address_space_l3_slots_ordinary_end(l3_slots);
     page_allocation_ordinary_end(reservation);
     return result;
 }
@@ -2836,7 +2844,8 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
                              target: AddressSpaceRoot,
                              plan: DistroElfLoadPlan,
                              argv: borrow []const u8,
-                             argc: usize, reservation: borrow PageReservation[mode]) -> ProcessImageMapResult borrows(plan) {
+                             argc: usize, reservation: borrow PageReservation[mode],
+        l3_slots: borrow mut AddressSpaceL3ExecSlots[process]) -> ProcessImageMapResult borrows(plan) {
     // GitHub issue #516: the same refusal, through this function's own
     // "cannot map" case.
     let root: usize = match process_image_root_checked(target) {
@@ -2861,7 +2870,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
         return ProcessImageMapResult::OutOfMemory;
     }
     let mut mapped: usize = 0;
-    match process_image_map_segments(slot, target, plan, 0, 0, reservation) {
+    match process_image_map_segments(slot, target, plan, 0, 0, reservation, l3_slots) {
         ProcessImageSegmentsResult::Invalid => {
             return ProcessImageMapResult::InvalidImage;
         }
@@ -2898,7 +2907,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
                 let bytes = page_bytes(heap_page);
                 for i: usize in 0..<4096 { bytes[i] = 0; }
                 if (process_image_install_page(target,
-                        heap_page, l3_index, USER_RW_XN_FLAGS, reservation) == false) {
+                        heap_page, l3_index, USER_RW_XN_FLAGS, reservation, l3_slots) == false) {
                     process_image_cleanup_root(target, reservation);
                     return ProcessImageMapResult::OutOfMemory;
                 }
@@ -2925,7 +2934,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
                 ProcessImageStackResult::Ready => {
                         if (process_image_install_page(target,
                                 stack, process_stack_top_page(),
-                                USER_RW_XN_FLAGS, reservation) == false) {
+                                USER_RW_XN_FLAGS, reservation, l3_slots) == false) {
                             process_image_cleanup_root(target, reservation);
                             return ProcessImageMapResult::OutOfMemory;
                         }
@@ -2973,7 +2982,8 @@ fn process_image_map_ext2_in_root(plan: DistroElfLoadPlan,
                                   file_length: usize,
                                   argv: borrow []const u8,
                                   argc: usize,
-                                  target: AddressSpaceRoot, reservation: borrow PageReservation[mode]) -> ProcessImageMapResult borrows(plan) {
+                                  target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
+        l3_slots: borrow mut AddressSpaceL3ExecSlots[process]) -> ProcessImageMapResult borrows(plan) {
     let root: usize = root_slot_word(address_space_root_slot(target));
     if (address_space_root_key_valid(root) == false ||
         address_space_is_live(target) == false) {
@@ -2981,7 +2991,7 @@ fn process_image_map_ext2_in_root(plan: DistroElfLoadPlan,
     }
     let slot: ProcessImageSlot[0] = process_image_slot_acquire();
     process_image_set_source(slot, mount, inode, file_length);
-    let result = process_image_map_current(slot, target, plan, argv, argc, reservation);
+    let result = process_image_map_current(slot, target, plan, argv, argc, reservation, l3_slots);
     process_image_slot_release(slot);
     return result;
 }
@@ -2995,18 +3005,19 @@ fn process_image_map_ext2_in_root(plan: DistroElfLoadPlan,
 // is reserved by execve itself (#700), and the image record exists before
 // the exec (clone_vm_begin or an earlier exec made it). Every PT_LOAD page
 // is reserved: .bss is still allocated eagerly (#1084).
-private fn process_image_span_bound(first: usize, last: usize) -> usize {
-    if (last <= first || last > USER_SPACE_PAGE_COUNT) { return 0; }
+private fn process_image_span_bound(first: usize, last: usize) -> (usize, usize) {
+    if (last <= first || last > USER_SPACE_PAGE_COUNT) { return (0, 0); }
     let tables: usize = (last - 1) / USER_L3_PAGE_COUNT -
                         first / USER_L3_PAGE_COUNT + 1;
-    return (last - first) + tables;
+    return ((last - first) + tables, tables);
 }
 
 private fn process_image_segments_bound(plan: DistroElfLoadPlan,
-                                        load_bias: usize) -> usize borrows(plan) {
-    let mut total: usize = 0;
+                                        load_bias: usize) -> (usize, usize) borrows(plan) {
+    let mut pages: usize = 0;
+    let mut tables: usize = 0;
     if (load_bias % PAGE_SIZE != 0 || load_bias > USER_SPACE_BYTES) {
-        return 0;
+        return (0, 0);
     }
     let bias_pages: usize = load_bias / PAGE_SIZE;
     for segment_index: usize in 0..<16 {
@@ -3017,43 +3028,49 @@ private fn process_image_segments_bound(plan: DistroElfLoadPlan,
                 let (span_first, span_last) = distro_elf_segment_pages(header);
                 if (span_last <= USER_SPACE_PAGE_COUNT &&
                     bias_pages <= USER_SPACE_PAGE_COUNT - span_last) {
-                    total = total + process_image_span_bound(
+                    let (segment_pages, segment_tables) = process_image_span_bound(
                         span_first + bias_pages, span_last + bias_pages);
+                    pages = pages + segment_pages;
+                    tables = tables + segment_tables;
                 }
             }
         }
     }
-    return total;
+    return (pages, tables);
 }
 
-private fn process_image_heap_bound(extent: usize) -> usize {
-    if (extent > USER_SPACE_BYTES) { return 0; }
+private fn process_image_heap_bound(extent: usize) -> (usize, usize) {
+    if (extent > USER_SPACE_BYTES) { return (0, 0); }
     let heap_first_page: usize = (extent + PAGE_SIZE - 1) / PAGE_SIZE;
     return process_image_span_bound(heap_first_page,
         heap_first_page + PROCESS_HEAP_PAGES_DEFAULT);
 }
 
-fn process_image_exec_bound_static(plan: DistroElfLoadPlan) -> usize borrows(plan) {
-    return process_image_segments_bound(plan, 0) +
-           process_image_heap_bound(plan.extent) +
-           process_image_span_bound(process_stack_top_page(),
-                                    process_stack_top_page() + 1);
+fn process_image_exec_bound_static(plan: DistroElfLoadPlan) -> (usize, usize) borrows(plan) {
+    let (segment_pages, segment_tables) = process_image_segments_bound(plan, 0);
+    let (heap_pages, heap_tables) = process_image_heap_bound(plan.extent);
+    let (stack_pages, stack_tables) = process_image_span_bound(
+        process_stack_top_page(), process_stack_top_page() + 1);
+    return (segment_pages + heap_pages + stack_pages,
+            segment_tables + heap_tables + stack_tables);
 }
 
 fn process_image_exec_bound_pair(primary: DistroElfLoadPlan,
                                  interpreter: DistroElfLoadPlan,
-                                 interpreter_bias: usize) -> usize borrows(primary, interpreter) {
+                                 interpreter_bias: usize) -> (usize, usize) borrows(primary, interpreter) {
     if (interpreter_bias > USER_SPACE_BYTES ||
         interpreter.extent > USER_SPACE_BYTES - interpreter_bias) {
-        return 0;
+        return (0, 0);
     }
-    return process_image_segments_bound(primary, 0) +
-           process_image_segments_bound(interpreter, interpreter_bias) +
-           process_image_heap_bound(interpreter_bias + interpreter.extent) +
-           process_image_span_bound(
-               process_stack_top_page() -
-                   (PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1),
-               process_stack_top_page() + 1);
+    let (primary_pages, primary_tables) = process_image_segments_bound(primary, 0);
+    let (interpreter_pages, interpreter_tables) =
+        process_image_segments_bound(interpreter, interpreter_bias);
+    let (heap_pages, heap_tables) = process_image_heap_bound(interpreter_bias + interpreter.extent);
+    let (stack_pages, stack_tables) = process_image_span_bound(
+        process_stack_top_page() - (PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1),
+        process_stack_top_page() + 1);
+    return (primary_pages + interpreter_pages + heap_pages + stack_pages,
+            primary_tables + interpreter_tables + heap_tables + stack_tables);
 }
 
 fn process_image_page_count(pages: borrow ProcessImagePages[image]) -> usize {
