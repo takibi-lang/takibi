@@ -904,7 +904,10 @@ Requiring the same process owner for ordinary reap image accounting
 adds 16 text bytes on QEMU and no text on RPi5 relative to 4db620758.
 The 96-byte scheduler reaper frame and 64-byte image teardown frame
 are unchanged. The image handle getter now runs under the existing
-teardown frame, adding 64 bytes to that call chain. The separate
-teardown-take call still adds its 176-byte frame under the same
-reaper and teardown frames. Writable sections, usable RAM starts,
+teardown frame. On both targets the getter's largest returning
+direct-call chain grows from 384 to 448 bytes starting at the reaper.
+The unchanged image take reaches at least 576 bytes through a live
+image record, so the getter does not raise the ordinary returning
+peak. The existing stale-owner stop enters its fatal path with the
+additional 64-byte frame. Writable sections, usable RAM starts,
 the EL0 payload and the raw and packed ext2 fixtures are unchanged.
