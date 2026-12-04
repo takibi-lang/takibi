@@ -361,6 +361,19 @@ private fn reap_image_root_control(
 }
 """, False, "'process_image_exec_teardown' is a private function"))
 
+    cases.extend([
+        ('image record release takes the process owner', """
+private fn image_record_release_control(owner: borrow ScheduledProcessOwner[process]) !{unsafe} {
+    process_image_record_release_owned(owner);
+}
+""", True, ''),
+        ('image record release rejects a separate key and handle', """
+private fn image_record_release_control(key: usize, words: ProcessPoolHandleWords) !{unsafe} {
+    process_image_record_release_words(key, words);
+}
+""", False, "'process_image_record_release_words' is a private function"),
+    ])
+
     image = Path('kernel/mm/process_image.tkb')
     image_source = (repo / image).read_text(encoding='ascii')
     walk = """    let result = process_image_clone_vm_begin(walk, destination);

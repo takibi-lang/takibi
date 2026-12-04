@@ -4926,7 +4926,7 @@ fn scheduled_process_reap_teardown(
     match address_space_release_reapable_root(owner, reaping) {
         OrdinaryRootTeardown::TablesGone(retired) => {
             process_image_reap_teardown(retired, owner);
-            scheduled_process_reap_release_image_record(owner);
+            process_image_record_release_owned(owner);
             let complete = address_space_finish_reapable_root(owner, retired);
             scheduled_process_reap_measure_stack(owner);
             let guard = process_run_lock();
@@ -4935,7 +4935,7 @@ fn scheduled_process_reap_teardown(
         }
         OrdinaryRootTeardown::Legacy(recovery) => {
             process_image_reap_legacy_teardown(owner, recovery);
-            scheduled_process_reap_release_image_record(owner);
+            process_image_record_release_owned(owner);
             address_space_finish_legacy_reap(owner, recovery);
             scheduled_process_reap_measure_stack(owner);
             let guard = process_run_lock();
@@ -4943,12 +4943,6 @@ fn scheduled_process_reap_teardown(
             return guard;
         }
     }
-}
-
-private fn scheduled_process_reap_release_image_record(
-        owner: borrow ScheduledProcessOwner[process]) !{unsafe} {
-    process_image_record_release_words(region_held_address(owner.pool_index),
-        scheduled_process_image_record_handle_owned(owner));
 }
 
 private fn scheduled_process_reap_measure_stack(

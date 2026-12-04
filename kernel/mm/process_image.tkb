@@ -830,10 +830,15 @@ fn process_image_record_release(root: usize) !{unsafe} {
         scheduled_process_image_record_handle(root));
 }
 
-// The same, with the handle read under the caller's authority (the reap's
-// owner).
-fn process_image_record_release_words(root: usize,
-                                      words: ProcessPoolHandleWords) !{unsafe} {
+// The reaper derives both selectors from its exclusive process owner.
+fn process_image_record_release_owned(owner: borrow ScheduledProcessOwner[process])
+        !{unsafe} {
+    let root: usize = process_slot_address(scheduled_process_owner_slot(owner));
+    process_image_record_release_words(root, scheduled_process_image_record_handle_owned(owner));
+}
+
+private fn process_image_record_release_words(root: usize,
+                                              words: ProcessPoolHandleWords) !{unsafe} {
     if (root == 0) { return; }
     if (words.address == 0) { return; }
     let pinned = process_image_record_pin_words(&process_image_pool, words);
