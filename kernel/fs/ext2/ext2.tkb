@@ -759,11 +759,13 @@ private inline fn ext2_lookup_root_with(slot: borrow Ext2Slot[0], mount: Ext2Mou
     return ext2_lookup_directory_with(slot, mount, 2, name);
 }
 
-fn ext2_lookup_path_detailed_from(mount: Ext2Mount, start_inode: usize,
+// Mutation adapters walk the parent prefix, which can end midway through
+// a run of separators. The public legacy lookups retain their path rules.
+fn ext2_lookup_mutation_parent_from(mount: Ext2Mount, start_inode: usize,
         name: borrow []const u8) -> Ext2DetailedLookupResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2DetailedLookupResult = ext2_lookup_path_detailed_with(
-        slot, mount, start_inode, name);
+        slot, mount, start_inode, name, true);
     ext2_slot_release(slot);
     return result;
 }
@@ -771,14 +773,14 @@ fn ext2_lookup_path_detailed_from(mount: Ext2Mount, start_inode: usize,
 fn ext2_lookup_path_from(mount: Ext2Mount, start_inode: usize, name: borrow []const u8)
         -> Ext2LookupResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
-    let result = ext2_lookup_path_detailed_with(slot, mount, start_inode, name);
+    let result = ext2_lookup_path_detailed_with(slot, mount, start_inode, name, false);
     ext2_slot_release(slot);
     return ext2_lookup_result(result);
 }
 
 private fn ext2_lookup_path_detailed_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, start_inode: usize, name: borrow []const u8)
-        -> Ext2DetailedLookupResult !{unsafe} {
+        mount: Ext2Mount, start_inode: usize, name: borrow []const u8,
+        allow_empty_components: bool) -> Ext2DetailedLookupResult !{unsafe} {
     if (name.len == 0 || name.len > 255) {
         return Ext2DetailedLookupResult::Invalid;
     }
@@ -803,7 +805,11 @@ private fn ext2_lookup_path_detailed_with(slot: borrow Ext2Slot[0],
             }
         }
         if (component_length == 0) {
-            return Ext2DetailedLookupResult::Invalid;
+            if (allow_empty_components == false) {
+                return Ext2DetailedLookupResult::Invalid;
+            }
+            cursor = cursor + 1;
+            continue;
         }
         if (component_length > name_tail.len) {
             return Ext2DetailedLookupResult::Invalid;
@@ -831,7 +837,7 @@ private fn ext2_lookup_path_detailed_with(slot: borrow Ext2Slot[0],
         }
         if (cursor < name.len) {
             cursor = cursor + 1;
-            if (cursor == name.len) {
+            if (cursor == name.len && allow_empty_components == false) {
                 return Ext2DetailedLookupResult::Invalid;
             }
         }
@@ -842,7 +848,7 @@ private fn ext2_lookup_path_detailed_with(slot: borrow Ext2Slot[0],
 fn ext2_lookup_path(mount: Ext2Mount, name: borrow []const u8)
         -> Ext2LookupResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
-    let result = ext2_lookup_path_detailed_with(slot, mount, 2, name);
+    let result = ext2_lookup_path_detailed_with(slot, mount, 2, name, false);
     ext2_slot_release(slot);
     return ext2_lookup_result(result);
 }

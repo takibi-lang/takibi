@@ -143,7 +143,7 @@ fn host_parent(mount: Ext2Mount, path: borrow []const u8) -> HostParent !{unsafe
     }
     if (slash == path.len) { return HostParent::Found((EXT2_ROOT_INODE, 0)); }
     if (slash == 0 || slash >= path.len) { return HostParent::Missing; }
-    match ext2_lookup_path_detailed_from(mount, EXT2_ROOT_INODE, path[0..<slash]) {
+    match ext2_lookup_mutation_parent_from(mount, EXT2_ROOT_INODE, path[0..<slash]) {
         Ext2DetailedLookupResult::Found(inode) => {
             let mode: usize = ext2_inode_mode(mount, inode);
             if (mode == 0) { return HostParent::Missing; }

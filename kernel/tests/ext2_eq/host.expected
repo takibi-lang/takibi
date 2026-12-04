@@ -36,6 +36,14 @@ row base
   base/b/subdir/child absent
 17 mkdir base/missing/subdir/child -> 1
   base/missing/subdir/child absent
+18 mkdir base//b/subdir/child -> 1
+  base//b/subdir/child absent
+19 mkdir base//missing/subdir/child -> 1
+  base//missing/subdir/child absent
+20 mkdir base/double -> 0
+  base/double dir
+21 mkdir base//double//child -> 0
+  base//double//child dir
 row otrunc
 1 mkdir otrunc -> 0
   otrunc dir

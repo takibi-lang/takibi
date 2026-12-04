@@ -143,8 +143,11 @@ def parse(text):
             raise EqError(f"line {lineno}: {op} takes {len(kinds)} arguments")
         row = rows[-1][0]
         for kind, arg in zip(kinds, args):
-            if kind == "path" and not (NAME_RE.match(arg) and
-                                       (arg == row or arg.startswith(row + "/"))):
+            # Validate mkdir's spelling with separator runs collapsed, but
+            # keep the actual operation unchanged for both filesystems.
+            path = re.sub(r"/+", "/", arg) if op == "mkdir" else arg
+            if kind == "path" and not (NAME_RE.match(path) and
+                                       (path == row or path.startswith(row + "/"))):
                 raise EqError(f"line {lineno}: path {arg!r} is not under row {row}/")
             if kind == "text" and not TEXT_RE.match(arg):
                 raise EqError(f"line {lineno}: text {arg!r} is not [A-Za-z0-9_.-]+")
@@ -562,7 +565,10 @@ def self_test():
     assert [r[0] for r in rows] == ["a", "b"], rows
     script = gen_sh(rows)
     assert "$B echo -n x >\"$R/a/f\"" in script, script
-    for bad in ("mkdir a\n", "row a maybe -\n", "row a match -\nmkdir b\n",
+    repeated = parse("row a match -\nmkdir a//parent//child\n")
+    assert '"$R/a//parent//child"' in gen_sh(repeated)
+    for bad in ("row a match -\nmkdir a2//child\n",
+                "row a match -\nwrite a//child x\n", "mkdir a\n", "row a maybe -\n", "row a match -\nmkdir b\n",
                 "row a match -\nwrite a/f 'x y'\n", "row a match -\nrow a match -\n",
                 "row a match -\nfrob a\n", "row a match -\nfill a/f 1025\n",
                 "row a match -\ncopy a/f a/f\n"):

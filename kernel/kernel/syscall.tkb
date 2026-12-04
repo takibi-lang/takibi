@@ -2739,7 +2739,7 @@ fn kernel_syscall_parent_of(mount: Ext2Mount, dirfd: usize, absolute: bool, path
             return SyscallParentResult::Errno(LINUX_EINVAL);
         }
         let parent_path = path_name[0..<parent_end];
-        match ext2_lookup_path_detailed_from(mount, start_inode, parent_path) {
+        match ext2_lookup_mutation_parent_from(mount, start_inode, parent_path) {
             Ext2DetailedLookupResult::Invalid => {
                 return SyscallParentResult::Errno(LINUX_ENOENT);
             }

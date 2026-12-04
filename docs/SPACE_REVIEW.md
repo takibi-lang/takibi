@@ -1021,3 +1021,13 @@ leaves both normal QEMU and RPi5 kernel ELFs and main objects byte-for-byte
 identical to the public baseline. The single boot probe caller and raw
 site counts are unchanged. The existing allocation workload and measured
 sparse L3 occupancy still apply.
+
+## Repeated separators in ext2 mutation parents
+
+Compared with `75adf0335`, the normal QEMU link adds 16 bytes to
+aggregate readonly size. The RPi5 aggregate readonly size falls by
+112 bytes, including the effect of a packed fixture that is 177 bytes
+smaller. Writable sections, BSS, first usable RAM, and the direct
+stack frames of the parent adapter and shared walker are unchanged
+on both targets. The raw ext2 fixtures remain 6 MiB. The EL0 payload
+ELF grows by 288 bytes for the direct mkdirat errno and success checks.

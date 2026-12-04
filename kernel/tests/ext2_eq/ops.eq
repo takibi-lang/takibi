@@ -44,6 +44,10 @@ rmdir base/new
 mkdir base/b/child
 mkdir base/b/subdir/child
 mkdir base/missing/subdir/child
+mkdir base//b/subdir/child
+mkdir base//missing/subdir/child
+mkdir base/double
+mkdir base//double//child
 
 row otrunc match #1016
 mkdir otrunc

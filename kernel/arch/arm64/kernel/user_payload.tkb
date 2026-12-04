@@ -2186,6 +2186,14 @@ fn statfs_umask_kernel_probe() !{unsafe} {
                             "/umask-file/subdir/child" as *u8 as usize, 0x1FF, 0, 0) != ENOTDIR_RC);
     fail_if(src_loc(), svc5(34, 0xFFFFFFFFFFFFFF9C,
                             "/umask-missing/subdir/child" as *u8 as usize, 0x1FF, 0, 0) != ENOENT_RC);
+    fail_if(src_loc(), svc5(34, 0xFFFFFFFFFFFFFF9C,
+                            "//umask-file/subdir/child" as *u8 as usize, 0x1FF, 0, 0) != ENOTDIR_RC);
+    fail_if(src_loc(), svc5(34, 0xFFFFFFFFFFFFFF9C,
+                            "//umask-missing/subdir/child" as *u8 as usize, 0x1FF, 0, 0) != ENOENT_RC);
+    fail_if(src_loc(), svc5(34, 0xFFFFFFFFFFFFFF9C,
+                            "/umask-dir//child" as *u8 as usize, 0x1FF, 0, 0) != 0);
+    fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C,
+                            "/umask-dir/child" as *u8 as usize, 0x200, 0, 0) != 0);
     payload_stat_check_extent("/umask-file" as *u8 as usize, 0x8180, 0, 0);
     payload_stat_check_extent("/read_indirect.txt" as *u8 as usize, 0x81A4, 13312, 28);
     payload_stat_check_extent("/umask-dir" as *u8 as usize, 0x41C0, 0, 0);
