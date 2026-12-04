@@ -981,10 +981,44 @@ against the measured sparse chunk delta, then requires both counts
 to return to their prior values after a full batch and its tail. It
 passes the existing 76 views, including root isolation, exec reserve
 accounting, and final allocation cleanup. The same lane observes the
-existing pre-prepare argv allocation refusal. It does not inject
-metadata reservation failure or print an overall owner-pool peak. The
-proof of pre-teardown metadata refusal comes from the Held allocation
-and cleanup path. No paired hardware timing was measured.
+existing pre-prepare argv allocation refusal. The separate QEMU
+exec-ENOMEM lane observes one Held L3 record, forces the second
+reservation to refuse, and checks rollback and old-image continuation
+as described in the [memory safety contract](MEMORY_SAFETY_CONTRACT.md).
+It leaves natural pressure and rollback of newly grown chunks untested.
+The boot fixture does not print an overall owner-pool peak.
+
+Paired RPi5 boot measurements compare `c6dfb02bd` and `705df340a` with
+identical temporary timing code in the common root-isolation fixture.
+The same normal hardware lane ran before/after, after/before, then
+before/after. All six runs passed 76 views, DDB and poweroff. Both linked
+embedded ext2 payloads match the published ordinary baseline byte for
+byte after decoding (SHA-256
+`832feef65f3eeb4e0a85b1895d71d4ac8cd6edc93f2ba136f68c776a8408ccef`).
+The timers run before platform network and USB provisioning, and the
+fixture prints the durations after both roots have been released.
+The temporary pre-adoption build used the same published 1,208,000,000
+word host compiler ceiling as the later build. Its QEMU prerequisite
+allocated 946,038,680 words, above the historical 946,000,000 ceiling.
+
+The 54 MHz timer's back-to-back reads took zero or one tick. Each row
+shows before-to-after ticks in the three matched pairs.
+
+| Root-isolation interval | Pair 1 | Pair 2 | Pair 3 | Median paired increase |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh ordinary map, A | 83 to 134 | 77 to 123 | 76 to 127 | 51 ticks (0.94 us) |
+| Fresh ordinary map, B | 64 to 97 | 67 to 92 | 66 to 96 | 30 ticks (0.56 us) |
+| Whole root release, B | 374 to 445 | 370 to 452 | 373 to 430 | 71 ticks (1.31 us) |
+| Whole root release, A | 347 to 389 | 347 to 392 | 344 to 389 | 45 ticks (0.83 us) |
+
+Both maps start after leaf payload initialization and include fresh
+table allocation and mapping. Root B has one live read-only leaf at
+release; root A's leaf was cleared explicitly. Whole-root release also
+includes L1/L2 and backing release. These are elapsed intervals for
+this fixture, including allocator and lock work. Both roots are
+unactivated ASID-zero roots with one L3 branch. The results do not
+isolate pool lock hold time, full batches, nonzero-ASID invalidation
+or production exec latency.
 
 A QEMU-only compile and link trial disabled inlining at the fresh
 page map entrance. It saved 824 bytes of aggregate text at the cost
