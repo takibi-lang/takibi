@@ -1013,3 +1013,11 @@ fixed. The revised QEMU compile allocates 966,633,949 words within
 the existing refreshed ceiling. The previous QEMU boot exercised the
 same allocation and retirement workload. The split's verification
 uses the linked boot layout and both normal global-protection tables.
+
+## Locked page-owner tag visibility
+
+Making the kernel allocator's locked page-owner tag probe file-private
+leaves both normal QEMU and RPi5 kernel ELFs and main objects byte-for-byte
+identical to the public baseline. The single boot probe caller and raw
+site counts are unchanged. The existing allocation workload and measured
+sparse L3 occupancy still apply.

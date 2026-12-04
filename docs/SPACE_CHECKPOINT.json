@@ -1,14 +1,14 @@
 {
   "date": "2026-12-04",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "23a6221fcb615a221c2cb05654069a8dfc186f7fb34a3945458f61453c60f6c5",
-  "workload": "Compare the root-zero boot storage split in both normal links against 54fe6bd25 and retain the prior bounded QEMU L3 allocation and retirement workload.",
+  "decision": "reuse",
+  "source_sha256": "ab4fd185295ddb592b5e82e81b325ee70aec909444bfb1f39d5577b5f4259291",
+  "workload": "Compare the normal QEMU and RPi5 links and main objects for a file-private allocator tag probe. Reuse the prior bounded QEMU L3 allocation and retirement workload.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "docs/PAGE_PUBLICATION.md",
     "docs/MEMORY_SAFETY_CONTRACT.md"
   ],
-  "assessment": "BootRootStorage restores its 56-byte layout, including unchanged 16-byte secondary publication. The runtime list head uses a distinct 24-byte locked cell. Aggregate linked text grows 304 bytes and data grows eight on each target. BSS totals and usable RAM start are unchanged. Both normal global-protection gates and linked boot layout checks pass.",
+  "assessment": "Both normal kernel ELFs and main objects are byte-identical to the public baseline. The single caller and raw-site inventory are unchanged; image layout and allocation behavior retain the earlier evidence.",
   "next_trigger": "Remeasure pool occupancy, lock hold times and linked pool reservation when the root branch index, exec reservation or retirement batch changes."
 }
