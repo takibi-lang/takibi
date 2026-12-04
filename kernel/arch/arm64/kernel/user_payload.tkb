@@ -1436,16 +1436,16 @@ fn sigaltstack_probe(check_reserved: bool) !{unsafe} {
                             message.len, 0, 0) != message.len);
 }
 
-// Check uc_stack padding and the bytes after the FPSIMD terminator
+// Check uc_stack padding, the FPSIMD terminator and the trailing bytes
 // against the user-owned, prefilled stack after rt_sigreturn.
 fn altstack_probe_expect_reserved_zero(alt: borrow [u8; ALTSTACK_PROBE_SIZE..],
         frame_offset: usize) {
     let uc_stack_padding: usize = 156;
-    let fpsimd_reserved_tail: usize = 1128;
+    let fpsimd_terminator: usize = 1120;
     for index: usize in 0..<ALTSTACK_PROBE_SIZE {
         if ((index >= frame_offset + uc_stack_padding &&
              index < frame_offset + uc_stack_padding + 4) ||
-            (index >= frame_offset + fpsimd_reserved_tail &&
+            (index >= frame_offset + fpsimd_terminator &&
              index < frame_offset + ALTSTACK_FRAME_SIZE)) {
             fail_if(src_loc(), alt[index] != 0);
         }

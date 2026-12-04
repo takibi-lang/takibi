@@ -216,7 +216,7 @@ extent and the completion and cache transition remain trusted premises.
 | UART reads | A run-guarded pop returns a scalar byte and a delimiter flag. The syscall checks pending input under the same guard before exporting the scalar. The byte and mark arrays are part of the zeroed terminal BSS frames in both links | Queue cursor and canonical-mode publication must ensure the selected byte represents current input. The scalar type and BSS zeroing establish no ring freshness claim |
 | user_write_byte/u16/u32/u64 and user_zero_fill | Typed scalar inputs or constant zero; range/COW checks and access windows | Individual store offsets, ABI padding and untouched caller bytes |
 | Fresh user pages, including exec/stack and COW copies | [User page publication](PAGE_PUBLICATION.md) checks full initialization of the incoming `PageOwner` at `address_space_map_page` | Allocator and frame identity, COW source lifetime, descriptor visibility and TLB ordering |
-| Signal frames on the ordinary or alternate user stack | `signal_handler_enter` uses the common `syscall_signal_frame_write` to clear the checked 4688-byte user span and store the ABI fields before installing the handler's SP and PC. Successful ordinary and alternate-stack fixtures check the 3560-byte reserved suffix and `uc_stack` padding. The ordinary fixture also checks the FPSIMD terminator | Unsuccessful writes are outside these fixtures; destination mapping, COW and the user access window remain premises |
+| Signal frames on the ordinary or alternate user stack | `signal_handler_enter` uses the common `syscall_signal_frame_write` to clear the checked 4688-byte user span and store the ABI fields before installing the handler's SP and PC. Successful ordinary and alternate-stack fixtures check the FPSIMD terminator, the 3560-byte reserved suffix and `uc_stack` padding | Unsuccessful writes are outside these fixtures; destination mapping, COW and the user access window remain premises |
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
@@ -256,8 +256,8 @@ the same writer. In the ordinary signal-boundary fixture, the handler
 verifies that all 3560 prefilled bytes after the FPSIMD terminator are zero.
 The fixture also checks the terminator and `uc_stack` padding. The
 Takibi alternate-stack fixture prefills the destination and verifies the
-same suffix and padding after successful `SA_ONSTACK` delivery. The
-Linux comparison checks defined ABI fields. Unsuccessful writes are
+same terminator, suffix and padding after successful `SA_ONSTACK`
+delivery. The Linux comparison checks defined ABI fields. Unsuccessful writes are
 outside both fixtures.
 The ordinary EL0 fixture adds 44 executable bytes and keeps its mapped
 extent and stack reservation. The alternate-stack check adds 288
@@ -267,6 +267,11 @@ the verifier has a 48-byte frame. In the normal links, QEMU's kernel
 ELF is byte-identical. The packed RPi5 ext2 image grows by 317 bytes
 and linked RPi5 read-only data grows by 320 bytes, with the kernel
 executable, data and BSS section sizes and usable RAM start unchanged.
+Extending the alternate-stack check to include the terminator changes
+one byte in the EL0 ELF against `d28290120`. The payload and raw and
+packed fixture sizes are unchanged. The QEMU kernel ELF is byte-identical.
+The RPi5 fixture contents change with the same linked section sizes and
+first usable RAM address.
 
 Both normal kernel links validate the complete resolved PAN open and close
 leaves before using the compiler's narrow write-frame assumption in a
