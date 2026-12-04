@@ -2,11 +2,11 @@
   "date": "2026-12-04",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "5e83e3397dfd7b72597f9752058eeb91a067c94ff5363c203495c0b51e335e9d",
-  "workload": "Normal linked QEMU and RPi5 kernels with the same bounded boot, user payload and ext2 images. Static copy and wrapper frames come from both normal and debug objects.",
+  "source_sha256": "843545f441829cacaf98bfa35a71cea3193bb1844398287cecc86c3a22aa1561",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 203350c1: this branch's review, rebound to the merged sources (upstream's record was 2026-12-04 incremental/measured). Compare ordinary reaping and image accounting in both normal links against 4db620758.",
   "evidence": [
-    "docs/PUBLISH_COPY_STORAGE_REVIEW.md"
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Retain the independent crash reader cells. Each target gains 8320 bytes of symbol storage, 8192 bytes of BSS after alignment and 1888 bytes of linked text, and preserves usable RAM start. The copy frame is 16 bytes normal and 48 bytes debug on both targets, with no multi-KiB stack staging.",
-  "next_trigger": "Measure again if CPU count, snapshot shape, exception stack layout or retained image requirements change, and at the next kernel milestone."
+  "assessment": "QEMU text adds 16 bytes and RPi5 text is unchanged. Both function frames remain the same size. The returning getter chain grows from 384 to 448 bytes, below the unchanged image take path of at least 576 bytes. Writable sections, usable RAM starts and fixture media are unchanged.",
+  "next_trigger": "Recheck at the next milestone or when frame layout, leaf transitions, retirement workload, fixture stack or mapped extent, or linked reservation changes."
 }
