@@ -1,12 +1,12 @@
 {
   "date": "2026-12-04",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "843545f441829cacaf98bfa35a71cea3193bb1844398287cecc86c3a22aa1561",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 203350c1: this branch's review, rebound to the merged sources (upstream's record was 2026-12-04 incremental/measured). Compare ordinary reaping and image accounting in both normal links against 4db620758.",
+  "decision": "reuse",
+  "source_sha256": "26e410d71a15de23a7dd9d890987093a519cafdb7bb80e2452d968d2c3072ee2",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto fa636af6: this branch's review, rebound to the merged sources (upstream's record was 2026-12-04 incremental/measured). Retain the measured 203350c1 normal linked QEMU and RPi5 workload and normal/debug crash reader frame review.",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/PUBLISH_COPY_STORAGE_REVIEW.md"
   ],
-  "assessment": "QEMU text adds 16 bytes and RPi5 text is unchanged. Both function frames remain the same size. The returning getter chain grows from 384 to 448 bytes, below the unchanged image take path of at least 576 bytes. Writable sections, usable RAM starts and fixture media are unchanged.",
-  "next_trigger": "Recheck at the next milestone or when frame layout, leaf transitions, retirement workload, fixture stack or mapped extent, or linked reservation changes."
+  "assessment": "Reuse the measured linked image, stack, and storage evidence from 203350c1. Exactly three standalone comment lines change; all executable source lines and source line numbers are identical.",
+  "next_trigger": "Measure again if CPU count, snapshot shape, exception stack layout or retained image requirements change, and at the next kernel milestone."
 }
