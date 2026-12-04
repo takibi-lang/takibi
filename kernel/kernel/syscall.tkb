@@ -2727,10 +2727,17 @@ fn kernel_syscall_parent_of(mount: Ext2Mount, dirfd: usize, absolute: bool, path
     }
     let mut start_inode: usize = 2;
     if (absolute == false && dirfd != LINUX_AT_FDCWD) {
-        if (kernel_syscall_directory_is_open(dirfd) == false) {
-            return SyscallParentResult::Errno(LINUX_EBADF);
+        match unified_fd_snapshot(kernel_syscall_process_key(), dirfd) {
+            UnifiedFdSnapshot::Missing => {
+                return SyscallParentResult::Errno(LINUX_EBADF);
+            }
+            UnifiedFdSnapshot::Found(fields) => {
+                if (fields.kind != UnifiedFdKind::Directory) {
+                    return SyscallParentResult::Errno(LINUX_ENOTDIR);
+                }
+                start_inode = fields.inode;
+            }
         }
-        start_inode = kernel_syscall_directory_inode(dirfd);
     }
     let mut parent_inode: usize = start_inode;
     if (leaf_start > 1) {

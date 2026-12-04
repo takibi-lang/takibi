@@ -1065,3 +1065,21 @@ smaller. Writable sections, BSS, first usable RAM, and the direct
 stack frames of the parent adapter and shared walker are unchanged
 on both targets. The raw ext2 fixtures remain 6 MiB. The EL0 payload
 ELF grows by 288 bytes for the direct mkdirat errno and success checks.
+
+## Relative ext2 mutation directory descriptors
+
+Compared with `ac13da1db`, the linked parent adapter grows by four code
+bytes per target. Its direct frame stays at 176 bytes. A relative path
+with an explicit descriptor uses one call to the existing 96-byte
+`unified_fd_snapshot` frame. Before the change, the 32-byte directory
+adapter called the 64-byte directory lookup, then a successful path
+looked up the descriptor again and read its directory inode separately.
+The snapshot returns its tag and 24-byte payload in registers. The
+non-directory path also checks the live object's tag and generation.
+These are static call and frame observations.
+
+The QEMU linked section sizes stay unchanged. The RPi5 aggregate
+readonly size grows 80 bytes, including the packed fixture. The EL0
+payload file grows 320 bytes, and each packed fixture grows 81 bytes.
+The raw fixtures remain 6 MiB. Writable sections, BSS, and the first
+usable RAM address stay unchanged on both targets.

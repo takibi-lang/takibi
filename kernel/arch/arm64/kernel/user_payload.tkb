@@ -2178,8 +2178,20 @@ fn statfs_umask_kernel_probe() !{unsafe} {
     let file: usize = svc5(56, 0xFFFFFFFFFFFFFF9C, "/umask-file" as *u8 as usize,
                            O_CREAT_EXCL_RDWR, 0x1B6, 0);
     fail_if(src_loc(), file >= 64);
+    // The same descriptor number denotes a file, then no entry. An
+    // absolute path ignores that closed descriptor.
+    let child_name: usize = "child" as *u8 as usize;
+    fail_if(src_loc(), svc5(34, file, child_name, 0x1FF, 0, 0) != ENOTDIR_RC);
     fail_if(src_loc(), svc5(57, file, 0, 0, 0, 0) != 0);
-    fail_if(src_loc(), svc5(34, 0xFFFFFFFFFFFFFF9C, "/umask-dir" as *u8 as usize, 0x1FF, 0, 0) != 0);
+    fail_if(src_loc(), svc5(34, file, child_name, 0x1FF, 0, 0) != EBADF_RC);
+    fail_if(src_loc(), svc5(34, file, "/umask-dir" as *u8 as usize, 0x1FF, 0, 0) != 0);
+
+    let directory: usize = svc5(56, 0xFFFFFFFFFFFFFF9C, "/umask-dir" as *u8 as usize, 0, 0, 0);
+    fail_if(src_loc(), directory >= 64);
+    fail_if(src_loc(), svc5(34, directory, child_name, 0x1FF, 0, 0) != 0);
+    fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C,
+                            "/umask-dir/child" as *u8 as usize, 0x200, 0, 0) != 0);
+    fail_if(src_loc(), svc5(57, directory, 0, 0, 0, 0) != 0);
 
     // mkdirat distinguishes a regular intermediate component from an absent one.
     fail_if(src_loc(), svc5(34, 0xFFFFFFFFFFFFFF9C,

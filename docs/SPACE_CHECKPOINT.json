@@ -2,11 +2,11 @@
   "date": "2026-12-04",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "c45d4664d419790740a981c88ecc3f3acd5a710169d73c70b8ee65e6cfdce67e",
-  "workload": "Compare repeated separators in ext2 mutation parents and the existing host and boot fixtures in both normal links against 75adf0335.",
+  "source_sha256": "3d391fd77316cb8397a800960a31975b7902ce51873209c80175b6adfc979245",
+  "workload": "Compare relative ext2 mutation-parent descriptor lookup and EL0 errno fixtures in both normal links against ac13da1db.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "QEMU aggregate readonly size increases 16 bytes and RPi5 falls 112 bytes. The EL0 payload adds 288 bytes and the packed fixtures shrink 174 bytes. Raw fixture capacity, writable sections, first usable RAM, and the parent-walk frames are unchanged.",
-  "next_trigger": "Remeasure when ext2 path ownership, parent resolution, fixture layout, or the completed milestone changes."
+  "assessment": "The parent adapter adds four code bytes and retains its 176-byte frame on both targets. QEMU linked sections remain the same; RPi5 readonly size grows 80 bytes. The payload file grows 320 bytes, the packed fixtures grow 81 bytes, and raw fixture capacity, writable sections and usable RAM starts are unchanged.",
+  "next_trigger": "Remeasure when the relative-path FD lookup, ext2 parent frame, linked RAM reservation, or completed milestone changes."
 }
