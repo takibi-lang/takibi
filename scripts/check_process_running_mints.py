@@ -53,6 +53,7 @@ ALLOWED = {
     }),
     "process_constructing_here": Counter({"kernel_syscall_clone_child_return": 1}),
     "process_running_new": Counter({"process_running_here": 1,
+                                    "kernel_process_selected_el0_stack_switch_complete": 1,
                                     "kernel_process_clone_rollback": 1}),
     "process_constructing_new": Counter({"process_constructing_here": 1,
                                          "kernel_process_clone_begin": 1}),

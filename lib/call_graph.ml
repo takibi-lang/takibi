@@ -239,6 +239,23 @@ let relative file =
     String.sub file (String.length cwd) (String.length file - String.length cwd)
   else file
 
+(* The existing exception signature check has resolved each non-overloaded
+   after_switch target before facts are written. The generator calls that
+   symbol directly; it is not a Takibi expression reference. *)
+let write_generated_switches out prog =
+  output_string out "kind\tfile\tline\tcolumn\tentry\thook\n";
+  let write kind entry fields loc =
+    List.assoc_opt "after_switch" fields
+    |> Option.iter (fun hook ->
+        Printf.fprintf out "%s\t%s\t%d\t%d\t%s\t%s\n" kind
+          (relative (source_file_of_loc loc)) loc.Lexing.pos_lnum
+          (loc.Lexing.pos_cnum - loc.Lexing.pos_bol + 1) entry hook)
+  in
+  List.iter (function
+    | ExceptionRestoreDef (entry, fields, loc) -> write "restore" entry fields loc
+    | ExceptionEntryDef (entry, fields, loc) -> write "entry" entry fields loc
+    | _ -> ()) prog
+
 let cell = function [] -> "-" | items -> String.concat "," items
 
 type graph = {

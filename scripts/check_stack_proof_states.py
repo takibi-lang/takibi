@@ -82,6 +82,8 @@ FRAME_USIZE_SEAMS = {
     "kernel_process_clone_frame_inputs", "kernel_process_clone_frame_inputs_locked",
     "kernel_syscall_clone_parent_return",
     "kernel_process_stack_switch_complete", "platform_irq_dispatch",
+    # The compiler-proven selected restore passes the SP it just adopted.
+    "kernel_process_selected_el0_stack_switch_complete",
     "platform_el0_irq_dispatch", "kernel_syscall_dispatch",
     "kernel_el0_fault_dispatch",  # Assembly entry; reconstructs FrameRef before use.
     # el0_irq_entry's after_switch, which hands frame_sp straight to

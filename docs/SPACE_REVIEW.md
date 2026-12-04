@@ -934,3 +934,12 @@ The moved adapter remains 92 bytes of code with a 48-byte frame. Its
 slot projection adds one 16-byte call frame under the existing
 adapter, below the later image release path. The reaper and raw release
 frames, EL0 payload and raw and packed ext2 fixtures are unchanged.
+
+Separating the selected EL0 stack-adoption hook adds 692 QEMU text
+bytes and 676 RPi5 text bytes relative to 997e194bf, and 112 unwind
+bytes on each target. The new syscall return target contributes a
+32-byte call frame under the existing return tail on both links.
+The selected adoption hook and its signal delivery helper each use
+32 bytes. These are individual frame sizes. Read-only and writable
+data sizes, BSS placement, usable RAM starts, the EL0 payload and
+both raw and packed ext2 fixtures are unchanged.

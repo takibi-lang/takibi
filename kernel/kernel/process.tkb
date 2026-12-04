@@ -5879,6 +5879,17 @@ fn kernel_process_stack_switch_complete(frame_sp: usize) {
     }
 }
 
+// The dedicated generated restore enters only after selecting the successor's SP.
+fn kernel_process_selected_el0_stack_switch_complete(frame_sp: usize) !{unsafe} {
+    let generation: usize = kernel_process_entry_generation();
+    let frame = frame_ref_from_el0_entry(frame_sp, generation);
+    preempt_count_after_switch();
+    kernel_process_stack_switch_take(frame);
+    kernel_signal_return_deliver_selected(frame, process_running_new(generation));
+    kernel_activity_set(KernelActivity::None);
+    irq_mask_reset_el0();
+}
+
 // GitHub issue #1322: an activity parked at a handoff comes back with its task,
 // whatever ran on the CPU in between. Its own function: the scheduler probe's
 // frame is at its budget.
@@ -9787,6 +9798,41 @@ private fn kernel_process_block_would_miss(
                                 (terminating & ~waiting.signal_mask);
             return (waiting.pending_signals[0] & wanted) != 0;
         }
+    }
+}
+
+// The selected frame address crosses the dedicated one-word assembly ABI.
+private affine struct SelectedEl0Restore[process: usize] {
+    private sp: usize;
+}
+
+must_use variant SyscallReturnTarget {
+    Stay;
+    SelectedEl0(exists process: usize. (SelectedEl0Restore[process], PreemptOff[0]));
+    SelectedEl1(exists process: usize. (FrameRef[process, ExceptionLevel::El1], PreemptOff[0]));
+    Ordinary(exists process: usize. (ProcessOrdinaryTarget[process], PreemptOff[0]));
+}
+
+private fn syscall_return_selected_el0(frame: sink FrameRef[process, ExceptionLevel::El0],
+        span: sink PreemptOff[0]) -> SyscallReturnTarget {
+    let mut selected: SelectedEl0Restore[process] = { frame_ref_address(frame) };
+    return SyscallReturnTarget::SelectedEl0((selected, span));
+}
+
+fn kernel_process_syscall_return_target(current: borrow FrameRef[process, ExceptionLevel::El0])
+        -> SyscallReturnTarget {
+    match kernel_process_syscall_return_schedule(current) {
+        FrameSwitch::Stay => { return SyscallReturnTarget::Stay; }
+        FrameSwitch::Switch(switched) => {
+            let (next, span) = switched;
+            match frame_level(next) {
+                LeveledFrame::El0(selected) => { return syscall_return_selected_el0(selected, span); }
+                LeveledFrame::El1(selected) => {
+                    return SyscallReturnTarget::SelectedEl1((selected, span));
+                }
+            }
+        }
+        FrameSwitch::Ordinary(switched) => { return SyscallReturnTarget::Ordinary(switched); }
     }
 }
 

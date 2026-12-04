@@ -47,6 +47,7 @@ let fact_files = [
   ("rawderef.tsv", "every raw-pointer dereference (#639)");
   ("rawsites.tsv", "raw-authority site count per file (#739)");
   ("callgraph.tsv", "the resolved call graph (docs/CALL_GRAPH.md)");
+  ("generated-switches.tsv", "generated exception stack handoff edges (docs/CALL_GRAPH.md)");
   ("source-signatures.tsv", "source function return signatures, including unused generic templates (docs/CALL_GRAPH.md)");
   ("globals.tsv", "each mutable global's protection, then every use (docs/GLOBAL_PROTECTION.md)");
   ("fields.tsv", "each struct field, with reads and writes of that field name (docs/GLOBAL_PROTECTION.md)");
@@ -478,6 +479,10 @@ let () =
       Global_protection.write_fields out source_prog;
       close_out out
     end;
+
+    if facts_on then
+      Out_channel.with_open_bin (fact "generated-switches.tsv") (fun out ->
+        Call_graph.write_generated_switches out prog);
 
     if facts_on || !kernel_caller_rules <> "" || !check_ext2_release_log then begin
       let graph = Call_graph.collect prog prog_types in

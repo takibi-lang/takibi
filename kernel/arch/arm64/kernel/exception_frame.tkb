@@ -133,3 +133,8 @@ exception_restore el0_context_resume {
     frame: ExceptionFrame;
     after_switch: kernel_process_stack_switch_complete;
 }
+
+exception_restore el0_selected_context_resume {
+    frame: ExceptionFrame;
+    after_switch: kernel_process_selected_el0_stack_switch_complete;
+}

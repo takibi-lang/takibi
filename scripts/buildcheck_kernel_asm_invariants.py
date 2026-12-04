@@ -25,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 from pass_line import report_pass
 
@@ -1007,6 +1008,87 @@ STACK_SWITCH_CALLS = {
 }
 
 
+# The generated declaration is not an expression call in the compiler graph.
+# Bind the compiler-owned declaration to the actual linked machine edge.
+def check_selected_el0_restore(insns, takibi_object):
+    from check_slot_pool_entries import (
+        SELECTED_HOOK, SELECTED_RESTORE, SELECTED_RESTORE_FILE,
+        selected_restore_declaration,
+    )
+    from source_scan import code_skeleton
+    from struct_layout_gdb import read_structs
+
+    if not any(fn == "el0_context_resume" for _, _, fn in insns):
+        return []
+    if takibi_object is None:
+        return ["selected EL0 restore: compiler-generated switch facts are required"]
+    try:
+        facts = Path(takibi_object + ".facts/generated-switches.tsv").read_text().splitlines()
+        source = Path(SELECTED_RESTORE_FILE).read_text(encoding="ascii")
+        layouts = read_structs(takibi_object + ".facts/structs.tsv")
+    except OSError as error:
+        return [f"selected EL0 restore: cannot read declaration evidence: {error}"]
+    layout = layouts.get("SelectedEl0Restore", [])
+    if dict(layout) != {"sp": "0", ".size": "8", ".members": "1"} or len(layout) != 3:
+        return ["selected EL0 restore: argument must be one stack-pointer word"]
+    header = "kind\tfile\tline\tcolumn\tentry\thook"
+    if not facts or facts[0] != header:
+        return ["selected EL0 restore: invalid generated switch facts header"]
+    rows = [line.split("\t") for line in facts[1:]]
+    if any(len(row) != 6 for row in rows):
+        return ["selected EL0 restore: invalid generated switch fact"]
+    declarations = [row for row in rows if row[4] == SELECTED_RESTORE or row[5] == SELECTED_HOOK]
+    declared = selected_restore_declaration(code_skeleton(source))
+    if declared is None:
+        return ["selected EL0 restore: missing unique source declaration"]
+    start = declared.start("kind")
+    line = source.count("\n", 0, start) + 1
+    column = start - source.rfind("\n", 0, start)
+    expected = ["restore", SELECTED_RESTORE_FILE, str(line), str(column),
+                SELECTED_RESTORE, SELECTED_HOOK]
+    if declarations != [expected]:
+        return ["selected EL0 restore: compiled declaration does not bind the unique selected hook"]
+
+    _, _, _, _, entry, hook = declarations[0]
+    return check_selected_el0_edge(insns, entry, hook)
+
+
+def check_selected_el0_edge(insns, entry, hook):
+    body = [text for _, text, fn in insns if fn == entry]
+    prefix = ["msr daifset, #0x2", "mov sp, x0", "mov x0, sp"]
+    if (len(body) < 4 or [" ".join(text.lower().split()) for text in body[:3]] != prefix or
+            not re.fullmatch(rf"bl\s+.*<{hook}>", body[3])):
+        return ["selected EL0 restore: linked hook must follow IRQ masking and SP adoption"]
+    for target, caller in ((entry, "kernel_syscall_resume_tail"), (hook, entry)):
+        callers = [fn for _, text, fn in insns if re.fullmatch(rf"b(?:l)?\s+.*<{target}>", text)]
+        if callers != [caller]:
+            return [f"selected EL0 restore: expected sole linked caller {caller} of {target}"]
+    return []
+
+
+def selected_el0_edge_controls():
+    from check_slot_pool_entries import SELECTED_HOOK, SELECTED_RESTORE
+
+    entry, hook = SELECTED_RESTORE, SELECTED_HOOK
+    caller = "kernel_syscall_resume_tail"
+    nominal = [
+        (0x1000, "msr DAIFSet, #0x2", entry),
+        (0x1004, "mov sp, x0", entry),
+        (0x1008, "mov x0, sp", entry),
+        (0x100C, f"bl 0x2000 <{hook}>", entry),
+        (0x3000, f"bl 0x1000 <{entry}>", caller),
+    ]
+    if check_selected_el0_edge(nominal, entry, hook):
+        return ["selected EL0 restore control: valid linked edge refused"]
+    wrong_hook = [*nominal[:3], (0x100C, "bl 0x2000 <alternate_hook>", entry), nominal[-1]]
+    other_entry = [*nominal, (0x4000, f"bl 0x2000 <{hook}>", "other_restore")]
+    foreign_call = [*nominal, (0x4000, f"bl 0x1000 <{entry}>", "foreign")]
+    for control in (wrong_hook, other_entry, foreign_call, nominal[1:]):
+        if not check_selected_el0_edge(control, entry, hook):
+            return ["selected EL0 restore control: invalid linked edge accepted"]
+    return []
+
+
 def check_process_stack_handoff_hook(insns):
     failures = []
     bodies = {}
@@ -1964,6 +2046,10 @@ def check_el0_return_resets_pmr(insns):
                         "%s, so an EL0 return through it may leave the GIC "
                         "priority mask raised"
                         % (IRQ_RETURN_HOOK, PMR_RESET, RETRANSMIT_PASS))
+    from check_slot_pool_entries import SELECTED_HOOK
+    selected = bodies.get(SELECTED_HOOK)
+    if selected is not None and not any(calls(t, PMR_RESET) for t in selected):
+        failures.append("selected EL0 restore: its hook does not reset PMR")
     checked = 0
     for fn, body in bodies.items():
         if fn in EL1_ERET_FUNCTIONS:
@@ -1971,7 +2057,7 @@ def check_el0_return_resets_pmr(insns):
         reset = False
         for text in body:
             if (calls(text, PMR_RESET) or calls(text, STACK_SWITCH_HOOK) or
-                    calls(text, IRQ_RETURN_HOOK)):
+                    calls(text, IRQ_RETURN_HOOK) or calls(text, SELECTED_HOOK)):
                 reset = True
             if re.match(r"^eret$", text):
                 checked += 1
@@ -2331,6 +2417,8 @@ def main():
         + check_user_l3_retirement(insns)
         + check_exception_stacks_are_per_core(insns)
         + check_process_stack_handoff_hook(insns)
+        + selected_el0_edge_controls()
+        + check_selected_el0_restore(insns, takibi_object)
         + ordinary_context_leaf_controls()
         + check_ordinary_context_leaves(insns)
         + ordinary_context_predecessor_controls()

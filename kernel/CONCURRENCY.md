@@ -571,6 +571,23 @@ calls takes that lock again. `kernel/kernel/signal_contention_evidence.tkb`
 shows the lost update with a forged guard and none under the lock.
 Reporters (DDB, the oops) read the words without it, as reporters do.
 
+
+A syscall-return scheduler selection gives its EL0 successor a dedicated
+one-word restore value. The Stay, EL1, ordinary continuation and IRQ paths
+keep their own return entries. The selected generated restore masks IRQs,
+adopts the frame's SP, and calls its hook with that SP. The hook claims the
+physical stack and uses the same task generation for the EL0 frame and
+the Running witness passed to signal delivery. The source checker treats
+the selected restore as a wait boundary for all five scratch-slot pools.
+The linked gate checks that the compiler-recorded declaration supplies
+the actual hook and that the selected restore is its sole linked caller.
+
+Signal exit at this entry uses the nonwaiting teardown path. The ordinary
+plain close path reserves its own aligned continuation slot before
+detaching an FD. The transport wait path currently uses the ordinary
+stack save, which checks for free stack space when it reaches the park;
+that check does not reserve storage before an earlier descriptor drop.
+
 ## User memory ranges
 
 A user access dereferences the user VA through the active TTBR0, which is

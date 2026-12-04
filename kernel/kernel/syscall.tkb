@@ -5442,8 +5442,8 @@ private fn kernel_syscall_resume_tail(frame: sink FrameRef[process, ExceptionLev
         value: usize, span: sink PreemptOff[0]) {
     el0_context_set_x0(frame, value);
     kernel_stack_guard_check(frame);  // issue #375
-    match kernel_process_syscall_return_schedule(frame) {
-        FrameSwitch::Stay => {
+    match kernel_process_syscall_return_target(frame) {
+        SyscallReturnTarget::Stay => {
             // GitHub issue #592: no successor, and core 0 may not keep this
             // one.
             if (kernel_process_core0_leave_excluded(frame)) {
@@ -5454,14 +5454,21 @@ private fn kernel_syscall_resume_tail(frame: sink FrameRef[process, ExceptionLev
             preempt_span_resume(span);
             el0_context_resume(frame);
         }
-        FrameSwitch::Switch(switched) => {
+        SyscallReturnTarget::SelectedEl0(switched) => {
+            let (selected, next_span) = switched;
+            workload_profile_el0_enter();
+            preempt_span_end(span);
+            preempt_span_resume(next_span);
+            el0_selected_context_resume(selected);
+        }
+        SyscallReturnTarget::SelectedEl1(switched) => {
             let (next, next_span) = switched;
             workload_profile_el0_enter();
             preempt_span_end(span);
             preempt_span_resume(next_span);
             el0_context_resume(next);
         }
-        FrameSwitch::Ordinary(switched) => {
+        SyscallReturnTarget::Ordinary(switched) => {
             let (next, next_span) = switched;
             workload_profile_el0_enter();
             preempt_span_end(span);
@@ -7327,6 +7334,20 @@ fn kernel_signal_return_deliver(frame: borrow FrameRef[process, ExceptionLevel::
         }
         SignalDelivery::Terminate(end) => {
             signal_return_exit(current_authority, frame, end);
+        }
+    }
+}
+
+// Only the selected EL0 restore can supply a matched running task after adoption.
+fn kernel_signal_return_deliver_selected(frame: borrow FrameRef[process, ExceptionLevel::El0],
+        current: sink ProcessCurrent[process, ProcessState::Running]) !{unsafe} {
+    match signal_deliver(current, frame, SignalEntry::ReturnToUser) {
+        SignalDelivery::Resume(value) => {
+            frame_general_set(frame, 0, value);
+            process_current_end(current);
+        }
+        SignalDelivery::Terminate(end) => {
+            signal_return_exit(current, frame, end);
         }
     }
 }

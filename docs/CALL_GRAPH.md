@@ -69,6 +69,17 @@ the graph. The frame API ratchet uses both kernels' inventories: the
 resolved graph omits uninstantiated functions and cannot enforce a rule
 over their source declarations.
 
+## Generated stack handoff edges
+
+`generated-switches.tsv` records each parsed `exception_entry` or
+`exception_restore` with an `after_switch` target. Columns are `kind`,
+`file`, `line`, `column`, `entry`, and `hook`. The location identifies
+the generated declaration. The hook is the unique target already checked
+by the compiler's exception signature rules. It is a direct assembly call
+emitted after stack selection, so it has no expression edge in
+`callgraph.tsv`. The generated fact and the linked hook instructions are
+separate checks.
+
 ## Changing the format
 
 A column is added when a consumer needs it, and the version goes up with

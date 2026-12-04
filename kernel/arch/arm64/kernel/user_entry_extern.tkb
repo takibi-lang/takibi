@@ -2,6 +2,9 @@ use "kernel/arch/arm64/kernel/frame_ref.tkb";
 use "kernel/arch/arm64/kernel/cpu_stop_extern.tkb";
 use "kernel/mm/page.tkb";
 
+extern fn el0_selected_context_resume(
+        selected: sink SelectedEl0Restore[process]) !{noreturn};
+
 extern fn user_code_sync(address: usize, length: usize);
 
 // The allocator's kernel view is identity mapped. Synchronize only the

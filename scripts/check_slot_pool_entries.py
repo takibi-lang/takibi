@@ -109,6 +109,21 @@ DIRECT_ARGUMENTS = re.compile(r"\s*\(")
 FUNCTION = function_header(suffix=r"\s*\(")
 
 
+SELECTED_RESTORE_FILE = "kernel/arch/arm64/kernel/exception_frame.tkb"
+SELECTED_RESTORE = "el0_selected_context_resume"
+SELECTED_HOOK = "kernel_process_selected_el0_stack_switch_complete"
+_SELECTED_RESTORE_DECL = re.compile(
+    rf"(?m)^[ \t]*(?P<kind>exception_restore)\s+(?P<entry>{SELECTED_RESTORE})\s*\{{"
+    rf"\s*frame:\s*ExceptionFrame;\s*after_switch:\s*(?P<hook>{SELECTED_HOOK});\s*\}}"
+)
+
+
+def selected_restore_declaration(code):
+    """Locate the two declaration tokens whose edge the linked gate verifies."""
+    declarations = list(_SELECTED_RESTORE_DECL.finditer(code))
+    return declarations[0] if len(declarations) == 1 else None
+
+
 def functions(text):
     """name -> (signature, body) with comments and literals blanked."""
     return dict(function_rows(text))
@@ -224,8 +239,11 @@ def sleepers_in(files):
         for body in bodies:
             called |= references(body)
         graph[name] = called
-    sleeping = {name for name, called in graph.items()
-                if SLEEP.match(name)}
+    sleeping = {name for name in graph if SLEEP.match(name)}
+    if selected_restore_declaration(code_skeleton(files.get(SELECTED_RESTORE_FILE, ""))):
+        # Always run the full holder analysis for the only proposed wait entry.
+        # The linked gate verifies the compiler-owned edge for this declaration.
+        sleeping.add(SELECTED_RESTORE)
     sleeping |= {c for called in graph.values() for c in called
                  if SLEEP.match(c)}
     changed = True
@@ -421,6 +439,10 @@ def function_value_problems(files):
         for target in names:
             if SLEEP.match(target):
                 boundaries[target] = {"a scheduler sleep"}
+    selected = selected_restore_declaration(code_skeleton(files.get(SELECTED_RESTORE_FILE, "")))
+    if selected:
+        boundaries[SELECTED_RESTORE] = {"a scheduler sleep"}
+        boundaries[SELECTED_HOOK] = {"a scheduler sleep"}
     known = set(fns) | set(boundaries)
     reverse = {}
     for name, bodies in fns.items():
@@ -439,6 +461,11 @@ def function_value_problems(files):
     for path, text in sorted(files.items()):
         code = code_skeleton(text)
         for match in IDENTIFIER.finditer(code):
+            if path == SELECTED_RESTORE_FILE and selected and match.start() in (
+                    selected.start("entry"), selected.start("hook")):
+                # These are the declaration and its compiler-generated call,
+                # not Takibi function values. The linked gate binds this edge.
+                continue
             name = match.group(0)
             kinds = boundaries.get(name)
             # Direct references to a scheduler boundary are protected even
@@ -456,6 +483,27 @@ def function_value_problems(files):
 
 
 def controls():
+    declaration = f"""
+exception_restore {SELECTED_RESTORE} {{
+    frame: ExceptionFrame;
+    after_switch: {SELECTED_HOOK};
+}}
+"""
+    ingress = f"fn selected_call() {{ {SELECTED_RESTORE}(0); }}"
+    fixture = {SELECTED_RESTORE_FILE: declaration, "kernel/entry.tkb": ingress}
+    if nesting_problems(fixture) or function_value_problems(fixture):
+        raise AssertionError("direct selected restore without a holder was refused")
+    for _, _, token, _ in POOLS:
+        held = f"fn held(slot: borrow {token}[0]) {{ selected_call(); }}"
+        if not nesting_problems({**fixture, "kernel/held.tkb": held}):
+            raise AssertionError(f"selected restore accepted with a live {token}")
+    alias = f"fn alias() {{ let callback = {SELECTED_RESTORE}; }}"
+    if not function_value_problems({**fixture, "kernel/alias.tkb": alias}):
+        raise AssertionError("selected restore alias was accepted")
+    extra = declaration + f"\nexception_restore alternate {{ after_switch: {SELECTED_HOOK}; }}"
+    if not function_value_problems({**fixture, SELECTED_RESTORE_FILE: extra}):
+        raise AssertionError("selected restore hook used by an alternate entry")
+
     # Match the global nesting check's same-block held interval, including
     # a boot entry that sleeps before acquiring and after releasing a slot.
     before_after = ("fn boot() { kernel_process_block_wait(); "
@@ -614,7 +662,7 @@ def main():
                 "a slot, no slot holder reaches another entry point or any of "
                 f"{len(sleepers)} functions that reach a scheduler sleep, and "
                 "no slot is returned or protected function captured as a "
-                f"value ({len(files)} files scanned, nineteen "
+                f"value ({len(files)} files scanned, twenty-seven "
                 "controls)",
                 entries=total, files=len(files), sleepers=len(sleepers))
 

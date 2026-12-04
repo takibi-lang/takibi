@@ -374,6 +374,22 @@ private fn image_record_release_control(key: usize, words: ProcessPoolHandleWord
 """, False, "'process_image_record_release_words' is a private function"),
     ])
 
+    for running_index, accepts in [('process', True), ('other', False)]:
+        cases.append((f'selected signal with {running_index} Running witness', f"""
+private fn selected_signal_generation_control(
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        current: sink ProcessCurrent[{running_index}, ProcessState::Running]) !{{unsafe}} {{
+    kernel_signal_return_deliver_selected(frame, current);
+}}
+""", accepts, 'static value mismatch'))
+    for level in ('El0', 'El1'):
+        cases.append((f'selected restore refuses bare {level} frame', f"""
+private fn selected_restore_context_control(
+        frame: sink FrameRef[process, ExceptionLevel::{level}]) {{
+    el0_selected_context_resume(frame);
+}}
+""", False, 'SelectedEl0Restore'))
+
     image = Path('kernel/mm/process_image.tkb')
     image_source = (repo / image).read_text(encoding='ascii')
     walk = """    let result = process_image_clone_vm_begin(walk, destination);
