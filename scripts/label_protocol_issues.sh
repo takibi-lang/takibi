@@ -8,13 +8,19 @@
 set -euo pipefail
 
 range="${1:-HEAD~50..HEAD}"
+# Awk succeeds when a reviewed commit closes no issue. Pipefail still
+# preserves a Git failure before the labeling loop.
 issues="$(
-  git log --format='%H' --grep='^Protocol:[[:space:]]*yes' -E "$range" |
-    while read -r rev; do
-      git log -1 --format='%B' "$rev" |
-        grep -oiE '(fix|fixes|fixed|close|closes|closed|resolve|resolves|resolved)[[:space:]]+#[0-9]+' |
-        grep -oE '[0-9]+$'
-    done | sort -un
+  git log --format='%B' --grep='^Protocol:[[:space:]]*yes' -E "$range" -- |
+    awk '{
+      line = tolower($0)
+      while (match(line, /(^|[[:space:](])(fix(es|ed)?|close(s|d)?|resolve(s|d)?)[[:space:]]+#[0-9]+/)) {
+        issue = substr(line, RSTART, RLENGTH)
+        line = substr(line, RSTART + RLENGTH - 1)
+        sub(/^.*#/, "", issue)
+        print issue
+      }
+    }' | sort -un
 )"
 
 for issue in $issues; do
