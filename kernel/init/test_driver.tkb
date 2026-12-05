@@ -1667,10 +1667,11 @@ irq_uart_rx_unmask();
                     kernel_boot_log("httpd images: invalid ext2 pair\n");
                 }
                 DynamicExecResolveResult::Resolved(images) => {
+                    // These entry points are from the pinned rootfs ELF pair.
                     if (images.primary.plan.entry == 0x3700 &&
                         images.primary.plan.load_segments == 2 &&
                         images.primary.plan.extent == 0x304B8 &&
-                        images.interpreter.plan.entry == 0x69DE8 &&
+                        images.interpreter.plan.entry == 0x69DDC &&
                         images.interpreter.plan.load_segments == 2 &&
                         images.interpreter.plan.extent == 0xC2F20) {
                         kernel_boot_log("httpd images: busybox-extras+musl valid\n");
