@@ -136,14 +136,19 @@ filters, GitHub issue #652),
 `kernel_process_clone_rollover_busy_injections` (debugger-owned, zero in
 normal boot).
 
-**Why global:** this is #288's bounded process/scheduler trace and #293's
-oops-snapshot infrastructure -- deliberately allocation-free,
-single-writer, and readable from a fail-stop path that cannot assume a
-working scheduler. A ring buffer's write cursor is definitionally one
-global counter, not a per-process field. The same committed chronology can
-also be snapshotted and printed without a crash by
-`kernel_process_trace_report()`; that entry point and the oops path share one
-row formatter, and neither prints from a scheduler or interrupt writer.
+**Why global:** this allocation-free process trace maintains a machine-wide
+chronology for crash reports. A writer masks IRQs from CPU selection through
+publication and advances its own CPU's physical ring cursor. A separate
+global atomic sequence lets the reader merge committed records across CPUs.
+DDB copies the trace with `MachineStopped` held. Fatal capture reads the
+atomic ring into its own CPU's snapshot before asking peers to stop. The
+copy accepts records whose commit sequence matches before and after the
+payload read. It returns an empty batch if the reset generation was odd or
+changed. The boot and probe reset clears all CPUs' ring cursors and commit
+words under boot ordering, without a typed stop witness.
+`kernel_process_trace_report()` can also take a snapshot without a crash.
+It shares the oops formatter and prints outside scheduler and interrupt
+writers.
 
 `exception_evidence.tkb` retains typed per-CPU capture/reader scratch and
 terminal capture guards, plus a compiler-published `crash_snapshot_published`

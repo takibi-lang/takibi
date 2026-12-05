@@ -524,13 +524,15 @@ entries below that date are history, left as written.
   becomes the per_cpu store `KernelActivityCell`: every own-CPU access is one
   preempt_off region (`kernel_activity_here`, `_set`, `_enter`, `_leave`), and
   DDB's `current` reads the others through `kernel_activity_of(stopped, core)`,
-  so its `FLIP BREAKS` note above no longer applies. The other targets stay
-  listed: `kernel_crash_trace` is copied live from a crashing core and from
-  boot probes with peers running (a sequence protocol, not a stop) and
-  `kernel_process_crash_trace_reset` clears every core's slots live, and
-  `execution_state` has readers outside a stop (the protocol observation
-  under the run lock, the logger's stack owner), so a stop authority alone
-  does not cover them.
+  so its `FLIP BREAKS` note above no longer applies. DDB copies the crash
+  trace after the stop. Fatal capture copies it before coordinating a stop,
+  and the report and boot probes use the same atomic copy. The copy checks
+  each accepted record's commit and rejects a batch that crosses a reset.
+  `kernel_process_crash_trace_reset` clears slots on all CPUs. Its boot and
+  probe callers rely on boot ordering to exclude ordinary writers during
+  reset. The reset API carries no `MachineStopped` witness.
+  `execution_state` also has readers outside a stop: the protocol
+  observation under the run lock and the logger's stack owner.
 - 2026-11-07: enum-valued atomics (GitHub issue #1159, rule 2 of the
   2026-11-07 decision; SPEC.md, Enum-valued cells). `Atomic(E)` is an
   AtomicWord holding a u8 enum's code. `scheduled_process_freed_site`,
