@@ -147,6 +147,7 @@ refuses any branch but `main`).
    stack. If either check fails, resolve it before starting land.
 5. Follow the `land` skill (`scripts/land.sh`). Never land two branches
    concurrently; never edit the tree while a land runs.
+   Track the exact land with the [runtime wait procedure](references/runtime.md#wait-for-a-background-command).
    On a red land, put main back to `origin/main` before sending the failure
    to the worker: `git switch -C main origin/main` (main is clean during a
    land, and the branch keeps its commits). Do not use `git reset --hard`;

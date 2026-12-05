@@ -344,6 +344,7 @@ for several rounds it gated `allbuild` so no kernel lane ran at all.
 | `slowcheck_run_lane.sh` | Controls for the lane timing receipts and the summary built from them |
 | `slowcheck_lane_new_archives.sh` | `run_lane.sh` refuses a passing lane that left a failure archive tagged with its run id (`lane_new_archives.py`) unless the archive says why it is expected; the race-window reverted kernel is marked expected and the armed one never (#883) |
 | `slowcheck_run_tlc.py` | Parallel TLC jobs use private standard-module files, preserve JVM exit statuses, and clean temporary directories on success and failure |
+| `slowcheck_wait_land_controls.py` | The wait observer follows an exact live background process identity, handles exit and boot or start mismatch, and shows a log tail without inventing an exit status |
 
 ## `buildcheck_*` -- checks of a build product
 

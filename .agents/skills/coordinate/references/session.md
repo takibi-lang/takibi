@@ -70,6 +70,8 @@ On an explicit close/handoff request, write a Japanese
 - Timestamp, checkout, agent runtime, main and origin/main hashes.
 - Worker, issue, absolute worktree, branch and HEAD for every active or
   paused slice, plus whether any worker or command is still running.
+- Active land handle, or its PID, boot and start identity, and absolute console log path.
+  Preserve a known terminal exit receipt with its candidate.
 - Uncommitted changes, unlanded commits, last verified HEAD, checks and
   failures, and exact next steps and already-tried dead ends.
 - Audit filenames and review status; pending decision filenames and blockers.

@@ -44,6 +44,27 @@ The `.claude/worktrees/` directory is retained as the existing runner and
 not assign ownership to Claude. Do not move existing worktrees for a runtime
 change. Workers use the commit identity of the agent actually running them.
 
+## Wait for a background command
+
+Prefer the runtime's background completion notification or its exact
+execution handle. In Claude Code, use the background Bash task and its
+completion notification. In Codex, poll the exact execution session if the
+runtime returns one. Apply the same rule to worker checks. A timeout on an
+observation leaves the recorded job in flight until its status is known.
+
+If the handle cannot survive the handoff, record the launched process PID,
+its boot and start identity from `bash scripts/wait_land.sh --identity <pid>`,
+and the absolute path of the captured console log. From the same Linux PID
+namespace, observe it with `bash scripts/wait_land.sh <pid> <identity> <log>`. The helper stops when
+that identity exits and shows the console tail. Get the exit status from
+the original runtime/parent or a saved exit receipt. Otherwise report it
+as unknown and reconcile the candidate's log and remote HEAD before
+deciding whether publishing succeeded or another land is needed.
+
+Use the actual job identity instead of searching for command lines by
+name. The aggregate lease is held for only part of a full land and is
+absent on a light land, so it cannot attest to completion.
+
 ## Common limits
 
 If subagent tools are unavailable, report that the two-worker workflow cannot
