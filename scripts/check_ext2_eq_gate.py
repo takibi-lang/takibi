@@ -20,6 +20,9 @@ INIT = "kernel/tests/ext2/init.sh"
 RUNNER = "scripts/run_kernel_qemutest.sh"
 ASH = "kernel/tests/common/ash/ash.stdin"
 MARKER = "/lib/ext2-eq.enable"
+INVOCATION = re.compile(r"\s*/bin/sh\s+/lib/ext2-eq\.sh\s+4>&\s*1\s+>\s*/eq-log\s+2>&\s*1\s*")
+INVOCATION_ERROR = ("must pass only the script to /bin/sh and route fd 4 to "
+                    "UART before redirecting stdout and stderr to /eq-log")
 
 
 def listed_dirs(ash):
@@ -54,6 +57,8 @@ def problems(init, runner, ash=""):
                          "gate; its directory operations cost every boot (#1085)")
         elif "/lib/ext2-eq.sh" in line:
             runs += 1
+            if not INVOCATION.fullmatch(line):
+                found.append(f"{INIT}: {INVOCATION_ERROR}")
             if not gated:
                 found.append(f"{INIT}: runs /lib/ext2-eq.sh outside "
                              "`if [ -e /lib/ext2-eq.enable ]` (#1075)")
@@ -70,14 +75,31 @@ def problems(init, runner, ash=""):
 def main():
     init = (ROOT / INIT).read_text()
     runner = (ROOT / RUNNER).read_text()
-    found, runs = problems(init, runner, (ROOT / ASH).read_text())
+    ash = (ROOT / ASH).read_text()
+    found, runs = problems(init, runner, ash)
+    controls = [
+        ("/bin/sh   /lib/ext2-eq.sh	4>& 1  > /eq-log  2>& 1", False),
+        ('/bin/sh /lib/ext2-eq.sh "" /bin/busybox /bin/busybox progress 4>&1 >/eq-log 2>&1', True),
+        ("/bin/sh /lib/ext2-eq.sh progress 4>&1 >/eq-log 2>&1", True),
+        ("/bin/sh /lib/ext2-eq.sh >/eq-log 4>&1 2>&1", True),
+    ]
+    # Change only the actual accepted invocation, leaving the other gate
+    # checks and the fixture's argv/descriptor expectations independent.
+    actual = next((line for line in init.splitlines() if INVOCATION.fullmatch(line)), None)
+    if actual is not None:
+        for replacement, rejected in controls:
+            planted = init.replace(actual, replacement, 1)
+            diagnostics, _ = problems(planted, runner, ash)
+            expected = [f"{INIT}: {INVOCATION_ERROR}"] if rejected else []
+            if diagnostics != expected:
+                found.append(f"invocation control {replacement!r}: got {diagnostics!r}, expected {expected!r}")
     for problem in found:
         print(f"ERROR\text2-eq-gate: {problem}")
     if found:
         print("FAIL ext2-eq-gate")
         return 1
     report_pass("ext2-eq-gate", f"{runs} run of /lib/ext2-eq.sh, gated on "
-                "/lib/ext2-eq.enable, which only the comparing runner plants", runs=runs)
+                "/lib/ext2-eq.enable with four invocation controls", runs=runs)
     return 0
 
 

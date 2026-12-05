@@ -1231,3 +1231,14 @@ uses 592 bytes. Both ext2 files remain 6291456 bytes with unchanged free
 blocks and inodes. Both packed files grow by 268 bytes. The comparison
 covers normal host-built artifacts. Debug frames, timing and physical
 stack availability were not measured.
+
+### Ext2 equivalence progress
+
+Compared with the normal links at bb4e23eb, the progress-reporting fixture
+uses one more KiB block in each ext2 image. Their raw lengths stay
+6291456 bytes and free inode counts are unchanged. Both compressed images
+shrink from 3334094 to 3333813 bytes. The QEMU kernel ELF is byte-identical.
+The RPi5 read-only data section shrinks by 272 bytes. Executable text,
+initialized data, BSS, usable RAM starts and the RP1 DMA arena are unchanged.
+This compares image artifacts and filesystem occupancy. It does not measure
+the runtime cost or establish the cause of the earlier failure.
