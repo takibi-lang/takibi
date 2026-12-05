@@ -1030,9 +1030,18 @@ by `setitimer`. It checks eight untouched bytes on either side of the
 32-byte result when reading an idle timer and when disarming a timer
 with a previous-value output.
 
-The kernel-only EL0 fixture checks successful scalar ABI output in the
-existing userspace view. For statfs, both the ext2 root and procfs overwrite
-a nonzero 32-byte reserved tail with zero. For sysinfo, all 104 bytes after
+For statfs, [the syscall](../kernel/kernel/syscall.tkb) clears a checked
+120-byte destination before writing typed 64-bit fields. The ext2 counts
+and filesystem ID come from [a superblock read](../kernel/fs/ext2/ext2.tkb)
+under the same borrowed ext2 slot. Their provenance depends on a successful
+block read filling the slot and on the slot retaining those bytes through
+decoding. The destination still depends on the common range, COW and PAN
+boundaries. The [kernel-only EL0 fixture](../kernel/arch/arm64/kernel/user_payload.tkb)
+checks that both replies overwrite their 32-byte reserved tail with zero.
+For procfs it also checks that all 40 prefilled bytes of the five count
+fields become zero.
+
+The same view checks sysinfo. All 104 bytes after
 uptime overwrite a nonzero pattern with zero, while eight sentinel bytes on
 each side of the 112-byte result are preserved. For `getrusage(RUSAGE_SELF)`,
 all 112 bytes after the two timevals overwrite a nonzero pattern with zero,
