@@ -28652,6 +28652,54 @@ fn check() {
          true (contains_substring (ir "regr_outer_init$RegrPoint$2") "@\"regr_inner_init$2\""
                && not (contains_substring (ir "regr_outer_init$RegrPoint$2") "@\"regr_inner_init$3\"")));
 
+  Alcotest.test_case "generic call resolved through nested index and slice bases" `Quick
+    (fun () ->
+      let declarations = {|
+generic struct IndexCell(T: type) { value: T; }
+struct IndexRow { bytes: [u8; 4]; }
+private let mut rows: [IndexRow; 4];
+fn read_index(T: type, p: *IndexCell(T)) -> T { return p.value; }
+|} in
+      List.iter (fun body ->
+        expect_codegen_ok (declarations ^
+          "fn read(p: *IndexCell(usize)) -> u8 { " ^ body ^ " }") ())
+        [ "let i = read_index(p); return rows[i].bytes[0];";
+          "return rows[read_index(p)].bytes[0];";
+          "let bytes = rows[read_index(p)].bytes[0..<2]; return bytes[0];" ]);
+
+  Alcotest.test_case "generic calls inside index bases keep instantiation locations" `Quick
+    (fun () ->
+      let prog = Monomorphize.run (parse {|
+generic struct LocationCell(T: type) { tag: T; index: usize; }
+private let mut location_bytes: [u8; 4];
+fn location_index(T: type, p: *LocationCell(T)) -> usize { return p.index; }
+fn location_read(T: type, p: *LocationCell(T)) -> u8 {
+    return location_bytes[location_index(p)..<4][0];
+}
+fn location_read_8(p: *LocationCell(u8)) -> u8 { return location_read(p); }
+fn location_read_16(p: *LocationCell(u16)) -> u8 { return location_read(p); }
+|}) in
+      let inner_call suffix =
+        let name = "location_read$" ^ suffix in
+        match List.find_opt (function Ast.FuncDef f -> f.name = name | _ -> false) prog with
+        | Some (Ast.FuncDef {
+            body = [{ desc = Return (Some {
+              desc = Index ({ desc = SliceOf (_, { desc = Call (callee, _); loc }, _); _ }, _); _
+            }); _ }]; _ }) ->
+            Alcotest.(check string) "target" ("location_index$" ^ suffix) callee;
+            Alcotest.(check (option string)) "instantiation"
+              (Some name) (Ast.monomorphization_of_loc loc);
+            loc
+        | _ -> Alcotest.failf "missing nested call in %s" name in
+      let first = inner_call "u8" in
+      let second = inner_call "u16" in
+      let source_position loc =
+        (Ast.source_file_of_loc loc, loc.Lexing.pos_lnum, loc.Lexing.pos_cnum - loc.Lexing.pos_bol) in
+      Alcotest.(check (triple string int int)) "source position"
+        (source_position first) (source_position second);
+      Alcotest.(check bool) "distinct location keys" true
+        (Types.loc_key first <> Types.loc_key second));
+
   (* GitHub issue #314/#319: &mut T codegens identically to *T -- same bare
      pointer representation, verified end-to-end through LLVM's own IR
      verifier (not just type-checked). Mirrors the growable_pool.tkb
