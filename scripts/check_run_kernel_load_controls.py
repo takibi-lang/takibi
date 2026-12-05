@@ -10,10 +10,8 @@ import argparse
 from contextlib import redirect_stderr
 import hashlib
 import io
-import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 from unittest.mock import patch
@@ -33,34 +31,7 @@ SKIPPING = ("\nload: linux-kernel 6.12.0\nload: begin exec\n"
             "load: end fork status=0\n").encode("ascii")
 
 
-def check_workload_invocation():
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        binaries = root / "bin"
-        binaries.mkdir()
-        programs = {
-            "busybox": '#!/bin/sh\ncase "$1" in mkdir) shift; exec /bin/mkdir "$@";; id) echo 123;; *) exit 1;; esac\n',
-            "stress-ng": "#!/bin/sh\nexit 0\n",
-        }
-        for name, text in programs.items():
-            stub = binaries / name
-            stub.write_text(text, encoding="ascii")
-            stub.chmod(0o755)
-        script = Path(run_kernel_load.REPO_ROOT) / "kernel/tests/ext2/load.sh"
-        run = subprocess.run(["/bin/sh", str(script), "3", "4", "5", "pipe", "fork"],
-                             env={**os.environ, "LOAD_ROOT": tmp,
-                                  "PATH": f"{binaries}:{os.defpath}"},
-                             capture_output=True, check=False, text=True, encoding="ascii")
-        expected = ("load: args seconds=3 jobs=4 loops=5 phases=pipe fork",
-                    "load: begin pipe", "load: end pipe status=0",
-                    "load: begin fork", "load: end fork status=0",
-                    "load: phases=2 failed=0")
-        if run.returncode != 0 or tuple(run.stdout.splitlines()) != expected:
-            sys.exit(f"FAIL run-kernel-load-controls: workload invocation log: {run}")
-
-
 def main():
-    check_workload_invocation()
     exec_failed = ("\nload: begin exec\n"
                    "stress-ng: fail:  [10] exec: child open on /dev/zero failed\n"
                    "stress-ng: metrc: [7] exec 9 1.15 0.06 1.25 7.81 6.86\n"

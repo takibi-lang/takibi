@@ -325,6 +325,7 @@ for several rounds it gated `allbuild` so no kernel lane ran at all.
 | `slowcheck_pass_line_counts_controls.py` | Controls for the PASS-line guard, in both directions |
 | `slowcheck_platform_file_parity_controls.py` | Controls for the platform-parity check, both halves of it |
 | `slowcheck_profile_kernel_samples_controls.py` | Controls for bounded flat-PC sample validation and symbolization |
+| `slowcheck_kernel_load_invocation.py` | The actual shared workload shell runs stub host programs and records the supplied arguments and ordered phases (#1158) |
 | `slowcheck_profile_kernel_workload_controls.py` | Positive and negative controls for workload-profile host artifacts |
 | `slowcheck_validate_kernel_dmesg_timestamps_controls.py` | Controls for dmesg integrity, measurement-only QEMU boot duration, and separately enforced performance bounds |
 | `slowcheck_wont_compile_catalog_controls.py` | Controls for catalog structure, missing/malformed/future comparison dates and a valid leap day, and sample runner verdicts |
