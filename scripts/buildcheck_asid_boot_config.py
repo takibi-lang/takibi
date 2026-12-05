@@ -3,7 +3,7 @@
 
 api <takibi> compiles separate-file positive and authority-bypass controls.
 image <elf> <structs.tsv> checks actual symbols, payload layout and 8/255
-file-backed defaults in each normal/debug platform image. Neither mode runs
+file-backed defaults and the secondary handoff in each normal/debug image. Neither mode runs
 a guest. The exact source/caller admission is a separate build boundary.
 """
 
@@ -13,12 +13,17 @@ import subprocess
 import sys
 import tempfile
 
+from buildcheck_kernel_asm_invariants import LLVM_OBJDUMP, parse_instructions
 from check_asid_boot_config import PATH, WORDS, layout_problems
 from pass_line import report_pass
 from struct_layout_gdb import read_structs
 
 ROOT = Path(__file__).resolve().parent.parent
 BOOT_STORAGE = 'address_space_backing_root0'
+BOOT_WRITER = 'address_space_initialize_boot_root'
+BOOT_READER = 'kernel_mmu_init_secondary'
+BOOT_PUBLISH = 'kernel_boot_publish_secondary_root'
+MMU_ACTIVATE = 'kernel_mmu_activate'
 
 
 def symbol_records(text, names=(*WORDS, BOOT_STORAGE)):
@@ -92,6 +97,90 @@ def handoff_layout_problems(symbols, sections, structs):
     return ()
 
 
+def handoff_base(pair, storage):
+    """Recover the proven aligned address from this linked ADRP/ADD pair."""
+    page = re.fullmatch(r'adrp (x\d+), (0x[0-9a-f]+)(?: <[^>]+>)?', pair[0])
+    if page is None:
+        return None
+    base, address = page.groups()
+    offset = re.fullmatch(rf'add {base}, {base}, #(0x[0-9a-f]+|[0-9]+)', pair[1])
+    if offset is None or int(address, 16) + int(offset[1], 0) != storage:
+        return None
+    return base
+
+
+def handoff_instruction_problems(instructions, storage):
+    """Check the current straight-line MMU-off handoff in linked instructions."""
+    if storage % 16:
+        return ('secondary handoff access requires a 16-byte-aligned linked base',)
+
+    def function(name):
+        return [(pc, ' '.join(text.split('//', 1)[0].split()))
+                for pc, text, fn in instructions if fn == name]
+
+    def calls(body, name):
+        return [i for i, (_, text) in enumerate(body)
+                if re.fullmatch(rf'bl 0x[0-9a-f]+ <{name}>', text)]
+
+    def straight_line(body, start, end):
+        first, last = body[start][0], body[end][0]
+        if [pc for pc, _ in body[start:end + 1]] != list(range(first, last + 1, 4)):
+            return False
+        for _, text in body:
+            # Direct branches, except BL (which returns to the next instruction).
+            target = re.match(r'(?:b(?:\.\w+)?|cbn?z|tbn?z) .*?0x([0-9a-f]+) <', text)
+            if target and first < int(target[1], 16) <= last:
+                return False
+        return True
+
+    producer = function(BOOT_WRITER)
+    publish = calls(producer, BOOT_PUBLISH)
+    activate = calls(producer, MMU_ACTIVATE)
+    producer_problem = ('primary must store both aligned 64-bit handoff words before '
+                        'publishing and activating the same values')
+    if len(publish) != 1 or len(activate) != 1 or activate[0] != publish[0] + 3:
+        return (producer_problem,)
+    end = publish[0]
+    start = next((i for i in range(end - 1, max(end - 6, -1), -1)
+                  if producer[i][1].startswith('adrp ')), None)
+    if (start is None or end - start not in (4, 5)
+            or not straight_line(producer, start, activate[0])):
+        return (producer_problem,)
+    window = [text for _, text in producer[start:activate[0] + 1]]
+    base = handoff_base(window[:2], storage)
+    setup = window[2:-4]
+    if len(setup) == 3:
+        # Normal builds load the already obtained L1 word from a stack
+        # slot before the pair store; debug builds keep it in a register.
+        reload = re.fullmatch(r'ldu?r (x\d+), \[(?:sp|x29), #[^\]]+\]', setup.pop(0))
+        if reload is None or reload[1] == base:
+            return (producer_problem,)
+    publish_operand = f'mov x0, {base}'
+    if base is None or publish_operand not in setup:
+        return (producer_problem,)
+    setup.remove(publish_operand)
+    store = re.fullmatch(rf'stp (x(?:19|2[0-8])), (x(?:19|2[0-8])), \[{base}\]', setup[0])
+    # The values must survive the publication call in callee-saved registers.
+    if (store is None or len({base, *store.groups()}) != 3
+            or window[-3:-1] != [f'mov x0, {store[1]}', f'mov x1, {store[2]}']):
+        return (producer_problem,)
+
+    reader = function(BOOT_READER)
+    reader_problem = ('secondary must load both aligned 64-bit handoff words from '
+                      'the same linked base directly into the activation arguments')
+    calls_reader = calls(reader, MMU_ACTIVATE)
+    if len(calls_reader) != 1 or calls_reader[0] < 3:
+        return (reader_problem,)
+    end = calls_reader[0]
+    start = end - 3
+    window = [text for _, text in reader[start:end]]
+    base = handoff_base(window[:2], storage)
+    if (base is None or window[2] != f'ldp x0, x1, [{base}]'
+            or not straight_line(reader, start, end)):
+        return (reader_problem,)
+    return ()
+
+
 def image(elf, facts):
     structs = read_structs(facts)
     symbols = symbol_records(subprocess.check_output(
@@ -100,10 +189,16 @@ def image(elf, facts):
         ['llvm-readelf-19', '--sections', '--wide', str(elf)], text=True))
     found = (image_problems(elf.read_bytes(), symbols, sections, structs) +
              handoff_layout_problems(symbols, sections, structs))
+    if not found:
+        storage = next(symbol['address'] for symbol in symbols if symbol['name'] == BOOT_STORAGE)
+        disassembly = subprocess.check_output(
+            [LLVM_OBJDUMP, '-d', f'--disassemble-symbols={BOOT_WRITER},{BOOT_READER}', str(elf)],
+            text=True)
+        found = handoff_instruction_problems(parse_instructions(disassembly.splitlines()), storage)
     if found:
         raise ValueError('; '.join(found))
     report_pass('asid-boot-config image',
-                'ASID defaults and the distinct aligned secondary boot handoff match the linked layout',
+                'ASID defaults, aligned secondary handoff stores before activation, and matching loads verified',
                 words=len(symbols))
 
 

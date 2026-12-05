@@ -6,7 +6,10 @@ from unittest.mock import patch
 
 import buildcheck_global_protection as protection
 from kernel_caller_facts import read_list
-from buildcheck_asid_boot_config import image_problems, section_records, symbol_records
+from buildcheck_asid_boot_config import (
+    BOOT_READER, BOOT_WRITER, handoff_instruction_problems, image_problems,
+    section_records, symbol_records,
+)
 from check_asid_boot_config import ASID, BOOT, CALLERS, ENTRIES, PATH, evidence_counts, read_sources, source_problems
 from control_patch import replace_in_function, replace_once
 from pass_line import CaseCount, report_pass
@@ -19,7 +22,53 @@ def expect(ok, label):
     assert ok, label
 
 
+def handoff_instruction_controls():
+    storage = 0x8160
+    writer = [
+        'adrp x26, 0x8000 <preceding_symbol+0x40>',
+        'add x26, x26, #0x160',
+        'ldr x24, [sp, #0x10]',
+        'mov x0, x26',
+        'stp x24, x25, [x26]',
+        'bl 0x2000 <kernel_boot_publish_secondary_root>',
+        'mov x0, x24',
+        'mov x1, x25',
+        'bl 0x4000 <kernel_mmu_activate>',
+    ]
+    reader = [
+        'adrp x8, 0x8000',
+        'add x8, x8, #0x160',
+        'ldp x0, x1, [x8]',
+        'bl 0x4000 <kernel_mmu_activate>',
+    ]
+
+    def problems(primary=writer, secondary=reader, base=storage):
+        instructions = [(pc + 4 * i, text, name)
+                        for pc, name, body in ((0x1000, BOOT_WRITER, primary),
+                                               (0x3000, BOOT_READER, secondary))
+                        for i, text in enumerate(body)]
+        return handoff_instruction_problems(instructions, base)
+
+    expect(not problems(), 'linked handoff pair accesses')
+    reordered_setup = [*writer[:2], writer[4], writer[3], *writer[5:]]
+    expect(not problems(reordered_setup), 'same valid publish argument setup after store')
+    expect(problems(writer[:4] + writer[5:]), 'missing producer store')
+    expect(problems(writer[:4] + writer[5:] + writer[4:5]), 'store after activation')
+    expect(problems(writer[:4] + ['stp w24, w25, [x26]'] + writer[5:]), 'narrow store')
+    expect(problems(writer[:4] + ['stp x24, x25, [x26, #8]'] + writer[5:]), 'wrong store offset')
+    expect(problems(writer[:6] + ['mov x0, x25', 'mov x1, x24'] + writer[8:]), 'swapped primary inputs')
+    caller_saved = [word.replace('x24', 'x12') for word in writer]
+    expect(problems(caller_saved), 'published argument in caller-saved register')
+    expect(problems(writer + ['b 0x1014 <address_space_initialize_boot_root+0x14>']),
+           'branch can bypass handoff stores')
+    expect(problems(secondary=reader[:2] + ['ldp w0, w1, [x8]'] + reader[3:]), 'narrow load')
+    expect(problems(secondary=reader[:2] + ['ldp x1, x0, [x8]'] + reader[3:]), 'swapped secondary inputs')
+    expect(problems(secondary=[reader[0], 'add x8, x8, #0x168', *reader[2:]]), 'wrong reader base')
+    expect(problems(base=storage + 8), 'misaligned linked base')
+
+
 def main():
+    handoff_instruction_controls()
     sources = read_sources()
     expect(not source_problems(sources), 'maintained source')
     expect(evidence_counts(sources) == (2, 1), 'report counts actual declarations and mint')
@@ -183,7 +232,7 @@ def main():
     for args in image_cases:
         expect(bool(image_problems(*args)), 'missing or changed linked image premise')
     report_pass('asid-boot-config controls',
-                'exact source, mint/caller nonvacuity, type/layout and linked defaults fail closed',
+                'exact source, mint/caller nonvacuity, type/layout, linked defaults and linked handoff checks fail closed',
                 cases=CASES.ran)
     return 0
 
