@@ -1118,3 +1118,17 @@ interpreter entry changes the QEMU ELF while preserving its section sizes.
 The RPi5 link shrinks by 32 bytes in the `llvm-size` text category, which
 includes the compressed fixture. Initialized data and BSS are unchanged.
 Usable RAM starts remain `0x40238000` on QEMU and `0x7e8000` on RPi5.
+
+### Borrowed preemption span for clone teardown
+
+The private clone teardown entry now borrows the existing preemption span
+while it installs the permanent boot root and releases the clone mappings.
+In the normal links, the existing reap helper keeps the same 196 instruction
+bytes, 160-byte frame and saved-register slots on both targets. The private
+inline helper has no separate linked frame. The build checks the span at
+this entry without establishing CPU identity or covering other root
+activation paths.
+
+Relative to `be119531e`, linked QEMU text shrinks by 4 bytes and linked RPi5
+text grows by 4 bytes. Initialized data, BSS and usable RAM starts are
+unchanged. The linked memory-map check passes.
