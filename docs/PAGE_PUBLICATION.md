@@ -31,6 +31,16 @@ The policy also covers the PTE updater, mapping-reference installation,
 and lazy user L3 installation on both targets. It checks function-value
 references and required edges at function granularity.
 
+The normal QEMU and RPi5 builds also pass `--confine-raw-authority`,
+using [the raw authority file list](../kernel/RAW_MINT_FILES). The
+[raw dereference budget](../scripts/raw_deref_budget.tsv) separately
+checks the exact per-file counts of plain and I/O dereference sites in
+the compiler facts for each target. Caller checks constrain the reviewed
+publication entries, raw authority confinement limits where the compiler
+permits raw authority, and the budget flags changes in counted sites.
+The physical use of that authority within an admitted body remains a
+reviewed premise.
+
 Each ordinary nonzero update through the bridge consumes an erased
 affine permit. The fresh and retained entries mint it from the same
 local root borrow, backing address and generation, virtual page and
