@@ -9,7 +9,8 @@
 # $alloc_rollback_point is selected by the runner:
 #   1 process record, 2 kernel stack run, 3 address-space root,
 #   4 image record, 5 fd context, 6 address-space backing record,
-#   7 the copy-on-write copy behind a read(2) store.
+#   7 the copy-on-write copy behind a read(2) store,
+#   8 the first shared mmap of the opt-in fresh EL0 fixture.
 #
 # Every point arms after the process-pool baseline and inside the first
 # process-table probe. That probe reports a failed allocation and continues,
@@ -24,6 +25,59 @@ continue
 delete
 printf "alloc-rollback: armed after the pooled-record baseline\n"
 
+if $alloc_rollback_point == 8
+  python
+# The fixture is the only workload to combine this hint and length. The
+# private reservation has already initialized its range bitmap without
+# touching a leaf. Require the first page and the fresh map adapter too.
+def mmap_noslot_stop(stop, thread=None, condition=None):
+    if thread is not None:
+        stop.thread = thread
+    if condition is not None:
+        stop.condition = condition
+    try:
+        gdb.execute("continue", to_string=True)
+        if not stop.hit_count:
+            raise gdb.GdbError("mmap NoSlot: did not reach " + stop.location)
+        return gdb.selected_frame()
+    finally:
+        stop.delete()
+
+# The allocator searches from the top of the 4096-page region.
+length = 0x3d000
+first_page = 196608 + 4096 - length // 4096
+start = 0x80000000 + first_page * 4096
+mmap_noslot_stop(
+    gdb.Breakpoint("*syscall_mmap_anonymous", internal=True),
+    condition=f"$x0 == {start:#x} && $x1 == {length:#x} && ($x2 & 1) && !($x3 & 1)")
+thread = gdb.selected_thread().global_num
+writer = mmap_noslot_stop(gdb.Breakpoint("*address_space_pte_write", internal=True), thread)
+if (writer.older().name() != "address_space_map_page"
+        or int(writer.read_register("x3")) != first_page):
+    raise gdb.GdbError("mmap NoSlot: expected the fresh adapter's first page")
+# The PTE writer receives the payload descriptor in x4, and page_free
+# receives the PageOwner physical word in x3 on this linked AArch64 ABI.
+payload = int(writer.read_register("x4")) & 0x0000FFFFFFFFF000
+slot = mmap_noslot_stop(gdb.Breakpoint("*address_space_l3_slot_for_publication", internal=True), thread)
+if slot.older().name() != "address_space_pte_write":
+    raise gdb.GdbError("mmap NoSlot: expected the first page's writer")
+gdb.execute("takibi-force-variant-return AddressSpaceL3SlotForPublish NoSlot")
+for expected in ("address_space_pte_write", "address_space_map_page"):
+    free = mmap_noslot_stop(gdb.Breakpoint("*page_free", internal=True), thread)
+    if free.older().name() != expected:
+        raise gdb.GdbError("mmap NoSlot: expected page_free from " + expected)
+    physical = int(free.read_register("x3"))
+    if (physical == payload) != (expected == "address_space_map_page"):
+        raise gdb.GdbError("mmap NoSlot: page_free did not distinguish table and payload")
+unmap = mmap_noslot_stop(gdb.Breakpoint("*syscall_munmap_pages", internal=True), thread)
+if (unmap.older().name() != "syscall_mmap_anonymous"
+        or int(unmap.read_register("x0")) != start
+        or int(unmap.read_register("x1")) != length):
+    raise gdb.GdbError("mmap NoSlot: expected the mmap range rollback")
+gdb.write("alloc-rollback: mmap table and data frees reached before range rollback\n")
+gdb.write("alloc-rollback: forced point=mmap-noslot\n")
+end
+else
 if $alloc_rollback_point == 1
   break scheduled_process_alloc_pending
   continue
@@ -187,6 +241,8 @@ end
       end
     end
   end
+end
+
 end
 
 # gdb-multiarch's batch mode detaches when the command list ends, and an

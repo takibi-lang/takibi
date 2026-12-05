@@ -76,9 +76,14 @@ case "$ALLOC_ROLLBACK_POINT" in
         ALLOC_ROLLBACK_POINT_ID=7
         ALLOC_ROLLBACK_VARIANT='PageAllocResult::OutOfMemory'
         ;;
+    mmap-noslot)
+        # Opt-in only. The fixture runs as a fresh static EL0 process.
+        ALLOC_ROLLBACK_POINT_ID=8
+        ALLOC_ROLLBACK_VARIANT='AddressSpaceL3SlotForPublish::NoSlot'
+        ;;
     *)
         echo "error: unknown allocation rollback point '$ALLOC_ROLLBACK_POINT'" >&2
-        echo 'expected process-record, stack-run, address-space-root, image-record, fd-context, address-space-backing, or cow-read' >&2
+        echo 'expected process-record, stack-run, address-space-root, image-record, fd-context, address-space-backing, cow-read, or mmap-noslot' >&2
         exit 2
         ;;
 esac
@@ -88,6 +93,7 @@ ELF="$REPO_ROOT/kernel/build/qemu/kernel-debug.elf"
 kernel_elf_refuse_stale "$ELF" || exit 1
 DEBUG_METADATA="$REPO_ROOT/_build/kernel-debug-metadata.json"
 ASH_DIR="$REPO_ROOT/kernel/tests/common/ash"
+ASH_STDIN="$ASH_DIR/ash.stdin"
 ARTIFACT_DIR="${KERNEL_QEMU_ALLOC_ROLLBACK_ARTIFACT_DIR:-${TAKIBI_LANE_ARTIFACT_ROOT:-$REPO_ROOT/_build}/kernel-alloc-rollback-qemu}"
 ARTIFACT_POINT_DIR="$ARTIFACT_DIR/$ALLOC_ROLLBACK_POINT"
 UART_LOG="$ARTIFACT_POINT_DIR/uart.log"
@@ -136,6 +142,25 @@ exec 9>"$ARTIFACT_POINT_DIR/runner.lock"
 if ! flock -n 9; then
     echo "FAIL kernel/qemu alloc-rollback: another runner already owns $ARTIFACT_POINT_DIR" >&2
     exit 1
+fi
+if [ "$ALLOC_ROLLBACK_POINT" = mmap-noslot ]; then
+    llvm-mc-19 --triple=aarch64-none-elf --filetype=obj \
+        "$REPO_ROOT/kernel/tests/mmap_noslot/entry.S" -o "$ARTIFACT_POINT_DIR/mmap-noslot.o"
+    ld.lld-19 -pie --no-dynamic-linker -e _start "$ARTIFACT_POINT_DIR/mmap-noslot.o" \
+        -o "$ARTIFACT_POINT_DIR/mmap-noslot.elf"
+    (
+        cd "$ARTIFACT_POINT_DIR"
+        debugfs -w -R 'write mmap-noslot.elf /bin/mmap-noslot' ext2.img
+        rm -f mmap-noslot.readback
+        debugfs -R 'dump /bin/mmap-noslot mmap-noslot.readback' ext2.img
+        cmp mmap-noslot.elf mmap-noslot.readback
+    )
+    # Keep the ordinary shell workload and add the test before it exits.
+    ASH_STDIN="$ARTIFACT_POINT_DIR/ash.stdin"
+    {
+        sed '$d' "$ASH_DIR/ash.stdin"
+        printf '%s\n' 'if /bin/mmap-noslot; then echo mmap-noslot-retry-ok; else echo mmap-noslot-status-$?; fi' exit
+    } >"$ASH_STDIN"
 fi
 # GitHub issue #407: see scripts/qemu_port_guard.py. Refuse to start if
 # somebody already owns this lane's ports, and say that rather than
@@ -187,6 +212,10 @@ stop_qemu() {
 cleanup_and_archive() {
     local status=$?
     stop_qemu
+    if [ -n "${peer_pid:-}" ]; then
+        kill "$peer_pid" 2>/dev/null || true
+        wait "$peer_pid" 2>/dev/null || true
+    fi
     if [ "$status" -ne 0 ]; then
         KERNEL_QEMU_LABEL="kernel-alloc-rollback-qemu" KERNEL_QEMU_ELF="${ELF:-unknown}" \
             bash "$REPO_ROOT/scripts/archive_kernel_failure.sh" "$ARTIFACT_DIR" \
@@ -220,7 +249,7 @@ trap 'stop_qemu; exit 130' INT TERM HUP
 python3 "$REPO_ROOT/scripts/run_kernel_uart_driver.py" \
     --port "socket://127.0.0.1:$SERIAL_PORT" --log "$UART_LOG" \
     --postmortem-log "$ARTIFACT_POINT_DIR/ddb-postmortem.log" \
-    --stdin "$ASH_DIR/ash.stdin" --expected "$ASH_DIR/ash.expected" \
+    --stdin "$ASH_STDIN" --expected "$ASH_DIR/ash.expected" \
     --timeout "$TIMEOUT_SECS" --ceiling "$CEILING_SECS" \
     --stop-marker 'resources: pages=0' \
     --interactive-httpd-listener-file "$INTERACTIVE_HTTPD_LISTENER" \
@@ -237,12 +266,32 @@ python3 "$REPO_ROOT/scripts/run_kernel_uart_driver.py" \
     >"$UART_DRIVER_LOG" 2>&1 &
 uart_driver_pid=$!
 
+drive_peer() {
+    echo "[kernel/qemu alloc-rollback] driving host-side network peer (ARP/ICMP/TCP)"
+    timeout "$CEILING_SECS" python3 -u "$REPO_ROOT/scripts/kernel_net_test.py" \
+        "$NETDEV_LOCAL_PORT" "$NETDEV_REMOTE_PORT" \
+        --interactive-ready-file "$INTERACTIVE_HTTPD_LISTENER" \
+        --daemon-ready-file "$FOREGROUND_HTTPD_LISTENER" \
+        --init-ready-file "$INIT_LISTENER" \
+        --uart-progress-file "$UART_LOG" \
+        --network-ready-file "$NETWORK_READY" \
+        --httpd-peer-guard-file "$HTTPD_GUARD_FILE" \
+        --postmortem-request-file "$POSTMORTEM_REQUEST" \
+        >"$PEER_LOG" 2>&1
+}
+peer_status=0
+peer_pid=
+if [ "$ALLOC_ROLLBACK_POINT" = mmap-noslot ]; then
+    # This fixture runs from ash, after the peer has serviced boot networking.
+    (status=0; drive_peer || status=$?; touch "$INTERACTIVE_HTTPD_DONE"; exit "$status") &
+    peer_pid=$!
+fi
+
 # Arm the injection after the pooled-record baseline, select one acquisition
 # point, then force-return its failure variant. GDB's batch command list ends
 # and it detaches -- which resumes
 # the guest, the same automatic behaviour the other GDB lanes rely on.
-# The whole sequence is over before the boot suite's first fixture, so
-# nothing here holds the run.
+# Existing points detach during boot. The opt-in mmap point waits for ash.
 #
 # `target remote` is retried the same way and for the same reason as the
 # other lanes: QEMU's gdbstub not listening yet is a genuine, short-lived
@@ -269,8 +318,10 @@ for _ in $(seq 1 50); do
     fi
     if grep -q "takibi-force-variant-return: $ALLOC_ROLLBACK_VARIANT via $expected_return_abi" "$gdb_log" &&
        grep -q "alloc-rollback: forced point=$ALLOC_ROLLBACK_POINT" "$gdb_log"; then
-        if [ "$ALLOC_ROLLBACK_POINT" != stack-run ] ||
-           grep -qx 'alloc-rollback: stack prefix freed=6' "$gdb_log"; then
+        if { [ "$ALLOC_ROLLBACK_POINT" != stack-run ] ||
+             grep -qx 'alloc-rollback: stack prefix freed=6' "$gdb_log"; } &&
+           { [ "$ALLOC_ROLLBACK_POINT" != mmap-noslot ] ||
+             grep -qx 'alloc-rollback: mmap table and data frees reached before range rollback' "$gdb_log"; }; then
             armed=true
         fi
     fi
@@ -282,18 +333,12 @@ if [ "$armed" != true ]; then
     exit 1
 fi
 
-echo "[kernel/qemu alloc-rollback] driving host-side network peer (ARP/ICMP/TCP)"
-peer_status=0
-timeout "$CEILING_SECS" python3 -u "$REPO_ROOT/scripts/kernel_net_test.py" \
-    "$NETDEV_LOCAL_PORT" "$NETDEV_REMOTE_PORT" \
-    --interactive-ready-file "$INTERACTIVE_HTTPD_LISTENER" \
-    --daemon-ready-file "$FOREGROUND_HTTPD_LISTENER" \
-    --init-ready-file "$INIT_LISTENER" \
-    --uart-progress-file "$UART_LOG" \
-    --network-ready-file "$NETWORK_READY" \
-    --httpd-peer-guard-file "$HTTPD_GUARD_FILE" \
-    --postmortem-request-file "$POSTMORTEM_REQUEST" \
-    >"$PEER_LOG" 2>&1 || peer_status=$?
+if [ -n "$peer_pid" ]; then
+    wait "$peer_pid" || peer_status=$?
+    peer_pid=
+else
+    drive_peer || peer_status=$?
+fi
 sed 's/^/  /' "$PEER_LOG"
 
 touch "$INTERACTIVE_HTTPD_DONE"
@@ -315,12 +360,18 @@ if [ "$ALLOC_ROLLBACK_POINT" = cow-read ]; then
         echo "artifacts: $ARTIFACT_POINT_DIR" >&2
         exit 1
     fi
+elif [ "$ALLOC_ROLLBACK_POINT" = mmap-noslot ]; then
+    # The interactive shell's own output can end in CRLF.
+    if ! grep -qxE 'mmap-noslot-retry-ok'$'\r''?' "$UART_LOG"; then
+        echo "FAIL kernel/qemu alloc-rollback: mmap refusal and same-address retry not observed" >&2
+        exit 1
+    fi
 elif ! grep -q '^resource exhausted: physical page allocator capacity=[0-9][0-9]*' "$UART_LOG"; then
     echo "FAIL kernel/qemu alloc-rollback: the kernel never reported the injected exhaustion" >&2
     echo "artifacts: $ARTIFACT_POINT_DIR" >&2
     exit 1
 fi
-if [ "$ALLOC_ROLLBACK_POINT" != cow-read ] && ! grep -q '^process table: failed$' "$UART_LOG"; then
+if [ "$ALLOC_ROLLBACK_POINT" != cow-read ] && [ "$ALLOC_ROLLBACK_POINT" != mmap-noslot ] && ! grep -q '^process table: failed$' "$UART_LOG"; then
     echo "FAIL kernel/qemu alloc-rollback: process-table caller did not report the refused allocation at $ALLOC_ROLLBACK_POINT" >&2
     echo "artifacts: $ARTIFACT_POINT_DIR" >&2
     exit 1
