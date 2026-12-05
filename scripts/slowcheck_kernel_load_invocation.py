@@ -32,10 +32,13 @@ def main():
                     "load: begin pipe", "load: end pipe status=0",
                     "load: begin fork", "load: end fork status=0",
                     "load: phases=2 failed=0")
-        if run.returncode != 0 or tuple(run.stdout.splitlines()) != expected:
+        lines = run.stdout.splitlines()
+        if run.returncode != 0 or tuple(lines) != expected:
             sys.exit(f"FAIL kernel-load-invocation: workload invocation log: {run}")
+        observed_phases = sum(line.startswith("load: begin ") for line in lines)
 
-    report_pass("kernel-load-invocation", "the shared shell records actual arguments and phase order", phases=2)
+    report_pass("kernel-load-invocation", "the shared shell records actual arguments and phase order",
+                phases=observed_phases)
 
 
 if __name__ == "__main__":
