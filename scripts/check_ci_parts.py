@@ -74,10 +74,8 @@ TOOLS = {
     "herd7 cache": ("path: /home/runner/herd7", lambda lanes: "modelcheck" in lanes),
     "herd7 build": ("scripts/build_herd7.sh /home/runner/herd7",
                     lambda lanes: "modelcheck" in lanes),
-    "BusyBox static fixture download": (FIXTURE_STATIC_APK,
-                                         lambda lanes: "linuxcheck" in lanes),
-    "rootfs fixture download": (FIXTURE_APKS,
-                               lambda lanes: "modelcheck" in lanes or uses_qemu(lanes)),
+    # Lang also runs trustedbasecheck after its lane list, which builds the kernel.
+    "rootfs fixture download": (FIXTURE_APKS, lambda lanes: True),
     "kernel-image prebuild": ("make kernelbuild-images", uses_qemu),
 }
 
@@ -113,6 +111,9 @@ def tool_problems(ci, part_lanes):
             continue
         cond = re.search(r"^        if: (.*)$", blocks[0], re.M)
         cond = cond.group(1).strip() if cond else None
+        if needle == FIXTURE_APKS and cond is not None:
+            found.append(f"{CI}: the {tool} step must run unconditionally in every part")
+            continue
         for part, lanes in part_lanes.items():
             got = admits(cond, part)
             if got is None:
@@ -165,9 +166,10 @@ def problems(makefile, ci, part_lanes, qemu_lanes):
                          (UPLOAD, "keep failure evidence on cancellation too")):
         if needle not in ci:
             found.append(f"{CI} does not {what} (`{needle}`)")
-    for fixture in (FIXTURE_STATIC_APK, FIXTURE_APKS):
-        if fixture in ci and not 0 <= ci.find(fixture) < ci.find("sudo apt-get update"):
-            found.append(f"{CI}: {fixture} must precede toolchain setup")
+    if FIXTURE_STATIC_APK in ci:
+        found.append(f"{CI}: use the full rootfs fixture preflight in every part")
+    if FIXTURE_APKS in ci and not 0 <= ci.find(FIXTURE_APKS) < ci.find("sudo apt-get update"):
+        found.append(f"{CI}: {FIXTURE_APKS} must precede toolchain setup")
     found += tool_problems(ci, {p: part_lanes.get(p, []) for p in parts})
     return found
 
@@ -220,21 +222,30 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
         "java missing for a QEMU part": (makefile, swap(
             ci, "        if: matrix.part != 'lang'\n        uses: actions/setup-java@",
             "        if: matrix.part == 'models'\n        uses: actions/setup-java@"), part_lanes),
-        "BusyBox static fixture download removed": (makefile, swap(
-            ci, FIXTURE_STATIC_APK, "true"), part_lanes),
-        "rootfs fixtures omitted for models": (makefile, swap(
-            ci, "Fetch pinned rootfs fixtures\n        if: matrix.part != 'lang'",
-            "Fetch pinned rootfs fixtures\n"
-            "        if: matrix.part == 'qemu' || matrix.part == 'race'"), part_lanes),
-        "rootfs fixtures downloaded unnecessarily for lang": (makefile, swap(
-            ci, "Fetch pinned rootfs fixtures\n        if: matrix.part != 'lang'",
-            "Fetch pinned rootfs fixtures"), part_lanes),
+        "rootfs fixtures omitted for lang": (makefile, swap(
+            ci, "Fetch pinned rootfs fixtures\n",
+            "Fetch pinned rootfs fixtures\n        if: matrix.part != 'lang'\n"), part_lanes),
+        "only static fixture for lang": (makefile, swap(
+            ci, "      - name: Fetch pinned rootfs fixtures\n",
+            "      - name: Fetch pinned BusyBox static fixture\n"
+            "        if: matrix.part == 'lang'\n"
+            f"        run: {FIXTURE_STATIC_APK}\n\n"
+            "      - name: Fetch pinned rootfs fixtures\n"
+            "        if: matrix.part != 'lang'\n"), part_lanes),
+        "extra static preflight": (makefile, swap(
+            ci, "      - name: Fetch pinned rootfs fixtures\n",
+            f"      - name: Fetch pinned BusyBox static fixture\n        run: {FIXTURE_STATIC_APK}\n\n"
+            "      - name: Fetch pinned rootfs fixtures\n"), part_lanes),
+        "duplicate full fixture preflight": (makefile, swap(
+            ci, "      - name: Fetch pinned rootfs fixtures\n",
+            f"      - name: Extra rootfs fetch\n        run: {FIXTURE_APKS}\n\n"
+            "      - name: Fetch pinned rootfs fixtures\n"), part_lanes),
         "rootfs fixture download removed": (makefile, swap(ci, FIXTURE_APKS, "true"), part_lanes),
         "kernel fixture download after setup": (makefile, swap(
-            ci, "      - name: Fetch pinned BusyBox static fixture",
+            ci, "      - name: Fetch pinned rootfs fixtures",
             "      - name: Premature toolchain setup\n"
             "        run: sudo apt-get update\n\n"
-            "      - name: Fetch pinned BusyBox static fixture"), part_lanes),
+            "      - name: Fetch pinned rootfs fixtures"), part_lanes),
         "kernel images for models": (makefile, swap(
             ci, "if: matrix.part == 'qemu' || matrix.part == 'race'",
             "if: matrix.part != 'lang'"), part_lanes),
