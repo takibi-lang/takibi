@@ -116,12 +116,12 @@ refuses any branch but `main`).
    a previous audit does not cover a newly discovered defect.
    A branch with an escalated item lands only after the maintainer's
    approval; present it, then stop and wait for that branch.
-3. **Land gates on the branch.** The space checkpoint is current
-   (`python3 scripts/space_checkpoint.py --base origin/main --head <branch>` passes),
-   and any issue-closing commit is on the branch.
-   `scripts/land.sh` refuses a stale checkpoint before allcheck; #720, #719
-   and #608 each cost a failed land round on it (2026-10-12). If a gate is
-   missing, continue the worker with the runtime message tool to add it.
+3. **Land gates on the branch.** Match the worker's reported HEAD to the
+   clean branch and verify its explicit passing receipts for
+   `python3 scripts/check_trust_ledger.py` and
+   `python3 scripts/space_checkpoint.py --base origin/main --head HEAD`,
+   both run after the last commit. Confirm any issue-closing commit is on
+   the branch. Send a missing, stale or failed receipt back to the worker.
 4. In the main checkout, clean and on `main`:
    `(cd <worktree> && python3 scripts/checkpoint_rebase.py --onto main)`,
    then `git merge --ff-only <branch>` for a single branch.
@@ -141,6 +141,10 @@ refuses any branch but `main`).
    branch's own review was not current: send it back. Exit 4 is a conflict
    in another file: resolve it yourself when it is mechanical, otherwise
    send it back to the worker.
+   Before starting land, run both checks from the clean integration
+   candidate worktree and record their results with its exact HEAD. A
+   worker's receipts describe its own revision and may precede a rebase or
+   stack. If either check fails, resolve it before starting land.
 5. Follow the `land` skill (`scripts/land.sh`). Never land two branches
    concurrently; never edit the tree while a land runs.
    On a red land, put main back to `origin/main` before sending the failure

@@ -122,12 +122,19 @@ initial audit, including fixes to the worker's own test or a red land.
 
 ## Before reporting done: the land gates
 
-`scripts/land.sh` refuses a stale space checkpoint before it runs allcheck,
-and every branch that skipped this cost a failed land round. So before you
-report `done`, rebase onto `origin/main` and run
-`python3 scripts/space_checkpoint.py --base origin/main --head HEAD`, and
-run it again after any later commit, even a comment-only one. If it reports
-stale, do the review in [docs/SPACE_REVIEW.md](../../../../docs/SPACE_REVIEW.md)
+After the last commit and rebase onto `origin/main`, check the exact clean
+HEAD you will report. Run both commands from that worktree:
+
+```sh
+git rev-parse HEAD
+python3 scripts/check_trust_ledger.py
+python3 scripts/space_checkpoint.py --base origin/main --head HEAD
+```
+
+Both checks must pass to report `done`. Name both results and the checked
+commit in the verification line. A later commit or rebase invalidates the
+receipt, so rerun both before reporting the new HEAD. If the checkpoint is stale,
+do the review in [docs/SPACE_REVIEW.md](../../../../docs/SPACE_REVIEW.md)
 (measure with `scripts/space_delta.py`, or reuse evidence with the reason the
 policy allows) and commit the updated `docs/SPACE_CHECKPOINT.json`. The issue-closing
 commit goes on the branch when the coordinator requests it after the audit gate (and maintainer approval
