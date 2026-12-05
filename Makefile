@@ -340,7 +340,9 @@ langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-c
 # a lease or a socket has no business gating a compile -- and run by every
 # aggregate below, so nothing is lost by moving it here.
 .PHONY: slowcheck
+WORKER_LAND_WAIT = bash -c '. scripts/vcpu_lease.sh; resource_lease_worker_land_wait "$$1"' land-wait $@
 slowcheck:
+	@$(WORKER_LAND_WAIT)
 	@bash scripts/lane_timing.sh begin slowcheck
 	@$(NICE_HEAVY) bash scripts/run_check_lane.sh slowcheck
 	@bash scripts/lane_timing.sh end slowcheck 0
@@ -3238,6 +3240,7 @@ endif
 ## considering it done.
 .PHONY: allbuild
 allbuild:
+	@$(WORKER_LAND_WAIT)
 	@# GitHub issue #526: this used to defer one named script past the
 	@# compiler-heavy parallel section, because a four-core cold build could
 	@# starve its fake UART server past the lane budget. The escape hatch is

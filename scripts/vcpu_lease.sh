@@ -233,7 +233,8 @@ resource_lease_vcpu_queue_wait() {
 # scripts/land.sh holds land.lock exclusively while its allcheck runs and
 # exports TAKIBI_LAND_ALLCHECK to it; every other QEMU runner waits for the
 # lock (shared, released at once) before it asks for vCPUs, and says so. A
-# lane already running when the land starts runs on.
+# lane already running when the land starts runs on. Heavy non-QEMU
+# worker targets use the same admission wait before starting their work.
 resource_lease_land_lock() {
     printf '%s/land.lock\n' "$(resource_lease_dir)"
 }
@@ -265,13 +266,13 @@ resource_lease_land_hold() {
 
 # Return once no land's allcheck runs; nonzero after the lease timeout.
 resource_lease_land_wait() {
-    local fd lock
+    local fd lock target="${1:-QEMU}"
     [ -n "${TAKIBI_LAND_ALLCHECK:-}" ] && return 0
     lock="$(resource_lease_land_lock)"
     mkdir -p "$(dirname "$lock")"
     exec {fd}>"$lock"
     if ! flock -n -s "$fd"; then
-        echo "[lease] waiting for a land's allcheck to finish before starting QEMU:" \
+        echo "[lease] waiting for a land's allcheck to finish before starting $target:" \
              "$(resource_lease_holder_line "$(resource_lease_dir)/land.holder")" >&2
         if ! flock -s -w "$RESOURCE_LEASE_TIMEOUT_SECONDS" "$fd"; then
             echo "FAIL resource-lease: a land's allcheck still ran after" \
@@ -282,6 +283,15 @@ resource_lease_land_wait() {
         echo "[lease] the land's allcheck finished" >&2
     fi
     exec {fd}>&-
+}
+
+# Match the worker worktree convention used by resource_lease_run_suite.
+resource_lease_worker_land_wait() {
+    local root
+    root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+    case "$root" in
+        */.claude/worktrees/*) resource_lease_land_wait "$1" ;;
+    esac
 }
 
 # resource_lease_vcpu_acquire N [TARGET] -- hold N slots in this shell.

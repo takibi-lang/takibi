@@ -316,6 +316,44 @@ grep -F "waiting for a land's allcheck to finish before starting QEMU: land runn
     && claim || fail "the land wait did not say who holds it: $(cat "$tmp_dir/land-wait.log")"
 vcpu land 1 'TAKIBI_LAND_ALLCHECK=1 resource_lease_vcpu_acquire 1 lane-l' \
     && claim || fail "the land's own runner waited for its own land"
+# Exercise the real Make recipes against the private land registry. Replace
+# the check runner and recursive Make with inert recorders.
+fixture="$tmp_dir/host-checks"
+worker="$fixture/.claude/worktrees/worker"
+mkdir -p "$fixture/scripts" "$(dirname "$worker")"
+git init -q "$fixture"
+git -C "$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    commit --allow-empty -qm "Create host lease fixture"
+git -C "$fixture" worktree add -q --detach "$worker"
+cp "$repo_root/Makefile" "$fixture/"
+cp "$helper" "$repo_root/scripts/vcpu_lease.sh" "$fixture/scripts/"
+ln -s "$fixture/Makefile" "$fixture/scripts" "$worker/"
+printf '#!/bin/sh\nexec /bin/sh "$@"\n' >"$fixture/scripts/lane_cpu_shell.sh"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"$HOST_CHECK_MARKER"\n' >"$fixture/record"
+chmod +x "$fixture/scripts/lane_cpu_shell.sh" "$fixture/record"
+ln -s "$fixture/record" "$fixture/scripts/lane_timing.sh"
+ln -s "$fixture/record" "$fixture/scripts/run_check_lane.sh"
+host_check() {
+    env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS \
+        TAKIBI_SESSION_REGISTRY="$registry" TAKIBI_RESOURCE_LEASE_TIMEOUT=1 \
+        HOST_CHECK_MARKER="$tmp_dir/host-check.ran" \
+        make -j1 -C "$1" MAKE="$fixture/record" "$2" >"$tmp_dir/host-check.log" 2>&1
+}
+for target in slowcheck allbuild; do
+    if host_check "$worker" "$target" || [ -e "$tmp_dir/host-check.ran" ]; then
+        fail "worker $target started work while land.lock was held"
+    fi
+    grep -F "before starting $target: land running land allcheck abc123" \
+        "$tmp_dir/host-check.log" >/dev/null \
+        || fail "worker $target did not wait for the planted land: $(cat "$tmp_dir/host-check.log")"
+    host_check "$fixture" "$target" && [ -e "$tmp_dir/host-check.ran" ] \
+        || fail "standalone $target waited for the planted land"
+    rm "$tmp_dir/host-check.ran"
+    TAKIBI_LAND_ALLCHECK=1 host_check "$worker" "$target" && [ -e "$tmp_dir/host-check.ran" ] \
+        || fail "the land's own $target waited for its own lock"
+    rm "$tmp_dir/host-check.ran"
+    claim
+done
 vcpu worker 10 "resource_lease_vcpu_acquire 1 lane-w && : > '$tmp_dir/worker.ran'" 2>/dev/null &
 worker_pid=$!
 sleep 0.5
@@ -324,6 +362,13 @@ pkill -KILL -P "$land_pid" 2>/dev/null || true
 wait "$land_pid" 2>/dev/null || true
 wait "$worker_pid" && [ -e "$tmp_dir/worker.ran" ] \
     && claim || fail "the worker did not start once the land ended"
+
+for target in slowcheck allbuild; do
+    host_check "$worker" "$target" && [ -e "$tmp_dir/host-check.ran" ] \
+        || fail "worker $target did not start once the land ended"
+    rm "$tmp_dir/host-check.ran"
+    claim
+done
 
 # The QEMU shim refuses a guest larger than its runner's lease, including a
 # runner whose Python subprocess closed the inherited descriptors.
@@ -359,4 +404,4 @@ esac
 echo "PASS resource-lease: $cases claims -- boards are exclusive across clones, released by a" \
      "dying holder, kept by one that outlives its runner, reused when nested;" \
      "suite children do not inherit; board failures remain reported;" \
-     "QEMU guests wait for vCPUs within the host budget and for a land's allcheck"
+     "QEMU guests wait for vCPUs within the host budget; QEMU and heavy worker checks wait for a land's allcheck"
