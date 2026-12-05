@@ -9,6 +9,17 @@ classification is the compiler's (`lib/global_protection.ml`): it reads the
 `per_cpu`, `dma_fixed`, `guarded_by` and region registries and the
 generated protocol and region-pool names, not `.tkb` text.
 
+Both normal fact tables must report exactly the three runtime address uses
+of `scheduled_process_run_lock` in `kernel/kernel/process.tkb`.
+`process_run_lock` acquires it, and `process_run_unlock` and
+`process_run_unlock_observed` release it. Other runtime uses, including
+taking the address into an alias, are rejected. Static references in
+`ProcessRunGuard[&scheduled_process_run_lock]` and `guarded_by` declare lock
+identity without accessing the mutex. The check covers the compiler's
+source-use facts for each target. Handwritten assembly, debugger
+observations and the behavior of the reviewed wrappers have separate
+premises.
+
 The build ratchet additionally admits exactly the private
 `exception_evidence.tkb::crash_snapshot_published` array as
 `exception_publication`. The raw compiler table still reports `none`.

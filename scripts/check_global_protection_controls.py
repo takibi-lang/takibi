@@ -138,9 +138,11 @@ def main():
            refused(lambda: g.rewrite_allowlist(allow, found, set(allowed))))
 
     # A named reader must exist; it is not judged correct.
-    uses = g.parse_uses(table(row("kernel/a.tkb", "x")) + "# uses\nfile\tline\tname\tkind\tfunction\n"
-                        "kernel/a.tkb\t3\tx\tload\tf\nkernel/a.tkb\t4\tx\twrite\tw\n"
-                        "kernel/a.tkb\t5\tx\tatomic_store\ts\n")
+    uses = g.use_readers(g.parse_use_rows(
+        table(row("kernel/a.tkb", "x")) + "# uses\nfile\tline\tname\tkind\tfunction\n"
+        "kernel/a.tkb\t3\tx\tload\tf\nkernel/a.tkb\t4\tx\twrite\tw\n"
+        "kernel/a.tkb\t5\tx\tatomic_store\ts\n", "reader-control"))
+
 
     def reader(cell, name="x"):
         return g.reader_errors({("kernel/a.tkb", name): cell}, uses, g.ROOT)
@@ -160,6 +162,45 @@ def main():
     expect("a missing script is refused", reader("read-by scripts/no_such_file: because") != [])
     expect("unreviewed rows are counted", g.unreviewed_count(
         {("a", "x"): "unreviewed", ("a", "y"): "read-by f: why"}) == 1)
+
+    # Type-only lock names emit no use row. Runtime facts must match each
+    # wrapper exactly once, with any other kind or caller left visible.
+    lock = "scheduled_process_run_lock"
+    process = "kernel/kernel/process.tkb"
+    lock_definition = (process, "10", lock, "public", "-", "Mutex", "composite")
+    lock_rows = [
+        (process, str(line), lock, "address", function)
+        for line, function in enumerate(
+            ("process_run_lock", "process_run_unlock", "process_run_unlock_observed"), 11)
+    ]
+
+    def lock_errors(declarations, uses):
+        origin = "lock-control"
+        facts = table(*declarations) + g.USES_MARK + "\n" + "\t".join(g.USE_COLUMNS) + "\n"
+        facts += "".join("\t".join(use) + "\n" for use in uses)
+        return g.process_run_lock_errors(g.parse_table(facts, origin),
+                                         g.parse_use_rows(facts, origin), origin)
+
+    def lock_test(caption, uses, diagnostic):
+        problems = lock_errors([lock_definition], uses)
+        expect(caption, len(problems) == 1 and diagnostic in problems[0])
+
+    expect("run-lock wrapper facts pass", lock_errors([lock_definition], lock_rows) == [])
+    missing_declaration = lock_errors([row("kernel/a.tkb", "other")], lock_rows)
+    expect("missing run-lock declaration is refused",
+           len(missing_declaration) == 1 and "must have one declaration" in missing_declaration[0])
+    for kind in ("address", "read", "write"):
+        foreign = ("kernel/other.tkb", "17", lock, kind, "other")
+        lock_test(f"run-lock foreign {kind} refused", lock_rows + [foreign],
+                  f"unexpected {kind} use at kernel/other.tkb:other")
+    lock_test("run-lock duplicate wrapper reference refused", lock_rows + [lock_rows[0]],
+              "unexpected address use at kernel/kernel/process.tkb:process_run_lock")
+    lock_test("run-lock missing wrapper reference refused", lock_rows[:-1],
+              "missing address use at kernel/kernel/process.tkb:process_run_unlock_observed")
+    expect("run-lock missing use table is refused",
+           len(g.process_run_lock_errors(
+               g.parse_table(table(lock_definition), "lock-control"),
+               g.parse_use_rows(table(lock_definition), "lock-control"), "lock-control")) == 3)
 
     root = pathlib.Path(__file__).resolve().parent.parent
     compiler = re.search(r"^let format_version = (\d+)$",

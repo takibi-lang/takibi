@@ -56,6 +56,7 @@ DEBUGGER_SET = ROOT / "scripts" / "debugger_set_globals.tsv"
 DEBUGGER_SET_TYPES = {"bool", "u8", "u16", "u32", "u64", "usize"}
 FORMAT = 3
 USES_MARK = "# uses"
+USE_COLUMNS = ("file", "line", "name", "kind", "function")
 WRITE_KINDS = {"write", "atomic_store"}
 READ_BY = re.compile(r"read-by ([^\s:,]+(?:,[^\s:,]+)*): \S")
 HEADER = "# takibi globals, format "
@@ -100,17 +101,49 @@ def parse_table(text, origin):
     return rows
 
 
-def parse_uses(text):
-    """global name -> the functions with a use of it that is not a write."""
-    readers = collections.defaultdict(set)
+def parse_use_rows(text, origin):
     lines = text.splitlines()
     if USES_MARK not in lines:
-        return readers
-    for line in lines[lines.index(USES_MARK) + 2:]:
-        cells = line.split("\t")
-        if len(cells) == 5 and cells[3] not in WRITE_KINDS:
-            readers[cells[2]].add(cells[4])
+        return []
+    start = lines.index(USES_MARK) + 1
+    if start == len(lines) or tuple(lines[start].split("\t")) != USE_COLUMNS:
+        raise TableError(f"{origin}: use columns are not {USE_COLUMNS}")
+    rows = []
+    for number, line in enumerate(lines[start + 1:], start + 2):
+        cells = tuple(line.split("\t"))
+        if len(cells) != len(USE_COLUMNS):
+            raise TableError(f"{origin}:{number}: malformed global use row")
+        rows.append(cells)
+    return rows
+
+
+def use_readers(rows):
+    """Global name to functions with a use of it that is not a write."""
+    readers = collections.defaultdict(set)
+    for _, _, name, kind, function in rows:
+        if kind not in WRITE_KINDS:
+            readers[name].add(function)
     return readers
+
+
+def process_run_lock_errors(globals_rows, use_rows, origin):
+    name = "scheduled_process_run_lock"
+    path = "kernel/kernel/process.tkb"
+    declarations = [row for row in globals_rows if row["name"] == name]
+    if len(declarations) != 1 or declarations[0]["file"] != path:
+        return [f"{origin}: {name} must have one declaration in {path}"]
+    expected = collections.Counter(
+        (path, "address", function) for function in
+        ("process_run_lock", "process_run_unlock", "process_run_unlock_observed"))
+    observed = collections.Counter(
+        (file, kind, function) for file, _, global_name, kind, function in use_rows
+        if global_name == name)
+    return [
+        f"{origin}: {name}: {verdict} {kind} use at {file}:{function} ({count})"
+        for verdict, uses in (("unexpected", observed - expected),
+                              ("missing", expected - observed))
+        for (file, kind, function), count in sorted(uses.items())
+    ]
 
 
 def production(file):
@@ -247,8 +280,7 @@ def boot_root_initializer_admitted(row, origin, text):
         return False
 
     try:
-        uses = [line.split("\t") for line in text.split(USES_MARK + "\n", 1)[1].splitlines()[1:]]
-        root_uses = [use for use in uses if len(use) == 5 and use[2] == name]
+        root_uses = [use for use in parse_use_rows(text, origin) if use[2] == name]
         if any(file != path or kind not in {"load", "write", "address"}
                for file, _, _, kind, _ in root_uses):
             return False
@@ -541,9 +573,15 @@ def main(argv):
     allowed, errors = parse_allowlist(ALLOWLIST.read_text(encoding="utf-8"))
     errors += check(found, allowed)
     readers = collections.defaultdict(set)
-    for _, text in tables:
-        for name, functions in parse_uses(text).items():
-            readers[name] |= functions
+    try:
+        for origin, text in tables:
+            uses = parse_use_rows(text, origin)
+            errors += process_run_lock_errors(parse_table(text, origin), uses, origin)
+            for name, functions in use_readers(uses).items():
+                readers[name] |= functions
+    except TableError as error:
+        print(f"global-protection: {error}", file=sys.stderr)
+        return 1
     errors += reader_errors(allowed, readers)
     if errors:
         for error in errors:
