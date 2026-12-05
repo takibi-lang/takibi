@@ -3089,7 +3089,7 @@ AWAIT_TIMING_DIR := $(CURDIR)/_build/await-timing
 # `build` also builds the test executable (dune's default alias), so the
 # test lane only runs it. The lanes keep their prerequisites, so a lane run
 # alone still builds what it needs.
-# Read compiler facts only after the native and both normal kernel builds.
+# Read compiler facts after both builds, under the normal facts writer lock.
 EXT2_HOST_SIGNATURE_CHECK = python3 scripts/buildcheck_ext2_host_signatures.py \
 	$(EXT2_HOST_CALLGRAPH) $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv \
 	$(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
@@ -3098,7 +3098,7 @@ EXT2_HOST_SIGNATURE_CHECK = python3 scripts/buildcheck_ext2_host_signatures.py \
 allcheck-prebuild: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _allcheck-prebuild-kernel
 	@$(LINUX_BUILD_LOCK_RUN) $(MAKE) _linuxbuild
-	@$(EXT2_HOST_SIGNATURE_CHECK)
+	@$(KERNEL_BUILD_LOCK_RUN) $(EXT2_HOST_SIGNATURE_CHECK)
 
 _allcheck-prebuild-kernel: _kernelbuild-images
 	python3 scripts/check_trust_ledger.py --check-raw-sites $(KERNEL_DIR)/build
@@ -3272,7 +3272,7 @@ allbuild:
 	@status=0; $(MAKE) langcheck slowcheck test linuxbuild kernelbuild \
 		|| status=$$?; \
 	if [ $$status -eq 0 ]; then \
-		$(EXT2_HOST_SIGNATURE_CHECK) || exit $$?; \
+		$(KERNEL_BUILD_LOCK_RUN) $(EXT2_HOST_SIGNATURE_CHECK) || exit $$?; \
 		echo "PASS allbuild: langcheck + slowcheck + compiler unit + linux_user + kernel (RPi5+QEMU), all build-only"; \
 	else \
 		echo "FAIL allbuild: one or more lanes failed to build (see the lane output above)" >&2; \

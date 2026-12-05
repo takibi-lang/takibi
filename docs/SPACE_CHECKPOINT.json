@@ -2,11 +2,11 @@
   "date": "2026-12-05",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "bc6fa7462ae5544a87a8c28a22738ac5ab63ae2127a80f51118cf223b3131edf",
+  "source_sha256": "feef196349c390f387a27cd8fc923ffd72c828659f8dfc1f50c227d2ef523f44",
   "workload": "Compare both integrated normal links, immediate overflow-reporter frames, and the normal and shell ext2 fixtures against 1014e5c2.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse the measured normal QEMU and RPi5 links and fixture occupancy at a50950fd. The ext2 host stand-ins compile only for native tests; the aggregate compares existing normal kernel signatures after building. The normal kernel input and link rules, ext2 fixture, and allocation workload are unchanged by this check.",
+  "assessment": "Reuse the measured normal QEMU and RPi5 links and fixture occupancy at a50950fd. The ext2 host stand-ins compile only for native tests. The aggregate compares normal kernel facts under the existing build lock after building. The kernel input and link rules, ext2 fixture, and allocation workload are unchanged.",
   "next_trigger": "Recheck linked frames when stack naming or inlining changes. Remeasure on payload, ext2 capacity or image reservation changes."
 }
