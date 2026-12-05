@@ -176,6 +176,17 @@ def main():
         assert repo.git('status', '--porcelain').stdout == ''
         cases += 1
     with tempfile.TemporaryDirectory(prefix='takibi-ckpt-rebase-') as tmp:
+        repo = ledger_scenario(tmp, refuse_append=True)
+        upstream = repo.git('show', f'main:{LEDGER}').stdout
+        result = repo.run(HELPER, '--onto', 'main')
+        assert result.returncode == 4, result.stdout + result.stderr
+        assert 'fixture ledger checker refused append' in result.stderr, result.stderr
+        assert 'ledger is left uncommitted' in result.stderr, result.stderr
+        assert repo.git('log', '--format=%s', 'main..HEAD').stdout == 'topic ledger\n'
+        assert repo.git('show', f'HEAD:{LEDGER}').stdout == upstream
+        assert repo.git('show', f'main:{LEDGER}').stdout == upstream
+        cases += 1
+    with tempfile.TemporaryDirectory(prefix='takibi-ckpt-rebase-') as tmp:
         # #1443: an append-only log and a row-set TSV conflict; both kept.
         repo = union_scenario(tmp)
         result = repo.run(HELPER, '--onto', 'main')
@@ -204,7 +215,8 @@ def main():
                 f'{cases} scripted rebases; checkpoint-only conflict re-records, mixed conflict stops, '
                 'stale branch review refused, clean rebase untouched, stamp-only model map '
                 'conflict restamps, non-stamp model map conflict stops, a branch ledger entry '
-                'is re-appended after upstream\'s, append-only conflicts keep both sides, '
+                'is re-appended after upstream\'s or left uncommitted on checker refusal, '
+                'append-only conflicts keep both sides, '
                 'a stack rebases bottom-up', cases=cases)
 
 
@@ -286,11 +298,13 @@ def union_scenario(tmp, stack=False):
 LEDGER = 'docs/TRUST_LEDGER.json'
 # Stands in for scripts/check_trust_ledger.py (#1438): entries are numbered,
 # the check refuses a gap, and --append adds the next number with its reasons.
-FAKE_LEDGER_CHECK = '''import json, pathlib, sys
+FAKE_LEDGER_CHECK = '''import json, os, pathlib, sys
 path = pathlib.Path(__file__).resolve().parent.parent / 'docs/TRUST_LEDGER.json'
 data = json.loads(path.read_text())
 series = data['series']
 if sys.argv[1:2] == ['--append']:
+    if os.environ['CHECKPOINT_FIXTURE_REFUSE_APPEND'] == '1':
+        sys.exit('fixture ledger checker refused append')
     changes = {}
     args = iter(sys.argv[2:])
     for arg in args:
@@ -308,11 +322,12 @@ def ledger_text(*entries):
     return json.dumps({'series': [dict(n=n, changes=c) for n, c in entries]}, indent=2) + '\n'
 
 
-def ledger_scenario(tmp):
+def ledger_scenario(tmp, *, refuse_append=False):
     """Both sides append entry 2; the branch's must come back as entry 3."""
     repo = Repo(Path(tmp))
     repo.write('kernel/a.tkb', 'a0\n')
     repo.write('docs/evidence.tsv', 'measured\n')
+    repo.env['CHECKPOINT_FIXTURE_REFUSE_APPEND'] = str(int(refuse_append))
     repo.write('scripts/check_trust_ledger.py', FAKE_LEDGER_CHECK)
     repo.write(LEDGER, ledger_text((1, {'*': 'first'})))
     repo.commit('base', review='base review')
