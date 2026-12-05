@@ -311,9 +311,8 @@ timeout "$CEILING_SECS" python3 -u "$REPO_ROOT/scripts/kernel_net_test.py" \
     --uart-progress-file "$UART_LOG" \
     --network-ready-file "$NETWORK_READY" \
     >"$PEER_LOG" 2>&1 || peer_status=$?
-sed 's/^/  /' "$PEER_LOG"
-if [ "$peer_status" -ne 0 ]; then
-    echo "[$RUN_LABEL] host-side network peer reported failure (status $peer_status)" >&2
+if [ "$peer_status" -eq 0 ]; then
+    sed 's/^/  /' "$PEER_LOG"
 fi
 
 interactive_peer_status=$peer_status
@@ -336,6 +335,18 @@ stop_qemu
 # needs the raw capture for.
 trap 'archive_on_failure $?' EXIT
 trap - INT TERM HUP
+
+# Decode the first EL0 fixture assertion before reporting downstream
+# failures. A passing peer has already printed its unchanged transcript.
+if [ -s "$UART_LOG" ]; then
+    python3 "$REPO_ROOT/scripts/decode_srcloc.py" \
+        --facts-dir "$REPO_ROOT/kernel/build/rpi5" --default user_payload_tkb \
+        --log "$UART_LOG" --first-user-payload-failure
+fi
+if [ "$peer_status" -ne 0 ]; then
+    sed 's/^/  /' "$PEER_LOG"
+    echo "[$RUN_LABEL] host-side network peer reported failure (status $peer_status)" >&2
+fi
 
 if [ ! -s "$UART_LOG" ]; then
     # A launcher refusal is host evidence, not a missing kernel view (#1482).
@@ -366,11 +377,6 @@ kernel_views_normalize "$UART_LOG"
 # GitHub issue #1209: name init.sh's own failure first; the verdicts that
 # follow are about steps it never reached. Prints only; decides nothing.
 python3 "$REPO_ROOT/scripts/kernel_init_failure.py" "$UART_LOG"
-# GitHub issues #1024, #1412: an EL0 image's failing check as file:line,
-# each against its own object's table. Prints only.
-python3 "$REPO_ROOT/scripts/decode_srcloc.py" \
-    --facts-dir "$REPO_ROOT/kernel/build/rpi5" --default user_payload_tkb \
-    --log "$UART_LOG"
 python3 "$REPO_ROOT/scripts/validate_kernel_dmesg_timestamps.py" "$UART_LOG" \
     --timing-log "$UART_TIMING_LOG" \
     --timing-profile "${KERNEL_QEMU_TIMING_PROFILE:-local}" \

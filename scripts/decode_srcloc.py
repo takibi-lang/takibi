@@ -12,12 +12,14 @@ compile that made it, so a failing EL0 check prints which image it is:
 
 where <object> names <object>.o.facts/srcloc.tsv under the build directory.
 A lane runs this on its capture. It changes no verdict: it prints one
-"srcloc: ... = file:line" line per SrcLoc it finds and exits 0.
+"srcloc: ... = file:line" line per SrcLoc it finds and exits 0. The
+facts-directory mode can also name the first explicit user_payload failure
+before listing locations.
 
 Usage:
   decode_srcloc.py TABLE 0xVALUE ...      decode the given values
   decode_srcloc.py TABLE --log CAPTURE    decode every untagged srcloc=
-  decode_srcloc.py --facts-dir DIR --default OBJECT --log CAPTURE
+  decode_srcloc.py --facts-dir DIR --default OBJECT --log CAPTURE [--first-user-payload-failure]
       decode every srcloc= and srcloc[OBJECT]=; an untagged one against
       DIR/OBJECT.o.facts/srcloc.tsv
 A missing table prints nothing for its values (a lane that did not build
@@ -69,6 +71,21 @@ def decode_log(tables, lines, default=None):
     return out
 
 
+USER_PAYLOAD_FAILURE = re.compile(
+    r"^userspace syscall fixture: failed srcloc=(0x[0-9a-fA-F]{8})$"
+)
+
+
+def first_user_payload_failure(lines, table):
+    """Report the first user_payload assertion from the existing UART marker."""
+    for line in lines:
+        match = USER_PAYLOAD_FAILURE.fullmatch(line.strip())
+        if match is not None:
+            location = decode(table, int(match[1], 16)) if table is not None else match[1]
+            return f"FAIL kernel/user_payload: first syscall fixture assertion at {location}"
+    return None
+
+
 def tables_from_dir(directory):
     """{object: table} for every <object>.o.facts/srcloc.tsv in directory."""
     tables = {}
@@ -85,10 +102,18 @@ def tables_from_dir(directory):
 
 
 def main(argv):
-    if len(argv) >= 6 and argv[1] == "--facts-dir" and argv[3] == "--default" \
-            and argv[5] == "--log" and len(argv) == 7:
+    first_failure = argv[-1:] == ["--first-user-payload-failure"]
+    if first_failure:
+        argv = argv[:-1]
+    if len(argv) == 7 and argv[1] == "--facts-dir" and argv[3] == "--default" \
+            and argv[5] == "--log":
         tables = tables_from_dir(argv[2])
         with open(argv[6], encoding="utf-8", errors="replace") as f:
+            if first_failure:
+                first = first_user_payload_failure(f, tables.get("user_payload_tkb"))
+                if first is not None:
+                    print(first)
+                f.seek(0)
             for line in decode_log(tables, f, default=argv[4]):
                 print(line)
         return 0
