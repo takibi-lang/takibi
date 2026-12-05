@@ -8105,6 +8105,37 @@
         "range_obligations_qemu": "#1513 The permit bridge and resolved updater expose four additional checked QEMU obligations.",
         "judge_obligations_init": "#1513 The new ordinary leaf boundary adds four recorded initialization obligations; existing safety policy is unchanged."
       }
+    },
+    {
+      "date": "2026-12-05",
+      "head": "816d571cd",
+      "counts": {
+        "raw_mint_files": 15,
+        "frame_lines": 13455,
+        "device_semantics_files": 4,
+        "raw_deref_plain": 78,
+        "raw_deref_io": 8,
+        "raw_deref_builtin_region": 113,
+        "raw_deref_generated": 0,
+        "unsafe_blocks": 179,
+        "extern_fns": 83,
+        "invariant_stop_sites": 161,
+        "static_assert_premises": 11,
+        "assembly_lines": 3136,
+        "per_cpu_ordinary_arrays": 46,
+        "per_cpu_stores": 18,
+        "raw_cpu_id_calls": 124,
+        "trust_build_checks": 24,
+        "tla_review_stamps": 231,
+        "judge_defects_range": 1,
+        "judge_defects_init": 0,
+        "judge_defects_region_overlay": 0,
+        "unprotected_globals": 4,
+        "frame_api_ratchet": 6
+      },
+      "changes": {
+        "assembly_lines": "#1513: 65 lines of standalone EL0 assembly exercise fresh mmap metadata refusal through the opt-in QEMU allocation-rollback runner; no normal kernel or media input changes."
+      }
     }
   ]
 }
