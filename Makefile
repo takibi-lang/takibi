@@ -1153,12 +1153,10 @@ KERNEL_BUSYBOX_EXTRAS_URL := https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aa
 KERNEL_BUSYBOX_EXTRAS_SHA256 := 6639907b8f56df44fa49efae5f28bdccd51af63db3b8e829d14ae480901a23bb
 KERNEL_BUSYBOX_EXTRAS_APK := $(KERNEL_USER_BUILD_DIR)/$(notdir $(KERNEL_BUSYBOX_EXTRAS_URL))
 KERNEL_BUSYBOX_EXTRAS     := $(KERNEL_USER_BUILD_DIR)/busybox-extras
-# GitHub issue #1355: Alpine keeps only a branch's latest revision, and
-# r2 left dl-cdn for r3, so the URL 404'd. The Wayback Machine's raw (id_)
-# copy of the same file is pinned instead, and the bytes are checked.
-KERNEL_MUSL_URL          := https://web.archive.org/web/20261008084701id_/https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/musl-1.2.6-r2.apk
-KERNEL_MUSL_SHA256       := 5e9674b7f41152fe2119093b5cb4c13eaaadb19c2d5422b2d7267913e663ee6e
-KERNEL_MUSL_APK          := $(KERNEL_USER_BUILD_DIR)/musl.apk
+# Name the cached loader APK after its revision, as for the BusyBox pair.
+KERNEL_MUSL_URL          := https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/musl-1.2.6-r3.apk
+KERNEL_MUSL_SHA256       := 2e17864102278d9049c3a56f1bceed9e8cf287065617e579325123443daed8a5
+KERNEL_MUSL_APK          := $(KERNEL_USER_BUILD_DIR)/$(notdir $(KERNEL_MUSL_URL))
 KERNEL_MUSL_LOADER       := $(KERNEL_USER_BUILD_DIR)/ld-musl-aarch64.so.1
 # util-linux taskset: pins the resident HTTPd to a peer from inittab
 # (GitHub issue #581). A stock dynamic musl binary, so the same loader as

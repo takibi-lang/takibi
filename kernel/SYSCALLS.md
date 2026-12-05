@@ -11,7 +11,7 @@ silently true.
 The BusyBox observations in this matrix come from tracing Alpine
 `busybox-static`/`busybox-extras` 1.37.0-r31 (ash and
 `httpd -f -p 8080 -h /`, with the latter dynamically linked against
-`musl` 1.2.6-r2). The fixture pins 1.37.0-r32 with the same loader
+`musl` 1.2.6-r2). The fixture pins BusyBox 1.37.0-r32 and musl 1.2.6-r3
 (see `Makefile`).
 
 | # | name | status | notes |
