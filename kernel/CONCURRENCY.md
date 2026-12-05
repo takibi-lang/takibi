@@ -154,7 +154,18 @@ window's span ends (`unified_fd_clone_undo_finish`). The
 `after_switch` hook, and each idle entry, resets the count on the far side of
 the stack change, as Linux's `schedule_tail` does. Exit and clone cross the
 syscall action table's assembly on the way, where the count stands in for the
-token. Execve's commit holds none: it stands on its own stack as its own
+token. The [compiled caller policy](../scripts/allowed_callers.tsv) confines
+`preempt_span_resume` and `preempt_span_adopt` to reviewed callers. The
+clone-child return is the sole adopter, and its mint checks that the current
+stack's count is one. The syscall assembly still supplies the corresponding
+stack and count. The [linked handoff check](../scripts/buildcheck_kernel_asm_invariants.py)
+checks that the EL0 IRQ, EL0 restore and EL1 IRQ entries select the returned
+stack pointer before calling their hooks with IRQs masked. The EL1 hook
+resets the count through the shared landing code only when a switch was
+committed. The [StackOwnership model](models/README.md) checks stack
+ownership and selected resets within its bounded state space.
+
+Execve's commit holds no span: it stands on its own stack as its own
 current process throughout, and a switch inside it would save an El1 frame
 below the El0 frame being rewritten, which nothing reads until it resumes.
 
