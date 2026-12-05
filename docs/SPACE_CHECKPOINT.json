@@ -1,12 +1,12 @@
 {
   "date": "2026-12-05",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "a302438246d5a119a41785b5011b2ad04a8ec8e8eb92944ded5f15b5ad6cdf25",
+  "decision": "reuse",
+  "source_sha256": "bc6fa7462ae5544a87a8c28a22738ac5ab63ae2127a80f51118cf223b3131edf",
   "workload": "Compare both integrated normal links, immediate overflow-reporter frames, and the normal and shell ext2 fixtures against 1014e5c2.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Linked text totals increase by 484 B on QEMU and 748 B on RPi5. Initialized data, BSS, usable RAM starts and the RP1 DMA arena are unchanged. Static reporting uses the existing 32 B frame, and the immediate dynamic path remains 592 B. Both raw ext2 files keep their sizes and occupancy. Both packed files grow by 268 B.",
+  "assessment": "Reuse the measured normal QEMU and RPi5 links and fixture occupancy at a50950fd. The ext2 host stand-ins compile only for native tests; the aggregate compares existing normal kernel signatures after building. The normal kernel input and link rules, ext2 fixture, and allocation workload are unchanged by this check.",
   "next_trigger": "Recheck linked frames when stack naming or inlining changes. Remeasure on payload, ext2 capacity or image reservation changes."
 }
