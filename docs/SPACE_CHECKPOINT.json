@@ -1,13 +1,13 @@
 {
   "date": "2026-12-05",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "3c6dc8a3d865447017728f486ce436ea1cf82e112e4c111ab70337bb0177a791",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto dd3464bc: this branch's review, rebound to the merged sources (upstream's record was 2026-12-05 incremental/reuse). Compare the normal QEMU and RPi5 links and embedded ext2 fixtures after clarifying internal local binding diagnostics.",
+  "decision": "measured",
+  "source_sha256": "bc37d3e840fb4ee3173bcff94f7be8061e81a06b87e69bdc30656097e9bf4612",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto cecd769b: this branch's review, rebound to the merged sources (upstream's record was 2026-12-05 incremental/reuse). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto dd3464bc: this branch's review, rebound to the merged sources (upstream's record was 2026-12-05 incremental/reuse). Compare the normal QEMU and RPi5 links, Virtio TX packet owner and slot packing, and linked frames against 522b7d20.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "Both normal kernel ELFs match the preceding measured build byte for byte. The raw and compressed normal and shell ext2 images also match the retained fixture baseline. Usable RAM starts remain 0x40238000 on QEMU and 0x7e8000 on RPi5.",
-  "next_trigger": "Remeasure if generated code, linked image reservations, embedded fixtures, or the allocation workload change."
+  "assessment": "The QEMU packet slot array shrinks by 80 bytes, the TX finish frame by 16 bytes, and linked text by 200 bytes. Linked BSS, initialized data and usable RAM start do not change. The RPi5 link and its RP1 DMA arena remain byte-identical.",
+  "next_trigger": "Remeasure if another packet owner field becomes an action value or the linked image reservation changes."
 }
