@@ -34,8 +34,11 @@ the work recorded in a handoff. Start queue work only when requested.
    the issue. When a worker reaches a blocker, preserve its handoff and give
    the slot to another eligible issue. An urgent defect or red allcheck
    takes priority; record the change on the relevant issue.
-2. Choose the audit batch file: `~/.takibi-sessions/audits/<YYYY-MM-DD>_<issues>.md`,
-   reusing the open batch until it is presented.
+2. Choose one audit file for the issue and its assigned worker, for example
+   `~/.takibi-sessions/audits/<YYYY-MM-DD>_<issue>_<branch>.md`.
+   Reuse an existing dedicated audit for the same worktree only after its
+   previous writer has stopped. Keep any predecessor audit paths in the
+   handoff so the next worker can read the earlier evidence.
 3. Read [the runtime adapter](references/runtime.md) for the current agent.
    Start a worker in its own worktree and require it to read
    [the shared worker contract](references/territory-worker.md) completely.
@@ -85,7 +88,7 @@ and closing commit. Never run two lands at once.
 Only the coordinator lands, from the main checkout (`scripts/land.sh`
 refuses any branch but `main`).
 
-1. The worker reported `done` and its audit is in the batch file.
+1. The worker reported `done` and its audit is in its assigned file.
    Every follow-up change requires an audit addendum naming the new HEAD
    and verification, and another audit-gate review. After a rebase, record
    the old/new HEAD mapping and inspect the diff; substantive resolutions
@@ -100,7 +103,7 @@ refuses any branch but `main`).
    accepted programs) or no default covers, plus any concern of your own, quoted
    verbatim from the audit, and (b) one line listing the defaults applied.
    If nothing escalates, say so in one line, land, and report the land.
-   The full audit stays in the batch file; show it verbatim on request.
+   The full audit stays in the assigned file; show it verbatim on request.
    Before landing, every remaining item in the audit carries an issue
    number; file each "unfiled" one yourself (`Found-by: review`), or ask
    the maintainer when filing needs a decision. Nothing remaining leaves
@@ -162,10 +165,8 @@ refuses any branch but `main`).
    on in the same worktree. The port block needs no step: the next
    `qemu_session_claim_block` drops the row of a worktree that is gone, and a
    full registry takes over a block whose session has no lane running.
-   Start a new batch only after every writer assigned to the old file
-   acknowledges completion. Never rewrite or move sections while a worker
-   may append. Review status can be appended by the coordinator under the
-   same audit-file lock.
+   Append review status with `scripts/audit_append.py`, the same helper
+   workers use. Preserve predecessor audits in place.
    If the landed branch closed an issue that belongs to a GitHub milestone,
    read the milestone's open count
    (`gh api repos/takibi-lang/takibi/milestones --jq '.[] | "\(.title) \(.open_issues)"'`)
@@ -193,7 +194,7 @@ commits, audit files and issue comments are the restart evidence.
 
 Restart the coordinator itself periodically: its context grows with every
 relay and land, and old parts are summarised away. The natural point is right
-after an audit batch has been reviewed, when no worker is running.
+after the current audits have been reviewed, when no worker is running.
 
 ## 5. Escalate a stuck worker
 

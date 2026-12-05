@@ -17,7 +17,10 @@ its workers still live. Preserve dirty trees and unlanded branches.
 Restore the issue/worker/worktree/branch table, outstanding verification,
 audits and pending decisions. Resume with fresh workers using the runtime
 adapter. Do not start a duplicate worker for work another live session owns.
-Pending decisions remain pending across runtime changes.
+Pending decisions remain pending across runtime changes. A legacy handoff
+may name a shared audit for several issues. Keep that path as read-only
+predecessor evidence and assign a dedicated file to each resumed worker.
+Preserve the old paths in later handoffs until their evidence is resolved.
 
 When asked to keep taking work, continue eligible milestone issues and
 prerequisites with at most two active workers, one per issue. An issue blocked on a decision does

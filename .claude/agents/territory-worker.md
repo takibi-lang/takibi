@@ -5,4 +5,4 @@ description: Works one Takibi issue end to end in its own git worktree under the
 
 Read `.agents/skills/coordinate/references/territory-worker.md` completely
 and follow that shared worker contract. The coordinator supplies the issue,
-worktree, branch, audit file, and any resume note in its prompt.
+worktree, branch, dedicated audit path, and any resume note in its prompt.
