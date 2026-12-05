@@ -33444,6 +33444,46 @@ let interrupt_caller_tests =
       let m: G638[0] = take638(); give638(m); return tick638(); }";
   ]
 
+(* Kernel leaf publication combines address identity, integer indices, and
+   affine consumption. Exercise the checked boundary without a memory store. *)
+let user_leaf_permit_tests =
+  let api = {|struct Root { marker: usize; }
+    private affine view LeafInstall[root: addr, backing: usize, generation: usize,
+                                    page: usize, descriptor: usize];
+    fn mint(root: borrow &Root @ r, backing: usize @ b, generation: usize @ g,
+            page: usize @ p, descriptor: usize @ d) -> LeafInstall[r, b, g, p, d] {
+      return view LeafInstall[r, b, g, p, d];
+    }
+    fn install(root: borrow &Root @ r, backing: usize @ b, generation: usize @ g,
+               page: usize @ p, descriptor: usize @ d,
+               permit: sink LeafInstall[r, b, g, p, d]) {}
+    |} in
+  let exercise body =
+    api ^ {|fn exercise(root: borrow &Root @ r, other: borrow &Root @ other_r,
+        backing: usize @ b, generation: usize @ g, page: usize @ p,
+        descriptor: usize @ d, other_backing: usize @ other_b,
+        other_generation: usize @ other_g, other_page: usize @ other_p,
+        other_descriptor: usize @ other_d) {
+      let permit = mint(root, backing, generation, page, descriptor);
+    |} ^ body ^ "}" in
+  let call root backing generation page descriptor =
+    Printf.sprintf "install(%s, %s, %s, %s, %s, permit);"
+      root backing generation page descriptor in
+  let same = call "root" "backing" "generation" "page" "descriptor" in
+  let reject title message body =
+    Alcotest.test_case title `Quick (expect_type_error message (exercise body)) in
+  let mismatch title body = reject title "static value mismatch" body in
+  [
+    Alcotest.test_case "same bound arguments consume the permit" `Quick
+      (fun () -> ignore (infer (exercise same)));
+    reject "an affine permit cannot be consumed twice" "was already consumed" (same ^ same);
+    mismatch "different root storage" (call "other" "backing" "generation" "page" "descriptor");
+    mismatch "different backing address" (call "root" "other_backing" "generation" "page" "descriptor");
+    mismatch "different backing generation" (call "root" "backing" "other_generation" "page" "descriptor");
+    mismatch "different virtual page" (call "root" "backing" "generation" "other_page" "descriptor");
+    mismatch "different descriptor" (call "root" "backing" "generation" "page" "other_descriptor");
+  ]
+
 (* Default construction must obey the existing private ownership boundary. *)
 let private_default_construction_tests =
   let api = "affine struct Frame735[p: usize] { private sp: usize; }
@@ -36302,6 +36342,7 @@ let named_groups_unisolated = [
   "private-default-construction", private_default_construction_tests;
   "cpu-authority-initialization", cpu_authority_initialization_tests;
   "preempt-off", preempt_off_tests;
+  "user-leaf-permit", user_leaf_permit_tests;
   "interrupt-callers", interrupt_caller_tests;
   "ext2-slot", ext2_slot_tests;
   "runtime-bounds", runtime_bounds_tests;

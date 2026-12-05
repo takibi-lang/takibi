@@ -29,8 +29,27 @@ the private user leaf writer to the fresh and retained
 publication entries. Permission changes use a separate updater.
 The policy also covers the PTE updater, mapping-reference installation,
 and lazy user L3 installation on both targets. It checks function-value
-references and required edges at function granularity. An extra write
-inside an admitted caller or trusted store may leave that set unchanged.
+references and required edges at function granularity.
+
+Each ordinary nonzero update through the bridge consumes an erased
+affine permit. The fresh and retained entries mint it from the same
+local root borrow, backing address and generation, virtual page and
+descriptor they pass to the bridge. The bridge derives the L3 from the
+borrowed root. The updater derives both the table entry index and VA
+from the permit's virtual page argument. Compile controls accept matched
+arguments and reject reusing a permit or substituting any of the five
+identities. Refusal can drop the permit and still returns the original
+owner or retained reference through its existing cleanup.
+
+The view checks agreement of the indices across the typed edge. The
+two mint callers supply the backing fields from the same immutable
+root value, and the resolved caller policy confines the mint and
+low-level updater to their reviewed callers. The view does not keep a
+borrow alive after minting, prevent re-minting in its declaring file,
+or prove that the resulting L3 and ASID physically belong to that
+root. An extra mint or raw store inside a trusted body can leave the
+caller set unchanged. The permit alone therefore does not check every
+raw publication occurrence.
 
 Single-leaf and bulk teardown use the zero-only `mmu_pte_clear` entry.
 The caller policy admits only the private publication bridge to

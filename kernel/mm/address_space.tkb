@@ -1450,9 +1450,25 @@ private fn address_space_l3_link(
     return head;
 }
 
-private fn address_space_pte_write(root: AddressSpaceRoot, index: usize, value: usize, reservation: borrow PageReservation[mode],
+private affine view LeafInstall[root_storage: addr, root_address: usize, root_generation: usize,
+                                virtual_page: usize, descriptor: usize];
+
+private inline fn address_space_leaf_install_permit(
+        root: borrow &AddressSpaceRoot @ root_storage,
+        address: usize @ root_address, generation: usize @ root_generation,
+        index: usize @ virtual_page, value: usize @ descriptor)
+        -> LeafInstall[root_storage, root_address, root_generation, virtual_page, descriptor] {
+    return view LeafInstall[root_storage, root_address, root_generation, virtual_page, descriptor];
+}
+
+private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_storage,
+        address: usize @ root_address, generation: usize @ root_generation,
+        index: usize @ virtual_page, value: usize @ descriptor,
+        permit: sink LeafInstall[root_storage, root_address, root_generation, virtual_page, descriptor],
+        reservation: borrow PageReservation[mode],
         slots: borrow mut AddressSpaceL3ExecSlots[process])
         -> AddressSpacePteWriteResult !{changes_witness_CowMappingLoan} {
+    let mut root: AddressSpaceRoot = { (*root_ref).slot, (*root_ref).backing };
     let slot: usize = root.slot;
     if (address_space_root_key_valid(slot) == false || index >= USER_SPACE_PAGE_COUNT) {
         return AddressSpacePteWriteResult::Invalid;
@@ -1463,7 +1479,6 @@ private fn address_space_pte_write(root: AddressSpaceRoot, index: usize, value: 
     }
     let branch: usize = index / USER_L3_PAGE_COUNT;
     if (branch >= USER_L2_BRANCH_COUNT) { return AddressSpacePteWriteResult::Invalid; }
-    let entry: usize = index % USER_L3_PAGE_COUNT;
     let l2_physical: usize = address_space_backing_read(root).l2_physical;
     let mut l3_physical: usize =
         mmu_user_l3_physical(l2_physical, branch);
@@ -1514,9 +1529,8 @@ private fn address_space_pte_write(root: AddressSpaceRoot, index: usize, value: 
             }
         }
     }
-    mmu_pte_update(l3_physical, entry, value,
-                   address_space_backing_read(root).asid,
-                   USER_TEXT_VA + index * PAGE_SIZE);
+    mmu_pte_update(l3_physical, root_ref, address, generation, index, value,
+                   address_space_backing_read(root).asid, permit);
     return AddressSpacePteWriteResult::Written;
 }
 
@@ -1591,8 +1605,12 @@ inline fn address_space_map_page(root: AddressSpaceRoot, index: usize,
         requires init(page_bytes(page)[0..<PAGE_SIZE]) {
     let slot: usize = root.slot;
     let physical: usize = page_physical_address(page);
-    match address_space_pte_write(root, index,
-            physical | (flags & ~(USER_PAGE_PHYS_MASK as usize)), reservation, slots) {
+    let address: usize = root.backing.address;
+    let generation: usize = root.backing.generation;
+    let value: usize = physical | (flags & ~(USER_PAGE_PHYS_MASK as usize));
+    let permit = address_space_leaf_install_permit(&root, address, generation, index, value);
+    match address_space_pte_write(&root, address, generation, index, value, permit,
+                                  reservation, slots) {
         AddressSpacePteWriteResult::Invalid => {
             page_free(page);
             return AddressSpacePteWriteResult::Invalid;
@@ -1730,8 +1748,12 @@ inline fn address_space_map_retained(root: AddressSpaceRoot, index: usize,
         -> AddressSpacePteWriteResult !{unsafe, changes_witness_CowMappingLoan} {
     let reservation = page_allocation_ordinary();
     let mut slots: AddressSpaceL3ExecSlots[0] = address_space_l3_slots_ordinary();
-    let result = address_space_pte_write(root, index,
-            physical | (flags & ~(USER_PAGE_PHYS_MASK as usize)), reservation, slots);
+    let address: usize = root.backing.address;
+    let generation: usize = root.backing.generation;
+    let value: usize = physical | (flags & ~(USER_PAGE_PHYS_MASK as usize));
+    let permit = address_space_leaf_install_permit(&root, address, generation, index, value);
+    let result = address_space_pte_write(&root, address, generation, index, value, permit,
+                                         reservation, slots);
     address_space_l3_slots_ordinary_end(slots);
     page_allocation_ordinary_end(reservation);
     match result {

@@ -75,10 +75,22 @@ private inline fn mmu_pte_replace(l3_physical: usize,
     }
 }
 
-fn mmu_pte_update(l3_physical: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, value: usize,
-                  asid: usize, va: usize) !{changes_witness_CowMappingLoan} {
+inline fn mmu_pte_update(l3_physical: usize,
+        root: borrow &AddressSpaceRoot @ root_storage,
+        address: usize @ root_address, generation: usize @ root_generation,
+        virtual_page: usize @ page,
+        value: usize @ descriptor, asid: usize,
+        permit: sink LeafInstall[root_storage, root_address, root_generation, page, descriptor])
+        !{changes_witness_CowMappingLoan} {
+    mmu_pte_update_resolved(l3_physical, virtual_page, value, asid);
+}
+
+private inline fn mmu_pte_update_resolved(l3_physical: usize, virtual_page: usize,
+        value: usize, asid: usize) {
+    let index: usize = virtual_page % MMU_TABLE_ENTRY_COUNT;
     let old: usize = mmu_table_entry_read(l3_physical, index);
-    mmu_pte_replace(l3_physical, index, old, value, asid, va);
+    mmu_pte_replace(l3_physical, index, old, value, asid,
+                    USER_TEXT_VA + virtual_page * PAGE_SIZE);
 }
 
 // Teardown can clear a leaf without supplying a replacement descriptor.
