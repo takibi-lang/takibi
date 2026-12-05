@@ -326,7 +326,21 @@ git -C "$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid \
     commit --allow-empty -qm "Create host lease fixture"
 git -C "$fixture" worktree add -q --detach "$worker"
 cp "$repo_root/Makefile" "$fixture/"
-cp "$helper" "$repo_root/scripts/vcpu_lease.sh" "$fixture/scripts/"
+cp "$helper" "$repo_root/scripts/vcpu_lease.sh" \
+    "$repo_root/scripts/run_kernel_build_locked.sh" "$fixture/scripts/"
+# allbuild compares the three compiled signatures after the fake recursive
+# Make. Check the call and its lock without building any of those inputs.
+cat >"$fixture/scripts/buildcheck_ext2_host_signatures.py" <<'PY_FIXTURE'
+import os
+import sys
+
+assert os.environ.get("TAKIBI_KERNEL_BUILD_LOCK_HELD") == "1"
+assert sys.argv[1:] == [
+    "_build/ext2-host.facts/callgraph.tsv",
+    "kernel/build/qemu/main.o.facts/callgraph.tsv",
+    "kernel/build/rpi5/main.o.facts/callgraph.tsv",
+]
+PY_FIXTURE
 ln -s "$fixture/Makefile" "$fixture/scripts" "$worker/"
 printf '#!/bin/sh\nexec /bin/sh "$@"\n' >"$fixture/scripts/lane_cpu_shell.sh"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"$HOST_CHECK_MARKER"\n' >"$fixture/record"
@@ -347,7 +361,7 @@ for target in slowcheck allbuild; do
         "$tmp_dir/host-check.log" >/dev/null \
         || fail "worker $target did not wait for the planted land: $(cat "$tmp_dir/host-check.log")"
     host_check "$fixture" "$target" && [ -e "$tmp_dir/host-check.ran" ] \
-        || fail "standalone $target waited for the planted land"
+        || fail "standalone $target did not finish with land.lock held: $(cat "$tmp_dir/host-check.log")"
     rm "$tmp_dir/host-check.ran"
     TAKIBI_LAND_ALLCHECK=1 host_check "$worker" "$target" && [ -e "$tmp_dir/host-check.ran" ] \
         || fail "the land's own $target waited for its own lock"
