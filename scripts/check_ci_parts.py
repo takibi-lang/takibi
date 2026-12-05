@@ -223,12 +223,12 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
         "BusyBox static fixture download removed": (makefile, swap(
             ci, FIXTURE_STATIC_APK, "true"), part_lanes),
         "rootfs fixtures omitted for models": (makefile, swap(
-            ci, "if: matrix.part != 'lang'\n        run: bash scripts/run_lane.sh ci-fixture-apks",
-            "if: matrix.part == 'qemu' || matrix.part == 'race'\n"
-            "        run: bash scripts/run_lane.sh ci-fixture-apks"), part_lanes),
+            ci, "Fetch pinned rootfs fixtures\n        if: matrix.part != 'lang'",
+            "Fetch pinned rootfs fixtures\n"
+            "        if: matrix.part == 'qemu' || matrix.part == 'race'"), part_lanes),
         "rootfs fixtures downloaded unnecessarily for lang": (makefile, swap(
-            ci, "        if: matrix.part != 'lang'\n        run: bash scripts/run_lane.sh ci-fixture-apks",
-            "        run: bash scripts/run_lane.sh ci-fixture-apks"), part_lanes),
+            ci, "Fetch pinned rootfs fixtures\n        if: matrix.part != 'lang'",
+            "Fetch pinned rootfs fixtures"), part_lanes),
         "rootfs fixture download removed": (makefile, swap(ci, FIXTURE_APKS, "true"), part_lanes),
         "kernel fixture download after setup": (makefile, swap(
             ci, "      - name: Fetch pinned BusyBox static fixture",
