@@ -21,6 +21,11 @@ combination nobody tested.
 - The unit is finished. For every defect fixed in it, the `defect-followup`
   skill has been completed.
 
+For each fixed defect, verify the recurrence-prevention receipt from
+`defect-followup` before starting the gate: regression result, owning issue,
+required GitHub comment links, and disposition of remaining prevention.
+Repeat the receipt check for any defect fixed during a land retry.
+
 ## Procedure
 
 Run `scripts/land.sh`. It is the only way an agent pushes: a direct

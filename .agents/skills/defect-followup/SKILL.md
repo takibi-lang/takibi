@@ -64,6 +64,23 @@ answer on the diff and the tests actually run.
    that reopens the row. Add one comment on #1456 with the defect, the rung
    and the invariant in one line. Record only; do not implement.
 
+## Record the receipts before landing
+
+Every fixed defect gets a recurrence-prevention receipt in the audit, including
+test and harness defects, failures fixed before a first commit, and red land
+retries. Record the regression and its result, where the prevention is enforced,
+and residuals with an owning issue or a concrete YAGNI reason. Reuse an existing
+issue when it has the same acceptance condition. Open an issue for a realistic
+remaining prevention with separate acceptance.
+
+Record the GitHub comment URLs for questions 9 and 10 for each defect, including
+N/A Rust results and cases with no applicable proposer. For question 8, include
+the required comment URLs when applicable and the reason otherwise. A batch
+comment may cover several defects if it names each one. In a coordinated
+session, the worker can supply draft text and the coordinator posts it; replace
+drafts with actual URLs before landing. A local audit row or a fix commit alone
+does not complete the external evidence record.
+
 ## Prevention placement policy
 
 Classify each responsibility, not the defect or the whole tool. First use

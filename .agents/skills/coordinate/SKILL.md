@@ -109,6 +109,11 @@ refuses any branch but `main`).
    each defect names its mechanism under AGENTS.md's lightweight prevention
    order, its real guarantee, and why stronger alternatives were not chosen;
    send it back if not.
+   Before handing the exact candidate to land, verify each defect has its
+   regression result and required evidence links. Publish any worker drafts
+   and record the URLs in the audit. Check #1043 and #1456 for every defect
+   and #952/#955 where applicable. Recheck this gate after a red-land fix;
+   a previous audit does not cover a newly discovered defect.
    A branch with an escalated item lands only after the maintainer's
    approval; present it, then stop and wait for that branch.
 3. **Land gates on the branch.** The space checkpoint is current

@@ -111,10 +111,14 @@ After the nine answers, add one row per defect found (product defects, test
 defects, and failures met during the work), so the maintainer can check at a
 glance that every defect got every question:
 
-| Defect | Root cause | Debugging aid that would have helped | Prevention rung taken, why not higher (done / issue #) | Model check (yes, how / no, why) | Compile-time check (yes, how / no, why) | SMT/Z3 (yes, obligation, #952 comment / no, why) | Proof assistant (yes, compiler or .tkb level, #955 comment / no, why) | Invariant proposer (rung of #1456, #1456 comment / none, why) |
+| Defect | Root cause | Debugging aid that would have helped | Prevention rung taken, why not higher (done / issue #) | Model check (yes, how / no, why) | Compile-time check (yes, how / no, why) | SMT/Z3 (yes, obligation, #952 comment / no, why) | Proof assistant (yes, compiler or .tkb level, #955 URL / no, why) | Rust baseline (verdict/reason and #1043 URL) | Invariant proposer (rung or none, reason and #1456 URL) |
 |---|---|---|---|---|---|---|---|---|
 
-Write "none" when no defect was found; do not drop the table.
+Write "none" when no defect was found; do not drop the table. Include the
+owning issue and a link to each required evidence comment, or label draft
+evidence explicitly for the coordinator to post. A draft is pending until
+the coordinator records the URL. Add a row for defects found after the
+initial audit, including fixes to the worker's own test or a red land.
 
 ## Before reporting done: the land gates
 
