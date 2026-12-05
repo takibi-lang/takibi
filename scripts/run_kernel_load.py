@@ -284,12 +284,16 @@ def run_reference_qemu(args, artifact_dir, stall_seconds, image):
     process.wait()
     with open(os.path.join(artifact_dir, "reference-transcript.log"), "wb") as handle:
         handle.write(text)
+    problem = workload_invocation_problem(args, text, "Linux")
+    stall_problem = f"no output for {stall_seconds} s; killed" if stalled else None
+    if problem:
+        return f"{stall_problem}; {problem}" if stall_problem else problem
     record = read_reference_text(text)
     for name, seconds in spans.items():
         if name in record:
             record[name]["host_seconds"] = seconds
-    if stalled:
-        record["__problem__"] = f"no output for {stall_seconds} s; killed"
+    if stall_problem:
+        record["__problem__"] = stall_problem
     return record
 
 
@@ -416,7 +420,7 @@ def rpi5_fixture_digest(elf):
 
 
 def matched_reference(args, reference, takibi_capture, fixture_digest=None):
-    """Withhold a supplied reference when Takibi's actual run cannot match."""
+    """Withhold a reference when Takibi's actual run cannot match."""
     if not isinstance(reference, dict):
         return reference
     problem = workload_invocation_problem(args, takibi_capture, "Takibi")
@@ -677,6 +681,8 @@ def main():
     unimpl = None
     ready = None
     workload_capture = b""
+    capture_invocation = not args.no_reference and (
+        reference is not None or args.platform == "qemu")
     try:
         ready = session.wait_for(
             lambda n: any(marker in n for marker in churn.READY_MARKERS),
@@ -686,7 +692,7 @@ def main():
             failure = (timed_out_waiting(session.transcript) or
                        "the shell never became ready")
         if failure is None:
-            workload_start = len(session.normalized()) if reference is not None else None
+            workload_start = len(session.normalized()) if capture_invocation else None
             failure, record = run_load(session, args.seconds, args.jobs,
                                        args.loops, args.phases, stall_seconds)
             if workload_start is not None:
@@ -729,6 +735,8 @@ def main():
 
     # The reference runs after the guest is down, so the two never share
     # the host's CPUs.
+    if reference is None and not args.no_reference:
+        reference = reference_for(args, artifact_dir, stall_seconds, image)
     if isinstance(reference, dict):
         if args.platform == "rpi5":
             try:
@@ -736,10 +744,10 @@ def main():
             except (OSError, ValueError, struct.error, subprocess.CalledProcessError) as error:
                 reference = f"cannot verify the launched Takibi embedded fixture: {error}"
         reference = matched_reference(args, reference, workload_capture, fixture_digest)
-        if failure is None and isinstance(reference, str):
+        # An explicit supplied comparison is a request to match. The
+        # automatic QEMU column may be unavailable without failing Takibi.
+        if failure is None and args.linux_transcript and isinstance(reference, str):
             failure = reference
-    if reference is None and not args.no_reference:
-        reference = reference_for(args, artifact_dir, stall_seconds, image)
     if failure is None and "exec" in args.phases and isinstance(reference, dict):
         problem = exec_workload_problem(reference)
         if problem:

@@ -11,9 +11,10 @@ board supplies the programs' own numbers. Its matching host timing log
 adds wall time. For a separately built QEMU ELF, pass its source commit
 with `--kernel-revision`. With an ELF override and no source commit, the
 report gives the ELF digest and marks the revision as unrecorded.
-A supplied Linux transcript can contribute a column when both captures
-confirm the workload arguments and executed phase order of the Takibi
-command. A supplied RPi5 transcript also needs the verified Linux USB
+A Linux transcript, whether supplied or captured automatically on QEMU, can
+contribute a column when both captures confirm the workload arguments and
+executed phase order of the Takibi command. An unavailable automatic
+comparison leaves the Takibi verdict intact. A supplied RPi5 transcript also needs the verified Linux USB
 preflight from the same run. Its pristine fixture SHA-256 must match the
 decoded ext2 image embedded in the exact Takibi ELF handed to the launcher.
 QEMU reports the SHA-256 of the image snapshotted before guest boot; the

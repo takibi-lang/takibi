@@ -7,9 +7,10 @@ Linux column read from a transcript carries no wall time.
 """
 
 import argparse
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -33,7 +34,108 @@ SKIPPING = ("\nload: linux-kernel 6.12.0\nload: begin exec\n"
             "load: end fork status=0\n").encode("ascii")
 
 
+AUTO_ARGS = "load: args seconds=1 jobs=2 loops=3 phases=fork pipe\n"
+AUTO_FORK = "load: begin fork\nload: end fork status=0\n"
+AUTO_PIPE = "load: begin pipe\nload: end pipe status=0\n"
+AUTO_MATCH = AUTO_ARGS + AUTO_FORK + AUTO_PIPE
+
+
+def check_automatic_comparison():
+    captures = (
+        (AUTO_MATCH, None),
+        (AUTO_FORK + AUTO_PIPE, "one workload argument line"),
+        (AUTO_MATCH.replace("jobs=2", "jobs=9"), "arguments differ"),
+        (AUTO_ARGS + AUTO_PIPE + AUTO_FORK, "expected execution order"),
+    )
+    args = argparse.Namespace(seconds=1, jobs=2, loops=3, phases=["fork", "pipe"])
+
+    # Drive the actual Linux auto-capture parser through mocked reads.
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = str(Path(tmp) / "fixture.img")
+        for transcript, diagnostic in captures:
+            with (patch.object(run_kernel_load.subprocess, "run"),
+                  patch.object(run_kernel_load.subprocess, "Popen"),
+                  patch.object(run_kernel_load.select, "select", return_value=([0], [], [])),
+                  patch.object(run_kernel_load.os, "read",
+                               side_effect=[transcript.encode("ascii"), b""]),
+                  patch.object(run_kernel_load, "shell_vcpus", return_value=3)):
+                reference = run_kernel_load.run_reference_qemu(args, tmp, 1, fixture)
+            if diagnostic:
+                if not isinstance(reference, str) or diagnostic not in reference:
+                    sys.exit(f"FAIL automatic Linux invocation: accepted {transcript!r}: {reference!r}")
+            elif not isinstance(reference, dict) or not all(phase in reference for phase in args.phases):
+                sys.exit(f"FAIL automatic Linux invocation: rejected matching capture: {reference!r}")
+
+    # Enter the real runner main against a scripted Takibi session. Return
+    # the same inert record the matching Linux transcript produced above.
+    reference = read_reference_text(AUTO_MATCH.encode("ascii"))
+    cases = [(transcript, reference, False, diagnostic) for transcript, diagnostic in captures]
+    cases.extend((
+        (AUTO_MATCH, "optional Linux reference unavailable", False, "optional Linux reference unavailable"),
+        ("", reference, True, None),
+    ))
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = Path(tmp) / "fixture.img"
+        fixture.write_bytes(b"inert fixture")
+        cmd = ["run_kernel_load.py", "--platform", "qemu",
+               "--seconds", "1", "--jobs", "2", "--loops", "3", "--phases", "fork,pipe"]
+        for transcript, linux, unpaired, diagnostic in cases:
+            cli = cmd + (["--no-reference"] if unpaired else [])
+            # A stale argument/phase line before the automatic workload
+            # must be excluded, even when the current workload is absent.
+            session = FakeLoadSession(AUTO_MATCH)
+
+            def load(guest, *_configuration):
+                guest.transcript.extend(transcript.encode("ascii"))
+                return None, reference
+
+            terminal = os.open(os.devnull, os.O_RDONLY)
+            output = io.StringIO()
+            with (patch.object(sys, "argv", cli),
+                  patch.dict(os.environ, {"KERNEL_SHELL_EXT2_IMAGE": str(fixture),
+                                          "TAKIBI_LANE_ARTIFACT_ROOT": tmp}),
+                  patch.object(run_kernel_load, "lease"),
+                  patch.object(run_kernel_load, "shell_vcpus", return_value=3),
+                  patch.object(run_kernel_load, "kernel_revision", return_value="abcdef1"),
+                  patch.object(run_kernel_load, "kernel_elf_identity", return_value="fixture identity"),
+                  patch.object(run_kernel_load.pty, "fork", return_value=(100, terminal)),
+                  patch.object(run_kernel_load.churn, "Session", return_value=session),
+                  patch.object(run_kernel_load, "run_load", side_effect=load),
+                  patch.object(run_kernel_load, "ddb_read_unimpl", return_value=[]),
+                  patch.object(run_kernel_load.signal, "signal"),
+                  patch.object(run_kernel_load.select, "select", return_value=([], [], [])),
+                  patch.object(run_kernel_load.os, "waitpid", return_value=(100, 0)),
+                  patch.object(run_kernel_load, "reference_for", return_value=linux) as load_linux,
+                  redirect_stdout(output)):
+                status = run_kernel_load.main()
+            report = output.getvalue()
+            paired = not unpaired and diagnostic is None
+            if status != 0 or (" | linux: status=0" in report) != paired:
+                sys.exit(f"FAIL automatic Takibi invocation: wrong result for {transcript!r}: {report}")
+            if diagnostic and ("linux reference: none" not in report or diagnostic not in report):
+                sys.exit(f"FAIL automatic Takibi invocation: missing unavailable reason: {report}")
+            if unpaired:
+                load_linux.assert_not_called()
+            else:
+                load_linux.assert_called_once()
+
+
+class FakeLoadSession:
+    def __init__(self, startup):
+        self.transcript = bytearray(startup.encode("ascii"))
+
+    def normalized(self):
+        return bytes(self.transcript)
+
+    def wait_for(self, *_arguments, **_options):
+        return True
+
+    def send(self, _data):
+        pass
+
+
 def main():
+    check_automatic_comparison()
     exec_failed = ("\nload: begin exec\n"
                    "stress-ng: fail:  [10] exec: child open on /dev/zero failed\n"
                    "stress-ng: metrc: [7] exec 9 1.15 0.06 1.25 7.81 6.86\n"
