@@ -116,17 +116,23 @@ python3 scripts/buildcheck_range_obligations.py --compare-solvers \
 python3 scripts/buildcheck_range_obligations.py --compare-control
 ```
 
-The replay verifies each filename's content digest and sends the
-same validated snapshot, including its comments, to both solvers
-over standard input. It runs sequentially without the normal verdict
-cache. Use a completed, stable obligation directory or an archived
-copy for a whole-corpus claim. Every file must return `unsat` on
-both sides. The report names the file and its source sites when either
-solver returns `sat`, `unknown`, times out, or fails. The fetcher
-downloads the checksum-pinned cvc5 release only when explicitly
-requested. The
-control injects solver results without downloading or running either
-solver. The normal build and `allcheck` do not run this comparison.
+The optional replay captures the filenames and exact bytes from every
+requested directory before any solver runs. It verifies each obligation's
+filename digest and sends the same validated text, including comments, to
+both solvers over standard input. Every file must return `unsat` on both
+sides. The report names the file and source sites for a solver failure.
+The replay runs sequentially without the normal verdict cache.
+
+A successful command prints one `solver-replay manifest:` JSON receipt per
+directory, with filenames sorted and SHA-256 digests of the source bytes.
+Before printing any success receipt it compares the directory contents
+against that manifest, failing for added, removed, or changed obligations.
+These are observations at capture and verification time. Use a completed
+build or a frozen archive to establish the provenance of the captured set.
+The control tests verdict handling and corpus changes without fetching or
+running either solver. The fetcher downloads checksum-pinned cvc5 only
+when explicitly requested. The normal build and `allcheck` do not run this
+comparison.
 
 Before either solver runs, the optional replay checks the emitted
 QF_BV and QF_LIA subset structurally. It rejects other logics,

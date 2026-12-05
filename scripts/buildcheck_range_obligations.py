@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import hashlib
+import json
 import os
 import pathlib
 import re
@@ -112,7 +113,10 @@ def split(text: str) -> tuple[list[str], str]:
 
 
 def read_obligation(path: pathlib.Path) -> tuple[list[str], str, str]:
-    text = path.read_text()
+    return parse_obligation(path, path.read_text())
+
+
+def parse_obligation(path: pathlib.Path, text: str) -> tuple[list[str], str, str]:
     sites, body = split(text)
     if not text.startswith((HEADER, INIT_HEADER)):
         raise ValueError(f"{path.name}: not a v1 range or init obligation")
@@ -228,17 +232,22 @@ def replay_verdict(command: list[str], text: str) -> str:
     return f"error (exit {result.returncode}): {(result.stderr or result.stdout).strip()}"
 
 
-def compare_dir(directory: pathlib.Path, z3: list[str], cvc5: list[str]) -> int:
-    files = sorted(directory.glob("*.smt2"))
-    if not files:
-        print(f"FAIL solver-replay: no obligations in {directory}")
-        return 1
+def read_corpus(directory: pathlib.Path) -> dict[pathlib.Path, bytes]:
+    files = sorted(path for path in directory.iterdir() if path.name.endswith(".smt2"))
+    return {path: path.read_bytes() for path in files}
+
+
+def corpus_manifest(files: dict[pathlib.Path, bytes]) -> dict[str, str]:
+    return {path.name: hashlib.sha256(blob).hexdigest() for path, blob in files.items()}
+
+
+def replay_corpus(files: dict[pathlib.Path, bytes], z3: list[str], cvc5: list[str]) -> int:
     failures = 0
-    for path in files:
+    for path, blob in files.items():
         try:
-            sites, body, text = read_obligation(path)
-        except (OSError, ValueError) as error:
-            print(f"FAIL solver-replay: {directory}: {error}")
+            sites, body, text = parse_obligation(path, blob.decode("utf-8"))
+        except ValueError as error:
+            print(f"FAIL solver-replay: {path}: {error}")
             failures += 1
             continue
         where = ", ".join(sites) or "no source site"
@@ -254,11 +263,46 @@ def compare_dir(directory: pathlib.Path, z3: list[str], cvc5: list[str]) -> int:
             print(f"FAIL solver-replay: {path} ({where}): "
                   f"z3={z3_answer}; cvc5={cvc5_answer}")
             failures += 1
+    return int(failures != 0)
+
+
+def compare_corpora(directories: list[pathlib.Path], z3: list[str], cvc5: list[str]) -> int:
+    snapshots = []
+    for directory in directories:
+        try:
+            files = read_corpus(directory)
+            if not files:
+                raise ValueError("no obligations")
+        except (OSError, ValueError) as error:
+            print(f"FAIL solver-replay: {directory}: {error}")
+            return 1
+        snapshots.append((directory, files, corpus_manifest(files)))
+
+    failures = sum(replay_corpus(files, z3, cvc5) for _, files, _ in snapshots)
+    for directory, _, expected in snapshots:
+        try:
+            actual = corpus_manifest(read_corpus(directory))
+        except OSError as error:
+            print(f"FAIL solver-replay: {directory}: corpus unavailable after replay: {error}")
+            failures += 1
+            continue
+        if actual != expected:
+            added = sorted(actual.keys() - expected.keys())
+            removed = sorted(expected.keys() - actual.keys())
+            changed = sorted(name for name in actual.keys() & expected.keys()
+                             if actual[name] != expected[name])
+            print(f"FAIL solver-replay: {directory}: corpus changed during replay "
+                  f"(added={added}, removed={removed}, changed={changed})")
+            failures += 1
     if failures:
         return 1
-    report_pass("solver-replay",
-                f"z3 and cvc5 both return unsat for every exact file in {directory}",
-                obligations=len(files))
+
+    for directory, _, manifest in snapshots:
+        receipt = {"directory": str(directory), "sha256": manifest}
+        print("solver-replay manifest: " + json.dumps(receipt, sort_keys=True))
+        report_pass("solver-replay",
+                    f"z3 and cvc5 both return unsat for every exact file in {directory}",
+                    obligations=len(manifest))
     return 0
 
 
@@ -272,8 +316,7 @@ def compare_solvers(directories: list[str]) -> int:
           f"-T:{TIMEOUT_SECONDS}", "-in"]
     cvc5 = [str(root / f"cvc5-{cvc5_pin.group(1)}" / "bin" / "cvc5"),
             "--lang=smt2", f"--tlimit-per={TIMEOUT_SECONDS * 1000}"]
-    return int(sum(compare_dir(pathlib.Path(directory), z3, cvc5)
-                   for directory in directories) != 0)
+    return compare_corpora([pathlib.Path(directory) for directory in directories], z3, cvc5)
 
 
 def compare_control() -> int:
@@ -296,8 +339,13 @@ def compare_control() -> int:
         ]:
             output = StringIO()
             with patch("subprocess.run", side_effect=[unsat, result]), redirect_stdout(output):
-                status = compare_dir(directory, ["z3"], ["cvc5"])
+                status = compare_corpora([directory], ["z3"], ["cvc5"])
             report = output.getvalue()
+            if expected == 0:
+                receipt = {"directory": str(directory), "sha256": {
+                    path.name: hashlib.sha256(path.read_bytes()).hexdigest(),
+                }}
+                diagnostic = "solver-replay manifest: " + json.dumps(receipt, sort_keys=True)
             if status != expected or diagnostic not in report or (
                     expected and "control.tkb:7:4" not in report):
                 print(f"FAIL solver-replay control: status={status}, report={report}")
@@ -310,15 +358,34 @@ def compare_control() -> int:
 
         output = StringIO()
         with patch("subprocess.run", side_effect=replace_after_validation) as run, redirect_stdout(output):
-            status = compare_dir(directory, ["z3", "-in"], ["cvc5", "--lang=smt2"])
+            status = compare_corpora([directory], ["z3", "-in"], ["cvc5", "--lang=smt2"])
         inputs = [(call.args[0], call.kwargs.get("input")) for call in run.call_args_list]
-        if status != 0 or inputs != [
+        if status != 1 or "corpus changed during replay" not in output.getvalue() or inputs != [
             (["z3", "-in"], original), (["cvc5", "--lang=smt2"], original)
-        ] or path.read_text() == original:
+        ] or path.read_text() == original or "solver-replay manifest:" in output.getvalue():
             print(f"FAIL solver-replay control: validated input was not replayed twice: {output.getvalue()}")
             return 1
 
-        path.unlink()
+        path.write_text(original)
+        sibling = directory / "new-obligation.smt2"
+
+        def change_membership(action):
+            def change(*args, **kwargs):
+                action()
+                return unsat
+            return change
+
+        for action, diagnostic in [(sibling.touch, "added=['new-obligation.smt2']"),
+                                   (path.unlink, f"removed={[path.name]}")]:
+            output = StringIO()
+            with patch("subprocess.run", side_effect=change_membership(action)), redirect_stdout(output):
+                status = compare_corpora([directory], ["z3"], ["cvc5"])
+            report = output.getvalue()
+            if status != 1 or diagnostic not in report or "solver-replay manifest:" in report:
+                print(f"FAIL solver-replay membership control: status={status}, report={report}")
+                return 1
+            sibling.unlink(missing_ok=True)
+
         planted = [
             ("ALL", "(assert false)", "expected set-logic"),
             ("QF_NIA", "(assert false)", "expected set-logic"),
@@ -337,7 +404,7 @@ def compare_control() -> int:
             path.write_text(body.replace(HEADER + "\n", HEADER + "\n; site: control.tkb:7:4\n", 1))
             output = StringIO()
             with patch("subprocess.run", side_effect=AssertionError("solver invoked")), redirect_stdout(output):
-                status = compare_dir(directory, ["z3"], ["cvc5"])
+                status = compare_corpora([directory], ["z3"], ["cvc5"])
             report = output.getvalue()
             if status != 1 or diagnostic not in report or "control.tkb:7:4" not in report:
                 print(f"FAIL solver-replay fragment control: status={status}, report={report}")
@@ -345,8 +412,8 @@ def compare_control() -> int:
             path.unlink()
     report_pass("solver-replay controls",
                 "both solvers receive the validated snapshot, solver failures are reported, "
-                "and out-of-fragment inputs are rejected before a solver runs",
-                cases=6 + len(planted))
+                "corpus changes are refused, and out-of-fragment inputs are rejected before replay",
+                cases=8 + len(planted))
     return 0
 
 
