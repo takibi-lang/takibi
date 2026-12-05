@@ -320,6 +320,12 @@ rules globally.
 - `*io T` supplies volatile access semantics. The register address, width,
   permitted access direction, ordering requirements, and device state still
   come from the platform specification and driver reasoning.
+- QEMU boot MMIO (`kernel/platform/qemu/device_map.tkb`). GIC and
+  Virtio device windows come from the boot DTB; the bootstrap UART
+  uses the platform's fixed address. Attachment checks the register
+  extent before publishing handles. The physical base and extent must
+  still refer to the intended device, including for the probing reads
+  that identify a Virtio transport before attachment.
 - xHCI register layout (GitHub issues #754, #804, #806). Each xHCI
   register block is its own io struct in `kernel/drivers/usb/xhci_regs.tkb`
   (capability, operational, runtime, doorbell array), with offsets relative
