@@ -13,7 +13,10 @@ import subprocess
 import sys
 import tempfile
 
-from buildcheck_kernel_asm_invariants import LLVM_OBJDUMP, parse_instructions
+from buildcheck_kernel_asm_invariants import (
+    LLVM_OBJDUMP, linked_branch_targets, linked_calls, linked_function_body,
+    parse_instructions,
+)
 from check_asid_boot_config import PATH, WORDS, layout_problems
 from pass_line import report_pass
 from struct_layout_gdb import read_structs
@@ -114,26 +117,22 @@ def handoff_instruction_problems(instructions, storage):
     if storage % 16:
         return ('secondary handoff access requires a 16-byte-aligned linked base',)
 
-    def function(name):
-        return [(pc, ' '.join(text.split('//', 1)[0].split()))
-                for pc, text, fn in instructions if fn == name]
-
     def calls(body, name):
-        return [i for i, (_, text) in enumerate(body)
-                if re.fullmatch(rf'bl 0x[0-9a-f]+ <{name}>', text)]
+        positions = {pc: i for i, pc in enumerate(body)}
+        return [positions[pc] for pc in linked_calls(body, name)]
 
     def straight_line(body, start, end):
-        first, last = body[start][0], body[end][0]
-        if [pc for pc, _ in body[start:end + 1]] != list(range(first, last + 1, 4)):
+        pcs = list(body)
+        first, last = pcs[start], pcs[end]
+        if pcs[start:end + 1] != list(range(first, last + 1, 4)):
             return False
-        for _, text in body:
-            # Direct branches, except BL (which returns to the next instruction).
-            target = re.match(r'(?:b(?:\.\w+)?|cbn?z|tbn?z) .*?0x([0-9a-f]+) <', text)
-            if target and first < int(target[1], 16) <= last:
-                return False
-        return True
+        try:
+            return not any(first < target <= last for text in body.values()
+                           for target in linked_branch_targets(text))
+        except ValueError:
+            return False
 
-    producer = function(BOOT_WRITER)
+    producer = linked_function_body(instructions, BOOT_WRITER)
     publish = calls(producer, BOOT_PUBLISH)
     activate = calls(producer, MMU_ACTIVATE)
     producer_problem = ('primary must store both aligned 64-bit handoff words before '
@@ -141,12 +140,13 @@ def handoff_instruction_problems(instructions, storage):
     if len(publish) != 1 or len(activate) != 1 or activate[0] != publish[0] + 3:
         return (producer_problem,)
     end = publish[0]
+    body = list(producer.values())
     start = next((i for i in range(end - 1, max(end - 6, -1), -1)
-                  if producer[i][1].startswith('adrp ')), None)
+                  if body[i].startswith('adrp ')), None)
     if (start is None or end - start not in (4, 5)
             or not straight_line(producer, start, activate[0])):
         return (producer_problem,)
-    window = [text for _, text in producer[start:activate[0] + 1]]
+    window = body[start:activate[0] + 1]
     base = handoff_base(window[:2], storage)
     setup = window[2:-4]
     if len(setup) == 3:
@@ -165,7 +165,7 @@ def handoff_instruction_problems(instructions, storage):
             or window[-3:-1] != [f'mov x0, {store[1]}', f'mov x1, {store[2]}']):
         return (producer_problem,)
 
-    reader = function(BOOT_READER)
+    reader = linked_function_body(instructions, BOOT_READER)
     reader_problem = ('secondary must load both aligned 64-bit handoff words from '
                       'the same linked base directly into the activation arguments')
     calls_reader = calls(reader, MMU_ACTIVATE)
@@ -173,7 +173,7 @@ def handoff_instruction_problems(instructions, storage):
         return (reader_problem,)
     end = calls_reader[0]
     start = end - 3
-    window = [text for _, text in reader[start:end]]
+    window = list(reader.values())[start:end]
     base = handoff_base(window[:2], storage)
     if (base is None or window[2] != f'ldp x0, x1, [{base}]'
             or not straight_line(reader, start, end)):
