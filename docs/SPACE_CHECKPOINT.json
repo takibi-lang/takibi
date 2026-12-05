@@ -1,14 +1,13 @@
 {
   "date": "2026-12-05",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "593e715d9ea393d3e19c1c85c15d8082d327de379f290060fe199c1d06029273",
-  "workload": "Compare the r3 HTTPd fixture checks with the measured musl refresh, using all four normal and debug links and the same raw and compressed ext2 fixtures.",
+  "decision": "measured",
+  "source_sha256": "d446942f91478f94d2bf69d3eb75b6ba696a1f3cdbe0fd9a0ba453b9d8da056b",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto e52d7950: this branch's review, rebound to the merged sources (upstream's record was 2026-12-05 incremental/reuse). Compare the normal QEMU and RPi5 links and the emitted clone teardown helper against the existing scoped preemption span.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
-    "docs/BUILD_CHECKS.md",
     "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "Both normal ELFs and all fixture images are byte-identical to the musl refresh baseline. All debug loadable bytes and segment layouts match; unloaded debug files grow by 1512 bytes on QEMU and 1544 bytes on RPi5. The mapped layout and allocator reservations are unchanged.",
-  "next_trigger": "Remeasure if an embedded rootfs payload, loader mapping, or linked kernel reservation changes."
+  "assessment": "The reap helper instructions and 160-byte frame remain identical on both targets. Total linked text changes by -4 bytes on QEMU and +4 bytes on RPi5. Initialized data, BSS and usable RAM starts are unchanged.",
+  "next_trigger": "Remeasure if the clone teardown scope, activation representation, or linked kernel reservation changes."
 }
