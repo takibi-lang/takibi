@@ -1,13 +1,14 @@
 {
   "date": "2026-12-05",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "6e52b660acc7bd6d12e1e6b17da0d15667790a238cef58d7458abb5b2f25c5fc",
-  "workload": "Compare both normal links and compiler maps for the ordinary user-leaf permit against 5d913bbd8; run the same kernelcheck-qemu-main workload.",
+  "decision": "reuse",
+  "source_sha256": "2cbe96a707b526013ae529d322cbc3e71617734735cd9fd7dda6bc2aaa1ca93c",
+  "workload": "Reuse the normal-link and ordinary QEMU workload review for the user-leaf permit.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
-    "docs/PAGE_PUBLICATION.md"
+    "docs/PAGE_PUBLICATION.md",
+    "docs/SOAK_BACKLOG.md"
   ],
-  "assessment": "Linked text grows by 60 bytes on QEMU and 28 on RPi5; data, BSS and usable RAM starts are unchanged. The emitted ordinary mapping frame grows by 16 bytes, the writer and retained frames stay fixed, and the permit occupies no storage.",
+  "assessment": "The added EL0 assembly is linked only into a standalone fixture by explicit selection of the allocation-rollback runner. The fixture is installed only on that runner's private ext2 copy; it has no normal QEMU or RPi5 kernel link input, storage reservation, or allocation workload.",
   "next_trigger": "Remeasure if the permit or root argument representation, mapping path, or kernel image reservation changes."
 }
