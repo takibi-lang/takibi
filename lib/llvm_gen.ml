@@ -1438,7 +1438,7 @@ let emit_aarch64_cache_range op ptr len =
 let usize_bitwidth () = integer_bitwidth (usize_lltype ())
 let isize_bitwidth () = integer_bitwidth (isize_lltype ())
 
-let rec ltype_of_ast = function
+let rec ltype_of_ast_with_query_loc query_loc = function
   | TypeBool        -> i1_type  context
   | TypeI8  | TypeU8  -> i8_type  context
   | TypeI16 | TypeU16 | TypeU16Be -> i16_type context
@@ -1447,20 +1447,25 @@ let rec ltype_of_ast = function
   | TypeIsize       -> isize_lltype ()
   | TypeUsize       -> usize_lltype ()
   | TypeVoid        -> void_type context
-  | TypeView (name, _) -> raise (Error (Printf.sprintf
-      "internal error: erased view '%s' reached runtime layout" name))
+  | TypeView (name, _) ->
+      (match query_loc with
+       | Some loc -> raise (Types.TypeError (loc, Type_inf.erased_view_layout_error))
+       | None -> raise (Error (Printf.sprintf
+           "internal error: erased view '%s' reached runtime layout" name)))
   | TypeVariant (name, _, targs) ->
       let name = Generic_variant.instance_name name targs in
       (match Hashtbl.find_opt variant_lltypes name with
        | Some llty -> llty
        | None -> raise (Error (Printf.sprintf "Unknown variant type: %s" name)))
-  | TypeExists (_, _, body) -> ltype_of_ast body
+  | TypeExists (_, _, body) -> ltype_of_ast_with_query_loc query_loc body
   | TypePtr _       -> pointer_type context   (* LLVM 19: all pointers are opaque ptr *)
-  | TypeIo  t       -> ltype_of_ast t         (* io T is a value type: LLVM type is the same as T *)
-  | TypeArray (t, n) -> array_type (ltype_of_ast t) n
+  | TypeIo t ->
+      (* io T has the same LLVM value type as T. *)
+      ltype_of_ast_with_query_loc query_loc t
+  | TypeArray (t, n) -> array_type (ltype_of_ast_with_query_loc query_loc t) n
   | TypeFn _        -> pointer_type context   (* function pointers are also opaque ptr *)
-  | TypeRefined (_, _, base) -> ltype_of_ast base
-  | TypeMultiple (_, base) -> ltype_of_ast base
+  | TypeRefined (_, _, base) -> ltype_of_ast_with_query_loc query_loc base
+  | TypeMultiple (_, base) -> ltype_of_ast_with_query_loc query_loc base
     (* Representation follows the refined range's own base (see
        types.ml's TRefinedInt comment) -- was unconditionally i32_type
        before "Refinement Numerical Type" generalized TRefinedInt to carry
@@ -1477,7 +1482,7 @@ let rec ltype_of_ast = function
        | Some llty -> llty
        | None ->
       match Hashtbl.find_opt enum_underlying sname with
-       | Some ut -> ltype_of_ast ut   (* enum: integer type of the underlying type *)
+       | Some ut -> ltype_of_ast_with_query_loc query_loc ut
        | None ->
            match Hashtbl.find_opt struct_lltypes sname with
            | Some llty -> llty
@@ -1493,14 +1498,15 @@ let rec ltype_of_ast = function
       match Hashtbl.find_opt struct_lltypes sname with
        | Some llty -> llty
        | None -> raise (Error (Printf.sprintf "Unknown indexed type: %s" sname)))
-  | TypeSingleton (t, _) -> ltype_of_ast t
+  | TypeSingleton (t, _) -> ltype_of_ast_with_query_loc query_loc t
   | TypeTuple ts ->
       (* Function-local product value (OWNERSHIP_KERNEL.md 5.9): an
          anonymous struct, passed/returned by value like TypeSlice's fat
          value just above -- LLVM's ABI lowering handles by-value
          aggregates on both targets. *)
-      struct_type context (Array.of_list (List.map ltype_of_ast ts))
-  | TypeBorrow t | TypeSink t -> ltype_of_ast t
+      struct_type context
+        (Array.of_list (List.map (ltype_of_ast_with_query_loc query_loc) ts))
+  | TypeBorrow t | TypeSink t -> ltype_of_ast_with_query_loc query_loc t
   | TypeBorrowMut _ -> pointer_type context
   | TypeAlignedPtr _ -> pointer_type context
   | TypeRef _ | TypeRefMut _ -> pointer_type context
@@ -1529,6 +1535,8 @@ let rec ltype_of_ast = function
       raise (Error
         "BUG: a symbolic generic slice minimum reached codegen unresolved -- \
          Monomorphize.run should have substituted it")
+
+let ltype_of_ast ty = ltype_of_ast_with_query_loc None ty
 
 (* DWARF Attribute Type Encoding constants (DWARF5 spec section 7.8, table 7.11).
    Llvm_debuginfo has no named enum for these -- they're stable spec constants,
@@ -7590,6 +7598,10 @@ let mask_to_bits bits (n : Int64.t) : Int64.t =
   if bits >= 64 then n  (* nothing narrower than Int64.t's own 64 bits to mask against *)
   else Int64.logand n (Int64.sub (Int64.shift_left 1L bits) 1L)
 
+let static_query_ltype in_static_assert loc ty =
+  (* Follow the actual layout traversal only for an evaluated query. *)
+  ltype_of_ast_with_query_loc (if in_static_assert then Some loc else None) ty
+
 (* Reduce a compile-time integer/bool-valued expression (int literal, `as`
    cast chain, or a reference to an earlier immutable global constant) to
    an Int64.t -- the full 64-bit raw bit pattern, matching IntLit's own
@@ -7606,7 +7618,7 @@ let mask_to_bits bits (n : Int64.t) : Int64.t =
    caller's), so e.g. `(300 as u8) as i32` truncates to 44 before widening
    back to i32, instead of the outer i32 cast silently seeing the original
    untruncated 300. *)
-let rec eval_const_int (e : Ast.expr) : Int64.t =
+let rec eval_const_int ?(in_static_assert = false) (e : Ast.expr) : Int64.t =
   match e.desc with
   | IntLit n -> n
   | BoolLit b -> if b then 1L else 0L
@@ -7627,7 +7639,7 @@ let rec eval_const_int (e : Ast.expr) : Int64.t =
          (silently wrong is worse than a clear error) rather than guessed
          at. Not needed for this session's prototype scope; runtime casts
          (the Cast case in gen_expr) are unaffected. *)
-      let v = eval_const_int inner in
+      let v = eval_const_int ~in_static_assert inner in
       (match target_ty with
        | TypePtr _ | TypeAlignedPtr _ -> v  (* address value; no integer width to mask against *)
        | _ -> mask_to_bits (int_bits_of_ast target_ty) v)
@@ -7636,16 +7648,16 @@ let rec eval_const_int (e : Ast.expr) : Int64.t =
          parser.mly's MINUS rule) -- recognized here so a plain negative
          global constant like `let X: i32 = -5;` folds, without taking on
          general compile-time arithmetic folding beyond this one shape. *)
-      Int64.neg (eval_const_int inner)
+      Int64.neg (eval_const_int ~in_static_assert inner)
   | Var name ->
       (match Hashtbl.find_opt global_const_defs name with
-       | Some (_, ge) -> eval_const_int ge
+       | Some (_, ge) -> eval_const_int ~in_static_assert ge
        | None -> raise (Error (Printf.sprintf
            "'%s' is not a compile-time integer constant (must be an immutable \
             global with a constant initializer, declared earlier in the source)"
            name)))
   | SizeOf ty ->
-      let elem_llty = ltype_of_ast ty in
+      let elem_llty = static_query_ltype in_static_assert e.loc ty in
       let dl = match !target_data with
         | Some dl -> dl
         | None -> raise (Error "sizeof: target data layout not initialized")
@@ -7656,7 +7668,7 @@ let rec eval_const_int (e : Ast.expr) : Int64.t =
          static_assert folds through (issue #369). *)
       if Type_inf.type_contains_stable_owner ty then 1L else 0L
   | AlignOf ty ->
-      let elem_llty = ltype_of_ast ty in
+      let elem_llty = static_query_ltype in_static_assert e.loc ty in
       let dl = match !target_data with
         | Some dl -> dl
         | None -> raise (Error "alignof: target data layout not initialized")
@@ -7709,7 +7721,7 @@ let rec eval_static_int (e : Ast.expr) : Int64.t =
         | Some elements -> elements
         | None -> raise (Error (Printf.sprintf
             "global array '%s' does not have a literal-list initializer" name)) in
-      let index = eval_const_int index in
+      let index = eval_const_int ~in_static_assert:true index in
       if Int64.compare index 0L < 0 ||
          Int64.compare index (Int64.of_int (List.length elements)) >= 0 then
         raise (Error (Printf.sprintf
@@ -7720,7 +7732,7 @@ let rec eval_static_int (e : Ast.expr) : Int64.t =
        | _ -> assert false)
   | BinOp (Sub, { desc = IntLit 0L; _ }, _) ->
       (* Unary minus: eval_const_int recognizes this exact shape already. *)
-      eval_const_int e
+      eval_const_int ~in_static_assert:true e
   | BinOp (And, a, b) ->
       if eval_static_int a = 0L then 0L
       else if eval_static_int b = 0L then 0L else 1L
@@ -7751,7 +7763,7 @@ let rec eval_static_int (e : Ast.expr) : Int64.t =
        | Bxor -> Int64.logxor x y
        | Shl  -> Int64.shift_left x (Int64.to_int y)
        | Shr  -> Int64.shift_right_logical x (Int64.to_int y))
-  | _ -> eval_const_int e
+  | _ -> eval_const_int ~in_static_assert:true e
 
 (* Every static_assert in one function body, including nested blocks. The
    condition has already been type-checked as a bool by type_inf.ml; what

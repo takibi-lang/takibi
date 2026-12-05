@@ -4006,6 +4006,8 @@ let is_compare_swap name =
   | Some { Atomic_spec.operation = Atomic_spec.Compare_swap; _ } -> true
   | _ -> false
 
+let erased_view_layout_error = "an erased view has no runtime size or layout"
+
 let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
   check_owned_index_at tyenv e;
   match e.desc with
@@ -11319,8 +11321,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
      | Ast.SizeOf ty | Ast.AlignOf ty
      | Ast.OffsetOf (ty, _) ->
          if type_mentions_view ty then
-           raise (TypeError (e.loc,
-             "an erased view has no runtime size or layout"));
+           raise (TypeError (e.loc, erased_view_layout_error));
          (* Naming a register block's size or layout makes no value. *)
          validate_nonparam_type ~names_only:true e.loc ty
      | Ast.ContainsStableOwner ty ->

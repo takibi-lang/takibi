@@ -24800,6 +24800,30 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
           issue344_give(&pool_b, oa);
         }");
 
+  Alcotest.test_case "static_assert: an evaluated erased-view layout query reports its source"
+    `Quick
+    (fun () ->
+      List.iter (fun query ->
+        let src = Printf.sprintf
+          "linear view StaticLayoutView;\nfn check() {\n    static_assert(\n        %s(StaticLayoutView) == 0);\n}" query in
+        match gen_codegen src with
+        | _ -> Alcotest.failf "%s unexpectedly compiled" query
+        | exception Types.TypeError (loc, msg) ->
+            Alcotest.(check string) query "an erased view has no runtime size or layout" msg;
+            Alcotest.(check int) "query line" 4 loc.Lexing.pos_lnum)
+        ["sizeof"; "alignof"]);
+  Alcotest.test_case "static_assert: erased-view queries preserve short circuit and opaque layout"
+    `Quick
+    (expect_codegen_ok {|
+linear view StaticLayoutView;
+fn check() {
+    static_assert(true || sizeof(StaticLayoutView) == 0);
+    static_assert(sizeof(*StaticLayoutView) == sizeof(*u8));
+    static_assert(sizeof([]StaticLayoutView) == sizeof([]u8));
+    static_assert(contains_stable_owner(StaticLayoutView) == 0);
+}
+|});
+
   (* GitHub issue #344: static_assert. Settled during codegen rather than
      type inference because its whole point is to see a GENERIC function's
      type parameter already substituted -- hence expect_codegen_error, not
