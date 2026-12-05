@@ -1348,6 +1348,12 @@ define fetch_pinned
 	mv $@.$(MAKE_PID).tmp $@
 endef
 
+# Hosted QEMU jobs fetch these before the toolchain setup so a retired pin
+# fails early. The later rootfs builds reuse the same verified APKs.
+.PHONY: kernel-fixture-apks
+kernel-fixture-apks: $(KERNEL_BUSYBOX_APK) $(KERNEL_BUSYBOX_EXTRAS_APK) \
+	$(KERNEL_MUSL_APK) $(KERNEL_UTIL_LINUX_MISC_APK)
+
 $(KERNEL_BUSYBOX_APK): | $(KERNEL_USER_BUILD_DIR)
 	$(call fetch_pinned,$(KERNEL_BUSYBOX_URL),$(KERNEL_BUSYBOX_SHA256))
 

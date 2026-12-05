@@ -48,6 +48,7 @@ ALLCHECK = re.compile(
     r"\$\(MAKE\)" + MODEL_JOB_ARG + r" ([a-z ]+?) \|\| exit \$\$\?; \\\n\t+"
     r"exit \$\$model_status' \\\n\t+\|\|")
 RUN = "make cicheck-${{ matrix.part }}"
+FIXTURE_APKS = "make -k -j1 kernel-fixture-apks"
 BUDGET = 'python3 scripts/ci_time_budget.py "$CI_JOB_START"'
 UPLOAD = "      - name: Preserve failure evidence\n        if: failure() || cancelled()\n"
 START = 'echo "CI_JOB_START=$(date +%s)" >> "$GITHUB_ENV"'
@@ -72,6 +73,7 @@ TOOLS = {
     "herd7 cache": ("path: /home/runner/herd7", lambda lanes: "modelcheck" in lanes),
     "herd7 build": ("scripts/build_herd7.sh /home/runner/herd7",
                     lambda lanes: "modelcheck" in lanes),
+    "kernel fixture download": (FIXTURE_APKS, uses_qemu),
     "kernel-image prebuild": ("make kernelbuild-images", uses_qemu),
 }
 
@@ -159,6 +161,8 @@ def problems(makefile, ci, part_lanes, qemu_lanes):
                          (UPLOAD, "keep failure evidence on cancellation too")):
         if needle not in ci:
             found.append(f"{CI} does not {what} (`{needle}`)")
+    if FIXTURE_APKS in ci and not 0 <= ci.find(FIXTURE_APKS) < ci.find("sudo apt-get update"):
+        found.append(f"{CI}: kernel fixture downloads must precede toolchain setup")
     found += tool_problems(ci, {p: part_lanes.get(p, []) for p in parts})
     return found
 
@@ -211,6 +215,12 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
         "java missing for a QEMU part": (makefile, swap(
             ci, "        if: matrix.part != 'lang'\n        uses: actions/setup-java@",
             "        if: matrix.part == 'models'\n        uses: actions/setup-java@"), part_lanes),
+        "kernel fixture download removed": (makefile, swap(ci, FIXTURE_APKS, "true"), part_lanes),
+        "kernel fixture download after setup": (makefile, swap(
+            ci, "      - name: Fetch pinned kernel fixtures (QEMU parts)",
+            "      - name: Premature toolchain setup\n"
+            "        run: sudo apt-get update\n\n"
+            "      - name: Fetch pinned kernel fixtures (QEMU parts)"), part_lanes),
         "kernel images for models": (makefile, swap(
             ci, "if: matrix.part == 'qemu' || matrix.part == 'race'",
             "if: matrix.part != 'lang'"), part_lanes),
