@@ -14,7 +14,7 @@
 #
 # Exit codes:
 #   0:  allowed, or outside this policy's scope
-#   10: a required `Found-by:` field is missing or names an unknown value
+#   10: a closing directive or required trailer violates policy
 set -euo pipefail
 
 VALUES='type-error|compiler-lint|runtime-check|test|qemu|hardware|review|design'
@@ -24,7 +24,17 @@ FOUND_BY_RE="Found-by:[ \t]*($VALUES)(?![\w-])"
 # base for deciding what to model in PlusCal. `yes` carries the broken
 # property in one line so it can be restated as a model property later.
 PROTOCOL_FIELD_RE='Protocol:[ \t]*(no(?![\w-])|yes[ \t]+--[ \t]+\S)'
-CLOSES_RE='(?i)(^|[\s(])(fix|fixes|fixed|close|closes|closed|resolve|resolves|resolved)\s+#[0-9]+'
+CLOSING_REFERENCE='(fix|fixes|fixed|close|closes|closed|resolve|resolves|resolved)\s+#[0-9]+'
+CLOSES_RE="(?i)(^|[\\s(])$CLOSING_REFERENCE"
+# GitHub still reads the directive when simple negation precedes it.
+NEGATED_CLOSE_RE="(?i)\\b(not|never|cannot|[a-z]+n't)\\s+$CLOSING_REFERENCE"
+
+reject_negated_close() {
+  if LC_ALL=C grep -qP "$NEGATED_CLOSE_RE" <<<"$1"; then
+    printf '%s\n' 'Negated GitHub issue-closing directive. Use `Refs #NUMBER` or say that the issue remains open.'
+    exit 10
+  fi
+}
 
 vocabulary_help() {
   cat <<'HELP'
@@ -94,6 +104,7 @@ case "$mode" in
     fi
 
     if grep -Eq '(^|[;&|]|[[:space:]])git[[:space:]]+commit([[:space:]]|$)' <<<"$cmd"; then
+      reject_negated_close "$cmd"
       if LC_ALL=C grep -qP "$CLOSES_RE" <<<"$cmd" && ! has_found_by "$cmd"; then
         {
           printf 'This commit closes a GitHub issue and %s. Add a `Found-by:` trailer line to the commit message body.\n\n' "$(missing_or_unknown "$cmd")"
@@ -116,6 +127,7 @@ case "$mode" in
     [ -f "$path" ] || exit 0
     # Drop the comment block git appends; it quotes the diff and the branch name.
     message="$(grep -v '^#' "$path" || true)"
+    reject_negated_close "$message"
 
     if LC_ALL=C grep -qP "$CLOSES_RE" <<<"$message"; then
       if ! LC_ALL=C grep -qP "^$FOUND_BY_RE" <<<"$message"; then

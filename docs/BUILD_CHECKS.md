@@ -63,7 +63,7 @@ suffix is description; dispatch reads only the prefix.
 | `check_invariant_stop_sites.py` | every function in maintained kernel/ Takibi code (kernel/tests excluded, comments blanked) that calls `kernel_invariant_stop` or `_with_frame` has rows in `scripts/invariant_stop_sites.tsv` classing its stops `frame`, `unmodelled` or `ladder` (a ladder row names its issue), and the rows' counts equal the calls: a new, grown or retired-but-listed stop fails (#1031) |
 | `check_invariant_stop_sites_controls.py` | an unrowed stop, a grown count, a stale row, an unknown class and an issueless ladder row are refused; a comment and a definition are ignored; the real tree and a planted stop with its row are accepted |
 | `check_dma_qemu_transcript_controls.py` | The DMA QEMU runner waits for the complete diagnostic under every serial byte split; partial success/failure markers never terminate capture |
-| `check_found_by_policy_controls.py` | Controls for the `Found-by:` and `Protocol:` trailers an issue-closing commit must carry |
+| `check_found_by_policy_controls.py` | Controls for negated issue-closing directives and the `Found-by:` and `Protocol:` trailers a deliberate closure must carry |
 | `check_capture_kernel_console_controls.py` | A GDB error with exit zero, nonzero exit, timeout and absent sidecars remain unavailable; success needs reader completion and every attempt restores the prior run state |
 | `check_churn_gdb_controls.py` | Bounded churn GDB failures restore the prior guest state; the dump precedes DDB and diagnostic failure preserves the stall verdict |
 | `check_archive_kernel_failure_controls.sh` | Regression controls for the failing-lane archive |

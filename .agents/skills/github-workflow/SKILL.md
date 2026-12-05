@@ -50,6 +50,11 @@ Choose the discovery channel, optionally followed by concise free text:
 An issue-closing commit requires a `Found-by:` trailer. Also add the trailer
 for a defect found and fixed within one session even when no issue exists.
 
+Use closing keywords only when the commit should close the issue. GitHub
+can act on a closing keyword even when the surrounding sentence negates it.
+For work that leaves an issue open, use `Refs #123` or `#123 remains open`.
+The shared commit-message hook rejects simple negated closing directives.
+
 ## Protocol
 
 An issue-closing commit also requires one `Protocol:` trailer:
