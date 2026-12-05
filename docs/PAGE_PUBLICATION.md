@@ -140,9 +140,15 @@ The copy relies on the current process's exclusive mutation of its
 root. Fork creates a distinct child root, and teardown of another
 process requires its matching Reapable generation. A sibling root may
 drop its own reference while the copying root retains its reference.
-The physical-page adapter checks alignment and allocator membership,
-then releases the allocator lock before the raw copy. The retained
-mapping supplies the source lifetime throughout that copy.
+The physical-page adapter `page_copy_cow_mapping` checks alignment and
+allocator membership, then releases the allocator lock before the raw copy.
+It and `memory_map_copy_managed_page` borrow the source `CowMappingLoan`,
+and the descriptor's `usize @ pte` type ties it to that loan's entry.
+The [resolved caller policy](../scripts/allowed_callers.tsv) admits only the
+adapter to the raw copy leaf. Publication checks full initialization of
+the destination `PageOwner`. The source side relies on the retained mapping
+keeping the page live and on the descriptor's physical address naming that
+readable page through the kernel identity mapping.
 
 The compiler follows the storage selected by the owner accessor.
 The allocator's unique frame authority, the correspondence between
