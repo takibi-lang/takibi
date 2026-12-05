@@ -367,13 +367,21 @@ MDIR="$MODELS"
 
 # Run. A job's own exit status is not the verdict -- an unfixed variant is
 # SUPPOSED to fail -- so every job is allowed to fail here and judged below.
-(cd "$MODELS" && xargs -P "$JOBS" -L 1 sh -c '
+job_receipt='
     log="$0"
     rm -f "$log.exit" || exit 1
     status=0
     "$@" >"$log" 2>&1 || status=$?
     printf "%s\n" "$status" >"$log.exit"
-' <"$QUEUE")
+'
+if [ "${MODELCHECK_MEMORY_ADMISSION:-0}" = 1 ]; then
+    (cd "$MODELS" && python3 "$REPO_ROOT/scripts/model_memory_queue.py" "$QUEUE" "$JOBS" "$job_receipt" \
+        --target "${MODELCHECK_MEMORY_TARGET:-70}" \
+        --reserve-mib "${MODELCHECK_MEMORY_RESERVE_MIB:-6144}" \
+        --idle-seconds "${MODELCHECK_MEMORY_IDLE_SECONDS:-60}")
+else
+    (cd "$MODELS" && xargs -P "$JOBS" -L 1 sh -c "$job_receipt" <"$QUEUE")
+fi
 
 failures=0
 fail() { echo "FAIL modelcheck: $*"; failures=$((failures + 1)); }

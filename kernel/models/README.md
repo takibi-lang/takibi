@@ -19,6 +19,27 @@ TLC jobs run concurrently with a private JVM temporary directory per job
 modules to fixed basenames and deletes them on JVM exit. Apalache jobs
 likewise have separate output directories.
 
+For a Linux workstation trial, opt in explicitly:
+
+```bash
+MODELCHECK_MEMORY_ADMISSION=1 make modelcheck MODELCHECK_JOBS=2
+```
+
+The existing job count remains the maximum. Before starting each job, the
+queue reads Linux `MemAvailable` and `MemTotal` and requires at least 30%
+available after reserving 6144 MiB for the new job and for each live job.
+Holding the reservations until jobs exit covers delayed JVM growth at the
+cost of counting some resident memory again. The target governs admissions
+and cannot bound later growth, other programs, or independent model runs.
+
+`MODELCHECK_MEMORY_TARGET` sets the trial used-memory target as an integer
+percentage (default 70). `MODELCHECK_MEMORY_RESERVE_MIB` changes the per-job
+reservation. An idle queue fails after `MODELCHECK_MEMORY_IDLE_SECONDS`
+(default 60) without capacity. An unavailable memory signal stops admission
+and lets live jobs finish, retaining their exit receipts. The report prints
+peak sampled use, peak active jobs, and elapsed queue time. The default and
+CI use the existing fixed-width queue.
+
 ## How the models are written
 
 Plain TLA+, not PlusCal, with Apalache type annotations (`\* @type: ...;`
