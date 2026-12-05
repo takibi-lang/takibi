@@ -1217,3 +1217,17 @@ writable data and BSS lengths are unchanged on both targets. The usable
 RAM starts remain 0x40238000 on QEMU and 0x7e8000 on RPi5. The RP1 DMA
 arena remains 0x640000 to 0x680000. This measures linked files and ext2
 occupancy, with no new allocator or timing observation.
+
+### Combined normal links
+
+With the stack-name and signal fixture changes linked together, the
+`llvm-size` text totals rise by 484 bytes on QEMU and 748 bytes on RPi5
+relative to 1014e5c2. The `.text` sections grow by 176 and 192 bytes,
+and `.rodata` grows by 304 and 560 bytes, respectively. Initialized
+data, BSS, usable RAM starts and the RP1 DMA arena are unchanged. Both
+links contain twelve static stack labels. Static classification uses the
+existing 32-byte reporter frame, and the immediate dynamic path still
+uses 592 bytes. Both ext2 files remain 6291456 bytes with unchanged free
+blocks and inodes. Both packed files grow by 268 bytes. The comparison
+covers normal host-built artifacts. Debug frames, timing and physical
+stack availability were not measured.
