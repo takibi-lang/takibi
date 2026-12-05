@@ -7,9 +7,13 @@ Linux column read from a transcript carries no wall time.
 """
 
 import argparse
+from contextlib import redirect_stderr
 import hashlib
+import io
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 from unittest.mock import patch
@@ -29,7 +33,34 @@ SKIPPING = ("\nload: linux-kernel 6.12.0\nload: begin exec\n"
             "load: end fork status=0\n").encode("ascii")
 
 
+def check_workload_invocation():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        binaries = root / "bin"
+        binaries.mkdir()
+        programs = {
+            "busybox": '#!/bin/sh\ncase "$1" in mkdir) shift; exec /bin/mkdir "$@";; id) echo 123;; *) exit 1;; esac\n',
+            "stress-ng": "#!/bin/sh\nexit 0\n",
+        }
+        for name, text in programs.items():
+            stub = binaries / name
+            stub.write_text(text, encoding="ascii")
+            stub.chmod(0o755)
+        script = Path(run_kernel_load.REPO_ROOT) / "kernel/tests/ext2/load.sh"
+        run = subprocess.run(["/bin/sh", str(script), "3", "4", "5", "pipe", "fork"],
+                             env={**os.environ, "LOAD_ROOT": tmp,
+                                  "PATH": f"{binaries}:{os.defpath}"},
+                             capture_output=True, check=False, text=True, encoding="ascii")
+        expected = ("load: args seconds=3 jobs=4 loops=5 phases=pipe fork",
+                    "load: begin pipe", "load: end pipe status=0",
+                    "load: begin fork", "load: end fork status=0",
+                    "load: phases=2 failed=0")
+        if run.returncode != 0 or tuple(run.stdout.splitlines()) != expected:
+            sys.exit(f"FAIL run-kernel-load-controls: workload invocation log: {run}")
+
+
 def main():
+    check_workload_invocation()
     exec_failed = ("\nload: begin exec\n"
                    "stress-ng: fail:  [10] exec: child open on /dev/zero failed\n"
                    "stress-ng: metrc: [7] exec 9 1.15 0.06 1.25 7.81 6.86\n"
@@ -60,25 +91,56 @@ def main():
     none = series_section("2026-10-31", "rpi5", "abc", args, takibi, "no run yet", "hung")
     if "no column (no run yet)" not in none or "FAILED: hung" not in none:
         sys.exit("FAIL run-kernel-load-controls: a missing column or failure went unsaid")
-    board_text = ("\nload: linux-kernel 6.18.60-v8-16k+\nload: begin fork\n"
-                  "load: end fork status=0\n")
+    args_line = "load: args seconds=1 jobs=2 loops=3 phases=fork\n"
+    board_text = ("\nload: linux-kernel 6.18.60-v8-16k+\n" + args_line +
+                  "load: begin fork\nload: end fork status=0\n")
     with tempfile.TemporaryDirectory() as tmp:
         transcript = Path(tmp) / "linux.log"
         timing = Path(tmp) / "timing.log"
         transcript.write_text(board_text, encoding="ascii")
         timing.write_text("10.25 load: begin fork\r\n12.75 load: end fork status=0\r\n", encoding="ascii")
-        imported = argparse.Namespace(linux_transcript=transcript, linux_timing_log=timing)
-        board = run_kernel_load.reference_for(imported, tmp, 1, None)
+        imported = argparse.Namespace(linux_transcript=transcript, linux_timing_log=timing,
+                                      seconds=1, jobs=2, loops=3, phases=["fork"])
+        board = run_kernel_load.import_reference(imported)
         if board["fork"]["host_seconds"] != 2.5:
             sys.exit("FAIL run-kernel-load-controls: lost Linux host timing")
         for invalid in ("10.00 load: begin pipe\n12.75 load: end fork status=0\n",
                         "13.00 load: begin fork\n12.75 load: end fork status=0\n",
                         "10.25 load: begin fork\n12.75 load: end fork status=1\n"):
             timing.write_text(invalid, encoding="ascii")
-            incomplete = run_kernel_load.reference_for(imported, tmp, 1, None)
+            incomplete = run_kernel_load.import_reference(imported)
             if ("host_seconds" in incomplete["fork"] or
                     "Linux timing unavailable" not in incomplete.get("__problem__", "")):
                 sys.exit("FAIL run-kernel-load-controls: accepted invalid Linux host timing")
+        for captured, expected_problem in (
+                (board_text.replace(args_line, ""), "one workload argument line"),
+                (board_text.replace(args_line, args_line * 2), "one workload argument line"),
+                (board_text.replace("seconds=1", "seconds=2"), "arguments differ"),
+                (board_text.replace("jobs=2", "jobs=3"), "arguments differ"),
+                (board_text.replace("loops=3", "loops=4"), "arguments differ"),
+                (board_text.replace("phases=fork", "phases=pipe"), "arguments differ"),
+                (board_text.replace("begin fork", "begin pipe"), "expected execution order"),
+                (board_text.replace("end fork status=0", ""), "expected execution order"),
+                (board_text.replace(args_line, "") + args_line, "precede the first phase")):
+            transcript.write_text(captured, encoding="ascii")
+            result = run_kernel_load.import_reference(imported)
+            if not isinstance(result, str) or expected_problem not in result:
+                sys.exit(f"FAIL run-kernel-load-controls: accepted unpaired Linux input: {result}")
+        transcript.write_text(board_text.replace(args_line, ""), encoding="ascii")
+        cli = ["run_kernel_load.py", "--platform", "rpi5", "--phases", "fork",
+               "--seconds", "1", "--jobs", "2", "--loops", "3",
+               "--linux-transcript", str(transcript)]
+        diagnostic = io.StringIO()
+        with (patch.object(sys, "argv", cli), redirect_stderr(diagnostic),
+              patch.object(run_kernel_load.pty, "fork") as boot):
+            try:
+                run_kernel_load.main()
+            except SystemExit as error:
+                if error.code != 2 or "one workload argument line" not in diagnostic.getvalue():
+                    sys.exit("FAIL run-kernel-load-controls: missing preflight diagnostic")
+            else:
+                sys.exit("FAIL run-kernel-load-controls: invalid reference did not stop the runner")
+            boot.assert_not_called()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         rel = "kernel/build/rpi5/kernel-shell.elf"

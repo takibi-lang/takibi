@@ -149,8 +149,12 @@ as `LOAD_LINUX_TIMING_LOG` to `make hwcheck-load-rpi5`. The timing log
 uses decimal monotonic seconds followed by the unchanged UART line, such
 as `123.456 load: begin fork`. The importer checks the complete sequence of
 phase markers and status codes against the transcript before using the
-times. The report and series section identify the Takibi shell ELF by
-SHA-256.
+times. It also requires exactly one `load: args` line emitted by the shared
+workload and checks seconds, jobs, loops and phase order against the
+Takibi invocation before including the Linux column. Use a fresh single
+capture if a transcript lacks this line. For an intentional unpaired run,
+omit both Linux log variables. The argument check does not identify binaries.
+The report and series section identify the Takibi shell ELF by SHA-256.
 
 The helper syncs and unmounts before exiting. Verify the unmount in the
 serial log before removing power. If Linux hangs or unmount fails, preserve

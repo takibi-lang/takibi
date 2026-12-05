@@ -319,21 +319,53 @@ def reference_phase_times(transcript, timing):
     return {name.decode("ascii"): seconds for name, seconds in durations.items()}
 
 
-def reference_for(args, artifact_dir, stall_seconds, image):
-    """The Linux column: a transcript from the machine, or the QEMU guest."""
-    if args.linux_transcript:
+def reference_invocation_problem(args, transcript):
+    """Require one observed invocation and its ordered phases for an import."""
+    expected = (f"load: args seconds={args.seconds} jobs={args.jobs} "
+                f"loops={args.loops} phases={' '.join(args.phases)}")
+    lines = transcript.splitlines()
+    observed = [line for line in lines if line.startswith(b"load: args ")]
+    if len(observed) != 1:
+        return ("Linux transcript must contain one workload argument line; "
+                f"capture one fresh run whose log includes {expected!r}")
+    if observed[0] != expected.encode("ascii"):
+        actual = observed[0].decode("ascii", "backslashreplace")
+        return f"Linux workload arguments differ: expected {expected}; got {actual!r}"
+    markers = [line for line in lines if REFERENCE_MARKER.fullmatch(line)]
+    phases = [tuple(line.split()[1:3]) for line in markers]
+    expected_phases = [(marker, phase.encode("ascii"))
+                       for phase in args.phases for marker in (b"begin", b"end")]
+    if not markers or phases != expected_phases:
+        return "Linux workload phases differ from the expected execution order: " + " ".join(args.phases)
+    if lines.index(observed[0]) > lines.index(markers[0]):
+        return "Linux workload argument line must precede the first phase"
+    return None
+
+
+def import_reference(args):
+    """Read one argument-matched Linux transcript and its optional timing."""
+    try:
         with open(args.linux_transcript, "rb") as handle:
             transcript = b"\n" + handle.read().replace(b"\r", b"")
-        record = read_reference_text(transcript)
-        if args.linux_timing_log:
-            try:
-                with open(args.linux_timing_log, "rb") as handle:
-                    durations = reference_phase_times(transcript, handle.read())
-                for name, seconds in durations.items():
-                    record[name]["host_seconds"] = seconds
-            except (OSError, ValueError) as error:
-                record["__problem__"] = f"Linux timing unavailable: {error}"
-        return record
+    except OSError as error:
+        return f"cannot read Linux transcript: {error}"
+    problem = reference_invocation_problem(args, transcript)
+    if problem:
+        return problem
+    record = read_reference_text(transcript)
+    if args.linux_timing_log:
+        try:
+            with open(args.linux_timing_log, "rb") as handle:
+                durations = reference_phase_times(transcript, handle.read())
+            for name, seconds in durations.items():
+                record[name]["host_seconds"] = seconds
+        except (OSError, ValueError) as error:
+            record["__problem__"] = f"Linux timing unavailable: {error}"
+    return record
+
+
+def reference_for(args, artifact_dir, stall_seconds, image):
+    """Run the automatic Linux reference where available."""
     if args.platform == "qemu":
         return run_reference_qemu(args, artifact_dir, stall_seconds, image)
     return ("the board has not run this load under Raspberry Pi OS; pass its "
@@ -514,6 +546,11 @@ def main():
     if min(args.seconds, args.jobs, args.loops) <= 0 or args.stall_seconds < 0:
         parser.error("seconds, jobs and loops must be positive")
     stall_seconds = args.stall_seconds or max(600, 3 * args.seconds + 300)
+    reference = None
+    if args.linux_transcript and not args.no_reference:
+        reference = import_reference(args)
+        if isinstance(reference, str):
+            parser.error(f"Linux reference: {reference}")
     # GitHub issue #719: hold the shell runner's vCPUs before any deadline
     # starts; the runner below finds them on its ancestor.
     if args.platform == "qemu":
@@ -614,13 +651,12 @@ def main():
 
     # The reference runs after the guest is down, so the two never share
     # the host's CPUs.
-    reference = None
-    if not args.no_reference:
+    if reference is None and not args.no_reference:
         reference = reference_for(args, artifact_dir, stall_seconds, image)
-        if failure is None and "exec" in args.phases and isinstance(reference, dict):
-            problem = exec_workload_problem(reference)
-            if problem:
-                failure = f"Linux reference: {problem}"
+    if failure is None and "exec" in args.phases and isinstance(reference, dict):
+        problem = exec_workload_problem(reference)
+        if problem:
+            failure = f"Linux reference: {problem}"
     boot_dir.cleanup()
     lines = report_lines(label, args, record, unimpl, reference, kernel_identity, revision)
     if args.record:

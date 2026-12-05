@@ -32,6 +32,7 @@ count=0
 root=${LOAD_ROOT:-}
 export LOAD_ROOT
 
+echo "load: args seconds=$seconds jobs=$jobs loops=$loops phases=$*"
 busybox mkdir -p "$root/load"
 # stress-ng's exec stressor refuses to run as root (GitHub issue #1176), so
 # a root caller -- Takibi's shell -- runs every stressor as /etc/passwd's
