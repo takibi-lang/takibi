@@ -235,3 +235,75 @@ physical RPi5 measurement.
 The exec stressor reported 4 completed operations on Takibi and 76 on
 Linux. These are workload completion observations from a single short
 QEMU run. The measured RPi5 comparison uses the final milestone kernel.
+
+## 2026-12-05 qemu
+
+Takibi commit 80173d68b3ebed5733da9c901efc96ae3c2ce47c; sample clean.
+Linux: 6.12.0-061200-generic (Ubuntu mainline build of tag v6.12).
+Both guests ran sequentially on the same QEMU 8.2.2 virt configuration
+with four vCPUs. Both used workload files from the same ext2-shell
+snapshot. Each transcript records seconds=1 jobs=4 loops=10 and the
+phase order xargs, fork, exec, pipe, hackbench.
+
+- Takibi ELF SHA-256: be4bb0f1293013f1713505e418f4e23a0d4caa1452f55441fefd86a438d08371.
+- ext2-shell snapshot SHA-256: 097de4fe535227b9ae3c15750283f43ce72a47c56dd2206a2bb477fe6dd6b62d.
+- Linux Image SHA-256: 5ddc071a8bbc11e993cdb1d12ee006bf0a71cac34c10f582f7b36c905fcbceb7.
+- Capture manifest SHA-256: 4b8785bd172d678ecaa288406fcf8d0355e6583123bcf09fb2d6138be1025779.
+
+This historical run records virtual-machine observations. The matched
+physical RPi5 comparison uses the final milestone kernel.
+
+### BusyBox xargs -P 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 0 |
+| wall s (host clock) | 4.65 | 0.26 |
+| bogo-ops | - | - |
+| ops/s real | - | - |
+| ops/s usr+sys | - | - |
+| reported s | - | - |
+
+### stress-ng --fork 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 0 |
+| wall s (host clock) | 3.82 | 1.19 |
+| bogo-ops | 4 | 409 |
+| ops/s real | 3.34 | 407.83 |
+| ops/s usr+sys | 5.45 | 102.78 |
+| reported s | - | - |
+
+### stress-ng --exec 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 0 |
+| wall s (host clock) | 4.51 | 1.26 |
+| bogo-ops | 5 | 212 |
+| ops/s real | 3.33 | 205.59 |
+| ops/s usr+sys | 1.40 | 52.80 |
+| reported s | - | - |
+
+### stress-ng --pipe 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 0 |
+| wall s (host clock) | 3.20 | 1.16 |
+| bogo-ops | 324 | 30269 |
+| ops/s real | 414.04 | 29752.00 |
+| ops/s usr+sys | 213.77 | 7394.34 |
+| reported s | - | - |
+
+### hackbench -P -p -g 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 0 |
+| wall s (host clock) | 23.03 | 0.71 |
+| bogo-ops | - | - |
+| ops/s real | - | - |
+| ops/s usr+sys | - | - |
+| reported s | 13.050 | 0.488 |
