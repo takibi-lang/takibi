@@ -1876,8 +1876,9 @@ fn workload_settings_wake_note_reblock(
 
 private fn workload_settings_wake_report_failure_stage(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) {
-    kernel_boot_log("workload: settings wake stage=");
     let stage: usize = atomic_word_load(&workload_settings_wake.diagnostic_stage);
+    if (stage == SETTINGS_WAKE_DIAGNOSTIC_DONE) { return; }
+    kernel_boot_log("workload: settings wake stage=");
     if (stage == SETTINGS_WAKE_COMMITTED_EMPTY) { kernel_boot_log("committed-empty\n"); }
     else if (stage == SETTINGS_WAKE_COMMITTED_PENDING) { kernel_boot_log("committed-pending\n"); }
     else if (stage == SETTINGS_WAKE_READER_READY) { kernel_boot_log("reader-ready\n"); }

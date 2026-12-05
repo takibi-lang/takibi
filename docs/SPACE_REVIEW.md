@@ -82,7 +82,7 @@ measurement always improves memory use.
 The settings-wake diagnostic stores one guarded word next to the existing
 fixture state. Against bb4e23eb, that symbol grows from 80 to 88 bytes on
 both targets. The linked QEMU text total increases from 945260 to
-946388 bytes and RPi5 from 4338948 to 4340084 bytes. Initialized data,
+946396 bytes and RPi5 from 4338948 to 4340084 bytes. Initialized data,
 total BSS, the normal raw and packed ext2 images, usable RAM starts
 (0x40238000 and 0x7e8000), and the RP1 DMA arena are unchanged.
 
