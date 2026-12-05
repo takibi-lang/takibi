@@ -40,6 +40,42 @@ grep -q "another QEMU lane chain owns this worktree: pid $a" "$tmp_dir/err" \
     || fail "the refusal does not name the owning chain: $(cat "$tmp_dir/err")"
 claim
 
+# Run the real race lane entry with an inert port preflight. The owning
+# chain reaches the stub, which always exits before any guest setup.
+runner="$tmp_dir/runner/scripts"
+mkdir -p "$runner"
+cp "$repo_root/scripts/"{run_kernel_race_window_qemutest.sh,qemu_lane_owner.sh} "$runner/"
+echo 'qemu_session_shift_ports() { return 0; }' > "$runner/qemu_session_ports.sh"
+cat > "$runner/qemu_port_guard.py" <<'PYTHON'
+from pathlib import Path
+Path(__file__).with_name("port-preflight").touch()
+raise SystemExit(1)
+PYTHON
+
+run_race_entry() {
+    TAKIBI_LANE_ROOT_PID="$1" \
+        KERNEL_QEMU_RACE_WINDOW="owner-control" \
+        KERNEL_QEMU_RACE_WINDOW_SIGNATURE=unused \
+        KERNEL_QEMU_RACE_WINDOW_ARTIFACT_DIR="$tmp_dir/artifacts" \
+        bash "$runner/run_kernel_race_window_qemutest.sh"
+}
+
+status=0
+run_race_entry "$b" 2>"$tmp_dir/race-err" || status=$?
+[ "$status" = 1 ] || fail "the second race chain exited $status"
+[ ! -e "$runner/port-preflight" ] && [ ! -e "$tmp_dir/artifacts" ] \
+    || fail "the second race chain reached preflight or created an artifact"
+grep -q "another QEMU lane chain owns this worktree: pid $a" "$tmp_dir/race-err" \
+    || fail "the race runner refusal did not name the live owner"
+claim
+
+status=0
+run_race_entry "$a" 2>"$tmp_dir/race-err" || status=$?
+[ "$status" = 1 ] && [ -f "$runner/port-preflight" ] \
+    || fail "the owning race chain did not reach the inert preflight"
+[ ! -e "$tmp_dir/artifacts" ] || fail "the inert preflight produced artifacts"
+claim
+
 kill "$a"; wait "$a" 2>/dev/null || true
 qemu_lane_owner_claim "$b" 2>/dev/null || fail "a dead owner still refused a new chain"
 claim
@@ -64,4 +100,4 @@ root_b="$(TAKIBI_LANE_ROOT_PID=4242 make -s -C "$repo_root" -f "$repo_root/Makef
 [ "$root_b" = 4242 ] || fail "a sub-make did not inherit its chain: '$root_b'"
 claim
 
-echo "PASS qemu-lane-owner: $cases claims -- one chain per worktree, its own parallel lanes admitted, another refused by name, dead and reused-PID owners released, and the gate wired into qemu.sh and the Makefile"
+echo "PASS qemu-lane-owner: $cases claims -- one chain per worktree, its own parallel lanes admitted, another refused by name, dead and reused-PID owners released, the race runner claims before port preflight, and the guest and Makefile wiring is intact"

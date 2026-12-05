@@ -27,6 +27,11 @@ ARTIFACT_DIR="${KERNEL_QEMU_RACE_WINDOW_ARTIFACT_DIR:-${TAKIBI_LANE_ARTIFACT_ROO
 ROOT="$ARTIFACT_DIR/$WINDOW"
 LABEL="kernel/qemu race-window $WINDOW"
 
+# Keep the direct runner as the live chain root for its child launches.
+export TAKIBI_LANE_ROOT_PID="${TAKIBI_LANE_ROOT_PID:-$$}"
+. "$REPO_ROOT/scripts/qemu_lane_owner.sh"
+qemu_lane_owner_claim || exit 1
+
 # suite: the ordinary QEMU suite, whose UART capture carries the signature.
 # churn: scripts/run_kernel_churn.py's workload through the QEMU shell, for a
 # window only concurrent siblings reach (#633); its transcript carries it.

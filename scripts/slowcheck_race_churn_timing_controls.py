@@ -49,6 +49,7 @@ def runner_controls(log, transcript, observations):
         first, last = runner.index('run_variant() {'), runner.index('\nsignature_file()')
         runner = replace_once(runner, runner[first:last], 'run_variant() { return 1; }\n')
         (scripts / 'runner.sh').write_text(runner)
+        (scripts / 'qemu_lane_owner.sh').symlink_to(ROOT / 'scripts/qemu_lane_owner.sh')
         (scripts / 'qemu_port_guard.py').unlink()
         (scripts / 'qemu_port_guard.py').write_text('raise SystemExit(0)\n')
         (scripts / 'qemu_session_ports.sh').write_text('qemu_session_shift_ports() { :; }\n')
@@ -68,7 +69,9 @@ def runner_controls(log, transcript, observations):
                        KERNEL_QEMU_RACE_WINDOW_SIGNATURE=signature,
                        KERNEL_QEMU_RACE_WINDOW_CHURN_ROUNDS='100',
                        KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE='0',
-                       KERNEL_QEMU_RACE_WINDOW_ARTIFACT_DIR=str(root.parent))
+                       KERNEL_QEMU_RACE_WINDOW_ARTIFACT_DIR=str(root.parent),
+                       TAKIBI_QEMU_LANE_OWNER_FILE=str(tree / 'owner'))
+            env.pop('TAKIBI_LANE_ROOT_PID', None)
             result = subprocess.run(['bash', str(scripts / 'runner.sh')], env=env,
                                     capture_output=True, text=True)
             output = result.stdout + result.stderr
