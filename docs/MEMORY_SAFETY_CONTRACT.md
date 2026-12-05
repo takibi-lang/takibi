@@ -1051,6 +1051,10 @@ checks that both replies overwrite their 32-byte reserved tail with zero.
 For procfs it also checks that all 40 prefilled bytes of the five count
 fields become zero.
 
+For sysinfo, the dispatcher checks a writable 112-byte range for the
+current process, zero-fills it, then overwrites the first eight bytes with
+uptime through the checked writer, requiring both writes to report success
+through the common COW and PAN access path.
 The same view checks sysinfo. All 104 bytes after
 uptime overwrite a nonzero pattern with zero, while eight sentinel bytes on
 each side of the 112-byte result are preserved. For `getrusage(RUSAGE_SELF)`,
