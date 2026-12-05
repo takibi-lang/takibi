@@ -13,7 +13,11 @@ with `--kernel-revision`. With an ELF override and no source commit, the
 report gives the ELF digest and marks the revision as unrecorded.
 A supplied Linux transcript can contribute a column when both captures
 confirm the workload arguments and executed phase order of the Takibi
-command.
+command. A supplied RPi5 transcript also needs the verified Linux USB
+preflight from the same run. Its pristine fixture SHA-256 must match the
+decoded ext2 image embedded in the exact Takibi ELF handed to the launcher.
+QEMU reports the SHA-256 of the image snapshotted before guest boot; the
+automatic Linux reference uses that same snapshot.
 Earlier recorded samples retain their original evidence.
 The [cold RPi5 Linux procedure](RPI5_LINUX_LOAD.md) covers the separate
 SWD delivery and matched raw USB root, including capture of host timestamps.

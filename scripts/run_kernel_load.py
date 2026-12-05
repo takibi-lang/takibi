@@ -32,17 +32,21 @@ import argparse
 import datetime
 import hashlib
 import os
+from pathlib import Path
 import pty
 import re
 import select
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 
+import lz4_image
 import run_kernel_churn as churn
+from buildcheck_asid_boot_config import section_records, symbol_records
 from lease_wait import timed_out_waiting
 from qemu_vcpu_lease import lease, shell_vcpus
 
@@ -353,6 +357,20 @@ def import_reference(args):
     if problem:
         return problem
     record = read_reference_text(transcript)
+    if args.platform == "rpi5":
+        start = transcript.index(b"\nload: args ")
+        preflight = transcript[:start]
+        receipts = list(re.finditer(
+            rb"^usb-root: disk prefix sha256=[0-9a-f]{64} "
+            rb"pristine-fixture-sha256=([0-9a-f]{64})$", preflight, re.M))
+        verified = list(re.finditer(
+            rb"^usb-root: full-device backup matches sha256=[0-9a-f]{64}$",
+            preflight, re.M))
+        if (len(receipts) != 1 or len(verified) != 1 or
+                receipts[0].start() >= verified[0].start()):
+            return ("expected one verified usb-root run preflight with a pristine "
+                    "fixture SHA-256; supply the complete Linux UART transcript")
+        record["__fixture_sha256__"] = receipts[0][1].decode("ascii")
     if args.linux_timing_log:
         try:
             with open(args.linux_timing_log, "rb") as handle:
@@ -364,11 +382,53 @@ def import_reference(args):
     return record
 
 
-def matched_reference(args, reference, takibi_capture):
+def rpi5_fixture_digest(elf):
+    """Hash the decoded file-backed provision image in the launched ELF."""
+    data = elf.read_bytes()
+    if data[:7] != b"\x7fELF\x02\x01\x01" or int.from_bytes(data[18:20], "little") != 183:
+        raise ValueError("expected an AArch64 little-endian ELF64 image")
+    symbol_name = "usb_provision_container"
+
+    def readelf(argument):
+        return subprocess.check_output(
+            ["llvm-readelf-19", argument, "--wide", str(elf)],
+            text=True, stderr=subprocess.STDOUT)
+
+    symbols = symbol_records(readelf("--symbols"), (symbol_name,))
+    if len(symbols) != 1 or symbols[0]["kind"] != "OBJECT":
+        raise ValueError(f"expected exactly one {symbol_name} object")
+    symbol = symbols[0]
+    section = section_records(readelf("--sections")).get(symbol["section"])
+    if section is None or section[0] != "PROGBITS":
+        raise ValueError(f"{symbol_name} must be file-backed")
+    _, address, offset, size = section
+    relative = symbol["address"] - address
+    start = offset + relative
+    length = symbol["size"]
+    if relative < 0 or length < 16 or relative + length > size or start + length > len(data):
+        raise ValueError(f"{symbol_name} lies outside its file-backed section")
+    container = data[start:start + length]
+    extent = 6 * 1024 * 1024
+    if int.from_bytes(container[12:16], "little") != extent // (
+            lz4_image.BLOCK_SIZE * lz4_image.CHUNK_BLOCKS):
+        raise ValueError("expected the 6 MiB embedded ext2 fixture")
+    return hashlib.sha256(lz4_image.unpack(container)).hexdigest()
+
+
+def matched_reference(args, reference, takibi_capture, fixture_digest=None):
     """Withhold a supplied reference when Takibi's actual run cannot match."""
     if not isinstance(reference, dict):
         return reference
-    return workload_invocation_problem(args, takibi_capture, "Takibi") or reference
+    problem = workload_invocation_problem(args, takibi_capture, "Takibi")
+    if problem:
+        return problem
+    if args.platform == "rpi5":
+        if fixture_digest is None:
+            return "Takibi embedded fixture SHA-256 is unavailable from the launched ELF"
+        if fixture_digest != reference["__fixture_sha256__"]:
+            return ("Takibi embedded fixture SHA-256 differs from Linux's verified "
+                    "pristine fixture SHA-256; prepare Linux from the launched Takibi fixture")
+    return reference
 
 
 def reference_for(args, artifact_dir, stall_seconds, image):
@@ -434,7 +494,7 @@ def series_cell(entry, key, form):
 
 
 def series_section(date, platform, head, args, record, reference, failure,
-                   kernel_identity=None):
+                   kernel_identity=None, fixture_digest=None):
     """One sample as one table per program, Takibi beside Linux (#1158)."""
     linux = reference if isinstance(reference, dict) else {}
     lines = [f"## {date} {platform}", "",
@@ -446,6 +506,8 @@ def series_section(date, platform, head, args, record, reference, failure,
         lines.append(linux["__problem__"] + ".")
     if kernel_identity is not None:
         lines.append(f"Takibi ELF: {kernel_identity}.")
+    if fixture_digest is not None:
+        lines.append(f"Takibi launch fixture SHA-256: {fixture_digest}.")
     lines.append("")
     for name in PHASES:
         lines += [f"### {SERIES_PROGRAMS[name]}", ""]
@@ -469,7 +531,8 @@ def kernel_elf_identity(boot_dir):
     return f"{os.path.relpath(source, REPO_ROOT)} sha256:{digest}"
 
 
-def report_lines(label, args, record, unimpl, reference, kernel_identity, revision):
+def report_lines(label, args, record, unimpl, reference, kernel_identity, revision,
+                 fixture_digest=None):
     if args.platform == "qemu":
         smp = shell_vcpus()
         verdict = "times RECORDED, not judged"
@@ -481,6 +544,8 @@ def report_lines(label, args, record, unimpl, reference, kernel_identity, revisi
              f"loops={args.loops} smp={smp} ({verdict})"]
     lines.append(f"{label} kernel={kernel_identity}")
     lines.append(f"{label} kernel revision={revision}")
+    if fixture_digest is not None:
+        lines.append(f"{label} launch fixture sha256={fixture_digest}")
     if isinstance(reference, str):
         lines.append(f"{label} linux reference: none ({reference})")
     elif reference is not None:
@@ -574,12 +639,14 @@ def main():
 
     boot_dir = tempfile.TemporaryDirectory(prefix="takibi-load-boot-")
     image = None
+    fixture_digest = None
     if args.platform == "qemu":
         source_image = os.environ.get("KERNEL_SHELL_EXT2_IMAGE",
                                       os.path.join(REPO_ROOT, "kernel/build/user/ext2-shell.img"))
         image = os.path.join(boot_dir.name, "ext2-shell.img")
         try:
             shutil.copyfile(source_image, image)
+            fixture_digest = hashlib.sha256(Path(image).read_bytes()).hexdigest()
         except OSError as error:
             parser.exit(1, f"{label}: cannot snapshot the load fixture: {error}\n")
     revision = kernel_revision(args)
@@ -663,7 +730,12 @@ def main():
     # The reference runs after the guest is down, so the two never share
     # the host's CPUs.
     if isinstance(reference, dict):
-        reference = matched_reference(args, reference, workload_capture)
+        if args.platform == "rpi5":
+            try:
+                fixture_digest = rpi5_fixture_digest(Path(boot_dir.name) / "kernel.elf")
+            except (OSError, ValueError, struct.error, subprocess.CalledProcessError) as error:
+                reference = f"cannot verify the launched Takibi embedded fixture: {error}"
+        reference = matched_reference(args, reference, workload_capture, fixture_digest)
         if failure is None and isinstance(reference, str):
             failure = reference
     if reference is None and not args.no_reference:
@@ -673,11 +745,12 @@ def main():
         if problem:
             failure = f"Linux reference: {problem}"
     boot_dir.cleanup()
-    lines = report_lines(label, args, record, unimpl, reference, kernel_identity, revision)
+    lines = report_lines(label, args, record, unimpl, reference, kernel_identity, revision,
+                         fixture_digest)
     if args.record:
         section = series_section(
             datetime.date.today().isoformat(), args.platform, revision, args,
-            record, reference, failure, kernel_identity)
+            record, reference, failure, kernel_identity, fixture_digest)
         with open(os.path.join(REPO_ROOT, SERIES_NAME), "a", encoding="ascii") as handle:
             handle.write(section)
         lines.append(f"{label} recorded in {SERIES_NAME}")

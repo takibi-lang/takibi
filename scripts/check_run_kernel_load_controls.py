@@ -12,10 +12,12 @@ import hashlib
 import io
 from pathlib import Path
 import shutil
+import struct
 import sys
 import tempfile
 from unittest.mock import patch
 
+import lz4_image
 from pass_line import report_pass
 import run_kernel_load
 from run_kernel_load import (kernel_elf_identity, read_reference_text,
@@ -65,19 +67,41 @@ def main():
     args_line = "load: args seconds=1 jobs=2 loops=3 phases=fork\n"
     board_text = ("\nload: linux-kernel 6.18.60-v8-16k+\n" + args_line +
                   "load: begin fork\nload: end fork status=0\n")
+    extent = 6 * 1024 * 1024
+    raw_digest = hashlib.sha256(bytes(extent)).hexdigest()
+    disk_digest = "a" * 64
+    backup_digest = "b" * 64
+    receipt = (f"usb-root: disk prefix sha256={disk_digest} "
+               f"pristine-fixture-sha256={raw_digest}\n")
+    verified = f"usb-root: full-device backup matches sha256={backup_digest}\n"
     with tempfile.TemporaryDirectory() as tmp:
         transcript = Path(tmp) / "linux.log"
         timing = Path(tmp) / "timing.log"
-        transcript.write_text(board_text, encoding="ascii")
+        transcript.write_text(receipt + verified + board_text, encoding="ascii")
         timing.write_text("10.25 load: begin fork\r\n12.75 load: end fork status=0\r\n", encoding="ascii")
         imported = argparse.Namespace(linux_transcript=transcript, linux_timing_log=timing,
-                                      seconds=1, jobs=2, loops=3, phases=["fork"])
+                                      seconds=1, jobs=2, loops=3, phases=["fork"], platform="rpi5")
         board = run_kernel_load.import_reference(imported)
         if board["fork"]["host_seconds"] != 2.5:
             sys.exit("FAIL run-kernel-load-controls: lost Linux host timing")
         actual = board_text.encode("ascii")
-        if run_kernel_load.matched_reference(imported, board, actual) is not board:
+        if run_kernel_load.matched_reference(imported, board, actual, raw_digest) is not board:
             sys.exit("FAIL run-kernel-load-controls: rejected a matched Takibi capture")
+        for digest, problem in ((None, "unavailable"), (disk_digest, "differs")):
+            result = run_kernel_load.matched_reference(imported, board, actual, digest)
+            if not isinstance(result, str) or problem not in result:
+                sys.exit("FAIL run-kernel-load-controls: paired an unknown or different fixture")
+        for preflight in ("", receipt, verified + receipt, receipt * 2 + verified):
+            transcript.write_text(preflight + board_text, encoding="ascii")
+            result = run_kernel_load.import_reference(imported)
+            if not isinstance(result, str) or "verified usb-root" not in result:
+                sys.exit("FAIL run-kernel-load-controls: accepted missing or ambiguous fixture evidence")
+        transcript.write_text(board_text, encoding="ascii")
+        imported.platform = "qemu"
+        if not isinstance(run_kernel_load.import_reference(imported), dict):
+            sys.exit("FAIL run-kernel-load-controls: QEMU import required board evidence")
+        imported.platform = "rpi5"
+        transcript.write_text(receipt + verified + board_text, encoding="ascii")
         for captured in ("", board_text.replace(args_line, ""),
                          board_text.replace("jobs=2", "jobs=9"),
                          board_text.replace("begin fork", "begin pipe")):
@@ -136,6 +160,28 @@ def main():
         shutil.copyfile(shell, boot / "kernel.elf")
         (boot / "source").write_text(f"{shell}\n", encoding="utf-8")
         shell.write_bytes(b"rebuilt shell ELF")
+        elf = boot / "fixture.elf"
+        header = bytearray(64)
+        header[:7] = b"\x7fELF\x02\x01\x01"
+        header[18:20] = (183).to_bytes(2, "little")
+        chunks = extent // (lz4_image.BLOCK_SIZE * lz4_image.CHUNK_BLOCKS)
+        container = (struct.pack("<4sIII", b"TKZ1", lz4_image.BLOCK_SIZE,
+                                 lz4_image.CHUNK_BLOCKS, chunks) + bytes(12 * chunks))
+        elf.write_bytes(header + container)
+        symbol = f"1: 0000000000001000 {len(container)} OBJECT GLOBAL DEFAULT 2 usb_provision_container"
+        section = f"[ 2] .rodata PROGBITS 00001000 000040 {len(container):x} 00 A 0 0 8"
+        with patch.object(run_kernel_load.subprocess, "check_output",
+                          side_effect=[symbol, section]):
+            if run_kernel_load.rpi5_fixture_digest(elf) != raw_digest:
+                sys.exit("FAIL run-kernel-load-controls: wrong decoded embedded fixture")
+        for readelf in ([""], [symbol, section.replace("PROGBITS", "NOBITS")]):
+            with patch.object(run_kernel_load.subprocess, "check_output", side_effect=readelf):
+                try:
+                    run_kernel_load.rpi5_fixture_digest(elf)
+                except ValueError:
+                    pass
+                else:
+                    sys.exit("FAIL run-kernel-load-controls: accepted missing embedded fixture")
         with patch.object(run_kernel_load, "REPO_ROOT", tmp):
             identity = kernel_elf_identity(boot)
     digest = hashlib.sha256(b"shell ELF").hexdigest()
@@ -165,8 +211,8 @@ def main():
                 build.call_args.args[0][2] != fixture):
             sys.exit("FAIL run-kernel-load-controls: mismatched Linux guest arguments")
     with patch.object(run_kernel_load, "shell_vcpus", return_value=4):
-        qemu_report = report_lines("guest", args, takibi, [], None, identity, "abcdef1")
-    if "smp=4 " not in qemu_report[0]:
+        qemu_report = report_lines("guest", args, takibi, [], None, identity, "abcdef1", raw_digest)
+    if "smp=4 " not in qemu_report[0] or f"guest launch fixture sha256={raw_digest}" not in qemu_report:
         sys.exit("FAIL run-kernel-load-controls: missing QEMU guest CPU count")
     args.platform = "rpi5"
     text_report = "\n".join(report_lines("board", args, takibi, [], board, identity, "abcdef1"))

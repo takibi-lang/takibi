@@ -143,6 +143,13 @@ KERNEL_SHELL_LOAD_TIMING=/path/to/linux-timing.log \
 python3 scripts/run_kernel_shell_console.py "$(scripts/rpi5_uart_dev.sh)" 115200
 ```
 
+Keep the USB preflight and workload in the same Linux transcript. The
+reporter checks the pristine fixture SHA-256 from the verified preflight
+against the decoded image embedded in the saved Takibi launch ELF. Use
+the exact shell fixture when preparing the RAM init archive so these
+hashes agree. The check uses only host artifacts and the existing UART
+log, with no additional reads on the board.
+
 The Linux transcript names its release before the workload begins.
 Pass the transcript as `LOAD_LINUX_TRANSCRIPT` and its host timing log
 as `LOAD_LINUX_TIMING_LOG` to `make hwcheck-load-rpi5`. The timing log

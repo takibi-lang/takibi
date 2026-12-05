@@ -21,11 +21,11 @@ ROOT = Path(__file__).resolve().parent.parent
 BOOT_STORAGE = 'address_space_backing_root0'
 
 
-def symbol_records(text):
+def symbol_records(text, names=(*WORDS, BOOT_STORAGE)):
     records = []
     for line in text.splitlines():
         fields = line.split()
-        if len(fields) == 8 and fields[0].endswith(':') and fields[-1] in (*WORDS, BOOT_STORAGE):
+        if len(fields) == 8 and fields[0].endswith(':') and fields[-1] in names:
             records.append(dict(name=fields[7], address=int(fields[1], 16),
                                 size=int(fields[2]), kind=fields[3],
                                 binding=fields[4], visibility=fields[5], section=fields[6]))
