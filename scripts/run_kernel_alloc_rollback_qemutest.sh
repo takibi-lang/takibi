@@ -36,6 +36,25 @@
 # fixtures.
 set -euo pipefail
 
+check_mmap_noslot_verdict() {
+    # The interactive shell's own output can end in CRLF.
+    if grep -qxE 'mmap-noslot-retry-ok'$'\r''?' "$1"; then
+        return 0
+    fi
+    echo "FAIL kernel/qemu alloc-rollback: mmap refusal and same-address retry not observed" >&2
+    return 1
+}
+
+# Retained host transcripts exercise the same verdict without starting QEMU.
+if [ "${1:-}" = --check-mmap-verdict ]; then
+    if [ "$#" -ne 2 ]; then
+        echo "usage: $0 --check-mmap-verdict UART_LOG" >&2
+        exit 2
+    fi
+    check_mmap_noslot_verdict "$2" || exit 1
+    exit 0
+fi
+
 # `set -e` aborts with no context, and a lane's setup prints nothing on
 # success -- a CI failure once reported exit 74 and not one line saying
 # which command produced it. Name the line, the command and the status.
@@ -361,11 +380,7 @@ if [ "$ALLOC_ROLLBACK_POINT" = cow-read ]; then
         exit 1
     fi
 elif [ "$ALLOC_ROLLBACK_POINT" = mmap-noslot ]; then
-    # The interactive shell's own output can end in CRLF.
-    if ! grep -qxE 'mmap-noslot-retry-ok'$'\r''?' "$UART_LOG"; then
-        echo "FAIL kernel/qemu alloc-rollback: mmap refusal and same-address retry not observed" >&2
-        exit 1
-    fi
+    check_mmap_noslot_verdict "$UART_LOG" || exit 1
 elif ! grep -q '^resource exhausted: physical page allocator capacity=[0-9][0-9]*' "$UART_LOG"; then
     echo "FAIL kernel/qemu alloc-rollback: the kernel never reported the injected exhaustion" >&2
     echo "artifacts: $ARTIFACT_POINT_DIR" >&2

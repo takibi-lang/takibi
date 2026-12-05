@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic controls for the shared live/offline QEMU DDB predicates.
+"""Deterministic controls for QEMU DDB and mmap rollback capture predicates.
 
 Reduced real captures keep the two BREAK sources' evidence independent of
 what the validator happens to ask. No QEMU, port, board or lease is opened.
@@ -53,7 +53,32 @@ def run(text, metadata, hold, expected=None, *, external=False, absent=None):
         raise SystemExit(f"FAIL ddb-qemu capture negative {expected}: status={status}, {output.getvalue()}")
 
 
+def mmap_rollback_uart():
+    runner = ROOT / "scripts/run_kernel_alloc_rollback_qemutest.sh"
+    marker = b"mmap-noslot-retry-ok"
+    prefix = b"boot done\n"
+    failure = b"mmap refusal and same-address retry not observed"
+    with tempfile.TemporaryDirectory() as temporary:
+        log = Path(temporary) / "uart.txt"
+        for name, line, accepted in (
+                ("LF", marker + b"\n", True),
+                ("CRLF", marker + b"\r\n", True),
+                ("ash echo", b" # echo " + marker + b"\r\n", False),
+                ("missing", b" # unrelated shell output\n", False),
+                ("suffix", marker + b"-extra\r\n", False)):
+            CASES.note()
+            log.write_bytes(prefix + line)
+            result = subprocess.run(["bash", str(runner), "--check-mmap-verdict", str(log)],
+                                    capture_output=True, timeout=5)
+            if accepted:
+                if result.returncode != 0:
+                    raise SystemExit(f"FAIL mmap rollback UART {name}: {result}")
+            elif result.returncode != 1 or failure not in result.stderr:
+                raise SystemExit(f"FAIL mmap rollback UART {name}: {result}")
+
+
 def main():
+    mmap_rollback_uart()
     for source in ("uart", "software"):
         text = (FIXTURES / f"ddb_qemu_{source}.txt").read_text(encoding="ascii")
         metadata = json.loads((FIXTURES / f"ddb_qemu_{source}.json").read_text(encoding="ascii"))
@@ -139,7 +164,7 @@ def main():
         # Several independent missing fields must be reported in one invocation.
         run(text.replace("ddb: world-stop complete", "missing stop").replace("ddb: console tx=queued", "missing queue"),
             metadata, hold, ["world stop acknowledgement", "console queued after continue"], external=True)
-    report_pass("ddb-qemu capture controls", "live/offline predicates accept both BREAK sources and LF/CRLF; missing requirements, wrong addresses, masks, roots, transport evidence and ordering are refused with their own diagnoses", cases=CASES.ran)
+    report_pass("ddb-qemu capture controls", "live/offline predicates accept both BREAK sources and standalone mmap rollback LF/CRLF; missing requirements, wrong addresses, masks, roots, transport evidence and ordering are refused with their own diagnoses", cases=CASES.ran)
     return 0
 
 
