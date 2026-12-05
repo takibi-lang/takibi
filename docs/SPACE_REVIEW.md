@@ -1186,3 +1186,16 @@ initialized data, BSS, and the first usable RAM address are unchanged on
 QEMU and RPi5. The acquire and release of the existing preemption region
 and run lock stay in their original order. The linear claim makes the
 diagnostic clear mandatory without adding another region or mask operation.
+
+### Static kernel stack names
+
+Compared with the normal links at 1014e5c2, naming all twelve static stack
+runs adds 484 bytes of linked text on QEMU and 492 bytes on RPi5. Initialized
+data, BSS and usable RAM starts are unchanged on both targets. The linked
+reporter still has a 32-byte frame. Its static classifier is inlined, and the
+dynamic miss reaches the existing 560-byte fallback after classification for
+an immediate combined frame of 592 bytes. The earlier combined classifier and
+fallback candidate allocated its 560-byte frame even on static non-boot hits
+and was discarded. The comparison covers normal linked code. The debug build
+has different inlining settings. Timing and physical stack availability were
+not measured.

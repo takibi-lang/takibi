@@ -2,12 +2,11 @@
   "date": "2026-12-05",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "e9b36bb38aefaf662222a400e42895ec3f1e92e44b73f7577eef3bf89c4bf179",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 59d66ef1: this branch's review, rebound to the merged sources (upstream's record was 2026-12-05 incremental/reuse). Compare normal QEMU and RPi5 links and the idle-start diagnostic claim call frames against 916b5f9a.",
+  "source_sha256": "68f7d0388929d032a1935f65e8329047015b484c731e6529139fa652768c6065",
+  "workload": "Compare normal QEMU and RPi5 overflow-reporter links against 1014e5c2.",
   "evidence": [
-    "docs/SPACE_REVIEW.md",
-    "kernel/MEMORY_MAP.md"
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text, initialized data, BSS, and usable RAM starts are unchanged. The idle frame stays 96 B. The two added direct claim helper calls use 16 B each, for separate 112 B immediate call paths; the unchanged reserved-start call uses 240 B including its caller. Timing was not measured.",
-  "next_trigger": "Measure again if the claim record layout, idle reservation call path, or linked image reservation changes."
+  "assessment": "Linked text grows by 484 B on QEMU and 492 B on RPi5. Data, BSS and usable RAM starts are unchanged. The static report uses the existing 32 B caller frame, and the immediate dynamic fallback path remains 592 B. Debug link, timing and physical stack availability were not measured.",
+  "next_trigger": "Recheck the linked frames if stack naming or the compiler inlining policy changes, and measure again if stack reservations change."
 }

@@ -8952,7 +8952,22 @@ fn kernel_stack_overflow_fail_stop(sp: usize) !{unsafe} {
     kernel_boot_log("kernel stack: OVERFLOW at exception entry (issue #377) sp=");
     uart_put_udec(sp);
     kernel_boot_log(" ");
-    kernel_boot_log(kernel_stack_owner_name(sp));
+    let name: *u8 = match kernel_stack_owner_name(sp) {
+        StaticStackName::Boot => { "below the boot stack" as *u8 }
+        StaticStackName::Secondary1 => { "below the CPU 1 secondary-core stack" as *u8 }
+        StaticStackName::Secondary2 => { "below the CPU 2 secondary-core stack" as *u8 }
+        StaticStackName::Secondary3 => { "below the CPU 3 secondary-core stack" as *u8 }
+        StaticStackName::Overflow0 => { "below the overflow stack itself" as *u8 }
+        StaticStackName::Irq0 => { "below the IRQ stack" as *u8 }
+        StaticStackName::Overflow1 => { "below the CPU 1 overflow stack" as *u8 }
+        StaticStackName::Irq1 => { "below the CPU 1 IRQ stack" as *u8 }
+        StaticStackName::Overflow2 => { "below the CPU 2 overflow stack" as *u8 }
+        StaticStackName::Irq2 => { "below the CPU 2 IRQ stack" as *u8 }
+        StaticStackName::Overflow3 => { "below the CPU 3 overflow stack" as *u8 }
+        StaticStackName::Irq3 => { "below the CPU 3 IRQ stack" as *u8 }
+        StaticStackName::Other => { kernel_dynamic_stack_owner_name(sp) }
+    };
+    kernel_boot_log(name);
     kernel_boot_log("\n");
     while (true) { }
 }
@@ -8960,19 +8975,62 @@ fn kernel_stack_overflow_fail_stop(sp: usize) !{unsafe} {
 // Which stack an address that failed the entry check fell out of. Named
 // rather than numbered wherever it is not a process slot, because "boot"
 // and "slot 3" answer different questions about what to look at next.
-private fn kernel_stack_owner_name(sp: usize) -> *u8 {
+must_use variant StaticStackName {
+    Boot;
+    Secondary1;
+    Secondary2;
+    Secondary3;
+    Overflow0;
+    Irq0;
+    Overflow1;
+    Irq1;
+    Overflow2;
+    Irq2;
+    Overflow3;
+    Irq3;
+    Other;
+}
+
+private inline fn kernel_stack_owner_name(sp: usize) -> StaticStackName {
     if (sp >= boot_stack_run_bottom && sp < boot_stack_top) {
-        return "below the boot stack" as *u8;
+        return StaticStackName::Boot;
     }
-    if (sp >= secondary_stack_run_bottom && sp < secondary_stack_top) {
-        return "below the secondary-core stack" as *u8;
+    // The linkers place the secondary boot/idle runs first, then one
+    // overflow/IRQ pair per CPU. Classify the saved address, independently
+    // of the CPU running this report. Do not include the preempt word.
+    if (sp >= secondary_stack_run_bottom && sp < overflow_stack_run_bottom) {
+        let offset: usize = sp - secondary_stack_run_bottom;
+        if (offset % KERNEL_STACK_RUN_BYTES <
+                KERNEL_STACK_RUN_BYTES - KERNEL_STACK_TOP_RESERVE) {
+            match offset / KERNEL_STACK_RUN_BYTES {
+                0 => { return StaticStackName::Secondary1; }
+                1 => { return StaticStackName::Secondary2; }
+                2 => { return StaticStackName::Secondary3; }
+                _ => {}
+            }
+        }
     }
-    if (sp >= overflow_stack_run_bottom && sp < overflow_stack_top) {
-        return "below the overflow stack itself" as *u8;
+    if (sp >= overflow_stack_run_bottom && sp < percpu_stack_end) {
+        let offset: usize = sp - overflow_stack_run_bottom;
+        if (offset % KERNEL_STACK_RUN_BYTES <
+                KERNEL_STACK_RUN_BYTES - KERNEL_STACK_TOP_RESERVE) {
+            match offset / KERNEL_STACK_RUN_BYTES {
+                0 => { return StaticStackName::Overflow0; }
+                1 => { return StaticStackName::Irq0; }
+                2 => { return StaticStackName::Overflow1; }
+                3 => { return StaticStackName::Irq1; }
+                4 => { return StaticStackName::Overflow2; }
+                5 => { return StaticStackName::Irq2; }
+                6 => { return StaticStackName::Overflow3; }
+                7 => { return StaticStackName::Irq3; }
+                _ => {}
+            }
+        }
     }
-    if (sp >= irq_stack_run_bottom && sp < irq_stack_top) {
-        return "below the IRQ stack" as *u8;
-    }
+    return StaticStackName::Other;
+}
+
+private fn kernel_dynamic_stack_owner_name(sp: usize) -> *u8 {
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     while (walking) {
