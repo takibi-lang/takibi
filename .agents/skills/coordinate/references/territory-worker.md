@@ -80,6 +80,10 @@ Keep private Japanese audit copies outside the checkout, including its Git
 metadata, in a coordinator-assigned `~/.takibi-sessions/evidence/` directory.
 The main checkout's ASCII scan also traverses its actual `.git` directory;
 a worker's `.git` file does not expose that difference during worker checks.
+Commit repository-appropriate handoff artifacts on the assigned branch.
+Keep comment drafts, measurements, and logs that belong outside Git in the
+coordinator-assigned shared evidence directory. Give their paths in the
+report so the coordinator or maintainer can retrieve them after your run.
 Preserve artifact hashes and manifests when relocating evidence; do not
 weaken the scan or rewrite a private audit to make its archive pass.
 Head your section with the issue number,

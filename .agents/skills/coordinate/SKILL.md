@@ -39,6 +39,10 @@ the work recorded in a handoff. Start queue work only when requested.
    Reuse an existing dedicated audit for the same worktree only after its
    previous writer has stopped. Keep any predecessor audit paths in the
    handoff so the next worker can read the earlier evidence.
+   Ask workers to commit repository-appropriate handoff artifacts or keep
+   them in an assigned shared evidence directory under `~/.takibi-sessions/`,
+   and to give their paths in the report. Keep private evidence outside
+   the checkout and preserve artifact hashes and manifests.
 3. Read [the runtime adapter](references/runtime.md) for the current agent.
    Start a worker in its own worktree and require it to read
    [the shared worker contract](references/territory-worker.md) completely.
