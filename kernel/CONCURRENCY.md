@@ -76,14 +76,16 @@ reachability rule that keeps blocking out of interrupt handlers, and keeps
 the `CpuHere` inside the region: no function outside the mint file returns
 one, and none returns one from a region. The region is the lexical form of
 the linear `PreemptOff` token that lifecycle spans hold, described below
-(#1323). The region raises this CPU's preempt
-count on entry and lowers it on every exit, the compiler placing the
-exits (stage 2, 2026-10-25); the count is reached through TPIDR_EL1, so a
-place with no `CpuHere` can read it. Every blocking leaf (the interrupt
-wait and the slot-pool acquires) checks at run time that the count is
-zero, the runtime witness of the static region rule. Until the flip nothing
-consults the count to decide a switch: the mint's own `static_assert`
-carries that dependency.
+(#1323). The region raises the current kernel stack's preempt count on
+entry and lowers it at every compiler-generated exit. The count can be
+read using the stack pointer without a `CpuHere`. The blocking leaves
+check that the count is zero when preemption assertions are enabled. General EL1
+preemption remains disabled with `KERNEL_PREEMPTIBLE` at 0. The opt-in
+test window admits either the selected process at the test spin's PC
+or, in its real-syscall mode, the selected process inside its syscalls.
+For either mode, the IRQ-return consult reads the interrupted stack's
+count and refuses to switch if it is nonzero or the priority-mask shadow
+records that interrupts were masked.
 
 An ordinary task start passes the caller's `CpuHere` into
 `scheduled_process_start_on`. A child exit obtains that authority from
@@ -186,19 +188,17 @@ change what it is about.
 
 ## Exec argument handoff
 
-A child's exec reserves its argv page before committing to ChildExec, and
-the linear PageOwner travels in execve's own result to the exec's tail, which
-the dispatcher runs on the same CPU without returning to assembly (#1080).
-Nothing is shared: there is no slot, lock or per-CPU store, and the compiler
-checks that the page is consumed exactly once on every path.
+A child's exec allocates its argv page before returning `ChildExec`.
+The result moves its linear `PageOwner` and the dispatcher passes it to
+the exec tail on the Takibi side, using the syscall's entry frame (#1080).
+The tail obtains the running-process authority for prepare and passes the
+page by ownership. Prepare uses it to stage the arguments and frees it
+before returning its result. The page belongs to the task through this
+handoff and needs no CPU pin or non-preemption assertion for its lifetime.
 
-Reserve and prepare are one non-preemptible EL1 action. Prepare takes the
-page before returning to EL0, so the process cannot migrate while the page
-remains in the slot. KERNEL_PREEMPTIBLE == 0 is asserted for this contract.
-The syscall's ext2 reader registration is a local of the dispatch, so it stays
-with the task. The syscall scratch buffers are no longer per-core: they are
-`SyscallSlot` pool slots held only around a handler's bounded section (#638).
-Enabling kernel preemption requires revisiting the remaining contract.
+The syscall's ext2 reader registration stays with the dispatch continuation
+and is released after prepare. Handler scratch uses borrowed `SyscallSlot`
+pool slots held around their bounded sections (#638).
 
 ## Clone publication
 
