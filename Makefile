@@ -811,11 +811,24 @@ $(LINUX_USER_DIR)/block_cache/block_cache_exe.o: LINUX_USER_EXTRA_SRCS := kernel
 # virtio backend, the workload profile); host_stubs.S for the two assembly
 # helpers of cpu_stop_extern.tkb.
 EXT2_HOST_DIR := $(LINUX_USER_DIR)/ext2_host
-$(EXT2_HOST_DIR)/ext2_host_exe.o: kernel/drivers/block/device_lock.tkb kernel/fs/ext2/ext2.tkb kernel/fs/ext2/ext2_syscall.tkb kernel/fs/ext2/mutation_lock.tkb kernel/drivers/block/memory.tkb kernel/drivers/block/block_slot.tkb kernel/drivers/block/block_cache.tkb kernel/lib/execution_model.tkb kernel/lib/task_mutex.tkb kernel/lib/spinlock.tkb kernel/lib/atomic_word.tkb kernel/lib/byte_slice.tkb kernel/kernel/cpu_authority.tkb kernel/kernel/test_driver_phase.tkb kernel/arch/arm64/kernel/cpu_stop_extern.tkb $(EXT2_HOST_DIR)/host_support.tkb $(EXT2_HOST_DIR)/ram_disk.tkb $(LINUX_USER_DIR)/common/byte_slice_split.tkb
-$(EXT2_HOST_DIR)/ext2_host_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/execution_model.tkb $(EXT2_HOST_DIR)/host_support.tkb $(EXT2_HOST_DIR)/ram_disk.tkb
+EXT2_HOST_OBJECT := $(EXT2_HOST_DIR)/ext2_host_exe.o
+EXT2_HOST_CALLGRAPH := _build/ext2-host.facts/callgraph.tsv
+EXT2_HOST_EXTRA_SRCS := kernel/lib/execution_model.tkb $(EXT2_HOST_DIR)/host_support.tkb $(EXT2_HOST_DIR)/ram_disk.tkb
+EXT2_HOST_PREREQS := kernel/drivers/block/device_lock.tkb kernel/fs/ext2/ext2.tkb kernel/fs/ext2/ext2_syscall.tkb kernel/fs/ext2/mutation_lock.tkb kernel/drivers/block/memory.tkb kernel/drivers/block/block_slot.tkb kernel/drivers/block/block_cache.tkb kernel/lib/task_mutex.tkb kernel/lib/spinlock.tkb kernel/lib/atomic_word.tkb kernel/lib/byte_slice.tkb kernel/kernel/cpu_authority.tkb kernel/kernel/test_driver_phase.tkb kernel/arch/arm64/kernel/cpu_stop_extern.tkb $(LINUX_USER_DIR)/common/byte_slice_split.tkb
+# The host object and its signature evidence are one build. A missing
+# callgraph rebuilds just this host object, including during an upgrade
+# from a checkout that built it before signature evidence was enabled.
+$(EXT2_HOST_OBJECT) $(EXT2_HOST_CALLGRAPH) &: $(EXT2_HOST_DIR)/ext2_host.tkb $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(COMMON_LINUX_PRINT_BASE) $(TAKIBI) $(EXT2_HOST_EXTRA_SRCS) $(EXT2_HOST_PREREQS) | $(LINUX_USER_BUILD_DIR)
+	@set -eu; tmp=$$(mktemp -d "_build/ext2-host.XXXXXX"); \
+		trap 'rm -rf -- "$$tmp"' EXIT; \
+		$(NICE_HEAVY) $(TAKIBI) $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(EXT2_HOST_EXTRA_SRCS) $< \
+			-o "$$tmp/ext2_host.o" --facts "$$tmp/facts" $(LINUX_UNUSED_CHECK) --check-unused-file $<; \
+		mkdir -p "$(dir $(EXT2_HOST_CALLGRAPH))"; \
+		mv "$$tmp/ext2_host.o" "$(EXT2_HOST_OBJECT)"; \
+		mv "$$tmp/facts/callgraph.tsv" "$(EXT2_HOST_CALLGRAPH)"
 $(LINUX_USER_BUILD_DIR)/ext2_host_stubs.o: $(EXT2_HOST_DIR)/host_stubs.S | $(LINUX_USER_BUILD_DIR)
 	$(LLVM_MC) --triple=$(LINUX_AMD64_TARGET) --filetype=obj $< -o $@
-$(EXT2_HOST_DIR)/ext2_host.exe: $(LINUX_USER_BUILD_DIR)/ext2_host_stubs.o
+$(EXT2_HOST_DIR)/ext2_host.exe: $(LINUX_USER_BUILD_DIR)/ext2_host_stubs.o | $(EXT2_HOST_CALLGRAPH)
 
 # GitHub issue #445: the kernel's own spinlock, compiled and run natively.
 # The same source the kernel links, not a copy -- see the freelist/slotmap
@@ -3076,10 +3089,16 @@ AWAIT_TIMING_DIR := $(CURDIR)/_build/await-timing
 # `build` also builds the test executable (dune's default alias), so the
 # test lane only runs it. The lanes keep their prerequisites, so a lane run
 # alone still builds what it needs.
+# Read compiler facts only after the native and both normal kernel builds.
+EXT2_HOST_SIGNATURE_CHECK = python3 scripts/buildcheck_ext2_host_signatures.py \
+	$(EXT2_HOST_CALLGRAPH) $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv \
+	$(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
+
 .PHONY: allcheck-prebuild _allcheck-prebuild-kernel
 allcheck-prebuild: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _allcheck-prebuild-kernel
 	@$(LINUX_BUILD_LOCK_RUN) $(MAKE) _linuxbuild
+	@$(EXT2_HOST_SIGNATURE_CHECK)
 
 _allcheck-prebuild-kernel: _kernelbuild-images
 	python3 scripts/check_trust_ledger.py --check-raw-sites $(KERNEL_DIR)/build
@@ -3253,6 +3272,7 @@ allbuild:
 	@status=0; $(MAKE) langcheck slowcheck test linuxbuild kernelbuild \
 		|| status=$$?; \
 	if [ $$status -eq 0 ]; then \
+		$(EXT2_HOST_SIGNATURE_CHECK) || exit $$?; \
 		echo "PASS allbuild: langcheck + slowcheck + compiler unit + linux_user + kernel (RPi5+QEMU), all build-only"; \
 	else \
 		echo "FAIL allbuild: one or more lanes failed to build (see the lane output above)" >&2; \
@@ -3305,6 +3325,7 @@ clean:
 	find kernel/build -type d -name '*.facts' -prune -exec rm -rf {} + 2>/dev/null || true
 	rm -f kernel/arch/arm64/kernel/exception_context_offsets.inc
 	rm -rf $(LINUX_USER_BUILD_DIR)
+	rm -f $(EXT2_HOST_CALLGRAPH)
 	find $(LINUX_USER_DIR) -type f \( -name '*.o' -o -name '*.exe' \) -delete 2>/dev/null || true
 
 # Test-only transport overlay: production token transitions remain unchanged.
