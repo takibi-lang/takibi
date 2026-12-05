@@ -1096,3 +1096,15 @@ into that writer. Individual frame sizes do not describe the worst
 linked call chain. The permit itself is erased. The same normal QEMU
 integration passed 76 views, the ext2 postcheck and four shell PTY
 checks. No operation latency is inferred from this run.
+
+### BusyBox fixture package refresh
+
+Replacing both Alpine BusyBox r31 packages with r32 leaves the extracted
+static executable at 1,116,408 bytes and the dynamic extras executable at
+132,840 bytes. Both ext2 fixtures retain their 6,291,456-byte raw size.
+Each LZ4 container grows from 3,333,835 to 3,333,869 bytes. The normal
+QEMU link is byte-identical. The normal RPi5 link adds 32 bytes to the
+`llvm-size` text category, which includes the compressed fixture in read-only
+data. Initialized data and BSS are unchanged on both targets. Usable RAM
+still begins at `0x40238000` on QEMU and `0x7e8000` on RPi5, and the
+linked memory-map check passes.
