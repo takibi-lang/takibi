@@ -494,9 +494,8 @@ private fn virtio_net_rx_acquire_locked(guard: borrow BlockDeviceGuard[&block_de
         VirtioPktHeld::Unconfirmed(p) => { virtio_pkt_lost(VirtioPktHeld::Unconfirmed(p)); return NetRxAcquire::None(r); }
         VirtioPktHeld::Kept(p) => { virtio_pkt_lost(VirtioPktHeld::Kept(p)); return NetRxAcquire::None(r); }
     };
-    let mut posted = held_posted;
-    virtio_pkt_note_rx_used(posted, ring.idx, r.rx_used_seen);
-    match VirtioPkt_virtio_pkt_received(posted) {
+    let posted = held_posted;
+    match VirtioPkt_virtio_pkt_received(posted, ring.idx as u16, r.rx_used_seen as u16) {
         VirtioPkt_virtio_pkt_received_Outcome::PktEmpty => {
             virtio_pkt_park(pool_slot, VirtioPktHeld::RxPosted(posted));
             kernel_invariant_stop();

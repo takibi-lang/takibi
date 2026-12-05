@@ -2,12 +2,12 @@
   "date": "2026-12-05",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "bc37d3e840fb4ee3173bcff94f7be8061e81a06b87e69bdc30656097e9bf4612",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto cecd769b: this branch's review, rebound to the merged sources (upstream's record was 2026-12-05 incremental/reuse). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto dd3464bc: this branch's review, rebound to the merged sources (upstream's record was 2026-12-05 incremental/reuse). Compare the normal QEMU and RPi5 links, Virtio TX packet owner and slot packing, and linked frames against 522b7d20.",
+  "source_sha256": "526347f810a0f07ef336be39b26fabf9b677d3548a5d2d7759e2da132b1570d5",
+  "workload": "Compare normal QEMU and RPi5 links, Virtio RX packet and slot packing, and linked frames against 7e67cd327.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "The QEMU packet slot array shrinks by 80 bytes, the TX finish frame by 16 bytes, and linked text by 200 bytes. Linked BSS, initialized data and usable RAM start do not change. The RPi5 link and its RP1 DMA arena remain byte-identical.",
+  "assessment": "The QEMU packet slot array shrinks by 80 bytes, the RX acquire frame by 48 bytes, and the llvm-size text total by 296 bytes. Linked BSS, initialized data, and usable RAM start do not change. The RPi5 link and its RP1 DMA arena remain byte-identical.",
   "next_trigger": "Remeasure if another packet owner field becomes an action value or the linked image reservation changes."
 }

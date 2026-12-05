@@ -10,8 +10,9 @@
 //   - virtio_pkt_received: a snapshot of the RX used ring
 //     (kernel/drivers/virtio_used.tkb) showed its idx past the driver's
 //     shadow, and virtio_net.tkb took the entry's id from that snapshot as
-//     the descriptor this buffer was posted to (virtio_pkt_note_rx_used),
-//     so the device has written it (virtio 1.x, 2.7.8);
+//     the descriptor this buffer was posted to. The same caller passes both
+//     indices to the observation, which compares them before issuing the
+//     witness that the device has written the buffer (virtio 1.x, 2.7.8);
 //   - virtio_pkt_sent: a snapshot of the TX used ring showed its idx past
 //     the driver's shadow (virtio_net_tx_used_pending() false) with this
 //     one buffer posted, so the device has read it;
@@ -45,10 +46,7 @@ struct VirtioPacket {
 
 protocol VirtioPkt[inst: usize] retains region(VirtioPacket)[b, VIRTIO_PKT_ONE] txrx {
     state Free access write;
-    // GitHub issue #1159: whether virtio_net.tkb's used-ring read named
-    // this buffer's descriptor, carried by the owner (#1395's state data)
-    // from the read to the observation that consumes it.
-    state RxPosted[req] device { seen: u8 = 0; }
+    state RxPosted[req] device;
     // GitHub issue #1416: a Kept buffer's frame length, carried by its Filled
     // owner (state data) from the keeping completion to the claim.
     state Filled access write { kept_len: u16 = 0; }
@@ -56,7 +54,8 @@ protocol VirtioPkt[inst: usize] retains region(VirtioPacket)[b, VIRTIO_PKT_ONE] 
     state Unconfirmed[req] device;
     init Free;
     transition virtio_pkt_post_rx(Free) rx -> RxPosted[fresh req];
-    observe virtio_pkt_received(RxPosted[req]) -> PktReceived[req] completes | PktEmpty;
+    observe virtio_pkt_received(RxPosted[req], snapshot_index: u16, used_shadow: u16)
+        -> PktReceived[req] completes | PktEmpty;
     transition virtio_pkt_fill(RxPosted[req], PktReceived[req]) -> Filled;
     transition virtio_pkt_post_tx(Filled) tx -> TxPosted[fresh req];
     transition virtio_pkt_send(Free) tx -> TxPosted[fresh req];
@@ -75,9 +74,10 @@ private region let mut virtio_net_rx_used_ring: [VirtqUsedRing; 1] align(64);
 private region let mut virtio_net_tx_used_ring: [VirtqUsedRing; 1] align(64);
 
 fn virtio_pkt_post_rx(s: borrow VirtioPkt_RxPosted[b, o, 1, r]) {}
-fn virtio_pkt_received(s: borrow VirtioPkt_RxPosted[b, o, 1, r])
+fn virtio_pkt_received(s: borrow VirtioPkt_RxPosted[b, o, 1, r],
+                       snapshot_index: u16, used_shadow: u16)
         -> VirtioPkt_virtio_pkt_received_Raw {
-    if (VirtioPkt_RxPosted_seen(s) != 0) {
+    if (snapshot_index != used_shadow) {
         return VirtioPkt_virtio_pkt_received_Raw::PktReceived;
     }
     return VirtioPkt_virtio_pkt_received_Raw::PktEmpty;
@@ -143,16 +143,6 @@ fn net_rx_retained_bytes(held: borrow NetRxRetained[pb, po]) -> [const u8; 0..] 
 }
 
 fn virtio_pkt_recycle(s: borrow VirtioPkt_Filled[b, o, 1]) {}
-
-// virtio_net.tkb read, from a snapshot whose idx is `used`, the used RX
-// entry at its shadow `seen`, naming the descriptor of the buffer it is
-// about to take (see the header).
-fn virtio_pkt_note_rx_used(s: borrow mut VirtioPkt_RxPosted[b, o, 1, r],
-                           used: VirtioRingIndex, seen: VirtioRingIndex) {
-    let mut named: u8 = 0;
-    if (used != seen) { named = 1; }
-    VirtioPkt_RxPosted_set_seen(s, named);
-}
 
 // The bus address a posted buffer gives its descriptor, from the owner
 // itself (GitHub issue #1159: no global relays it).

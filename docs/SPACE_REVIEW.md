@@ -98,6 +98,24 @@ start (0x7e8000) unchanged. This comparison measures normal linked
 artifacts and compiler-reported frames. It adds no timed hardware
 or allocation workload observation.
 
+The Virtio RX completion observation receives the used-ring snapshot
+index and the capability shadow from the same guarded acquire. It
+compares them before issuing the existing completion witness. The
+guarded descriptor-to-packet lookup and the retained RX prefix are
+unchanged.
+
+Against 7e67cd327, the QEMU RX-posted owner shrinks from 24 to 16 bytes,
+including padding removed with the one-byte field. The packet slot
+shrinks from 120 to 112 bytes, removing another 80 bytes from the
+ten-slot array. Linked BSS and initialized data totals and the usable
+RAM start (0x40238000) are unchanged. The llvm-size text total shrinks
+by 296 bytes, comprising 256 bytes of .text and 40 bytes of .eh_frame.
+The RX acquire frame shrinks from 512 to 464 bytes with the same set of
+saved registers. Its instructions shrink from 640 to 616 bytes and the
+observation wrapper keeps its 16-byte frame and 28 bytes of instructions.
+The RPi5 ELF remains byte-identical, including its RP1 DMA arena and
+usable RAM start (0x7e8000). No timed hardware comparison was run.
+
 The FD layout reduction and durable RegionPool lifetime implementation have
 both payload and linked-image observations, in `REGION_POOL_GENERATIONS.md`.
 The QEMU endpoint sample and the existing FD/service and equal-object allocator
