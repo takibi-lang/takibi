@@ -1083,3 +1083,16 @@ readonly size grows 80 bytes, including the packed fixture. The EL0
 payload file grows 320 bytes, and each packed fixture grows 81 bytes.
 The raw fixtures remain 6 MiB. Writable sections, BSS, and the first
 usable RAM address stay unchanged on both targets.
+
+## Ordinary user-leaf installation permit
+
+Against `5d913bbd8`, the normal links increase the llvm-size text total
+by 60 bytes on QEMU and 28 bytes on RPi5. Data, BSS and the usable RAM
+starts (QEMU 0x40238000 and RPi5 0x7e8000) are unchanged. In the object
+frame records on both targets, the ordinary map entry grows from 128
+to 144 bytes, the retained map entry remains 96 bytes, and the private
+writer remains 192 bytes. The old out-of-line MMU updater is now inlined
+into that writer. Individual frame sizes do not describe the worst
+linked call chain. The permit itself is erased. The same normal QEMU
+integration passed 76 views, the ext2 postcheck and four shell PTY
+checks. No operation latency is inferred from this run.

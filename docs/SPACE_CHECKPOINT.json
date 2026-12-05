@@ -1,12 +1,13 @@
 {
-  "date": "2026-12-04",
+  "date": "2026-12-05",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "3d391fd77316cb8397a800960a31975b7902ce51873209c80175b6adfc979245",
-  "workload": "Compare relative ext2 mutation-parent descriptor lookup and EL0 errno fixtures in both normal links against ac13da1db.",
+  "source_sha256": "6e52b660acc7bd6d12e1e6b17da0d15667790a238cef58d7458abb5b2f25c5fc",
+  "workload": "Compare both normal links and compiler maps for the ordinary user-leaf permit against 5d913bbd8; run the same kernelcheck-qemu-main workload.",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/SPACE_REVIEW.md",
+    "docs/PAGE_PUBLICATION.md"
   ],
-  "assessment": "The parent adapter adds four code bytes and retains its 176-byte frame on both targets. QEMU linked sections remain the same; RPi5 readonly size grows 80 bytes. The payload file grows 320 bytes, the packed fixtures grow 81 bytes, and raw fixture capacity, writable sections and usable RAM starts are unchanged.",
-  "next_trigger": "Remeasure when the relative-path FD lookup, ext2 parent frame, linked RAM reservation, or completed milestone changes."
+  "assessment": "Linked text grows by 60 bytes on QEMU and 28 on RPi5; data, BSS and usable RAM starts are unchanged. The emitted ordinary mapping frame grows by 16 bytes, the writer and retained frames stay fixed, and the permit occupies no storage.",
+  "next_trigger": "Remeasure if the permit or root argument representation, mapping path, or kernel image reservation changes."
 }
