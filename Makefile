@@ -1348,10 +1348,12 @@ define fetch_pinned
 	mv $@.$(MAKE_PID).tmp $@
 endef
 
-# Hosted QEMU jobs fetch these before the toolchain setup so a retired pin
-# fails early. The later rootfs builds reuse the same verified APKs.
-.PHONY: kernel-fixture-apks
-kernel-fixture-apks: $(KERNEL_BUSYBOX_APK) $(KERNEL_BUSYBOX_EXTRAS_APK) \
+# Hosted jobs fetch their fixtures before toolchain setup to catch retired
+# pins early. The later Linux and rootfs checks reuse the verified APKs.
+.PHONY: kernel-fixture-static-apk kernel-fixture-apks
+kernel-fixture-static-apk: $(KERNEL_BUSYBOX_APK)
+
+kernel-fixture-apks: kernel-fixture-static-apk $(KERNEL_BUSYBOX_EXTRAS_APK) \
 	$(KERNEL_MUSL_APK) $(KERNEL_UTIL_LINUX_MISC_APK)
 
 $(KERNEL_BUSYBOX_APK): | $(KERNEL_USER_BUILD_DIR)

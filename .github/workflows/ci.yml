@@ -87,8 +87,12 @@ jobs:
       - name: Phase timing origin
         run: bash scripts/lane_timing.sh origin "$CI_JOB_START"
 
-      - name: Fetch pinned kernel fixtures (QEMU parts)
-        if: matrix.part == 'qemu' || matrix.part == 'race'
+      - name: Fetch pinned BusyBox static fixture
+        if: matrix.part == 'lang'
+        run: bash scripts/run_lane.sh ci-fixture-apks make -k -j1 kernel-fixture-static-apk
+
+      - name: Fetch pinned rootfs fixtures
+        if: matrix.part != 'lang'
         run: bash scripts/run_lane.sh ci-fixture-apks make -k -j1 kernel-fixture-apks
 
       - name: Toolchain packages
