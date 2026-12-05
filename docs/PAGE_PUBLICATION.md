@@ -216,3 +216,19 @@ mapping. For example, the address-space fixture writes 514 pages
 (2105344 bytes) on its complete path and retains the same allocation
 and release workload. This review measures linked space. It makes no
 claim about the time cost of writing those fixtures on the board.
+
+### LeafInstall build budgets
+
+The clean builds at `5d913bbd8` and `c83878f73` recorded 966,206,045
+and 966,486,714 compiler allocation words for the normal QEMU
+`main.o` respectively, an increase of 280,669 words (about 0.029%).
+Both were below the 1,208,000,000-word budget. The preserved records
+have no paired RPi5 allocation counts. These counts measure cumulative
+compiler allocation. Elapsed compile time was unmeasured.
+
+At both revisions, the rounded cold Z3 initialization checks reported
+4.00 s on QEMU and 4.60 s on RPi5 against the 5.0 s budget. The index
+subsets reported 0.17 s and 0.40 s respectively. These are observations
+for the existing checks over each build. A permit-specific timing
+delta was unmeasured. [Linked space and frames](SPACE_REVIEW.md#ordinary-user-leaf-installation-permit)
+are measured separately.
