@@ -174,6 +174,17 @@ linux_user/region_table_retire through a test-only flag, not proved; and referen
 cannot see -- symbol names inside inline assembly strings and linker-script
 symbol references -- which the check does not inspect.
 
+The boot FDT reader `fdt_read_u8` (`kernel/boot/fdt.tkb`) mints a raw
+byte pointer from the boot-supplied device tree address. The QEMU and
+RPi5 entry code preserve the arm64 `x0` handoff in `boot_dtb_address`.
+For an injected RPi5 boot, the firmware-facing JTAG stub checks the
+header and copies the blob into its reserved window. The reader checks
+offsets against the parser's extent and rejects address addition overflow.
+The header and advertised blob extent must be physically backed, readable,
+and live for the parser. The boot allocator excludes frames that overlap
+the live blob. The QEMU FDT multibank lane exercises parsing and allocator
+exclusion for its supplied blobs.
+
 The normal kernel builds confine `memory_map_metadata_bytes` to
 `page_allocator_apply_memory`. They confine `memory_map_frames` to
 bootstrap frame setup, the empty region in runtime allocator setup,
