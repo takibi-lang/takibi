@@ -1183,7 +1183,12 @@ needed for the stopped subsystem. Current helpers are:
   The RPi5 lane has no GDB stub in its failure path; `scripts/rpi5_swd_snapshot.py`
   is its counterpart (GitHub issue #869): it halts each core over SWD, records
   pc with its symbol, CPSR, exception level, DAIF and each core's tick count in
-  `swd-snapshot.log`, and resumes them before the serial BREAK. Any failure of
+  `swd-snapshot.log`. It also records raw ELR_EL1, ESR_EL1 and SPSR_EL1 where
+  OpenOCD can read them. These describe the halted core's current exception
+  state, which a repeat fault may already have overwritten. Register failures
+  are recorded individually and the script attempts to resume each core before
+  the serial BREAK. The existing SWD deadline can interrupt that attempt; an
+  expired capture retains its partial raw transcript. Any failure of
   `make kernelcheck-rpi5` after the load asks the UART driver for that snapshot
   and the DDB walk (wait graph included, in `ddb-postmortem.log`), bounded at
   60 seconds. The GEM fixture runner and the shell smoke read the UART

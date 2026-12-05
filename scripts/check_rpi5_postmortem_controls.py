@@ -13,6 +13,7 @@ at all for a failure before the kernel was loaded.
 import os
 from pathlib import Path
 import socket
+from subprocess import CompletedProcess, TimeoutExpired
 import sys
 import tempfile
 import threading
@@ -122,6 +123,64 @@ def check_collect():
                                        write=board.write, read=board.read, clock=Clock())
     if "port gone" not in note:
         failures.append(f"a refused BREAK was hidden: {note!r}")
+    return failures
+
+
+def check_exception_capture():
+    failures = []
+    capture = rpi5_swd_snapshot.capture
+    raw_elr = "swd: exception cpu=1 ELR_EL1=0x0000000000200a00"
+    transcript = (raw_elr + "\n"
+                  "swd: cpu=1 ESR_EL1-error=register not found\n"
+                  "swd: exception cpu=1 SPSR_EL1=0x604003C5\n"
+                  "swd: cpu=1 reg-error=pc read failed\n"
+                  "swd: exception cpu=3 ESR_EL1=0x86000005\n"
+                  "swd: ticks reader=0 values=broken\n")
+    for expired in (False, True):
+        CASES.note()
+        clock = Clock()
+        board = Debugger(clock=clock)
+
+        def run(argv, **options):
+            board.events.append("swd command")
+            script = Path(argv[-1]).read_text(encoding="ascii")
+            if (argv[0] != "openocd" or options.get("timeout") != 20.0 or
+                    "foreach name {ELR_EL1 ESR_EL1 SPSR_EL1}" not in script or
+                    "targets bcm2712.cpu$c\n    if {[catch {resume}" not in script):
+                failures.append("SWD command lost its bounded reads or per-core resume")
+            if expired:
+                raise TimeoutExpired(argv, 20, output=(raw_elr + "\n"
+                                     "swd: exception cpu=1 ESR_EL1=0x8").encode("ascii"))
+            return CompletedProcess(argv, 0, transcript, "")
+
+        def injected_capture(elf, log, phase):
+            capture(elf, log, phase, runner=run)
+
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(rpi5_swd_snapshot, "capture", injected_capture), \
+                patch.object(rpi5_swd_snapshot, "symbols", return_value=([], 0x1234)):
+            note = rpi5_postmortem.collect(
+                "fixture.elf", temporary, "original failure", send_break=board.deliver_break,
+                write=board.write, read=board.read, clock=clock)
+            recorded = (Path(temporary) / "swd-snapshot.log").read_text()
+        if (board.events != ["swd command", "break"] or
+                board.commands != list(POSTMORTEM_COMMANDS) or "original failure" not in note):
+            failures.append(f"exception capture changed original failure or BREAK order: {note}")
+        if expired:
+            if ("swd snapshot status: unavailable" not in recorded or
+                    raw_elr not in recorded or "console: exception" in recorded):
+                failures.append(f"timeout lost or normalized the partial transcript: {recorded!r}")
+        else:
+            expected = (
+                "console: exception cpu=1 ELR_EL1=0x0000000000200a00",
+                "console: unavailable cpu=1 ESR_EL1-error=register not found",
+                "console: exception cpu=1 SPSR_EL1=0x604003C5",
+                "console: exception cpu=3 ESR_EL1=0x86000005",
+                "console: unavailable ticks-error=invalid tick words",
+                "swd snapshot status: partial",
+            )
+            if not all(line in recorded.splitlines() for line in expected):
+                failures.append(f"partial capture lost raw values or read errors: {recorded!r}")
     return failures
 
 
@@ -277,14 +336,14 @@ def check_shell_smoke():
 
 
 def main():
-    failures = check_collect() + check_gem_tx() + check_shell_smoke()
+    failures = check_collect() + check_exception_capture() + check_gem_tx() + check_shell_smoke()
     if failures:
         for failure in failures:
             print(f"FAIL rpi5-postmortem: {failure}", file=sys.stderr)
         return 1
     report_pass("rpi5-postmortem",
                 f"{CASES.ran} cases: SWD before one BREAK, the full walk, no walk "
-                "before the load, for the GEM runner and the shell smoke",
+                "before the load, and raw or partial EL1 evidence without a new verdict",
                 cases=CASES.ran)
     return 0
 
