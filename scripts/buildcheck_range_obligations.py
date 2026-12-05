@@ -111,7 +111,7 @@ def split(text: str) -> tuple[list[str], str]:
     return sites, "".join(body)
 
 
-def read_obligation(path: pathlib.Path) -> tuple[list[str], str]:
+def read_obligation(path: pathlib.Path) -> tuple[list[str], str, str]:
     text = path.read_text()
     sites, body = split(text)
     if not text.startswith((HEADER, INIT_HEADER)):
@@ -119,7 +119,7 @@ def read_obligation(path: pathlib.Path) -> tuple[list[str], str]:
     digest = hashlib.md5(body.encode()).hexdigest()
     if digest != path.stem:
         raise ValueError(f"{path.name}: content digest is {digest}")
-    return sites, body
+    return sites, body, text
 
 
 def obligation_forms(body: str) -> list:
@@ -213,10 +213,10 @@ def validate_fragment(body: str) -> None:
         raise ValueError(f"unsupported {logic} sort {sort!r}")
 
 
-def replay_verdict(command: list[str], path: pathlib.Path) -> str:
+def replay_verdict(command: list[str], text: str) -> str:
     try:
         result = subprocess.run(
-            [*command, str(path)], capture_output=True, text=True,
+            command, input=text, capture_output=True, encoding="utf-8",
             timeout=TIMEOUT_SECONDS + 10)
     except subprocess.TimeoutExpired:
         return "timeout"
@@ -236,7 +236,7 @@ def compare_dir(directory: pathlib.Path, z3: list[str], cvc5: list[str]) -> int:
     failures = 0
     for path in files:
         try:
-            sites, body = read_obligation(path)
+            sites, body, text = read_obligation(path)
         except (OSError, ValueError) as error:
             print(f"FAIL solver-replay: {directory}: {error}")
             failures += 1
@@ -248,8 +248,8 @@ def compare_dir(directory: pathlib.Path, z3: list[str], cvc5: list[str]) -> int:
             print(f"FAIL solver-replay: {path} ({where}): {error}")
             failures += 1
             continue
-        z3_answer = replay_verdict(z3, path)
-        cvc5_answer = replay_verdict(cvc5, path)
+        z3_answer = replay_verdict(z3, text)
+        cvc5_answer = replay_verdict(cvc5, text)
         if z3_answer != "unsat" or cvc5_answer != "unsat":
             print(f"FAIL solver-replay: {path} ({where}): "
                   f"z3={z3_answer}; cvc5={cvc5_answer}")
@@ -269,9 +269,9 @@ def compare_solvers(directories: list[str]) -> int:
         sys.exit("buildcheck_range_obligations: CVC5_VERSION not found in "
                  "scripts/fetch_model_tools.sh")
     z3 = [str(root / f"z3-{z3_version_pinned()}" / "bin" / "z3"),
-          f"-T:{TIMEOUT_SECONDS}"]
+          f"-T:{TIMEOUT_SECONDS}", "-in"]
     cvc5 = [str(root / f"cvc5-{cvc5_pin.group(1)}" / "bin" / "cvc5"),
-            f"--tlimit-per={TIMEOUT_SECONDS * 1000}"]
+            "--lang=smt2", f"--tlimit-per={TIMEOUT_SECONDS * 1000}"]
     return int(sum(compare_dir(pathlib.Path(directory), z3, cvc5)
                    for directory in directories) != 0)
 
@@ -302,6 +302,22 @@ def compare_control() -> int:
                     expected and "control.tkb:7:4" not in report):
                 print(f"FAIL solver-replay control: status={status}, report={report}")
                 return 1
+        original = path.read_text()
+
+        def replace_after_validation(*args, **kwargs):
+            path.write_text("(set-logic ALL)\n(assert true)\n(check-sat)\n")
+            return unsat
+
+        output = StringIO()
+        with patch("subprocess.run", side_effect=replace_after_validation) as run, redirect_stdout(output):
+            status = compare_dir(directory, ["z3", "-in"], ["cvc5", "--lang=smt2"])
+        inputs = [(call.args[0], call.kwargs.get("input")) for call in run.call_args_list]
+        if status != 0 or inputs != [
+            (["z3", "-in"], original), (["cvc5", "--lang=smt2"], original)
+        ] or path.read_text() == original:
+            print(f"FAIL solver-replay control: validated input was not replayed twice: {output.getvalue()}")
+            return 1
+
         path.unlink()
         planted = [
             ("ALL", "(assert false)", "expected set-logic"),
@@ -328,9 +344,9 @@ def compare_control() -> int:
                 return 1
             path.unlink()
     report_pass("solver-replay controls",
-                "agreement passes, solver failures are reported, and out-of-fragment inputs "
-                "are rejected at their source sites before a solver runs",
-                cases=5 + len(planted))
+                "both solvers receive the validated snapshot, solver failures are reported, "
+                "and out-of-fragment inputs are rejected before a solver runs",
+                cases=6 + len(planted))
     return 0
 
 
@@ -444,7 +460,7 @@ def check_dir(directory: pathlib.Path, z3: str,
     groups: dict[str, list[tuple[pathlib.Path, list[str], str]]] = {}
     for path in files:
         try:
-            sites, body = read_obligation(path)
+            sites, body, _ = read_obligation(path)
         except ValueError as error:
             failures.append(str(error))
             continue

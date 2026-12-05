@@ -116,12 +116,15 @@ python3 scripts/buildcheck_range_obligations.py --compare-solvers \
 python3 scripts/buildcheck_range_obligations.py --compare-control
 ```
 
-The replay verifies each filename's content digest and passes the
-unchanged file to both solvers, sequentially and without the normal
-verdict cache. Every file must return `unsat` on both sides. The report
-names the file and its source sites when either solver returns `sat`,
-`unknown`, times out, or fails. The model-tools fetcher downloads the
-checksum-pinned cvc5 release only when explicitly requested. The
+The replay verifies each filename's content digest and sends the
+same validated snapshot, including its comments, to both solvers
+over standard input. It runs sequentially without the normal verdict
+cache. Use a completed, stable obligation directory or an archived
+copy for a whole-corpus claim. Every file must return `unsat` on
+both sides. The report names the file and its source sites when either
+solver returns `sat`, `unknown`, times out, or fails. The fetcher
+downloads the checksum-pinned cvc5 release only when explicitly
+requested. The
 control injects solver results without downloading or running either
 solver. The normal build and `allcheck` do not run this comparison.
 
