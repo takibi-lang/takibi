@@ -1113,7 +1113,8 @@ linked memory-map check passes.
 
 The Alpine musl r3 loader is the same 723,480-byte size as r2. Both ext2
 fixtures remain 6,291,456 bytes raw. Each LZ4 container shrinks by 43 bytes,
-from 3,333,869 to 3,333,826 bytes. The normal QEMU link is byte-identical.
+from 3,333,869 to 3,333,826 bytes. Updating the boot probe's expected
+interpreter entry changes the QEMU ELF while preserving its section sizes.
 The RPi5 link shrinks by 32 bytes in the `llvm-size` text category, which
 includes the compressed fixture. Initialized data and BSS are unchanged.
 Usable RAM starts remain `0x40238000` on QEMU and `0x7e8000` on RPi5.
