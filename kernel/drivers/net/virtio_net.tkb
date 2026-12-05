@@ -787,10 +787,9 @@ private fn virtio_net_tx_finish(r: borrow mut NetRxCanAcquire[net], slot: usize,
         VirtioPktHeld::Unconfirmed(p) => { virtio_pkt_lost(VirtioPktHeld::Unconfirmed(p)); return false; }
         VirtioPktHeld::Kept(p) => { virtio_pkt_lost(VirtioPktHeld::Kept(p)); return false; }
     };
-    let mut posted = held_posted;
-    virtio_pkt_note_tx_shadow(posted, r.tx_used_seen);
+    let posted = held_posted;
     if (completed) {
-        match VirtioPkt_virtio_pkt_sent(posted) {
+        match VirtioPkt_virtio_pkt_sent(posted, r.tx_used_seen as u16) {
             VirtioPkt_virtio_pkt_sent_Outcome::PktSent(witness) => {
                 if (keep && slot < VIRTIO_PKTS) {
                     let mut kept_pkt = VirtioPkt_virtio_pkt_kept(posted, witness);
@@ -816,9 +815,8 @@ private fn virtio_net_tx_finish(r: borrow mut NetRxCanAcquire[net], slot: usize,
     return false;
 }
 
-// No snapshot (the ring is not live) counts as pending.
-// Against the TX used shadow `seen` (the capability's, or the copy a
-// TxPosted owner carries for its observation).
+// No snapshot (the ring is not live) counts as pending against the
+// capability's TX used shadow, passed by the caller.
 fn virtio_net_tx_used_pending(seen: VirtioRingIndex) -> bool {
     let VirtioNetUsed::Seen(ring) = virtio_net_used(VIRTIO_USED_NET_TX) else {
         VirtioNetUsed::None => { return true; }

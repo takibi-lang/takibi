@@ -79,6 +79,25 @@ measurement always improves memory use.
 
 ## Current baseline
 
+The Virtio TX completion observation now receives the current used-ring
+shadow from its sole reviewed caller, `virtio_net_tx_finish`. The
+observation still rechecks the live used ring before returning the
+completion witness. The carry-over shadow remains in the capability.
+
+Against the normal links at 522b7d20, the QEMU TX-posted owner shrinks
+from 24 to 16 bytes, including padding removed with the two-byte field.
+Each packet slot shrinks from 128 to 120 bytes, for 80 fewer bytes in
+the ten-slot array. The linked BSS total, initialized data and usable
+RAM start (0x40238000) are unchanged. The `llvm-size` text total
+shrinks by 200 bytes. The TX finish stack frame shrinks from 288 to
+272 bytes and its instructions from 508 to 500 bytes. The observation
+wrapper keeps its 16-byte frame and 28 bytes of instructions. The
+removed setter had a 16-byte frame and 20 bytes of instructions.
+The RPi5 ELF is byte-identical, with its RP1 DMA arena and usable RAM
+start (0x7e8000) unchanged. This comparison measures normal linked
+artifacts and compiler-reported frames. It adds no timed hardware
+or allocation workload observation.
+
 The FD layout reduction and durable RegionPool lifetime implementation have
 both payload and linked-image observations, in `REGION_POOL_GENERATIONS.md`.
 The QEMU endpoint sample and the existing FD/service and equal-object allocator
