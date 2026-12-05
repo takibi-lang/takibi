@@ -145,4 +145,53 @@ kernel_views_compare control "$artifacts" "$tmp_dir/pool-incomplete.log" \
 grep -q "invalid allocation accounting" "$report" && claim ||
     fail "the numeric pool validator did not decide the view"
 
-echo "PASS kernel-views controls: $cases claims -- normalization strips the prompt, the CR, the dmesg timestamp and the minted pid; every mismatch is named rather than the first; a stale .actual is purged; platform and overlay lookup win in that order; and comparing nothing fails"
+# The existing busy-pair view has both functional and timing evidence.
+# A fairness miss changes just one line at its original position.
+busy_common="$tmp_dir/busy-common"
+busy_platform="$tmp_dir/busy-platform"
+mkdir -p "$busy_common" "$busy_platform"
+cp "$repo_root/kernel/tests/common/views/workload_busy_pair."{filter,expected} "$busy_common/"
+busy_expected="$busy_common/workload_busy_pair.expected"
+starved="$tmp_dir/starved.log"
+sed 's/^workload: busy pair waits bounded: .*/workload: busy pair STARVED: a wait passed its bound/' \
+    "$busy_expected" >"$starved"
+kernel_views_compare kernel/qemu "$artifacts" "$starved" "$busy_common" "$busy_platform" \
+    >"$report" 2>&1 && claim || fail "QEMU gated a fairness-only miss"
+grep -q '^RECORDED kernel/qemu view: workload_busy_pair ' "$report" && claim ||
+    fail "QEMU lost the fairness-only record"
+cmp -s "$starved" "$artifacts/workload_busy_pair.actual" && claim ||
+    fail "the raw fairness observation changed in the view artifact"
+kernel_views_compare kernel/qemu-debug "$artifacts" "$busy_expected" \
+    "$busy_common" "$busy_platform" >"$report" 2>&1 && claim ||
+    fail "bounded workload was refused"
+grep -q '^PASS kernel/qemu-debug view: workload_busy_pair$' "$report" && claim ||
+    fail "bounded workload was not a strict pass"
+
+expect_busy_failure() {
+    local label="$1" input="$2" status=0
+    kernel_views_compare "$label" "$artifacts" "$input" \
+        "$busy_common" "$busy_platform" >"$report" 2>&1 || status=$?
+    [ "$status" -eq 1 ] && [ "$kernel_views_failed" = " workload_busy_pair" ] && claim ||
+        fail "$label accepted malformed evidence $(basename "$input") (status $status)"
+    if grep -q '^RECORDED ' "$report"; then
+        fail "$label recorded a failing busy-pair view"
+    fi
+}
+
+expect_busy_failure kernel/rpi5 "$starved"
+sed '/STARVED/d' "$starved" >"$tmp_dir/no-fairness.log"
+sed '/STARVED/p' "$starved" >"$tmp_dir/duplicate-fairness.log"
+sed '/STARVED/{h;d;}; /^workload: busy pair done$/G' "$starved" >"$tmp_dir/moved-fairness.log"
+sed 's/STARVED: a wait passed its bound/STARVED: unexpected diagnostic/' \
+    "$starved" >"$tmp_dir/wrong-fairness.log"
+sed '/^workload: busy pair done$/d' "$starved" >"$tmp_dir/incomplete.log"
+sed '/^workload: busy pair migrated/p' "$starved" >"$tmp_dir/duplicate-migration.log"
+sed '/^workload: peer exit stack released/d' "$starved" >"$tmp_dir/no-peer-release.log"
+sed 's/^workload: busy pair init restarted a only.*/workload: busy pair RESTART a=1 b=1/' \
+    "$starved" >"$tmp_dir/restart-failed.log"
+for input in no-fairness duplicate-fairness moved-fairness wrong-fairness \
+        incomplete duplicate-migration no-peer-release restart-failed; do
+    expect_busy_failure kernel/qemu "$tmp_dir/$input.log"
+done
+
+echo "PASS kernel-views controls: $cases claims -- normalization strips the prompt, the CR, the dmesg timestamp and the minted pid; every mismatch is named rather than the first; a stale .actual is purged; platform and overlay lookup win in that order; comparing nothing fails; and only a fairness-only busy-pair miss is recorded on QEMU"

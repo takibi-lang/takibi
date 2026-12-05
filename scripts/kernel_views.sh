@@ -61,17 +61,18 @@ kernel_views_normalize() {
 #
 # Returns 0 when every view passed, 1 when any mismatched, and 2 for a
 # configuration error it has already reported.
-# GitHub issue #692: views whose verdict is a time or tick bound. Under a
-# QEMU label they are recorded, not gating; the RPi5 views gate them.
-KERNEL_VIEWS_QEMU_TIMING_ONLY="workload_busy_pair"
-
-kernel_views_timing_only() {
-    local label="$1" name="$2" timing
-    case "$label" in *qemu*) ;; *) return 1 ;; esac
-    for timing in $KERNEL_VIEWS_QEMU_TIMING_ONLY; do
-        [ "$timing" = "$name" ] && return 0
-    done
-    return 1
+# GitHub issue #692: the board decides the busy-pair wait bound. Accept
+# that exact alternative on QEMU when every other selected line still
+# matches, including completion, restart and migration.
+kernel_views_qemu_busy_pair_overrun() {
+    local label="$1" name="$2" expected="$3" actual="$4"
+    case "$label:$name" in
+        *qemu*:workload_busy_pair) ;;
+        *) return 1 ;;
+    esac
+    local bounded='^workload: busy pair waits bounded: '
+    [ "$(grep -c "$bounded" "$expected")" -eq 1 ] &&
+        cmp -s <(sed "s/${bounded}.*/workload: busy pair STARVED: a wait passed its bound/" "$expected") "$actual"
 }
 
 # Select a view's lines from a normalized capture: THE matching rule, held
@@ -127,10 +128,9 @@ kernel_views_compare() {
         fi
         kernel_views_select "$filter" "$normalized" >"$actual"
         if ! cmp -s "$expected" "$actual" &&
-                kernel_views_timing_only "$label" "$name"; then
-            # GitHub issue #692: a verdict decided by ticks is decided on the
-            # RPi5, whose views gate it; under QEMU it is recorded, because
-            # the host's load stretches QEMU's time arbitrarily.
+                kernel_views_qemu_busy_pair_overrun "$label" "$name" "$expected" "$actual"; then
+            # Preserve the actual verdict and its original position in the
+            # view. Host load can stretch QEMU time; RPi5 still gates it.
             echo "RECORDED $label view: $name (QEMU timing verdict, gated on the RPi5; #692)"
             diff -u "$expected" "$actual" || true
             kernel_views_passed=$((kernel_views_passed + 1))
