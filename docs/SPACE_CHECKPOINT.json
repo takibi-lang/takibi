@@ -2,12 +2,12 @@
   "date": "2026-12-05",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "1cf428c122f1726fa5a2354012aabacf152eb0c576bfaf7e1247c4ca69f0ac91",
-  "workload": "Reuse the measured raw and compressed fixture and normal linked QEMU and RPi5 comparisons for the BusyBox refresh. Exercise the early APK-only target and the ordinary same-directory reuse.",
+  "source_sha256": "28b32275fb08be9e5bab92b6aa12a5086215afc6e23d36755d635737d3f9ddec",
+  "workload": "Reuse the measured raw and compressed fixture and normal linked QEMU and RPi5 comparisons for the BusyBox refresh. Exercise both early APK-only targets and the ordinary same-directory reuse.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "The hosted prefetch uses the existing four pinned package targets in the normal output directory. Package inputs, payload and image recipes, linked layout, and allocation workload are unchanged by moving the fetch earlier.",
+  "assessment": "Hosted prefetch uses the existing pinned package targets in the normal output directory, with only BusyBox static in the Linux part and all four APKs in the model and QEMU parts. Package inputs, payload and image recipes, linked layout, and allocation workload are unchanged by moving the fetch earlier.",
   "next_trigger": "Remeasure if the embedded fixture contents, compression format, or linked image reservation changes."
 }
