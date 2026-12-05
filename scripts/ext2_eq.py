@@ -193,8 +193,9 @@ def gen_sh(rows):
         # the image root, where `adopt` finds the planted fixture: / on the
         # guest, the scratch root (seeded with the same file) on the host
         'F="$1"',
-        'PROGRESS="${4-}"',
-        'progress() { if [ "$PROGRESS" = progress ]; then echo "$*" >&4; fi; }',
+        'PROGRESS=no',
+        'if [ -e "$F/lib/ext2-eq.enable" ]; then PROGRESS=yes; fi',
+        'progress() { if [ "$PROGRESS" = yes ]; then echo "$*" >&4; fi; }',
         'mkdir "$R"',
         "t() { if [ -d \"$1\" ]; then echo \"  $2 dir\"; elif [ -f \"$1\" ]; "
         "then $B stat -c \"  $2 file size=%s\" \"$1\"; else echo \"  $2 absent\"; fi; }",
@@ -587,10 +588,15 @@ def progress_controls():
         for mode, failed in [("", "no"), ("progress", "no"), ("progress", "yes")]:
             tree = os.path.join(temp, mode + failed)
             os.mkdir(tree)
+            if mode == "progress":
+                lib = os.path.join(tree, "lib")
+                os.mkdir(lib)
+                with open(os.path.join(lib, "ext2-eq.enable"), "w"):
+                    pass
             log = os.path.join(tree, "log")
             result = subprocess.run(
-                ["sh", "-c", 'exec sh "$1" "$2" "$3" "$3" "$4" 4>&1 >"$5" 2>&1',
-                 "progress-control", script, tree, writer, mode, log],
+                ["sh", "-c", 'exec sh "$1" "$2" "$3" "$3" 4>&1 >"$4" 2>&1',
+                 "progress-control", script, tree, writer, log],
                 text=True, capture_output=True, check=True,
                 env=dict(os.environ, FAIL_WRITES=failed),
             )

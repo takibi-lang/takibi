@@ -93,9 +93,11 @@ fi
 if [ -e /lib/ext2-eq.enable ]; then
     # Keep the shared operation log byte-for-byte comparable with host Linux.
     # The generated peer operation owns fd 3.
-    /bin/sh /lib/ext2-eq.sh "" /bin/busybox /bin/busybox progress 4>&1 >/eq-log 2>&1
-    # Mark the end of the row engine before the separate /grow workload.
-    echo "ext2-eq: rows ran"
+    /bin/sh /lib/ext2-eq.sh 4>&1 >/eq-log 2>&1
+    case "$?" in
+        0) echo "ext2-eq: rows ran" ;;
+        *) echo "ext2-eq: row script failed; see /eq-log" ;;
+    esac
     # GitHub issues #968, #1033 and #1085: ask /grow for a thirteenth entry
     # block. Each 202-byte name takes a 212-byte record, four to a block (the
     # first block keeps four beside `.` and `..`), so the 49th mkdir needs
