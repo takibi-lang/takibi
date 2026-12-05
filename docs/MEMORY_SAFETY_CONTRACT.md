@@ -299,6 +299,16 @@ Both compiler graphs resolve two direct callers of the private
 The other caller installs a frame whose new mapping reference was
 retained first. It consumes an erased linear view indexed by the
 physical frame, or drops that reference on failure.
+
+For ordinary nonzero updates, the fresh and retained entries mint a
+[leaf installation permit](PAGE_PUBLICATION.md#user-payload-entry-coverage)
+indexed by root storage, backing address and generation, virtual page,
+and descriptor. The compiler checks agreement of all five indices and
+affine consumption at the updater. Resolved caller checks confine the
+mint and the low-level updater to their reviewed callers. The number of
+mints inside those bodies, the L3 and ASID correspondence to the live
+root, and physical table visibility remain reviewed premises.
+
 Shared-mark, reprotection and single-reference COW use the separate
 permission entry. It reads the current leaf and preserves its frame
 address. The syscall reprotection path first populates the range and
