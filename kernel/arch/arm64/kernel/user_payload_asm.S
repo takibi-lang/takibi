@@ -192,10 +192,8 @@ shared_probe_mmap:
     svc     #0
     ret
 
-/* GitHub issue #1373: the three faults the signal conformance probe's
- * children take -- a load from 0x10 (data abort, SIGSEGV), a branch to 0x10
- * (instruction abort, SIGSEGV) and a permanently undefined instruction
- * (SIGILL). None returns: the kernel ends the child. */
+/* Synchronous user faults for the signal conformance probe. A child
+ * enters each helper, and its parent checks the signal in the wait status. */
     .global fault_probe_load_low
     .type fault_probe_load_low, %function
 fault_probe_load_low:
@@ -213,4 +211,20 @@ fault_probe_jump_low:
     .type fault_probe_undefined, %function
 fault_probe_undefined:
     udf     #0
+    ret
+
+    /* PC alignment is checked independently of data alignment policy. */
+    .global fault_probe_pc_alignment
+    .type fault_probe_pc_alignment, %function
+fault_probe_pc_alignment:
+    adr     x0, .Lfault_probe_pc_target
+    add     x0, x0, #1
+    br      x0
+.Lfault_probe_pc_target:
+    ret
+
+    .global fault_probe_breakpoint
+    .type fault_probe_breakpoint, %function
+fault_probe_breakpoint:
+    brk     #0
     ret
