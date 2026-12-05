@@ -2,12 +2,12 @@
   "date": "2026-12-05",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "5285abe0eeb19e0b6b956975225899369a05d7ee20c7e2d95ce4ddf5c88b222f",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 6fbeb1bf: this branch's review, rebound to the merged sources (upstream's record was 2026-12-05 incremental/reuse). Compare normal QEMU and RPi5 links, Virtio RX packet and slot packing, and linked frames against 7e67cd327.",
+  "source_sha256": "0fcb173e4ef85a4308a7a2670a012ddea36636d22177045b0ef18472f1689d68",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 916b5f9a: this branch's review, rebound to the merged sources (upstream's record was 2026-12-05 incremental/reuse). Compare normal QEMU and RPi5 links, Virtio RX packet and slot packing, and linked frames against 7e67cd327.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "Reuse the linked and workload evidence carried by ca66cce5. The Makefile adds a read-only ledger check after the existing normal kernel build under the same lock. Object recipes, linker inputs and kernel allocation behavior are outside the added check.",
+  "assessment": "Reuse the linked and workload evidence for 2ba7a2a0. The process image record comments change at existing source lines. Executable code, allocation, and retained storage behavior remain the same.",
   "next_trigger": "Remeasure if another packet owner field becomes an action value or the linked image reservation changes."
 }
