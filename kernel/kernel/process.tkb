@@ -8129,18 +8129,18 @@ private fn kernel_process_idle_starvation_note(
 // CPU; DDB reads it through the stopped-root publication, which that CPU
 // makes itself, or directly on the debugger's own CPU. 0 when none.
 //
-// A per-CPU store (#981): the set and the clear in
-// kernel_process_secondary_start are one preempt_off region spanning
-// kernel_process_secondary_start_reserved, so the compiler checks both name
-// the same CPU and that nothing in between may block.
+// A per-CPU store (#981): a single preempt_off region carries the same
+// CPU authority from publication to release, and its body cannot block.
 struct per_cpu ProcessClaim {
     private pid: usize;
 }
 
 private let mut kernel_process_claim: [ProcessClaim; KERNEL_MAX_CORES];
 
-// The switch and block callers keep their CPU authority across activation.
-// The linear claim makes the matching clear mandatory before either returns.
+// Callers keep their CPU authority across the reservation or preparation
+// they report. The linear claim makes the matching clear mandatory. The
+// shared start helper does not publish a diagnostic claim: under-lock
+// restarts and fixture starts do not open this reporting window.
 private linear view ProcessClaimHeld[claim: usize];
 
 private fn kernel_process_claim_begin(cpu: CpuHere, pid: usize) -> ProcessClaimHeld[0] {
@@ -8220,14 +8220,14 @@ fn kernel_process_secondary_start() -> ProcessSecondaryStart {
                                 if (first_start) {
                                     atomic_word_store(&scheduled_process_peer_dispatch_enabled, 1);
                                 }
-                                kernel_process_claim[cpu].pid =
-                                    scheduled_process_record_owned(owner).pid;
+                                let claim = kernel_process_claim_begin(
+                                    cpu, scheduled_process_record_owned(owner).pid);
                                 kernel_activity_leave(activity_before);
                                 process_run_unlock(guard);
                                 let started: ProcessSecondaryStart =
                                     kernel_process_secondary_start_reserved(
                                         owner, running, span);
-                                kernel_process_claim[cpu].pid = 0;
+                                kernel_process_claim_end(cpu, claim);
                                 return started;
                             }
                         }

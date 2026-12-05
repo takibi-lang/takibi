@@ -1169,3 +1169,20 @@ activation paths.
 Relative to `be119531e`, linked QEMU text shrinks by 4 bytes and linked RPi5
 text grows by 4 bytes. Initialized data, BSS and usable RAM starts are
 unchanged. The linked memory-map check passes.
+
+## Idle-start diagnostic claim
+
+For both normal links, the idle-start routine retains its 96-byte frame.
+The existing claim helpers add two calls on the admitted path and each
+uses a 16-byte frame. Each of these calls returns before or after the
+unchanged call to the reserved-start routine, whose own frame is 144
+bytes. The two new immediate call paths therefore use 112 bytes each,
+below the existing 240-byte immediate reserved-start path. These figures
+describe the linked frames at those calls. Elapsed time and whole-stack
+high-water marks were not measured.
+
+The claim storage remains 32 bytes. Compared with 916b5f9a, linked text,
+initialized data, BSS, and the first usable RAM address are unchanged on
+QEMU and RPi5. The acquire and release of the existing preemption region
+and run lock stay in their original order. The linear claim makes the
+diagnostic clear mandatory without adding another region or mask operation.
