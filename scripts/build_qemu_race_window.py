@@ -193,7 +193,7 @@ WINDOWS = {
     "635": {
         "spin": None,
         "check": ("kernel/syscall.tkb",
-                  "            if (terminal_rx_pending(guard)) { "
+                  "            if (pending) { "
                   "kernel_process_terminal_settings_wake(guard); }\n",
                   ""),
     },

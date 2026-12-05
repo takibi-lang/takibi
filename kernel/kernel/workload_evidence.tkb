@@ -1788,6 +1788,14 @@ const SETTINGS_WAKE_BYTES: usize = 3;
 const SETTINGS_WAKE_CHECKSUM: usize = 590;
 const SETTINGS_WAKE_GIVE_UP_TICKS: usize = 200;
 
+const SETTINGS_WAKE_BEFORE_COMMIT: usize = 0;
+const SETTINGS_WAKE_COMMITTED_EMPTY: usize = 1;
+const SETTINGS_WAKE_COMMITTED_PENDING: usize = 2;
+const SETTINGS_WAKE_READER_READY: usize = 3;
+const SETTINGS_WAKE_READER_RUNNING: usize = 4;
+const SETTINGS_WAKE_READER_REBLOCKED: usize = 5;
+const SETTINGS_WAKE_DIAGNOSTIC_DONE: usize = 6;
+
 // Each field is a word-sized atomic cell. The existing run guard still
 // serializes the multi-field fixture protocol; these are not snapshots.
 struct WorkloadSettingsWake {
@@ -1796,6 +1804,9 @@ struct WorkloadSettingsWake {
     asleep_reported: AtomicWord;
     applied: AtomicWord;
     applied_tick: AtomicWord;
+    // Furthest observed stage for the registered reader's one raw change.
+    // Reporting the verdict retires the diagnostic before the parent reaps it.
+    diagnostic_stage: AtomicWord;
     read_ok: AtomicWord;
     read_bad: AtomicWord;
     refused: AtomicWord;
@@ -1806,6 +1817,75 @@ struct WorkloadSettingsWake {
 }
 
 private let mut workload_settings_wake: WorkloadSettingsWake;
+
+// Record the gate's pending sample for the accepted raw change. The parent's
+// later progress call starts its timeout, and the reader can run first.
+fn workload_settings_wake_note_commit(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        command: usize, pending: bool) {
+    if (command != 0x5402 ||
+        atomic_word_load(&workload_settings_wake.asleep_reported) == 0) { return; }
+    let stage: usize = atomic_word_load(&workload_settings_wake.diagnostic_stage);
+    if (stage == SETTINGS_WAKE_DIAGNOSTIC_DONE ||
+        kernel_process_current_pid() !=
+            atomic_word_load(&workload_settings_wake.parent_pid)) { return; }
+    if (terminal_is_canonical(guard)) {
+        // The fixture restores the saved canonical settings before wait4.
+        // Also retire an armed attempt if its userspace poll bound expired.
+        if (stage != SETTINGS_WAKE_BEFORE_COMMIT) {
+            atomic_word_store(&workload_settings_wake.diagnostic_stage, SETTINGS_WAKE_DIAGNOSTIC_DONE);
+        }
+        return;
+    }
+    if (stage != SETTINGS_WAKE_BEFORE_COMMIT) { return; }
+    if (pending) {
+        atomic_word_store(&workload_settings_wake.diagnostic_stage, SETTINGS_WAKE_COMMITTED_PENDING);
+    } else {
+        atomic_word_store(&workload_settings_wake.diagnostic_stage, SETTINGS_WAKE_COMMITTED_EMPTY);
+    }
+}
+
+fn workload_settings_wake_note_ready(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], pid: usize) {
+    if (atomic_word_load(&workload_settings_wake.diagnostic_stage) ==
+            SETTINGS_WAKE_COMMITTED_PENDING &&
+        pid == atomic_word_load(&workload_settings_wake.reader_pid) &&
+        kernel_process_current_pid() ==
+            atomic_word_load(&workload_settings_wake.parent_pid)) {
+        atomic_word_store(&workload_settings_wake.diagnostic_stage, SETTINGS_WAKE_READER_READY);
+    }
+}
+
+fn workload_settings_wake_note_running(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], pid: usize) {
+    if (atomic_word_load(&workload_settings_wake.diagnostic_stage) ==
+            SETTINGS_WAKE_READER_READY &&
+        pid == atomic_word_load(&workload_settings_wake.reader_pid)) {
+        atomic_word_store(&workload_settings_wake.diagnostic_stage, SETTINGS_WAKE_READER_RUNNING);
+    }
+}
+
+fn workload_settings_wake_note_reblock(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], pid: usize) {
+    if (atomic_word_load(&workload_settings_wake.diagnostic_stage) ==
+            SETTINGS_WAKE_READER_RUNNING &&
+        pid == atomic_word_load(&workload_settings_wake.reader_pid)) {
+        atomic_word_store(&workload_settings_wake.diagnostic_stage, SETTINGS_WAKE_READER_REBLOCKED);
+    }
+}
+
+private fn workload_settings_wake_report_failure_stage(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) {
+    kernel_boot_log("workload: settings wake stage=");
+    let stage: usize = atomic_word_load(&workload_settings_wake.diagnostic_stage);
+    if (stage == SETTINGS_WAKE_COMMITTED_EMPTY) { kernel_boot_log("committed-empty\n"); }
+    else if (stage == SETTINGS_WAKE_COMMITTED_PENDING) { kernel_boot_log("committed-pending\n"); }
+    else if (stage == SETTINGS_WAKE_READER_READY) { kernel_boot_log("reader-ready\n"); }
+    else if (stage == SETTINGS_WAKE_READER_RUNNING) { kernel_boot_log("reader-running\n"); }
+    else if (stage == SETTINGS_WAKE_READER_REBLOCKED) { kernel_boot_log("reader-reblocked\n"); }
+    else { kernel_boot_log("before-commit\n"); }
+    atomic_word_store(&workload_settings_wake.diagnostic_stage, SETTINGS_WAKE_DIAGNOSTIC_DONE);
+}
 
 // GitHub issue #826: called by the terminal ioctl after it succeeded, under
 // the run lock it already holds. A process other than the registered parent
@@ -1909,6 +1989,7 @@ fn workload_settings_wake_progress(operation: usize, count: usize,
                 kernel_boot_log(" canonical=");
                 uart_put_udec(terminal_is_canonical(guard) as usize);
                 kernel_boot_log("\n");
+                workload_settings_wake_report_failure_stage(guard);
                 answer = 3;
             } else if (secondary_tick_value() -
                            atomic_word_load(&workload_settings_wake.applied_tick) >=
@@ -1919,6 +2000,7 @@ fn workload_settings_wake_progress(operation: usize, count: usize,
                 atomic_word_store(&workload_settings_wake.read_bad, 1);
                 kernel_boot_log(
                     "workload: settings wake FAILED: the reader left its read without reporting what it read\n");
+                workload_settings_wake_report_failure_stage(guard);
                 answer = 3;
             }
         }
@@ -1937,6 +2019,7 @@ fn workload_settings_wake_progress(operation: usize, count: usize,
             if (count == SETTINGS_WAKE_BYTES &&
                 checksum == SETTINGS_WAKE_CHECKSUM) {
                 atomic_word_store(&workload_settings_wake.read_ok, 1);
+                atomic_word_store(&workload_settings_wake.diagnostic_stage, SETTINGS_WAKE_DIAGNOSTIC_DONE);
                 kernel_boot_log(
                     "workload: settings change woke the blocked peer reader, which read its queued bytes in order\n");
                 answer = 1;
@@ -1944,6 +2027,7 @@ fn workload_settings_wake_progress(operation: usize, count: usize,
                 atomic_word_store(&workload_settings_wake.read_bad, 1);
                 kernel_boot_log(
                     "workload: settings wake FAILED: the woken reader did not read the queued bytes in order\n");
+                workload_settings_wake_report_failure_stage(guard);
             }
         }
     }

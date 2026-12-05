@@ -4718,7 +4718,7 @@ private inline fn scheduled_process_start_prepare(
 
 private inline fn scheduled_process_start_publish(
         owner: borrow ScheduledProcessOwner[process], core: usize)
-        -> ScheduledProcessState[process, ProcessState::Running] {
+        -> (ScheduledProcessState[process, ProcessState::Running], usize) {
     // GitHub issue #579: this is the one place a CPU takes a Ready process
     // for itself -- every scheduling path reaches Running through here, and
     // every caller holds the process-run lock -- so it is where "this core
@@ -4732,11 +4732,12 @@ private inline fn scheduled_process_start_publish(
             CasResult::Observed(current) => { ran_seen = current; }
         }
     }
-    process_state_start(&scheduled_process_record_owned(owner).state);
+    let record = scheduled_process_record_owned(owner);
+    process_state_start(&record.state);
     let mut running:
         ScheduledProcessState[process, ProcessState::Running] =
         { owner.pool_index };
-    return running;
+    return (running, record.pid);
 }
 
 private fn scheduled_process_start_stop() !{noreturn} {
@@ -4747,7 +4748,7 @@ private fn scheduled_process_start_stop() !{noreturn} {
 private fn scheduled_process_start_on(
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Startable],
-        cpu: CpuHere) -> ScheduledProcessState[process, ProcessState::Running] borrows(cpu) {
+        cpu: CpuHere) -> (ScheduledProcessState[process, ProcessState::Running], usize) borrows(cpu) {
     let stack_owner: usize = scheduled_process_start_prepare(owner, state);
     let core = cpu_here_index(cpu);
     // GitHub issue #609: StackOwnership.tla's StartsOnFreeStack, checked
@@ -4762,6 +4763,19 @@ private fn scheduled_process_start_on(
     return scheduled_process_start_publish(owner, core);
 }
 
+// Observe the ordinary scheduler transition under its exact run guard. The
+// contention fixture also exercises the lower transition with a synthetic
+// guard, and does not feed the separate terminal settings diagnostic.
+private inline fn scheduled_process_start_observed(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        owner: borrow ScheduledProcessOwner[process],
+        state: sink ScheduledProcessState[process, ProcessState::Startable],
+        cpu: CpuHere) -> ScheduledProcessState[process, ProcessState::Running] borrows(cpu) {
+    let (running, pid) = scheduled_process_start_on(owner, state, cpu);
+    workload_settings_wake_note_running(guard, pid);
+    return running;
+}
+
 // Boot fixtures already hold the run lock. Use the same CPU witness as
 // ordinary starts while exercising the fixture's state transitions.
 fn scheduled_process_probe_start(
@@ -4770,7 +4784,8 @@ fn scheduled_process_probe_start(
         state: sink ScheduledProcessState[process, ProcessState::Startable])
         -> ScheduledProcessState[process, ProcessState::Running] {
     preempt_off (cpu) {
-        return scheduled_process_start_on(owner, state, cpu);
+        let (running, ignored_pid) = scheduled_process_start_on(owner, state, cpu);
+        return running;
     }
 }
 
@@ -4806,7 +4821,12 @@ fn scheduled_process_block(
         stall_probe_event(scheduled_process_pid_of_slot(
             process_slot_of(owner.pool_index)), STALL_PROBE_BLOCK);
     }
-    process_state_block(&scheduled_process_record_owned(owner).state, reason);
+    let record = scheduled_process_record_owned(owner);
+    process_state_block(&record.state, reason);
+    if (reason == ProcessWaitReason::UartRx &&
+        record.uart_block_delivery == UartBlockDelivery::Read) {
+        workload_settings_wake_note_reblock(guard, record.pid);
+    }
     kernel_process_tick_wake_enqueue(guard, process_slot_of(owner.pool_index));
     workload_profile_note_block(
         scheduled_process_pid_of_slot(process_slot_of(owner.pool_index)));
@@ -6936,7 +6956,7 @@ fn kernel_process_start_handle(guard: borrow ProcessRunGuard[&scheduled_process_
         ScheduledProcessReadyTakeResult::Missing => { return false; }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
-            let running = scheduled_process_start_on(owner, ready, cpu);
+            let running = scheduled_process_start_observed(guard, owner, ready, cpu);
             scheduled_process_record_live_locked(guard, handle).stack_owner_cpu =
                 cpu_here_index(cpu);
             execution_stack_set_handle(guard, cpu, handle);
@@ -7909,7 +7929,7 @@ fn kernel_process_schedule(current: borrow FrameRef[process, level],
                 ScheduledProcessReadyTakeResult::Ready(resources) => {
                     let (owner, ready) = resources;
                     preempt_off (cpu) {
-                        let running = scheduled_process_start_on(owner, ready, cpu);
+                        let running = scheduled_process_start_observed(guard, owner, ready, cpu);
                         let claim = kernel_process_claim_begin(
                             cpu, scheduled_process_record_owned(owner).pid);
                         process_run_unlock(guard);
@@ -8216,7 +8236,7 @@ fn kernel_process_secondary_start() -> ProcessSecondaryStart {
                             // ends at the resume (#1323).
                             let span = preempt_span_begin();
                             preempt_off (cpu) {
-                                let running = scheduled_process_start_on(owner, ready, cpu);
+                                let running = scheduled_process_start_observed(guard, owner, ready, cpu);
                                 if (first_start) {
                                     atomic_word_store(&scheduled_process_peer_dispatch_enabled, 1);
                                 }
@@ -10001,7 +10021,7 @@ private fn kernel_process_block_current(current: borrow FrameRef[process, level]
                 ScheduledProcessReadyTakeResult::Ready(resources) => {
                     let (owner, ready) = resources;
                     preempt_off (cpu) {
-                        let running = scheduled_process_start_on(owner, ready, cpu);
+                        let running = scheduled_process_start_observed(guard, owner, ready, cpu);
                         let claim = kernel_process_claim_begin(
                             cpu, scheduled_process_record_owned(owner).pid);
                         process_run_unlock(guard);
@@ -10133,8 +10153,8 @@ private fn kernel_process_block_reserved(
                                 match scheduled_process_restart_check(
                                         execution_cpu, from_owner, ready) {
                                     ScheduledProcessStartCheck::Startable(startable) => {
-                                        let from_running = scheduled_process_start_on(
-                                            from_owner, startable, execution_cpu);
+                                        let from_running = scheduled_process_start_observed(
+                                            guard, from_owner, startable, execution_cpu);
                                         scheduled_process_release(
                                             from_owner, from_running);
                                     }
@@ -11390,6 +11410,8 @@ fn kernel_process_terminal_settings_wake(
                                 KernelUartDeliveryResult::RetryRead => { }
                             }
                             let ready = scheduled_process_wake(guard, owner, blocked);
+                            workload_settings_wake_note_ready(
+                                guard, scheduled_process_record_owned(owner).pid);
                             scheduled_process_release(owner, ready);
                         }
                     }
@@ -14563,8 +14585,9 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                                         scheduled_process_record_owned(
                                             parent_owner));
                                     let parent_running =
-                                        scheduled_process_start_on(
-                                            parent_owner, startable, preempt_span_start_cpu(span));
+                                        scheduled_process_start_observed(
+                                            exit_guard, parent_owner, startable,
+                                            preempt_span_start_cpu(span));
                                     process_run_unlock(exit_guard);
                                     { let mut __running_result: ExitSwitch = kernel_process_exit_reserved(
                                         child, parent, parent_owner,
@@ -14595,7 +14618,9 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                             idle_before_drain = true;
                         } else {
                             let parent_running =
-                                scheduled_process_start_on(parent_owner, parent_ready, preempt_span_start_cpu(span));
+                                scheduled_process_start_observed(
+                                    exit_guard, parent_owner, parent_ready,
+                                    preempt_span_start_cpu(span));
                             process_run_unlock(exit_guard);
                             { let mut __running_result: ExitSwitch = kernel_process_exit_reserved(
                                 child, parent, parent_owner, parent_running, false,
@@ -14618,8 +14643,9 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                                         scheduled_process_wait_reason_of_locked(exit_guard, successor))) {
                                     scheduled_process_release(successor_owner, successor_ready);
                                 } else {
-                                    let successor_running = scheduled_process_start_on(
-                                        successor_owner, successor_ready, preempt_span_start_cpu(span));
+                                    let successor_running = scheduled_process_start_observed(
+                                        exit_guard, successor_owner, successor_ready,
+                                        preempt_span_start_cpu(span));
                                     process_run_unlock(exit_guard);
                                     { let mut __running_result: ExitSwitch = kernel_process_exit_reserved(
                                         child, parent, successor_owner,

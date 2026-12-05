@@ -4641,7 +4641,9 @@ fn syscall_terminal_settings_commit(
             return TerminalSettingsResult::Unsupported;
         }
         TerminalSettingsResult::Applied => {
-            if (terminal_rx_pending(guard)) { kernel_process_terminal_settings_wake(guard); }
+            let pending: bool = terminal_rx_pending(guard);
+            workload_settings_wake_note_commit(guard, command, pending);
+            if (pending) { kernel_process_terminal_settings_wake(guard); }
             if (terminal_output_paused() == false) { kernel_process_uart_tx_wake_all(guard); }
         }
     }

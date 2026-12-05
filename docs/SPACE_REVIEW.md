@@ -79,6 +79,21 @@ measurement always improves memory use.
 
 ## Current baseline
 
+The settings-wake diagnostic stores one guarded word next to the existing
+fixture state. Against bb4e23eb, that symbol grows from 80 to 88 bytes on
+both targets. The linked QEMU text total increases from 945260 to
+946388 bytes and RPi5 from 4338948 to 4340084 bytes. Initialized data,
+total BSS, the normal raw and packed ext2 images, usable RAM starts
+(0x40238000 and 0x7e8000), and the RP1 DMA arena are unchanged.
+
+The ordinary scheduler's static frame remains 144 bytes on both targets.
+Its out-of-line diagnostic call has a 16-byte frame and returns after
+checking the stage while unarmed. The start transition's emitted frame
+remains 48 bytes. Inlining the diagnostic removed that call but increased
+the scheduler frame to 160 bytes on both targets and grew linked text
+further, so the out-of-line form is retained. These linked and static
+measurements leave runtime latency and stack watermarks unmeasured.
+
 The Virtio TX completion observation now receives the current used-ring
 shadow from its sole reviewed caller, `virtio_net_tx_finish`. The
 observation still rechecks the live used ring before returning the
