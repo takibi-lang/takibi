@@ -1,0 +1,8 @@
+// Reviewed ELF shapes for the shared HTTPd boot probe.
+// The host ext2 build checks these constants against both extracted ELFs.
+const HTTPD_BUSYBOX_ENTRY: usize = 0x3700;
+const HTTPD_BUSYBOX_LOADS: usize = 2;
+const HTTPD_BUSYBOX_EXTENT: usize = 0x304B8;
+const HTTPD_MUSL_ENTRY: usize = 0x69DDC;
+const HTTPD_MUSL_LOADS: usize = 2;
+const HTTPD_MUSL_EXTENT: usize = 0xC2F20;
