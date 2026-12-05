@@ -21,10 +21,12 @@ exception would be a row of scripts/allowed_callers.tsv.
 
 Refused:
 1. a public CpuHere return other than the exact approved constructors;
-   their own caller rules also refuses foreign calls and function values;
+   their exact caller rules require the approved edges and the mints
+   cannot be used as function values;
 2. a table with no private CpuHere mint in cpu_authority.tkb at all, so a
    rename of the authority or of its file cannot leave the check vacuous.
-Negative controls on the real table: a planted public mint must be refused.
+Negative controls on the real table include public counterfeit mints and
+a function-value use added to an approved direct caller.
 
 Exit code only (0 = pass, 1 = fail).
 """
@@ -89,6 +91,15 @@ def problems(rows):
     return found
 
 
+def mint_value_problems(rows):
+    mints = {EXCEPTION_MINT, PMU_MINT, IRQSOFF_MINT}
+    return [
+        f"{row['file']}:{row['line']}: {row['name']} uses {mint} as a "
+        "function value; the CPU authority mint requires a direct call"
+        for row in rows
+        for mint in sorted(mints.intersection(map(call_graph_table.callee_name, row["values"])))
+    ]
+
 def irqsoff_body_problems(rows):
     observed = {(row["file"], row["name"]): row["body_hash"] for row in rows
                 if (row["file"], row["name"]) in IRQSOFF_MASKED_BODIES}
@@ -143,6 +154,22 @@ def main(argv):
             continue
         found.extend(allowed_callers.problems_in(rule, rows))
         found.extend(allowed_callers.controls_fail(rule, rows))
+    found.extend(mint_value_problems(rows))
+    for mint, rule_name in ((EXCEPTION_MINT, EXCEPTION_RULE), (PMU_MINT, PMU_RULE),
+                            (IRQSOFF_MINT, IRQSOFF_CALLER_RULES[0][0])):
+        rule = rules.get(rule_name)
+        if rule is None:
+            continue
+        caller = next((row for row in rows
+                       if (row["file"], row["name"]) in rule["allowed"]
+                       and any(call_graph_table.callee_name(edge) == mint
+                               for edge in row["callees"])), None)
+        if caller is None:
+            found.append(f"no approved direct {mint} caller for the function-value control")
+            continue
+        planted_value = dict(caller, values=caller["values"] + [mint + "@-"])
+        if not mint_value_problems([planted_value]):
+            found.append(f"an approved {mint} caller's planted function value was accepted")
     found.extend(irqsoff_body_problems(rows))
     changed = [dict(row, body_hash="changed") if (row["file"], row["name"]) == IRQ_CLOSE
                else row for row in rows]

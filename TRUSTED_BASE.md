@@ -628,6 +628,11 @@ rules globally.
   return, and a nested debugger stop resumes that same interrupt. This
   IRQ premise and the actual MPIDR argument remain reviewed source
   obligations. The mint changes no preempt count and reads no TPIDR.
+  The IRQ-off sample mint relies on the already masked hook context.
+  The build checks the reviewed mask and hook body order and restricts
+  calls to the named open and close hooks. All three manual constructors
+  require direct calls. The checker refuses function-value references even
+  inside an approved caller.
 - Exception retained CPU stores use that same approved manual authority.
   Complete-stop DDB readers use scalar `stopped_read` plus sequence freshness;
   sequence freshness alone grants no complete-stop authority. Crash reporters
