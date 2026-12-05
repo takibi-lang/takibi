@@ -188,3 +188,43 @@ and checks public generic payload returns in the listed pool files.
 - A block's group comes from reading its body. For groups A and B, the
   syntactic category was enough to assign it. Groups C through H were
   assigned by hand from the file and the construct in each block.
+
+## Compiled inventory follow-up (2026-12-05)
+
+Measured at `336c9022c2945b6aaa3b79a7ca276cf3f23798ae` from the clean
+publication build's depfiles and compiler facts. The 2026-09-29 baseline above
+is from `14c4747b3f7bd0f5c805ef053bc68ad1913890a3`. Its separate 2026-09-30
+raw-dereference table was recorded in `d5f2a37d2e47dd38e93e709e575dac19bca1c406`.
+
+The lexical inventory uses the same selection rule at both revisions: the
+union of the QEMU and RPi5 production main-object depfiles and the standalone
+RPi5 EL0 test payload depfile. The compiled source set grew from 113 files
+and 65,259 lines to 185 files and 109,359 lines. The lexical count went from
+721 to 116 explicit `unsafe` blocks, with 145 lines inside those blocks in the
+current inventory. The original production/probe split used a one-off rule;
+the current totals cover a different source set. For the current two
+production kernel depfiles alone, the union has 52 explicit `unsafe` blocks,
+all in files declared in `kernel/RAW_MINT_FILES`.
+
+The following compiler-facts counts use distinct source positions in the
+two production kernels. Current compiler virtual sources are excluded from
+the source columns. These are static access sites.
+
+| Target | 2026-09-30 plain / IO / files | 2026-12-05 plain / IO / files |
+| --- | ---: | ---: |
+| QEMU | 2,377 / 172 / 33 | 75 / 3 / 9 |
+| RPi5 | 2,372 / 220 / 34 | 75 / 0 / 8 |
+| Union | 2,377 / 291 / 38 | 75 / 3 / 9 |
+
+The complete current `rawderef.tsv` budget checks also include 2,611 QEMU
+and 3,104 RPi5 sites in the compiler's virtual `<builtin region>` source.
+The separate `rawsites.tsv` confinement facts cover the source authority
+categories described in `TRUSTED_BASE.md`. They record 144 sites in 12 files
+on QEMU and 155 sites in 13 files on RPi5, all in the declared mint list.
+Both production builds passed with `--confine-raw-authority`.
+
+The current liveness escape checker reports zero declared escapes and no
+unbound public generic payload return among its five audited pool files.
+The historical inventory declared eleven escapes. The reported counts
+describe static source and compiler output. Validity and lifetime claims at
+mint sites still depend on the evidence for those sites.
