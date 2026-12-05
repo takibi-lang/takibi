@@ -148,6 +148,11 @@ own head, which is what this rule guarantees.
 When the branch changes kernel code or layout, also run `make
 kernel-memory-map-check` on the final head: it needs the two kernel builds and
 no QEMU, and a stale row stopped #1013's land in allcheck's prebuild.
+When changing a function mapped by a model, review the affected rows as
+described in [kernel/models/AGENTS.md](../../../../kernel/models/AGENTS.md).
+`make kernelbuild` runs the model-function map check. If you link the targets
+directly instead, run `scripts/buildcheck_model_function_map.py` with the
+exact QEMU and RPi5 `main.o.facts/callgraph.tsv` tables and report its result.
 
 Also run, on the final head after the rebase, `make langcheck linuxcheck test`
 in full -- not only the lanes you think your change touches. They take
