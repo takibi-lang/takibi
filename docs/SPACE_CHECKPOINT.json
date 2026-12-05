@@ -1,12 +1,12 @@
 {
   "date": "2026-12-05",
   "event": "incremental",
-  "decision": "reuse",
+  "decision": "measured",
   "source_sha256": "feef196349c390f387a27cd8fc923ffd72c828659f8dfc1f50c227d2ef523f44",
-  "workload": "Compare both integrated normal links, immediate overflow-reporter frames, and the normal and shell ext2 fixtures against 1014e5c2.",
+  "workload": "Compare normal QEMU and RPi5 linked images and normal and shell ext2 fixture occupancy against bb4e23eb. Check the native ext2 signature consumer separately.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse the measured normal QEMU and RPi5 links and fixture occupancy at a50950fd. The ext2 host stand-ins compile only for native tests. The aggregate compares normal kernel facts under the existing build lock after building. The kernel input and link rules, ext2 fixture, and allocation workload are unchanged.",
-  "next_trigger": "Recheck linked frames when stack naming or inlining changes. Remeasure on payload, ext2 capacity or image reservation changes."
+  "assessment": "The signature gate leaves production inputs and linked kernel bytes unchanged in its isolated comparison. The progress fixture adds one occupied 1 KiB block per image and reduces each packed image by 281 bytes. QEMU ELF is byte-identical; RPi5 read-only data shrinks by 272 bytes. Other segments, usable RAM and RP1 DMA arena are unchanged.",
+  "next_trigger": "Remeasure linked artifacts and fixture occupancy after changes to ext2 scripts, payload, allocation workload, image reservation or stack layout."
 }
