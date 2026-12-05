@@ -2,12 +2,12 @@
   "date": "2026-12-05",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "94941f7c14fd510ba009b81635c2402827e48c85645acb0396d802337e34b17d",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto cb26c007: this branch's review, rebound to the merged sources (upstream's record was 2026-12-05 incremental/reuse). Compare the normal QEMU and RPi5 links and raw and compressed ext2 fixtures after the static assertion layout diagnostic correction.",
+  "source_sha256": "571d0e8d051fa1fdf579910defd90c5aee3ed5c5516fb978dad83d39ca0cbfc9",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto eb46320e: this branch's review, rebound to the merged sources (upstream's record was 2026-12-05 incremental/reuse). Compare the normal QEMU and RPi5 links and raw and compressed ext2 fixtures after the index and slice monomorphization traversal correction.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "kernel/MEMORY_MAP.md"
   ],
   "assessment": "Both normal kernel ELFs match the prior production build byte for byte. Raw and compressed normal and shell ext2 images also match the retained fixture baseline. Usable RAM starts remain 0x40238000 on QEMU and 0x7e8000 on RPi5.",
-  "next_trigger": "Remeasure if linked image reservations, embedded fixtures, or the allocation workload change."
+  "next_trigger": "Remeasure if generated kernel code, linked image reservations, embedded fixtures, or the allocation workload change."
 }
