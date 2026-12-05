@@ -104,6 +104,17 @@ def main():
         board = run_kernel_load.import_reference(imported)
         if board["fork"]["host_seconds"] != 2.5:
             sys.exit("FAIL run-kernel-load-controls: lost Linux host timing")
+        actual = board_text.encode("ascii")
+        if run_kernel_load.matched_reference(imported, board, actual) is not board:
+            sys.exit("FAIL run-kernel-load-controls: rejected a matched Takibi capture")
+        for captured in ("", board_text.replace(args_line, ""),
+                         board_text.replace("jobs=2", "jobs=9"),
+                         board_text.replace("begin fork", "begin pipe")):
+            bad = run_kernel_load.matched_reference(imported, board, captured.encode("ascii"))
+            if not isinstance(bad, str) or not bad.startswith("Takibi "):
+                sys.exit("FAIL run-kernel-load-controls: paired a stale or differing Takibi capture")
+        if run_kernel_load.matched_reference(imported, None, b"") is not None:
+            sys.exit("FAIL run-kernel-load-controls: an unpaired run needs no argument capture")
         for invalid in ("10.00 load: begin pipe\n12.75 load: end fork status=0\n",
                         "13.00 load: begin fork\n12.75 load: end fork status=0\n",
                         "10.25 load: begin fork\n12.75 load: end fork status=1\n"):

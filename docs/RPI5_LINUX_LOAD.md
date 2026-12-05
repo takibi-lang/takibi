@@ -151,8 +151,9 @@ as `123.456 load: begin fork`. The importer checks the complete sequence of
 phase markers and status codes against the transcript before using the
 times. It also requires exactly one `load: args` line emitted by the shared
 workload and checks seconds, jobs, loops and phase order against the
-Takibi invocation before including the Linux column. Use a fresh single
-capture if a transcript lacks this line. For an intentional unpaired run,
+Takibi invocation before starting the run. The resulting Takibi capture
+must confirm the same arguments and phase order before the Linux column is
+reported. Use a fresh single capture if a transcript lacks this line. For an intentional unpaired run,
 omit both Linux log variables. The argument check does not identify binaries.
 The report and series section identify the Takibi shell ELF by SHA-256.
 

@@ -11,8 +11,9 @@ board supplies the programs' own numbers. Its matching host timing log
 adds wall time. For a separately built QEMU ELF, pass its source commit
 with `--kernel-revision`. With an ELF override and no source commit, the
 report gives the ELF digest and marks the revision as unrecorded.
-A supplied Linux transcript can contribute a column when its workload
-argument line and executed phase order agree with the Takibi command.
+A supplied Linux transcript can contribute a column when both captures
+confirm the workload arguments and executed phase order of the Takibi
+command.
 Earlier recorded samples retain their original evidence.
 The [cold RPi5 Linux procedure](RPI5_LINUX_LOAD.md) covers the separate
 SWD delivery and matched raw USB root, including capture of host timestamps.
