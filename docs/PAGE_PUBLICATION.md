@@ -93,6 +93,27 @@ targets. The unchanged full-page copy compiles. The maintained
 same-owner full and partial copies, distinct owners, release and
 reacquisition, and invalidation after opaque writes.
 
+The [exec image builders](../kernel/mm/process_image.tkb) borrow the
+fresh owner before publication. `process_image_load_page` forwards
+the streamed ext2 loader's `Loaded` result directly with the same
+owner. The caller installs that owner in the `Loaded` arm. The
+static and dynamic stack builders each clear their borrowed page
+and return `Ready` directly to a caller that installs the same owner.
+The compiler controls exercise the shared inference on a synthetic
+owner: a full fill remains known through a directly forwarded success,
+a short fill fails the producer's checked postcondition, and the
+forwarded skipped arm cannot publish the page.
+
+At `dd3464bc2`, the normal QEMU and RPi5 runs passed the
+[`distro_image`](../kernel/tests/common/views/distro_image.expected)
+resolution check for the static BusyBox ELF and the
+[`httpd_loader`](../kernel/tests/common/views/httpd_loader.expected)
+mapping checks for the streamed BusyBox and musl images. The HTTPd
+fixture also checks the `AT_RANDOM` tag, address and both payload
+words from each stack builder on one owned scratch page. These
+selected ABI values are checked separately from the compiler's
+full-page initialization requirement at mapping.
+
 Fork and in-place COW retain existing page contents. Fork acquires
 a separate physical mapping reference before sharing the page. A
 successful retain returns an erased linear view indexed by that
