@@ -2764,6 +2764,29 @@ fn copy746(owner: borrow Owner746[page], ready: bool) -> bool !{unsafe} {
             else { release746(o); }
 |}
 
+let owner_variant_producer_1513 ?(skipped = "release746(o);") count =
+  let helpers = Printf.sprintf {|
+fn fill_full746(o: borrow Owner746[page]) !{unsafe}
+        ensures init(bytes746(o)[0..<64]) {
+    let bytes = bytes746(o);
+    for i: usize in 0..<%d { bytes[i] = 0; }
+}
+fn produce746(o: borrow Owner746[page], ready: bool) -> Fill746 !{unsafe} {
+    if (ready == false) { return Fill746::Skipped; }
+    fill_full746(o);
+    return Fill746::Ready;
+}
+fn forward746(o: borrow Owner746[page], ready: bool) -> Fill746 !{unsafe} {
+    return produce746(o, ready);
+}
+|} count in
+  owner_publication_1513 ~helpers (Printf.sprintf {|
+            match forward746(o, ready) {
+                Fill746::Ready => { publish746(o); }
+                Fill746::Skipped => { %s }
+            }
+|} skipped)
+
 let owner_prefix_1513 body = put_back_746 ^ {|
 fn observe746(owner: borrow Owner746[page], count: usize) -> u8 !{unsafe}
         requires init(bytes746(owner)[0..<count]) {
@@ -13688,6 +13711,14 @@ fn local_pool_check746(slot: sink RegionSlot(PooledFrame746)[pool, index]) -> u8
                 Fill746::Skipped => { release746(o); }
             }
 |})));
+  Alcotest.test_case "owner publication: a forwarded variant keeps checked coverage" `Quick
+    (fun () -> ignore (infer_regions (owner_variant_producer_1513 64)));
+  Alcotest.test_case "owner publication: a checked producer must fill the whole range" `Quick
+    (expect_region_error "the ensures clause needs it initialized"
+       (owner_variant_producer_1513 63));
+  Alcotest.test_case "owner publication: a forwarded skipped result grants no coverage" `Quick
+    (expect_region_error "required initialized by 'publish746'"
+       (owner_variant_producer_1513 ~skipped:"publish746(o);" 64));
   Alcotest.test_case "owner publication: loop exits cannot restore a saved outcome" `Quick
     (expect_region_error "required initialized by 'publish746'" (owner_publication_1513 {|
             let result = fill_variant746(o, ready);
