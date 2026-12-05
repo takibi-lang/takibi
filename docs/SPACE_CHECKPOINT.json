@@ -2,11 +2,11 @@
   "date": "2026-12-05",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "68f7d0388929d032a1935f65e8329047015b484c731e6529139fa652768c6065",
-  "workload": "Compare normal QEMU and RPi5 overflow-reporter links against 1014e5c2.",
+  "source_sha256": "556d66395988ff4d332a3f12c5e1b6e15f57d3322e30e43d23794826d1c369d5",
+  "workload": "Compare the shared EL0 signal fixture, ext2 occupancy, and both normal target links against 1014e5c2.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Linked text grows by 484 B on QEMU and 492 B on RPi5. Data, BSS and usable RAM starts are unchanged. The static report uses the existing 32 B caller frame, and the immediate dynamic fallback path remains 592 B. Debug link, timing and physical stack availability were not measured.",
-  "next_trigger": "Recheck the linked frames if stack naming or the compiler inlining policy changes, and measure again if stack reservations change."
+  "assessment": "The normal and shell packed fixtures grow by 268 bytes each and RPi5 linked read-only data grows by 256 bytes. Both raw ext2 images keep their size and free block and inode counts. The normal QEMU ELF, usable RAM starts and RP1 DMA arena are unchanged.",
+  "next_trigger": "Remeasure on another change to the EL0 payload, ext2 fixture size, or linked image reservation."
 }

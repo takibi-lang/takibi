@@ -1199,3 +1199,21 @@ fallback candidate allocated its 560-byte frame even on static non-boot hits
 and was discarded. The comparison covers normal linked code. The debug build
 has different inlining settings. Timing and physical stack availability were
 not measured.
+
+## Signal fault comparison fixture
+
+The shared EL0 signal conformance fixture adds PC alignment and breakpoint
+cases. Against 1014e5c2, its ELF file grows from 62088 to 62392 bytes.
+Executable text grows by 120 bytes and read-only data by 32 bytes.
+The compiled parent probe and child selector frames stay at 176 and
+16 bytes.
+
+The normal and shell ext2 fixtures stay at 6291456 bytes each. The payload
+uses the same number of blocks, and free block and inode counts stay the
+same in both images. Both padded compressed containers grow by 268 bytes
+from 3333826 to 3334094. The normal QEMU kernel ELF is byte-identical.
+The normal RPi5 ELF gains 256 bytes of aligned read-only data. The text,
+writable data and BSS lengths are unchanged on both targets. The usable
+RAM starts remain 0x40238000 on QEMU and 0x7e8000 on RPi5. The RP1 DMA
+arena remains 0x640000 to 0x680000. This measures linked files and ext2
+occupancy, with no new allocator or timing observation.
