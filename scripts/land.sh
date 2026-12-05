@@ -87,6 +87,12 @@ if ! python3 scripts/space_checkpoint.py --base origin/main --head "$tested"; th
     exit 2
 fi
 
+# Retire source trust counts with a reviewed ledger entry before either route.
+if ! python3 scripts/check_trust_ledger.py --require-attributed-falls; then
+    echo "land: current trust ledger required; see TRUSTED_BASE.md" >&2
+    exit 1
+fi
+
 log_dir=".git/takibi-land"
 mkdir -p "$log_dir"
 log="$log_dir/allcheck-$tested.log"

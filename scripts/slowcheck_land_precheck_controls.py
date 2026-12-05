@@ -44,7 +44,14 @@ case "$command" in
         fi
         printf 'fixture pass: %s\n' "$1"
         ;;
-    python3) exit 0 ;;
+    python3)
+        if [ "$*" = 'scripts/check_trust_ledger.py --require-attributed-falls' ] &&
+                [ "$TAKIBI_LAND_CONTROL_FAIL" = trust-ledger ]; then
+            printf 'fixture diagnostic: unattributed trust fall\n'
+            exit 1
+        fi
+        exit 0
+        ;;
     git)
         case "$*" in
             'rev-parse --show-toplevel') printf '%s\n' "$TAKIBI_LAND_CONTROL_ROOT" ;;
@@ -208,12 +215,21 @@ def verify(source):
     assert [call[1] for call in trace if call[0] == 'make'] == ['langcheck'], trace
     assert not any(call[:2] == ['git', 'push'] for call in trace), trace
     cases += 1
+    strict_gate = ['python3', 'scripts/check_trust_ledger.py', '--require-attributed-falls']
+    for diff in ('compiler/main.ml\n', 'DECISIONS.md\n'):
+        status, output, trace, log, kept = run_case(source, diff=diff, fail='trust-ledger')
+        assert status == 1 and trace.count(strict_gate) == 1, (status, output, trace)
+        assert 'fixture diagnostic: unattributed trust fall' in output, output
+        assert 'land: current trust ledger required' in output, output
+        assert not any(call[0] == 'make' or call[:2] == ['git', 'push'] for call in trace), trace
+        cases += 1
     # Light route: only listed paths changed, so langcheck alone gates the
     # push. One unlisted path -- a contract document at the root, or anything
     # under docs/ -- takes the full route.
     status, output, trace, log, kept = run_case(source, diff='DECISIONS.md\n.github/workflows/ci.yml\n')
     assert status == 0, output
     assert [call[1] for call in trace if call[0] == 'make'] == ['langcheck'], trace
+    assert trace.count(strict_gate) == 1 and trace.index(strict_gate) < trace.index(['make', 'langcheck']), trace
     assert ['git', 'push', 'origin', '1' * 40 + ':refs/heads/main'] in trace, trace
     cases += 1
     status, output, trace, log, kept = run_case(source, diff='DECISIONS.md\n', fail='langcheck')

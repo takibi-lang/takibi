@@ -1067,7 +1067,11 @@ why: a fallen trust count names the rule that retired it (a name from
 `RULES` in `scripts/check_trust_ledger.py`), a risen one the issue that
 accepted it. `make langcheck` refuses an unattributed change, a tree whose
 trust counts exceed the last entry, and a script named here with no row in
-`scripts/trust_checks.tsv`. `make trustedbasecheck` prints every category with
+`scripts/trust_checks.tsv`. Publication also requires a ledger entry for
+every fall in a recorded source trust count. Append the entry with its
+reviewed retiring rule before landing. Build-only counts still use the
+optional matching build inputs when appending an entry.
+`make trustedbasecheck` prints every category with
 its count and date, and the total of discrete premises a trust-relevant change
 is reviewed against (DECISIONS 2026-10-13). Append an entry with
 
