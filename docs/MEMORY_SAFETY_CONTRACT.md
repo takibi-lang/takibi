@@ -712,6 +712,16 @@ resolved callers against the two live-process range constructors and
 five boot probe helpers. Ordinary callers use the typed range constructors
 and the root-only probes have no general user-range result.
 
+The compiled caller policy confines `user_probe_root_read_byte` and
+`user_probe_root_write_byte` to `process_address_space_probe`. Each
+helper holds its own `PreemptOff` span across activation and access.
+The span ends before the outer fixture restores the boot root. The
+fixture also performs separate temporary activations to check ASID
+assignment. These parts of the fixture rely on its boot caller,
+`kernel_test_common_probes`, running after
+`kernel_process_execution_reset` closes local scheduling. The per-byte
+span and the boot scheduling premise cover distinct intervals.
+
 The mprotect syscall carries its existing running process witness into
 the population, page classification and reprotection entries. Raw
 classification and reprotection stay private to the memory module,
