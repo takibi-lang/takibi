@@ -1108,3 +1108,12 @@ QEMU link is byte-identical. The normal RPi5 link adds 32 bytes to the
 data. Initialized data and BSS are unchanged on both targets. Usable RAM
 still begins at `0x40238000` on QEMU and `0x7e8000` on RPi5, and the
 linked memory-map check passes.
+
+### musl fixture package refresh
+
+The Alpine musl r3 loader is the same 723,480-byte size as r2. Both ext2
+fixtures remain 6,291,456 bytes raw. Each LZ4 container shrinks by 43 bytes,
+from 3,333,869 to 3,333,826 bytes. The normal QEMU link is byte-identical.
+The RPi5 link shrinks by 32 bytes in the `llvm-size` text category, which
+includes the compressed fixture. Initialized data and BSS are unchanged.
+Usable RAM starts remain `0x40238000` on QEMU and `0x7e8000` on RPi5.

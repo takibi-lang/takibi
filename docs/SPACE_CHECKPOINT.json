@@ -1,13 +1,13 @@
 {
   "date": "2026-12-05",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "28b32275fb08be9e5bab92b6aa12a5086215afc6e23d36755d635737d3f9ddec",
-  "workload": "Reuse the measured raw and compressed fixture and normal linked QEMU and RPi5 comparisons for the BusyBox refresh. Exercise both early APK-only targets and the ordinary same-directory reuse.",
+  "decision": "measured",
+  "source_sha256": "6be022c00ace67c1da17012a5d940ded48e323acaef1258b14d7b84d054cf7be",
+  "workload": "Compare raw and compressed ext2 fixtures and normal linked QEMU and RPi5 kernels across the Alpine musl revision refresh.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "Hosted prefetch uses the existing pinned package targets in the normal output directory, with only BusyBox static in the Linux part and all four APKs in the model and QEMU parts. Package inputs, payload and image recipes, linked layout, and allocation workload are unchanged by moving the fetch earlier.",
+  "assessment": "Loader length, raw ext2 storage and allocator reservations are unchanged. Each compressed fixture shrinks by 43 bytes. The QEMU link is byte-identical and the RPi5 text category shrinks by 32 bytes, with initialized data, BSS and usable RAM starts unchanged.",
   "next_trigger": "Remeasure if the embedded fixture contents, compression format, or linked image reservation changes."
 }
