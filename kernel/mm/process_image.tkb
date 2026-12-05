@@ -360,12 +360,12 @@ private fn process_image_record_pin_words(
     return pinned;
 }
 
-// process_image_record_ensure allocates a record for a root that has none,
-// which keeps the contract that a root anyone names has a record, whether or
-// not a scheduler slot was ever allocated for it: probes name roots directly,
-// and the clone paths name a destination root before it is anybody's process.
-// scheduled_process_alloc still ensures one up front, so ordinary process
-// creation reports exhaustion where it can roll back.
+// process_image_record_ensure reuses a record if it can pin it. Fresh
+// publication for a nonzero root requires its live scheduler record;
+// if that record is absent, publication discards the allocation and returns
+// Missing. Root 0 uses its own boot-time set-once record. Ordinary process
+// creation ensures its record up front,
+// while it can still roll back.
 
 // The evidence says this root's record exists, and process ownership keeps it
 // there while the evidence is borrowed. A pin that finds nothing means that
@@ -660,7 +660,7 @@ private fn process_image_record_reset(record: borrow &mut ProcessImageRecord) {
 
 // Acquired by scheduled_process_alloc for every process, by
 // kernel_syscall_process_configure for root 0 (the boot thread's, #831), and
-// on demand by any access to a root that has none. Idempotent.
+// on demand for a nonzero root with a live scheduler record. Idempotent.
 //
 // Released by scheduled_process_reap_teardown and scheduled_process_table_clear,
 // beside the fd context and the address-space root, EXCEPT for root 0 --
