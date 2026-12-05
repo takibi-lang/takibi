@@ -544,8 +544,8 @@ rules globally.
   `kernel/drivers/net/virtio_net.tkb` keeps one raw site (2026-10-28, #637):
   its descriptor tables and avail rings are a typed global written through
   checked indexes, and its span export is the mint's
-  `virtio_span_address`; what stays is DDB's lock-free acquire load of the
-  RX used index, which #1164 (a stopped device observation) retires.
+  `virtio_span_address`. DDB's lock-free acquire load of the RX used index
+  requires the same stopped-machine witness as the GEM look below (#1164).
   `kernel/drivers/block/virtio_blk.tkb` left the list (2026-10-29): its
   descriptor table and avail ring are a typed global written through
   checked indexes (#1161), and its span export moved to the mint (#1162).
@@ -696,10 +696,12 @@ rules globally.
   `dsb ish`, `ret`; the compiler has no builtin for it), and that
   clean+invalidate is safe whichever side owns the line. Its one caller is
   fixed by the compiler caller policy; the `debug_stopped`
-  effect check still keeps the look lock-free. Statically excluded (#1164):
-  calling it outside the stop, since both drivers' look borrows
-  `MachineStopped[&kernel_world_stop]`. Still trusted: the raw reads
-  themselves, which nothing ties to the protocol's ring.
+  effect check still keeps the look lock-free. Both drivers'
+  `kernel_net_rx_frame_pending` functions borrow
+  `MachineStopped[&kernel_world_stop]`, so the caller must hold the stop
+  witness (#1164). Both raw reads remain trusted: the witness establishes
+  the stop, while the ring address and its lifetime rely on the driver
+  and device contracts.
 - ext2's operation scratch is a pool of `KERNEL_MAX_CORES` slots, each
   reached only through a linear `Ext2Slot` (#638). The compiler checks that
   an operation releases its slot on every path, never twice, and never uses
@@ -954,7 +956,12 @@ containment is not proof of their implementation.
 
 Takibi does not currently establish all of the following:
 
-- validity or lifetime of arbitrary raw pointers;
+- physical address provenance, backing, and lifetime at the declared
+  `kernel/RAW_MINT_FILES` sites in the confined production builds. The
+  confinement check restricts where type-checked raw access occurs. The
+  compiler's virtual sources have their own trust boundary, and assembly
+  and extern bodies remain outside this check. Builds that omit the policy
+  have no mint-file restriction from this check;
 - freedom from data races, deadlocks, priority inversion, or memory-ordering
   mistakes across CPUs, interrupts, and devices. One interrupt deadlock class
   is checked (#966): an unmasked lock declares `may_block`, so no
