@@ -1,13 +1,13 @@
 {
   "date": "2026-12-05",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "526347f810a0f07ef336be39b26fabf9b677d3548a5d2d7759e2da132b1570d5",
+  "decision": "reuse",
+  "source_sha256": "ac770faa2d2cae426c3890c2a64ce36e24a6315810f8c04d6219f0e91d47014c",
   "workload": "Compare normal QEMU and RPi5 links, Virtio RX packet and slot packing, and linked frames against 7e67cd327.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
     "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "The QEMU packet slot array shrinks by 80 bytes, the RX acquire frame by 48 bytes, and the llvm-size text total by 296 bytes. Linked BSS, initialized data, and usable RAM start do not change. The RPi5 link and its RP1 DMA arena remain byte-identical.",
+  "assessment": "Reuse the linked and workload evidence for 646c07aa. The only production-fingerprinted change adds text to the effect documentation generator. Kernel code generation, allocation, and storage behavior are outside that output path.",
   "next_trigger": "Remeasure if another packet owner field becomes an action value or the linked image reservation changes."
 }

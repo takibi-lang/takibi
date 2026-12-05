@@ -23,6 +23,8 @@
 
 A bare `!{}` contract forbids the transitive effects: `may_block`, `no_handler_lock`, `allocates`, `locks`, `logs`. `locks` propagates and is forbidden by `!{}`, but is intentionally allowed from `interrupt` and `exception` roots; an `nmi` root forbids it.
 
+A direct call to an `!{interrupt}` function requires the caller to declare `interrupt`, `exception`, or `nmi`, or to hold a live IRQ-masking guard at that call site. A borrowed parameter of a guard type returned by an `irq_masking_guard` function also counts. The checker rejects a direct call without one of these premises. The `interrupt` role cannot appear in a function-pointer effect row.
+
 A function value with `no_handler_lock` may fill a `fn !{may_block}` slot (a subeffect only there, #1350); the reverse is an error, and every other rule checks each effect by itself.
 
 # Checker-only words
