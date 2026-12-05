@@ -1,13 +1,14 @@
 {
   "date": "2026-12-05",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "3b3b7838fd48608021736f1400f7fc3c2f86e5bcf91488241284e3320824c8af",
-  "workload": "Compare raw and compressed ext2 fixtures and normal linked QEMU and RPi5 kernels across the Alpine musl revision refresh.",
+  "decision": "reuse",
+  "source_sha256": "593e715d9ea393d3e19c1c85c15d8082d327de379f290060fe199c1d06029273",
+  "workload": "Compare the r3 HTTPd fixture checks with the measured musl refresh, using all four normal and debug links and the same raw and compressed ext2 fixtures.",
   "evidence": [
     "docs/SPACE_REVIEW.md",
+    "docs/BUILD_CHECKS.md",
     "kernel/MEMORY_MAP.md"
   ],
-  "assessment": "Loader length, raw ext2 storage and allocator reservations are unchanged. Each compressed fixture shrinks by 43 bytes. The updated probe preserves QEMU section sizes and the RPi5 text category shrinks by 32 bytes, with initialized data, BSS and usable RAM starts unchanged.",
-  "next_trigger": "Remeasure if the embedded fixture contents, compression format, or linked image reservation changes."
+  "assessment": "Both normal ELFs and all fixture images are byte-identical to the musl refresh baseline. All debug loadable bytes and segment layouts match; unloaded debug files grow by 1512 bytes on QEMU and 1544 bytes on RPi5. The mapped layout and allocator reservations are unchanged.",
+  "next_trigger": "Remeasure if an embedded rootfs payload, loader mapping, or linked kernel reservation changes."
 }
