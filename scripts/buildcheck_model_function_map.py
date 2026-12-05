@@ -374,6 +374,24 @@ def controls_fail(tla_defs: dict[str, set[str]], rows: list[dict],
                            file="kernel/y.tkb", body_hash="c" * 32)])
     if not row_errors("Control", uart_cells, uart_defs, twin):
         failed.append("a second kernel's differing definition keeps the stamp")
+    # The first mapped function is unchanged. A row must also notice a
+    # body edit to a dependency named later in its mapping.
+    root = "uart_model_map_control"
+    helper = "model_map_control_helper"
+    listed = Program(uart.defs[root] + one(helper, "d" * 32).defs[helper])
+    listed_cells = uart_cells.copy()
+    listed_cells[1] = f"`{root}`, `{helper}`"
+    listed_cells[4] = "`" + row_hash([root, helper], listed) + "`"
+    reviewed = {name: listed.digest(name) for name in (root, helper)}
+    if row_errors("Control", listed_cells, uart_defs, listed, reviewed):
+        failed.append("positive row with a listed helper refused")
+    moved_helper = Program(changed(listed.defs[root] + listed.defs[helper],
+                                   helper, "body_hash", "e" * 32))
+    errors = row_errors("Control", listed_cells, uart_defs, moved_helper, reviewed)
+    if not any("a function it maps changed" in error
+               and f"{helper}: {reviewed[helper]} -> " in error
+               for error in errors):
+        failed.append("body edit to a listed non-first helper keeps its stamp")
     return failed
 
 
