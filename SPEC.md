@@ -2954,6 +2954,13 @@ directly or transitively, itself or any other `exception` root. This gives
 handlers a statically checked non-reentrant contract; ordinary helper recursion
 remains legal when it does not lead back to an exception root.
 
+The masked-caller rule for `interrupt` does not apply to `exception`.
+Masking ordinary IRQs establishes the interrupt caller's mask premise.
+It does not establish that a synchronous exception occurred or that the
+caller has its saved frame. The declaration checks the handler body.
+Generated and hand-written entry code supplies the entry context and frame
+under its separate ABI and provenance rules.
+
 The RPi3 COW example makes handler installation explicit with a linear
 `ExceptionRegistration[core]` supplied once by the privileged boot-entry ABI.
 `exception_handler_install` consumes it and returns the installed-handler
