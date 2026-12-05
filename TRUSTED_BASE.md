@@ -1089,9 +1089,12 @@ of what the compiler cannot check. Splitting one routine into named
 single-access primitives raises the block count while lowering the enclosed
 lines; wrapping a longer body in one block does the reverse. Read the pair.
 
-Raw-pointer dereferences are counted apart from `unsafe` blocks, because
-`unsafe` gates only the moment a pointer is minted and a `*T` that exists can
-be dereferenced anywhere. The compiler lists every such site with
+Both production kernels enforce `--confine-raw-authority`. A raw-pointer
+dereference outside a file listed in `kernel/RAW_MINT_FILES` is a compile
+error even inside an `unsafe` block. The provenance and lifetime claims
+made by a declared mint remain trusted. The separate dereference audit
+counts raw accesses independently of `unsafe` blocks. The compiler lists
+every such site with
 `--facts DIR`, in `DIR/rawderef.tsv` (`p.field`, `*p`, `p[i]`, and a store through
 each; `*io T` and `*align(N) T` are marked; references, slices and arrays are
 not raw pointers and are not listed). Each kernel object and standalone
@@ -1103,9 +1106,9 @@ edit made on purpose (`--lower` makes it). A zero-site source has no row:
 its first raw dereference is refused until declared. A successful audit must
 still name a nonempty compiled source set in its depfile. The shared EL0
 compile recipe and `check_el0_raw_deref_audit.py` keep every Takibi object
-linked into a PIE on this gate. The budget names a reason for each file. It
-counts sites, not distinct pointers, and it does not say which are
-safe; choosing which files are mint sites is the later stages of the design.
+linked into a PIE on this gate. The budget names a reason for each file and
+counts access sites. The mint list separately defines where the production
+compiler permits raw access.
 
 A saved exception frame is a `FrameRef` (`kernel/arch/arm64/kernel/frame_ref.tkb`),
 one private `usize`, so one register at the assembly boundary. Its words are
