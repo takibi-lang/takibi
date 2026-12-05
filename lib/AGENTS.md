@@ -30,6 +30,19 @@ members changes calling conventions while changing no offset. Emit padding
 only where it changes an offset. When changing struct lowering, inspect the
 emitted argument registers and prologue, not only `sizeof` and `offsetof`.
 
+## AST identity after type checking
+
+`Local_bindings` keys statement binders and expression uses by physical
+object identity. Codegen reuses the resolution saved during type checking.
+Even a structurally identical copy with the same source location loses
+the lookup. Finish AST rewrites before type checking, or rerun type checking
+and its dependent analyses on the rewritten program before codegen.
+
+A missing declaration entry can also mean the resolver never registered that
+statement. If an entry exists but a requested slot is missing, compare the
+resolver's binder order with what codegen requests. Match arm binders use the
+separate match location and arm index key.
+
 ## Adding a type the compiler did not have
 
 Exhaustiveness checking catches a forgotten case, never a case handled with

@@ -6454,9 +6454,19 @@ let gen_func ?prog_types fdef =
     | None -> res name ty_opt
   in
   let stmt_binding_id stmt slot =
-    match List.nth_opt (Local_bindings.ids_for_stmt binding_resolution stmt) slot with
-    | Some id -> id
-    | None -> raise (Error "BUG: local declaration has no resolved binding identity")
+    match Local_bindings.ids_for_stmt binding_resolution stmt with
+    | [] ->
+        raise (Error (Printf.sprintf
+          "BUG: local declaration in '%s' has no resolved binding identity; \
+           check for a rebuilt statement after type-checking or a missing \
+           Local_bindings registration" key))
+    | ids ->
+        (match List.nth_opt ids slot with
+         | Some id -> id
+         | None -> raise (Error (Printf.sprintf
+             "BUG: local declaration in '%s' has no resolved binding at slot %d \
+              (%d registered); check resolver and codegen slot numbering"
+             key slot (List.length ids))))
   in
   let mutable_let_decls = List.map (fun (stmt, name, ty, loc, align) ->
     (stmt_binding_id stmt 0, (name, ty, loc, align))) (collect_lets fdef.body) in
