@@ -125,9 +125,19 @@ checksum-pinned cvc5 release only when explicitly requested. The
 control injects solver results without downloading or running either
 solver. The normal build and `allcheck` do not run this comparison.
 
-Agreement checks the emitted formulas. It does not check the compiler's
-extraction, enforce the allowed SMT fragments, or apply the normal
-cold initialization solver budget.
+Before either solver runs, the optional replay checks the emitted
+QF_BV and QF_LIA subset structurally. It rejects other logics,
+quantifiers, non-nullary functions, nonlinear integer products and
+nonliteral or zero integer divisors. It supports signed integer
+coefficients, literal positive moduli and the emitted indexed
+bit-vector operations. The control tests these refusals without
+launching a solver. The default checker and emitter still handle
+their existing nonlinear receipts as before.
+
+Agreement checks the emitted formulas. The subset check is confined
+to the syntax Takibi emits. It does not validate general SMT-LIB,
+check the compiler's extraction or apply the default cold
+initialization solver budget.
 
 ## Initialization obligations (GitHub issue #954)
 

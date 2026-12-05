@@ -122,6 +122,97 @@ def read_obligation(path: pathlib.Path) -> tuple[list[str], str]:
     return sites, body
 
 
+def obligation_forms(body: str) -> list:
+    """Read the unquoted S-expression subset emitted by Takibi."""
+    stack: list[list] = [[]]
+    for token in re.findall(r";[^\n]*|[()]|[^\s();]+", body):
+        if token.startswith(";"):
+            continue
+        if token == "(":
+            stack.append([])
+        elif token == ")":
+            if len(stack) == 1:
+                raise ValueError("unexpected closing parenthesis")
+            form = stack.pop()
+            stack[-1].append(form)
+        else:
+            if not re.fullmatch(r"[A-Za-z0-9_#<>=+*-]+", token):
+                raise ValueError(f"unsupported SMT token {token!r}")
+            stack[-1].append(token)
+    if len(stack) != 1:
+        raise ValueError("unclosed parenthesis")
+    return stack[0]
+
+
+def smt_numeral(term: object) -> bool:
+    return isinstance(term, str) and bool(re.fullmatch(r"[0-9]+", term))
+
+
+def lia_coefficient(term: object) -> bool:
+    return smt_numeral(term) or (
+        isinstance(term, list) and len(term) == 2 and term[0] == "-"
+        and smt_numeral(term[1]))
+
+
+def validate_term(term: object, logic: str) -> None:
+    common = {"and", "or", "not", "=", "ite"}
+    bv = {"bvadd", "bvsub", "bvmul", "bvand", "bvudiv", "bvsdiv",
+          "bvurem", "bvsrem", "bvslt", "bvsle", "bvsgt", "bvult", "bvugt"}
+    lia = {"+", "-", "*", "<", "<=", ">=", ">", "mod"}
+    operators = common | (bv if logic == "QF_BV" else lia)
+    pending = [term]
+    while pending:
+        part = pending.pop()
+        if isinstance(part, str):
+            continue
+        if not part:
+            raise ValueError("empty term")
+        head, *arguments = part
+        if isinstance(head, list):
+            if (logic != "QF_BV" or len(arguments) != 1 or
+                    len(head) < 2 or head[0] != "_" or
+                    (head[1], len(head)) not in
+                    (("extract", 4), ("zero_extend", 3), ("sign_extend", 3)) or
+                    not all(smt_numeral(index) for index in head[2:])):
+                raise ValueError("unsupported indexed operator")
+        elif head not in operators:
+            raise ValueError(f"unsupported {logic} operator {head!r}")
+        elif head == "*" and sum(not lia_coefficient(arg) for arg in arguments) > 1:
+            raise ValueError("nonlinear multiplication in QF_LIA")
+        elif head == "mod" and (len(arguments) != 2 or
+                                not smt_numeral(arguments[1]) or
+                                int(arguments[1]) == 0):
+            raise ValueError("QF_LIA mod requires a positive literal divisor")
+        pending.extend(arguments)
+
+
+def validate_fragment(body: str) -> None:
+    forms = obligation_forms(body)
+    if not forms or forms[0] not in (["set-logic", "QF_BV"], ["set-logic", "QF_LIA"]):
+        raise ValueError("expected set-logic QF_BV or QF_LIA")
+    if len(forms) < 3 or forms[-1] != ["check-sat"]:
+        raise ValueError("expected declarations and assertions before one check-sat")
+    logic = forms[0][1]
+    for form in forms[1:-1]:
+        match form:
+            case ["assert", term]:
+                validate_term(term, logic)
+                continue
+            case ["declare-const", str(), sort] | ["declare-fun", str(), [], sort]:
+                pass
+            case ["define-fun", str(), [], sort, value]:
+                validate_term(value, logic)
+            case _:
+                raise ValueError("unsupported command or non-nullary function")
+        if sort == "Bool" or (logic == "QF_LIA" and sort == "Int"):
+            continue
+        if (logic == "QF_BV" and isinstance(sort, list) and len(sort) == 3
+                and sort[:2] == ["_", "BitVec"] and smt_numeral(sort[2])
+                and int(sort[2]) > 0):
+            continue
+        raise ValueError(f"unsupported {logic} sort {sort!r}")
+
+
 def replay_verdict(command: list[str], path: pathlib.Path) -> str:
     try:
         result = subprocess.run(
@@ -145,15 +236,21 @@ def compare_dir(directory: pathlib.Path, z3: list[str], cvc5: list[str]) -> int:
     failures = 0
     for path in files:
         try:
-            sites, _ = read_obligation(path)
+            sites, body = read_obligation(path)
         except (OSError, ValueError) as error:
             print(f"FAIL solver-replay: {directory}: {error}")
+            failures += 1
+            continue
+        where = ", ".join(sites) or "no source site"
+        try:
+            validate_fragment(body)
+        except ValueError as error:
+            print(f"FAIL solver-replay: {path} ({where}): {error}")
             failures += 1
             continue
         z3_answer = replay_verdict(z3, path)
         cvc5_answer = replay_verdict(cvc5, path)
         if z3_answer != "unsat" or cvc5_answer != "unsat":
-            where = ", ".join(sites) or "no source site"
             print(f"FAIL solver-replay: {path} ({where}): "
                   f"z3={z3_answer}; cvc5={cvc5_answer}")
             failures += 1
@@ -205,9 +302,35 @@ def compare_control() -> int:
                     expected and "control.tkb:7:4" not in report):
                 print(f"FAIL solver-replay control: status={status}, report={report}")
                 return 1
+        path.unlink()
+        planted = [
+            ("ALL", "(assert false)", "expected set-logic"),
+            ("QF_NIA", "(assert false)", "expected set-logic"),
+            ("QF_BV", "(assert (forall ((x Bool)) x))", "operator 'forall'"),
+            ("QF_LIA", "(assert (exists ((x Int)) (= x 0)))", "operator 'exists'"),
+            ("QF_LIA", "(declare-fun f (Int) Int)", "non-nullary function"),
+            ("QF_LIA", "(define-fun f ((x Int)) Int x)", "non-nullary function"),
+            ("QF_LIA", "(assert (= (* 2 x y) 0))", "nonlinear multiplication"),
+            ("QF_LIA", "(assert (= (* 0 (* x y)) 0))", "nonlinear multiplication"),
+            ("QF_LIA", "(assert (= (mod x y) 0))", "positive literal divisor"),
+            ("QF_LIA", "(assert (= (mod x 0) 0))", "positive literal divisor"),
+        ]
+        for logic, assertion, diagnostic in planted:
+            body = f"{HEADER}\n(set-logic {logic})\n{assertion}\n(check-sat)\n"
+            path = directory / f"{hashlib.md5(body.encode()).hexdigest()}.smt2"
+            path.write_text(body.replace(HEADER + "\n", HEADER + "\n; site: control.tkb:7:4\n", 1))
+            output = StringIO()
+            with patch("subprocess.run", side_effect=AssertionError("solver invoked")), redirect_stdout(output):
+                status = compare_dir(directory, ["z3"], ["cvc5"])
+            report = output.getvalue()
+            if status != 1 or diagnostic not in report or "control.tkb:7:4" not in report:
+                print(f"FAIL solver-replay fragment control: status={status}, report={report}")
+                return 1
+            path.unlink()
     report_pass("solver-replay controls",
-                "agreement passes and SAT, unknown, timeout and solver error fail with the site",
-                cases=5)
+                "agreement passes, solver failures are reported, and out-of-fragment inputs "
+                "are rejected at their source sites before a solver runs",
+                cases=5 + len(planted))
     return 0
 
 
