@@ -8,11 +8,11 @@ read with the DDB `unimpl` command; the DDB lane requires the table to be
 empty at its stop. This file exists so that state is documented rather than
 silently true.
 
-Reached-by-BusyBox column reflects the real, traced integration this kernel
-runs: pinned Alpine `busybox-static`/`busybox-extras` 1.37.0-r31 (ash +
-`httpd -f -p 8080 -h /`) dynamically linked against pinned `musl` 1.2.6-r2
-(see `Makefile`'s `KERNEL_BUSYBOX_URL`/`KERNEL_BUSYBOX_EXTRAS_URL`/
-`KERNEL_MUSL_URL`).
+The BusyBox observations in this matrix come from tracing Alpine
+`busybox-static`/`busybox-extras` 1.37.0-r31 (ash and
+`httpd -f -p 8080 -h /`, with the latter dynamically linked against
+`musl` 1.2.6-r2). The fixture pins 1.37.0-r32 with the same loader
+(see `Makefile`).
 
 | # | name | status | notes |
 |---|------|--------|-------|
