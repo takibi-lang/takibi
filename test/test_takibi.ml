@@ -31,11 +31,19 @@ let () =
 (* GitHub issue #995: the region planner reads Ast_strings instead of the
    printed AST, and must read what the printed text held. The oracle is the
    text itself: every quoted string of Ast.show_toplevel, whether a comma
-   follows its closing quote, and whether `Ast.Var ` precedes it. Every
+   follows its closing quote, and whether `Ast.Var` precedes its opening
+   quote across formatter whitespace. Every
    program the suite parses is checked against it (see [parse]), so each
    construct some test writes is compared without a list of its own. *)
 let printed_strings text =
   let n = String.length text in
+  let var = "Ast.Var" in
+  let var_length = String.length var in
+  let rec before_whitespace i =
+    if i = 0 then i
+    else match text.[i - 1] with
+      | ' ' | '\t' | '\r' | '\n' -> before_whitespace (i - 1)
+      | _ -> i in
   let rec go i acc =
     match String.index_from_opt text i '"' with
     | None -> List.rev acc
@@ -43,10 +51,11 @@ let printed_strings text =
         let rec close j = if text.[j] = '\\' then close (j + 2)
           else if text.[j] = '"' then j else close (j + 1) in
         let e = close (q + 1) in
-        let var = "Ast.Var " in
-        let lv = String.length var in
+        let constructor_end = before_whitespace q in
         let kind =
-          if q >= lv && String.sub text (q - lv) lv = var then Ast_strings.Var
+          if constructor_end < q && constructor_end >= var_length
+             && String.sub text (constructor_end - var_length) var_length = var
+          then Ast_strings.Var
           else if e + 1 < n && text.[e + 1] = ',' then Ast_strings.Comma
           else Ast_strings.Plain in
         go (e + 1) ((kind, String.sub text (q + 1) (e - q - 1)) :: acc) in
@@ -35530,6 +35539,13 @@ let text_search_tests = [
     Alcotest.(check bool) "oracle sees a dropped string" true
       (printed_strings {|(Ast.Call ("region_of", [(Ast.Var "a")]))|}
        = [ (Ast_strings.Comma, "region_of"); (Ast_strings.Var, "a") ]));
+  ("ast strings: a wrapped variable keeps its constructor", `Quick, fun () ->
+    Alcotest.(check bool) "wrapped variable" true
+      (printed_strings "Ast.Var\n \"conn\"" = [ (Ast_strings.Var, "conn") ]);
+    Alcotest.(check bool) "formatter whitespace and ordinary string kinds" true
+      (printed_strings "(Ast.Call (\"next\", [(Ast.Var\r\n\t\"walking\"); (Ast.StringLit\n \"q\\\"x\")]))"
+       = [ (Ast_strings.Comma, "next"); (Ast_strings.Var, "walking");
+           (Ast_strings.Plain, "q\\\"x") ]));
   ("text search: replace_all replaces every occurrence, left to right", `Quick, fun () ->
     let r = Takibi.Region_builtin.replace_all in
     Alcotest.(check string) "several" "xAyAz" (r ~sub:"@T@" ~by:"A" "x@T@y@T@z");
