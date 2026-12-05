@@ -14,6 +14,12 @@ the derived range. So:
 
 Usage:
   buildcheck_range_obligations.py DIR          check a compiler's output
+  buildcheck_range_obligations.py --compare-solvers DIR [DIR ...]
+                                               replay exact files with pinned
+                                               z3 and cvc5, without caching
+  buildcheck_range_obligations.py --compare-control
+                                               test replay verdict handling
+                                               without fetching solvers
   buildcheck_range_obligations.py --control TAKIBI
                                                failing control: compile a
                                                Sub with #935's rule planted
@@ -75,8 +81,8 @@ def z3_version_pinned() -> str:
     return match.group(1)
 
 
-def tools_root() -> pathlib.Path:
-    out = subprocess.run(["bash", str(FETCH)], check=True, text=True,
+def tools_root(*args: str) -> pathlib.Path:
+    out = subprocess.run(["bash", str(FETCH), *args], check=True, text=True,
                          stdout=subprocess.PIPE)
     return pathlib.Path(out.stdout.strip().splitlines()[-1])
 
@@ -103,6 +109,106 @@ def split(text: str) -> tuple[list[str], str]:
         else:
             body.append(line)
     return sites, "".join(body)
+
+
+def read_obligation(path: pathlib.Path) -> tuple[list[str], str]:
+    text = path.read_text()
+    sites, body = split(text)
+    if not text.startswith((HEADER, INIT_HEADER)):
+        raise ValueError(f"{path.name}: not a v1 range or init obligation")
+    digest = hashlib.md5(body.encode()).hexdigest()
+    if digest != path.stem:
+        raise ValueError(f"{path.name}: content digest is {digest}")
+    return sites, body
+
+
+def replay_verdict(command: list[str], path: pathlib.Path) -> str:
+    try:
+        result = subprocess.run(
+            [*command, str(path)], capture_output=True, text=True,
+            timeout=TIMEOUT_SECONDS + 10)
+    except subprocess.TimeoutExpired:
+        return "timeout"
+    except OSError as error:
+        return f"error: {error}"
+    answer = result.stdout.strip()
+    if result.returncode == 0 and answer in {"sat", "unsat", "unknown"} and not result.stderr:
+        return answer
+    return f"error (exit {result.returncode}): {(result.stderr or result.stdout).strip()}"
+
+
+def compare_dir(directory: pathlib.Path, z3: list[str], cvc5: list[str]) -> int:
+    files = sorted(directory.glob("*.smt2"))
+    if not files:
+        print(f"FAIL solver-replay: no obligations in {directory}")
+        return 1
+    failures = 0
+    for path in files:
+        try:
+            sites, _ = read_obligation(path)
+        except (OSError, ValueError) as error:
+            print(f"FAIL solver-replay: {directory}: {error}")
+            failures += 1
+            continue
+        z3_answer = replay_verdict(z3, path)
+        cvc5_answer = replay_verdict(cvc5, path)
+        if z3_answer != "unsat" or cvc5_answer != "unsat":
+            where = ", ".join(sites) or "no source site"
+            print(f"FAIL solver-replay: {path} ({where}): "
+                  f"z3={z3_answer}; cvc5={cvc5_answer}")
+            failures += 1
+    if failures:
+        return 1
+    report_pass("solver-replay",
+                f"z3 and cvc5 both return unsat for every exact file in {directory}",
+                obligations=len(files))
+    return 0
+
+
+def compare_solvers(directories: list[str]) -> int:
+    root = tools_root("--cvc5")
+    cvc5_pin = re.search(r"^CVC5_VERSION=(\S+)$", FETCH.read_text(), re.MULTILINE)
+    if cvc5_pin is None:
+        sys.exit("buildcheck_range_obligations: CVC5_VERSION not found in "
+                 "scripts/fetch_model_tools.sh")
+    z3 = [str(root / f"z3-{z3_version_pinned()}" / "bin" / "z3"),
+          f"-T:{TIMEOUT_SECONDS}"]
+    cvc5 = [str(root / f"cvc5-{cvc5_pin.group(1)}" / "bin" / "cvc5"),
+            f"--tlimit-per={TIMEOUT_SECONDS * 1000}"]
+    return int(sum(compare_dir(pathlib.Path(directory), z3, cvc5)
+                   for directory in directories) != 0)
+
+
+def compare_control() -> int:
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from unittest.mock import patch
+
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = pathlib.Path(tmp)
+        body = f"{HEADER}\n(set-logic QF_BV)\n(assert false)\n(check-sat)\n"
+        path = directory / f"{hashlib.md5(body.encode()).hexdigest()}.smt2"
+        path.write_text(body.replace(HEADER + "\n", HEADER + "\n; site: control.tkb:7:4\n", 1))
+        unsat = subprocess.CompletedProcess([], 0, "unsat\n", "")
+        for result, expected, diagnostic in [
+            (unsat, 0, "both return unsat"),
+            (subprocess.CompletedProcess([], 0, "sat\n", ""), 1, "cvc5=sat"),
+            (subprocess.CompletedProcess([], 0, "unknown\n", ""), 1, "cvc5=unknown"),
+            (subprocess.TimeoutExpired([], 1), 1, "cvc5=timeout"),
+            (subprocess.CompletedProcess([], 2, "unsat\n", ""), 1, "cvc5=error (exit 2)"),
+        ]:
+            output = StringIO()
+            with patch("subprocess.run", side_effect=[unsat, result]), redirect_stdout(output):
+                status = compare_dir(directory, ["z3"], ["cvc5"])
+            report = output.getvalue()
+            if status != expected or diagnostic not in report or (
+                    expected and "control.tkb:7:4" not in report):
+                print(f"FAIL solver-replay control: status={status}, report={report}")
+                return 1
+    report_pass("solver-replay controls",
+                "agreement passes and SAT, unknown, timeout and solver error fail with the site",
+                cases=5)
+    return 0
 
 
 def solve(z3: str, text: str, extra: str = "") -> str:
@@ -214,19 +320,14 @@ def check_dir(directory: pathlib.Path, z3: str,
     # Canonical digest -> the obligations of that form (GitHub issue #985).
     groups: dict[str, list[tuple[pathlib.Path, list[str], str]]] = {}
     for path in files:
-        text = path.read_text()
-        sites, body = split(text)
-        is_init = text.startswith(INIT_HEADER)
-        if not text.startswith(HEADER) and not is_init:
-            failures.append(f"{path.name}: not a v1 range or init obligation")
+        try:
+            sites, body = read_obligation(path)
+        except ValueError as error:
+            failures.append(str(error))
             continue
-        digest = hashlib.md5(body.encode()).hexdigest()
-        if digest != path.stem:
-            failures.append(f"{path.name}: content digest is {digest}")
-            continue
-        if is_init:
+        if body.startswith(INIT_HEADER):
             INIT_STATS["count"] += 1
-            if INDEX_RULE in text:
+            if INDEX_RULE in body:
                 INDEX_STATS["count"] += 1
         key = hashlib.md5(
             ("canonical-v1\n" + canonical(body)).encode()).hexdigest()
@@ -638,6 +739,13 @@ def control(takibi: str) -> int:
 
 
 def main(argv: list[str]) -> int:
+    if argv[1:2] == ["--compare-solvers"]:
+        if len(argv) == 2:
+            print(__doc__)
+            return 2
+        return compare_solvers(argv[2:])
+    if argv[1:] == ["--compare-control"]:
+        return compare_control()
     if len(argv) == 3 and argv[1] == "--control":
         return control(argv[2])
     if len(argv) == 3 and argv[1] == "--control-compiles":

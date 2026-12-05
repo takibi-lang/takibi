@@ -8,6 +8,7 @@
 #   z3             the SMT solver that re-checks every refinement range the
 #                  compiler derives (GitHub issue #952,
 #                  scripts/buildcheck_range_obligations.py)
+#   cvc5           optional independent SMT replay (--cvc5, GitHub issue #1055)
 #
 # Where. Outside the repository, so `make clean` (which removes _build/) never
 # deletes them. The default is the directory the devcontainer already binds
@@ -35,6 +36,18 @@
 # tools present and verified it downloads nothing.
 set -euo pipefail
 
+with_cvc5=0
+case "$#:${1:-}" in
+    0:) ;;
+    1:--cvc5) with_cvc5=1 ;;
+    *) echo "usage: $0 [--cvc5]" >&2; exit 2 ;;
+esac
+if [ "$with_cvc5" = 1 ] &&
+   { [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; }; then
+    echo "fetch_model_tools: the pinned cvc5 asset requires Linux x86_64" >&2
+    exit 1
+fi
+
 TLA_VERSION=1.7.4
 TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 TLA_URL="https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar"
@@ -46,6 +59,11 @@ APALACHE_URL="https://github.com/apalache-mc/apalache/releases/download/v${APALA
 Z3_VERSION=4.13.4
 Z3_SHA256=93f91f9c6f4a00a041c19fc7a74adc1f441c8244ce70d486e19abcd89c6a014b
 Z3_URL="https://github.com/Z3Prover/z3/releases/download/z3-${Z3_VERSION}/z3-${Z3_VERSION}-x64-glibc-2.35.zip"
+
+CVC5_VERSION=1.4.2
+# SHA-256 published with the official tagged release's Linux x86_64 asset.
+CVC5_SHA256=7eb18f8c814c36a46c5a7d003983e9cfbc4b0a9828d6dd596239291bd4cc61d8
+CVC5_URL="https://github.com/cvc5/cvc5/releases/download/cvc5-${CVC5_VERSION}/cvc5-Linux-x86_64-static.zip"
 
 if [ -n "${TAKIBI_MODEL_TOOLS_DIR:-}" ]; then
     root="$TAKIBI_MODEL_TOOLS_DIR"
@@ -122,6 +140,32 @@ if [ ! -x "$z3_dir/bin/z3" ]; then
         echo "fetch_model_tools: z3 $Z3_VERSION unpacked without bin/z3" >&2
         exit 1
     }
+fi
+
+if [ "$with_cvc5" = 1 ]; then
+    cvc5_dir="$root/cvc5-$CVC5_VERSION"
+    if [ ! -x "$cvc5_dir/bin/cvc5" ]; then
+        work="$(mktemp -d "$root/.cvc5.XXXXXX")"
+        trap 'rm -rf "$work"' EXIT
+        curl -fsSL -o "$work/cvc5.zip" "$CVC5_URL"
+        if ! verify "$work/cvc5.zip" "$CVC5_SHA256"; then
+            echo "fetch_model_tools: cvc5 $CVC5_VERSION failed its sha256 check" >&2
+            exit 1
+        fi
+        unzip -q "$work/cvc5.zip" '*/bin/cvc5' -d "$work"
+        candidate="$work/cvc5-Linux-x86_64-static"
+        [ -x "$candidate/bin/cvc5" ] || {
+            echo "fetch_model_tools: cvc5 $CVC5_VERSION unpacked without bin/cvc5" >&2
+            exit 1
+        }
+        mv -T --no-clobber "$candidate" "$cvc5_dir"
+        [ -x "$cvc5_dir/bin/cvc5" ] || {
+            echo "fetch_model_tools: cvc5 cache entry is incomplete: $cvc5_dir" >&2
+            exit 1
+        }
+        rm -rf "$work"
+        trap - EXIT
+    fi
 fi
 
 echo "$root"

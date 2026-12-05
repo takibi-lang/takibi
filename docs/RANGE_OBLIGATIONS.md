@@ -104,6 +104,31 @@ too; a back end that instead took the constant as a parameter would have to
 add the equation `a = EXPR` (#960). Changing anything above is a version bump:
 the first line names the version, and the checker refuses other versions.
 
+## Optional independent solver replay
+
+On Linux x86_64, replay existing normal kernel obligation directories
+against the pinned Z3 and cvc5 builds:
+
+```bash
+python3 scripts/buildcheck_range_obligations.py --compare-solvers \
+  kernel/build/qemu/main.o.facts/rangeobl \
+  kernel/build/rpi5/main.o.facts/rangeobl
+python3 scripts/buildcheck_range_obligations.py --compare-control
+```
+
+The replay verifies each filename's content digest and passes the
+unchanged file to both solvers, sequentially and without the normal
+verdict cache. Every file must return `unsat` on both sides. The report
+names the file and its source sites when either solver returns `sat`,
+`unknown`, times out, or fails. The model-tools fetcher downloads the
+checksum-pinned cvc5 release only when explicitly requested. The
+control injects solver results without downloading or running either
+solver. The normal build and `allcheck` do not run this comparison.
+
+Agreement checks the emitted formulas. It does not check the compiler's
+extraction, enforce the allowed SMT fragments, or apply the normal
+cold initialization solver budget.
+
 ## Initialization obligations (GitHub issue #954)
 
 The same directory holds one file per initialization coverage conclusion of
