@@ -193,11 +193,14 @@ def gen_sh(rows):
         # the image root, where `adopt` finds the planted fixture: / on the
         # guest, the scratch root (seeded with the same file) on the host
         'F="$1"',
+        'PROGRESS="${4-}"',
+        'progress() { if [ "$PROGRESS" = progress ]; then echo "$*" >&4; fi; }',
         'mkdir "$R"',
         "t() { if [ -d \"$1\" ]; then echo \"  $2 dir\"; elif [ -f \"$1\" ]; "
         "then $B stat -c \"  $2 file size=%s\" \"$1\"; else echo \"  $2 absent\"; fi; }",
     ]
     for name, _expect, _issue, ops in rows:
+        out.append(f"progress 'ext2-eq progress: row {name} begin'")
         out.append(f"echo 'row {name}'")
         for step, (_lineno, op, args) in enumerate(ops, 1):
             label = f"{step} {op} {' '.join(args)}"
@@ -220,7 +223,10 @@ def gen_sh(rows):
                 continue
             elif op == "files":
                 cmd = (f'i=0; ok=0; while [ $i -lt {args[1]} ]; do '
-                       f'$B true >"$R/{args[0]}/{LONG}$i" 2>/dev/null && ok=$((ok+1)); '
+                       f'if $B true >"$R/{args[0]}/{LONG}$i" 2>/dev/null; then '
+                       'ok=$((ok+1)); '
+                       f'if [ $((ok % 8)) -eq 0 ]; then progress "ext2-eq progress: '
+                       f'row {name} files completed=$ok/{args[1]}"; fi; fi; '
                        f'i=$((i+1)); done; [ $ok -eq {args[1]} ]')
                 out.append(cmd)
                 out.append(f'echo "{label} -> $? created=$ok"')
@@ -233,6 +239,8 @@ def gen_sh(rows):
             for arg, kind in zip(args, OPS[op][0]):
                 if kind == "path":
                     out.append(f't "$R/{observed_path(op, arg)}" {arg}')
+        # The row finished evaluating. Its result remains in the operation log.
+        out.append(f"progress 'ext2-eq progress: row {name} end'")
     out.append("echo 'eq done'")
     return "\n".join(out) + "\n"
 
@@ -564,7 +572,46 @@ def compare(rows, expected_log, kernel_image, host_image):
 
 # ------------------------------------------------------------- self-test
 
+def progress_controls():
+    """Run a tiny generated shell with a fake writer, without ext2 or QEMU."""
+    progress_row = parse("row a match -\nmkdir a\nfiles a 18\n")
+    with tempfile.TemporaryDirectory() as temp:
+        script = os.path.join(temp, "eq.sh")
+        with open(script, "w") as handle:
+            handle.write(gen_sh(progress_row))
+        writer = os.path.join(temp, "writer")
+        with open(writer, "w") as handle:
+            handle.write('#!/bin/sh\n[ "$1" = true ] && [ "$FAIL_WRITES" = no ]\n')
+        os.chmod(writer, 0o700)
+        outputs = {}
+        for mode, failed in [("", "no"), ("progress", "no"), ("progress", "yes")]:
+            tree = os.path.join(temp, mode + failed)
+            os.mkdir(tree)
+            log = os.path.join(tree, "log")
+            result = subprocess.run(
+                ["sh", "-c", 'exec sh "$1" "$2" "$3" "$3" "$4" 4>&1 >"$5" 2>&1',
+                 "progress-control", script, tree, writer, mode, log],
+                text=True, capture_output=True, check=True,
+                env=dict(os.environ, FAIL_WRITES=failed),
+            )
+            with open(log) as handle:
+                outputs[mode, failed] = (handle.read(), result.stdout.splitlines())
+        quiet, quiet_marks = outputs["", "no"]
+        progress, progress_marks = outputs["progress", "no"]
+        failed, failed_marks = outputs["progress", "yes"]
+        begin = "ext2-eq progress: row a begin"
+        end = "ext2-eq progress: row a end"
+        assert quiet == progress and quiet_marks == []
+        assert progress_marks == [
+            begin, "ext2-eq progress: row a files completed=8/18",
+            "ext2-eq progress: row a files completed=16/18", end,
+        ], progress_marks
+        assert failed_marks == [begin, end] and "2 files a 18 -> 1 created=0" in failed
+        assert "2 files a 18 -> 0 created=18" in progress
+
+
 def self_test():
+    progress_controls()
     good = "row a match -\nmkdir a\nwrite a/f x\nrow b differ #1\nmkdir b\n"
     rows = parse(good)
     assert [r[0] for r in rows] == ["a", "b"], rows
@@ -596,7 +643,7 @@ def self_test():
     for line in generated.splitlines():
         for part in re.split(r";|&&|\bdo\b", line):
             # `exec 3<>` only opens the file the external writers then use
-            if re.search(r'>"\$R/', part) and not part.strip().startswith(("$B ", "exec 3<>")):
+            if re.search(r'>"\$R/', part) and not part.strip().startswith(("$B ", "exec 3<>", "if $B ")):
                 raise AssertionError(f"a file written by a non-external command: {line!r}")
             if re.search(r'\bprintf\b', part):
                 raise AssertionError(f"printf is outside the external-writer fixture policy: {line!r}")
@@ -693,8 +740,9 @@ def self_test():
     assert errors[0].startswith("/eq/order: "), errors
     assert "kernel-only names ['b'] (1 total); host-only names ['c'] (1 total)" in errors[0], errors
 
-    report_pass("ext2-eq self-test", "parser, generator, log, row diff and directory replay",
-                cases=19)
+    report_pass("ext2-eq self-test",
+                "parser, generator, log, row diff, directory replay and isolated progress",
+                cases=22)
 
 
 def main(argv):

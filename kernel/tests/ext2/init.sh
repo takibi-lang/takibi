@@ -86,16 +86,15 @@ fi
 # kernel/tests/ext2_eq/ops.eq runs its rows under /eq and logs to /eq-log;
 # the QEMU lane compares the disk with host Linux and libext2fs afterwards.
 # Here, after user_payload has released its ENOSPC fillers, so the rows have
-# the image's free space. Silent: its verdict is the lane's comparison.
+# the image's free space. Progress goes to UART, and comparison uses /eq-log.
 # Only the comparing lane's runner plants /lib/ext2-eq.enable (#1075):
 # every other boot would pay for rows nothing reads. /lib, because the ash
 # fixture lists /, /bin, /many and /etc, and a marker there changes them.
 if [ -e /lib/ext2-eq.enable ]; then
-    /bin/sh /lib/ext2-eq.sh >/eq-log 2>&1
-    # GitHub issue #1021: the rows and /grow below take about a minute of
-    # block I/O, near the runner's silence watchdog on a loaded host (a land
-    # stopped at 80 s of silence here); one line between them keeps each
-    # stretch well inside it.
+    # Keep the shared operation log byte-for-byte comparable with host Linux.
+    # The generated peer operation owns fd 3.
+    /bin/sh /lib/ext2-eq.sh "" /bin/busybox /bin/busybox progress 4>&1 >/eq-log 2>&1
+    # Mark the end of the row engine before the separate /grow workload.
     echo "ext2-eq: rows ran"
     # GitHub issues #968, #1033 and #1085: ask /grow for a thirteenth entry
     # block. Each 202-byte name takes a 212-byte record, four to a block (the

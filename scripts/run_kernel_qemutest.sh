@@ -243,6 +243,15 @@ archive_on_failure() {
         bash "$REPO_ROOT/scripts/archive_kernel_failure.sh" "$ARTIFACT_DIR" \
             "$REPO_ROOT/_build/kernel-hwtest-qemu-failures" \
             "${archive_reason:-exit status $status}" || true
+        # This is the stopped disk copied into the failure archive above.
+        # A missing or unreadable operation log must not replace the verdict.
+        if [ "$EXT2_EQ" = on ] && [ -f "$QEMU_EXT2_IMAGE" ]; then
+            local eq_tail
+            if eq_tail=$(debugfs -R 'cat /eq-log' "$QEMU_EXT2_IMAGE" 2>/dev/null | tail -n 12) &&
+                    [ -n "$eq_tail" ]; then
+                printf 'ext2-eq: retained /eq-log tail:\n%s\n' "$eq_tail" >&2
+            fi
+        fi
     fi
 }
 cleanup_and_archive() {
