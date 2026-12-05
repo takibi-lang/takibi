@@ -1464,6 +1464,14 @@ inline fn process_image_exec_clear_current(
     }
 }
 
+// This borrow covers both the temporary root switch and the mapping teardown.
+private inline fn process_image_clone_vm_reap_under_span(
+        span: borrow PreemptOff[0], dest_space: AddressSpaceRoot,
+        reservation: borrow PageReservation[mode]) {
+    process_image_activate_boot_root();
+    process_clone_vm_rollback_with_reservation(dest_space, reservation);
+}
+
 private fn process_image_clone_vm_reap_with_reservation(dest_space: AddressSpaceRoot, reservation: borrow PageReservation[mode]) -> ProcessCloneVmReapResult !{unsafe} {
     let dest_root: usize = root_slot_word(address_space_root_slot(dest_space));
     if (address_space_root_key_valid(dest_root) == false) {
@@ -1491,8 +1499,7 @@ private fn process_image_clone_vm_reap_with_reservation(dest_space: AddressSpace
     // reaches here with no span of its own (the clone path holds one, which
     // this nests in).
     let span = preempt_span_begin();
-    process_image_activate_boot_root();
-    process_clone_vm_rollback_with_reservation(dest_space, reservation);
+    process_image_clone_vm_reap_under_span(span, dest_space, reservation);
     preempt_span_end(span);
     return ProcessCloneVmReapResult::Reaped;
 }
