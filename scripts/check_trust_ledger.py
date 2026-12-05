@@ -39,11 +39,15 @@ file, the same total without the probe-linked `*_evidence.tkb` files, each
 judge's obligations) are recorded only by `--append --build-dir kernel/build`
 and are not re-measured by the fast check. A build row is compared with the
 last entry that has it, so an append without a build skips no attribution.
+The allcheck prebuild separately checks for growth in measured raw-site
+categories from the two normal kernel objects.
 
 Modes:
   check_trust_ledger.py                 check the series and the tree
   check_trust_ledger.py --require-attributed-falls
                                         also refuse trust falls in the tree
+  check_trust_ledger.py --check-raw-sites DIR
+                                        check growth after building both kernels
   check_trust_ledger.py --report [--build-dir DIR]
                                         every category, its count and its date
                                         (make trustedbasecheck)
@@ -294,13 +298,23 @@ def measure_tree():
     return counts
 
 
-def measure_build(build_dir):
+def measure_raw_sites(build_dir, *, required):
     counts = {}
     mints = set(mint_list(KERNEL / "RAW_MINT_FILES"))
     for target in ("qemu", "rpi5"):
         tsv = build_dir / target / "main.o.facts" / "rawsites.tsv"
-        if tsv.exists():
-            counts.update(raw_site_counts(target, tsv.read_text(), mints))
+        try:
+            text = tsv.read_text()
+        except FileNotFoundError:
+            if required:
+                raise
+            continue
+        counts.update(raw_site_counts(target, text, mints))
+    return counts
+
+
+def measure_build(build_dir):
+    counts = measure_raw_sites(build_dir, required=False)
     obligations = build_dir / "qemu" / "main.o.facts" / "rangeobl"
     if obligations.is_dir():
         files = list(obligations.glob("*.smt2"))
@@ -360,6 +374,16 @@ def last_recorded(series, index, category):
         if category in entry["counts"]:
             return entry["counts"][category]
     return None
+
+
+def raw_site_growth_problems(series, counts):
+    problems = []
+    for category, current in sorted(counts.items()):
+        recorded = last_recorded(series, len(series), category)
+        if recorded is not None and current > recorded:
+            problems.append(f"{category} grew from {recorded} to {current}; "
+                            "append the built measurement and its reason")
+    return problems
 
 
 def series_problems(series):
@@ -544,7 +568,21 @@ def controls():
     if not series_problems(gap):
         sys.exit("ERROR trust-ledger: control: a build row's fall across an "
                  "entry without a build went unattributed")
-    return len(cases) + 12
+    raw_file = f"{PER_FILE}rpi5:kernel/arch/kernel/a.tkb"
+    known = {"raw_sites_qemu": 9, "raw_sites_rpi5": 10, raw_file: 3}
+    histories = [entry(known, {}), entry({"raw_sites_rpi5": 11}, {}),
+                 entry({"per_cpu_stores": 3}, {})]
+    supported = dict(known, raw_sites_rpi5=11)
+    if raw_site_growth_problems(histories, supported):
+        sys.exit("ERROR trust-ledger: control: independently recorded raw counts refused")
+    grown = dict(supported, raw_sites_qemu=10)
+    grown[raw_file] = 4
+    if raw_site_growth_problems(histories, grown) != [
+            "raw_sites_file:rpi5:kernel/arch/kernel/a.tkb grew from 3 to 4; "
+            "append the built measurement and its reason",
+            "raw_sites_qemu grew from 9 to 10; append the built measurement and its reason"]:
+        sys.exit("ERROR trust-ledger: control: raw growth missed across a source-only row")
+    return len(cases) + 14
 
 
 def append(args):
@@ -586,10 +624,26 @@ def main(argv):
     if argv[:1] == ["--report"]:
         report(argv[1:])
         return
+    if len(argv) == 2 and argv[0] == "--check-raw-sites":
+        series = json.loads(LEDGER.read_text())["series"]
+        try:
+            counts = measure_raw_sites(Path(argv[1]), required=True)
+        except OSError as error:
+            sys.exit(f"ERROR trust-ledger raw sites: {error}")
+        problems = raw_site_growth_problems(series, counts)
+        if problems:
+            for problem in problems:
+                print(f"ERROR trust-ledger raw sites: {problem}", file=sys.stderr)
+            sys.exit(1)
+        report_pass("trust-ledger-raw-sites",
+                    "both normal kernels fit the recorded raw-site budgets",
+                    categories=len(counts))
+        return
     require_attributed_falls = argv == ["--require-attributed-falls"]
     if argv and not require_attributed_falls:
         sys.exit(f"usage: {sys.argv[0]} [--require-attributed-falls] "
-                 "[--report [--build-dir DIR]] [--append [--reason CAT=TEXT] "
+                 "[--check-raw-sites DIR] [--report [--build-dir DIR]] "
+                 "[--append [--reason CAT=TEXT] "
                  "[--build-dir DIR] [--date YYYY-MM-DD]]")
     series = json.loads(LEDGER.read_text())["series"]
     problems = series_problems(series)

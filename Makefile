@@ -3076,10 +3076,13 @@ AWAIT_TIMING_DIR := $(CURDIR)/_build/await-timing
 # `build` also builds the test executable (dune's default alias), so the
 # test lane only runs it. The lanes keep their prerequisites, so a lane run
 # alone still builds what it needs.
-.PHONY: allcheck-prebuild
+.PHONY: allcheck-prebuild _allcheck-prebuild-kernel
 allcheck-prebuild: build
-	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _kernelbuild-images
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _allcheck-prebuild-kernel
 	@$(LINUX_BUILD_LOCK_RUN) $(MAKE) _linuxbuild
+
+_allcheck-prebuild-kernel: _kernelbuild-images
+	python3 scripts/check_trust_ledger.py --check-raw-sites $(KERNEL_DIR)/build
 
 .PHONY: allcheck
 # Keep model jobs below the measured allcheck contention point. Empty values
