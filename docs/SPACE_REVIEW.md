@@ -55,7 +55,7 @@ python3 scripts/space_checkpoint.py --head HEAD --digest
 For a `measured` decision on linked kernels, `python3 scripts/space_delta.py
 [BASE]` builds both production kernels in the working tree and at BASE
 (default `origin/main`, in a temporary worktree) and prints the llvm-size
-table, every data/BSS symbol whose size changed, and `usable_ram_start`,
+table, separate data/BSS and read-only symbol size changes, and `usable_ram_start`,
 which shows whether the image span and the page reservations moved.
 
 The checkpoint has exactly these fields:

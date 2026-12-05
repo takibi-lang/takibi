@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controls for space_delta.py's arguments: an option is never a base ref."""
+"""Controls for space_delta.py argument handling and symbol attribution."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import io
 import sys
 
 from pass_line import report_pass
-from space_delta import parse_args
+from space_delta import parse_args, symbol_deltas, symbol_sizes
 
 
 def exit_code(argv: list[str]) -> int | None:
@@ -21,6 +21,34 @@ def exit_code(argv: list[str]) -> int | None:
     return None
 
 
+def symbol_claims():
+    writable_before, readonly_before, ambiguous_before = symbol_sizes(
+        "0010 0004 D writable\n"
+        "0020 0008 R container\n"
+        "0020 0008 r container_alias\n"
+        "0030 0001 r duplicate\n0031 0002 r duplicate\n"
+        "0040 0003 R removed\n0050 0005 T code\n")
+    writable_after, readonly_after, ambiguous_after = symbol_sizes(
+        "0010 0006 D writable\n"
+        "0020 0010 R container\n"
+        "0020 0010 r container_alias\n"
+        "0030 0003 r duplicate\n"
+        "0040 0004 R added\n0050 0006 T code\n"
+        "0060 0000 r marker\n")
+    readonly = symbol_deltas("rpi5", readonly_before, readonly_after,
+                             ambiguous=ambiguous_before | ambiguous_after)
+    return [
+        (symbol_deltas("rpi5", writable_before, writable_after) ==
+         ["rpi5: writable 4 -> 6"], "existing writable delta changed"),
+        (readonly == [
+            "rpi5: added None -> 4",
+            "rpi5: container 8 -> 16",
+            "rpi5: container_alias 8 -> 16",
+            "rpi5: removed 3 -> None",
+        ], "read-only symbol size changes were omitted or misattributed"),
+    ]
+
+
 def main() -> int:
     claims = [
         (parse_args([]).base == "origin/main", "no argument is not origin/main"),
@@ -28,6 +56,7 @@ def main() -> int:
         (exit_code(["--help"]) == 0, "--help did not exit 0 before any build"),
         (exit_code(["--bogus"]) == 2, "an unknown option was not refused"),
     ]
+    claims.extend(symbol_claims())
     bad = [why for held, why in claims if not held]
     for row in bad:
         print(f"ERROR space-delta controls: {row}", file=sys.stderr)
@@ -35,7 +64,8 @@ def main() -> int:
         return 1
     report_pass("space-delta controls",
                 "default and named bases are taken; --help and an unknown "
-                "option stop before any build", cases=len(claims))
+                "option stop before any build, and symbol deltas separate read-only data",
+                cases=len(claims))
     return 0
 
 
