@@ -34,11 +34,7 @@ KERNEL_SOURCE = (
     'kernel_boot_log("process table: records MISSING uses=");\n'
     'kernel_boot_log("process image: target root FELL BACK TO 0 uses=");\n')
 
-ROADMAP = ("# Takibi roadmap\n\nThe live intermittents are listed in "
-           "`docs/KNOWN_INTERMITTENTS.md`.\n")
-
-
-def build(root, table=None, kernel=None, roadmap=None):
+def build(root, table=None, kernel=None):
     """A minimal tree shaped like the one the check reads."""
     (root / "scripts").mkdir(parents=True)
     for script in ("check_known_intermittents.py", "pass_line.py"):
@@ -50,8 +46,6 @@ def build(root, table=None, kernel=None, roadmap=None):
     (root / "docs" / "KNOWN_INTERMITTENTS.md").write_text(
         HEADER + GOOD_ROW + SECOND_ROW if table is None else table,
         encoding="ascii")
-    (root / "ROADMAP.md").write_text(
-        ROADMAP if roadmap is None else roadmap, encoding="ascii")
 
 
 def run(root):
@@ -149,14 +143,6 @@ def main() -> int:
         table=HEADER + "| `process table: records MISSING uses=` |  | #514 "
                        "| 2026-09-17 |\n")
 
-    # #565's last acceptance condition: the roadmap points at the table
-    # instead of carrying the list, because it is rewritten wholesale.
-    failures += case(
-        "a roadmap that still carries the list itself",
-        "does not point at docs/KNOWN_INTERMITTENTS.md",
-        roadmap="# Takibi roadmap\n\nThe intermittent set is #514, #516, "
-                "#563.\n")
-
     failures += case(
         "a table whose columns moved",
         "the table header is not",
@@ -173,8 +159,7 @@ def main() -> int:
         "the repository passes, a well-formed table and an empty one are "
         "accepted, and a symptom the tree no longer produces, two rows for "
         "one issue, an unreadable row, a future date, a non-date, a missing "
-        "rate, a roadmap still carrying the list, and moved columns are each "
-        "refused",
+        "rate, and moved columns are each refused",
         cases=CASES.ran)
     return 0
 

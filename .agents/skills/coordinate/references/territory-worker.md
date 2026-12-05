@@ -1,4 +1,4 @@
-# Territory worker contract
+# Issue worker contract
 
 You work ONE GitHub issue of the Takibi repository, named in your prompt, in
 the git worktree assigned by the coordinator. Confirm its absolute path
@@ -104,7 +104,7 @@ branch and final commit. Answer all nine:
    remaining item names its issue number (filed, or an existing issue that
    covers it), or says "unfiled: <proposed title>" so the coordinator files
    it before landing; a bare "remaining" is not an answer.
-9. Whether ROADMAP.md needs updating, and which closed issues it should drop.
+9. Which issue dependencies, milestone links or acceptance evidence need updating.
    GitHub issues themselves are never deleted.
 
 After the nine answers, add one row per defect found (product defects, test
@@ -125,8 +125,8 @@ report `done`, rebase onto `origin/main` and run
 run it again after any later commit, even a comment-only one. If it reports
 stale, do the review in [docs/SPACE_REVIEW.md](../../../../docs/SPACE_REVIEW.md)
 (measure with `scripts/space_delta.py`, or reuse evidence with the reason the
-policy allows) and commit the updated `docs/SPACE_CHECKPOINT.json`. The ROADMAP.md update and issue-closing commit go on the branch when
-the coordinator requests them after the audit gate (and maintainer approval
+policy allows) and commit the updated `docs/SPACE_CHECKPOINT.json`. The issue-closing
+commit goes on the branch when the coordinator requests it after the audit gate (and maintainer approval
 when an item escalates). A later land that rewrites the
 checkpoint on main is not a reason to come back: the coordinator's rebase
 (`scripts/checkpoint_rebase.py`, #832) takes main's file and re-records your

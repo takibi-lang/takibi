@@ -127,12 +127,11 @@ from those extents alone because current alignment already creates padding.
 
 ## Responsibility and evidence
 
-Territory A supplies the general memory substrate on its stored-authority
-and safe-memory routes. Territory B supplies the protocol model and its
-connection to types, then the driver consumer. The corrected three-index
+The protocol model and driver consumer build on the common stored-authority
+and safe-memory substrate. The corrected three-index
 capsule and Place probes establish retention, field moves and reference
 expiry under existing rules. Exclusive backing storage is the
-`region let mut` declaration (#637). Territory A's xHCI MMIO step now uses IoHandles and names the doorbell,
+`region let mut` declaration (#637). The xHCI MMIO path uses IoHandles and names the doorbell,
 ERDP-release and halt/reset-observation boundaries; the DMA protocol must
 preserve these hooks. No DMA-specific storage exception is proposed.
 
@@ -284,20 +283,20 @@ B+C implementation. User-space asynchronous transfer uses the same resource
 and transition mechanism, without xHCI-specific storage rules. General Z3
 integration is unnecessary for this scope.
 
-## Implementation order and Territory A handoff
+## Implementation order
 
-1. B defines the shared protocol representation and declaration diagnostics,
-   coordinating with A's lockless-log consumer so there is one generator.
-2. B uses the existing three-index region capsule, checked field moves,
-   reference expiry and Place flow. A's exclusive backing-storage
-   boundary is the `region let mut` declaration. Ask A
-   for more stored shapes only if a real consumer cannot use this one.
-3. B generates the retained-owner permission API and TLA+ from the same
-   declaration, then exercises real protected accesses in positive and
+1. Define the shared protocol representation and declaration diagnostics,
+   coordinating with the lockless-log consumer so there is one generator.
+2. Use the existing three-index region capsule, checked field moves,
+   reference expiry and Place flow. The exclusive backing-storage boundary
+   is the `region let mut` declaration. Revisit the storage shape if a real
+   consumer cannot use it.
+3. Generate the retained-owner permission API and TLA+ from the same
+   declaration, then exercise real protected accesses in positive and
    negative compiler tests. A generated API that cannot retain its region
    does not finish this step.
-4. B extends the model to wrap, request/session correlation, event snapshots,
-   recovery and context obligations, then carries the permissions into the
+4. Extend the model to wrap, request/session correlation, event snapshots,
+   recovery and context obligations, then carry the permissions into the
    maintained driver. Driver/cache tests and measured space complete the
    consumer stage.
 

@@ -258,8 +258,8 @@ second payload kind or channel; decide then).
 
 ## Route step 3 note: what the types carry (slice 6, 2026-10-18)
 
-The log ring is the CPU-shared-memory prototype for ROADMAP Territory A
-route step 3 (#613). This section records, as of slice 5, which parts of its
+The log ring is the CPU-shared-memory prototype for
+the stored-authority work (#613). This section records, as of slice 5, which parts of its
 protocol Takibi's types enforce and which live elsewhere, and why. It is the
 input for slice 7 (#720's generator) and is updated when a row moves.
 

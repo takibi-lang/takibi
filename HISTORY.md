@@ -1,5 +1,14 @@
 # takibi Engineering History
 
+## 2026-12-04: Replace the two territory queues with a shared milestone (#753)
+
+GitHub milestones and their issue dependencies replaced ROADMAP.md as the
+work queue. Up to two workers take eligible issues without fixed subject
+assignments. The coordinator still integrates and publishes one batch at
+a time. The last roadmap is available with
+`git show 5d099a5d1:ROADMAP.md`.
+
+
 ## 2026-11-26: Check ext2 release logging on the resolved call graph (#567)
 
 The ordinary QEMU and RPi5 builds now check release and create calls

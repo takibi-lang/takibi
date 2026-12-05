@@ -7,20 +7,20 @@ goal merely because the maintainer asked to resume a session.
 
 ## Start and resume
 
-Before scheduling work, read `~/.takibi-sessions/handoff.md`, `ROADMAP.md`,
+Before scheduling work, read `~/.takibi-sessions/handoff.md`, the current GitHub milestone and its prerequisite issues,
 `DECISIONS.md`, and the audit and decision files named by the handoff. If no
 handoff exists, say so and reconstruct from Git and issue comments. Verify
 `git status`, `git log`, `git worktree list --porcelain`, and the relevant
 issues: the handoff is a snapshot, not proof that its commits are landed or
 its workers still live. Preserve dirty trees and unlanded branches.
 
-Restore the issue/territory/worktree/branch table, outstanding verification,
+Restore the issue/worker/worktree/branch table, outstanding verification,
 audits and pending decisions. Resume with fresh workers using the runtime
 adapter. Do not start a duplicate worker for work another live session owns.
 Pending decisions remain pending across runtime changes.
 
-When asked to keep taking both queues, continue eligible ROADMAP issues with
-at most one active worker per territory. An issue blocked on a decision does
+When asked to keep taking work, continue eligible milestone issues and
+prerequisites with at most two active workers, one per issue. An issue blocked on a decision does
 not block unrelated eligible issues. Respect dependencies and existing scope
 and land gates. When no eligible work remains, report the blockers and wait;
 do not invent work or repeatedly poll without a purpose.
@@ -30,7 +30,7 @@ do not invent work or repeatedly poll without a purpose.
 Enter away mode only on an explicit request. Pause the affected issue when a
 maintainer decision is needed, preserving its branch, progress, next step
 and partial audit. Continue other eligible issues, including another issue
-in that territory after its previous worker is paused. Never infer approval
+in the slot freed by the paused worker. Never infer approval
 from absence or elapsed time, and do not land an escalated branch.
 
 Consolidate newly needed decisions into one Japanese Markdown file for the
@@ -38,7 +38,7 @@ away period, `~/.takibi-sessions/decisions/<YYYY-MM-DD>.md`. Reuse that file
 for the period; if the date's existing file belongs to another period or
 session, choose a unique suffix. Preserve prior contents. Record for each:
 
-- Issue, territory, branch, worktree and relevant audit.
+- Issue, worker, branch, worktree and relevant audit.
 - The exact question, evidence, options with costs, and recommendation.
 - What is blocked, what can proceed independently, and decision status.
 
@@ -68,7 +68,7 @@ On an explicit close/handoff request, write a Japanese
 `~/.takibi-sessions/handoff.md` after reconciling the actual Git state. Include:
 
 - Timestamp, checkout, agent runtime, main and origin/main hashes.
-- Territory, issue, absolute worktree, branch and HEAD for every active or
+- Worker, issue, absolute worktree, branch and HEAD for every active or
   paused slice, plus whether any worker or command is still running.
 - Uncommitted changes, unlanded commits, last verified HEAD, checks and
   failures, and exact next steps and already-tried dead ends.

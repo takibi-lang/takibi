@@ -279,8 +279,8 @@ compiler's flags are generated into [`CLI.md`](CLI.md).
 - [`kernel/SYSCALLS.md`](kernel/SYSCALLS.md) -- the syscall support matrix;
 - [`kernel/models/README.md`](kernel/models/README.md) -- the TLA+ models and
   their ties to the code;
-- [`ROADMAP.md`](ROADMAP.md), [`DECISIONS.md`](DECISIONS.md),
-  [`HISTORY.md`](HISTORY.md) -- plan, decisions, history;
+- [GitHub milestones](https://github.com/takibi-lang/takibi/milestones) -- current work;
+- [`DECISIONS.md`](DECISIONS.md), [`HISTORY.md`](HISTORY.md) -- decisions and history;
 - [`AGENTS.md`](AGENTS.md) -- maintenance and test-tier policy.
 
 ## Prior art

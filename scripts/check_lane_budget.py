@@ -5,10 +5,9 @@ Land time grows with every QEMU lane. The #886 land ran 34 lanes on 24 host
 threads, span 1128 s and about 9000 lane-seconds, so allcheck is throughput
 bound and each new lane adds roughly its own cost. Error-case reproductions
 keep arriving, and the habit was one new lane each; no single one looked
-wrong. This is the same membership rule as check_roadmap_size.py: when the
-budget is met, fold the new case into an existing lane (docs/LANE_INVENTORY.md
-says which lanes are error-case demonstrations), do not raise the number.
-Raising either number is the maintainer's decision.
+wrong. When the budget is met, fold the new case into an existing lane.
+docs/LANE_INVENTORY.md identifies the error-case demonstrations. Raising
+either number is the maintainer's decision.
 
 Two bounds:
 

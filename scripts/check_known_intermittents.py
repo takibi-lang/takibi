@@ -13,9 +13,8 @@ excuses, so each row is held to two facts it cannot fake:
   - its SYMPTOM string still appears in a kernel source line, a view
     expectation or a runner/check under scripts/. A row whose symptom no
     longer exists anywhere is describing nothing, and is removed rather than
-    left as a claim. ROADMAP.md and HISTORY.md do not count: they are
-    narrative, and a symptom that survives only in them is a symptom the
-    product stopped producing.
+    left as a claim. A symptom that survives only in project history is a
+    symptom the product stopped producing.
   - it names exactly one issue, and no two rows name the same one, so the
     table is a map from symptom to owner rather than a pile.
 
@@ -40,7 +39,6 @@ from pass_line import report_pass
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TABLE = ROOT / "docs" / "KNOWN_INTERMITTENTS.md"
-ROADMAP = ROOT / "ROADMAP.md"
 
 # Where a symptom may still be produced from. A row is a claim about the
 # product, so the product is where it has to be visible.
@@ -127,30 +125,21 @@ def main() -> int:
                 f"future: a typo, and the column that decides when a quiet "
                 f"row may be retired on evidence")
 
-    roadmap = ROADMAP.read_text(encoding="ascii")
-    if "docs/KNOWN_INTERMITTENTS.md" not in roadmap:
-        problems.append(
-            "ROADMAP.md does not point at docs/KNOWN_INTERMITTENTS.md; it is "
-            "rewritten wholesale and expected to go stale, so it must name "
-            "the table rather than carry the list")
-
     if problems:
         for problem in problems:
             print(f"ERROR\tknown-intermittents: {problem}")
         print(f"FAIL known-intermittents: {len(problems)} row(s) do not "
               f"describe something that still exists")
         return 1
-    # Counted as rows plus the two facts checked whether or not there are
-    # any: the table's shape and the roadmap's pointer to it. An empty table
+    # Count the table's shape even when there are no rows. An empty table
     # is the goal state, not a check that examined nothing, and
     # scripts/pass_line.py is right to refuse a bare zero -- so say what was
     # established instead of reporting a verdict about nothing.
     report_pass("known-intermittents",
                 f"{len(rows)} known intermittent(s), each with a symptom the "
                 f"tree still produces, one owning issue and a date a quiet "
-                f"row could be retired on; the table's shape and the "
-                f"roadmap's pointer to it hold either way",
-                claims=len(rows) + 2)
+                f"row could be retired on; the table's shape holds either way",
+                claims=len(rows) + 1)
     return 0
 
 

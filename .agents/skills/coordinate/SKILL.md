@@ -1,6 +1,6 @@
 ---
 name: coordinate
-description: Run Takibi's Territory A/B queues from one coding-agent session as coordinator -- spawn one territory-worker subagent per issue in its own git worktree, relay decisions and audits to the maintainer, land finished branches one at a time, and pause or restart cleanly. Use when the maintainer asks this session to coordinate, start, resume, pause, or land worker issues, or when an in-flight Takibi issue reaches a design decision.
+description: Run Takibi's shared GitHub milestone queue from one coding-agent session as coordinator -- spawn one territory-worker subagent per issue in its own git worktree, relay decisions and audits to the maintainer, land finished branches one at a time, and pause or restart cleanly. Use when the maintainer asks this session to coordinate, start, resume, pause, or land worker issues, or when an in-flight Takibi issue reaches a design decision.
 ---
 
 # Coordinate worktree workers
@@ -26,20 +26,20 @@ the work recorded in a handoff. Start queue work only when requested.
 
 ## 1. Start a worker
 
-1. Pick the next issue from `ROADMAP.md` for the territory, skipping issues
-   that wait on a maintainer decision. Run at most one worker per territory
-   (two in total) until the maintainer says otherwise. Territory A works
-   the pillar (multicore, memory safety) issues that come as chains of
-   dependent issues, like the #637 family; B takes pillar issues that can
-   be solved independently and those slightly off the pillars. An urgent issue met mid-work is
-   yours to schedule: rewrite ROADMAP.md priorities, record one line on the
-   issue, and tell the maintainer afterwards in one line.
+1. Read the current GitHub milestone and its related prerequisite issues.
+   Pick the highest-priority eligible issue from that shared queue. Run at
+   most two active workers, one per issue, with no fixed subject assignments.
+   Prefer work on the milestone's dependency chain and fill the other slot
+   with independent eligible work. Record blockers and priority changes on
+   the issue. When a worker reaches a blocker, preserve its handoff and give
+   the slot to another eligible issue. An urgent defect or red allcheck
+   takes priority; record the change on the relevant issue.
 2. Choose the audit batch file: `~/.takibi-sessions/audits/<YYYY-MM-DD>_<issues>.md`,
    reusing the open batch until it is presented.
 3. Read [the runtime adapter](references/runtime.md) for the current agent.
    Start a worker in its own worktree and require it to read
    [the shared worker contract](references/territory-worker.md) completely.
-   Give the issue number, territory, absolute worktree path, branch, audit
+   Give the issue number, absolute worktree path, branch, audit
    file, and any resume note. Record issue -> agent -> worktree -> branch
    in the conversation. Never rely on a named Claude agent being available
    in another runtime.
@@ -76,7 +76,7 @@ stack them on origin/main in one temporary worktree and land them together
 (one `scripts/land.sh` run). Branches whose kernels stay byte-identical
 (scripts, docs, compiler-only) go four or five to a batch; branches that
 change kernel code go two or three at most, or alone. Append-only conflicts
-(ROADMAP, DECISIONS, table rows, test-list appends) are resolved by keeping
+(DECISIONS, table rows, test-list appends) are resolved by keeping
 both sides; the trust ledger and space checkpoint are re-recorded once at
 the top of the batch. On a red batch, decide intermittent vs real; for a
 real failure, bisect by landing halves. Every branch keeps its own commits
@@ -113,7 +113,7 @@ refuses any branch but `main`).
    approval; present it, then stop and wait for that branch.
 3. **Land gates on the branch.** The space checkpoint is current
    (`python3 scripts/space_checkpoint.py --base origin/main --head <branch>` passes),
-   and the ROADMAP.md update and issue-closing commit are on the branch.
+   and any issue-closing commit is on the branch.
    `scripts/land.sh` refuses a stale checkpoint before allcheck; #720, #719
    and #608 each cost a failed land round on it (2026-10-12). If a gate is
    missing, continue the worker with the runtime message tool to add it.
@@ -156,8 +156,8 @@ refuses any branch but `main`).
    acknowledges completion. Never rewrite or move sections while a worker
    may append. Review status can be appended by the coordinator under the
    same audit-file lock.
-   If the landed branch closed an issue that belongs to a GitHub milestone
-   (ROADMAP.md, "Two milestones"), read the milestone's open count
+   If the landed branch closed an issue that belongs to a GitHub milestone,
+   read the milestone's open count
    (`gh api repos/takibi-lang/takibi/milestones --jq '.[] | "\(.title) \(.open_issues)"'`)
    and, at zero, tell the maintainer in the conversation which milestone was
    reached and the action its description names; the workflow opens the
@@ -178,7 +178,7 @@ commits, audit files and issue comments are the restart evidence.
    files awaiting review, decisions pending.
 4. Exit. A new coordinator reads the handoff note and audit files, checks
    `git worktree list`, classifies slices as eligible, decision-blocked or complete, and starts
-   fresh workers only for eligible slices, at most one per territory. Use
+   fresh workers only for eligible slices, at most two active at once. Use
    the runtime adapter to resume; old worker IDs are not portable.
 
 Restart the coordinator itself periodically: its context grows with every

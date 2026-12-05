@@ -187,8 +187,7 @@ maintainer when" below); routine calls follow the coordinator defaults.
   reversible spellings now and come back if one is costly. [active] #637 #777 #789
 - 2026-10-14 Grow existing mechanisms step by step toward the intended
   syntax rather than replacing them all at once. [active] #789
-- 2026-10-12 Closed issues stay forever as project records; only mentions
-  in ROADMAP.md are dropped. [active] #720
+- 2026-10-12 Closed issues stay as project records and leave the active queue. [active] #720
 
 ## Coordinator defaults (decide without asking)
 
@@ -218,8 +217,8 @@ condition below applies, and reports the land afterwards.
 - 2026-10-16 Prevention an audit finds at the rung the ladder picks (plus a
   failure-only log) is added before land, not filed; cheapness alone does
   not pick the rung. [active] #753 #772 #789
-- 2026-10-16 Urgent issues found mid-work: the coordinator rewrites
-  ROADMAP.md priorities and reschedules. [active] #753
+- 2026-10-16 Urgent issues found mid-work: the coordinator records priority on the
+  relevant issue and reschedules. [active] #753
 - 2026-10-16 Debugging aids log only on failure; a passing run leaves
   nothing behind. [active] #772
 - 2026-10-16 Do not add artifacts that go stale cheaply (for example --help
@@ -237,14 +236,14 @@ condition below applies, and reports the land afterwards.
   the plan; commit only to near steps. Growth must still be explained. [active] #497 #740
 - 2026-10-16 Related diagnostics fold into the nearest open issue rather
   than a new one. [active] #771 #797
-- 2026-10-13 Non-fatal, low-impact defects are filed but kept off ROADMAP.md. [active] #768
+- 2026-10-13 Non-fatal, low-impact defects are filed but kept out of the active milestone queue. [active] #768
 - 2026-10-13 A trust-relevant change is at minimum recorded in
   TRUSTED_BASE.md before land, so it can be reviewed later. [active] #720
 - 2026-10-15 Evidence for a question deferred to a later review is recorded
   on its issue. [active] #775
 - 2026-10-16 Land order, clean audits and choices the worker recommends that
   match an active line are not separate questions. [active] #753
-- 2026-10-18 The coordinator assigns the next territory issue itself when it
+- 2026-10-18 The coordinator assigns the next eligible issue itself when it
   needs no design decision, and lands work that meets no escalation condition;
   both are reported afterwards. [active] #753
 - 2026-10-18 Rule and instruction changes (DECISIONS.md, .agents/, .claude/)
@@ -434,6 +433,11 @@ condition below applies, and reports the land afterwards.
 
 ## Process
 
+- 2026-12-04 Use the current GitHub milestone and its prerequisite issues
+  as one shared queue. Run at most two issue workers without fixed subject
+  assignments. The coordinator schedules eligible issues and lands serially.
+  Finish Milestone 1 before Milestone 2 implementation. [active] #753
+
 - 2026-10-12 Audits include a per-defect table (root cause, debugging aid,
   cheap prevention, model check, compile-time check). [active] #753
 - 2026-10-13 Workers run `make langcheck linuxcheck test` in full and pass
@@ -443,7 +447,7 @@ condition below applies, and reports the land afterwards.
   pillars, supporting A. [superseded by 2026-10-16] #753
 - 2026-10-16 Territory A takes pillar work that comes as chains of dependent
   issues (like the #637 family); pillar issues solvable independently go to
-  B, so both lanes run; B also takes issues slightly off the pillars. [active] #753
+  B, so both lanes run; B also takes issues slightly off the pillars. [superseded by 2026-12-04] #753
 - 2026-10-12 Landing .agents/ and .claude/ changes takes the light route. [active] #753
 - 2026-10-16 Compiler and tool input either passes or is an error; anything
   suspicious (a stale list entry, a flag that would be ignored) is never a
@@ -453,21 +457,21 @@ condition below applies, and reports the land afterwards.
   new compiler intrinsic. [active] #759 #811
 - 2026-10-24 Folding the `.tkb`-reading build checks into the compiler is
   more urgent than it was: #567's Stage 1 (--emit-call-graph, #987) and the
-  first two retirements (#988, #989) go to the head of Territory B's queue,
+  first two retirements (#988, #989) take priority,
   ahead of #954 stage 2. [active] #567 #987
 - 2026-10-25 The pillars need their support lanes: multicore and memory
   safety stay the near-term goal, but they do not grow soundly alone (the
   z3 second judge found existing defects within days; the build checks
   outgrew the compiler they guard; equivalence oracles turn review chains
-  into tests). Territory B's queue is ordered by what serves the pillars,
-  and A adopts each support result at its next work boundary. [active]
+  into tests). Schedule support work when it advances the active milestone.
+  [active]
 - 2026-10-25 #742 stage 1 (multicore load with programs Linux distributions
   ship, as a make target outside every aggregate) runs now, before #638's
   stage 2 and #966, which need its baseline; #1014 is measured on that load
   and nowhere else; stages 2 and 3 wait for the #638 flip. [active] #742
 - 2026-10-25 The consolidation umbrellas filed by the 2026-10-24/25 review
   (#986, #998, #1002, #1008, #1012, #1027) are decided direction and stay
-  off the queues except their stop-gaps in Territory B's band 0; #1009, the
+  out of the active queue except for concrete stop-gaps; #1009, the
   syntax edition, is done last of them, after #1010 (a lossless printer and
   `takibi fmt`), its only prerequisite. [active] #1009 #1010
 - 2026-11-01 The syntax review (#1006) is deferred until the kernel landed
@@ -558,11 +562,11 @@ condition below applies, and reports the land afterwards.
   #798 (order graph first, `entails` fallback), index bounds from versioned
   locals (committed; #798's site count sets when), then retiring the order
   graph. Index obligations share the 5 s z3 budget with their own report
-  line. #799 is out and stays off ROADMAP until a site needs it.
+  line. #799 is out and stays deferred until a site needs it.
   [active] #954 #798
 - 2026-10-25 #921 closes on the measured front-end speedups; the shared
   multi-variant run is not built. #922 (domain-parallel codegen, at most ~25%
-  on a solo build and nothing on a land) leaves ROADMAP and stays open until
+  on a solo build and nothing on a land) stays deferred until
   compile time is felt again. [active] #921 #922
 - 2026-10-25 Loop invariants are not introduced for now; #954 stage 2 item 2
   closes without new code. When they come, the compiler infers them by
@@ -651,7 +655,7 @@ condition below applies, and reports the land afterwards.
 
 ## 2026-10-29 #1032 keep the A53 build; one-interval user-address refinement now (#1184 later)
 - Keep compiling for cortex-a53 even though every QEMU lane runs on cortex-a76: running without the newer instructions is a requirement.
-- The compile-time user-address check uses the existing single-interval refinement, which works because the kernel range fits in one interval. Refinements over several disjoint intervals are tracked in umbrella #1184, which stays off ROADMAP.md (YAGNI) until a real need appears; its representation (for example a union of intervals) is decided when it is started.
+- The compile-time user-address check uses the existing single-interval refinement, which works because the kernel range fits in one interval. Refinements over several disjoint intervals are tracked in umbrella #1184, which stays deferred (YAGNI) until a real need appears; its representation (for example a union of intervals) is decided when it is started.
 
 ## 2026-10-29 #1032 why the QEMU kernel is still compiled for cortex-a53 (refines the entry above)
 - Compiling for cortex-a53 (ARMv8.0) keeps the compiler from emitting ARMv8.1+ instructions such as the LSE atomics, and running that kernel on cortex-a76 lanes checks it.
@@ -675,7 +679,7 @@ condition below applies, and reports the land afterwards.
 - #1027 steps 2-3: start now. Q1 (b) `--regions` stays explicit (`--internal-regions`) until #750; Q2 (a) `--emit-tla`/`--emit-protocol-source` become `--generate tla|protocol-source <dir>`; D2 (a) struct-layout and exception-frame-offsets become facts files, effect-matrix and doc move to `--generate`; D3 the depfile becomes `facts/deps.d`.
 - #779: (b) the region type carries line alignment and the split rules preserve it.
 - #774: (A) a linear `IrqClaim[id]` from the IAR read, source clears return `IrqAcked[id]`, EOI takes only `IrqAcked`, the default arm proves `id` is no handled source; (a) the handled set is a const array per platform.
-- #926: (c) deferred and removed from ROADMAP.md (a 24-hour GICv3 build host is no longer a priority).
+- #926: (c) deferred (a 24-hour GICv3 build host is no longer a priority).
 - #901: (b) implement the ppoll sigmask as the first consumer of #1000's delivery chokepoint; (c) now: nfds > 0 with a non-NULL sigmask returns EINVAL (Partial in SYSCALLS.md) instead of spinning.
 
 ## 2026-10-29 maintainer decisions, second batch
@@ -714,7 +718,7 @@ condition below applies, and reports the land afterwards.
 - 2026-11-02 #1350: a failed fd clone's rollback closes run after the clone window's span ends, landing after #638 stage 8. [active] #1350 #638
 - 2026-11-04 #1350 slice 2 option A: `no_handler_lock` is a subeffect of `may_block` only where a function value meets an expected fn type (it may fill a `!{may_block}` slot, not the reverse); every other rule checks each effect by itself. [active] #1350
 - 2026-11-05 #638 stage 8 option A: the PMR reset at the resume path is removed; stage 9 asserts the expected PMR on an El1 resume instead (option D), and the type-level guarantee that no resume needs the reset is #850. [active] #638 #850
-- 2026-11-07 #1159: the unprotected-global count is not written in prose (docs/GLOBAL_PROTECTION.md entries, ROADMAP.md): the `PASS global-protection` build line and the trust ledger's `unprotected_globals` are the record; dated entries name what moved. Older figures stay as history. [active] #1159 #1012
+- 2026-11-07 #1159: the unprotected-global count is not written in prose (including docs/GLOBAL_PROTECTION.md entries): the `PASS global-protection` build line and the trust ledger's `unprotected_globals` are the record; dated entries name what moved. Older figures stay as history. [active] #1159 #1012
 - 2026-11-07 #638 stage 9 slice 1: option D's assert (every El1 resume stops on a masked priority-mask shadow) holds without exception; the #1194 boot probe takes no IRQ mask of its own (option F) rather than masking by DAIF.I only (A) or a distinct frame type (G). May be revisited if another hand-made frame appears. [active] #638 #850
 - 2026-11-05 #1352: wait4(pid) is fixed before #638 slice 4. A child's exit wakes a parent Blocked in wait4 only when the parent waits for any child or for that child's pid (Linux never returns a different child from wait4(pid)); a two-spinner fixture (fork, SIGKILL both, wait4 each by pid in order) stays as the regression test. [active] #1352 #638
 - 2026-11-06 #567 option B: caller sets in allowed_callers.tsv; mint call counting stays in Python until #1376; goal is minimal .tkb-reading Python. [active] #567 #1376

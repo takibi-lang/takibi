@@ -211,16 +211,16 @@ def verify(source):
     # Light route: only listed paths changed, so langcheck alone gates the
     # push. One unlisted path -- a contract document at the root, or anything
     # under docs/ -- takes the full route.
-    status, output, trace, log, kept = run_case(source, diff='ROADMAP.md\n.github/workflows/ci.yml\n')
+    status, output, trace, log, kept = run_case(source, diff='DECISIONS.md\n.github/workflows/ci.yml\n')
     assert status == 0, output
     assert [call[1] for call in trace if call[0] == 'make'] == ['langcheck'], trace
     assert ['git', 'push', 'origin', '1' * 40 + ':refs/heads/main'] in trace, trace
     cases += 1
-    status, output, trace, log, kept = run_case(source, diff='ROADMAP.md\n', fail='langcheck')
+    status, output, trace, log, kept = run_case(source, diff='DECISIONS.md\n', fail='langcheck')
     assert status == 1 and 'land: FAIL light langcheck' in output, output
     assert not any(call[:2] == ['git', 'push'] for call in trace), trace
     cases += 1
-    for diff in ('ROADMAP.md\nEFFECTS.md\n', 'docs/ROADMAP.md\n', 'README.md.orig\n', ''):
+    for diff in ('DECISIONS.md\nEFFECTS.md\n', 'docs/DECISIONS.md\n', 'README.md.orig\n', ''):
         status, output, trace, log, kept = run_case(source, diff=diff)
         assert status == 0, (diff, output)
         assert [call[1] for call in trace if call[0] == 'make'] == [*lanes, 'clean', 'allcheck'], (diff, trace)

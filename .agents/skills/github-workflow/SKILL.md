@@ -31,8 +31,7 @@ identified from current context; do not guess an issue or open one unprompted.
 
 Do not put live project status such as "tracked in" or "completed by" issue
 references in tracked documentation or source comments. Current text must be
-correct without GitHub access. `HISTORY.md` may record stable past events and
-`ROADMAP.md` may enumerate the dated plan. A settled issue may be named in a
+correct without GitHub access. `HISTORY.md` may record stable past events. A settled issue may be named in a
 source comment only when it genuinely explains an enduring design rationale.
 
 ## Found-by

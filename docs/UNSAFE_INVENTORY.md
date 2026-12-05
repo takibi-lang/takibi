@@ -2,7 +2,7 @@
 
 A dated snapshot of where the maintained kernel relies on hand-checked memory
 reasoning, grouped by the language mechanism that could remove each site. It
-is the baseline for ROADMAP Territory A route step 3 (safe pointers and safe
+is the baseline for the stored-authority work (safe pointers and safe
 memory access): the design picks mechanisms by what they would retire, and the
 same counts, re-measured afterwards, say what they did retire.
 

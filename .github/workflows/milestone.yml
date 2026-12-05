@@ -1,9 +1,9 @@
 # When the last issue of a milestone closes, open one issue that names the
 # action the maintainer takes at that moment, and assign it to the
-# maintainer (GitHub notifies an assignee by mail). ROADMAP.md, "Two
-# milestones", says which milestones exist and why; the milestone's own
-# description carries the action text. The repository holds only the neutral
-# action; who is written to, and what, stays with the maintainer.
+# maintainer (GitHub notifies an assignee by mail). GitHub lists the
+# milestones and their descriptions carry the action text. The workflow
+# opens the reminder; the maintainer chooses the text and recipients of
+# any announcement outside the repository.
 #
 # Idempotent: an open or closed issue titled "Milestone reached: <title>"
 # means the moment was already announced, and nothing is opened again. The
@@ -49,7 +49,7 @@ jobs:
           body="$(printf '%s\n\n%s\n\n%s\n\n%s\n' \
             "Every issue of the milestone \"$MILESTONE_TITLE\" is closed (the last one: #${{ github.event.issue.number }})." \
             "$description" \
-            "This issue was opened by .github/workflows/milestone.yml; it is the maintainer's reminder and closes when the action has been taken. See ROADMAP.md, \"Two milestones\"." \
+            "This issue was opened by .github/workflows/milestone.yml; it is the maintainer's reminder and closes when the action has been taken." \
             "Found-by: design")"
           gh api -X POST "repos/$REPO/issues" \
             -f title="$TITLE" -f body="$body" -f "assignees[]=$ASSIGNEE" \

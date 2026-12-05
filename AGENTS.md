@@ -138,7 +138,7 @@ report that to the maintainer rather than retrying.
 
 ## Space reviews at milestones
 
-At a completed kernel feature, roadmap stage, or memory-layout/allocator
+At a completed kernel feature, milestone stage, or memory-layout/allocator
 milestone, measure space before publishing. Follow `docs/SPACE_REVIEW.md` and
 commit `docs/SPACE_CHECKPOINT.json` with the workload, evidence, assessment and
 next measurement trigger. Use existing workloads first; repeat Linux/FreeBSD
@@ -165,54 +165,30 @@ Re-check `git status` and `git log` before relying on an earlier build or test
 result, and do not treat recent local commits as exclusively yours when
 considering a destructive git operation.
 
-### Territories are roles, not directories
+### One issue queue, up to two workers
 
-Two agents work at a time, each on its own line of work, called Territory A
-and Territory B. **A territory is a role and a queue, not a set of
-directories, and not a particular agent. Either agent may edit any file its
-work needs.** `ROADMAP.md` says what each territory currently covers and in
-what order. `DECISIONS.md` lists the maintainer's decisions that still hold;
-read it before proposing an option or recording a decision.
+Use the current [GitHub milestone](https://github.com/takibi-lang/takibi/milestones)
+and the prerequisites recorded on its issues as the shared queue. Finish
+Milestone 1 before starting Milestone 2 implementation. Any worker may take
+an eligible issue and edit the files it needs. Run up to two workers, with
+one worker and one separate worktree per issue. When an issue waits on a
+dependency, design decision, hardware step, or natural capture, record the
+blocker on its issue and advance independent eligible work. A red allcheck
+takes precedence. Read DECISIONS.md before proposing or recording a decision.
 
-The maintainer decided this on 2026-09-13. Directory ownership had been the
-rule since 2026-09-05, and the split was re-cut three times. In practice most
-work still crossed the line, and every crossing needed approval and a
-handoff. The coming work is disjoint by role (multicore in one territory,
-network-boot discovery and the compiler in the other). A conflict in a shared
-file is expected to be incidental, not structural.
+- **Rebase before and after every commit.** Keep commits small so a
+  concurrent change lands as a short, local conflict.
+- **Check shared files before editing.** Use `git log -5 -- <file>` and
+  make the smallest edit that does the job if another worker changed it.
+- **Land shared interfaces before dependent work.** Use a separate commit
+  for a shared compiler annotation, runner, or kernel/init interface.
+  Record what dependent work needs on the issue.
 
-Which agent takes which territory is decided per session by the maintainer
-and is not written down here or in `ROADMAP.md`. It changes: one agent may
-hold both, a territory may change hands mid-week, and the set of agents
-itself is expected to grow. A queue that names its agent goes stale the
-first time that happens, and reads as an authorization boundary it was never
-meant to be -- the only such boundary in this repository is the push gate
-below. Say "Territory A" where you would have said an agent's name; use an
-agent's name only to record what that agent actually did.
-
-What keeps two concurrent streams from colliding without an exclusion:
-- **Rebase before and after every commit**, and keep commits small, so
-  another stream's edit to the same file lands as a short, local conflict.
-- **Look before editing a file the other role is actively reshaping.** Check
-  `git log -5 -- <file>`. If the other agent changed it in the last few
-  commits, make the smallest edit that does the job, and mention it in the
-  commit message.
-- **Land a change to an interface both roles use as its own commit.** Such
-  interfaces include a compiler annotation, a shared runner, and a file in
-  `kernel/init/`. Record what the other side needs to do in the issue.
-- **An issue that needs both roles is still sequenced, not split.** The role
-  whose queue holds it lands the first half, and the other follows.
-
-Both territories can run from one Claude Code or Codex session acting as
-coordinator: one background worker per issue, each in its own git worktree,
-with only the coordinator landing. The shared worker contract is
-`.agents/skills/coordinate/references/territory-worker.md`; Claude Code
-loads it through `.claude/agents/territory-worker.md`. The `coordinate` skill is the
-procedure, including the audit gate and pause/restart.
-
-Findings belong on the GitHub issue they concern, not only in `ROADMAP.md`.
-`ROADMAP.md` is a dated snapshot that is rewritten when priorities move, and
-what it said last week is gone from it.
+The coordinator owns assignment, integration order and publication. The
+worker contract is `.agents/skills/coordinate/references/territory-worker.md`;
+Claude Code loads it through `.claude/agents/territory-worker.md`. The
+`coordinate` skill covers scheduling, audit, landing and handoff. Record
+findings, dependencies and priority changes on the GitHub issues they concern.
 
 ### Situations only a long soak can meet
 
@@ -252,7 +228,7 @@ edited by both roles and require frequent rebasing:
 - `HISTORY.md` is `merge=union` in `.gitattributes`, so two entries added at
   the top merge without stopping a rebase. Check the seam after a merge that
   touched an existing entry.
-- `Makefile`, `kernel/README.md`, `SPEC.md`, `ROADMAP.md` have no structural
+- `Makefile`, `kernel/README.md`, and `SPEC.md` have no structural
   fix; frequent rebasing is the only mitigation.
 
 Rebase onto the upstream `main` before starting an issue and after each
@@ -323,8 +299,7 @@ property>` when a multicore protocol property broke). Also record one for a
 defect found and fixed within a single session. Use `github-workflow` for the allowed values and procedure.
 
 Do not put live status such as "tracked in" or "completed by" issue references
-in tracked files. `HISTORY.md` may record stable past events and `ROADMAP.md`
-may enumerate its dated plan; current documentation must be correct without
+in tracked files. `HISTORY.md` may record stable past events; current documentation must be correct without
 GitHub access. `docs/KNOWN_INTERMITTENTS.md` is the third exception and the
 narrowest: attributing a symptom to the issue that owns its diagnosis is the
 whole content of a row, so an issue number there is the fact rather than a
