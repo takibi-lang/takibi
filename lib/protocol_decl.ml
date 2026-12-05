@@ -908,6 +908,19 @@ let rec type_source loc = function
   | TypeIndexed (n, [ StaticGlobal (g, _) ]) -> Printf.sprintf "%s[&%s]" n g
   | _ -> fail loc "unsupported region element type in a protocol declaration"
 
+(* State fields and snapshot elements have no location-bearing types.
+   Action arguments can also be a borrow or sink indexed by one global.
+   Discard the use position for those indices, retaining both names and
+   the ownership mode. Other shapes still compare structurally. *)
+let equal_protocol_type a b =
+  match a, b with
+  | TypeBorrow (TypeIndexed (n, [ StaticGlobal (g, _) ])),
+    TypeBorrow (TypeIndexed (n', [ StaticGlobal (g', _) ]))
+  | TypeSink (TypeIndexed (n, [ StaticGlobal (g, _) ])),
+    TypeSink (TypeIndexed (n', [ StaticGlobal (g', _) ])) ->
+      n = n' && g = g'
+  | _ -> a = b
+
 let generated_file = Ast.protocol_file
 
 (* The length M of the element struct's `bytes: [u8; M]` field, if it has
@@ -987,7 +1000,7 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
     let src_fields = match src with
       | None -> [] | Some s -> (state s).s_fields in
     let fs = List.map (fun (f, t, v) ->
-      if List.exists (fun (f', t', _) -> f' = f && t' = t) src_fields
+      if List.exists (fun (f', t', _) -> f' = f && equal_protocol_type t' t) src_fields
       then "s." ^ f else Int64.to_string v) st.s_fields in
     Printf.sprintf "{ %s }" (String.concat ", "
       (fs @ [ (match src with None -> "memory" | Some _ -> "s.memory") ])) in
@@ -1303,13 +1316,8 @@ let check_lowering (prog : toplevel list) (d : protocol_decl) (p : t) =
         let head = List.filteri (fun i _ -> i < nf - nv) f.params in
         let tail = List.filteri (fun i _ -> i >= nf - nv) f.params in
         let values_ok = nf >= nv && List.for_all2 (fun (_, t) v ->
-            (* Compared as source text: a guard's `&L` carries its use
-               location, which differs between the declaration and the
-               lowering (#1159 (1a)). *)
             match t with
-            | Some t ->
-                (try type_source d.proto_loc t = type_source d.proto_loc v.pv_type
-                 with Types.TypeError _ -> false)
+            | Some t -> equal_protocol_type t v.pv_type
             | None -> false) tail vs in
         let param_ok = values_ok && match head with
           | [ (_, Some (TypeBorrowMut (TypeIndexed (name, args)))) ] when mut_release ->
@@ -1319,7 +1327,7 @@ let check_lowering (prog : toplevel list) (d : protocol_decl) (p : t) =
                 && not (snapshot_observe n)
           | [ (_, Some (TypeBorrow (TypeIndexed (name, args)))); (_, Some t) ] ->
               name = owner && List.length args = arity
-                && snapshot_observe n && t = elem
+                && snapshot_observe n && equal_protocol_type t elem
           | _ -> false in
         if not param_ok then
           fail f.def_loc "protocol '%s' action '%s' must take exactly \

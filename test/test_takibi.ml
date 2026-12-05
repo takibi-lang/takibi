@@ -34416,6 +34416,12 @@ let protocol_value_tests = [
                |> replace_once ~sub:"completion(InFlight[req], g: borrow G1159a[&m1159a])"
                     ~by:"completion(InFlight[req], g: borrow G1159a[&other1159a])")
        "guarded_ref guard does not hold 'm1159a'");
+  Alcotest.test_case "action values: the lowering must name the declared guard index" `Quick
+    (valued_refused ~use:guarded_consumer
+       ~proto:(replace_once ~sub:"g: borrow G1159a[&m1159a]) -> Ring_completion_Raw"
+                 ~by:"g: borrow G1159a[&other1159a]) -> Ring_completion_Raw"
+                 guarded_protocol)
+       "then the value argument(s) g: borrow G1159a[&m1159a]");
   Alcotest.test_case "action values: an owned guard is refused" `Quick
     (valued_refused ~use:guarded_consumer
        ~proto:(replace_once ~sub:"completion(InFlight[req], g: borrow G1159a[&m1159a])"
