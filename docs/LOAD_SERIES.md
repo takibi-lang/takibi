@@ -239,7 +239,13 @@ QEMU run. The measured RPi5 comparison uses the final milestone kernel.
 ## 2026-12-05 qemu
 
 Takibi commit 80173d68b3ebed5733da9c901efc96ae3c2ce47c; sample clean.
-Linux: 6.12.0-061200-generic (Ubuntu mainline build of tag v6.12).
+Linux: 6.12.0-061200-generic, Ubuntu arm64 package version
+`6.12.0-061200.202411220723` from Canonical's build source commit
+`3a93e9467c074ea84ad2da05f832d3097785daa8`. The upstream v6.12 tag
+points to commit `adc218676eef25575469234709c2d87185ca223a`.
+[Canonical arm64 build log](https://kernel.ubuntu.com/mainline/v6.12/arm64/log).
+[Upstream v6.12 tag](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/tags/v6.12).
+
 Both guests ran sequentially on the same QEMU 8.2.2 virt configuration
 with four vCPUs. Both used workload files from the same ext2-shell
 snapshot. Each transcript records seconds=1 jobs=4 loops=10 and the
@@ -247,6 +253,8 @@ phase order xargs, fork, exec, pipe, hackbench.
 
 - Takibi ELF SHA-256: be4bb0f1293013f1713505e418f4e23a0d4caa1452f55441fefd86a438d08371.
 - ext2-shell snapshot SHA-256: 097de4fe535227b9ae3c15750283f43ce72a47c56dd2206a2bb477fe6dd6b62d.
+- Linux arm64 generic package SHA-256: a57ec147f75009d75c121edcb54e02b4ce897380f1afd36ef55ba8bceb88dada.
+  [Canonical arm64 checksums](https://kernel.ubuntu.com/mainline/v6.12/arm64/CHECKSUMS).
 - Linux Image SHA-256: 5ddc071a8bbc11e993cdb1d12ee006bf0a71cac34c10f582f7b36c905fcbceb7.
 - Capture manifest SHA-256: 4b8785bd172d678ecaa288406fcf8d0355e6583123bcf09fb2d6138be1025779.
 
