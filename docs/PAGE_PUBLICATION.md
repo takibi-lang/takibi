@@ -222,9 +222,11 @@ claim about the time cost of writing those fixtures on the board.
 The clean builds at `5d913bbd8` and `c83878f73` recorded 966,206,045
 and 966,486,714 compiler allocation words for the normal QEMU
 `main.o` respectively, an increase of 280,669 words (about 0.029%).
-Both were below the 1,208,000,000-word budget. The preserved records
-have no paired RPi5 allocation counts. These counts measure cumulative
-compiler allocation. Elapsed compile time was unmeasured.
+Both were below the 1,208,000,000-word budget. The same publication
+records give 1,068,363,431 and 1,068,646,201 words for the normal RPi5
+`main.o`, an increase of 282,770 words (about 0.026%). These counts
+measure cumulative compiler allocation. Elapsed compile time was
+unmeasured.
 
 At both revisions, the rounded cold Z3 initialization checks reported
 4.00 s on QEMU and 4.60 s on RPi5 against the 5.0 s budget. The index
