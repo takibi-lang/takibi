@@ -1359,3 +1359,13 @@ respectively. Initialized data, BSS, usable RAM starts and the RP1 DMA
 window are unchanged. The normal and shell ext2 fixtures match byte for
 byte in both raw and packed form. This review compares build artifacts;
 compiler time and memory cost were not measured.
+
+With process backing publication and the sizeof checks stacked, both
+normal ELFs match the backing-publication links at d79dc4e1 byte for
+byte. Their call graph, source signature, global, struct layout and
+generated switch tables also match. All four raw and packed normal and
+shell ext2 images match the public f79e87ef5 baseline. The combined
+linked text totals therefore grow by 1272 bytes on QEMU and 1240 bytes
+on RPi5 relative to that public baseline. Writable objects and usable
+RAM boundaries stay the same. The RPi5 BSS span is 8192 bytes shorter
+because its start moves across two pages while its end stays fixed.

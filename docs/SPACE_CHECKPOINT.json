@@ -3,10 +3,10 @@
   "event": "incremental",
   "decision": "measured",
   "source_sha256": "3f9cede33524b066e16f1fc0c6066b5304fa5a3eb5716640cd96f5eda6085cba",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto d79dc4e1: this branch's review, rebound to the merged sources (upstream's record was 2026-12-06 incremental/measured). Compare both normal linked kernels and the raw and packed normal and shell ext2 fixtures against f79e87ef5.",
+  "workload": "Compare the combined normal QEMU and RPi5 links against measured backing-publication links and compare the four ext2 artifacts with the public baseline.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both normal ELFs and all four ext2 artifacts are byte-identical. Linked memory boundaries and ext2 occupancy are unchanged.",
-  "next_trigger": "Compare normal linked kernels when sizing, lowering, the image reservation or fixture inputs change."
+  "assessment": "Both ELF files match d79dc4e1. Relative to f79e87ef5, linked text grows by 1272 bytes on QEMU and 1240 on RPi5. Writable objects, usable RAM boundaries and ext2 artifacts are unchanged. RPi5 BSS start moves by two pages with its end fixed.",
+  "next_trigger": "Compare both normal links if backing or reader ownership, linker placement, sizeof lowering or fixture inputs change."
 }
