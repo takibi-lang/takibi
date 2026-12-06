@@ -2,11 +2,11 @@
   "date": "2026-12-06",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "d325ad5c393bacf28fc1eea24d6e7ad7d536aed19d47a3d11a7481c20d526d8f",
-  "workload": "Compare both normal links, named backing publication frames, and normal and shell fixtures against the f79e87ef parent. Also compare the cumulative footprint to public f8827dd32.",
+  "source_sha256": "3f9cede33524b066e16f1fc0c6066b5304fa5a3eb5716640cd96f5eda6085cba",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto d79dc4e1: this branch's review, rebound to the merged sources (upstream's record was 2026-12-06 incremental/measured). Compare both normal linked kernels and the raw and packed normal and shell ext2 fixtures against f79e87ef5.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Backing publication adds 1272 bytes of QEMU text and 1240 bytes of RPi5 text. RPi5 BSS span decreases by 8192 bytes from linker placement; data, sized writable symbols, usable RAM starts and the DMA arena are unchanged. Final normal fixtures match the parent byte-for-byte. The process creation frame remains 1232 bytes, and combined stack-cache, reader-drop, and model map checks pass.",
-  "next_trigger": "Recheck if backing or reader ownership boundaries, linker placement, or the fixture payload change."
+  "assessment": "Both normal ELFs and all four ext2 artifacts are byte-identical. Linked memory boundaries and ext2 occupancy are unchanged.",
+  "next_trigger": "Compare normal linked kernels when sizing, lowering, the image reservation or fixture inputs change."
 }
