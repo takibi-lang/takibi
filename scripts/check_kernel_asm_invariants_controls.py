@@ -28,6 +28,47 @@ def verdict(insns):
     return checker.check_sctlr_allows_normal_memory_unaligned_access(insns)
 
 
+def check_ext2_reader_drop_controls():
+    name = checker.READER_DROP
+    prologue = ["adrp x8, 0x2000 <counter>", "nop", "nop"]
+    exclusive = ["ldxr x9, [x8]", "sub x10, x9, #0x1",
+                 "stxr w11, x10, [x8]", f"cbnz w11, 0x10c <{name}+0xc>"]
+    lse = ["nop", "nop", "mov x10, #-0x1", "ldadd x10, x9, [x8]"]
+    rest = ["cmp x9, #0x1", f"b.eq 0x128 <{name}+0x28>", "ret",
+            "dsb ish", "bl 0x300 <ext2_mutation_in_flight>", "ret"]
+
+    def instructions(decrement):
+        code = [(0x100 + i * 4, text, name)
+                for i, text in enumerate(prologue + decrement + rest)]
+        return code + [(0x200, f"bl 0x100 <{name}>", "ext2_read_admit"),
+                       (0x204, "dsb ish", "ext2_read_leave"),
+                       (0x208, f"bl 0x100 <{name}>", "ext2_read_leave")]
+
+    for decrement in (exclusive, lse):
+        CASES.note()
+        findings = checker.check_ext2_reader_drop(instructions(decrement))
+        assert not findings, findings
+    CASES.note()
+    early_barrier = {0x104: "dsb ish", 0x128: "nop"}
+    findings = checker.check_ext2_reader_drop([
+        (pc, early_barrier.get(pc, text), fn) for pc, text, fn in instructions(exclusive)
+    ])
+    assert findings == ["ext2 last-reader wake: writer observation lacks DSB ISH after the committed decrement"]
+    for site, replacement, diagnostic in (
+            (0x128, "nop", "writer observation lacks DSB ISH"),
+            (0x118, "dsb ish", "missing committed decrement"),
+            (0x104, f"b 0x11c <{name}+0x1c>", "bypasses the start"),
+            (0x120, f"b.eq 0x12c <{name}+0x2c>", "writer observation lacks DSB ISH"),
+            (0x120, f"b.eq 0x130 <{name}+0x30>", "return bypasses decrement or last-reader"),
+            (0x204, "nop", "admitted release lacks a straight-line barrier"),
+            (0x200, f"b 0x100 <{name}>", "expected two direct helper calls")):
+        CASES.note()
+        code = [(pc, replacement if pc == site else text, fn)
+                for pc, text, fn in instructions(exclusive)]
+        findings = checker.check_ext2_reader_drop(code)
+        assert len(findings) == 1 and diagnostic in findings[0], (replacement, findings)
+
+
 def check_stack_cache_dispatch_controls():
     name = "scheduled_process_alloc_finish"
     code = [
@@ -555,6 +596,7 @@ def main():
         CASES.note()
         assert checker.check_invariant_stop_capture(mutated), replacement
 
+    check_ext2_reader_drop_controls()
     check_stack_cache_dispatch_controls()
     check_stack_retirement_controls()
     check_crash_snapshot_output_controls()
@@ -568,7 +610,8 @@ def main():
         "reaching the TCP retransmit pass, a cache hit reaching the fresh mapper, "
         "a mapped stack release bypassing its broadcast, a boot identity-table "
         "return bypassing its post-write barrier, and an L3 return "
-        "bypassing its ASID guard or a crash output lacking its exact extent are refused",
+        "bypassing its ASID guard, a reader drop bypassing its decrement/barrier, "
+        "or a crash output lacking its exact extent are refused",
         cases=CASES.ran)
     return 0
 

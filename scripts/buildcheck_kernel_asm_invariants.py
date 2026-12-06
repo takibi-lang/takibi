@@ -1466,6 +1466,111 @@ def linked_branch_targets(text):
     return (int(target[1], 16),)
 
 
+READER_DROP = "ext2_read_drop_should_wake"
+READER_LEAVE = "ext2_read_leave"
+READER_CALLERS = {"ext2_read_admit", READER_LEAVE}
+WRITER_OBSERVATION = "ext2_mutation_in_flight"
+
+
+def reader_drop_decrement(body):
+    """Return the start and old-count comparison of the supported decrement."""
+    for pc, text in body.items():
+        compare = re.fullmatch(r"cmp (x\d+), #0x1", text)
+        if compare is None:
+            continue
+        old = compare[1]
+        lse = re.fullmatch(r"ldadd (x\d+), " + old + r", \[x\d+\]", body.get(pc - 4, ""))
+        if lse and body.get(pc - 8) == f"mov {lse[1]}, #-0x1":
+            return pc - 8, pc
+        load = re.fullmatch(r"ldxr " + old + r", \[(x\d+)\]", body.get(pc - 16, ""))
+        decrement = re.fullmatch(r"sub (x\d+), " + old + r", #0x1", body.get(pc - 12, ""))
+        if load and decrement:
+            store = re.fullmatch(
+                rf"stxr (w\d+), {decrement[1]}, \[{load[1]}\]", body.get(pc - 8, ""))
+            retry = re.fullmatch(r"cbnz (w\d+), 0x([0-9a-f]+) <[^>]+>", body.get(pc - 4, ""))
+            if store and retry and store[1] == retry[1] and int(retry[2], 16) == pc - 16:
+                return pc - 16, pc
+    return None
+
+
+def check_ext2_reader_drop(insns):
+    """Check the reviewed out-of-line last-reader sequence in normal links."""
+    prefix = "ext2 last-reader wake"
+    body = linked_function_body(insns, READER_DROP)
+    if not body:
+        return [f"{prefix}: missing linked decrement helper"]
+    entry = min(body)
+    incoming = []
+    for pc, text, name in insns:
+        if name == READER_DROP or not re.search(r"<" + READER_DROP + r"(?:\+0x[0-9a-f]+)?>", text):
+            continue
+        instruction = " ".join(text.split("//", 1)[0].split())
+        if linked_transfer(instruction):
+            incoming.append((name, pc, instruction))
+    if (len(incoming) != 2 or {name for name, _, _ in incoming} != READER_CALLERS
+            or any(text != f"bl 0x{entry:x} <{READER_DROP}>" for _, _, text in incoming)):
+        return [f"{prefix}: expected two direct helper calls from admit and leave, found {incoming}"]
+    leave = linked_function_body(insns, READER_LEAVE)
+    leave_call = next(pc for name, pc, _ in incoming if name == READER_LEAVE)
+    if (leave.get(leave_call - 4) != "dsb ish"
+            or any(linked_transfer(text) for pc, text in leave.items() if pc < leave_call)):
+        return [f"{prefix}: admitted release lacks a straight-line barrier before the drop"]
+    query = linked_calls(body, WRITER_OBSERVATION)
+    decrement = reader_drop_decrement(body)
+    if len(query) != 1 or decrement is None:
+        return [f"{prefix}: missing committed decrement/old-count comparison or writer observation"]
+    start, compare = decrement
+    decision = compare + 4
+    if not re.fullmatch(r"b\.eq 0x[0-9a-f]+ <[^>]+>", body.get(decision, "")):
+        return [f"{prefix}: old-count comparison must select the last-reader edge"]
+    last, = linked_branch_targets(body[decision])
+
+    # The LSE and exclusive-retry shapes have one successful fallthrough
+    # through the comparison. Reject any other entry into that sequence.
+    pending = [(entry, "before")]
+    visited = set()
+    observed = False
+    while pending:
+        pc, state = pending.pop()
+        if (pc, state) in visited:
+            continue
+        visited.add((pc, state))
+        text = body.get(pc)
+        if text is None:
+            return [f"{prefix}: branch leaves the reviewed helper"]
+        if pc == query[0]:
+            if state != "barrier":
+                return [f"{prefix}: writer observation lacks DSB ISH after the committed decrement"]
+            state = "observed"
+            observed = True
+        if text == "ret":
+            if state in {"before", "last", "barrier"}:
+                return [f"{prefix}: return bypasses decrement or last-reader writer observation"]
+            continue
+        if text.startswith("bl ") and pc != query[0]:
+            return [f"{prefix}: unexpected call before return: {text}"]
+        try:
+            targets = linked_branch_targets(text)
+        except ValueError:
+            return [f"{prefix}: unsupported transfer: {text}"]
+        for target in targets:
+            if start < target <= decision:
+                return [f"{prefix}: branch bypasses the start of the decrement sequence"]
+            if target <= pc and (pc, target) != (compare - 4, start):
+                return [f"{prefix}: unexpected cycle in reader drop"]
+        if pc == decision:
+            pending.extend(((last, "last"), (pc + 4, "not-last")))
+            continue
+        if not text.startswith("b "):
+            targets += (pc + 4,)
+        if state == "last" and text == "dsb ish":
+            state = "barrier"
+        pending.extend((target, state) for target in targets)
+    if not observed:
+        return [f"{prefix}: writer observation is unreachable"]
+    return []
+
+
 def check_identity_table_publication(insns):
     """Require the linked boot identity constructor to complete its stores."""
     name = "mmu_init_kernel_identity_tables"
@@ -2457,6 +2562,9 @@ def main():
         for failure in failures:
             print(f"FAIL kernel/PAN-leaf-frame: {failure}", file=sys.stderr)
         return 1 if failures else 0
+    ext2_reader_drop = "--ext2-reader-drop" in args
+    if ext2_reader_drop:
+        args.remove("--ext2-reader-drop")
     entries = None
     takibi_object = None
     asm_objects = []
@@ -2480,7 +2588,7 @@ def main():
         print(
             "usage: buildcheck_kernel_asm_invariants.py <kernel.elf> "
             "<expected_device_block_uxn_pxn_count> "
-            "[--asm-entries \"NAMES\" --takibi-object MAIN.o ASM.o...]",
+            "[--ext2-reader-drop] [--asm-entries \"NAMES\" --takibi-object MAIN.o ASM.o...]",
             file=sys.stderr,
         )
         return 1
@@ -2497,6 +2605,7 @@ def main():
         + check_invariant_stop_capture(insns)
         + check_uxn(insns, expected_uxn_and_pxn_count)
         + check_identity_table_publication(insns)
+        + (check_ext2_reader_drop(insns) if ext2_reader_drop else [])
         + check_eret_daif_mask(insns)
         + check_spinlock_is_atomic(insns, elf_path)
         + check_sctlr_allows_normal_memory_unaligned_access(insns)
@@ -2544,7 +2653,8 @@ def main():
           "q-register store in the MMU-off page allocator, all verified "
           "statically" + (", and assembly entering Takibi only at its %d "
           "declared entries (#1133)" % len(entries) if entries is not None
-          else ""),
+          else "") + (", and the normal ext2 reader-drop decrement and wake ordering"
+          if ext2_reader_drop else ""),
                 insns=len(insns))
     return 0
 
