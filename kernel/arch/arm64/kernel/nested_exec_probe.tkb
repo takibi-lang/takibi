@@ -52,6 +52,8 @@ fn nested_exec_probe() !{unsafe} {
     for index: usize in 0..<10 { args[index] = 0; }
     args[0] = "caller-name-is-replaced" as *u8 as usize;
     let vector: usize = args as *usize as usize;
+    if (svc5(NESTED_EXEC, "" as *u8 as usize,
+             vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFFE) { nested_fail(src_loc()); }
     if (svc5(NESTED_EXEC, "/nested/5.sh" as *u8 as usize,
              vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFD8) { nested_fail(src_loc()); }
     if (svc5(NESTED_EXEC, "/nested/cycle.sh" as *u8 as usize,
@@ -114,13 +116,12 @@ fn nested_exec_probe() !{unsafe} {
         svc5(57, inherited_zero, 0, 0, 0, 0) != 0) { nested_fail(src_loc()); }
     let line: []const u8 = bs"nested: executable link survives refused exec and fork; short copy leaves tail intact\nnested: zero device copied zeros through duplicate and inherited descriptors\nnested: ELOOP, ENOEXEC, ENOENT, EACCES, E2BIG ok\n";
     svc5(NESTED_WRITE, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
-    // GitHub issue #1039: a 469-byte (448 before #1041), five-string argv is within execve's
-    // limits but left the old 512-byte stack block only 288 bytes for
-    // strings, so this exec fail-stopped the kernel after the point of no
-    // return. sh ignores the two pads ($0 and $1 of the -c script).
-    let mut pad: [u8; 201];
-    for index: usize in 0..<200 { pad[index] = 0x70; }
-    pad[200] = 0;
+    // GitHub issue #1039: keep roughly 470 argv bytes within execve's
+    // limits but past the old initial stack's 288 bytes for strings.
+    // The two pads are $0 and $1 of the -c script.
+    let mut pad: [u8; 163];
+    for index: usize in 0..<162 { pad[index] = 0x70; }
+    pad[162] = 0;
     // GitHub issue #1065: argv[0] names /nested/sh, a different ELF (the
     // entry below), while the pathname is /bin/sh. The image is the
     // pathname's: the old kernel picked it from argv[0] and printed FAIL.
@@ -130,10 +131,12 @@ fn nested_exec_probe() !{unsafe} {
     // GitHub issue #1041: /nested/wide-run spans 3 MiB, past the old
     // 2 MiB bound, and prints its line only if its last .bss byte is
     // mapped, zero and writable.
-    args[2] = "/nested/wide-run && echo nested: child reexec survived" as *u8 as usize;
+    args[2] = "test \"$#\" = 3 && test -z \"$2\" && test \"$3\" = / && /nested/wide-run && echo nested: child reexec preserved empty and slash argv" as *u8 as usize;
     args[3] = pad as *u8 as usize;
     args[4] = pad as *u8 as usize;
-    args[5] = 0;
+    args[5] = "" as *u8 as usize;
+    args[6] = "/" as *u8 as usize;
+    args[7] = 0;
     svc5(NESTED_EXEC, "/bin/sh" as *u8 as usize, vector, 0, 0, 0);
     nested_fail(src_loc());
 }

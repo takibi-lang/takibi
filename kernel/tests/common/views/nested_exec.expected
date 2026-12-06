@@ -4,9 +4,9 @@ nested: executable link survives refused exec and fork; short copy leaves tail i
 nested: zero device copied zeros through duplicate and inherited descriptors
 nested: ELOOP, ENOEXEC, ENOENT, EACCES, E2BIG ok
 nested: 3072 KiB span ran
-nested: child reexec survived
+nested: child reexec preserved empty and slash argv
 nested: executable link survives refused exec and fork; short copy leaves tail intact
 nested: zero device copied zeros through duplicate and inherited descriptors
 nested: ELOOP, ENOEXEC, ENOENT, EACCES, E2BIG ok
 nested: 3072 KiB span ran
-nested: child reexec survived
+nested: child reexec preserved empty and slash argv

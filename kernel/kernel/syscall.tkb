@@ -2605,34 +2605,45 @@ fn kernel_syscall_path_name(slot: borrow SyscallSlot[0], current_authority: borr
     return syscall_copy_path_name(current_authority, address, syscall_scratch[slot.index].path_buffer as [u8; 256..]);
 }
 
+must_use variant SyscallUserStringResult {
+    Fault;
+    Unterminated;
+    Terminated({0..<255 as usize});
+}
+
+// Copy through the first NUL without interpreting any string byte.
+// The caller initializes the scratch and chooses whether zero is valid.
+private fn syscall_copy_user_string(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        address: usize, buffer: borrow [u8; 256..]) -> SyscallUserStringResult {
+    for offset: usize in 0..<255 {
+        let current: usize = match checked_add_usize(address, offset) {
+            CheckedUsize::Overflow => { return SyscallUserStringResult::Fault; }
+            CheckedUsize::Value(v) => { v }
+        };
+        match user_range_check_read(current_authority, current, 1) {
+            UserReadRangeResult::Fault => { return SyscallUserStringResult::Fault; }
+            UserReadRangeResult::Ok(range) => {
+                if (copy_from_user(range, buffer[offset..<offset + 1]) == false) {
+                    return SyscallUserStringResult::Fault;
+                }
+            }
+        }
+        if (buffer[offset] == 0) {
+            return SyscallUserStringResult::Terminated(offset);
+        }
+    }
+    return SyscallUserStringResult::Unterminated;
+}
+
 private fn syscall_copy_path_name(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         address: usize, path_view: borrow [u8; 256..]) -> SyscallPathResult {
-    let mut length: usize = 0;
-    let mut terminated: bool = false;
-    for offset: usize in 0..<255 {
-        if (terminated == false) {
-            let current: usize = match checked_add_usize(address, offset) {
-                CheckedUsize::Overflow => { return SyscallPathResult::Fault; }
-                CheckedUsize::Value(v) => { v }
-            };
-            match user_range_check_read(current_authority, current, 1) {
-                UserReadRangeResult::Fault => { return SyscallPathResult::Fault; }
-                UserReadRangeResult::Ok(range) => {
-                    if (copy_from_user(range, path_view[offset..<offset + 1]) == false) {
-                        return SyscallPathResult::Fault;
-                    }
-                }
-            }
-            if (path_view[offset] == 0) {
-                length = offset;
-                terminated = true;
-            }
-        }
-    }
-    if (terminated == false || length == 0) {
-        return SyscallPathResult::Invalid;
-    }
+    let length: usize = match syscall_copy_user_string(current_authority, address, path_view) {
+        SyscallUserStringResult::Fault => { return SyscallPathResult::Fault; }
+        SyscallUserStringResult::Unterminated => { return SyscallPathResult::Invalid; }
+        SyscallUserStringResult::Terminated(count) => { count }
+    };
     if (length < 1 || length > 255) {
         return SyscallPathResult::Invalid;
     }
@@ -12457,22 +12468,20 @@ private inline fn syscall_execve_current_with(slot: borrow SyscallSlot[0],
                 if (string_address == 0) {
                     vector_terminated = true;
                 } else {
-                    let argument_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority,
-                        string_address as usize) {
-                        SyscallPathResult::Fault => {
+                    // A non-null pointer to NUL is an argument. Only a
+                    // null pointer above ends the vector. Do not transform
+                    // a leading slash or any other argument byte.
+                    zero_fill(path_view as []u8);
+                    let string_length: usize = match syscall_copy_user_string(
+                            current_authority, string_address as usize, path_view) {
+                        SyscallUserStringResult::Fault => {
                             return SyscallExecveResult::Refused(LINUX_EFAULT);
                         }
-                        SyscallPathResult::Invalid => {
+                        SyscallUserStringResult::Unterminated => {
                             return SyscallExecveResult::Refused(LINUX_E2BIG);
                         }
-                        SyscallPathResult::Name(path) => { path }
+                        SyscallUserStringResult::Terminated(length) => { length }
                     };
-                    let argument_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
-                    let argument_name: []u8 = argument_name_buffer[argument_name_span.start..<argument_name_span.limit];
-                    let mut string_length: usize = argument_name.len;
-                    if (path_view[0] == 0x2F) {
-                        string_length = string_length + 1;
-                    }
                     // Linux's script binfmt drops the caller's own
                     // argv[0] and puts the script pathname in its place,
                     // already appended above. Keeping both would shift

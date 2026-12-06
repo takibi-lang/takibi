@@ -88,7 +88,40 @@ normal links pass the ext2 reader-drop instruction check. This is a
 linked build and fixture comparison; it records no running stack
 watermark or hardware timing.
 
+## Combined settings-wake, reader-drop and exec argv review
+
+Against the published f8827dd32 normal links, text grows by 1192 bytes
+on QEMU and 1304 bytes on RPi5. The settings-wake word adds 8 bytes to
+its enclosing record. Total initialized data and BSS, usable RAM starts,
+and the RP1 DMA arena are unchanged. The static scheduler and exec
+staging frames remain 144 and 128 bytes respectively. The prior 64-byte
+pathname reader becomes a 32-byte pathname wrapper calling the 48-byte
+shared byte reader. Both normal links pass the reader-drop instruction
+check and the model-function map.
+
+The new nested-exec binary matches the separately compared argv
+fixture. Against f8827dd32 the normal and shell raw ext2 images have
+the same lengths and occupancy, with 199 and 187 free blocks. The
+packed images grow from 3333813 to 3333921 bytes, and all four fixture
+digests change. The combined measurements use the current linked
+artifacts and leave runtime latency and stack watermarks unmeasured.
+
 ## Current baseline
+
+Exec argument staging preserves a non-null empty argument and copies
+argument bytes without applying pathname rules. Against bb4e23eb, the
+normal linked text totals increase by 56 bytes on QEMU and 168 bytes on
+RPi5. Initialized data, BSS, usable RAM starts and the RP1 DMA arena are
+unchanged. The exec staging frame remains 128 bytes on both targets.
+The old pathname reader frame was 64 bytes; the pathname wrapper now
+uses 32 bytes and calls a separate 48-byte reader that exec arguments
+also use. These are individual compiler frame records.
+
+The nested-exec fixture grows from 5584 to 5696 bytes and still uses six
+1 KiB filesystem blocks. The normal and shell ext2 images stay at
+6291456 bytes, with 200 and 188 free blocks respectively. Each packed
+image grows by 109 bytes. The raw and packed images have new digests.
+
 
 The settings-wake diagnostic stores one guarded word next to the existing
 fixture state. Against bb4e23eb, that symbol grows from 80 to 88 bytes on
