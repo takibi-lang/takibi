@@ -1529,13 +1529,12 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
         ScheduledProcessRunningTakeResult::Missing => { return false; }
     };
     let (child_owner, child_running) = resources;
-    let mut child_root_slot: ProcessSlot = scheduled_process_probe_root_slot(child_owner);
     let mut child_root_root: AddressSpaceRoot = scheduled_process_address_space_root_owned(child_owner);
     if (address_space_is_live(child_root_root)) {
         scheduled_process_probe_root_release(child_owner, child_running);
         return false;
     }
-    match address_space_ensure_root(child_root_slot) {
+    match address_space_ensure_root_owned(child_owner) {
         AddressSpaceEnsureResult::Ok => {}
         AddressSpaceEnsureResult::InvalidRoot => {
             scheduled_process_probe_root_release(child_owner, child_running);

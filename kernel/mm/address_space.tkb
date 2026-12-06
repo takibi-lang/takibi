@@ -310,7 +310,13 @@ fn address_space_backing_release(root: AddressSpaceRoot) !{unsafe, changes_witne
     };
     if (root.backing.address == 0) { return; }
     let pinned = address_space_backing_pin(&address_space_backing_pool, root);
-    scheduled_process_set_address_space_backing(process, 0, 0);
+    scheduled_process_clear_address_space_backing(process, root.backing);
+    address_space_backing_retire_pinned(pinned);
+}
+
+private fn address_space_backing_retire_pinned(
+        pinned: sink RegionPinned(AddressSpaceBacking)[backings])
+        !{unsafe, changes_witness_CowMappingLoan} {
     match pinned {
         RegionPinned(AddressSpaceBacking)::Stale => {
             kernel_boot_log("address spaces: releasing a stale backing handle\n");
@@ -359,65 +365,85 @@ private fn address_space_backing_exists(slot: usize @ identity,
     return AddressSpaceBackingReady::Ready(address_space_backing_evidence(slot, root, value));
 }
 
-private fn address_space_backing_ensure(root: AddressSpaceRoot)
-        -> AddressSpaceBackingReady !{unsafe} {
-    // Lookup success and allocation success return the same write evidence.
-    // Root 0's permanent static backing never needs allocation.
-    match address_space_backing_read_checked(root) {
-        AddressSpaceBackingReady::Ready(evidence) => {
-            return AddressSpaceBackingReady::Ready(evidence);
-        }
-        AddressSpaceBackingReady::Missing => {}
-    }
+must_use variant AddressSpaceFreshBacking {
+    Unavailable;
+    Fresh(exists slot: usize. RegionSlot(AddressSpaceBacking)[&address_space_backing_pool, slot]);
+}
+
+private fn address_space_backing_allocate() -> AddressSpaceFreshBacking !{unsafe} {
     let guard = address_space_backing_pool_lock(&address_space_backing_pool);
     match region_alloc(guard) {
         RegionPoolAlloc(AddressSpaceBacking)::Allocated(fresh) => {
             address_space_backing_pool_unlock(guard);
-            return address_space_backing_publish(
-                &address_space_backing_pool, root.slot, fresh);
+            return AddressSpaceFreshBacking::Fresh(fresh);
         }
-        RegionPoolAlloc(AddressSpaceBacking)::Exhausted => { address_space_backing_pool_unlock(guard); return AddressSpaceBackingReady::Missing; }
+        RegionPoolAlloc(AddressSpaceBacking)::Exhausted => {
+            address_space_backing_pool_unlock(guard);
+            return AddressSpaceFreshBacking::Unavailable;
+        }
         RegionPoolAlloc(AddressSpaceBacking)::Full => {}
     }
     if (address_space_backing_grow(guard)) {
         match region_alloc(guard) {
             RegionPoolAlloc(AddressSpaceBacking)::Allocated(fresh) => {
                 address_space_backing_pool_unlock(guard);
-                return address_space_backing_publish(
-                    &address_space_backing_pool, root.slot, fresh);
+                return AddressSpaceFreshBacking::Fresh(fresh);
             }
-            RegionPoolAlloc(AddressSpaceBacking)::Exhausted => { address_space_backing_pool_unlock(guard); return AddressSpaceBackingReady::Missing; }
+            RegionPoolAlloc(AddressSpaceBacking)::Exhausted => {}
             RegionPoolAlloc(AddressSpaceBacking)::Full => {}
         }
     }
     address_space_backing_pool_unlock(guard);
-    return AddressSpaceBackingReady::Missing;
+    return AddressSpaceFreshBacking::Unavailable;
 }
 
-// A fresh backing, zeroed and made Live; its handle goes into the process
-// record, and the root returned names it -- the publisher is the one
-// place that knows the new handle without reading it back.
-private fn address_space_backing_publish(
-        pool: *RegionPool(AddressSpaceBacking) @ backings, slot: usize,
-        fresh: sink RegionSlot(AddressSpaceBacking)[backings, k])
-        -> AddressSpaceBackingReady !{unsafe} {
+private fn address_space_backing_make_live(
+        fresh: sink RegionSlot(AddressSpaceBacking)[&address_space_backing_pool, k])
+        -> RegionHandle(AddressSpaceBacking) !{unsafe} {
     region_slot_zero(fresh);
-    let guard = address_space_backing_pool_lock(pool);
+    let guard = address_space_backing_pool_lock(&address_space_backing_pool);
     let mut handle: RegionHandle(AddressSpaceBacking) = region_give(guard, fresh);
     address_space_backing_pool_unlock(guard);
+    return handle;
+}
+
+// Slot-only fixtures cannot retain a process record. If the store refuses,
+// the still-unpublished handle is the only handle this path may retire.
+private fn address_space_backing_publish(
+        process: ProcessSlot,
+        fresh: sink RegionSlot(AddressSpaceBacking)[&address_space_backing_pool, k])
+        -> AddressSpaceBackingReady !{unsafe} {
+    let mut handle: RegionHandle(AddressSpaceBacking) = address_space_backing_make_live(fresh);
     let mut words: ProcessPoolHandleWords = {
         region_handle_address(handle), region_handle_generation(handle) };
-    let mut process: ProcessSlot = match scheduled_process_slot_of_root(
-            root_slot_of_key(slot)) {
-        // Root 0's backing is a static and is never published.
-        RootOwner::Kernel => { return AddressSpaceBackingReady::Missing; }
-        RootOwner::Process(owner) => { owner }
-    };
-    scheduled_process_set_address_space_backing(
-        process, words.address, words.generation);
+    match scheduled_process_set_address_space_backing(process, words) {
+        ProcessHandleStore::Stored => {
+            return address_space_backing_empty(address_space_root_mint(process, words));
+        }
+        ProcessHandleStore::Absent => {
+            let guard = address_space_backing_pool_lock(&address_space_backing_pool);
+            let pinned = region_pin(guard, handle);
+            address_space_backing_pool_unlock(guard);
+            address_space_backing_retire_pinned(pinned);
+            return AddressSpaceBackingReady::Missing;
+        }
+    }
+}
+
+private fn address_space_backing_publish_owned(
+        owner: borrow ScheduledProcessOwner[process],
+        fresh: sink RegionSlot(AddressSpaceBacking)[&address_space_backing_pool, k])
+        -> AddressSpaceBackingReady !{unsafe} {
+    let mut handle: RegionHandle(AddressSpaceBacking) = address_space_backing_make_live(fresh);
+    let mut words: ProcessPoolHandleWords = {
+        region_handle_address(handle), region_handle_generation(handle) };
+    return address_space_backing_empty(
+        scheduled_process_set_address_space_backing_owned(owner, words));
+}
+
+private fn address_space_backing_empty(root: AddressSpaceRoot) -> AddressSpaceBackingReady {
     let mut empty: AddressSpaceBacking = { false, 0, 0, 0, 0, 0, 0 };
-    return address_space_backing_exists(
-        slot, address_space_root_mint(process, words), empty);
+    return address_space_backing_exists(root.slot, root, empty);
 }
 
 private fn address_space_backing_grow(
@@ -863,13 +889,50 @@ fn address_space_ensure_root(slot: ProcessSlot) -> AddressSpaceEnsureResult {
     if (scheduled_process_slot_valid(slot) == false) {
         return AddressSpaceEnsureResult::InvalidRoot;
     }
-    let evidence = match address_space_backing_ensure(
-            scheduled_process_address_space_root_lookup(slot)) {
-        AddressSpaceBackingReady::Missing => {
-            return AddressSpaceEnsureResult::OutOfMemory;
+    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_lookup(slot);
+    match address_space_backing_read_checked(root) {
+        AddressSpaceBackingReady::Ready(evidence) => {
+            return address_space_ensure_tables(evidence);
         }
-        AddressSpaceBackingReady::Ready(ready) => { ready }
-    };
+        AddressSpaceBackingReady::Missing => {}
+    }
+    match address_space_backing_allocate() {
+        AddressSpaceFreshBacking::Fresh(fresh) => {
+            return address_space_ensure_published(address_space_backing_publish(slot, fresh));
+        }
+        AddressSpaceFreshBacking::Unavailable => { return AddressSpaceEnsureResult::OutOfMemory; }
+    }
+}
+
+fn address_space_ensure_root_owned(
+        owner: borrow ScheduledProcessOwner[process]) -> AddressSpaceEnsureResult {
+    let guard = process_run_lock();
+    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
+    process_run_unlock(guard);
+    match address_space_backing_read_checked(root) {
+        AddressSpaceBackingReady::Ready(evidence) => {
+            return address_space_ensure_tables(evidence);
+        }
+        AddressSpaceBackingReady::Missing => {}
+    }
+    match address_space_backing_allocate() {
+        AddressSpaceFreshBacking::Fresh(fresh) => {
+            return address_space_ensure_published(address_space_backing_publish_owned(owner, fresh));
+        }
+        AddressSpaceFreshBacking::Unavailable => { return AddressSpaceEnsureResult::OutOfMemory; }
+    }
+}
+
+private fn address_space_ensure_published(backing: sink AddressSpaceBackingReady)
+        -> AddressSpaceEnsureResult {
+    match backing {
+        AddressSpaceBackingReady::Ready(evidence) => { return address_space_ensure_tables(evidence); }
+        AddressSpaceBackingReady::Missing => { return AddressSpaceEnsureResult::OutOfMemory; }
+    }
+}
+
+private fn address_space_ensure_tables(evidence: sink AddressSpaceBackingExists[slot])
+        -> AddressSpaceEnsureResult {
     if (evidence.value.live) {
         return AddressSpaceEnsureResult::Ok;
     }
@@ -2309,8 +2372,6 @@ fn process_address_space_probe() -> bool !{unsafe} {
         }
     };
     let (owner_b, running_b) = resources_b;
-    let mut root_a_slot: ProcessSlot = scheduled_process_probe_root_slot(owner_a);
-    let mut root_b_slot: ProcessSlot = scheduled_process_probe_root_slot(owner_b);
     let mut root_a_root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner_a);
     let mut root_b_root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner_b);
     if (address_space_is_live(root_a_root) || address_space_is_live(root_b_root)) {
@@ -2321,13 +2382,13 @@ fn process_address_space_probe() -> bool !{unsafe} {
     let before: usize = page_allocator_live_count();
     let before_l3_metadata: usize = process_address_space_probe_l3_metadata_pages();
     let mut roots_ok: bool = true;
-    match address_space_ensure_root(root_a_slot) {
+    match address_space_ensure_root_owned(owner_a) {
         AddressSpaceEnsureResult::Ok => {}
         AddressSpaceEnsureResult::InvalidRoot => { roots_ok = false; }
         AddressSpaceEnsureResult::OutOfMemory => { roots_ok = false; }
     }
     if (roots_ok) {
-        match address_space_ensure_root(root_b_slot) {
+        match address_space_ensure_root_owned(owner_b) {
             AddressSpaceEnsureResult::Ok => {}
             AddressSpaceEnsureResult::InvalidRoot => { roots_ok = false; }
             AddressSpaceEnsureResult::OutOfMemory => { roots_ok = false; }

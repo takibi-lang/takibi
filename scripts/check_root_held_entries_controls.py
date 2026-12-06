@@ -27,8 +27,11 @@ def main():
         prefix = f'root-held-fixture-scheduled_process_probe_root_{suffix}\t'
         row = next(line for line in caller_text.splitlines(True)
                    if line.startswith(prefix))
-        caller_mutations.append(replace_once(
-            caller_text, row, replace_once(row, fd_probe + ',', '')))
+        fields = row.split('\t')
+        callers = fields[2].split(',')
+        callers.remove(fd_probe)
+        fields[2] = ','.join(callers)
+        caller_mutations.append(replace_once(caller_text, row, '\t'.join(fields)))
     caller_mutations.extend([
         replace_once(caller_text, owned, ''),
         replace_once(caller_text, slot, replace_once(slot, '\t#1472\t', ',kernel/kernel/process.tkb:unreviewed\t#1472\t')),
@@ -37,9 +40,9 @@ def main():
     ])
     for changed in caller_mutations:
         assert problems(sources, changed)
-    fields = slot.split('\t')
+    fields = release.split('\t')
     fields[2] = ','.join(reversed(fields[2].split(',')))
-    assert not problems(sources, replace_once(caller_text, slot, '\t'.join(fields)))
+    assert not problems(sources, replace_once(caller_text, release, '\t'.join(fields)))
     original = sources[CANONICAL]
     mutations = [
         replace_once(original, 'private affine view RootHeld', 'affine view RootHeld'),

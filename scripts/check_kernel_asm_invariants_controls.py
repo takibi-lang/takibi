@@ -82,10 +82,14 @@ def check_stack_cache_dispatch_controls():
         (0x11c, "bl 0x400 <page_stack_backing_alloc>", name),
         (0x120, "bl 0x500 <mmu_process_stack_map>", name),
         (0x124, "b 0x114 <scheduled_process_alloc_finish+0x14>", name),
-        (0x128, "bl 0x600 <address_space_ensure_root>", name),
+        (0x128, "bl 0x600 <address_space_ensure_root_owned>", name),
     ]
     CASES.note()
     assert not checker.check_process_stack_cache_dispatch(code)
+    CASES.note()
+    slot_only = code[:-1] + [(0x128, "bl 0x600 <address_space_ensure_root>", name)]
+    assert checker.check_process_stack_cache_dispatch(slot_only) == [
+        "process stack cache: unrecognized spare result dispatch"]
     CASES.note()
     code[6] = (0x118, "b 0x120 <scheduled_process_alloc_finish+0x20>", name)
     assert checker.check_process_stack_cache_dispatch(code) == [

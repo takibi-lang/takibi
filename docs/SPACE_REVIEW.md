@@ -108,6 +108,30 @@ artifacts and leave runtime latency and stack watermarks unmeasured.
 
 ## Current baseline
 
+Address-space backing publication now takes the retained process owner in
+ordinary creation and the probes that already hold one. The slot-only
+probes retire the fresh backing if the process record refuses it. Normal
+retirement still uses its captured backing handle.
+
+Against bb4e23eb, the linked text total increases by 1272 bytes on QEMU
+and 1240 bytes on RPi5. Initialized data and sized writable symbols are
+unchanged. RPi5 reports 4096 fewer BSS bytes because its BSS start moves
+from 0x625000 to 0x626000 after the text crosses a page boundary. Its BSS
+end, the RP1 DMA arena, and both usable RAM starts are unchanged.
+The normal and shell ext2 images and packed images are byte-identical.
+
+The compiler reports a 1232-byte frame for process creation before and
+after on both targets. Below that call, the prior fresh-publication path
+has frames of 160, 352, 208 and 64 bytes for root ensure, backing ensure,
+publication and record storage. The new owned route uses 304, 176 and 64
+bytes for root ensure, publication and record storage. The common backing
+allocation frame is 32 bytes and returns before publication. The
+retirement frame grows from 48 to 64 bytes and calls a shared 16-byte
+helper. These are individual frame records at the named boundaries.
+Kernel stack watermarks, elapsed time and interrupt-masked time were not
+measured.
+
+
 Exec argument staging preserves a non-null empty argument and copies
 argument bytes without applying pathname rules. Against bb4e23eb, the
 normal linked text totals increase by 56 bytes on QEMU and 168 bytes on

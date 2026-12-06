@@ -724,7 +724,7 @@ def check_process_stack_cache_dispatch(insns):
     name = "scheduled_process_alloc_finish"
     body = linked_function_body(insns, name)
     take = linked_calls(body, "scheduled_process_take_spare_stack_run")
-    joins = linked_calls(body, "address_space_ensure_root")
+    joins = linked_calls(body, "address_space_ensure_root_owned")
     unknown = ["process stack cache: unrecognized spare result dispatch"]
     if len(take) != 1 or len(joins) != 1:
         return unknown

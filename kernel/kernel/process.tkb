@@ -3360,15 +3360,53 @@ fn scheduled_process_address_space_root_current(
         process_backing_words(scheduled_process_record_current(running)));
 }
 
+// The owner determines the record and the root derived from it. Keep the
+// same short run-lock hold used by publication through a slot.
+fn scheduled_process_set_address_space_backing_owned(
+        owner: borrow ScheduledProcessOwner[process],
+        backing: ProcessPoolHandleWords) -> AddressSpaceRoot !{unsafe} {
+    let guard = process_run_lock();
+    let record = scheduled_process_record_owned(owner);
+    record.address_space_backing = backing.address;
+    record.address_space_backing_generation = backing.generation;
+    let mut root = address_space_root_mint(process_slot_of(owner.pool_index), backing);
+    process_run_unlock(guard);
+    return root;
+}
+
 fn scheduled_process_set_address_space_backing(
-        slot: ProcessSlot, address: usize, generation: usize) !{unsafe} {
+        slot: ProcessSlot, backing: ProcessPoolHandleWords)
+        -> ProcessHandleStore !{unsafe} {
+    let guard = process_run_lock();
+    let mut stored: bool = false;
+    match scheduled_process_record_locked(guard, slot) {
+        ProcessRecordLookup::Absent => {}
+        ProcessRecordLookup::Found(found) => {
+            let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+            record.address_space_backing = backing.address;
+            record.address_space_backing_generation = backing.generation;
+            stored = true;
+        }
+    }
+    process_run_unlock(guard);
+    if (stored) { return ProcessHandleStore::Stored; }
+    return ProcessHandleStore::Absent;
+}
+
+// A retiring root already names the exact backing it will retire. Clear
+// the association only if it still names that backing.
+fn scheduled_process_clear_address_space_backing(
+        slot: ProcessSlot, backing: ProcessPoolHandleWords) !{unsafe} {
     let guard = process_run_lock();
     match scheduled_process_record_locked(guard, slot) {
         ProcessRecordLookup::Absent => {}
         ProcessRecordLookup::Found(found) => {
             let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-            record.address_space_backing = address;
-            record.address_space_backing_generation = generation;
+            if (record.address_space_backing == backing.address &&
+                record.address_space_backing_generation == backing.generation) {
+                record.address_space_backing = 0;
+                record.address_space_backing_generation = 0;
+            }
         }
     }
     process_run_unlock(guard);
@@ -4202,7 +4240,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
         }
     }
     }
-    match address_space_ensure_root(slot) {
+    match address_space_ensure_root_owned(creating) {
         AddressSpaceEnsureResult::Ok => {}
         AddressSpaceEnsureResult::InvalidRoot => {
             address_space_backing_release(scheduled_process_address_space_root_owned(creating));
