@@ -2,12 +2,11 @@
   "date": "2026-12-06",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "d3d7cc4237ad2848960d7bb82716b07883a8184d706403ddea72d3f6b93fcac4",
-  "workload": "Compare both exact combined normal links, scheduler and exec static frames, and normal and shell ext2 fixtures against f8827dd32.",
+  "source_sha256": "d325ad5c393bacf28fc1eea24d6e7ad7d536aed19d47a3d11a7481c20d526d8f",
+  "workload": "Compare both normal links, named backing publication frames, and normal and shell fixtures against the f79e87ef parent. Also compare the cumulative footprint to public f8827dd32.",
   "evidence": [
-    "docs/SPACE_REVIEW.md",
-    "kernel/tests/common/views/nested_exec.expected"
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text grows by 1192 bytes on QEMU and 1304 bytes on RPi5. The settings-wake state adds 8 bytes; total data and BSS, scheduler and exec staging frames, usable RAM and RP1 DMA reservation are unchanged. Reader-drop linked checks pass. Raw ext2 image sizes and occupancy stay equal, packed sizes grow by 108 bytes each, and all four fixture digests change.",
-  "next_trigger": "Recheck scheduler and pathname frames when their observation or reader boundary changes. Remeasure image reservation or fixture payload changes."
+  "assessment": "Backing publication adds 1272 bytes of QEMU text and 1240 bytes of RPi5 text. RPi5 BSS span decreases by 8192 bytes from linker placement; data, sized writable symbols, usable RAM starts and the DMA arena are unchanged. Final normal fixtures match the parent byte-for-byte. The process creation frame remains 1232 bytes, and combined stack-cache, reader-drop, and model map checks pass.",
+  "next_trigger": "Recheck if backing or reader ownership boundaries, linker placement, or the fixture payload change."
 }

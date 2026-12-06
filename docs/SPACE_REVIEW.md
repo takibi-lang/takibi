@@ -106,6 +106,30 @@ packed images grow from 3333813 to 3333921 bytes, and all four fixture
 digests change. The combined measurements use the current linked
 artifacts and leave runtime latency and stack watermarks unmeasured.
 
+## Combined backing publication review
+
+Against the pending f79e87ef normal links, the backing publication change
+adds 1272 bytes of QEMU text and 1240 bytes of RPi5 text. RPi5's linked BSS
+start moves from 0x625000 to 0x627000 and its end remains 0x786000, giving
+an 8192-byte shorter BSS span with the same sized writable symbols.
+Initialized data, QEMU BSS, the usable RAM starts and the RP1 DMA arena
+are unchanged. Normal and shell raw and packed ext2 images are
+byte-identical to the parent links.
+
+The scheduler, exec staging and process creation frames remain 144, 128
+and 1232 bytes respectively on both targets. The owned ensure, allocation
+helper, publication and setter frames measure 304, 32, 176 and 64 bytes,
+as in the isolated backing-publication measurement. Allocation returns
+before publication. Backing retirement uses 64 bytes and a 16-byte helper.
+These are single-function frame records. Both linked stack-cache and
+ext2 reader-drop checks pass in each target, along with the compiled model
+map.
+
+The cumulative text change against published f8827dd32 is +2464 bytes on
+QEMU and +2544 bytes on RPi5. The settings wake record still grows by
+8 bytes and the ext2 fixture changes match the preceding exec argv
+review. There is no measured runtime or hardware cost in these numbers.
+
 ## Current baseline
 
 Address-space backing publication now takes the retained process owner in
