@@ -29,15 +29,24 @@ chain() { sleep 300 & pids+=("$!"); }
 chain; a="${pids[-1]}"
 chain; b="${pids[-1]}"
 
-qemu_lane_owner_claim "$a" 2>/dev/null || fail "the first chain was refused"
+[ ! -e "$TAKIBI_QEMU_LANE_OWNER_FILE" ] || fail "the first claim already has an owner"
+qemu_lane_owner_claim "$a" >"$tmp_dir/first-out" 2>"$tmp_dir/first-err" \
+    || fail "the first chain was refused"
+[ ! -s "$tmp_dir/first-out" ] && [ ! -s "$tmp_dir/first-err" ] \
+    || fail "the first claim was noisy: $(cat "$tmp_dir/first-out" "$tmp_dir/first-err")"
+expected_owner="$a $(qemu_lane_owner_starttime "$a")"
+[ "$(cat "$TAKIBI_QEMU_LANE_OWNER_FILE")" = "$expected_owner" ] \
+    || fail "the first claim did not record the owning chain and generation"
 claim
 qemu_lane_owner_claim "$a" 2>/dev/null || fail "a second lane of the owning chain was refused"
 claim
-if qemu_lane_owner_claim "$b" 2>"$tmp_dir/err"; then
-    fail "a second chain was admitted while the owner lives"
-fi
+status=0
+qemu_lane_owner_claim "$b" 2>"$tmp_dir/err" || status=$?
+[ "$status" = 1 ] || fail "the live competing claim exited $status"
 grep -q "another QEMU lane chain owns this worktree: pid $a" "$tmp_dir/err" \
     || fail "the refusal does not name the owning chain: $(cat "$tmp_dir/err")"
+[ "$(cat "$TAKIBI_QEMU_LANE_OWNER_FILE")" = "$expected_owner" ] \
+    || fail "the competing claim replaced the live owner"
 claim
 
 # Run the real race lane entry with an inert port preflight. The owning
@@ -100,4 +109,4 @@ root_b="$(TAKIBI_LANE_ROOT_PID=4242 make -s -C "$repo_root" -f "$repo_root/Makef
 [ "$root_b" = 4242 ] || fail "a sub-make did not inherit its chain: '$root_b'"
 claim
 
-echo "PASS qemu-lane-owner: $cases claims -- one chain per worktree, its own parallel lanes admitted, another refused by name, dead and reused-PID owners released, the race runner claims before port preflight, and the guest and Makefile wiring is intact"
+echo "PASS qemu-lane-owner: $cases claims -- a quiet first claim records the owner, its own parallel lanes are admitted, another refused by name, dead and reused-PID owners released, the race runner claims before port preflight, and the guest and Makefile wiring is intact"

@@ -56,7 +56,8 @@ qemu_lane_owner_claim() {
     }
     exec {fd}>"$file.lock"
     flock "$fd"
-    if read -r owner owner_start < "$file" 2>/dev/null \
+    # A first claim has no owner record while the lock is already held.
+    if [ -e "$file" ] && read -r owner owner_start < "$file" \
        && [ "$owner" != "$me" ] \
        && live_start="$(qemu_lane_owner_starttime "$owner")" \
        && [ "$live_start" = "$owner_start" ]; then
