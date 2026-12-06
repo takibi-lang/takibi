@@ -49,6 +49,41 @@ field() {
         ". '$helper'; resource_lease_field '$holder' '$1'"
 }
 
+# Remove the second ticket after the scanner has expanded the glob. The
+# third ticket is genuinely locked; the first must still be cleaned up.
+check_ticket_scan() {
+    local queue="$tmp_dir/ticket-scan"
+    mkdir -p "$queue"
+    : >"$queue/1.ticket"
+    : >"$queue/2.ticket"
+    : >"$queue/3.ticket"
+    (
+        . "$repo_root/scripts/vcpu_lease.sh"
+        exec {held}<"$queue/3.ticket"
+        command flock -n "$held" || exit 1
+        flock() {
+            if [ -e "$queue/1.ticket" ]; then
+                rm -f "$queue/2.ticket" || return 1
+            fi
+            command flock "$@"
+        }
+        resource_lease_vcpu_queue_head "$queue"
+        echo "later stderr remains visible" >&2
+    ) >"$queue/stdout" 2>"$queue/stderr" || fail "ticket scan setup failed"
+    [ "$(cat "$queue/stdout")" = "$queue/3.ticket" ] &&
+        [ ! -e "$queue/1.ticket" ] && [ ! -e "$queue/2.ticket" ] &&
+        [ -e "$queue/3.ticket" ] &&
+        claim || fail "ticket scan did not clean stale, skip vanished and select live"
+    [ "$(cat "$queue/stderr")" = "later stderr remains visible" ] &&
+        claim || fail "ticket scan stderr was unexpected: $(cat "$queue/stderr")"
+}
+
+check_ticket_scan
+if [ "${1:-}" = --ticket-scan-only ]; then
+    echo "PASS resource-lease ticket scan: $cases claims"
+    exit 0
+fi
+
 # Acquiring records who holds the board, for what, and since when.
 lease agent-a 'resource_lease_acquire testboard "make kernelcheck-rpi5"' \
     && claim || fail "a free board could not be acquired"

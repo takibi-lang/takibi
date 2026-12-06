@@ -179,7 +179,8 @@ resource_lease_vcpu_queue_head() {
     shopt -s nullglob
     for file in "$queue"/*.ticket; do
         [ "$file" = "$RESOURCE_LEASE_VCPU_TICKET" ] && { printf '%s\n' "$file"; break; }
-        exec {probe}<"$file" 2>/dev/null || continue
+        # The owner can drop the ticket after the glob has found it.
+        { exec {probe}<"$file"; } 2>/dev/null || continue
         if flock -n "$probe"; then
             rm -f "$file"
             exec {probe}<&-
