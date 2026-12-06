@@ -73,6 +73,8 @@ type tyenv = (ty * bool) StringMap.t
 
 let active_local_bindings : Local_bindings.resolution option ref = ref None
 let active_binding_types : (Local_bindings.id, ty) Hashtbl.t = Hashtbl.create 32
+let sizeof_decisions : int option Local_bindings.Expr_table.t ref =
+  ref (Local_bindings.Expr_table.create 16)
 
 (* Diagnostic-only inventory for the overflow survey.  The source-position
    key deduplicates an expression if generic expansion or inference visits it
@@ -5492,7 +5494,9 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
          TUsize (unrefined, value deferred to codegen) whenever the value
          isn't computable here, e.g. non-packed or align(N) structs,
          pointers, usize/isize fields -- no behavior change for those. *)
-      (match const_type_size senv ty with
+      let size = const_type_size senv ty in
+      Local_bindings.Expr_table.replace !sizeof_decisions e size;
+      (match size with
        | Some v ->
            record_size_obligation senv e.loc ~rule:"size-value"
              ~claim:(Printf.sprintf "sizeof(%s) = %d" (size_claim_name ty) v) ty
@@ -9907,6 +9911,7 @@ let validate_per_cpu (prog : Ast.toplevel list) =
    call before parsing, so a policy pass that reads these site tables
    without type-checking first never sees an earlier compilation's. *)
 let reset_compilation_state () =
+  sizeof_decisions := Local_bindings.Expr_table.create 16;
   Hashtbl.clear projected_lock_constructors;
   Hashtbl.clear dma_prefix_constructors;
   dma_prefix_owner_candidates := StringSet.empty;
@@ -17764,4 +17769,5 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     function_def_keys;
     separation_conditions;
     projected_init_requirements;
+    sizeof_decisions = !sizeof_decisions;
   }

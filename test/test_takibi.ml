@@ -245,6 +245,157 @@ let contains_substring haystack needle =
   let rec scan i = i + n <= m && (String.sub haystack i n = needle || scan (i + 1)) in
   scan 0
 
+let sizeof_occurrence_tests = [
+  Alcotest.test_case "lowered sizeof checks the decision for its own occurrence" `Quick
+    (fun () ->
+      with_codegen_target "aarch64-none-elf" (fun () ->
+        let prog = Declared_type_resolver.run (Monomorphize.run (parse {|fn first() -> usize {
+    return sizeof(u32);
+}
+fn second() -> usize {
+    return sizeof(u32);
+}
+fn deferred() -> usize {
+    return sizeof(usize);
+}
+|})) in
+        let types = Type_inf.infer_program prog in
+        let facts = types.Types.sizeof_decisions in
+        let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
+          (expr.Ast.loc.Lexing.pos_lnum, expr, size) :: acc) facts []
+          |> List.sort (fun (line, _, _) (other, _, _) -> compare line other) in
+        match occurrences with
+        | [(2, _, Some 4); (5, second, Some 4); (8, _, None)] ->
+            ignore (Llvm_gen.gen_program ~prog_types:types prog);
+            let reject diagnostic =
+              match Llvm_gen.gen_program ~prog_types:types prog with
+              | _ -> Alcotest.fail "changed sizeof handoff was accepted"
+              | exception Llvm_gen.Error message ->
+                  Alcotest.(check bool) message true (contains_substring message diagnostic)
+            in
+            Local_bindings.Expr_table.replace facts second (Some 5);
+            reject "inferred 5, emitted i64 4";
+            Local_bindings.Expr_table.remove facts second;
+            reject "missing frontend sizeof decision"
+        | _ -> Alcotest.fail "expected two decided occurrences and one deferred occurrence"));
+  Alcotest.test_case "static assertions check only evaluated sizeof occurrences" `Quick
+    (fun () ->
+      with_codegen_target "aarch64-none-elf" (fun () ->
+        let prog = Declared_type_resolver.run (Monomorphize.run (parse {|let n: usize = sizeof(u16) as usize;
+fn check() {
+    static_assert(sizeof(u32) == 4);
+    static_assert(n == 2);
+    static_assert(sizeof(usize) == 8);
+    static_assert(true || sizeof(u8) == 0);
+}
+|})) in
+        let types = Type_inf.infer_program prog in
+        let facts = types.Types.sizeof_decisions in
+        let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
+          (expr.Ast.loc.Lexing.pos_lnum, expr, size) :: acc) facts []
+          |> List.sort (fun (line, _, _) (other, _, _) -> compare line other) in
+        match occurrences with
+        | [(1, global, Some 2); (3, direct, Some 4); (5, _, None); (6, skipped, Some 1)] ->
+            Local_bindings.Expr_table.remove facts skipped;
+            ignore (Llvm_gen.gen_program ~prog_types:types prog);
+            let reject expr diagnostic =
+              match Llvm_gen.gen_program ~prog_types:types prog with
+              | _ -> Alcotest.fail "changed static sizeof decision was accepted"
+              | exception Llvm_gen.Error message ->
+                  Alcotest.(check bool) message true
+                    (contains_substring message diagnostic
+                     && contains_substring message (Types.loc_key expr.Ast.loc))
+            in
+            Local_bindings.Expr_table.replace facts direct (Some 5);
+            reject direct "inferred 5, static_assert evaluated layout 4";
+            Local_bindings.Expr_table.remove facts direct;
+            reject direct "missing frontend sizeof decision";
+            Local_bindings.Expr_table.replace facts direct (Some 4);
+            Local_bindings.Expr_table.replace facts global (Some 3);
+            reject global "inferred 3, static_assert evaluated layout 2"
+        | _ -> Alcotest.fail "expected direct, global, deferred and short-circuited occurrences"));
+  Alcotest.test_case "generic static assertions keep concrete occurrence decisions" `Quick
+    (fun () ->
+      with_codegen_target "aarch64-none-elf" (fun () ->
+        let prog = Declared_type_resolver.run (Monomorphize.run (parse {|fn check_size(T: type, p: *T) {
+    static_assert(sizeof(T) > 0);
+}
+fn run(small: *u16, large: *u32) {
+    check_size(small);
+    check_size(large);
+}
+|})) in
+        let types = Type_inf.infer_program prog in
+        let facts = types.Types.sizeof_decisions in
+        let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
+          (size, expr) :: acc) facts []
+          |> List.sort (fun (size, _) (other, _) -> compare size other) in
+        match occurrences with
+        | [(Some 2, small); (Some 4, large)] ->
+            Alcotest.(check string) "shared original position"
+              (Types.loc_key (Ast.source_loc small.Ast.loc))
+              (Types.loc_key (Ast.source_loc large.Ast.loc));
+            Alcotest.(check bool) "distinct specialized occurrences" true
+              (small != large &&
+               Ast.monomorphization_of_loc small.Ast.loc = Some "check_size$u16" &&
+               Ast.monomorphization_of_loc large.Ast.loc = Some "check_size$u32");
+            ignore (Llvm_gen.gen_program ~prog_types:types prog);
+            Local_bindings.Expr_table.replace facts large (Some 5);
+            (match Llvm_gen.gen_program ~prog_types:types prog with
+             | _ -> Alcotest.fail "changed generic static sizeof decision was accepted"
+             | exception Llvm_gen.Error message ->
+                 Alcotest.(check bool) message true
+                   (contains_substring message "inferred 5, static_assert evaluated layout 4"
+                    && contains_substring message (Types.loc_key large.Ast.loc)))
+        | _ -> Alcotest.fail "expected two concrete decisions at the generic assertion"));
+
+  Alcotest.test_case "direct usize globals check the LLVM sizeof initializer" `Quick
+    (fun () ->
+      with_codegen_target "aarch64-none-elf" (fun () ->
+        let prog = Declared_type_resolver.run (Monomorphize.run (parse {|let FIRST_SIZE: usize = sizeof(u32);
+let SECOND_SIZE: usize = sizeof(u32);
+|})) in
+        let types = Type_inf.infer_program prog in
+        let facts = types.Types.sizeof_decisions in
+        let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
+          (expr.Ast.loc.Lexing.pos_lnum, expr, size) :: acc) facts []
+          |> List.sort (fun (line, _, _) (other, _, _) -> compare line other) in
+        match occurrences with
+        | [(1, first, Some 4); (2, second, Some 4)] ->
+            ignore (Llvm_gen.gen_program ~prog_types:types prog);
+            List.iter (fun name ->
+              let global = match Llvm.lookup_global name !Llvm_gen.the_module with
+                | Some global -> global
+                | None -> Alcotest.failf "missing LLVM global %s" name
+              in
+              let value = match Llvm.global_initializer global with
+                | Some value -> value
+                | None -> Alcotest.failf "missing LLVM initializer for %s" name
+              in
+              Alcotest.(check bool) "constant LLVM global" true (Llvm.is_global_constant global);
+              Alcotest.(check int) "AArch64 usize width" 64
+                (Llvm.integer_bitwidth (Llvm.type_of value));
+              Alcotest.(check (option int64)) "emitted initializer" (Some 4L)
+                (Llvm.int64_of_const value)) ["FIRST_SIZE"; "SECOND_SIZE"];
+            let reject diagnostic =
+              match Llvm_gen.gen_program ~prog_types:types prog with
+              | _ -> Alcotest.fail "changed global sizeof decision was accepted"
+              | exception Llvm_gen.Error message ->
+                  Alcotest.(check bool) message true
+                    (contains_substring message diagnostic
+                     && contains_substring message (Types.loc_key first.Ast.loc))
+            in
+            Local_bindings.Expr_table.replace facts first (Some 5);
+            reject "inferred 5, emitted global initializer i64 4";
+            Local_bindings.Expr_table.remove facts first;
+            reject "missing frontend sizeof decision";
+            Alcotest.(check (option (option int))) "second decision intact" (Some (Some 4))
+              (Local_bindings.Expr_table.find_opt facts second)
+        | _ -> Alcotest.fail "expected two distinct global sizeof decisions"));
+
+]
+
+
 (* GitHub issue #797: expect exactly one trap site whose trap-site
    report contains [needle] (the reason a range fact was unavailable). *)
 let expect_single_trap_reason needle src () =
@@ -36477,6 +36628,7 @@ let named_groups_unisolated = [
   "use_resolver", use_resolver_tests;
   "depfile",      depfile_tests;
   "codegen",  codegen_tests;
+  "sizeof-occurrence", sizeof_occurrence_tests;
   "record-loans", record_loan_tests;
   "loan-transfer", loan_transfer_tests;
   "indexed-reference", indexed_reference_tests;

@@ -1172,6 +1172,9 @@ type program_types = {
   function_def_keys : string StringMap.t;
   separation_conditions : Init_separation_domain.Conditions.t StringMap.t;
   projected_init_requirements : unit StringMap.t;
+  (* Ordinary SizeOf nodes map to the frontend's chosen size, or to
+     None when layout is deferred. No entry is a separate state. *)
+  sizeof_decisions : int option Local_bindings.Expr_table.t;
   (* struct name -> ordered field list [(field_name, field_type)] *)
   (* enum name  -> underlying type + variant list                 *)
 }

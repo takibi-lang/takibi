@@ -47,6 +47,18 @@ let extern_symbols : (string, llvalue) Hashtbl.t = Hashtbl.create 8
    issue #326), so both need their own fresh start each time. *)
 let raw_asm_buf = Buffer.create 512
 let current_program_types : Types.program_types option ref = ref None
+
+let check_sizeof_decision (e : Ast.expr) ~actual ~describe ~reject =
+  Option.iter (fun types ->
+    match Local_bindings.Expr_table.find_opt types.Types.sizeof_decisions e with
+    | Some (Some expected) when actual <> Some (Int64.of_int expected) ->
+        reject (Printf.sprintf
+          "sizeof frontend/backend disagreement at %s: inferred %d, %s"
+          (Types.loc_key e.loc) expected (describe ()))
+    | Some _ -> ()
+    | None ->
+        reject (Printf.sprintf "missing frontend sizeof decision at %s"
+          (Types.loc_key e.loc))) !current_program_types
 (* Struct type registry: name -> LLVM struct lltype *)
 let struct_lltypes : (string, lltype) Hashtbl.t = Hashtbl.create 8
 (* Struct field registry: name -> ordered [(field_name, field_ast_type)] *)
@@ -4049,7 +4061,14 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         | Some v -> TypeRefined (v, v + 1, TypeUsize)
         | None -> TypeUsize
       in
-      (result_ty, const_int (ltype_of_ast TypeUsize) sz)
+      let emitted = const_int (ltype_of_ast TypeUsize) sz in
+      (* Check the frontend decision independently of the backend's
+         duplicate calculation. This applies to ordinary expression
+         lowering, before folding or optimization can discard the operand. *)
+      check_sizeof_decision e ~actual:(int64_of_const emitted)
+        ~describe:(fun () -> "emitted " ^ string_of_llvalue emitted)
+        ~reject:(fun message -> raise (Error message));
+      (result_ty, emitted)
 
   | ContainsStableOwner ty ->
       (* GitHub issue #369. A whole-program fact -- which structs were
@@ -7612,6 +7631,8 @@ let static_query_ltype in_static_assert loc ty =
   (* Follow the actual layout traversal only for an evaluated query. *)
   ltype_of_ast_with_query_loc (if in_static_assert then Some loc else None) ty
 
+exception Static_sizeof_decision_error of string
+
 (* Reduce a compile-time integer/bool-valued expression (int literal, `as`
    cast chain, or a reference to an earlier immutable global constant) to
    an Int64.t -- the full 64-bit raw bit pattern, matching IntLit's own
@@ -7672,7 +7693,12 @@ let rec eval_const_int ?(in_static_assert = false) (e : Ast.expr) : Int64.t =
         | Some dl -> dl
         | None -> raise (Error "sizeof: target data layout not initialized")
       in
-      Llvm_target.DataLayout.abi_size elem_llty dl
+      let size = Llvm_target.DataLayout.abi_size elem_llty dl in
+      if in_static_assert then
+        check_sizeof_decision e ~actual:(Some size)
+          ~describe:(fun () -> Printf.sprintf "static_assert evaluated layout %Ld" size)
+          ~reject:(fun message -> raise (Static_sizeof_decision_error message));
+      size
   | ContainsStableOwner ty ->
       (* Same registry as the expression case; this is the path a
          static_assert folds through (issue #369). *)
@@ -7804,6 +7830,7 @@ let rec check_static_asserts_stmts (stmts : Ast.stmt list) : unit =
             s.loc.Lexing.pos_lnum in
         let value =
           try eval_static_int cond with
+          | Static_sizeof_decision_error msg -> raise (Error msg)
           | Error msg ->
               raise (Error (Printf.sprintf
                 "%s: static_assert condition is not a compile-time constant \
@@ -8016,7 +8043,17 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
     | _ -> raise (Error "global initializer: unsupported constant expression")
   in
   let init = match expr_opt with
-    | Some e -> eval_const ast_ty e
+    | Some e ->
+        let value = eval_const ast_ty e in
+        (* This direct initializer has no intervening cast or aggregate.
+           Check the constant that will be installed on the LLVM global. *)
+        (match e.desc, canon_ty ast_ty with
+         | SizeOf _, TypeUsize ->
+             check_sizeof_decision e ~actual:(int64_of_const value)
+               ~describe:(fun () -> "emitted global initializer " ^ string_of_llvalue value)
+               ~reject:(fun message -> raise (Error message))
+         | _ -> ());
+        value
     | None ->
         (match Dma_fixed_registry.record_of_slot_global name with
          | Some record -> dma_slot_initializer record llty

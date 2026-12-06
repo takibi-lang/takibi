@@ -293,7 +293,23 @@ A type whose size depends on the target layout (an unpacked struct) has no
 recount and writes nothing; `const_type_size` refuses those too. `make
 range-obligation-control` plants a size one byte short (a cast then accepts
 a 7-byte slice for an 8-byte struct) and one byte long (`sizeof` answers 9)
-and requires z3 to refute both. On the QEMU kernel (2026-10-30): 3
+and requires z3 to refute both. The long-size control uses a separate
+`static_assert` input. The compiler rejects the disagreement with the
+target layout and still exports the frontend obligation for z3.
+
+In ordinary typed expression lowering, each `sizeof` with a concrete
+frontend decision must agree with the LLVM integer operand emitted for
+that same occurrence before optimization. An evaluated `sizeof` in
+`static_assert` compares the decision with the integer read from the
+target layout, before evaluating the enclosing expression. This check
+follows immutable constant references reached by the assertion and
+preserves short-circuit evaluation. A direct `sizeof` initializer of a
+`usize` global checks the constant installed on that global using the
+original initializer occurrence. An explicit target-dependent deferral
+uses the backend layout. Casts and aggregate or type-position folds are
+separate paths.
+
+On the QEMU kernel (2026-10-30): 3
 `size-dma-lines`, 4 `size-dma-span` and 5 `size-value` obligations.
 
 For the normal builds of `80004360d`, the fixed-DMA allocation census

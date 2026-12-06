@@ -689,19 +689,13 @@ fn merge986() {
     region_release(region_merge(h, t2));
 }
 
-// GitHub issue #1233: const_type_size planted one byte short for
-// Skew1233Under (a byte cast then accepts a 7-byte slice for an 8-byte
-// struct) and one byte long for Skew1233Over (sizeof answers 9).
+// GitHub issue #1233: const_type_size planted one byte short. The byte
+// cast accepts a 7-byte slice for an 8-byte struct.
 struct packed Skew1233Under { a: u32; b: u32; }
-struct packed Skew1233Over { a: u32; b: u32; }
 
 fn cast1233(s: borrow [u8; 7..]) -> bool {
     let p: *Skew1233Under = s as *Skew1233Under;
     return p == p;
-}
-
-fn size1233() -> usize {
-    return sizeof(Skew1233Over);
 }
 
 struct ArithmeticArray { data: [usize; 5]; }
@@ -718,23 +712,50 @@ fn main() -> i32 {
 """
 
 
-def compile_control(takibi: str, tmp_path: pathlib.Path) -> bool:
-    """Compile CONTROL_SOURCE with the faults planted, writing its obligations.
+STATIC_SIZE_CONTROL = """\
+struct packed Skew1233Over { a: u32; b: u32; }
 
-    Its functions are not reachable from each other on purpose: each one is
-    one planted case, and the obligations are the output, so the unused-function
-    check (on by default, #1027) is off. Nothing here tests that check.
-    """
+fn size1233() {
+    static_assert(sizeof(Skew1233Over) == 8);
+}
+"""
+
+
+def compile_control_input(takibi: str, tmp_path: pathlib.Path,
+                          source: str) -> subprocess.CompletedProcess[str]:
     src = tmp_path / "control.tkb"
-    src.write_text(CONTROL_SOURCE)
-    run = subprocess.run(
+    src.write_text(source)
+    return subprocess.run(
         [takibi, str(src), "-o", str(tmp_path / "control.o"),
          "--internal-range-obligation-fault-control", "--regions",
          "--internal-allow-unused", "--facts", str(tmp_path / "facts")],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+def compile_control(takibi: str, tmp_path: pathlib.Path) -> bool:
+    """Write fault obligations, separating the one rejected compilation.
+
+    The other planted cases must still compile. The static assertion's
+    frontend obligation is written at compiler exit even on rejection.
+    """
+    run = compile_control_input(takibi, tmp_path, CONTROL_SOURCE)
     if run.returncode != 0:
         print(run.stdout)
         print("FAIL range-obligation control: the control did not compile")
+        return False
+    over_dir = tmp_path / "oversize"
+    over_dir.mkdir()
+    over = compile_control_input(takibi, over_dir, STATIC_SIZE_CONTROL)
+    if over.returncode != 1 or not re.fullmatch(
+            r"Error: sizeof frontend/backend disagreement at "
+            + re.escape(str(over_dir / "control.tkb"))
+            + r":\d+:\d+: inferred 9, static_assert evaluated layout 8",
+            over.stdout.strip()) or (over_dir / "control.o").exists():
+        print(over.stdout)
+        print("FAIL range-obligation control: static_assert did not refuse the planted size")
+        return False
+    if not list((over_dir / "facts" / "rangeobl").glob("*.smt2")):
+        print("FAIL range-obligation control: the rejected assertion wrote no obligations")
         return False
     return True
 
@@ -749,8 +770,8 @@ def control_compiles(takibi: str) -> int:
         print("FAIL range-obligation control: the control wrote no obligations")
         return 1
     report_pass("range-obligation-control-compiles",
-                "the z3 failing control still compiles under the compiler's "
-                "defaults; modelcheck's z3 run is the check of its verdicts",
+                "the main Z3 control compiled and the planted static size "
+                "was refused; both emitted obligations",
                 obligations=count)
     return 0
 
@@ -801,6 +822,7 @@ def control(takibi: str) -> int:
         digest = hashlib.md5(planted_fact.encode()).hexdigest()
         (out_dir / f"{digest}.smt2").write_text(planted_fact)
         failures = check_dir(out_dir, z3, None)
+        over_failures = check_dir(tmp_path / "oversize" / "facts" / "rangeobl", z3, None)
     init_planted = [f for f in failures
                     if ": sat " in f and "rule: init" in f
                     and "(k 7)" in f.replace("\n", " ")]
@@ -838,13 +860,14 @@ def control(takibi: str) -> int:
         print("FAIL range-obligation control: #986 slice 2's planted overlay "
               "length or region static identity was not refuted")
         return 1
-    # GitHub issue #1233: both directions of a wrong size are refuted.
+    # GitHub issue #1233: independently refute both wrong size claims.
     size_planted = [f for f in failures
-                    if ": sat " in f and (
-                        ("rule: size-cast" in f and "Skew1233Under" in f)
-                        or ("rule: size-value" in f and "Skew1233Over" in f))]
-    if len(size_planted) != 2:
-        print("\n".join(failures))
+                    if ": sat " in f and "rule: size-cast" in f
+                    and "sizeof(Skew1233Under) <= 7" in f]
+    if len(size_planted) != 1 or len(over_failures) != 1 or not all(
+            part in over_failures[0] for part in
+            (": sat ", "rule: size-value", "sizeof(Skew1233Over) = 9")):
+        print("\n".join(failures + over_failures))
         print("FAIL range-obligation control: #1233's planted short and long "
               "type sizes were not both refuted")
         return 1

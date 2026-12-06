@@ -1349,3 +1349,13 @@ The RPi5 read-only data section shrinks by 272 bytes. Executable text,
 initialized data, BSS, usable RAM starts and the RP1 DMA arena are unchanged.
 This compares image artifacts and filesystem occupancy. It does not measure
 the runtime cost or establish the cause of the earlier failure.
+
+### Agreement at sizeof code generation boundaries
+
+The ordinary expression, evaluated static assertion, and direct usize
+global checks produce byte-identical normal QEMU and RPi5 ELFs relative
+to f79e87ef5. The linked text totals remain 946452 and 4339980 bytes,
+respectively. Initialized data, BSS, usable RAM starts and the RP1 DMA
+window are unchanged. The normal and shell ext2 fixtures match byte for
+byte in both raw and packed form. This review compares build artifacts;
+compiler time and memory cost were not measured.
