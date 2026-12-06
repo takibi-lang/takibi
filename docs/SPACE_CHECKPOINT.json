@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-05",
+  "date": "2026-12-06",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "f4fabe9ddde6792e380fe21077ea179cb668f5376e1f6d9a60f28ec5ca16f799",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto f8827dd3: this branch's review, rebound to the merged sources (upstream's record was 2026-12-05 incremental/measured). Compare both normal linked kernels, compiler-reported scheduler frames, and the normal ext2 fixture against bb4e23eb.",
+  "source_sha256": "f9d162eb0a6ba7be15334cfa99034badf21fbe7f4db0385dd7e901aaa1870ea3",
+  "workload": "Compare regular QEMU and RPi5 links, scheduler frames, and normal and shell ext2 fixtures against f8827dd32. Verify the ext2 reader-drop link check on both images.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The diagnostic adds one 8-byte field. Text grows by 1136 bytes on each target. Total initialized data and BSS, usable RAM starts, the RP1 DMA arena, and the normal fixture bytes are unchanged. The scheduler frame stays 144 bytes on both targets and the new out-of-line diagnostic call uses a 16-byte frame.",
+  "assessment": "The settings-wake record grows by 8 bytes; linked text grows by 1136 bytes on both targets. The normal scheduler frame remains 144 bytes. Total data and BSS, memory map, and all four raw and packed ext2 artifacts are unchanged.",
   "next_trigger": "Recheck scheduler and diagnostic frames if the observation changes. Remeasure on image reservation or fixture payload changes."
 }

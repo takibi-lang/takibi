@@ -77,6 +77,17 @@ validators and executable tests check their narrower numeric claims. The
 mechanism ensures the decision is visible and tied to the code, not that a
 measurement always improves memory use.
 
+## Combined settings-wake and reader-drop review
+
+Against the published `f8827dd32` normal links, the settings-wake record
+grows from 80 to 88 bytes, and linked text grows by 1,136 bytes on QEMU
+and RPi5. Each scheduler frame remains 144 bytes. Initialized data, BSS,
+usable RAM and the RP1 DMA arena stay unchanged. Both raw ext2 images and
+both packed images are byte-identical to the published baseline. Both
+normal links pass the ext2 reader-drop instruction check. This is a
+linked build and fixture comparison; it records no running stack
+watermark or hardware timing.
+
 ## Current baseline
 
 The settings-wake diagnostic stores one guarded word next to the existing
