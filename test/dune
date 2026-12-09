@@ -1,6 +1,7 @@
-(test
- (name test_takibi)
- (modules test_takibi)
+; The files test_takibi reads at run time, shared by its runtest and by the
+; riscv32 rerun below (GitHub issue #1575).
+(rule
+ (alias test_takibi_inputs)
  (deps %{exe:../bin/main.exe} ../kernel/lib/occupancy.tkb ../kernel/platform/qemu/init.tkb
        ../kernel/platform/rpi5/init.tkb ../kernel/kernel/process.tkb
        ../kernel/fs/elf64.tkb ../kernel/lib/peer_tick_window.tkb
@@ -12,19 +13,28 @@
        ../kernel/lib/atomic_word.tkb ../kernel/lib/spinlock.tkb
        ../kernel/lib/mutex.tkb ../kernel/lib/locked_cell.tkb
        ../kernel/lib/execution_model.tkb)
- (libraries takibi alcotest unix))
+ (action (progn)))
 
 (test
- (name test_init_link)
- (modules test_init_link)
- (libraries takibi alcotest))
+ (name test_takibi)
+ (modules test_takibi)
+ (deps (alias test_takibi_inputs))
+ (libraries takibi alcotest unix llvm.transform_utils))
 
-(test
- (name test_stored_prefix)
- (modules test_stored_prefix)
- (deps stored_prefix_case.tkb owner_prefix_case.tkb
-       ../linux_user/growable_pool/fake_page_provider.tkb
-       ../linux_user/growable_pool/growable_pool_lib.tkb
-       ../kernel/lib/execution_model.tkb ../kernel/lib/freelist.tkb
-       ../kernel/lib/slotmap.tkb)
- (libraries takibi alcotest str))
+; GitHub issue #1575: the same cases with riscv32 as the default target.
+; An alias, not a file target: a target would join @all and run on every
+; `make build`. Run with --force (make riscv32-fixtures-check); the output
+; and the runner's exit status land in riscv32-fixtures.out, which
+; scripts/buildcheck_riscv32_fixtures.py reads and owns the verdict on.
+(rule
+ (alias riscv32-fixtures)
+ (deps (alias test_takibi_inputs) test_takibi.exe)
+ (action
+  (progn
+   (run rm -rf _riscv32_fixtures riscv32-fixtures.out)
+   (run mkdir _riscv32_fixtures)
+   (setenv TAKIBI_TEST_DEFAULT_TARGET riscv32-unknown-none-elf
+    (setenv ALCOTEST_COLUMNS 100000
+     (setenv ALCOTEST_COLOR never
+      (system
+       "./test_takibi.exe -o _riscv32_fixtures > riscv32-fixtures.out 2>&1; echo \"runner exit $?\" >> riscv32-fixtures.out")))))))

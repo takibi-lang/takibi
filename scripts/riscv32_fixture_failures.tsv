@@ -1,0 +1,70 @@
+# GitHub issue #1575: compiler test cases that fail with riscv32 as the
+# default target (scripts/buildcheck_riscv32_fixtures.py). Shrink-only:
+# remove a row when its case passes; add one only with a by-design reason.
+# group<TAB>case name<TAB>reason
+linked-init-domain	Register reads preserve linked write frames	AArch64-only intrinsic
+stopped-store	LLVM emits scalar stores without aggregate loads	checks 64-bit IR or layout text (i64, 8-byte usize)
+parser	issue #485: sizeof(T) resolves when T is an ordinary struct with a generic struct field	checks 64-bit IR or layout text (i64, 8-byte usize)
+type_inf	erased view: structural predicate is zero in direct and nested expressions	checks 64-bit IR or layout text (i64, 8-byte usize)
+type_inf	Slice 4: a non-blocking interrupt call graph is accepted	interrupt event wait/notify not implemented for riscv32
+type_inf	Slice 5: interrupt accepts a contracted non-blocking callback	interrupt event wait/notify not implemented for riscv32
+type_inf	Exception: non-blocking non-reentrant graph is accepted	interrupt event wait/notify not implemented for riscv32
+type_inf	I/O readv emits a fixed three-segment syscall	io_readv needs the AArch64 or AMD64 syscall ABI
+type_inf	operational-effect-free interrupt helper is accepted	interrupt event wait/notify not implemented for riscv32
+type_inf	fixed DMA declaration names one private allocation	no riscv32 DMA cache-maintenance contract
+type_inf	fixed DMA allocation keeps its line alignment in LLVM	no riscv32 DMA cache-maintenance contract
+type_inf	fixed DMA span accepts virtio-blk data and status descriptors	no riscv32 DMA cache-maintenance contract
+type_inf	fixed DMA span accepts the exact extent and a zero length	no riscv32 DMA cache-maintenance contract
+type_inf	fixed DMA span accepts a refined length within the extent	no riscv32 DMA cache-maintenance contract
+type_inf	fixed DMA transmit round trip compiles	no riscv32 DMA cache-maintenance contract
+codegen	fixed DMA generated owner slot exchanges with a lock guard	no riscv32 DMA cache-maintenance contract
+codegen	fixed DMA owner slot is created holding the CPU token	no riscv32 DMA cache-maintenance contract
+codegen	fixed DMA CPU slice and ownership transitions codegen	no riscv32 DMA cache-maintenance contract
+codegen	fixed DMA CPU slice copies a bounded array	no riscv32 DMA cache-maintenance contract
+codegen	default frame pointers give every generated function a stable frame contract	frame-pointer=all is the AArch64 policy
+codegen	DMA/device barriers lower to AArch64 DSB intrinsics	interrupt event wait/notify not implemented for riscv32
+codegen	checked usize arithmetic lowers to LLVM overflow intrinsics without traps	checks 64-bit IR or layout text (i64, 8-byte usize)
+codegen	DMA cache builtins require pointer and usize length	no riscv32 DMA cache-maintenance contract
+codegen	DMA RX alignment follows the target and exposes DMA_CACHE_LINE	no riscv32 DMA cache-maintenance contract
+codegen	DMA RX length requires a proven cache-line multiple	no riscv32 DMA cache-maintenance contract
+codegen	DMA RX fixed array range cannot exceed its allocation	no riscv32 DMA cache-maintenance contract
+codegen	dma_finish_rx rejects an unproven pointer, dma_prepare_tx accepts it	no riscv32 DMA cache-maintenance contract
+codegen	vector_table accepts an exhaustive, unique AArch64 declaration mixing fn and extern symbol targets	vector_table is AArch64-only
+codegen	exception_entry accepts a well-formed frame/dispatch/before declaration	exception_entry/restore is AArch64-only (case forces aarch64 Target_info)
+codegen	exception_entry emits a single-bit stack guard and an overflow landing	exception_entry/restore is AArch64-only (case forces aarch64 Target_info)
+codegen	exception_entry tail guards a terminal assembly body without saving twice	exception_entry/restore is AArch64-only (case forces aarch64 Target_info)
+codegen	exception_entry dispatch_stack switches SP for the handler only	exception_entry/restore is AArch64-only (case forces aarch64 Target_info)
+codegen	exception_entry without dispatch_stack keeps the interrupted stack	exception_entry/restore is AArch64-only (case forces aarch64 Target_info)
+codegen	exception_entry after_switch runs masked on the selected frame	exception_entry/restore is AArch64-only (case forces aarch64 Target_info)
+codegen	exception_entry without stack_guard keys emits no test	exception_entry/restore is AArch64-only (case forces aarch64 Target_info)
+codegen	exception_restore accepts a well-formed frame declaration	exception_entry/restore is AArch64-only (case forces aarch64 Target_info)
+codegen	exception_restore emits a restore of the thread pointer	exception_entry/restore is AArch64-only (case forces aarch64 Target_info)
+codegen	exception_restore after_switch runs after masking and SP switch	exception_entry/restore is AArch64-only (case forces aarch64 Target_info)
+codegen	exception_restore does not 16-byte-align q0 when a struct field reorder leaves its prefix unaligned	exception_entry/restore is AArch64-only (case forces aarch64 Target_info)
+codegen	issue #528: IRQs are not restored under a live IRQ-masking guard	AArch64-only intrinsic
+codegen	issue #920: a masks_irq primitive is a mask, not a restore	AArch64-only intrinsic
+codegen	issue #809: a world-stop back-off is not reached with IRQs masked	AArch64-only intrinsic
+codegen	stored guard holder retains lock and IRQ contracts	AArch64-only intrinsic
+codegen	IRQ protection retains shadowed guard identities	AArch64-only intrinsic
+codegen	issue #226: zero-argument register/barrier intrinsics take no arguments	AArch64-only intrinsic
+codegen	issue #226: one-argument register-write/TLBI intrinsics require a usize	AArch64-only intrinsic
+codegen	issue #226: smc4 takes four usize and returns usize	AArch64-only intrinsic
+codegen	issue #237: hvc4 takes four usize and returns usize	AArch64-only intrinsic
+codegen	issue #299: a publish record's payload is written through the token	publication records not implemented for riscv32
+codegen	issue #299: an unfinished record is a linear obligation	publication records not implemented for riscv32
+codegen	issue #299: the declaration rules are checked where the record is written	publication records not implemented for riscv32
+codegen	issue #534: an array payload is written element by element through the token	publication records not implemented for riscv32
+codegen	issue #554: a publish record is never assigned as a whole	publication records not implemented for riscv32
+codegen	issue #476: a commit requires every scalar payload field on every path	publication records not implemented for riscv32
+codegen	issue #226: register/barrier/TLBI intrinsics lower to the named AArch64 instruction	AArch64-only intrinsic
+codegen	issue #226: smc4 pins the real SMCCC x0-x3/x0 ABI	AArch64-only intrinsic
+codegen	issue #237: hvc4 pins the real SMCCC x0-x3/x0 ABI over hvc	AArch64-only intrinsic
+codegen	issue #228: svc5 takes six usize and returns usize	AArch64-only intrinsic
+codegen	issue #228: svc5 pins the real Linux/AArch64 syscall x8/x0-x4/x0 ABI	AArch64-only intrinsic
+codegen	issue #232: a usize-typed literal shift by >= 32 folds to the correct value	a shift by 32 is out of range for a 32-bit usize
+codegen	#943: a by-value argument holding an array crosses Takibi calls as a pointer to the caller's inline copy; extern and external entries keep the aggregate	checks 64-bit IR or layout text (i64, 8-byte usize)
+codegen	#962/#963: an array-holding result is returned through an sret slot and copied with llvm.memcpy.inline; extern and external entries keep the aggregate	checks 64-bit IR or layout text (i64, 8-byte usize)
+codegen	#964: a payload bound from an sret result and only read is read in the result slot, not copied	checks 64-bit IR or layout text (i64, 8-byte usize)
+codegen	debug metadata sidecar: enum discriminants, variant target layout, and integer constants share one compiler-owned artifact	checks 64-bit IR or layout text (i64, 8-byte usize)
+codegen	struct_layout reports LLVM target offsets and tail padding for arbitrary structs	checks 64-bit IR or layout text (i64, 8-byte usize)
+init-contracts	publish copy: only nonzero result initializes the record	publication records not implemented for riscv32

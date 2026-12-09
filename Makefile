@@ -3358,6 +3358,16 @@ riscv32-compile-check: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_compile.py kernel-ptr32 scripts/riscv32_ptr32_inventory.tsv -- \
 		$(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL)
 
+# GitHub issue #1575: the compiler test cases rerun with riscv32 as the
+# default target (each emits an RV32 object); the failing cases must equal
+# the shrink-only scripts/riscv32_fixture_failures.tsv. About 10 CPU-s, so it
+# stays outside the aggregates until the #908 lane placement is decided.
+.PHONY: riscv32-fixtures-check
+riscv32-fixtures-check: build
+	@python3 scripts/buildcheck_riscv32_fixtures.py --controls
+	@$(NICE_HEAVY) flock $(DUNE_INVOCATION_LOCK) dune build --root . --force @test/riscv32-fixtures
+	@python3 scripts/buildcheck_riscv32_fixtures.py check scripts/riscv32_fixture_failures.tsv _build/default/test/riscv32-fixtures.out
+
 range-obligation-control: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_range_obligations.py --control $(TAKIBI)
 

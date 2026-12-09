@@ -151,14 +151,50 @@ let infer_files files =
    cases are free to reuse the same function/global names -- each gen_codegen
    call starts from a genuinely empty module, matching bin/main.exe's own
    single-compilation-per-process behavior. *)
-let gen_codegen ?diagnostic_event_file src =
+(* GitHub issue #1575: TAKIBI_TEST_DEFAULT_TARGET=riscv32-unknown-none-elf
+   reruns the suite with RV32IMA (Zicsr, Zifencei) as the default target, and
+   a case that took the default also emits its module to an object, so the
+   riscv32 backend sees every fixture rather than only what kernel code
+   happens to use. scripts/buildcheck_riscv32_fixtures.py compares the
+   failing cases with a shrink-only list. Unset, the default stays aarch64
+   and nothing is emitted, as before. *)
+let default_triple, default_features, emit_default =
+  match Sys.getenv_opt "TAKIBI_TEST_DEFAULT_TARGET" with
+  | None | Some "" | Some "aarch64-none-elf" -> ("aarch64-none-elf", "", false)
+  | Some ("riscv32-unknown-none-elf" as t) -> (t, "+m,+a,+zicsr,+zifencei", true)
+  | Some other ->
+      failwith ("TAKIBI_TEST_DEFAULT_TARGET: unsupported target " ^ other)
+
+(* Select the default target when the case selected none; return its machine
+   only in that case, so a case's own target is never emitted here. *)
+let ensure_default_target () =
   if Option.is_none !Llvm_gen.target_data then
-    ignore (Llvm_gen.setup_target ~triple:"aarch64-none-elf" ());
+    Some (Llvm_gen.setup_target ~triple:default_triple
+            ~features:default_features ())
+  else None
+
+(* Emission runs LLVM's IR-level codegen passes in place, so it works on a
+   copy: the case still inspects the module gen_program produced. *)
+let emit_default_object = function
+  | Some machine when emit_default ->
+      let obj = Filename.temp_file "takibi-default-" ".o" in
+      let copy = Llvm_transform_utils.clone_module !Llvm_gen.the_module in
+      Fun.protect
+        ~finally:(fun () -> Llvm.dispose_module copy; Sys.remove obj)
+        (fun () ->
+          Llvm_target.TargetMachine.emit_to_file copy
+            Llvm_target.CodeGenFileType.ObjectFile obj machine)
+  | _ -> ()
+
+let gen_codegen ?diagnostic_event_file src =
+  let machine = ensure_default_target () in
   let prog =
     Declared_type_resolver.run
       (Monomorphize.run (Dma_fixed_record.run (Publish_record.run (parse src)))) in
   let prog_types = Type_inf.infer_program prog in
-  Llvm_gen.gen_program ~prog_types ?diagnostic_event_file prog
+  let result = Llvm_gen.gen_program ~prog_types ?diagnostic_event_file prog in
+  emit_default_object machine;
+  result
 
 (* Expect the full pipeline (parse -> infer -> codegen) to succeed,
    including LLVM's own IR verifier (gen_func calls
@@ -184,8 +220,7 @@ let expect_trap_sites expected src () =
 (* GitHub issue #1431: codegen over several named files, for a rule that
    depends on which file declares what (the Atomic(E) read-back exemption). *)
 let expect_trap_sites_files expected files () =
-  if Option.is_none !Llvm_gen.target_data then
-    ignore (Llvm_gen.setup_target ~triple:"aarch64-none-elf" ());
+  let machine = ensure_default_target () in
   Compilation_state.reset ();
   let prog = List.concat_map (fun (filename, src) ->
     let lexbuf = Lexing.from_string src in
@@ -195,7 +230,7 @@ let expect_trap_sites_files expected files () =
     Declared_type_resolver.run
       (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog))) in
   (match Llvm_gen.gen_program ~prog_types:(Type_inf.infer_program prog) prog with
-   | _ -> ()
+   | _ -> emit_default_object machine
    | exception Llvm_gen.Error msg -> Alcotest.failf "unexpected codegen Error: %s" msg);
   Alcotest.(check int) "recorded trap sites"
     expected (List.length !Llvm_gen.trap_sites)
