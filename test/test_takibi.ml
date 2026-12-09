@@ -312,7 +312,9 @@ fn check() {
             reject direct "missing frontend sizeof decision";
             Local_bindings.Expr_table.replace facts direct (Some 4);
             Local_bindings.Expr_table.replace facts global (Some 3);
-            reject global "inferred 3, static_assert evaluated layout 2"
+            (* The referenced global's own cast fold is checked when the
+               global is emitted, before the assertion follows it. *)
+            reject global "inferred 3, global initializer evaluated layout 2"
         | _ -> Alcotest.fail "expected direct, global, deferred and short-circuited occurrences"));
   Alcotest.test_case "generic static assertions keep concrete occurrence decisions" `Quick
     (fun () ->
@@ -446,6 +448,50 @@ let SIZES: Sizes = { 1, { sizeof(u16), sizeof(u32) } };
             Alcotest.(check (option (option int))) "sibling decision intact" (Some (Some 4))
               (Local_bindings.Expr_table.find_opt facts second)
         | _ -> Alcotest.fail "expected two nested global sizeof decisions"));
+
+  Alcotest.test_case "cast and negated globals check the sizeof layout before conversion" `Quick
+    (fun () ->
+      with_codegen_target "aarch64-none-elf" (fun () ->
+        let prog = Declared_type_resolver.run (Monomorphize.run (parse {|let NARROW: u8 = sizeof(u32) as u8;
+let NEGATED: i64 = -(sizeof(u16) as i64);
+|})) in
+        let types = Type_inf.infer_program prog in
+        let facts = types.Types.sizeof_decisions in
+        let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
+          (expr.Ast.loc.Lexing.pos_lnum, expr, size) :: acc) facts []
+          |> List.sort (fun (line, _, _) (other, _, _) -> compare line other) in
+        match occurrences with
+        | [(1, narrow, Some 4); (2, negated, Some 2)] ->
+            ignore (Llvm_gen.gen_program ~prog_types:types prog);
+            List.iter (fun (name, bits, expected) ->
+              let global = match Llvm.lookup_global name !Llvm_gen.the_module with
+                | Some global -> global
+                | None -> Alcotest.failf "missing LLVM global %s" name
+              in
+              let value = match Llvm.global_initializer global with
+                | Some value -> value
+                | None -> Alcotest.failf "missing LLVM initializer for %s" name
+              in
+              Alcotest.(check int) (name ^ " width") bits
+                (Llvm.integer_bitwidth (Llvm.type_of value));
+              Alcotest.(check (option int64)) (name ^ " emitted") (Some expected)
+                (Llvm.int64_of_const value)) [("NARROW", 8, 4L); ("NEGATED", 64, -2L)];
+            let reject expr diagnostic =
+              match Llvm_gen.gen_program ~prog_types:types prog with
+              | _ -> Alcotest.fail "changed folded global sizeof decision was accepted"
+              | exception Llvm_gen.Error message ->
+                  Alcotest.(check bool) message true
+                    (contains_substring message diagnostic
+                     && contains_substring message (Types.loc_key expr.Ast.loc))
+            in
+            Local_bindings.Expr_table.replace facts narrow (Some 260);
+            reject narrow "inferred 260, global initializer evaluated layout 4 before conversion";
+            Local_bindings.Expr_table.remove facts narrow;
+            reject narrow "missing frontend sizeof decision";
+            Local_bindings.Expr_table.replace facts narrow (Some 4);
+            Local_bindings.Expr_table.replace facts negated (Some 3);
+            reject negated "inferred 3, global initializer evaluated layout 2 before conversion"
+        | _ -> Alcotest.fail "expected cast and negated global sizeof decisions"));
 
 ]
 

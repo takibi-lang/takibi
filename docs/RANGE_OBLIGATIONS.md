@@ -306,9 +306,11 @@ follows immutable constant references reached by the assertion and
 preserves short-circuit evaluation. A `sizeof` that a global
 initializer installs as a `usize` scalar, either directly or as a field
 or element of a struct or array literal, checks that installed constant
-against the decision for its original occurrence. An explicit
-target-dependent deferral uses the backend layout. Casts and
-type-position folds are separate paths.
+against the decision for its original occurrence. When a global
+initializer casts or negates a `sizeof`, the decision is compared with
+the layout value before that conversion, since the installed constant
+may be masked or negated. An explicit target-dependent deferral uses the
+backend layout. Type-position folds are a separate path.
 
 On the QEMU kernel (2026-10-30): 3
 `size-dma-lines`, 4 `size-dma-span` and 5 `size-value` obligations.

@@ -7649,7 +7649,8 @@ exception Static_sizeof_decision_error of string
    caller's), so e.g. `(300 as u8) as i32` truncates to 44 before widening
    back to i32, instead of the outer i32 cast silently seeing the original
    untruncated 300. *)
-let rec eval_const_int ?(in_static_assert = false) (e : Ast.expr) : Int64.t =
+let rec eval_const_int ?(in_static_assert = false) ?(check_global_sizeof = false)
+    (e : Ast.expr) : Int64.t =
   match e.desc with
   | IntLit n -> n
   | BoolLit b -> if b then 1L else 0L
@@ -7670,7 +7671,7 @@ let rec eval_const_int ?(in_static_assert = false) (e : Ast.expr) : Int64.t =
          (silently wrong is worse than a clear error) rather than guessed
          at. Not needed for this session's prototype scope; runtime casts
          (the Cast case in gen_expr) are unaffected. *)
-      let v = eval_const_int ~in_static_assert inner in
+      let v = eval_const_int ~in_static_assert ~check_global_sizeof inner in
       (match target_ty with
        | TypePtr _ | TypeAlignedPtr _ -> v  (* address value; no integer width to mask against *)
        | _ -> mask_to_bits (int_bits_of_ast target_ty) v)
@@ -7679,10 +7680,10 @@ let rec eval_const_int ?(in_static_assert = false) (e : Ast.expr) : Int64.t =
          parser.mly's MINUS rule) -- recognized here so a plain negative
          global constant like `let X: i32 = -5;` folds, without taking on
          general compile-time arithmetic folding beyond this one shape. *)
-      Int64.neg (eval_const_int ~in_static_assert inner)
+      Int64.neg (eval_const_int ~in_static_assert ~check_global_sizeof inner)
   | Var name ->
       (match Hashtbl.find_opt global_const_defs name with
-       | Some (_, ge) -> eval_const_int ~in_static_assert ge
+       | Some (_, ge) -> eval_const_int ~in_static_assert ~check_global_sizeof ge
        | None -> raise (Error (Printf.sprintf
            "'%s' is not a compile-time integer constant (must be an immutable \
             global with a constant initializer, declared earlier in the source)"
@@ -7697,7 +7698,15 @@ let rec eval_const_int ?(in_static_assert = false) (e : Ast.expr) : Int64.t =
       if in_static_assert then
         check_sizeof_decision e ~actual:(Some size)
           ~describe:(fun () -> Printf.sprintf "static_assert evaluated layout %Ld" size)
-          ~reject:(fun message -> raise (Static_sizeof_decision_error message));
+          ~reject:(fun message -> raise (Static_sizeof_decision_error message))
+      else if check_global_sizeof then
+        (* A global initializer's cast or negation folds the layout value
+           here, before any narrowing mask (issue #1249): compare the
+           decision with that pre-conversion layout value. *)
+        check_sizeof_decision e ~actual:(Some size)
+          ~describe:(fun () ->
+            Printf.sprintf "global initializer evaluated layout %Ld before conversion" size)
+          ~reject:(fun message -> raise (Error message));
       size
   | ContainsStableOwner ty ->
       (* Same registry as the expression case; this is the path a
@@ -7992,8 +8001,8 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
           (eval_const_int { Ast.desc = SizeOf ty; loc = Lexing.dummy_pos }) true in
         (* Check the scalar installed for this original occurrence, whether
            it is the whole initializer or a field/element of an aggregate
-           (issue #1249). Casts fold through eval_const_int instead and are
-           a separate path. *)
+           (issue #1249). Casts and negation fold through eval_const_int,
+           which checks the layout value before conversion. *)
         (match canon_ty ft with
          | TypeUsize ->
              check_sizeof_decision e ~actual:(int64_of_const value)
@@ -8005,7 +8014,8 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
         const_of_int64 (ltype_of_ast ft)
           (eval_const_int { Ast.desc = OffsetOf (ty, field); loc = Lexing.dummy_pos }) false
     | Cast (_, _), TypePtr _ ->
-        const_inttoptr (const_of_int64 (usize_lltype ()) (eval_const_int e) true) (pointer_type context)
+        const_inttoptr (const_of_int64 (usize_lltype ())
+          (eval_const_int ~check_global_sizeof:true e) true) (pointer_type context)
     | (Cast (_, _) | BinOp (Sub, { desc = IntLit 0L; _ }, _)),
       (TypeI8|TypeU8|TypeI16|TypeU16|TypeI32|TypeU32
       |TypeI64|TypeU64|TypeIsize|TypeUsize|TypeBool|TypeRefined _) ->
@@ -8014,7 +8024,7 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
            to BinOp(Sub, IntLit 0L, _) in the parser) reuses the same
            evaluator's matching case rather than duplicating the negation
            here. *)
-        const_of_int64 (ltype_of_ast ft) (eval_const_int e) true
+        const_of_int64 (ltype_of_ast ft) (eval_const_int ~check_global_sizeof:true e) true
     | Var name, _ ->
         (match Hashtbl.find_opt global_const_defs name with
          | Some (_, ge) -> eval_const ft ge
