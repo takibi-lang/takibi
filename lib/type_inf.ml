@@ -7584,6 +7584,9 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
            let vt = match repr expected with
              | TRefinedInt (lo, hi, TUsize) when lo >= 0 && hi <= Init_pred.limit &&
                  affine_store_rhs rhs &&
+                 (* GitHub issue #1552: a bare literal is decided here, so
+                    it keeps the precise "does not fit" diagnostic. *)
+                 (match rhs.desc with Ast.IntLit _ -> false | _ -> true) &&
                  !active_runtime_bounds_key <> "" ->
                  (try check_expr senv eenv tyenv fenv rhs expected with
                   (* GitHub issue #1582: a constant has no path to prove;

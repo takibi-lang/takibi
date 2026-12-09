@@ -29552,9 +29552,9 @@ fn check() {
      ever adds a NEW rejection for compile-time-known values, it must not \
      weaken this existing, unrelated check" `Quick
     (fun () ->
-       (* Issue #1582: at a 64-bit usize the store goes to the affine path
-          proof, which refuses it with its own message; a 32-bit usize keeps
-          the anti-subtyping guard's. *)
+       (* Issue #1582: the store goes to the affine path proof, which
+          refuses it with its own message; GitHub issue #1552 runs that
+          proof at a 32-bit usize too, so both widths report it. *)
        List.iter (fun (triple, message) ->
          with_codegen_target triple (fun () ->
            expect_type_error message
@@ -29563,7 +29563,7 @@ fn check() {
                 f.idx = n;
               }" ()))
          [ ("aarch64-none-elf", "cannot prove refined field store lies in [0, 8)");
-           ("riscv32-unknown-none-elf", "cannot pass unproven") ]);
+           ("riscv32-unknown-none-elf", "cannot prove refined field store lies in [0, 8)") ]);
 
   (* GitHub issue #207: two instantiations of the same generic struct with
      different type arguments must each get their own, independently
