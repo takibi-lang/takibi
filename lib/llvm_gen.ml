@@ -7988,8 +7988,19 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
         let lelem = ltype_of_ast elem_ty in
         const_array lelem (Array.of_list (List.map (eval_const elem_ty) exprs))
     | SizeOf ty, _ ->
-        const_of_int64 (ltype_of_ast ft)
-          (eval_const_int { Ast.desc = SizeOf ty; loc = Lexing.dummy_pos }) true
+        let value = const_of_int64 (ltype_of_ast ft)
+          (eval_const_int { Ast.desc = SizeOf ty; loc = Lexing.dummy_pos }) true in
+        (* Check the scalar installed for this original occurrence, whether
+           it is the whole initializer or a field/element of an aggregate
+           (issue #1249). Casts fold through eval_const_int instead and are
+           a separate path. *)
+        (match canon_ty ft with
+         | TypeUsize ->
+             check_sizeof_decision e ~actual:(int64_of_const value)
+               ~describe:(fun () -> "emitted global initializer " ^ string_of_llvalue value)
+               ~reject:(fun message -> raise (Error message))
+         | _ -> ());
+        value
     | OffsetOf (ty, field), _ ->
         const_of_int64 (ltype_of_ast ft)
           (eval_const_int { Ast.desc = OffsetOf (ty, field); loc = Lexing.dummy_pos }) false
@@ -8044,16 +8055,7 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
   in
   let init = match expr_opt with
     | Some e ->
-        let value = eval_const ast_ty e in
-        (* This direct initializer has no intervening cast or aggregate.
-           Check the constant that will be installed on the LLVM global. *)
-        (match e.desc, canon_ty ast_ty with
-         | SizeOf _, TypeUsize ->
-             check_sizeof_decision e ~actual:(int64_of_const value)
-               ~describe:(fun () -> "emitted global initializer " ^ string_of_llvalue value)
-               ~reject:(fun message -> raise (Error message))
-         | _ -> ());
-        value
+        eval_const ast_ty e
     | None ->
         (match Dma_fixed_registry.record_of_slot_global name with
          | Some record -> dma_slot_initializer record llty

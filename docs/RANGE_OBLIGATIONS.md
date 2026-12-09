@@ -303,11 +303,12 @@ that same occurrence before optimization. An evaluated `sizeof` in
 `static_assert` compares the decision with the integer read from the
 target layout, before evaluating the enclosing expression. This check
 follows immutable constant references reached by the assertion and
-preserves short-circuit evaluation. A direct `sizeof` initializer of a
-`usize` global checks the constant installed on that global using the
-original initializer occurrence. An explicit target-dependent deferral
-uses the backend layout. Casts and aggregate or type-position folds are
-separate paths.
+preserves short-circuit evaluation. A `sizeof` that a global
+initializer installs as a `usize` scalar, either directly or as a field
+or element of a struct or array literal, checks that installed constant
+against the decision for its original occurrence. An explicit
+target-dependent deferral uses the backend layout. Casts and
+type-position folds are separate paths.
 
 On the QEMU kernel (2026-10-30): 3
 `size-dma-lines`, 4 `size-dma-span` and 5 `size-value` obligations.

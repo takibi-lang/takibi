@@ -393,6 +393,60 @@ let SECOND_SIZE: usize = sizeof(u32);
               (Local_bindings.Expr_table.find_opt facts second)
         | _ -> Alcotest.fail "expected two distinct global sizeof decisions"));
 
+  Alcotest.test_case "nested aggregate globals check each emitted sizeof operand" `Quick
+    (fun () ->
+      with_codegen_target "aarch64-none-elf" (fun () ->
+        let prog = Declared_type_resolver.run (Monomorphize.run (parse {|struct Sizes {
+    tag: u8;
+    sizes: [usize; 2];
+}
+let SIZES: Sizes = { 1, { sizeof(u16), sizeof(u32) } };
+|})) in
+        let types = Type_inf.infer_program prog in
+        let facts = types.Types.sizeof_decisions in
+        let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
+          (expr.Ast.loc.Lexing.pos_cnum, expr, size) :: acc) facts []
+          |> List.sort (fun (pos, _, _) (other, _, _) -> compare pos other) in
+        match occurrences with
+        | [(_, first, Some 2); (_, second, Some 4)] ->
+            ignore (Llvm_gen.gen_program ~prog_types:types prog);
+            let global = match Llvm.lookup_global "SIZES" !Llvm_gen.the_module with
+              | Some global -> global
+              | None -> Alcotest.fail "missing LLVM global SIZES"
+            in
+            let value = match Llvm.global_initializer global with
+              | Some value -> value
+              | None -> Alcotest.fail "missing LLVM initializer for SIZES"
+            in
+            (* Find the [2 x i64] member, skipping the tag and padding. *)
+            let element v i = match Llvm.aggregate_element v i with
+              | Some element -> element
+              | None -> Alcotest.failf "missing aggregate element %d" i
+            in
+            let array = List.find (fun member ->
+              Llvm.classify_type (Llvm.type_of member) = Llvm.TypeKind.Array)
+              (List.init (Array.length (Llvm.struct_element_types (Llvm.type_of value)))
+                 (element value)) in
+            Alcotest.(check (list (option int64))) "emitted nested operands"
+              [Some 2L; Some 4L]
+              [Llvm.int64_of_const (element array 0);
+               Llvm.int64_of_const (element array 1)];
+            let reject diagnostic =
+              match Llvm_gen.gen_program ~prog_types:types prog with
+              | _ -> Alcotest.fail "changed nested global sizeof decision was accepted"
+              | exception Llvm_gen.Error message ->
+                  Alcotest.(check bool) message true
+                    (contains_substring message diagnostic
+                     && contains_substring message (Types.loc_key first.Ast.loc))
+            in
+            Local_bindings.Expr_table.replace facts first (Some 3);
+            reject "inferred 3, emitted global initializer i64 2";
+            Local_bindings.Expr_table.remove facts first;
+            reject "missing frontend sizeof decision";
+            Alcotest.(check (option (option int))) "sibling decision intact" (Some (Some 4))
+              (Local_bindings.Expr_table.find_opt facts second)
+        | _ -> Alcotest.fail "expected two nested global sizeof decisions"));
+
 ]
 
 
