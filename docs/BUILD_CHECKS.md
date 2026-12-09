@@ -73,6 +73,8 @@ suffix is description; dispatch reads only the prefix.
 | `check_ci_opam_deps.py` | every library the dune files name is provided by a package in dune-project's depends stanza or by the compiler |
 | `check_ci_opam_deps_controls.py` | Controls for the Dune project dependency link, including what it is allowed to read |
 | `check_compiler_sync_rules.py` | declared compiler counterpart changes stay synchronized |
+| `check_target_refusals.py` | every target-dependent `raise (Error ...)` in lib/llvm_gen.ml is backed by a Target_info/Instr_spec/Atomic_spec decision that lib/type_inf.ml also consults, so an unsupported target gets a type error rather than a codegen failure; the RV32 +a atomics refusal is the one listed exception (#1578) |
+| `check_target_refusals_controls.py` | planted codegen-only refusal, unconsulted decision and architecture-only BUG are refused; a non-target refusal, the +a exception and the real tree are accepted |
 | `check_removed_flag_mentions.py` | current text names no compiler flag in its list of removed ones; HISTORY.md, DECISIONS.md, talks and dated documents are records (#1262) |
 | `check_removed_flag_mentions_controls.py` | Controls for the removed-flag scan: current text refused, records and the refusal test exempt |
 | `check_refined_range_constructor.py` | range-propagation and cast rules in type_inf.ml/llvm_gen.ml build a refined result only through the base-checked refined_or_base (#935), and each such call passes `~ob` so z3 re-checks it, or names why not in a `no-range-obligation:` comment (#952); a range-deriving helper (`min_max_range`, `refined_product_range`) is called only inside the marked rules (#984) |
