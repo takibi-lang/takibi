@@ -950,9 +950,15 @@ let struct_instance ty = match strip_singleton ty with
    is not claimed there). An unpacked struct places each field at the next
    multiple of its alignment and rounds its size up to the largest one; z3
    does the rounding. It reads neither const_type_size, type_layout nor the
-   lowered LLVM type, so an error common to those is still refuted. align(N)
-   structs, enums, references and function pointers have no recount (None:
-   an omission row). *)
+   lowered LLVM type, so an error common to those is still refuted.
+   GitHub issue #1574 extends it to the remaining declared shapes: an enum
+   takes its declared underlying type (u32 when none is written), a
+   reference or function pointer the pointer width, and a struct's
+   align(N) raises its alignment to max(N, natural) -- packed: N -- with
+   the size rounded to it, the layout #362 gave code generation. Other
+   types have no recount (None: an omission row). *)
+let layout_enum_underlying : (string, Ast.type_expr) Hashtbl.t = Hashtbl.create 8
+
 let layout_round (term : string) (align : int) =
   if align <= 1 then term
   else Printf.sprintf "(* %d (div (+ %s %d) %d))" align term (align - 1) align
@@ -967,7 +973,8 @@ let rec layout_smt (senv : senv) (ty : Ast.type_expr) : (string * int) option =
        | Some t when List.exists (fun p -> String.length t >= 4 && String.sub t 0 4 = p)
                        ["i386"; "i486"; "i586"; "i686"] -> None
        | _ -> Some ("8", 8))
-  | Ast.TypeUsize | Ast.TypeIsize | Ast.TypePtr _ | Ast.TypeAlignedPtr _ ->
+  | Ast.TypeUsize | Ast.TypeIsize | Ast.TypePtr _ | Ast.TypeAlignedPtr _
+  | Ast.TypeRef _ | Ast.TypeRefMut _ | Ast.TypeFn _ ->
       let bytes = Target_info.pointer_bit_width () / 8 in
       Some (string_of_int bytes, bytes)
   | Ast.TypeSingleton (base, _) -> layout_smt senv base
@@ -976,10 +983,13 @@ let rec layout_smt (senv : senv) (ty : Ast.type_expr) : (string * int) option =
         (layout_smt senv elem)
   | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
       (match StringMap.find_opt name senv with
-       | Some (fields, packed, None) ->
+       | Some (fields, packed, align_opt) ->
            Option.map (fun (_, size, align) -> (size, align))
-             (struct_layout_smt senv fields packed)
-       | _ -> None)
+             (struct_layout_smt senv fields packed align_opt)
+       | None ->
+           (match Hashtbl.find_opt layout_enum_underlying name with
+            | Some underlying -> layout_smt senv underlying
+            | None -> None))
   | _ -> None
 
 (* Each field's offset term, the struct's size term and its alignment. A
@@ -987,18 +997,21 @@ let rec layout_smt (senv : senv) (ty : Ast.type_expr) : (string * int) option =
    wrote); an unpacked one rounds each running offset to the field's
    alignment. *)
 and struct_layout_smt (senv : senv) (fields : (string * Ast.type_expr) list)
-    (packed : bool) : ((string * string) list * string * int) option =
+    (packed : bool) (align_opt : int option)
+    : ((string * string) list * string * int) option =
   let parts = List.map (fun (f, fty) -> (f, layout_smt senv fty)) fields in
   if List.exists (fun (_, p) -> p = None) parts then None
   else
     let parts = List.map (fun (f, p) -> (f, Option.get p)) parts in
+    let declared = Option.value align_opt ~default:1 in
     if packed then
       let sum sizes = "(+ 0 " ^ String.concat " " sizes ^ ")" in
       let rec go before = function
         | [] -> []
         | (f, (sz, _)) :: rest -> (f, sum (List.rev before)) :: go (sz :: before) rest
       in
-      Some (go [] parts, sum (List.map (fun (_, (sz, _)) -> sz) parts), 1)
+      let size = sum (List.map (fun (_, (sz, _)) -> sz) parts) in
+      Some (go [] parts, layout_round size declared, declared)
     else
       let rec go end_term max_align acc = function
         | [] -> (List.rev acc, layout_round end_term max_align, max_align)
@@ -1007,7 +1020,7 @@ and struct_layout_smt (senv : senv) (fields : (string * Ast.type_expr) list)
             go (Printf.sprintf "(+ %s %s)" off sz) (max max_align a)
               ((f, off) :: acc) rest
       in
-      Some (go "0" 1 [] parts)
+      Some (go "0" declared [] parts)
 
 let rec overlay_size_smt (senv : senv) (ty : Ast.type_expr) : string option =
   match ty with
@@ -1259,12 +1272,12 @@ let const_field_offset (senv : senv) (sname : string) (field : string) : int opt
    common-mode layout error in both the frontend figure and the lowered
    type is still refuted. None when a preceding field has no recount. *)
 (* GitHub issue #1564: the recount is struct_layout_smt's offset term for
-   [field], for packed and unpacked structs without align(N) alike. *)
+   [field], for packed and unpacked structs alike; #1574 adds align(N). *)
 let offset_recount_smt (senv : senv) (sname : string) (field : string)
     : string option =
   match StringMap.find_opt sname senv with
-  | Some (fields, packed, None) ->
-      Option.bind (struct_layout_smt senv fields packed)
+  | Some (fields, packed, align_opt) ->
+      Option.bind (struct_layout_smt senv fields packed align_opt)
         (fun (offsets, _, _) -> List.assoc_opt field offsets)
   | _ -> None
 
@@ -5685,12 +5698,11 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
            record_offset_obligation senv e.loc sname field v;
            TRefinedInt (v, v + 1, TUsize)
        | None ->
-           (* A packed struct without align(N) whose layout is deferred to
-              the target: code generation checks its DataLayout offset
-              against this recount (issue #1546). Unpacked structs need an
-              alignment recount and are not claimed. *)
+           (* A struct layout deferred to the target: code generation
+              checks its DataLayout offset against this recount (issues
+              #1546, #1564; align(N) since #1574). *)
            (match StringMap.find_opt sname senv with
-            | Some (_, _, None) when !Range_obligation.enabled ->
+            | Some _ when !Range_obligation.enabled ->
                 Hashtbl.replace Range_obligation.deferred_offsets e.loc
                   (sname, field, offset_recount_smt senv sname field)
             | _ -> ());
@@ -10167,6 +10179,14 @@ let reset_compilation_state () =
 let infer_program (prog : Ast.toplevel list) : program_types =
   Cas_load_rule.check prog;
   reset_compilation_state ();
+  (* GitHub issue #1574: enums' declared underlying types, for the layout
+     recount (layout_smt), read from the declarations as written. *)
+  Hashtbl.reset layout_enum_underlying;
+  List.iter (function
+    | Ast.EnumDef (name, ty_opt, _, _) ->
+        Hashtbl.replace layout_enum_underlying name
+          (Option.value ty_opt ~default:Ast.TypeU32)
+    | _ -> ()) prog;
   runtime_bounds_regions := List.fold_left (fun names -> function
     | Ast.OwnedStructDef (name, _, _, _, _, _, _, _, loc)
       when Ast.source_file_of_loc loc = Ast.builtin_region_file

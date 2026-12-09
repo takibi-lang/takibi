@@ -148,6 +148,10 @@ let rec size_align_of_type pos seen ty =
            (align_up off max_align, max_align))
   | TypeNamed name | TypeIndexed (name, _) ->
       (match Hashtbl.find_opt enums name with
+       | Some _ when !Range_obligation.fault_layout_shapes
+                     && name = "Skew1574Enum" ->
+           (* Fault control only (GitHub issue #1574): llvm_gen's mirror. *)
+           size_align_of_type pos seen TypeU32
        | Some underlying -> size_align_of_type pos seen underlying
        | None ->
            if Hashtbl.mem variants name then
@@ -161,6 +165,11 @@ let rec size_align_of_type pos seen ty =
              match Hashtbl.find_opt structs name with
              | None -> fail pos (Printf.sprintf "unknown type '%s' in sizeof" name)
              | Some { fields; is_packed; align_opt } ->
+                 (* Fault control only (GitHub issue #1574): llvm_gen's
+                    mirror of the dropped align(N). *)
+                 let align_opt =
+                   if !Range_obligation.fault_layout_shapes
+                      && name = "Skew1574Aligned" then None else align_opt in
                  let rec walk offset max_align = function
                    | [] ->
                        let struct_align =
@@ -176,7 +185,10 @@ let rec size_align_of_type pos seen ty =
                          if !Range_obligation.fault_pointer_width
                             && (name = "Skew1564" || name = "Skew1564Packed")
                             && field_ty = TypeUsize then (4, 4)
-                         else size_align_of_type pos (name :: seen) field_ty in
+                         else match field_ty with
+                         | TypeFn _ when !Range_obligation.fault_layout_shapes
+                                         && name = "Skew1574Fn" -> (8, 8)
+                         | _ -> size_align_of_type pos (name :: seen) field_ty in
                        let falign = if is_packed then 1 else falign in
                        let offset = align_up offset falign in
                        walk (offset + fsz) (max max_align falign) rest

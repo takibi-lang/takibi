@@ -345,3 +345,12 @@ let deferred_sizes : (Lexing.position, string * string option) Hashtbl.t =
    frontend figure exists for these layouts, so only z3's recount from the
    declaration refutes the emitted sizes and offsets. *)
 let fault_pointer_width = ref false
+
+(* GitHub issue #1574, common-mode faults for the shapes #1564 left
+   unclaimed, planted in code generation and type_layout's mirror alike:
+   Skew1574Aligned loses its declared align(N), Skew1574Enum's u16
+   underlying type is lowered as u32, and Skew1574Fn's function-pointer
+   field is lowered 64-bit. The control compiles them for riscv32, where a
+   function pointer is 4 bytes; only z3's recount from the declarations
+   refutes the emitted sizes and offsets. *)
+let fault_layout_shapes = ref false

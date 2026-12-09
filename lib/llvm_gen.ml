@@ -8899,6 +8899,11 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
         Hashtbl.add struct_lltypes name (named_struct_type context name)
     | EnumDef (name, ty_opt, variants, is_ne) ->
         let underlying = match ty_opt with Some t -> t | None -> TypeU32 in
+        (* Fault control only (GitHub issue #1574): a u16 enum lowered as
+           u32, mirrored in type_layout. *)
+        let underlying =
+          if !Range_obligation.fault_layout_shapes && name = "Skew1574Enum"
+          then TypeU32 else underlying in
         let (_, resolved) = List.fold_left (fun (next, acc) (vname, vopt) ->
           let v = match vopt with Some v -> v | None -> next in
           (v + 1, acc @ [(vname, v)])
@@ -8926,6 +8931,17 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
        && (name = "Skew1564" || name = "Skew1564Packed") then
       List.iteri (fun i (_, ty) ->
         if ty = Ast.TypeUsize then field_lltys.(i) <- i32_type context) fields;
+    (* Fault control only (GitHub issue #1574): Skew1574Aligned loses its
+       declared align(N), and Skew1574Fn's function pointer is lowered
+       64-bit; type_layout mirrors both. *)
+    let align_opt =
+      if !Range_obligation.fault_layout_shapes && name = "Skew1574Aligned"
+      then None else align_opt in
+    if !Range_obligation.fault_layout_shapes && name = "Skew1574Fn" then
+      List.iteri (fun i (_, ty) ->
+        match ty with
+        | Ast.TypeFn _ -> field_lltys.(i) <- i64_type context
+        | _ -> ()) fields;
     let mk_struct fltys = if is_packed then packed_struct_type context fltys
                           else struct_type context fltys in
     (* GitHub issue #362: a struct's own `align(N)` has to survive being
