@@ -820,6 +820,39 @@ WINDOWS["1481-selected-refused"] = {
 }
 
 
+# GitHub issue #1481 (D1): the refusal after a reserved park has landed.
+# The armed kernel runs window 1481-selected-busy (the peer holds, the
+# reaper parks and is woken on the same task) and then refuses the
+# registration that the landed reaper makes next, once. The rest is
+# 1481-selected-refused: the same probe line, the same clean SIGKILL exit,
+# and the same revert, which consumes the signal.
+RACE_1481L_EXTRA = (
+    "let mut race_1481_refused: AtomicWord;\n"
+    "let mut race_1481_process: AtomicWord;\n"
+    "let mut race_1481_fd: AtomicWord;\n"
+    + RACE_1481R_HOLDER[RACE_1481R_HOLDER.index("fn race_1481_note("):]
+    .replace("if (atomic_word_load(&race_1481_state) != 3) { return true; }",
+             "if (atomic_word_load(&race_1481_resumed) == 0) { return true; }"))
+
+WINDOWS["1481-landed-refused"] = {
+    "spin": None,
+    "prepare": [
+        (WINDOWS["1481-selected-busy"]["prepare"][0][0],
+         WINDOWS["1481-selected-busy"]["prepare"][0][1],
+         RACE_1481_HOLDER + RACE_1481L_EXTRA + "must_use variant TcpReservedTake {\n"),
+        *WINDOWS["1481-selected-busy"]["prepare"][1:3],
+        ("kernel/syscall.tkb",
+         RACE_1481_REAP.replace("{hold}", ""),
+         RACE_1481_REAP.replace(
+             "{hold}", "                        race_1481_hold(address, generation);\n"
+                       "                        race_1481_note(process_key, fd);\n")),
+        *WINDOWS["1481-selected-refused"]["prepare"][3:],
+        WINDOWS["1481-selected-refused"]["prepare"][1],
+    ],
+    "check": WINDOWS["1481-selected-refused"]["check"],
+}
+
+
 def main() -> None:
     args = sys.argv[1:]
     revert = "--revert" in args

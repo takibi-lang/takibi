@@ -2084,7 +2084,7 @@ KERNEL_QEMU_NET_WAKE_CONTROL_O := $(KERNEL_QEMU_BUILD_DIR)/net-wake-control-main
 KERNEL_QEMU_NET_WAKE_CONTROL_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-net-wake-control.elf
 # GitHub issue #615: one widened race window per overlay, armed and with the
 # check it exercises reverted. scripts/build_qemu_race_window.py names them.
-KERNEL_QEMU_RACE_WINDOWS := 609 603 633 678 651 1211 1481-selected-busy 1481-selected-refused
+KERNEL_QEMU_RACE_WINDOWS := 609 603 633 678 651 1211 1481-selected-busy 1481-selected-refused 1481-landed-refused
 # Controls only: a reverted kernel, and no armed one (the ordinary kernel is it).
 KERNEL_QEMU_RACE_CONTROLS := 635 705 705-missed-arrival 651-no-peer 651-resume-old 830-core0 761-unbounded 905-late-wake 1339-load-store 1194-el0-spsr 1194-no-pan 638-no-consult
 KERNEL_QEMU_RACE_ARMED_ONLY := 1517-admitted-drain
@@ -2824,6 +2824,8 @@ _kernelcheck-race-window-761-qemu:
 	@# refused must leave SIGKILL pending and the fd attached and end the
 	@# child cleanly; consuming the signal instead is stopped and named.
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-selected-refused KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: refused registration consumed the fatal signal$$' KERNEL_QEMU_SERIAL_PORT=18545 KERNEL_QEMU_QMP_PORT=18546 KERNEL_QEMU_NETDEV_LOCAL_PORT=18547 KERNEL_QEMU_NETDEV_REMOTE_PORT=18548 bash scripts/run_kernel_race_window_qemutest.sh
+	@# The same refusal after a reserved park has landed (#1481, D1).
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-landed-refused KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: refused registration consumed the fatal signal$$' KERNEL_QEMU_SERIAL_PORT=18549 KERNEL_QEMU_QMP_PORT=18550 KERNEL_QEMU_NETDEV_LOCAL_PORT=18551 KERNEL_QEMU_NETDEV_REMOTE_PORT=18552 bash scripts/run_kernel_race_window_qemutest.sh
 
 # GitHub issue #830: a functional negative control. The NIC fixture pinned
 # to core 0 must fail the pinned-phase check.

@@ -153,7 +153,7 @@ if [ "$WINDOW" = 1481-selected-busy ] &&
 fi
 # GitHub issue #1481 (D1): the armed kernel must have refused once and
 # found the fatal signal pending and the fd attached.
-if [ "$WINDOW" = 1481-selected-refused ] &&
+if { [ "$WINDOW" = 1481-selected-refused ] || [ "$WINDOW" = 1481-landed-refused ]; } &&
         ! grep -aEq '^race-window 1481: refused registration left signal 9 pending, fd attached=1$' \
             "$ROOT/armed/uart.log"; then
     echo "FAIL $LABEL: the armed kernel did not report a refused registration with SIGKILL pending and the fd attached" >&2
