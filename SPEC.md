@@ -210,6 +210,18 @@ parameter value, or top-level declaration name.
   this check does not narrow the 64-bit bit pattern through a host-sized
   integer. Otherwise the literal defaults to `i32` if it fits in
   `0..0x7FFFFFFF`, `i64` otherwise.
+- Pointer-width constants (GitHub issue #1558): when the configured
+  target's `usize` is 32 bits (riscv32, thumbv7em, and the
+  `--internal-check-pointer-bits 32` check), a type error names the value
+  and width for: a literal unified with `usize` outside `0..0xFFFFFFFF`
+  or with `isize` outside `0..0x7FFFFFFF` (`-0x80000000`, written `-N`
+  or `0 - N`, is allowed); a literal cast `as usize`/`as isize` under the
+  same ranges; a constant `+`/`-`/`*` expression of type `usize` whose
+  value is outside `-2^31..<2^32` (`isize`: `-2^31..<2^31`); and a
+  constant shift count of a `usize`/`isize` operand outside `0..31`.
+  On 64-bit targets these rules accept every program (a `usize` shift by
+  64 or more stays a code generation error). Fixed-width types are not
+  covered by this rule.
 - Character literals: `'a'`, `'\n'`, `'\r'`, `'\t'`, `'\0'`, `'\\'` --
   desugared to an integer literal (`Char.code c`).
   Array/slice indices and subslice bounds use `usize` exclusively; bare
