@@ -14,6 +14,14 @@ Decided by the maintainer on 2026-12-09. A session normally runs:
    worker count ("away mode, continue the M1 queue with 2 workers"). Use
    that count instead of the default two. Away mode then stays on for the
    rest of the session; a status question does not end it.
+   The request may name several milestone queues, each with its own count
+   ("M1 queue with 2 workers, M4 queue with 1 worker"; M<n> is GitHub
+   milestone number n). Each queue keeps its own slots: a queue whose work
+   is decision-blocked or exhausted leaves its slots idle and does not lend
+   them to another queue unless the maintainer says so. All queues share
+   one away decision file, one land queue (never two lands at once; batch
+   across queues only when the branches are independent) and the vCPU and
+   RPi5 leases.
 3. Status check during away mode: list unresolved decisions with their
    options, costs and recommendation from the away decision file, and say
    whether the maintainer must power-cycle the RPi5 (or do any other manual

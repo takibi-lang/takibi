@@ -28,7 +28,8 @@ the work recorded in a handoff. Start queue work only when requested.
 
 1. Read the current GitHub milestone and its related prerequisite issues.
    Pick the highest-priority eligible issue from that shared queue. Run at
-   most two active workers, one per issue, with no fixed subject assignments.
+   most two active workers (or the per-queue counts the maintainer set; see
+   the session procedure), one per issue, with no fixed subject assignments.
    Prefer work on the milestone's dependency chain and fill the other slot
    with independent eligible work. Record blockers and priority changes on
    the issue. When a worker reaches a blocker, preserve its handoff and give
