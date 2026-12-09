@@ -113,7 +113,7 @@ def standalone(takibi):
     return 0
 
 
-OWNERS = ("#1559", "#1560", "#1561", "#1562")
+OWNERS = ("#1559", "#1560", "#1561", "#1562", "#1566")
 PLACEHOLDER_BYTES = 4096
 
 

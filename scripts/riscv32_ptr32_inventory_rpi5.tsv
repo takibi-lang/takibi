@@ -2,6 +2,48 @@
 # type-checked with --internal-check-pointer-bits 32 that the QEMU root does
 # not report (rows of scripts/riscv32_ptr32_inventory.tsv are shared and
 # enforced by the QEMU run), as file<TAB>message<TAB>owner. Owner is #1559,
-# #1560, #1561 or #1562, or "arm64-only: <reason>" for RPi5-only code that
+# #1560, #1561, #1562 or #1566, or "arm64-only: <reason>" for RPi5-only code that
 # will never build for riscv32. Shrink-only: a fix removes its rows; a new
 # row needs an owner.
+# GitHub issue #1558: over-wide usize literals and shift counts reached
+# only from the RPi5 root.
+kernel/drivers/net/rp1_gem.tkb	integer literal 0x1f00018000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/drivers/net/rp1_gem.tkb	integer literal 0x1f000d0000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/drivers/net/rp1_gem.tkb	integer literal 0x1f000e0000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/drivers/net/rp1_gem.tkb	integer literal 0x1f000f0000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/drivers/net/rp1_gem.tkb	integer literal 0x1f00100000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/drivers/net/rp1_gem.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/drivers/net/rp1_gem.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/drivers/net/rp1_gem.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/drivers/net/rp1_gem.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/drivers/usb/xhci_event_match.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	#1566
+kernel/platform/rpi5/device_map.tkb	integer literal 0x1f00030000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/device_map.tkb	integer literal 0x1f00108808 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/device_map.tkb	integer literal 0x1f00410000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/intc.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/mip_dtb.tkb	integer literal 0x1000130000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/system_timer_dtb.tkb	integer literal 0x107c003000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/system_timer_dtb.tkb	integer literal 0xffffffffffffffff does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/timer_irq.tkb	integer literal 0x107fff9000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/timer_irq.tkb	integer literal 0x107fffa000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci.tkb	integer literal 0x1f00200000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci_bus.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci_bus.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci_dtb.tkb	integer literal 0xc040200000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci_rings.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci_rings.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci_rings.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci_rings.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/usb_xhci_rings.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32

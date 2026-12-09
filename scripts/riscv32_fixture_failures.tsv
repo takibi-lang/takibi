@@ -143,3 +143,16 @@ codegen	issue #299: the operations reject wrong arities and wrong arguments	publ
 codegen	issue #1487: explicit staging requires separate direct storage roots	publication records not implemented for riscv32, rejected at type check (#1557/#1578)
 init-contracts	publish copy: failure result does not initialize the record	publication records not implemented for riscv32, rejected at type check (#1557/#1578)
 init-contracts	publish copy: ignoring the result gives no output guarantee	publication records not implemented for riscv32, rejected at type check (#1557/#1578)
+# GitHub issue #1558: over-wide usize literals and shift counts are type
+# errors for a 32-bit usize; these cases spell 64-bit usize values by design.
+codegen	#935 a u64 range past 2^32 does not survive a truncating `as i32`	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
+codegen	issue #234: a shift amount equal to the 64-bit operand width is a compile error	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
+codegen	trap report names a bare literal slice index as usize (issue #991)	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
+codegen	trap report names a bare literal slice store index as usize (issue #991)	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
+indexed-reference	production ELF copy APIs require complete header spans	type-checks kernel/fs/elf64.tkb, whose 64-bit usize literal is rejected on riscv32 (#1558; #1559)
+init-contracts	issue #983: a literal past 2^63 is not -1 in a contract argument	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
+linked-init-domain	Out-of-domain named terminal cannot manufacture a linked fact	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
+pointer-width-fold	issue #1567: usize 0 - 4 as equality with a named constant is 2^32 - 4 on riscv32	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
+type_inf	#807 a refined sum past its base's width keeps no range	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
+type_inf	#807 a refined times-constant past its base's width keeps no range	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
+type_inf	Where arithmetic refuses machine overflow	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
