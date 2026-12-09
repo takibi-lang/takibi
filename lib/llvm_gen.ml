@@ -8691,9 +8691,12 @@ let check_parser_sizeof_folds () =
     let actual = Llvm_target.DataLayout.abi_size (ltype_of_ast ty) dl in
     if actual <> Int64.of_int folded then
       raise (Error (Printf.sprintf
-        "sizeof frontend/backend disagreement at %s: parser folded %d \
-         into a type position, LLVM layout %Ld"
-        (Types.loc_key pos) folded actual)))
+        "sizeof frontend/backend disagreement at %s: %s folded %d \
+         into a type position for %s, LLVM layout %Ld"
+        (if pos == Lexing.dummy_pos then "a generic instantiation"
+         else Types.loc_key pos)
+        (if pos == Lexing.dummy_pos then "monomorphization" else "parser")
+        folded (Ast.show_type_expr ty) actual)))
     (List.rev !Types.parser_sizeof_folds)
 
 let gen_program ?prog_types ?diagnostic_event_file prog =

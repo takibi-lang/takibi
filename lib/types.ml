@@ -1160,10 +1160,12 @@ type enum_info = {
   variants   : (string * int) list;   (* [(variant_name, discriminant_value); ...] *)
 }
 
-(* Issue #1249: every concrete sizeof the parser folds into a type position
-   (an array length or refinement bound) records the measured type and the
-   number it substituted, newest first, so code generation can compare it
-   with the LLVM layout. Type_layout.reset clears it per compilation. *)
+(* Issue #1249: every sizeof folded into a type position (an array length
+   or refinement bound) records the measured type and the number it
+   substituted, newest first, so code generation can compare it with the
+   LLVM layout. Parser folds carry their source position; a generic fold
+   made by monomorphization carries Lexing.dummy_pos. Type_layout.reset
+   clears it per compilation. *)
 let parser_sizeof_folds : (Lexing.position * Ast.type_expr * int) list ref = ref []
 
 type program_types = {

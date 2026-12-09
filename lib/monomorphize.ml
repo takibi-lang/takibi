@@ -155,7 +155,7 @@ and eval_size ~(resolve_ty : type_expr -> type_expr)
          still without a registered layout at this point raises
          Type_layout's own "unknown type ... in sizeof" rather than
          silently producing a wrong size. *)
-      Some (Type_layout.sizeof_type Lexing.dummy_pos (resolve_ty t))
+      Some (Type_layout.fold_instantiated_sizeof (resolve_ty t))
   | ASAdd (a, b) ->
       (match eval_size vsubst a, eval_size vsubst b with
        | Some x, Some y -> Some (x + y) | _ -> None)

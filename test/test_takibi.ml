@@ -529,6 +529,44 @@ let NEGATED: i64 = -(sizeof(u16) as i64);
             reject "missing frontend sizeof decision"
         | _ -> Alcotest.fail "expected one pointer-cast global sizeof decision"));
 
+  Alcotest.test_case "generic type-position sizeof folds agree per instantiation" `Quick
+    (fun () ->
+      with_codegen_target "aarch64-none-elf" (fun () ->
+        let prog = Declared_type_resolver.run (Monomorphize.run (parse {|generic struct Slot(T: type) {
+    generation: usize;
+    storage: [u8; sizeof(T)];
+}
+struct Big {
+    a: usize;
+    b: usize;
+    c: usize;
+}
+fn use_them() -> usize {
+    let mut small: Slot(u16);
+    let mut big: Slot(Big);
+    small.generation = 1;
+    big.generation = 2;
+    return small.generation + big.generation;
+}
+|})) in
+        let types = Type_inf.infer_program prog in
+        let folds = List.rev !Types.parser_sizeof_folds in
+        let generic = List.filter (fun (pos, _, _) -> pos == Lexing.dummy_pos) folds in
+        let sizes = List.sort_uniq compare (List.map (fun (_, _, n) -> n) generic) in
+        Alcotest.(check (list int)) "instantiated sizes" [2; 24] sizes;
+        ignore (Llvm_gen.gen_program ~prog_types:types prog);
+        let changed = List.map (fun ((pos, ty, n) as fold) ->
+          if pos == Lexing.dummy_pos && n = 24 then (pos, ty, 23) else fold) folds in
+        Types.parser_sizeof_folds := List.rev changed;
+        match Llvm_gen.gen_program ~prog_types:types prog with
+        | _ -> Alcotest.fail "changed generic sizeof fold was accepted"
+        | exception Llvm_gen.Error message ->
+            Alcotest.(check bool) message true
+              (contains_substring message
+                 "a generic instantiation: monomorphization folded 23 into a type position"
+               && contains_substring message "Big"
+               && contains_substring message "LLVM layout 24")));
+
   Alcotest.test_case "type-position sizeof folds agree with the LLVM layout" `Quick
     (fun () ->
       with_codegen_target "aarch64-none-elf" (fun () ->
@@ -560,12 +598,12 @@ fn index(i: {0..<sizeof(u64) as usize}) -> usize {
             (match folds with
              | [(p0, t0, _); second] ->
                  reject [(p0, t0, 5); second]
-                   "parser folded 5 into a type position, LLVM layout 8" p0
+                   "parser folded 5 into a type position" p0
              | _ -> ());
             (match folds with
              | [first; (p1, t1, _)] ->
                  reject [first; (p1, t1, 9)]
-                   "parser folded 9 into a type position, LLVM layout 8" p1
+                   "parser folded 9 into a type position" p1
              | _ -> ())
         | _ -> Alcotest.fail "expected array-length and refinement-bound sizeof folds"));
 

@@ -18,6 +18,12 @@ Every run also checks its controls: a copy of the grammar with one fold changed 
 `Type_layout.sizeof_type` call, and a copy with the fold call dropped from
 one SIZEOF production, must each be refused.
 
+The generic counterpart, `sizeof(T)` folded once T is bound, lives in
+lib/monomorphize.ml: its symbolic `ASSizeof` arm must fold through
+`Type_layout.fold_instantiated_sizeof`, and that file may not call
+`sizeof_type` at all. A copy with the arm changed to a direct call must be
+refused.
+
 Exit code only (0 = pass, 1 = fail).
 """
 
@@ -71,6 +77,21 @@ def problems(name, text):
     return found, len(productions)
 
 
+INSTANTIATED = "Type_layout.fold_instantiated_sizeof"
+ASSIZEOF_ARM = re.compile(r"\|\s*ASSizeof\s+\w+\s*->(?P<arm>.*?)(?=\n\s*\|)", re.S)
+
+
+def monomorphize_problems(text):
+    code = strip_comments(text)
+    found = [f"monomorphize.ml: direct sizeof_type call bypasses {INSTANTIATED}"
+             for _ in DIRECT.finditer(code)]
+    arms = list(ASSIZEOF_ARM.finditer(code))
+    folding = [arm for arm in arms if INSTANTIATED in arm.group("arm")]
+    if not folding:
+        found.append(f"monomorphize.ml: no ASSizeof arm folds through {INSTANTIATED}")
+    return found, len(folding)
+
+
 def main():
     controls = True
     if sys.argv[1:]:
@@ -89,6 +110,13 @@ def main():
             for label, planted in (("direct call", direct), ("dropped fold", dropped)):
                 if planted == text or not problems(path.name, planted)[0]:
                     failures.append(f"{path.name}: control '{label}' was not refused")
+    mono_path = ROOT / "lib" / "monomorphize.ml"
+    mono_text = mono_path.read_text()
+    found, mono_arms = monomorphize_problems(mono_text)
+    failures += found
+    planted = mono_text.replace(INSTANTIATED + " (", "Type_layout.sizeof_type Lexing.dummy_pos (", 1)
+    if planted == mono_text or not monomorphize_problems(planted)[0]:
+        failures.append("monomorphize.ml: control 'direct call' was not refused")
     if failures:
         for failure in failures:
             print(f"FAIL parser-sizeof-folds: {failure}", file=sys.stderr)
@@ -96,8 +124,9 @@ def main():
     report_pass(
         "parser-sizeof-folds",
         f"{total} SIZEOF productions in {len(grammars)} grammar(s) fold through {FOLD} or build a SizeOf expression node"
+        + f"; {mono_arms} monomorphization ASSizeof fold(s) through {INSTANTIATED}"
         + "; planted direct and dropped folds refused",
-        productions=total, grammars=len(grammars))
+        productions=total, grammars=len(grammars), monomorphize_arms=mono_arms)
     return 0
 
 

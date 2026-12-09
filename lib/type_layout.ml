@@ -210,6 +210,11 @@ let fold_parser_sizeof pos ty =
   Types.parser_sizeof_folds := (pos, ty, size) :: !Types.parser_sizeof_folds;
   size
 
+(* A generic `sizeof(T)` in a type position is folded once T is bound
+   (Monomorphize.eval_size). The symbolic size carries no source position,
+   so the record names the concrete type instead (issue #1249). *)
+let fold_instantiated_sizeof ty = fold_parser_sizeof Lexing.dummy_pos ty
+
 (* GitHub issue #203: Init_flow needs struct sizes to know which structs
    have padding, and cannot call this module itself. *)
 let () =
