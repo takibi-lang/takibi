@@ -7587,7 +7587,9 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
                  Target_info.pointer_bit_width () = 64 && affine_store_rhs rhs &&
                  !active_runtime_bounds_key <> "" ->
                  (try check_expr senv eenv tyenv fenv rhs expected with
-                  | TypeError _ ->
+                  (* GitHub issue #1582: a constant has no path to prove;
+                     its own error (#100's "does not fit") stands. *)
+                  | TypeError _ when Const_env.folded_value rhs = None ->
                       let vt = check_expr senv eenv tyenv fenv rhs TUsize in
                       let key = !active_runtime_bounds_key in
                       let stores = match StringMap.find_opt key !pending_refined_field_stores with

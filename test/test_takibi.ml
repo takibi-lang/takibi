@@ -29458,6 +29458,23 @@ fn check() {
           f.idx = 20;
         }");
 
+  (* GitHub issue #1582: at a 64-bit usize the affine-path deferral of a
+     refined field store swallowed the constant's own diagnostic. *)
+  Alcotest.test_case
+    "issue #1582: an out-of-range literal refined usize field store keeps \
+     the #100 diagnostic on aarch64 and riscv32" `Quick
+    (fun () ->
+       List.iter (fun triple ->
+         with_codegen_target triple (fun () ->
+           expect_type_error
+             "constant value 20 does not fit the refined type {0..<8}"
+             "struct Refnum1582Foo { idx: {0..<8 as usize}; }
+              fn refnum1582_field_assign() {
+                let mut f: Refnum1582Foo;
+                f.idx = 20;
+              }" ()))
+         ["aarch64-none-elf"; "riscv32-unknown-none-elf"]);
+
   Alcotest.test_case
     "issue #100: an out-of-range literal in a STRUCT LITERAL field is now \
      a compile error, including through check_expr's recursive handling \
