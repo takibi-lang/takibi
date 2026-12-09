@@ -620,7 +620,7 @@ The next return to EL0 (the next tick at the latest) takes the signal
 again and reaches the same exit, as Linux's killable wait answers -EINTR
 and the exit closes the files. A Terminate that `signal_deliver` already
 consumed (a forced SIGSEGV) is posted again with the default action and
-unblocked, as `force_sigsegv` does. Race window `1481-selected-refused`
+unblocked, as `force_sigsegv` does. Race windows `1481-selected-refused`
 and `1481-landed-refused` (after a landed park) each force one refusal and require the pending signal, the attached FD and a
 clean exit. Only a reap that loses the task's identity or FD table still
 stops at the signal-exit invariant. The ordinary plain close path reserves its own slot in the same
