@@ -45,11 +45,11 @@ BODY = '''{
     let desc: usize = (&virtio_blk_queue as usize) + offsetof(VirtioBlkQueue, desc);
     let avail: usize = (&virtio_blk_queue as usize) + offsetof(VirtioBlkQueue, avail);
     virtio_blk_regs.queue_desc_low = (desc & 0xFFFFFFFF) as u32;
-    virtio_blk_regs.queue_desc_high = (desc >> 32) as u32;
+    virtio_blk_regs.queue_desc_high = ((desc as u64) >> 32) as u32;
     virtio_blk_regs.queue_driver_low = (avail & 0xFFFFFFFF) as u32;
-    virtio_blk_regs.queue_driver_high = (avail >> 32) as u32;
+    virtio_blk_regs.queue_driver_high = ((avail as u64) >> 32) as u32;
     virtio_blk_regs.queue_device_low = (used & 0xFFFFFFFF) as u32;
-    virtio_blk_regs.queue_device_high = (used >> 32) as u32;
+    virtio_blk_regs.queue_device_high = ((used as u64) >> 32) as u32;
     virtio_blk_regs.queue_ready = 1;
     return true;
 }'''
@@ -86,11 +86,11 @@ NET_BODY = """{
     let desc: usize = (&virtio_net_queues as usize) + queue * sizeof(VirtqNetQueue) + offsetof(VirtqNetQueue, desc);
     let avail: usize = (&virtio_net_queues as usize) + queue * sizeof(VirtqNetQueue) + offsetof(VirtqNetQueue, avail);
     virtio_net_regs.queue_desc_low = (desc & 0xFFFFFFFF) as u32;
-    virtio_net_regs.queue_desc_high = (desc >> 32) as u32;
+    virtio_net_regs.queue_desc_high = ((desc as u64) >> 32) as u32;
     virtio_net_regs.queue_driver_low = (avail & 0xFFFFFFFF) as u32;
-    virtio_net_regs.queue_driver_high = (avail >> 32) as u32;
+    virtio_net_regs.queue_driver_high = ((avail as u64) >> 32) as u32;
     virtio_net_regs.queue_device_low = (used & 0xFFFFFFFF) as u32;
-    virtio_net_regs.queue_device_high = (used >> 32) as u32;
+    virtio_net_regs.queue_device_high = ((used as u64) >> 32) as u32;
     virtio_net_regs.queue_ready = 1;
     atomic_word_store(&virtio_net_used_addr[queue], used);
     return true;
