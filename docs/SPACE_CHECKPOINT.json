@@ -2,11 +2,11 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "c2ceb92a1327558e078f8c605be0b9396ea7575e6064b7879fda1fb9aee8723e",
-  "workload": "Issue #1558 over-wide usize/isize literal and shift-count rejection on 32-bit targets: make kernelbuild with origin/main's (e0a366b2f) compiler sources and with this branch's on the same kernel sources; sha256 of all 51 kernel/build .elf/.img/kernel*.bin artifacts (QEMU and RPi5).",
+  "source_sha256": "f9e65d9fa816b5ce848558e1643be0011a0123e61ab5de64b022b4cff623d161",
+  "workload": "Issue #1566 u64 shifts in arch-neutral drivers (virtio blk/net, fdt, ext2, process, log_ring_trace): make kernelbuild-images on f97b3a3c9 (#1558) and on this branch; sha256 of all 77 kernel/build .elf/.img/.bin artifacts (QEMU and RPi5), plus .text/.rodata/.data of the two kernel-debug.elf.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "All 51 artifacts are byte-identical; every new rule is vacuous at 64-bit pointer width and the builtin region text is unchanged on 64-bit targets, so text, data, BSS, reservations and fixtures are unchanged. Compiler time and memory were not measured.",
-  "next_trigger": "Remeasure when a pointer-width rule changes emitted constants or kernel sources, or when the riscv32 build lane starts building kernel images."
+  "assessment": "75 of 77 artifacts are byte-identical; the QEMU and RPi5 kernel-debug.elf differ only in DWARF line/info data (moved source lines), their .text, .rodata and .data sections are identical. usize<->u64 casts are no-ops on AArch64, so text, data, BSS, reservations and fixtures are unchanged. Compiler time and memory were not measured.",
+  "next_trigger": "Remeasure when a pointer-width rewrite changes emitted AArch64 code, or when the riscv32 build lane starts building kernel images."
 }
