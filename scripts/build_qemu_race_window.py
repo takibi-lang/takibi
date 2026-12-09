@@ -429,7 +429,7 @@ WINDOWS["1194-el0-spsr"] = {
 # running with user pages open after the eret. The probe must say so itself.
 WINDOWS["1194-no-pan"] = {
     "spin": None,
-    "check": ("arch/arm64/kernel/frame_ref.tkb",
+    "check": ("arch/arm64/kernel/arch_frame.tkb",
               "const FRAME_KERNEL_TICK_STATE: usize = 0x4003C5;",
               "const FRAME_KERNEL_TICK_STATE: usize = 0x3C5;"),
 }

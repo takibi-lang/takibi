@@ -10,15 +10,16 @@ as an exception-level word must pass.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
 from pass_line import CaseCount, report_pass
+import check_arch_system_instructions as checker
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKER = ROOT / "scripts/check_arch_system_instructions.py"
 TABLE = "lib/instr_spec.ml"
 FRAME = "kernel/arch/arm64/kernel/exception_frame.tkb"
 
@@ -52,7 +53,13 @@ ACCEPTED = [
 ]
 
 
-def run(relative: str, body: str) -> subprocess.CompletedProcess[str]:
+class Result:
+    def __init__(self, returncode: int, stdout: str):
+        self.returncode = returncode
+        self.stdout = stdout
+
+
+def run(relative: str, body: str) -> Result:
     CASES.note()
     with tempfile.TemporaryDirectory(prefix="takibi-arch-sysinsn-") as directory:
         root = Path(directory)
@@ -65,8 +72,14 @@ def run(relative: str, body: str) -> subprocess.CompletedProcess[str]:
         planted = root / relative
         planted.parent.mkdir(parents=True, exist_ok=True)
         planted.write_text(body, encoding="ascii")
-        return subprocess.run(["python3", str(CHECKER), str(root)], text=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            try:
+                code = checker.check(root)
+            except SystemExit as stop:
+                print(stop.code)
+                code = 1
+        return Result(code, output.getvalue())
 
 
 def main() -> int:

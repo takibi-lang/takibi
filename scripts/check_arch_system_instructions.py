@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 from pass_line import report_pass
-from source_scan import code_skeleton
+from source_scan import code_skeleton, per_file
 
 CHECKOUT = Path(__file__).resolve().parent.parent
 TABLE = Path("lib/instr_spec.ml")
@@ -90,24 +90,31 @@ def register_pattern(stems: set[str]) -> re.Pattern[str]:
     return re.compile(rf"(?:^|_)(?:{alternatives})_el[0-3][ht]?(?:_|$)", re.IGNORECASE)
 
 
-def violations(relative: str, text: str, rows: set[str],
-               registers: re.Pattern[str]) -> list[str]:
+@per_file
+def violations(relative: str, text: str, rows: frozenset[str],
+               registers: re.Pattern[str]) -> tuple[str, ...]:
     code = code_skeleton(text)
     found = []
     for match in IDENTIFIER.finditer(code):
         name = match.group()
-        line = code.count("\n", 0, match.start()) + 1
         if name in rows:
-            found.append(f"{relative}:{line}: AArch64 system instruction {name}")
-        elif EL_SUFFIX.search(name) or registers.search(name):
-            found.append(f"{relative}:{line}: EL register name {name}")
-    return found
+            kind = "AArch64 system instruction"
+        elif "_el" in name.lower() and (EL_SUFFIX.search(name) or registers.search(name)):
+            kind = "EL register name"
+        else:
+            continue
+        line = code.count("\n", 0, match.start()) + 1
+        found.append(f"{relative}:{line}: {kind} {name}")
+    return tuple(found)
 
 
 def main() -> int:
-    root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else CHECKOUT
+    return check(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else CHECKOUT)
+
+
+def check(root: Path) -> int:
     table_text = (root / TABLE).read_text(encoding="ascii")
-    rows = aarch64_rows(table_text)
+    rows = frozenset(aarch64_rows(table_text))
     registers = register_pattern(
         register_stems(table_text, (root / FRAME).read_text(encoding="ascii")))
     files = sorted((root / "kernel").rglob("*.tkb"))

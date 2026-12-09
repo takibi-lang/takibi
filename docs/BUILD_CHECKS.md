@@ -104,6 +104,8 @@ suffix is description; dispatch reads only the prefix.
 | `check_ddb_signal_names.py` | DDB's process view names every signal kill(2) accepts, spelled from the ABI constant, and subtracts the named bits from its hex remainder; both QEMU runner gates accept the rendered sets |
 | `check_ddb_wait_reason_names.py` | DDB's wait view names every process state and wait reason the kernel encodes for the debugger snapshot, spelled from the enum case |
 | `check_ddb_wait_reason_names_controls.py` | Controls for the DDB wait-vocabulary check |
+| `check_arch_system_instructions.py` | No AArch64 instruction builtin or EL register name outside kernel/arch and kernel/platform (#1551) |
+| `check_arch_system_instructions_controls.py` | Planted refusals and legal placements for check_arch_system_instructions.py |
 | `check_direct_mmio_literals.py` | MMIO pointers derive from validated resource bases |
 | `check_direct_mmio_literals_controls.py` | Positive and negative controls for check_direct_mmio_literals.py |
 | `check_documented_counts.py` | a count transcribed into documentation still matches the tree it counts |
