@@ -1421,3 +1421,10 @@ only the facts sidecar. All 51 kernel/build ELF, image and binary
 artifacts stay byte-identical to the #1564 branch compiler's
 (`70c264240`). The layout faults change lowering only under the internal
 fault flag.
+
+Moving AArch64 system instructions behind the arch API (#1551) leaves both
+production kernels' text, data, BSS and usable_ram_start unchanged against
+`e0a366b2f` (`scripts/space_delta.py`: QEMU text 947724, RPi5 text 4341220;
+no data, BSS or read-only symbol changed size). The disassembly differs in
+two renamed symbols and one instruction: `tcp_pin_cost_clock` now inlines
+`mrs CNTPCT_EL0` where it called `read_cntpct`.
