@@ -155,26 +155,32 @@ def controls():
 def tools():
     home = os.environ.get("TAKIBI_HARDWARE_HOME",
                           os.path.expanduser("~/.takibi-hardware"))
-    missing = []
+    missing, found = [], []
     for exe in ("qemu-system-riscv32", "llc-19", "ld.lld-19"):
         if shutil.which(exe) is None:
             missing.append(exe)
+        else:
+            found.append(exe)
     if shutil.which("llc-19"):
         out = subprocess.run(["llc-19", "--version"], capture_output=True,
                              text=True).stdout
         if not re.search(r"^\s*riscv32\s", out, re.M):
             missing.append("llc-19 riscv32 target")
+        else:
+            found.append("llc-19 riscv32")
     gcc = glob.glob(os.path.join(home, "toolchain", "riscv-gcc-*", "bin",
                                  "riscv-none-elf-gcc"))
     if not gcc:
         missing.append("%s/toolchain/riscv-gcc-*/bin/riscv-none-elf-gcc "
                        "(make hardware-linux-sim installs it)" % home)
+    else:
+        found.append(gcc[0])
     if missing:
         for m in missing:
             print("ERROR riscv32-tools: missing %s" % m, file=sys.stderr)
         return 1
     report_pass("riscv32-tools", "qemu-system-riscv32, llc-19 riscv32, "
-                "ld.lld-19 and %s present" % gcc[0], tools=4)
+                "ld.lld-19 and %s present" % gcc[0], tools=len(found))
     return 0
 
 
