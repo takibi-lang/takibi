@@ -35,13 +35,12 @@ whether a row has gone quiet or has merely stopped being looked for.
 | `the payload never asked for its input` | 1 of 9 cicheck runs after the alloc-rollback split | #607 | 2026-10-04 |
 | `workload: peer read 98304 pattern bytes` | line MISSING from peer_filesystem.actual: 2 of 7 local cicheck runs; 0 of 47 standalone. The uart-wake lane reports the same stall as `the peer console writer never delivered its last record`: 1 of 1 cicheck, 0 of 4 standalone, 0 of 30 peer-suites run six at a time | #604 | 2026-09-29 |
 | `retired different work in their cold and warm passes` | 1 of 4 local RPi5 runs on 2026-09-29, every warm pass on CPU 2; 1 of 3 on 2026-09-30 in land.sh (4 of 8 rounds disturbed); 1 land.sh on d54eda1e (4 of 8); 1 land.sh on d7e56b6d (4 of 8); 1 land.sh on 6b0bc047 (4 of 8); 1 land.sh on 0cabdb42 (4 of 8, every cold pass on CPU 3, about +19300 instructions), 0 of 1 rerun on the same head | #649 | 2026-10-12 |
-| `ARP while HTTPd is listening` | 1 of 30 standalone samples; again in a local allcheck on 8f289250, beside the settings_wake failure below | #605 | 2026-09-30 |
+| `ARP while HTTPd is listening` | 1 of 30 standalone samples; again in a local allcheck on 8f289250, beside a settings_wake failure (#667) | #605 | 2026-09-30 |
 | `the scripted BREAK never fired` | 1 CI run since e824b030 (run 36207501077); 1 land allcheck on aa2b7dd2 with CPU 1 in virtio-blk completion wait; 0 of 10 earlier local runs | #603 | 2026-10-04 |
 | `fd refcount contention: failed` | 1 local allcheck aggregate on cf83193d, in race-window 609's armed run (host load 18), secondary one cycle ahead of its limit; 0 of 3 standalone | #670 | 2026-10-01 |
 | `BREAK inspection did not resume boot` | 2 local allcheck aggregates (16fecc62, becb8ea6), each after `ddb: continuing` and further guest output; 0 of 3 standalone | #676 | 2026-12-02 |
 | `network init contention: failed` | 1 of 2 local allcheck aggregates on 563cb5f0, in `pool_contention`, with no counts line; 0 of 3 standalone | #654 | 2026-09-30 |
 | `the shell did not answer an empty line before the phase` | 1 of 2 local allcheck aggregates on 563cb5f0, in race-window 633's churn; 0 of 3 standalone; again on 655f9c49, the console lock's first stage; 2 of 4 land.sh aggregates on 2026-10-02, 0 of 3 standalone each time; 1 land.sh aggregate on 65848844; recorded again in race-window 633 armed on bd067a38 under the QEMU timing policy | #655 | 2026-10-05 |
-| `workload: settings wake FAILED: the reader is still asleep` | 1 local allcheck on 8f289250; 0 of 11 earlier loaded armed-suite runs; later peer-settings stalls on 7cbb4398 (debug) and e81c8458 (main) were recorded under load before the UART fallback repair | #667 | 2026-11-08 |
 | `peer exit boundary was not reached within` | 1 land.sh allcheck on a1c020f8 (4085 ticks, QUIET: every vCPU ticked); 0 of 2 standalone on the same stack; 0 of 1 on origin/main 98c997a9 beside 16 host CPU burners | #1544 | 2026-12-06 |
 | `init-managed HTTPd integration failed` | 1 land.sh allcheck on 12e3af19 (kernel/qemu-debug; peer killed at the 270 s ceiling during the 31 s HTTPd idle after a 150 s listener wait, guest progressing); unmeasured standalone | #1554 | 2026-12-09 |
 
@@ -70,6 +69,16 @@ half worth remembering: the fix was to stop calling it a defect, not to add
 a lock. Two rounds of locking were tried first and neither helped -- the
 freeing side takes the POOL lock and the walk holds the RUN lock, so they
 never excluded each other.
+
+**The settings_wake row was removed on 2026-12-09.**
+`workload: settings wake FAILED: the reader is still asleep` (#667) is
+retired. The generic UART RX dropped wake it most resembled was fixed in
+e4501285 (#1470), and the remaining explanation was starvation under host
+load. origin/main's settings path matches the TerminalSettingsWake model,
+and every 200-tick capture came from the reverted control
+(qemu-race-635-reverted), not from main. The model and the stage diagnostic
+483179e96 (published in f79e87ef) remain the guard: a new capture reopens
+#667 with those diagnostics attached.
 
 **A second row was removed on 2026-09-20.**
 `process image: target root FELL BACK TO 0 uses=` reported
