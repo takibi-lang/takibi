@@ -80,6 +80,14 @@ and every 200-tick capture came from the reverted control
 483179e96 (published in f79e87ef) remain the guard: a new capture reopens
 #667 with those diagnostics attached.
 
+The FAILED line still appears in every allcheck log, and neither occurrence
+is the stall. `scripts/check_kernel_ddb_postmortem_controls.py` feeds
+`scripts/run_kernel_uart_driver.py` a synthetic copy, which prints four
+`[kernel/uart] fixture failed; asking for a serial BREAK: workload: settings
+wake FAILED` lines; and the 635-reverted control prints the real line as the
+expected signature its PASS requires. Only a capture whose MANIFEST names a
+lane other than `qemu-race-635-reverted` reopens #667.
+
 **A second row was removed on 2026-09-20.**
 `process image: target root FELL BACK TO 0 uses=` reported
 `process_image_root_index` answering root 0 for a target that was not a valid
