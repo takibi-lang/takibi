@@ -45,7 +45,9 @@ LINE = re.compile(r"^(\d+)\s+(?:<\.\.\. )?(\w+)\((.*)\)\s+=\s+(-?\d+|\?)")
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 
-def load(path=INVENTORY):
+def load(path=None):
+    # TAKIBI_LANE_INPUTS points the controls at a scratch inventory.
+    path = path or os.environ.get("TAKIBI_LANE_INPUTS") or INVENTORY
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
@@ -222,8 +224,9 @@ def tool_fingerprint(inv, name):
     return f"{name}:{out.returncode}:{out.stdout}{out.stderr}"
 
 
-def key(lane, repo=REPO):
-    inv = load(repo / "scripts" / "lane_inputs.json")
+def key(lane, repo=REPO, inv=None):
+    if inv is None:
+        inv = load(None if repo == REPO else repo / "scripts" / "lane_inputs.json")
     digest = hashlib.sha256()
     digest.update(f"lane {lane}\n".encode())
     for rel in declared_files(inv, lane, repo):

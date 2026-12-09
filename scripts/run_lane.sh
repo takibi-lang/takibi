@@ -28,6 +28,19 @@ fi
 lane="$1"
 shift
 
+# GitHub issue #1555: under a land, an allowlisted QEMU lane whose declared
+# inputs hash to the key of its last green run reuses that verdict. The
+# reuse is printed with key and source commit and listed by land.sh; a
+# board lane is never eligible. Without the land's variables nothing changes.
+cache_on=0
+if [ -n "${TAKIBI_LANE_CACHE_TESTED:-}" ] && [ -n "${TAKIBI_LANE_CACHE_DIR:-}" ]; then
+    cache_on=1
+    if python3 "$(dirname "$0")/lane_cache.py" begin "$lane"; then
+        echo "PASS $lane: verdict reused (lane-cache), not run"
+        exit 0
+    fi
+fi
+
 timing="$(dirname "$0")/lane_timing.sh"
 # GitHub issue #1198: the receipt carries the CPU the lane's processes used,
 # the figure the lane budget sums (scripts/lane_cpu.sh).
@@ -62,6 +75,7 @@ bash "$timing" record "$lane" "$started" "$status" \
     "$(lane_cpu_seconds "$cpu_before" "$cpu_after")"
 
 if [ "$status" -eq 0 ]; then
+    [ "$cache_on" -eq 1 ] && python3 "$(dirname "$0")/lane_cache.py" ran "$lane"
     echo "PASS $lane: every step passed"
 else
     echo "FAIL $lane: a step above failed (exit $status)" >&2

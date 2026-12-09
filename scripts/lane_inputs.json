@@ -1,6 +1,7 @@
 {
  "version": 1,
  "comment": "GitHub issue #1555 stage 1: the inputs each allcheck lane reads. scripts/lane_inputs.py documents the fields. Only lanes listed here have an inventory; stage 1 covers a sample.",
+ "require_witness": true,
  "cacheable": [
   "kernelcheck-dma-qemu"
  ],

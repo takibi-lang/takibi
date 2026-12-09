@@ -20,6 +20,9 @@ os.environ.pop('TAKIBI_LAND_ALLCHECK', None)
 os.environ.pop('TAKIBI_LANE_TIMING_DIR', None)
 os.environ.pop('TAKIBI_AWAIT_TIMING_LANE', None)
 os.environ.pop('TAKIBI_RESOURCE_LEASE_HELD', None)
+os.environ.pop('TAKIBI_LANE_CACHE_TESTED', None)
+os.environ.pop('TAKIBI_LANE_CACHE_DIR', None)
+os.environ.pop('TAKIBI_LAND_FULL', None)
 
 CASES = CaseCount()
 

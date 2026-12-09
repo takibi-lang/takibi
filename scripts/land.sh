@@ -97,6 +97,14 @@ log_dir=".git/takibi-land"
 mkdir -p "$log_dir"
 log="$log_dir/allcheck-$tested.log"
 
+# GitHub issue #1555: a weekly full land re-runs every reused lane, the
+# backstop for an inventory that missed an input.
+last_full=$(cat "$log_dir/last-full-land" 2>/dev/null || echo 0)
+case "$last_full" in ''|*[!0-9]*) last_full=0 ;; esac
+if [ "${TAKIBI_LAND_FULL:-}" != 1 ] && [ $(( $(date +%s) - last_full )) -ge $(( 7 * 86400 )) ]; then
+    echo "land: NOTICE a full land is due (none in 7 days): run TAKIBI_LAND_FULL=1 scripts/land.sh"
+fi
+
 # `make clean` below removes _build, and with it every failing lane's archived
 # capture (scripts/archive_kernel_failure.sh writes them there). An
 # intermittent failure's raw transcript is exactly what a diagnosis needs, and
@@ -215,12 +223,30 @@ else
         echo "land: FAIL taking the land lock on $tested" >&2
         exit 1
     fi
+    # GitHub issue #1555: allowlisted QEMU lanes whose declared inputs are
+    # unchanged reuse their last green verdict (scripts/lane_cache.py);
+    # TAKIBI_LAND_FULL=1 runs every lane. Board lanes always run.
+    cache_dir="$log_dir/lane-cache-run"
+    rm -rf "$cache_dir"
+    mkdir -p "$cache_dir"
+    : > "$cache_dir/reused"
+    export TAKIBI_LANE_CACHE_TESTED="$tested" TAKIBI_LANE_CACHE_DIR="$PWD/$cache_dir"
+    if [ "${TAKIBI_LAND_FULL:-}" = 1 ]; then
+        echo "land: TAKIBI_LAND_FULL=1: every lane runs, no verdict is reused" | tee -a "$log"
+    fi
     make allcheck 2>&1 | tee -a "$log"
     status=${PIPESTATUS[0]}
+    reused_lanes=$(python3 scripts/lane_cache.py report | tr '\n' ' ')
+    echo "land: lanes reused, not run: ${reused_lanes:-none}" | tee -a "$log"
     if [ "$status" -ne 0 ]; then
         echo "land: FAIL allcheck on $tested; log: $log" >&2
         keep_failed_captures
         exit 1
+    fi
+    # Only a green allcheck records, and only the lanes it ran.
+    python3 scripts/lane_cache.py commit | tee -a "$log"
+    if [ "${TAKIBI_LAND_FULL:-}" = 1 ]; then
+        date +%s > "$log_dir/last-full-land"
     fi
     # GitHub issue #1123: the lane-budget precheck measures only a green
     # allcheck's receipts. A red run's (a hung lane, and lanes queued behind

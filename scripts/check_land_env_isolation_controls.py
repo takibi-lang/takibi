@@ -12,11 +12,16 @@ from pass_line import CaseCount, report_pass
 CASES = CaseCount()
 
 GOOD_SH = ('#!/bin/bash\nunset TAKIBI_LANE_TIMING_DIR TAKIBI_LAND_ALLCHECK\n'
-           'unset TAKIBI_AWAIT_TIMING_LANE TAKIBI_RESOURCE_LEASE_HELD\nbash scripts/run_lane.sh x true\n')
+           'unset TAKIBI_AWAIT_TIMING_LANE TAKIBI_RESOURCE_LEASE_HELD\n'
+           'unset TAKIBI_LANE_CACHE_TESTED TAKIBI_LANE_CACHE_DIR TAKIBI_LAND_FULL\n'
+           'bash scripts/run_lane.sh x true\n')
 GOOD_PY = ("import os\nos.environ.pop('TAKIBI_LAND_ALLCHECK', None)\n"
            "os.environ.pop(\"TAKIBI_LANE_TIMING_DIR\", None)\n"
            "os.environ.pop('TAKIBI_AWAIT_TIMING_LANE', None)\n"
-           "os.environ.pop('TAKIBI_RESOURCE_LEASE_HELD', None)\n# scripts/land.sh\n")
+           "os.environ.pop('TAKIBI_RESOURCE_LEASE_HELD', None)\n"
+           "os.environ.pop('TAKIBI_LANE_CACHE_TESTED', None)\n"
+           "os.environ.pop('TAKIBI_LANE_CACHE_DIR', None)\n"
+           "os.environ.pop('TAKIBI_LAND_FULL', None)\n# scripts/land.sh\n")
 BAD = {
     # The #1145 shape: TAKIBI_LAND_ALLCHECK inherited.
     'slowcheck_inherits_land.sh': '#!/bin/bash\nunset TAKIBI_LANE_TIMING_DIR\nbash scripts/resource_lease.sh\n',

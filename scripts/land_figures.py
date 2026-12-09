@@ -20,6 +20,7 @@ Controls: scripts/check_land_figures_controls.py.
 """
 
 import json
+import os
 import pathlib
 import re
 import statistics
@@ -123,6 +124,11 @@ def collect(commit, log_text, uart_text, timing_dir, build_root):
     row.update(pool_figures(uart_text))
     row.update(log_figures(log_text))
     row["lane_seconds_total"] = lane_seconds(timing_dir)
+    # GitHub issue #1555: the lanes this land reused instead of running.
+    cache_dir = os.environ.get("TAKIBI_LANE_CACHE_DIR")
+    reused = pathlib.Path(cache_dir) / "reused" if cache_dir else None
+    row["reused_lanes"] = sorted(line.split()[0] for line in reused.read_text().splitlines()
+                                 if line.strip()) if reused and reused.exists() else None
     for target in ("qemu", "rpi5"):
         text, bss = elf_sizes(pathlib.Path(build_root) / target / "kernel.elf")
         row[f"text_{target}"] = text

@@ -1,27 +1,36 @@
 #!/usr/bin/env python3
 """Reuse a green allcheck lane verdict when every declared input is unchanged.
 
-GitHub issue #1555, stage 2 (maintainer decisions D4, 2026-12-09):
+GitHub issue #1555 (maintainer decisions D4, 2026-12-09):
 
   - Only lanes on the explicit allowlist "cacheable" in
     scripts/lane_inputs.json may reuse a verdict, and only QEMU lanes may be
     on it. kernelcheck-rpi5 and any board lane run on every land: the board
     and its firmware are inputs no hash covers.
-  - A lane must also carry a "witness" (a traced green run checked against
-    its inventory); an allowlisted lane without one is refused, because its
-    key would cover only the shared inputs.
+  - When the inventory sets "require_witness", a lane must also carry a
+    "witness" (a traced green run checked against its inventory). Without
+    it, a hand-kept inventory is enough and the weekly full land is the
+    backstop (D4 point 2, decided after the strace probe).
   - Verdicts live in this clone only, under .git/takibi-land/verdicts/, one
-    file per lane (the newest green), written by the land after a green
-    allcheck. A verdict is reused only on an exact key match and only when
-    its recorded source commit is an ancestor of the tested commit, so a
-    hand-written verdict naming a commit that never passed the land is
-    refused.
+    file per lane (the newest green). A verdict is reused only on an exact
+    key match and only when its recorded source commit is an ancestor of the
+    tested commit, so a hand-written verdict naming a commit that never
+    passed a land is refused.
   - TAKIBI_LAND_FULL=1 refuses every reuse (the forced full run).
+  - Only a green allcheck records, and only the lanes it actually ran.
+
+scripts/run_lane.sh calls `begin` when scripts/land.sh exported
+TAKIBI_LANE_CACHE_TESTED and TAKIBI_LANE_CACHE_DIR; land.sh calls `commit`
+after a green allcheck and `report` for its log.
 
 Commands:
-  lookup LANE KEY TESTED   exit 0 and print the reuse line when the verdict
-                           may be reused; exit 1 (with the reason) otherwise.
-  record LANE KEY COMMIT   store COMMIT's green verdict for LANE.
+  begin LANE              exit 0 after printing the reuse line and noting the
+                          lane in DIR/reused; exit 1 when the lane must run
+                          (an eligible lane's key goes to DIR/pending-LANE).
+  ran LANE                the lane passed: move its pending key to DIR/ran.
+  commit                  record every DIR/ran lane's verdict for TESTED.
+  report                  print the lanes reused in this run, one per line.
+  lookup LANE KEY TESTED  the bare reuse decision, for diagnosis.
 """
 
 import json
@@ -31,7 +40,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lane_inputs  # noqa: E402
+
+REPO = lane_inputs.REPO
 HARDWARE = re.compile(r"rpi5|fpga|hwcheck|board", re.IGNORECASE)
 
 
@@ -39,7 +51,9 @@ def _git(repo, *args):
     return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
 
 
-def verdict_dir(repo=REPO):
+def verdict_dir(repo=REPO, env=os.environ):
+    if env.get("TAKIBI_LANE_CACHE_VERDICTS"):
+        return Path(env["TAKIBI_LANE_CACHE_VERDICTS"])
     common = _git(repo, "rev-parse", "--git-common-dir").stdout.strip()
     return (repo / common).resolve() / "takibi-land" / "verdicts"
 
@@ -51,7 +65,9 @@ def eligible(inv, lane):
     if lane not in inv.get("cacheable", []):
         return "not on the cacheable allowlist"
     entry = inv.get("lanes", {}).get(lane)
-    if not entry or not entry.get("witness"):
+    if not entry:
+        return "no inventory"
+    if inv.get("require_witness", True) and not entry.get("witness"):
         return "no traced witness for its inventory"
     return None
 
@@ -62,7 +78,7 @@ def lookup(inv, lane, key, tested, repo=REPO, env=os.environ):
     reason = eligible(inv, lane)
     if reason:
         return False, reason
-    path = verdict_dir(repo) / f"{lane}.json"
+    path = verdict_dir(repo, env) / f"{lane}.json"
     try:
         verdict = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -78,10 +94,10 @@ def lookup(inv, lane, key, tested, repo=REPO, env=os.environ):
     return True, f"lane-cache: reuse {lane} key={key} from {commit}"
 
 
-def record(inv, lane, key, commit, repo=REPO):
+def record(inv, lane, key, commit, repo=REPO, env=os.environ):
     if eligible(inv, lane):
         return False
-    directory = verdict_dir(repo)
+    directory = verdict_dir(repo, env)
     directory.mkdir(parents=True, exist_ok=True)
     tmp = directory / f".{lane}.{os.getpid()}.tmp"
     tmp.write_text(json.dumps({"lane": lane, "key": key, "commit": commit,
@@ -90,14 +106,72 @@ def record(inv, lane, key, commit, repo=REPO):
     return True
 
 
-def main(argv):
-    inv = json.loads((REPO / "scripts" / "lane_inputs.json").read_text(encoding="utf-8"))
+def _append(path, line):
+    with open(path, "a", encoding="ascii") as out:
+        out.write(line + "\n")
+
+
+def begin(inv, lane, run_dir, tested, env=os.environ):
+    if eligible(inv, lane):
+        return False
+    key = lane_inputs.key(lane, inv=inv)
+    ok, line = lookup(inv, lane, key, tested, env=env)
+    if ok:
+        print(line, flush=True)
+        _append(run_dir / "reused", f"{lane} {key}")
+        return True
+    print(f"lane-cache: run {lane}: {line}", flush=True)
+    (run_dir / f"pending-{lane}").write_text(key + "\n", encoding="ascii")
+    return False
+
+
+def ran(lane, run_dir):
+    pending = run_dir / f"pending-{lane}"
+    if pending.exists():
+        _append(run_dir / "ran", f"{lane} {pending.read_text().strip()}")
+        pending.unlink()
+
+
+def commit(inv, run_dir, tested, env=os.environ):
+    count = 0
+    path = run_dir / "ran"
+    if path.exists():
+        for line in path.read_text().splitlines():
+            lane, key = line.split()
+            if record(inv, lane, key, tested, env=env):
+                count += 1
+    print(f"lane-cache: recorded {count} green verdict(s) for {tested}")
+
+
+def reused(run_dir):
+    path = run_dir / "reused"
+    return [line.split()[0] for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def main(argv, env=os.environ):
+    inv = lane_inputs.load()
+    run_dir = Path(env.get("TAKIBI_LANE_CACHE_DIR", "."))
+    tested = env.get("TAKIBI_LANE_CACHE_TESTED", "")
+    if len(argv) == 2 and argv[0] == "begin":
+        try:
+            return 0 if begin(inv, argv[1], run_dir, tested, env) else 1
+        except Exception as error:  # Any doubt runs the lane.
+            print(f"lane-cache: run {argv[1]}: {error}", flush=True)
+            return 1
+    if len(argv) == 2 and argv[0] == "ran":
+        ran(argv[1], run_dir)
+        return 0
+    if argv == ["commit"]:
+        commit(inv, run_dir, tested, env)
+        return 0
+    if argv == ["report"]:
+        for lane in reused(run_dir):
+            print(lane)
+        return 0
     if len(argv) == 4 and argv[0] == "lookup":
-        ok, line = lookup(inv, argv[1], argv[2], argv[3])
+        ok, line = lookup(inv, argv[1], argv[2], argv[3], env=env)
         print(line if ok else f"lane-cache: run {argv[1]}: {line}")
         return 0 if ok else 1
-    if len(argv) == 4 and argv[0] == "record":
-        return 0 if record(inv, *argv[1:]) else 1
     print(__doc__, file=sys.stderr)
     return 2
 

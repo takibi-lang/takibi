@@ -26,7 +26,10 @@ import re
 ROOT = Path(__file__).resolve().parent.parent
 MACHINERY = re.compile(r'\b(?:resource_lease|vcpu_lease|run_lane|lane_timing|land)\.sh\b')
 VARIABLES = ('TAKIBI_LAND_ALLCHECK', 'TAKIBI_LANE_TIMING_DIR',
-             'TAKIBI_AWAIT_TIMING_LANE', 'TAKIBI_RESOURCE_LEASE_HELD')
+             'TAKIBI_AWAIT_TIMING_LANE', 'TAKIBI_RESOURCE_LEASE_HELD',
+             # GitHub issue #1555: a leaked cache variable would make a
+             # control's run_lane.sh consult the land's real verdicts.
+             'TAKIBI_LANE_CACHE_TESTED', 'TAKIBI_LANE_CACHE_DIR', 'TAKIBI_LAND_FULL')
 
 # Members that name a machinery script only as text they scan, never run.
 EXEMPT = {

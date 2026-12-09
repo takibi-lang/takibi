@@ -9,6 +9,7 @@ set -euo pipefail
 unset TAKIBI_LANE_TIMING_DIR TAKIBI_AWAIT_TIMING_LANE
 # GitHub issue #1145: run inside a land, the outer land.sh exports this, and
 # every simulated worker below would skip the land wait (land 905dab71 red).
+unset TAKIBI_LANE_CACHE_TESTED TAKIBI_LANE_CACHE_DIR TAKIBI_LAND_FULL
 unset TAKIBI_LAND_ALLCHECK
 unset TAKIBI_RESOURCE_LEASE_HELD
 
