@@ -4374,7 +4374,12 @@ configured target (RISC-V, x86) rather than silently lowering to a racy
 `wfi` (#1557). `dma_prepare_tx` / `dma_prepare_rx` / `dma_finish_rx` are
 likewise rejected at type check on a target with no DMA cache-maintenance
 contract, which includes RISC-V; so are a device protocol's generated
-cache steps and a `dma_fixed` record's allocation.
+cache steps and a `dma_fixed` record's allocation. The same rule covers
+`exception_entry` / `exception_restore` declarations (AArch64 only), the
+publication record operations `publish_begin` / `publish_commit` /
+`publish_abandon` / `publish_copy` (AArch64 and x86-64), and
+`io_readv` / `io_writev` (AArch64 or native Linux/AMD64): on any other
+configured target they are a type error, not a codegen failure (#1578).
 
 **AArch64 system-register and barrier builtins**, also with no
 `extern fn` needed, each lowering to the one instruction it names with
