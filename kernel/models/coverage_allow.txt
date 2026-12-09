@@ -47,3 +47,22 @@ TcpAccept busy LoseToP: NETLOSS = FALSE by design; fixed takes it
 ConsoleTx flowbothdisabled FlowTake: both configured controls are disabled; the ordinary queue, auxiliary work and request/coalescing actions remain reachable
 ConsoleTx flowbothdisabled FlowClearHint: no control can be taken when both configured bytes are disabled; non-disabled variants cover interrupted retirement
 ConsoleTx flowbothdisabled FlowStore: disabled controls never emit a physical byte; non-disabled variants cover the FIFO store
+
+# GitHub issue #638 R2: only the PARK_CAN_FAIL variants (fallback,
+# flagfallback) model a park that finds no ordinary stack.
+TaskMutexAdaptive fixed ParkFails: only variants fallback and flagfallback let the park fail
+TaskMutexAdaptive fixed FallbackExit: no fallback spin without a failed park
+TaskMutexAdaptive fixed PreemptWaiter: only the fallback spin is modelled as preemptible
+TaskMutexAdaptive fixed2 ParkFails: only variants fallback and flagfallback let the park fail
+TaskMutexAdaptive fixed2 FallbackExit: no fallback spin without a failed park
+TaskMutexAdaptive fixed2 PreemptWaiter: only the fallback spin is modelled as preemptible
+TaskMutexAdaptive flag ParkFails: only variants fallback and flagfallback let the park fail
+TaskMutexAdaptive flag FallbackExit: no fallback spin without a failed park
+TaskMutexAdaptive flag PreemptWaiter: only the fallback spin is modelled as preemptible
+TaskMutexAdaptive flag2 ParkFails: only variants fallback and flagfallback let the park fail
+TaskMutexAdaptive flag2 FallbackExit: no fallback spin without a failed park
+TaskMutexAdaptive flag2 PreemptWaiter: only the fallback spin is modelled as preemptible
+TaskMutexAdaptive fixed Next: the fallback-spin stutter disjunct needs a failed park
+TaskMutexAdaptive fixed2 Next: the fallback-spin stutter disjunct needs a failed park
+TaskMutexAdaptive flag Next: the fallback-spin stutter disjunct needs a failed park
+TaskMutexAdaptive flag2 Next: the fallback-spin stutter disjunct needs a failed park

@@ -1675,6 +1675,15 @@ word is free whatever the owner's state, never progresses on one CPU
 which the adaptive acquire generalises; slice 3 renames them to the
 generic entry points as they land. Multiple waiters, wake ordering and
 signals are left to TcpMutexWakeRepeat.tla and Ext2KeyedWait.tla.
+Two modes stand for the open choices after D22. `flag`/`flag2` keep the
+wake hint as a WAITERS bit in the lock word: registration sets it by a
+compare-and-swap on the held word, and release swaps in the free word and
+claims the bit it returns. Their controls `flagnobit` and `flagstore`
+(release by a plain store, dropping the bit) lose the wakeup
+(`NoLostWakeup`). `fallback`/`flagfallback` let the park find no ordinary
+stack; the waiter drops its registration and spins, preemptibly, until the
+word is free, and still progresses under the strong fairness the spec
+states for the owner's dispatch and the fallback spin's exit.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
@@ -1684,6 +1693,7 @@ signals are left to TcpMutexWakeRepeat.tla and Ext2KeyedWait.tla.
 | `Register` | `kernel_process_ext2_keyed_wait_prepare`, `tcp_connection_take_parked` | exact registration, then the hint release store, before the retry | other keys -- irrelevant to `NoLostWakeup`: one lock is modelled | `5345d4afc5a1` |
 | `Park` | `kernel_process_ext2_ordinary_park`, `kernel_process_block_would_miss` | the registration recheck and Blocked publication are one step | register save and return -- irrelevant to `NoLostWakeup`: the modelled state is the published Blocked state | `846e31c281f1` |
 | `Unlock`, `CheckHint` | `tcp_connection_unlock`, `kernel_process_ext2_keyed_wake` | the free word is stored before the hint is claimed; a claim wakes the registered waiter | the compare-exchange instruction -- irrelevant to `NoLostWakeup`: the claim is one atomic transition | `4cd94e207b0a` |
+| `ParkFails`, `FallbackExit`, `PreemptWaiter` | `kernel_process_task_mutex_park`, `task_mutex_acquire` | a park that finds no ordinary stack drops the registration; the waiter then spins, preemptibly, until the word is free | why the stack is missing -- irrelevant to `NoLostWakeup`: a spinning waiter is not Blocked | `f480c8661337` |
 
 ## Ext2ReaderAdmission.tla -- fatal interruption during guarded reader admission
 

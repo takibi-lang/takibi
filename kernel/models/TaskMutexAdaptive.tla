@@ -11,7 +11,19 @@
    outstanding release check to wake it) and WaiterProgresses (under weak
    fairness the waiter acquires the lock). Controls: nohint drops the
    hint publication (a lost wakeup), blindspin spins until the word is free
-   whatever the owner's state (no progress on one CPU). *)
+   whatever the owner's state (no progress on one CPU).
+
+   Pending maintainer choices E1 and E2 (after D22) are modelled as modes so
+   the model is ready for either answer. FLAG_WORD is E1 (a): the wake hint
+   is a WAITERS bit in the lock word itself. Registration sets it with a
+   compare-and-swap on the still-held word, and the release is one swap of
+   the free word that returns the old bit, so the claim is part of the
+   unlock. Controls: flagnobit never sets the bit, and flagstore releases
+   with a plain store that drops the bit before anyone reads it. Both lose
+   the wakeup. PARK_CAN_FAIL is E2 (a): a park that finds no ordinary stack
+   drops its registration and falls back to a spin until the word is free.
+   That spin keeps the preempt count at zero, so the waiter can be preempted
+   and the owner runs again. *)
 EXTENDS Integers
 
 CONSTANTS
@@ -20,7 +32,13 @@ CONSTANTS
     \* @type: Bool;
     PUBLISH_HINT,
     \* @type: Bool;
-    SPIN_BLIND
+    SPIN_BLIND,
+    \* @type: Bool;
+    FLAG_WORD,
+    \* @type: Bool;
+    PLAIN_RELEASE,
+    \* @type: Bool;
+    PARK_CAN_FAIL
 
 Tasks == {"o", "w"}
 Cpus == 1..NCPU
@@ -41,9 +59,11 @@ VARIABLES
     \* @type: Bool;
     hint,
     \* @type: Bool;
-    preempted
+    preempted,
+    \* @type: Bool;
+    claimed
 
-vars == <<owner, st, cpuOf, wph, oph, named, hint, preempted>>
+vars == <<owner, st, cpuOf, wph, oph, named, hint, preempted, claimed>>
 
 FreeCpu(c) == \A t \in Tasks: cpuOf[t] # c
 OwnerRunning == owner # "none" /\ st[owner] = "run"
@@ -58,6 +78,7 @@ Init ==
     /\ named = FALSE
     /\ hint = FALSE
     /\ preempted = FALSE
+    /\ claimed = FALSE
 
 \* The scheduler places a Ready task on a free CPU.
 Dispatch(t) ==
@@ -66,7 +87,7 @@ Dispatch(t) ==
         /\ FreeCpu(c)
         /\ cpuOf' = [cpuOf EXCEPT ![t] = c]
     /\ st' = [st EXCEPT ![t] = "run"]
-    /\ UNCHANGED <<owner, wph, oph, named, hint, preempted>>
+    /\ UNCHANGED <<owner, wph, oph, named, hint, preempted, claimed>>
 
 \* The holder is preempted once while it still holds the lock.
 PreemptOwner ==
@@ -76,7 +97,7 @@ PreemptOwner ==
     /\ st' = [st EXCEPT !["o"] = "ready"]
     /\ cpuOf' = [cpuOf EXCEPT !["o"] = 0]
     /\ preempted' = TRUE
-    /\ UNCHANGED <<owner, wph, oph, named, hint>>
+    /\ UNCHANGED <<owner, wph, oph, named, hint, claimed>>
 
 \* task_mutex_try: compare-and-swap the owner into a free word.
 Try ==
@@ -84,7 +105,7 @@ Try ==
     /\ wph = "try"
     /\ owner' = IF owner = "none" THEN "w" ELSE owner
     /\ wph' = IF owner = "none" THEN "acquired" ELSE "spin"
-    /\ UNCHANGED <<st, cpuOf, oph, named, hint, preempted>>
+    /\ UNCHANGED <<st, cpuOf, oph, named, hint, preempted, claimed>>
 
 \* One spin iteration ends: the word became free, or the owner it names is
 \* not running, so the waiter stops spinning. While the owner runs, the
@@ -95,16 +116,21 @@ SpinExit ==
     /\ wph = "spin"
     /\ IF SPIN_BLIND THEN owner = "none" ELSE ~OwnerRunning
     /\ wph' = IF owner = "none" THEN "try" ELSE "register"
-    /\ UNCHANGED <<owner, st, cpuOf, oph, named, hint, preempted>>
+    /\ UNCHANGED <<owner, st, cpuOf, oph, named, hint, preempted, claimed>>
 
 \* Register the exact lock key, then publish the hint with a release store.
+\* In the flag-word mode the bit is set by a compare-and-swap on the held
+\* word; a word found free sends the waiter back to its first try.
 Register ==
     /\ WRuns
     /\ wph = "register"
-    /\ named' = TRUE
-    /\ hint' = IF PUBLISH_HINT THEN TRUE ELSE hint
-    /\ wph' = "retry"
-    /\ UNCHANGED <<owner, st, cpuOf, oph, preempted>>
+    /\ IF FLAG_WORD /\ owner = "none"
+          THEN /\ wph' = "try"
+               /\ UNCHANGED <<named, hint>>
+          ELSE /\ named' = TRUE
+               /\ hint' = IF PUBLISH_HINT THEN TRUE ELSE hint
+               /\ wph' = "retry"
+    /\ UNCHANGED <<owner, st, cpuOf, oph, preempted, claimed>>
 
 \* The acquire retry after publication.
 Retry ==
@@ -112,7 +138,7 @@ Retry ==
     /\ wph = "retry"
     /\ owner' = IF owner = "none" THEN "w" ELSE owner
     /\ wph' = IF owner = "none" THEN "acquired" ELSE "park"
-    /\ UNCHANGED <<st, cpuOf, oph, named, hint, preempted>>
+    /\ UNCHANGED <<st, cpuOf, oph, named, hint, preempted, claimed>>
 
 \* The scheduler rechecks the registration under the run lock before
 \* publishing Blocked; a wake that already took the name means try again.
@@ -125,30 +151,66 @@ Park ==
                /\ wph' = "blocked"
           ELSE /\ wph' = "try"
                /\ UNCHANGED <<st, cpuOf>>
-    /\ UNCHANGED <<owner, oph, named, hint, preempted>>
+    /\ UNCHANGED <<owner, oph, named, hint, preempted, claimed>>
+
+\* E2 (a): the park found no ordinary stack. The registration is dropped
+\* (a hint left behind only costs a spurious wake) and the waiter spins.
+ParkFails ==
+    /\ PARK_CAN_FAIL
+    /\ WRuns
+    /\ wph = "park"
+    /\ named
+    /\ named' = FALSE
+    /\ wph' = "fallback"
+    /\ UNCHANGED <<owner, st, cpuOf, oph, hint, preempted, claimed>>
+
+\* The fallback spin ends when the word is free.
+FallbackExit ==
+    /\ WRuns
+    /\ wph = "fallback"
+    /\ owner = "none"
+    /\ wph' = "try"
+    /\ UNCHANGED <<owner, st, cpuOf, oph, named, hint, preempted, claimed>>
+
+\* The fallback spin runs with the preempt count at zero.
+PreemptWaiter ==
+    /\ wph = "fallback"
+    /\ st["w"] = "run"
+    /\ st' = [st EXCEPT !["w"] = "ready"]
+    /\ cpuOf' = [cpuOf EXCEPT !["w"] = 0]
+    /\ UNCHANGED <<owner, wph, oph, named, hint, preempted, claimed>>
 
 Acquired ==
     /\ WRuns
     /\ wph = "acquired"
     /\ named' = FALSE
     /\ wph' = "done"
-    /\ UNCHANGED <<owner, st, cpuOf, oph, hint, preempted>>
+    /\ UNCHANGED <<owner, st, cpuOf, oph, hint, preempted, claimed>>
 
-\* The release stores a free word before it reads the hint.
+\* The release stores a free word before it reads the hint. In the
+\* flag-word mode it swaps in the free word and claims the bit the swap
+\* returns; the planted plain store clears the bit unread.
 Unlock ==
     /\ st["o"] = "run"
     /\ oph = "held"
     /\ owner' = "none"
     /\ oph' = "check"
-    /\ UNCHANGED <<st, cpuOf, wph, named, hint, preempted>>
+    /\ IF FLAG_WORD
+          THEN /\ hint' = FALSE
+               /\ claimed' = (hint /\ ~PLAIN_RELEASE)
+          ELSE UNCHANGED <<hint, claimed>>
+    /\ UNCHANGED <<st, cpuOf, wph, named, preempted>>
 
 \* A claimed hint wakes the registered waiter.
+Claim == IF FLAG_WORD THEN claimed ELSE hint
+
 CheckHint ==
     /\ oph = "check"
     /\ oph' = "done"
-    /\ hint' = FALSE
-    /\ named' = IF hint THEN FALSE ELSE named
-    /\ IF hint /\ st["w"] = "blocked"
+    /\ hint' = IF FLAG_WORD THEN hint ELSE FALSE
+    /\ claimed' = FALSE
+    /\ named' = IF Claim THEN FALSE ELSE named
+    /\ IF Claim /\ st["w"] = "blocked"
           THEN /\ st' = [st EXCEPT !["w"] = "ready"]
                /\ wph' = "try"
           ELSE UNCHANGED <<st, wph>>
@@ -160,20 +222,26 @@ OwnerExit ==
     /\ st["o"] = "run"
     /\ st' = [st EXCEPT !["o"] = "exited"]
     /\ cpuOf' = [cpuOf EXCEPT !["o"] = 0]
-    /\ UNCHANGED <<owner, wph, oph, named, hint, preempted>>
+    /\ UNCHANGED <<owner, wph, oph, named, hint, preempted, claimed>>
 
 Next ==
     \/ \E t \in Tasks: Dispatch(t)
     \/ PreemptOwner
     \/ Try \/ SpinExit \/ Register \/ Retry \/ Park \/ Acquired
+    \/ ParkFails \/ FallbackExit \/ PreemptWaiter
     \/ Unlock \/ CheckHint \/ OwnerExit
     \* A spinning waiter keeps re-reading the word, and a finished run
     \* stays finished: stuttering steps, so Apalache's deadlock check does
     \* not report either as a dead end.
     \/ (wph = "spin" /\ owner # "none" /\ UNCHANGED vars)
+    \/ (wph = "fallback" /\ owner # "none" /\ UNCHANGED vars)
     \/ (wph = "done" /\ UNCHANGED vars)
 
+\* A Ready owner is dispatched whenever a CPU keeps coming free, and a
+\* fallback spinner that keeps getting its CPU back eventually sees the free
+\* word: preemption is a timer, not a step taken at every instant.
 Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
+            /\ SF_vars(Dispatch("o")) /\ SF_vars(FallbackExit)
 
 NoLostWakeup == st["w"] = "blocked" => (owner # "none" \/ oph = "check")
 Safety == NoLostWakeup
@@ -181,8 +249,24 @@ WaiterProgresses == <>(wph = "done")
 
 \* Apalache uses Boolean-valued initializers for each configuration.
 CInitFixed == NCPU = 1 /\ PUBLISH_HINT = TRUE /\ SPIN_BLIND = FALSE
+    /\ FLAG_WORD = FALSE /\ PLAIN_RELEASE = FALSE /\ PARK_CAN_FAIL = FALSE
 CInitFixed2 == NCPU = 2 /\ PUBLISH_HINT = TRUE /\ SPIN_BLIND = FALSE
+    /\ FLAG_WORD = FALSE /\ PLAIN_RELEASE = FALSE /\ PARK_CAN_FAIL = FALSE
 CInitNoHint == NCPU = 1 /\ PUBLISH_HINT = FALSE /\ SPIN_BLIND = FALSE
+    /\ FLAG_WORD = FALSE /\ PLAIN_RELEASE = FALSE /\ PARK_CAN_FAIL = FALSE
 CInitBlindSpin == NCPU = 1 /\ PUBLISH_HINT = TRUE /\ SPIN_BLIND = TRUE
+    /\ FLAG_WORD = FALSE /\ PLAIN_RELEASE = FALSE /\ PARK_CAN_FAIL = FALSE
+CInitFlag == NCPU = 1 /\ PUBLISH_HINT = TRUE /\ SPIN_BLIND = FALSE
+    /\ FLAG_WORD = TRUE /\ PLAIN_RELEASE = FALSE /\ PARK_CAN_FAIL = FALSE
+CInitFlag2 == NCPU = 2 /\ PUBLISH_HINT = TRUE /\ SPIN_BLIND = FALSE
+    /\ FLAG_WORD = TRUE /\ PLAIN_RELEASE = FALSE /\ PARK_CAN_FAIL = FALSE
+CInitFallback == NCPU = 1 /\ PUBLISH_HINT = TRUE /\ SPIN_BLIND = FALSE
+    /\ FLAG_WORD = FALSE /\ PLAIN_RELEASE = FALSE /\ PARK_CAN_FAIL = TRUE
+CInitFlagFallback == NCPU = 1 /\ PUBLISH_HINT = TRUE /\ SPIN_BLIND = FALSE
+    /\ FLAG_WORD = TRUE /\ PLAIN_RELEASE = FALSE /\ PARK_CAN_FAIL = TRUE
+CInitFlagNoBit == NCPU = 1 /\ PUBLISH_HINT = FALSE /\ SPIN_BLIND = FALSE
+    /\ FLAG_WORD = TRUE /\ PLAIN_RELEASE = FALSE /\ PARK_CAN_FAIL = FALSE
+CInitFlagStore == NCPU = 1 /\ PUBLISH_HINT = TRUE /\ SPIN_BLIND = FALSE
+    /\ FLAG_WORD = TRUE /\ PLAIN_RELEASE = TRUE /\ PARK_CAN_FAIL = FALSE
 
 =============================================================================
