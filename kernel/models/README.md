@@ -1661,6 +1661,30 @@ are outside this model.
 | `ClaimHint` | `tcp_connection_unlock` | Successful compare-exchange clears the hint and obligates a notification | Exact atomic instruction choice -- irrelevant to `NoLostWakeup`: this action is one atomic transition | `266e1c72bf49` |
 | `Notify` | `kernel_process_ext2_keyed_wake`, `ext2_wait_key_notify` | Clear matching registrations and wake any Blocked waiters | Actual ready-list order -- irrelevant to `NoLostWakeup`: reaching Ready ends this instance of Blocked | `3b06eca6a32e` |
 
+## TaskMutexAdaptive.tla -- adaptive TaskMutex spin and park (#638 R2)
+
+Maintainer decisions D8 = D and D22: every TaskMutex acquire spins only
+while the owner recorded in the lock word runs on a CPU, with no spin
+bound, and otherwise registers, publishes the wake hint, retries once and
+parks. One owner and one waiter share NCPU CPUs; the owner may be
+preempted once while holding the lock. `NoLostWakeup` and, under weak
+fairness, `WaiterProgresses` hold for one and two CPUs. Controls: `nohint`
+loses the wakeup (`NoLostWakeup`), and `blindspin`, which spins until the
+word is free whatever the owner's state, never progresses on one CPU
+(TLC temporal). The action rows name today's TCP and ext2 wait functions,
+which the adaptive acquire generalises; slice 3 renames them to the
+generic entry points as they land. Multiple waiters, wake ordering and
+signals are left to TcpMutexWakeRepeat.tla and Ext2KeyedWait.tla.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `Dispatch`, `PreemptOwner`, `OwnerExit` | `kernel_process_block_current` | a Ready task runs on a free CPU; the holder may lose its CPU while holding | affinity and run-queue order -- irrelevant to `NoLostWakeup`: the model already allows every placement | `8df39ebb9656` |
+| `Try`, `Retry`, `Acquired` | `tcp_connection_try_take_pinned`, `task_mutex_trylock` | one compare-and-swap of the owner into a free word | data access after acquire -- irrelevant to `NoLostWakeup`: the waiter cannot publish Blocked after acquiring | `d8d775633602` |
+| `SpinExit` | `task_mutex_acquire` | the spin ends when the word is free or its owner is not running | spin timing -- irrelevant to `NoLostWakeup`: a spinning waiter is not Blocked | `88a1ac4b74ea` |
+| `Register` | `kernel_process_ext2_keyed_wait_prepare`, `tcp_connection_take_parked` | exact registration, then the hint release store, before the retry | other keys -- irrelevant to `NoLostWakeup`: one lock is modelled | `5345d4afc5a1` |
+| `Park` | `kernel_process_ext2_ordinary_park`, `kernel_process_block_would_miss` | the registration recheck and Blocked publication are one step | register save and return -- irrelevant to `NoLostWakeup`: the modelled state is the published Blocked state | `846e31c281f1` |
+| `Unlock`, `CheckHint` | `tcp_connection_unlock`, `kernel_process_ext2_keyed_wake` | the free word is stored before the hint is claimed; a claim wakes the registered waiter | the compare-exchange instruction -- irrelevant to `NoLostWakeup`: the claim is one atomic transition | `4cd94e207b0a` |
+
 ## Ext2ReaderAdmission.tla -- fatal interruption during guarded reader admission
 
 One reader retains its position guard while a mutation prevents admission.

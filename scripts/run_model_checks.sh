@@ -173,6 +173,15 @@ check_model TcpMutexWakeRepeat NoLostWakeup 11 \
     noearly:CInitNoEarly:NoLostWakeup:violated \
     nohint:CInitNoHint:NoLostWakeup:violated
 
+# GitHub issue #638 R2 (D8, D22): the adaptive TaskMutex spins only while
+# its owner runs, else registers, publishes the hint and parks. nohint loses
+# the wakeup; blindspin spins for a preempted owner on one CPU forever.
+check_model TaskMutexAdaptive Safety 10 \
+    fixed:CInitFixed:pass:ok \
+    fixed2:CInitFixed2:pass:ok \
+    nohint:CInitNoHint:NoLostWakeup:violated \
+    blindspin:CInitBlindSpin:temporal:ok
+
 # GitHub issue #1481: a position-guarded reader waits out ext2 mutation.
 check_model Ext2ReaderAdmission Safety 6 \
     fixed:CInitFixed:pass:ok \
