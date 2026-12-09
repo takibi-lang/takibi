@@ -191,8 +191,8 @@ fn profile_sample_irq(frame: borrow FrameRef[process, level]) !{interrupt, unsaf
     // SPSR_EL1.M[3:0] is the mode the exception was taken FROM: 0b0000 is
     // EL0t, anything else here is this kernel's own EL1.
     let mut level: ProfileSampleLevel = ProfileSampleLevel::El1;
-    if ((frame_spsr_el1(frame) & 0xF) == 0) { level = ProfileSampleLevel::El0; }
-    profile_sample_store(pmu_sample_cpu_here(bounded_cpu), read_cntpct() as usize, frame_elr_el1(frame),
+    if (frame_saved_state_is_user(frame_saved_state(frame))) { level = ProfileSampleLevel::El0; }
+    profile_sample_store(pmu_sample_cpu_here(bounded_cpu), read_cntpct() as usize, frame_return_address(frame),
                          kernel_process_current_pid(), level);
     pmu_sample_rearm(PROFILE_SAMPLE_PERIOD_CYCLES);
 }

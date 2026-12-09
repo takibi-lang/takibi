@@ -2262,7 +2262,7 @@ fn kernel_mmu_init() !{mmu_off} {
     match address_space_initialize_boot_root() {
         AddressSpaceAllocateResult::OutOfMemory => {
             // Translation is still off. Park before entering main.
-            while (true) { wfi(); }
+            while (true) { cpu_wait_for_interrupt(); }
         }
         AddressSpaceAllocateResult::Ok => {}
     }

@@ -188,11 +188,10 @@ private fn irq_mask_cost_pmr() -> i64 !{unsafe} {
 private fn irq_mask_cost_daif() -> i64 !{unsafe} {
     let start: i64 = tcp_pin_cost_clock();
     for round: usize in 0..<4096 {
-        let flags: usize = (mrs_daif() >> 7) & 1;
-        msr_daifset_irq();
+        let flags: usize = irq_cpu_mask_save();
         if (flags == 0) { irqsoff_open(); }
         if (flags == 0) { irqsoff_close(); }
-        if (flags == 0) { msr_daifclr_irq(); }
+        if (flags == 0) { irq_cpu_unmask(); }
     }
     return tcp_pin_cost_clock() - start;
 }

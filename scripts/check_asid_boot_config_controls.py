@@ -124,7 +124,7 @@ def main():
                                   'page_allocator_init();\n    asid_init();',
                                   'asid_init();\n    page_allocator_init();')),
         (BOOT, replace_in_function(sources[BOOT], 'fn kernel_mmu_init(',
-                                  'while (true) { wfi(); }', 'return;')),
+                                  'while (true) { cpu_wait_for_interrupt(); }', 'return;')),
         (BOOT, replace_in_function(sources[BOOT], 'fn address_space_initialize_boot_root(',
                                   'PageAllocResult::OutOfMemory => {\n            return AddressSpaceAllocateResult::OutOfMemory;',
                                   'PageAllocResult::OutOfMemory => {\n            return AddressSpaceAllocateResult::Ok;')),

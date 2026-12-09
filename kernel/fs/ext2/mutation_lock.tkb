@@ -152,7 +152,7 @@ fn ext2_mutation_try_take() -> Ext2DrainAcquire
     if (task_mutex_trylock(&ext2_mutation_lock) == false) {
         return Ext2DrainAcquire::Busy;
     }
-    dsb_ish();
+    memory_barrier_full();
     let mut guard: Ext2DrainGuard[&ext2_mutation_lock] = { ext2_mutation_guard_mint_cpu() };
     return Ext2DrainAcquire::Held(guard);
 }
@@ -180,7 +180,7 @@ private fn ext2_mutation_wait_for_readers() -> Ext2MutationGuard[&ext2_mutation_
     // at least one side sees the other. A reader that saw the lock free is
     // counted here and waited for; one that saw it held has undone its
     // count and gone to core 0.
-    dsb_ish();
+    memory_barrier_full();
     while (atomic_word_load(&ext2_readers) != 0) { }
     let mut guard: Ext2MutationGuard[&ext2_mutation_lock] = { ext2_mutation_guard_mint_cpu() };
     return guard;
@@ -209,7 +209,7 @@ must_use variant Ext2ReaderAdmission {
 
 fn ext2_read_admit() -> Ext2ReaderAdmission !{unsafe} {
     let before: usize = atomic_word_fetch_add(&ext2_readers, 1);
-    dsb_ish();
+    memory_barrier_full();
     if (task_mutex_is_held(&ext2_mutation_lock)) {
         if (ext2_read_drop_should_wake()) { return Ext2ReaderAdmission::RefusedLastReader; }
         return Ext2ReaderAdmission::Refused;
@@ -223,13 +223,13 @@ fn ext2_read_admit() -> Ext2ReaderAdmission !{unsafe} {
 private fn ext2_read_drop_should_wake() -> bool !{unsafe} {
     let counted: usize = atomic_word_fetch_add(&ext2_readers, 0xFFFFFFFFFFFFFFFF);
     if (counted != 1) { return false; }
-    dsb_ish();
+    memory_barrier_full();
     return ext2_mutation_in_flight();
 }
 
 // Every ext2 access of the syscall is complete before the count drops.
 fn ext2_read_leave() -> bool !{unsafe} {
-    dsb_ish();
+    memory_barrier_full();
     return ext2_read_drop_should_wake();
 }
 

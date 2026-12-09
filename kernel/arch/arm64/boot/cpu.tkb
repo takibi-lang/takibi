@@ -198,3 +198,43 @@ fn irq_mask_reset_el0() {
         }
     } else { }
 }
+
+// GitHub issue #1551: the CPU's own interrupt mask (DAIF.I) and wait, for
+// arch-neutral code, which names no AArch64 system instruction
+// (scripts/check_arch_system_instructions.py). Not the priority mask above:
+// these are the exact instructions their callers spelled before, emitted
+// inline at the call site so a body check (buildcheck_kernel_asm_invariants)
+// still sees them there.
+
+// Whether this core's own mask holds IRQs (DAIF.I).
+inline fn irq_cpu_masked() -> bool {
+    return (mrs_daif() & 0x80) != 0;
+}
+
+// Masks IRQs at the core (DAIF.I), leaving the priority mask as it is.
+inline fn irq_cpu_mask() {
+    msr_daifset_irq();
+}
+
+// The pre-#920 save: what DAIF.I was (1 masked), then masked.
+inline fn irq_cpu_mask_save() -> usize {
+    let flags: usize = (mrs_daif() >> 7) & 1;
+    msr_daifset_irq();
+    return flags;
+}
+
+// Clears DAIF.I.
+inline fn irq_cpu_unmask() {
+    msr_daifclr_irq();
+}
+
+// The return to user mode resets the priority mask (irq_mask_reset_el0).
+inline fn irq_mask_reset_user() {
+    irq_mask_reset_el0();
+}
+
+// Waits for an interrupt (`wfi`). Wake-and-recheck: any interrupt, or none
+// the core was told of, returns it; the callers are terminal parks that loop.
+inline fn cpu_wait_for_interrupt() {
+    wfi();
+}

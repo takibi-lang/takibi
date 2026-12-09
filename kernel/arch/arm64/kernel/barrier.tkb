@@ -1,0 +1,21 @@
+// GitHub issue #1551: the memory barrier arch-neutral code names, so that
+// no file outside kernel/arch and kernel/platform spells an AArch64 system
+// instruction (scripts/check_arch_system_instructions.py). A RISC-V tree
+// supplies the same name with its own fence.
+//
+// Its own file because kernel/fs/ext2/mutation_lock.tkb also runs as a
+// host process (linux_user/ext2_host, x86-64): this file uses only builtins
+// that also lower there (dsb_ish is `mfence` on x86-64, lib/instr_spec.ml),
+// and it is reached through kernel/arch/arm64/kernel/cpu_stop_extern.tkb,
+// which that host build already compiles.
+//
+// Current limitations (2026-12-09):
+// - Callers rely on `inline`: the barrier is emitted at the call site, as
+//   the builtin was before the move, and a body-only check such as
+//   scripts/buildcheck_kernel_asm_invariants.py still sees it there.
+
+// Every earlier memory access completes before any later one starts
+// (`dsb ish`).
+inline fn memory_barrier_full() {
+    dsb_ish();
+}

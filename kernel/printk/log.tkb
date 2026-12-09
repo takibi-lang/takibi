@@ -2538,7 +2538,7 @@ private fn kernel_log_second_writer_probe() -> bool !{unsafe} {
 // fixture byte into the FIFO. Real UART delivery remains the termios lane's
 // verdict. BootPhase and the masked-IRQ check prevent a live fixture entry.
 private fn kernel_log_terminal_flow_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
-    if ((mrs_daif() & 0x80) == 0 || kernel_log_tx_is_live() ||
+    if (irq_cpu_masked() == false || kernel_log_tx_is_live() ||
         terminal_output_paused() || terminal_input_flow_requested() ||
         terminal_flow_control_byte(false) != 0 || terminal_flow_control_byte(true) != 0 ||
         terminal_echo_pending() || atomic_word_load(&kernel_console_owner) != 0 ||

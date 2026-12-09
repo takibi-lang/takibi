@@ -5,3 +5,9 @@
 
 // The calling core's raw CTR_EL0.
 extern fn cache_geometry_read_ctr_el0() -> usize;
+
+// GitHub issue #1551: the same read for arch-neutral code
+// (kernel/init/boot_prologue.tkb), under a name that is not a register name.
+inline fn cache_geometry_read_type() -> usize {
+    return cache_geometry_read_ctr_el0();
+}

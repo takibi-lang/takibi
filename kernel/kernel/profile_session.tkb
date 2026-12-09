@@ -655,7 +655,7 @@ fn irqsoff_open() !{unsafe} {
         irqsoff_walk(cpu, IrqsoffSink::Open, caller_frame_address(),
                      caller_stack_address());
     }
-    let now: usize = mrs_cntpct_el0();
+    let now: usize = counter_read();
     if (profiling) { atomic_word_store(&irqsoff_core[cpu_here_index(cpu)].opened, now); }
     if (standing) { irqsoff_standing[cpu].opened = now; }
 }
@@ -670,7 +670,7 @@ fn irqsoff_close() !{unsafe} {
     if (raw_cpu >= KERNEL_MAX_CORES) { return; }
     let checked: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
     let mut cpu: CpuHere = irqsoff_masked_cpu_here(checked);
-    let now: usize = mrs_cntpct_el0();
+    let now: usize = counter_read();
     if (standing) {
         if (irqsoff_standing_close(cpu, now)) {
             irqsoff_walk(cpu, IrqsoffSink::Standing, caller_frame_address(),
@@ -915,8 +915,8 @@ private fn profile_record_fill(record: borrow &mut ProfileRecord,
     record.timestamp = read_cntpct() as usize;
     record.pid = pid;
     record.skid = skid;
-    let el0: bool = (frame_spsr_el1(frame) & 0xF) == 0;
-    record.pcs[0] = frame_elr_el1(frame);
+    let el0: bool = frame_saved_state_is_user(frame_saved_state(frame));
+    record.pcs[0] = frame_return_address(frame);
     let mut frames: usize = 1;
     record.stop = PROFILE_STOP_USER;
     if (el0 == false) {

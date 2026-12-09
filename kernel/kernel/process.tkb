@@ -3933,7 +3933,7 @@ private fn scheduled_process_park_stack_run(
                 }
                 Place::Full(old) => {
                     let old_base: usize = mmu_process_stack_va(old);
-                    let sp: usize = kernel_stack_read_sp_el1();
+                    let sp: usize = kernel_stack_read_sp();
                     if (sp >= old_base &&
                         sp < old_base + KERNEL_STACK_RUN_BYTES) {
                         // The calling CPU still stands on the parked run:
@@ -3987,7 +3987,7 @@ private fn scheduled_process_take_spare_stack_run()
         }
         Place::Full(owner) => {
             let base: usize = mmu_process_stack_va(owner);
-            let sp: usize = kernel_stack_read_sp_el1();
+            let sp: usize = kernel_stack_read_sp();
             if (sp >= base && sp < base + KERNEL_STACK_RUN_BYTES) {
                 let Place::Empty = place_put(
                     guard, &scheduled_process_spare.mutex,
@@ -5851,7 +5851,7 @@ private fn kernel_process_root_authorities_check(incoming: ProcessHandle,
     let mut slot: ProcessSlot = process_slot_of(incoming.pool_index);
     let record_l1: usize = address_space_l1_physical(
         scheduled_process_address_space_root_lookup(slot));
-    let hardware_l1: usize = crash_snapshot_read_ttbr0_el1() & TTBR0_BADDR_MASK;
+    let hardware_l1: usize = crash_snapshot_read_user_root() & TTBR0_BADDR_MASK;
     if (record_l1 == hardware_l1) { return; }
     kernel_boot_log("oops: root authorities disagree at EL0 return: pid=");
     uart_put_udec(scheduled_process_pid_of_handle(incoming));
@@ -5919,7 +5919,7 @@ fn kernel_process_stack_switch_complete(frame_sp: usize) {
             // GitHub issue #920: and EL0 runs with the GIC priority mask
             // unmasked, whatever the kernel path that chose this frame left
             // in it.
-            irq_mask_reset_el0();
+            irq_mask_reset_user();
         }
         LeveledFrame::El1(frame) => {
             kernel_process_stack_switch_take(frame);
@@ -5954,7 +5954,7 @@ fn kernel_process_selected_el0_stack_switch_complete(frame_sp: usize) !{unsafe, 
     kernel_signal_return_deliver_selected(
         frame, process_running_new(generation), process_selected_el0_stack(generation));
     kernel_activity_set(KernelActivity::None);
-    irq_mask_reset_el0();
+    irq_mask_reset_user();
 }
 
 // GitHub issue #1322: an activity parked at a handoff comes back with its task,
@@ -6262,15 +6262,11 @@ private fn kernel_process_scheduler_probe_frame_a() -> usize {
     return (kernel_process_trace_probe_parent_frame as *usize) as usize;
 }
 
-// EL1h with DAIF masked and PAN set: what a frame saved by a tick at EL1 holds.
-// PAN (bit 22) matters: an eret restores it from this word, and without it the
-// kernel would run on with user pages open to it (#1194). RES0 without FEAT_PAN.
-const KERNEL_PROCESS_PROBE_SPSR_EL1H: usize = 0x4003C5;
-
+// FRAME_KERNEL_TICK_STATE (frame_ref.tkb) is what a frame saved by a tick in
+// the kernel holds; frame_ref.tkb checks that FRAME_SAVED_STATE_WORD is the
+// ExceptionFrame word that state is saved in.
 private fn kernel_process_scheduler_probe_frame_a_spsr(spsr: usize) {
-    static_assert(offsetof(ExceptionFrame, spsr_el1) == 33 * 8,
-                  "the probe writes ExceptionFrame's SPSR word");
-    kernel_process_trace_probe_parent_frame[33] = spsr;
+    kernel_process_trace_probe_parent_frame[FRAME_SAVED_STATE_WORD] = spsr;
 }
 
 private fn kernel_process_scheduler_probe_frame_b() -> usize {
@@ -6290,13 +6286,13 @@ private fn kernel_process_el1_resume_probe_frame() -> usize {
 const KERNEL_PROCESS_EL1_RESUME_X0: usize = 0x1194000000000000;
 const KERNEL_PROCESS_EL1_RESUME_X30: usize = 0x1194000000000030;
 const KERNEL_PROCESS_EL1_RESUME_V31: usize = 0x1194000000000031;
-const KERNEL_PROCESS_EL1_RESUME_SP_EL0: usize = 0x1194000000000e10;
+const KERNEL_PROCESS_EL1_RESUME_USER_SP: usize = 0x1194000000000e10;
 
 private fn kernel_process_el1_resume_probe_fill(frame: usize) {
-    frame_handmade_el1(frame, kernel_process_entry_generation(),
-                       el1_resume_probe_landing_address(), KERNEL_PROCESS_PROBE_SPSR_EL1H,
+    frame_handmade_kernel(frame, kernel_process_entry_generation(),
+                       el1_resume_probe_landing_address(), FRAME_KERNEL_TICK_STATE,
                        KERNEL_PROCESS_EL1_RESUME_X0, KERNEL_PROCESS_EL1_RESUME_X30,
-                       KERNEL_PROCESS_EL1_RESUME_V31, KERNEL_PROCESS_EL1_RESUME_SP_EL0);
+                       KERNEL_PROCESS_EL1_RESUME_V31, KERNEL_PROCESS_EL1_RESUME_USER_SP);
 }
 
 // The real eret: this CPU has departed the stack, and generated restore code
@@ -6317,7 +6313,7 @@ private fn kernel_process_el1_resume_probe_run(frame: usize) -> bool !{unsafe} {
         results[1] == KERNEL_PROCESS_EL1_RESUME_X0 &&
         results[2] == KERNEL_PROCESS_EL1_RESUME_X30 &&
         results[3] == KERNEL_PROCESS_EL1_RESUME_V31 &&
-        results[4] == KERNEL_PROCESS_EL1_RESUME_SP_EL0 &&
+        results[4] == KERNEL_PROCESS_EL1_RESUME_USER_SP &&
         results[5] == 4 && results[6] == 1 && results[7] == 0x3C0 &&
         results[8] == results[9];
 }
@@ -9165,7 +9161,7 @@ private fn kernel_boot_stack_fill(from: usize, to: usize) !{unsafe} {
 // honest direction for a stack that is already in use by the time
 // anything can poison it.
 fn kernel_boot_stack_arm() !{unsafe} {
-    let sp: usize = kernel_stack_read_sp_el1();
+    let sp: usize = kernel_stack_read_sp();
     let bottom: usize = boot_stack_bottom;
     let top: usize = boot_stack_top;
     // A caller that is not standing on the boot stack would poison memory
@@ -9611,7 +9607,7 @@ fn kernel_process_el1_preempt_consult(
         ProcessCurrentRead::Idle => { return false; }
     };
     let pid: usize = scheduled_process_pid_of_handle(current_task);
-    if (el1_preempt_window_admits(pid, frame_elr_el1(frame)) == false) {
+    if (el1_preempt_window_admits(pid, frame_return_address(frame)) == false) {
         return false;
     }
     if (preempt_count_zero_at(frame_ref_address(frame)) == false) {
@@ -9942,7 +9938,7 @@ must_use variant SyscallReturnTarget {
     Ordinary(exists process: usize. (ProcessOrdinaryTarget[process], PreemptOff[0]));
 }
 
-private fn syscall_return_selected_el0(frame: sink FrameRef[process, ExceptionLevel::El0],
+private fn syscall_return_selected_user(frame: sink FrameRef[process, ExceptionLevel::El0],
         span: sink PreemptOff[0]) -> SyscallReturnTarget {
     let mut selected: SelectedEl0Restore[process] = { frame_ref_address(frame) };
     return SyscallReturnTarget::SelectedEl0((selected, span));
@@ -9955,7 +9951,7 @@ fn kernel_process_syscall_return_target(current: borrow FrameRef[process, Except
         FrameSwitch::Switch(switched) => {
             let (next, span) = switched;
             match frame_level(next) {
-                LeveledFrame::El0(selected) => { return syscall_return_selected_el0(selected, span); }
+                LeveledFrame::El0(selected) => { return syscall_return_selected_user(selected, span); }
                 LeveledFrame::El1(selected) => {
                     return SyscallReturnTarget::SelectedEl1((selected, span));
                 }
@@ -13337,7 +13333,7 @@ fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
     // successor path must read its level and resume it as El1 -- and no
     // delivery may be aimed at it (scheduled_process_parked_frame would
     // fail-stop the boot here).
-    kernel_process_scheduler_probe_frame_a_spsr(KERNEL_PROCESS_PROBE_SPSR_EL1H);
+    kernel_process_scheduler_probe_frame_a_spsr(FRAME_KERNEL_TICK_STATE);
     let parent_sp: usize = kernel_process_probe_tick_masked(el1_frame);
     kernel_process_scheduler_probe_frame_a_spsr(0);
     if (kernel_process_scheduler_probe_stack_arrive() == false ||
@@ -16004,7 +16000,7 @@ private fn kernel_process_ext2_save_address(frame: borrow FrameRef[process, Exce
         let mut stack: ProcessHandle = execution_state[execution_cpu].stack_handle;
         let mut current: ProcessHandle = kernel_process_current_required();
         let bottom: usize = kernel_stack_bottom(original.slot);
-        let sp: usize = kernel_stack_read_sp_el1();
+        let sp: usize = kernel_stack_read_sp();
         if (execution_state[execution_cpu].stack_live &&
             process_wait_identity_matches(original, stack) &&
             process_wait_identity_matches(original, current) &&
@@ -16053,7 +16049,7 @@ fn kernel_process_close_slot_reserve(
     preempt_off (cpu) {
         let guard = process_run_lock();
         let mut stack: ProcessHandle = execution_state[cpu].stack_handle;
-        let sp = kernel_stack_read_sp_el1();
+        let sp = kernel_stack_read_sp();
         valid = bottom != 0 && sp >= bottom && address >= sp &&
             execution_state[cpu].stack_live &&
             process_wait_identity_matches(original, stack) &&

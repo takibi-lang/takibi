@@ -67,7 +67,7 @@ fn kernel_pan_require(core: usize) !{logs, unsafe} {
 // aids log only on failure); the line on failure carries the raw register
 // so a board report needs nothing else.
 fn kernel_cache_geometry_require(core: usize) !{logs, unsafe} {
-    let ctr: usize = cache_geometry_read_ctr_el0();
+    let ctr: usize = cache_geometry_read_type();
     match cache_geometry_check(ctr, DMA_CACHE_LINE) {
         CacheGeometryCheck::Fits => { return; }
         CacheGeometryCheck::DminLineTooLarge(bytes) => {

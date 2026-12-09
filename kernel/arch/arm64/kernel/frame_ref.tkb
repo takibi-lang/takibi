@@ -9,7 +9,7 @@
 // it reads and bounded by a refined index. The generic word access is private
 // to this file, so a caller cannot ask for an arbitrary offset.
 //
-// The one exception to how frames are made is frame_handmade_el1 (GitHub issue
+// The one exception to how frames are made is frame_handmade_kernel (GitHub issue
 // #1194): it hands no FrameRef out, takes a bare address, and writes an EL1
 // mode into the SPSR word for the boot probe that erets through it.
 //
@@ -39,7 +39,7 @@
 // frame holds: that word is what el0_context_resume restores before eret, so
 // the index names where the frame goes. Only the classifiers below read it to
 // choose; every writer of a frame word takes an El0 frame, and the SPSR writer
-// keeps M at EL0t, so no write can move a frame between levels, frame_handmade_el1
+// keeps M at EL0t, so no write can move a frame between levels, frame_handmade_kernel
 // alone excepted. A delivery
 // (a register written into a parked process's frame) is therefore a type error
 // on an El1 frame -- a preempted kernel context -- not a state argument.
@@ -259,7 +259,7 @@ fn frame_initial_user(frame: borrow FrameRef[process, ExceptionLevel::El0], entr
 // (the rule above), so this is the one write that moves a frame between levels,
 // and scripts/allowed_callers.tsv holds its caller to that probe. Takes the
 // address rather than a frame so that no El1 FrameRef is minted here.
-fn frame_handmade_el1(sp: usize, generation: usize @ process, entry: usize, spsr: usize,
+fn frame_handmade_kernel(sp: usize, generation: usize @ process, entry: usize, spsr: usize,
                       x0: usize, x30: usize, vector31_low: usize, stack_el0: usize)
         !{unsafe} {
     let mut low: FrameRef[process, ExceptionLevel::El0] = { sp };

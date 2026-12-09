@@ -4,6 +4,9 @@
 // (linux_user/ext2_host) over cpu_authority.tkb, and the host supplies
 // these two without the exception-frame layout user_entry_extern.tkb
 // carries.
+// GitHub issue #1551: the barrier the ext2 mutation lock names reaches
+// both builds through this file.
+use "kernel/arch/arm64/kernel/barrier.tkb";
 extern fn kernel_invariant_stop() !{noreturn};
 extern fn kernel_cpu_offset() -> usize;
 // GitHub issue #638: the preempt word of the stack SP stands on (user_entry.S).

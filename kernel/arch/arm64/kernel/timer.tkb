@@ -20,6 +20,22 @@ fn read_cntpct() -> i64 {
     return mrs_cntpct_el0() as i64;
 }
 
+// GitHub issue #1551: the system counter for arch-neutral code, which names
+// no AArch64 system instruction (scripts/check_arch_system_instructions.py).
+// `inline`, so each is the instruction sequence the caller spelled before.
+inline fn counter_read() -> usize {
+    return mrs_cntpct_el0();
+}
+
+// The counter with every earlier instruction complete before the read and no
+// later one started before it (`isb` on both sides).
+inline fn counter_read_ordered() -> usize {
+    isb();
+    let now: usize = mrs_cntpct_el0();
+    isb();
+    return now;
+}
+
 // The ARM Generic Timer physical comparator, CNTP_TVAL_EL0, is
 // architecturally a 32-bit down-counter (writes ignore the upper bits of
 // the GPR), so the sign/zero-extension `as usize` picks for a negative

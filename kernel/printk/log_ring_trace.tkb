@@ -104,10 +104,8 @@ private let mut log_ring_trace_from: AtomicWord;
 // The system counter, after every earlier memory access has completed and
 // before any later one starts. Never 0, which means "not recording".
 private fn log_ring_trace_stamp() -> usize {
-    dsb_ish();
-    isb();
-    let now: usize = mrs_cntpct_el0();
-    isb();
+    memory_barrier_full();
+    let now: usize = counter_read_ordered();
     if (now == 0) { return 1; }
     return now;
 }

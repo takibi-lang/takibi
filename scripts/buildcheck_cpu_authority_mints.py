@@ -62,7 +62,9 @@ IRQSOFF_CALLER_RULES = (
 IRQSOFF_MASKED_BODIES = {
     IRQ_OPEN: "53ff7a2f8562aa5cf1ea2f123298b233",
     IRQ_CLOSE: "ac732a715b598210fb0eedb16fa81b56",
-    DAIF_COST: "0535ded1896b744f4f3b3488338298fa",
+    # #1551: re-reviewed; the mask and unmask moved into inline cpu.tkb
+    # wrappers (irq_cpu_mask_save, irq_cpu_unmask), order unchanged.
+    DAIF_COST: "4520c5217cedf726a1446591116fb7b3",
 }
 PMU_HANDLER_CALLERS = {
     (f"kernel/platform/{platform}/irq_source.tkb", "irq_pmu_clear")

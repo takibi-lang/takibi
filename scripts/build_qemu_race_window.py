@@ -331,7 +331,7 @@ WINDOWS["651-no-peer"] = {
   '    uart_put_udec(signal_round_control);\n'
   '    kernel_boot_log("\\n");\n'
   '    kernel_boot_log("probe-ticks: missing-peer controls complete\\n");\n'
-  '    while (true) { wfi(); }\n'
+  '    while (true) { cpu_wait_for_interrupt(); }\n'
   '}\n')],
 }
 # This overlay delays one real visit without changing the drain or reuse policy.
@@ -421,7 +421,7 @@ def replace_once(path: Path, before: str, after: str) -> None:
 WINDOWS["1194-el0-spsr"] = {
     "spin": None,
     "check": ("kernel/process.tkb",
-              "el1_resume_probe_landing_address(), KERNEL_PROCESS_PROBE_SPSR_EL1H,",
+              "el1_resume_probe_landing_address(), FRAME_KERNEL_TICK_STATE,",
               "el1_resume_probe_landing_address(), 0,"),
 }
 
@@ -429,9 +429,9 @@ WINDOWS["1194-el0-spsr"] = {
 # running with user pages open after the eret. The probe must say so itself.
 WINDOWS["1194-no-pan"] = {
     "spin": None,
-    "check": ("kernel/process.tkb",
-              "const KERNEL_PROCESS_PROBE_SPSR_EL1H: usize = 0x4003C5;",
-              "const KERNEL_PROCESS_PROBE_SPSR_EL1H: usize = 0x3C5;"),
+    "check": ("arch/arm64/kernel/frame_ref.tkb",
+              "const FRAME_KERNEL_TICK_STATE: usize = 0x4003C5;",
+              "const FRAME_KERNEL_TICK_STATE: usize = 0x3C5;"),
 }
 
 # #638 stage 8's negative control: the IRQ return ignores the preempt count, so

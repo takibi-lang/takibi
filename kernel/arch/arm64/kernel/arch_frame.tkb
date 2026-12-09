@@ -1,0 +1,93 @@
+// GitHub issue #1551: the exception-frame and user-context API arch-neutral
+// kernel code names, so that no file outside kernel/arch and kernel/platform
+// spells an AArch64 register (scripts/check_arch_system_instructions.py). A
+// kernel/arch/riscv tree supplies the same names over its own frame (#50;
+// how an image root picks the tree is #1561).
+//
+// Every function is `inline` over an accessor of frame_ref.tkb or an
+// assembly helper of user_entry_extern.tkb, so the call site calls exactly
+// what it called before. Kept out of those two files on purpose: they are
+// kernel/RAW_MINT_FILES members, whose lines are trusted-base growth
+// (docs/TRUST_LEDGER.json), and nothing here mints or dereferences.
+//
+// Current limitations (2026-12-09):
+// - The names only rename; the frame layout, FrameRef's level rule and the
+//   EL0t mode mask stay frame_ref.tkb's.
+// - frame_saved_state_is_user and FRAME_KERNEL_TICK_STATE encode AArch64
+//   SPSR values; a caller compares them, never builds one bit by bit.
+use "kernel/arch/arm64/kernel/frame_ref.tkb";
+use "kernel/arch/arm64/kernel/user_entry_extern.tkb";
+
+// The word index of the saved state in an ExceptionFrame, for the probe that
+// writes a raw frame image (kernel/kernel/process.tkb).
+const FRAME_SAVED_STATE_WORD: usize = 33;
+
+// EL1h with DAIF masked and PAN set: what a frame saved by a tick at EL1 holds.
+// PAN (bit 22) matters: an eret restores it from this word, and without it the
+// kernel would run on with user pages open to it (#1194). RES0 without FEAT_PAN.
+const FRAME_KERNEL_TICK_STATE: usize = 0x4003C5;
+
+// Where the frame resumes: ELR_EL1.
+inline fn frame_return_address(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    return frame_elr_el1(frame);
+}
+
+// The saved processor state the resume restores: SPSR_EL1.
+inline fn frame_saved_state(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    static_assert(offsetof(ExceptionFrame, spsr_el1) == FRAME_SAVED_STATE_WORD * 8,
+                  "FRAME_SAVED_STATE_WORD names ExceptionFrame's SPSR word");
+    return frame_spsr_el1(frame);
+}
+
+// Whether a saved state is user mode (M[3:0] EL0t).
+inline fn frame_saved_state_is_user(state: usize) -> bool {
+    return (state & 0xF) == 0;
+}
+
+// The user stack pointer: SP_EL0.
+inline fn frame_user_stack(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize !{unsafe} {
+    return frame_sp_el0(frame);
+}
+
+// The writes. The saved state keeps the frame at its level (M[4:0] stays
+// EL0t, frame_spsr_el1_set).
+inline fn frame_return_address_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                                   value: usize) !{unsafe} {
+    frame_elr_el1_set(frame, value);
+}
+
+inline fn frame_saved_state_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                                value: usize) !{unsafe} {
+    frame_spsr_el1_set(frame, value);
+}
+
+inline fn frame_user_stack_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                               value: usize) !{unsafe} {
+    frame_sp_el0_set(frame, value);
+}
+
+// The same writes through the assembly helpers of a resumed user context.
+inline fn el0_context_set_return_address(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                                         value: usize) {
+    el0_context_set_elr_el1(frame, value);
+}
+
+inline fn el0_context_set_user_stack(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                                     value: usize) {
+    el0_context_set_sp_el0(frame, value);
+}
+
+inline fn el0_context_set_thread_pointer(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                                         value: usize) {
+    el0_context_set_tpidr_el0(frame, value);
+}
+
+// The kernel stack pointer, and the user translation root (TTBR0_EL1) for a
+// crash snapshot.
+inline fn kernel_stack_read_sp() -> usize {
+    return kernel_stack_read_sp_el1();
+}
+
+inline fn crash_snapshot_read_user_root() -> usize {
+    return crash_snapshot_read_ttbr0_el1();
+}

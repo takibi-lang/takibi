@@ -1685,10 +1685,7 @@ fn tcp_connection_probe_step(slot_value: usize, generation: usize)
 must_use variant TcpPinCostResult { Stale; Measured(i64); }
 
 fn tcp_pin_cost_clock() -> i64 {
-    isb();
-    let ticks: i64 = read_cntpct();
-    isb();
-    return ticks;
+    return counter_read_ordered() as i64;
 }
 
 // GitHub issue #953: the production wrapper without its contention count,

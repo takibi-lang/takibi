@@ -56,7 +56,7 @@ BOOT_BODY = '''{
     asid_init();
     match address_space_initialize_boot_root() {
         AddressSpaceAllocateResult::OutOfMemory => {
-            while (true) { wfi(); }
+            while (true) { cpu_wait_for_interrupt(); }
         }
         AddressSpaceAllocateResult::Ok => {}
     }

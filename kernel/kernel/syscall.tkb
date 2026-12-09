@@ -3,6 +3,7 @@ use "kernel/mm/page.tkb";
 use "kernel/mm/address_space.tkb";
 use "kernel/mm/user_memory.tkb";
 use "kernel/arch/arm64/kernel/user_entry_extern.tkb";
+use "kernel/arch/arm64/kernel/arch_frame.tkb";
 use "kernel/arch/arm64/kernel/frame_ref.tkb";
 use "kernel/fs/ext2/ext2.tkb";
 use "kernel/kernel/ext2_inode_cache.tkb";
@@ -5804,11 +5805,11 @@ private fn kernel_syscall_child_exec_enter(frame: sink FrameRef[process, Excepti
     }
     let entry: usize = user_entry.entry;
     let stack: usize = user_entry.stack;
-    el0_context_set_sp_el0(frame, stack);
-    el0_context_set_elr_el1(frame, entry);
+    el0_context_set_user_stack(frame, stack);
+    el0_context_set_return_address(frame, entry);
     // exec starts a new runtime image. Do not expose the previous image's
     // TLS base until that runtime installs its own TPIDR_EL0.
-    el0_context_set_tpidr_el0(frame, 0);
+    el0_context_set_thread_pointer(frame, 0);
     el0_context_set_x0(frame, 0);
     workload_profile_el0_enter();
     process_current_end(current_authority);
@@ -7064,7 +7065,7 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
                               top: usize, altstack: SignalAltStack)
         -> (bool, usize)
         !{unsafe} {
-    let user_sp: usize = frame_sp_el0(frame);
+    let user_sp: usize = frame_user_stack(frame);
     if (top < SIGFRAME_SIZE + 16) { return (false, 0); }
     let base: usize = (top - SIGFRAME_SIZE) & ~15;
     // The stack below SP may not be populated yet: EL0 grows it by
@@ -7125,9 +7126,9 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
             }
             written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_SP, user_sp as u64));
             written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_PC,
-                frame_elr_el1(frame) as u64));
+                frame_return_address(frame) as u64));
             written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_PSTATE,
-                frame_spsr_el1(frame) as u64));
+                frame_saved_state(frame) as u64));
             written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD,
                                       SIGFRAME_FPSIMD_MAGIC as u32));
             written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD + 4,
@@ -7397,7 +7398,7 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
     // on it, the frame stacks below the interrupted SP as usual.
     let mut altstack: SignalAltStack =
         kernel_process_current_signal_altstack(current_authority);
-    let mut top: usize = frame_sp_el0(here);
+    let mut top: usize = frame_user_stack(here);
     if ((handler.flags & LINUX_SA_ONSTACK) != 0 &&
         signal_altstack_state(altstack, top) == 0) {
         top = altstack.sp + altstack.size;
@@ -7428,8 +7429,8 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
     frame_general_set(here, 1, base);
     frame_general_set(here, 2, base + 128);
     frame_general_set(here, 30, handler.restorer);
-    frame_sp_el0_set(here, base);
-    frame_elr_el1_set(here, handler.handler);
+    frame_user_stack_set(here, base);
+    frame_return_address_set(here, handler.handler);
     return true;
 }
 
@@ -7684,11 +7685,11 @@ fn kernel_irq_return_complete(frame_sp: usize) !{unsafe} {
     if (tcp_retx_pass_due() == false) { return; }
     enable_irq();
     kernel_net_retransmit_pass();
-    msr_daifset_irq();
+    irq_cpu_mask();
     // GitHub issue #920: and EL0 runs with the GIC priority mask unmasked,
     // whatever the pass left in it (its locks save and restore it, so this
     // is the hook's own reset again, not a repair).
-    irq_mask_reset_el0();
+    irq_mask_reset_user();
 }
 
 // GitHub issue #638 stage 8: el1_current_irq_entry's after_switch. It runs on
@@ -7750,7 +7751,7 @@ const AARCH64_SVC: u32 = 0xD4000001;
 // is not one: the process faults there before it can make a syscall.
 private fn signal_resumes_at_svc(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                                  frame: borrow FrameRef[process, ExceptionLevel::El0]) -> bool !{unsafe} {
-    match user_range_check_read(current_authority, frame_elr_el1(frame), 4) {
+    match user_range_check_read(current_authority, frame_return_address(frame), 4) {
         UserReadRangeResult::Fault => { return false; }
         UserReadRangeResult::Ok(range) => {
             let (read_ok, instruction) = user_read_u32(range, 0);
@@ -7774,7 +7775,7 @@ fn syscall_signal_return(current_authority: ProcessCurrent[current_process, Proc
 
 private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_process, ProcessState::Running], here: borrow FrameRef[process, ExceptionLevel::El0])
         -> SyscallAction !{unsafe} {
-    let base: usize = frame_sp_el0(here);
+    let base: usize = frame_user_stack(here);
     match user_range_check_read(current_authority, base,
                                 SIGFRAME_SIZE) {
         UserReadRangeResult::Fault => {
@@ -7819,12 +7820,12 @@ private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_
             let (fpcr_ok, fpcr) = user_read_u32(range, SIGFRAME_FPSIMD + 12);
             frame_fpsr_set(here, fpsr as usize);
             frame_fpcr_set(here, fpcr as usize);
-            let kept_pstate: usize = frame_spsr_el1(here);
-            frame_spsr_el1_set(here,
+            let kept_pstate: usize = frame_saved_state(here);
+            frame_saved_state_set(here,
                 (kept_pstate & ~SIGFRAME_PSTATE_USER_BITS) |
                 ((pstate as usize) & SIGFRAME_PSTATE_USER_BITS));
-            frame_sp_el0_set(here, sp as usize);
-            frame_elr_el1_set(here, pc as usize);
+            frame_user_stack_set(here, sp as usize);
+            frame_return_address_set(here, pc as usize);
             kernel_process_current_set_signal_mask(mask as usize);
             // GitHub issue #1138, Linux's restore_altstack: uc_stack goes
             // back in as a sigaltstack call from the restored SP would put
@@ -8119,7 +8120,7 @@ private fn syscall_system_stop_stopped(marker: *u8) -> usize
             }
             ddb_puts(marker);
             platform_shutdown();
-            while (true) { wfi(); }
+            while (true) { cpu_wait_for_interrupt(); }
             // Variant-return checking does not treat a terminal loop as a return.
             return LINUX_EAGAIN;
         }
@@ -11028,7 +11029,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             MaybeFrame::Frame(found) => { found }
         };
         let answer: usize = syscall_sigaltstack(current_authority,
-            frame_sp_el0(altstack_frame), x0, x1);
+            frame_user_stack(altstack_frame), x0, x1);
         return syscall_finish_current(MaybeFrame::Frame(altstack_frame),
             SyscallAction::Resume(answer), current_authority);
     }
