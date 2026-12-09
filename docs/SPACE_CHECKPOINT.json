@@ -2,11 +2,11 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "cf1ccf26a54778784837175c9a4a19d083ef96953a5274e88a51c2da7654f1b0",
-  "workload": "Root Makefile gains the standalone phony target perf-weekly (runs scripts/perf_weekly.py, outside every aggregate and land); no compiler, kernel or linker source changes. Prior evidence: the #1545 review of all 49 linked QEMU/RPi5 ELFs.",
+  "source_sha256": "670c644601f7209ed06c988767811584dd34191dc48ce879e4403af98e9e0fcb",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 3e114758: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). #1548: RISC-V rows in the instruction table, RV32 lowerings of the raw atomics, and the type-check rejection of builtins with no lowering on the configured target; none of it is reachable from an AArch64 kernel build. Boundary: all kernel/build .o/.elf/.img/.bin artifacts of make kernelbuild (QEMU and RPi5).",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse: perf-weekly is in no kernel build or aggregate and changes no compiler input, so text, data, BSS, reservations and fixtures are unchanged from the #1545 measurement. Not remeasured. The weekly docs/perf records themselves will carry per-commit text/rodata/data/bss sizes of the measured RPi5 ELF (#1158).",
-  "next_trigger": "Remeasure when a compiler, kernel or linker source changes, or when the riscv32 build lane starts building kernel images."
+  "assessment": "Reuse: make kernelbuild with the #1547 compiler (175d966da, itself byte-identical to origin/main's) and with this compiler produced 92 byte-identical artifacts (sha256 lists compared), so text, data, BSS, reservations and fixtures are unchanged from the #1545 measurement. Not remeasured.",
+  "next_trigger": "Remeasure when a compiler, kernel or linker source changes linked output, or when the riscv32 build lane starts building kernel images."
 }
