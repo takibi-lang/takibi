@@ -281,8 +281,8 @@ decision's conclusion over that recount is asserted false.
 | `size-dma-span` | `dma_device_span`'s largest end | `end <= sizeof(allocation)` |
 | `size-dma-range` | `dma_prepare_rx`/`dma_finish_rx` on a fixed allocation | `bytes <= sizeof(allocation)` |
 | `size-dma-lines` | a fixed DMA allocation's extent | `sizeof(allocation) mod L = 0` |
-| `size-value` | `sizeof(T)` as a refined constant, or folded into an array length or refinement bound | `sizeof(T) = v` |
-| `offset-value` | `offsetof(T, f)` on a packed struct: the refined constant, or the emitted DataLayout offset when the layout is target-dependent | `offsetof(T, f) = v` |
+| `size-value` | `sizeof(T)` as a refined constant, folded into an array length or refinement bound, or the emitted DataLayout size when the layout is target-dependent | `sizeof(T) = v` |
+| `offset-value` | `offsetof(T, f)` on a struct without `align(N)`: the refined constant, or the emitted DataLayout offset when the layout is target-dependent | `offsetof(T, f) = v` |
 
 When the checker makes a size or overlay decision but the extractor cannot
 recount its type, `--facts` records the source site, rule and claim in
@@ -342,9 +342,23 @@ pointers take the configured target's pointer width from the data layout:
 8 bytes on aarch64 and 4 on riscv32. An offset after such a field has no
 frontend decision. For a packed struct without `align(N)`, code generation
 treats the DataLayout offset it emits as the decision. It writes that
-offset against the same recount. Unpacked structs would need an alignment
-recount, so they are not claimed. The trust ledger counts these
+offset against the same recount. The trust ledger counts these
 obligations in `judge_obligations_region_overlay`.
+
+Issue #1564 extends the recount to every layout without `align(N)` and
+to `sizeof`. The recount is per target. `usize`, `isize` and raw pointers
+take the pointer width, and each primitive has its ABI alignment: 64-bit
+integers are 8-aligned on aarch64 and riscv32. On i386 they are not, so
+64-bit integers are not claimed there. An unpacked struct places each
+field at the next multiple of its alignment and rounds its size to the
+largest alignment. z3 does the rounding (`(* a (div (+ x a-1) a))`). A
+`sizeof` or `offsetof` with no frontend decision, such as an unpacked
+struct or a pointer-width field, writes the DataLayout value code
+generation emits against that recount. This includes a global
+initializer's value. A type-position `size-value` fold uses the same
+recount, so an unpacked or pointer-width fold is claimed, not omitted.
+A layout that contains an `align(N)` struct, an enum, a reference or a
+function pointer has no recount and writes an omission row.
 
 `make range-obligation-control` plants three cases. First,
 `offsetof(Skew1546, c)` is one byte long in the frontend only (7 instead
@@ -354,7 +368,12 @@ field of `Skew1546Both` and of `Skew1546Wide` is lowered one byte wider,
 and the frontend offset, `llvm_gen`'s mirror and `type_layout` are
 planted to agree. Every compiler-side comparison accepts both programs.
 z3 must still refute `offsetof(Skew1546Both, c) = 7` and the pointer-width
-`offsetof(Skew1546Wide, c) = 10`.
+`offsetof(Skew1546Wide, c) = 10`. Issue #1564 adds a common-mode pointer-width plant. The
+lowering and `type_layout`'s mirror make `usize` 32-bit in `Skew1564`
+(unpacked) and `Skew1564Packed`. Neither layout has a frontend figure, so
+no compiler comparison sees the error. On the 64-bit control host, z3 must
+refute `sizeof(Skew1564) = 12`, `offsetof(Skew1564, c) = 8` and
+`sizeof(Skew1564Packed) = 5`.
 
 On the QEMU kernel (2026-10-30): 3
 `size-dma-lines`, 4 `size-dma-span` and 5 `size-value` obligations.
