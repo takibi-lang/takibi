@@ -3532,6 +3532,106 @@ let check_io_ptr_literal_needs_unsafe loc (e : Ast.expr) (target : ty) =
    this file needs to read it. *)
 let collected_type_errors : (Ast.loc * string) list ref = ref []
 
+(* GitHub issue #1558: a usize/isize literal, folded constant, or constant
+   shift count that does not fit the configured pointer width used to be
+   accepted and silently truncated (riscv32 dropped 0xFFFF000000000000),
+   and the shift check ran only in riscv32 codegen, so the ptr32 type-check
+   mode (--internal-check-pointer-bits 32) never saw `a << 40`. A literal's
+   type is a metavariable until its context resolves it, so each candidate
+   is recorded here and judged after every body is inferred
+   (check_pointer_width_constants). Every rule is vacuous at 64 bits (an
+   Int64 literal pattern always fits; usize shifts >= 64 stay codegen's
+   #234 error), so 64-bit targets accept and reject exactly as before. *)
+type pointer_width_check =
+  | Width_literal of Ast.expr * Int64.t * ty
+  | Width_folded of Ast.expr * ty
+  | Width_shift of Ast.loc * ty * Ast.expr
+
+let pending_pointer_width_checks : pointer_width_check list ref = ref []
+
+(* Literals written as `-N` / `0 - N`: an isize may hold one more there
+   (0 - 2147483648 is the 32-bit minimum). Compared physically. *)
+let negated_width_literals : Ast.expr list ref = ref []
+
+let pointer_sized_base t =
+  match repr t with
+  | TSingleton _ | TRefinedInt _ | TMultiple _ ->
+      (match repr (canon_ty (repr t)) with
+       | TUsize -> Some false | TIsize -> Some true | _ -> None)
+  | TUsize -> Some false
+  | TIsize -> Some true
+  | _ -> None
+
+(* Whether a literal leaf of [e] alone already does not fit; a folded
+   expression containing one is reported at the leaf only. *)
+let width_literal_fits ~signed bits (k : Int64.t) =
+  let hi = if signed then Int64.(sub (shift_left 1L (bits - 1)) 1L)
+    else if bits >= 64 then Int64.max_int
+    else Int64.(sub (shift_left 1L bits) 1L) in
+  bits >= 64 || (Int64.compare k 0L >= 0 && Int64.compare k hi <= 0)
+
+let rec has_unfit_literal_leaf ~signed bits (e : Ast.expr) =
+  match e.desc with
+  | Ast.IntLit k -> not (width_literal_fits ~signed bits k)
+  | Ast.BinOp (_, a, b) ->
+      has_unfit_literal_leaf ~signed bits a || has_unfit_literal_leaf ~signed bits b
+  | _ -> false
+
+let check_pointer_width_constants () =
+  (* Inference-only callers configure no target and keep the historical
+     width-agnostic acceptance, like #1548's instruction rows. *)
+  let bits = match Target_info.configured_triple () with
+    | None -> 64
+    | Some _ -> Target_info.pointer_bit_width () in
+  let name signed = if signed then "isize" else "usize" in
+  List.iter (fun check ->
+    let err loc msg =
+      (* A cast literal can be recorded twice (#1558's Cast case). *)
+      if not (List.mem (loc, msg) !collected_type_errors) then
+        collected_type_errors := (loc, msg) :: !collected_type_errors in
+    match check with
+    | Width_literal (lit, k, t) ->
+        let negated_min = Int64.shift_left 1L (bits - 1) in
+        (match pointer_sized_base t with
+         | Some true when bits < 64 && Int64.equal k negated_min
+                          && List.memq lit !negated_width_literals -> ()
+         | Some signed when not (width_literal_fits ~signed bits k) ->
+             err lit.loc (Printf.sprintf
+               "integer literal 0x%Lx does not fit the %d-bit %s of this \
+                target (GitHub issue #1558)" k bits (name signed))
+         | _ -> ())
+    | Width_folded (e, t) ->
+        (match pointer_sized_base t with
+         | Some signed when bits < 64 && not (has_unfit_literal_leaf ~signed bits e) ->
+             (* fold-not-proof: a rejection; a fold outside the width is refused. *)
+             (match Const_env.folded_value e with
+              | Some v ->
+                  let lo = - (1 lsl (bits - 1)) in
+                  let hi = if signed then 1 lsl (bits - 1) else 1 lsl bits in
+                  if v < lo || v >= hi then
+                    err e.loc (Printf.sprintf
+                      "constant expression folds to %d, which does not fit \
+                       the %d-bit %s of this target (GitHub issue #1558)"
+                      v bits (name signed))
+              | None -> ())
+         | _ -> ())
+    | Width_shift (loc, t, amount) ->
+        (* At 64 bits codegen's #234 check already rejects the same counts
+           with its own message; this rule closes the ptr32 gap only. *)
+        (match pointer_sized_base t with
+         | Some signed when bits < 64 ->
+             (* fold-not-proof: a rejection; an out-of-range count is refused. *)
+             (match Const_env.folded_value amount with
+              | Some n when n < 0 || n >= bits ->
+                  err loc (Printf.sprintf
+                    "shift count %d is out of range for the %d-bit %s of this \
+                     target (GitHub issue #1558)" n bits (name signed))
+              | _ -> ())
+         | _ -> ()))
+    (List.rev !pending_pointer_width_checks);
+  pending_pointer_width_checks := [];
+  negated_width_literals := []
+
 let is_io_pointee = function
   | TIo _ -> true
   | _ -> false
@@ -4194,7 +4294,12 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
       let t = infer_expr senv eenv tyenv fenv e in
       require_guarded_ref_scalar eenv e t;
       t
-  | IntLit _    -> fresh ()  (* polymorphic: unifies with any integer type via context *)
+  | IntLit k ->
+      (* polymorphic: unifies with any integer type via context *)
+      let t = fresh () in
+      pending_pointer_width_checks :=
+        Width_literal (e, k, t) :: !pending_pointer_width_checks;
+      t
   | BoolLit _   -> TBool
   | StringLit _ -> TPtr TU8
   (* Literal storage is shared read-only data, never a writable buffer. *)
@@ -4261,6 +4366,18 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
                  Printf.sprintf "Unbound variable: %s" name)))
   | BinOp (op, e1, e2) ->
       let t1 = infer_expr senv eenv tyenv fenv e1 in
+      (match op with
+       | Shl | Shr ->
+           pending_pointer_width_checks :=
+             Width_shift (e.loc, t1, e2) :: !pending_pointer_width_checks
+       | Add | Sub | Mul ->
+           (match op, e1.desc, e2.desc with
+            | Sub, IntLit 0L, IntLit _ ->
+                negated_width_literals := e2 :: !negated_width_literals
+            | _ -> ());
+           pending_pointer_width_checks :=
+             Width_folded (e, t1) :: !pending_pointer_width_checks
+       | _ -> ());
       let t2 = match op with
         | And | Or ->
             let rhs_guard = if op = And then Some e1 else negate_cond e1 in
@@ -4680,6 +4797,14 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
   (* refined-range rules begin (#935): a result range here is built only
      through refined_or_base; scripts/check_refined_range_constructor.py *)
   | Cast (target_ty, e) ->
+      (* GitHub issue #1558: `4294967296 as usize` is a usize literal too;
+         the literal's own metavariable may stay unresolved behind a cast. *)
+      (match target_ty, e.desc with
+       | (Ast.TypeUsize | Ast.TypeIsize), IntLit k ->
+           pending_pointer_width_checks :=
+             Width_literal (e, k, if target_ty = Ast.TypeUsize then TUsize else TIsize)
+             :: !pending_pointer_width_checks
+       | _ -> ());
       let src_ty = match target_ty, e.desc with
         | Ast.TypeSlice _, Var name when immutable_global_array tyenv e <> None ->
             (* A checked slice source is not writable pointer decay. *)
@@ -10181,6 +10306,8 @@ let reset_compilation_state () =
   runtime_bounds_address_taken := [];
   unsafe_depth := 0;  (* see its comment: fresh per compilation / per unit test *)
   collected_type_errors := [];  (* fresh per compilation / per unit test *)
+  pending_pointer_width_checks := [];  (* GitHub issue #1558, same lifetime *)
+  negated_width_literals := [];
   type_checker_unsafe_use_marker := 0;  (* GitHub issue #328, fresh per compilation / per unit test *)
   type_checker_lint_active := false;
   Hashtbl.reset type_checker_consumed_unsafe_at;
@@ -12887,6 +13014,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
            m)
     | _ -> m
   ) StringMap.empty prog in
+  check_pointer_width_constants ();
   (* Exactly one error behaves exactly as before (a plain TypeError, not
      wrapped) -- every existing caller/test that pattern-matches on
      Types.TypeError specifically (the overwhelmingly common case: one

@@ -21055,11 +21055,34 @@ let codegen_tests = [
              (1 as isize) + max + above_max;
          }"
       in
+      (* GitHub issue #1558: on a 32-bit target the over-wide boundary
+         literals are now type errors (they used to truncate, and the two
+         thumbv7em traps were `x % 0` and an isize conversion); the
+         in-range edges stay accepted and still lower at i32. *)
+      with_codegen_target "thumbv7em-none-eabi" (fun () ->
+        expect_multi_type_error
+          ["integer literal 0x100000000 does not fit the 32-bit usize";
+           "integer literal 0x100000000 does not fit the 32-bit usize";
+           "integer literal 0x80000001 does not fit the 32-bit isize";
+           "integer literal 0x80000000 does not fit the 32-bit isize"]
+          source ());
+      let fitting_source =
+        "fn unsigned_width419(x: usize) -> usize {
+           let below_min: usize = (0 - 1) as usize;
+           let max: usize = 4294967295;
+           return (x / 4294967295) + below_min + max;
+         }
+         fn signed_width419() -> isize {
+           let min: isize = 0 - 2147483648;
+           let max: isize = 2147483647;
+           return min + (-1 as isize) + max;
+         }"
+      in
       let cases = [
-        ("thumbv7em-none-eabi", 32, 2);
-        ("aarch64-none-elf", 64, 0);
+        ("thumbv7em-none-eabi", 32, 0, fitting_source);
+        ("aarch64-none-elf", 64, 0, source);
       ] in
-      List.iter (fun (triple, width, expected_traps) ->
+      List.iter (fun (triple, width, expected_traps, source) ->
         with_codegen_target triple (fun () ->
           ignore (gen_codegen source);
           Alcotest.(check int)
@@ -21089,7 +21112,7 @@ let codegen_tests = [
         ("{(0 - 2147483649)..<2147483647 as isize}", false);
       ] in
       List.iter (fun (ty, accepted) ->
-        List.iter (fun (triple, _, _) ->
+        List.iter (fun (triple, _, _, _) ->
           with_codegen_target triple (fun () ->
             let program = Printf.sprintf "fn refined419(x: %s) {}" ty in
             try
@@ -29299,6 +29322,47 @@ fn check() {
                              triple (List.length l)))) in
        probe "riscv32-unknown-none-elf" 32;
        probe "riscv64-unknown-none-elf" 64);
+
+  (* GitHub issue #1558: a usize/isize literal, folded constant or constant
+     shift count wider than the target's usize is a type error, so the
+     ptr32 check sees it; riscv32 used to drop 0xFFFF000000000000. *)
+  Alcotest.test_case
+    "issue #1558: over-wide usize literals and shift counts are rejected on \
+     32-bit targets and accepted on aarch64" `Quick
+    (fun () ->
+       let literal = "const HIGH1558: usize = 0xFFFF000000000000;
+                      fn hi1558() -> usize { return HIGH1558; }" in
+       let mask = "fn mask1558(a: usize) -> usize { return a & 0x0000FFFFFFFFF000; }" in
+       let folded = "fn fold1558() -> usize { let m: usize = 0x10000 * 0x10000; return m; }" in
+       let signed = "fn s1558() -> isize { let c: isize = 0x80000000; return c; }" in
+       let shift = "fn shl1558(a: usize) -> usize { return a << 40; }" in
+       let shift32 = "fn shr1558(a: usize) -> usize { return a >> 32; }" in
+       List.iter (fun triple ->
+         with_codegen_target triple (fun () ->
+           expect_type_error
+             "integer literal 0xffff000000000000 does not fit the 32-bit usize"
+             literal ();
+           expect_type_error
+             "integer literal 0xfffffffff000 does not fit the 32-bit usize" mask ();
+           expect_type_error
+             "constant expression folds to 4294967296, which does not fit the \
+              32-bit usize" folded ();
+           expect_type_error
+             "integer literal 0x80000000 does not fit the 32-bit isize" signed ();
+           expect_type_error
+             "shift count 40 is out of range for the 32-bit usize" shift ();
+           expect_type_error
+             "shift count 32 is out of range for the 32-bit usize" shift32 ();
+           (* The widest values that still fit stay accepted. *)
+           expect_codegen_ok
+             "fn fits1558(a: usize, b: isize, n: u64) -> usize {
+                let m: usize = 0xFFFFFFFF; let c: isize = 0x7FFFFFFF;
+                let k: u64 = n >> 40; let d: usize = (b + c) as usize;
+                return (a << 31) + m + d + (k as usize); }" ()))
+         ["riscv32-unknown-none-elf"; "thumbv7em-none-eabi"];
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         List.iter (fun src -> expect_codegen_ok src ())
+           [literal; mask; folded; signed; shift; shift32]));
 
   Alcotest.test_case
     "DMA cache builtins lower to real dc cvac/dc ivac range loops on \

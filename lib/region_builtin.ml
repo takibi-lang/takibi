@@ -601,8 +601,8 @@ fn region_pool_grow(g: borrow @PG@[b], chunk: sink region__u8[c, o, n])
 
 fn region_alloc(g: borrow @PG@[b]) -> @PA@[b] !{unsafe} {
     let generation: usize = *pool_word(g.pool, 2);
-    // 46 generation bits on the supported 64-bit targets. Never wrap.
-    if (generation >= 0x3fffffffffff) { return @PA@::Exhausted; }
+    // usize bits less POOL_GEN_SHIFT generation bits (#1558). Never wrap.
+    if (generation >= @POOLGENMAX@) { return @PA@::Exhausted; }
     let mut chunk: usize = *pool_word(g.pool, 1);
     while (chunk != 0) {
         let count: usize = *pool_word(chunk, 1);
@@ -1496,12 +1496,22 @@ fn region_at(r: borrow @R@[b, o, n], i: usize @ k) -> *@T@ @ b !{unsafe}
    can reach the boundary without a production counter-reset API. *)
 let table_last_generation : int option ref = ref None
 
+(* GitHub issue #1558: the instance text names usize-wide constants, so it
+   follows the configured pointer width; 64-bit text is unchanged. Only 32
+   and 64 are accepted by Target_info.configure. *)
+let pointer_bits () =
+  match Target_info.configured_triple () with
+  | None -> 64  (* inference-only callers keep the historical text *)
+  | Some _ -> Target_info.pointer_bit_width ()
+
 let instance ?(record = false) elem =
   (if record then template ^ region_at_record_source ^ record_access_source
    else template ^ region_at_primitive_source)
   |> replace_all ~sub:"@LASTGEN@" ~by:(match !table_last_generation with
        | Some n -> string_of_int n
-       | None -> "0xFFFFFFFFFFFFFFFF")
+       | None -> if pointer_bits () = 32 then "0xFFFFFFFF" else "0xFFFFFFFFFFFFFFFF")
+  |> replace_all ~sub:"@POOLGENMAX@" ~by:(
+       if pointer_bits () = 32 then "0x3fff" else "0x3fffffffffff")
   |> replace_all ~sub:"@R@" ~by:("region__" ^ elem)
   |> replace_all ~sub:"@S@" ~by:("RegionSplit__" ^ elem)
   |> replace_all ~sub:"@BT@" ~by:("RegionTyped__" ^ elem)
