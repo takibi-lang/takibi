@@ -78,6 +78,10 @@ ALLOWED = {
             "ending that architecture-owned mask",
     },
     "kernel/kernel/syscall.tkb": {
+        "enable_irq(); // The selected EL0 stack has already been adopted.":
+            "selected EL0 fatal delivery: the linked restore adopted and "
+            "claimed the incoming stack before signal delivery entered; "
+            "the keyed wait uses that stack's reserved continuation",
         "enable_irq();":
             "signal_return_exit (#949): the return-to-EL0 hook ending the "
             "process. The only mask there is the exception entry's own, and "

@@ -2506,6 +2506,119 @@ private fn kernel_syscall_clone_files_reap_frame(
     return active;
 }
 
+// The selected return retains the slot borrowed by each keyed TCP wait.
+private fn kernel_syscall_clone_files_reap_reserved(
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        initial: sink ProcessCurrent[process, ProcessState::Running],
+        reserved: borrow CloseContinuationReserved[process, storage],
+        words: borrow &mut CloseContinuationStorage @ storage)
+        -> ProcessRunningHere
+        !{unsafe, may_block, requires_irq_unmasked, changes_witness_ProcessCurrent} {
+    let mut child: ProcessSlot = kernel_process_slot_of_current(initial);
+    if (scheduled_process_slot_valid(child) == false) {
+        process_current_end(initial);
+        return ProcessRunningHere::Idle;
+    }
+    let guard = process_run_lock();
+    let mut state: CloneFileState = scheduled_process_clone_file_state(guard, child);
+    process_run_unlock(guard);
+    if (state.file_state_live == false) {
+        process_current_end(initial);
+        return ProcessRunningHere::Idle;
+    }
+    let process_key = process_slot_address(child);
+    let mut active: ProcessRunningHere = ProcessRunningHere::Running(initial);
+    let mut from: usize = 0;
+    let mut scanning: bool = true;
+    while (scanning) {
+        scanning = false;
+        let ProcessRunningHere::Running(current) = active else {
+            ProcessRunningHere::Idle => { return ProcessRunningHere::Idle; }
+        };
+        match unified_fd_next_open(process_key, from) {
+            UnifiedFdScanResult::Done => {
+                active = ProcessRunningHere::Running(current);
+            }
+            UnifiedFdScanResult::Found(fd) => {
+                let mut resumed_here: ProcessRunningHere = ProcessRunningHere::Running(current);
+                match unified_socket_lookup(process_key, fd, UnifiedFdKind::Connection) {
+                    UnifiedSocketResult::Missing => {}
+                    UnifiedSocketResult::Found(handle) => {
+                        let (address, generation) = unified_connection_key(handle);
+                        let taken = match tcp_connection_first_try(address, generation) {
+                            TcpConnectionFirstTry::Missing => { TcpConnectionTakeResult::Missing }
+                            TcpConnectionFirstTry::Ready(owner) => { TcpConnectionTakeResult::Ready(owner) }
+                            TcpConnectionFirstTry::Busy(pin) => {
+                                let ProcessRunningHere::Running(waiting) = resumed_here else {
+                                    ProcessRunningHere::Idle => {
+                                        tcp_connection_abandon_wait_pin(pin);
+                                        return ProcessRunningHere::Idle;
+                                    }
+                                };
+                                let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(waiting);
+                                let take = tcp_connection_take_parked_reserved(
+                                    pin, reserved, words, frame, original);
+                                resumed_here = kernel_process_ext2_wait_complete(original);
+                                let result = match take {
+                                    TcpReservedTake::Missing => { TcpConnectionTakeResult::Missing }
+                                    TcpReservedTake::Ready(owner) => { TcpConnectionTakeResult::Ready(owner) }
+                                    TcpReservedTake::RegistrationRefused => {
+                                        match resumed_here {
+                                            ProcessRunningHere::Running(retained) => {
+                                                process_current_end(retained);
+                                            }
+                                            ProcessRunningHere::Idle => {}
+                                        }
+                                        return ProcessRunningHere::Idle;
+                                    }
+                                };
+                                result
+                            }
+                        };
+                        let ProcessRunningHere::Running(resumed) = resumed_here else {
+                            ProcessRunningHere::Idle => {
+                                match taken {
+                                    TcpConnectionTakeResult::Missing => {}
+                                    TcpConnectionTakeResult::Ready(owner) => { tcp_connection_put(owner); }
+                                }
+                                return ProcessRunningHere::Idle;
+                            }
+                        };
+                        match taken {
+                            TcpConnectionTakeResult::Missing => { kernel_connected_fd_clear(fd); }
+                            TcpConnectionTakeResult::Ready(owner) => {
+                                if (kernel_connected_descriptor_close_owned(fd, handle, owner) == false) {
+                                    process_current_end(resumed);
+                                    return ProcessRunningHere::Idle;
+                                }
+                            }
+                        }
+                        resumed_here = ProcessRunningHere::Running(resumed);
+                    }
+                }
+                active = resumed_here;
+                from = fd + 1;
+                scanning = true;
+            }
+        }
+    }
+    match unified_fd_destroy(process_key) {
+        UnifiedFdResult::Invalid => {
+            match active {
+                ProcessRunningHere::Idle => {}
+                ProcessRunningHere::Running(current) => { process_current_end(current); }
+            }
+            return ProcessRunningHere::Idle;
+        }
+        UnifiedFdResult::Ok => {}
+    }
+    let mut reaped: CloneFileState = { false };
+    let guard = process_run_lock();
+    scheduled_process_set_clone_file_state(guard, child, reaped);
+    process_run_unlock(guard);
+    return active;
+}
+
 // Exercise the actual entry refusal before boot publishes a root filesystem.
 fn kernel_syscall_filesystem_unconfigured_probe() -> bool !{unsafe} {
     match syscall_filesystem_lookup() {
@@ -7360,14 +7473,41 @@ fn kernel_signal_return_deliver(frame: borrow FrameRef[process, ExceptionLevel::
 
 // Only the selected EL0 restore can supply a matched running task after adoption.
 fn kernel_signal_return_deliver_selected(frame: borrow FrameRef[process, ExceptionLevel::El0],
-        current: sink ProcessCurrent[process, ProcessState::Running]) !{unsafe} {
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        admitted: sink SelectedEl0Stack[process]) !{unsafe, may_block, changes_witness_ProcessCurrent} {
+    let mut words: CloseContinuationStorage align(16);
+    zero_fill(words.words as [usize; 24..]);
+    let reserved = kernel_process_selected_close_slot_reserve(admitted, current, frame, &words);
     match signal_deliver(current, frame, SignalEntry::ReturnToUser) {
         SignalDelivery::Resume(value) => {
+            kernel_process_close_slot_end(reserved);
             frame_general_set(frame, 0, value);
             process_current_end(current);
         }
         SignalDelivery::Terminate(end) => {
-            signal_return_exit(current, frame, end);
+            kernel_activity_set(KernelActivity::Syscall);
+            enable_irq(); // The selected EL0 stack has already been adopted.
+            let action = signal_return_exit_reserved(current, frame, end, reserved, &words);
+            kernel_process_close_slot_end(reserved);
+            signal_return_exit_action(frame, action);
+        }
+    }
+}
+
+private fn signal_return_exit_reserved(
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        frame: borrow FrameRef[process, ExceptionLevel::El0], end: ProcessEnd,
+        reserved: borrow CloseContinuationReserved[process, storage],
+        words: borrow &mut CloseContinuationStorage @ storage) -> SyscallAction
+        !{unsafe, may_block, requires_irq_unmasked, changes_witness_ProcessCurrent} {
+    if (kernel_process_is_child(current) == false) {
+        return kernel_syscall_exit_current_process(current, end);
+    }
+    kernel_syscall_note_init_child_exit(end);
+    match kernel_syscall_clone_files_reap_reserved(frame, current, reserved, words) {
+        ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
+        ProcessRunningHere::Running(resumed) => {
+            return kernel_syscall_exit_child_after_fds(resumed, end);
         }
     }
 }
@@ -7468,7 +7608,13 @@ private fn signal_return_exit(current_authority: ProcessCurrent[current_process,
                               status: ProcessEnd) !{unsafe} {
     kernel_activity_set(KernelActivity::Syscall);
     enable_irq();
-    match kernel_syscall_exit_current_process(current_authority, status) {
+    let action = kernel_syscall_exit_current_process(current_authority, status);
+    signal_return_exit_action(frame, action);
+}
+
+private fn signal_return_exit_action(frame: borrow FrameRef[process, ExceptionLevel::El0],
+        action: sink SyscallAction) !{unsafe} {
+    match action {
         SyscallAction::CloneParent(parent_sp) => {
             kernel_syscall_clone_parent_return(parent_sp);
         }

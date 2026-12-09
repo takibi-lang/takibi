@@ -595,17 +595,29 @@ the actual hook and that the selected restore is its sole linked caller.
 
 Before committing a syscall-return switch, the scheduler checks that a
 selected EL0 frame is aligned and starts at the canonical top-of-stack
-frame slot. The normal 16 KiB usable stack, 16-byte top reserve, and
-816-byte saved frame leave 15,552 bytes below that slot. Refusal uses the
-same reservation cancellation as ordinary resume refusal, before changing
-the outgoing saved frame or publishing the incoming task. Generic
-scheduler callers retain their existing admission.
+frame slot and that the selected task has no registered wait key. The
+normal 16 KiB usable stack, 16-byte top reserve, and 816-byte saved frame
+leave 15,552 bytes below that slot. The incoming task is the only
+installer of a key for that task. Peer notifications can clear a matching
+key, so the empty state survives until the task registers its own wait.
+Refusal uses the same reservation cancellation as ordinary resume
+refusal, before changing the outgoing saved frame or publishing the
+incoming task. Generic scheduler callers retain their existing admission.
 
-Signal exit at this entry uses the nonwaiting teardown path. The ordinary
-plain close path reserves its own aligned continuation slot before
-detaching an FD. The transport wait path currently uses the ordinary
-stack save, which checks for free stack space when it reaches the park;
-that check does not reserve storage before an earlier descriptor drop.
+A terminating signal at this entry reserves an aligned 192-byte
+caller-owned continuation slot in the selected hook before it consumes the
+signal or detaches any FD. The hook binds that slot to the same task
+generation as the frame and Running witness. If descriptor teardown finds
+a TCP connection Busy, the task registers its exact connection key,
+rechecks under the run lock, and parks through the reserved idle departure
+with the existing tagged save; the owner's release wakes the same task,
+which lands on the same slot and frame and retries the take. A refused
+registration is distinct from a missing connection: it leaves the FD
+attached and stops at the existing signal-exit invariant. Its premises (a
+live pinned key, the same wait identity, and no installed key, which the
+precommit gate checks) are not runtime-tested. The ordinary plain close path reserves its own slot in the same
+way. Other transport waits use the ordinary stack save, which checks free
+stack space only when it reaches the park.
 
 ## User memory ranges
 

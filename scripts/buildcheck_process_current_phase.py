@@ -374,12 +374,30 @@ private fn image_record_release_control(key: usize, words: ProcessPoolHandleWord
 """, False, "'process_image_record_release_words' is a private function"),
     ])
 
-    for running_index, accepts in [('process', True), ('other', False)]:
-        cases.append((f'selected signal with {running_index} Running witness', f"""
+    for running_index, stack_index, accepts in [
+            ('process', 'process', True), ('other', 'process', False), ('process', 'other', False)]:
+        cases.append((f'selected signal with {running_index} Running and {stack_index} stack', f"""
 private fn selected_signal_generation_control(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
-        current: sink ProcessCurrent[{running_index}, ProcessState::Running]) !{{unsafe}} {{
-    kernel_signal_return_deliver_selected(frame, current);
+        current: sink ProcessCurrent[{running_index}, ProcessState::Running],
+        admitted: sink SelectedEl0Stack[{stack_index}])
+        !{{unsafe, may_block, changes_witness_ProcessCurrent}} {{
+    kernel_signal_return_deliver_selected(frame, current, admitted);
+}}
+""", accepts, 'static value mismatch'))
+    for park_words, accepts in [('words', True), ('other', False)]:
+        cases.append((f'selected reserve parks using {park_words} storage', f"""
+private fn selected_close_storage_control(
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        admitted: sink SelectedEl0Stack[process], original: ProcessWaitIdentity,
+        words: borrow &mut CloseContinuationStorage @ storage,
+        other: borrow &mut CloseContinuationStorage @ alternate)
+        !{{unsafe, may_block, requires_irq_unmasked, changes_witness_ProcessCurrent}} {{
+    let reserved = kernel_process_selected_close_slot_reserve(admitted, current, frame, words);
+    process_current_end(current);
+    let parked = kernel_process_task_mutex_park_reserved(reserved, {park_words}, frame, original);
+    kernel_process_close_slot_end(reserved);
 }}
 """, accepts, 'static value mismatch'))
     for level in ('El0', 'El1'):

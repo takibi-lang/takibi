@@ -368,8 +368,8 @@ arm64_ordinary_context_save:
     br      x5
     .size arm64_ordinary_context_save, .-arm64_ordinary_context_save
 
-/* Compile-only close continuation. x0 names the process's saved-SP
- * field and x1 names the caller's reserved 192-byte slot. */
+/* Reserved idle continuation (close, selected EL0 TCP wait). x0 names the
+ * process's saved-SP field and x1 names the caller's reserved 192-byte slot. */
     .global arm64_close_depart_idle
     .type arm64_close_depart_idle, %function
 arm64_close_depart_idle:

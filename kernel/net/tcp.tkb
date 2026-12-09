@@ -1604,6 +1604,42 @@ fn tcp_connection_take_parked(initial: sink RegionPin(TcpConnection)[p, k],
     return TcpConnectionTakeResult::Missing;
 }
 
+must_use variant TcpReservedTake {
+    Missing;
+    Ready(exists pool: addr. exists connection: usize. TcpConnectionOwner[pool, connection]);
+    RegistrationRefused;
+}
+
+fn tcp_connection_take_parked_reserved(initial: sink RegionPin(TcpConnection)[p, k],
+        reserved: borrow CloseContinuationReserved[process, storage],
+        words: borrow &mut CloseContinuationStorage @ storage,
+        frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
+        -> TcpReservedTake !{unsafe, may_block, requires_irq_unmasked, changes_witness_ProcessCurrent} {
+    let mut pin: RegionPin(TcpConnection)[p, k] = initial;
+    let mut key: TaskMutexWaitKey = tcp_connection_wait_key(pin);
+    while (kernel_process_ext2_keyed_wait_prepare(original, key)) {
+        atomic_word_store(&region_pin_record(pin).lock_wait_pending, 1);
+        match tcp_connection_try_take_pinned(pin) {
+            TcpConnectionPinnedTry::Missing => {
+                kernel_process_ext2_keyed_wait_clear(original);
+                return TcpReservedTake::Missing;
+            }
+            TcpConnectionPinnedTry::Ready(owner) => {
+                kernel_process_ext2_keyed_wait_clear(original);
+                return TcpReservedTake::Ready(owner);
+            }
+            TcpConnectionPinnedTry::Busy(retry) => { pin = retry; }
+        }
+        if (kernel_process_task_mutex_park_reserved(reserved, words, frame, original) == false) {
+            kernel_process_ext2_keyed_wait_clear(original);
+            tcp_connection_unpin(pin);
+            return TcpReservedTake::RegistrationRefused;
+        }
+    }
+    tcp_connection_unpin(pin);
+    return TcpReservedTake::RegistrationRefused;
+}
+
 // A receiver may own another connection while routing the frame. Keep this
 // entry nonblocking and drop the temporary pin on Busy as before.
 fn tcp_connection_try_take(slot_value: usize, generation: usize)

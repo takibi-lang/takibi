@@ -5937,13 +5937,22 @@ fn kernel_process_stack_switch_complete(frame_sp: usize) {
     }
 }
 
+// The generated selected edge adopts this generation's canonical EL0 frame.
+private linear view SelectedEl0Stack[process: usize];
+
+private inline fn process_selected_el0_stack(generation: usize @ process)
+        -> SelectedEl0Stack[process] {
+    return view SelectedEl0Stack[process];
+}
+
 // The dedicated generated restore enters only after selecting the successor's SP.
-fn kernel_process_selected_el0_stack_switch_complete(frame_sp: usize) !{unsafe} {
+fn kernel_process_selected_el0_stack_switch_complete(frame_sp: usize) !{unsafe, may_block, changes_witness_ProcessCurrent} {
     let generation: usize = kernel_process_entry_generation();
     let frame = frame_ref_from_el0_entry(frame_sp, generation);
     preempt_count_after_switch();
     kernel_process_stack_switch_take(frame);
-    kernel_signal_return_deliver_selected(frame, process_running_new(generation));
+    kernel_signal_return_deliver_selected(
+        frame, process_running_new(generation), process_selected_el0_stack(generation));
     kernel_activity_set(KernelActivity::None);
     irq_mask_reset_el0();
 }
@@ -15874,15 +15883,17 @@ private inline fn process_resume_admit_scheduled(
         ProcessResumeAdmission::Refused => { return ProcessResumeAdmission::Refused; }
         ProcessResumeAdmission::Legacy => {}
     }
-    if (process_selected_frame_headroom(owner) == false) {
+    if (process_selected_frame_headroom(guard, owner) == false) {
         return ProcessResumeAdmission::Refused;
     }
     return ProcessResumeAdmission::Legacy;
 }
 
 private fn process_selected_frame_headroom(
+        guard: borrow ProcessRunGuard[lock],
         owner: borrow ScheduledProcessOwner[process]) -> bool {
-    let frame_sp: usize = scheduled_process_record_owned(owner).saved_sp;
+    let record = scheduled_process_record_owned(owner);
+    let frame_sp: usize = record.saved_sp;
     let bottom: usize = kernel_stack_bottom(process_slot_of(owner.pool_index));
     let top_frame_offset: usize =
         KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE;
@@ -15890,7 +15901,12 @@ private fn process_selected_frame_headroom(
         frame_sp - bottom > top_frame_offset) {
         return false;
     }
-    if (frame_sp - bottom == top_frame_offset) { return true; }
+    // Only this task installs a wait key. Peer notifications can clear
+    // an exact key but cannot start another wait for the incoming task.
+    if (frame_sp - bottom == top_frame_offset &&
+        record.ext2_wait_key.domain == TaskMutexWaitDomain::None) {
+        return true;
+    }
     match scheduled_process_saved_frame(owner) {
         LeveledFrame::El0(_) => { return false; }
         LeveledFrame::El1(_) => { return true; }
@@ -16052,6 +16068,18 @@ fn kernel_process_close_slot_reserve(
     return ProcessCloseSlot::Refused;
 }
 
+// This path already adopted a canonical EL0 frame for the same Running
+// task. The selected call's linked local slot and fixed SP distance are
+// checked at build time. The ordinary close still uses its runtime reserve.
+fn kernel_process_selected_close_slot_reserve(
+        admitted: sink SelectedEl0Stack[process],
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        words: borrow &mut CloseContinuationStorage @ storage)
+        -> CloseContinuationReserved[process, storage] {
+    return view CloseContinuationReserved[process, storage];
+}
+
 // The architecture borrows the slot until this task resumes. The dispatch
 // record stops naming it before the save call returns.
 extern fn arm64_close_depart_idle(
@@ -16073,7 +16101,7 @@ private fn trial_process_close_park(
         words: borrow &mut CloseContinuationStorage @ storage,
         frame: borrow FrameRef[frame_process, ExceptionLevel::El0],
         current: sink ProcessCurrent[process, ProcessState::Running],
-        reason: ProcessWaitReason)
+        reason: ProcessWaitReason, trace_aux: usize)
         -> TrialClosePark[process]
         !{may_block, changes_witness_ProcessCurrent, unsafe} {
     let mut task: ProcessHandle = process_current_handle(current);
@@ -16082,7 +16110,7 @@ private fn trial_process_close_park(
     process_current_end(current);
     let span = preempt_span_begin();
     let guard = process_run_lock();
-    let parked: bool = kernel_process_block_to_idle(guard, task, frame, reason, 8);
+    let parked: bool = kernel_process_block_to_idle(guard, task, frame, reason, trace_aux);
     process_run_unlock(guard);
     if (parked == false) {
         kernel_process_ordinary_validate(frame, original);
@@ -16105,7 +16133,7 @@ fn trial_process_close_park_busy(
         current: sink ProcessCurrent[process, ProcessState::Running])
         -> TrialClosePark[process] !{may_block, requires_irq_unmasked} {
     return trial_process_close_park(reserved, words, frame, current,
-        ProcessWaitReason::Ext2Mutation);
+        ProcessWaitReason::Ext2Mutation, 8);
 }
 
 fn trial_process_close_park_readers(
@@ -16116,7 +16144,26 @@ fn trial_process_close_park_readers(
         current: sink ProcessCurrent[process, ProcessState::Running])
         -> TrialClosePark[process] !{may_block} {
     return trial_process_close_park(reserved, words, frame, current,
-        ProcessWaitReason::Ext2ReaderDrain);
+        ProcessWaitReason::Ext2ReaderDrain, 8);
+}
+
+fn kernel_process_task_mutex_park_reserved(
+        reserved: borrow CloseContinuationReserved[process, storage],
+        words: borrow &mut CloseContinuationStorage @ storage,
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity)
+        -> bool !{may_block, requires_irq_unmasked, changes_witness_ProcessCurrent} {
+    let ProcessRunningHere::Running(current) = kernel_process_ext2_wait_complete(original) else {
+        ProcessRunningHere::Idle => { return false; }
+    };
+    match trial_process_close_park(reserved, words, frame, current, ProcessWaitReason::TaskMutex, 15) {
+        TrialClosePark::Retry(retry) => { process_current_end(retry); }
+        TrialClosePark::Resumed(landing) => {
+            process_current_end(trial_process_close_land(frame, landing));
+        }
+    }
+    kernel_process_ext2_keyed_wait_clear(original);
+    return true;
 }
 
 fn trial_process_close_land(

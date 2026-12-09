@@ -1845,6 +1845,8 @@ def close_slot_registers(body, entry, sources, expected, stack_slot=None):
         if opcode in {"br", "blr", "braa", "brab", "blraa", "blrab"}:
             return False
         if opcode == "bl":
+            if any(operands.endswith(f"<{stop}>") for stop in STOP_ENTRIES):
+                continue
             registers = frozenset(r for r in registers if 19 <= r <= 29)
         elif opcode == "b" or opcode.startswith("b.") or opcode in {"cbz", "cbnz", "tbz", "tbnz"}:
             target = re.search(r"0x([0-9a-f]+) <", operands)
@@ -1859,8 +1861,9 @@ def close_slot_registers(body, entry, sources, expected, stack_slot=None):
                 dest = int(written[1])
                 move = re.fullmatch(r"mov x\d+, x(\d+)", text)
                 keep = (move is not None and int(move[1]) in registers
-                        or frame_live
-                        and re.fullmatch(rf"add x\d+, sp, #0x{stack_slot[0]:x}", text))
+                        or frame_live and (
+                            re.fullmatch(rf"add x\d+, sp, #0x{stack_slot[0]:x}", text)
+                            or stack_slot[0] == 0 and re.fullmatch(r"mov x\d+, sp", text)))
                 killed = {dest}
                 if opcode in {"ldp", "ldnp"} and written[2]:
                     killed.add(int(written[2]))
@@ -1951,6 +1954,103 @@ def check_close_slot_arguments(insns):
     offset = offsets[0]
     if any(candidate != offset for candidate in offsets) or offset % 16 or offset + 192 > frame_bytes:
         return ["close continuation: reservation and both park paths need the same aligned slot"]
+    return []
+
+
+SELECTED_CLOSE_SLOT_CHAIN = (
+    ("kernel_signal_return_deliver_selected", "signal_return_exit_reserved", 3),
+    ("signal_return_exit_reserved", "kernel_syscall_clone_files_reap_reserved", 1),
+    ("kernel_syscall_clone_files_reap_reserved", "tcp_connection_take_parked_reserved", 2),
+    ("tcp_connection_take_parked_reserved", "kernel_process_task_mutex_park_reserved", 0),
+    ("kernel_process_task_mutex_park_reserved", "trial_process_close_park", 0),
+    ("trial_process_close_park", CLOSE_SAVE, 1),
+)
+
+
+def check_selected_close_slot(insns, takibi_object):
+    """Bind the certified local close slot to the actual selected save leaf."""
+    from buildcheck_frame_size import frames
+    from check_slot_pool_entries import SELECTED_HOOK, SELECTED_RESTORE
+
+    if not any(fn == SELECTED_RESTORE for _, _, fn in insns):
+        return []
+    if takibi_object is None:
+        return ["selected close continuation: missing object frame sizes"]
+    try:
+        sizes = frames(Path(takibi_object).read_bytes())
+        depth = sizes[SELECTED_HOOK] + sum(sizes[caller] for caller, _, _ in SELECTED_CLOSE_SLOT_CHAIN)
+    except (OSError, ValueError, KeyError) as error:
+        return [f"selected close continuation: cannot bind fixed stack frames: {error}"]
+    if depth > 15552:
+        return ["selected close continuation: direct save chain exceeds canonical frame headroom"]
+
+    incoming_register = None
+    for caller, target, outgoing_register in SELECTED_CLOSE_SLOT_CHAIN:
+        body = linked_function_body(insns, caller)
+        calls = linked_calls(body, target)
+        if len(calls) != 1:
+            return [f"selected close continuation: expected one direct {caller} to {target} call"]
+        call, = calls
+        if incoming_register is None:
+            placement = selected_slot_placement(body, call, outgoing_register)
+            if placement is None:
+                return ["selected close continuation: slot must fit in a fixed aligned local frame"]
+            entry, offset, released = placement
+            valid = close_slot_registers(
+                body, entry, (), {call: outgoing_register}, (offset, released))
+        else:
+            valid = close_slot_registers(body, min(body), (incoming_register,), {call: outgoing_register})
+        if not valid:
+            return [f"selected close continuation: {caller} does not pass the same slot to {target}"]
+        incoming_register = outgoing_register
+    return []
+
+
+def selected_slot_placement(body, call, register):
+    local = [(pc, size) for pc, text in body.items()
+             if (size := re.fullmatch(r"sub sp, sp, #(0x[0-9a-f]+)", text))]
+    if len(local) != 1:
+        return None
+    allocation, size = local[0]
+    releases = [pc for pc, text in body.items() if text == f"add sp, sp, #{size[1]}"]
+    if len(releases) != 1 or not allocation < call < releases[0]:
+        return None
+    release, = releases
+    if any(re.match(r"\w+ sp,", text) or re.search(r"\[sp(?:, [^]]+)?\](?:!|,)", text)
+           for pc, text in body.items() if allocation < pc < release):
+        return None
+
+    offsets = []
+    for pc in range(max(allocation + 4, call - 24), call, 4):
+        text = body.get(pc, "")
+        if text == f"mov x{register}, sp":
+            offsets.append(0)
+        elif address := re.fullmatch(rf"add x{register}, sp, #(0x[0-9a-f]+)", text):
+            offsets.append(int(address[1], 16))
+    if len(offsets) != 1:
+        return None
+    offset, = offsets
+    if offset % 16 or offset + 192 > int(size[1], 16):
+        return None
+    return allocation + 4, offset, release
+
+
+def selected_close_slot_controls():
+    body = {
+        0: "sub sp, sp, #0xf0",
+        4: "mov x3, sp",
+        8: "bl 0x100 <signal_return_exit_reserved>",
+        12: "add sp, sp, #0xf0",
+        16: "ret",
+    }
+    if (selected_slot_placement(body, 8, 3) != (4, 0, 12)
+            or not close_slot_registers(body, 4, (), {8: 3}, (0, 12))):
+        return ["selected close continuation control: aligned local slot refused"]
+    for replacement in ("mov x3, x0", "add x3, sp, #0x8", "add x3, sp, #0x40"):
+        if selected_slot_placement({**body, 4: replacement}, 8, 3) is not None:
+            return [f"selected close continuation control: accepted {replacement}"]
+    if close_slot_registers({**body, 4: "mov x3, x9"}, 4, (), {8: 3}, (0, 12)):
+        return ["selected close continuation control: substituted address reached the save chain"]
     return []
 
 
@@ -2630,6 +2730,8 @@ def main():
         + close_slot_argument_controls()
         + check_close_slot_arguments(insns)
         + check_close_slot_layout(insns, takibi_object)
+        + selected_close_slot_controls()
+        + check_selected_close_slot(insns, takibi_object)
         + close_slot_order_controls()
         + check_close_slot_order(insns)
         + check_el0_return_resets_pmr(insns)
