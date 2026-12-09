@@ -1444,3 +1444,12 @@ Shifting the arch-neutral 64-bit splits and joins in `u64` (#1566) leaves
 75 of 77 kernel/build ELF, image and binary artifacts byte-identical to
 `f97b3a3c9`'s. The two kernel-debug.elf files differ only in DWARF line
 data; their .text, .rodata and .data sections are identical.
+
+Moving the AArch64 user descriptor constants and TTBR0_BADDR_MASK into
+kernel/arch/arm64/mm/user_pte.tkb (#1562) leaves the QEMU and RPi5 release
+kernel.elf, kernel-shell.elf, images and every separately compiled object
+byte-identical against `465108ec2`. main.o differs only in the order of
+the seven `.rodata.<const>` sections (same names and sizes), the call
+graphs only in shifted line numbers, the depfiles in the one new file, and
+kernel-debug.elf disassembles identically, differing only in
+`.debug_info` and `.debug_line` sizes (under 6 bytes each).
