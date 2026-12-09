@@ -1,12 +1,12 @@
 {
   "date": "2026-12-09",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "74c8d1ff88aaa0b29d4c19473b6eecd05c645efead75e114fc8ea442f8dd2bf1",
-  "workload": "Issue #1545 offsetof decision checks at code generation boundaries: make kernelbuild with the ca3f1cc32 compiler and with this branch's compiler on the same kernel sources; sha256 of all 49 linked QEMU/RPi5 ELFs.",
+  "decision": "reuse",
+  "source_sha256": "dc9d0404af3841f8945508e78ba58ae8372288018169809a6eb0b3f7301b48dd",
+  "workload": "Root Makefile gains the standalone phony target hardware-linux-sim (runs scripts/hardware_linux_sim.sh); no compiler, kernel or linker source changes. Prior evidence: the #1545 review of all 49 linked QEMU/RPi5 ELFs.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "All 49 linked ELFs are byte-identical; the change is a compile-time check only, so text, data, BSS, reservations and fixtures are unchanged. The main.o objects were not hashed separately. Compiler time and memory were not measured.",
-  "next_trigger": "Remeasure when an offsetof or sizeof check changes emitted constants or kernel sources, or when image reservation or fixture payloads change."
+  "assessment": "Reuse: the new target is in no kernel build or aggregate and changes no compiler input, so text, data, BSS, reservations and fixtures are unchanged from the #1545 measurement. Not remeasured.",
+  "next_trigger": "Remeasure when a compiler, kernel or linker source changes, or when the riscv32 build lane starts building kernel images."
 }
