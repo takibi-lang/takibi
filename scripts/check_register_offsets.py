@@ -49,6 +49,12 @@ SOURCES = {
     "gicv2": ("spec", "ARM IHI 0048B, GICv2 Architecture Specification, "
               "4.1.2 (distributor) and 4.1.3 (CPU interface) register maps"),
     "pl011": ("spec", "ARM DDI 0183, PrimeCell UART (PL011) TRM, 3.2 summary"),
+    # GitHub issue #1553: the riscv32 bare-metal hello's two blocks.
+    "ns16550": ("spec", "TI PC16550D UART datasheet (SNLS378), Table 2 "
+                "register summary: RBR/THR at 0, LSR at 5 (byte registers; "
+                "QEMU virt and takibi-hardware soc_map use reg-shift 0)"),
+    "sifive-test": ("spec", "QEMU hw/misc/sifive_test.c: one 32-bit "
+                    "finisher register at 0 of the virt test device"),
     "virtio": ("spec", "Virtual I/O Device (VIRTIO) 1.x, 4.2.2 MMIO Device "
                "Register Layout"),
     "bcm2835-timer": ("spec", "BCM2835 ARM Peripherals, 12 System Timer "
@@ -106,6 +112,13 @@ TABLES = {
         "dr": 0x00, "fr": 0x18, "ibrd": 0x24, "fbrd": 0x28, "lcrh": 0x2C,
         "cr": 0x30, "ifls": 0x34, "imsc": 0x38, "mis": 0x40, "icr": 0x44,
     }.items()},
+    "Ns16550Regs": {
+        "thr": (0x00, None, "ns16550"),
+        "lsr": (0x05, None, "ns16550"),
+    },
+    "TestFinisherRegs": {
+        "word": (0x00, None, "sifive-test"),
+    },
     "VirtioMmioRegs": {**{name: (offset, None, "virtio") for name, offset in {
         "magic": 0x00, "version": 0x04, "device_id": 0x08,
         "device_features": 0x10, "device_features_sel": 0x14,

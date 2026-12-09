@@ -3528,10 +3528,10 @@ riscv32-tools-check:
 RISCV32_BARE_BUILD_DIR := $(KERNEL_DIR)/build/riscv32_bare
 .PHONY: riscv32-bare-qemu riscv32-bare-qemu-controls riscv32-bare-soc riscv32-bare-soc-controls
 riscv32-bare-qemu: build
-	@python3 scripts/run_riscv32_bare_qemutest.py qemu $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/qemu
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_bare_qemutest.py qemu $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/qemu
 riscv32-bare-qemu-controls: build
-	@python3 scripts/run_riscv32_bare_qemutest.py qemu --controls $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/qemu-controls
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_bare_qemutest.py qemu --controls $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/qemu-controls
 riscv32-bare-soc: build
-	@python3 scripts/run_riscv32_bare_qemutest.py soc $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/soc
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_bare_qemutest.py soc $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/soc
 riscv32-bare-soc-controls: build
-	@python3 scripts/run_riscv32_bare_qemutest.py soc --controls $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/soc-controls
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_bare_qemutest.py soc --controls $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/soc-controls

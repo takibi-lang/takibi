@@ -4,7 +4,7 @@
 run_riscv32_bare_qemutest.py qemu [--controls] <takibi> <build-dir>
     Compile kernel/tests/riscv32_bare/virt.tkb (which uses hello.tkb) for
     riscv32 with +a, assemble start.S, link with link.ld, boot the image
-    under qemu-system-riscv32 -M virt -bios none, and require exactly the
+    on QEMU virt riscv32 (-M virt -bios none), and require exactly the
     expected UART transcript and a clean exit (the SiFive test finisher's
     pass command) within the timeout. The guest takes one vCPU through
     scripts/qemu.sh under the host-wide lease (#719).
