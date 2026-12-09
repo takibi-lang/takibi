@@ -3508,12 +3508,12 @@ hardware-linux-sim:
 # with planted controls. No network, about 0.1 s, so it runs in langcheck.
 .PHONY: hardware-lock-check
 hardware-lock-check:
-	@python3 scripts/check_hardware_lock.py
-	@python3 scripts/check_hardware_lock.py --controls
+	@python3 scripts/buildcheck_hardware_lock.py
+	@python3 scripts/buildcheck_hardware_lock.py --controls
 
 ## The riscv32 tools bare-metal RISC-V work (#1553) needs: qemu-system-riscv32,
 ## llc-19 with riscv32, ld.lld-19 and the hardware toolchain's gcc. Not in any
 ## aggregate: it depends on the container image and TAKIBI_HARDWARE_HOME.
 .PHONY: riscv32-tools-check
 riscv32-tools-check:
-	@python3 scripts/check_hardware_lock.py --tools
+	@python3 scripts/buildcheck_hardware_lock.py --tools
