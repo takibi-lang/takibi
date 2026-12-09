@@ -46,6 +46,12 @@ anything: when you need them, stop and report (see "Report").
   `pgrep -f scripts/land.sh` inside a `sh -c`/`zsh -c` loop matches the
   loop's own command line and never reports the land as finished
   (2026-12-09: three workers waited on a land that had already pushed).
+- Draft audit sections and other scratch files at paths that name your
+  issue (for example `<scratchpad>/1577-audit.md`, not `audit.md`): workers
+  share one session scratchpad (2026-12-09: #1569's section was lost when
+  #1570's draft overwrote the same path and was appended to #1569's audit).
+  `audit_append.py` refuses a section whose first heading names another
+  issue than the audit file, so head each section with `#<issue>`.
 - Do not delete files in bulk or rewrite history you did not create.
 
 ## Stop and report instead of guessing

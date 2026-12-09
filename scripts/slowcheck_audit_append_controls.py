@@ -62,10 +62,38 @@ def main():
         assert sorted(tail[i:i + length] for i in range(0, len(tail), length)) == sections
         cases.note()
 
-    assert cases.ran == 6
+        # #1577: a section headed for another issue is refused before the
+        # lock; a matching heading, or a missing number, is appended.
+        numbered = root / "2026-12-09_1569-worker-audit.md"
+        numbered.write_bytes(b"kept\n")
+        foreign = root / "1577-foreign.md"
+        foreign.write_bytes(b"\n## #1570 audit (issue-1570, abc123)\nbody\n")
+        result = subprocess.run(command(numbered, foreign), capture_output=True, timeout=10)
+        assert result.returncode != 0 and b"names #1570" in result.stderr \
+            and b"audit of #1569" in result.stderr, result
+        assert numbered.read_bytes() == b"kept\n"
+        assert not numbered.with_name(numbered.name + ".lock").exists()
+        cases.note()
+
+        own = root / "1577-own.md"
+        own.write_bytes(b"# #1569 audit (follows #1570)\nbody\n")
+        result = subprocess.run(command(numbered, own), capture_output=True, timeout=10)
+        assert result.returncode == 0 and result.stderr == b"", result
+        assert numbered.read_bytes() == b"kept\n" + own.read_bytes()
+        cases.note()
+
+        bare = root / "1577-bare.md"
+        bare.write_bytes(b"## addendum without a number\n")
+        result = subprocess.run(command(numbered, bare), capture_output=True, timeout=10)
+        assert result.returncode == 0 and b"issue check skipped" in result.stderr, result
+        assert numbered.read_bytes().endswith(bare.read_bytes())
+        cases.note()
+
+    assert cases.ran == 9
     report_pass("audit-append-controls",
                 "new and existing audits keep exact bytes, invalid inputs leave "
-                "the audit untouched, and eight concurrent sections stay intact",
+                "the audit untouched, eight concurrent sections stay intact, and a "
+                "section headed for another issue is refused",
                 cases=cases.ran)
 
 
