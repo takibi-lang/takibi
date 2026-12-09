@@ -170,7 +170,13 @@ let rec size_align_of_type pos seen ty =
                        in
                        (align_up offset struct_align, struct_align)
                    | (_, field_ty) :: rest ->
-                       let (fsz, falign) = size_align_of_type pos (name :: seen) field_ty in
+                       let (fsz, falign) =
+                         (* Fault control only (GitHub issue #1564): the
+                            mirror of llvm_gen's 32-bit usize fields. *)
+                         if !Range_obligation.fault_pointer_width
+                            && (name = "Skew1564" || name = "Skew1564Packed")
+                            && field_ty = TypeUsize then (4, 4)
+                         else size_align_of_type pos (name :: seen) field_ty in
                        let falign = if is_packed then 1 else falign in
                        let offset = align_up offset falign in
                        walk (offset + fsz) (max max_align falign) rest

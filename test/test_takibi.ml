@@ -717,11 +717,15 @@ fn use_slot() -> u8 {
                  (List.exists (fun site -> contains_substring site ":12:") sites);
                Alcotest.(check int) "parser and generic sites" 2 (List.length sites)
            | _ -> Alcotest.fail "expected one size-value obligation for Pair");
-          let omitted = Range_obligation.OmissionSet.elements !Range_obligation.omissions in
-          Alcotest.(check bool) "unpacked fold is an omission" true
-            (List.exists (fun row ->
-              contains_substring row ":13:"
-              && contains_substring row "size-value\tsizeof(Loose) = 8") omitted)));
+          (* Issue #1564: the unpacked fold is claimed against the
+             per-target layout recount (z3 rounds b's offset to 4). *)
+          Alcotest.(check bool) "unpacked fold is claimed" true
+            (List.exists (fun (text, sites) ->
+              contains_substring text "; rule: size-value\n; claim: sizeof(Loose) = 8\n"
+              && List.exists (fun site -> contains_substring site ":13:") sites) texts);
+          Alcotest.(check bool) "unpacked fold is no omission" false
+            (List.exists (fun row -> contains_substring row "sizeof(Loose)")
+               (Range_obligation.OmissionSet.elements !Range_obligation.omissions))));
 
   (* GitHub issue #1546: each concrete offsetof decision writes an
      offset-value obligation whose recount sums the declaration's preceding
@@ -790,6 +794,79 @@ fn offsets() -> usize {
               Alcotest.(check bool) (triple ^ ": no Wide omission") false
                 (List.exists (fun row -> contains_substring row "Wide") omitted))))
         ["aarch64-none-elf"; "riscv32-unknown-none-elf"]);
+
+  (* GitHub issue #1564: a sizeof or offsetof the frontend defers to the
+     target layout -- pointer-width fields, unpacked structs -- writes the
+     emitted DataLayout value against z3's recount from the declaration at
+     the target's pointer width and alignment. The recount rounds in z3, so
+     the expected terms are spelled here, and each target's values are the
+     ABI's (riscv32: 4-byte pointers, 8-aligned u64). An align(N) member is
+     an omission row. *)
+  Alcotest.test_case "pointer-width and unpacked layouts export size-value and offset-value on aarch64 and riscv32" `Quick
+    (fun () ->
+      List.iter (fun (triple, loose_d, loose_size, pw_size, outer_size) ->
+        with_codegen_target triple (fun () ->
+          Hashtbl.reset Range_obligation.table;
+          Hashtbl.reset Range_obligation.deferred_sizes;
+          Hashtbl.reset Range_obligation.deferred_offsets;
+          Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+          Range_obligation.enabled := true;
+          Fun.protect ~finally:(fun () ->
+              Range_obligation.enabled := false;
+              Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+              Hashtbl.reset Range_obligation.deferred_sizes;
+              Hashtbl.reset Range_obligation.deferred_offsets;
+              Hashtbl.reset Range_obligation.table)
+            (fun () ->
+              let prog = Declared_type_resolver.run (Monomorphize.run (parse {|struct Loose {
+    a: u8;
+    p: usize;
+    c: u16;
+    d: u64;
+}
+struct packed PW {
+    a: u8;
+    p: usize;
+    c: u8;
+}
+struct Outer {
+    x: u8;
+    inner: Loose;
+}
+struct Lined align(16) {
+    x: u8;
+}
+struct HasLined {
+    a: u8;
+    l: Lined;
+}
+fn layouts() -> usize {
+    return sizeof(Loose) + offsetof(Loose, d) + sizeof(PW) + sizeof(Outer)
+        + offsetof(Outer, inner) + sizeof(HasLined);
+}
+|})) in
+              let types = Type_inf.infer_program prog in
+              ignore (Llvm_gen.gen_program ~prog_types:types prog);
+              let texts = Hashtbl.fold (fun _ (text, _) acc -> text :: acc)
+                  Range_obligation.table [] in
+              let has claim = List.exists (fun text ->
+                contains_substring text ("; claim: " ^ claim ^ "\n")) texts in
+              let check claim = Alcotest.(check bool) (triple ^ ": " ^ claim) true (has claim) in
+              check (Printf.sprintf "sizeof(Loose) = %d" loose_size);
+              check (Printf.sprintf "offsetof(Loose, d) = %d" loose_d);
+              check (Printf.sprintf "sizeof(PW) = %d" pw_size);
+              check (Printf.sprintf "sizeof(Outer) = %d" outer_size);
+              check "offsetof(Outer, inner) = 8";
+              Alcotest.(check bool) (triple ^ ": z3 rounds the recount") true
+                (List.exists (fun text ->
+                  contains_substring text "; claim: offsetof(Loose, d)"
+                  && contains_substring text "(* 8 (div (+ ") texts);
+              let omitted = Range_obligation.OmissionSet.elements !Range_obligation.omissions in
+              Alcotest.(check bool) (triple ^ ": align(N) member is an omission") true
+                (List.exists (fun row ->
+                  contains_substring row "size-value\tsizeof(HasLined) = 32") omitted))))
+        [("aarch64-none-elf", 24, 32, 10, 40);
+         ("riscv32-unknown-none-elf", 16, 24, 6, 32)]);
 
   Alcotest.test_case "generic type-position sizeof folds agree per instantiation" `Quick
     (fun () ->

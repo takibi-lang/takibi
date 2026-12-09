@@ -78,6 +78,15 @@ let check_deferred_offset (e : Ast.expr) (offset : int64) =
       Range_obligation.record_offset_value e.loc ~sname ~field ~recount
         (Int64.to_int offset)
   | None -> ()
+
+(* GitHub issue #1564: the same for a sizeof deferred to the target layout
+   (pointer-width fields, unpacked structs): the emitted DataLayout size is
+   the decision z3 recounts from the declaration. *)
+let check_deferred_size (e : Ast.expr) (size : int64) =
+  match Hashtbl.find_opt Range_obligation.deferred_sizes e.loc with
+  | Some (name, recount) ->
+      Range_obligation.record_size_value e.loc ~name ~recount (Int64.to_int size)
+  | None -> ()
 (* Struct type registry: name -> LLVM struct lltype *)
 let struct_lltypes : (string, lltype) Hashtbl.t = Hashtbl.create 8
 (* Struct field registry: name -> ordered [(field_name, field_ast_type)] *)
@@ -4076,6 +4085,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         | None -> raise (Error "sizeof: target data layout not initialized")
       in
       let sz = Int64.to_int (Llvm_target.DataLayout.abi_size elem_llty dl) in
+      check_deferred_size e (Int64.of_int sz);
       (* GitHub issue #77: same restricted refined-type treatment as
          type_inf.ml's SizeOf case (sync rule) -- see const_type_size's
          comment. The disagreement check below is a genuine soundness
@@ -7750,6 +7760,7 @@ let rec eval_const_int ?(in_static_assert = false) ?(check_global_sizeof = false
         | None -> raise (Error "sizeof: target data layout not initialized")
       in
       let size = Llvm_target.DataLayout.abi_size elem_llty dl in
+      check_deferred_size e size;
       if in_static_assert then
         check_sizeof_decision e ~actual:(Some size)
           ~describe:(fun () -> Printf.sprintf "static_assert evaluated layout %Ld" size)
@@ -8064,8 +8075,11 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
         let lelem = ltype_of_ast elem_ty in
         const_array lelem (Array.of_list (List.map (eval_const elem_ty) exprs))
     | SizeOf ty, _ ->
-        let value = const_of_int64 (ltype_of_ast ft)
-          (eval_const_int { Ast.desc = SizeOf ty; loc = Lexing.dummy_pos }) true in
+        let size = eval_const_int { Ast.desc = SizeOf ty; loc = Lexing.dummy_pos } in
+        (* The evaluation above has no source position; claim the layout
+           value for this occurrence before any conversion (issue #1564). *)
+        check_deferred_size e size;
+        let value = const_of_int64 (ltype_of_ast ft) size true in
         (* Check the scalar installed for this original occurrence, whether
            it is the whole initializer or a field/element of an aggregate
            (issue #1249). Casts and negation fold through eval_const_int,
@@ -8078,8 +8092,9 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
          | _ -> ());
         value
     | OffsetOf (ty, field), _ ->
-        let value = const_of_int64 (ltype_of_ast ft)
-          (eval_const_int { Ast.desc = OffsetOf (ty, field); loc = Lexing.dummy_pos }) false in
+        let offset = eval_const_int { Ast.desc = OffsetOf (ty, field); loc = Lexing.dummy_pos } in
+        check_deferred_offset e offset;
+        let value = const_of_int64 (ltype_of_ast ft) offset false in
         (* As for SizeOf above (issue #1545): check the installed scalar
            against the decision for this original occurrence. *)
         (match canon_ty ft with
@@ -8905,6 +8920,12 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
       field_lltys.(0) <- array_type (i8_type context)
           (1 + Int64.to_int (Llvm_target.DataLayout.abi_size field_lltys.(0)
                                (Option.get !target_data)));
+    (* Fault control only (GitHub issue #1564): usize fields lowered as
+       32-bit on every target, a common-mode pointer-width error. *)
+    if !Range_obligation.fault_pointer_width
+       && (name = "Skew1564" || name = "Skew1564Packed") then
+      List.iteri (fun i (_, ty) ->
+        if ty = Ast.TypeUsize then field_lltys.(i) <- i32_type context) fields;
     let mk_struct fltys = if is_packed then packed_struct_type context fltys
                           else struct_type context fltys in
     (* GitHub issue #362: a struct's own `align(N)` has to survive being

@@ -314,3 +314,34 @@ let record_offset_value loc ~sname ~field ~(recount : string option) (v : int) =
    offset it emits against it. Keyed by the occurrence's position. *)
 let deferred_offsets : (Lexing.position, string * string * string option) Hashtbl.t =
   Hashtbl.create 16
+
+(* GitHub issue #1564: size-value for a sizeof the frontend defers to the
+   target layout (pointer-width fields, unpacked structs). [recount] is
+   z3's size of the type from its declaration at the target's pointer width
+   and alignment rules; [v] is the DataLayout size code generation emits.
+   None records an omission row. *)
+let record_size_value loc ~name ~(recount : string option) (v : int) =
+  if !enabled then
+    let claim = Printf.sprintf "sizeof(%s) = %d" name v in
+    match recount with
+    | None -> record_size_omission loc ~rule:"size-value" ~claim
+    | Some size ->
+        record_text loc (String.concat "\n" [
+          "; takibi-init-obligation v1";
+          "; rule: size-value";
+          "; claim: " ^ claim;
+          "(set-logic QF_LIA)";
+          Printf.sprintf "(assert (not (= %s %d)))" size v;
+          "(check-sat)"; "" ])
+
+(* GitHub issue #1564: the deferred sizeof occurrences, keyed like
+   deferred_offsets: the claim's type name and the declaration recount. *)
+let deferred_sizes : (Lexing.position, string * string option) Hashtbl.t =
+  Hashtbl.create 16
+
+(* GitHub issue #1564, common-mode fault: code generation (and type_layout's
+   mirror) lowers the usize fields of Skew1564 and Skew1564Packed as 32-bit
+   on every target -- the riscv32 port's error class seen from aarch64. No
+   frontend figure exists for these layouts, so only z3's recount from the
+   declaration refutes the emitted sizes and offsets. *)
+let fault_pointer_width = ref false

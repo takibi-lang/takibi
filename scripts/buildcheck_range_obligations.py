@@ -717,6 +717,19 @@ fn wide1546() -> usize {
     return offsetof(Skew1546Wide, c);
 }
 
+// GitHub issue #1564: a common-mode pointer-width error, the riscv32
+// port's class seen from a 64-bit host. The planted lowering and
+// type_layout's mirror make usize 32-bit in these two structs; no frontend
+// figure exists for either layout, so the emitted DataLayout values are
+// the decisions, and z3's per-target recount from the declaration
+// (8-byte usize, unpacked alignment) must refute all three.
+struct Skew1564 { a: u8; p: usize; c: u8; }
+struct packed Skew1564Packed { a: u8; p: usize; }
+
+fn width1564() -> usize {
+    return sizeof(Skew1564) + offsetof(Skew1564, c) + sizeof(Skew1564Packed);
+}
+
 struct ArithmeticArray { data: [usize; 5]; }
 fn arithmetic_array_control(a: &mut ArithmeticArray, chunk: usize @ k) where k < 3 {
     for offset: usize in 0..<2 {
@@ -934,11 +947,22 @@ def control(takibi: str) -> int:
         print("FAIL range-obligation control: #1546's common-mode offsets "
               "(lowered type widened too) were not refuted")
         return 1
+    width_claims = ("sizeof(Skew1564) = 12", "offsetof(Skew1564, c) = 8",
+                    "sizeof(Skew1564Packed) = 5")
+    width_planted = [f for f in failures
+                     if ": sat " in f
+                     and ("rule: size-value" in f or "rule: offset-value" in f)
+                     and any(claim in f for claim in width_claims)]
+    if len(width_planted) != 3:
+        print("\n".join(failures))
+        print("FAIL range-obligation control: #1564's common-mode pointer-width "
+              "sizes and offset (usize lowered 32-bit) were not refuted")
+        return 1
     failures = [f for f in failures
                 if f not in init_planted and f not in fact_planted
                 and f not in mm_planted and f not in overlay_planted
                 and f not in region_planted and f not in size_planted
-                and f not in both_planted]
+                and f not in both_planted and f not in width_planted]
     planted = [f for f in failures
                if ": sat " in f and "rule: sub" in f and "claim: {-60..<80 as usize}" in f
                and "counterexample" in f]
