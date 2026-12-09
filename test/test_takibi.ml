@@ -30433,6 +30433,64 @@ let use_resolver_tests =
          | exception Use_resolver.Use_error msg ->
              Alcotest.(check bool) "mentions the offending file" true
                (contains_substring msg "b.tkb"));
+
+    (* GitHub issue #1561: the reserved `@` segment. *)
+    Alcotest.test_case "resolve: --arch-dir rewrites a use path's @ segment" `Quick
+      (fun () ->
+         let (parse_file, prescan) = make_fs [
+           "kernel/kernel/n.tkb", "use \"kernel/arch/@/kernel/t.tkb\";\nfn n() {}";
+           "kernel/arch/arm64/kernel/t.tkb", "fn t() {}";
+         ] in
+         let result = Use_resolver.resolve ~arch_dir:"kernel/arch/arm64"
+             ~parse_file ~prescan ["kernel/kernel/n.tkb"] in
+         Alcotest.(check (list string)) "the closure names the real file"
+           ["kernel/arch/arm64/kernel/t.tkb"; "kernel/kernel/n.tkb"]
+           (List.map fst result));
+
+    Alcotest.test_case "resolve: a nested @ use resolves once, through the same directory"
+      `Quick (fun () ->
+         let (parse_file, prescan) = make_fs [
+           "a.tkb", "use \"kernel/arch/@/x.tkb\";\nuse \"kernel/arch/arm64/y.tkb\";\nfn a() {}";
+           "kernel/arch/arm64/x.tkb", "use \"kernel/arch/@/y.tkb\";\nfn x() {}";
+           "kernel/arch/arm64/y.tkb", "fn y() {}";
+         ] in
+         let result = Use_resolver.resolve ~arch_dir:"kernel/arch/arm64/"
+             ~parse_file ~prescan ["a.tkb"] in
+         Alcotest.(check (list string)) "order, y once"
+           ["kernel/arch/arm64/y.tkb"; "kernel/arch/arm64/x.tkb"; "a.tkb"]
+           (List.map fst result));
+
+    Alcotest.test_case "resolve: an @ use without --arch-dir is an error naming the file"
+      `Quick (fun () ->
+         let (parse_file, prescan) = make_fs [
+           "a.tkb", "use \"b.tkb\";\nfn a() {}";
+           "b.tkb", "use \"kernel/arch/@/t.tkb\";\nfn b() {}";
+         ] in
+         match Use_resolver.resolve ~parse_file ~prescan ["a.tkb"] with
+         | _ -> Alcotest.fail "expected Use_resolver.Use_error"
+         | exception Use_resolver.Use_error msg ->
+             Alcotest.(check bool) "names the user" true (contains_substring msg "b.tkb:");
+             Alcotest.(check bool) "names the flag" true (contains_substring msg "--arch-dir"));
+
+    Alcotest.test_case "resolve: @ under another parent than --arch-dir's is an error"
+      `Quick (fun () ->
+         let (parse_file, prescan) = make_fs [
+           "a.tkb", "use \"lib/@/t.tkb\";\nfn a() {}";
+         ] in
+         match Use_resolver.resolve ~arch_dir:"kernel/arch/arm64" ~parse_file ~prescan ["a.tkb"] with
+         | _ -> Alcotest.fail "expected Use_resolver.Use_error"
+         | exception Use_resolver.Use_error msg ->
+             Alcotest.(check bool) "names the prefix" true (contains_substring msg "under lib"));
+
+    Alcotest.test_case "resolve: @ twice in one path is an error" `Quick (fun () ->
+      Alcotest.(check bool) "refused" true
+        (match Use_resolver.rewrite_arch_path ~arch_dir:(Some "kernel/arch/arm64")
+                 ~user:"a.tkb" "kernel/arch/@/@/t.tkb" with
+         | _ -> false
+         | exception Use_resolver.Use_error _ -> true);
+      Alcotest.(check string) "a path without @ is unchanged" "kernel/arch/arm64/t.tkb"
+        (Use_resolver.rewrite_arch_path ~arch_dir:None ~user:"a.tkb"
+           "kernel/arch/arm64/t.tkb"));
   ]
 
 (* GitHub issue #306: depfile_contents is a pure string builder (no file

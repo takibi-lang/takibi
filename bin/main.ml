@@ -111,6 +111,7 @@ let () =
   let check_ext2_release_log = ref false in
   let generate = ref None in
   let tla_omit = ref None in
+  let arch_dir = ref None in
   let set r = Cli_flags.Arg (fun v -> r := v) in
   let add r = Cli_flags.Arg (fun v -> r := v :: !r) in
   let on r = Cli_flags.No_arg (fun () -> r := true) in
@@ -158,6 +159,9 @@ let () =
       "enforce the kernel caller policy compiled from this TSV in the repository root";
     flag "--dma-rx-allowed-callers" Policy ~arg:path (set dma_rx_caller_rules)
       "enforce the RX extent mint rows of the kernel caller policy";
+    (* GitHub issue #1561: what a `use` path's reserved `@` segment names. *)
+    flag "--arch-dir" Target_output ~arg:dir (Arg (fun v -> arch_dir := Some v))
+      "the architecture directory a `use` path's `@` segment names (e.g. kernel/arch/arm64)";
     flag "--device-semantics-file" Policy ~arg:path (add device_semantics_files)
       "a file allowed to declare device semantics (repeatable)";
     flag "--regions" Policy (on regions) "enable the region built-ins";
@@ -325,7 +329,7 @@ let () =
        the full design (ordering, cycle handling, why this doesn't touch
        type_inf.ml/llvm_gen.ml at all). *)
     let resolved =
-      try Use_resolver.resolve ~parse_file ~prescan:prescan_file input_files
+      try Use_resolver.resolve ?arch_dir:!arch_dir ~parse_file ~prescan:prescan_file input_files
       with Use_resolver.Use_error msg ->
         Printf.eprintf "Error: %s\n" msg;
         exit 1
@@ -412,7 +416,7 @@ let () =
         Compilation_state.reset ();
         let defs = Region_builtin.parse_planned sources in
         let again =
-          try Use_resolver.resolve ~parse_file ~prescan:prescan_file input_files
+          try Use_resolver.resolve ?arch_dir:!arch_dir ~parse_file ~prescan:prescan_file input_files
           with Use_resolver.Use_error msg ->
             Printf.eprintf "Error: %s\n" msg;
             exit 1

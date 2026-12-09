@@ -14,6 +14,7 @@
 | `--features` | `<features>` | LLVM target features, comma-separated (riscv32 atomics need +a) |
 | `-g` | - | emit DWARF debug information |
 | `--version` | - | print the compiler version and exit |
+| `--arch-dir` | `<dir>` | the architecture directory a `use` path's `@` segment names (e.g. kernel/arch/arm64) |
 
 ## Codegen
 

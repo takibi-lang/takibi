@@ -100,12 +100,67 @@ let check_uses_are_leading filename (items : Ast.toplevel list) =
   in
   go false items
 
+(* GitHub issue #1561 (decision D12, option B): one reserved path segment,
+   `@`, names "the architecture directory this build selects". A neutral
+   file writes `use "kernel/arch/@/kernel/timer.tkb";` and the compile's
+   `--arch-dir kernel/arch/arm64` turns it into
+   `kernel/arch/arm64/kernel/timer.tkb` before the file is visited, so the
+   resolved closure, depfiles, source locations and fact files name only
+   the real file and stay byte-identical to a build that spelled the path
+   out. The part before `@` must be the parent of --arch-dir, so a
+   `use "lib/@/x.tkb"` cannot silently land in a directory the author did
+   not name. A path without the segment is returned unchanged; one with
+   `@` but no --arch-dir, or with `@` twice, is an error naming the file
+   that wrote it. *)
+let arch_segment = "@"
+
+let rewrite_arch_path ~(arch_dir : string option) ~(user : string)
+    (path : string) : string =
+  let segments = String.split_on_char '/' path in
+  match List.filter (( = ) arch_segment) segments with
+  | [] -> path
+  | [_] ->
+      let rec split before = function
+        | seg :: rest when seg = arch_segment -> (List.rev before, rest)
+        | seg :: rest -> split (seg :: before) rest
+        | [] -> assert false
+      in
+      let (before, rest) = split [] segments in
+      (match arch_dir with
+       | None ->
+           raise (Use_error (Printf.sprintf
+             "%s: `use \"%s\"` names the reserved architecture segment `%s`, \
+              but no --arch-dir was given"
+             user path arch_segment))
+       | Some dir ->
+           let dir =
+             if String.length dir > 1 && dir.[String.length dir - 1] = '/'
+             then String.sub dir 0 (String.length dir - 1) else dir
+           in
+           let parent =
+             match Filename.dirname dir with "." -> "" | d -> d in
+           let prefix = String.concat "/" before in
+           if prefix <> parent then
+             raise (Use_error (Printf.sprintf
+               "%s: `use \"%s\"` puts `%s` under %s, but --arch-dir %s \
+                is a directory of %s"
+               user path arch_segment
+               (if prefix = "" then "the working directory" else prefix)
+               dir parent));
+           String.concat "/" (dir :: rest))
+  | _ ->
+      raise (Use_error (Printf.sprintf
+        "%s: `use \"%s\"` names the reserved architecture segment `%s` \
+         more than once"
+        user path arch_segment))
+
 (* resolve ~parse_file ~prescan entry_paths: the full DFS closure
    described above. parse_file/prescan are dependency-injected (rather
    than doing file I/O directly in this module) so the ordering algorithm
    itself is unit-testable against an in-memory fake filesystem, without
    needing real files on disk -- see test_takibi.ml's use_resolver_tests. *)
 let resolve
+    ?(arch_dir : string option)
     ~(parse_file : string -> Ast.toplevel list)
     ~(prescan : string -> string list)
     (entry_paths : string list)
@@ -121,7 +176,8 @@ let resolve
     if Hashtbl.mem visited path || Hashtbl.mem in_progress path then ()
     else begin
       Hashtbl.add in_progress path ();
-      List.iter visit (prescan path);
+      List.iter visit
+        (List.map (rewrite_arch_path ~arch_dir ~user:path) (prescan path));
       let items = parse_file path in
       check_uses_are_leading path items;
       Hashtbl.remove in_progress path;

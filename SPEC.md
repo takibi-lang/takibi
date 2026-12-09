@@ -6315,7 +6315,18 @@ investigations behind any of these, see `HISTORY.md`.
   compiled, not only when some unrelated Makefile target's hand-curated
   file list happens to expose the gap (Makefile variable lists still list
   every file for staleness tracking, and files with no single path valid
-  across every build target still can't `use` each other). What this is
+  across every build target still can't `use` each other, apart from the
+  architecture directory below). One path segment is reserved (GitHub
+  issue #1561): `@` stands for the architecture directory the compile
+  selects with `--arch-dir <dir>`. With `--arch-dir kernel/arch/arm64`,
+  `use "kernel/arch/@/kernel/timer.tkb";` resolves to
+  `kernel/arch/arm64/kernel/timer.tkb` before the file is read, so the
+  closure, depfile, source locations and fact files name only that real
+  file. The path before `@` must be `--arch-dir`'s parent directory; a
+  path naming `@` without `--arch-dir`, under another parent, or twice is
+  a compile error naming the file that wrote it. A path without `@` is
+  unchanged. Architecture-neutral kernel code names arch files only
+  through `@` (`scripts/check_arch_neutral_uses.py`). What this is
   NOT: real separate compilation -- every file in the resolved closure is
   still concatenated into one flat AST and type-checked/codegen'd as a
   single whole-program unit; `use` only changes how the file list is
