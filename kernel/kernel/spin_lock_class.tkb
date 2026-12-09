@@ -35,7 +35,9 @@
 //   the guard and the lock name the same address, not that the word is
 //   held by this core.
 use "kernel/lib/spinlock.tkb";
-use "kernel/kernel/cpu_authority.tkb";
+// PreemptOff and preempt_span_begin/end come from kernel/kernel/cpu_authority.tkb
+// in the kernel and from a stub in the linux_user virtio harness, which
+// compiles the virtio slot files on the host.
 
 // One field at offset 0: a lock address names its lock word.
 struct no_copy SpinLock { private word: AtomicWord lockword(0, 1); }
