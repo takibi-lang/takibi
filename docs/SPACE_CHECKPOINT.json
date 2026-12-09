@@ -1,12 +1,12 @@
 {
   "date": "2026-12-09",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "de9a486adf94077ce7a45da1ac9d82e5b016f03843fc8ff0d4b853b85dda45b9",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 4d725159: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). Issue #1561 adds the reserved `@` use-path segment (--arch-dir) and moves 54 arch-neutral `use` lines to kernel/arch/@. The resolved closure is the same files, so the QEMU and RPi5 release and debug kernels are byte-identical; the previous measured review (#1481, evidence below) still describes the kernels.",
+  "decision": "measured",
+  "source_sha256": "c2ceb92a1327558e078f8c605be0b9396ea7575e6064b7879fda1fb9aee8723e",
+  "workload": "Issue #1558 over-wide usize/isize literal and shift-count rejection on 32-bit targets: make kernelbuild with origin/main's (e0a366b2f) compiler sources and with this branch's on the same kernel sources; sha256 of all 51 kernel/build .elf/.img/kernel*.bin artifacts (QEMU and RPi5).",
   "evidence": [
-    "docs/TASKMUTEX_SELECTED_FATAL_WAIT_SPACE.md"
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse: all 99 kernel/build objects, ELFs, images, call graphs and depfiles hash identically with the uses written through @ and spelled out as kernel/arch/arm64 (docs/SPACE_REVIEW.md).",
-  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
+  "assessment": "All 51 artifacts are byte-identical; every new rule is vacuous at 64-bit pointer width and the builtin region text is unchanged on 64-bit targets, so text, data, BSS, reservations and fixtures are unchanged. Compiler time and memory were not measured.",
+  "next_trigger": "Remeasure when a pointer-width rule changes emitted constants or kernel sources, or when the riscv32 build lane starts building kernel images."
 }
