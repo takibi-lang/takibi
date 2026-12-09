@@ -233,6 +233,11 @@ Without them TLC found a third process taking every turn, and a child
 preempted on each turn before it ever reached EL0 -- behaviours of the
 model, not of the kernel.
 
+Apalache runs `other` at length 4, not the model's 6 (#1587): TLC
+exhausts its whole state graph (2346 distinct states, depth 18, no depth
+bound), so the shallow Apalache run only shows that the variant runs, and
+at length 6 it was the slowest model job (about 220 s).
+
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
 | `CloneBegin` | `kernel_process_clone_begin` | the child becomes the core's current process while still Constructing; the core stands on the parent's stack | fork's fd, VM and inherited session copies -- irrelevant to `StackSafety`: they touch no kernel stack and no core's current process | `f9bb17e7ed1a` |

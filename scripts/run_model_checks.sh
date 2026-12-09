@@ -110,7 +110,7 @@ check_model Wait4Block Safety 4 \
 
 check_model StackOwnership CoreInvariants 6 \
     fixed:CInitFixed:pass:ok \
-    other:CInitOther:pass:ok \
+    other:CInitOther:pass:ok:4 \
     exitwaits:CInitExitWaits:deadlock:ok \
     leaveunchecked:CInitLeaveUnchecked:RunningMatchesCores:violated \
     preemptreleases:CInitPreemptReleases:StackSafety:ok \
