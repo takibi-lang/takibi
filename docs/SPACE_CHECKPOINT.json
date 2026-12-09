@@ -1,12 +1,12 @@
 {
   "date": "2026-12-09",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "bffb55baa9dcead4d4c68758784c1080367b7b07b3176ff334e1dea437a112f1",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto e8a2ce95: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/measured). Issue #1567 wide constant operands: python3 scripts/space_delta.py origin/main (6b83745da), both production kernels linked and compared.",
+  "decision": "reuse",
+  "source_sha256": "42ab5f8fcebdececb9fbf769187a484d2b781e7cb13698e5b17e0797b4335a7b",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 637215e7: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/measured). Issue #1568 literal operands at the sibling's type: python3 scripts/space_delta.py 56caf6cba (#1567 head), both production kernels linked and compared. The later min/max fix (gen_operand_pair) leaves every kernel and linux_user object byte-identical to that measured build (hash lists in the session evidence), so the review is reused.",
   "evidence": [
-    "docs/USIZE_CONST_WIDEN_SPACE.md"
+    "docs/TYPED_LITERAL_OPERAND_SPACE.md"
   ],
-  "assessment": "QEMU text, data, BSS and usable_ram_start unchanged. RPi5 text +16 B: the embedded payload (usb_provision_container +9 B) now materializes realtime_clock_probe's 10^18 bound correctly. Data, BSS and reservations unchanged. Adopted.",
+  "assessment": "QEMU text -16 B; data, BSS, usable_ram_start unchanged. RPi5 text unchanged; usb_provision_container +3 B from the recompressed payload. u32 comparisons against literals above i32 range now compare at 32 bits with the same values. Adopted.",
   "next_trigger": "Remeasure when integer constant lowering changes again or the next kernel feature completes."
 }
