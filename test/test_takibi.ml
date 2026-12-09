@@ -37474,7 +37474,103 @@ let production_uart_registration_tests =
     |};
   ]
 
+(* GitHub issue #1567: an untyped constant expression beside a 64-bit
+   operand with no width hint (a comparison's operands) lowered at i32 and
+   was zero-extended beside an unsigned sibling, so `v > (0 - 4)` on a usize
+   compared with 0xFFFFFFFC on aarch64, and a signed i64 sibling
+   sign-extended `2147483647 + 1` to -2^31. One row per context and target:
+   the function's IR must hold the exact value at the operand's own width
+   and never the 32-bit image. The riscv32 usize rows were already right
+   (usize is i32 there) and guard against a fix that widens them; its
+   u64/i64 rows failed without the fix. *)
+let pointer_width_fold_tests =
+  let fn_ir triple fname src =
+    with_codegen_target triple (fun () ->
+      (match gen_codegen src with
+       | _ -> ()
+       | exception Llvm_gen.Error msg ->
+           Alcotest.failf "unexpected codegen Error: %s" msg);
+      match Hashtbl.find_opt Llvm_gen.functions fname with
+      | Some (_, f) -> Llvm.string_of_llvalue f
+      | None -> Alcotest.failf "function '%s' not found" fname) in
+  let global_ir triple gname src =
+    with_codegen_target triple (fun () ->
+      ignore (gen_codegen src);
+      match Llvm.lookup_global gname !Llvm_gen.the_module with
+      | Some g -> Llvm.string_of_llvalue g
+      | None -> Alcotest.failf "global '%s' not found" gname) in
+  let expect ir ~has ~lacks =
+    List.iter (fun s -> if not (contains_substring ir s) then
+      Alcotest.failf "expected %S in:\n%s" s ir) has;
+    List.iter (fun s -> if contains_substring ir s then
+      Alcotest.failf "unexpected %S in:\n%s" s ir) lacks in
+  let contexts = [
+    "comparison right operand", "f",
+      "fn f(v: usize) -> bool { return v > (0 - 4); }";
+    "comparison left operand", "f",
+      "fn f(v: usize) -> bool { return (0 - 4) < v; }";
+    "equality with a named constant", "f",
+      "const NEG4: usize = 0 - 4;\n\
+       fn f(v: usize) -> bool { return v != NEG4; }";
+    "condition of an if", "f",
+      "fn f(v: usize) -> usize { if (v >= (0 - 8)) { return 1; } return 0; }";
+    "comparison of a computed operand", "f",
+      "fn f(v: usize) -> bool { return v + 1 > (0 - 4); }";
+    "call argument", "f",
+      "fn g(x: usize) -> usize { return x; }\n\
+       fn f() -> usize { return g(0 - 4); }";
+    "return value", "f", "fn f() -> usize { return 0 - 4; }";
+    "let initializer", "f",
+      "fn f() -> usize { let x: usize = 0 - 4; return x; }";
+    "array index", "f",
+      "fn f(a: [u8; 8], v: usize) -> u8 { return a[(v + (0 - 4)) & 7]; }";
+  ] in
+  let rows = List.concat_map (fun (ctx, fname, src) ->
+    [ Alcotest.test_case
+        (Printf.sprintf "issue #1567: usize 0 - 4 as %s is 2^64 - 4 on aarch64" ctx)
+        `Quick (fun () ->
+          let ir = fn_ir "aarch64-none-elf" fname src in
+          let lacks = ["4294967292"; "4294967288"; "zext i32 -"] in
+          if contains_substring ir "icmp" then
+            expect ir ~has:["i64"] ~lacks
+          else expect ir ~has:["i64"; "-4"] ~lacks);
+      Alcotest.test_case
+        (Printf.sprintf "issue #1567: usize 0 - 4 as %s is 2^32 - 4 on riscv32" ctx)
+        `Quick (fun () ->
+          let ir = fn_ir "riscv32-unknown-none-elf" fname src in
+          expect ir ~has:["i32"] ~lacks:["i64 -4"; "i64 -8"; "4294967292"]) ])
+    contexts in
+  let wide_rows = List.concat_map (fun triple -> [
+    Alcotest.test_case
+      (Printf.sprintf "issue #1567: a usize comparison bound folds at the pointer width (%s)" triple)
+      `Quick (fun () ->
+        let ir = fn_ir triple "f" "fn f(v: usize) -> bool { return v > (0 - 4); }" in
+        let w = if triple = "aarch64-none-elf" then "i64" else "i32" in
+        expect ir ~has:[Printf.sprintf "icmp ugt %s %%v1, -4" w; ]
+          ~lacks:["4294967292"; "zext"]);
+    Alcotest.test_case
+      (Printf.sprintf "issue #1567: a u64 comparison bound is 2^64 - 4 (%s)" triple)
+      `Quick (fun () ->
+        let ir = fn_ir triple "f" "fn f(v: u64) -> bool { return v > (0 - 4); }" in
+        expect ir ~has:["icmp ugt i64 %v1, -4"] ~lacks:["4294967292"; "zext"]);
+    Alcotest.test_case
+      (Printf.sprintf "issue #1567: an i64 comparison bound 2147483647 + 1 stays positive (%s)" triple)
+      `Quick (fun () ->
+        let ir = fn_ir triple "f"
+            "fn f(v: i64) -> bool { return v > (2147483647 + 1); }" in
+        expect ir ~has:["icmp sgt i64 %v1, 2147483648"] ~lacks:["-2147483648"; "sext"]);
+    Alcotest.test_case
+      (Printf.sprintf "issue #1567: a usize global initializer 0 - 4 (%s)" triple)
+      `Quick (fun () ->
+        let ir = global_ir triple "G"
+            "let G: usize = 0 - 4;\nfn f() -> usize { return G; }" in
+        let w = if triple = "aarch64-none-elf" then "i64 -4" else "i32 -4" in
+        expect ir ~has:[w] ~lacks:["4294967292"]);
+  ]) ["aarch64-none-elf"; "riscv32-unknown-none-elf"] in
+  rows @ wide_rows
+
 let named_groups_unisolated = [
+  "pointer-width-fold", pointer_width_fold_tests;
   "uart-registration", production_uart_registration_tests;
   "linked-init-domain", init_link_tests;
   "function-value-effects", function_value_effect_tests;

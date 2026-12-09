@@ -3733,15 +3733,37 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       (* IntLit always emits i32 in codegen, but the type inferencer may have unified it
          with usize (i64).  Widen the narrower side before binary operations so that LLVM
          does not see a type mismatch (e.g. `usize_val == 0` or `usize_val & 15`). *)
+      (* GitHub issue #1567: an operand with no width hint (a comparison's,
+         whose own hint is bool) lowers an untyped constant expression such
+         as `0 - 4` at i32, and zero-extending that -4 beside a usize gave
+         0x00000000FFFFFFFC, not 2^64 - 4: `v > (0 - 4)` compared with the
+         wrong bound on aarch64. A constant operand is rebuilt at the wide
+         width from its exact value instead (two's complement at 64 bits is
+         that value modulo 2^64, the wide operand's own wrapping), so the
+         extension direction no longer matters for it. *)
+      let widen_const e v =
+        if is_constant v then
+          (* fold-not-proof: the value emitted, rebuilt at the wide width. *)
+          match Const_env.folded_value e with
+          | Some k -> Some (const_of_int64 (i64_type context) (Int64.of_int k) true)
+          | None -> None
+        else None
+      in
       let (ty1, v1, ty2, v2) =
         let ll1 = type_of v1 and ll2 = type_of v2 in
         if ll1 = i64_type context && ll2 = i32_type context then
-          let v2w = if is_unsigned ty1 then build_zext v2 (i64_type context) "wi" builder
-                    else build_sext v2 (i64_type context) "wi" builder in
+          let v2w = match widen_const e2 v2 with
+            | Some c -> c
+            | None ->
+                if is_unsigned ty1 then build_zext v2 (i64_type context) "wi" builder
+                else build_sext v2 (i64_type context) "wi" builder in
           (ty1, v1, ty2, v2w)
         else if ll2 = i64_type context && ll1 = i32_type context then
-          let v1w = if is_unsigned ty2 then build_zext v1 (i64_type context) "wi" builder
-                    else build_sext v1 (i64_type context) "wi" builder in
+          let v1w = match widen_const e1 v1 with
+            | Some c -> c
+            | None ->
+                if is_unsigned ty2 then build_zext v1 (i64_type context) "wi" builder
+                else build_sext v1 (i64_type context) "wi" builder in
           (ty1, v1w, ty2, v2)
         else
           (ty1, v1, ty2, v2)
