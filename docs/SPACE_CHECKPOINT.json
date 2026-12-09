@@ -2,11 +2,11 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "3020e8d4df24f4fee6fce2458d534046bd1c46250ae3563d6dd0fbb8e1ccad30",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 89ffff17: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). #1552 (rebased onto main with #1546, #1564, #1575, #1582, #1583): the affine refined-field-store and call-where proof also runs on 32-bit targets (no-wrap bound 2^32 - 1 there, unchanged at 64 bits); init obligations declare atoms at the target usize width; the layout recount reads the data layout pointer width, equal to the checker width without --internal-check-pointer-bits; riscv32-compile-check moves from langcheck to kernelbuild-check and riscv32-fixtures-check joins it there (D20) and the RPi5 ptr32 step passes the RPi5 unused-function entries; modelcheck gains riscv32-ptr32-obligations (facts under _build only). Compiler output on arm64 is unchanged (obligation text and type-check decisions only; no kernel, layout or linker source changes). Prior evidence: main's record.",
+  "source_sha256": "4bceb0b5fe34963b4bb71e344252b38a804bda9ea0871b2cbcfedc329453c571",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 07160fe6: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). Issue #1581 adds a compile-time rejection of struct align(N) below the fields natural alignment (lib/type_layout.ml, lib/monomorphize.ml) and a parser rejection of align(N) whose N is not a power of two (lib/parser.mly). It emits no code. QEMU and RPi5 kernel.elf and main.o built with this compiler and with the origin/main compiler were compared with cmp and are byte-identical. The previous measured review (#1481, evidence below) still describes the kernels.",
   "evidence": [
     "docs/TASKMUTEX_SELECTED_FATAL_WAIT_SPACE.md"
   ],
-  "assessment": "Reuse: no kernel source, layout, allocation or emitted-code change; the changes are 32-bit type-check decisions, obligation text and lane placement.",
+  "assessment": "Reuse: kernel storage, allocation and linked images unchanged (byte-identical QEMU and RPi5 kernel.elf and main.o); the change only adds a type error.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
