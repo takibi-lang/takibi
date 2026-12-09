@@ -3383,7 +3383,7 @@ riscv32-fixtures-check: build
 # control plants a 2^32 bound on a real 64-bit no-wrap obligation.
 .PHONY: riscv32-ptr32-obligations
 riscv32-ptr32-obligations: build
-	@python3 scripts/buildcheck_riscv32_compile.py ptr32-obligations-control $(TAKIBI)
+	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_compile.py ptr32-obligations-control $(TAKIBI)
 	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_compile.py ptr32-obligations _build/riscv32-ptr32.facts -- \
 		$(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_UNUSED_CHECK_QEMU)
 

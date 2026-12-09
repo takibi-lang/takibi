@@ -364,8 +364,14 @@ def ptr32_obligations_control(takibi):
             if "; rule: nowrap-add" in text and BOUND_64 in text:
                 adds.append((name, text))
         if not adds:
+            rules = sorted({line.strip() for name in os.listdir(rangeobl)
+                            for line in open(os.path.join(rangeobl, name))
+                            if line.startswith("; rule:")})
             print("FAIL riscv32-ptr32-obligations control: no 64-bit "
-                  "nowrap-add obligation in %s" % rangeobl, file=sys.stderr)
+                  "nowrap-add obligation in %s (rules seen: %s; compiler "
+                  "output: %s)" % (rangeobl, rules,
+                                   (proc.stdout + proc.stderr).strip()),
+                  file=sys.stderr)
             return 1
         name, text = adds[0]
         code, out = replay_one(os.path.join(tmp, "honest"), name, text)
