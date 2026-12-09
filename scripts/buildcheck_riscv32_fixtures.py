@@ -13,11 +13,18 @@ check <pinned.tsv> <runner output>
     is refused until its row is removed. A runner that did not finish (an
     LLVM abort takes the whole process) is refused too.
 
+run <pinned.tsv>
+    Run the alias under the dune invocation lock (as
+    scripts/list_dune_test_failures.sh runs dune test; the Makefile keeps
+    `dune build` to $(TAKIBI) alone), then check its output.
+
 --controls
     A planted new failure, a dropped pin, and an unfinished run are refused;
     a matching run and a line-number shift are accepted.
 """
+import os
 import re
+import subprocess
 import sys
 from collections import Counter
 
@@ -133,9 +140,26 @@ def controls():
     return 0
 
 
+OUT = "_build/default/test/riscv32-fixtures.out"
+
+
+def run(pinned_path):
+    lock = os.environ.get("DUNE_INVOCATION_LOCK",
+                          "_build/.takibi-dune-invocation.lock")
+    proc = subprocess.run(["flock", lock, "dune", "build", "--root", ".",
+                           "--force", "@test/riscv32-fixtures"])
+    if proc.returncode != 0:
+        print("FAIL riscv32-fixtures: dune exited %d" % proc.returncode,
+              file=sys.stderr)
+        return 1
+    return check(pinned_path, OUT)
+
+
 def main(argv):
     if len(argv) == 2 and argv[1] == "--controls":
         return controls()
+    if len(argv) == 3 and argv[1] == "run":
+        return run(argv[2])
     if len(argv) == 4 and argv[1] == "check":
         return check(argv[2], argv[3])
     print(__doc__, file=sys.stderr)

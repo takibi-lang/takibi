@@ -3365,8 +3365,7 @@ riscv32-compile-check: build
 .PHONY: riscv32-fixtures-check
 riscv32-fixtures-check: build
 	@python3 scripts/buildcheck_riscv32_fixtures.py --controls
-	@$(NICE_HEAVY) flock $(DUNE_INVOCATION_LOCK) dune build --root . --force @test/riscv32-fixtures
-	@python3 scripts/buildcheck_riscv32_fixtures.py check scripts/riscv32_fixture_failures.tsv _build/default/test/riscv32-fixtures.out
+	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_fixtures.py run scripts/riscv32_fixture_failures.tsv
 
 range-obligation-control: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_range_obligations.py --control $(TAKIBI)
