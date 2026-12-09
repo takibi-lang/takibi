@@ -48,6 +48,17 @@ premises; an arithmetic proof cannot establish their ordering or completion.
 Leaks, fairness, deadlock and functional correctness are separate properties,
 except where safe reclamation explicitly needs progress or quiescence.
 
+Final claim (maintainer decision 2026-12-09, #1513): the claim of #1513 is
+this document's scope, conditional on the trust premises it names. These
+premises are compiler, LLVM and assembly correctness; layout and extraction
+rules; token mint uniqueness; allocator contracts; destination mapping, COW
+and the user access window; hardware table-walk completion; and protocol
+ordering beyond modeled bounds. The [scoped Rust 1.91.0
+comparison](RUST_MEMORY_SAFETY_COMPARISON.md) is a narrower demonstrated
+claim covering only its recorded properties. It is not whole-language
+equivalence. Two items are outside #1513 and stay with #203: the deferred
+Pipe same-prefix proof and the remaining user-visible byte inventory below.
+
 ## Finite initial obligation matrix
 
 Each bad shape is an obligation to reject or to place behind an explicit,
