@@ -12,10 +12,12 @@ let mut finisher: IoHandle(TestFinisherRegs);
 
 let VIRT_TEST_BASE: usize = 0x100000;
 let VIRT_TEST_BYTES: usize = 0x1000;
-// 0x5555 powers off with status 0; 0x3333 with a code in the upper half
-// exits QEMU with that code.
+// 0x5555 powers off with status 0. QEMU only requests that shutdown; the
+// main loop performs it later, so the hart keeps running meanwhile. The
+// fail command (0x3333 | code << 16) instead exits at once, which is why
+// nothing may follow the pass write but a spin: a fail write there raced
+// the requested shutdown and exited 1 under host load (#1553 addendum).
 let FINISHER_PASS: u32 = 0x5555;
-let FINISHER_FAIL: u32 = 0x13333;
 
 fn finisher_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     let RegionBytes::Assumed(window) = region_bytes_assume(VIRT_TEST_BASE, VIRT_TEST_BYTES) else {};
@@ -36,7 +38,7 @@ fn main() !{unsafe} {
     uart_puts(hello_line());
     uart_drain();
     finisher.word = FINISHER_PASS;
-    // The finisher stops QEMU; reaching here means it did not.
-    finisher.word = FINISHER_FAIL;
+    // Wait for the requested shutdown; if it never comes, the runner's
+    // timeout reports it.
     while (true) {}
 }

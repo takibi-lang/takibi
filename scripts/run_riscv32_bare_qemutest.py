@@ -18,7 +18,8 @@ run_riscv32_bare_qemutest.py soc [--controls] <takibi> <build-dir>
     it must report "[sim] OK" and print the line.
 
 --controls first runs the passing case, then plants a wrong expected line
-and a start that never reaches main (a hung program); each must be refused
+and a start that never reaches main (a hung program), and on QEMU a start
+that prints the right line but exits with status 1; each must be refused
 within its bound. Not the kernel: the arch split (#1561) is pending.
 """
 import os
@@ -47,6 +48,25 @@ HANG_START = """    .section .text.boot, "ax"
     .globl _start
 _start:
     j _start
+"""
+# QEMU only: the exact expected line, then the finisher's fail command with
+# code 1 -- a right transcript with a wrong exit status must be refused.
+FAIL_EXIT_START = """    .section .text.boot, "ax"
+    .globl _start
+_start:
+    li t0, 0x10000000
+    la t1, line
+1:  lbu t2, 0(t1)
+    beqz t2, 2f
+    sb t2, 0(t0)
+    addi t1, t1, 1
+    j 1b
+2:  li t0, 0x100000
+    li t1, 0x13333
+    sw t1, 0(t0)
+3:  j 3b
+line:
+    .asciz "takibi riscv32 hello\\n"
 """
 PLATFORMS = {
     # name: (main source, start, linker script, flat binary?)
@@ -77,13 +97,13 @@ def build(takibi, platform, out, start_src=None):
          "--check-unused-file", rel + "hello.tkb", "-o", obj])
     start = os.path.join(SRC, start)
     if start_src is not None:
-        start = os.path.join(out, "hang_start.S")
+        start = os.path.join(out, "planted_start.S")
         with open(start, "w") as f:
             f.write(start_src)
     start_o = os.path.join(out, platform + "_" + os.path.basename(start) + ".o")
     run(["llvm-mc-19", "--triple=" + TRIPLE, "--filetype=obj", start,
          "-o", start_o])
-    stem = os.path.join(out, platform + ("_hang" if start_src else ""))
+    stem = os.path.join(out, platform + ("_planted" if start_src else ""))
     run(["ld.lld-19", "-T", os.path.join(SRC, script), start_o, obj,
          "-o", stem + ".elf"])
     if not flat:
@@ -202,6 +222,11 @@ def main(argv):
     hang = build(takibi, platform, os.path.join(out, "hang"), HANG_START)
     cases = [("wrong expected line", image, WRONG, timeout),
              ("hung program", hang, EXPECTED, hang_timeout)]
+    if platform == "qemu":
+        wrong_exit = build(takibi, platform, os.path.join(out, "fail-exit"),
+                           FAIL_EXIT_START)
+        cases.append(("right line with exit status 1", wrong_exit, EXPECTED,
+                      timeout))
     for name, img, expected, bound in cases:
         bad, _, secs = boot(img, expected, bound)
         if bad is None:
@@ -214,7 +239,8 @@ def main(argv):
             return 1
         print("refused %s in %.2fs: %s" % (name, secs, bad))
     report_pass(lane + "-controls", "the passing run is accepted; a wrong "
-                "expected line and a hung program are refused within their "
+                "expected line, a hung program and (QEMU) a wrong exit status are "
+                "refused within their "
                 "bounds", cases=len(cases) + 1)
     return 0
 
