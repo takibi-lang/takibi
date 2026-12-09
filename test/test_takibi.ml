@@ -37566,6 +37566,18 @@ let pointer_width_fold_tests =
             "let G: usize = 0 - 4;\nfn f() -> usize { return G; }" in
         let w = if triple = "aarch64-none-elf" then "i64 -4" else "i32 -4" in
         expect ir ~has:[w] ~lacks:["4294967292"]);
+    (* GitHub issue #1568: min/max arguments carry no width hint either. *)
+    Alcotest.test_case
+      (Printf.sprintf "issue #1568: a usize max argument 0 - 4 folds at the pointer width (%s)" triple)
+      `Quick (fun () ->
+        let ir = fn_ir triple "f" "fn f(v: usize) -> usize { return max(v, 0 - 4); }" in
+        let w = if triple = "aarch64-none-elf" then "i64 -4" else "i32 -4" in
+        expect ir ~has:[w] ~lacks:["4294967292"; "zext"]);
+    Alcotest.test_case
+      (Printf.sprintf "issue #1568: a u64 min argument 0 - 4 is 2^64 - 4 (%s)" triple)
+      `Quick (fun () ->
+        let ir = fn_ir triple "f" "fn f(v: u64) -> u64 { return min(0 - 4, v); }" in
+        expect ir ~has:["i64 -4"] ~lacks:["4294967292"; "zext"]);
   ]) ["aarch64-none-elf"; "riscv32-unknown-none-elf"] in
   rows @ wide_rows
 

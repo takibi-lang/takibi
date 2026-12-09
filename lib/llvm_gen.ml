@@ -3728,40 +3728,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                 | TypeIsize | TypeUsize) as t) -> Some t
         | _ -> None
       in
-      (* GitHub issue #1568: an operand with no width hint (a comparison's,
-         whose own hint is bool) used to lower an untyped constant
-         expression such as `0 - 4` at IntLit's i32 guess, and a later
-         widening step decided its 64-bit value (#1567: zero-extending -4
-         beside a usize compared with 0xFFFFFFFC on aarch64). type_inf.ml
-         unifies both operands' types, so the sibling's type IS the type
-         inference chose for the literal expression: generate the sibling
-         first and lower the literal side directly at that type (usize is
-         the target's pointer width there). The literal side emits no
-         instructions and has no effects, so the reordering is invisible. *)
-      let rec untyped_literal (x : Ast.expr) = match x.desc with
-        | IntLit _ -> true
-        | BinOp ((Add | Sub | Mul | Div | Mod | Band | Bor | Bxor | Shl | Shr), a, b) ->
-            untyped_literal a && untyped_literal b
-        | _ -> false in
-      let sibling_hint ty = match operand_hint, ty with
-        | Some _, _ -> operand_hint
-        | None, ((TypeI32 | TypeI64 | TypeU32 | TypeU64
-                 | TypeIsize | TypeUsize) as t)
-        | None, TypeRefined (_, _, ((TypeI32 | TypeI64 | TypeU32 | TypeU64
-                                    | TypeIsize | TypeUsize) as t)) -> Some t
-        | None, _ -> None in
-      let (ty1, v1, ty2, v2) =
-        if operand_hint = None && untyped_literal e1 && not (untyped_literal e2) then
-          let (ty2, v2) = gen_expr locals e2 in
-          let (ty1, v1) = gen_expr ?expected_ty:(sibling_hint ty2) locals e1 in
-          (ty1, v1, ty2, v2)
-        else
-          let (ty1, v1) = gen_expr ?expected_ty:operand_hint locals e1 in
-          let (ty2, v2) =
-            if operand_hint = None && untyped_literal e2 && not (untyped_literal e1)
-            then gen_expr ?expected_ty:(sibling_hint ty1) locals e2
-            else gen_expr ?expected_ty:operand_hint locals e2 in
-          (ty1, v1, ty2, v2) in
+      let (ty1, v1, ty2, v2) = gen_operand_pair ?hint:operand_hint locals e1 e2 in
       (* IntLit always emits i32 in codegen, but the type inferencer may have unified it
          with usize (i64).  Widen the narrower side before binary operations so that LLVM
          does not see a type mismatch (e.g. `usize_val == 0` or `usize_val & 15`). *)
@@ -3785,9 +3752,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          Ethertype, so it must be swapped here to compare/mask correctly
          against the field's raw bytes (this is the runtime-BinOp
          counterpart of IntLit's own directly-hinted swap above; that path
-         is never reached here because BinOp's operand gen_expr calls below
-         pass no ?expected_ty hint, so the literal would otherwise
-         materialize unswapped). Bitwise AND/OR/XOR are position-independent
+         is never reached here because gen_operand_pair hints a literal
+         operand only with a plain integer type -- never u16be/u32be -- so
+         the literal materializes unswapped). Bitwise AND/OR/XOR are position-independent
          operations, so applying the SAME fixed permutation (byte-swap) to
          both operands and masking in "swapped space" gives exactly
          swap(logical_a OP logical_b) -- correct once cast back `as u16`,
@@ -5929,13 +5896,13 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          range computed here for the RESULT must match exactly (including
          the asymmetric one-operand-known cases, see that case's comment),
          or codegen could accept an access type_inf never proved. *)
-      let (at, av) = gen_expr locals a_e in
-      let (bt, bv) = gen_expr locals b_e in
+      let (at, av, bt, bv) = gen_operand_pair locals a_e b_e in
       (* Width-sync mirroring BinOp's (sync rule): type_inf.ml's min/max
          now unifies its two arguments against EACH OTHER (not hardcoded
          TI32), so a genuinely u32/u64/usize-typed call is legal -- but
          the actual llvalues can still arrive at different LLVM widths
-         (e.g. IntLit's own i32-vs-i64 guess), so widen the narrower one
+         (e.g. a u32 argument beside a wide one; an untyped literal argument
+         is lowered at its sibling's type by gen_operand_pair, #1568), so widen the narrower one
          exactly like BinOp does, using is_unsigned to pick the correct
          extension direction. Previously this unconditionally truncated
          both operands to i32 via to_i32, which would have silently
@@ -6255,6 +6222,41 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
    writes, address-of, stable replacement, and indexing require
    [FieldPlace]. Keeping the struct-layout GEP here makes those consumers
    share both layout and place/value classification. *)
+(* GitHub issue #1568: an operand with no width hint (a comparison's,
+   whose own hint is bool, or a min/max argument) used to lower an untyped
+   constant expression such as `0 - 4` at IntLit's i32 guess, and a later
+   widening step decided its 64-bit value (#1567: zero-extending -4 beside
+   a usize compared with 0xFFFFFFFC on aarch64). type_inf.ml unifies both
+   operands' types, so the sibling's type IS the type inference chose for
+   the literal expression: generate the sibling first and lower the
+   literal side directly at that type (usize is the target's pointer width
+   there). The literal side emits no instructions and has no effects, so
+   the reordering is invisible. *)
+and gen_operand_pair ?hint locals (e1 : Ast.expr) (e2 : Ast.expr) =
+  let rec untyped_literal (x : Ast.expr) = match x.desc with
+    | IntLit _ -> true
+    | BinOp ((Add | Sub | Mul | Div | Mod | Band | Bor | Bxor | Shl | Shr), a, b) ->
+        untyped_literal a && untyped_literal b
+    | _ -> false in
+  let sibling_hint ty = match hint, ty with
+    | Some _, _ -> hint
+    | None, ((TypeI32 | TypeI64 | TypeU32 | TypeU64
+             | TypeIsize | TypeUsize) as t)
+    | None, TypeRefined (_, _, ((TypeI32 | TypeI64 | TypeU32 | TypeU64
+                                | TypeIsize | TypeUsize) as t)) -> Some t
+    | None, _ -> None in
+  if hint = None && untyped_literal e1 && not (untyped_literal e2) then
+    let (ty2, v2) = gen_expr locals e2 in
+    let (ty1, v1) = gen_expr ?expected_ty:(sibling_hint ty2) locals e1 in
+    (ty1, v1, ty2, v2)
+  else
+    let (ty1, v1) = gen_expr ?expected_ty:hint locals e1 in
+    let (ty2, v2) =
+      if hint = None && untyped_literal e2 && not (untyped_literal e1)
+      then gen_expr ?expected_ty:(sibling_hint ty1) locals e2
+      else gen_expr ?expected_ty:hint locals e2 in
+    (ty1, v1, ty2, v2)
+
 and gen_field_access locals (base_expr : Ast.expr) (fname : string)
     : field_access =
   match base_expr.desc with
