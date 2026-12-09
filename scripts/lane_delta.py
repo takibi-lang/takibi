@@ -9,9 +9,12 @@ origin/main) and the kept green receipts it lists
 
   added    lanes allcheck runs at the head but not at the base
   removed  lanes allcheck runs at the base but not at the head
-  changed  lanes whose Makefile definition (the lane's recipe and the
-           recipes it reaches through `$(MAKE) target`) differs, or whose
-           definition names a scripts/ file the branch changes
+  changed  a lane with an input inventory (scripts/lane_inputs.json, the
+           #1555 cacheable lanes) whose inventory hash differs between base
+           and head (#1576); any other lane whose Makefile definition (the
+           lane's recipe and the recipes it reaches through `$(MAKE) target`)
+           differs, or whose definition names a scripts/ file the branch
+           changes
 
 and projects the allcheck CPU total: the kept green total, less each removed
 lane's receipt, with each added or changed lane taken from `--measured DIR`
@@ -20,9 +23,18 @@ TAKIBI_LANE_TIMING_DIR set) when it has one. An added lane with no measured
 receipt has no figure, so the projection is then a lower bound and says so;
 a changed lane with none keeps its green figure and is flagged.
 
-What it cannot see: a change outside the lane definitions (kernel, compiler,
-linux_user sources, or a script reached only indirectly) can move any lane;
-such paths are counted and named as unprojected. A solo receipt is not an
+The inventory hash is taken from the two commits' trees, not from a built
+worktree: it covers the inventory entry itself and the blob of every tracked
+file its patterns match, so a script a lane reaches only indirectly counts.
+Build outputs (the entry's artifacts, and inputs under kernel/build/) are not
+in a tree; they stand for every path in ARTIFACT_SOURCES, so a kernel or
+compiler source change marks every inventoried lane. That over-marks a change
+that leaves the built images byte-identical, which the land cache would
+reuse; tools and environment variables are not branch inputs and are left out.
+
+What it cannot see: for a lane with no inventory, a change outside the lane
+definitions (kernel, compiler, linux_user sources, or a script reached only
+indirectly) can move it; such paths are counted and named as unprojected. A solo receipt is not an
 allcheck receipt either (contention inflates CPU too, about 13 % in the
 #1198 measurement), so a projection near the budget is a warning, not proof.
 
@@ -41,6 +53,9 @@ import re
 import subprocess
 import sys
 
+import hashlib
+
+import lane_inputs
 from check_lane_budget import LANE_CPU_SECONDS_LIMIT, green_dir, lane_cpu_seconds
 
 # The lanes allcheck runs are reached from these targets (Makefile allcheck).
@@ -49,6 +64,44 @@ ROOTS = ("allcheck-prebuild", "modelcheck", "langcheck", "slowcheck", "test",
 # Paths whose change can move any lane but that no lane definition names.
 BROAD_PREFIXES = ("kernel/", "linux_user/", "lib/", "bin/", "compiler/", "test/",
                   "dune", "Makefile")
+
+
+# Tracked paths a build output (an inventory's artifacts, kernel/build/...)
+# is made from: the kernel tree and the compiler that builds it.
+ARTIFACT_SOURCES = ("kernel/", "lib/", "bin/", "dune-project", "takibi.opam")
+BUILD_OUTPUT = "kernel/build/"
+
+
+def artifact_source(path: str) -> bool:
+    return (path.startswith(ARTIFACT_SOURCES) and not path.startswith(BUILD_OUTPUT)) \
+        or path == "dune" or path.endswith("/dune")
+
+
+def inventory_hashes(inv: dict, tree: dict[str, str]) -> dict[str, str]:
+    """Cacheable lane -> hash of its inventory over one commit's tree.
+
+    `tree` maps each tracked path to its blob id (`git ls-tree -r`). Lanes
+    sharing an inventory share the hash, computed once.
+    """
+    by_name: dict[str, str] = {}
+    out: dict[str, str] = {}
+    sources = sorted(p for p in tree if artifact_source(p))
+    for lane in inv.get("cacheable", []):
+        name = lane_inputs.inventory_name(inv, lane)
+        if name not in by_name:
+            entry = lane_inputs.entry_of(inv, lane)
+            patterns = inv.get("shared", []) + entry.get("inputs", [])
+            digest = hashlib.sha256(json.dumps(
+                [name, inv.get("shared", []), entry], sort_keys=True).encode())
+            for path in sorted(tree):
+                if lane_inputs._matches(path, patterns):
+                    digest.update(f"file {path} {tree[path]}\n".encode())
+            if entry.get("artifacts") or any(p.startswith(BUILD_OUTPUT) for p in patterns):
+                for path in sources:
+                    digest.update(f"source {path} {tree[path]}\n".encode())
+            by_name[name] = digest.hexdigest()
+        out[lane] = by_name[name]
+    return out
 
 
 def parse(text: str) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, str]]:
@@ -157,13 +210,21 @@ def receipts(directory: pathlib.Path) -> dict[str, float]:
 
 def estimate(base: dict[str, str], head: dict[str, str], changed_paths: list[str],
              green: dict[str, float], measured: dict[str, float],
-             limit: float = LANE_CPU_SECONDS_LIMIT) -> dict:
+             limit: float = LANE_CPU_SECONDS_LIMIT,
+             base_inv: dict[str, str] | None = None,
+             head_inv: dict[str, str] | None = None) -> dict:
+    """`base_inv`/`head_inv`: inventory hashes (inventory_hashes) per lane."""
+    base_inv, head_inv = base_inv or {}, head_inv or {}
     added = sorted(set(head) - set(base))
     removed = sorted(set(base) - set(head))
     changed: dict[str, list[str]] = {}
     scripts = [p for p in changed_paths if p.startswith("scripts/")]
     for lane in sorted(set(base) & set(head)):
         why = []
+        if lane in base_inv or lane in head_inv:
+            if base_inv.get(lane) != head_inv.get(lane):
+                changed[lane] = ["inventory"]
+            continue
         if base[lane] != head[lane]:
             why.append("definition")
         why += [p for p in scripts if p in head[lane] or p in base[lane]]
@@ -217,6 +278,20 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
 
+def revision_inputs(rev: str) -> tuple[dict, dict[str, str]]:
+    """(inventory, path -> blob id) at a commit; no inventory before #1555."""
+    try:
+        inv = json.loads(git("show", f"{rev}:scripts/lane_inputs.json"))
+    except subprocess.CalledProcessError:
+        inv = {}
+    tree: dict[str, str] = {}
+    for line in git("ls-tree", "-r", "-z", rev).split("\0"):
+        if line:
+            meta, path = line.split("\t", 1)
+            tree[path] = meta.split()[2]
+    return inv, tree
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", default="origin/main")
@@ -234,13 +309,16 @@ def main(argv: list[str] | None = None) -> int:
         base = lanes(git("show", f"{merge}:Makefile"))
         head = lanes(git("show", f"{args.head}:Makefile"))
         paths = git("diff", "--name-only", merge, args.head).split()
+        base_inv = inventory_hashes(*revision_inputs(merge))
+        head_inv = inventory_hashes(*revision_inputs(args.head))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"FAIL lane-delta: {error}")
         return 2
     if not green:
         print("lane-delta: no kept green receipts to project from; nothing measured")
         return 0
-    result = estimate(base, head, paths, green, measured)
+    result = estimate(base, head, paths, green, measured,
+                      base_inv=base_inv, head_inv=head_inv)
     report(result)
     if result["over"]:
         print("FAIL lane-delta: the projected allcheck CPU total is over the budget; "

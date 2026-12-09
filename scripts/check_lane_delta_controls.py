@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Planted controls for lane_delta.py (GitHub issue #1569), without git."""
+"""Planted controls for lane_delta.py (GitHub issues #1569, #1576), without git."""
 
+import lane_inputs
 from check_lane_budget import MAKEFILE
 from control_patch import replace_once
-from lane_delta import estimate, lanes
+from lane_delta import estimate, inventory_hashes, lanes
 from pass_line import CaseCount, report_pass
 
 NEW_LANE = """
@@ -81,6 +82,48 @@ def main() -> int:
     broad = estimate(base, base, ["kernel/kernel/process.tkb"], green, {}, limit=total)
     assert broad["broad"] == ["kernel/kernel/process.tkb"] and not broad["rows"], \
         "a source change outside every definition is named, not projected"
+
+    # #1576: an inventoried lane changes when its inventory hash does.
+    inv = lane_inputs.load(lane_inputs.INVENTORY)
+    tree = {"Makefile": "m0", "scripts/run_lane.sh": "r0",
+            "scripts/run_kernel_dma_qemutest.py": "d0",
+            "scripts/qemu_indirect_helper.py": "h0",
+            "kernel/kernel/process.tkb": "k0", "kernel/build/qemu/stale.o": "x0",
+            "docs/README.md": "a0"}
+    before = inventory_hashes(inv, tree)
+    qemu_default = [lane for lane in inv["cacheable"] if lane not in inv["lanes"]]
+    cases.note()
+    assert set(before) == set(inv["cacheable"]) and "kernelcheck-dma-qemu" in before \
+        and len({before[lane] for lane in qemu_default}) == 1, \
+        "every cacheable lane is hashed, and a shared inventory hashes alike"
+
+    def run(path: str, blob: str) -> dict:
+        after = inventory_hashes(inv, {**tree, path: blob})
+        return estimate(base, base, [path], green, {}, limit=total,
+                        base_inv=before, head_inv=after)
+
+    cases.note()
+    indirect = run("scripts/qemu_indirect_helper.py", "h1")
+    assert {r[1] for r in indirect["rows"]} == set(qemu_default) \
+        and all(r[4].endswith("inventory") for r in indirect["rows"]), \
+        "a script no recipe names marks every lane whose inventory covers it, only those"
+    cases.note()
+    kernel = run("kernel/kernel/process.tkb", "k1")
+    assert {r[1] for r in kernel["rows"]} == set(inv["cacheable"]) \
+        and kernel["broad"] == ["kernel/kernel/process.tkb"], \
+        "a kernel source change marks every lane built from it; others stay warned"
+    cases.note()
+    assert not run("docs/README.md", "a1")["rows"] \
+        and not run("kernel/build/qemu/stale.o", "x1")["rows"], \
+        "a path outside every inventory, or a tracked build output, marks nothing"
+    cases.note()
+    recipe_only = dict(base)
+    for lane in ("kernelcheck-qemu-main", "kernelcheck-debug-return-abi-qemu"):
+        recipe_only[lane] += "extra\n"
+    held = estimate(base, recipe_only, ["Makefile"], green, {}, limit=total,
+                    base_inv=before, head_inv=before)
+    assert {r[1] for r in held["rows"]} == {"kernelcheck-debug-return-abi-qemu"}, \
+        "an inventoried lane follows its hash, not the recipe test; others keep it"
     report_pass("lane-delta controls",
                 f"{len(base)} allcheck lanes found; {cases.ran} planted shapes behave",
                 controls=cases.ran)
