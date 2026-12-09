@@ -130,3 +130,16 @@ production-machine-boundary	production raw resume rejects retained start	type-ch
 production-nic-rx-look	kernel/drivers/net/virtio_net.tkb: full stop admits the look	type-checks AArch64 kernel source (hvc4/smc4) at the rerun's target (#1579)
 production-nic-rx-look	kernel/drivers/net/rp1_gem.tkb: full stop admits the look	type-checks AArch64 kernel source (hvc4/smc4) at the rerun's target (#1579)
 codegen	issue #1579 planted: a type-check-only case infers for the rerun's target	planted (#1579): fails only when inference follows riscv32; a stale pin means the helpers stopped following the rerun
+# #1557/#1578 reject these target-gated builtins at type check on riscv32;
+# with #1579 the type-check-only cases reach them too. By design.
+type_inf	#731: a publish token from a raw pointer stays raw	publication records not implemented for riscv32, rejected at type check (#1557/#1578)
+type_inf	#731: a reference publish token is still linear	publication records not implemented for riscv32, rejected at type check (#1557/#1578)
+type_inf	Slice 4: interrupt_wait is intrinsically blocking	interrupt event wait/notify not implemented for riscv32, rejected at type check (#1557/#1578)
+type_inf	I/O write span cannot become a read destination	io_readv needs the AArch64 or AMD64 syscall ABI, rejected at type check (#1557/#1578)
+codegen	DMA/device barrier builtins are zero-argument void operations	interrupt event wait/notify not implemented for riscv32, rejected at type check (#1557/#1578)
+codegen	#1350: a may_block call made while a PreemptOff is live is rejected	interrupt event wait/notify not implemented for riscv32, rejected at type check (#1557/#1578)
+codegen	issue #299: a store that bypasses the token is rejected	publication records not implemented for riscv32, rejected at type check (#1557/#1578)
+codegen	issue #299: the operations reject wrong arities and wrong arguments	publication records not implemented for riscv32, rejected at type check (#1557/#1578)
+codegen	issue #1487: explicit staging requires separate direct storage roots	publication records not implemented for riscv32, rejected at type check (#1557/#1578)
+init-contracts	publish copy: failure result does not initialize the record	publication records not implemented for riscv32, rejected at type check (#1557/#1578)
+init-contracts	publish copy: ignoring the result gives no output guarantee	publication records not implemented for riscv32, rejected at type check (#1557/#1578)
