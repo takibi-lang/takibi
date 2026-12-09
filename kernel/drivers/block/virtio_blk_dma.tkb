@@ -17,6 +17,7 @@
 // and their callers. Keep anything else out of this file.
 
 use "kernel/lib/task_mutex.tkb";
+use "kernel/kernel/spin_lock_class.tkb";
 use "kernel/drivers/virtio_used.tkb";
 use "kernel/lib/set_once.tkb";
 
@@ -53,38 +54,34 @@ fn virtio_blk_used_claim() -> bool {
 struct dma_fixed VirtioBlkReceive { private bytes: [u8; 1088]; }
 private let mut virtio_blk_receive: VirtioBlkReceive align(64);
 
-// GitHub issue #1096: a TaskMutex, rank 30, below the IRQ level; no
+// GitHub issue #1096, #638 R2: a SpinLock, rank 30, below the IRQ level; no
 // interrupt handler moves the receive authority.
 private linear struct VirtioBlkReceiveGuard[lock: addr] {
-    private held: usize;
+    private held: SpinLockGuard[lock];
 }
 
-// Each holder only moves one Place value. The borrowed existing span keeps
-// this short guard on its CPU; the returned guard cannot outlive that span.
-private fn virtio_blk_receive_lock(lock: *TaskMutex @ address,
-                                    span: borrow PreemptOff[unit])
-        -> VirtioBlkReceiveGuard[address] @ unit
+// Each holder only moves one Place value; the guard's own span keeps it on
+// its CPU.
+private fn virtio_blk_receive_lock(lock: *SpinLock @ address)
+        -> VirtioBlkReceiveGuard[address]
         !{no_handler_lock, acquires_lock_30_virtio_blk_receive,
           lock_guard_30_virtio_blk_receive} {
-    task_mutex_acquire_short(lock);
-    let mut guard: VirtioBlkReceiveGuard[address] = { 1 };
+    let held = spinlock_acquire(lock);
+    let mut guard: VirtioBlkReceiveGuard[address] = { held };
     return guard;
 }
 
 private fn virtio_blk_receive_unlock(
         guard: sink VirtioBlkReceiveGuard[address],
-        lock: *TaskMutex @ address) {
-    let held: usize = guard.held;
-    task_mutex_release(lock);
+        lock: *SpinLock @ address) {
+    spinlock_release(guard.held, lock);
 }
 
 fn virtio_blk_receive_take() -> VirtioBlkReceiveAuthority {
-    let span = preempt_span_begin();
-    let guard = virtio_blk_receive_lock(&dma_owner_VirtioBlkReceive.mutex, span);
+    let guard = virtio_blk_receive_lock(&dma_owner_VirtioBlkReceive.mutex);
     let previous: Place(VirtioBlkReceiveAuthority) = place_take(
         guard, &dma_owner_VirtioBlkReceive.mutex, dma_owner_VirtioBlkReceive.value);
     virtio_blk_receive_unlock(guard, &dma_owner_VirtioBlkReceive.mutex);
-    preempt_span_end(span);
     let Place::Full(authority) = previous else {
         Place::Empty => {
             kernel_invariant_stop();
@@ -103,12 +100,10 @@ fn virtio_blk_receive_fail_device(stale: sink *VirtioBlkReceiveDevice) {
 }
 
 fn virtio_blk_receive_put(value: sink VirtioBlkReceiveAuthority) {
-    let span = preempt_span_begin();
-    let guard = virtio_blk_receive_lock(&dma_owner_VirtioBlkReceive.mutex, span);
+    let guard = virtio_blk_receive_lock(&dma_owner_VirtioBlkReceive.mutex);
     let previous: Place(VirtioBlkReceiveAuthority) = place_put(
         guard, &dma_owner_VirtioBlkReceive.mutex, dma_owner_VirtioBlkReceive.value, value);
     virtio_blk_receive_unlock(guard, &dma_owner_VirtioBlkReceive.mutex);
-    preempt_span_end(span);
     let Place::Full(held) = previous else {
         Place::Empty => { return; }
     };
@@ -131,12 +126,10 @@ struct dma_fixed VirtioBlkDataTransmit { private bytes: [u8; 1024]; }
 private let mut virtio_blk_data_transmit: VirtioBlkDataTransmit align(64);
 
 fn virtio_blk_request_take() -> VirtioBlkRequestTransmitAuthority {
-    let span = preempt_span_begin();
-    let guard = virtio_blk_receive_lock(&dma_owner_VirtioBlkRequestTransmit.mutex, span);
+    let guard = virtio_blk_receive_lock(&dma_owner_VirtioBlkRequestTransmit.mutex);
     let previous: Place(VirtioBlkRequestTransmitAuthority) = place_take(
         guard, &dma_owner_VirtioBlkRequestTransmit.mutex, dma_owner_VirtioBlkRequestTransmit.value);
     virtio_blk_receive_unlock(guard, &dma_owner_VirtioBlkRequestTransmit.mutex);
-    preempt_span_end(span);
     let Place::Full(authority) = previous else {
         Place::Empty => {
             kernel_invariant_stop();
@@ -155,12 +148,10 @@ fn virtio_blk_request_fail_device(stale: sink *VirtioBlkRequestTransmitDevice) {
 }
 
 fn virtio_blk_request_put(value: sink VirtioBlkRequestTransmitAuthority) {
-    let span = preempt_span_begin();
-    let guard = virtio_blk_receive_lock(&dma_owner_VirtioBlkRequestTransmit.mutex, span);
+    let guard = virtio_blk_receive_lock(&dma_owner_VirtioBlkRequestTransmit.mutex);
     let previous: Place(VirtioBlkRequestTransmitAuthority) = place_put(
         guard, &dma_owner_VirtioBlkRequestTransmit.mutex, dma_owner_VirtioBlkRequestTransmit.value, value);
     virtio_blk_receive_unlock(guard, &dma_owner_VirtioBlkRequestTransmit.mutex);
-    preempt_span_end(span);
     let Place::Full(held) = previous else {
         Place::Empty => { return; }
     };
@@ -185,12 +176,10 @@ private fn virtio_blk_request_settle() {
 }
 
 fn virtio_blk_data_take() -> VirtioBlkDataTransmitAuthority {
-    let span = preempt_span_begin();
-    let guard = virtio_blk_receive_lock(&dma_owner_VirtioBlkDataTransmit.mutex, span);
+    let guard = virtio_blk_receive_lock(&dma_owner_VirtioBlkDataTransmit.mutex);
     let previous: Place(VirtioBlkDataTransmitAuthority) = place_take(
         guard, &dma_owner_VirtioBlkDataTransmit.mutex, dma_owner_VirtioBlkDataTransmit.value);
     virtio_blk_receive_unlock(guard, &dma_owner_VirtioBlkDataTransmit.mutex);
-    preempt_span_end(span);
     let Place::Full(authority) = previous else {
         Place::Empty => {
             kernel_invariant_stop();
@@ -209,12 +198,10 @@ fn virtio_blk_data_fail_device(stale: sink *VirtioBlkDataTransmitDevice) {
 }
 
 fn virtio_blk_data_put(value: sink VirtioBlkDataTransmitAuthority) {
-    let span = preempt_span_begin();
-    let guard = virtio_blk_receive_lock(&dma_owner_VirtioBlkDataTransmit.mutex, span);
+    let guard = virtio_blk_receive_lock(&dma_owner_VirtioBlkDataTransmit.mutex);
     let previous: Place(VirtioBlkDataTransmitAuthority) = place_put(
         guard, &dma_owner_VirtioBlkDataTransmit.mutex, dma_owner_VirtioBlkDataTransmit.value, value);
     virtio_blk_receive_unlock(guard, &dma_owner_VirtioBlkDataTransmit.mutex);
-    preempt_span_end(span);
     let Place::Full(held) = previous else {
         Place::Empty => { return; }
     };

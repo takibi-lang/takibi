@@ -19,6 +19,7 @@
 // anything else out of this file.
 
 use "kernel/lib/task_mutex.tkb";
+use "kernel/kernel/spin_lock_class.tkb";
 
 struct dma_fixed XhciControlReceive { private bytes: [u8; 256]; }
 private let mut xhci_control_receive: XhciControlReceive align(64);
@@ -36,22 +37,22 @@ private let mut msc_cbw_transmit: MscCbwTransmit align(64);
 struct dma_fixed MscDataTransmit { private bytes: [u8; 65536]; }
 private let mut msc_data_transmit: MscDataTransmit align(64);
 
-// GitHub issue #1096: the slots' lock is a TaskMutex, rank 30, below the
-// IRQ level. No interrupt handler moves a DMA authority, and
-// task_mutex_acquire's may_block makes one that tried a compile error.
-private linear struct MscDmaGuard[lock: addr] { private held: usize; }
+// GitHub issue #1096, #638 R2 (D22 item 4): the generated slots' lock is a
+// SpinLock, rank 30, below the IRQ level, held for one Place exchange. No
+// interrupt handler moves a DMA authority (no_handler_lock), and a wait
+// under the guard does not compile.
+private linear struct MscDmaGuard[lock: addr] { private held: SpinLockGuard[lock]; }
 
-private fn msc_dma_lock(lock: *TaskMutex @ address) -> MscDmaGuard[address]
-        !{may_block, acquires_lock_30_msc_dma, lock_guard_30_msc_dma} {
-    task_mutex_acquire(lock);
-    let mut guard: MscDmaGuard[address] = { 1 };
+private fn msc_dma_lock(lock: *SpinLock @ address) -> MscDmaGuard[address]
+        !{no_handler_lock, acquires_lock_30_msc_dma, lock_guard_30_msc_dma} {
+    let held = spinlock_acquire(lock);
+    let mut guard: MscDmaGuard[address] = { held };
     return guard;
 }
 
 private fn msc_dma_unlock(guard: sink MscDmaGuard[address],
-                          lock: *TaskMutex @ address) {
-    let held: usize = guard.held;
-    task_mutex_release(lock);
+                          lock: *SpinLock @ address) {
+    spinlock_release(guard.held, lock);
 }
 
 fn msc_csw_take() -> MscCswReceiveAuthority {

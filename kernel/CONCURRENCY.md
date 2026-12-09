@@ -811,7 +811,8 @@ Three, and the distinction is which contexts may take them.
   is held and a call that may reach `may_block` under it is a compile error
   (the `production-spinlock` Alcotest cases). The virtio used-ring, packet
   and RX-handoff slots, the RPi5 GEM ring, packet and
-  RX-handoff slots and the xHCI ring, table and context slots use it. The
+  RX-handoff slots, the xHCI ring, table and context slots, and every
+  generated `dma_owner_*` slot (`lib/dma_fixed_record.ml`) use it. The
   remaining spinning `TaskMutex` acquires are to become adaptive (spin while
   the owner runs, otherwise park); that slice awaits the decision recorded on
   #638 about callers without a park frame.
@@ -865,8 +866,8 @@ rings and packet slots, the xHCI ring and context slots, and `InitOnce`.
 user copies, and no writer of the ring takes it.
 #1096 adds the compiler-generated `dma_owner_*` slots (the virtio-blk receive
 buffer and the xHCI mass-storage DMA buffers): `lib/dma_fixed_record.ml`
-declares their lock field `TaskMutex`, so the only blocking take is
-`task_mutex_acquire` and an `!{interrupt}` path that reaches a slot is a
+declares their lock field `SpinLock` (#638 R2; before, `TaskMutex`), whose
+acquire carries `no_handler_lock`, so an `!{interrupt}` path that reaches a slot is a
 compile error (the "fixed DMA owner slot" tests in `test/test_takibi.ml`). The
 process-image pool is unmasked too: the procfs snapshot now reads the resident
 page count after the run unlock, from handle words copied under it, whose
