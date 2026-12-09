@@ -72,6 +72,13 @@ children_cpu_ms() {
 }
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# GitHub issue #1555: land.sh exports the lane cache's run to allcheck. No
+# lane member may see it: inside a land a member's verdict then differed
+# from the same member's outside one (land_figures read the cache
+# directory, and the 39e36dd78 land went red on a control that passes
+# everywhere else).
+unset TAKIBI_LANE_CACHE_TESTED TAKIBI_LANE_CACHE_DIR TAKIBI_LAND_FULL
+
 members=()
 while IFS= read -r member; do
     [ -n "$member" ] || continue

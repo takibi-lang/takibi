@@ -119,16 +119,17 @@ def elf_sizes(path):
         return None, None
 
 
-def collect(commit, log_text, uart_text, timing_dir, build_root):
+def collect(commit, log_text, uart_text, timing_dir, build_root, reused_lanes=None):
     row = {"commit": commit, "time": int(time.time())}
     row.update(pool_figures(uart_text))
     row.update(log_figures(log_text))
     row["lane_seconds_total"] = lane_seconds(timing_dir)
-    # GitHub issue #1555: the lanes this land reused instead of running.
-    cache_dir = os.environ.get("TAKIBI_LANE_CACHE_DIR")
-    reused = pathlib.Path(cache_dir) / "reused" if cache_dir else None
-    row["reused_lanes"] = sorted(line.split()[0] for line in reused.read_text().splitlines()
-                                 if line.strip()) if reused and reused.exists() else None
+    # GitHub issue #1555: the lanes this land reused instead of running, an
+    # optional figure like the others -- None when the run kept no list.
+    # Passed in, never read from the environment here: land.sh exports the
+    # cache directory to allcheck, and a control calling collect() inside a
+    # land would otherwise see it (the 39e36dd78 land).
+    row["reused_lanes"] = sorted(reused_lanes) if reused_lanes is not None else None
     for target in ("qemu", "rpi5"):
         text, bss = elf_sizes(pathlib.Path(build_root) / target / "kernel.elf")
         row[f"text_{target}"] = text
@@ -185,10 +186,19 @@ def moved(rows, window=WINDOW, threshold=THRESHOLD_PERCENT):
     return lines
 
 
+def reused_from(cache_dir):
+    """The lane names in a land run's lane-cache `reused` file, or None."""
+    path = pathlib.Path(cache_dir) / "reused" if cache_dir else None
+    if path is None or not path.exists():
+        return None
+    return [line.split()[0] for line in path.read_text().splitlines() if line.strip()]
+
+
 def record(commit, log_path):
     row = collect(commit, read_text(log_path),
                   read_text("_build/kernel-hwtest-rpi5/uart.log"),
-                  "_build/lane-timing", "kernel/build")
+                  "_build/lane-timing", "kernel/build",
+                  reused_from(os.environ.get("TAKIBI_LANE_CACHE_DIR")))
     path = figures_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="ascii") as out:

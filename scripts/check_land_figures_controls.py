@@ -9,6 +9,7 @@ Runs in-process over planted text and a temporary directory.
 import contextlib
 import io
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -42,7 +43,25 @@ def problems():
         out.append(f"pool figures read wrongly: {f.pool_figures(UART)}")
     with tempfile.TemporaryDirectory() as name:
         root = pathlib.Path(name)
-        empty = f.collect("c", "", "", root / "absent", root / "absent")
+        # A land exports TAKIBI_LANE_CACHE_DIR to allcheck; collect() must
+        # not read it (#1555, the 39e36dd78 land), so plant one here.
+        cache = root / "cache"
+        cache.mkdir()
+        (cache / "reused").write_text("kernelcheck-x-qemu k\n")
+        saved = os.environ.get("TAKIBI_LANE_CACHE_DIR")
+        os.environ["TAKIBI_LANE_CACHE_DIR"] = str(cache)
+        try:
+            empty = f.collect("c", "", "", root / "absent", root / "absent")
+        finally:
+            if saved is None:
+                os.environ.pop("TAKIBI_LANE_CACHE_DIR", None)
+            else:
+                os.environ["TAKIBI_LANE_CACHE_DIR"] = saved
+        if f.reused_from(cache) != ["kernelcheck-x-qemu"] or f.reused_from(root / "absent") is not None:
+            out.append("reused lanes read wrongly from a run's cache directory")
+        given = f.collect("c", "", "", root / "absent", root / "absent", ["b", "a"])
+        if given.get("reused_lanes") != ["a", "b"]:
+            out.append(f"reused lanes not kept: {given.get('reused_lanes')}")
         filled = [k for k, v in empty.items() if v is not None and k not in ("commit", "time")]
         if filled:
             out.append(f"missing inputs are not blanks: {filled}")
