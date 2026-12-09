@@ -13,6 +13,7 @@
       ]
     }
   },
+  "initializeCommand": "mkdir -p \"${localEnv:HOME}/takibi-hardware\"",
   "mounts": [
     "source=${localEnv:HOME}/claude/dot.claude,target=/home/vscode/.claude,type=bind",
     "source=${localEnv:HOME}/claude/per-clone/${localWorkspaceFolderBasename}/dot.claude.json,target=/home/vscode/.claude.json,type=bind",
@@ -21,7 +22,8 @@
     "source=${localEnv:HOME}/opencode/dot.state,target=/home/vscode/.local/state/opencode,type=bind",
     "source=${localEnv:HOME}/github/dot.copilot,target=/home/vscode/.copilot,type=bind",
     "source=${localEnv:HOME}/github/dot.config-gh,target=/home/vscode/.config/gh,type=bind",
-    "source=${localEnv:HOME}/takibi-sessions,target=/home/vscode/.takibi-sessions,type=bind"
+    "source=${localEnv:HOME}/takibi-sessions,target=/home/vscode/.takibi-sessions,type=bind",
+    "source=${localEnv:HOME}/takibi-hardware,target=/home/vscode/.takibi-hardware,type=bind"
   ],
   "runArgs": [
     "-v", "/dev:/dev-host:ro",
@@ -36,11 +38,12 @@
     "--cap-add=PERFMON",
     "--security-opt=seccomp=unconfined"
   ],
-  "postCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.claude && sudo apt-get update && sudo apt-get install -y cmake llvm-19-dev libzstd-dev lld-19 qemu-system-arm qemu-user gdb-multiarch openocd stlink-tools bubblewrap mtools cpio e2fsprogs e2tools iputils-arping ethtool tshark tcpdump python3-serial graphviz openjdk-21-jre-headless ripgrep unzip time hyperfine valgrind bc linux-tools-generic && sudo ln -sf \"$(ls -d /usr/lib/linux-tools/*/perf | sort -V | tail -n1)\" /usr/local/bin/perf && sudo usermod -aG plugdev,dialout vscode && sudo npm install -g @openai/codex && sudo npm install -g @opencode/cli && sudo npm install -g @github/copilot && opam update && opam install -y ppx_deriving llvm bisect_ppx_ng herdtools7.7.58 landmarks landmarks-ppx memtrace runtime_events_tools && git clone --depth 1 https://github.com/brendangregg/FlameGraph /home/vscode/FlameGraph && gh auth setup-git && git config --global url.https://github.com/.insteadOf git@github.com: && git config rerere.enabled true && git config pull.rebase merges && bash scripts/fetch_model_tools.sh",
+  "postCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.claude && sudo chown vscode:vscode /home/vscode/.takibi-hardware && sudo apt-get update && sudo apt-get install -y cmake llvm-19-dev libzstd-dev lld-19 qemu-system-arm qemu-system-misc qemu-user gdb-multiarch openocd stlink-tools bubblewrap mtools cpio e2fsprogs e2tools iputils-arping ethtool tshark tcpdump python3-serial graphviz openjdk-21-jre-headless ripgrep unzip time hyperfine valgrind bc linux-tools-generic build-essential pkg-config m4 libffi-dev libgmp-dev libssl-dev zlib1g-dev flex bison cpio jq picocom usbutils && sudo ln -sf \"$(ls -d /usr/lib/linux-tools/*/perf | sort -V | tail -n1)\" /usr/local/bin/perf && sudo usermod -aG plugdev,dialout vscode && sudo npm install -g @openai/codex && sudo npm install -g @opencode/cli && sudo npm install -g @github/copilot && opam update && opam install -y ppx_deriving llvm bisect_ppx_ng herdtools7.7.58 landmarks landmarks-ppx memtrace runtime_events_tools && git clone --depth 1 https://github.com/brendangregg/FlameGraph /home/vscode/FlameGraph && gh auth setup-git && git config --global url.https://github.com/.insteadOf git@github.com: && git config rerere.enabled true && git config pull.rebase merges && bash scripts/fetch_model_tools.sh",
   "containerEnv": {
     "LANG": "en_US.UTF-8",
     "LC_ALL": "en_US.UTF-8",
     "OPAMYES": "true",
-    "TAKIBI_SESSION": "${localWorkspaceFolderBasename}"
+    "TAKIBI_SESSION": "${localWorkspaceFolderBasename}",
+    "TAKIBI_HARDWARE_HOME": "/home/vscode/.takibi-hardware"
   }
 }

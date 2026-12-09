@@ -3452,3 +3452,10 @@ kernelcheck-gem-tx-api: build
 .PHONY: kernelcheck-gem-tx-irq-rpi5
 kernelcheck-gem-tx-irq-rpi5: kernelbuild-gem-tx-rpi5
 	@bash scripts/run_lane.sh $@ bash scripts/run_kernel_gem_tx_rpi5.sh --irq
+
+## Boot Linux on the takibi-hardware SoC pinned in hardware.lock, in
+## Verilator. Not part of any aggregate: it downloads the hardware toolchain
+## on first use and takes minutes.
+.PHONY: hardware-linux-sim
+hardware-linux-sim:
+	scripts/hardware_linux_sim.sh

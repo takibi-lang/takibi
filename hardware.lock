@@ -1,0 +1,5 @@
+# The takibi-hardware commit this repository builds and tests against.
+# scripts/fetch_hardware.sh checks it out; TAKIBI_HARDWARE_DIR overrides it
+# with a local clone for paired changes. Bump COMMIT in its own commit.
+URL=https://github.com/takibi-lang/takibi-hardware.git
+COMMIT=181ba73d5aaf037df75318d61f37fc9f1a35454b
