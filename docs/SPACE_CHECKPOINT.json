@@ -2,11 +2,11 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "670c644601f7209ed06c988767811584dd34191dc48ce879e4403af98e9e0fcb",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 3e114758: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). #1548: RISC-V rows in the instruction table, RV32 lowerings of the raw atomics, and the type-check rejection of builtins with no lowering on the configured target; none of it is reachable from an AArch64 kernel build. Boundary: all kernel/build .o/.elf/.img/.bin artifacts of make kernelbuild (QEMU and RPi5).",
+  "source_sha256": "9709f96f397b01d357f7d4b8b6cb1a69f7b864e8caaebaf2da2864ecf4155d0b",
+  "workload": "#1550: root Makefile gains riscv32-compile-check (in langcheck), which compiles six kernel sources alone for riscv32 and type-checks the QEMU kernel with the new --internal-check-pointer-bits 32, writing only temporary objects. The flag is off unless passed and no kernel build recipe passes it; no kernel or linker source changes. Prior evidence: the #1547/#1548 records on main.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse: make kernelbuild with the #1547 compiler (175d966da, itself byte-identical to origin/main's) and with this compiler produced 92 byte-identical artifacts (sha256 lists compared), so text, data, BSS, reservations and fixtures are unchanged from the #1545 measurement. Not remeasured.",
+  "assessment": "Reuse: the new flag defaults to the data-layout width, no kernel image recipe passes it, and the new target writes only temporary objects, so text, data, BSS, reservations and fixtures are unchanged from main's recorded measurement. Not remeasured.",
   "next_trigger": "Remeasure when a compiler, kernel or linker source changes linked output, or when the riscv32 build lane starts building kernel images."
 }
