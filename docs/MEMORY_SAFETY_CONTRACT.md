@@ -157,10 +157,18 @@ the two bulk copy-out entries. `copy_to_user` is reached from
 `syscall_uname_with` and the `getcwd` arm of `kernel_syscall_dispatch_action`.
 `copy_to_user_span` is reached from `syscall_pipe_read`,
 `syscall_read_segment_with`, `syscall_ext2_read_chunk`,
-`syscall_readlinkat_executable`, `tcp_retained_rx_read`, `tcp_rx_copy` and
+`syscall_readlinkat_executable`, `tcp_retained_rx_copy_span`, `tcp_rx_copy` and
 the `getpeername` arm of `kernel_syscall_dispatch_action`.
+The retained TCP read path reaches the span entry indirectly:
+`tcp_retained_rx_read` calls `tcp_retained_rx_copy_span`, which makes
+the direct call.
 The inventory covers these direct calls; scalar writes, mapped pages
 and external stores have separate boundaries below.
+`scripts/check_copyout_caller_inventory.py` compares the two caller
+sentences above with the direct function-level callers in both compiled
+call graphs. It checks names and edges only: it does not check branches
+within a function, physical call-site counts, provenance, aliasing or
+initialization.
 
 `readv` reads each descriptor through the checked user read range.
 For regular ext2 files with a retained position, the vector keeps the
@@ -191,7 +199,9 @@ bytes. The QEMU ELF is byte-identical. Writable sections and first
 usable RAM addresses stay the same on both targets.
 
 The 2026-12-03 audit of the normal QEMU and RPi5 builds at `e80a396e0`
-matched eight direct `copy_to_user_span` call sites. Both builds emit
+matched eight direct `copy_to_user_span` call sites. That tally counts
+physical call sites in the source at that commit, not caller functions,
+and the caller check above does not recompute it. Both builds emit
 caller initialization obligations for readlink, getpeername, ext2 chunk
 reads, procfs segment reads and pooled TCP copyout. That audit also
 found three untracked source views. The two Pipe ring segments still
