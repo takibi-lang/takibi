@@ -305,7 +305,7 @@ CHECK_CPU_BUDGET_REFS    := 18
 # CHECK_TIMEOUT_SECONDS, which is what makes "the fast gate is for checks
 # that read tracked files" a mechanism instead of a sentence: a member that
 # waits is killed and this lane goes red.
-langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control
+langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control riscv32-compile-check
 	@bash scripts/lane_timing.sh begin langcheck
 	@bash scripts/run_check_lane.sh check $(CHECK_TIMEOUT_SECONDS) $(CHECK_CPU_BUDGET_MS) $(CHECK_CPU_BUDGET_REFS)
 # Preserve the source scan in this checkout, including its Git metadata.
@@ -3326,6 +3326,13 @@ modelcheck: build litmuscheck range-obligation-control
 # that stops the control compiling is met before a land's modelcheck (#1027).
 range-obligation-compile-control: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_range_obligations.py --control-compiles $(TAKIBI)
+
+# GitHub issue #1550: compile-only riscv32 build (RISC-V port, #50), in
+# langcheck so cicheck and allcheck keep the 32-bit-clean sources from
+# regressing on ARM64 changes. No QEMU, no board.
+.PHONY: riscv32-compile-check
+riscv32-compile-check: build
+	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_compile.py $(TAKIBI)
 
 range-obligation-control: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_range_obligations.py --control $(TAKIBI)

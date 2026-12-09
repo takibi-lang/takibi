@@ -404,6 +404,7 @@ run them, and why they sit outside both globs above.
 | `buildcheck_user_payload_no_rw_globals.py` | TODO |
 | `buildcheck_wont_compile_samples.py` | every program the defect catalog prints is rejected with the diagnostic beside it, or accepted, by the built compiler |
 | `buildcheck_regions_flag.py` | a program using region built-ins without `--regions` is refused up front with a diagnostic naming the flag, and compiles with it |
+| `buildcheck_riscv32_compile.py` | compile-only riscv32 build (#1550, RISC-V port #50): each listed arch-neutral kernel source compiles alone for `riscv32-unknown-none-elf` to an ELF32 `EM_RISCV` object (`make riscv32-compile-check`, in langcheck, so cicheck and allcheck). The list grows as #1552's 32-bit-clean issues land; the kernel image roots still import `kernel/arch/arm64` and are not compiled for riscv32 yet. Measured cost 2026-12-09: 0.32-0.39 s wall for the target alone, run in parallel with langcheck's other prerequisites |
 
 ## Compiler policies -- checks folded into the compiler
 
