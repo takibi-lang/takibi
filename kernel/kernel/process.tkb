@@ -5844,8 +5844,8 @@ private fn kernel_process_frame_belongs_to(
 // #981: the fault path now takes the current record's root, this one.)
 //
 // Measured before it became a fail-stop: 6615 EL0 returns in one QEMU boot,
-// no disagreement.
-const TTBR0_BADDR_MASK: usize = 0x0000FFFFFFFFFFFE;
+// no disagreement. TTBR0_BADDR_MASK is the arch MMU layer's
+// (kernel/arch/@/mm/mmu.tkb).
 
 private fn kernel_process_root_authorities_check(incoming: ProcessHandle,
                                                  frame: borrow FrameRef[process, level]) {

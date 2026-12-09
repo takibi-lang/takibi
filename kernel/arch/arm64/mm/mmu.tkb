@@ -11,6 +11,32 @@ const USER_PAGE_PHYS_MASK: usize = 0x0000FFFFFFFFF000;
 const UXN_BIT: usize = 0x40000000000000;
 const PXN_BIT: usize = 0x20000000000000;
 
+// GitHub issue #1562: the AArch64 stage-1 encodings of the user page
+// protections that arch-neutral kernel/mm code names. Moved here from
+// kernel/mm/address_space.tkb; an Sv32 tree supplies its own.
+// nG is required once ASIDs distinguish roots: a global translation would
+// match regardless of the ASID and defeat same-VA isolation.
+const USER_TEXT_RX_FLAGS: usize = 0x0020000000000FC7;
+const USER_RW_XN_FLAGS: usize = 0x0060000000000F47;
+const USER_RODATA_R_FLAGS: usize = 0x0060000000000FC7;
+// Excludes USER_COW_BIT: COW pages are still readable user mappings even
+// though their software marker must make them non-writable. Excludes
+// USER_SHARED_BIT too: a shared page is an ordinary writable mapping.
+const USER_PTE_PERMISSION_MASK: usize = 0xFE60000000000FFF;
+// Bits 58:55 are ignored by the AArch64 stage-1 translation hardware and
+// available to software. COW is meaningful only with a read-only user PTE.
+const USER_COW_BIT: usize = 0x0080000000000000;
+// GitHub issue #1147: a page of a MAP_SHARED|MAP_ANONYMOUS mapping. fork
+// maps the same physical page writable into the child instead of marking
+// both views copy-on-write, and the page's mapping reference count (one per
+// address space, page.tkb) frees it when the last mapping goes. Only a
+// writable PTE carries it; mprotect's downgrade drops it.
+const USER_SHARED_BIT: usize = 0x0100000000000000;
+
+// TTBR0_EL1.BADDR: the root table address bits of a TTBR0 value, without
+// the ASID (bits 63:48) and CnP (bit 0). Moved from kernel/kernel/process.tkb.
+const TTBR0_BADDR_MASK: usize = 0x0000FFFFFFFFFFFE;
+
 private fn mmu_table_entry_write(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, value: usize) !{unsafe} {
     // `base` is a resolved physical page-table address.  The architecture
     // boundary, rather than ordinary memory, establishes that it is mapped.
