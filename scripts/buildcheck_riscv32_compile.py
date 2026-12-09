@@ -289,6 +289,33 @@ def controls():
             print("FAIL riscv32-ptr32 rpi5 control owner %s" % name,
                   file=sys.stderr)
             sys.exit(1)
+    # #1558 with #1552: the obligation lane accepts a failing ptr32
+    # compile only with exactly the pinned diagnostics.
+    with tempfile.TemporaryDirectory(prefix="riscv32-ptr32-known-") as tmp:
+        known = os.path.join(tmp, "known.tsv")
+        diag = text.splitlines()[0] + "\n"
+        with open(known, "w") as f:
+            f.write("kernel/kernel/pipe.tkb\tm1\n")
+        planted = ('File "kernel/x.tkb", line 1, character 1: planted\n')
+        for name, out, code, ok, path in [
+                ("pinned only", diag, 1, True, known),
+                ("planted unpinned", diag + planted, 1, False, known),
+                ("pinned absent", planted, 1, False, known),
+                ("no known inventory", diag, 1, False, None),
+                ("unparsed failure", "boom\n", 1, False, known),
+                ("clean compile", "", 0, True, None)]:
+            cases.note()
+            proc = subprocess.CompletedProcess([], code, out, "")
+            with open(os.devnull, "w") as quiet:
+                saved, sys.stdout = sys.stdout, quiet
+                try:
+                    got = not known_diagnostics(proc, path)
+                finally:
+                    sys.stdout = saved
+            if got != ok:
+                print("FAIL riscv32-ptr32-obligations known control %s" % name,
+                      file=sys.stderr)
+                sys.exit(1)
     report_pass("riscv32-ptr32-controls",
                 "planted, dropped and passing-compile inventories are "
                 "refused, and unpinned RPi5-only or ownerless rows",
@@ -313,7 +340,35 @@ fn shift(cursor: borrow &mut Cursor, amount: usize) {
 BOUND_64 = "18446744073709551616"
 
 
-def ptr32_obligations(facts, inventory, cmd):
+def known_diagnostics(proc, known_path):
+    """GitHub issue #1558 (with #1552): the ptr32 compile type-checks every
+    function and writes the range obligations of those that check, so a
+    failing compile still has obligations to replay. It may fail only with
+    exactly the diagnostics pinned in the kernel-ptr32 inventory (the lane
+    that owns them); each is named here, and any other failure, an
+    unpinned diagnostic or a pinned one no longer reported stops the lane.
+    Return the failure lines, empty when the compile is acceptable."""
+    if proc.returncode == 0:
+        return []
+    if known_path is None:
+        return ["the ptr32 compile failed (exit %d)" % proc.returncode]
+    pinned, errors = read_inventory(known_path)
+    if errors:
+        return ["%s %s" % (known_path, line) for line in errors]
+    output = proc.stdout + "\n" + proc.stderr
+    seen = parse_diagnostics(output)
+    if not seen:
+        return ["the ptr32 compile failed (exit %d) with no parsed "
+                "diagnostic" % proc.returncode]
+    failures = compare(pinned, seen, proc.returncode)
+    if not failures:
+        for (path, message), count in sorted(seen.items()):
+            print("riscv32-ptr32-obligations: known ptr32 diagnostic (x%d) "
+                  "%s: %s" % (count, path, message))
+    return failures
+
+
+def ptr32_obligations(facts, inventory, cmd, known_path=None):
     if os.path.exists(facts):
         shutil.rmtree(facts)
     os.makedirs(facts)
@@ -321,10 +376,11 @@ def ptr32_obligations(facts, inventory, cmd):
         cmd + ["--internal-check-pointer-bits", "32", "--facts", facts,
                "-o", os.path.join(facts, "main.o")],
         capture_output=True, text=True)
-    if proc.returncode != 0:
+    failures = known_diagnostics(proc, known_path)
+    if failures:
         print(proc.stdout + proc.stderr, file=sys.stderr)
-        print("FAIL riscv32-ptr32-obligations: the ptr32 compile failed "
-              "(exit %d)" % proc.returncode, file=sys.stderr)
+        for line in failures:
+            print("FAIL riscv32-ptr32-obligations: " + line, file=sys.stderr)
         return 1
     return replay_with_inventory(os.path.join(facts, "rangeobl"), inventory)
 
@@ -478,6 +534,9 @@ def main(argv):
         return ptr32_obligations_control(argv[2])
     if len(argv) >= 6 and argv[1] == "ptr32-obligations" and argv[4] == "--":
         return ptr32_obligations(argv[2], argv[3], argv[5:])
+    if (len(argv) >= 8 and argv[1] == "ptr32-obligations"
+            and argv[4] == "--known" and argv[6] == "--"):
+        return ptr32_obligations(argv[2], argv[3], argv[7:], argv[5])
     if len(argv) >= 5 and argv[1] == "kernel-ptr32" and argv[3] == "--":
         return kernel_ptr32(argv[2], argv[4:])
     if (len(argv) >= 9 and argv[1] == "kernel-ptr32" and argv[3] == "--shared"
