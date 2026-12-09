@@ -324,6 +324,7 @@ for _ in $(seq 1 50); do
     timeout "$CEILING_SECS" gdb-multiarch -q -batch "$ELF" \
         -ex "target remote :$GDB_PORT" \
         -ex "source $REPO_ROOT/scripts/kernel_debug_metadata.gdb" \
+        -ex "source $REPO_ROOT/scripts/alloc_rollback_callers.py" \
         -ex "takibi-debug-metadata $DEBUG_METADATA" \
         -ex "set \$alloc_rollback_point = $ALLOC_ROLLBACK_POINT_ID" \
         -x "$REPO_ROOT/scripts/kernel_alloc_rollback.gdb" \
@@ -340,7 +341,9 @@ for _ in $(seq 1 50); do
         if { [ "$ALLOC_ROLLBACK_POINT" != stack-run ] ||
              grep -qx 'alloc-rollback: stack prefix freed=6' "$gdb_log"; } &&
            { [ "$ALLOC_ROLLBACK_POINT" != mmap-noslot ] ||
-             grep -qx 'alloc-rollback: mmap table and data frees reached before range rollback' "$gdb_log"; }; then
+             grep -qx 'alloc-rollback: mmap table and data frees reached before range rollback' "$gdb_log"; } &&
+           { [ "$ALLOC_ROLLBACK_POINT" != address-space-backing ] ||
+             grep -qx 'alloc-rollback: callers ok point=6' "$gdb_log"; }; then
             armed=true
         fi
     fi

@@ -216,6 +216,10 @@ end
             eval "break *%p thread %d", &address_space_backing_allocate, $alloc_thread
             continue
             delete
+            # Refuse to force under any caller but the one this point fails
+            # (scripts/alloc_rollback_callers.py; #1348's red land forced
+            # the refusal in address_space_probe_root_acquire instead).
+            alloc-rollback-expect-callers 6
             takibi-force-variant-return AddressSpaceFreshBacking Unavailable
             printf "alloc-rollback: forced point=address-space-backing\n"
           else
