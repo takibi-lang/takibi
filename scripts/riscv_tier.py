@@ -4,7 +4,7 @@
 Maintainer decision on #1556 (2026-12-09): an RTL change (hardware.lock moves
 to another takibi-hardware commit) runs the full set -- Verilator RTL run,
 FPGA board and QEMU; a Takibi compiler or software change runs only
-qemu-system-riscv32 and the FPGA board. docs/RISCV_TIERS.md maps the change
+riscv32 QEMU and the FPGA board. docs/RISCV_TIERS.md maps the change
 classes to lanes, their measured cost and the lane cache and budget.
 
 This script only prints the tier. It runs no lane and is wired into no
