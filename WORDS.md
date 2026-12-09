@@ -198,6 +198,7 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | `atomic_word_compare_exchange` | atomic (atomic_spec.ml) |
 | `atomic_word_compare_swap` | atomic (atomic_spec.ml) |
 | `atomic_word_compare_swap_acq_rel` | atomic (atomic_spec.ml) |
+| `atomic_word_compare_exchange_acq_rel` | atomic (atomic_spec.ml) |
 | `publish_begin` | general |
 | `publish_commit` | general |
 | `publish_abandon` | general |

@@ -4310,6 +4310,29 @@ fn mint(pin: sink RegionPin(ProofRecord)[p,k]) -> ProofOwner[p,k] {
 }
 |}
 
+let owner_word_fixture = atomic_word_fixture ^ {|
+const LOCKED: usize = 2;
+const WAITERS: usize = 1;
+struct no_copy OwnerMutex { private word: AtomicWord lockword(0, owner); }
+fn owner_running(seen: usize) -> bool { return seen > 64; }
+fn park(context: usize) {}
+fn wait_cell(m: *OwnerMutex @ address, context: usize) !{locks, unsafe} {
+    let seen: usize = atomic_word_load(&m.word);
+    if (seen == 0) { return; }
+    if (owner_running(seen)) { return; }
+    if (atomic_word_compare_exchange(&m.word, seen, seen | WAITERS)) {
+        park(context);
+    }
+}
+fn release_cell(m: *OwnerMutex @ address) !{locks, unsafe, releases(m)} {
+    let mut seen: usize = atomic_word_load(&m.word);
+    while (atomic_word_compare_exchange_acq_rel(&m.word, seen, 0) == false) {
+        seen = atomic_word_load(&m.word);
+    }
+    if ((seen & WAITERS) != 0) { park(seen); }
+}
+|}
+
 let projected_lock_tests =
   let open Alcotest in
   let take = {|
@@ -4378,6 +4401,43 @@ fn wrong(pin: sink RegionPin(ProofRecord)[p,k]) -> ProofTaken !{locks,unsafe} {
 struct no_copy ProofMutex { private word: AtomicWord lockword(0, 1); }
 fn wrong(m: *ProofMutex @ address) !{locks,unsafe,acquires(m)} {
     if (atomic_word_compare_exchange(&m.word, 0, 1)) { return; }
+}
+|}));
+   test_case "an owner word takes, waits and releases with a flag" `Quick (fun () ->
+     ignore (infer_regions (owner_word_fixture ^ {|
+fn acquire_cell(m: *OwnerMutex @ address, me: usize, context: usize)
+        !{locks, unsafe, acquires(m)} {
+    let word: usize = me * 4;
+    while (atomic_word_compare_exchange(&m.word, 0, word | LOCKED) == false) {
+        wait_cell(m, context);
+    }
+}
+|})));
+   test_case "an owner word acquire must write a nonzero word" `Quick
+     (expect_type_error "invalid atomic operation on the declared lock cell" (owner_word_fixture ^ {|
+fn acquire_cell(m: *OwnerMutex @ address, me: usize) !{locks, unsafe, acquires(m)} {
+    while (atomic_word_compare_exchange(&m.word, 0, me) == false) {}
+}
+|}));
+   test_case "setting the waiters flag is not an acquire" `Quick
+     (expect_type_error "does not make the declared transition" (owner_word_fixture ^ {|
+fn acquire_cell(m: *OwnerMutex @ address) !{locks, unsafe, acquires(m)} {
+    let seen: usize = atomic_word_load(&m.word);
+    while (atomic_word_compare_exchange(&m.word, seen, seen | WAITERS) == false) {}
+}
+|}));
+   test_case "a failed owner release keeps the hold" `Quick
+     (expect_type_error "does not make the declared transition" (owner_word_fixture ^ {|
+fn release_once(m: *OwnerMutex @ address) !{locks, unsafe, releases(m)} {
+    let seen: usize = atomic_word_load(&m.word);
+    if (atomic_word_compare_exchange_acq_rel(&m.word, seen, 0)) { return; }
+}
+|}));
+   test_case "the lock cell cannot be bound to a local" `Quick
+     (expect_type_error "cannot be copied or cast" (owner_word_fixture ^ {|
+fn acquire_cell(m: *OwnerMutex @ address) !{locks, unsafe, acquires(m)} {
+    let alias = &m.word;
+    while (atomic_word_compare_exchange(&m.word, 0, LOCKED) == false) {}
 }
 |}));
    test_case "an external cannot forge a protected owner" `Quick
@@ -33821,6 +33881,7 @@ let infer_production_boot_snapshot code =
     struct no_copy AtomicWord { private value: usize; }
     fn spin_lock(word: borrow *AtomicWord) !{locks, unsafe} {}
     fn spin_unlock(word: borrow *AtomicWord) !{locks, unsafe} {}
+    fn task_mutex_spin(m: *TaskMutex @ id, owner: usize) !{locks, unsafe} {}
   |} in
   let parse_at file source =
     let lexbuf = Lexing.from_string source in
@@ -34042,6 +34103,7 @@ let infer_production_retx code =
     struct no_copy AtomicWord { private value: usize; }
     fn spin_lock(word: *AtomicWord) !{locks, unsafe} {}
     fn spin_unlock(word: *AtomicWord) !{locks, unsafe} {}
+    fn task_mutex_spin(m: *TaskMutex @ id, owner: usize) !{locks, unsafe} {}
     fn preempt_count_add(value: usize) -> usize { return 1; }
     private fn preempt_off_exit() {}
     extern fn retx_test_wait() !{may_block};

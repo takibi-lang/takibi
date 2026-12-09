@@ -23,7 +23,7 @@ let referenced ty = match unwrap ty with
   | Ast.TypePtr ty | Ast.TypeRef ty | Ast.TypeRefMut ty -> nominal ty
   | _ -> None
 
-type word = { member : string; free : int64; held : int64 }
+type word = { member : string; free : int64; held : Projected_lock_decl.held }
 type owner = {
   owner_name : string;
   pin_name : string;
@@ -61,6 +61,24 @@ let verify_transition ~definition ~target ~word ~transition (f : Ast.func) info 
       | _ -> None in
     let exact e = place e = Some [word.member] in
     let possible held = [held, Some false; held, Some true] in
+    (* The value an owner-word acquire writes: a literal held value, or in
+       the owner form a stable value or-ed with a nonzero literal, so the
+       word it writes is never the free one. *)
+    let nonzero_literal e = match literal id e with
+      | Some k -> k <> 0L && k <> word.free
+      | None -> false in
+    let stable_value (e : Ast.expr) = match e.desc with
+      | Ast.IntLit _ | Ast.Var _ -> place e = None
+      | _ -> false in
+    let held_value (e : Ast.expr) = match word.held, e.desc with
+      | Projected_lock_decl.Held_literal held, _ -> literal id e = Some held
+      | Held_owner, Ast.BinOp (Ast.Bor, value, k) -> stable_value value && nonzero_literal k
+      | Held_owner, _ -> nonzero_literal e in
+    let same_var (a : Ast.expr) (b : Ast.expr) = match a.desc, b.desc with
+      | Ast.Var _, Ast.Var _ -> place a = None && id a <> None && id a = id b
+      | _ -> false in
+    let no_alias (e : Ast.expr) =
+      if place e <> None then fail e.loc "the declared lock cell cannot be copied or cast" in
     let rec evaluate held (e : Ast.expr) =
       match e.desc with
       | Ast.BoolLit result -> [held, Some result]
@@ -74,14 +92,50 @@ let verify_transition ~definition ~target ~word ~transition (f : Ast.func) info 
           List.concat_map (fun (state, _) ->
             List.concat_map (fun (state, _) -> possible state) (evaluate state rhs))
             (evaluate held inner)
+      (* A short circuit may skip its right operand. *)
+      | Ast.BinOp ((Ast.And | Ast.Or), left, right) ->
+          List.concat_map (fun (state, _) ->
+            (state, None) :: List.map (fun (state, _) -> state, None) (evaluate state right))
+            (evaluate held left)
+      | Ast.BinOp (_, left, right) ->
+          no_alias left; no_alias right;
+          List.concat_map (fun (state, _) ->
+            List.map (fun (state, _) -> state, None) (evaluate state right))
+            (evaluate held left)
+      (* The lock pointer itself may become an integer key (a wait
+         queue's name); the cell inside it may not. *)
+      | Ast.Cast (_, inner) ->
+          (match place inner with
+           | Some (_ :: _) -> fail inner.loc "the declared lock cell cannot be copied or cast"
+           | _ -> ());
+          List.map (fun (state, _) -> state, None) (evaluate held inner)
+      | Ast.Assign (lhs, rhs) ->
+          no_alias lhs; no_alias rhs;
+          (match lhs.desc with
+           | Ast.Var _ -> List.map (fun (state, _) -> state, None) (evaluate held rhs)
+           | _ -> fail e.loc "assignment in a lock primitive must name a local")
       | Ast.Call (name, args) ->
           let atomic_name = Option.value ~default:name (Atomic_spec.cell_intrinsic name) in
           (match Atomic_spec.find atomic_name, args with
            | Some operation, (cell :: values) when exact cell ->
                (match operation.operation, operation.ordering, values with
                 | Atomic_spec.Compare_exchange, (Acquire | Acq_rel), [free; next]
-                    when literal id free = Some word.free && literal id next = Some word.held && not held ->
+                    when literal id free = Some word.free && held_value next && not held ->
                     [false, Some false; true, Some true]
+                (* Owner form: the holder releases with an AcqRel
+                   compare-exchange from the word it last loaded to free,
+                   so a WAITERS bit set meanwhile fails it and is reread. *)
+                | Atomic_spec.Compare_exchange, Acq_rel, [seen; free]
+                    when word.held = Projected_lock_decl.Held_owner && held &&
+                         stable_value seen && literal id free = Some word.free ->
+                    [false, Some true; true, Some false]
+                (* Owner form: a waiter that holds nothing sets a flag in
+                   the word it loaded. Either outcome leaves it holding
+                   nothing; that the loaded word was held is the caller's. *)
+                | Atomic_spec.Compare_exchange, _, [seen; {desc = Ast.BinOp (Ast.Bor, again, k); _}]
+                    when word.held = Projected_lock_decl.Held_owner && not held &&
+                         same_var seen again && nonzero_literal k ->
+                    [false, Some false; false, Some true]
                 | Atomic_spec.Store, Release, [free] when held && literal id free = Some word.free ->
                     [false, None]
                 | Atomic_spec.Load, _, [] -> [held, None]
@@ -101,10 +155,23 @@ let verify_transition ~definition ~target ~word ~transition (f : Ast.func) info 
                     let actual = List.fold_left2 (fun actual id arg ->
                       match place arg with None -> actual | Some path -> I.add id path actual)
                       I.empty ids args in
-                    if I.is_empty actual then fail e.loc "lock primitive loses the declared cell";
-                    function_body (key :: ancestors) callee callee_def callee_info actual held
-                | None -> fail e.loc "call in a lock primitive needs a checked direct body"))
+                    if I.is_empty actual then neutral held args
+                    else function_body (key :: ancestors) callee callee_def callee_info actual held
+                | None ->
+                    if List.exists (fun arg -> place arg <> None) args then
+                      fail e.loc "call in a lock primitive needs a checked direct body";
+                    neutral held args))
       | _ -> fail e.loc "expression is outside the projected lock primitive rule"
+    (* A call that is not handed the declared cell cannot reach it through
+       this primitive's parameter, so it leaves the hold as it was. Raw
+       authority that could reach the cell otherwise keeps its own trust
+       boundary. *)
+    and neutral held args =
+      List.fold_left (fun states (arg : Ast.expr) ->
+        no_alias arg;
+        List.concat_map (fun (state, _) ->
+          List.map (fun (state, _) -> state, None) (evaluate state arg)) states)
+        [held, None] args
     and test held e =
       List.concat_map (function
         | held, Some value -> [held, value]
@@ -141,6 +208,17 @@ let verify_transition ~definition ~target ~word ~transition (f : Ast.func) info 
                 visit pending (held :: seen) exits returns in
           visit [held] [] [] []
       | Ast.Block body -> block [held] body
+      | Ast.Let (_, _, _, None, _) -> [held], []
+      | Ast.Let (_, _, _, Some value, _) | Ast.Yield value ->
+          no_alias value;
+          List.map fst (evaluate held value), []
+      | Ast.Match (value, arms) | Ast.LetMatch (_, _, _, value, arms) ->
+          no_alias value;
+          List.fold_left (fun (next, returns) (state, _) ->
+            List.fold_left (fun (next, returns) arm ->
+              let out, exit = block [state] (Control_flow.arm_body arm) in
+              out @ next, exit @ returns) (next, returns) arms)
+            ([], []) (evaluate held value)
       | _ -> fail s.loc "statement is outside the projected lock primitive rule"
     in
     let fallthrough, returns = block [initial] f.body in
@@ -159,7 +237,10 @@ let check ~program ~functions ~definition ~target ~function_values ~fields ~vari
   let words = List.fold_left (fun words (record, decl, loc) ->
     match decl with
     | Projected_lock_decl.Word {field = member; free; held} ->
-        if free = held || field record member <> Some (Ast.TypeNamed "AtomicWord") ||
+        let distinct = match held with
+          | Projected_lock_decl.Held_literal held -> free <> held
+          | Held_owner -> true in
+        if not distinct || field record member <> Some (Ast.TypeNamed "AtomicWord") ||
            not (No_copy_registry.is_no_copy record) then
           fail loc "lockword needs a distinct free and held value on an AtomicWord of a no_copy struct";
         M.add record {member; free; held} words
@@ -224,8 +305,8 @@ let check ~program ~functions ~definition ~target ~function_values ~fields ~vari
         | Some {operation = kind; parameter} ->
             if not (Option.fold ~none:false ~some:(List.mem "locks") f.effects) then
               fail f.def_loc "checked lock transition requires the locks effect";
-            if List.length f.params <> 1 || info.Types.ret_type <> Ast.TypeVoid then
-              fail f.def_loc "lock transition needs one pointer argument and no value result";
+            if info.Types.ret_type <> Ast.TypeVoid then
+              fail f.def_loc "lock transition needs no value result";
             let position = match List.find_index (fun (name, _) -> name = parameter) info.Types.param_types with
               | Some position -> position
               | None -> fail f.def_loc "lock transition parameter does not exist" in

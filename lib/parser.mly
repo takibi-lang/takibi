@@ -817,7 +817,16 @@ struct_fields:
     { let loc = $symbolstartpos in
       if modifier <> "lockword" then
         raise (Types.TypeError (loc, "expected lockword(free, held)"));
-      Projected_lock_decl.note (Projected_lock_decl.Word {field; free; held}) loc;
+      Projected_lock_decl.note
+        (Projected_lock_decl.Word {field; free; held = Projected_lock_decl.Held_literal held}) loc;
+      (field, ty, true) :: rest }
+  | PRIVATE field = IDENT COLON ty = type_expr modifier = IDENT
+    LPAREN free = INT COMMA held = IDENT RPAREN SEMI rest = struct_fields
+    { let loc = $symbolstartpos in
+      if modifier <> "lockword" || held <> "owner" then
+        raise (Types.TypeError (loc, "expected lockword(free, held) or lockword(free, owner)"));
+      Projected_lock_decl.note
+        (Projected_lock_decl.Word {field; free; held = Projected_lock_decl.Held_owner}) loc;
       (field, ty, true) :: rest }
   | PRIVATE field = IDENT COLON ty = type_expr modifier = IDENT
     LPAREN projector = IDENT COMMA lock = IDENT RPAREN SEMI rest = struct_fields

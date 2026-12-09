@@ -1671,7 +1671,10 @@ linear struct HeldRecord[pool: addr, record: usize] {
 ```
 
 A lockword is a private AtomicWord member of a no_copy plain struct. Its
-distinct literals specify the free and held states. A linear owner can
+distinct literals specify the free and held states. The form
+`lockword(0, owner)` instead makes every word other than free a held one,
+so the word can name its holder and carry flags beside it (the TaskMutex
+owner word). A linear owner can
 declare one private pin field with owns_lock. The named generated pin
 projector must resolve to the field's RegionPin specialization. The
 projected member must have a declared lockword. The declaration relies on
@@ -1684,7 +1687,21 @@ returning from acquire must establish the hold. Only a successful Acquire
 or AcqRel compare-exchange from the declared free value to the declared held
 value establishes it. Failure and polling loads establish no hold. A
 release requires a hold on entry and must discharge it on every normal
-return with a Release store of the free value to that same cell. Ordinary
+return with a Release store of the free value to that same cell.
+
+In the owner form the acquiring compare-exchange writes either a nonzero
+literal or a local or literal value or-ed with a nonzero literal, so the
+word it writes cannot be the free one. The release may instead be a
+successful AcqRel compare-exchange from a local value to free; its failure
+keeps the hold. A function that holds nothing may compare-exchange the
+cell from a local value `v` to `v | k` for a nonzero literal `k`, which
+sets a flag and establishes no hold on either outcome. That `v` was a held
+word, so the flag is not written into a free one, is the caller's
+obligation. The checked functions may also bind locals, assign them, match
+and evaluate arithmetic, and call functions that are not handed the cell;
+such a call leaves the hold unchanged. The cell itself cannot be copied,
+cast or bound to a local. Other parameters besides the lock pointer are
+allowed. Ordinary
 rank effects, such as acquires_lock_30_connection, remain independent.
 
 At a call to such a function the address must be the declared lock
@@ -4539,7 +4556,7 @@ anything.
 
 **Atomic cells (GitHub issue #637 stage 3).** A word shared without a lock
 is declared as an `AtomicWord` (`struct no_copy AtomicWord { private value:
-usize; }`, kernel/lib/atomic_word.tkb) and reached only through seven
+usize; }`, kernel/lib/atomic_word.tkb) and reached only through eight
 built-in operations that take a pointer to one:
 
 ```
@@ -4549,6 +4566,8 @@ atomic_word_swap(cell: *AtomicWord, value: usize) -> usize    // acquire
 atomic_word_fetch_add(cell: *AtomicWord, value: usize) -> usize   // relaxed
 atomic_word_compare_exchange(cell: *AtomicWord, expected: usize,
                              desired: usize) -> bool          // acquire
+atomic_word_compare_exchange_acq_rel(cell: *AtomicWord, expected: usize,
+                             desired: usize) -> bool          // acq_rel
 atomic_word_compare_swap(cell: *AtomicWord, expected: usize,
                          desired: usize) -> CasResult         // acquire
 atomic_word_compare_swap_acq_rel(cell: *AtomicWord, expected: usize,

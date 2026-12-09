@@ -1,7 +1,12 @@
 (* Erased lock declarations recorded by the parser and checked after types
    and overloads have resolved. Nothing in this registry reaches lowering. *)
+(* The held state of a lockword: one literal, or (GitHub issue #638 R2,
+   maintainer D26) `owner`, any word other than free that the acquiring
+   compare-exchange writes as a value or-ed with a nonzero literal. *)
+type held = Held_literal of int64 | Held_owner
+
 type field =
-  | Word of { field : string; free : int64; held : int64 }
+  | Word of { field : string; free : int64; held : held }
   | Owner of { field : string; projector : string; lock : string }
 
 type operation = Acquire | Release

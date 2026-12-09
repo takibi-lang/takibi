@@ -35,8 +35,13 @@
 //   task_mutex_trylock does not spin and has neither handler-ban effect.
 //   A handler that loops on trylock is still not distinguished from one
 //   that gives up.
-// - NO OWNER, NO RECURSION COUNT, NO DEADLOCK DETECTION -- same as Mutex.
-//   Taking the same one twice on one core hangs.
+// - THE WORD NAMES ITS OWNER (GitHub issue #638 R2, maintainer D22/D26):
+//   free is 0; a held word has TASK_MUTEX_LOCKED set, an owner tag above
+//   TASK_MUTEX_OWNER_SHIFT (0 when the holder names none), and may carry
+//   TASK_MUTEX_WAITERS. Only task_mutex_try_owner writes a held word and
+//   only task_mutex_release frees it; lockword(0, owner) checks both for
+//   the Pipe adapters. NO RECURSION COUNT, NO DEADLOCK DETECTION: taking
+//   the same one twice on one core hangs.
 // - NO LEVEL, and unlike Mutex this one will never need one. A level
 //   exists to mask fewer interrupts; this masks none.
 // - THE RANK IS FIXED HERE at 30 (connection), so every adopter's
@@ -57,12 +62,32 @@
 //   prove that its implementation unlocks the correct physical word.
 //   The Pipe adapters opt into the lockword contract and check this pairing
 //   for the lock projected from each live Pipe pin.
-use "kernel/lib/spinlock.tkb";
+use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/boot_once.tkb";
+
+const TASK_MUTEX_WAITERS: usize = 1;
+const TASK_MUTEX_LOCKED: usize = 2;
+const TASK_MUTEX_OWNER_SHIFT: usize = 2;
 
 // One field, at offset 0, for the same reason Mutex has one: a lock address
 // names its AtomicWord lock word.
-struct no_copy TaskMutex { private word: AtomicWord lockword(0, 1); }
+struct no_copy TaskMutex { private word: AtomicWord lockword(0, owner); }
+
+// The checked core: one compare-exchange of a free word to a held word
+// naming `owner` (already shifted). False leaves the word as it was.
+fn task_mutex_try_owner(m: *TaskMutex @ id, owner: usize) -> bool
+        !{locks, unsafe} borrows(m) {
+    return atomic_word_compare_exchange(&m.word, 0, owner | TASK_MUTEX_LOCKED);
+}
+
+// Test-and-test-and-set over the owner word: retry only once the word
+// looks free, so waiters keep the line shared.
+fn task_mutex_spin(m: *TaskMutex @ id, owner: usize) !{locks, unsafe} borrows(m) {
+    while (task_mutex_try_owner(m, owner) == false) {
+        while (task_mutex_is_held(m)) {
+        }
+    }
+}
 
 // Free. Call once, before it is reachable by anything else.
 fn task_mutex_init(m: *TaskMutex @ id)  borrows(m) {
@@ -86,7 +111,7 @@ fn task_mutex_init(m: *TaskMutex @ id)  borrows(m) {
 // safe from a handler. This is the case it declined it FOR.
 fn task_mutex_acquire(m: *TaskMutex @ id)
         !{locks, may_block, unsafe, acquires_lock_30_connection} borrows(m) {
-    spin_lock(&m.word);
+    task_mutex_spin(m, 0);
 }
 
 // Explicit bootstrap entry: the caller carries the existing boot authority
@@ -94,7 +119,7 @@ fn task_mutex_acquire(m: *TaskMutex @ id)
 // The enclosing typed guard factory must tie its returned guard to phase.
 fn task_mutex_acquire_boot(m: *TaskMutex @ id, phase: borrow BootPhase[boot])
         !{locks, no_handler_lock, unsafe, acquires_lock_30_connection} borrows(m) {
-    spin_lock(&m.word);
+    task_mutex_spin(m, 0);
 }
 
 // GitHub issue #1350: the same acquire for a holder that holds the preempt
@@ -102,20 +127,26 @@ fn task_mutex_acquire_boot(m: *TaskMutex @ id, phase: borrow BootPhase[boot])
 // still must not take it.
 fn task_mutex_acquire_short(m: *TaskMutex @ id)
         !{locks, no_handler_lock, unsafe, acquires_lock_30_connection} borrows(m) {
-    spin_lock(&m.word);
+    task_mutex_spin(m, 0);
 }
 
+// The release swaps in the free word with one AcqRel compare-exchange from
+// the word last read, so a WAITERS bit set meanwhile fails it and is read
+// again rather than lost (TaskMutexAdaptive flagstore).
 fn task_mutex_release(m: *TaskMutex @ id) !{locks, unsafe} borrows(m) {
-    spin_unlock(&m.word);
+    let mut seen: usize = atomic_word_load(&m.word);
+    while (atomic_word_compare_exchange_acq_rel(&m.word, seen, 0) == false) {
+        seen = atomic_word_load(&m.word);
+    }
 }
 
 // One attempt. For a caller with something else to do rather than wait,
 // and the only way to observe the exclusion with one thread.
 fn task_mutex_trylock(m: *TaskMutex @ id) -> bool
         !{locks, unsafe, acquires_lock_30_connection} borrows(m) {
-    return spin_trylock(&m.word);
+    return task_mutex_try_owner(m, 0);
 }
 
 fn task_mutex_is_held(m: *TaskMutex @ id) -> bool !{unsafe} borrows(m) {
-    return spin_lock_is_held(&m.word);
+    return (atomic_word_load(&m.word) & TASK_MUTEX_LOCKED) != 0;
 }

@@ -72,6 +72,9 @@ let cell_ops = [
   (* GitHub issue #819: a compare-swap that also publishes (the log ring's
      commit must release, LogRingCommit+unfixed-writer). *)
   ("atomic_word_compare_swap_acq_rel", "atomic_compare_swap_acq_rel");
+  (* GitHub issue #638 R2: the owner-word TaskMutex release, which must
+     publish the critical section and see a WAITERS bit set meanwhile. *)
+  ("atomic_word_compare_exchange_acq_rel", "atomic_compare_exchange_acq_rel");
 ]
 let cell_intrinsic name = List.assoc_opt name cell_ops
 let is_cell_op name = Option.is_some (cell_intrinsic name)
