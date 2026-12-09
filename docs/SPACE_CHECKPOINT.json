@@ -2,11 +2,11 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "031611c1cff7816788d27f39a146f89a5ba86773f7a5081e2a4127ca0cd2a125",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 0a0a09ab: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). #1557: Type_inf rejects interrupt_wait/interrupt_notify on a configured target without wfe/sev (Target_info.interrupt_event_asm, shared with codegen), and a device protocol's generated cache steps on a target with no DMA cache contract; no kernel or linker source changes. Boundary: all kernel/build .o/.elf/.img/.bin artifacts of make kernelbuild (QEMU and RPi5).",
+  "source_sha256": "5a4b637169863fa300e70fba39789557ee8ae327fe41b247ff798fe72f193fbe",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 46da92b9: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). #1557 then #1578: Type_inf rejects interrupt_wait/interrupt_notify, the DMA cache builtins and device protocol cache steps (#1557), and exception_entry/exception_restore, the publish_* operations, io_readv/io_writev and dma_publish/dma_consume (#1578, with a check that every target-gated codegen refusal has a type-check decision) on a configured target without a lowering, each from a Target_info decision shared with codegen; no kernel or linker source changes. Boundary: all kernel/build .o/.elf/.img/.bin artifacts of make kernelbuild (QEMU and RPi5).",
   "evidence": [
     "docs/TASKMUTEX_SELECTED_FATAL_WAIT_SPACE.md"
   ],
-  "assessment": "Reuse: make kernelbuild with origin/main's compiler and with this compiler produced byte-identical artifacts (101 sha256 entries compared, including the 92 kernelbuild outputs), so text, data, BSS, reservations and fixtures are unchanged from main's recorded measurement. Not remeasured.",
+  "assessment": "Reuse: make kernelbuild with origin/main's compiler and with the #1557 compiler produced byte-identical artifacts (101 sha256 entries), and the #1578 compiler produced the same 101 artifacts byte-identical to the #1557 compiler, so text, data, BSS, reservations and fixtures are unchanged from main's recorded measurement. Not remeasured.",
   "next_trigger": "Remeasure when a compiler, kernel or linker source changes linked output, or when the riscv32 build lane starts building kernel images."
 }
