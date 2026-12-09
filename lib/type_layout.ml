@@ -175,7 +175,14 @@ let rec size_align_of_type pos seen ty =
                        let offset = align_up offset falign in
                        walk (offset + fsz) (max max_align falign) rest
                  in
-                 walk 0 1 fields)
+                 (* Fault control only (GitHub issue #1546): the mirror of
+                    llvm_gen's widened first field, so the common-mode
+                    error passes every compiler-side layout comparison. *)
+                 let start =
+                   if !Range_obligation.fault_lowered_offset
+                      && (name = "Skew1546Both" || name = "Skew1546Wide")
+                      && fields <> [] then 1 else 0 in
+                 walk start 1 fields)
   | TypeKind -> fail pos "'type' has no runtime size or alignment"
   (* GitHub issue #485: this error carries no source location -- layout runs
      after monomorphization, on types whose loc is long gone -- so the

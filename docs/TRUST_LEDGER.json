@@ -8233,7 +8233,7 @@
     },
     {
       "date": "2026-12-09",
-      "head": "8aa2ce49e",
+      "head": "32923297c",
       "counts": {
         "raw_mint_files": 15,
         "frame_lines": 13452,
@@ -8286,14 +8286,14 @@
         "raw_sites_file:rpi5:kernel/platform/rpi5/device_map.tkb": 19,
         "raw_sites_file:rpi5:kernel/platform/rpi5/usb_xhci_bus.tkb": 2,
         "raw_sites_file:rpi5:kernel/printk/log.tkb": 2,
-        "range_obligations_qemu": 2496,
+        "range_obligations_qemu": 2507,
         "judge_obligations_range": 605,
         "judge_obligations_init": 1838,
-        "judge_obligations_region_overlay": 53
+        "judge_obligations_region_overlay": 64
       },
       "changes": {
-        "judge_obligations_region_overlay": "#1546 each concrete offsetof decision now writes an offset-value obligation that z3 recounts from the declaration (32 in the QEMU kernel)",
-        "range_obligations_qemu": "#1546 the same 32 offset-value obligations are written to the QEMU rangeobl directory"
+        "judge_obligations_region_overlay": "#1546 each offsetof on a packed struct now writes an offset-value obligation that z3 recounts from the declaration: 32 frontend decisions and 11 pointer-width layouts checked at their emitted DataLayout offset (43 in the QEMU kernel)",
+        "range_obligations_qemu": "#1546 the same 43 offset-value obligations are written to the QEMU rangeobl directory"
       }
     }
   ]

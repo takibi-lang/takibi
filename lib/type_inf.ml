@@ -1170,7 +1170,10 @@ let const_field_offset (senv : senv) (sname : string) (field : string) : int opt
       (* Fault control only (GitHub issue #1546): one named struct's field
          offsets are planted one byte long, so the offset-value obligation
          must refute the decision. *)
-      if !Range_obligation.fault_type_size && sname = "Skew1546" then
+      if !Range_obligation.fault_type_size
+         && (sname = "Skew1546"
+             || (sname = "Skew1546Both"
+                 && (match fields with (f, _) :: _ -> f <> field | [] -> false))) then
         Option.map (fun n -> n + 1) offset
       else offset
   | _ -> None
@@ -1180,6 +1183,27 @@ let const_field_offset (senv : senv) (sname : string) (field : string) : int opt
    f -- never from const_type_size or the lowered LLVM struct type, so a
    common-mode layout error in both the frontend figure and the lowered
    type is still refuted. None when a preceding field has no recount. *)
+let rec offset_field_size_smt (senv : senv) (ty : Ast.type_expr) : string option =
+  (* usize, isize and raw pointers take the configured target's pointer
+     width (Target_info, from the data layout: 8 on aarch64, 4 on
+     riscv32); everything else is overlay_size_smt's recount, extended
+     through arrays and nested packed structs. *)
+  match ty with
+  | Ast.TypeUsize | Ast.TypeIsize | Ast.TypePtr _ | Ast.TypeAlignedPtr _ ->
+      Some (string_of_int (Target_info.pointer_bit_width () / 8))
+  | Ast.TypeSingleton (base, _) -> offset_field_size_smt senv base
+  | Ast.TypeArray (elem, n) ->
+      Option.map (fun e -> Printf.sprintf "(* %d %s)" n e)
+        (offset_field_size_smt senv elem)
+  | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
+      (match StringMap.find_opt name senv with
+       | Some (fields, true, None) ->
+           let parts = List.map (fun (_, fty) -> offset_field_size_smt senv fty) fields in
+           if List.mem None parts then None
+           else Some ("(+ 0 " ^ String.concat " " (List.map Option.get parts) ^ ")")
+       | _ -> None)
+  | _ -> overlay_size_smt senv ty
+
 let offset_recount_smt (senv : senv) (sname : string) (field : string)
     : string option =
   match StringMap.find_opt sname senv with
@@ -1192,25 +1216,15 @@ let offset_recount_smt (senv : senv) (sname : string) (field : string)
       (match before [] fields with
        | None -> None
        | Some tys ->
-           let parts = List.map (overlay_size_smt senv) tys in
+           let parts = List.map (offset_field_size_smt senv) tys in
            if List.mem None parts then None
            else Some ("(+ 0 " ^ String.concat " " (List.map Option.get parts) ^ ")"))
   | _ -> None
 
 let record_offset_obligation (senv : senv) loc (sname : string) (field : string)
     (v : int) =
-  if !Range_obligation.enabled then
-    let claim = Printf.sprintf "offsetof(%s, %s) = %d" sname field v in
-    match offset_recount_smt senv sname field with
-    | None -> Range_obligation.record_size_omission loc ~rule:"offset-value" ~claim
-    | Some offset ->
-        Range_obligation.record_text loc (String.concat "\n" [
-          "; takibi-init-obligation v1";
-          "; rule: offset-value";
-          "; claim: " ^ claim;
-          "(set-logic QF_LIA)";
-          Printf.sprintf "(assert (not (= %s %d)))" offset v;
-          "(check-sat)"; "" ])
+  Range_obligation.record_offset_value loc ~sname ~field
+    ~recount:(offset_recount_smt senv sname field) v
 
 (* Values admissible as static slice-length bounds. Const_env handles the
    ordinary literal/const arithmetic; sizeof/offsetof need the struct layout
@@ -5617,7 +5631,17 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
        | Some v ->
            record_offset_obligation senv e.loc sname field v;
            TRefinedInt (v, v + 1, TUsize)
-       | None -> TUsize)
+       | None ->
+           (* A packed struct without align(N) whose layout is deferred to
+              the target: code generation checks its DataLayout offset
+              against this recount (issue #1546). Unpacked structs need an
+              alignment recount and are not claimed. *)
+           (match StringMap.find_opt sname senv with
+            | Some (_, true, None) when !Range_obligation.enabled ->
+                Hashtbl.replace Range_obligation.deferred_offsets e.loc
+                  (sname, field, offset_recount_smt senv sname field)
+            | _ -> ());
+           TUsize)
 
   | StructLit _ ->
       raise (TypeError (e.loc,

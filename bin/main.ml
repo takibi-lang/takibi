@@ -202,7 +202,8 @@ let () =
          Takibi.Range_obligation.fault_index := true;
          Takibi.Range_obligation.fault_static_constants := true;
          Takibi.Range_obligation.fault_overlay_short := true;
-         Takibi.Range_obligation.fault_type_size := true))
+         Takibi.Range_obligation.fault_type_size := true;
+         Takibi.Range_obligation.fault_lowered_offset := true))
       "plant known-unsound range rules (z3 check's failing control)";
     flag "--internal-kernel-pan-frame" Development (on kernel_pan_frame)
       "use the PAN leaf frame, requiring the maintained linked-body validation";

@@ -726,8 +726,10 @@ fn use_slot() -> u8 {
   (* GitHub issue #1546: each concrete offsetof decision writes an
      offset-value obligation whose recount sums the declaration's preceding
      field sizes, the same on a 64-bit and a 32-bit target. A packed struct
-     with a usize field has no frontend decision on either, so nothing is
-     claimed; a preceding field z3 cannot size is an omission row. *)
+     with a usize field has no frontend decision; code generation claims
+     its DataLayout offset against the recount at the target's pointer
+     width (1 + 8 on aarch64, 1 + 4 on riscv32). A preceding field z3
+     cannot size is an omission row. *)
   Alcotest.test_case "offsetof decisions export offset-value obligations on aarch64 and riscv32" `Quick
     (fun () ->
       List.iter (fun triple ->
@@ -760,7 +762,9 @@ fn offsets() -> usize {
         + offsetof(Located, c);
 }
 |})) in
-              ignore (Type_inf.infer_program prog);
+              Hashtbl.reset Range_obligation.deferred_offsets;
+              let types = Type_inf.infer_program prog in
+              ignore (Llvm_gen.gen_program ~prog_types:types prog);
               let texts = Hashtbl.fold (fun _ (text, _) acc -> text :: acc)
                   Range_obligation.table [] in
               let offset_texts = List.filter (fun text ->
@@ -772,13 +776,18 @@ fn offsets() -> usize {
                 (has "offsetof(Fixed, a) = 0" "(assert (not (= (+ 0 ) 0)))");
               Alcotest.(check bool) (triple ^ ": recount from declaration") true
                 (has "offsetof(Fixed, d) = 11" "(assert (not (= (+ 0 1 2 (* 2 4)) 11)))");
-              Alcotest.(check int) (triple ^ ": only Fixed's offsets are claimed") 2
+              let wide = if triple = "riscv32-unknown-none-elf"
+                then ("offsetof(Wide, c) = 5", "(assert (not (= (+ 0 1 4) 5)))")
+                else ("offsetof(Wide, c) = 9", "(assert (not (= (+ 0 1 8) 9)))") in
+              Alcotest.(check bool) (triple ^ ": pointer-width layout claimed") true
+                (has (fst wide) (snd wide));
+              Alcotest.(check int) (triple ^ ": Fixed's and Wide's offsets are claimed") 3
                 (List.length offset_texts);
               let omitted = Range_obligation.OmissionSet.elements !Range_obligation.omissions in
               Alcotest.(check bool) (triple ^ ": unsized prefix is an omission") true
                 (List.exists (fun row ->
                   contains_substring row "offset-value\toffsetof(Located, c) = 4") omitted);
-              Alcotest.(check bool) (triple ^ ": no usize-dependent claim") false
+              Alcotest.(check bool) (triple ^ ": no Wide omission") false
                 (List.exists (fun row -> contains_substring row "Wide") omitted))))
         ["aarch64-none-elf"; "riscv32-unknown-none-elf"]);
 

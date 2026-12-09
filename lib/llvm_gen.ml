@@ -68,6 +68,16 @@ let check_sizeof_decision e =
 
 let check_offsetof_decision e =
   check_layout_decision ~query:"offsetof" (fun types -> types.Types.offsetof_decisions) e
+
+(* GitHub issue #1546: a deferred packed offsetof has no frontend figure,
+   so the emitted DataLayout offset itself is the decision z3 recounts
+   from the declaration (Type_inf stored the recount at its position). *)
+let check_deferred_offset (e : Ast.expr) (offset : int64) =
+  match Hashtbl.find_opt Range_obligation.deferred_offsets e.loc with
+  | Some (sname, field, recount) ->
+      Range_obligation.record_offset_value e.loc ~sname ~field ~recount
+        (Int64.to_int offset)
+  | None -> ()
 (* Struct type registry: name -> LLVM struct lltype *)
 let struct_lltypes : (string, lltype) Hashtbl.t = Hashtbl.create 8
 (* Struct field registry: name -> ordered [(field_name, field_ast_type)] *)
@@ -210,7 +220,16 @@ let const_field_offset (sname : string) (field : string) : int option =
             (match const_type_size fty, go rest with
              | Some a, Some b -> Some (a + b)
              | _ -> None)
-      in go fields
+      in
+      let offset = go fields in
+      (* Fault control only (GitHub issue #1546): agrees with the widened
+         lowering of Skew1546Both's first field, so this mirror check and
+         the per-occurrence comparison both pass the common-mode error. *)
+      if !Range_obligation.fault_lowered_offset && sname = "Skew1546Both" then
+        (match fields with
+         | (first, _) :: _ when first <> field -> Option.map succ offset
+         | _ -> offset)
+      else offset
   | _ -> None
 
 (* The compile-time value of [e] as an operand of type [ty], folded at its
@@ -4137,6 +4156,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       (* GitHub issue #77: same restricted refined-type treatment as
          type_inf.ml's OffsetOf case (sync rule) -- see const_field_offset's
          comment and SizeOf's disagreement-check comment just above. *)
+      check_deferred_offset e offset;
       let offset_int = Int64.to_int offset in
       let result_ty = match const_field_offset name field with
         | Some v when v <> offset_int ->
@@ -7776,6 +7796,7 @@ let rec eval_const_int ?(in_static_assert = false) ?(check_global_sizeof = false
         | None -> raise (Error "offsetof: target data layout not initialized")
       in
       let offset = Llvm_target.DataLayout.offset_of_element llty field_index dl in
+      check_deferred_offset e offset;
       (* Same two evaluated paths as SizeOf above (issue #1545). *)
       if in_static_assert then
         check_offsetof_decision e ~actual:(Some offset)
@@ -8875,6 +8896,15 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
   let register_struct name fields is_packed align_opt =
     let field_lltys = List.map (fun (_, ty) -> ltype_of_ast ty) fields
                       |> Array.of_list in
+    (* Fault control only (GitHub issue #1546): a common-mode layout error.
+       The first field is lowered one byte wider than declared, so every
+       later offset grows by one in the LLVM type itself. *)
+    if !Range_obligation.fault_lowered_offset
+       && (name = "Skew1546Both" || name = "Skew1546Wide")
+       && Array.length field_lltys > 0 then
+      field_lltys.(0) <- array_type (i8_type context)
+          (1 + Int64.to_int (Llvm_target.DataLayout.abi_size field_lltys.(0)
+                               (Option.get !target_data)));
     let mk_struct fltys = if is_packed then packed_struct_type context fltys
                           else struct_type context fltys in
     (* GitHub issue #362: a struct's own `align(N)` has to survive being

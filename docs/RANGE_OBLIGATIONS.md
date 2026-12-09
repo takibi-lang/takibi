@@ -282,7 +282,7 @@ decision's conclusion over that recount is asserted false.
 | `size-dma-range` | `dma_prepare_rx`/`dma_finish_rx` on a fixed allocation | `bytes <= sizeof(allocation)` |
 | `size-dma-lines` | a fixed DMA allocation's extent | `sizeof(allocation) mod L = 0` |
 | `size-value` | `sizeof(T)` as a refined constant, or folded into an array length or refinement bound | `sizeof(T) = v` |
-| `offset-value` | `offsetof(T, f)` as a refined constant | `offsetof(T, f) = v` |
+| `offset-value` | `offsetof(T, f)` on a packed struct: the refined constant, or the emitted DataLayout offset when the layout is target-dependent | `offsetof(T, f) = v` |
 
 When the checker makes a size or overlay decision but the extractor cannot
 recount its type, `--facts` records the source site, rule and claim in
@@ -337,18 +337,29 @@ does not use `const_type_size` or the lowered LLVM struct type. The
 codegen comparison above checks the frontend against the lowered type, so
 it misses an error present in both. The obligation catches that error.
 A declaration whose preceding fields z3 cannot size, such as a `SrcLoc`
-field, writes an omission row. An offset that depends on the target layout,
-such as one after a `usize` or pointer field, has no frontend decision.
-It therefore writes no claim on riscv32 or aarch64. The trust ledger
-counts these obligations in `judge_obligations_region_overlay`. `make
-range-obligation-control` plants `offsetof(Skew1546, c)` one byte long
-(7 instead of 6). The compiler refuses it in `static_assert`, and z3 must
-refute the exported obligation.
+field, writes an omission row. In the recount, `usize`, `isize` and raw
+pointers take the configured target's pointer width from the data layout:
+8 bytes on aarch64 and 4 on riscv32. An offset after such a field has no
+frontend decision. For a packed struct without `align(N)`, code generation
+treats the DataLayout offset it emits as the decision. It writes that
+offset against the same recount. Unpacked structs would need an alignment
+recount, so they are not claimed. The trust ledger counts these
+obligations in `judge_obligations_region_overlay`.
+
+`make range-obligation-control` plants three cases. First,
+`offsetof(Skew1546, c)` is one byte long in the frontend only (7 instead
+of 6). The compiler refuses it in `static_assert`, and z3 must refute the
+exported obligation. The other two plant a common-mode error. The first
+field of `Skew1546Both` and of `Skew1546Wide` is lowered one byte wider,
+and the frontend offset, `llvm_gen`'s mirror and `type_layout` are
+planted to agree. Every compiler-side comparison accepts both programs.
+z3 must still refute `offsetof(Skew1546Both, c) = 7` and the pointer-width
+`offsetof(Skew1546Wide, c) = 10`.
 
 On the QEMU kernel (2026-10-30): 3
 `size-dma-lines`, 4 `size-dma-span` and 5 `size-value` obligations.
-On the QEMU kernel (2026-12-09): 32 `offset-value` obligations, all
-`unsat`.
+On the QEMU kernel (2026-12-09): 43 `offset-value` obligations (32
+frontend decisions and 11 pointer-width layouts), all `unsat`. On RPi5: 41.
 
 For the normal builds of `80004360d`, the fixed-DMA allocation census
 starts from the `dma_fixed` declarations in each build's source set.

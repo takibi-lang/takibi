@@ -269,6 +269,11 @@ let fault_overlay_short = ref false
    and Skew1233Over one byte long. GitHub issue #1546: const_field_offset
    reports every Skew1546 offset one byte long. *)
 let fault_type_size = ref false
+(* GitHub issue #1546, common-mode fault: code generation lowers the first
+   field of Skew1546Both and Skew1546Wide one byte wider, so the LLVM type
+   and (for Skew1546Both) the planted frontend offset agree with each other
+   but not with the declaration. *)
+let fault_lowered_offset = ref false
 
 (* GitHub issue #954: an obligation whose text another module built (an
    initialization coverage claim, Init_pred.obligation). It shares the
@@ -283,3 +288,29 @@ let record_text (loc : Lexing.position) (text : string) =
           Hashtbl.replace table key (text, sites); sites in
     Hashtbl.replace sites (site_of_loc loc) ()
   end
+
+(* GitHub issue #1546: offset-value. [recount] is z3's sum of the field
+   sizes before the field, read from the declaration as written; [v] is
+   the decision being checked (the frontend's, or for a deferred layout the
+   backend's DataLayout offset). None records an omission row. *)
+let record_offset_value loc ~sname ~field ~(recount : string option) (v : int) =
+  if !enabled then
+    let claim = Printf.sprintf "offsetof(%s, %s) = %d" sname field v in
+    match recount with
+    | None -> record_size_omission loc ~rule:"offset-value" ~claim
+    | Some offset ->
+        record_text loc (String.concat "\n" [
+          "; takibi-init-obligation v1";
+          "; rule: offset-value";
+          "; claim: " ^ claim;
+          "(set-logic QF_LIA)";
+          Printf.sprintf "(assert (not (= %s %d)))" offset v;
+          "(check-sat)"; "" ])
+
+(* GitHub issue #1546: an offsetof whose frontend decision is deferred to
+   the target layout (a packed struct with usize, isize or pointer fields
+   before the field). Type inference stores the declaration recount here,
+   at the target's pointer width; code generation checks the DataLayout
+   offset it emits against it. Keyed by the occurrence's position. *)
+let deferred_offsets : (Lexing.position, string * string * string option) Hashtbl.t =
+  Hashtbl.create 16

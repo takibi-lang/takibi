@@ -698,6 +698,25 @@ fn cast1233(s: borrow [u8; 7..]) -> bool {
     return p == p;
 }
 
+// GitHub issue #1546: a common-mode offset error. The planted lowering
+// widens Skew1546Both's first field by one byte and the planted frontend
+// offset agrees, so #1545's frontend/LLVM comparison passes; z3's recount
+// from the declaration must still refute offsetof(Skew1546Both, c) = 7.
+struct packed Skew1546Both { a: u32; b: u16; c: u8; }
+
+fn both1546() -> usize {
+    return offsetof(Skew1546Both, c);
+}
+
+// The same widening on a pointer-width layout: no frontend offset exists,
+// so the emitted DataLayout offset (10 on aarch64) is the decision z3
+// checks against the declaration's 1 + 8.
+struct packed Skew1546Wide { a: u8; p: usize; c: u8; }
+
+fn wide1546() -> usize {
+    return offsetof(Skew1546Wide, c);
+}
+
 struct ArithmeticArray { data: [usize; 5]; }
 fn arithmetic_array_control(a: &mut ArithmeticArray, chunk: usize @ k) where k < 3 {
     for offset: usize in 0..<2 {
@@ -906,10 +925,20 @@ def control(takibi: str) -> int:
         print("FAIL range-obligation control: #1546's planted offset was not "
               "refuted by the offset-value obligation")
         return 1
+    both_planted = [f for f in failures
+                    if ": sat " in f and "rule: offset-value" in f
+                    and ("offsetof(Skew1546Both, c) = 7" in f
+                         or "offsetof(Skew1546Wide, c) = 10" in f)]
+    if len(both_planted) != 2:
+        print("\n".join(failures))
+        print("FAIL range-obligation control: #1546's common-mode offsets "
+              "(lowered type widened too) were not refuted")
+        return 1
     failures = [f for f in failures
                 if f not in init_planted and f not in fact_planted
                 and f not in mm_planted and f not in overlay_planted
-                and f not in region_planted and f not in size_planted]
+                and f not in region_planted and f not in size_planted
+                and f not in both_planted]
     planted = [f for f in failures
                if ": sat " in f and "rule: sub" in f and "claim: {-60..<80 as usize}" in f
                and "counterexample" in f]
