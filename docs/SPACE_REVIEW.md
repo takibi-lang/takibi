@@ -1403,3 +1403,8 @@ changes only the compiler's facts sidecar. All 60 kernel/build ELF, image
 and binary artifacts stay byte-identical to the `fe0bd7fc8` compiler's.
 This includes the pointer-width layouts claimed at their emitted offset.
 The common-mode fault changes lowering only under the internal fault flag.
+
+Claiming pointer-width and unpacked layouts in `size-value` and
+`offset-value` (#1564) changes only the facts sidecar. All 51 kernel/build
+ELF, image and binary artifacts stay byte-identical to the `e0a366b2f`
+compiler's.
