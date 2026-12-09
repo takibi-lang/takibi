@@ -83,3 +83,34 @@ Sharing the two pure predicates leaves the normal linked text, data and
 BSS sizes and the usable-RAM start unchanged on QEMU and RPi5. The linked
 text bytes differ. Frames for the signal probe functions are unchanged on
 both targets; the phase takes 64 bytes and departure takes 16 bytes.
+
+## Reused verdicts (#1555)
+
+Under `scripts/land.sh`, a lane on the `cacheable` allowlist of
+`scripts/lane_inputs.json` reuses its last green verdict when every declared
+input hashes to the same key (`scripts/lane_cache.py`, called from
+`scripts/run_lane.sh`). The land log prints each reuse with its key and
+source commit, and `figures.jsonl` lists the reused lanes. Only QEMU lanes are
+on the list: `kernelcheck-rpi5` and every board lane run on every land, and
+`kernelcheck-debug-return-abi-qemu` runs because it compiles at lane time.
+
+Most lanes use the coarse `qemu_default` inventory: every tracked file under
+`scripts/` and `kernel/tests/`, the Makefile, every file under
+`kernel/build/qemu/` and `kernel/build/user/`, and the host and tool
+fingerprints. It over-invalidates rather than under-invalidates. Any script
+edit reruns every QEMU lane; a compiler, document or tool change that leaves
+the built kernels and images byte-identical reuses them. A lane whose inputs
+change while it runs (a build at lane time) is not recorded. A lane with a
+narrow entry of its own (`kernelcheck-dma-qemu`) uses that entry instead.
+
+No land traces a lane. On 2026-12-09, `strace -f --seccomp-bpf` turned two
+traced kernelcheck-qemu-main runs red: the HTTPd listener ceiling margin fell
+from 131-140 s to 10-25 s. The backstop for a missed input is the weekly full
+land: `TAKIBI_LAND_FULL=1 scripts/land.sh` runs every lane, and land.sh
+announces it when none has run in 7 days. A run that reused lanes leaves the
+lane-budget baseline at the last full run's receipts.
+
+`python3 scripts/lane_inputs.py trace LANE OUT` and `check LANE OUT` are the
+offline audit of a narrow inventory. They trace one green run and name any
+file it read that the inventory does not declare. Run them on a quiet host,
+outside a land, and only on lanes without a tight time ceiling.

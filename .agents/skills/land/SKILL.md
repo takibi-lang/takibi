@@ -50,6 +50,11 @@ the rule above in code. It:
    (`_build/*-failures`) to `.git/takibi-land/failures/`, and keeps only the
    newest five of those and thirty allcheck logs, so evidence survives the next
    run and the directory cannot grow without bound;
+   inside that allcheck, an allowlisted QEMU lane whose declared inputs are
+   unchanged reuses its last green verdict, and the log lists every reused
+   lane (#1555, `docs/LANE_INVENTORY.md`). Board lanes always run.
+   `TAKIBI_LAND_FULL=1 scripts/land.sh` runs every lane; run it when land.sh
+   announces that a full land is due (none in 7 days);
    except on the light route: when every path the push changes is listed in
    `scripts/land_light_paths` (README, HISTORY, AGENTS, CLAUDE, DECISIONS,
    `.github/`, `.agents/` and `.claude/`), it runs `make langcheck` alone instead. The list names what

@@ -1,10 +1,37 @@
 {
  "version": 1,
- "comment": "GitHub issue #1555 stage 1: the inputs each allcheck lane reads. scripts/lane_inputs.py documents the fields. Only lanes listed here have an inventory; stage 1 covers a sample.",
- "require_witness": true,
+ "comment": "GitHub issue #1555: the inputs of the allcheck lanes that may reuse a verdict (scripts/lane_cache.py). A lane with its own entry under \"lanes\" is keyed by that narrow inventory; every other allowlisted lane by the coarse \"qemu_default\". scripts/lane_inputs.py trace/check is the offline audit of an inventory; no land traces.",
+ "require_witness": false,
  "cacheable": [
-  "kernelcheck-dma-qemu"
+  "kernelcheck-dma-qemu",
+  "kernelcheck-invariant-qemu",
+  "kernelcheck-qemu-main",
+  "kernelcheck-qemu-fdt-multibank",
+  "kernelcheck-qemu-debug-main",
+  "kernelcheck-gdb-helpers-qemu",
+  "kernelcheck-oops-qemu",
+  "kernelcheck-ddb-qemu",
+  "kernelcheck-stack-overflow-qemu",
+  "kernelcheck-alloc-rollback-qemu",
+  "kernelcheck-uart-wake-qemu",
+  "kernelcheck-affinity-gdb-qemu",
+  "kernelcheck-race-window-609-qemu",
+  "kernelcheck-race-window-603-qemu",
+  "kernelcheck-race-window-633-qemu",
+  "kernelcheck-race-window-635-qemu",
+  "kernelcheck-race-window-705-qemu",
+  "kernelcheck-race-window-678-qemu",
+  "kernelcheck-race-window-830-qemu",
+  "kernelcheck-race-window-761-qemu",
+  "kernelcheck-probe-ticks-qemu",
+  "kernelcheck-console-gdb-qemu",
+  "kernelcheck-churn-gdb-qemu",
+  "kernelcheck-profile-qemu"
  ],
+ "not_cacheable": {
+  "kernelcheck-rpi5": "hardware: the board is an input no hash covers (D4 point 1)",
+  "kernelcheck-debug-return-abi-qemu": "compiles its fixtures with the compiler at lane time; a compiler change must rerun it"
+ },
  "shared": [
   "Makefile",
   "kernel/*_FILES",
@@ -87,7 +114,37 @@
    "paths": [
     "/usr/local/bin/git"
    ]
+  },
+  "opam": {
+   "version": [
+    "sh",
+    "-c",
+    "cat \"$(opam var prefix 2>/dev/null)/.opam-switch/switch-state\" 2>/dev/null | sha256sum"
+   ],
+   "paths": []
   }
+ },
+ "qemu_default": {
+  "comment": "conservative: all tracked scripts and test fixtures, the build files, and every file the QEMU and user builds wrote",
+  "inputs": [
+   "scripts/",
+   "kernel/tests/",
+   "Makefile",
+   "*.mk",
+   "kernel/*_FILES"
+  ],
+  "artifacts": [
+   "kernel/build/qemu/",
+   "kernel/build/user/"
+  ],
+  "tools": [
+   "gdb",
+   "git",
+   "opam"
+  ],
+  "env": [
+   "TAKIBI_QEMU_VCPU_BUDGET"
+  ]
  },
  "outputs": [
   "_build/"
@@ -136,174 +193,6 @@
     "git"
    ],
    "witness": "2026-12-09 traced green run at d5a5e9871: 222 reads, lane_inputs.py check PASS; an added undeclared import was named"
-  },
-  "kernelcheck-invariant-qemu": {
-   "prereqs": [
-    "kernelbuild-invariant-qemu"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-gdb-helpers-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-profile-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-qemu-main": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-qemu-fdt-multibank": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-qemu-debug-main": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-oops-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-ddb-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-stack-overflow-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-alloc-rollback-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-uart-wake-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-affinity-gdb-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-race-window-609-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-race-window-603-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-race-window-633-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-race-window-635-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-race-window-705-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-race-window-678-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-race-window-830-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-race-window-761-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-debug-return-abi-qemu": {
-   "prereqs": [
-    "build"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-probe-ticks-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-console-gdb-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
-  },
-  "kernelcheck-churn-gdb-qemu": {
-   "prereqs": [
-    "kernelbuild-check"
-   ],
-   "inputs": [],
-   "tools": []
   }
  }
 }

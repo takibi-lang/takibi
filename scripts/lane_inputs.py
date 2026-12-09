@@ -131,8 +131,22 @@ def trace(lane, out):
     return status
 
 
+def entry_of(inv, lane):
+    """The lane's own narrow inventory, else the coarse "qemu_default" one.
+
+    The coarse entry is conservative: every tracked file under scripts/ and
+    the kernel's test fixtures, Makefile and *.mk, and every file the QEMU
+    and user builds wrote (artifacts). It over-invalidates rather than
+    under-invalidates, and needs no trace (#1555 D4 point 2: strace perturbs
+    guest timing, so no lane is traced in a land).
+    """
+    if lane in inv.get("lanes", {}):
+        return inv["lanes"][lane]
+    return inv["qemu_default"]
+
+
 def _patterns(inv, lane):
-    entry = inv["lanes"][lane]
+    entry = entry_of(inv, lane)
     return inv.get("shared", []) + entry.get("inputs", [])
 
 
@@ -147,7 +161,7 @@ def _matches(rel, patterns):
 
 
 def _tool_prefixes(inv, lane):
-    names = inv.get("shared_tools", []) + inv["lanes"][lane].get("tools", [])
+    names = inv.get("shared_tools", []) + entry_of(inv, lane).get("tools", [])
     prefixes = []
     for name in names:
         prefixes += inv["tools"][name]["paths"]
@@ -178,7 +192,7 @@ def classify(inv, lane, trace_data):
         if any(path.startswith(p) for p in ignore):
             continue
         undeclared.append("system " + path)
-    unused = [p for p in inv["lanes"][lane].get("inputs", [])
+    unused = [p for p in entry_of(inv, lane).get("inputs", [])
               if not any(_matches(rel, [p]) for rel in seen_repo)]
     return sorted(set(undeclared)), unused
 
@@ -215,6 +229,12 @@ def declared_files(inv, lane, repo=REPO):
             for path in repo.glob(pattern):
                 if path.is_file():
                     files.add(str(path.relative_to(repo)))
+    # Build output directories: every file on disk, tracked or not.
+    for directory in entry_of(inv, lane).get("artifacts", []):
+        root = repo / directory
+        for dirpath, _dirs, names in os.walk(root):
+            for name in names:
+                files.add(str((Path(dirpath) / name).relative_to(repo)))
     return sorted(files)
 
 
@@ -231,10 +251,13 @@ def key(lane, repo=REPO, inv=None):
     digest.update(f"lane {lane}\n".encode())
     for rel in declared_files(inv, lane, repo):
         digest.update(f"file {rel}\n".encode())
-        digest.update(hashlib.sha256((repo / rel).read_bytes()).digest())
-    for name in sorted(set(inv.get("shared_tools", []) + inv["lanes"][lane].get("tools", []))):
+        try:
+            digest.update(hashlib.sha256((repo / rel).read_bytes()).digest())
+        except FileNotFoundError:  # removed while listed: no stable key
+            digest.update(b"missing")
+    for name in sorted(set(inv.get("shared_tools", []) + entry_of(inv, lane).get("tools", []))):
         digest.update(("tool " + tool_fingerprint(inv, name) + "\n").encode())
-    for var in sorted(inv.get("shared_env", []) + inv["lanes"][lane].get("env", [])):
+    for var in sorted(inv.get("shared_env", []) + entry_of(inv, lane).get("env", [])):
         digest.update(f"env {var}={os.environ.get(var, '')}\n".encode())
     return digest.hexdigest()
 

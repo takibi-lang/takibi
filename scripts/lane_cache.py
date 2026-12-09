@@ -7,10 +7,11 @@ GitHub issue #1555 (maintainer decisions D4, 2026-12-09):
     scripts/lane_inputs.json may reuse a verdict, and only QEMU lanes may be
     on it. kernelcheck-rpi5 and any board lane run on every land: the board
     and its firmware are inputs no hash covers.
-  - When the inventory sets "require_witness", a lane must also carry a
-    "witness" (a traced green run checked against its inventory). Without
-    it, a hand-kept inventory is enough and the weekly full land is the
-    backstop (D4 point 2, decided after the strace probe).
+  - A lane without a narrow inventory of its own is keyed by the coarse,
+    conservative "qemu_default" inventory. No lane is traced in a land: the
+    2026-12-09 probe showed strace eating kernelcheck-qemu-main's ceiling
+    margin and turning it red (D4 point 2). "require_witness" can demand a
+    traced witness; it is off, and the weekly full land is the backstop.
   - Verdicts live in this clone only, under .git/takibi-land/verdicts/, one
     file per lane (the newest green). A verdict is reused only on an exact
     key match and only when its recorded source commit is an ancestor of the
@@ -27,7 +28,8 @@ Commands:
   begin LANE              exit 0 after printing the reuse line and noting the
                           lane in DIR/reused; exit 1 when the lane must run
                           (an eligible lane's key goes to DIR/pending-LANE).
-  ran LANE                the lane passed: move its pending key to DIR/ran.
+  ran LANE                the lane passed: move its pending key to DIR/ran
+                          when its inputs still hash to it.
   commit                  record every DIR/ran lane's verdict for TESTED.
   report                  print the lanes reused in this run, one per line.
   full-run                exit 0 when this run reused no lane (its receipts
@@ -66,7 +68,7 @@ def eligible(inv, lane):
         return "hardware lane, never cached (#1555 D4 point 1)"
     if lane not in inv.get("cacheable", []):
         return "not on the cacheable allowlist"
-    entry = inv.get("lanes", {}).get(lane)
+    entry = inv.get("lanes", {}).get(lane) or inv.get("qemu_default")
     if not entry:
         return "no inventory"
     if inv.get("require_witness", True) and not entry.get("witness"):
@@ -127,11 +129,23 @@ def begin(inv, lane, run_dir, tested, env=os.environ):
     return False
 
 
-def ran(lane, run_dir):
+def ran(inv, lane, run_dir):
+    """Queue a passed lane's verdict, unless its inputs moved while it ran.
+
+    A lane that built an artifact into a keyed directory (a lane-time make)
+    ends with a different key than it started with; its verdict is not
+    recorded, so it can never be reused for inputs it did not run on.
+    """
     pending = run_dir / f"pending-{lane}"
-    if pending.exists():
-        _append(run_dir / "ran", f"{lane} {pending.read_text().strip()}")
-        pending.unlink()
+    if not pending.exists():
+        return
+    before = pending.read_text().strip()
+    pending.unlink()
+    after = lane_inputs.key(lane, inv=inv)
+    if after != before:
+        print(f"lane-cache: not recording {lane}: its inputs changed while it ran", flush=True)
+        return
+    _append(run_dir / "ran", f"{lane} {before}")
 
 
 def commit(inv, run_dir, tested, env=os.environ):
@@ -161,7 +175,7 @@ def main(argv, env=os.environ):
             print(f"lane-cache: run {argv[1]}: {error}", flush=True)
             return 1
     if len(argv) == 2 and argv[0] == "ran":
-        ran(argv[1], run_dir)
+        ran(inv, argv[1], run_dir)
         return 0
     if argv == ["commit"]:
         commit(inv, run_dir, tested, env)

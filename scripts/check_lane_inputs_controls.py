@@ -131,6 +131,28 @@ def main():
         (repo / "scripts" / "helper.py").write_text("x = 2\n")
         expect("undeclared change keeps the key", lane_inputs.key("lane-a", repo) == stale)
 
+        # The coarse default inventory: any tracked scripts/ file and any
+        # file the build wrote (untracked) move the key.
+        coarse = copy.deepcopy(INV)
+        coarse["qemu_default"] = {"inputs": ["scripts/"], "artifacts": ["kernel/build/qemu/"],
+                                  "tools": []}
+        (repo / "kernel" / "build" / "qemu").mkdir(parents=True)
+        (repo / "kernel" / "build" / "qemu" / "kernel.elf").write_bytes(b"\x7fELF1")
+        (repo / "scripts" / "lane_inputs.json").write_text(json.dumps(coarse))
+        base = lane_inputs.key("lane-b", repo)
+        expect("default key is stable", base == lane_inputs.key("lane-b", repo))
+        (repo / "scripts" / "helper.py").write_text("x = 3\n")
+        after_script = lane_inputs.key("lane-b", repo)
+        expect("any scripts/ change moves the default key", after_script != base)
+        (repo / "kernel" / "build" / "qemu" / "kernel.elf").write_bytes(b"\x7fELF2")
+        after_elf = lane_inputs.key("lane-b", repo)
+        expect("an ELF change moves the default key", after_elf != after_script)
+        (repo / "kernel" / "build" / "qemu" / "extra.img").write_bytes(b"img")
+        expect("a new built file moves the default key",
+               lane_inputs.key("lane-b", repo) != after_elf)
+        expect("a lane's own entry wins over the default",
+               lane_inputs.entry_of(coarse, "lane-a") is coarse["lanes"]["lane-a"])
+
     if FAILURES:
         for name in FAILURES:
             print(f"FAIL lane-inputs-controls: {name}", file=sys.stderr)

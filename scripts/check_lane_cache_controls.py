@@ -105,6 +105,14 @@ def main():
         expect("lane off allowlist refused", lane_cache.eligible(inv, "lane-off") is not None)
         expect("lane without witness refused", lane_cache.eligible(inv, "lane-nowitness") is not None)
 
+        # A lane whose inputs moved while it ran (a lane-time build into a
+        # keyed directory) is not queued for recording.
+        run_dir = repo / "run"
+        run_dir.mkdir()
+        (run_dir / "pending-lane-q").write_text("not-the-current-key\n")
+        lane_cache.ran({"lanes": {"lane-q": {"inputs": []}}, "shared": []}, "lane-q", run_dir)
+        expect("inputs moved during the run: not recorded", not (run_dir / "ran").exists())
+
     # The lane budget's baseline is replaced only by a run that reused
     # nothing: every --keep-green in land.sh sits under the full-run guard.
     land = (lane_cache.REPO / "scripts" / "land.sh").read_text()
@@ -114,9 +122,11 @@ def main():
 
     real = json.loads((lane_cache.REPO / "scripts" / "lane_inputs.json").read_text())
     makefile = (lane_cache.REPO / "Makefile").read_text()
+    expect("no lane is both cacheable and not_cacheable",
+           not set(real.get("cacheable", [])) & set(real.get("not_cacheable", {})))
     for lane in real.get("cacheable", []):
         expect(f"{lane} is a QEMU lane target",
-               lane.endswith("-qemu") and re.search(rf"^{re.escape(lane)}:", makefile, re.M))
+               "qemu" in lane and re.search(rf"^{re.escape(lane)}:", makefile, re.M))
         expect(f"{lane} names no board", not lane_cache.HARDWARE.search(lane))
 
     if FAILURES:
