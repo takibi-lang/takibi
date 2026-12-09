@@ -354,3 +354,30 @@ let fault_pointer_width = ref false
    function pointer is 4 bytes; only z3's recount from the declarations
    refutes the emitted sizes and offsets. *)
 let fault_layout_shapes = ref false
+
+(* GitHub issue #1580: align-value. alignof has no frontend figure (type_inf
+   deliberately keeps none); code generation's emitted alignment is the
+   decision, checked against the declaration recount's alignment, an
+   integer the recount computes without the DataLayout. None records an
+   omission row. *)
+let record_align_value loc ~name ~(recount : int option) (v : int) =
+  if !enabled then
+    let claim = Printf.sprintf "alignof(%s) = %d" name v in
+    match recount with
+    | None -> record_size_omission loc ~rule:"align-value" ~claim
+    | Some align ->
+        record_text loc (String.concat "\n" [
+          "; takibi-init-obligation v1";
+          "; rule: align-value";
+          "; claim: " ^ claim;
+          "(set-logic QF_LIA)";
+          Printf.sprintf "(assert (not (= %d %d)))" align v;
+          "(check-sat)"; "" ])
+
+let deferred_aligns : (Lexing.position, string * int option) Hashtbl.t =
+  Hashtbl.create 16
+
+(* GitHub issue #1580, common-mode faults planted in code generation and
+   type_layout's mirror: Skew1580Variant's tag, Skew1580Loc's SrcLoc field
+   and Skew1580Slice's slice length are lowered 64-bit. *)
+let fault_more_layouts = ref false

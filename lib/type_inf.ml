@@ -969,7 +969,7 @@ let rec layout_smt (senv : senv) (ty : Ast.type_expr) : (string * int) option =
   match ty with
   | Ast.TypeI8 | Ast.TypeU8 | Ast.TypeBool -> Some ("1", 1)
   | Ast.TypeI16 | Ast.TypeU16 | Ast.TypeU16Be -> Some ("2", 2)
-  | Ast.TypeI32 | Ast.TypeU32 | Ast.TypeU32Be -> Some ("4", 4)
+  | Ast.TypeI32 | Ast.TypeU32 | Ast.TypeU32Be | Ast.TypeSrcLoc -> Some ("4", 4)
   | Ast.TypeI64 | Ast.TypeU64 ->
       (match Target_info.configured_triple () with
        | Some t when List.exists (fun p -> String.length t >= 4 && String.sub t 0 4 = p)
@@ -979,6 +979,13 @@ let rec layout_smt (senv : senv) (ty : Ast.type_expr) : (string * int) option =
   | Ast.TypeFn _ ->
       let bytes = Target_info.pointer_bit_width () / 8 in
       Some (string_of_int bytes, bytes)
+  (* GitHub issue #1580: a slice is the fat value {pointer, usize}, laid
+     out as an unpacked struct of the two. *)
+  | Ast.TypeSlice _ ->
+      Option.map (fun (_, size, align) -> (size, align))
+        (struct_layout_smt senv
+           [("ptr", Ast.TypePtr Ast.TypeU8); ("len", Ast.TypeUsize)] false None)
+  | Ast.TypeVariant (name, _, []) -> variant_layout_smt senv name
   | Ast.TypeSingleton (base, _) -> layout_smt senv base
   | Ast.TypeArray (elem, n) ->
       Option.map (fun (e, a) -> (Printf.sprintf "(* %d %s)" n e, a))
@@ -991,8 +998,32 @@ let rec layout_smt (senv : senv) (ty : Ast.type_expr) : (string * int) option =
        | None ->
            (match Hashtbl.find_opt layout_enum_underlying name with
             | Some underlying -> layout_smt senv underlying
-            | None -> None))
+            | None -> variant_layout_smt senv name))
   | _ -> None
+
+(* GitHub issue #1580: a non-generic variant's in-memory layout as SPEC.md
+   ("Runtime representation") states it: an i32 tag, then one field per
+   runtime-bearing case in declaration order (payload-less cases and
+   erased-view payloads add none; an exists binder is erased to its body),
+   with unpacked alignment and padding. The built-in Place and generic
+   variants are not recounted. *)
+and variant_layout_smt (senv : senv) (name : string) : (string * int) option =
+  match Hashtbl.find_opt variant_defs name with
+  | None -> None
+  | Some _ when name = "Place" -> None
+  | Some cases ->
+      let rec body = function Ast.TypeExists (_, _, b) -> body b | b -> b in
+      let erased = function
+        | Ast.TypeView _ -> true
+        | Ast.TypeNamed v | Ast.TypeIndexed (v, _) -> Hashtbl.mem view_kinds v
+        | _ -> false in
+      let payloads = List.filter_map (fun (cname, payload) ->
+        match payload with
+        | None -> None
+        | Some p -> let p = body p in
+            if erased p then None else Some (cname, p)) cases in
+      Option.map (fun (_, size, align) -> (size, align))
+        (struct_layout_smt senv (("tag", Ast.TypeI32) :: payloads) false None)
 
 (* Each field's offset term, the struct's size term and its alignment. A
    packed struct sums the field sizes ("(+ 0 s0 .. s(k-1))", the form #1546
@@ -1089,7 +1120,8 @@ and record_size_obligation (senv : senv) loc ~rule ~claim (ty : Ast.type_expr)
 
 and size_claim_name (ty : Ast.type_expr) =
   match ty with
-  | Ast.TypeNamed name | Ast.TypeIndexed (name, _) -> name
+  | Ast.TypeNamed name | Ast.TypeIndexed (name, _)
+  | Ast.TypeVariant (name, _, []) -> name
   | Ast.TypeArray (Ast.TypeNamed name, n) -> Printf.sprintf "[%s; %d]" name n
   | _ -> Ast.show_type_expr ty
 
@@ -5672,6 +5704,11 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
          formula disagreeing with the emitted one is exactly the bug
          `align(N)` structs already exhibit for sizeof in an array-size
          position. *)
+      (* GitHub issue #1580: no frontend figure, but code generation checks
+         the alignment it emits against the declaration recount. *)
+      if !Range_obligation.enabled then
+        Hashtbl.replace Range_obligation.deferred_aligns e.loc
+          (size_claim_name ty, Option.map snd (layout_smt senv ty));
       TUsize
 
   | OffsetOf (ty, field) ->

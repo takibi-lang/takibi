@@ -785,14 +785,14 @@ fn offsets() -> usize {
                 else ("offsetof(Wide, c) = 9", "(assert (not (= (+ 0 1 8) 9)))") in
               Alcotest.(check bool) (triple ^ ": pointer-width layout claimed") true
                 (has (fst wide) (snd wide));
-              Alcotest.(check int) (triple ^ ": Fixed's and Wide's offsets are claimed") 3
+              (* Issue #1580: SrcLoc is recounted as 4 bytes, so Located's
+                 offset is claimed too and nothing is omitted. *)
+              Alcotest.(check bool) (triple ^ ": SrcLoc prefix claimed") true
+                (has "offsetof(Located, c) = 4" "(assert (not (= (+ 0 4) 4)))");
+              Alcotest.(check int) (triple ^ ": Fixed's, Wide's and Located's offsets are claimed") 4
                 (List.length offset_texts);
-              let omitted = Range_obligation.OmissionSet.elements !Range_obligation.omissions in
-              Alcotest.(check bool) (triple ^ ": unsized prefix is an omission") true
-                (List.exists (fun row ->
-                  contains_substring row "offset-value\toffsetof(Located, c) = 4") omitted);
-              Alcotest.(check bool) (triple ^ ": no Wide omission") false
-                (List.exists (fun row -> contains_substring row "Wide") omitted))))
+              Alcotest.(check (list string)) (triple ^ ": no omission rows") []
+                (Range_obligation.OmissionSet.elements !Range_obligation.omissions))))
         ["aarch64-none-elf"; "riscv32-unknown-none-elf"]);
 
   (* GitHub issue #1564: a sizeof or offsetof the frontend defers to the
@@ -873,6 +873,57 @@ fn layouts() -> usize {
      write size-value and offset-value obligations at both pointer widths;
      none is an omission row any more. The values are the layouts #362 and
      the enum declarations give code generation. *)
+  (* GitHub issue #1580: variant, SrcLoc and slice layouts are claimed, and
+     alignof writes an align-value obligation, at both pointer widths. *)
+  Alcotest.test_case "variant, SrcLoc, slice and alignof layouts export layout obligations on aarch64 and riscv32" `Quick
+    (fun () ->
+      List.iter (fun (triple, claims) ->
+        with_codegen_target triple (fun () ->
+          Hashtbl.reset Range_obligation.table;
+          Hashtbl.reset Range_obligation.deferred_sizes;
+          Hashtbl.reset Range_obligation.deferred_offsets;
+          Hashtbl.reset Range_obligation.deferred_aligns;
+          Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+          Range_obligation.enabled := true;
+          Fun.protect ~finally:(fun () ->
+              Range_obligation.enabled := false;
+              Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+              Hashtbl.reset Range_obligation.deferred_sizes;
+              Hashtbl.reset Range_obligation.deferred_offsets;
+              Hashtbl.reset Range_obligation.deferred_aligns;
+              Hashtbl.reset Range_obligation.table)
+            (fun () ->
+              let prog = Declared_type_resolver.run (Monomorphize.run (parse {|variant V { A(u8); B; C(u64); }
+struct L {
+    l: SrcLoc;
+    c: u8;
+}
+struct Sl {
+    s: [u8; 4..];
+    c: u8;
+}
+fn layouts() -> usize {
+    return sizeof(V) + sizeof(L) + offsetof(Sl, c) + alignof(V) + alignof(Sl);
+}
+|})) in
+              let types = Type_inf.infer_program prog in
+              ignore (Llvm_gen.gen_program ~prog_types:types prog);
+              let texts = Hashtbl.fold (fun _ (text, _) acc -> text :: acc)
+                  Range_obligation.table [] in
+              List.iter (fun claim ->
+                Alcotest.(check bool) (triple ^ ": " ^ claim) true
+                  (List.exists (fun text ->
+                    contains_substring text ("; claim: " ^ claim ^ "\n")) texts))
+                claims;
+              Alcotest.(check (list string)) (triple ^ ": no omission rows") []
+                (Range_obligation.OmissionSet.elements !Range_obligation.omissions))))
+        [("aarch64-none-elf",
+          ["sizeof(V) = 16"; "sizeof(L) = 8"; "offsetof(Sl, c) = 16";
+           "alignof(V) = 8"; "alignof(Sl) = 8"]);
+         ("riscv32-unknown-none-elf",
+          ["sizeof(V) = 16"; "sizeof(L) = 8"; "offsetof(Sl, c) = 8";
+           "alignof(V) = 8"; "alignof(Sl) = 4"])]);
+
   Alcotest.test_case "align(N), enum and function-pointer layouts export size-value and offset-value on aarch64 and riscv32" `Quick
     (fun () ->
       List.iter (fun (triple, claims) ->

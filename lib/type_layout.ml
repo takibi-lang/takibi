@@ -129,7 +129,12 @@ let rec size_align_of_type pos seen ty =
              | TypeExists (_, _, body) -> body
              | payload -> payload
            in
-           let fields = TypeI32 :: List.filter_map (fun (_, payload) ->
+           (* Fault control only (GitHub issue #1580): llvm_gen's 64-bit
+              tag. *)
+           let tag =
+             if !Range_obligation.fault_more_layouts
+                && name = "Skew1580Variant" then TypeI64 else TypeI32 in
+           let fields = tag :: List.filter_map (fun (_, payload) ->
              match payload with
              | None -> None
              | Some payload ->
@@ -188,6 +193,14 @@ let rec size_align_of_type pos seen ty =
                          else match field_ty with
                          | TypeFn _ when !Range_obligation.fault_layout_shapes
                                          && name = "Skew1574Fn" -> (8, 8)
+                         (* Fault control only (GitHub issue #1580). *)
+                         | TypeSrcLoc when !Range_obligation.fault_more_layouts
+                                           && name = "Skew1580Loc" -> (8, 8)
+                         | TypeSlice _ when !Range_obligation.fault_more_layouts
+                                            && name = "Skew1580Slice" ->
+                             let (psz, _) = ptr_size_align () in
+                             let off = align_up psz 8 in
+                             (off + 8, 8)
                          | _ -> size_align_of_type pos (name :: seen) field_ty in
                        let falign = if is_packed then 1 else falign in
                        let offset = align_up offset falign in
@@ -261,6 +274,16 @@ let expected_llvm_member_count name info dl =
       | Ast.TypeArray (t, n) -> Ast.TypeArray (resolved t, n)
       | t -> t in
     List.map (fun (field, ty) ->
+      (* Fault control only (GitHub issue #1580): llvm_gen's 64-bit
+         SrcLoc and slice length in the Skew1580 structs. *)
+      let planted = !Range_obligation.fault_more_layouts
+                    && (name = "Skew1580Loc" || name = "Skew1580Slice") in
+      match ty with
+      | Ast.TypeSrcLoc when planted -> Llvm.i64_type Llvm_gen.context
+      | Ast.TypeSlice _ when planted ->
+          Llvm.struct_type Llvm_gen.context
+            [| Llvm.pointer_type Llvm_gen.context; Llvm.i64_type Llvm_gen.context |]
+      | _ ->
       try Llvm_gen.ltype_of_ast (resolved ty)
       with Llvm_gen.Error msg ->
         raise (Llvm_gen.Error (Printf.sprintf "%s (field '%s.%s', checking \

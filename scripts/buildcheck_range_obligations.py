@@ -77,7 +77,9 @@ INDEX_STATS = {"count": 0, "seconds": 0.0}
 # keeps measuring init obligations alone. Measured on 2026-12-09: 0.55 s
 # cold on RPi5 (89 forms) and 0.32 s on QEMU (68), at a load average near
 # 19; the limit keeps about 2x headroom (docs/VERIFICATION_DESIGN.md).
-LAYOUT_RULES = ("\n; rule: size-value\n", "\n; rule: offset-value\n")
+# GitHub issue #1580 adds align-value (alignof) to the same line.
+LAYOUT_RULES = ("\n; rule: size-value\n", "\n; rule: offset-value\n",
+                "\n; rule: align-value\n")
 LAYOUT_BUDGET_SECONDS = 1.0
 LAYOUT_STATS = {"count": 0, "seconds": 0.0}
 
@@ -797,7 +799,27 @@ fn shapes1574() -> usize {
         + sizeof(Skew1574Fn) + offsetof(Skew1574Fn, c);
 }
 """
-RISCV32_LAYOUT_CLAIMS = ("sizeof(Skew1574Aligned) = 4",
+RISCV32_LAYOUT_CONTROL += """\
+// GitHub issue #1580: Skew1580Variant's tag, Skew1580Loc's SrcLoc and
+// Skew1580Slice's slice length are lowered 64-bit (and mirrored).
+variant Skew1580Variant { A(u8); B; }
+struct Skew1580Loc { l: SrcLoc; c: u8; }
+struct Skew1580Slice { s: [u8; 4..]; c: u8; }
+
+fn shapes1580() -> usize {
+    return sizeof(Skew1580Variant) + alignof(Skew1580Variant)
+        + sizeof(Skew1580Loc) + offsetof(Skew1580Loc, c) + alignof(Skew1580Loc)
+        + offsetof(Skew1580Slice, c) + alignof(Skew1580Slice);
+}
+"""
+RISCV32_LAYOUT_CLAIMS = ("sizeof(Skew1580Variant) = 16",
+                         "alignof(Skew1580Variant) = 8",
+                         "sizeof(Skew1580Loc) = 16",
+                         "offsetof(Skew1580Loc, c) = 8",
+                         "alignof(Skew1580Loc) = 8",
+                         "offsetof(Skew1580Slice, c) = 16",
+                         "alignof(Skew1580Slice) = 8",
+                         "sizeof(Skew1574Aligned) = 4",
                          "offsetof(Skew1574Holder, s) = 4",
                          "sizeof(Skew1574Enum) = 4",
                          "offsetof(Skew1574EnumHolder, c) = 4",
@@ -867,7 +889,7 @@ def compile_control(takibi: str, tmp_path: pathlib.Path) -> bool:
               "did not compile")
         return False
     omissions = rv_dir / "facts" / "rangeobl" / "size-omissions.tsv"
-    if omissions.exists() and "Skew1574" in omissions.read_text():
+    if omissions.exists() and "Skew15" in omissions.read_text():
         print(omissions.read_text())
         print("FAIL range-obligation control: a #1574 shape is an omission row")
         return False
@@ -1020,16 +1042,17 @@ def control(takibi: str) -> int:
     for claim in RISCV32_LAYOUT_CLAIMS:
         hits = [f for f in riscv32_failures
                 if ": sat " in f and f"claim: {claim})" in f
-                and ("rule: size-value" in f or "rule: offset-value" in f)]
+                and any(f"rule: {r}" in f for r in
+                        ("size-value", "offset-value", "align-value"))]
         if len(hits) != 1:
             print("\n".join(riscv32_failures))
-            print(f"FAIL range-obligation control: #1574's planted riscv32 "
+            print(f"FAIL range-obligation control: the planted riscv32 "
                   f"layout {claim} was not refuted")
             return 1
     if len(riscv32_failures) != len(RISCV32_LAYOUT_CLAIMS):
         print("\n".join(riscv32_failures))
         print("FAIL range-obligation control: #1574's riscv32 control has "
-              "failures besides its six planted layouts")
+              "failures besides its planted layouts")
         return 1
     failures = [f for f in failures
                 if f not in init_planted and f not in fact_planted
@@ -1121,7 +1144,8 @@ def control(takibi: str) -> int:
     report_pass("range-obligation-control",
                 "the layout-value budget line is enforced (#1564); z3 refutes "
                 "#1574's six planted riscv32 align(N), enum and function-"
-                "pointer layouts and reports #935's planted unsigned-Sub range, #961's "
+                "pointer layouts and #1580's seven variant, SrcLoc, slice "
+                "and alignof layouts and reports #935's planted unsigned-Sub range, #961's "
                 "planted min/max range (#984), the three planted native "
                 "constant readings of #956, #961 and #983 (#960), a planted "
                 "no-wrap judgement (#990), a planted index proof (#798), a planted "
@@ -1232,7 +1256,7 @@ def main(argv: list[str]) -> int:
                     f"{LAYOUT_STATS['seconds']:.2f} s cold z3 time, "
                     f"{100.0 * LAYOUT_STATS['seconds'] / LAYOUT_BUDGET_SECONDS:.0f}% "
                     f"of the {LAYOUT_BUDGET_SECONDS:.1f} s budget "
-                    f"(size-value and offset-value, #1564)",
+                    f"(size-value, offset-value and align-value, #1564)",
                     obligations=LAYOUT_STATS["count"])
     return 0
 

@@ -87,6 +87,13 @@ let check_deferred_size (e : Ast.expr) (size : int64) =
   | Some (name, recount) ->
       Range_obligation.record_size_value e.loc ~name ~recount (Int64.to_int size)
   | None -> ()
+
+(* GitHub issue #1580: the alignment code generation emits for alignof. *)
+let check_deferred_align (e : Ast.expr) (align : int) =
+  match Hashtbl.find_opt Range_obligation.deferred_aligns e.loc with
+  | Some (name, recount) ->
+      Range_obligation.record_align_value e.loc ~name ~recount align
+  | None -> ()
 (* Struct type registry: name -> LLVM struct lltype *)
 let struct_lltypes : (string, lltype) Hashtbl.t = Hashtbl.create 8
 (* Struct field registry: name -> ordered [(field_name, field_ast_type)] *)
@@ -4150,6 +4157,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         | Some declared -> max declared natural
         | None -> natural
       in
+      check_deferred_align e al;
       (TypeUsize, const_int (ltype_of_ast TypeUsize) al)
 
   | OffsetOf (ty, field) ->
@@ -7793,9 +7801,11 @@ let rec eval_const_int ?(in_static_assert = false) ?(check_global_sizeof = false
         | _ -> None
       in
       let natural = Llvm_target.DataLayout.abi_align elem_llty dl in
-      (match effective_align ty with
-       | Some declared -> Int64.of_int (max declared natural)
-       | None -> Int64.of_int natural)
+      let al = match effective_align ty with
+        | Some declared -> max declared natural
+        | None -> natural in
+      check_deferred_align e al;
+      Int64.of_int al
   | OffsetOf (ty, field) ->
       let (name, llty) = match ty with
         | TypeNamed name -> (name, ltype_of_ast ty)
@@ -8937,6 +8947,17 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
     let align_opt =
       if !Range_obligation.fault_layout_shapes && name = "Skew1574Aligned"
       then None else align_opt in
+    (* Fault control only (GitHub issue #1580): a 64-bit SrcLoc field and
+       a slice whose length is 64-bit. *)
+    if !Range_obligation.fault_more_layouts
+       && (name = "Skew1580Loc" || name = "Skew1580Slice") then
+      List.iteri (fun i (_, ty) ->
+        match ty with
+        | Ast.TypeSrcLoc -> field_lltys.(i) <- i64_type context
+        | Ast.TypeSlice _ ->
+            field_lltys.(i) <- struct_type context
+                [| pointer_type context; i64_type context |]
+        | _ -> ()) fields;
     if !Range_obligation.fault_layout_shapes && name = "Skew1574Fn" then
       List.iteri (fun i (_, ty) ->
         match ty with
@@ -9095,7 +9116,11 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
         variant_payload_field = payload_field;
       })
     ) cases in
-    let fields = i32_type context :: !runtime_fields |> Array.of_list in
+    (* Fault control only (GitHub issue #1580): a 64-bit tag. *)
+    let tag_llty =
+      if !Range_obligation.fault_more_layouts && name = "Skew1580Variant"
+      then i64_type context else i32_type context in
+    let fields = tag_llty :: !runtime_fields |> Array.of_list in
     Hashtbl.replace variant_lltypes name (struct_type context fields);
     Hashtbl.replace variant_cases_tbl name layouts
   in
