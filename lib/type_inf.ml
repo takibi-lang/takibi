@@ -3595,6 +3595,11 @@ let check_pointer_width_constants () =
         (match pointer_sized_base t with
          | Some true when bits < 64 && Int64.equal k negated_min
                           && List.memq lit !negated_width_literals -> ()
+         (* #1567: a const the parser folded below zero wraps at the
+            target width; it is not a written over-wide literal. *)
+         | Some _ when bits < 64 && Const_env.is_wrapped_literal lit k
+                       && Int64.compare k
+                            (Int64.neg (Int64.shift_left 1L bits)) >= 0 -> ()
          | Some signed when not (width_literal_fits ~signed bits k) ->
              err lit.loc (Printf.sprintf
                "integer literal 0x%Lx does not fit the %d-bit %s of this \

@@ -405,6 +405,7 @@ item:
                  integer constant" name))
       in
       let e = { desc = IntLit (Int64.of_int literal); loc } in
+      Const_env.record_if_wrapped name $startpos(n) $endpos(n) e;
       Const_env.define_if_literal name (Some e);
       ConstDef (name, ty, e, loc) }
   | p = private_flag kw = IDENT LET MUT name = IDENT COLON ty = type_expr SEMI
@@ -1597,7 +1598,7 @@ array_size:
   | n = INT   { Ast.ASLit (narrow_int64 $symbolstartpos "array size" n) }
   | name = IDENT
     { match Const_env.find name with
-      | Some n -> Ast.ASLit n
+      | Some n -> Const_env.note_wrapped_name $symbolstartpos name; Ast.ASLit n
       | None ->
           if Generic_scope.mem name then Ast.ASParam name
           else raise (Types.TypeError ($symbolstartpos,
@@ -1622,7 +1623,9 @@ array_size:
       | _ -> Ast.ASAdd (a, b) }
   | a = array_size MINUS b = array_size
     { match a, b with
-      | Ast.ASLit x, Ast.ASLit y -> Ast.ASLit (x - y)
+      | Ast.ASLit x, Ast.ASLit y ->
+          if x - y < 0 then Const_env.note_negative_fold $symbolstartpos;
+          Ast.ASLit (x - y)
       | _ -> Ast.ASSub (a, b) }
   | a = array_size TIMES b = array_size
     { match a, b with

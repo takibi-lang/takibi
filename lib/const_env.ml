@@ -20,9 +20,43 @@ let raw_table : (string, Int64.t) Hashtbl.t = Hashtbl.create 8
 
 let raw_literal name = Hashtbl.find_opt raw_table name
 
+(* GitHub issue #1558 x #1567: a const initializer the parser folds by
+   subtraction (`const NEG4: usize = 0 - 4;`) becomes a negative literal,
+   whose 64-bit pattern the over-wide literal rule would read as written.
+   It was not written: it wraps at the target width, as #1567 lowers it.
+   The parser notes where a fold went negative (or named such a const);
+   a const whose initializer spans such a note is recorded by its
+   literal's location and value, and only those literals are exempt. *)
+let negative_fold_sites : Lexing.position list ref = ref []
+let wrapped_names : (string, unit) Hashtbl.t = Hashtbl.create 8
+let wrapped_literals : (Lexing.position * Int64.t) list ref = ref []
+
+let note_negative_fold pos = negative_fold_sites := pos :: !negative_fold_sites
+
+let note_wrapped_name pos name =
+  if Hashtbl.mem wrapped_names name then note_negative_fold pos
+
+let record_if_wrapped name (lo : Lexing.position) (hi : Lexing.position)
+    (e : Ast.expr) =
+  match e.desc with
+  | Ast.IntLit k when Int64.compare k 0L < 0
+                      && List.exists (fun (p : Lexing.position) ->
+                             p.pos_fname = lo.pos_fname
+                             && p.pos_cnum >= lo.pos_cnum
+                             && p.pos_cnum <= hi.pos_cnum)
+                           !negative_fold_sites ->
+      Hashtbl.replace wrapped_names name ();
+      wrapped_literals := (e.loc, k) :: !wrapped_literals
+  | _ -> ()
+
+let is_wrapped_literal (e : Ast.expr) k = List.mem (e.loc, k) !wrapped_literals
+
 let reset () =
   Hashtbl.reset table;
   Hashtbl.reset raw_table;
+  negative_fold_sites := [];
+  Hashtbl.reset wrapped_names;
+  wrapped_literals := [];
   Option.iter (fun n ->
       Hashtbl.replace table "DMA_CACHE_LINE" n;
       Hashtbl.replace raw_table "DMA_CACHE_LINE" (Int64.of_int n))

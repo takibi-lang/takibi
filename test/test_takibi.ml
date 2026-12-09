@@ -29353,6 +29353,17 @@ fn check() {
              "shift count 40 is out of range for the 32-bit usize" shift ();
            expect_type_error
              "shift count 32 is out of range for the 32-bit usize" shift32 ();
+           (* #1567: a const folded below zero wraps at the target width
+              (it is not a written literal), also through a const naming
+              it; the same value written as a literal stays rejected. *)
+           expect_type_error
+             "integer literal 0xfffffffffffffffc does not fit the 32-bit usize"
+             "const WRIT1558: usize = 0xFFFFFFFFFFFFFFFC;
+              fn writ1558(v: usize) -> bool { return v != WRIT1558; }" ();
+           expect_codegen_ok
+             "const NEG1558: usize = 0 - 4;
+              const ALIAS1558: usize = NEG1558;
+              fn neg1558(v: usize) -> bool { return v != ALIAS1558; }" ();
            (* The widest values that still fit stay accepted. *)
            expect_codegen_ok
              "fn fits1558(a: usize, b: isize, n: u64) -> usize {
