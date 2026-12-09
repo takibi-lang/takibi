@@ -274,6 +274,37 @@ let natural_struct_align pos name =
                | exception Types.TypeError _ -> None))
           (Some 1) fields
 
+(* GitHub issue #1589 (decision D24 (a)): `let mut x: T align(N)`, global
+   or local, may raise the variable's alignment, never lower it below T's
+   alignment on this target (a struct's own align(M) included), as for
+   structs (#1581). A type whose layout cannot be computed here is left to
+   the error that layout raises later. *)
+let check_variable_alignment pos name ty n =
+  match size_align_of_type pos [] ty with
+  | exception Types.TypeError _ -> ()
+  | (_, natural) when n < natural ->
+      fail pos (Printf.sprintf
+        "variable '%s' declares align(%d), below the %d-byte alignment its \
+         type needs on this target; align(N) can only raise a variable's \
+         alignment (use align(%d) or larger, or remove it)"
+        name n natural natural)
+  | _ -> ()
+
+let rec check_stmt_alignments (s : stmt) =
+  let arm_body = function
+    | ArmVariant (_, _, _, b) | ArmWild b | ArmMiss b | ArmIntLit (_, b)
+    | ArmByteSliceLit (_, b) -> b
+  in
+  match s.desc with
+  | Let (_, name, Some ty, _, Some n) -> check_variable_alignment s.loc name ty n
+  | Block b | UnsafeBlock b | While (_, b) | For (_, _, _, _, b)
+  | ForEach (_, _, b) -> List.iter check_stmt_alignments b
+  | If (_, t, e) ->
+      List.iter check_stmt_alignments t; List.iter check_stmt_alignments e
+  | Match (_, arms) | LetMatch (_, _, _, _, arms) ->
+      List.iter (fun a -> List.iter check_stmt_alignments (arm_body a)) arms
+  | _ -> ()
+
 let check_declared_alignments prog =
   List.iter (fun decl ->
     let declared = match decl with
@@ -281,6 +312,11 @@ let check_declared_alignments prog =
       | OwnedStructDef (name, _, _, _, _, Some n, _, _, loc) -> Some (name, n, loc)
       | _ -> None
     in
+    (match decl with
+     | LetDef (name, Some ty, _, Some n, _, _, loc) ->
+         check_variable_alignment loc name ty n
+     | FuncDef f -> List.iter check_stmt_alignments f.body
+     | _ -> ());
     match declared with
     | None -> ()
     | Some (name, n, loc) ->

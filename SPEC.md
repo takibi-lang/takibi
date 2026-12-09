@@ -287,9 +287,15 @@ parameter value, or top-level declaration name.
   type may use either an integer literal or an earlier compile-time integer
   `const`. The compiler-supplied `DMA_CACHE_LINE` constant is also available:
   32 on the STM32F7 profile and 64 on AArch64. It is reserved and cannot be
-  redefined by source code. An explicit `align(N)` on a variable of a struct
-  type with its own `align(M)` (see "Structs" below) overrides that
-  struct's alignment for this one variable. Typical use: a stack-resident
+  redefined by source code. N can only raise alignment (GitHub issue
+  #1589): an N below the type's alignment on the target -- including a
+  struct's own `align(M)` (see "Structs" below) -- is a compile error at
+  the declaration, global or local (`variable 'x' declares align(N),
+  below the M-byte alignment its type needs on this target`). It is
+  checked per target, so `let mut p: usize align(4);` is accepted on
+  riscv32 and rejected on aarch64. A larger N on a variable of a struct
+  type with its own `align(M)` overrides that struct's alignment for this
+  one variable. Typical use: a stack-resident
   DMA buffer that must never share a cache line with unrelated data (a
   cache-line invalidate on an unaligned buffer can silently discard
   adjacent live stack data -- see the retired `examples/common_stm32/sdmmc.tkb`'s

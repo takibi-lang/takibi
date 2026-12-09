@@ -1072,6 +1072,74 @@ fn f() -> usize { return sizeof(E) + sizeof(P) + sizeof(G); }
           "const A: usize = 12;\nstruct T align(A) {\n    a: u8;\n}\n";
           "fn f(p: *align(6) u8) {}\n" ]);
 
+  (* GitHub issue #1589 (decision D24 (a)): `let mut x: T align(N)`, global
+     or local, with N below T's alignment on the target is a type error, as
+     for structs (#1581). A usize needs the pointer width, so the same
+     declaration is rejected on aarch64 and accepted on riscv32. *)
+  Alcotest.test_case "let align(N) below the type's natural alignment is rejected on aarch64 and riscv32" `Quick
+    (fun () ->
+      let rejects triple fragment src =
+        with_codegen_target triple (fun () ->
+          match infer src with
+          | _ -> Alcotest.failf "%s: expected a TypeError containing %S" triple fragment
+          | exception Types.TypeError (_, msg) ->
+              if not (contains_substring msg fragment) then
+                Alcotest.failf "%s: TypeError %S does not contain %S" triple msg fragment)
+      in
+      let accepts triple src =
+        with_codegen_target triple (fun () ->
+          match gen_codegen src with
+          | _ -> ()
+          | exception Types.TypeError (_, msg) -> Alcotest.failf "%s: unexpected TypeError %s" triple msg
+          | exception Llvm_gen.Error msg -> Alcotest.failf "%s: unexpected codegen Error %s" triple msg)
+      in
+      let global_usize = {|let mut gp: usize align(4);
+fn f() -> usize { return gp; }
+|} in
+      let local_usize = {|fn f() -> usize {
+    let mut lp: usize align(4) = 0;
+    return lp;
+}
+|} in
+      List.iter (fun triple ->
+        rejects triple "variable 'g' declares align(4), below the 8-byte alignment"
+          {|let mut g: u64 align(4);
+fn f() -> u64 { return g; }
+|};
+        rejects triple "variable 'x' declares align(2), below the 8-byte alignment"
+          {|fn f() -> u64 {
+    let mut x: u64 align(2) = 0;
+    return x;
+}
+|};
+        (* Nested in a block, and a struct's own align(16) counts. *)
+        rejects triple "variable 'y' declares align(8), below the 16-byte alignment"
+          {|struct L align(16) {
+    a: u8;
+}
+fn f() -> usize {
+    if (true) {
+        let mut y: L align(8);
+        y.a = 1;
+    }
+    return 0;
+}
+|};
+        (* Equal and larger are accepted, global and local. *)
+        accepts triple {|let mut g8: u64 align(8);
+let mut g64: u64 align(64);
+fn f() -> u64 {
+    let mut e: u64 align(8) = 1;
+    let mut big: u64 align(32) = 2;
+    return g8 + g64 + e + big;
+}
+|})
+        ["aarch64-none-elf"; "riscv32-unknown-none-elf"];
+      rejects "aarch64-none-elf" "variable 'gp' declares align(4), below the 8-byte alignment" global_usize;
+      rejects "aarch64-none-elf" "variable 'lp' declares align(4), below the 8-byte alignment" local_usize;
+      accepts "riscv32-unknown-none-elf" global_usize;
+      accepts "riscv32-unknown-none-elf" local_usize);
+
   Alcotest.test_case "align(N), enum and function-pointer layouts export size-value and offset-value on aarch64 and riscv32" `Quick
     (fun () ->
       List.iter (fun (triple, claims) ->

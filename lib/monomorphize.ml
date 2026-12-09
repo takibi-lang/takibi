@@ -892,7 +892,7 @@ let rec unify_arg ?(trace = fun _ -> ())
 
 let rec run ?(explain_inference = false) (prog : toplevel list) : toplevel list =
   let out = run_unchecked ~explain_inference prog in
-  (* GitHub issue #1581: every struct layout is registered now. *)
+  (* GitHub issues #1581, #1589: every struct layout is registered now. *)
   Type_layout.check_declared_alignments out;
   out
 
