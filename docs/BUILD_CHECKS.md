@@ -106,6 +106,8 @@ suffix is description; dispatch reads only the prefix.
 | `check_ddb_wait_reason_names_controls.py` | Controls for the DDB wait-vocabulary check |
 | `check_arch_system_instructions.py` | No AArch64 instruction builtin or EL register name outside kernel/arch and kernel/platform (#1551) |
 | `check_arch_system_instructions_controls.py` | Planted refusals and legal placements for check_arch_system_instructions.py |
+| `check_arch_neutral_uses.py` | No `.tkb` outside kernel/arch (and kernel/tests/<arch>_bare) `use`s a specific kernel/arch/<arch> path; neutral code names arch files through `kernel/arch/@` (#1561) |
+| `check_arch_neutral_uses_controls.py` | Planted refusals and legal placements for check_arch_neutral_uses.py |
 | `check_direct_mmio_literals.py` | MMIO pointers derive from validated resource bases |
 | `check_direct_mmio_literals_controls.py` | Positive and negative controls for check_direct_mmio_literals.py |
 | `check_documented_counts.py` | a count transcribed into documentation still matches the tree it counts |
