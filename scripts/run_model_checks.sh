@@ -179,6 +179,13 @@ check_model Ext2ReaderAdmission Safety 6 \
     norecheck:CInitNoRecheck:NoCancelledSleeper:violated \
     noarm:CInitNoArm:NoCancelledSleeper:violated
 
+# GitHub issue #667: a canonical-to-raw settings change racing a UART
+# reader's Blocked publication.
+check_model TerminalSettingsWake Safety 5 \
+    fixed:CInitFixed:pass:ok \
+    norecheck:CInitNoRecheck:NoLostWakeup:violated \
+    unlocked:CInitUnlocked:NoLostWakeup:violated
+
 # GitHub issue #1000: signal delivery decided in one place. Each unfixed
 # variant is the kernel before one of the fixes that place holds together.
 check_model SignalDelivery Safety 6 \

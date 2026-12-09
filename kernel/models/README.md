@@ -1668,3 +1668,26 @@ process reuse, guard teardown, and physical context switching.
 | `Wake` | `kernel_process_ext2_wake`, `scheduled_process_wake` | A mutation wake selects the Blocked guarded reader under the process-run guard | Waiters with other reasons -- irrelevant to `NoReleasedSleeper`: only the guarded reader is modeled | `0e247d944ea1` |
 | `Fatal` | `kernel_process_signal_deliver_to`, `scheduled_process_wake` | Latch fatal state and wake a Blocked reader under the process-run guard | Disposition and mask selection -- irrelevant to `NoCancelledSleeper`: the action starts after selection of a terminating signal | `db585d760005` |
 | `FinishWait` | `kernel_process_ext2_reader_park_result` | On retry the caller observes cancellation before attempting admission again | Delivery to userspace -- irrelevant to `NoCancelledSleeper`: the reader has already stopped waiting | `2fd1546a7e14` |
+
+## TerminalSettingsWake.tla -- a settings change racing a UART reader's block (#667)
+
+One reader finds a partial line queued in canonical mode and decides to
+block on UartRx. One settings commit switches to raw mode, which makes that
+line readable without a new RX interrupt. The commit installs the mode,
+asks `terminal_rx_pending` and wakes Blocked UartRx readers in one
+process-run guard section; the reader rechecks `terminal_rx_pending`, which
+reads the installed mode, in the guard section that publishes Blocked. That
+reader section is two actions joined by `held`, so that the unlocked variant
+can place a guard-free commit inside it. The norecheck variant drops the
+reader's recheck; the unlocked variant runs the commit outside the guard.
+Both reach a Blocked reader beside a readable line with no wake left. The
+model omits RX interrupts, several readers, raw-to-canonical changes, the
+scalar internal waiter and signals.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `Decide` | `syscall_io_action` | The read finds nothing readable and installs a UartRx wait | Delivery-mode bookkeeping -- irrelevant to `NoLostWakeup`: it only selects Read delivery for the modeled reader | `000000000000` |
+| `Recheck` | `kernel_process_block_current`, `kernel_process_block_reserved`, `kernel_process_block_to_idle`, `kernel_process_block_would_miss`, `terminal_rx_pending` | Take the run guard and recheck mode-aware readability before Blocked publication | Successor selection and activation -- irrelevant to `NoLostWakeup`: their Retry exits leave the reader runnable | `000000000000` |
+| `Publish` | `kernel_process_block_reserved`, `kernel_process_block_to_idle` | Publish Blocked and release the guard taken by `Recheck` | Register save and stack switch -- irrelevant to `NoLostWakeup`: the property concerns the published state | `000000000000` |
+| `Commit` | `syscall_terminal_settings_commit`, `terminal_settings_install`, `terminal_rx_pending`, `kernel_process_terminal_settings_wake` | Install raw mode, check readability and wake a Blocked Read-delivery UartRx reader in one guard section | TX wake and workload notes -- irrelevant to `NoLostWakeup`: they change no reader state | `000000000000` |
+| `Retry` | `kernel_process_terminal_settings_wake` | A woken or refused reader reruns its read | User delivery -- irrelevant to `NoLostWakeup`: a rerun reader is not Blocked | `000000000000` |
