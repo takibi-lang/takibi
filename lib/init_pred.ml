@@ -227,6 +227,14 @@ let smt x =
 (* The shared prelude of an init obligation: header, every atom declared
    as a usize, the path's equalities and facts. [terms] are the other
    terms the query names, so their atoms are declared too. *)
+(* GitHub issue #1552: an atom is a usize of the target, so its range is
+   [0, 2^bits). Declaring it below 2^64 on a 32-bit target let z3 pick an
+   atom no 32-bit machine holds (a length of 2^32) and refute a no-wrap
+   step the 32-bit checker proved correctly. *)
+let usize_bound () =
+  let bits = Target_info.pointer_bit_width () in
+  if bits >= 64 then "18446744073709551616" else string_of_int (1 lsl bits)
+
 let prelude ~rule ~claim ?(facts = no_facts) (eqs : eqs) (terms : lin list) =
   (* Drop disconnected premises, never strengthen one. The retained query
      is at least as strong: fewer assumptions cannot hide a counterexample.
@@ -259,8 +267,8 @@ let prelude ~rule ~claim ?(facts = no_facts) (eqs : eqs) (terms : lin list) =
   line "(set-logic QF_LIA)";
   List.iter (fun x ->
     line (Printf.sprintf "(declare-const %s Int)" (smt_atom x));
-    line (Printf.sprintf "(assert (and (<= 0 %s) (< %s 18446744073709551616)))"
-            (smt_atom x) (smt_atom x))) all;
+    line (Printf.sprintf "(assert (and (<= 0 %s) (< %s %s)))"
+            (smt_atom x) (smt_atom x) (usize_bound ()))) all;
   List.iter (fun (x, t) ->
     line (Printf.sprintf "(assert (= %s %s))" (smt_atom x) (smt t))) eqs;
   List.iter (fun t -> line (Printf.sprintf "(assert (>= %s 0))" (smt t))) facts.ge;

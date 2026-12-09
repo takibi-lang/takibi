@@ -1,0 +1,13 @@
+# GitHub issue #1552: range obligations of the ptr32 kernel compile that z3
+# refutes at 32 bits, as rule<TAB>claim<TAB>owning issue. Shrink-only: these
+# are usize literals wider than 32 bits, read truncated at the target width;
+# #1558 makes them type errors and removes these rows. A new refuted
+# obligation, or a row z3 no longer refutes, fails
+# make riscv32-ptr32-obligations.
+leaf	literal 0x100000000 at usize	#1558
+leaf	literal 0x200000000 at usize	#1558
+leaf	literal 0x174876e800 at usize	#1558
+leaf	literal 0x3fffffffffff at usize	#1558
+leaf	literal 0x20000000000fc7 at usize	#1558
+leaf	literal 0x60000000000f47 at usize	#1558
+leaf	literal 0x60000000000fc7 at usize	#1558

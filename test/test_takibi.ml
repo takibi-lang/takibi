@@ -31799,10 +31799,14 @@ fn append(cursor: borrow &mut Cursor, amount: usize) {
       (fun () -> with_codegen_target "aarch64-none-elf" f) in
   let record = "struct Cursor { length: {0..<17 as usize}; }
 " in
+  (* The interval checker cannot prove this store at either width, so the
+     affine path decides it (an `amount < 16` guard would let the interval
+     checker prove it at 64 bits and never test the affine bound). Kept in
+     step with WRAP_AT_32 in scripts/buildcheck_riscv32_compile.py. *)
   let wraps_at_32 = record ^ {|fn shift(cursor: borrow &mut Cursor, amount: usize) {
-  if (amount < 16) {
-    cursor.length = (amount + 4294967290) - 4294967290;
-  }
+  let length = cursor.length;
+  if (amount > length) { return; }
+  cursor.length = ((length + 4294967290) - amount) - 4294967290;
 }|} in
   [
     t32 "riscv32: a bounded snapshot and guard prove the store"
@@ -31820,6 +31824,17 @@ fn append(cursor: borrow &mut Cursor, amount: usize) {
     t64 "aarch64: an intermediate below 2^60 fits" (expect_codegen_ok wraps_at_32);
     t32 "riscv32: an intermediate past 2^32 - 1 is a wrap"
       (expect_type_error "cannot prove refined field store" wraps_at_32);
+    (* An obligation atom is a target usize: below 2^32 on riscv32, so z3
+       cannot refute a 32-bit no-wrap step with a length no 32-bit machine
+       holds (63 false refutations in the ptr32 kernel replay). *)
+    t32 "riscv32: obligation atoms are declared below 2^32" (fun () ->
+      let text = Init_pred.nowrap_obligation ~claim:"x + 1"
+          ~facts:Init_pred.no_facts [] ~bits:32 Init_pred.Below
+          Init_pred.(add (atom "x") (const 1)) in
+      Alcotest.(check bool) "32-bit atom bound" true
+        (contains_substring text "4294967296)))");
+      Alcotest.(check bool) "no 64-bit atom bound" false
+        (contains_substring text "18446744073709551616"));
   ]
 
 let init_slot_identity_tests =

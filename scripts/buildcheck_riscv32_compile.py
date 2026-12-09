@@ -28,11 +28,13 @@ kernel-ptr32 <inventory.tsv> --shared <qemu.tsv> --embed-placeholder <path> -- <
     with a fixed-size placeholder at that path: the check reads tracked
     files only and never builds or touches the real image.
 
-ptr32-obligations <facts-dir> -- <takibi command ...>
+ptr32-obligations <facts-dir> <inventory.tsv> -- <takibi command ...>
     GitHub issue #1552: the same ptr32 compile with --facts, then z3 replays
     every range obligation it wrote (scripts/buildcheck_range_obligations.py),
     so a bound the checker accepted at 32 bits is proved at 32 bits. Any
-    sat, unknown or missing obligation fails. Runs in modelcheck (needs z3).
+    sat, unknown or missing obligation fails, except the pinned shrink-only
+    rows of the inventory, each of which must still be refuted. Runs in
+    modelcheck (needs z3).
 
 ptr32-obligations-control <takibi>
     Compile a store whose intermediate fits at 64 bits but wraps at 32; the
@@ -45,6 +47,7 @@ ptr32-obligations-control <takibi>
     the RPi5 form, an unpinned RPi5-only diagnostic and an ownerless row are
     refused, and a reported shared QEMU row is accepted.
 """
+import hashlib
 import os
 import re
 import shutil
@@ -54,6 +57,7 @@ import tempfile
 from collections import Counter
 
 from pass_line import CaseCount, report_pass
+import buildcheck_range_obligations as range_obligations
 
 TRIPLE = "riscv32-unknown-none-elf"
 EM_RISCV = 243
@@ -294,17 +298,22 @@ def controls():
 
 REPLAY = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                       "buildcheck_range_obligations.py")
+# The interval checker cannot prove this store at any width (amount is
+# unbounded; the guard relates two variables), so the affine path decides it
+# and writes the nowrap-add obligation for `length + 4294967290`. A fixture
+# the interval checker proves (an `amount < 16` guard) never reaches the
+# affine path and writes no nowrap obligation.
 WRAP_AT_32 = """struct Cursor { length: {0..<17 as usize}; }
 fn shift(cursor: borrow &mut Cursor, amount: usize) {
-  if (amount < 16) {
-    cursor.length = (amount + 4294967290) - 4294967290;
-  }
+  let length = cursor.length;
+  if (amount > length) { return; }
+  cursor.length = ((length + 4294967290) - amount) - 4294967290;
 }
 """
 BOUND_64 = "18446744073709551616"
 
 
-def ptr32_obligations(facts, cmd):
+def ptr32_obligations(facts, inventory, cmd):
     if os.path.exists(facts):
         shutil.rmtree(facts)
     os.makedirs(facts)
@@ -317,8 +326,64 @@ def ptr32_obligations(facts, cmd):
         print("FAIL riscv32-ptr32-obligations: the ptr32 compile failed "
               "(exit %d)" % proc.returncode, file=sys.stderr)
         return 1
-    return subprocess.run([sys.executable, REPLAY,
-                           os.path.join(facts, "rangeobl")]).returncode
+    return replay_with_inventory(os.path.join(facts, "rangeobl"), inventory)
+
+
+def read_obligation_inventory(path):
+    pinned = set()
+    with open(path) as f:
+        for line in f:
+            if line.startswith("#") or not line.strip():
+                continue
+            rule, claim, owner = line.rstrip("\n").split("\t")
+            if not owner.startswith("#"):
+                raise ValueError("%s: row without an owning issue: %r"
+                                 % (path, line))
+            pinned.add((rule, claim))
+    return pinned
+
+
+def obligation_key(text):
+    fields = dict(line[2:].split(": ", 1) for line in text.splitlines()
+                  if line.startswith(("; rule: ", "; claim: ")))
+    return fields.get("rule"), fields.get("claim")
+
+
+def replay_with_inventory(rangeobl, inventory):
+    """Replay every obligation but the pinned ones with z3, then require
+    each pinned one to be refuted on its own, so a fix fails until its row
+    is removed (shrink-only)."""
+    pinned = read_obligation_inventory(inventory)
+    held = {}
+    with tempfile.TemporaryDirectory(prefix="riscv32-ptr32-pinned-") as tmp:
+        for name in sorted(os.listdir(rangeobl)):
+            path = os.path.join(rangeobl, name)
+            with open(path) as f:
+                key = obligation_key(f.read())
+            if key in pinned:
+                held.setdefault(key, []).append(name)
+                shutil.move(path, os.path.join(tmp, name))
+        status = subprocess.run([sys.executable, REPLAY, rangeobl]).returncode
+        for key in sorted(pinned):
+            if key not in held:
+                print("FAIL riscv32-ptr32-obligations: pinned %s %r is no "
+                      "longer written; remove it from %s" % (key + (inventory,)),
+                      file=sys.stderr)
+                status = 1
+                continue
+            for name in held[key]:
+                code, out = replay_one(os.path.join(tmp, "one-" + name), name,
+                                       open(os.path.join(tmp, name)).read())
+                if code == 0:
+                    print("FAIL riscv32-ptr32-obligations: pinned %s %r is "
+                          "now proved; remove it from %s"
+                          % (key + (inventory,)), file=sys.stderr)
+                    status = 1
+    if status == 0:
+        print("riscv32-ptr32-obligations: %d obligation(s) pinned in %s "
+              "(refuted at 32 bits, owned by their issues)"
+              % (len(pinned), inventory))
+    return status
 
 
 def replay_one(directory, name, text):
@@ -380,8 +445,14 @@ def ptr32_obligations_control(takibi):
             print("FAIL riscv32-ptr32-obligations control: the honest "
                   "64-bit obligation was not proved", file=sys.stderr)
             return 1
-        code, out = replay_one(os.path.join(tmp, "planted"), name,
-                               text.replace(BOUND_64, str(1 << 32)))
+        # The replay names each file by the MD5 of its body, so the
+        # planted copy is renamed to its own digest; otherwise it fails as
+        # a corrupt file instead of being refuted by z3.
+        planted = text.replace(BOUND_64, str(1 << 32))
+        digest = hashlib.md5(range_obligations.split(planted)[1]
+                             .encode()).hexdigest()
+        code, out = replay_one(os.path.join(tmp, "planted"),
+                               digest + ".smt2", planted)
         if code == 0 or "sat" not in out:
             print(out, file=sys.stderr)
             print("FAIL riscv32-ptr32-obligations control: the planted "
@@ -401,8 +472,8 @@ def main(argv):
         return standalone(argv[2])
     if len(argv) == 3 and argv[1] == "ptr32-obligations-control":
         return ptr32_obligations_control(argv[2])
-    if len(argv) >= 5 and argv[1] == "ptr32-obligations" and argv[3] == "--":
-        return ptr32_obligations(argv[2], argv[4:])
+    if len(argv) >= 6 and argv[1] == "ptr32-obligations" and argv[4] == "--":
+        return ptr32_obligations(argv[2], argv[3], argv[5:])
     if len(argv) >= 5 and argv[1] == "kernel-ptr32" and argv[3] == "--":
         return kernel_ptr32(argv[2], argv[4:])
     if (len(argv) >= 9 and argv[1] == "kernel-ptr32" and argv[3] == "--shared"
