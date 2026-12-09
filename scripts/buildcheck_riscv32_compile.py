@@ -396,6 +396,7 @@ def replay_one(directory, name, text):
 
 
 def ptr32_obligations_control(takibi):
+    cases = CaseCount()
     with tempfile.TemporaryDirectory(prefix="riscv32-ptr32-obl-") as tmp:
         src = os.path.join(tmp, "wrap.tkb")
         with open(src, "w") as f:
@@ -405,6 +406,7 @@ def ptr32_obligations_control(takibi):
              "--internal-check-pointer-bits", "32",
              "-o", os.path.join(tmp, "w32.o")],
             capture_output=True, text=True)
+        cases.note()
         if refused.returncode == 0:
             print("FAIL riscv32-ptr32-obligations control: the 32-bit "
                   "checker accepted a store that wraps at 32 bits",
@@ -440,6 +442,7 @@ def ptr32_obligations_control(takibi):
             return 1
         name, text = adds[0]
         code, out = replay_one(os.path.join(tmp, "honest"), name, text)
+        cases.note()
         if code != 0:
             print(out, file=sys.stderr)
             print("FAIL riscv32-ptr32-obligations control: the honest "
@@ -453,6 +456,7 @@ def ptr32_obligations_control(takibi):
                              .encode()).hexdigest()
         code, out = replay_one(os.path.join(tmp, "planted"),
                                digest + ".smt2", planted)
+        cases.note()
         if code == 0 or "sat" not in out:
             print(out, file=sys.stderr)
             print("FAIL riscv32-ptr32-obligations control: the planted "
@@ -461,7 +465,7 @@ def ptr32_obligations_control(takibi):
     report_pass("riscv32-ptr32-obligations-control",
                 "a store that wraps at 32 bits is refused by the 32-bit "
                 "checker, and its 64-bit no-wrap obligation planted at "
-                "2^32 is refuted by z3", cases=3)
+                "2^32 is refuted by z3", cases=cases.ran)
     return 0
 
 
