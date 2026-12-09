@@ -1414,3 +1414,9 @@ Claiming `align(N)`, enum and function-pointer layouts in `size-value` and
 ELF, image and binary artifacts stay byte-identical to the #1564 branch
 compiler's (`70c264240`). The layout faults change lowering only under the
 internal fault flag.
+
+Claiming variant, `SrcLoc`, slice and `alignof` layouts (#1580) changes
+only the facts sidecar. All 51 kernel/build ELF, image and binary
+artifacts stay byte-identical to the #1564 branch compiler's
+(`70c264240`). The layout faults change lowering only under the internal
+fault flag.
