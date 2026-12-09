@@ -1,0 +1,60 @@
+// GitHub issue #638 R2 (maintainer decision D8 = D, 2026-12-09): locks are
+// split by type, as Linux and FreeBSD split spinlocks from mutexes.
+//
+// A SpinLock is for a short critical section that never waits: the Place
+// slots of the device rings and DMA owners, and similar few-instruction
+// holds. Its acquire disables preemption first and its release enables it
+// last, so a waiter on another core never spins for a holder that was
+// switched off its core.
+//
+// SLEEPING INSIDE IS A TYPE ERROR. The guard carries the PreemptOff span
+// as a field, and the compiler already refuses any call whose callee may
+// reach `may_block` while a PreemptOff, nested in a guard or not, is live
+// (#1350; test_takibi.ml "PreemptOff" cases). A park, a completion wait or
+// an ordinary TaskMutex acquire under a SpinLock guard therefore does not
+// compile, and the guard's linearity makes every path release it.
+//
+// No interrupt handler may take one either: the acquire carries
+// `no_handler_lock`, as task_mutex_acquire_short does, and it does not mask
+// interrupts. A lock an interrupt handler takes remains a masking `Mutex`
+// (kernel/lib/mutex.tkb).
+//
+// Rank: the shared rank-30 band of the unmasked class, the same row as
+// TaskMutex (kernel/CONCURRENCY.md, "Lock classes"). A wrapper declares
+// its own lock_guard row on top, as the slot wrappers already do.
+use "kernel/lib/spinlock.tkb";
+use "kernel/kernel/cpu_authority.tkb";
+
+// One field at offset 0: a lock address names its lock word.
+struct no_copy SpinLock { private word: AtomicWord lockword(0, 1); }
+
+// Held. The span is the guard's preemption proof; only spinlock_release
+// ends it.
+linear struct SpinLockGuard[lock: addr] {
+    private span: PreemptOff[0];
+}
+
+// Free. Call once, before it is reachable by anything else.
+fn spinlock_init(m: *SpinLock @ id) borrows(m) {
+    static_assert(offsetof(SpinLock, word) == 0,
+                  "SpinLock.word must be first: a lock address names its word");
+    atomic_word_store(&m.word, 0);
+}
+
+fn spinlock_acquire(m: *SpinLock @ id) -> SpinLockGuard[id]
+        !{locks, no_handler_lock, unsafe, acquires_lock_30_connection} borrows(m) {
+    let span = preempt_span_begin();
+    spin_lock(&m.word);
+    let mut guard: SpinLockGuard[id] = { span };
+    return guard;
+}
+
+fn spinlock_release(guard: sink SpinLockGuard[id], m: *SpinLock @ id)
+        !{locks, unsafe} borrows(m) {
+    spin_unlock(&m.word);
+    preempt_span_end(guard.span);
+}
+
+fn spinlock_is_held(m: *SpinLock @ id) -> bool !{unsafe} borrows(m) {
+    return spin_lock_is_held(&m.word);
+}

@@ -33851,6 +33851,104 @@ let infer_production_boot_snapshot code =
     (Monomorphize.run (Dma_fixed_record.run
       (Publish_record.run (primitives @ phase @ mutex @ snapshot @ storage @ consumer)))))
 
+(* GitHub issue #638 R2 (D8 = D): the real SpinLock class and the real
+   PreemptOff span. Spin primitives and the preempt count are stubs: this is
+   a static test that sleeping under a SpinLock guard does not compile. *)
+let infer_production_spinlock code =
+  let parse_at file source =
+    let lexbuf = Lexing.from_string source in
+    Lexing.set_filename lexbuf file;
+    Parser.program Lexer.read lexbuf in
+  let parse_production file =
+    let path = List.find Sys.file_exists ["../" ^ file; file] in
+    parse_at file (In_channel.with_open_bin path In_channel.input_all) in
+  let select file types functions =
+    let selected = List.filter (function
+      | Ast.StructDef (name, _, _, _, _, _)
+      | Ast.OwnedStructDef (name, _, _, _, _, _, _, _, _) -> List.mem name types
+      | Ast.FuncDef f -> List.mem f.name functions
+      | _ -> false) (parse_production file) in
+    Alcotest.(check int) (file ^ ": production declarations present")
+      (List.length types + List.length functions) (List.length selected);
+    selected in
+  let primitives = parse {|
+    const KERNEL_MAX_CORES: usize = 4;
+    struct cpu_authority CpuHere { private id: {0..<KERNEL_MAX_CORES as usize}; }
+    struct no_copy AtomicWord { private value: usize; }
+    fn spin_lock(word: borrow *AtomicWord) !{locks, unsafe} {}
+    fn spin_unlock(word: borrow *AtomicWord) !{locks, unsafe} {}
+    fn spin_lock_is_held(word: borrow *AtomicWord) -> bool !{unsafe} { return true; }
+    fn preempt_count_add(delta: usize) -> usize { return 1; }
+  |} in
+  let authority_private = parse_at "kernel/kernel/cpu_authority.tkb"
+      {| private inline fn preempt_off_exit() {} |} in
+  let span = select "kernel/kernel/cpu_authority.tkb" ["PreemptOff"]
+      ["preempt_span_begin"; "preempt_span_end"] in
+  let lock = select "kernel/kernel/spin_lock_class.tkb"
+      ["SpinLock"; "SpinLockGuard"]
+      ["spinlock_init"; "spinlock_acquire"; "spinlock_release"] in
+  let consumer = parse_at "spinlock_consumer.tkb" code in
+  Type_inf.infer_program (Declared_type_resolver.run
+    (Monomorphize.run (Dma_fixed_record.run
+      (Publish_record.run
+        (primitives @ authority_private @ span @ lock @ consumer)))))
+
+let production_spinlock_tests =
+  let bad name fragment code = Alcotest.test_case name `Quick (fun () ->
+    let check messages =
+      if not (List.exists (fun message -> contains_substring message fragment) messages)
+      then Alcotest.failf "expected %s, received %s" fragment
+        (String.concat "; " messages) in
+    match infer_production_spinlock code with
+    | _ -> Alcotest.fail "real SpinLock accepted a sleep under its guard"
+    | exception Types.TypeError (_, message) -> check [message]
+    | exception Types.MultiTypeError errors -> check (List.map snd errors)) in
+  let fixture = {|
+    private let mut probe_lock: SpinLock;
+    extern fn probe_sleep() !{may_block};
+    extern fn probe_short() !{no_handler_lock};
+  |} in
+  [
+    Alcotest.test_case "#638 R2: a short hold under a real SpinLock compiles" `Quick
+      (fun () -> ignore (infer_production_spinlock (fixture ^ {|
+        fn probe() !{unsafe} {
+          let guard = spinlock_acquire(&probe_lock);
+          probe_short();
+          spinlock_release(guard, &probe_lock);
+          probe_sleep();
+        }
+      |})));
+    bad "#638 R2: sleeping under a real SpinLock guard is refused"
+      "while PreemptOff 'guard' is held" (fixture ^ {|
+        fn probe() !{unsafe} {
+          let guard = spinlock_acquire(&probe_lock);
+          probe_sleep();
+          spinlock_release(guard, &probe_lock);
+        }
+      |});
+    bad "#638 R2: a callee that may sleep is refused under a real SpinLock guard"
+      "while PreemptOff 'guard' is held" (fixture ^ {|
+        fn waits() { probe_sleep(); }
+        fn probe() !{unsafe} {
+          let guard = spinlock_acquire(&probe_lock);
+          waits();
+          spinlock_release(guard, &probe_lock);
+        }
+      |});
+    bad "#638 R2: a SpinLock guard cannot be dropped" "linear value 'guard' is never consumed" (fixture ^ {|
+        fn probe() !{unsafe} {
+          let guard = spinlock_acquire(&probe_lock);
+        }
+      |});
+    bad "#638 R2: an interrupt handler cannot take a SpinLock" "takes a lock no handler may reach via probe -> spinlock_acquire"
+      (fixture ^ {|
+        fn probe() !{interrupt, unsafe} {
+          let guard = spinlock_acquire(&probe_lock);
+          spinlock_release(guard, &probe_lock);
+        }
+      |});
+  ]
+
 let production_boot_snapshot_tests =
   let bad name fragment code = Alcotest.test_case name `Quick (fun () ->
     let check messages =
@@ -38287,6 +38385,7 @@ let named_groups_unisolated = [
   "record-loan-boundaries", record_boundary_tests;
   "stopped-diagnostics", stopped_diagnostic_tests;
   "production-boot-snapshot", production_boot_snapshot_tests;
+  "production-spinlock", production_spinlock_tests;
   "production-retx-guard", production_retx_guard_tests;
   "production-peer-clock", production_peer_clock_tests;
   "production-stop-boundary", production_stop_boundary_tests;
