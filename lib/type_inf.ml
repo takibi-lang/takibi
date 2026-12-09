@@ -17751,6 +17751,15 @@ let infer_program (prog : Ast.toplevel list) : program_types =
          | _ -> ())
     | _ -> ()
   ) prog;
+  (* Issue #1249: a sizeof folded into a type position (by the parser, or
+     by monomorphization for a generic `sizeof(T)`) never reaches the
+     SizeOf case above, so give each fold the same `size-value` obligation
+     here, or an omission row when z3 cannot recount its type. *)
+  List.iter (fun (pos, ty, v) ->
+    record_size_obligation senv pos ~rule:"size-value"
+      ~claim:(Printf.sprintf "sizeof(%s) = %d" (size_claim_name ty) v) ty
+      (fun size -> Printf.sprintf "(= %s %d)" size v))
+    (List.rev !Types.parser_sizeof_folds);
   let enums = StringMap.map (fun (underlying, variants, _) ->
     { underlying; variants }
   ) eenv in

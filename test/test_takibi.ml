@@ -529,6 +529,55 @@ let NEGATED: i64 = -(sizeof(u16) as i64);
             reject "missing frontend sizeof decision"
         | _ -> Alcotest.fail "expected one pointer-cast global sizeof decision"));
 
+  Alcotest.test_case "type-position sizeof folds export size-value obligations" `Quick
+    (fun () ->
+      Hashtbl.reset Range_obligation.table;
+      Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+      Range_obligation.enabled := true;
+      Fun.protect ~finally:(fun () ->
+          Range_obligation.enabled := false;
+          Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+          Hashtbl.reset Range_obligation.table)
+        (fun () ->
+          let prog = Declared_type_resolver.run (Monomorphize.run (parse {|struct packed Pair {
+    a: u8;
+    b: u16;
+}
+struct Loose {
+    a: u8;
+    b: u32;
+}
+generic struct Slot(T: type) {
+    storage: [u8; sizeof(T)];
+}
+let mut pair_bytes: [u8; sizeof(Pair)];
+let mut loose_bytes: [u8; sizeof(Loose)];
+fn use_slot() -> u8 {
+    let mut slot: Slot(Pair);
+    slot.storage[0] = 1;
+    return slot.storage[0];
+}
+|})) in
+          ignore (Type_inf.infer_program prog);
+          let texts = Hashtbl.fold (fun _ (text, sites) acc ->
+            (text, Hashtbl.fold (fun site () acc -> site :: acc) sites []) :: acc)
+            Range_obligation.table [] in
+          let pair = List.filter (fun (text, _) ->
+            contains_substring text "; rule: size-value\n; claim: sizeof(Pair) = 3\n") texts in
+          (match pair with
+           | [(_, sites)] ->
+               (* The parser fold at line 12 and the generic fold share
+                  one obligation text and keep both sites. *)
+               Alcotest.(check bool) "parser fold site" true
+                 (List.exists (fun site -> contains_substring site ":12:") sites);
+               Alcotest.(check int) "parser and generic sites" 2 (List.length sites)
+           | _ -> Alcotest.fail "expected one size-value obligation for Pair");
+          let omitted = Range_obligation.OmissionSet.elements !Range_obligation.omissions in
+          Alcotest.(check bool) "unpacked fold is an omission" true
+            (List.exists (fun row ->
+              contains_substring row ":13:"
+              && contains_substring row "size-value\tsizeof(Loose) = 8") omitted)));
+
   Alcotest.test_case "generic type-position sizeof folds agree per instantiation" `Quick
     (fun () ->
       with_codegen_target "aarch64-none-elf" (fun () ->

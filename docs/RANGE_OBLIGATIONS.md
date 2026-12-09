@@ -281,7 +281,7 @@ decision's conclusion over that recount is asserted false.
 | `size-dma-span` | `dma_device_span`'s largest end | `end <= sizeof(allocation)` |
 | `size-dma-range` | `dma_prepare_rx`/`dma_finish_rx` on a fixed allocation | `bytes <= sizeof(allocation)` |
 | `size-dma-lines` | a fixed DMA allocation's extent | `sizeof(allocation) mod L = 0` |
-| `size-value` | `sizeof(T)` as a refined constant | `sizeof(T) = v` |
+| `size-value` | `sizeof(T)` as a refined constant, or folded into an array length or refinement bound | `sizeof(T) = v` |
 
 When the checker makes a size or overlay decision but the extractor cannot
 recount its type, `--facts` records the source site, rule and claim in
@@ -315,7 +315,10 @@ array length or refinement bound is recorded with its type and number;
 before function bodies are emitted, each number must equal the LLVM ABI
 size of that type. A generic `sizeof(T)` in a type position is folded
 when monomorphization binds `T`; that fold is recorded with its concrete
-type (it has no source position) and checked the same way.
+type (it has no source position) and checked the same way. Both kinds of
+fold also write the `size-value` obligation above, or an omission row
+when z3 cannot recount the type; a generic fold's site is the
+placeholder position and its claim names the concrete type.
 
 On the QEMU kernel (2026-10-30): 3
 `size-dma-lines`, 4 `size-dma-span` and 5 `size-value` obligations.
