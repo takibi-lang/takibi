@@ -2,11 +2,11 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "dc9d0404af3841f8945508e78ba58ae8372288018169809a6eb0b3f7301b48dd",
-  "workload": "Root Makefile gains the standalone phony target hardware-linux-sim (runs scripts/hardware_linux_sim.sh); no compiler, kernel or linker source changes. Prior evidence: the #1545 review of all 49 linked QEMU/RPi5 ELFs.",
+  "source_sha256": "cf1ccf26a54778784837175c9a4a19d083ef96953a5274e88a51c2da7654f1b0",
+  "workload": "Root Makefile gains the standalone phony target perf-weekly (runs scripts/perf_weekly.py, outside every aggregate and land); no compiler, kernel or linker source changes. Prior evidence: the #1545 review of all 49 linked QEMU/RPi5 ELFs.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse: the new target is in no kernel build or aggregate and changes no compiler input, so text, data, BSS, reservations and fixtures are unchanged from the #1545 measurement. Not remeasured.",
+  "assessment": "Reuse: perf-weekly is in no kernel build or aggregate and changes no compiler input, so text, data, BSS, reservations and fixtures are unchanged from the #1545 measurement. Not remeasured. The weekly docs/perf records themselves will carry per-commit text/rodata/data/bss sizes of the measured RPi5 ELF (#1158).",
   "next_trigger": "Remeasure when a compiler, kernel or linker source changes, or when the riscv32 build lane starts building kernel images."
 }
