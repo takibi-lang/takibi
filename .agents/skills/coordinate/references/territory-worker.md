@@ -42,6 +42,10 @@ anything: when you need them, stop and report (see "Report").
   `dune build --root .`. A worktree under `.claude/worktrees/` sits inside
   the main checkout, so a bare `dune` picks the main root and waits on its
   `_build` lock (2026-12-09, #1547: 17 minutes idle).
+- To wait for a land to end, test `pgrep -f '[s]cripts/land.sh'`. A plain
+  `pgrep -f scripts/land.sh` inside a `sh -c`/`zsh -c` loop matches the
+  loop's own command line and never reports the land as finished
+  (2026-12-09: three workers waited on a land that had already pushed).
 - Do not delete files in bulk or rewrite history you did not create.
 
 ## Stop and report instead of guessing
