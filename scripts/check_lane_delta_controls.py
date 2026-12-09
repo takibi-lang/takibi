@@ -2,6 +2,7 @@
 """Planted controls for lane_delta.py (GitHub issue #1569), without git."""
 
 from check_lane_budget import MAKEFILE
+from control_patch import replace_once
 from lane_delta import estimate, lanes
 from pass_line import CaseCount, report_pass
 
@@ -35,9 +36,9 @@ def main() -> int:
         "an unchanged branch projects the green total"
 
     # A branch adding a known-cost lane projects green + its measured cost.
-    grown_text = text.replace("\tkernelcheck-profile-qemu\n",
-                              "\tkernelcheck-profile-qemu kernelcheck-planted-qemu\n", 1)
-    assert grown_text != text, "the planted lane joins KERNELCHECK_QEMU_LANES"
+    grown_text = replace_once(text, "\tkernelcheck-profile-qemu\n",
+                              "\tkernelcheck-profile-qemu kernelcheck-planted-qemu\n",
+                              "KERNELCHECK_QEMU_LANES")
     grown_text += NEW_LANE
     head = lanes(grown_text)
     cases.note()
