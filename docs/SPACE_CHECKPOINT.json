@@ -2,11 +2,11 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "db946fa1d8456d43dbf2d7e70b0e6efbe29057cee66a1a4ce3e095bda00ddd76",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 105b3ec8: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). Issue #1575 on top of #1568 (18a7989c5, whose review this reuses): the only production-scope change is a new root Makefile target, riscv32-fixtures-check, reached by no aggregate and no kernel or compiler rule; compiler and kernel sources are unchanged, so both linked kernels are the reviewed #1568 build. Earlier #1568 review: Issue #1568 literal operands at the sibling's type: python3 scripts/space_delta.py 56caf6cba (#1567 head), both production kernels linked and compared. The later min/max fix (gen_operand_pair) leaves every kernel and linux_user object byte-identical to that measured build (hash lists in the session evidence), so the review is reused.",
+  "source_sha256": "e8b33e2df93d1f2f3b01df033151183d2e8b9d41395e9f9c9cc8baa74236c957",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 7f207ac2: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). #1582: lib/type_inf.ml no longer defers a constant refined usize field store to the affine path proof, so only an error path's message changes. make kernelbuild-qemu kernelbuild-rpi5 with this compiler and with origin/main's lib/type_inf.ml: all 91 kernel/build .o/.elf/.img artifacts have identical SHA-256. Prior evidence: the #1481 record on main.",
   "evidence": [
-    "docs/TYPED_LITERAL_OPERAND_SPACE.md"
+    "docs/TASKMUTEX_SELECTED_FATAL_WAIT_SPACE.md"
   ],
-  "assessment": "QEMU text -16 B; data, BSS, usable_ram_start unchanged. RPi5 text unchanged; usb_provision_container +3 B from the recompressed payload. u32 comparisons against literals above i32 range now compare at 32 bits with the same values. Adopted.",
-  "next_trigger": "Remeasure when integer constant lowering changes again or the next kernel feature completes."
+  "assessment": "Reuse: both production kernels are byte-identical to origin/main's compiler output, so text, data, BSS, usable_ram_start and reservations are unchanged from main's recorded measurement. Not remeasured.",
+  "next_trigger": "Remeasure when TaskMutex waiting extends to another selected route, the reserved continuation layout changes, or #638 enables full preemption."
 }
