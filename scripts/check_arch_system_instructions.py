@@ -38,6 +38,11 @@ CHECKOUT = Path(__file__).resolve().parent.parent
 TABLE = Path("lib/instr_spec.ml")
 FRAME = Path("kernel/arch/arm64/kernel/exception_frame.tkb")
 ALLOWED_TREES = ("kernel/arch/", "kernel/platform/")
+# Bare-metal test programs for one architecture (kernel/tests/riscv32_bare/,
+# #1553): built alone for that target, never part of an arch-neutral image,
+# so their instructions are the point of the test. Only a directory named
+# <arch>_bare directly under kernel/tests is exempt.
+BARE_TEST_TREE = re.compile(r"^kernel/tests/[a-z0-9]+_bare/")
 
 # Rows built by read/write1/bare carry an Aarch64 lowering; rv_bare, csrr and
 # csrw build Riscv32-only rows and are not matched (the lookbehind and the
@@ -122,7 +127,7 @@ def check(root: Path) -> int:
     failures: list[str] = []
     for path in files:
         relative = path.relative_to(root).as_posix()
-        if relative.startswith(ALLOWED_TREES):
+        if relative.startswith(ALLOWED_TREES) or BARE_TEST_TREE.match(relative):
             continue
         checked += 1
         failures.extend(violations(relative, path.read_text(encoding="ascii"),

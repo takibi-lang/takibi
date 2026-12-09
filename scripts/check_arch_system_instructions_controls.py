@@ -42,11 +42,16 @@ REFUSED = [
      "EL register name PROBE_SPSR_EL1H"),
     ("kernel/tests/planted.tkb", "fn read_thing_el2() -> usize { return 0; }\n",
      "EL register name read_thing_el2"),
+    # Only <arch>_bare directly under kernel/tests is exempt (#1553).
+    ("kernel/tests/qemu/planted.tkb", "fn f() { wfi(); }\n", "AArch64 system instruction wfi"),
+    ("kernel/tests/qemu/riscv32_bare/planted.tkb", "fn f() { wfi(); }\n",
+     "AArch64 system instruction wfi"),
 ]
 
 ACCEPTED = [
     ("kernel/arch/arm64/kernel/planted.tkb", "fn f() -> usize { isb(); return frame_elr_el1(0); }\n"),
     ("kernel/platform/qemu/planted.tkb", "fn f() { wfi(); }\n"),
+    ("kernel/tests/riscv32_bare/planted.tkb", "fn f() { wfi(); }\n"),
     ("kernel/net/planted.tkb", "// isb(); frame_elr_el1\nfn f() { log(\"spsr_el1 isb\"); }\n"),
     ("kernel/kernel/planted.tkb", "fn frame_ref_from_el0_entry() {}\nfn kernel_process_el1_probe() {}\n"),
     ("kernel/kernel/planted.tkb", "fn f() { counter_read_ordered(); memory_barrier_full(); }\n"),
