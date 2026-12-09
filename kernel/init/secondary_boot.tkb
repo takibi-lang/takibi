@@ -31,7 +31,7 @@ must_use variant SecondaryBootResult {
 // PSCI's INVALID_PARAMETERS, -2, as the register CPU_ON returns it. For
 // CPU_ON it means the target names no CPU this machine has -- QEMU given
 // `-smp 2` answers it for cores 2 and 3 -- so there is nothing to wait for.
-const PSCI_RET_INVALID_PARAMETERS: usize = 0xFFFFFFFFFFFFFFFE;
+let PSCI_RET_INVALID_PARAMETERS: usize = 0 - 2;
 
 // Wait for one secondary to publish its boot state, then say what happened.
 // `status` is what the platform's own PSCI CPU_ON returned: a core that comes

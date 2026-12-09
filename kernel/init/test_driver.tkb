@@ -1271,7 +1271,7 @@ fn httpd_image_mapping_check(mount: Ext2Mount, httpd: Ext2ExecImage,
 }
 
 private fn kernel_record_existence_probe() -> bool {
-    let invalid: usize = 0xFFFFFFFFFFFFFFFF;
+    let invalid: usize = ~(0 as usize);
     let images: usize = process_image_record_live_count();
     let contexts: usize = unified_fd_context_live_count();
     let pages: usize = page_allocator_live_count();

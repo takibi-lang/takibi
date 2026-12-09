@@ -552,7 +552,7 @@ fn cpu_start_finish(start: sink CpuStart[&kernel_world_stop], status: usize)
     let was_present: bool = start.was_present;
     let irq_flags: usize = start.irq_flags;
     cpu_start_end(start);
-    if (status == 0xFFFFFFFFFFFFFFFE && was_present == false) {
+    if (status == ~(1 as usize) && was_present == false) {
         let mask: usize = atomic_word_load(&kernel_world_stop.participants);
         atomic_word_store(&kernel_world_stop.participants, mask & ~(1 << core));
     }

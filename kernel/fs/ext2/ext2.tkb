@@ -3928,7 +3928,7 @@ private fn ext2_directory_add_logged(guard: borrow Ext2MutationGuard[&ext2_mutat
             if (ext2_directory_mutable(directory) == false) {
                 return Ext2DirectoryAddResult::Invalid;
             }
-            let needed: usize = (8 + name.len + 3) & 0xFFFFFFFFFFFFFFFC;
+            let needed: usize = (8 + name.len + 3) & ~(0x3 as usize);
             let blocks: usize = ext2_directory_block_count(directory);
             for index: usize in 0..<EXT2_MAX_SINGLE_FILE_BLOCKS {
                 if (index >= blocks) { break; }
@@ -3955,7 +3955,7 @@ private fn ext2_directory_add_logged(guard: borrow Ext2MutationGuard[&ext2_mutat
                             4) as usize;
                     let name_length: usize = ext2_byte(slot, entry, 6) as usize;
                     let mut actual: usize =
-                        (8 + name_length + 3) & 0xFFFFFFFFFFFFFFFC;
+                        (8 + name_length + 3) & ~(0x3 as usize);
                     if (record_length < 8 ||
                         record_length > KERNEL_BLOCK_SIZE - entry_start ||
                         name_length > record_length - 8 ||

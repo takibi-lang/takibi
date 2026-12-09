@@ -280,10 +280,10 @@ private fn ext2_inode_ofd_get_with(
 private fn ext2_inode_reference_add(lifetime: borrow &mut Ext2InodeLifetime,
         kind: Ext2InodeReferenceKind) -> bool {
     if (kind == Ext2InodeReferenceKind::Ofd) {
-        if (lifetime.ofds == 0xFFFFFFFFFFFFFFFF) { return false; }
+        if (lifetime.ofds == ~(0 as usize)) { return false; }
         lifetime.ofds = lifetime.ofds + 1;
     } else {
-        if (lifetime.operations == 0xFFFFFFFFFFFFFFFF) { return false; }
+        if (lifetime.operations == ~(0 as usize)) { return false; }
         lifetime.operations = lifetime.operations + 1;
     }
     return true;
@@ -546,7 +546,7 @@ private fn ext2_inode_operation_register(
         region_held_view_drop(held_record);
         return Ext2InodeOperationResult::Stale;
     }
-    if (operations == 0xFFFFFFFFFFFFFFFF) {
+    if (operations == ~(0 as usize)) {
         region_held_view_drop(held_record);
         return Ext2InodeOperationResult::Exhausted;
     }

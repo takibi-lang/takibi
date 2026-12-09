@@ -101,7 +101,7 @@ private fn page_ddb_kernel_address_readable_with(pool: borrow &mut BootPagePool,
     // kernel-specific type, so keep its unsafe escape inside this function;
     // the pointer and every metadata read stay inside the stopped span.
     if (count == 0 || address < kernel_image_start ||
-            address > 0xFFFFFFFFFFFFFFFF - count) {
+            address > ~(0 as usize) - count) {
         return false;
     }
     let end: usize = address + count;
@@ -598,8 +598,8 @@ private fn page_region_aligned_start(region: PhysicalMemoryRegion) -> usize {
     if (start < usable_ram_start) { start = usable_ram_start; }
     if (start % PAGE_SIZE != 0) {
         let padding: usize = PAGE_SIZE - start % PAGE_SIZE;
-        if (start > 0xFFFFFFFFFFFFFFFF - padding) {
-            return 0xFFFFFFFFFFFFFFFF;
+        if (start > ~(0 as usize) - padding) {
+            return ~(0 as usize);
         }
         start = start + padding;
     }
@@ -1091,7 +1091,7 @@ private fn page_alloc_contiguous_locked(frames: borrow PageFrameStore[fbc, fbo, 
         let mut skew: usize = 0;
         if (alignment != 0) { skew = start % alignment; }
         if (skew != 0) {
-            if (start > 0xFFFFFFFFFFFFFFFF - (alignment - skew)) {
+            if (start > ~(0 as usize) - (alignment - skew)) {
                 scanning = false;
             } else {
                 physical = start + (alignment - skew);
@@ -1105,7 +1105,7 @@ private fn page_alloc_contiguous_locked(frames: borrow PageFrameStore[fbc, fbo, 
                     return PageRunAllocResult::Allocated(run);
                 }
             }
-            if (physical > 0xFFFFFFFFFFFFFFFF - alignment) {
+            if (physical > ~(0 as usize) - alignment) {
                 scanning = false;
             } else {
                 physical = physical + alignment;
@@ -1623,7 +1623,7 @@ private fn page_allocator_plan_metadata(boot: borrow region(PageMeta)[mb, mn],
                 let end: usize = page_region_aligned_end(region);
                 if (start < end) {
                     let pages: usize = (end - start) / PAGE_SIZE;
-                    if (total_pages > 0xFFFFFFFFFFFFFFFF - pages) {
+                    if (total_pages > ~(0 as usize) - pages) {
                         return page_metadata_plan_invalid();
                     }
                     total_pages = total_pages + pages;
@@ -1635,7 +1635,7 @@ private fn page_allocator_plan_metadata(boot: borrow region(PageMeta)[mb, mn],
     // The free list's u32 links name every page and the end-of-list value,
     // which is the page count itself (#771).
     if (total_pages == 0 || total_pages > 0xFFFFFFFF ||
-        total_pages > 0xFFFFFFFFFFFFFFFF / sizeof(PageMeta)) {
+        total_pages > ~(0 as usize) / sizeof(PageMeta)) {
         return page_metadata_plan_invalid();
     }
 
@@ -1646,35 +1646,35 @@ private fn page_allocator_plan_metadata(boot: borrow region(PageMeta)[mb, mn],
     static_assert(sizeof(PageMeta) <= 24,
                   "PageMeta grew past 24 bytes per managed page");
     let metadata_bytes: usize = total_pages * sizeof(PageMeta);
-    if (region_count > 0xFFFFFFFFFFFFFFFF / sizeof(PageExtent)) {
+    if (region_count > ~(0 as usize) / sizeof(PageExtent)) {
         return page_metadata_plan_invalid();
     }
     let extent_bytes: usize = region_count * sizeof(PageExtent);
-    if (metadata_bytes > 0xFFFFFFFFFFFFFFFF - extent_bytes) {
+    if (metadata_bytes > ~(0 as usize) - extent_bytes) {
         return page_metadata_plan_invalid();
     }
     // The per-page places (#746): a slot per extent and a tag byte per page,
     // after the metadata and extent tables, whose sizes keep the slots
     // 8-byte aligned.
-    if (region_count > 0xFFFFFFFFFFFFFFFF / PAGE_EXTENT_SLOT_BYTES) {
+    if (region_count > ~(0 as usize) / PAGE_EXTENT_SLOT_BYTES) {
         return page_metadata_plan_invalid();
     }
     let slot_bytes: usize = region_count * PAGE_EXTENT_SLOT_BYTES;
     let tag_bytes: usize = total_pages;
-    if (metadata_bytes + extent_bytes > 0xFFFFFFFFFFFFFFFF - slot_bytes ||
-        metadata_bytes + extent_bytes + slot_bytes > 0xFFFFFFFFFFFFFFFF - tag_bytes) {
+    if (metadata_bytes + extent_bytes > ~(0 as usize) - slot_bytes ||
+        metadata_bytes + extent_bytes + slot_bytes > ~(0 as usize) - tag_bytes) {
         return page_metadata_plan_invalid();
     }
     let metadata_payload_bytes: usize =
         metadata_bytes + extent_bytes + slot_bytes + tag_bytes;
     if (metadata_payload_bytes >
-        0xFFFFFFFFFFFFFFFF - (PAGE_SIZE - 1)) {
+        ~(0 as usize) - (PAGE_SIZE - 1)) {
         return page_metadata_plan_invalid();
     }
     let metadata_pages: usize =
         (metadata_payload_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
     if (metadata_pages == 0 ||
-        metadata_pages > 0xFFFFFFFFFFFFFFFF / PAGE_SIZE) {
+        metadata_pages > ~(0 as usize) / PAGE_SIZE) {
         return page_metadata_plan_invalid();
     }
     let metadata_span: usize = metadata_pages * PAGE_SIZE;
@@ -1967,7 +1967,7 @@ private fn page_discontiguous_extent_probe_locked(pool: borrow &mut BootPagePool
             return PageDiscontiguousProbeResult::Invalid;
         }
         let pages: usize = (extent.end - extent.start) / PAGE_SIZE;
-        if (pages == 0 || next_index > 0xFFFFFFFFFFFFFFFF - pages) {
+        if (pages == 0 || next_index > ~(0 as usize) - pages) {
             return PageDiscontiguousProbeResult::Invalid;
         }
         let first_index: usize = extent.first_index;

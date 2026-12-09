@@ -130,7 +130,7 @@ fn qemu_virtio_apply_boot_dtb(phase: borrow BootPhase[boot], dtb: usize)
                         block_found = true;
                     }
                 }
-                if (index == 0xFFFFFFFFFFFFFFFF) {
+                if (index == ~(0 as usize)) {
                     return QemuVirtioDtbResult::Invalid;
                 }
                 index = index + 1;
@@ -151,7 +151,7 @@ fn qemu_boot_devices_apply_dtb(phase: borrow BootPhase[boot]) -> QemuBootDevices
         }
         FdtDeviceRegionResult::Found(region) => {
             if (region.size < 0x48 ||
-                region.base > 0xFFFFFFFFFFFFFFFF - 0x44) {
+                region.base > ~(0 as usize) - 0x44) {
                 return QemuBootDevicesResult::Invalid;
             }
             match fdt_find_compatible_gic_interrupt(dtb, bs"arm,pl011") {

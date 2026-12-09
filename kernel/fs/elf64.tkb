@@ -150,7 +150,7 @@ private fn distro_elf_load_accept(item: KernelElf64ProgramHeader,
     let alignment: usize = item.alignment as usize;
     if (file_size > memory_size || offset > length ||
         file_size > length - offset ||
-        memory_size > 0xFFFFFFFFFFFFFFFF - virtual_address) {
+        memory_size > ~(0 as usize) - virtual_address) {
         return DistroElfLoadAccept::Refused;
     }
     // ELF permits 0/1 (no requirement); otherwise the file and virtual

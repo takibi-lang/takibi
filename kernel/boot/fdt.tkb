@@ -211,7 +211,7 @@ private fn fdt_range_valid(total: usize, offset: usize, length: usize)
 private fn fdt_read_u8(base: usize, total: usize, offset: usize) -> usize
         !{unsafe} {
     if (fdt_range_valid(total, offset, 1) == false ||
-        base > 0xFFFFFFFFFFFFFFFF - offset) { return 0; }
+        base > ~(0 as usize) - offset) { return 0; }
     let p: *u8 = unsafe { (base + offset) as *u8 };
     return *p as usize;
 }
@@ -252,8 +252,8 @@ private fn fdt_scan_reservations(base: usize, total: usize, wanted: usize)
             };
             return FdtReservationScanResult::Found(scan);
         }
-        if (size == 0 || address > 0xFFFFFFFFFFFFFFFF - size ||
-            count == 0xFFFFFFFFFFFFFFFF) {
+        if (size == 0 || address > ~(0 as usize) - size ||
+            count == ~(0 as usize)) {
             return FdtReservationScanResult::Invalid;
         }
         if (count == wanted) {
@@ -268,8 +268,8 @@ private fn fdt_scan_reservations(base: usize, total: usize, wanted: usize)
 }
 
 private fn fdt_align4(value: usize) -> usize {
-    if (value > 0xFFFFFFFFFFFFFFFC) { return 0; }
-    return (value + 3) & 0xFFFFFFFFFFFFFFFC;
+    if (value > ~(3 as usize)) { return 0; }
+    return (value + 3) & ~(0x3 as usize);
 }
 
 private fn fdt_string_is(base: usize, total: usize, offset: usize,
@@ -460,9 +460,9 @@ private fn fdt_scan_memory(base: usize, wanted: usize)
                             candidate_offset + relative + address_cells * 4,
                             size_cells);
                         if (region_size != 0) {
-                            if (region_base > 0xFFFFFFFFFFFFFFFF - region_size ||
-                                total_size > 0xFFFFFFFFFFFFFFFF - region_size ||
-                                region_count == 0xFFFFFFFFFFFFFFFF) {
+                            if (region_base > ~(0 as usize) - region_size ||
+                                total_size > ~(0 as usize) - region_size ||
+                                region_count == ~(0 as usize)) {
                                 return FdtScanResult::Invalid;
                             }
                             if (region_count == 0) { first_base = region_base; }
@@ -636,8 +636,8 @@ private fn fdt_scan_tree_reservations(base: usize, wanted: usize)
                             candidate_offset + relative + address_cells * 4,
                             size_cells);
                         if (size == 0 ||
-                            address > 0xFFFFFFFFFFFFFFFF - size ||
-                            count == 0xFFFFFFFFFFFFFFFF) {
+                            address > ~(0 as usize) - size ||
+                            count == ~(0 as usize)) {
                             return FdtReservationScanResult::Invalid;
                         }
                         if (count == wanted) {
@@ -905,7 +905,7 @@ private fn fdt_find_compatible_reg_bounded(
                     let device_size: usize = fdt_cells_value(
                         base, total, nested_reg_offset + 8, 2);
                     if (device_size == 0 || device_base >
-                            0xFFFFFFFFFFFFFFFF - device_size) {
+                            ~(0 as usize) - device_size) {
                         return FdtDeviceRegionResult::Invalid;
                     }
 
@@ -926,9 +926,9 @@ private fn fdt_find_compatible_reg_bounded(
                             base, total,
                             rp1_ranges_offset + rp1_relative + 20, 2);
                         if (range_size == 0 || child_base >
-                                0xFFFFFFFFFFFFFFFF - range_size ||
+                                ~(0 as usize) - range_size ||
                             parent_base >
-                                0xFFFFFFFFFFFFFFFF - range_size) {
+                                ~(0 as usize) - range_size) {
                             return FdtDeviceRegionResult::Invalid;
                         }
                         if (pci_space == 0x02000000 &&
@@ -963,9 +963,9 @@ private fn fdt_find_compatible_reg_bounded(
                             base, total,
                             pcie_ranges_offset + pcie_relative + 20, 2);
                         if (range_size == 0 || child_base >
-                                0xFFFFFFFFFFFFFFFF - range_size ||
+                                ~(0 as usize) - range_size ||
                             parent_base >
-                                0xFFFFFFFFFFFFFFFF - range_size) {
+                                ~(0 as usize) - range_size) {
                             return FdtDeviceRegionResult::Invalid;
                         }
                         if (pci_space == 0x02000000 &&
@@ -1033,7 +1033,7 @@ private fn fdt_find_compatible_reg_bounded(
                         candidate_reg_offset + address_cells * 4,
                         size_cells);
                     if (child_size == 0 ||
-                        child_base > 0xFFFFFFFFFFFFFFFF - child_size) {
+                        child_base > ~(0 as usize) - child_size) {
                         return FdtDeviceRegionResult::Invalid;
                     }
                     if (depth == 2) {
@@ -1093,8 +1093,8 @@ private fn fdt_find_compatible_reg_bounded(
                             bus_size_cells);
                         if (range_size == 0 ||
                             child_bus_base >
-                                0xFFFFFFFFFFFFFFFF - range_size ||
-                            parent_base > 0xFFFFFFFFFFFFFFFF - range_size) {
+                                ~(0 as usize) - range_size ||
+                            parent_base > ~(0 as usize) - range_size) {
                             return FdtDeviceRegionResult::Invalid;
                         }
                         if (child_base >= child_bus_base &&
@@ -1320,7 +1320,7 @@ fn fdt_find_compatible_mip_regions(
             let target_size: usize = fdt_cells_value(
                 first.dtb, total, first.reg_offset + 24, 2);
             if (target_size == 0 ||
-                target_base > 0xFFFFFFFFFFFFFFFF - target_size) {
+                target_base > ~(0 as usize) - target_size) {
                 return FdtMipRegionsResult::Invalid;
             }
             let mut controller: FdtDeviceRegion = first;
@@ -1362,7 +1362,7 @@ fn fdt_find_pcie_address_map(
                 pcie.dtb, total, pcie.device_ranges_offset + 20, 2);
             if (outbound_space != 0x02000000 || outbound_child != 0 ||
                 outbound_range_size == 0 || outbound_cpu_base >
-                    0xFFFFFFFFFFFFFFFF - outbound_range_size) {
+                    ~(0 as usize) - outbound_range_size) {
                 return FdtPcieAddressMapResult::Invalid;
             }
 
@@ -1383,8 +1383,8 @@ fn fdt_find_pcie_address_map(
                     pcie.dtb, total,
                     pcie.device_dma_ranges_offset + relative + 20, 2);
                 if (range_size == 0 ||
-                    pci_base > 0xFFFFFFFFFFFFFFFF - range_size ||
-                    cpu_base > 0xFFFFFFFFFFFFFFFF - range_size) {
+                    pci_base > ~(0 as usize) - range_size ||
+                    cpu_base > ~(0 as usize) - range_size) {
                     return FdtPcieAddressMapResult::Invalid;
                 }
                 if (pci_space == 0x43000000 && pci_base >= cpu_base) {
@@ -1435,16 +1435,16 @@ fn fdt_find_compatible_rp1_gpio_regions(base: usize, compatible: []const u8)
                 first.dtb, total, first.reg_offset + 40, 2);
             if (first.size == 0 || rio_size == 0 || pads_size == 0 ||
                 rio_child < first_child || pads_child < first_child ||
-                first.base > 0xFFFFFFFFFFFFFFFF -
+                first.base > ~(0 as usize) -
                     (rio_child - first_child) ||
-                first.base > 0xFFFFFFFFFFFFFFFF -
+                first.base > ~(0 as usize) -
                     (pads_child - first_child)) {
                 return FdtRp1GpioRegionsResult::Invalid;
             }
             let rio_base: usize = first.base + (rio_child - first_child);
             let pads_base: usize = first.base + (pads_child - first_child);
-            if (rio_base > 0xFFFFFFFFFFFFFFFF - rio_size ||
-                pads_base > 0xFFFFFFFFFFFFFFFF - pads_size) {
+            if (rio_base > ~(0 as usize) - rio_size ||
+                pads_base > ~(0 as usize) - pads_size) {
                 return FdtRp1GpioRegionsResult::Invalid;
             }
             let mut ctrl: FdtDeviceRegion = first;
@@ -1519,7 +1519,7 @@ fn fdt_find_compatible_gicv2_regions(base: usize, compatible: []const u8)
                 cpu_size = fdt_cells_value(
                     first.dtb, total, first.reg_offset + 12, 1);
                 if (first.base < distributor_child ||
-                    cpu_child > 0xFFFFFFFFFFFFFFFF -
+                    cpu_child > ~(0 as usize) -
                         (first.base - distributor_child)) {
                     return FdtGicV2RegionsResult::Invalid;
                 }
@@ -1531,8 +1531,8 @@ fn fdt_find_compatible_gicv2_regions(base: usize, compatible: []const u8)
             }
             if (distributor_size == 0 || cpu_size == 0 ||
                 distributor_base >
-                    0xFFFFFFFFFFFFFFFF - distributor_size ||
-                cpu_base > 0xFFFFFFFFFFFFFFFF - cpu_size ||
+                    ~(0 as usize) - distributor_size ||
+                cpu_base > ~(0 as usize) - cpu_size ||
                 first.base != distributor_base ||
                 first.size != distributor_size) {
                 return FdtGicV2RegionsResult::Invalid;
@@ -2021,13 +2021,13 @@ private fn fdt_memory_any_reservation_at(map: FdtMemoryMap, index: usize)
 fn fdt_memory_region_at(map: FdtMemoryMap, wanted: usize)
         -> FdtMemoryRegionResult !{unsafe} {
     if (map.reservation_count >
-        0xFFFFFFFFFFFFFFFF - map.tree_reservation_count) {
+        ~(0 as usize) - map.tree_reservation_count) {
         return FdtMemoryRegionResult::Invalid;
     }
     let reservation_count: usize =
         map.reservation_count + map.tree_reservation_count;
     if (map.raw_region_count >
-        0x7FFFFFFFFFFFFFFF - reservation_count) {
+        (~(0 as usize) >> 1) - reservation_count) {
         return FdtMemoryRegionResult::Invalid;
     }
     let boundary_limit: usize =
@@ -2165,7 +2165,7 @@ fn fdt_memory_region_at(map: FdtMemoryMap, wanted: usize)
 
 fn fdt_memory_region_count(map: FdtMemoryMap) -> usize !{unsafe} {
     let mut count: usize = 0;
-    while (count != 0xFFFFFFFFFFFFFFFF) {
+    while (count != ~(0 as usize)) {
         let result: FdtMemoryRegionResult = fdt_memory_region_at(map, count);
         match result {
             FdtMemoryRegionResult::Invalid => { return 0; }
@@ -2181,7 +2181,7 @@ fn fdt_memory_region_count(map: FdtMemoryMap) -> usize !{unsafe} {
 
 fn fdt_memory_reservation_count(map: FdtMemoryMap) -> usize {
     if (map.reservation_count >
-        0xFFFFFFFFFFFFFFFF - map.tree_reservation_count) { return 0; }
+        ~(0 as usize) - map.tree_reservation_count) { return 0; }
     return map.reservation_count + map.tree_reservation_count;
 }
 
@@ -2193,8 +2193,8 @@ fn fdt_blob_overlaps(map: FdtMemoryMap, base: usize, size: usize)
         -> bool !{unsafe} {
     let blob_size: usize = fdt_blob_size(map);
     if (size == 0 || blob_size == 0 ||
-        base > 0xFFFFFFFFFFFFFFFF - size ||
-        map.dtb > 0xFFFFFFFFFFFFFFFF - blob_size) {
+        base > ~(0 as usize) - size ||
+        map.dtb > ~(0 as usize) - blob_size) {
         return false;
     }
     return base < map.dtb + blob_size && map.dtb < base + size;
@@ -2203,13 +2203,13 @@ fn fdt_blob_overlaps(map: FdtMemoryMap, base: usize, size: usize)
 fn fdt_memory_total_size(map: FdtMemoryMap) -> usize !{unsafe} {
     let mut index: usize = 0;
     let mut total: usize = 0;
-    while (index != 0xFFFFFFFFFFFFFFFF) {
+    while (index != ~(0 as usize)) {
         let result: FdtMemoryRegionResult = fdt_memory_region_at(map, index);
         match result {
             FdtMemoryRegionResult::Invalid => { return 0; }
             FdtMemoryRegionResult::OutOfRange => { return total; }
             FdtMemoryRegionResult::Found(region) => {
-                if (total > 0xFFFFFFFFFFFFFFFF - region.size) { return 0; }
+                if (total > ~(0 as usize) - region.size) { return 0; }
                 total = total + region.size;
                 index = index + 1;
             }

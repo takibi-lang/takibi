@@ -41,7 +41,7 @@ const PROCFS_ROOT_AFTER_TAKIBI: usize = 0x100000000;
 const PROCFS_PID_INODE_BASE: usize = 0xF1000000;
 
 fn procfs_inode(pid: usize, suffix: usize) -> usize {
-    if (pid > (0xFFFFFFFFFFFFFFFF - PROCFS_PID_INODE_BASE - suffix) / 4) {
+    if (pid > (~(0 as usize) - PROCFS_PID_INODE_BASE - suffix) / 4) {
         return 0;
     }
     return PROCFS_PID_INODE_BASE + pid * 4 + suffix;
@@ -56,7 +56,7 @@ private fn procfs_parse_pid(component: borrow []const u8) -> ProcfsPidResult {
             return ProcfsPidResult::Invalid;
         }
         let digit: usize = (byte - 0x30) as usize;
-        if (pid > (0xFFFFFFFFFFFFFFFF - digit) / 10) {
+        if (pid > (~(0 as usize) - digit) / 10) {
             return ProcfsPidResult::Invalid;
         }
         pid = pid * 10 + digit;

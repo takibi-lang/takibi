@@ -72,7 +72,7 @@ must_use variant FreelistPopResult {
 
 // GitHub issue #1241: the generation budget. 0 means "none left", which also
 // makes a core that was never initialized refuse rather than issue 0.
-const FREELIST_LAST_GENERATION: usize = 0xFFFFFFFFFFFFFFFF;
+let FREELIST_LAST_GENERATION: usize = 0 - 1;
 
 // The counter value after issuing `generation`. Shared with kernel/mm/page.tkb,
 // whose runtime list and run counters obey the same budget.

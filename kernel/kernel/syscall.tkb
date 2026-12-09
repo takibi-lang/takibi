@@ -117,29 +117,34 @@ const AARCH64_NR_FCNTL: usize = 25;
 // pipe2(fds, 0).
 const AARCH64_NR_PIPE2: usize = 59;
 const LINUX_O_CLOEXEC: usize = 0x80000;
-const LINUX_EPIPE: usize = 0xFFFFFFFFFFFFFFE0;
+// Negated errnos are immutable globals `0 - errno`, not `const` literals, so
+// they mean the same at either pointer width (GitHub issue #1559): a `const`
+// takes only a literal. Write a negated value inside an expression as
+// `~((n - 1) as usize)`: an inline `x > (0 - n)` compiled as 0xFFFFFFFF - n + 1
+// zero-extended on the 64-bit build while #1559 was under way.
+let LINUX_EPIPE: usize = 0 - 32;
 // GitHub issue #1116: read on a listening or never-connected TCP socket.
-const LINUX_ENOTCONN: usize = 0xFFFFFFFFFFFFFF95;
+let LINUX_ENOTCONN: usize = 0 - 107;
 // GitHub issue #1121: read or write on a connection the peer reset.
-const LINUX_ECONNRESET: usize = 0xFFFFFFFFFFFFFF98;
+let LINUX_ECONNRESET: usize = 0 - 104;
 const LINUX_SIGPIPE: usize = 13;
 // GitHub issue #1113: send/sendto's flag for EPIPE without SIGPIPE.
 const LINUX_MSG_NOSIGNAL: usize = 0x4000;
 // lseek: BusyBox head gives back the input it read past its last line with
 // lseek(0, -n, SEEK_CUR), which on a pipe is ESPIPE (GitHub issue #1042).
 const AARCH64_NR_LSEEK: usize = 62;
-const LINUX_ESPIPE: usize = 0xFFFFFFFFFFFFFFE3;
+let LINUX_ESPIPE: usize = 0 - 29;
 const AARCH64_NR_TAKIBI_UART_RX_WAIT: usize = 451;
 const AARCH64_NR_TAKIBI_PARENT_PROGRESS: usize = 452;
 const AARCH64_NR_TAKIBI_WORKLOAD_PROGRESS: usize = 453;
-const LINUX_EBADF: usize = 0xFFFFFFFFFFFFFFF7;
-const LINUX_EFAULT: usize = 0xFFFFFFFFFFFFFFF2;
-const LINUX_ERANGE: usize = 0xFFFFFFFFFFFFFFDE;
-const LINUX_ENOSYS: usize = 0xFFFFFFFFFFFFFFDA;
-const LINUX_ENOTTY: usize = 0xFFFFFFFFFFFFFFE7;
-const LINUX_EAGAIN: usize = 0xFFFFFFFFFFFFFFF5;
-const LINUX_EACCES: usize = 0xFFFFFFFFFFFFFFF3;
-const LINUX_ECHILD: usize = 0xFFFFFFFFFFFFFFF6;
+let LINUX_EBADF: usize = 0 - 9;
+let LINUX_EFAULT: usize = 0 - 14;
+let LINUX_ERANGE: usize = 0 - 34;
+let LINUX_ENOSYS: usize = 0 - 38;
+let LINUX_ENOTTY: usize = 0 - 25;
+let LINUX_EAGAIN: usize = 0 - 11;
+let LINUX_EACCES: usize = 0 - 13;
+let LINUX_ECHILD: usize = 0 - 10;
 const LINUX_SIGCHLD: usize = 17;
 const LINUX_SIGKILL: usize = 9;
 const LINUX_SIGSTOP: usize = 19;
@@ -160,23 +165,23 @@ fn kill_signal_accepted(signum: usize) -> bool {
 // that mapping alone and changed only what "full" means: the pool has no
 // capacity constant, so what is reported is the derived system-wide bound
 // (Linux's files_stat.max_files) or the page allocator being empty.
-const LINUX_EMFILE: usize = 0xFFFFFFFFFFFFFFE8;
-const LINUX_ENFILE: usize = 0xFFFFFFFFFFFFFFE9;
+let LINUX_EMFILE: usize = 0 - 24;
+let LINUX_ENFILE: usize = 0 - 23;
 // GitHub issue #393: installing a descriptor can need a descriptor block,
 // and the page allocator being empty is neither a bad argument nor a
 // limit. Linux's own expand_files() returns ENOMEM for it.
-const LINUX_ENOMEM: usize = 0xFFFFFFFFFFFFFFF4;
-const LINUX_ESRCH: usize = 0xFFFFFFFFFFFFFFFD;
+let LINUX_ENOMEM: usize = 0 - 12;
+let LINUX_ESRCH: usize = 0 - 3;
 // execve(2) reached a regular file that carries neither an ELF header nor a
 // usable `#!` interpreter line. Real Linux reports this so a shell can decide
 // what to do with a file it asked the kernel to execute and the kernel
 // declined; guessing an executable format on its behalf is what this errno
 // exists to avoid.
-const LINUX_E2BIG: usize = 0xFFFFFFFFFFFFFFF9;
-const LINUX_ELOOP: usize = 0xFFFFFFFFFFFFFFD8;
-const LINUX_ENOEXEC: usize = 0xFFFFFFFFFFFFFFF8;
+let LINUX_E2BIG: usize = 0 - 7;
+let LINUX_ELOOP: usize = 0 - 40;
+let LINUX_ENOEXEC: usize = 0 - 8;
 // Linux's answer for an ELF interpreter that exists but cannot be used.
-const LINUX_ELIBBAD: usize = 0xFFFFFFFFFFFFFFB0;
+let LINUX_ELIBBAD: usize = 0 - 80;
 const LINUX_O_CREAT: usize = 0x40;
 const LINUX_O_EXCL: usize = 0x80;
 const LINUX_O_TRUNC: usize = 0x200;
@@ -187,15 +192,15 @@ const AARCH64_NR_FTRUNCATE: usize = 46;
 const LINUX_O_MUTATING: usize = 0x240;
 // LINUX_ENOENT, EINVAL, ENOSPC, EIO, EROFS, EEXIST, ENOTDIR, ENOTEMPTY,
 // EISDIR and EPERM: kernel/fs/ext2/ext2_syscall.tkb (GitHub issue #1035).
-const LINUX_EBUSY: usize = 0xFFFFFFFFFFFFFFF0;
-const LINUX_ENODEV: usize = 0xFFFFFFFFFFFFFFED;
+let LINUX_EBUSY: usize = 0 - 16;
+let LINUX_ENODEV: usize = 0 - 19;
 const LINUX_AT_REMOVEDIR: usize = 0x200;
 // RLIMIT_NOFILE, and Linux's RLIM64_INFINITY.
 const LINUX_RLIMIT_NOFILE: usize = 7;
 // Linux's RLIM_NLIMITS (include/uapi/asm-generic/resource.h): the number of
 // resources that exist, and therefore the first invalid one.
 const LINUX_RLIM_NLIMITS: usize = 16;
-const LINUX_RLIM64_INFINITY: usize = 0xFFFFFFFFFFFFFFFF;
+let LINUX_RLIM64_INFINITY: usize = 0 - 1;
 const LINUX_SYSLOG_ACTION_READ_ALL: usize = 3;
 const LINUX_SYSLOG_ACTION_SIZE_BUFFER: usize = 10;
 
@@ -207,7 +212,7 @@ const LINUX_SYSLOG_ACTION_SIZE_BUFFER: usize = 10;
 // current directory" has to be recognised for what it is, which is also
 // what Linux does -- any OTHER value really is a descriptor, and an
 // unopened one really is EBADF.
-const LINUX_AT_FDCWD: usize = 0xFFFFFFFFFFFFFF9C;
+let LINUX_AT_FDCWD: usize = 0 - 100;
 const LINUX_AT_EACCESS: usize = 0x200;
 const LINUX_F_DUPFD: usize = 0;
 const LINUX_F_GETFD: usize = 1;
@@ -1242,7 +1247,7 @@ private fn syscall_procfs_fixed_dirent(current_authority: borrow ProcessCurrent[
                                        inode: usize, kind: u8,
                                        next_offset: usize)
         -> ProcfsDirentWrite !{unsafe} {
-    let record_length: usize = (19 + name.len + 1 + 7) & 0xFFFFFFFFFFFFFFF8;
+    let record_length: usize = (19 + name.len + 1 + 7) & ~(0x7 as usize);
     if (record_length > capacity) { return ProcfsDirentWrite::TooSmall; }
     let mut record = user_write_u64(current_authority, range, 0, inode as u64);
     record = user_write_join(record, user_write_u64(current_authority, range, 8, next_offset as u64));
@@ -1440,9 +1445,9 @@ fn syscall_madvise(current_authority: borrow ProcessCurrent[current_process, Pro
         return SyscallAction::Resume(LINUX_EINVAL);
     }
     if (length == 0) { return SyscallAction::Resume(0); }
-    if (length > 0xFFFFFFFFFFFFF000) { return SyscallAction::Resume(LINUX_EINVAL); }
-    let rounded: usize = (length + PAGE_SIZE - 1) & 0xFFFFFFFFFFFFF000;
-    if (address > 0xFFFFFFFFFFFFFFFF - rounded) {
+    if (length > ~(0xFFF as usize)) { return SyscallAction::Resume(LINUX_EINVAL); }
+    let rounded: usize = (length + PAGE_SIZE - 1) & ~(0xFFF as usize);
+    if (address > ~(0 as usize) - rounded) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }
     let (span_ok, first, last) = user_range_l3_span(address, rounded);
@@ -1606,7 +1611,7 @@ private fn syscall_statfs_with(slot: borrow SyscallSlot[0],
 // sets here, that is what Linux's root-compatible capability rules give.
 // An id argument is the low 32 bits; 0xFFFFFFFF (-1) leaves an id alone.
 // asm-generic/errno.h: EAFNOSUPPORT 97.
-const LINUX_EAFNOSUPPORT: usize = 0xFFFFFFFFFFFFFF9F;
+let LINUX_EAFNOSUPPORT: usize = 0 - 97;
 const AARCH64_NR_SETREGID: usize = 143;
 const AARCH64_NR_SETGID: usize = 144;
 const AARCH64_NR_SETREUID: usize = 145;
@@ -3267,7 +3272,7 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
 must_use variant SyscallSeekOffset { Invalid; Position(usize); }
 
 private inline fn syscall_seek_offset(base: usize, offset: usize) -> SyscallSeekOffset {
-    let limit: usize = 0x7FFFFFFFFFFFFFFF;
+    let limit: usize = (~(0 as usize) >> 1);
     let mut position: usize = 0;
     if (offset > limit) {
         // A negative offset, as two's complement: its magnitude.
@@ -6782,7 +6787,7 @@ fn syscall_fd_is_socket(fd: usize) -> bool {
 // followed by the empty terminator record. There is no vDSO, so the return
 // path is the caller's SA_RESTORER trampoline (musl always supplies one);
 // installing a handler without one is refused.
-const LINUX_EINTR: usize = 0xFFFFFFFFFFFFFFFC;
+let LINUX_EINTR: usize = 0 - 4;
 const LINUX_SIGSEGV: usize = 11;
 // siginfo si_code of a signal the kernel raised itself (GitHub issue #895).
 const LINUX_SI_KERNEL: u32 = 0x80;
@@ -6827,7 +6832,7 @@ const ITIMERVAL_BYTES: usize = 32;
 const MICROS_PER_SECOND: usize = 1000000;
 // A time too large to count in ticks is never reached; a saturated due
 // time stands for it.
-const ITIMER_NEVER: usize = 0xFFFFFFFFFFFFFFFF;
+let ITIMER_NEVER: usize = 0 - 1;
 
 // One struct timeval of a user itimerval as microseconds, saturated; false
 // when it is not a valid timeval (negative, or tv_usec past a second), as
@@ -6839,7 +6844,7 @@ fn itimer_timeval_us(range: borrow UserReadRange[process], offset: usize)
     if (seconds_ok == false || micros_ok == false) { return (false, 0); }
     let seconds: usize = seconds_raw as usize;
     let micros: usize = micros_raw as usize;
-    if (seconds >= 0x8000000000000000 || micros >= MICROS_PER_SECOND) {
+    if (seconds >= ~(~(0 as usize) >> 1) || micros >= MICROS_PER_SECOND) {
         return (false, 0);
     }
     let mut whole: usize = ITIMER_NEVER;
@@ -10127,7 +10132,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 ProtocolTraceOpenResult::Opened => { return syscall_finish_current(frame, SyscallAction::Resume(1), current_authority); }
                 ProtocolTraceOpenResult::ReservationPending => { return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority); }
                 ProtocolTraceOpenResult::Busy => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBUSY), current_authority); }
-                ProtocolTraceOpenResult::Invalid => { return syscall_finish_current(frame, SyscallAction::Resume(0xFFFFFFFFFFFFFFFF), current_authority); }
+                ProtocolTraceOpenResult::Invalid => { return syscall_finish_current(frame, SyscallAction::Resume(~(0 as usize)), current_authority); }
             }
         }
         if (x0 == 17) {
@@ -10758,7 +10763,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // was exact while a parent could have one child. With several,
         // wait4(pid) for any of them but the newest would have been
         // -EINVAL.
-        let selecting: bool = requested_pid != 0xFFFFFFFFFFFFFFFF;
+        let selecting: bool = requested_pid != ~(0 as usize);
         let known_child: bool =
             kernel_process_current_has_child_pid(requested_pid) ||
             (requested_pid != 0 &&
@@ -10814,7 +10819,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
         let has_live_child: bool =
             kernel_process_current_has_live_child(decision_guard);
-        let mut requested_for_held: usize = 0xFFFFFFFFFFFFFFFF;
+        let mut requested_for_held: usize = ~(0 as usize);
         if (selecting) { requested_for_held = requested_pid; }
         let zombie_stack_held: bool =
             kernel_process_current_child_zombie_stack_held(decision_guard,
@@ -11435,22 +11440,22 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         let shared: bool = map_type == LINUX_MAP_SHARED;
         if ((flags & LINUX_MAP_ANONYMOUS) == 0 ||
                 (map_type != LINUX_MAP_PRIVATE && shared == false) ||
-                fd != 0xFFFFFFFFFFFFFFFF || (prot & 0x4) != 0) {
+                fd != ~(0 as usize) || (prot & 0x4) != 0) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
-        if (length == 0 || length > 0xFFFFFFFFFFFFF000) {
+        if (length == 0 || length > ~(0xFFF as usize)) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
-        let rounded: usize = (length + PAGE_SIZE - 1) & 0xFFFFFFFFFFFFF000;
+        let rounded: usize = (length + PAGE_SIZE - 1) & ~(0xFFF as usize);
         return syscall_finish_current(frame, syscall_mmap_anonymous(
             current_authority, x0, rounded, shared, (flags & LINUX_MAP_FIXED) != 0), current_authority);
     }
     if (number == 215) {
         // munmap(addr, len): see syscall_munmap_pages.
-        if (x0 % PAGE_SIZE != 0 || x1 == 0 || x1 > 0xFFFFFFFFFFFFF000) {
+        if (x0 % PAGE_SIZE != 0 || x1 == 0 || x1 > ~(0xFFF as usize)) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
-        syscall_munmap_pages(current_authority, x0, (x1 + PAGE_SIZE - 1) & 0xFFFFFFFFFFFFF000);
+        syscall_munmap_pages(current_authority, x0, (x1 + PAGE_SIZE - 1) & ~(0xFFF as usize));
         return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
     }
     if (number == 226) {
@@ -11927,7 +11932,7 @@ fn kernel_syscall_subset_probe() -> bool !{unsafe} {
             // mmap: PROT_EXEC is always rejected.
             let (action1, value1) = kernel_syscall_dispatch(
                 SYSCALL_TRAP_ESR, 222, 0, 4096, 0x4, 0x22,
-                0xFFFFFFFFFFFFFFFF, 0);
+                ~(0 as usize), 0);
             if (action1 != 1 || value1 != LINUX_EINVAL) { ok = false; }
 
             // mmap: a real fd (file-backed) is always rejected.
@@ -12239,7 +12244,7 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
                         let mut record_length: usize =
                             19 + name_length + 1;
                         record_length = (record_length + 7) &
-                        0xFFFFFFFFFFFFFFF8;
+                        ~(0x7 as usize);
                         if (record_length > x2 - written) {
                             if (written == 0) {
                                 return SyscallAction::Resume(LINUX_EINVAL);
@@ -12364,7 +12369,7 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
                             let mut output_length: usize =
                                 19 + name_length + 1;
                             output_length = (output_length + 7) &
-                            0xFFFFFFFFFFFFFFF8;
+                            ~(0x7 as usize);
                             if (output_length > x2 - written) {
                                 if (written == 0) {
                                     return SyscallAction::Resume(

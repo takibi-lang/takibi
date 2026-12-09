@@ -9630,7 +9630,7 @@ fn kernel_process_el1_preempt_consult(
 // switched it inside one of its own syscalls.
 fn kernel_process_el1_preempt_real_open() -> usize {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
-        ProcessCurrentRead::Idle => { return 0xFFFFFFFFFFFFFFFF; }
+        ProcessCurrentRead::Idle => { return ~(0 as usize); }
     };
     el1_preempt_real_open(scheduled_process_pid_of_handle(current_task));
     return 1;
@@ -9689,14 +9689,14 @@ private fn el1_preempt_spin_until_refused(from: usize) -> bool !{unsafe} {
 //    with this CPU's ordinary IRQs open.
 fn kernel_process_el1_preempt_scenario(target: usize) -> usize !{unsafe} {
     if (protocol_trace_is_active() == false || target >= KERNEL_MAX_CORES) {
-        return 0xFFFFFFFFFFFFFFFF;
+        return ~(0 as usize);
     }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
-        ProcessCurrentRead::Idle => { return 0xFFFFFFFFFFFFFFFF; }
+        ProcessCurrentRead::Idle => { return ~(0 as usize); }
     };
     let pid: usize = scheduled_process_pid_of_handle(current_task);
     let home: usize = cpu_id();
-    if (target == home) { return 0xFFFFFFFFFFFFFFFE; }
+    if (target == home) { return ~(1 as usize); }
 
     let switches_before: usize = el1_preempt_switches_read();
     let refusals: usize = el1_preempt_count_refusals_read();
@@ -9861,7 +9861,7 @@ private fn kernel_process_block_would_miss(
             if (kernel_process_child_zombie_stack_held(guard, from, requested)) {
                 return true;
             }
-            if (requested == 0xFFFFFFFFFFFFFFFF) {
+            if (requested == ~(0 as usize)) {
                 match kernel_process_first_zombie_of(guard, from) {
                     ProcessNextReadyResult::Missing => { return false; }
                     ProcessNextReadyResult::Next(zombie) => { return true; }
@@ -10341,7 +10341,7 @@ fn kernel_process_current_arm_deadline(current_authority: borrow ProcessCurrent[
 // ran out is the answer (#1153), not a blind 0, and the rerun meets the
 // expired deadline through the pending Deadline reason, as a rerun after a
 // caught signal does.
-const PROCESS_DEADLINE_RERUN: usize = 0xFFFFFFFFFFFFFFFF;
+let PROCESS_DEADLINE_RERUN: usize = 0 - 1;
 
 fn kernel_process_current_deadline_rerun(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {
     match kernel_process_current_read() {
@@ -14255,7 +14255,7 @@ private fn kernel_process_wait4_names(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         parent: ProcessHandle, child_pid: usize) -> bool {
     let wanted: usize = scheduled_process_record_live_locked(guard, parent).wait4_pid;
-    return wanted == 0xFFFFFFFFFFFFFFFF || wanted == child_pid;
+    return wanted == ~(0 as usize) || wanted == child_pid;
 }
 
 private fn kernel_process_leave_parent_ready(
@@ -15183,7 +15183,7 @@ fn kernel_process_child_zombie_stack_held(guard: borrow ProcessRunGuard[lock], p
         if (scheduled_process_handle_matches(cursor) == false) {
             return false;
         }
-        if ((pid == 0xFFFFFFFFFFFFFFFF ||
+        if ((pid == ~(0 as usize) ||
              scheduled_process_pid_of_handle(cursor) == pid) &&
             scheduled_process_state_of_locked(guard, cursor) == ProcessSlotState::Exited &&
             scheduled_process_record_live_locked(guard, cursor).stack_owner_cpu !=
@@ -15843,7 +15843,7 @@ private fn process_resume_admit(
     let saved: usize = record.ordinary_saved_sp;
     if (saved == 0) { return ProcessResumeAdmission::Legacy; }
     // Bit zero distinguishes the aligned caller-owned close slot.
-    let sp: usize = saved & 0xFFFFFFFFFFFFFFFE;
+    let sp: usize = saved & ~(0x1 as usize);
     let required: usize = match saved & 1 { 0 => { 176 } _ => { 192 } };
 
     let frame: usize = record.saved_sp;

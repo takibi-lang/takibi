@@ -40,7 +40,7 @@ const PROTOCOL_TRACE_EVENTS: usize = 512;
 const PROTOCOL_TRACE_PROCESSES: usize = 64;
 // A process's stack owner, or a core's current or stood-on process, that
 // names nothing.
-const PROTOCOL_TRACE_NONE: usize = 0xFFFFFFFFFFFFFFFF;
+let PROTOCOL_TRACE_NONE: usize = 0 - 1;
 
 enum ProtocolTraceKind { Process; Gone; Core; }
 

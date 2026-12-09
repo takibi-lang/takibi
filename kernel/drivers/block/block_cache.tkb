@@ -174,7 +174,7 @@ private fn block_cache_victim(slot: borrow BlockSlot[0],
                               backend: u8, block: usize)
         -> {0..<BLOCK_CACHE_SLOTS as usize} {
     let mut victim: {0..<BLOCK_CACHE_SLOTS as usize} = 0;
-    let mut oldest: usize = 0xFFFFFFFFFFFFFFFF;
+    let mut oldest: usize = ~(0 as usize);
     for k: usize in 0..<BLOCK_CACHE_SLOTS {
         if (block_cache_valid[slot.index * BLOCK_CACHE_SLOTS + k] == false ||
             block_cache_epoch[slot.index * BLOCK_CACHE_SLOTS + k] !=

@@ -25,20 +25,20 @@ use "kernel/fs/ext2/ext2.tkb";
 
 // The Linux errnos these answer, negated as the syscall return carries
 // them. syscall.tkb answers them too, from here.
-const LINUX_ENOENT: usize = 0xFFFFFFFFFFFFFFFE;
-const LINUX_EINVAL: usize = 0xFFFFFFFFFFFFFFEA;
-const LINUX_ENOSPC: usize = 0xFFFFFFFFFFFFFFE4;
+let LINUX_ENOENT: usize = 0 - 2;
+let LINUX_EINVAL: usize = 0 - 22;
+let LINUX_ENOSPC: usize = 0 - 28;
 // A regular file whose bytes cannot be read. Linux answers execve(2) with
 // this when the header read itself fails, rather than with a verdict about a
 // format it never saw.
-const LINUX_EIO: usize = 0xFFFFFFFFFFFFFFFB;
-const LINUX_EROFS: usize = 0xFFFFFFFFFFFFFFE2;
+let LINUX_EIO: usize = 0 - 5;
+let LINUX_EROFS: usize = 0 - 30;
 // GitHub issue #538: the errnos BusyBox mkdir and rmdir tell apart.
-const LINUX_EEXIST: usize = 0xFFFFFFFFFFFFFFEF;
-const LINUX_ENOTDIR: usize = 0xFFFFFFFFFFFFFFEC;
-const LINUX_ENOTEMPTY: usize = 0xFFFFFFFFFFFFFFD9;
-const LINUX_EISDIR: usize = 0xFFFFFFFFFFFFFFEB;
-const LINUX_EPERM: usize = 0xFFFFFFFFFFFFFFFF;
+let LINUX_EEXIST: usize = 0 - 17;
+let LINUX_ENOTDIR: usize = 0 - 20;
+let LINUX_ENOTEMPTY: usize = 0 - 39;
+let LINUX_EISDIR: usize = 0 - 21;
+let LINUX_EPERM: usize = 0 - 1;
 
 // Preserve the filesystem's closed outcome at the Linux ABI boundary.
 fn ext2_syscall_write_errno(result: Ext2ResizeResult) -> usize {

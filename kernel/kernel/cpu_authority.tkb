@@ -168,7 +168,7 @@ private inline fn preempt_off_available() -> bool {
 
 // Called by the compiler at every exit of a preempt_off block.
 private inline fn preempt_off_exit() {
-    if (preempt_count_add(0xFFFFFFFFFFFFFFFF) == 0) {
+    if (preempt_count_add(~(0 as usize)) == 0) {
         // An exit with no open region: the count wrapped.
         kernel_invariant_stop();
     }

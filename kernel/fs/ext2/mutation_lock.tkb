@@ -221,7 +221,7 @@ fn ext2_read_admit() -> Ext2ReaderAdmission !{unsafe} {
 // our decrement and before the mutex load with the writer's barrier
 // after taking the mutex and before checking the reader count.
 private fn ext2_read_drop_should_wake() -> bool !{unsafe} {
-    let counted: usize = atomic_word_fetch_add(&ext2_readers, 0xFFFFFFFFFFFFFFFF);
+    let counted: usize = atomic_word_fetch_add(&ext2_readers, ~(0 as usize));
     if (counted != 1) { return false; }
     memory_barrier_full();
     return ext2_mutation_in_flight();

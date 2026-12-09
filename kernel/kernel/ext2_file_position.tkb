@@ -212,7 +212,7 @@ private fn ext2_position_operation_register(
         return Ext2PositionOperationResult::Missing;
     }
     let count: usize = state.operations;
-    if (count == 0xFFFFFFFFFFFFFFFF) {
+    if (count == ~(0 as usize)) {
         region_held_view_drop(held_record);
         return Ext2PositionOperationResult::Exhausted;
     }

@@ -671,7 +671,7 @@ fn user_memory_boundary_probe_run(base: usize,
 
     // Overflow: address near usize::MAX with a nonzero length must never
     // wrap around into an apparently-valid range.
-    if (user_range_probe_read(root, 0xFFFFFFFFFFFFFFF0, 32)) { ok = false; }
+    if (user_range_probe_read(root, ~(15 as usize), 32)) { ok = false; }
 
     // Cross-page: a range spanning the mapped data page and the deliberately
     // unmapped page right after it must fault as a whole.
