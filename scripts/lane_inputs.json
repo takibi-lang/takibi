@@ -1,0 +1,55 @@
+{
+ "version": 1,
+ "comment": "GitHub issue #1555 stage 1: the inputs each allcheck lane reads. scripts/lane_inputs.py documents the fields. Only lanes listed here have an inventory; stage 1 covers a sample.",
+ "shared": [
+  "Makefile",
+  "kernel/*_FILES",
+  "kernel/build/*/*.o.facts/deps.d",
+  "scripts/run_lane.sh",
+  "scripts/lane_cpu.sh",
+  "scripts/lane_timing.sh",
+  "scripts/lane_new_archives.py",
+  "scripts/setup_clone.sh",
+  "scripts/resource_lease.sh",
+  "scripts/vcpu_lease.sh",
+  "scripts/vcpu_lease_run.sh",
+  "scripts/qemu_vcpu_lease.py",
+  "scripts/qemu.sh",
+  "scripts/qemu_lane_owner.sh",
+  "scripts/run_line_locked.sh",
+  "scripts/__pycache__/"
+ ],
+ "shared_tools": ["base-system", "python3", "qemu"],
+ "shared_env": ["TAKIBI_QEMU_SMP"],
+ "tools": {
+  "base-system": {
+   "version": ["sha256sum", "/var/lib/dpkg/status"],
+   "paths": ["/bin/", "/usr/bin/", "/lib/", "/lib64/", "/usr/lib/x86_64-linux-gnu/", "/usr/lib/locale/", "/usr/share/locale/", "/etc/ld.so.cache", "/etc/localtime", "/etc/gnutls/"],
+   "comment": "every dpkg-installed file: the package database hash moves when any package changes. Local edits under /etc are not covered."
+  },
+  "python3": {"version": ["python3", "-VV"], "paths": ["/usr/lib/python3/", "/usr/lib/python3.12/"]},
+  "qemu": {"version": ["qemu-system-aarch64", "--version"], "paths": ["/usr/share/qemu/"]},
+  "gdb": {"version": ["gdb-multiarch", "--version"], "paths": ["/usr/share/gdb/"]},
+  "git": {"version": ["git", "--version"], "paths": ["/usr/local/bin/git"]}
+ },
+ "outputs": ["_build/"],
+ "ignore": [
+  {"prefix": "/proc/", "reason": "kernel state, not content"},
+  {"prefix": "/sys/", "reason": "kernel state, not content"},
+  {"prefix": "/dev/", "reason": "devices"},
+  {"prefix": "/tmp/", "reason": "scratch"},
+  {"prefix": "/home/vscode/.takibi-sessions/leases/", "reason": "cross-session lease bookkeeping; decides when a lane runs, not its verdict"},
+  {"prefix": "/workspaces/takibi-claude/.git/", "reason": "setup_clone.sh reads git config to set hooks; no lane verdict depends on it"},
+  {"prefix": "/home/vscode/.gitconfig", "reason": "same: setup_clone.sh's git config read"}
+ ],
+ "lanes": {
+  "kernelcheck-dma-qemu": {
+   "prereqs": ["kernelbuild-dma-qemu"],
+   "inputs": ["kernel/build/qemu/kernel-dma-fixture-positive.elf", "scripts/run_kernel_dma_qemutest.py", ".git"],
+   "tools": ["git"]
+  },
+  "kernelcheck-invariant-qemu": {"prereqs": ["kernelbuild-invariant-qemu"], "inputs": [], "tools": []},
+  "kernelcheck-gdb-helpers-qemu": {"prereqs": ["kernelbuild-check"], "inputs": [], "tools": []},
+  "kernelcheck-profile-qemu": {"prereqs": ["kernelbuild-check"], "inputs": [], "tools": []}
+ }
+}
