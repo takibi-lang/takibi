@@ -778,12 +778,41 @@ fn offset1546() {
 """
 
 
+# GitHub issue #1574: the shapes #1564 left unclaimed, compiled for
+# riscv32 with a common-mode layout error planted in code generation and
+# type_layout's mirror: Skew1574Aligned loses its align(16), Skew1574Enum's
+# u16 is lowered as u32, and Skew1574Fn's function pointer is lowered
+# 64-bit. No frontend figure exists for any of them, so each emitted value
+# below is a decision z3's recount from the declaration must refute.
+RISCV32_LAYOUT_CONTROL = """\
+struct Skew1574Aligned align(16) { a: u32; }
+struct Skew1574Holder { a: u8; s: Skew1574Aligned; }
+enum Skew1574Enum: u16 { A; B; }
+struct Skew1574EnumHolder { e: Skew1574Enum; c: u8; }
+struct Skew1574Fn { g: fn(u8) -> u8; c: u8; }
+
+fn shapes1574() -> usize {
+    return sizeof(Skew1574Aligned) + offsetof(Skew1574Holder, s)
+        + sizeof(Skew1574Enum) + offsetof(Skew1574EnumHolder, c)
+        + sizeof(Skew1574Fn) + offsetof(Skew1574Fn, c);
+}
+"""
+RISCV32_LAYOUT_CLAIMS = ("sizeof(Skew1574Aligned) = 4",
+                         "offsetof(Skew1574Holder, s) = 4",
+                         "sizeof(Skew1574Enum) = 4",
+                         "offsetof(Skew1574EnumHolder, c) = 4",
+                         "sizeof(Skew1574Fn) = 16",
+                         "offsetof(Skew1574Fn, c) = 8")
+
+
 def compile_control_input(takibi: str, tmp_path: pathlib.Path,
-                          source: str) -> subprocess.CompletedProcess[str]:
+                          source: str, target: str | None = None
+                          ) -> subprocess.CompletedProcess[str]:
     src = tmp_path / "control.tkb"
     src.write_text(source)
+    target_args = ["--target", target] if target else []
     return subprocess.run(
-        [takibi, str(src), "-o", str(tmp_path / "control.o"),
+        [takibi, str(src), "-o", str(tmp_path / "control.o"), *target_args,
          "--internal-range-obligation-fault-control", "--regions",
          "--internal-allow-unused", "--facts", str(tmp_path / "facts")],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -827,6 +856,20 @@ def compile_control(takibi: str, tmp_path: pathlib.Path) -> bool:
         return False
     if not list((off_dir / "facts" / "rangeobl").glob("*.smt2")):
         print("FAIL range-obligation control: the rejected offset wrote no obligations")
+        return False
+    rv_dir = tmp_path / "riscv32"
+    rv_dir.mkdir()
+    rv = compile_control_input(takibi, rv_dir, RISCV32_LAYOUT_CONTROL,
+                               "riscv32-unknown-none-elf")
+    if rv.returncode != 0:
+        print(rv.stdout)
+        print("FAIL range-obligation control: #1574's riscv32 layout control "
+              "did not compile")
+        return False
+    omissions = rv_dir / "facts" / "rangeobl" / "size-omissions.tsv"
+    if omissions.exists() and "Skew1574" in omissions.read_text():
+        print(omissions.read_text())
+        print("FAIL range-obligation control: a #1574 shape is an omission row")
         return False
     return True
 
@@ -895,6 +938,7 @@ def control(takibi: str) -> int:
         failures = check_dir(out_dir, z3, None)
         over_failures = check_dir(tmp_path / "oversize" / "facts" / "rangeobl", z3, None)
         offset_failures = check_dir(tmp_path / "offset" / "facts" / "rangeobl", z3, None)
+        riscv32_failures = check_dir(tmp_path / "riscv32" / "facts" / "rangeobl", z3, None)
     init_planted = [f for f in failures
                     if ": sat " in f and "rule: init" in f
                     and "(k 7)" in f.replace("\n", " ")]
@@ -970,6 +1014,22 @@ def control(takibi: str) -> int:
         print("\n".join(failures))
         print("FAIL range-obligation control: #1564's common-mode pointer-width "
               "sizes and offset (usize lowered 32-bit) were not refuted")
+        return 1
+    # GitHub issue #1574: on riscv32, each planted align(N), enum and
+    # function-pointer layout is refuted, and nothing else there fails.
+    for claim in RISCV32_LAYOUT_CLAIMS:
+        hits = [f for f in riscv32_failures
+                if ": sat " in f and f"claim: {claim})" in f
+                and ("rule: size-value" in f or "rule: offset-value" in f)]
+        if len(hits) != 1:
+            print("\n".join(riscv32_failures))
+            print(f"FAIL range-obligation control: #1574's planted riscv32 "
+                  f"layout {claim} was not refuted")
+            return 1
+    if len(riscv32_failures) != len(RISCV32_LAYOUT_CLAIMS):
+        print("\n".join(riscv32_failures))
+        print("FAIL range-obligation control: #1574's riscv32 control has "
+              "failures besides its six planted layouts")
         return 1
     failures = [f for f in failures
                 if f not in init_planted and f not in fact_planted
@@ -1059,7 +1119,9 @@ def control(takibi: str) -> int:
     if not budget_control():
         return 1
     report_pass("range-obligation-control",
-                "the layout-value budget line is enforced (#1564); z3 reports #935's planted unsigned-Sub range, #961's "
+                "the layout-value budget line is enforced (#1564); z3 refutes "
+                "#1574's six planted riscv32 align(N), enum and function-"
+                "pointer layouts and reports #935's planted unsigned-Sub range, #961's "
                 "planted min/max range (#984), the three planted native "
                 "constant readings of #956, #961 and #983 (#960), a planted "
                 "no-wrap judgement (#990), a planted index proof (#798), a planted "

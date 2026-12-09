@@ -861,12 +861,74 @@ fn layouts() -> usize {
                 (List.exists (fun text ->
                   contains_substring text "; claim: offsetof(Loose, d)"
                   && contains_substring text "(* 8 (div (+ ") texts);
-              let omitted = Range_obligation.OmissionSet.elements !Range_obligation.omissions in
-              Alcotest.(check bool) (triple ^ ": align(N) member is an omission") true
-                (List.exists (fun row ->
-                  contains_substring row "size-value\tsizeof(HasLined) = 32") omitted))))
+              (* Issue #1574: the align(N) member is claimed too. *)
+              check "sizeof(HasLined) = 32";
+              Alcotest.(check (list string)) (triple ^ ": no omission rows") []
+                (Range_obligation.OmissionSet.elements !Range_obligation.omissions))))
         [("aarch64-none-elf", 24, 32, 10, 40);
          ("riscv32-unknown-none-elf", 16, 24, 6, 32)]);
+
+  (* GitHub issue #1574: align(N) structs (packed and unpacked), enums with
+     and without a declared underlying type, and function-pointer fields
+     write size-value and offset-value obligations at both pointer widths;
+     none is an omission row any more. The values are the layouts #362 and
+     the enum declarations give code generation. *)
+  Alcotest.test_case "align(N), enum and function-pointer layouts export size-value and offset-value on aarch64 and riscv32" `Quick
+    (fun () ->
+      List.iter (fun (triple, claims) ->
+        with_codegen_target triple (fun () ->
+          Hashtbl.reset Range_obligation.table;
+          Hashtbl.reset Range_obligation.deferred_sizes;
+          Hashtbl.reset Range_obligation.deferred_offsets;
+          Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+          Range_obligation.enabled := true;
+          Fun.protect ~finally:(fun () ->
+              Range_obligation.enabled := false;
+              Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+              Hashtbl.reset Range_obligation.deferred_sizes;
+              Hashtbl.reset Range_obligation.deferred_offsets;
+              Hashtbl.reset Range_obligation.table)
+            (fun () ->
+              let prog = Declared_type_resolver.run (Monomorphize.run (parse {|struct Big align(16) {
+    a: u32;
+}
+struct packed PA align(4) {
+    a: u8;
+    b: u16;
+}
+enum E { A; B; }
+enum F: u16 { X; Y; }
+struct WithE {
+    a: u8;
+    e: E;
+    f: F;
+    g: fn(u8) -> u8;
+    big: Big;
+}
+fn layouts() -> usize {
+    return sizeof(Big) + sizeof(PA) + sizeof(E) + sizeof(F) + sizeof(WithE)
+        + offsetof(WithE, f) + offsetof(WithE, g) + offsetof(WithE, big);
+}
+|})) in
+              let types = Type_inf.infer_program prog in
+              ignore (Llvm_gen.gen_program ~prog_types:types prog);
+              let texts = Hashtbl.fold (fun _ (text, _) acc -> text :: acc)
+                  Range_obligation.table [] in
+              List.iter (fun claim ->
+                Alcotest.(check bool) (triple ^ ": " ^ claim) true
+                  (List.exists (fun text ->
+                    contains_substring text ("; claim: " ^ claim ^ "\n")) texts))
+                claims;
+              Alcotest.(check (list string)) (triple ^ ": no omission rows") []
+                (Range_obligation.OmissionSet.elements !Range_obligation.omissions))))
+        [("aarch64-none-elf",
+          ["sizeof(Big) = 16"; "sizeof(PA) = 4"; "sizeof(E) = 4"; "sizeof(F) = 2";
+           "sizeof(WithE) = 48"; "offsetof(WithE, f) = 8";
+           "offsetof(WithE, g) = 16"; "offsetof(WithE, big) = 32"]);
+         ("riscv32-unknown-none-elf",
+          ["sizeof(Big) = 16"; "sizeof(PA) = 4"; "sizeof(E) = 4"; "sizeof(F) = 2";
+           "sizeof(WithE) = 32"; "offsetof(WithE, f) = 8";
+           "offsetof(WithE, g) = 12"; "offsetof(WithE, big) = 16"])]);
 
   Alcotest.test_case "generic type-position sizeof folds agree per instantiation" `Quick
     (fun () ->
