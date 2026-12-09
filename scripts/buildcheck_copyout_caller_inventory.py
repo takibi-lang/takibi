@@ -90,7 +90,7 @@ def dropped(rows):
 
 def main(argv):
     if len(argv) != 3:
-        print("usage: check_copyout_caller_inventory.py QEMU.tsv RPI5.tsv",
+        print("usage: buildcheck_copyout_caller_inventory.py QEMU.tsv RPI5.tsv",
               file=sys.stderr)
         return 2
     try:

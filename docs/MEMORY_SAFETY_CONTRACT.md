@@ -164,7 +164,7 @@ The retained TCP read path reaches the span entry indirectly:
 the direct call.
 The inventory covers these direct calls; scalar writes, mapped pages
 and external stores have separate boundaries below.
-`scripts/check_copyout_caller_inventory.py` compares the two caller
+`scripts/buildcheck_copyout_caller_inventory.py` compares the two caller
 sentences above with the direct function-level callers in both compiled
 call graphs. It checks names and edges only: it does not check branches
 within a function, physical call-site counts, provenance, aliasing or
