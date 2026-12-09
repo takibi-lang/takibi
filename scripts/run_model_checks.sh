@@ -169,7 +169,7 @@ check_model Ext2KeyedWait NoLostWakeup 8 \
 # The TCP lock uses a wake hint and allows later owners to overlap an
 # outstanding unlock notification. Keep both publication controls.
 check_model TcpMutexWakeRepeat NoLostWakeup 11 \
-    fixed:CInitFixed:pass:ok \
+    fixed:CInitFixed:pass:ok:4 \
     noearly:CInitNoEarly:NoLostWakeup:violated \
     nohint:CInitNoHint:NoLostWakeup:violated
 

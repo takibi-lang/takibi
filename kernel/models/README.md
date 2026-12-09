@@ -1639,7 +1639,10 @@ and either waiter can acquire and release the lock. A later owner may run
 while an older release's hint check, claim, or notification is outstanding.
 The invariant excludes a Blocked waiter after the lock and every release
 notification are gone. TLC exhausts the finite interleavings at this
-bound. Apalache checks up to eleven steps. Leaving an early registration
+bound. Apalache checks the controls up to eleven steps and `fixed` up to
+four (#1587): TLC exhausts `fixed`'s state graph (636 distinct states,
+depth 21, no depth bound), so its Apalache run only shows that it runs.
+Leaving an early registration
 live or failing to publish the hint violates the invariant. Publication
 and release are separate interleaved actions here. AArch64 ordering,
 pool retirement, process reuse, signals and stack-switch correctness
