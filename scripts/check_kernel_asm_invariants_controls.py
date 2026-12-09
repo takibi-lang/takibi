@@ -470,6 +470,23 @@ def main():
         print("FAIL kernel-asm-pmr control: an unlisted eret function passed")
         return 1
 
+    # GitHub issue #1551: the debug image calls cpu.tkb's inline wrapper; the
+    # call counts as its body, and a wrapper that lost the reset is refused.
+    wrapper_body = [(0x5000, "stp x29, x30, [sp, #-0x10]!", "irq_mask_reset_user"),
+                    (0x5004, "bl 0x4000 <irq_mask_reset_el0>", "irq_mask_reset_user"),
+                    (0x5008, "ret", "irq_mask_reset_user")]
+    via_wrapper = [(a, t.replace("0x4000 <irq_mask_reset_el0>", "0x5000 <irq_mask_reset_user>"), f)
+                   for a, t, f in pmr_ok]
+    CASES.note()
+    if checker.check_el0_return_resets_pmr(checker.expand_arch_wrappers(via_wrapper + wrapper_body)):
+        print("FAIL kernel-asm-pmr control: a reset through the arch wrapper was refused")
+        return 1
+    CASES.note()
+    hollow = [i for i in wrapper_body if "irq_mask_reset_el0" not in i[1]]
+    if not checker.check_el0_return_resets_pmr(checker.expand_arch_wrappers(via_wrapper + hollow)):
+        print("FAIL kernel-asm-pmr control: an arch wrapper without the reset passed")
+        return 1
+
     handoff_ok = [
         (0x2000, "mov sp, x0", "el0_irq_entry"),
         (0x2004, "msr DAIFSet, #0x2", "el0_irq_entry"),

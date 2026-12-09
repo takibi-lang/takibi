@@ -1137,7 +1137,7 @@ def check_process_stack_handoff_hook(insns):
                 "masked; another CPU "
                 "could acquire the process stack before this CPU leaves it"
                 % (fn, hook))
-    failures += check_retransmit_pass_placement(insns)
+    failures += check_retransmit_pass_placement(expand_arch_wrappers(insns))
     return failures
 
 
@@ -2245,6 +2245,34 @@ def close_slot_argument_controls():
     return failures
 
 
+# GitHub issue #1551: arch-neutral kernel code names the DAIF.I mask and the
+# priority-mask reset through cpu.tkb's `inline` wrappers. An optimized image
+# inlines them; the debug image (no inliner) calls them. A call to one counts
+# as its body: the wrapper's own instructions, frame setup and `ret` dropped,
+# stand where the call was, so the checks below judge what actually runs.
+ARCH_INLINE_WRAPPERS = ("irq_cpu_mask", "irq_mask_reset_user")
+_WRAPPER_FRAME = re.compile(
+    r"^(?:ret\b|stp\s+x29,\s*x30,|ldp\s+x29,\s*x30,|mov\s+x29,\s*sp$)", re.I)
+
+
+def expand_arch_wrappers(insns):
+    bodies = {}
+    for address, text, fn in insns:
+        if fn in ARCH_INLINE_WRAPPERS and not _WRAPPER_FRAME.match(text):
+            bodies.setdefault(fn, []).append(text)
+    if not bodies:
+        return insns
+    call = re.compile(r"^bl\s+.*<(%s)>$" % "|".join(ARCH_INLINE_WRAPPERS))
+    expanded = []
+    for address, text, fn in insns:
+        match = call.match(text)
+        if match and match.group(1) in bodies:
+            expanded.extend((address, item, fn) for item in bodies[match.group(1)])
+        else:
+            expanded.append((address, text, fn))
+    return expanded
+
+
 def call_graph(insns):
     """Direct `bl` edges between the image's functions."""
     edges = {}
@@ -2734,7 +2762,7 @@ def main():
         + check_selected_close_slot(insns, takibi_object)
         + close_slot_order_controls()
         + check_close_slot_order(insns)
-        + check_el0_return_resets_pmr(insns)
+        + check_el0_return_resets_pmr(expand_arch_wrappers(insns))
         + (check_mmu_off_from_graph(insns, takibi_object)
            if takibi_object is not None
            else check_mmu_off_vector_stores(insns))
