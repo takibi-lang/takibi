@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Planted controls for lane_delta.py (GitHub issue #1569), without git."""
+
+from check_lane_budget import MAKEFILE
+from lane_delta import estimate, lanes
+from pass_line import CaseCount, report_pass
+
+NEW_LANE = """
+kernelcheck-planted-qemu: kernelbuild-check
+\t@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-planted-qemu
+
+_kernelcheck-planted-qemu:
+\t@bash scripts/run_planted_qemutest.sh
+"""
+
+
+def main() -> int:
+    cases = CaseCount()
+    text = MAKEFILE.read_text(encoding="ascii")
+    base = lanes(text)
+    cases.note()
+    assert {"kernelcheck-qemu-main", "langcheck", "modelcheck",
+            "buildcheck-backing-exists", "kernelcheck-rpi5"} <= set(base), \
+        "run_lane, begin/end and concurrent lanes are all found"
+    cases.note()
+    assert "kernelcheck-qemu" not in base and "kernelcheck-qemu-perf" not in base, \
+        "an aggregate is not a lane, and a lane outside allcheck is not counted"
+    green = {lane: 100.0 for lane in base}
+    total = 100.0 * len(base)
+
+    # A branch changing nothing projects the green total and lists nothing.
+    cases.note()
+    same = estimate(base, lanes(text), ["docs/README.md"], green, {}, limit=total)
+    assert not same["rows"] and same["projected"] == total and not same["over"], \
+        "an unchanged branch projects the green total"
+
+    # A branch adding a known-cost lane projects green + its measured cost.
+    grown_text = text.replace("\tkernelcheck-profile-qemu\n",
+                              "\tkernelcheck-profile-qemu kernelcheck-planted-qemu\n", 1)
+    assert grown_text != text, "the planted lane joins KERNELCHECK_QEMU_LANES"
+    grown_text += NEW_LANE
+    head = lanes(grown_text)
+    cases.note()
+    grown = estimate(base, head, ["Makefile"], green, {"kernelcheck-planted-qemu": 250.0},
+                     limit=total + 200.0)
+    assert [r[:2] for r in grown["rows"]] == [("added", "kernelcheck-planted-qemu")] \
+        and grown["projected"] == total + 250.0 and grown["over"], \
+        "an added measured lane is projected and over the budget fails"
+    cases.note()
+    unmeasured = estimate(base, head, ["Makefile"], green, {}, limit=total)
+    assert unmeasured["unknown"] == ["kernelcheck-planted-qemu"] \
+        and unmeasured["projected"] == total and not unmeasured["over"], \
+        "an added lane without a receipt is a named lower bound"
+    cases.note()
+    unlisted = lanes(text + NEW_LANE)
+    assert "kernelcheck-planted-qemu" not in unlisted, \
+        "a lane rule allcheck does not reach is not added"
+
+    # Removing a lane subtracts its kept receipt.
+    cases.note()
+    shrunk = estimate(base, {k: v for k, v in base.items() if k != "kernelcheck-oops-qemu"},
+                      ["Makefile"], green, {}, limit=total)
+    assert [r[:2] for r in shrunk["rows"]] == [("removed", "kernelcheck-oops-qemu")] \
+        and shrunk["projected"] == total - 100.0, "a removed lane is subtracted"
+
+    # A changed recipe, or a changed script a recipe names, marks the lane.
+    edited = dict(base)
+    edited["kernelcheck-race-window-761-qemu"] += "extra window\n"
+    cases.note()
+    recipe = estimate(base, edited, ["Makefile"], green,
+                      {"kernelcheck-race-window-761-qemu": 40.0}, limit=total)
+    assert [r[:2] for r in recipe["rows"]] == [("changed", "kernelcheck-race-window-761-qemu")] \
+        and recipe["projected"] == total - 60.0, "a changed lane takes its measured figure"
+    cases.note()
+    script = estimate(base, base, ["scripts/run_kernel_race_window_qemutest.sh"], green, {},
+                      limit=total)
+    assert "kernelcheck-race-window-761-qemu" in {r[1] for r in script["rows"]} \
+        and script["projected"] == total, "a lane whose named script changed is flagged"
+    cases.note()
+    broad = estimate(base, base, ["kernel/kernel/process.tkb"], green, {}, limit=total)
+    assert broad["broad"] == ["kernel/kernel/process.tkb"] and not broad["rows"], \
+        "a source change outside every definition is named, not projected"
+    report_pass("lane-delta controls",
+                f"{len(base)} allcheck lanes found; {cases.ran} planted shapes behave",
+                controls=cases.ran)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -3039,6 +3039,14 @@ churn-asid-qemu: kernelbuild-qemu
 hwcheck-churn-long-rpi5: kernelbuild-rpi5
 	@RPI5_SERIAL_DEV="$(RPI5_SERIAL_DEV)" RPI5_SWD_SPEED="$(RPI5_SWD_SPEED)" python3 scripts/run_kernel_churn.py --platform rpi5 --long --rounds $(CHURN_LONG_ROUNDS)
 
+## lane-delta: before land, list the allcheck lanes this branch adds, removes
+## or changes against origin/main and project the lane CPU total against the
+## budget from the kept green receipts (GitHub issue #1569). Outside every
+## aggregate; MEASURED=dir supplies receipts for new or changed lanes.
+.PHONY: lane-delta
+lane-delta:
+	@python3 scripts/lane_delta.py --base $(or $(BASE),origin/main) $(if $(MEASURED),--measured $(MEASURED))
+
 ## lease-status: report which session holds each shared resource, and since when
 lease-status:
 	@bash -c '. scripts/vcpu_lease.sh; resource_lease_status; resource_lease_vcpu_status'
