@@ -4378,7 +4378,8 @@ cache steps and a `dma_fixed` record's allocation. The same rule covers
 `exception_entry` / `exception_restore` declarations (AArch64 only), the
 publication record operations `publish_begin` / `publish_commit` /
 `publish_abandon` / `publish_copy` (AArch64 and x86-64), and
-`io_readv` / `io_writev` (AArch64 or native Linux/AMD64): on any other
+`io_readv` / `io_writev` (AArch64 or native Linux/AMD64), and
+`dma_publish` / `dma_consume` (ARM, x86 and RISC-V): on any other
 configured target they are a type error, not a codegen failure (#1578).
 
 **AArch64 system-register and barrier builtins**, also with no

@@ -1073,8 +1073,10 @@ let emit_device_barrier kind =
     let inline = const_inline_asm void_fn asm "~{memory}" true false in
     ignore (build_call void_fn inline [||] "" builder)
   end else
-    raise (Error (Printf.sprintf
-      "DMA/device barriers are not implemented for target '%s'" triple))
+    raise (Error (match Target_info.device_barrier_lowering
+                          ~what:"DMA/device barrier" triple with
+      | Error message -> message
+      | Ok () -> "BUG: device barrier lowering table disagrees with codegen"))
 
 (* A retained event avoids the check-then-sleep lost-wakeup race: ARM SEV
    sets the event register even if the matching WFE has not executed yet.
@@ -5752,7 +5754,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            project to verify it against (this codebase's own convention is
            to prove code against a real target before shipping it, not
            ship unverified speculative lowering) -- add it, with real
-           testing, once an actual RISC-V target exists here. *)
+           testing, once an actual RISC-V target exists here.
+           target-refusal: backed by Target_info.dma_cache_contract, which
+           type_inf.ml rejects as Unsupported (#1557). *)
         raise (Error (Printf.sprintf
           "dma_prepare_tx/dma_prepare_rx/dma_finish_rx need real cache \
            maintenance on target '%s' and no implementation exists for it \
@@ -8320,6 +8324,8 @@ let declare_func ?prog_types fdef =
    declaration in the same program, so this only ever runs once per
    compile). *)
 let gen_vector_table entries =
+  (* target-refusal: backed by Target_info.vector_table_contract, which
+     type_inf.ml rejects as Unsupported (#227). *)
   let triple = target_triple !the_module in
   if not (starts_with triple "aarch64") then
     raise (Error

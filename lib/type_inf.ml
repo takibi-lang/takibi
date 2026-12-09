@@ -6038,6 +6038,11 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
       (* GitHub issue #1557: the #1548 target gate for the retained-event
          pair, from the same decision codegen uses. *)
       (match fname, Target_info.configured_triple () with
+       | ("dma_publish" | "dma_consume"), Some triple ->
+           (* GitHub issue #1578: the barrier pair's target gate. *)
+           (match Target_info.device_barrier_lowering ~what:fname triple with
+            | Ok () -> ()
+            | Error message -> raise (TypeError (e.loc, message)))
        | ("interrupt_wait" | "interrupt_notify"), Some triple ->
            (match Target_info.interrupt_event_asm
                     ~notify:(fname = "interrupt_notify") triple with

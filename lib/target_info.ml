@@ -115,6 +115,21 @@ let io_vector_lowering ~what triple =
        ABI or native Linux/AMD64"
       what triple)
 
+(* GitHub issue #1578: dma_publish/dma_consume (and the barriers inside the
+   DMA cache builtins) lower to a fence on ARM, x86 and RISC-V only. *)
+let device_barrier_lowering ~what triple =
+  if starts_with triple "aarch64" || starts_with triple "arm"
+     || starts_with triple "thumb" || starts_with triple "x86_64"
+     || starts_with triple "i386" || starts_with triple "i486"
+     || starts_with triple "i586" || starts_with triple "i686"
+     || starts_with triple "riscv32" || starts_with triple "riscv64"
+  then Ok ()
+  else
+    Error (Printf.sprintf
+      "%s has no lowering for target '%s': DMA/device barriers are \
+       implemented for ARM, x86 and RISC-V only"
+      what triple)
+
 (* The type-check side of every lowering decision above: [None]
    (inference-only tests, before [configure]) keeps the historical
    target-agnostic acceptance. *)

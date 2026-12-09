@@ -28832,6 +28832,18 @@ fn check() {
            "io_writev has no lowering for target 'riscv32-unknown-none-elf'"
            "fn f(fd: usize) -> usize !{unsafe} { let s = io_write_span(bs\"abc\"); let n = unsafe { io_writev(fd, s) }; io_span_end(s); return n; }" ()));
 
+  Alcotest.test_case "issue #1578: dma_publish/dma_consume are rejected at type check on a target without a barrier lowering" `Quick
+    (fun () ->
+       Fun.protect ~finally:Takibi.Target_info.reset (fun () ->
+         Takibi.Target_info.configure ~pointer_bits:32 "mips-unknown-none-elf";
+         List.iter (fun name ->
+           expect_type_error
+             (name ^ " has no lowering for target 'mips-unknown-none-elf'")
+             (Printf.sprintf "fn f() { %s(); }" name) ())
+           ["dma_publish"; "dma_consume"];
+         Takibi.Target_info.configure ~pointer_bits:32 "riscv32-unknown-none-elf";
+         ignore (infer "fn f() { dma_publish(); dma_consume(); }")));
+
   Alcotest.test_case "issue #1548: RV32 atomics without the A extension are refused at codegen" `Quick
     (fun () ->
        Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
