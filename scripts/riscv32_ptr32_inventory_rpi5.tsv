@@ -1,0 +1,7 @@
+# GitHub issue #1583: diagnostics of the aarch64 RPi5 kernel compile
+# type-checked with --internal-check-pointer-bits 32 that the QEMU root does
+# not report (rows of scripts/riscv32_ptr32_inventory.tsv are shared and
+# enforced by the QEMU run), as file<TAB>message<TAB>owner. Owner is #1559,
+# #1560, #1561 or #1562, or "arm64-only: <reason>" for RPi5-only code that
+# will never build for riscv32. Shrink-only: a fix removes its rows; a new
+# row needs an owner.

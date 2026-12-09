@@ -15,8 +15,22 @@ kernel-ptr32 <inventory.tsv> -- <takibi command ...>
     (a 64-bit assumption was added); an inventory row the compiler no longer
     reports fails too, so a fix must shrink the inventory in the same change.
 
+kernel-ptr32 <inventory.tsv> --shared <qemu.tsv> --embed-placeholder <path> -- <cmd>
+    GitHub issue #1583: the RPi5 image root, type-checked the same way. Its
+    inventory pins only the diagnostics the QEMU root does not report, one
+    row per diagnostic with an owner column (an open #1552 follow-up issue,
+    or "arm64-only: <reason>" for code that will never build for riscv32).
+    Rows of the --shared QEMU inventory are tolerated when reported and
+    are enforced by the QEMU run. The RPi5 root embeds the generated
+    kernel/build/user/ext2.tkz, whose length alone the type-checker reads,
+    so the compile runs in a temporary tree of symlinks to this checkout
+    with a fixed-size placeholder at that path: the check reads tracked
+    files only and never builds or touches the real image.
+
 --controls
-    Plant a new diagnostic and drop a pinned one; both must be refused.
+    Plant a new diagnostic and drop a pinned one; both must be refused. For
+    the RPi5 form, an unpinned RPi5-only diagnostic and an ownerless row are
+    refused, and a reported shared QEMU row is accepted.
 """
 import os
 import re
@@ -81,16 +95,47 @@ def standalone(takibi):
     return 0
 
 
-def read_inventory(path):
+OWNERS = ("#1559", "#1560", "#1561", "#1562")
+PLACEHOLDER_BYTES = 4096
+
+
+def owner_error(owner):
+    """Return why an RPi5 inventory owner is malformed, or None."""
+    if owner in OWNERS:
+        return None
+    if owner.startswith("arm64-only: ") and owner[len("arm64-only: "):].strip():
+        return None
+    return ("owner %r is not one of %s or 'arm64-only: <reason>'"
+            % (owner, ", ".join(OWNERS)))
+
+
+def parse_inventory(lines, owned=False):
+    """(src, msg) Counter, plus the malformed-row errors when owned."""
     rows = Counter()
-    with open(path) as f:
-        for line in f:
-            line = line.rstrip("\n")
-            if not line or line.startswith("#"):
+    errors = []
+    for n, line in enumerate(lines, 1):
+        line = line.rstrip("\n")
+        if not line or line.startswith("#"):
+            continue
+        if owned:
+            parts = line.split("\t")
+            if len(parts) != 3:
+                errors.append("line %d: expected file<TAB>message<TAB>owner"
+                              % n)
                 continue
+            bad = owner_error(parts[2])
+            if bad:
+                errors.append("line %d: %s" % (n, bad))
+            rows[(parts[0], parts[1])] += 1
+        else:
             src, msg = line.split("\t", 1)
             rows[(src, msg)] += 1
-    return rows
+    return rows, errors
+
+
+def read_inventory(path, owned=False):
+    with open(path) as f:
+        return parse_inventory(f.readlines(), owned)
 
 
 def parse_diagnostics(text):
@@ -98,8 +143,13 @@ def parse_diagnostics(text):
                    for m in map(DIAG.match, text.splitlines()) if m)
 
 
-def compare(pinned, seen, exit_code):
-    """Return the failure lines; empty when seen matches pinned."""
+def compare(pinned, seen, exit_code, shared=None):
+    """Return the failure lines; empty when seen matches pinned.
+
+    shared rows (another root's inventory) are accepted when reported and
+    not required when absent: that root's own run enforces them."""
+    if shared:
+        pinned = pinned + (seen & shared)
     out = []
     for (src, msg), n in sorted((seen - pinned).items()):
         out.append("new 32-bit diagnostic (x%d) %s: %s" % (n, src, msg))
@@ -114,24 +164,53 @@ def compare(pinned, seen, exit_code):
     return out
 
 
-def kernel_ptr32(inventory, cmd):
-    pinned = read_inventory(inventory)
+def placeholder_tree(tmp, placeholder):
+    """A tree of symlinks to this checkout's entries, with a fixed-size
+    placeholder file at the relative path placeholder. Return its root."""
+    root = os.path.join(tmp, "tree")
+    os.mkdir(root)
+    real = os.getcwd()
+    parts = os.path.normpath(placeholder).split(os.sep)
+    for depth in range(len(parts)):
+        here = os.path.join(real, *parts[:depth])
+        dst = os.path.join(root, *parts[:depth])
+        for name in (os.listdir(here) if os.path.isdir(here) else []):
+            if name != parts[depth]:
+                os.symlink(os.path.join(here, name), os.path.join(dst, name))
+        if depth + 1 < len(parts):
+            os.mkdir(os.path.join(dst, parts[depth]))
+    with open(os.path.join(root, placeholder), "wb") as f:
+        f.write(bytes(PLACEHOLDER_BYTES))
+    return root
+
+
+def kernel_ptr32(inventory, cmd, shared_path=None, placeholder=None):
+    owned = shared_path is not None
+    pinned, errors = read_inventory(inventory, owned)
+    shared = read_inventory(shared_path)[0] if owned else None
+    for line in errors:
+        print("FAIL riscv32-ptr32: %s %s" % (inventory, line), file=sys.stderr)
+    if errors:
+        return 1
     with tempfile.TemporaryDirectory(prefix="riscv32-ptr32-") as tmp:
+        cwd = placeholder_tree(tmp, placeholder) if placeholder else None
         proc = subprocess.run(
             cmd + ["--internal-check-pointer-bits", "32",
                    "-o", os.path.join(tmp, "main.o")],
-            capture_output=True, text=True)
+            capture_output=True, text=True, cwd=cwd)
     output = proc.stdout + "\n" + proc.stderr
     seen = parse_diagnostics(output)
-    failures = compare(pinned, seen, proc.returncode)
+    failures = compare(pinned, seen, proc.returncode, shared)
     for line in failures:
         print("FAIL riscv32-ptr32: " + line, file=sys.stderr)
     if failures:
         return 1
     report_pass("riscv32-ptr32",
                 "the aarch64 kernel type-checked with 32-bit usize reports "
-                "exactly the %d pinned diagnostic(s) in %s"
-                % (sum(pinned.values()), inventory),
+                "exactly the %d pinned diagnostic(s) in %s%s"
+                % (sum(pinned.values()), inventory,
+                   " plus %d shared with %s" % (sum((seen & shared).values()),
+                                                shared_path) if owned else ""),
                 compiler_output_lines=len(output.strip().splitlines()))
     return 0
 
@@ -160,8 +239,41 @@ def controls():
     expect("dropped pinned", base, text.split("\n", 1)[1], 1, True)
     expect("compile passed", base, text, 0, True)
     expect("empty inventory clean", Counter(), "", 0, False)
+
+    # GitHub issue #1583: the RPi5 root against its own owned inventory.
+    def expect_rpi5(name, pinned, out, code, refused):
+        cases.note()
+        got = bool(compare(pinned, parse_diagnostics(out), code, base))
+        if got != refused:
+            print("FAIL riscv32-ptr32 rpi5 control %s: refused=%s, expected %s"
+                  % (name, got, refused), file=sys.stderr)
+            sys.exit(1)
+
+    rpi5_only = ('File "kernel/platform/rpi5/pcie.tkb", line 7, '
+                 'character 1: m4\n')
+    expect_rpi5("shared rows reported", Counter(), text, 1, False)
+    expect_rpi5("shared rows absent", Counter(), "", 0, False)
+    expect_rpi5("planted unpinned rpi5-only", Counter(), text + rpi5_only,
+                1, True)
+    expect_rpi5("pinned rpi5-only", Counter(
+        {("kernel/platform/rpi5/pcie.tkb", "m4"): 1}), text + rpi5_only,
+        1, False)
+    expect_rpi5("dropped rpi5-only", Counter(
+        {("kernel/platform/rpi5/pcie.tkb", "m4"): 1}), text, 1, True)
+    for name, row, ok in [
+            ("owned", "a.tkb\tm\t#1561", True),
+            ("by design", "a.tkb\tm\tarm64-only: PCIe above 4 GiB", True),
+            ("ownerless", "a.tkb\tm", False),
+            ("unknown owner", "a.tkb\tm\t#9999", False),
+            ("empty reason", "a.tkb\tm\tarm64-only: ", False)]:
+        cases.note()
+        if (not parse_inventory([row], owned=True)[1]) != ok:
+            print("FAIL riscv32-ptr32 rpi5 control owner %s" % name,
+                  file=sys.stderr)
+            sys.exit(1)
     report_pass("riscv32-ptr32-controls",
-                "planted, dropped and passing-compile inventories are refused",
+                "planted, dropped and passing-compile inventories are "
+                "refused, and unpinned RPi5-only or ownerless rows",
                 cases=cases.ran)
     return 0
 
@@ -173,6 +285,9 @@ def main(argv):
         return standalone(argv[2])
     if len(argv) >= 5 and argv[1] == "kernel-ptr32" and argv[3] == "--":
         return kernel_ptr32(argv[2], argv[4:])
+    if (len(argv) >= 9 and argv[1] == "kernel-ptr32" and argv[3] == "--shared"
+            and argv[5] == "--embed-placeholder" and argv[7] == "--"):
+        return kernel_ptr32(argv[2], argv[8:], argv[4], argv[6])
     print(__doc__, file=sys.stderr)
     return 2
 

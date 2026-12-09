@@ -3359,6 +3359,12 @@ riscv32-compile-check: build
 	@python3 scripts/buildcheck_riscv32_compile.py --controls
 	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_compile.py kernel-ptr32 scripts/riscv32_ptr32_inventory.tsv -- \
 		$(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL)
+# GitHub issue #1583: the RPi5 root too, so code reachable only from it is
+# classified. Its own inventory pins only what QEMU does not report, with an
+# owner per row; ext2.tkz is a placeholder (the script's docstring).
+	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_compile.py kernel-ptr32 scripts/riscv32_ptr32_inventory_rpi5.tsv \
+		--shared scripts/riscv32_ptr32_inventory.tsv --embed-placeholder $(KERNEL_EXT2_TKZ) -- \
+		$(abspath $(TAKIBI)) $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_RPI5_MMU_LAYOUT_TKB) $(KERNEL_RPI5_GEM_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_FDT_TKB) $(KERNEL_RPI5_MAIN_TKB) $(KERNEL_RPI5_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL)
 
 # GitHub issue #1575: the compiler test cases rerun with riscv32 as the
 # default target (each emits an RV32 object); the failing cases must equal
