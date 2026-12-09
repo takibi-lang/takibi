@@ -2479,7 +2479,8 @@ _kernelbuild-check: _kernelbuild-images
 		buildcheck-backing-exists 'python3 scripts/buildcheck_backing_exists.py $(KERNELBUILD_CHECK_ARGS)' \
 		buildcheck-process-current-phase 'python3 scripts/buildcheck_process_current_phase.py $(KERNELBUILD_CHECK_ARGS)' \
 		buildcheck-user-write-result 'python3 scripts/buildcheck_user_write_result.py $(KERNELBUILD_CHECK_ARGS)' \
-		buildcheck-exception-cpu-access 'python3 scripts/buildcheck_exception_cpu_access.py $(KERNELBUILD_CHECK_ARGS)'
+		buildcheck-exception-cpu-access 'python3 scripts/buildcheck_exception_cpu_access.py $(KERNELBUILD_CHECK_ARGS)' \
+		riscv32-compile-check '$(RISCV32_COMPILE_CHECK)'
 	MAKE='$(MAKE)' bash scripts/buildcheck_ext2_reproducible.sh $(KERNEL_USER_BUILD_DIR) $(KERNEL_EXT2_FAKE_TIME)
 	MAKE='$(MAKE)' bash scripts/buildcheck_kernel_reproducible.sh $(KERNEL_QEMU_MAIN_TKB)=$(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_TKB)=$(KERNEL_RPI5_MAIN_O)
 
@@ -3348,25 +3349,28 @@ modelcheck: build litmuscheck range-obligation-control riscv32-ptr32-obligations
 range-obligation-compile-control: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_range_obligations.py --control-compiles $(TAKIBI)
 
-# GitHub issue #1550: compile-only riscv32 build (RISC-V port, #50), in
-# langcheck so cicheck and allcheck keep the 32-bit-clean sources from
-# regressing on ARM64 changes. No QEMU, no board.
-.PHONY: riscv32-compile-check
+# GitHub issue #1550: compile-only riscv32 build (RISC-V port, #50).
 # Decision D5 (#1550): the image roots still import kernel/arch/arm64, so
 # the QEMU kernel's own compile is type-checked with a 32-bit usize and its
 # diagnostics must equal the shrink-only scripts/riscv32_ptr32_inventory.tsv
 # (#1552: with the QEMU unused-function entries, so it checks every phase).
-riscv32-compile-check: build
-	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_compile.py standalone $(TAKIBI)
-	@python3 scripts/buildcheck_riscv32_compile.py --controls
-	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_compile.py kernel-ptr32 scripts/riscv32_ptr32_inventory.tsv -- \
-		$(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_UNUSED_CHECK_QEMU)
 # GitHub issue #1583: the RPi5 root too, so code reachable only from it is
 # classified. Its own inventory pins only what QEMU does not report, with an
 # owner per row; ext2.tkz is a placeholder (the script's docstring).
-	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_compile.py kernel-ptr32 scripts/riscv32_ptr32_inventory_rpi5.tsv \
+# Decision D20 (#1552): a build-layer check, so it runs in _kernelbuild-check
+# beside the ARM kernel build checks (allcheck's and cicheck's QEMU lanes
+# reach it), not in langcheck. No QEMU, no board; the target stays for a
+# direct run.
+RISCV32_COMPILE_CHECK = python3 scripts/buildcheck_riscv32_compile.py standalone $(TAKIBI) \
+	&& python3 scripts/buildcheck_riscv32_compile.py --controls \
+	&& python3 scripts/buildcheck_riscv32_compile.py kernel-ptr32 scripts/riscv32_ptr32_inventory.tsv -- \
+		$(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_UNUSED_CHECK_QEMU) \
+	&& python3 scripts/buildcheck_riscv32_compile.py kernel-ptr32 scripts/riscv32_ptr32_inventory_rpi5.tsv \
 		--shared scripts/riscv32_ptr32_inventory.tsv --embed-placeholder $(KERNEL_EXT2_TKZ) -- \
 		$(abspath $(TAKIBI)) $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_RPI5_MMU_LAYOUT_TKB) $(KERNEL_RPI5_GEM_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_FDT_TKB) $(KERNEL_RPI5_MAIN_TKB) $(KERNEL_RPI5_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL)
+.PHONY: riscv32-compile-check
+riscv32-compile-check: build
+	@$(NICE_HEAVY) bash -c '$(RISCV32_COMPILE_CHECK)'
 
 # GitHub issue #1575: the compiler test cases rerun with riscv32 as the
 # default target (each emits an RV32 object); the failing cases must equal
