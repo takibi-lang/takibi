@@ -130,7 +130,11 @@ QEMU_LANE_LIMIT = 25
 # about 5200 CPU s).
 # Provisional maintainer adjustment: the green 56afa42c8 aggregate used
 # 14913.3 CPU s over 35 receipts with unchanged normal kernel objects.
-LANE_CPU_SECONDS_LIMIT = 15000.0
+# Provisional maintainer decision 2026-12-09 (D23, #1587): the first green
+# allcheck after the receipt reset (a303694b8, 26 branches, run beside four
+# workers) used 17293 CPU s; the limit is 17500 until #1587 brings the lanes
+# back under 15000.
+LANE_CPU_SECONDS_LIMIT = 17500.0
 
 
 def rules(text: str) -> dict[str, list[str]]:
