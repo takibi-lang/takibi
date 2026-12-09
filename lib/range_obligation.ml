@@ -266,7 +266,8 @@ let fault_index = ref false
 let fault_static_constants = ref false
 let fault_overlay_short = ref false
 (* GitHub issue #1233: const_type_size reports Skew1233Under one byte short
-   and Skew1233Over one byte long. *)
+   and Skew1233Over one byte long. GitHub issue #1546: const_field_offset
+   reports every Skew1546 offset one byte long. *)
 let fault_type_size = ref false
 
 (* GitHub issue #954: an obligation whose text another module built (an

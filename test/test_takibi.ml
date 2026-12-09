@@ -723,6 +723,65 @@ fn use_slot() -> u8 {
               contains_substring row ":13:"
               && contains_substring row "size-value\tsizeof(Loose) = 8") omitted)));
 
+  (* GitHub issue #1546: each concrete offsetof decision writes an
+     offset-value obligation whose recount sums the declaration's preceding
+     field sizes, the same on a 64-bit and a 32-bit target. A packed struct
+     with a usize field has no frontend decision on either, so nothing is
+     claimed; a preceding field z3 cannot size is an omission row. *)
+  Alcotest.test_case "offsetof decisions export offset-value obligations on aarch64 and riscv32" `Quick
+    (fun () ->
+      List.iter (fun triple ->
+        with_codegen_target triple (fun () ->
+          Hashtbl.reset Range_obligation.table;
+          Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+          Range_obligation.enabled := true;
+          Fun.protect ~finally:(fun () ->
+              Range_obligation.enabled := false;
+              Range_obligation.omissions := Range_obligation.OmissionSet.empty;
+              Hashtbl.reset Range_obligation.table)
+            (fun () ->
+              let prog = Declared_type_resolver.run (Monomorphize.run (parse {|struct packed Fixed {
+    a: u8;
+    b: u16;
+    c: [u32; 2];
+    d: u8;
+}
+struct packed Wide {
+    a: u8;
+    p: usize;
+    c: u8;
+}
+struct packed Located {
+    at: SrcLoc;
+    c: u8;
+}
+fn offsets() -> usize {
+    return offsetof(Fixed, a) + offsetof(Fixed, d) + offsetof(Wide, c)
+        + offsetof(Located, c);
+}
+|})) in
+              ignore (Type_inf.infer_program prog);
+              let texts = Hashtbl.fold (fun _ (text, _) acc -> text :: acc)
+                  Range_obligation.table [] in
+              let offset_texts = List.filter (fun text ->
+                contains_substring text "; rule: offset-value\n") texts in
+              let has claim body = List.exists (fun text ->
+                contains_substring text ("; claim: " ^ claim ^ "\n")
+                && contains_substring text body) offset_texts in
+              Alcotest.(check bool) (triple ^ ": first field") true
+                (has "offsetof(Fixed, a) = 0" "(assert (not (= (+ 0 ) 0)))");
+              Alcotest.(check bool) (triple ^ ": recount from declaration") true
+                (has "offsetof(Fixed, d) = 11" "(assert (not (= (+ 0 1 2 (* 2 4)) 11)))");
+              Alcotest.(check int) (triple ^ ": only Fixed's offsets are claimed") 2
+                (List.length offset_texts);
+              let omitted = Range_obligation.OmissionSet.elements !Range_obligation.omissions in
+              Alcotest.(check bool) (triple ^ ": unsized prefix is an omission") true
+                (List.exists (fun row ->
+                  contains_substring row "offset-value\toffsetof(Located, c) = 4") omitted);
+              Alcotest.(check bool) (triple ^ ": no usize-dependent claim") false
+                (List.exists (fun row -> contains_substring row "Wide") omitted))))
+        ["aarch64-none-elf"; "riscv32-unknown-none-elf"]);
+
   Alcotest.test_case "generic type-position sizeof folds agree per instantiation" `Quick
     (fun () ->
       with_codegen_target "aarch64-none-elf" (fun () ->

@@ -721,6 +721,18 @@ fn size1233() {
 """
 
 
+# GitHub issue #1546: offsetof planted one byte long (6 answered 7). The
+# compiler refuses the frontend/backend disagreement; z3 must refute the
+# offset-value obligation from the declaration's own field sizes.
+STATIC_OFFSET_CONTROL = """\
+struct packed Skew1546 { a: u32; b: u16; c: u8; }
+
+fn offset1546() {
+    static_assert(offsetof(Skew1546, c) == 6);
+}
+"""
+
+
 def compile_control_input(takibi: str, tmp_path: pathlib.Path,
                           source: str) -> subprocess.CompletedProcess[str]:
     src = tmp_path / "control.tkb"
@@ -757,6 +769,20 @@ def compile_control(takibi: str, tmp_path: pathlib.Path) -> bool:
     if not list((over_dir / "facts" / "rangeobl").glob("*.smt2")):
         print("FAIL range-obligation control: the rejected assertion wrote no obligations")
         return False
+    off_dir = tmp_path / "offset"
+    off_dir.mkdir()
+    off = compile_control_input(takibi, off_dir, STATIC_OFFSET_CONTROL)
+    if off.returncode != 1 or not re.fullmatch(
+            r"Error: offsetof frontend/backend disagreement at "
+            + re.escape(str(off_dir / "control.tkb"))
+            + r":\d+:\d+: inferred 7, static_assert evaluated layout 6",
+            off.stdout.strip()) or (off_dir / "control.o").exists():
+        print(off.stdout)
+        print("FAIL range-obligation control: static_assert did not refuse the planted offset")
+        return False
+    if not list((off_dir / "facts" / "rangeobl").glob("*.smt2")):
+        print("FAIL range-obligation control: the rejected offset wrote no obligations")
+        return False
     return True
 
 
@@ -771,7 +797,7 @@ def control_compiles(takibi: str) -> int:
         return 1
     report_pass("range-obligation-control-compiles",
                 "the main Z3 control compiled and the planted static size "
-                "was refused; both emitted obligations",
+                "and offset were refused; all emitted obligations",
                 obligations=count)
     return 0
 
@@ -823,6 +849,7 @@ def control(takibi: str) -> int:
         (out_dir / f"{digest}.smt2").write_text(planted_fact)
         failures = check_dir(out_dir, z3, None)
         over_failures = check_dir(tmp_path / "oversize" / "facts" / "rangeobl", z3, None)
+        offset_failures = check_dir(tmp_path / "offset" / "facts" / "rangeobl", z3, None)
     init_planted = [f for f in failures
                     if ": sat " in f and "rule: init" in f
                     and "(k 7)" in f.replace("\n", " ")]
@@ -870,6 +897,14 @@ def control(takibi: str) -> int:
         print("\n".join(failures + over_failures))
         print("FAIL range-obligation control: #1233's planted short and long "
               "type sizes were not both refuted")
+        return 1
+    # GitHub issue #1546: the long offset must be refuted by z3's recount.
+    if len(offset_failures) != 1 or not all(
+            part in offset_failures[0] for part in
+            (": sat ", "rule: offset-value", "offsetof(Skew1546, c) = 7")):
+        print("\n".join(offset_failures))
+        print("FAIL range-obligation control: #1546's planted offset was not "
+              "refuted by the offset-value obligation")
         return 1
     failures = [f for f in failures
                 if f not in init_planted and f not in fact_planted

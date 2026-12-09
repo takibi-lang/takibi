@@ -1165,8 +1165,52 @@ let const_field_offset (senv : senv) (sname : string) (field : string) : int opt
             (match const_type_size senv fty, go rest with
              | Some a, Some b -> Some (a + b)
              | _ -> None)
-      in go fields
+      in
+      let offset = go fields in
+      (* Fault control only (GitHub issue #1546): one named struct's field
+         offsets are planted one byte long, so the offset-value obligation
+         must refute the decision. *)
+      if !Range_obligation.fault_type_size && sname = "Skew1546" then
+        Option.map (fun n -> n + 1) offset
+      else offset
   | _ -> None
+
+(* GitHub issue #1546: z3 recounts offsetof(T, f) from the declaration as
+   written -- the sum of overlay_size_smt over the fields strictly before
+   f -- never from const_type_size or the lowered LLVM struct type, so a
+   common-mode layout error in both the frontend figure and the lowered
+   type is still refuted. None when a preceding field has no recount. *)
+let offset_recount_smt (senv : senv) (sname : string) (field : string)
+    : string option =
+  match StringMap.find_opt sname senv with
+  | Some (fields, true, None) ->
+      let rec before acc = function
+        | [] -> None
+        | (fname, _) :: _ when fname = field -> Some (List.rev acc)
+        | (_, fty) :: rest -> before (fty :: acc) rest
+      in
+      (match before [] fields with
+       | None -> None
+       | Some tys ->
+           let parts = List.map (overlay_size_smt senv) tys in
+           if List.mem None parts then None
+           else Some ("(+ 0 " ^ String.concat " " (List.map Option.get parts) ^ ")"))
+  | _ -> None
+
+let record_offset_obligation (senv : senv) loc (sname : string) (field : string)
+    (v : int) =
+  if !Range_obligation.enabled then
+    let claim = Printf.sprintf "offsetof(%s, %s) = %d" sname field v in
+    match offset_recount_smt senv sname field with
+    | None -> Range_obligation.record_size_omission loc ~rule:"offset-value" ~claim
+    | Some offset ->
+        Range_obligation.record_text loc (String.concat "\n" [
+          "; takibi-init-obligation v1";
+          "; rule: offset-value";
+          "; claim: " ^ claim;
+          "(set-logic QF_LIA)";
+          Printf.sprintf "(assert (not (= %s %d)))" offset v;
+          "(check-sat)"; "" ])
 
 (* Values admissible as static slice-length bounds. Const_env handles the
    ordinary literal/const arithmetic; sizeof/offsetof need the struct layout
@@ -5570,7 +5614,9 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
       let offset = const_field_offset senv sname field in
       Local_bindings.Expr_table.replace !offsetof_decisions e offset;
       (match offset with
-       | Some v -> TRefinedInt (v, v + 1, TUsize)
+       | Some v ->
+           record_offset_obligation senv e.loc sname field v;
+           TRefinedInt (v, v + 1, TUsize)
        | None -> TUsize)
 
   | StructLit _ ->

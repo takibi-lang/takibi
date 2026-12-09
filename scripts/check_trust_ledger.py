@@ -350,7 +350,8 @@ def judge_obligation_counts(texts):
     for text in texts:
         rule = re.search(r"^; rule: (\S+)", text, re.M)
         name = rule.group(1) if rule else ""
-        if name in ("region", "overlay") or name.startswith("size-"):
+        if name in ("region", "overlay", "offset-value") \
+                or name.startswith("size-"):
             counts["judge_obligations_region_overlay"] += 1
         elif text.startswith("; takibi-init-obligation"):
             counts["judge_obligations_init"] += 1
@@ -550,8 +551,9 @@ def controls():
         sys.exit(f"ERROR trust-ledger: control: rawsites misread: {sites}")
     judged = judge_obligation_counts(["; takibi-init-obligation v1\n; rule: init\n",
                                       "; takibi-range-obligation v2\n; rule: add\n",
-                                      "; takibi-init-obligation v1\n; rule: size-value\n"])
-    if list(judged.values()) != [1, 1, 1]:
+                                      "; takibi-init-obligation v1\n; rule: size-value\n",
+                                      "; takibi-init-obligation v1\n; rule: offset-value\n"])
+    if list(judged.values()) != [1, 1, 2]:
         sys.exit(f"ERROR trust-ledger: control: obligations misjudged: {judged}")
     rows = [["check_x.py", "t", "#1"]]
     document = "`scripts/check_x.py` and `scripts/check_trust_ledger.py`"

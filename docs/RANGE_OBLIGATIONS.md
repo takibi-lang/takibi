@@ -282,6 +282,7 @@ decision's conclusion over that recount is asserted false.
 | `size-dma-range` | `dma_prepare_rx`/`dma_finish_rx` on a fixed allocation | `bytes <= sizeof(allocation)` |
 | `size-dma-lines` | a fixed DMA allocation's extent | `sizeof(allocation) mod L = 0` |
 | `size-value` | `sizeof(T)` as a refined constant, or folded into an array length or refinement bound | `sizeof(T) = v` |
+| `offset-value` | `offsetof(T, f)` as a refined constant | `offsetof(T, f) = v` |
 
 When the checker makes a size or overlay decision but the extractor cannot
 recount its type, `--facts` records the source site, rule and claim in
@@ -327,10 +328,27 @@ the emitted operand in ordinary expressions, with the layout value in an
 evaluated `static_assert` or a global initializer's cast or negation, and
 with the installed `usize` constant of a direct or nested global
 initializer. A missing decision is refused. `offsetof` has no type-position
-fold and writes no SMT obligation: an offset claim would need a new rule.
+fold.
+
+Each concrete `offsetof` decision also writes the `offset-value`
+obligation (issue #1546). z3 recounts the offset as the sum of the field
+sizes before `f`, read from the struct declaration as written. The recount
+does not use `const_type_size` or the lowered LLVM struct type. The
+codegen comparison above checks the frontend against the lowered type, so
+it misses an error present in both. The obligation catches that error.
+A declaration whose preceding fields z3 cannot size, such as a `SrcLoc`
+field, writes an omission row. An offset that depends on the target layout,
+such as one after a `usize` or pointer field, has no frontend decision.
+It therefore writes no claim on riscv32 or aarch64. The trust ledger
+counts these obligations in `judge_obligations_region_overlay`. `make
+range-obligation-control` plants `offsetof(Skew1546, c)` one byte long
+(7 instead of 6). The compiler refuses it in `static_assert`, and z3 must
+refute the exported obligation.
 
 On the QEMU kernel (2026-10-30): 3
 `size-dma-lines`, 4 `size-dma-span` and 5 `size-value` obligations.
+On the QEMU kernel (2026-12-09): 32 `offset-value` obligations, all
+`unsat`.
 
 For the normal builds of `80004360d`, the fixed-DMA allocation census
 starts from the `dma_fixed` declarations in each build's source set.
