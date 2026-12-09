@@ -2,11 +2,11 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "4bceb0b5fe34963b4bb71e344252b38a804bda9ea0871b2cbcfedc329453c571",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 07160fe6: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). Issue #1581 adds a compile-time rejection of struct align(N) below the fields natural alignment (lib/type_layout.ml, lib/monomorphize.ml) and a parser rejection of align(N) whose N is not a power of two (lib/parser.mly). It emits no code. QEMU and RPi5 kernel.elf and main.o built with this compiler and with the origin/main compiler were compared with cmp and are byte-identical. The previous measured review (#1481, evidence below) still describes the kernels.",
+  "source_sha256": "de9a486adf94077ce7a45da1ac9d82e5b016f03843fc8ff0d4b853b85dda45b9",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 4d725159: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). Issue #1561 adds the reserved `@` use-path segment (--arch-dir) and moves 54 arch-neutral `use` lines to kernel/arch/@. The resolved closure is the same files, so the QEMU and RPi5 release and debug kernels are byte-identical; the previous measured review (#1481, evidence below) still describes the kernels.",
   "evidence": [
     "docs/TASKMUTEX_SELECTED_FATAL_WAIT_SPACE.md"
   ],
-  "assessment": "Reuse: kernel storage, allocation and linked images unchanged (byte-identical QEMU and RPi5 kernel.elf and main.o); the change only adds a type error.",
+  "assessment": "Reuse: all 99 kernel/build objects, ELFs, images, call graphs and depfiles hash identically with the uses written through @ and spelled out as kernel/arch/arm64 (docs/SPACE_REVIEW.md).",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
