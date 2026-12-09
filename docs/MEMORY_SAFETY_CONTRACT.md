@@ -309,6 +309,7 @@ no function-value references to either entry. Four callers read userspace.
 The five writers are `copy_to_user`, `user_write_byte_in_range`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`. The compiler
 caller policy already restricts the open entry to these nine accessors.
+The kernel build compares these counts and writer names with both graphs.
 The fixed-width stores take scalar values, so they export no aggregate
 padding. The 16-bit helper emits two byte stores derived from one scalar.
 The private byte-store leaf is called by the checked byte writer and by
