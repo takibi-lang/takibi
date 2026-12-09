@@ -28,15 +28,16 @@ Commands:
   begin LANE              exit 0 after printing the reuse line and noting the
                           lane in DIR/reused; exit 1 when the lane must run
                           (an eligible lane's key goes to DIR/pending-LANE).
-  ran LANE                the lane passed: move its pending key to DIR/ran
-                          when its inputs still hash to it.
-  commit                  record every DIR/ran lane's verdict for TESTED.
+  ran LANE                the lane passed: move its pending key to DIR/ran.
+  commit                  record every DIR/ran lane's verdict for TESTED, after
+                          rehashing each inventory once (inputs moved: none).
   report                  print the lanes reused in this run, one per line.
   full-run                exit 0 when this run reused no lane (its receipts
                           may replace the lane-budget baseline), 1 otherwise.
   lookup LANE KEY TESTED  the bare reuse decision, for diagnosis.
 """
 
+import fcntl
 import json
 import os
 import re
@@ -118,7 +119,7 @@ def _append(path, line):
 def begin(inv, lane, run_dir, tested, env=os.environ):
     if eligible(inv, lane):
         return False
-    key = lane_inputs.key(lane, inv=inv)
+    key = run_key(inv, lane, run_dir)
     ok, line = lookup(inv, lane, key, tested, env=env)
     if ok:
         print(line, flush=True)
@@ -129,31 +130,47 @@ def begin(inv, lane, run_dir, tested, env=os.environ):
     return False
 
 
-def ran(inv, lane, run_dir):
-    """Queue a passed lane's verdict, unless its inputs moved while it ran.
+def run_key(inv, lane, run_dir):
+    """The lane's key, hashed once per inventory per land run.
 
-    A lane that built an artifact into a keyed directory (a lane-time make)
-    ends with a different key than it started with; its verdict is not
-    recorded, so it can never be reused for inputs it did not run on.
+    The first lane of an inventory hashes it under a lock and leaves the key
+    in DIR/key-<inventory>; every later lane sharing it reads that file.
     """
+    name = lane_inputs.inventory_name(inv, lane)
+    path = run_dir / f"key-{name}"
+    with open(run_dir / f".key-{name}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.exists():
+            return path.read_text().strip()
+        key = lane_inputs.key(lane, inv=inv)
+        path.write_text(key + "\n", encoding="ascii")
+        return key
+
+
+def ran(lane, run_dir):
     pending = run_dir / f"pending-{lane}"
-    if not pending.exists():
-        return
-    before = pending.read_text().strip()
-    pending.unlink()
-    after = lane_inputs.key(lane, inv=inv)
-    if after != before:
-        print(f"lane-cache: not recording {lane}: its inputs changed while it ran", flush=True)
-        return
-    _append(run_dir / "ran", f"{lane} {before}")
+    if pending.exists():
+        _append(run_dir / "ran", f"{lane} {pending.read_text().strip()}")
+        pending.unlink()
 
 
 def commit(inv, run_dir, tested, env=os.environ):
     count = 0
     path = run_dir / "ran"
     if path.exists():
+        # Rehash each inventory once: a lane-time build that changed a keyed
+        # file since the run's key was taken drops every verdict of that
+        # inventory, so none is recorded for inputs its lanes did not see.
+        now = {}
         for line in path.read_text().splitlines():
             lane, key = line.split()
+            name = lane_inputs.inventory_name(inv, lane)
+            if name not in now:
+                now[name] = lane_inputs.key(lane, inv=inv)
+            if now[name] != key:
+                print(f"lane-cache: not recording {lane}: its inputs changed during the run",
+                      flush=True)
+                continue
             if record(inv, lane, key, tested, env=env):
                 count += 1
     print(f"lane-cache: recorded {count} green verdict(s) for {tested}")
@@ -175,7 +192,7 @@ def main(argv, env=os.environ):
             print(f"lane-cache: run {argv[1]}: {error}", flush=True)
             return 1
     if len(argv) == 2 and argv[0] == "ran":
-        ran(inv, argv[1], run_dir)
+        ran(argv[1], run_dir)
         return 0
     if argv == ["commit"]:
         commit(inv, run_dir, tested, env)

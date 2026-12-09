@@ -99,8 +99,9 @@ Most lanes use the coarse `qemu_default` inventory: every tracked file under
 `kernel/build/qemu/` and `kernel/build/user/`, and the host and tool
 fingerprints. It over-invalidates rather than under-invalidates. Any script
 edit reruns every QEMU lane; a compiler, document or tool change that leaves
-the built kernels and images byte-identical reuses them. A lane whose inputs
-change while it runs (a build at lane time) is not recorded. A lane with a
+the built kernels and images byte-identical reuses them. Each inventory is hashed once per land run and once more before
+recording. If its key moved during the run (a build at lane time), none of
+its lanes is recorded. A lane with a
 narrow entry of its own (`kernelcheck-dma-qemu`) uses that entry instead.
 
 No land traces a lane. On 2026-12-09, `strace -f --seccomp-bpf` turned two

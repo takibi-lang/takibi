@@ -22,6 +22,8 @@ the Makefile and none names a board.
 Exit code only (0 = pass, 1 = fail).
 """
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -105,13 +107,35 @@ def main():
         expect("lane off allowlist refused", lane_cache.eligible(inv, "lane-off") is not None)
         expect("lane without witness refused", lane_cache.eligible(inv, "lane-nowitness") is not None)
 
-        # A lane whose inputs moved while it ran (a lane-time build into a
-        # keyed directory) is not queued for recording.
+        # Two lanes sharing one inventory hash it once per run, and commit
+        # rehashes it once: a key that moved during the run (a lane-time
+        # build into a keyed directory) records none of that inventory.
+        shared = {"cacheable": ["lane-a", "lane-b"], "shared": [], "require_witness": False,
+                  "qemu_default": {"inputs": [], "tools": []}, "lanes": {}}
         run_dir = repo / "run"
         run_dir.mkdir()
-        (run_dir / "pending-lane-q").write_text("not-the-current-key\n")
-        lane_cache.ran({"lanes": {"lane-q": {"inputs": []}}, "shared": []}, "lane-q", run_dir)
-        expect("inputs moved during the run: not recorded", not (run_dir / "ran").exists())
+        calls = []
+        real_key = lane_cache.lane_inputs.key
+
+        def counted(lane, repo=None, inv=None):
+            calls.append(lane)
+            return "k-now"
+        lane_cache.lane_inputs.key = counted
+        try:
+            first = lane_cache.run_key(shared, "lane-a", run_dir)
+            second = lane_cache.run_key(shared, "lane-b", run_dir)
+            expect("a shared inventory is hashed once per run",
+                   calls == ["lane-a"] and first == second == "k-now")
+            (run_dir / "ran").write_text("lane-a k-now\nlane-b k-then\n")
+            verdicts = repo / "commit-verdicts"
+            calls.clear()
+            with contextlib.redirect_stdout(io.StringIO()):
+                lane_cache.commit(shared, run_dir, a, {"TAKIBI_LANE_CACHE_VERDICTS": str(verdicts)})
+            expect("commit rehashes a shared inventory once", calls == ["lane-a"])
+            expect("a key that moved during the run is not recorded",
+                   sorted(p.name for p in verdicts.glob("*.json")) == ["lane-a.json"])
+        finally:
+            lane_cache.lane_inputs.key = real_key
 
     # The lane budget's baseline is replaced only by a run that reused
     # nothing: every --keep-green in land.sh sits under the full-run guard.

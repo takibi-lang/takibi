@@ -145,6 +145,10 @@ def entry_of(inv, lane):
     return inv["qemu_default"]
 
 
+def inventory_name(inv, lane):
+    return lane if lane in inv.get("lanes", {}) else "qemu_default"
+
+
 def _patterns(inv, lane):
     entry = entry_of(inv, lane)
     return inv.get("shared", []) + entry.get("inputs", [])
@@ -248,7 +252,9 @@ def key(lane, repo=REPO, inv=None):
     if inv is None:
         inv = load(None if repo == REPO else repo / "scripts" / "lane_inputs.json")
     digest = hashlib.sha256()
-    digest.update(f"lane {lane}\n".encode())
+    # Keyed by inventory, not lane: lanes sharing qemu_default share a key,
+    # so one land hashes it once (scripts/lane_cache.py memoizes it).
+    digest.update(f"inventory {inventory_name(inv, lane)}\n".encode())
     for rel in declared_files(inv, lane, repo):
         digest.update(f"file {rel}\n".encode())
         try:
