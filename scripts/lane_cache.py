@@ -30,6 +30,8 @@ Commands:
   ran LANE                the lane passed: move its pending key to DIR/ran.
   commit                  record every DIR/ran lane's verdict for TESTED.
   report                  print the lanes reused in this run, one per line.
+  full-run                exit 0 when this run reused no lane (its receipts
+                          may replace the lane-budget baseline), 1 otherwise.
   lookup LANE KEY TESTED  the bare reuse decision, for diagnosis.
 """
 
@@ -164,6 +166,8 @@ def main(argv, env=os.environ):
     if argv == ["commit"]:
         commit(inv, run_dir, tested, env)
         return 0
+    if argv == ["full-run"]:
+        return 0 if not reused(run_dir) else 1
     if argv == ["report"]:
         for lane in reused(run_dir):
             print(lane)

@@ -13,6 +13,9 @@ In a scratch repository with a commit chain A <- B and an unrelated commit C:
     it on the allowlist; a lane off the allowlist, or without a traced
     witness, is refused.
 
+On land.sh: --keep-green (the lane-budget baseline) runs only under the
+`full-run` guard, so a run that reused lanes cannot lower it.
+
 And on the real inventory: every allowlisted lane is a QEMU lane target in
 the Makefile and none names a board.
 
@@ -91,6 +94,13 @@ def main():
                not lane_cache.record(inv, "kernelcheck-rpi5", "k1", a, repo))
         expect("lane off allowlist refused", lane_cache.eligible(inv, "lane-off") is not None)
         expect("lane without witness refused", lane_cache.eligible(inv, "lane-nowitness") is not None)
+
+    # The lane budget's baseline is replaced only by a run that reused
+    # nothing: every --keep-green in land.sh sits under the full-run guard.
+    land = (lane_cache.REPO / "scripts" / "land.sh").read_text()
+    guarded = re.findall(r"if python3 scripts/lane_cache.py full-run; then\n(?:.*\n){0,3}?.*--keep-green", land)
+    expect("land.sh keeps lane receipts only after a full run",
+           land.count("--keep-green") == len(guarded) == 1)
 
     real = json.loads((lane_cache.REPO / "scripts" / "lane_inputs.json").read_text())
     makefile = (lane_cache.REPO / "Makefile").read_text()

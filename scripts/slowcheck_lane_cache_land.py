@@ -7,7 +7,9 @@ Against a scratch inventory and scratch verdicts (never the clone's own):
   - a reused lane prints its key and source commit, is listed in the run's
     `reused` file, and its command does not run;
   - TAKIBI_LAND_FULL=1 runs the lane;
-  - `lane_cache.py commit` records only the lanes that ran.
+  - `lane_cache.py commit` records only the lanes that ran;
+  - `full-run` is false after a reuse, so land.sh keeps the last full run's
+    lane-budget receipts, and true when nothing was reused.
 
 Slow lane: each case spawns run_lane.sh and Python children.
 Exit code only (0 = pass, 1 = fail).
@@ -82,6 +84,10 @@ def run_lane_controls():
                                  text=True)
             return out.returncode, out.stdout, marker.exists()
 
+        def full_run():
+            return subprocess.run([sys.executable, str(repo / "scripts" / "lane_cache.py"),
+                                   "full-run"], env=base, capture_output=True).returncode
+
         # Plant green verdicts with the right key for both lanes; rpi5's is
         # written by hand because record() refuses it.
         verdicts.mkdir()
@@ -96,8 +102,10 @@ def run_lane_controls():
         expect("reused lane is reported and not run",
                status == 0 and not ran and f"lane-cache: reuse lane-q key={key} from {head}" in out
                and reused_file.exists() and reused_file.read_text().split()[0] == "lane-q")
+        expect("a run that reused is not a full run (budget baseline kept)", full_run() == 1)
         status, out, ran = run("lane-q", {"TAKIBI_LAND_FULL": "1"})
         expect("FULL=1 runs the lane", status == 0 and ran and "reuse" not in out)
+        expect("a run that reused nothing is a full run", full_run() == 0)
         ran_file = run_dir / "ran"
         expect("a run lane is queued for recording",
                ran_file.exists() and ran_file.read_text().split() == ["lane-q", key])

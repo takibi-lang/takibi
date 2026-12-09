@@ -252,9 +252,16 @@ else
     # allcheck's receipts. A red run's (a hung lane, and lanes queued behind
     # it) stay in _build/lane-timing for diagnosis, and `make clean` would
     # remove a copy kept under _build, so the copy lives in the git dir.
-    if ! python3 scripts/check_lane_budget.py --keep-green _build/lane-timing; then
-        echo "land: FAIL keeping the green lane receipts on $tested" >&2
-        exit 1
+    # GitHub issue #1555: a run that reused verdicts has no receipts for
+    # those lanes, so its sum would lower the budget baseline. Only a run in
+    # which every lane ran replaces the kept receipts.
+    if python3 scripts/lane_cache.py full-run; then
+        if ! python3 scripts/check_lane_budget.py --keep-green _build/lane-timing; then
+            echo "land: FAIL keeping the green lane receipts on $tested" >&2
+            exit 1
+        fi
+    else
+        echo "land: lanes were reused; the lane budget keeps the last full run's receipts" | tee -a "$log"
     fi
     # GitHub issue #1287: one line of this run's figures. Never stops a land.
     python3 scripts/land_figures.py record "$tested" "$log" || true
