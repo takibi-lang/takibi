@@ -26,6 +26,7 @@
 
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/task_mutex.tkb";
+use "kernel/kernel/spin_lock_class.tkb";
 use "kernel/drivers/dma_address.tkb";
 use "kernel/lib/set_once.tkb";
 
@@ -123,24 +124,26 @@ variant XhciRingHeld {
 }
 
 struct XhciRingSlot {
-    private mutex: TaskMutex;
+    private mutex: SpinLock;
     private value: Place(XhciRingHeld);
 }
 private let mut xhci_ring_slots: [XhciRingSlot; 4];
 
-private linear struct XhciRingGuard[lock: addr] { private held: usize; }
+// #638 R2 (D8): every xHCI ring, table and context slot is held for one
+// Place exchange, so it is a SpinLock; a wait under the guard does not
+// compile.
+private linear struct XhciRingGuard[lock: addr] { private held: SpinLockGuard[lock]; }
 
-private fn xhci_ring_lock(lock: *TaskMutex @ address) -> XhciRingGuard[address]
-        !{may_block, acquires_lock_30_xhci_ring, lock_guard_30_xhci_ring} {
-    task_mutex_acquire(lock);
-    let mut guard: XhciRingGuard[address] = { 1 };
+private fn xhci_ring_lock(lock: *SpinLock @ address) -> XhciRingGuard[address]
+        !{no_handler_lock, acquires_lock_30_xhci_ring, lock_guard_30_xhci_ring} {
+    let held = spinlock_acquire(lock);
+    let mut guard: XhciRingGuard[address] = { held };
     return guard;
 }
 
 private fn xhci_ring_unlock(guard: sink XhciRingGuard[address],
-                            lock: *TaskMutex @ address) {
-    let held: usize = guard.held;
-    task_mutex_release(lock);
+                            lock: *SpinLock @ address) {
+    spinlock_release(guard.held, lock);
 }
 
 // A slot never holds two owners; a displaced one is an invariant breach.
@@ -617,16 +620,16 @@ fn xhci_input_reclaim(s: borrow XhciInput_Read[b, o, 528, r]) {}
 // One slot per session table (only its Live owner is ever stored), and one
 // for the input context (Ready or Read).
 struct XhciErstSlot {
-    private mutex: TaskMutex;
+    private mutex: SpinLock;
     private value: Place(exists b: addr. exists o: usize. exists r: usize. XhciErst_Live[b, o, 4, r]);
 }
 struct XhciScratchArraySlot {
-    private mutex: TaskMutex;
+    private mutex: SpinLock;
     private value: Place(exists b: addr. exists o: usize. exists r: usize.
                          XhciScratchArray_Live[b, o, 8, r]);
 }
 struct XhciScratchBufSlot {
-    private mutex: TaskMutex;
+    private mutex: SpinLock;
     private value: Place(exists b: addr. exists o: usize. exists r: usize.
                          XhciScratchBuf_Live[b, o, 4096, r]);
 }
@@ -635,7 +638,7 @@ variant XhciInputHeld {
     Read(exists b: addr. exists o: usize. exists r: usize. XhciInput_Read[b, o, 528, r]);
 }
 struct XhciInputSlot {
-    private mutex: TaskMutex;
+    private mutex: SpinLock;
     private value: Place(XhciInputHeld);
 }
 private let mut xhci_erst_slot: XhciErstSlot;
@@ -1050,12 +1053,12 @@ fn xhci_out_reset(s: borrow XhciOutput_Live[b, o, 512, r],
 fn xhci_out_reclaim(s: borrow XhciOutput_Live[b, o, 512, r]) {}
 
 struct XhciEventsSlot {
-    private mutex: TaskMutex;
+    private mutex: SpinLock;
     private value: Place(exists b: addr. exists o: usize. exists r: usize.
                          XhciEvents_Live[b, o, 16, r]);
 }
 struct XhciOutputSlot {
-    private mutex: TaskMutex;
+    private mutex: SpinLock;
     private value: Place(exists b: addr. exists o: usize. exists r: usize.
                          XhciOutput_Live[b, o, 512, r]);
 }

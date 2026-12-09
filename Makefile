@@ -582,6 +582,7 @@ KERNEL_UNUSED_CHECKED_QEMU := \
 	kernel/platform/qemu/uart.tkb
 KERNEL_UNUSED_CHECKED_RPI5 := \
 	kernel/drivers/net/gem_tx_wait.tkb \
+	kernel/kernel/spin_lock_class.tkb \
 	kernel/drivers/block/block_cache.tkb \
 	kernel/drivers/net/rp1_gem.tkb \
 	kernel/drivers/net/rp1_gem_desc.tkb \

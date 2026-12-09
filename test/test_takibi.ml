@@ -33886,7 +33886,7 @@ let infer_production_spinlock code =
       ["preempt_span_begin"; "preempt_span_end"] in
   let lock = select "kernel/kernel/spin_lock_class.tkb"
       ["SpinLock"; "SpinLockGuard"]
-      ["spinlock_init"; "spinlock_acquire"; "spinlock_release"] in
+      ["spinlock_acquire"; "spinlock_release"] in
   let consumer = parse_at "spinlock_consumer.tkb" code in
   Type_inf.infer_program (Declared_type_resolver.run
     (Monomorphize.run (Dma_fixed_record.run
@@ -33933,6 +33933,23 @@ let production_spinlock_tests =
           let guard = spinlock_acquire(&probe_lock);
           waits();
           spinlock_release(guard, &probe_lock);
+        }
+      |});
+    bad "#638 R2: sleeping under a slot wrapper of a real SpinLock guard is refused"
+      "while PreemptOff 'guard' is held" (fixture ^ {|
+        linear struct WrapGuard[lock: addr] { private held: SpinLockGuard[lock]; }
+        fn wrap_lock(lock: *SpinLock @ a) -> WrapGuard[a] !{unsafe} {
+          let held = spinlock_acquire(lock);
+          let mut guard: WrapGuard[a] = { held };
+          return guard;
+        }
+        fn wrap_unlock(guard: sink WrapGuard[a], lock: *SpinLock @ a) !{unsafe} {
+          spinlock_release(guard.held, lock);
+        }
+        fn probe() !{unsafe} {
+          let guard = wrap_lock(&probe_lock);
+          probe_sleep();
+          wrap_unlock(guard, &probe_lock);
         }
       |});
     bad "#638 R2: a SpinLock guard cannot be dropped" "linear value 'guard' is never consumed" (fixture ^ {|

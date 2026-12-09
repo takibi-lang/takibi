@@ -45,6 +45,7 @@
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/task_mutex.tkb";
+use "kernel/kernel/spin_lock_class.tkb";
 use "kernel/drivers/dma_address.tkb";
 
 const GEM_DESC_COUNT: usize = 4;
@@ -159,28 +160,30 @@ variant GemTxRingHeld {
 }
 
 struct GemRxRingSlot {
-    private mutex: TaskMutex;
+    private mutex: SpinLock;
     private value: Place(GemRxRingHeld);
 }
 struct GemTxRingSlot {
-    private mutex: TaskMutex;
+    private mutex: SpinLock;
     private value: Place(GemTxRingHeld);
 }
 private let mut gem_rx_ring_slot: GemRxRingSlot;
 private let mut gem_tx_ring_slot: GemTxRingSlot;
 
-private linear struct GemRingGuard[lock: addr] { private held: usize; }
+// #638 R2 (D8): a ring or packet slot is held for one Place exchange, so
+// it is a SpinLock. The inner guard carries the preemption span, so a wait
+// under GemRingGuard does not compile.
+private linear struct GemRingGuard[lock: addr] { private held: SpinLockGuard[lock]; }
 
-private fn gem_ring_lock(lock: *TaskMutex @ address) -> GemRingGuard[address]
-        !{may_block, acquires_lock_30_gem_ring, lock_guard_30_gem_ring} {
-    task_mutex_acquire(lock);
-    let mut guard: GemRingGuard[address] = { 1 };
+private fn gem_ring_lock(lock: *SpinLock @ address) -> GemRingGuard[address]
+        !{no_handler_lock, acquires_lock_30_gem_ring, lock_guard_30_gem_ring} {
+    let held = spinlock_acquire(lock);
+    let mut guard: GemRingGuard[address] = { held };
     return guard;
 }
 
-private fn gem_ring_unlock(guard: sink GemRingGuard[address], lock: *TaskMutex @ address) {
-    let held: usize = guard.held;
-    task_mutex_release(lock);
+private fn gem_ring_unlock(guard: sink GemRingGuard[address], lock: *SpinLock @ address) {
+    spinlock_release(guard.held, lock);
 }
 
 // A slot never holds two owners, and every taker parks one back.
@@ -431,7 +434,7 @@ variant GemPktHeld {
 }
 
 struct GemPktSlot {
-    private mutex: TaskMutex;
+    private mutex: SpinLock;
     private value: Place(GemPktHeld);
 }
 private let mut gem_pkt_slots: [GemPktSlot; 4];
@@ -465,7 +468,7 @@ fn gem_pkt_park(i: usize, held: GemPktHeld) {
 // The ordinary slot still counts as out while its completed RX owner
 // is parked in this shared handoff.
 struct NetRxHandoff {
-    private mutex: TaskMutex;
+    private mutex: SpinLock;
     private reading: AtomicWord;
     private packet: Place(exists pb: addr. exists po: usize. NetRxRetained[pb, po]);
 }

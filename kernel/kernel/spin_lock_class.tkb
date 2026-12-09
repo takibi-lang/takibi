@@ -22,6 +22,18 @@
 // Rank: the shared rank-30 band of the unmasked class, the same row as
 // TaskMutex (kernel/CONCURRENCY.md, "Lock classes"). A wrapper declares
 // its own lock_guard row on top, as the slot wrappers already do.
+//
+// Current limitations (2026-12-09). Keep this list current.
+// - NO OWNER, NO RECURSION COUNT, NO DEADLOCK DETECTION, as TaskMutex and
+//   Mutex: taking the same SpinLock twice on one core hangs.
+// - THE HOLD IS SHORT BY CONVENTION. The type refuses waiting, not long
+//   loops: a holder that polls a device for milliseconds still compiles.
+// - THE SPAN STOPS PREEMPTION ONLY. Interrupts stay unmasked, so a holder
+//   can take an interrupt; that lengthens the hold but cannot deadlock,
+//   because no handler may take a SpinLock.
+// - THE RAW RELEASE IS BOUND BY ADDRESS ONLY: spinlock_release checks that
+//   the guard and the lock name the same address, not that the word is
+//   held by this core.
 use "kernel/lib/spinlock.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 
@@ -34,13 +46,7 @@ linear struct SpinLockGuard[lock: addr] {
     private span: PreemptOff[0];
 }
 
-// Free. Call once, before it is reachable by anything else.
-fn spinlock_init(m: *SpinLock @ id) borrows(m) {
-    static_assert(offsetof(SpinLock, word) == 0,
-                  "SpinLock.word must be first: a lock address names its word");
-    atomic_word_store(&m.word, 0);
-}
-
+// A zeroed SpinLock is free: the slots are zero-initialised globals.
 fn spinlock_acquire(m: *SpinLock @ id) -> SpinLockGuard[id]
         !{locks, no_handler_lock, unsafe, acquires_lock_30_connection} borrows(m) {
     let span = preempt_span_begin();
@@ -53,8 +59,4 @@ fn spinlock_release(guard: sink SpinLockGuard[id], m: *SpinLock @ id)
         !{locks, unsafe} borrows(m) {
     spin_unlock(&m.word);
     preempt_span_end(guard.span);
-}
-
-fn spinlock_is_held(m: *SpinLock @ id) -> bool !{unsafe} borrows(m) {
-    return spin_lock_is_held(&m.word);
 }

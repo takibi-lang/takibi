@@ -794,7 +794,7 @@ descriptor on one CPU and a read on another serialize on the pipe lock.
 
 ## Lock classes
 
-Two, and the distinction is which contexts may take them.
+Three, and the distinction is which contexts may take them.
 
 - `Mutex` (`kernel/lib/mutex.tkb`) masks interrupts around a spinlock, so it is
   safe from both thread and interrupt context -- Linux's `spin_lock_irqsave`.
@@ -805,6 +805,15 @@ Two, and the distinction is which contexts may take them.
 - `TaskMutex` (`kernel/lib/task_mutex.tkb`) does not mask. It exists for a lock
   held across a user copy or a frame transmit, where masking for the duration
   would bound interrupt latency by the longest such operation.
+- `SpinLock` (`kernel/kernel/spin_lock_class.tkb`, #638 R2, maintainer
+  decision D8 = D) does not mask either, and is for a short hold that never
+  waits. Its guard carries a `PreemptOff` span, so preemption is off while it
+  is held and a call that may reach `may_block` under it is a compile error
+  (the `production-spinlock` Alcotest cases). The RPi5 GEM ring, packet and
+  RX-handoff slots and the xHCI ring, table and context slots use it. The
+  remaining spinning `TaskMutex` acquires are to become adaptive (spin while
+  the owner runs, otherwise park); that slice awaits the decision recorded on
+  #638 about callers without a park frame.
 
 Since #966 a pool or field lock that no interrupt handler reaches does not mask
 either: the fd context, fd block and shared-object pools, the object refcount
