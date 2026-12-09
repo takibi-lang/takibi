@@ -1060,7 +1060,17 @@ fn f() -> usize { return sizeof(E) + sizeof(P) + sizeof(G); }
 |})
         ["aarch64-none-elf"; "riscv32-unknown-none-elf"];
       rejects "aarch64-none-elf" "struct 'W' declares align(4), below the 8-byte alignment" wide;
-      accepts "riscv32-unknown-none-elf" wide);
+      accepts "riscv32-unknown-none-elf" wide;
+      (* SPEC.md requires N a power of two in every align(N) form; the
+         struct, variable and pointer forms share the parser rule. *)
+      List.iter (fun src ->
+        rejects "aarch64-none-elf" "must be a power of two" src)
+        [ "struct T align(24) {\n    a: u64;\n}\n";
+          "struct packed T align(3) {\n    a: u8;\n}\n";
+          "struct T align(0) {\n    a: u8;\n}\n";
+          "let mut g: [u8; 64] align(48);\n";
+          "const A: usize = 12;\nstruct T align(A) {\n    a: u8;\n}\n";
+          "fn f(p: *align(6) u8) {}\n" ]);
 
   Alcotest.test_case "align(N), enum and function-pointer layouts export size-value and offset-value on aarch64 and riscv32" `Quick
     (fun () ->

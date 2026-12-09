@@ -266,8 +266,8 @@ parameter value, or top-level declaration name.
   Reading it before it is written is a compile error; see "Definite
   Initialization" below.
 - `let mut x: T align(N);` -- N-byte-aligned global or (GitHub issue #27)
-  **local** variable (N must be a power of two; not enforced by the
-  compiler beyond an LLVM assertion at codegen time). Optional initializer
+  **local** variable (N must be a power of two; a compile error otherwise,
+  for every `align(N)` form, GitHub issue #1581). Optional initializer
   (`let mut x: T align(N) = e;`). Local alignment requires `mut`: an
   immutable local is an SSA value with no memory location for LLVM's
   alignment attribute to attach to, unlike a global (always memory-backed

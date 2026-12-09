@@ -115,6 +115,11 @@ let narrow_int64 pos what (n : Int64.t) : int =
       raise (Types.TypeError (pos,
         Printf.sprintf "%s value %Ld is too large to represent" what n))
 
+let power_of_two_alignment pos n =
+  if n > 0 && n land (n - 1) = 0 then n
+  else raise (Types.TypeError (pos, Printf.sprintf
+    "align(%d): an alignment must be a power of two (1, 2, 4, 8, ...)" n))
+
 let narrow_refined_bound pos (n : Int64.t) : int =
   (* INT tokens are digit strings and therefore never denote a negative
      source value. The lexer preserves their raw 64-bit pattern, so a
@@ -1448,7 +1453,7 @@ base_type_expr:
   | ISIZE_TYPE { TypeIsize }
   | USIZE_TYPE { TypeUsize }
   | TYPE       { TypeKind }
-  | MULTIPLE LPAREN n = alignment_value RPAREN USIZE_TYPE
+  | MULTIPLE LPAREN n = alignment_int RPAREN USIZE_TYPE
     { if n <= 0 || n land (n - 1) <> 0 then
         raise (Types.TypeError ($symbolstartpos,
           "multiple(N) requires a positive power-of-two divisor"));
@@ -1632,7 +1637,13 @@ array_size:
           else Ast.ASLit (x / y)
       | _ -> Ast.ASDiv (a, b) }
 
+(* GitHub issue #1581 follow-up: every align(N) (struct, variable and
+   pointer forms share this rule) needs N a power of two, as SPEC.md says.
+   multiple(N) reads the raw value and words its own error. *)
 alignment_value:
+  | n = alignment_int { power_of_two_alignment $symbolstartpos n }
+
+alignment_int:
   | n = INT { narrow_int64 $symbolstartpos "alignment" n }
   | name = IDENT
     { match Const_env.find name with
