@@ -42,6 +42,7 @@ REVIEWED = {
     "check_fd_clone_transaction": "scans one file (fd_table.tkb) per call",
     "check_diagnostic_flags": "controls point ROOT at a temp tree of one or two files, not the checkout",
     "check_agents_paths": "reads AGENTS.md and a file listing, not sources",
+    "check_target_refusals": "controls read llvm_gen.ml and type_inf.ml once and call check() on inline text",
     "check_el0_raw_deref_audit": "reads the Makefile once",
     "check_lane_budget": "reads the Makefile and the lane timing receipts, no source scan",
     "check_ash_bin_inventory": "reads five fixed files, no tree walk",
