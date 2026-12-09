@@ -2506,25 +2506,37 @@ private fn kernel_syscall_clone_files_reap_frame(
     return active;
 }
 
+// GitHub issue #1481 (maintainer D1, option b): a refused TaskMutex wait
+// registration does not stop the kernel. The reap answers Refused with the
+// same task still Running -- its identity checked by
+// kernel_process_ext2_wait_complete -- and the refused descriptor and every
+// later one still attached, so the caller can put the fatal signal back and
+// let the task's next return to EL0 retry the exit.
+must_use variant SelectedFdReap {
+    Idle;
+    Reaped(exists process: usize. ProcessCurrent[process, ProcessState::Running]);
+    Refused(exists process: usize. ProcessCurrent[process, ProcessState::Running]);
+}
+
 // The selected return retains the slot borrowed by each keyed TCP wait.
 private fn kernel_syscall_clone_files_reap_reserved(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         initial: sink ProcessCurrent[process, ProcessState::Running],
         reserved: borrow CloseContinuationReserved[process, storage],
         words: borrow &mut CloseContinuationStorage @ storage)
-        -> ProcessRunningHere
+        -> SelectedFdReap
         !{unsafe, may_block, requires_irq_unmasked, changes_witness_ProcessCurrent} {
     let mut child: ProcessSlot = kernel_process_slot_of_current(initial);
     if (scheduled_process_slot_valid(child) == false) {
         process_current_end(initial);
-        return ProcessRunningHere::Idle;
+        return SelectedFdReap::Idle;
     }
     let guard = process_run_lock();
     let mut state: CloneFileState = scheduled_process_clone_file_state(guard, child);
     process_run_unlock(guard);
     if (state.file_state_live == false) {
         process_current_end(initial);
-        return ProcessRunningHere::Idle;
+        return SelectedFdReap::Idle;
     }
     let process_key = process_slot_address(child);
     let mut active: ProcessRunningHere = ProcessRunningHere::Running(initial);
@@ -2533,7 +2545,7 @@ private fn kernel_syscall_clone_files_reap_reserved(
     while (scanning) {
         scanning = false;
         let ProcessRunningHere::Running(current) = active else {
-            ProcessRunningHere::Idle => { return ProcessRunningHere::Idle; }
+            ProcessRunningHere::Idle => { return SelectedFdReap::Idle; }
         };
         match unified_fd_next_open(process_key, from) {
             UnifiedFdScanResult::Done => {
@@ -2552,7 +2564,7 @@ private fn kernel_syscall_clone_files_reap_reserved(
                                 let ProcessRunningHere::Running(waiting) = resumed_here else {
                                     ProcessRunningHere::Idle => {
                                         tcp_connection_abandon_wait_pin(pin);
-                                        return ProcessRunningHere::Idle;
+                                        return SelectedFdReap::Idle;
                                     }
                                 };
                                 let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(waiting);
@@ -2565,11 +2577,11 @@ private fn kernel_syscall_clone_files_reap_reserved(
                                     TcpReservedTake::RegistrationRefused => {
                                         match resumed_here {
                                             ProcessRunningHere::Running(retained) => {
-                                                process_current_end(retained);
+                                                return SelectedFdReap::Refused(retained);
                                             }
                                             ProcessRunningHere::Idle => {}
                                         }
-                                        return ProcessRunningHere::Idle;
+                                        return SelectedFdReap::Idle;
                                     }
                                 };
                                 result
@@ -2581,7 +2593,7 @@ private fn kernel_syscall_clone_files_reap_reserved(
                                     TcpConnectionTakeResult::Missing => {}
                                     TcpConnectionTakeResult::Ready(owner) => { tcp_connection_put(owner); }
                                 }
-                                return ProcessRunningHere::Idle;
+                                return SelectedFdReap::Idle;
                             }
                         };
                         match taken {
@@ -2589,7 +2601,7 @@ private fn kernel_syscall_clone_files_reap_reserved(
                             TcpConnectionTakeResult::Ready(owner) => {
                                 if (kernel_connected_descriptor_close_owned(fd, handle, owner) == false) {
                                     process_current_end(resumed);
-                                    return ProcessRunningHere::Idle;
+                                    return SelectedFdReap::Idle;
                                 }
                             }
                         }
@@ -2608,7 +2620,7 @@ private fn kernel_syscall_clone_files_reap_reserved(
                 ProcessRunningHere::Idle => {}
                 ProcessRunningHere::Running(current) => { process_current_end(current); }
             }
-            return ProcessRunningHere::Idle;
+            return SelectedFdReap::Idle;
         }
         UnifiedFdResult::Ok => {}
     }
@@ -2616,7 +2628,10 @@ private fn kernel_syscall_clone_files_reap_reserved(
     let guard = process_run_lock();
     scheduled_process_set_clone_file_state(guard, child, reaped);
     process_run_unlock(guard);
-    return active;
+    match active {
+        ProcessRunningHere::Idle => { return SelectedFdReap::Idle; }
+        ProcessRunningHere::Running(finished) => { return SelectedFdReap::Reaped(finished); }
+    }
 }
 
 // Exercise the actual entry refusal before boot publishes a root filesystem.
@@ -7472,44 +7487,137 @@ fn kernel_signal_return_deliver(frame: borrow FrameRef[process, ExceptionLevel::
 }
 
 // Only the selected EL0 restore can supply a matched running task after adoption.
+//
+// GitHub issue #1481 (maintainer D1, option b): a pending fatal signal is
+// taken here, before signal_deliver, and held unconsumed across the reap's
+// TaskMutex wait registration. It is consumed only once the exit is
+// committed. If the registration is refused, it goes back to pending with
+// the remaining descriptors still attached, and this hook returns to the
+// adopted frame as if no signal had been taken. That frame is unchanged,
+// and its task is the identity the reap checked. The next return to EL0
+// (at the latest the next tick) takes the signal again and reaches the
+// same exit, as Linux's killable wait answers -EINTR and the exit closes
+// the files.
 fn kernel_signal_return_deliver_selected(frame: borrow FrameRef[process, ExceptionLevel::El0],
         current: sink ProcessCurrent[process, ProcessState::Running],
         admitted: sink SelectedEl0Stack[process]) !{unsafe, may_block, changes_witness_ProcessCurrent} {
     let mut words: CloseContinuationStorage align(16);
     zero_fill(words.words as [usize; 24..]);
     let reserved = kernel_process_selected_close_slot_reserve(admitted, current, frame, &words);
-    match signal_deliver(current, frame, SignalEntry::ReturnToUser) {
-        SignalDelivery::Resume(value) => {
-            kernel_process_close_slot_end(reserved);
-            frame_general_set(frame, 0, value);
-            process_current_end(current);
+    let mut end: ProcessEnd = process_end_exited(0);
+    // Missing below: no fatal signal was pending at this take. A forced
+    // SIGSEGV (a caught signal whose frame cannot be written), or a fatal
+    // signal that arrived since, can still answer Terminate; its signal is
+    // already consumed, so a refusal posts it again (see
+    // selected_fatal_signal_repost).
+    let held = match kernel_process_current_termination_signal_take() {
+        ProcessSignalPendingResult::Pending(ending) => {
+            end = process_end_signaled(taken_signal_number(ending));
+            ProcessSignalPendingResult::Pending(ending)
         }
-        SignalDelivery::Terminate(end) => {
-            kernel_activity_set(KernelActivity::Syscall);
-            enable_irq(); // The selected EL0 stack has already been adopted.
-            let action = signal_return_exit_reserved(current, frame, end, reserved, &words);
+        ProcessSignalPendingResult::Missing => {
+            match signal_deliver(current, frame, SignalEntry::ReturnToUser) {
+                SignalDelivery::Resume(value) => {
+                    kernel_process_close_slot_end(reserved);
+                    frame_general_set(frame, 0, value);
+                    process_current_end(current);
+                    return;
+                }
+                SignalDelivery::Terminate(delivered_end) => { end = delivered_end; }
+            }
+            ProcessSignalPendingResult::Missing
+        }
+    };
+    kernel_activity_set(KernelActivity::Syscall);
+    enable_irq(); // The selected EL0 stack has already been adopted.
+    match signal_return_exit_reserved(current, frame, reserved, &words) {
+        SelectedFdReap::Idle => {
+            selected_fatal_signal_consume(held);
+            kernel_process_close_slot_end(reserved);
+            signal_return_exit_action(frame, SyscallAction::Unreachable);
+        }
+        SelectedFdReap::Reaped(finished) => {
+            let action = selected_fatal_exit_commit(finished, end);
+            selected_fatal_signal_consume(held);
             kernel_process_close_slot_end(reserved);
             signal_return_exit_action(frame, action);
+        }
+        SelectedFdReap::Refused(retained) => {
+            kernel_process_close_slot_end(reserved);
+            match held {
+                ProcessSignalPendingResult::Pending(ending) => { taken_signal_restore(ending); }
+                ProcessSignalPendingResult::Missing => {
+                    selected_fatal_signal_repost(retained, end);
+                }
+            }
+            selected_fatal_exit_retry(retained);
         }
     }
 }
 
+private fn selected_fatal_signal_consume(held: sink ProcessSignalPendingResult) {
+    match held {
+        ProcessSignalPendingResult::Pending(ending) => {
+            let delivered: usize = taken_signal_delivered(ending);
+        }
+        ProcessSignalPendingResult::Missing => {}
+    }
+}
+
+// A refused registration after signal_deliver already consumed the fatal
+// signal: post it again with the default action and unblocked, as
+// Linux's force_sigsegv does, so the retry terminates.
+private fn selected_fatal_signal_repost(
+        current: borrow ProcessCurrent[process, ProcessState::Running], end: ProcessEnd)
+        !{unsafe} {
+    let ProcessEnd::Signaled(number) = end else {
+        ProcessEnd::Exited(code) => { return; }
+    };
+    let signum: usize = number as usize;
+    if (signum == 0 || signum > 64) { return; }
+    let mut default_action: SignalAction = { 0, 0, 0, 0 };
+    kernel_process_current_set_signal_action(current, signum, default_action);
+    kernel_process_current_set_signal_mask(
+        kernel_process_current_signal_mask() & ~(1 << (signum - 1)));
+    let self_pid: usize = kernel_process_current_pid();
+    match kernel_process_signal_send(self_pid, signum, self_pid) {
+        ProcessSignalSendResult::Missing => {}
+        ProcessSignalSendResult::Delivered => {}
+    }
+}
+
+// Back to the adopted frame with the fatal signal pending. DAIF.I is set
+// again for the generated restore, as kernel_irq_return_complete does;
+// the caller resets the activity and the EL0 priority mask.
+private fn selected_fatal_exit_retry(
+        current: sink ProcessCurrent[process, ProcessState::Running]) !{unsafe} {
+    process_current_end(current);
+    msr_daifset_irq();
+}
+
+// A task that is not a clone child has no reserved reap: it answers
+// Reaped at once and exits as the ordinary return hook exits it.
 private fn signal_return_exit_reserved(
         current: sink ProcessCurrent[process, ProcessState::Running],
-        frame: borrow FrameRef[process, ExceptionLevel::El0], end: ProcessEnd,
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
         reserved: borrow CloseContinuationReserved[process, storage],
-        words: borrow &mut CloseContinuationStorage @ storage) -> SyscallAction
+        words: borrow &mut CloseContinuationStorage @ storage) -> SelectedFdReap
         !{unsafe, may_block, requires_irq_unmasked, changes_witness_ProcessCurrent} {
+    if (kernel_process_is_child(current) == false) {
+        return SelectedFdReap::Reaped(current);
+    }
+    return kernel_syscall_clone_files_reap_reserved(frame, current, reserved, words);
+}
+
+// The committed exit after signal_return_exit_reserved answered Reaped.
+private fn selected_fatal_exit_commit(
+        current: sink ProcessCurrent[process, ProcessState::Running], end: ProcessEnd)
+        -> SyscallAction !{unsafe, may_block, requires_irq_unmasked, changes_witness_ProcessCurrent} {
     if (kernel_process_is_child(current) == false) {
         return kernel_syscall_exit_current_process(current, end);
     }
     kernel_syscall_note_init_child_exit(end);
-    match kernel_syscall_clone_files_reap_reserved(frame, current, reserved, words) {
-        ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
-        ProcessRunningHere::Running(resumed) => {
-            return kernel_syscall_exit_child_after_fds(resumed, end);
-        }
-    }
+    return kernel_syscall_exit_child_after_fds(current, end);
 }
 
 // GitHub issue #846: retransmit every connection's due segments, from a

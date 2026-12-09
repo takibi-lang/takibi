@@ -1958,7 +1958,7 @@ def check_close_slot_arguments(insns):
 
 
 SELECTED_CLOSE_SLOT_CHAIN = (
-    ("kernel_signal_return_deliver_selected", "signal_return_exit_reserved", 3),
+    ("kernel_signal_return_deliver_selected", "signal_return_exit_reserved", 1),
     ("signal_return_exit_reserved", "kernel_syscall_clone_files_reap_reserved", 1),
     ("kernel_syscall_clone_files_reap_reserved", "tcp_connection_take_parked_reserved", 2),
     ("tcp_connection_take_parked_reserved", "kernel_process_task_mutex_park_reserved", 0),

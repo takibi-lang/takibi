@@ -151,6 +151,15 @@ if [ "$WINDOW" = 1481-selected-busy ] &&
     grep -a '^race-window 1481' "$ROOT/armed/uart.log" | sed 's/^/  /' >&2 || true
     exit 1
 fi
+# GitHub issue #1481 (D1): the armed kernel must have refused once and
+# found the fatal signal pending and the fd attached.
+if [ "$WINDOW" = 1481-selected-refused ] &&
+        ! grep -aEq '^race-window 1481: refused registration left signal 9 pending, fd attached=1$' \
+            "$ROOT/armed/uart.log"; then
+    echo "FAIL $LABEL: the armed kernel did not report a refused registration with SIGKILL pending and the fd attached" >&2
+    grep -a '^race-window 1481' "$ROOT/armed/uart.log" | sed 's/^/  /' >&2 || true
+    exit 1
+fi
 if run_variant reverted; then
     if [ "${KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE:-0}" = 1 ]; then
         echo "FAIL $LABEL: the required negative control passed" >&2

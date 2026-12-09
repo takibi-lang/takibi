@@ -622,7 +622,7 @@ RACE_1481_REAP = (
     "                                let ProcessRunningHere::Running(waiting) = resumed_here else {\n"
     "                                    ProcessRunningHere::Idle => {\n"
     "                                        tcp_connection_abandon_wait_pin(pin);\n"
-    "                                        return ProcessRunningHere::Idle;\n"
+    "                                        return SelectedFdReap::Idle;\n"
     "                                    }\n"
     "                                };\n"
     "                                let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(waiting);\n"
@@ -665,9 +665,9 @@ WINDOWS["1481-selected-busy"] = {
          RACE_1481_REAP.replace(
              "{hold}", "                        race_1481_hold(address, generation);\n")),
         ("kernel/syscall.tkb",
-         "            return kernel_syscall_exit_child_after_fds(resumed, end);\n",
-         "            race_1481_report();\n"
-         "            return kernel_syscall_exit_child_after_fds(resumed, end);\n"),
+         "    return kernel_syscall_exit_child_after_fds(current, end);\n",
+         "    race_1481_report();\n"
+         "    return kernel_syscall_exit_child_after_fds(current, end);\n"),
         ("arch/arm64/kernel/secondary.tkb",
          "                if (world_stop_peer_probe_is_armed(core_id)) {\n",
          "                if (race_1481_is_armed(core_id)) {\n"
@@ -678,6 +678,145 @@ WINDOWS["1481-selected-busy"] = {
     "check": ("net/tcp.tkb",
               RACE_1481_WAIT.replace("{publish}", RACE_1481_PUBLISH),
               RACE_1481_WAIT.replace("{publish}", "")),
+}
+
+
+# GitHub issue #1481, maintainer D1 option (b): a refused TaskMutex wait
+# registration in the selected EL0 fatal reap must not stop the kernel. The
+# armed kernel holds the inherited connection on a peer as above, then
+# refuses the reaper's first registration once. The selected hook must put
+# SIGKILL back pending with the connection's fd still attached and resume
+# the child, whose next return to EL0 ends it; the payload then requires
+# its SIGKILL status and the suite goes on. The revert consumes the signal
+# on refusal instead, so the probe finds nothing pending and stops at once,
+# naming it.
+RACE_1481R_HOLDER = """
+// race window 1481-selected-refused (scripts/build_qemu_race_window.py)
+let mut race_1481_state: AtomicWord;
+let mut race_1481_slot: AtomicWord;
+let mut race_1481_generation: AtomicWord;
+let mut race_1481_refused: AtomicWord;
+let mut race_1481_process: AtomicWord;
+let mut race_1481_fd: AtomicWord;
+
+fn race_1481_is_armed(cpu: usize) -> bool !{unsafe} {
+    return cpu != 0 && atomic_word_load(&race_1481_state) == 1;
+}
+
+// One peer holds the connection until the reaper's registration has been
+// refused (or a second has passed), then releases it for the retry.
+fn race_1481_secondary_run(cpu: usize) !{unsafe} {
+    match atomic_word_compare_swap_acq_rel(&race_1481_state, 1, 2) {
+        CasResult::Swapped => {}
+        CasResult::Observed(seen) => { return; }
+    }
+    match tcp_connection_try_take(atomic_word_load(&race_1481_slot),
+                                  atomic_word_load(&race_1481_generation)) {
+        TcpConnectionTryTakeResult::Missing => { atomic_word_store(&race_1481_state, 4); }
+        TcpConnectionTryTakeResult::Busy => { atomic_word_store(&race_1481_state, 4); }
+        TcpConnectionTryTakeResult::Ready(owner) => {
+            atomic_word_store(&race_1481_state, 3);
+            let start: i64 = read_cntpct();
+            while (atomic_word_load(&race_1481_refused) == 0 &&
+                   read_cntpct() - start < read_cntfrq()) {}
+            tcp_connection_put(owner);
+        }
+    }
+}
+
+fn race_1481_hold(slot: usize, generation: usize) !{unsafe} {
+    if (atomic_word_load(&race_1481_state) != 0) { return; }
+    atomic_word_store(&race_1481_slot, slot);
+    atomic_word_store(&race_1481_generation, generation);
+    atomic_word_store(&race_1481_state, 1);
+    let start: i64 = read_cntpct();
+    while (atomic_word_load(&race_1481_state) < 3 &&
+           read_cntpct() - start < read_cntfrq()) {}
+    if (atomic_word_load(&race_1481_state) != 3) {
+        atomic_word_store(&race_1481_state, 0);
+    }
+}
+
+fn race_1481_note(process: usize, fd: usize) !{unsafe} {
+    if (atomic_word_load(&race_1481_state) != 3) { return; }
+    atomic_word_store(&race_1481_process, process);
+    atomic_word_store(&race_1481_fd, fd);
+}
+
+// False exactly once, for the held connection's first registration.
+fn race_1481_admit() -> bool !{unsafe} {
+    if (atomic_word_load(&race_1481_state) != 3) { return true; }
+    match atomic_word_compare_swap_acq_rel(&race_1481_refused, 0, 1) {
+        CasResult::Swapped => { return false; }
+        CasResult::Observed(seen) => { return true; }
+    }
+}
+
+// Runs in the refused arm, after the signal went back and before the
+// frame resumes: take the fatal signal and put it back, and look the fd up.
+fn race_1481_refused_observe() !{unsafe} {
+    if (atomic_word_load(&race_1481_refused) != 1) { return; }
+    atomic_word_store(&race_1481_refused, 2);
+    let mut pending: usize = 0;
+    match kernel_process_current_termination_signal_take() {
+        ProcessSignalPendingResult::Missing => {}
+        ProcessSignalPendingResult::Pending(probe) => {
+            pending = taken_signal_number(probe);
+            taken_signal_restore(probe);
+        }
+    }
+    let mut attached: usize = 0;
+    match unified_socket_lookup(atomic_word_load(&race_1481_process),
+                                atomic_word_load(&race_1481_fd), UnifiedFdKind::Connection) {
+        UnifiedSocketResult::Missing => {}
+        UnifiedSocketResult::Found(handle) => { attached = 1; }
+    }
+    if (pending != 9) {
+        kernel_boot_log("race-window 1481: refused registration consumed the fatal signal\\n");
+        kernel_invariant_stop();
+    }
+    kernel_boot_log("race-window 1481: refused registration left signal ");
+    uart_put_udec(pending);
+    kernel_boot_log(" pending, fd attached=");
+    uart_put_udec(attached);
+    kernel_boot_log("\\n");
+}
+
+"""
+
+RACE_1481R_RESTORE = "                ProcessSignalPendingResult::Pending(ending) => { taken_signal_restore(ending); }\n"
+
+WINDOWS["1481-selected-refused"] = {
+    "spin": None,
+    "prepare": [
+        ("net/tcp.tkb",
+         "must_use variant TcpReservedTake {\n",
+         RACE_1481R_HOLDER + "must_use variant TcpReservedTake {\n"),
+        ("net/tcp.tkb",
+         RACE_1481_WAIT.replace("{publish}", RACE_1481_PUBLISH),
+         RACE_1481_WAIT.replace("{publish}", RACE_1481_PUBLISH).replace(
+             "    while (kernel_process_ext2_keyed_wait_prepare(original, key)) {\n",
+             "    while (race_1481_admit() && kernel_process_ext2_keyed_wait_prepare(original, key)) {\n")),
+        ("kernel/syscall.tkb",
+         RACE_1481_REAP.replace("{hold}", ""),
+         RACE_1481_REAP.replace(
+             "{hold}", "                        race_1481_hold(address, generation);\n"
+                       "                        race_1481_note(process_key, fd);\n")),
+        ("kernel/syscall.tkb",
+         "            selected_fatal_exit_retry(retained);\n",
+         "            race_1481_refused_observe();\n"
+         "            selected_fatal_exit_retry(retained);\n"),
+        ("arch/arm64/kernel/secondary.tkb",
+         "                if (world_stop_peer_probe_is_armed(core_id)) {\n",
+         "                if (race_1481_is_armed(core_id)) {\n"
+         "                    race_1481_secondary_run(core_id);\n"
+         "                }\n"
+         "                if (world_stop_peer_probe_is_armed(core_id)) {\n"),
+    ],
+    "check": ("kernel/syscall.tkb", RACE_1481R_RESTORE,
+              RACE_1481R_RESTORE.replace(
+                  "{ taken_signal_restore(ending); }",
+                  "{ let race_1481_lost: usize = taken_signal_delivered(ending); }")),
 }
 
 

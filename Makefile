@@ -2084,7 +2084,7 @@ KERNEL_QEMU_NET_WAKE_CONTROL_O := $(KERNEL_QEMU_BUILD_DIR)/net-wake-control-main
 KERNEL_QEMU_NET_WAKE_CONTROL_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-net-wake-control.elf
 # GitHub issue #615: one widened race window per overlay, armed and with the
 # check it exercises reverted. scripts/build_qemu_race_window.py names them.
-KERNEL_QEMU_RACE_WINDOWS := 609 603 633 678 651 1211 1481-selected-busy
+KERNEL_QEMU_RACE_WINDOWS := 609 603 633 678 651 1211 1481-selected-busy 1481-selected-refused
 # Controls only: a reverted kernel, and no armed one (the ordinary kernel is it).
 KERNEL_QEMU_RACE_CONTROLS := 635 705 705-missed-arrival 651-no-peer 651-resume-old 830-core0 761-unbounded 905-late-wake 1339-load-store 1194-el0-spsr 1194-no-pan 638-no-consult
 KERNEL_QEMU_RACE_ARMED_ONLY := 1517-admitted-drain
@@ -2820,6 +2820,10 @@ _kernelcheck-race-window-761-qemu:
 	@# selected EL0 fatal reap takes it; without the waiter's wake publication
 	@# the killed child is never woken and the holder stops naming it.
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-selected-busy KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: no same-task wake after the release$$' KERNEL_QEMU_SERIAL_PORT=18541 KERNEL_QEMU_QMP_PORT=18542 KERNEL_QEMU_NETDEV_LOCAL_PORT=18543 KERNEL_QEMU_NETDEV_REMOTE_PORT=18544 bash scripts/run_kernel_race_window_qemutest.sh
+	@# GitHub issue #1481 (D1): the same reap with its first registration
+	@# refused must leave SIGKILL pending and the fd attached and end the
+	@# child cleanly; consuming the signal instead is stopped and named.
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-selected-refused KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: refused registration consumed the fatal signal$$' KERNEL_QEMU_SERIAL_PORT=18541 KERNEL_QEMU_QMP_PORT=18542 KERNEL_QEMU_NETDEV_LOCAL_PORT=18543 KERNEL_QEMU_NETDEV_REMOTE_PORT=18544 bash scripts/run_kernel_race_window_qemutest.sh
 
 # GitHub issue #830: a functional negative control. The NIC fixture pinned
 # to core 0 must fail the pinned-phase check.
