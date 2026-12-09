@@ -953,9 +953,11 @@ let struct_instance ty = match strip_singleton ty with
    lowered LLVM type, so an error common to those is still refuted.
    GitHub issue #1574 extends it to the remaining declared shapes: an enum
    takes its declared underlying type (u32 when none is written), a
-   reference or function pointer the pointer width, and a struct's
+   function pointer the pointer width, and a struct's
    align(N) raises its alignment to max(N, natural) -- packed: N -- with
-   the size rounded to it, the layout #362 gave code generation. Other
+   the size rounded to it, the layout #362 gave code generation. A
+   reference cannot be a struct field or a sizeof operand (#314/#319), so
+   it needs no recount. Other
    types have no recount (None: an omission row). *)
 let layout_enum_underlying : (string, Ast.type_expr) Hashtbl.t = Hashtbl.create 8
 
@@ -974,7 +976,7 @@ let rec layout_smt (senv : senv) (ty : Ast.type_expr) : (string * int) option =
                        ["i386"; "i486"; "i586"; "i686"] -> None
        | _ -> Some ("8", 8))
   | Ast.TypeUsize | Ast.TypeIsize | Ast.TypePtr _ | Ast.TypeAlignedPtr _
-  | Ast.TypeRef _ | Ast.TypeRefMut _ | Ast.TypeFn _ ->
+  | Ast.TypeFn _ ->
       let bytes = Target_info.pointer_bit_width () / 8 in
       Some (string_of_int bytes, bytes)
   | Ast.TypeSingleton (base, _) -> layout_smt senv base

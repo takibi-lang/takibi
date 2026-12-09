@@ -283,7 +283,7 @@ decision's conclusion over that recount is asserted false.
 | `size-dma-range` | `dma_prepare_rx`/`dma_finish_rx` on a fixed allocation | `bytes <= sizeof(allocation)` |
 | `size-dma-lines` | a fixed DMA allocation's extent | `sizeof(allocation) mod L = 0` |
 | `size-value` | `sizeof(T)` as a refined constant, folded into an array length or refinement bound, or the emitted DataLayout size when the layout is target-dependent | `sizeof(T) = v` |
-| `offset-value` | `offsetof(T, f)` on a struct without `align(N)`: the refined constant, or the emitted DataLayout offset when the layout is target-dependent | `offsetof(T, f) = v` |
+| `offset-value` | `offsetof(T, f)`: the refined constant, or the emitted DataLayout offset when the layout is target-dependent | `offsetof(T, f) = v` |
 
 When the checker makes a size or overlay decision but the extractor cannot
 recount its type, `--facts` records the source site, rule and claim in
@@ -358,8 +358,16 @@ struct or a pointer-width field, writes the DataLayout value code
 generation emits against that recount. This includes a global
 initializer's value. A type-position `size-value` fold uses the same
 recount, so an unpacked or pointer-width fold is claimed, not omitted.
-A layout that contains an `align(N)` struct, an enum, a reference or a
-function pointer has no recount and writes an omission row.
+Issue #1574 adds the remaining declared shapes. An enum takes its
+declared underlying type, or `u32` when none is written. A function
+pointer takes the pointer width. A struct's `align(N)` sets its
+alignment to the larger of N and its fields' largest alignment, or to N
+for a packed struct, and its size is rounded up to that alignment. This
+is the layout issue #362 gave code generation. A field whose type is an
+`align(N)` struct is placed at that struct's alignment. A reference
+cannot be a struct field or a `sizeof` operand (issues #314 and #319), so
+no layout decision contains one. Types outside this list, such as `SrcLoc`, slices and
+variants, still write an omission row.
 
 `make range-obligation-control` plants three cases. First,
 `offsetof(Skew1546, c)` is one byte long in the frontend only (7 instead
@@ -374,7 +382,15 @@ lowering and `type_layout`'s mirror make `usize` 32-bit in `Skew1564`
 (unpacked) and `Skew1564Packed`. Neither layout has a frontend figure, so
 no compiler comparison sees the error. On the 64-bit control host, z3 must
 refute `sizeof(Skew1564) = 12`, `offsetof(Skew1564, c) = 8` and
-`sizeof(Skew1564Packed) = 5`.
+`sizeof(Skew1564Packed) = 5`. Issue #1574 adds a riscv32 compile of three
+more common-mode plants, each in the lowering and `type_layout`'s mirror.
+`Skew1574Aligned` loses its `align(16)`, `Skew1574Enum`'s `u16` is
+lowered as `u32`, and `Skew1574Fn`'s function pointer is lowered 64-bit.
+z3 must refute all six emitted values: `sizeof(Skew1574Aligned) = 4`,
+`offsetof(Skew1574Holder, s) = 4`, `sizeof(Skew1574Enum) = 4`,
+`offsetof(Skew1574EnumHolder, c) = 4`, `sizeof(Skew1574Fn) = 16` and
+`offsetof(Skew1574Fn, c) = 8`. No other obligation of that compile may
+fail, and none of its shapes may write an omission row.
 
 On the QEMU kernel (2026-10-30): 3
 `size-dma-lines`, 4 `size-dma-span` and 5 `size-value` obligations.
