@@ -10194,13 +10194,17 @@ fn packed_array_size_again() -> usize {
           Range_obligation.write_dir dir;
           let report = In_channel.with_open_text omission_file In_channel.input_all in
           let rows = String.split_on_char '\n' report in
-          Alcotest.(check int) "header and one omission" 3 (List.length rows);
-          Alcotest.(check bool) "SrcLoc size omitted" true
-            (contains_substring report ":2:22\tsize-value\tsizeof(Ast.TypeSrcLoc) = 4\n");
+          (* Issue #1580: SrcLoc is recounted (4 bytes), so its size is
+             claimed and the omission file holds only its header. *)
+          Alcotest.(check int) "header only" 2 (List.length rows);
           let emitted = Sys.readdir dir |> Array.to_list
               |> List.filter (fun file -> Filename.check_suffix file ".smt2")
               |> List.map (fun file ->
                 In_channel.with_open_text (Filename.concat dir file) In_channel.input_all) in
+          Alcotest.(check bool) "SrcLoc size claimed" true
+            (List.exists (fun text ->
+              contains_substring text "; rule: size-value\n; claim: sizeof(Ast.TypeSrcLoc) = 4\n"
+              && contains_substring text "(assert (not (= 4 4)))") emitted);
           let check_site label site rule claim =
             let count = List.length (List.filter (fun text ->
               contains_substring text (site ^ "\n; rule: " ^ rule ^ "\n; claim: " ^ claim ^ "\n"))
