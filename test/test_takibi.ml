@@ -31130,6 +31130,21 @@ let raw_authority_policy_tests = [
            ("absolute check, absolute definition", absolute, absolute);
            ("relative check, absolute definition", absolute, rel)]));
 
+  (* GitHub issue #1572: the other path-list flags (--raw-mint-file,
+     --device-semantics-file, execution-model exemptions) already keep an
+     absolute path; pin that so the --check-unused-file bug cannot return
+     there. *)
+  Alcotest.test_case "path-list flags keep absolute paths" `Quick
+    (fun () ->
+      let rel = "takibi-1572/a.tkb" in
+      let absolute = Filename.concat (Sys.getcwd ()) rel in
+      Alcotest.(check string) "raw-authority normalize" absolute
+        (Raw_authority_policy.normalize absolute);
+      Alcotest.(check string) "raw-authority relative = absolute"
+        (Raw_authority_policy.normalize rel) (Raw_authority_policy.normalize absolute);
+      Alcotest.(check string) "device-semantics normalize"
+        (Protocol_decl.normalize rel) (Protocol_decl.normalize absolute));
+
   Alcotest.test_case "raw-site counts cover declared and undeclared files" `Quick
     (fun () ->
       let source = "fn attach() !{unsafe} { let mapped = region_bytes_assume(4096, 64); } fn main() -> usize { return 42; }" in
