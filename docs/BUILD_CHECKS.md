@@ -70,6 +70,7 @@ suffix is description; dispatch reads only the prefix.
 | `check_archive_kernel_failure_controls.sh` | Regression controls for the failing-lane archive |
 | `check_ci_opam_deps.py` | every library the dune files name is provided by a package in dune-project's depends stanza or by the compiler |
 | `check_ci_opam_deps_controls.py` | Controls for the Dune project dependency link, including what it is allowed to read |
+| `check_copyout_caller_inventory.py` | The two caller sentences for `copy_to_user` and `copy_to_user_span` in docs/MEMORY_SAFETY_CONTRACT.md match the direct function-level callers in both compiled kernel call graphs, and the dated eight-site tally keeps its date and commit; a stale outer name, a moved edge, a dropped caller and a changed tally date reject. Names and edges only: no branch, site-count, provenance, alias or initialization claim (#1543) |
 | `check_compiler_sync_rules.py` | declared compiler counterpart changes stay synchronized |
 | `check_removed_flag_mentions.py` | current text names no compiler flag in its list of removed ones; HISTORY.md, DECISIONS.md, talks and dated documents are records (#1262) |
 | `check_removed_flag_mentions_controls.py` | Controls for the removed-flag scan: current text refused, records and the refusal test exempt |
