@@ -434,7 +434,8 @@ rules globally.
   TLBI (`tlbi_vmalle1`, `tlbi_vmalle1is`), the DAIF immediates and the
   timer writes (`msr_cntp_*`) name no address and are not counted; what an
   operand is set to (page-table contents, the TLBI-after-unmap order)
-  stays reviewed in mmu.tkb.
+  stays reviewed in mmu.tkb. The RISC-V `csrw_satp` (GitHub issue #1548,
+  the table base and mode) is counted the same way; nothing calls it yet.
 - Fixed DMA records (`struct dma_fixed`) carry buffer ownership in CPU and
   Device tokens, so the checker rejects CPU access while the device may
   use the buffer. What stays trusted is the observation that returns
