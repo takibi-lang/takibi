@@ -84,17 +84,18 @@ let default_triple, default_features, emit_default, default_pointer_bits =
   | Some other ->
       failwith ("TAKIBI_TEST_DEFAULT_TARGET: unsupported target " ^ other)
 
-(* GitHub issue #1579: a type-check-only case (no LLVM target) infers for
-   the rerun's target too -- its usize width and its target-gated rules --
-   so riscv32-only type rules meet every fixture. A case that configured
-   Target_info or an LLVM target itself keeps its own. The default (aarch64)
-   run keeps the historical unconfigured inference (32-bit usize); see the
-   #1579 audit for why it does not follow aarch64 yet. A case that checks
-   the unconfigured behaviour itself uses [without_inference_target]. *)
-let inference_follows_default = ref emit_default
+(* GitHub issues #1579 and #1582: a type-check-only case (no target of its
+   own) infers as the run's default compilation does -- its usize width and
+   its target-gated rules. The default run infers as aarch64 with 64-bit
+   usize, so a width-dependent rule meets the production width (#1582); the
+   riscv32 rerun infers as riscv32 with 32-bit usize, so riscv32-only type
+   rules meet every fixture (#1579). A case that configured Target_info or an
+   LLVM target itself keeps its own. A case checking the unconfigured
+   behaviour itself uses [without_inference_target]. *)
+let inference_follows_default = ref true
 
 let without_inference_target f =
-  Fun.protect ~finally:(fun () -> inference_follows_default := emit_default)
+  Fun.protect ~finally:(fun () -> inference_follows_default := true)
     (fun () -> inference_follows_default := false; f ())
 
 let ensure_inference_target () =
@@ -29515,11 +29516,19 @@ fn check() {
      PRE-EXISTING anti-subtyping guard -- check_expected_type_value only \
      ever adds a NEW rejection for compile-time-known values, it must not \
      weaken this existing, unrelated check" `Quick
-    (expect_type_error "cannot pass unproven"
-       "struct Refnum100Foo { idx: {0..<8 as usize}; }
-        fn refnum100_unproven(f: *Refnum100Foo, n: usize) {
-          f.idx = n;
-        }");
+    (fun () ->
+       (* Issue #1582: at a 64-bit usize the store goes to the affine path
+          proof, which refuses it with its own message; a 32-bit usize keeps
+          the anti-subtyping guard's. *)
+       List.iter (fun (triple, message) ->
+         with_codegen_target triple (fun () ->
+           expect_type_error message
+             "struct Refnum100Foo { idx: {0..<8 as usize}; }
+              fn refnum100_unproven(f: *Refnum100Foo, n: usize) {
+                f.idx = n;
+              }" ()))
+         [ ("aarch64-none-elf", "cannot prove refined field store lies in [0, 8)");
+           ("riscv32-unknown-none-elf", "cannot pass unproven") ]);
 
   (* GitHub issue #207: two instantiations of the same generic struct with
      different type arguments must each get their own, independently
@@ -37925,7 +37934,7 @@ let named_groups =
     (group, List.map (fun (doc, speed, fn) ->
        (doc, speed, fun arg ->
          Llvm_gen.reset_target ();
-         inference_follows_default := emit_default;
+         inference_follows_default := true;
          fn arg)
      ) cases)
   ) named_groups_unisolated
