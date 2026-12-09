@@ -98,6 +98,19 @@ if [ "${#members[@]}" -eq 0 ]; then
     exit 1
 fi
 
+# GitHub issue #1570: a failing member no longer stops the lane. While one
+# member was red (lane-budget, 2026-12-09) every later member was hidden, and
+# a worker had to run 279 members by hand to see the rest. Every member runs,
+# each failure prints its own FAIL line, and the lane exits with the first
+# failing status after a summary naming them all. Each member's cost is
+# unchanged; only a red lane runs longer, by the members it used to skip.
+failed=()
+first_status=0
+record_failure() {
+    failed+=("$(basename "$member")")
+    [ "$first_status" -ne 0 ] || first_status=$1
+}
+
 for member in "${members[@]}"; do
     case "$member" in
         *.sh) runner=(bash "$member");;
@@ -115,11 +128,13 @@ for member in "${members[@]}"; do
              "${timeout_seconds}s. The fast gate is for checks that read" \
              "tracked files; a member that waits belongs in the slow lane," \
              "so rename it slowcheck_* rather than raising this bound." >&2
-        exit 1
+        record_failure 1
+        continue
     fi
     if [ "$status" -ne 0 ]; then
         echo "FAIL $prefix-lane: $(basename "$member") exited $status" >&2
-        exit "$status"
+        record_failure "$status"
+        continue
     fi
     children_cpu_ms; cpu_used=$(( children_cpu - cpu_before ))
     if [ "$cpu_budget_ms" -gt 0 ] && [ "$cpu_used" -gt "$cpu_budget_ms" ]; then
@@ -144,8 +159,14 @@ for member in "${members[@]}"; do
              "measured right after it. Under host load" \
              "that becomes a wall-clock timeout; cache repeated scans with" \
              "scripts/source_scan.py per_file, or rename it slowcheck_*." >&2
-        exit 1
+        record_failure 1
     fi
 done
+
+if [ "${#failed[@]}" -gt 0 ]; then
+    echo "FAIL $prefix-lane: ${#failed[@]} of ${#members[@]} members failed:" \
+         "${failed[*]}" >&2
+    exit "$first_status"
+fi
 
 echo "PASS $prefix-lane: ${#members[@]} members"
