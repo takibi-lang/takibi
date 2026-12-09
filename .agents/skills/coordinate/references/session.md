@@ -5,6 +5,24 @@ express the work; a client command such as `/goal` is only a runtime wrapper.
 Use it only when available and explicitly requested. Never create a persistent
 goal merely because the maintainer asked to resume a session.
 
+## Usual session flow
+
+Decided by the maintainer on 2026-12-09. A session normally runs:
+
+1. "resume" (`/coordinate` plus a resume request): run Start and resume below.
+2. A request to continue the milestone queue in away mode, optionally with a
+   worker count ("away mode, continue the M1 queue with 2 workers"). Use
+   that count instead of the default two. Away mode then stays on for the
+   rest of the session; a status question does not end it.
+3. Status check during away mode: list unresolved decisions with their
+   options, costs and recommendation from the away decision file, and say
+   whether the maintainer must power-cycle the RPi5 (or do any other manual
+   hardware step). Keep away mode and the running workers going.
+4. Close request: file every remaining audit item without an issue number
+   (`Found-by: review`), pause workers, and write the handoff as in Close
+   and handoff below.
+5. After the handoff, run `make prune-worktrees` and end the session.
+
 ## Start and resume
 
 Before scheduling work, read `~/.takibi-sessions/handoff.md`, the current GitHub milestone and its prerequisite issues,
@@ -53,6 +71,9 @@ different location. Do not copy private session notes into tracked files.
 
 ## Maintainer returns
 
+In the usual flow the maintainer answers decisions while away mode stays
+on: record each answer and resume only the work it authorizes. Leave away
+mode only on an explicit request.
 Switch back to interactive decision handling immediately when requested.
 List the actual filenames containing unresolved decisions, with a brief
 issue summary. Do not mark those decisions resolved merely because the
@@ -78,7 +99,9 @@ On an explicit close/handoff request, write a Japanese
 - Uncommitted changes, unlanded commits, last verified HEAD, checks and
   failures, and exact next steps and already-tried dead ends.
 - Audit filenames and review status; pending decision filenames and blockers.
-- Away/interactive mode, the standing queue request, and publication status.
+- Away/interactive mode, the standing queue request and its worker count,
+  and publication status.
+- Whether a manual RPi5 power cycle or other hardware step is pending.
 
 Preserve unresolved older entries while updating the snapshot; never erase
 another live coordinator's handoff. The next session must verify the snapshot
