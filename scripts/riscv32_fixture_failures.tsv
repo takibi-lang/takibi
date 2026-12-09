@@ -149,7 +149,6 @@ codegen	#935 a u64 range past 2^32 does not survive a truncating `as i32`	a 64-b
 codegen	issue #234: a shift amount equal to the 64-bit operand width is a compile error	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
 codegen	trap report names a bare literal slice index as usize (issue #991)	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
 codegen	trap report names a bare literal slice store index as usize (issue #991)	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
-indexed-reference	production ELF copy APIs require complete header spans	type-checks kernel/fs/elf64.tkb, whose 64-bit usize literal is rejected on riscv32 (#1558; #1559)
 init-contracts	issue #983: a literal past 2^63 is not -1 in a contract argument	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
 linked-init-domain	Out-of-domain named terminal cannot manufacture a linked fact	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
 type_inf	#807 a refined sum past its base's width keeps no range	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
