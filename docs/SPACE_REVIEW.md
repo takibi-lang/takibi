@@ -1399,5 +1399,7 @@ Checking each `offsetof` decision at code generation (#1545) leaves
 all 49 linked ELFs byte-identical to the `ca3f1cc32` compiler's.
 
 Exporting `offset-value` obligations for `offsetof` decisions (#1546)
-changes only the compiler's facts sidecar. All 51 kernel/build ELF, image
-and binary artifacts stay byte-identical to the `8aa2ce49e` compiler's.
+changes only the compiler's facts sidecar. All 60 kernel/build ELF, image
+and binary artifacts stay byte-identical to the `fe0bd7fc8` compiler's.
+This includes the pointer-width layouts claimed at their emitted offset.
+The common-mode fault changes lowering only under the internal fault flag.

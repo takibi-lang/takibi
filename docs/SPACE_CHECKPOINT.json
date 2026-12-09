@@ -1,12 +1,12 @@
 {
   "date": "2026-12-09",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "9709f96f397b01d357f7d4b8b6cb1a69f7b864e8caaebaf2da2864ecf4155d0b",
-  "workload": "#1550: root Makefile gains riscv32-compile-check (in langcheck), which compiles six kernel sources alone for riscv32 and type-checks the QEMU kernel with the new --internal-check-pointer-bits 32, writing only temporary objects. The flag is off unless passed and no kernel build recipe passes it; no kernel or linker source changes. Prior evidence: the #1547/#1548 records on main.",
+  "decision": "measured",
+  "source_sha256": "a3ba286bca45b2dc6bd1ed9f6e61167d88b56a8844c2cdb96dc266e18acca696",
+  "workload": "Issue #1546 offset-value obligations for offsetof decisions, including pointer-width layouts checked at their emitted DataLayout offset: make kernelbuild with origin/main's (fe0bd7fc8) compiler sources and with this branch's on the same kernel sources; sha256 of all 60 kernel/build .elf/.img/kernel*.bin artifacts (QEMU and RPi5).",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse: the new flag defaults to the data-layout width, no kernel image recipe passes it, and the new target writes only temporary objects, so text, data, BSS, reservations and fixtures are unchanged from main's recorded measurement. Not remeasured.",
-  "next_trigger": "Remeasure when a compiler, kernel or linker source changes linked output, or when the riscv32 build lane starts building kernel images."
+  "assessment": "All 60 artifacts are byte-identical; the change only adds SMT files to the facts sidecar (the lowering fault is behind the internal control flag), so text, data, BSS, reservations and fixtures are unchanged. Compiler time and memory were not measured.",
+  "next_trigger": "Remeasure when an offsetof or sizeof check changes emitted constants or kernel sources, or when the riscv32 build lane starts building kernel images."
 }
