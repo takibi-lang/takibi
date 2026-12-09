@@ -305,7 +305,7 @@ CHECK_CPU_BUDGET_REFS    := 18
 # CHECK_TIMEOUT_SECONDS, which is what makes "the fast gate is for checks
 # that read tracked files" a mechanism instead of a sentence: a member that
 # waits is killed and this lane goes red.
-langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control riscv32-compile-check
+langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control riscv32-compile-check hardware-lock-check
 	@bash scripts/lane_timing.sh begin langcheck
 	@bash scripts/run_check_lane.sh check $(CHECK_TIMEOUT_SECONDS) $(CHECK_CPU_BUDGET_MS) $(CHECK_CPU_BUDGET_REFS)
 # Preserve the source scan in this checkout, including its Git metadata.
@@ -3503,3 +3503,17 @@ kernelcheck-gem-tx-irq-rpi5: kernelbuild-gem-tx-rpi5
 .PHONY: hardware-linux-sim
 hardware-linux-sim:
 	scripts/hardware_linux_sim.sh
+
+# GitHub issue #1549: hardware.lock against the shared takibi-hardware cache,
+# with planted controls. No network, about 0.1 s, so it runs in langcheck.
+.PHONY: hardware-lock-check
+hardware-lock-check:
+	@python3 scripts/check_hardware_lock.py
+	@python3 scripts/check_hardware_lock.py --controls
+
+## The riscv32 tools bare-metal RISC-V work (#1553) needs: qemu-system-riscv32,
+## llc-19 with riscv32, ld.lld-19 and the hardware toolchain's gcc. Not in any
+## aggregate: it depends on the container image and TAKIBI_HARDWARE_HOME.
+.PHONY: riscv32-tools-check
+riscv32-tools-check:
+	@python3 scripts/check_hardware_lock.py --tools
