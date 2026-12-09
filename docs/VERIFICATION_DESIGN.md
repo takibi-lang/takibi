@@ -283,6 +283,15 @@ and #978: 114 obligations (16 of them loop invariants), 2.2 to 2.3 s cold
 each obligation is one z3 process of about 20 ms. The budget may grow when a
 later change needs it, as long as the build and lane budgets are unaffected.
 
+The layout-value obligations (`size-value` and `offset-value`) share the
+init header but are constant layout arithmetic, not init coverage. Since
+#1564 they have their own line, `layout-obligation-budget`, with a 1 s
+cold limit, and the init budget measures init and index obligations
+alone. Measured on 2026-12-09 at a load average near 19: 0.55 s cold for
+89 forms on RPi5 and 0.32 s for 68 on QEMU. The limit keeps about 2x
+headroom. `make range-obligation-control` checks that these rules are
+charged to their own line and that a spent line fails.
+
 ## Out of this slice
 
 - Interval merging across arms with different bounds, loop invariants

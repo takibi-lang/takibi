@@ -71,6 +71,24 @@ INIT_STATS = {"count": 0, "seconds": 0.0}
 # its own report line (DECISIONS.md 2026-10-25).
 INDEX_RULE = "\n; rule: index\n"
 INDEX_STATS = {"count": 0, "seconds": 0.0}
+# GitHub issue #1564: the layout-value obligations (size-value and
+# offset-value: constant layout arithmetic, not init coverage) share the
+# init header but have their own cold-time budget line, so the init budget
+# keeps measuring init obligations alone. Measured on 2026-12-09: 0.55 s
+# cold on RPi5 (89 forms) and 0.32 s on QEMU (68), at a load average near
+# 19; the limit keeps about 2x headroom (docs/VERIFICATION_DESIGN.md).
+LAYOUT_RULES = ("\n; rule: size-value\n", "\n; rule: offset-value\n")
+LAYOUT_BUDGET_SECONDS = 1.0
+LAYOUT_STATS = {"count": 0, "seconds": 0.0}
+
+
+def budget_stats(body: str) -> list[dict]:
+    """The budget counters an obligation's cold time is charged to."""
+    if not body.startswith(INIT_HEADER):
+        return []
+    if any(rule in body for rule in LAYOUT_RULES):
+        return [LAYOUT_STATS]
+    return [INIT_STATS] + ([INDEX_STATS] if INDEX_RULE in body else [])
 TIMEOUT_SECONDS = 20
 
 
@@ -531,10 +549,8 @@ def check_dir(directory: pathlib.Path, z3: str,
         except ValueError as error:
             failures.append(str(error))
             continue
-        if body.startswith(INIT_HEADER):
-            INIT_STATS["count"] += 1
-            if INDEX_RULE in body:
-                INDEX_STATS["count"] += 1
+        for stats in budget_stats(body):
+            stats["count"] += 1
         key = hashlib.md5(
             ("canonical-v1\n" + canonical(body)).encode()).hexdigest()
         groups.setdefault(key, []).append((path, sites, body))
@@ -545,9 +561,8 @@ def check_dir(directory: pathlib.Path, z3: str,
                 # The cache entry of an init obligation holds its cold time.
                 try:
                     cold = float((cache / key).read_text() or "0")
-                    INIT_STATS["seconds"] += cold
-                    if INDEX_RULE in members[0][2]:
-                        INDEX_STATS["seconds"] += cold
+                    for stats in budget_stats(members[0][2]):
+                        stats["seconds"] += cold
                 except ValueError:
                     pass
             continue
@@ -570,10 +585,8 @@ def check_dir(directory: pathlib.Path, z3: str,
 
     retry: list[tuple[pathlib.Path, list[str], str]] = []
     for (key, members), (verdict, seconds) in solved:
-        if members[0][2].startswith(INIT_HEADER):
-            INIT_STATS["seconds"] += seconds
-            if INDEX_RULE in members[0][2]:
-                INDEX_STATS["seconds"] += seconds
+        for stats in budget_stats(members[0][2]):
+            stats["seconds"] += seconds
         if verdict == "unsat":
             if cache is not None:
                 (cache / key).write_text(
@@ -591,8 +604,8 @@ def check_dir(directory: pathlib.Path, z3: str,
             verdict = out.strip().splitlines()[0] if out.strip() else "no output"
             if verdict == "unsat":
                 # The batch did not answer it (a dead process); this run did.
-                if is_init:
-                    INIT_STATS["seconds"] += seconds
+                for stats in budget_stats(body):
+                    stats["seconds"] += seconds
                 continue
             claim = next((l for l in body.splitlines()
                           if l.startswith("; claim:")), "")
@@ -1043,8 +1056,10 @@ def control(takibi: str) -> int:
         print("FAIL range-obligation control: the unwritten padding "
               "certified by a whole-record contract was not reported sat")
         return 1
+    if not budget_control():
+        return 1
     report_pass("range-obligation-control",
-                "z3 reports #935's planted unsigned-Sub range, #961's "
+                "the layout-value budget line is enforced (#1564); z3 reports #935's planted unsigned-Sub range, #961's "
                 "planted min/max range (#984), the three planted native "
                 "constant readings of #956, #961 and #983 (#960), a planted "
                 "no-wrap judgement (#990), a planted index proof (#798), a planted "
@@ -1053,6 +1068,59 @@ def control(takibi: str) -> int:
                 obligations=len(failures) + len(init_planted)
                 + len(fact_planted) + len(mm_planted))
     return 0
+
+
+def over_budget(quiet: bool = False) -> bool:
+    """Print a FAIL line and return True when a cold-time budget is spent."""
+    for name, what, stats, limit in (
+            ("init-obligation-budget", "init", INIT_STATS, INIT_BUDGET_SECONDS),
+            ("layout-obligation-budget", "layout-value", LAYOUT_STATS,
+             LAYOUT_BUDGET_SECONDS)):
+        if stats["seconds"] > limit:
+            if quiet:
+                return True
+            print(f"FAIL {name}: {stats['count']} {what} "
+                  f"obligation(s) took {stats['seconds']:.2f} s of cold z3 "
+                  f"time, over the {limit:.1f} s budget "
+                  f"({100.0 * stats['seconds'] / limit:.0f}%; "
+                  f"docs/VERIFICATION_DESIGN.md)")
+            return True
+    return False
+
+
+def budget_control() -> bool:
+    """GitHub issue #1564: layout-value time is charged to its own line,
+    not the init budget, and that line is enforced."""
+    saved = {id(s): dict(s) for s in (INIT_STATS, INDEX_STATS, LAYOUT_STATS)}
+    try:
+        layout = INIT_HEADER + "\n; rule: size-value\n; claim: sizeof(T) = 8\n"
+        offset = INIT_HEADER + "\n; rule: offset-value\n; claim: offsetof(T, f) = 4\n"
+        init = INIT_HEADER + "\n; rule: init\n"
+        index = INIT_HEADER + "\n; rule: index\n"
+        # Counters are compared by identity: equal zeroed dicts would
+        # make a misrouted rule look right.
+        def charged(body):
+            return [id(stats) for stats in budget_stats(body)]
+        if (charged(layout) != [id(LAYOUT_STATS)]
+                or charged(offset) != [id(LAYOUT_STATS)]
+                or charged(init) != [id(INIT_STATS)]
+                or charged(index) != [id(INIT_STATS), id(INDEX_STATS)]
+                or charged(HEADER + "\n; rule: add\n") != []):
+            print("FAIL range-obligation control: layout-value obligations "
+                  "are not charged to their own budget line (#1564)")
+            return False
+        for stats in (INIT_STATS, INDEX_STATS, LAYOUT_STATS):
+            stats.update(count=0, seconds=0.0)
+        LAYOUT_STATS.update(count=1, seconds=LAYOUT_BUDGET_SECONDS + 0.01)
+        if not over_budget(quiet=True):
+            print("FAIL range-obligation control: a spent layout-value "
+                  "budget was not refused (#1564)")
+            return False
+        return True
+    finally:
+        for stats in (INIT_STATS, INDEX_STATS, LAYOUT_STATS):
+            stats.clear()
+            stats.update(saved[id(stats)])
 
 
 def main(argv: list[str]) -> int:
@@ -1078,13 +1146,9 @@ def main(argv: list[str]) -> int:
         print(f"FAIL range-obligations: {len(failures)} derived range(s) not "
               f"proved by z3 in {directory}")
         return 1
-    share = 100.0 * INIT_STATS["seconds"] / INIT_BUDGET_SECONDS
-    if INIT_STATS["seconds"] > INIT_BUDGET_SECONDS:
-        print(f"FAIL init-obligation-budget: {INIT_STATS['count']} init "
-              f"obligation(s) took {INIT_STATS['seconds']:.2f} s of cold z3 "
-              f"time, over the {INIT_BUDGET_SECONDS:.1f} s budget "
-              f"({share:.0f}%; docs/VERIFICATION_DESIGN.md)")
+    if over_budget():
         return 1
+    share = 100.0 * INIT_STATS["seconds"] / INIT_BUDGET_SECONDS
     report_pass("range-obligations",
                 f"z3 proves every derived refinement range in {directory}",
                 obligations=len(list(directory.glob('*.smt2'))))
@@ -1101,6 +1165,13 @@ def main(argv: list[str]) -> int:
                     f"{INIT_BUDGET_SECONDS:.1f} s), slice indexes proved "
                     f"from path facts (#798)",
                     obligations=INDEX_STATS["count"])
+    if LAYOUT_STATS["count"]:
+        report_pass("layout-obligation-budget",
+                    f"{LAYOUT_STATS['seconds']:.2f} s cold z3 time, "
+                    f"{100.0 * LAYOUT_STATS['seconds'] / LAYOUT_BUDGET_SECONDS:.0f}% "
+                    f"of the {LAYOUT_BUDGET_SECONDS:.1f} s budget "
+                    f"(size-value and offset-value, #1564)",
+                    obligations=LAYOUT_STATS["count"])
     return 0
 
 
