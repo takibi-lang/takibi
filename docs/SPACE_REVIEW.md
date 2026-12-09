@@ -1379,3 +1379,7 @@ fixtures and RPi5 user payloads) relative to the `9a13a7fc1` compiler.
 Text, initialized data, BSS, usable RAM starts and the RP1 DMA window are
 therefore unchanged. This compares build artifacts; compiler time and
 memory cost were not measured.
+
+The cast and negation check that follows adds no emitted code either:
+with it, the same 51 artifacts again match the `9a13a7fc1` compiler's
+hashes byte for byte.

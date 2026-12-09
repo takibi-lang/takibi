@@ -2,8 +2,8 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "08ee5060c32a42355294eb061430cdb0a11824005de4687ab3b072739fcd7800",
-  "workload": "Issue #1249 nested global sizeof check: make kernelbuild with the 9a13a7fc1 compiler and with this branch's compiler on the same kernel sources; sha256 of both main.o objects and all 49 linked QEMU/RPi5 ELFs.",
+  "source_sha256": "81db0003766da46b79029ceabc05b5b332e47c5332654c1076526ade14a804fc",
+  "workload": "Issue #1249 nested, cast and negated global sizeof checks: make kernelbuild with the 9a13a7fc1 compiler and with this branch's compiler on the same kernel sources; sha256 of both main.o objects and all 49 linked QEMU/RPi5 ELFs.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
