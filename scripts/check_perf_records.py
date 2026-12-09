@@ -6,7 +6,9 @@ describes (scripts/perf_records.py `record_problems`). Controls, in-process
 over planted records: a record scripts/perf_weekly.py builds from planted
 samples is valid; planted defects are each refused; the 'measurement due'
 notice appears with no record and at seven days, and not at six; and
-scripts/land.sh calls it only after its push line, never failing the land.
+scripts/land.sh calls it only after its push line, never failing the land;
+and the boot environment lines keep peripheral messages, not test lines
+that merely mention a link or storage.
 """
 
 import datetime
@@ -18,6 +20,7 @@ import types
 from pass_line import report_pass
 import perf_records as pr
 import perf_weekly as pw
+import run_kernel_load as rkl
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 # It reads land.sh, so it is a land-machinery control (#1389): clear the
@@ -108,10 +111,36 @@ def problems():
         out.append("a referenced linux without an id is accepted")
     if pr.record_problems({**row, "board": {}}) == []:
         out.append("a record without the board environment fields is accepted")
+    out.extend(environment_line_problems())
     # The controls above: built record, spread, linux state, waiting,
     # each planted defect, the no-record notice, three ages, land, light
-    # list, and the eight stored-reference controls.
-    return out, len(rows), 4 + len(defects) + 1 + 3 + 2 + 8
+    # list, the eight stored-reference controls, and the two
+    # environment-line controls.
+    return out, len(rows), 4 + len(defects) + 1 + 3 + 2 + 8 + 2
+
+
+ENVIRONMENT_KEPT = ["rootfs: ext2 on usb", "usb msc: ready sector=512",
+                    "rp1 usb0: source=dtb base_bytes=0x1f00200000",
+                    "rp1 gem: link ready mac=02:00:20:00:00:02"]
+ENVIRONMENT_DROPPED = ["ext2 create: create+lookup+unlink ok",
+                       "resources: page free list linked both ways, matching occupancy",
+                       "shared object pool: 24 concurrent objects, each its own storage ok",
+                       "tcp retx: chain link was not empty", "load: usb fork"]
+
+
+def environment_line_problems():
+    """Peripheral boot lines are kept; test lines naming link/storage are not."""
+    import tempfile
+    out = []
+    with tempfile.NamedTemporaryFile("wb", suffix=".log") as handle:
+        handle.write("\r\n".join(ENVIRONMENT_DROPPED + ENVIRONMENT_KEPT).encode() + b"\n")
+        handle.flush()
+        kept = rkl.environment_lines(handle.name)
+    if kept != ENVIRONMENT_KEPT:
+        out.append(f"boot environment lines are not exactly the peripheral lines: {kept}")
+    if set(kept) & set(ENVIRONMENT_DROPPED):
+        out.append(f"an unrelated boot line was captured: {kept}")
+    return out
 
 
 def planted_reference():

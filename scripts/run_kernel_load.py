@@ -546,9 +546,12 @@ def kernel_elf_source(boot_dir):
 
 
 # Boot lines that describe the measured peripherals (USB storage, network
-# link), kept so a weekly record can show board drift (#1158).
-ENVIRONMENT_LINE = re.compile(rb"^[^\n]*(?:usb|xhci|storage|link)[^\n]*$",
-                              re.IGNORECASE | re.MULTILINE)
+# link), kept so a weekly record can show board drift (#1158). Anchored to
+# the kernel's own peripheral message prefixes, so test lines that merely
+# mention a link or storage ("ext2 create: ... unlink ok") are not captured.
+ENVIRONMENT_LINE = re.compile(
+    rb"^(?:usb msc: |usb ext2: |usb xhci: |rp1 usb\d*: |rp1 gem: link |rootfs: )"
+    rb"[^\n]*$", re.MULTILINE)
 
 
 def environment_lines(transcript_path, limit=12):
