@@ -9118,7 +9118,10 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
     ) cases in
     (* Fault control only (GitHub issue #1580): a 64-bit tag. *)
     let tag_llty =
-      if !Range_obligation.fault_more_layouts && name = "Skew1580Variant"
+      if !Range_obligation.fault_more_layouts
+         && (name = "Skew1580Variant"
+             || name = Generic_variant.instance_name "Skew1580Gen" [Ast.TypeU8]
+             || name = Generic_variant.instance_name "Place" [Ast.TypeU16])
       then i64_type context else i32_type context in
     let fields = tag_llty :: !runtime_fields |> Array.of_list in
     Hashtbl.replace variant_lltypes name (struct_type context fields);

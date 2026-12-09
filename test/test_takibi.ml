@@ -873,7 +873,8 @@ fn layouts() -> usize {
      write size-value and offset-value obligations at both pointer widths;
      none is an omission row any more. The values are the layouts #362 and
      the enum declarations give code generation. *)
-  (* GitHub issue #1580: variant, SrcLoc and slice layouts are claimed, and
+  (* GitHub issue #1580: variant (generic instances and Place included),
+     SrcLoc and slice layouts are claimed, and
      alignof writes an align-value obligation, at both pointer widths. *)
   Alcotest.test_case "variant, SrcLoc, slice and alignof layouts export layout obligations on aarch64 and riscv32" `Quick
     (fun () ->
@@ -902,8 +903,16 @@ struct Sl {
     s: [u8; 4..];
     c: u8;
 }
+generic variant G(T: type) { N; S(T); }
+struct H {
+    p: Place(u16);
+    c: u8;
+}
+fn m8() -> G(u8) { return G::N; }
+fn m64() -> G(u64) { return G::N; }
 fn layouts() -> usize {
-    return sizeof(V) + sizeof(L) + offsetof(Sl, c) + alignof(V) + alignof(Sl);
+    return sizeof(V) + sizeof(L) + offsetof(Sl, c) + alignof(V) + alignof(Sl)
+        + sizeof(G(u8)) + sizeof(Place(u16)) + offsetof(H, c) + alignof(G(u64));
 }
 |})) in
               let types = Type_inf.infer_program prog in
@@ -919,10 +928,12 @@ fn layouts() -> usize {
                 (Range_obligation.OmissionSet.elements !Range_obligation.omissions))))
         [("aarch64-none-elf",
           ["sizeof(V) = 16"; "sizeof(L) = 8"; "offsetof(Sl, c) = 16";
-           "alignof(V) = 8"; "alignof(Sl) = 8"]);
+           "alignof(V) = 8"; "alignof(Sl) = 8"; "sizeof(G$u8) = 8";
+           "sizeof(Place$u16) = 8"; "offsetof(H, c) = 8"; "alignof(G$u64) = 8"]);
          ("riscv32-unknown-none-elf",
           ["sizeof(V) = 16"; "sizeof(L) = 8"; "offsetof(Sl, c) = 8";
-           "alignof(V) = 8"; "alignof(Sl) = 4"])]);
+           "alignof(V) = 8"; "alignof(Sl) = 4"; "sizeof(G$u8) = 8";
+           "sizeof(Place$u16) = 8"; "offsetof(H, c) = 8"; "alignof(G$u64) = 8"])]);
 
   Alcotest.test_case "align(N), enum and function-pointer layouts export size-value and offset-value on aarch64 and riscv32" `Quick
     (fun () ->

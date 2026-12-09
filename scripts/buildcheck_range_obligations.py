@@ -806,13 +806,28 @@ variant Skew1580Variant { A(u8); B; }
 struct Skew1580Loc { l: SrcLoc; c: u8; }
 struct Skew1580Slice { s: [u8; 4..]; c: u8; }
 
+// The generic instance Skew1580Gen(u8) and the built-in Place(u16) get
+// the same 64-bit tag.
+generic variant Skew1580Gen(T: type) { None; Some(T); }
+struct Skew1580PlaceHolder { p: Place(u16); c: u8; }
+
+fn gen1580() -> Skew1580Gen(u8) {
+    return Skew1580Gen::None;
+}
+
 fn shapes1580() -> usize {
-    return sizeof(Skew1580Variant) + alignof(Skew1580Variant)
+    return sizeof(Skew1580Gen(u8)) + alignof(Skew1580Gen(u8))
+        + sizeof(Place(u16)) + offsetof(Skew1580PlaceHolder, c)
+        + sizeof(Skew1580Variant) + alignof(Skew1580Variant)
         + sizeof(Skew1580Loc) + offsetof(Skew1580Loc, c) + alignof(Skew1580Loc)
         + offsetof(Skew1580Slice, c) + alignof(Skew1580Slice);
 }
 """
-RISCV32_LAYOUT_CLAIMS = ("sizeof(Skew1580Variant) = 16",
+RISCV32_LAYOUT_CLAIMS = ("sizeof(Skew1580Gen$u8) = 16",
+                         "alignof(Skew1580Gen$u8) = 8",
+                         "sizeof(Place$u16) = 16",
+                         "offsetof(Skew1580PlaceHolder, c) = 16",
+                         "sizeof(Skew1580Variant) = 16",
                          "alignof(Skew1580Variant) = 8",
                          "sizeof(Skew1580Loc) = 16",
                          "offsetof(Skew1580Loc, c) = 8",
@@ -1144,8 +1159,8 @@ def control(takibi: str) -> int:
     report_pass("range-obligation-control",
                 "the layout-value budget line is enforced (#1564); z3 refutes "
                 "#1574's six planted riscv32 align(N), enum and function-"
-                "pointer layouts and #1580's seven variant, SrcLoc, slice "
-                "and alignof layouts and reports #935's planted unsigned-Sub range, #961's "
+                "pointer layouts and #1580's eleven variant, generic and "
+                "Place instance, SrcLoc, slice and alignof layouts and reports #935's planted unsigned-Sub range, #961's "
                 "planted min/max range (#984), the three planted native "
                 "constant readings of #956, #961 and #983 (#960), a planted "
                 "no-wrap judgement (#990), a planted index proof (#798), a planted "

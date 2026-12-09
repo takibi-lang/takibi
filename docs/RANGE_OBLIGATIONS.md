@@ -374,9 +374,10 @@ slice is laid out like an unpacked struct of a pointer and a `usize`. A
 variant follows SPEC.md's "Runtime representation": an `i32` tag, then
 one field per runtime-bearing case in declaration order, with unpacked
 alignment and padding. Payload-less cases and erased-view payloads add no
-field, and an `exists` binder is erased to its body. The built-in `Place`
-and generic variant instances are not recounted and still write an
-omission row, as do other types outside this list. Issue #1580 also adds
+field, and an `exists` binder is erased to its body. A generic variant
+instance, the built-in `Place(T)` included, is that layout with its type
+arguments substituted, as SPEC.md states for instances. Types outside
+this list, such as tuples, still write an omission row. Issue #1580 also adds
 the `align-value` rule. `alignof` has no frontend figure, so code
 generation writes the alignment it emits against the recount's
 alignment. That alignment is an integer the recount computes from the
@@ -410,6 +411,10 @@ are lowered 64-bit. z3 must refute `sizeof(Skew1580Variant) = 16`,
 `alignof(Skew1580Variant) = 8`, `sizeof(Skew1580Loc) = 16`,
 `offsetof(Skew1580Loc, c) = 8`, `alignof(Skew1580Loc) = 8`,
 `offsetof(Skew1580Slice, c) = 16` and `alignof(Skew1580Slice) = 8`.
+The generic instance `Skew1580Gen(u8)` and the built-in `Place(u16)` get
+the same 64-bit tag, and z3 must refute `sizeof(Skew1580Gen$u8) = 16`,
+`alignof(Skew1580Gen$u8) = 8`, `sizeof(Place$u16) = 16` and
+`offsetof(Skew1580PlaceHolder, c) = 16`.
 
 On the QEMU kernel (2026-10-30): 3
 `size-dma-lines`, 4 `size-dma-span` and 5 `size-value` obligations.

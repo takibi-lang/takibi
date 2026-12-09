@@ -120,6 +120,10 @@ let rec size_align_of_type pos seen ty =
        | TypeView _ -> size_align_of_type pos seen (TypeTuple [TypeI32])
        | TypeNamed view | TypeIndexed (view, _) when Hashtbl.mem views view ->
            size_align_of_type pos seen (TypeTuple [TypeI32])
+       (* Fault control only (GitHub issue #1580): llvm_gen's 64-bit tag
+          for Place(u16). *)
+       | TypeU16 when !Range_obligation.fault_more_layouts ->
+           size_align_of_type pos seen (TypeTuple [TypeI64; TypeU16])
        | payload -> size_align_of_type pos seen (TypeTuple [TypeI32; payload]))
   | TypeVariant (name, _, _) ->
       (match Hashtbl.find_opt variants name with
@@ -133,7 +137,9 @@ let rec size_align_of_type pos seen ty =
               tag. *)
            let tag =
              if !Range_obligation.fault_more_layouts
-                && name = "Skew1580Variant" then TypeI64 else TypeI32 in
+                && (name = "Skew1580Variant"
+                    || name = Generic_variant.instance_name "Skew1580Gen"
+                                [Ast.TypeU8]) then TypeI64 else TypeI32 in
            let fields = tag :: List.filter_map (fun (_, payload) ->
              match payload with
              | None -> None

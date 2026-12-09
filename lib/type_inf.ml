@@ -985,7 +985,8 @@ let rec layout_smt (senv : senv) (ty : Ast.type_expr) : (string * int) option =
       Option.map (fun (_, size, align) -> (size, align))
         (struct_layout_smt senv
            [("ptr", Ast.TypePtr Ast.TypeU8); ("len", Ast.TypeUsize)] false None)
-  | Ast.TypeVariant (name, _, []) -> variant_layout_smt senv name
+  | Ast.TypeVariant (name, _, targs) | Ast.TypeGenericInst (name, targs) ->
+      variant_layout_smt senv name targs
   | Ast.TypeSingleton (base, _) -> layout_smt senv base
   | Ast.TypeArray (elem, n) ->
       Option.map (fun (e, a) -> (Printf.sprintf "(* %d %s)" n e, a))
@@ -998,20 +999,28 @@ let rec layout_smt (senv : senv) (ty : Ast.type_expr) : (string * int) option =
        | None ->
            (match Hashtbl.find_opt layout_enum_underlying name with
             | Some underlying -> layout_smt senv underlying
-            | None -> variant_layout_smt senv name))
+            | None -> variant_layout_smt senv name []))
   | _ -> None
 
 (* GitHub issue #1580: a non-generic variant's in-memory layout as SPEC.md
    ("Runtime representation") states it: an i32 tag, then one field per
    runtime-bearing case in declaration order (payload-less cases and
    erased-view payloads add none; an exists binder is erased to its body),
-   with unpacked alignment and padding. The built-in Place and generic
-   variants are not recounted. *)
-and variant_layout_smt (senv : senv) (name : string) : (string * int) option =
+   with unpacked alignment and padding. A generic instance, the built-in
+   Place(T) included, is that layout with its type arguments substituted
+   (SPEC.md: "each instance becomes one ordinary variant ... laid out by its
+   arguments' runtime representation"). *)
+and variant_layout_smt (senv : senv) (name : string)
+    (targs : Ast.type_expr list) : (string * int) option =
+  let params = Option.value (Hashtbl.find_opt generic_variant_params name)
+      ~default:[] in
   match Hashtbl.find_opt variant_defs name with
   | None -> None
-  | Some _ when name = "Place" -> None
+  | Some _ when List.length params <> List.length targs -> None
   | Some cases ->
+      let bindings = List.combine params targs in
+      let cases = List.map (fun (c, p) ->
+        (c, Option.map (Generic_variant.substitute bindings) p)) cases in
       let rec body = function Ast.TypeExists (_, _, b) -> body b | b -> b in
       let erased = function
         | Ast.TypeView _ -> true
@@ -1122,6 +1131,8 @@ and size_claim_name (ty : Ast.type_expr) =
   match ty with
   | Ast.TypeNamed name | Ast.TypeIndexed (name, _)
   | Ast.TypeVariant (name, _, []) -> name
+  | Ast.TypeVariant (name, _, targs) | Ast.TypeGenericInst (name, targs) ->
+      Generic_variant.instance_name name targs
   | Ast.TypeArray (Ast.TypeNamed name, n) -> Printf.sprintf "[%s; %d]" name n
   | _ -> Ast.show_type_expr ty
 
