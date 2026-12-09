@@ -1369,3 +1369,13 @@ linked text totals therefore grow by 1272 bytes on QEMU and 1240 bytes
 on RPi5 relative to that public baseline. Writable objects and usable
 RAM boundaries stay the same. The RPi5 BSS span is 8192 bytes shorter
 because its start moves across two pages while its end stays fixed.
+
+### Agreement at nested global sizeof operands
+
+Moving the global `sizeof` check into the aggregate constant evaluator
+produces byte-identical QEMU and RPi5 `main.o` objects and all 49 linked
+ELFs of `make kernelbuild` (normal, shell, DMA, invariant, GEM-TX
+fixtures and RPi5 user payloads) relative to the `9a13a7fc1` compiler.
+Text, initialized data, BSS, usable RAM starts and the RP1 DMA window are
+therefore unchanged. This compares build artifacts; compiler time and
+memory cost were not measured.

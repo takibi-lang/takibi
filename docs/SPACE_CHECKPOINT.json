@@ -1,13 +1,12 @@
 {
   "date": "2026-12-09",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "69544b555d47f40b59240f78ad7248d3397742cc78bf74ea57d0315aa94868d3",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto ce1143f8: this branch's review, rebound to the merged sources (upstream's record was 2026-12-06 incremental/measured). Reuse the 2026-12-06 combined normal-link review against f8827dd32: the only production source change adds a host-side Python build check to the _kernelbuild recipe in the root Makefile.",
+  "decision": "measured",
+  "source_sha256": "08ee5060c32a42355294eb061430cdb0a11824005de4687ab3b072739fcd7800",
+  "workload": "Issue #1249 nested global sizeof check: make kernelbuild with the 9a13a7fc1 compiler and with this branch's compiler on the same kernel sources; sha256 of both main.o objects and all 49 linked QEMU/RPi5 ELFs.",
   "evidence": [
-    "docs/SPACE_REVIEW.md",
-    "kernel/tests/common/views/nested_exec.expected"
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No kernel, compiler or linker source changes; linked images, data, BSS, frames, reservations and fixtures are unchanged, so the previous measurement still answers the question.",
-  "next_trigger": "Recheck scheduler and pathname frames when their observation or reader boundary changes. Remeasure image reservation or fixture payload changes."
+  "assessment": "All 51 artifacts are byte-identical; the change is a compile-time check only, so text, data, BSS, reservations and fixtures are unchanged. Compiler time and memory were not measured.",
+  "next_trigger": "Remeasure when a #1249 form changes emitted constants or kernel sources, or when image reservation or fixture payloads change."
 }
