@@ -53,6 +53,14 @@ case "$command" in
             printf 'fixture diagnostic: unattributed trust fall\n'
             exit 1
         fi
+        case "$*" in scripts/lane_delta.py*)
+            case "$TAKIBI_LAND_CONTROL_FAIL" in
+                lane-delta) printf 'FAIL lane-delta: fixture projection over the budget\n'; exit 1 ;;
+                lane-delta-error) printf 'FAIL lane-delta: fixture read error\n'; exit 2 ;;
+            esac
+            printf 'lane-delta: fixture projection within the budget\n'
+            ;;
+        esac
         exit 0
         ;;
     git)
@@ -193,6 +201,21 @@ def verify(source):
                                       if call[:2] == ['python3', 'scripts/space_checkpoint.py']), trace
     assert all('fixture pass: ' + lane in log for lane in (*lanes, 'clean', 'allcheck')), log
     cases += 1
+    # GitHub issue #1569 (D17 (A)): the lane CPU estimate runs on the
+    # tested commit before the first precheck, and an over-budget projection
+    # or an estimate error is a warning in the log; the land still pushes.
+    delta = ['python3', 'scripts/lane_delta.py', '--base', 'origin/main', '--head', '1' * 40]
+    assert delta in trace and trace.index(delta) < trace.index(["make", "langcheck"]), trace
+    assert 'fixture projection within the budget' in log and 'WARNING' not in output, output
+    cases += 1
+    for fail, warning in (('lane-delta', 'over the budget; the land continues'),
+                          ('lane-delta-error', 'could not estimate (exit 2); the land continues')):
+        status, output, trace, log, kept = run_case(source, fail=fail)
+        assert status == 0, (fail, output)
+        assert warning in output and warning in log, (fail, output)
+        assert [call[1] for call in trace if call[0] == 'make'] == [*lanes, 'clean', 'allcheck'], trace
+        assert ['git', 'push', 'origin', '1' * 40 + ':refs/heads/main'] in trace, trace
+        cases += 1
     status, output, trace, log, kept = run_case(source, fail='clean')
     assert status == 1 and 'land: FAIL clean' in output, output
     assert [call[1] for call in trace if call[0] == 'make'] == [*lanes, 'clean'], trace
@@ -261,7 +284,12 @@ def main():
                             'make langcheck 2>&1 | tee -a "$log"\n    status=0'),
                replace_once(source, '[ "$path" = "$entry" ] && listed=1', 'listed=1'),
                # #875: a failed allcheck that forgets its captures.
-               replace_once(source, '        keep_failed_captures\n', '\n')]
+               replace_once(source, '        keep_failed_captures\n', '\n'),
+               # #1569: an estimate that stops the land, or that is dropped.
+               replace_once(source, 'is over the budget; the land continues" | tee -a "$log"\n',
+                            'is over the budget; the land continues" | tee -a "$log"\n        exit 1\n'),
+               replace_once(source, 'python3 scripts/lane_delta.py --base origin/main --head "$tested"',
+                            'true')]
     for mutant in mutants:
         cases.note()
         try:

@@ -269,6 +269,8 @@ def report(result: dict, out=sys.stdout) -> None:
         print(f"lane-delta: WARN {len(result['broad'])} changed paths outside every lane "
               f"definition may move any lane, not projected: {shown}", file=out)
     bound = " (lower bound: an added lane has no measured receipt)" if result["unknown"] else ""
+    delta = result["projected"] - result["green"]
+    print(f"lane-delta: estimated branch delta {delta:+.0f} CPU s{bound}", file=out)
     print(f"lane-delta: projected {result['projected']:.0f} of at most "
           f"{result['limit']:.0f} CPU s, from the kept green {result['green']:.0f}{bound}",
           file=out)

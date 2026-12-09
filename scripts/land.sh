@@ -197,6 +197,22 @@ if [ "$light" -eq 1 ]; then
         exit 1
     fi
 else
+    # GitHub issue #1569 (maintainer decision D17 (A), 2026-12-09): before
+    # any lane runs, estimate the branch's allcheck lane CPU delta from the
+    # kept green receipts and project the total against
+    # check_lane_budget.py's limit. A WARNING only: it never stops a land.
+    # Refusing here would stop every land while the kept receipts are over
+    # the budget, and a solo estimate is not an allcheck receipt. Only the
+    # coordinator's land changes the budget (D21).
+    echo "land: lane CPU estimate for $tested against the kept green receipts (warning only; log: $log)"
+    python3 scripts/lane_delta.py --base origin/main --head "$tested" 2>&1 | tee -a "$log"
+    status=${PIPESTATUS[0]}
+    if [ "$status" -eq 1 ]; then
+        echo "land: WARNING the projected allcheck lane CPU is over the budget; the land continues" | tee -a "$log"
+    elif [ "$status" -ne 0 ]; then
+        echo "land: WARNING lane-delta could not estimate (exit $status); the land continues" | tee -a "$log"
+    fi
+
     # Fail on the cheap host gates before a clean destroys build products or
     # starts any long aggregate/hardware lane. Each lane runs separately so the
     # refusal names the first failing gate. The full clean allcheck below still

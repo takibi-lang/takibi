@@ -42,7 +42,13 @@ the rule above in code. It:
    side, and the branch's ledger entries are re-appended on the rebased
    tree when they are missing or no longer check (#1438); any other
    conflict stops with exit 4 as before;
-3. records `HEAD` as the tested commit, runs `make langcheck`, `make test`
+3. records `HEAD` as the tested commit; on the full route it first prints
+   `scripts/lane_delta.py`'s estimate of the branch's allcheck lane CPU
+   delta and the projected total against `scripts/check_lane_budget.py`'s
+   limit, a WARNING that never stops the land (#1569, maintainer decision
+   D17 (A)). Only the coordinator's land changes that budget (D21): a
+   warning is taken to the maintainer, not answered by raising the limit
+   on a branch. It then runs `make langcheck`, `make test`
    and `make linuxcheck` separately, and stops at the first failing lane;
    after they pass, runs `make clean && make allcheck`, logging to
    `.git/takibi-land/allcheck-<commit>.log`;

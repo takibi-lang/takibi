@@ -30,6 +30,13 @@ anything: when you need them, stop and report (see "Report").
   takes vCPUs from the host-wide budget and each worktree has its own port
   block. Hardware lanes (`*rpi5*`, `kernelcheck`, `allcheck`) wait on shared
   leases; run them only at a natural boundary, as AGENTS.md says.
+- Never change the lane budget (`scripts/check_lane_budget.py`'s limits, or
+  the figures `docs/LANE_INVENTORY.md` and `docs/BUILD_CHECKS.md` quote from
+  it) on your branch; only the coordinator's land changes it, after the
+  maintainer decides (maintainer decision D21, 2026-12-09: two branches that
+  raise it to the same value merge without a conflict). When your branch
+  grows a lane, report `make lane-delta`'s projection; land.sh prints the
+  same estimate as a warning (#1569).
 - Do not touch `~/.takibi-sessions` except to append to the audit file below
   and acquire its adjacent `<audit-file>.lock`, or to write evidence to a
   directory explicitly assigned by the coordinator.

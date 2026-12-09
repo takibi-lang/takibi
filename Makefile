@@ -3044,7 +3044,8 @@ hwcheck-churn-long-rpi5: kernelbuild-rpi5
 ## lane-delta: before land, list the allcheck lanes this branch adds, removes
 ## or changes against origin/main and project the lane CPU total against the
 ## budget from the kept green receipts (GitHub issue #1569). Outside every
-## aggregate; MEASURED=dir supplies receipts for new or changed lanes.
+## aggregate; scripts/land.sh prints the same estimate as a warning before
+## its prechecks (D17 (A)). MEASURED=dir supplies receipts for new or changed lanes.
 .PHONY: lane-delta
 lane-delta:
 	@python3 scripts/lane_delta.py --base $(or $(BASE),origin/main) $(if $(MEASURED),--measured $(MEASURED))
