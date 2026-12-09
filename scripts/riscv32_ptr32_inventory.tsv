@@ -165,24 +165,6 @@ kernel/printk/number.tkb	integer literal 0x8ac7230489e80000 does not fit the 32-
 kernel/printk/number.tkb	integer literal 0x9184e72a000 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/printk/number.tkb	integer literal 0xde0b6b3a7640000 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/printk/number.tkb	integer literal 0xe8d4a51000 does not fit the 32-bit usize of this target (GitHub issue #1558)
-# GitHub issue #1558: usize shift counts >= 32 in arch-neutral files; owned by
-# #1559 until per-driver issues are filed (#1552 survey: 'driver rows filed
-# when pinned').
-kernel/boot/fdt.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/boot/fdt.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/boot/fdt.tkb	shift count 57 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/boot/fdt.tkb	shift count 57 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/drivers/block/virtio_blk.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/drivers/block/virtio_blk.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/drivers/block/virtio_blk.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/drivers/net/virtio_net.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/drivers/net/virtio_net.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/drivers/net/virtio_net.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/fs/ext2/ext2.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/kernel/process.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/kernel/process.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/printk/log_ring_trace.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
-kernel/printk/log_ring_trace.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
 # GitHub issue #1558: arm64- and rpi5-only files the QEMU root still imports;
 # they leave the RV32 image with #1561 (arch-coupled imports), which owns them.
 kernel/arch/arm64/kernel/exception_evidence.tkb	integer literal 0x800000000 does not fit the 32-bit usize of this target (GitHub issue #1558)

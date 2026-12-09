@@ -228,8 +228,8 @@ private fn fdt_read_be32(base: usize, total: usize, offset: usize) -> usize
 private fn fdt_read_be64(base: usize, total: usize, offset: usize) -> usize
         !{unsafe} {
     if (fdt_range_valid(total, offset, 8) == false) { return 0; }
-    return (fdt_read_be32(base, total, offset) << 32) |
-           fdt_read_be32(base, total, offset + 4);
+    return (((fdt_read_be32(base, total, offset) as u64) << 32) |
+            (fdt_read_be32(base, total, offset + 4) as u64)) as usize;
 }
 
 private fn fdt_scan_reservations(base: usize, total: usize, wanted: usize)
@@ -334,9 +334,9 @@ private fn fdt_cells_value(base: usize, total: usize, offset: usize,
                            cells: usize) -> usize !{unsafe} {
     if (cells == 1) { return fdt_read_be32(base, total, offset); }
     if (cells == 2) {
-        let high: usize = fdt_read_be32(base, total, offset);
-        let low: usize = fdt_read_be32(base, total, offset + 4);
-        return (high << 32) | low;
+        let high: u64 = fdt_read_be32(base, total, offset) as u64;
+        let low: u64 = fdt_read_be32(base, total, offset + 4) as u64;
+        return ((high << 32) | low) as usize;
     }
     return 0;
 }
@@ -2242,11 +2242,11 @@ must_use variant FdtBootSeedResult {
 
 private fn fdt_seed_fold(base: usize, total: usize, offset: usize,
                          length: usize) -> FdtBootSeed !{unsafe} {
-    let mut word0: usize = 0;
-    let mut word1: usize = 0;
+    let mut word0: u64 = 0;
+    let mut word1: u64 = 0;
     let mut chunk: usize = 0;
     while (chunk < length / 8) {
-        let word: usize = fdt_read_be64(base, total, offset + chunk * 8);
+        let word: u64 = fdt_read_be64(base, total, offset + chunk * 8) as u64;
         if ((chunk & 1) == 0) {
             word0 = ((word0 << 7) | (word0 >> 57)) ^ word;
         } else {
@@ -2254,7 +2254,7 @@ private fn fdt_seed_fold(base: usize, total: usize, offset: usize,
         }
         chunk = chunk + 1;
     }
-    let mut seed: FdtBootSeed = { word0, word1 };
+    let mut seed: FdtBootSeed = { word0 as usize, word1 as usize };
     return seed;
 }
 

@@ -145,7 +145,7 @@ private fn log_ring_trace_store_at(cpu: {0..<KERNEL_MAX_CORES as usize},
     if (t1 >= t0 && t1 - t0 < 0xFFFFFFFF) { delta = t1 - t0; }
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].tag,
         (kind & 15) | ((k & 15) << 4) | ((i & 15) << 8) | ((out & 15) << 12) |
-        ((ordinal & 0xFFFF) << 16) | (delta << 32));
+        ((ordinal & 0xFFFF) << 16) | (((delta as u64) << 32) as usize));
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].first, first);
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].word, word);
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].t0, t0);
@@ -333,7 +333,7 @@ private fn log_ring_trace_line(cpu: {0..<KERNEL_MAX_CORES as usize},
     kernel_boot_log(" @");
     uart_put_udec(t0);
     kernel_boot_log("+");
-    uart_put_udec(tag >> 32);
+    uart_put_udec(((tag as u64) >> 32) as usize);
     kernel_boot_log("\n");
 }
 

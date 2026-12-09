@@ -1444,9 +1444,9 @@ private fn ext2_statfs_with(slot: borrow Ext2Slot[0], mount: Ext2Mount)
     let blocks_per_group: usize = ext2_u32(slot, superblock, 32) as usize;
     let mut fsid: usize = 0;
     for word: usize in 0..<2 {
-        let low: usize = ext2_u32(slot, superblock, 104 + word * 8) as usize;
-        let high: usize = ext2_u32(slot, superblock, 108 + word * 8) as usize;
-        fsid = fsid ^ (low | (high << 32));
+        let low: u64 = ext2_u32(slot, superblock, 104 + word * 8) as u64;
+        let high: u64 = ext2_u32(slot, superblock, 108 + word * 8) as u64;
+        fsid = fsid ^ ((low | (high << 32)) as usize);
     }
     if (blocks_per_group == 0 || blocks <= first_data_block) {
         return Ext2StatfsResult::Invalid;

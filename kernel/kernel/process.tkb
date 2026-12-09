@@ -2474,8 +2474,9 @@ const PROCESS_EXEC_ARGC_SHIFT: usize = 10;
 const PROCESS_EXEC_ARGC_MASK: usize = 0x3C00;
 const PROCESS_EXEC_PENDING: usize = 0x4000;
 // GitHub issue #591: the ext2 inode execve named, in the top 32 bits (ext2
-// inode numbers are 32-bit). Zero means none was resolved.
-const PROCESS_EXEC_INODE_SHIFT: usize = 32;
+// inode numbers are 32-bit). Zero means none was resolved. Shifted in u64
+// (#1566); a 32-bit usize keeps no inode here until #1559 repacks it.
+const PROCESS_EXEC_INODE_SHIFT: u64 = 32;
 const PROCESS_EXEC_INODE_MASK: usize = 0xFFFFFFFF00000000;
 
 fn scheduled_process_exec_pending(guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> bool {
@@ -2527,8 +2528,8 @@ fn scheduled_process_exec_inode(guard: borrow ProcessRunGuard[lock], slot: Proce
         ProcessRecordLookup::Absent => { return 0; }
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    return (record.command_line_length &
-            PROCESS_EXEC_INODE_MASK) >> PROCESS_EXEC_INODE_SHIFT;
+    return (((record.command_line_length &
+              PROCESS_EXEC_INODE_MASK) as u64) >> PROCESS_EXEC_INODE_SHIFT) as usize;
 }
 
 // Called only by syscall.tkb's syscall_exec_inode_store, from a judged
@@ -2543,7 +2544,7 @@ fn scheduled_process_set_exec_inode(guard: borrow ProcessRunGuard[lock],
     record.command_line_length = record.command_line_length &
                                  ~PROCESS_EXEC_INODE_MASK;
     record.command_line_length = record.command_line_length |
-        ((inode << PROCESS_EXEC_INODE_SHIFT) & PROCESS_EXEC_INODE_MASK);
+        ((((inode as u64) << PROCESS_EXEC_INODE_SHIFT) as usize) & PROCESS_EXEC_INODE_MASK);
 }
 
 // The same reset applied to every live process, for
