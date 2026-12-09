@@ -2823,7 +2823,7 @@ _kernelcheck-race-window-761-qemu:
 	@# GitHub issue #1481 (D1): the same reap with its first registration
 	@# refused must leave SIGKILL pending and the fd attached and end the
 	@# child cleanly; consuming the signal instead is stopped and named.
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-selected-refused KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: refused registration consumed the fatal signal$$' KERNEL_QEMU_SERIAL_PORT=18541 KERNEL_QEMU_QMP_PORT=18542 KERNEL_QEMU_NETDEV_LOCAL_PORT=18543 KERNEL_QEMU_NETDEV_REMOTE_PORT=18544 bash scripts/run_kernel_race_window_qemutest.sh
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-selected-refused KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: refused registration consumed the fatal signal$$' KERNEL_QEMU_SERIAL_PORT=18545 KERNEL_QEMU_QMP_PORT=18546 KERNEL_QEMU_NETDEV_LOCAL_PORT=18547 KERNEL_QEMU_NETDEV_REMOTE_PORT=18548 bash scripts/run_kernel_race_window_qemutest.sh
 
 # GitHub issue #830: a functional negative control. The NIC fixture pinned
 # to core 0 must fail the pinned-phase check.
