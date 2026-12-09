@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 from pass_line import report_pass
+from source_scan import per_file
 
 CHECKOUT = Path(__file__).resolve().parent.parent
 SCAN_TREES = ("kernel", "linux_user")
@@ -32,13 +33,17 @@ USE = re.compile(r'^use\s+"([^"]*)"\s*;', re.MULTILINE)
 SPECIFIC_ARCH = re.compile(r"^kernel/arch/(?!@/)[^/]+/")
 
 
-def violations(relative: str, text: str) -> list[str]:
+@per_file
+def scan(relative: str, text: str) -> tuple[int, tuple[str, ...]]:
+    arch_uses = 0
     found = []
     for match in USE.finditer(text):
-        if SPECIFIC_ARCH.match(match.group(1)):
+        if match.group(1).startswith("kernel/arch/@/"):
+            arch_uses += 1
+        elif SPECIFIC_ARCH.match(match.group(1)):
             line = text.count("\n", 0, match.start()) + 1
             found.append(f'{relative}:{line}: use "{match.group(1)}"')
-    return found
+    return arch_uses, tuple(found)
 
 
 def check(root: Path) -> int:
@@ -51,10 +56,9 @@ def check(root: Path) -> int:
             if relative.startswith(ARCH_TREE) or BARE_TEST_TREE.match(relative):
                 continue
             checked += 1
-            text = path.read_text(encoding="ascii")
-            arch_uses += sum(1 for m in USE.finditer(text)
-                             if m.group(1).startswith("kernel/arch/@/"))
-            failures.extend(violations(relative, text))
+            uses, found = scan(relative, path.read_text(encoding="ascii"))
+            arch_uses += uses
+            failures.extend(found)
     if failures:
         print("FAIL arch-neutral-uses:")
         for failure in failures:

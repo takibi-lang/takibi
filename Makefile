@@ -184,9 +184,9 @@ coverage:
 ## Repo-wide (kernel/, linux_user/, the compiler itself).
 .PHONY: unused-function-control
 unused-function-control: build
-	@$(NICE_HEAVY) $(TAKIBI) test/fixtures/unused_function_positive.tkb \
+	@$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) test/fixtures/unused_function_positive.tkb \
 		--external-entry main -o /tmp/takibi-unused-positive.o
-	@status=0; output=`$(NICE_HEAVY) $(TAKIBI) test/fixtures/unused_function_negative.tkb \
+	@status=0; output=`$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) test/fixtures/unused_function_negative.tkb \
 		--external-entry main -o /tmp/takibi-unused-negative.o 2>&1` || status=$$?; \
 	if [ $$status -eq 0 ]; then echo "FAIL unused-function-control: negative build succeeded" >&2; exit 1; fi; \
 	case "$$output" in *"unused function 'stale_helper': no reachable caller or declared entry point"*) ;; \
@@ -198,9 +198,9 @@ unused-function-control: build
 ## flag and is refused with it, naming the function.
 .PHONY: forbid-unsafe-control
 forbid-unsafe-control: build
-	@$(NICE_HEAVY) $(TAKIBI) test/fixtures/forbid_unsafe_negative.tkb \
+	@$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) test/fixtures/forbid_unsafe_negative.tkb \
 		--internal-allow-unused -o /tmp/takibi-forbid-unsafe-positive.o
-	@status=0; output=`$(NICE_HEAVY) $(TAKIBI) test/fixtures/forbid_unsafe_negative.tkb \
+	@status=0; output=`$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) test/fixtures/forbid_unsafe_negative.tkb \
 		--forbid-unsafe --internal-allow-unused \
 		-o /tmp/takibi-forbid-unsafe-negative.o 2>&1` || status=$$?; \
 	if [ $$status -eq 0 ]; then echo "FAIL forbid-unsafe-control: negative build succeeded" >&2; exit 1; fi; \
@@ -219,9 +219,9 @@ POOL_CONTROL_SRCS = $(LINUX_USER_DIR)/common_linux/uart.tkb \
 	kernel/lib/spinlock.tkb kernel/lib/mutex.tkb \
 	$(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
 pool-liveness-control: build
-	@$(NICE_HEAVY) $(TAKIBI) $(POOL_CONTROL_SRCS) test/fixtures/pool_liveness_positive.tkb \
+	@$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $(POOL_CONTROL_SRCS) test/fixtures/pool_liveness_positive.tkb \
 		--internal-allow-unused -o /tmp/takibi-pool-positive.o
-	@status=0; output=`$(NICE_HEAVY) $(TAKIBI) $(POOL_CONTROL_SRCS) \
+	@status=0; output=`$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $(POOL_CONTROL_SRCS) \
 		test/fixtures/pool_liveness_negative.tkb \
 		--internal-allow-unused -o /tmp/takibi-pool-negative.o 2>&1` || status=$$?; \
 	if [ $$status -eq 0 ]; then echo "FAIL pool-liveness-control: a payload pointer escaped its proof and the build succeeded" >&2; exit 1; fi; \
@@ -823,7 +823,7 @@ EXT2_HOST_PREREQS := kernel/drivers/block/device_lock.tkb kernel/fs/ext2/ext2.tk
 $(EXT2_HOST_OBJECT) $(EXT2_HOST_CALLGRAPH) &: $(EXT2_HOST_DIR)/ext2_host.tkb $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(COMMON_LINUX_PRINT_BASE) $(TAKIBI) $(EXT2_HOST_EXTRA_SRCS) $(EXT2_HOST_PREREQS) | $(LINUX_USER_BUILD_DIR)
 	@set -eu; tmp=$$(mktemp -d "_build/ext2-host.XXXXXX"); \
 		trap 'rm -rf -- "$$tmp"' EXIT; \
-		$(NICE_HEAVY) $(TAKIBI) $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(EXT2_HOST_EXTRA_SRCS) $< \
+		$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(EXT2_HOST_EXTRA_SRCS) $< \
 			-o "$$tmp/ext2_host.o" --facts "$$tmp/facts" $(LINUX_UNUSED_CHECK) --check-unused-file $<; \
 		mkdir -p "$(dir $(EXT2_HOST_CALLGRAPH))"; \
 		mv "$$tmp/ext2_host.o" "$(EXT2_HOST_OBJECT)"; \
@@ -1691,7 +1691,7 @@ $(KERNEL_RPI5_CACHE_GEOMETRY_O): $(KERNEL_CACHE_GEOMETRY_S) | $(KERNEL_BUILD_DIR
 KERNEL_RAW_DEREF_DEPS := Makefile scripts/measure_trusted_base.py scripts/raw_deref_budget.tsv
 
 define KERNEL_EL0_COMPILE
-	$(NICE_HEAVY) $(TAKIBI) $< --target $(RPI5_TARGET) --cpu $(RPI5_CPU) --no-frame-pointers --no-function-sections $(foreach entry,$(1),--external-entry $(entry)) --facts $@.facts -o $@
+	$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $< --target $(RPI5_TARGET) --cpu $(RPI5_CPU) --no-frame-pointers --no-function-sections $(foreach entry,$(1),--external-entry $(entry)) --facts $@.facts -o $@
 	python3 scripts/measure_trusted_base.py --check-raw-deref el0 $@.facts/rawderef.tsv $@.facts/deps.d
 endef
 
@@ -2300,7 +2300,7 @@ diagnostic-event-ids-check: _build/diagnostic-event-ids.o
 # A constants-only host compile keeps the source gate independent of either
 # platform build. The kernel recipes repeat the check at their target width.
 _build/diagnostic-event-ids.o: $(DIAGNOSTIC_EVENT_IDS_TKB) $(TAKIBI) Makefile
-	$(NICE_HEAVY) $(TAKIBI) $(DIAGNOSTIC_EVENT_IDS_TKB) $(DIAGNOSTIC_EVENT_IDS_POLICY) -o $@
+	$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $(DIAGNOSTIC_EVENT_IDS_TKB) $(DIAGNOSTIC_EVENT_IDS_POLICY) -o $@
 
 .PHONY: kernel-lib-check
 kernel-lib-check: diagnostic-event-ids-check
