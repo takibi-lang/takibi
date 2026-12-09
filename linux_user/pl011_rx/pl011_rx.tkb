@@ -10,7 +10,7 @@
 // The actual registration/snapshot API is linked too. Sequential checks
 // establish replacement semantics and callback re-registration, not IRQ or
 // multicore exclusion; existing kernel UART lanes cover real IRQ delivery.
-use "kernel/arch/arm64/kernel/platform_uart_common.tkb";
+use "kernel/arch/@/kernel/platform_uart_common.tkb";
 use "linux_user/pl011_rx/platform.tkb";
 
 private let mut fifo: [u32; 64];

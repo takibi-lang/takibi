@@ -969,7 +969,7 @@ $(LINUX_USER_DIR)/pool_space_replay/pool_space_replay_exe.o: LINUX_USER_EXTRA_SR
 $(LINUX_USER_DIR)/pool_space_replay/pool_space_replay_exe.o: $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb linux_user/intrusive_pool/intrusive_pool_lib.tkb kernel/lib/freelist.tkb kernel/lib/slotmap.tkb
 
 $(LINUX_USER_DIR)/%_exe.o: $(LINUX_USER_DIR)/%.tkb $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(COMMON_LINUX_PRINT_BASE) $(TAKIBI)
-	$(NICE_HEAVY) $(TAKIBI) $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(LINUX_USER_EXTRA_SRCS) $< -o $@ $(LINUX_USER_EXTRA_FLAGS) $(LINUX_UNUSED_CHECK) --check-unused-file $<
+	$(NICE_HEAVY) $(TAKIBI) $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(LINUX_USER_EXTRA_SRCS) $< -o $@ $(ARCH_DIR_FLAGS) $(LINUX_USER_EXTRA_FLAGS) $(LINUX_UNUSED_CHECK) --check-unused-file $<
 
 $(LINUX_USER_DIR)/%.exe: $(LINUX_USER_DIR)/%_exe.o $(COMMON_LINUX_STARTUP_O) $(COMMON_LINUX_SYSCALL_O)
 	$(LLD) -static -nostdlib -e _start $^ -o $@
@@ -3451,7 +3451,10 @@ KERNEL_DEVICE_SEMANTICS := $(foreach f,$(KERNEL_DEVICE_SEMANTICS_FILES),--device
 # names a kernel target without these. Per-image options (raw confinement,
 # unused checks, emit modes, -g) stay at the call site.
 # The internal compiler frame is valid only after the linked PAN bodies pass.
-KERNEL_COMPILE_FLAGS := --regions --internal-kernel-pan-frame $(KERNEL_DEVICE_SEMANTICS) --dma-rx-allowed-callers $(abspath scripts/allowed_callers.tsv)
+# GitHub issue #1561: the architecture tree a `use "kernel/arch/@/...";`
+# names. Relative, so the compiles that run in a copied tree resolve it there.
+ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
+KERNEL_COMPILE_FLAGS := $(ARCH_DIR_FLAGS) --regions --internal-kernel-pan-frame $(KERNEL_DEVICE_SEMANTICS) --dma-rx-allowed-callers $(abspath scripts/allowed_callers.tsv)
 KERNEL_QEMU_COMPILE_FLAGS := --target $(QEMU_TARGET) --cpu $(QEMU_CPU) $(KERNEL_COMPILE_FLAGS)
 KERNEL_RPI5_COMPILE_FLAGS := --target $(RPI5_TARGET) --cpu $(RPI5_CPU) $(KERNEL_COMPILE_FLAGS)
 ## rpi5-jtag-stub: the SD card's kernel_2712.img, a DTB-capturing spin stub

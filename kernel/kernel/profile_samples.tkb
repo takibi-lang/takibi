@@ -47,8 +47,8 @@
 //   collection, extraction, and symbolization; the profile itself is only
 //   authoritative on real hardware.
 
-use "kernel/arch/arm64/kernel/pmu_extern.tkb";
-use "kernel/arch/arm64/kernel/timer.tkb";
+use "kernel/arch/@/kernel/pmu_extern.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/lib/execution_model.tkb";
 
 // How many samples one core keeps. 256 * 32 bytes per core is the whole

@@ -62,7 +62,7 @@
 // now implemented in examples/common_rpi5/pcie.tkb.
 
 use "kernel/platform/rpi5/intc.tkb";
-use "kernel/arch/arm64/kernel/platform_uart_common.tkb";
+use "kernel/arch/@/kernel/platform_uart_common.tkb";
 use "kernel/drivers/serial/pl011.tkb";
 use "kernel/platform/rpi5/device_map.tkb";
 

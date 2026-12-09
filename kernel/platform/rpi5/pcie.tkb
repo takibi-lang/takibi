@@ -52,7 +52,7 @@
 // pulls timer.tkb into the kernel_mmu_init build's compile line, so
 // every other file's read_cntfrq()/read_cntpct() call reaches it
 // transitively.
-use "kernel/arch/arm64/kernel/timer.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
 
 const RPI5_PCIE2_BASE: usize = 0x1000120000;
 const RPI5_PCIE_RESCAL_BASE: usize = 0x1000119500;

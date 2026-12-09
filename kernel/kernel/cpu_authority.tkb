@@ -77,7 +77,7 @@
 //   (preempt_count_el1_resume_check).
 
 use "kernel/lib/execution_model.tkb";
-use "kernel/arch/arm64/kernel/cpu_stop_extern.tkb";
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
 
 struct cpu_authority CpuHere {
     private id: {0..<KERNEL_MAX_CORES as usize};

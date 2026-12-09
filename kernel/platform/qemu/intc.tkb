@@ -21,14 +21,14 @@
 // Makefile's per-target file list needs to supply the right intc.tkb.
 
 use "kernel/platform/qemu/timer_irq.tkb";
-use "kernel/arch/arm64/kernel/secondary.tkb";
-use "kernel/arch/arm64/boot/cpu.tkb";
+use "kernel/arch/@/kernel/secondary.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
 use "kernel/kernel/irq_counts.tkb";
 use "kernel/kernel/nic_irq_affinity.tkb";
 use "kernel/kernel/uart_irq_affinity.tkb";
-use "kernel/arch/arm64/kernel/gicv2.tkb";
+use "kernel/arch/@/kernel/gicv2.tkb";
 use "kernel/platform/qemu/irq_source.tkb";
-use "kernel/arch/arm64/kernel/irq_finish.tkb";
+use "kernel/arch/@/kernel/irq_finish.tkb";
 
 // GitHub issue #1013: written once from the boot DTB, read by every
 // interrupt afterwards (kernel/lib/boot_once.tkb).

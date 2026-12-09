@@ -46,7 +46,7 @@
 // and resumes after the handler has overwritten the global would restore
 // the handler's value and leave interrupts masked for good. Per-guard
 // state has no such window and needs no depth counter.
-use "kernel/arch/arm64/boot/cpu.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
 use "kernel/lib/mutex.tkb";
 
 // GitHub issue #451: the interrupt-mask half of every Mutex in this

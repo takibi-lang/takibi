@@ -19,7 +19,7 @@
 //   a prefix timeline, not a ring and not a claim that missing suffix events
 //   did not occur.
 
-use "kernel/arch/arm64/kernel/timer.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/occupancy.tkb";
 

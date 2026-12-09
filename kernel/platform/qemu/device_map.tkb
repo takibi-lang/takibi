@@ -5,7 +5,7 @@
 // registers through them; nothing else here is meant to grow.
 
 use "kernel/drivers/serial/pl011.tkb";
-use "kernel/arch/arm64/kernel/gicv2.tkb";
+use "kernel/arch/@/kernel/gicv2.tkb";
 
 // QEMU `virt` puts its PL011 here; the bootstrap console uses it until the
 // DTB has been read. 0x1000 is the PL011's 4 KiB register window.

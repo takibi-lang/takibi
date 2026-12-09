@@ -25,7 +25,7 @@
 //   Idle before the handoff), not on a type.
 // - The rpi5 gem fixtures' NIC SPI pin is a separate premise, not this token's.
 use "kernel/lib/atomic_word.tkb";
-use "kernel/arch/arm64/kernel/cpu_stop_extern.tkb";
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
 
 private let mut test_driver_phase_ended: AtomicWord;
 

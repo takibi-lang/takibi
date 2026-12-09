@@ -6,7 +6,7 @@
 
 use "kernel/drivers/serial/pl011.tkb";
 use "kernel/drivers/net/rp1_gem.tkb";
-use "kernel/arch/arm64/kernel/gicv2.tkb";
+use "kernel/arch/@/kernel/gicv2.tkb";
 
 // RP1's UART0 behind the outbound window pcie2_rp1_endpoint_setup programs.
 // Reachable only after that setup; nothing uses it earlier.

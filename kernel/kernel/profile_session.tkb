@@ -57,9 +57,9 @@
 // - A core that was not online at start has no buffer and never arms.
 
 use "kernel/kernel/cpu_authority.tkb";
-use "kernel/arch/arm64/kernel/pmu_extern.tkb";
-use "kernel/arch/arm64/kernel/caller_frame_extern.tkb";
-use "kernel/arch/arm64/kernel/timer.tkb";
+use "kernel/arch/@/kernel/pmu_extern.tkb";
+use "kernel/arch/@/kernel/caller_frame_extern.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/atomic_word.tkb";
 

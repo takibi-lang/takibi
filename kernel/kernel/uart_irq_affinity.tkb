@@ -38,9 +38,9 @@
 
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
-use "kernel/arch/arm64/kernel/gicv2.tkb";
-use "kernel/arch/arm64/kernel/secondary.tkb";
-use "kernel/arch/arm64/boot/cpu.tkb";
+use "kernel/arch/@/kernel/gicv2.tkb";
+use "kernel/arch/@/kernel/secondary.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
 use "kernel/drivers/serial/pl011.tkb";
 
 // 1 while a core is inside uart_irq_service.

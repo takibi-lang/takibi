@@ -25,15 +25,15 @@ use "kernel/mm/page.tkb";
 use "kernel/lib/pool_lock.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/profile_session.tkb";
-use "kernel/arch/arm64/mm/asid.tkb";
+use "kernel/arch/@/mm/asid.tkb";
 use "kernel/printk/log.tkb";
 use "kernel/fs/ext2/ext2.tkb";
 use "kernel/net/tcp.tkb";
 use "kernel/net/socket_capability.tkb";
-use "kernel/arch/arm64/boot/boot_extern.tkb";
-use "kernel/arch/arm64/kernel/fpsimd_probe_extern.tkb";
-use "kernel/arch/arm64/kernel/exception_evidence.tkb";
-use "kernel/arch/arm64/kernel/vector_table.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
+use "kernel/arch/@/kernel/fpsimd_probe_extern.tkb";
+use "kernel/arch/@/kernel/exception_evidence.tkb";
+use "kernel/arch/@/kernel/vector_table.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 
 // ELF validation needs only the header and program table. PID 1 and

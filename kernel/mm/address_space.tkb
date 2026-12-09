@@ -3,8 +3,8 @@ use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/mm/memory_map.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/cpu_authority.tkb";
-use "kernel/arch/arm64/mm/mmu.tkb";
-use "kernel/arch/arm64/mm/asid.tkb";
+use "kernel/arch/@/mm/mmu.tkb";
+use "kernel/arch/@/mm/asid.tkb";
 
 // USER_TEXT_VA occupies one L1 slot. Its fixed per-root L2 page has 512
 // branches, each lazily backed by one 512-entry L3 page, so this first

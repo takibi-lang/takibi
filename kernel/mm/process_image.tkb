@@ -1,5 +1,5 @@
 use "kernel/mm/page.tkb";
-use "kernel/arch/arm64/kernel/user_entry_extern.tkb";
+use "kernel/arch/@/kernel/user_entry_extern.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/process.tkb";

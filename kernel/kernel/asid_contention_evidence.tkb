@@ -40,7 +40,7 @@
 
 use "kernel/lib/peer_tick_window.tkb";
 use "kernel/lib/peer_round.tkb";
-use "kernel/arch/arm64/mm/asid.tkb";
+use "kernel/arch/@/mm/asid.tkb";
 use "kernel/lib/execution_model.tkb";
 
 const ASID_CONTENTION_ROUNDS: usize = 2048;

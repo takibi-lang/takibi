@@ -12,7 +12,7 @@ use "kernel/platform/rpi5/usb_xhci_dtb.tkb";
 use "kernel/platform/rpi5/mip_dtb.tkb";
 use "kernel/platform/rpi5/gic_dtb.tkb";
 use "kernel/platform/rpi5/psci_dtb.tkb";
-use "kernel/arch/arm64/kernel/secondary.tkb";
+use "kernel/arch/@/kernel/secondary.tkb";
 use "kernel/init/boot_memory.tkb";
 use "kernel/init/boot_prologue.tkb";
 use "kernel/init/ext2_fixture.tkb";

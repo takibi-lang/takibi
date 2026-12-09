@@ -29,9 +29,9 @@
 
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
-use "kernel/arch/arm64/kernel/gicv2.tkb";
-use "kernel/arch/arm64/kernel/secondary.tkb";
-use "kernel/arch/arm64/boot/cpu.tkb";
+use "kernel/arch/@/kernel/gicv2.tkb";
+use "kernel/arch/@/kernel/secondary.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
 
 // Incremented once per handled NIC interrupt; the next target is this
 // modulo the online core count.

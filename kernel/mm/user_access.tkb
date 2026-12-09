@@ -16,7 +16,7 @@
 // be STAC/CLAC and RISC-V sstatus.SUM under the same names). An interrupt
 // taken inside a window enters with PAN set again and returns, through the
 // saved SPSR, to the window with PAN still clear.
-use "kernel/arch/arm64/kernel/user_access_extern.tkb";
+use "kernel/arch/@/kernel/user_access_extern.tkb";
 
 // The static index carries no meaning yet (the language requires one on a
 // linear owner); every window is UserAccessWindow[0].

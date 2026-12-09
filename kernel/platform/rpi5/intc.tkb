@@ -44,15 +44,15 @@
 // UART0, unlike USB0's edge-triggered source.
 
 use "kernel/platform/rpi5/timer_irq.tkb";
-use "kernel/arch/arm64/kernel/secondary.tkb";
-use "kernel/arch/arm64/boot/cpu.tkb";
+use "kernel/arch/@/kernel/secondary.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
 use "kernel/kernel/irq_counts.tkb";
 use "kernel/kernel/nic_irq_affinity.tkb";
 use "kernel/kernel/uart_irq_affinity.tkb";
 use "kernel/platform/rpi5/xhci_irq_affinity.tkb";
-use "kernel/arch/arm64/kernel/gicv2.tkb";
+use "kernel/arch/@/kernel/gicv2.tkb";
 use "kernel/platform/rpi5/irq_source.tkb";
-use "kernel/arch/arm64/kernel/irq_finish.tkb";
+use "kernel/arch/@/kernel/irq_finish.tkb";
 
 const RP1_UART0_VECTOR: u32 = 25;
 const RPI5_UART0_GIC_INTID: u32 = 185; // 32 + (MIP0 SPI base 128 + vector 25)

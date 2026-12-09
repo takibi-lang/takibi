@@ -22,7 +22,7 @@
 use "kernel/fs/ext2/ext2.tkb";
 use "kernel/kernel/test_driver_phase.tkb";
 use "kernel/printk/log.tkb";
-use "kernel/arch/arm64/kernel/timer.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
 
 const EXT2_WRITE_FIXTURE_BYTES: usize = 13 * KERNEL_BLOCK_SIZE;
 // This fixture runs once, from kernel_test_driver_run, as the boot thread on
