@@ -3354,12 +3354,13 @@ range-obligation-compile-control: build
 .PHONY: riscv32-compile-check
 # Decision D5 (#1550): the image roots still import kernel/arch/arm64, so
 # the QEMU kernel's own compile is type-checked with a 32-bit usize and its
-# diagnostics must equal the shrink-only scripts/riscv32_ptr32_inventory.tsv.
+# diagnostics must equal the shrink-only scripts/riscv32_ptr32_inventory.tsv
+# (#1552: with the QEMU unused-function entries, so it checks every phase).
 riscv32-compile-check: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_compile.py standalone $(TAKIBI)
 	@python3 scripts/buildcheck_riscv32_compile.py --controls
 	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_compile.py kernel-ptr32 scripts/riscv32_ptr32_inventory.tsv -- \
-		$(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL)
+		$(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_UNUSED_CHECK_QEMU)
 # GitHub issue #1583: the RPi5 root too, so code reachable only from it is
 # classified. Its own inventory pins only what QEMU does not report, with an
 # owner per row; ext2.tkz is a placeholder (the script's docstring).

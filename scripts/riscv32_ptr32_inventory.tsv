@@ -1,6 +1,4 @@
 # GitHub issue #1550 (D5): diagnostics of the aarch64 QEMU kernel compile
 # type-checked with --internal-check-pointer-bits 32, as file<TAB>message.
 # Shrink-only: a fix removes its rows; a new row needs a #1552 issue.
-kernel/kernel/pipe.tkb	cannot pass unproven usize where {0..<4097} is required; use if (v >= 0 && v < 4097) { ... } to narrow the range
-kernel/kernel/pipe.tkb	cannot pass unproven usize where {0..<4096} is required; use if (v >= 0 && v < 4096) { ... } to narrow the range
-kernel/kernel/pipe.tkb	cannot pass unproven usize where {0..<4097} is required; use if (v >= 0 && v < 4097) { ... } to narrow the range
+# GitHub issue #1552: empty since the affine store proof runs at 32 bits.

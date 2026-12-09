@@ -31790,6 +31790,37 @@ fn append(cursor: borrow &mut Cursor, amount: usize) {
   cursor.length = length - step;
 }|}));
   ]
+  (* GitHub issue #1552: the affine store proof also runs on a 32-bit
+     target, with its no-wrap bound at 2^32 - 1 instead of the 64-bit one. *)
+  @
+  let t32 name f = Alcotest.test_case name `Quick
+      (fun () -> with_codegen_target "riscv32-unknown-none-elf" f) in
+  let t64 name f = Alcotest.test_case name `Quick
+      (fun () -> with_codegen_target "aarch64-none-elf" f) in
+  let record = "struct Cursor { length: {0..<17 as usize}; }
+" in
+  let wraps_at_32 = record ^ {|fn shift(cursor: borrow &mut Cursor, amount: usize) {
+  if (amount < 16) {
+    cursor.length = (amount + 4294967290) - 4294967290;
+  }
+}|} in
+  [
+    t32 "riscv32: a bounded snapshot and guard prove the store"
+      (expect_codegen_ok (record ^ {|fn trim(cursor: borrow &mut Cursor, amount: usize) {
+  let length = cursor.length;
+  if (amount > length) { return; }
+  cursor.length = length - amount;
+}|}));
+    t32 "riscv32: subtraction without the guard rejects"
+      (expect_type_error "cannot prove refined field store"
+        (record ^ {|fn trim(cursor: borrow &mut Cursor, amount: usize) {
+  let length = cursor.length;
+  cursor.length = length - amount;
+}|}));
+    t64 "aarch64: an intermediate below 2^60 fits" (expect_codegen_ok wraps_at_32);
+    t32 "riscv32: an intermediate past 2^32 - 1 is a wrap"
+      (expect_type_error "cannot prove refined field store" wraps_at_32);
+  ]
 
 let init_slot_identity_tests =
   let t name f = Alcotest.test_case name `Quick f in

@@ -703,7 +703,12 @@ let check
   let fits_above (st : state) (t : Init_pred.lin) =
     let f = Init_pred.normalize_facts st.eqs st.facts in
     let t = Init_pred.normalize st.eqs t in
-    Init_pred.entails f (Init_pred.sub (Init_pred.const Init_pred.limit) t)
+    (* GitHub issue #1552: the constant bound is below the target's usize
+       range, so a 32-bit target is held to 2^32 - 1, not Init_pred.limit. *)
+    let bits = Target_info.pointer_bit_width () in
+    let bound = if bits >= 61 then Init_pred.limit
+      else min Init_pred.limit ((1 lsl bits) - 1) in
+    Init_pred.entails f (Init_pred.sub (Init_pred.const bound) t)
     || List.exists (fun a -> Init_pred.entails f (Init_pred.sub (Init_pred.atom a) t))
          (List.sort_uniq compare
             (Init_pred.atoms t

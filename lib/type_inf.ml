@@ -7300,7 +7300,6 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
                           let rec pairs cs ts = match cs, ts with
                             | c :: cs, a :: b :: ts ->
                                 let defer diagnostic =
-                                  Target_info.pointer_bit_width () = 64 &&
                                   !active_runtime_bounds_key <> "" &&
                                   StringMap.find_opt (loc_key e.loc) !resolved_call_targets = Some target &&
                                   defer_affine_call_where e param_tys args c a b diagnostic in
@@ -7584,7 +7583,7 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
            let expected = strip_io field_ty in
            let vt = match repr expected with
              | TRefinedInt (lo, hi, TUsize) when lo >= 0 && hi <= Init_pred.limit &&
-                 Target_info.pointer_bit_width () = 64 && affine_store_rhs rhs &&
+                 affine_store_rhs rhs &&
                  !active_runtime_bounds_key <> "" ->
                  (try check_expr senv eenv tyenv fenv rhs expected with
                   (* GitHub issue #1582: a constant has no path to prove;
