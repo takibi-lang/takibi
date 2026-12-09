@@ -6395,6 +6395,16 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
         | Some _ -> ()
         | None -> raise (TypeError (e.loc, Printf.sprintf
             "Undefined function: %s" name)));
+      (* GitHub issue #1557: the generated cache steps need the target's
+         DMA cache contract, like dma_prepare_*; refuse them here rather
+         than in codegen. The span carries no cache work. *)
+      if name <> Device_protocol_registry.span
+         && Target_info.dma_cache_contract () = Target_info.Unsupported then
+        raise (TypeError (e.loc, Printf.sprintf
+          "device protocol '%s' needs DMA cache maintenance, and the \
+           selected target has no DMA cache-maintenance contract"
+          (Option.value ~default:"?"
+             (Device_protocol_registry.name_of_loc e.loc))));
       let rt = infer_expr senv eenv tyenv fenv r in
       (* GitHub issue #779: P_init's own_lines call seeds the line-ownership
          requirement on P_init's region identity and offset. *)

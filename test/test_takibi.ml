@@ -28733,7 +28733,22 @@ fn check() {
            expect_type_error
              (name ^ " is unavailable because the selected target has no DMA cache-maintenance contract")
              (Printf.sprintf "fn rv_dma(p: *u8) { %s(p, 64); }" name) ())
-           ["dma_prepare_tx"; "dma_prepare_rx"; "dma_finish_rx"]);
+           ["dma_prepare_tx"; "dma_prepare_rx"; "dma_finish_rx"];
+         (* The fixed DMA ownership operations: already refused at the
+            record's allocation, before any call is reached. *)
+         List.iter (fun (name, from_ty, to_ty) ->
+           expect_type_error
+             "fixed DMA allocation 'rv_fixed' has no cache-maintenance contract on this target"
+             (Printf.sprintf
+                "struct no_copy TaskMutex { private word: usize; }
+                 struct dma_fixed RvFixed { private bytes: [u8; 64]; }
+                 private let mut rv_fixed: RvFixed align(64);
+                 fn rv_own(t: sink *RvFixed%s) -> *RvFixed%s {
+                   return %s(t, RvFixed);
+                 }" from_ty to_ty name) ())
+           ["dma_begin_rx", "Cpu", "Device"; "dma_begin_tx", "Cpu", "Device";
+            "dma_finish_owned_rx", "Device", "Cpu";
+            "dma_finish_owned_tx", "Device", "Cpu"]);
        List.iter (fun triple ->
          with_codegen_target triple (fun () ->
            ignore (gen_codegen
@@ -35924,6 +35939,24 @@ let compile_device ?(triple = "aarch64-none-elf") ?(device_files = [ "dev.tkb" ]
       ignore (Llvm_gen.gen_program ~prog_types prog);
       Llvm.string_of_llmodule !Llvm_gen.the_module)
 
+(* GitHub issue #1557: a device protocol's generated cache steps on a
+   target with no DMA cache contract (riscv32) are refused at type check. *)
+let device_protocol_riscv32_test =
+  Alcotest.test_case "issue #1557: device protocol cache steps are rejected on riscv32 at type-check time" `Quick
+    (fun () ->
+       match compile_device ~triple:"riscv32-unknown-none-elf" () with
+       | _ -> Alcotest.fail "expected a type error, but the protocol compiled"
+       | exception Types.TypeError (_, msg) ->
+           if not (contains_substring msg "cache-maintenance contract") then
+             Alcotest.failf "unexpected TypeError: %s" msg
+       | exception Llvm_gen.Error msg ->
+           Alcotest.failf "rejected only at codegen: %s" msg
+       | exception Types.MultiTypeError errors ->
+           if not (List.for_all (fun (_, msg) ->
+                     contains_substring msg "cache-maintenance contract") errors)
+           then Alcotest.failf "unexpected errors: %s"
+                  (String.concat " | " (List.map snd errors)))
+
 let scratch_tx_protocol = {|const BUF: usize = 64;
 protocol Tx[inst: usize] retains region(u8)[b, BUF] tx {
     state Ready access write;
@@ -36154,6 +36187,7 @@ let index_of hay needle =
   go 0
 
 let device_protocol_tests = [
+  device_protocol_riscv32_test;
   Alcotest.test_case "stale device-semantics entries are rejected" `Quick
     (fun () ->
       let dir = Filename.concat (Filename.get_temp_dir_name ())
