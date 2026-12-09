@@ -2,11 +2,11 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "89139762443c1452035e8ab6379c83935cc5c7e23372389405e9db6b8cfe90d0",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto b247772e: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/measured). Issue #1580 size-value, offset-value and align-value claims for variant (generic and Place instances included), SrcLoc, slice and alignof layouts: make kernelbuild with this branch's lib/bin sources; sha256 of all 51 kernel/build .elf/.img/kernel*.bin artifacts (QEMU and RPi5) compared with the #1564 branch (70c264240) list.",
+  "source_sha256": "bffb55baa9dcead4d4c68758784c1080367b7b07b3176ff334e1dea437a112f1",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto e8a2ce95: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/measured). Issue #1567 wide constant operands: python3 scripts/space_delta.py origin/main (6b83745da), both production kernels linked and compared.",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/USIZE_CONST_WIDEN_SPACE.md"
   ],
-  "assessment": "All 51 artifacts are byte-identical; the change only adds SMT files to the facts sidecar (the Skew1580 lowering faults are behind the internal control flag), so text, data, BSS, reservations and fixtures are unchanged. Compiler time and memory were not measured.",
-  "next_trigger": "Remeasure when a sizeof or offsetof check changes emitted constants or kernel sources, or when the riscv32 build lane starts building kernel images."
+  "assessment": "QEMU text, data, BSS and usable_ram_start unchanged. RPi5 text +16 B: the embedded payload (usb_provision_container +9 B) now materializes realtime_clock_probe's 10^18 bound correctly. Data, BSS and reservations unchanged. Adopted.",
+  "next_trigger": "Remeasure when integer constant lowering changes again or the next kernel feature completes."
 }
