@@ -47,6 +47,8 @@ suffix is description; dispatch reads only the prefix.
 | `check_boot_log_snapshot_controls.py` | Controls reject old snapshot ordering and missing, duplicate or commented commands |
 | `check_agents_paths.py` | paths named by root guidance resolve to Git-tracked files and this table names every check |
 | `check_agents_paths_controls.py` | an untracked directory or an empty glob does not satisfy a path root guidance names |
+| `check_diagnostic_flags.py` | every --flag spelled in a lib/ or bin/ string literal is in CLI.md's flag table or a listed foreign flag (#1572) |
+| `check_diagnostic_flags_controls.py` | a planted diagnostic naming a missing flag is refused; a commented or defined flag is accepted |
 | `check_ash_bin_inventory.py` | ash's expected /bin listing matches every image-recipe entry in order |
 | `check_ash_bin_inventory_controls.py` | Controls for additions, omissions, and unrecognized /bin image commands |
 | `slowcheck_relayout_fragility.py` | every fast-lane check keeps its verdict on a copy of the tree with a blank line after each statement and 4-space indents made 2-space, the prerequisite to formatting the kernel; a planted layout reader must be reported (#1311) |
