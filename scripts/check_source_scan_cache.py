@@ -40,6 +40,7 @@ REVIEWED = {
     "check_land_env_isolation": "controls call problems() on planted temp files, not the tree",
     "check_no_record_sink": "controls call violations() on inline text, not load()",
     "check_fd_clone_transaction": "scans one file (fd_table.tkb) per call",
+    "check_diagnostic_flags": "controls point ROOT at a temp tree of one or two files, not the checkout",
     "check_agents_paths": "reads AGENTS.md and a file listing, not sources",
     "check_el0_raw_deref_audit": "reads the Makefile once",
     "check_lane_budget": "reads the Makefile and the lane timing receipts, no source scan",
