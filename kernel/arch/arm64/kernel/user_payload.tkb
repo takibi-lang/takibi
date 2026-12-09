@@ -79,6 +79,7 @@ const ENOTCONN_RC: usize = 0xFFFFFFFFFFFFFF95;
 const ECONNRESET_RC: usize = 0xFFFFFFFFFFFFFF98;
 const SIGCHLD: usize = 17;
 const SIGTERM: usize = 15;
+const SIGKILL: usize = 9;
 const SIGILL: usize = 4;
 const SIGTRAP: usize = 5;
 const SIGBUS: usize = 7;
@@ -642,6 +643,8 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), svc5(64, 1, (unsafe { peer_close_success as *u8 }) as usize,
                             peer_close_success.len, 0, 0) != peer_close_success.len);
 
+    selected_fatal_connection_probe();
+
     fail_if(src_loc(), svc5(57, 6, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(57, 5, 0, 0, 0, 0) != 0);
 
@@ -696,7 +699,8 @@ fn initial_user_payload() !{unsafe} {
                                                 SCHEDULER_CHILD_BUSY) == 0);
         svc5(93, 42, 0, 0, 0, 0);
     } else {
-        fail_if(src_loc(), pid != my_pid + 1);
+        // selected_fatal_connection_probe's child took my_pid + 1.
+        fail_if(src_loc(), pid != my_pid + 2);
         fail_if(src_loc(), payload_scheduler_probe(scheduler_probe_slot as []u8, 0x11, 0xa5,
                                                 SCHEDULER_PARENT_BUSY) == 0);
 
@@ -1175,6 +1179,31 @@ fn initial_user_payload() !{unsafe} {
 // (a few blocks free): it is a few dozen syscalls there, and hundreds on a
 // volume with room, which the debug lane's budget cannot afford. More than
 // 32 fails the probe.
+// GitHub issue #1481: a child that inherited connected fds 5 and 6 is
+// killed while Ready on this CPU, so this core's yield resumes it through
+// the selected EL0 restore. Its fatal exit reaps the inherited connections
+// on the reserved continuation slot. The parent keeps its own references.
+fn selected_fatal_connection_probe() !{unsafe} {
+    let mut saved: [u8; 8];
+    for index: usize in 0..<8 { saved[index] = 0; }
+    fail_if(src_loc(), svc5(123, 0, 8, saved as *u8 as usize, 0, 0) != 8);
+    let mut pinned: [u8; 8];
+    for index: usize in 0..<8 { pinned[index] = 0; }
+    pinned[0] = 1;
+    fail_if(src_loc(), svc5(122, 0, 8, pinned as *u8 as usize, 0, 0) != 0);
+    let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let spinning: bool = true;
+        while (spinning) { busy_spin(1000000); }
+        svc5(93, 97, 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), child >= 0x8000000000000000);
+    fail_if(src_loc(), svc5(129, child, SIGKILL, 0, 0, 0) != 0);
+    svc5(124, 0, 0, 0, 0, 0);
+    fail_if(src_loc(), signal_conformance_status(child) != SIGKILL);
+    fail_if(src_loc(), svc5(122, 0, 8, saved as *u8 as usize, 0, 0) != 0);
+}
+
 fn free_blocks_by_mkdir() -> usize !{unsafe} {
     let mut probe_path: [u8; 11];
     let probe_stem: []const u8 = bs"/trunc-pA";

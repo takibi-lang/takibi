@@ -141,6 +141,16 @@ elif ! run_variant armed; then
     exit 1
     fi
 fi
+# GitHub issue #1481: the armed kernel must also have crossed the window --
+# the peer held the connection, the reaping task saw it Busy, parked on the
+# reserved continuation, was released and landed -- not merely passed.
+if [ "$WINDOW" = 1481-selected-busy ] &&
+        ! grep -aEq '^race-window 1481: selected fatal reap busy=[1-9][0-9]* resumed=[1-9][0-9]* released=1 landed same task$' \
+            "$ROOT/armed/uart.log"; then
+    echo "FAIL $LABEL: the armed kernel did not report a Busy park, release and same-task landing" >&2
+    grep -a '^race-window 1481' "$ROOT/armed/uart.log" | sed 's/^/  /' >&2 || true
+    exit 1
+fi
 if run_variant reverted; then
     if [ "${KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE:-0}" = 1 ]; then
         echo "FAIL $LABEL: the required negative control passed" >&2

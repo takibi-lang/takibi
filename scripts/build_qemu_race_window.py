@@ -529,6 +529,158 @@ WINDOWS["1339-load-store"] = {
 }
 
 
+# GitHub issue #1481: the selected EL0 fatal-signal reap of an inherited
+# connection that another core holds. The armed kernel lets a peer take the
+# connection's lock just before the reaping task's first try, so the task
+# must register, park on the reserved idle continuation and be woken by the
+# peer's release; it prints one line with the counts, which the lane
+# requires. The revert drops the waiter's pending-wake publication in that
+# path only, so the release wakes nobody and the killed child stays Blocked
+# in task-mutex; the holder then names the lost wake and stops at once
+# rather than leave the suite to its stall timeout.
+RACE_1481_HOLDER = """
+// race window 1481-selected-busy (scripts/build_qemu_race_window.py)
+let mut race_1481_state: AtomicWord;
+let mut race_1481_slot: AtomicWord;
+let mut race_1481_generation: AtomicWord;
+let mut race_1481_busy: AtomicWord;
+let mut race_1481_resumed: AtomicWord;
+let mut race_1481_released: AtomicWord;
+
+fn race_1481_is_armed(cpu: usize) -> bool !{unsafe} {
+    return cpu != 0 && atomic_word_load(&race_1481_state) == 1;
+}
+
+// One peer claims the request, holds the connection until the reaper has
+// seen it Busy and about 31 ms more, then releases it.
+fn race_1481_secondary_run(cpu: usize) !{unsafe} {
+    match atomic_word_compare_swap_acq_rel(&race_1481_state, 1, 2) {
+        CasResult::Swapped => {}
+        CasResult::Observed(seen) => { return; }
+    }
+    match tcp_connection_try_take(atomic_word_load(&race_1481_slot),
+                                  atomic_word_load(&race_1481_generation)) {
+        TcpConnectionTryTakeResult::Missing => { atomic_word_store(&race_1481_state, 4); }
+        TcpConnectionTryTakeResult::Busy => { atomic_word_store(&race_1481_state, 4); }
+        TcpConnectionTryTakeResult::Ready(owner) => {
+            atomic_word_store(&race_1481_state, 3);
+            let start: i64 = read_cntpct();
+            while (atomic_word_load(&race_1481_busy) == 0 &&
+                   read_cntpct() - start < read_cntfrq()) {}
+            let held: i64 = read_cntpct();
+            while (read_cntpct() - held < (read_cntfrq() >> 5)) {}
+            atomic_word_store(&race_1481_released, 1);
+            tcp_connection_put(owner);
+            // A lost wake would leave the suite to its stall timeout; stop
+            // within about two seconds instead, naming it.
+            let released: i64 = read_cntpct();
+            while (atomic_word_load(&race_1481_resumed) == 0 &&
+                   read_cntpct() - released < (read_cntfrq() << 1)) {}
+            if (atomic_word_load(&race_1481_resumed) == 0) {
+                kernel_boot_log("race-window 1481: no same-task wake after the release\\n");
+                kernel_invariant_stop();
+            }
+        }
+    }
+}
+
+// The reaper asks a peer to hold this connection, once per boot.
+fn race_1481_hold(slot: usize, generation: usize) !{unsafe} {
+    if (atomic_word_load(&race_1481_state) != 0) { return; }
+    atomic_word_store(&race_1481_slot, slot);
+    atomic_word_store(&race_1481_generation, generation);
+    atomic_word_store(&race_1481_state, 1);
+    let start: i64 = read_cntpct();
+    while (atomic_word_load(&race_1481_state) < 3 &&
+           read_cntpct() - start < read_cntfrq()) {}
+    if (atomic_word_load(&race_1481_state) != 3) {
+        atomic_word_store(&race_1481_state, 0);
+    }
+}
+
+fn race_1481_report() !{unsafe} {
+    if (atomic_word_load(&race_1481_state) != 3) { return; }
+    atomic_word_store(&race_1481_state, 5);
+    kernel_boot_log("race-window 1481: selected fatal reap busy=");
+    uart_put_udec(atomic_word_load(&race_1481_busy));
+    kernel_boot_log(" resumed=");
+    uart_put_udec(atomic_word_load(&race_1481_resumed));
+    kernel_boot_log(" released=");
+    uart_put_udec(atomic_word_load(&race_1481_released));
+    kernel_boot_log(" landed same task\\n");
+}
+
+"""
+
+RACE_1481_REAP = (
+    "                        let (address, generation) = unified_connection_key(handle);\n"
+    "{hold}"
+    "                        let taken = match tcp_connection_first_try(address, generation) {\n"
+    "                            TcpConnectionFirstTry::Missing => { TcpConnectionTakeResult::Missing }\n"
+    "                            TcpConnectionFirstTry::Ready(owner) => { TcpConnectionTakeResult::Ready(owner) }\n"
+    "                            TcpConnectionFirstTry::Busy(pin) => {\n"
+    "                                let ProcessRunningHere::Running(waiting) = resumed_here else {\n"
+    "                                    ProcessRunningHere::Idle => {\n"
+    "                                        tcp_connection_abandon_wait_pin(pin);\n"
+    "                                        return ProcessRunningHere::Idle;\n"
+    "                                    }\n"
+    "                                };\n"
+    "                                let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(waiting);\n"
+    "                                let take = tcp_connection_take_parked_reserved(")
+
+RACE_1481_PARK = (
+    "    match trial_process_close_park(reserved, words, frame, current, ProcessWaitReason::TaskMutex, 15) {\n"
+    "        TrialClosePark::Retry(retry) => { process_current_end(retry); }\n"
+    "        TrialClosePark::Resumed(landing) => {\n")
+
+RACE_1481_WAIT = (
+    "    while (kernel_process_ext2_keyed_wait_prepare(original, key)) {\n"
+    "{publish}"
+    "        match tcp_connection_try_take_pinned(pin) {\n"
+    "            TcpConnectionPinnedTry::Missing => {\n"
+    "                kernel_process_ext2_keyed_wait_clear(original);\n"
+    "                return TcpReservedTake::Missing;\n")
+RACE_1481_PUBLISH = "        atomic_word_store(&region_pin_record(pin).lock_wait_pending, 1);\n"
+
+WINDOWS["1481-selected-busy"] = {
+    "spin": None,
+    "prepare": [
+        ("net/tcp.tkb",
+         "must_use variant TcpReservedTake {\n",
+         RACE_1481_HOLDER + "must_use variant TcpReservedTake {\n"),
+        ("net/tcp.tkb",
+         "            TcpConnectionPinnedTry::Busy(retry) => { pin = retry; }\n"
+         "        }\n"
+         "        if (kernel_process_task_mutex_park_reserved(",
+         "            TcpConnectionPinnedTry::Busy(retry) => {\n"
+         "                let race_1481_seen: usize = atomic_word_fetch_add(&race_1481_busy, 1);\n"
+         "                pin = retry;\n"
+         "            }\n"
+         "        }\n"
+         "        if (kernel_process_task_mutex_park_reserved("),
+        ("kernel/process.tkb", RACE_1481_PARK,
+         RACE_1481_PARK + "            let race_1481_seen: usize = atomic_word_fetch_add(&race_1481_resumed, 1);\n"),
+        ("kernel/syscall.tkb",
+         RACE_1481_REAP.replace("{hold}", ""),
+         RACE_1481_REAP.replace(
+             "{hold}", "                        race_1481_hold(address, generation);\n")),
+        ("kernel/syscall.tkb",
+         "            return kernel_syscall_exit_child_after_fds(resumed, end);\n",
+         "            race_1481_report();\n"
+         "            return kernel_syscall_exit_child_after_fds(resumed, end);\n"),
+        ("arch/arm64/kernel/secondary.tkb",
+         "                if (world_stop_peer_probe_is_armed(core_id)) {\n",
+         "                if (race_1481_is_armed(core_id)) {\n"
+         "                    race_1481_secondary_run(core_id);\n"
+         "                }\n"
+         "                if (world_stop_peer_probe_is_armed(core_id)) {\n"),
+    ],
+    "check": ("net/tcp.tkb",
+              RACE_1481_WAIT.replace("{publish}", RACE_1481_PUBLISH),
+              RACE_1481_WAIT.replace("{publish}", "")),
+}
+
+
 def main() -> None:
     args = sys.argv[1:]
     revert = "--revert" in args

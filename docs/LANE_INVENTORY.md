@@ -45,7 +45,7 @@ point, one more GDB stop in affinity-gdb), not to a lane of its own.
 | kernelcheck-race-window-635-qemu | 164 | error-case | race window #635 reverted; #1211 RX-resume drain lost wake, armed and reverted (#1216) |
 | kernelcheck-race-window-678-qemu | 330 | error-case | race window #678, armed and reverted |
 | kernelcheck-race-window-705-qemu | 353 | error-case | removing ToIdle must be observed as failure (#705) |
-| kernelcheck-race-window-761-qemu | 100 | error-case | connected read reporting the wrong count must fail (#761) |
+| kernelcheck-race-window-761-qemu | 100 | error-case | connected read reporting the wrong count must fail (#761); selected EL0 fatal reap parks on a peer-held connection and is woken, armed and reverted (#1481; measured locally about 340 s more) |
 | kernelcheck-race-window-830-qemu | 136 | error-case | NIC fixture pinned to core 0 must fail (#830); a tick-wake one tick late must fail peer_sleep_mask (#905) |
 | kernelcheck-probe-ticks-qemu | 499 | error-case | console contention window #651, probe refusals including admitted-peer drain, a hand-made frame with an EL0t SPSR must not reach the El1 landing, and one without PAN must be refused (#1194), an IRQ return ignoring the preempt count must be seen (#638) |
 | kernelcheck-uart-wake-qemu | 405 | error-case | UART and NetRx publication windows held by GDB (#546, #547, #587) |
