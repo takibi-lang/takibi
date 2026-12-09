@@ -23,6 +23,12 @@ type vector_table_contract =
 let dma_cache = ref (Cache_line 32)
 let vector_table = ref Unsupported
 let pointer_bits = ref 32
+(* GitHub issue #1552: the data layout's own pointer width. [pointer_bits]
+   is what the type checker reasons with, and --internal-check-pointer-bits
+   overrides it; this one is never overridden, so a fact about the emitted
+   object (a codegen-decided offsetof) is recounted at the width the object
+   was laid out with. Equal to [pointer_bits] without the override. *)
+let layout_pointer_bits = ref 32
 let checked_kernel_pan_frame = ref false
 (* GitHub issue #1548: the configured triple, so the type checker can reject
    an instruction or atomic builtin the target has no lowering for.  None
@@ -35,6 +41,7 @@ let reset () =
   dma_cache := Cache_line 32;
   vector_table := Unsupported;
   pointer_bits := 32;
+  layout_pointer_bits := 32;
   configured := None
 
 let starts_with s prefix =
@@ -51,6 +58,7 @@ let configure ~pointer_bits:bits triple =
     invalid_arg (Printf.sprintf
       "Target_info.configure: unsupported pointer width %d for %s" bits triple);
   pointer_bits := bits;
+  layout_pointer_bits := bits;
   configured := Some triple;
   dma_cache :=
     if starts_with triple "aarch64" then Cache_line 64
@@ -139,6 +147,7 @@ let check_configured lowering =
   | Some triple -> lowering triple
 let vector_table_contract () = !vector_table
 let pointer_bit_width () = !pointer_bits
+let layout_pointer_bit_width () = !layout_pointer_bits
 let configured_triple () = !configured
 
 let dma_cache_line () =

@@ -1,7 +1,6 @@
 # GitHub issue #1552: range obligations of the ptr32 kernel compile that z3
 # refutes at 32 bits, as rule<TAB>claim<TAB>owning issue. Shrink-only: these
-# are owned by the issue named in each row; the leaf rows are usize literals
-# wider than 32 bits, read truncated at the target width;
+# are usize literals wider than 32 bits, read truncated at the target width;
 # #1558 makes them type errors and removes these rows. A new refuted
 # obligation, or a row z3 no longer refutes, fails
 # make riscv32-ptr32-obligations.
@@ -12,18 +11,3 @@ leaf	literal 0x3fffffffffff at usize	#1558
 leaf	literal 0x20000000000fc7 at usize	#1558
 leaf	literal 0x60000000000f47 at usize	#1558
 leaf	literal 0x60000000000fc7 at usize	#1558
-# GitHub issue #1546 (landed after this inventory began): under
-# --internal-check-pointer-bits 32 the checker's offsetof claim keeps the
-# aarch64 layout while the offset-value recount sizes usize and pointers at
-# 32 bits. Owned by #1546 until the ptr32 claim and recount agree.
-offset-value	offsetof(ExceptionFrame, elr_el1) = 256	#1546
-offset-value	offsetof(ExceptionFrame, fpcr) = 792	#1546
-offset-value	offsetof(ExceptionFrame, fpsr) = 784	#1546
-offset-value	offsetof(ExceptionFrame, q0) = 272	#1546
-offset-value	offsetof(ExceptionFrame, q31) = 768	#1546
-offset-value	offsetof(ExceptionFrame, sp_el0) = 248	#1546
-offset-value	offsetof(ExceptionFrame, spsr_el1) = 264	#1546
-offset-value	offsetof(ExceptionFrame, x30) = 240	#1546
-offset-value	offsetof(Iovec, iov_len) = 8	#1546
-offset-value	offsetof(VirtioBlkQueue, avail) = 128	#1546
-offset-value	offsetof(VirtqNetQueue, avail) = 128	#1546

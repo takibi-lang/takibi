@@ -977,7 +977,12 @@ let rec layout_smt (senv : senv) (ty : Ast.type_expr) : (string * int) option =
        | _ -> Some ("8", 8))
   | Ast.TypeUsize | Ast.TypeIsize | Ast.TypePtr _ | Ast.TypeAlignedPtr _
   | Ast.TypeFn _ ->
-      let bytes = Target_info.pointer_bit_width () / 8 in
+      (* GitHub issue #1552: the data layout's width, not the checker's: the
+         claims recounted here are the emitted object's layout, and
+         --internal-check-pointer-bits 32 on aarch64 still emits a 64-bit
+         layout (recounting at 32 refuted every such offsetof). Equal to
+         pointer_bit_width without that override. *)
+      let bytes = Target_info.layout_pointer_bit_width () / 8 in
       Some (string_of_int bytes, bytes)
   (* GitHub issue #1580: a slice is the fat value {pointer, usize}, laid
      out as an unpacked struct of the two. *)

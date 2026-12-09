@@ -794,12 +794,19 @@ fn use_slot() -> u8 {
      cannot size is an omission row. *)
   Alcotest.test_case "offsetof decisions export offset-value obligations on aarch64 and riscv32" `Quick
     (fun () ->
-      List.iter (fun triple ->
+      (* GitHub issue #1552: "aarch64 ptr32" is the ptr32 check mode
+         (--internal-check-pointer-bits 32 on aarch64). Codegen still
+         emits the 64-bit layout, so Wide's claim and recount are 1 + 8;
+         a recount at the checker's 32 bits refuted every such offset. *)
+      List.iter (fun (triple, ptr32) ->
         with_codegen_target triple (fun () ->
+          if ptr32 then Target_info.pointer_bits := 32;
+          let triple = if ptr32 then triple ^ " ptr32" else triple in
           Hashtbl.reset Range_obligation.table;
           Range_obligation.omissions := Range_obligation.OmissionSet.empty;
           Range_obligation.enabled := true;
           Fun.protect ~finally:(fun () ->
+              Target_info.pointer_bits := Target_info.layout_pointer_bit_width ();
               Range_obligation.enabled := false;
               Range_obligation.omissions := Range_obligation.OmissionSet.empty;
               Hashtbl.reset Range_obligation.table)
@@ -851,7 +858,8 @@ fn offsets() -> usize {
                 (List.length offset_texts);
               Alcotest.(check (list string)) (triple ^ ": no omission rows") []
                 (Range_obligation.OmissionSet.elements !Range_obligation.omissions))))
-        ["aarch64-none-elf"; "riscv32-unknown-none-elf"]);
+        [("aarch64-none-elf", false); ("riscv32-unknown-none-elf", false);
+         ("aarch64-none-elf", true)]);
 
   (* GitHub issue #1564: a sizeof or offsetof the frontend defers to the
      target layout -- pointer-width fields, unpacked structs -- writes the
