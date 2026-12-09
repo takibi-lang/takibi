@@ -297,8 +297,8 @@ check_model DmaTxReadBorrow Safety 7 \
     noclean:CInitNoClean:DeviceReadsPosted:violated:4
 
 check_model PacketReserve Safety 8 \
-    fixed:CInitFixed:pass:ok \
-    gem:CInitGem:pass:ok \
+    fixed:CInitFixed:pass:ok:4 \
+    gem:CInitGem:pass:ok:4 \
     reserved:CInitReserveD:TxNeverStarves:violated \
     noreserve:CInitNoReserve:RingNeverDrains:violated \
     norxgate:CInitNoRxGate:TxNeverStarves:violated

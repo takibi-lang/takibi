@@ -1533,6 +1533,11 @@ Reads and close both reserve the handoff until the checked-out buffer is
 restored or recycled. Releasing that reservation before recycling would
 let a receive publish a second detached owner during close.
 
+Apalache runs `fixed` and `gem` at length 4, not the model's 8 (#1587):
+TLC exhausts both state graphs (10 distinct states at depth 4, and 18 at
+depth 6, no depth bound), so their shallow Apalache runs only show that
+they run. The controls keep length 8.
+
 ## RxClose.tla -- exclusive retained RX handoff through recycle
 
 Two receive buffers represent distinct pool slots. The publication and
