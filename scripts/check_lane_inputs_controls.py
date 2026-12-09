@@ -19,7 +19,9 @@ let an undeclared read through goes red here, in seconds, without QEMU:
 Exit code only (0 = pass, 1 = fail).
 """
 
+import contextlib
 import copy
+import io
 import json
 import subprocess
 import sys
@@ -31,9 +33,11 @@ import lane_inputs  # noqa: E402
 from pass_line import report_pass  # noqa: E402
 
 FAILURES = []
+CHECKED = []
 
 
 def expect(name, condition):
+    CHECKED.append(name)
     if not condition:
         FAILURES.append(name)
 
@@ -101,8 +105,9 @@ def main():
         orig = lane_inputs.load
         lane_inputs.load = lambda path=None: INV
         try:
-            expect("red run refused as witness",
-                   lane_inputs.check("lane-a", trace_file) == 1)
+            with contextlib.redirect_stderr(io.StringIO()):
+                refused = lane_inputs.check("lane-a", trace_file)
+            expect("red run refused as witness", refused == 1)
         finally:
             lane_inputs.load = orig
 
@@ -130,7 +135,7 @@ def main():
         for name in FAILURES:
             print(f"FAIL lane-inputs-controls: {name}", file=sys.stderr)
         return 1
-    report_pass("lane-inputs-controls", "trace parsing, completeness and key controls hold", controls=13)
+    report_pass("lane-inputs-controls", "trace parsing, completeness and key controls hold", controls=len(CHECKED))
     return 0
 
 
