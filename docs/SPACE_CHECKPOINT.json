@@ -2,8 +2,8 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "d9dbf8a4382ff679591978aee8529b0e586ebbb1260426b1e64f6a904d5cf04e",
-  "workload": "Issue #1249 nested, cast and negated global sizeof checks and parser and generic type-position fold checks: make kernelbuild with the 9a13a7fc1 compiler and with this branch's compiler on the same kernel sources; sha256 of both main.o objects and all 49 linked QEMU/RPi5 ELFs.",
+  "source_sha256": "bd1eca90a957e2aa51986a500ee6a2b2799f8d38c4f65ba24b86373a6ef5c7ac",
+  "workload": "Issue #1249 nested, cast and negated global sizeof checks parser and generic type-position fold checks and their size-value obligations: make kernelbuild with the 9a13a7fc1 compiler and with this branch's compiler on the same kernel sources; sha256 of both main.o objects and all 49 linked QEMU/RPi5 ELFs.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
