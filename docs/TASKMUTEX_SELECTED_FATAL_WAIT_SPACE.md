@@ -32,3 +32,20 @@ Assessment: the cost is code only and small for a new blocking route.
 There is no cheaper representation within the approved reuse of the
 existing ABI, so the change is adopted as is. Stack high-water across the
 whole route, including transitive calls and IRQs, was not measured.
+
+## Refused registration keeps the signal pending (#1481, D1)
+
+`python3 scripts/space_delta.py HEAD~1` on the D1 change:
+
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+|---|---|---|---|---|
+| text | 949328 | 950048 | 4343680 | 4344472 |
+| data | 4688 | 4688 | 5664 | 5664 |
+| bss | 1351680 | 1351680 | 1830912 | 1830912 |
+| usable_ram_start | 0x40238000 | 0x40238000 | 0x7e8000 | 0x7e8000 |
+
+Text grows by 720 bytes on QEMU and 792 bytes on RPi5. That pays for
+holding the taken signal, putting it back, re-posting a consumed signal,
+and the retry return. No data, BSS or read-only symbol changed size.
+Assessment: the cost is code only, and it replaces a whole-kernel stop.
+Adopted.
