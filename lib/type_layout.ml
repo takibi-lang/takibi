@@ -15,6 +15,7 @@ let variants :
 let in_progress : (string, unit) Hashtbl.t = Hashtbl.create 16
 
 let reset () =
+  Types.parser_sizeof_folds := [];
   Hashtbl.reset structs;
   Hashtbl.reset enums;
   Hashtbl.reset views;
@@ -203,6 +204,11 @@ let rec size_align_of_type pos seen ty =
 let sizeof_type pos ty =
   let (sz, _) = size_align_of_type pos [] ty in
   sz
+
+let fold_parser_sizeof pos ty =
+  let size = sizeof_type pos ty in
+  Types.parser_sizeof_folds := (pos, ty, size) :: !Types.parser_sizeof_folds;
+  size
 
 (* GitHub issue #203: Init_flow needs struct sizes to know which structs
    have padding, and cannot call this module itself. *)

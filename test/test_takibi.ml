@@ -529,6 +529,46 @@ let NEGATED: i64 = -(sizeof(u16) as i64);
             reject "missing frontend sizeof decision"
         | _ -> Alcotest.fail "expected one pointer-cast global sizeof decision"));
 
+  Alcotest.test_case "type-position sizeof folds agree with the LLVM layout" `Quick
+    (fun () ->
+      with_codegen_target "aarch64-none-elf" (fun () ->
+        let prog = Declared_type_resolver.run (Monomorphize.run (parse {|struct Header {
+    tag: u8;
+    wide: u32;
+}
+let mut buf: [u8; sizeof(Header)];
+fn index(i: {0..<sizeof(u64) as usize}) -> usize {
+    return i as usize;
+}
+|})) in
+        let types = Type_inf.infer_program prog in
+        let folds = List.rev !Types.parser_sizeof_folds in
+        match folds with
+        | [(array_pos, _, 8); (bound_pos, _, 8)] ->
+            Alcotest.(check (list int)) "fold lines" [5; 6]
+              [array_pos.Lexing.pos_lnum; bound_pos.Lexing.pos_lnum];
+            ignore (Llvm_gen.gen_program ~prog_types:types prog);
+            let reject changed diagnostic pos =
+              Types.parser_sizeof_folds := List.rev changed;
+              match Llvm_gen.gen_program ~prog_types:types prog with
+              | _ -> Alcotest.fail "changed type-position sizeof fold was accepted"
+              | exception Llvm_gen.Error message ->
+                  Alcotest.(check bool) message true
+                    (contains_substring message diagnostic
+                     && contains_substring message (Types.loc_key pos))
+            in
+            (match folds with
+             | [(p0, t0, _); second] ->
+                 reject [(p0, t0, 5); second]
+                   "parser folded 5 into a type position, LLVM layout 8" p0
+             | _ -> ());
+            (match folds with
+             | [first; (p1, t1, _)] ->
+                 reject [first; (p1, t1, 9)]
+                   "parser folded 9 into a type position, LLVM layout 8" p1
+             | _ -> ())
+        | _ -> Alcotest.fail "expected array-length and refinement-bound sizeof folds"));
+
 ]
 
 

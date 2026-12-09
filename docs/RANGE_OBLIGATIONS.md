@@ -310,7 +310,11 @@ against the decision for its original occurrence. When a global
 initializer casts or negates a `sizeof`, the decision is compared with
 the layout value before that conversion, since the installed constant
 may be masked or negated. An explicit target-dependent deferral uses the
-backend layout. Type-position folds are a separate path.
+backend layout. A concrete `sizeof` that the parser folds into an
+array length or refinement bound is recorded with its type and number;
+before function bodies are emitted, each number must equal the LLVM ABI
+size of that type. A generic `sizeof(T)` in a type position is folded
+after monomorphization and is not yet checked.
 
 On the QEMU kernel (2026-10-30): 3
 `size-dma-lines`, 4 `size-dma-span` and 5 `size-value` obligations.

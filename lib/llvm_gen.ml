@@ -8679,6 +8679,23 @@ let check_diagnostic_event_ids file prog =
       "no fixed diagnostic event IDs found"));
   Printf.printf "PASS diagnostic-event-ids: %d fixed IDs are unique and 16-bit\n%!" count
 
+(* Issue #1249: the parser folds a concrete sizeof in an array length or
+   refinement bound to a literal before any later pass sees it. Compare
+   each folded number with the LLVM ABI size of the same type. *)
+let check_parser_sizeof_folds () =
+  let dl = match !target_data with
+    | Some dl -> dl
+    | None -> raise (Error "sizeof: target data layout not initialized")
+  in
+  List.iter (fun (pos, ty, folded) ->
+    let actual = Llvm_target.DataLayout.abi_size (ltype_of_ast ty) dl in
+    if actual <> Int64.of_int folded then
+      raise (Error (Printf.sprintf
+        "sizeof frontend/backend disagreement at %s: parser folded %d \
+         into a type position, LLVM layout %Ld"
+        (Types.loc_key pos) folded actual)))
+    (List.rev !Types.parser_sizeof_folds)
+
 let gen_program ?prog_types ?diagnostic_event_file prog =
   current_runtime_bounds_key := "";
   (* The declared-type phase is a required boundary: silently repairing an
@@ -9084,6 +9101,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
        let n = List.length failures in
        raise (Error (Printf.sprintf "%s\n%d static assertion(s) failed"
          (String.concat "\n" failures) n)));
+  check_parser_sizeof_folds ();
   (* Pass 2: generate function bodies *)
   List.iter (function
     | FuncDef fdef    -> ignore (gen_func ?prog_types fdef)

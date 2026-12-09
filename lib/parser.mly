@@ -1609,7 +1609,7 @@ array_size:
        defers to a symbolic ASSizeof, the type-parameter counterpart of
        the ASParam the IDENT case above produces for value parameters. *)
     { if Generic_scope.mentions_type_param t then Ast.ASSizeof t
-      else Ast.ASLit (Type_layout.sizeof_type $symbolstartpos t) }
+      else Ast.ASLit (Type_layout.fold_parser_sizeof $symbolstartpos t) }
   | LPAREN n = array_size RPAREN { n }
   | a = array_size PLUS  b = array_size
     { match a, b with
@@ -1705,7 +1705,7 @@ refined_bound:
                (declare it earlier as `const %s: T = N;`)"
               name name)) }
   | SIZEOF LPAREN t = type_expr RPAREN
-    { Type_layout.sizeof_type $symbolstartpos t }
+    { Type_layout.fold_parser_sizeof $symbolstartpos t }
   | LPAREN n = refined_bound RPAREN { n }
   | a = refined_bound PLUS  b = refined_bound { a + b }
   | a = refined_bound MINUS b = refined_bound { a - b }
