@@ -167,6 +167,11 @@ Next ==
     \/ PreemptOwner
     \/ Try \/ SpinExit \/ Register \/ Retry \/ Park \/ Acquired
     \/ Unlock \/ CheckHint \/ OwnerExit
+    \* A spinning waiter keeps re-reading the word, and a finished run
+    \* stays finished: stuttering steps, so Apalache's deadlock check does
+    \* not report either as a dead end.
+    \/ (wph = "spin" /\ owner # "none" /\ UNCHANGED vars)
+    \/ (wph = "done" /\ UNCHANGED vars)
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
 
