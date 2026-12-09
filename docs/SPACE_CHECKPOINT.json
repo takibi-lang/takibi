@@ -2,11 +2,11 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "aca423250ad75d4f84f0372b51f1efbea6710d5148155be8cb063904aee48561",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 6875003a: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/measured). Issue #1583 adds a riscv32-compile-check step (Makefile) that type-checks the RPi5 root with 32-bit usize, and a development compiler flag --internal-no-object (bin/main.ml) that skips object emission when given; the production kernel rules, sources, flags and link inputs are unchanged.",
+  "source_sha256": "a4173abf1d0d3718b3fa939709cf38c61346dec2bee6090fb4415285923f4095",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto f9f90ede: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). Issue #1584 changes only the compiler's documentation generators (lib/cli_flags.ml, lib/words_doc.ml: no counts in CLI.md and WORDS.md headings). No kernel source, layout, allocation or linked image changes; the previous measured review (#1481, evidence below) still describes the kernels.",
   "evidence": [
-    "docs/BUILD_CHECKS.md"
+    "docs/TASKMUTEX_SELECTED_FATAL_WAIT_SPACE.md"
   ],
-  "assessment": "No production kernel image, data, BSS, stack or reservation change: a build-check recipe and an opt-in compiler flag that no kernel build passes. Reused the previous measured review (#1481, docs/TASKMUTEX_SELECTED_FATAL_WAIT_SPACE.md) unchanged.",
-  "next_trigger": "Remeasure when a production kernel source, compile flag or link input changes."
+  "assessment": "Reuse: kernel storage and allocation behavior unchanged; the compiler's emitted code is unaffected because only --generate cli/words text changed.",
+  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
