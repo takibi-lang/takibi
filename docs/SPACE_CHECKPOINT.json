@@ -1,12 +1,12 @@
 {
   "date": "2026-12-09",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "8b02a529f0954cd3b4b62561dfe4b52ef73aa8f0d16ed3962914f2a35ebde327",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 8cd1e857: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). Issue #1551 arch API for AArch64 system instructions: python3 scripts/space_delta.py origin/main (6b83745da, remeasured after rebase) on both production kernels (QEMU and RPi5 kernel.elf), plus an address-normalized llvm-objdump diff of both.",
+  "decision": "reuse",
+  "source_sha256": "aca423250ad75d4f84f0372b51f1efbea6710d5148155be8cb063904aee48561",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 6875003a: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/measured). Issue #1583 adds a riscv32-compile-check step (Makefile) that type-checks the RPi5 root with 32-bit usize, and a development compiler flag --internal-no-object (bin/main.ml) that skips object emission when given; the production kernel rules, sources, flags and link inputs are unchanged.",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/BUILD_CHECKS.md"
   ],
-  "assessment": "Text, data, BSS and usable_ram_start are unchanged on both targets and no data, BSS or read-only symbol changed size. The inline wrappers leave no symbol; the only code change is tcp_pin_cost_clock's call to read_cntpct becoming the inlined mrs, same size. Nothing to adopt.",
-  "next_trigger": "Remeasure when the arch interface split (#1561) moves kernel files or a kernel/arch/riscv tree is linked."
+  "assessment": "No production kernel image, data, BSS, stack or reservation change: a build-check recipe and an opt-in compiler flag that no kernel build passes. Reused the previous measured review (#1481, docs/TASKMUTEX_SELECTED_FATAL_WAIT_SPACE.md) unchanged.",
+  "next_trigger": "Remeasure when a production kernel source, compile flag or link input changes."
 }
