@@ -1084,13 +1084,9 @@ let emit_device_barrier kind =
 let emit_interrupt_event notify =
   let triple = target_triple !the_module in
   let fty = function_type (void_type context) [||] in
-  let asm =
-    if starts_with triple "aarch64" || starts_with triple "arm"
-       || starts_with triple "thumb" then
-      if notify then "sev" else "wfe"
-    else
-      raise (Error (Printf.sprintf
-        "interrupt event wait/notify is not implemented for target '%s'" triple))
+  let asm = match Target_info.interrupt_event_asm ~notify triple with
+    | Ok asm -> asm
+    | Error message -> raise (Error message)
   in
   let inline = const_inline_asm fty asm "~{memory}" true false in
   ignore (build_call fty inline [||] "" builder)

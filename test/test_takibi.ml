@@ -28715,6 +28715,41 @@ fn check() {
        Takibi.Target_info.reset ();
        ignore (infer "fn any_fence() { fence(); wfi(); }"));
 
+  (* GitHub issue #1557: interrupt_wait/interrupt_notify and the DMA cache
+     builtins have no RV32 lowering; the type checker refuses each one on
+     riscv32 with its own message, and keeps accepting them on aarch64 and
+     thumbv7em, where codegen lowers them. *)
+  Alcotest.test_case "issue #1557: interrupt event and DMA cache builtins are rejected on riscv32 at type-check time" `Quick
+    (fun () ->
+       let rv = "riscv32-unknown-none-elf" in
+       with_codegen_target rv (fun () ->
+         expect_type_error
+           ("interrupt_wait has no lowering for target '" ^ rv ^ "'")
+           "fn rv_wait() { interrupt_wait(); }" ();
+         expect_type_error
+           ("interrupt_notify has no lowering for target '" ^ rv ^ "'")
+           "fn rv_notify() { interrupt_notify(); }" ();
+         List.iter (fun name ->
+           expect_type_error
+             (name ^ " is unavailable because the selected target has no DMA cache-maintenance contract")
+             (Printf.sprintf "fn rv_dma(p: *u8) { %s(p, 64); }" name) ())
+           ["dma_prepare_tx"; "dma_prepare_rx"; "dma_finish_rx"]);
+       List.iter (fun triple ->
+         with_codegen_target triple (fun () ->
+           ignore (gen_codegen
+             "fn arm_events() { interrupt_wait(); interrupt_notify(); }
+              fn arm_dma(p: *align(DMA_CACHE_LINE) u8) {
+                dma_prepare_tx(p, DMA_CACHE_LINE);
+                dma_prepare_rx(p, DMA_CACHE_LINE);
+                dma_finish_rx(p, DMA_CACHE_LINE);
+              }");
+           let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+           List.iter (fun insn ->
+             if not (contains_substring ir insn) then
+               Alcotest.failf "%s: expected %S in:\n%s" triple insn ir)
+             ["\"wfe\""; "\"sev\""]))
+         ["aarch64-none-elf"; "thumbv7em-none-eabi"]);
+
   Alcotest.test_case "issue #1548: RV32 atomics without the A extension are refused at codegen" `Quick
     (fun () ->
        Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
@@ -28928,7 +28963,9 @@ fn check() {
        let ir = Llvm.string_of_llvalue fn in
        Alcotest.(check bool) "publish fence w,o" true (contains_substring ir "fence w, o");
        Alcotest.(check bool) "consume fence i,r" true (contains_substring ir "fence i, r");
-        expect_codegen_error "interrupt event wait/notify is not implemented"
+       (* GitHub issue #1557: now refused at type check, not codegen. *)
+       expect_type_error
+         "interrupt_wait has no lowering for target 'riscv64-none-elf'"
          "fn riscv_event_wait_is_rejected() { interrupt_wait(); }" ());
 
   Alcotest.test_case

@@ -6035,6 +6035,15 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
          lowering is selected in llvm_gen.ml; keeping them zero-argument
          makes the synchronization boundary explicit and prevents a runtime
          value from accidentally selecting barrier semantics. *)
+      (* GitHub issue #1557: the #1548 target gate for the retained-event
+         pair, from the same decision codegen uses. *)
+      (match fname, Target_info.configured_triple () with
+       | ("interrupt_wait" | "interrupt_notify"), Some triple ->
+           (match Target_info.interrupt_event_asm
+                    ~notify:(fname = "interrupt_notify") triple with
+            | Ok _ -> ()
+            | Error message -> raise (TypeError (e.loc, message)))
+       | _ -> ());
       (match args with
        | [] -> TVoid
        | _ -> raise (TypeError (e.loc,

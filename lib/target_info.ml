@@ -65,6 +65,21 @@ let configure ~pointer_bits:bits triple =
     else Unsupported
 
 let dma_cache_contract () = !dma_cache
+
+(* GitHub issue #1557: interrupt_wait/interrupt_notify lower to a retained
+   event (wfe/sev) only on ARM.  One function decides it for both the type
+   checker (which rejects the builtin on a configured target without one)
+   and codegen, so the two stages cannot disagree.  WFI is deliberately not
+   a substitute: it does not retain a notification (#85). *)
+let interrupt_event_asm ~notify triple =
+  if starts_with triple "aarch64" || starts_with triple "arm"
+     || starts_with triple "thumb" then
+    Ok (if notify then "sev" else "wfe")
+  else
+    Error (Printf.sprintf
+      "%s has no lowering for target '%s': interrupt event wait/notify needs \
+       a retained event (ARM wfe/sev), and WFI is not a substitute"
+      (if notify then "interrupt_notify" else "interrupt_wait") triple)
 let vector_table_contract () = !vector_table
 let pointer_bit_width () = !pointer_bits
 let configured_triple () = !configured
