@@ -23,6 +23,7 @@ Exit code only (0 = pass, 1 = fail).
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -32,6 +33,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lane_cache  # noqa: E402
 from pass_line import report_pass  # noqa: E402
+
+# GitHub issue #1389: it reads land.sh, so it clears the land's variables.
+os.environ.pop('TAKIBI_LAND_ALLCHECK', None)
+os.environ.pop('TAKIBI_LANE_TIMING_DIR', None)
+os.environ.pop('TAKIBI_AWAIT_TIMING_LANE', None)
+os.environ.pop('TAKIBI_RESOURCE_LEASE_HELD', None)
+os.environ.pop('TAKIBI_LANE_CACHE_TESTED', None)
+os.environ.pop('TAKIBI_LANE_CACHE_DIR', None)
+os.environ.pop('TAKIBI_LAND_FULL', None)
 
 FAILURES = []
 CHECKED = []
