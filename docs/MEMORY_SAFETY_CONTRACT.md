@@ -249,7 +249,9 @@ boot-only writes from `kernel_syscall_subset_probe`,
 `syscall_vectored_connected_read_probe` and
 `syscall_vectored_prefix_wait_probe`, as well as the root-isolation
 fixture described below. The graph deduplicates calls from the same
-function to the same writer. The ordinary dispatcher has 18 direct
+function to the same writer. The kernel build compares this edge count,
+the target agreement and the absence of value references with both
+graphs; it does not check the dispatcher arm tally below. The ordinary dispatcher has 18 direct
 write calls across nine syscall arms: one each to the two bulk copy-out
 entries, four 32-bit stores, nine 64-bit stores and three zero-fills.
 This source count excludes writers reached through helper calls, including
