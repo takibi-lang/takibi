@@ -38,6 +38,10 @@ anything: when you need them, stop and report (see "Report").
   devcontainer. Before any third-party `make install`, check where it writes
   with `make -n install` (2026-10-18, a zarith install polluted the shared
   opam switch).
+- Run dune through `make` (it exports `DUNE_ROOT` as the worktree) or as
+  `dune build --root .`. A worktree under `.claude/worktrees/` sits inside
+  the main checkout, so a bare `dune` picks the main root and waits on its
+  `_build` lock (2026-12-09, #1547: 17 minutes idle).
 - Do not delete files in bulk or rewrite history you did not create.
 
 ## Stop and report instead of guessing
