@@ -249,6 +249,48 @@ let sizeof_type pos ty =
   let (sz, _) = size_align_of_type pos [] ty in
   sz
 
+(* GitHub issue #1581: a struct's own `align(N)` may raise its alignment,
+   never lower it below what its fields need. A smaller N used to reach
+   code generation, where the backend kept the natural alignment and this
+   module honoured N, so check_against_codegen stopped with an internal
+   "BUG: sizeof ... diverged" message. Rejected here, once every struct
+   (generic instances included) is registered, so the user sees a
+   diagnostic at the declaration. The natural alignment depends on the
+   target's pointer width, so the check runs per target. A packed struct
+   has natural alignment 1 and is never rejected. A field whose layout
+   cannot be computed is left to the error that layout raises later. *)
+let natural_struct_align pos name =
+  match Hashtbl.find_opt structs name with
+  | None -> None
+  | Some { fields; is_packed; _ } ->
+      if is_packed then Some 1
+      else
+        List.fold_left (fun acc (_, ty) ->
+          match acc with
+          | None -> None
+          | Some a ->
+              (match size_align_of_type pos [name] ty with
+               | (_, fa) -> Some (max a fa)
+               | exception Types.TypeError _ -> None))
+          (Some 1) fields
+
+let check_declared_alignments prog =
+  List.iter (fun decl ->
+    let declared = match decl with
+      | StructDef (name, _, _, Some n, _, loc)
+      | OwnedStructDef (name, _, _, _, _, Some n, _, _, loc) -> Some (name, n, loc)
+      | _ -> None
+    in
+    match declared with
+    | None -> ()
+    | Some (name, n, loc) ->
+        (match natural_struct_align loc name with
+         | Some natural when n < natural ->
+             fail loc (Printf.sprintf
+               "struct '%s' declares align(%d), below the %d-byte alignment                 its fields need on this target; align(N) can only raise a                 struct's alignment (use align(%d) or larger, or remove it)"
+               name n natural natural)
+         | _ -> ())) prog
+
 let fold_parser_sizeof pos ty =
   let size = sizeof_type pos ty in
   Types.parser_sizeof_folds := (pos, ty, size) :: !Types.parser_sizeof_folds;

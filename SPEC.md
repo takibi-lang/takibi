@@ -727,6 +727,14 @@ skips it; they do not count as effects on every path.
   since otherwise placing IT at a smaller boundary would misalign that
   member. Use for DMA descriptor rings, cache-line-separated data, SIMD
   types.
+  - **N can only raise alignment** (GitHub issue #1581): on a non-`packed`
+    struct, an N below the alignment its fields need (the largest field
+    alignment, including alignment inherited from an `align(M)` member)
+    is a compile error at the declaration -- `struct 'S' declares
+    align(N), below the M-byte alignment its fields need on this
+    target`. It is checked per target, so `align(4)` on a struct holding
+    a `usize` is accepted on riscv32 and rejected on aarch64. A `packed`
+    struct's fields need alignment 1, so any N is accepted there.
   - Padding is materialized as explicit members **only for structs that
     ask for more alignment than their fields already have**. Everywhere
     else the compiler defers to the backend's own layout, which produces

@@ -1001,6 +1001,67 @@ fn layouts() -> usize {
            "alignof(V) = 8"; "alignof(Sl) = 4"; "sizeof(G$u8) = 8";
            "sizeof(Place$u16) = 8"; "offsetof(H, c) = 8"; "alignof(G$u64) = 8"])]);
 
+  (* GitHub issue #1581 (decision D19 (a)): a struct align(N) below the
+     alignment its fields need is a type error at the declaration, not the
+     internal "BUG: sizeof ... diverged" stop. The natural alignment of a
+     usize field is the pointer width, so the same declaration is rejected
+     on aarch64 and accepted on riscv32. *)
+  Alcotest.test_case "struct align(N) below natural alignment is rejected on aarch64 and riscv32" `Quick
+    (fun () ->
+      let rejects triple fragment src =
+        with_codegen_target triple (fun () ->
+          match infer src with
+          | _ -> Alcotest.failf "%s: expected a TypeError containing %S" triple fragment
+          | exception Types.TypeError (_, msg) ->
+              if not (contains_substring msg fragment) then
+                Alcotest.failf "%s: TypeError %S does not contain %S" triple msg fragment)
+      in
+      let accepts triple src =
+        with_codegen_target triple (fun () ->
+          match gen_codegen src with
+          | _ -> ()
+          | exception Types.TypeError (_, msg) -> Alcotest.failf "%s: unexpected TypeError %s" triple msg
+          | exception Llvm_gen.Error msg -> Alcotest.failf "%s: unexpected codegen Error %s" triple msg)
+      in
+      let wide = {|struct W align(4) {
+    p: usize;
+    c: u8;
+}
+fn f() -> usize { return sizeof(W); }
+|} in
+      List.iter (fun triple ->
+        rejects triple "struct 'S' declares align(4), below the 8-byte alignment"
+          {|struct S align(4) {
+    a: u64;
+}
+fn f() -> usize { return sizeof(S); }
+|};
+        (* Alignment inherited from an align(16) member counts as needed. *)
+        rejects triple "struct 'O' declares align(8), below the 16-byte alignment"
+          {|struct L align(16) {
+    a: u8;
+}
+struct O align(8) {
+    l: L;
+}
+fn f() -> usize { return sizeof(O); }
+|};
+        (* Equal to the natural alignment, above it, and packed are fine. *)
+        accepts triple {|struct E align(8) {
+    a: u64;
+}
+struct packed P align(2) {
+    a: u64;
+}
+struct G align(64) {
+    a: u64;
+}
+fn f() -> usize { return sizeof(E) + sizeof(P) + sizeof(G); }
+|})
+        ["aarch64-none-elf"; "riscv32-unknown-none-elf"];
+      rejects "aarch64-none-elf" "struct 'W' declares align(4), below the 8-byte alignment" wide;
+      accepts "riscv32-unknown-none-elf" wide);
+
   Alcotest.test_case "align(N), enum and function-pointer layouts export size-value and offset-value on aarch64 and riscv32" `Quick
     (fun () ->
       List.iter (fun (triple, claims) ->
