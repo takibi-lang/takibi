@@ -320,6 +320,15 @@ fold also write the `size-value` obligation above, or an omission row
 when z3 cannot recount the type; a generic fold's site is the
 placeholder position and its claim names the concrete type.
 
+`offsetof` follows the same per-occurrence rule (issue #1545). Type
+inference records each `offsetof` occurrence's offset, or a deferral for
+a layout it does not compute. Code generation compares that decision with
+the emitted operand in ordinary expressions, with the layout value in an
+evaluated `static_assert` or a global initializer's cast or negation, and
+with the installed `usize` constant of a direct or nested global
+initializer. A missing decision is refused. `offsetof` has no type-position
+fold and writes no SMT obligation: an offset claim would need a new rule.
+
 On the QEMU kernel (2026-10-30): 3
 `size-dma-lines`, 4 `size-dma-span` and 5 `size-value` obligations.
 

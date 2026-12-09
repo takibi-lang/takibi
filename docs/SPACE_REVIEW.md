@@ -1394,3 +1394,6 @@ the 51 artifacts byte-identical to the `9a13a7fc1` compiler's.
 Exporting `size-value` obligations for those folds changes only the
 compiler's facts sidecar; the 51 artifacts stay byte-identical to the
 `9a13a7fc1` compiler's.
+
+Checking each `offsetof` decision at code generation (#1545) leaves
+all 49 linked ELFs byte-identical to the `ca3f1cc32` compiler's.

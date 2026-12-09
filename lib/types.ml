@@ -1183,6 +1183,9 @@ type program_types = {
   (* Ordinary SizeOf nodes map to the frontend's chosen size, or to
      None when layout is deferred. No entry is a separate state. *)
   sizeof_decisions : int option Local_bindings.Expr_table.t;
+  (* Same shape for OffsetOf nodes: the frontend offset, or None when
+     the layout is deferred to codegen (issue #1545). *)
+  offsetof_decisions : int option Local_bindings.Expr_table.t;
   (* struct name -> ordered field list [(field_name, field_type)] *)
   (* enum name  -> underlying type + variant list                 *)
 }

@@ -75,6 +75,8 @@ let active_local_bindings : Local_bindings.resolution option ref = ref None
 let active_binding_types : (Local_bindings.id, ty) Hashtbl.t = Hashtbl.create 32
 let sizeof_decisions : int option Local_bindings.Expr_table.t ref =
   ref (Local_bindings.Expr_table.create 16)
+let offsetof_decisions : int option Local_bindings.Expr_table.t ref =
+  ref (Local_bindings.Expr_table.create 16)
 
 (* Diagnostic-only inventory for the overflow survey.  The source-position
    key deduplicates an expression if generic expansion or inference visits it
@@ -5565,7 +5567,9 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
       check_private_field_access e.loc sname field;
       (* Same GitHub issue #77 fix as SizeOf above -- see const_field_offset's
          comment for the exact scope (packed, no align(N)). *)
-      (match const_field_offset senv sname field with
+      let offset = const_field_offset senv sname field in
+      Local_bindings.Expr_table.replace !offsetof_decisions e offset;
+      (match offset with
        | Some v -> TRefinedInt (v, v + 1, TUsize)
        | None -> TUsize)
 
@@ -9912,6 +9916,7 @@ let validate_per_cpu (prog : Ast.toplevel list) =
    without type-checking first never sees an earlier compilation's. *)
 let reset_compilation_state () =
   sizeof_decisions := Local_bindings.Expr_table.create 16;
+  offsetof_decisions := Local_bindings.Expr_table.create 16;
   Hashtbl.clear projected_lock_constructors;
   Hashtbl.clear dma_prefix_constructors;
   dma_prefix_owner_candidates := StringSet.empty;
@@ -17779,4 +17784,5 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     separation_conditions;
     projected_init_requirements;
     sizeof_decisions = !sizeof_decisions;
+    offsetof_decisions = !offsetof_decisions;
   }

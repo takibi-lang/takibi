@@ -48,17 +48,26 @@ let extern_symbols : (string, llvalue) Hashtbl.t = Hashtbl.create 8
 let raw_asm_buf = Buffer.create 512
 let current_program_types : Types.program_types option ref = ref None
 
-let check_sizeof_decision (e : Ast.expr) ~actual ~describe ~reject =
+(* Compare the frontend's per-occurrence layout decision for a sizeof or
+   offsetof node with the value codegen emits for that same node (issues
+   #1249, #1545). No table entry is a separate refusal. *)
+let check_layout_decision ~query decisions (e : Ast.expr) ~actual ~describe ~reject =
   Option.iter (fun types ->
-    match Local_bindings.Expr_table.find_opt types.Types.sizeof_decisions e with
+    match Local_bindings.Expr_table.find_opt (decisions types) e with
     | Some (Some expected) when actual <> Some (Int64.of_int expected) ->
         reject (Printf.sprintf
-          "sizeof frontend/backend disagreement at %s: inferred %d, %s"
-          (Types.loc_key e.loc) expected (describe ()))
+          "%s frontend/backend disagreement at %s: inferred %d, %s"
+          query (Types.loc_key e.loc) expected (describe ()))
     | Some _ -> ()
     | None ->
-        reject (Printf.sprintf "missing frontend sizeof decision at %s"
-          (Types.loc_key e.loc))) !current_program_types
+        reject (Printf.sprintf "missing frontend %s decision at %s"
+          query (Types.loc_key e.loc))) !current_program_types
+
+let check_sizeof_decision e =
+  check_layout_decision ~query:"sizeof" (fun types -> types.Types.sizeof_decisions) e
+
+let check_offsetof_decision e =
+  check_layout_decision ~query:"offsetof" (fun types -> types.Types.offsetof_decisions) e
 (* Struct type registry: name -> LLVM struct lltype *)
 let struct_lltypes : (string, lltype) Hashtbl.t = Hashtbl.create 8
 (* Struct field registry: name -> ordered [(field_name, field_ast_type)] *)
@@ -4135,7 +4144,13 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         | Some v -> TypeRefined (v, v + 1, TypeUsize)
         | None -> TypeUsize
       in
-      (result_ty, const_of_int64 (ltype_of_ast TypeUsize) offset false)
+      let emitted = const_of_int64 (ltype_of_ast TypeUsize) offset false in
+      (* Same per-occurrence agreement as SizeOf above (issue #1545): the
+         frontend decision against the operand emitted for this node. *)
+      check_offsetof_decision e ~actual:(int64_of_const emitted)
+        ~describe:(fun () -> "emitted " ^ string_of_llvalue emitted)
+        ~reject:(fun message -> raise (Error message));
+      (result_ty, emitted)
 
   (* refined-range rules begin (#935): a result range here is built only
      through refined_or_base; scripts/check_refined_range_constructor.py *)
@@ -7740,7 +7755,18 @@ let rec eval_const_int ?(in_static_assert = false) ?(check_global_sizeof = false
         | Some dl -> dl
         | None -> raise (Error "offsetof: target data layout not initialized")
       in
-      Llvm_target.DataLayout.offset_of_element llty field_index dl
+      let offset = Llvm_target.DataLayout.offset_of_element llty field_index dl in
+      (* Same two evaluated paths as SizeOf above (issue #1545). *)
+      if in_static_assert then
+        check_offsetof_decision e ~actual:(Some offset)
+          ~describe:(fun () -> Printf.sprintf "static_assert evaluated layout %Ld" offset)
+          ~reject:(fun message -> raise (Static_sizeof_decision_error message))
+      else if check_global_sizeof then
+        check_offsetof_decision e ~actual:(Some offset)
+          ~describe:(fun () ->
+            Printf.sprintf "global initializer evaluated layout %Ld before conversion" offset)
+          ~reject:(fun message -> raise (Error message));
+      offset
   | _ -> raise (Error "global initializer: unsupported constant expression")
 
 (* GitHub issue #344: the constant folder behind `static_assert`. Layered
@@ -8011,8 +8037,17 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
          | _ -> ());
         value
     | OffsetOf (ty, field), _ ->
-        const_of_int64 (ltype_of_ast ft)
-          (eval_const_int { Ast.desc = OffsetOf (ty, field); loc = Lexing.dummy_pos }) false
+        let value = const_of_int64 (ltype_of_ast ft)
+          (eval_const_int { Ast.desc = OffsetOf (ty, field); loc = Lexing.dummy_pos }) false in
+        (* As for SizeOf above (issue #1545): check the installed scalar
+           against the decision for this original occurrence. *)
+        (match canon_ty ft with
+         | TypeUsize ->
+             check_offsetof_decision e ~actual:(int64_of_const value)
+               ~describe:(fun () -> "emitted global initializer " ^ string_of_llvalue value)
+               ~reject:(fun message -> raise (Error message))
+         | _ -> ());
+        value
     | Cast (_, _), TypePtr _ ->
         const_inttoptr (const_of_int64 (usize_lltype ())
           (eval_const_int ~check_global_sizeof:true e) true) (pointer_type context)

@@ -245,6 +245,130 @@ let contains_substring haystack needle =
   let rec scan i = i + n <= m && (String.sub haystack i n = needle || scan (i + 1)) in
   scan 0
 
+let offsetof_occurrence_tests =
+  let occurrences types =
+    Local_bindings.Expr_table.fold (fun expr offset acc ->
+      (expr.Ast.loc.Lexing.pos_cnum, expr, offset) :: acc)
+      types.Types.offsetof_decisions []
+    |> List.sort (fun (pos, _, _) (other, _, _) -> compare pos other)
+  in
+  let rejects types prog expr diagnostic =
+    match Llvm_gen.gen_program ~prog_types:types prog with
+    | _ -> Alcotest.failf "changed offsetof decision was accepted (%s)" diagnostic
+    | exception Llvm_gen.Error message ->
+        Alcotest.(check bool) message true
+          (contains_substring message diagnostic
+           && contains_substring message (Types.loc_key expr.Ast.loc))
+  in
+  let global_initializer name =
+    match Llvm.lookup_global name !Llvm_gen.the_module with
+    | None -> Alcotest.failf "missing LLVM global %s" name
+    | Some global ->
+        (match Llvm.global_initializer global with
+         | Some value -> value
+         | None -> Alcotest.failf "missing LLVM initializer for %s" name)
+  in
+  [
+  Alcotest.test_case "lowered offsetof checks the decision for its own occurrence" `Quick
+    (fun () ->
+      with_codegen_target "aarch64-none-elf" (fun () ->
+        let prog = Declared_type_resolver.run (Monomorphize.run (parse {|struct packed Hdr {
+    tag: u8;
+    len: u32;
+}
+struct Loose {
+    tag: u8;
+    len: u32;
+}
+fn first() -> usize {
+    return offsetof(Hdr, len);
+}
+fn second() -> usize {
+    return offsetof(Hdr, len);
+}
+fn deferred() -> usize {
+    return offsetof(Loose, len);
+}
+|})) in
+        let types = Type_inf.infer_program prog in
+        let facts = types.Types.offsetof_decisions in
+        match occurrences types with
+        | [(_, _, Some 1); (_, second, Some 1); (_, _, None)] ->
+            ignore (Llvm_gen.gen_program ~prog_types:types prog);
+            Local_bindings.Expr_table.replace facts second (Some 2);
+            rejects types prog second "offsetof frontend/backend disagreement";
+            rejects types prog second "inferred 2, emitted i64 1";
+            Local_bindings.Expr_table.remove facts second;
+            rejects types prog second "missing frontend offsetof decision"
+        | _ -> Alcotest.fail "expected two decided occurrences and one deferred occurrence"));
+
+  Alcotest.test_case "static assertions check evaluated offsetof occurrences" `Quick
+    (fun () ->
+      with_codegen_target "aarch64-none-elf" (fun () ->
+        let prog = Declared_type_resolver.run (Monomorphize.run (parse {|struct packed Hdr {
+    tag: u8;
+    len: u32;
+}
+fn check() {
+    static_assert(offsetof(Hdr, len) == 1);
+    static_assert(true || offsetof(Hdr, tag) == 5);
+}
+|})) in
+        let types = Type_inf.infer_program prog in
+        let facts = types.Types.offsetof_decisions in
+        match occurrences types with
+        | [(_, direct, Some 1); (_, skipped, Some 0)] ->
+            Local_bindings.Expr_table.remove facts skipped;
+            ignore (Llvm_gen.gen_program ~prog_types:types prog);
+            Local_bindings.Expr_table.replace facts direct (Some 2);
+            rejects types prog direct "inferred 2, static_assert evaluated layout 1";
+            Local_bindings.Expr_table.remove facts direct;
+            rejects types prog direct "missing frontend offsetof decision"
+        | _ -> Alcotest.fail "expected evaluated and short-circuited offsetof occurrences"));
+
+  Alcotest.test_case "global initializers check direct, nested and cast offsetof" `Quick
+    (fun () ->
+      with_codegen_target "aarch64-none-elf" (fun () ->
+        let prog = Declared_type_resolver.run (Monomorphize.run (parse {|struct packed Hdr {
+    tag: u8;
+    len: u32;
+    crc: u16;
+}
+struct Offsets {
+    tag: u8;
+    offsets: [usize; 2];
+}
+let LEN_OFFSET: usize = offsetof(Hdr, len);
+let OFFSETS: Offsets = { 1, { offsetof(Hdr, len), offsetof(Hdr, crc) } };
+let NARROW: u8 = offsetof(Hdr, crc) as u8;
+|})) in
+        let types = Type_inf.infer_program prog in
+        let facts = types.Types.offsetof_decisions in
+        match occurrences types with
+        | [(_, direct, Some 1); (_, nested, Some 1); (_, sibling, Some 5); (_, narrow, Some 5)] ->
+            ignore (Llvm_gen.gen_program ~prog_types:types prog);
+            Alcotest.(check (option int64)) "direct emitted" (Some 1L)
+              (Llvm.int64_of_const (global_initializer "LEN_OFFSET"));
+            Alcotest.(check (option int64)) "narrow emitted" (Some 5L)
+              (Llvm.int64_of_const (global_initializer "NARROW"));
+            Local_bindings.Expr_table.replace facts direct (Some 2);
+            rejects types prog direct "inferred 2, emitted global initializer i64 1";
+            Local_bindings.Expr_table.remove facts direct;
+            rejects types prog direct "missing frontend offsetof decision";
+            Local_bindings.Expr_table.replace facts direct (Some 1);
+            Local_bindings.Expr_table.replace facts nested (Some 3);
+            rejects types prog nested "inferred 3, emitted global initializer i64 1";
+            Local_bindings.Expr_table.replace facts nested (Some 1);
+            Local_bindings.Expr_table.replace facts narrow (Some 261);
+            rejects types prog narrow
+              "inferred 261, global initializer evaluated layout 5 before conversion";
+            Local_bindings.Expr_table.remove facts narrow;
+            rejects types prog narrow "missing frontend offsetof decision";
+            Alcotest.(check (option (option int))) "sibling decision intact" (Some (Some 5))
+              (Local_bindings.Expr_table.find_opt facts sibling)
+        | _ -> Alcotest.fail "expected direct, nested and cast global offsetof decisions"));
+  ]
+
 let sizeof_occurrence_tests = [
   Alcotest.test_case "lowered sizeof checks the decision for its own occurrence" `Quick
     (fun () ->
@@ -36892,6 +37016,7 @@ let named_groups_unisolated = [
   "depfile",      depfile_tests;
   "codegen",  codegen_tests;
   "sizeof-occurrence", sizeof_occurrence_tests;
+  "offsetof-occurrence", offsetof_occurrence_tests;
   "record-loans", record_loan_tests;
   "loan-transfer", loan_transfer_tests;
   "indexed-reference", indexed_reference_tests;
