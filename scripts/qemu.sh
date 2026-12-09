@@ -32,4 +32,11 @@ qemu_lane_owner_claim || exit 1
 # (Version 2), and QEMU's virt machine defaults to the legacy one, so every
 # guest gets the modern one here rather than from each runner (GitHub issue
 # #740).
-exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false "$@"
+# GitHub issue #1553: TAKIBI_QEMU_ARCH=riscv32 starts the bare-metal riscv32
+# programs' guest under the same lease and lane-owner rules.
+case "${TAKIBI_QEMU_ARCH:-aarch64}" in
+    aarch64) exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false "$@" ;;
+    riscv32) exec qemu-system-riscv32 -global virtio-mmio.force-legacy=false "$@" ;;
+    *) echo "error: TAKIBI_QEMU_ARCH=${TAKIBI_QEMU_ARCH} is not aarch64 or riscv32" >&2
+       exit 2 ;;
+esac

@@ -88,6 +88,7 @@ let () =
   let kernel_pan_frame = ref false in
   let check_pointer_bits : int option ref = ref None in
   let target_cpu = ref "" in
+  let target_features = ref "" in
   let debug_info = ref false in
   let forbid_trap = ref true in
   let forbid_unsafe = ref false in
@@ -123,6 +124,11 @@ let () =
       "LLVM target triple (default: the host)";
     flag "--cpu" Target_output ~arg:("<cpu>", "an argument") (set target_cpu)
       "LLVM target CPU";
+    (* GitHub issue #1553: Llvm_gen's riscv32 atomics already required
+       "+a in --features", but no flag reached setup_target's ~features. *)
+    flag "--features" Target_output ~arg:("<features>", "an argument")
+      (set target_features)
+      "LLVM target features, comma-separated (riscv32 atomics need +a)";
     flag "-g" Target_output (on debug_info) "emit DWARF debug information";
     flag "--version" Target_output (on show_version) "print the compiler version and exit";
     (* GitHub issue #1027 step 3: what the maintained kernel always
@@ -277,7 +283,7 @@ let () =
 
   let machine =
     Llvm_gen.setup_target ~triple:!target_triple ~cpu:!target_cpu
-      ()
+      ~features:!target_features ()
   in
   if !kernel_pan_frame && !target_triple <> "aarch64-none-elf" then begin
     Printf.eprintf "Error: --internal-kernel-pan-frame requires aarch64-none-elf\n";

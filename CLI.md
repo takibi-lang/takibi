@@ -2,15 +2,16 @@
 
 # Compiler command line
 
-`takibi <file.tkb>... [flags]`: 29 flags, from the table in `bin/main.ml`. GitHub issue #1027 plans their consolidation.
+`takibi <file.tkb>... [flags]`: 30 flags, from the table in `bin/main.ml`. GitHub issue #1027 plans their consolidation.
 
-## Target and output (5)
+## Target and output (6)
 
 | Flag | Argument | Meaning |
 | --- | --- | --- |
 | `-o` | `<output.o>` | object file to write |
 | `--target` | `<triple>` | LLVM target triple (default: the host) |
 | `--cpu` | `<cpu>` | LLVM target CPU |
+| `--features` | `<features>` | LLVM target features, comma-separated (riscv32 atomics need +a) |
 | `-g` | - | emit DWARF debug information |
 | `--version` | - | print the compiler version and exit |
 

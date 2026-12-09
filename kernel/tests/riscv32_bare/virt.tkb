@@ -1,0 +1,42 @@
+// GitHub issue #1553: hello.tkb on QEMU virt riscv32 (-bios none, M-mode).
+// The run stops through the SiFive test finisher (hw/misc/sifive_test.c),
+// so scripts/run_riscv32_bare_qemutest.py sees QEMU exit with status 0.
+
+use "kernel/tests/riscv32_bare/hello.tkb";
+
+io struct TestFinisherRegs {
+    word: u32 at 0x00;
+}
+
+let mut finisher: IoHandle(TestFinisherRegs);
+
+let VIRT_TEST_BASE: usize = 0x100000;
+let VIRT_TEST_BYTES: usize = 0x1000;
+// 0x5555 powers off with status 0; 0x3333 with a code in the upper half
+// exits QEMU with that code.
+let FINISHER_PASS: u32 = 0x5555;
+let FINISHER_FAIL: u32 = 0x13333;
+
+fn finisher_attach() -> bool !{unsafe} {
+    let RegionBytes::Assumed(window) = region_bytes_assume(VIRT_TEST_BASE, VIRT_TEST_BYTES) else {};
+    match io_handle_attach(&finisher, window) {
+        IoAttach::TooSmall => { return false; }
+        IoAttach::Attached => { return true; }
+    }
+}
+
+fn main() !{unsafe} {
+    if (uart_attach() == false) {
+        // No console: the runner's timeout reports it.
+        while (true) {}
+    }
+    if (finisher_attach() == false) {
+        while (true) {}
+    }
+    uart_puts(hello_line());
+    uart_drain();
+    finisher.word = FINISHER_PASS;
+    // The finisher stops QEMU; reaching here means it did not.
+    finisher.word = FINISHER_FAIL;
+    while (true) {}
+}

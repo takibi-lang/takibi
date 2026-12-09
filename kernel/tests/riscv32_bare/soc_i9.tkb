@@ -1,0 +1,17 @@
+// GitHub issue #1553: hello.tkb on the takibi-hardware SoC (soc_i9), in
+// its Verilator simulation. The SoC's boot ROM copies this image to RAM
+// and enters it in S-mode (start_soc_i9.S). The SoC has no power-off
+// device: after the line the hart waits in wfi, and the simulator stops
+// when its --until text has appeared.
+
+use "kernel/tests/riscv32_bare/hello.tkb";
+
+fn main() !{unsafe} {
+    if (uart_attach() == true) {
+        uart_puts(hello_line());
+        uart_drain();
+    }
+    while (true) {
+        wfi();
+    }
+}

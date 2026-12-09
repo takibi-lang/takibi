@@ -1,0 +1,50 @@
+// GitHub issue #1553 (RISC-V port, #50): the first bare-metal Takibi
+// program on riscv32. Not the kernel. It prints one line over an ns16550
+// UART; the platform file that `use`s this one (virt.tkb for QEMU virt,
+// soc_i9.tkb for the takibi-hardware SoC) owns main and says how the run
+// stops. Both machines place the UART at 0x10000000 with byte registers
+// (reg-shift 0): hw/riscv/virt.c, and takibi-hardware's soc_map.
+
+io struct Ns16550Regs {
+    thr: u8 at 0x00;
+    lsr: u8 at 0x05;
+}
+
+let mut uart: IoHandle(Ns16550Regs);
+
+let UART0_BASE: usize = 0x10000000;
+let UART0_BYTES: usize = 0x100;
+let LSR_THRE: u8 = 0x20;
+let LSR_TEMT: u8 = 0x40;
+
+// The line both runners expect, byte for byte.
+fn hello_line() -> []const u8 {
+    return bs"takibi riscv32 hello\n";
+}
+
+// The platform constant is the external description; this is the one
+// place it becomes a register window.
+fn uart_attach() -> bool !{unsafe} {
+    let RegionBytes::Assumed(window) = region_bytes_assume(UART0_BASE, UART0_BYTES) else {};
+    match io_handle_attach(&uart, window) {
+        IoAttach::TooSmall => { return false; }
+        IoAttach::Attached => { return true; }
+    }
+}
+
+fn uart_putc(c: u8) {
+    while ((uart.lsr & LSR_THRE) == 0) {}
+    uart.thr = c;
+}
+
+fn uart_puts(text: []const u8) {
+    for index: usize in 0..<text.len {
+        uart_putc(text[index]);
+    }
+}
+
+// Wait until the transmitter has shifted out the last byte, so a stop
+// right after this cannot cut the line short.
+fn uart_drain() {
+    while ((uart.lsr & LSR_TEMT) == 0) {}
+}

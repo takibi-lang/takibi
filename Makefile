@@ -3517,3 +3517,21 @@ hardware-lock-check:
 .PHONY: riscv32-tools-check
 riscv32-tools-check:
 	@python3 scripts/buildcheck_hardware_lock.py --tools
+
+## Bare-metal Takibi on riscv32 (#1553): kernel/tests/riscv32_bare/ prints
+## one line over the ns16550 UART. riscv32-bare-qemu boots it on QEMU virt
+## (exit through the test finisher); riscv32-bare-soc on the takibi-hardware
+## SoC pinned in hardware.lock, in Verilator (needs make hardware-linux-sim
+## once). Not in any aggregate yet: lane placement is proposed on #1553
+## under #908. The -controls targets also plant a wrong expected line and a
+## hung program, which must be refused within their bounds.
+RISCV32_BARE_BUILD_DIR := $(KERNEL_DIR)/build/riscv32_bare
+.PHONY: riscv32-bare-qemu riscv32-bare-qemu-controls riscv32-bare-soc riscv32-bare-soc-controls
+riscv32-bare-qemu: build
+	@python3 scripts/run_riscv32_bare_qemutest.py qemu $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/qemu
+riscv32-bare-qemu-controls: build
+	@python3 scripts/run_riscv32_bare_qemutest.py qemu --controls $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/qemu-controls
+riscv32-bare-soc: build
+	@python3 scripts/run_riscv32_bare_qemutest.py soc $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/soc
+riscv32-bare-soc-controls: build
+	@python3 scripts/run_riscv32_bare_qemutest.py soc --controls $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/soc-controls

@@ -22,8 +22,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 # The shim itself, its helpers, and the lease control, which writes a fake
 # qemu-system-aarch64 to prove the shim refuses an unleased guest.
 EXEMPT = {"scripts/qemu.sh", "scripts/check_qemu_vcpu_lease.py",
-          "scripts/qemu_vcpu_lease.py", "scripts/slowcheck_resource_lease.sh"}
-DIRECT = re.compile(r"qemu-system-aarch64")
+          "scripts/qemu_vcpu_lease.py", "scripts/slowcheck_resource_lease.sh",
+          # GitHub issue #1553: only probes that qemu-system-riscv32 exists.
+          "scripts/buildcheck_hardware_lock.py"}
+# GitHub issue #1553: the riscv32 guests take the same budget.
+DIRECT = re.compile(r"qemu-system-(?:aarch64|riscv32)")
 # A colon-terminated binary name is diagnostic text, not that executable.
 # Exclude only this occurrence; another bare name on the same line still fails.
 TERMINATING_DIAGNOSTIC = re.compile(r": terminating\b")
@@ -50,7 +53,7 @@ def problems(name, text):
         direct = any(not TERMINATING_DIAGNOSTIC.match(code, match.end())
                      for match in DIRECT.finditer(code))
         if direct and not MATCHER.search(code):
-            found.append(f"{name}:{number}: starts qemu-system-aarch64 directly;"
+            found.append(f"{name}:{number}: starts a qemu-system binary directly;"
                          " use scripts/qemu.sh under a vCPU lease")
     if SHIM.search(text) and not LEASE.search(text):
         found.append(f"{name}: starts scripts/qemu.sh without taking a vCPU lease")
@@ -89,6 +92,7 @@ def main():
         ('x.py', 'print("qemu-system-aarch64: terminating"); subprocess.run(["qemu-system-aarch64"])', True),
         ('x.py', 'subprocess.run(["qemu-system-aarch64", "-smp", "2"])', True),
         ('x.py', 'rx = "qemu-system-aarch64: terminatingly"', True),
+        ('x.py', 'subprocess.run(["qemu-system-riscv32", "-M", "virt"])', True),
     )
     for name, text, refused in diagnostic_cases:
         if bool(problems(name, text)) != refused:
