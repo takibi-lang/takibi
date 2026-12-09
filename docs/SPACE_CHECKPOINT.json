@@ -1,12 +1,13 @@
 {
-  "date": "2026-12-06",
+  "date": "2026-12-09",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "3f9cede33524b066e16f1fc0c6066b5304fa5a3eb5716640cd96f5eda6085cba",
-  "workload": "Compare the combined normal QEMU and RPi5 links against measured backing-publication links and compare the four ext2 artifacts with the public baseline.",
+  "decision": "reuse",
+  "source_sha256": "69544b555d47f40b59240f78ad7248d3397742cc78bf74ea57d0315aa94868d3",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto ce1143f8: this branch's review, rebound to the merged sources (upstream's record was 2026-12-06 incremental/measured). Reuse the 2026-12-06 combined normal-link review against f8827dd32: the only production source change adds a host-side Python build check to the _kernelbuild recipe in the root Makefile.",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/SPACE_REVIEW.md",
+    "kernel/tests/common/views/nested_exec.expected"
   ],
-  "assessment": "Both ELF files match d79dc4e1. Relative to f79e87ef5, linked text grows by 1272 bytes on QEMU and 1240 on RPi5. Writable objects, usable RAM boundaries and ext2 artifacts are unchanged. RPi5 BSS start moves by two pages with its end fixed.",
-  "next_trigger": "Compare both normal links if backing or reader ownership, linker placement, sizeof lowering or fixture inputs change."
+  "assessment": "No kernel, compiler or linker source changes; linked images, data, BSS, frames, reservations and fixtures are unchanged, so the previous measurement still answers the question.",
+  "next_trigger": "Recheck scheduler and pathname frames when their observation or reader boundary changes. Remeasure image reservation or fixture payload changes."
 }
