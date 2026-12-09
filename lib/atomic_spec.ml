@@ -76,3 +76,15 @@ let cell_ops = [
 let cell_intrinsic name = List.assoc_opt name cell_ops
 let is_cell_op name = Option.is_some (cell_intrinsic name)
 let cell_type = "AtomicWord"
+
+(* GitHub issue #1548: the targets with a lowering for every row above:
+   AArch64, x86-64 (linux_user), and RV32 with the A extension (amo*.w and
+   lr.w/sc.w). Type_inf rejects a call on any other configured target, and
+   Llvm_gen again at codegen. *)
+let target_supported triple =
+  List.exists (fun prefix -> String.starts_with ~prefix triple)
+    ["aarch64"; "x86_64"; "riscv32"]
+
+let unsupported_message name triple =
+  Printf.sprintf "%s: atomic operations are not implemented for target '%s'"
+    name triple

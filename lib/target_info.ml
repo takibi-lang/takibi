@@ -24,12 +24,18 @@ let dma_cache = ref (Cache_line 32)
 let vector_table = ref Unsupported
 let pointer_bits = ref 32
 let checked_kernel_pan_frame = ref false
+(* GitHub issue #1548: the configured triple, so the type checker can reject
+   an instruction or atomic builtin the target has no lowering for.  None
+   (inference-only tests, before [configure]) keeps the historical
+   target-agnostic acceptance; codegen still rejects there. *)
+let configured : string option ref = ref None
 
 let reset () =
   checked_kernel_pan_frame := false;
   dma_cache := Cache_line 32;
   vector_table := Unsupported;
-  pointer_bits := 32
+  pointer_bits := 32;
+  configured := None
 
 let starts_with s prefix =
   let n = String.length prefix in
@@ -45,6 +51,7 @@ let configure ~pointer_bits:bits triple =
     invalid_arg (Printf.sprintf
       "Target_info.configure: unsupported pointer width %d for %s" bits triple);
   pointer_bits := bits;
+  configured := Some triple;
   dma_cache :=
     if starts_with triple "aarch64" then Cache_line 64
     else if starts_with triple "arm" || starts_with triple "thumb" then
@@ -60,6 +67,7 @@ let configure ~pointer_bits:bits triple =
 let dma_cache_contract () = !dma_cache
 let vector_table_contract () = !vector_table
 let pointer_bit_width () = !pointer_bits
+let configured_triple () = !configured
 
 let dma_cache_line () =
   match !dma_cache with

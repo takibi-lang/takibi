@@ -27,13 +27,34 @@ type role =
   | Irq_mask      (* msr DAIFSet: its mask *)
   | Irq_save      (* mrs DAIF: the saved mask a restore puts back *)
 
+(* GitHub issue #1548: the architectures a row can lower on. A triple
+   outside these, or an architecture the row lists no asm for, rejects the
+   call at type-check time (Type_inf, through Target_info) and again at
+   codegen (Llvm_gen). *)
+type arch = Aarch64 | X86_64 | Riscv32
+
+let arch_description = function
+  | Aarch64 -> "an AArch64"
+  | X86_64 -> "an x86-64"
+  | Riscv32 -> "a RISC-V"
+
+let arch_of_triple triple =
+  let starts prefix =
+    String.length triple >= String.length prefix
+    && String.sub triple 0 (String.length prefix) = prefix in
+  if starts "aarch64" then Some Aarch64
+  else if starts "x86_64" then Some X86_64
+  else if starts "riscv32" then Some Riscv32
+  else None
+
 type t = {
   name : string;
   shape : shape;
-  asm : string;                 (* AArch64 *)
-  (* GitHub issue #1035: the host lowering, for the rows a host-native
-     build of kernel code needs (linux_user/ext2_host). None: AArch64 only. *)
-  asm_x86_64 : string option;
+  (* The asm per architecture; the first entry is the row's home ISA, the
+     one a rejection names. GitHub issue #1035: x86-64 entries exist only
+     for the rows a host-native build of kernel code needs (linux_user/
+     ext2_host). The constraints are the same on every architecture. *)
+  lowerings : (arch * string) list;
   constraints : string;
   role : role;
   (* Raw_authority_policy: the instruction can change what an address
@@ -42,14 +63,25 @@ type t = {
 }
 
 let read name reg =
-  { name; shape = Read; asm = "mrs $0, " ^ reg; asm_x86_64 = None;
+  { name; shape = Read; lowerings = [Aarch64, "mrs $0, " ^ reg];
     constraints = "=r,~{memory}"; role = Plain; raw_site = false }
 let bare name asm =
-  { name; shape = Bare; asm; asm_x86_64 = None; constraints = "~{memory}";
-    role = Plain; raw_site = false }
+  { name; shape = Bare; lowerings = [Aarch64, asm];
+    constraints = "~{memory}"; role = Plain; raw_site = false }
 let write1 name asm =
-  { name; shape = Write1; asm; asm_x86_64 = None;
+  { name; shape = Write1; lowerings = [Aarch64, asm];
     constraints = "r,~{memory}"; role = Plain; raw_site = false }
+let also arch asm spec = { spec with lowerings = spec.lowerings @ [arch, asm] }
+
+(* GitHub issue #1548: RISC-V rows (RV32 with Zicsr and Zifencei), the
+   instructions the port needs first. A CSR is named by the builtin, never
+   by an operand (#226): one row per CSR and direction. *)
+let rv_bare name asm = { (bare name asm) with lowerings = [Riscv32, asm] }
+let csrr csr =
+  { (read ("csrr_" ^ csr) csr) with lowerings = [Riscv32, "csrr $0, " ^ csr] }
+let csrw csr =
+  { (write1 ("csrw_" ^ csr) "") with
+    lowerings = [Riscv32, "csrw " ^ csr ^ ", $0"] }
 
 let all = [
   (* GitHub issue #226/#227: system-register reads. *)
@@ -87,25 +119,47 @@ let all = [
   (* GitHub issue #1035: the data barriers also lower on x86-64, where
      kernel/fs/ext2/mutation_lock.tkb runs host-natively; `mfence` is the
      store-load ordering the lock's Dekker half needs. *)
-  { (bare "dsb_ish" "dsb ish") with asm_x86_64 = Some "mfence" };
-  { (bare "dsb_ishst" "dsb ishst") with asm_x86_64 = Some "mfence" };
+  also X86_64 "mfence" (bare "dsb_ish" "dsb ish");
+  also X86_64 "mfence" (bare "dsb_ishst" "dsb ishst");
   bare "isb" "isb";
   (* GitHub issue #447: NOT interrupt_wait()'s `wfe`. A core that only
      wants its own interrupt has to say so: every timer tick executes SEV. *)
-  bare "wfi" "wfi";
+  (* GitHub issue #1548: RISC-V's wfi is the same instruction with the same
+     caveat: it is not interrupt_wait's retained event (#85). *)
+  also Riscv32 "wfi" (bare "wfi" "wfi");
   (* GitHub issue #226 and #237: the raw SMCCC conduits, x0-x3 in and x0
      out. RPi5's firmware takes SMC; QEMU `virt` reports "hvc". *)
-  { name = "smc4"; shape = Trap4; asm = "smc #0"; asm_x86_64 = None;
+  { name = "smc4"; shape = Trap4; lowerings = [Aarch64, "smc #0"];
     constraints = "={x0},{x0},{x1},{x2},{x3},~{memory}"; role = Plain;
     raw_site = false };
-  { name = "hvc4"; shape = Trap4; asm = "hvc #0"; asm_x86_64 = None;
+  { name = "hvc4"; shape = Trap4; lowerings = [Aarch64, "hvc #0"];
     constraints = "={x0},{x0},{x1},{x2},{x3},~{memory}"; role = Plain;
     raw_site = false };
   (* GitHub issue #228: the Linux/AArch64 syscall trap, x8 = number, x0-x4
      arguments, x0 result (x0 named twice: the ABI reuses it). *)
-  { name = "svc5"; shape = Trap6; asm = "svc #0"; asm_x86_64 = None;
+  { name = "svc5"; shape = Trap6; lowerings = [Aarch64, "svc #0"];
     constraints = "={x0},{x8},{x0},{x1},{x2},{x3},{x4},~{memory}";
     role = Plain; raw_site = false };
+  (* GitHub issue #1548: RISC-V fences. `fence` is the full iorw,iorw
+     barrier; `fence_i` orders instruction fetch after earlier stores
+     (Zifencei); `sfence_vma` with no operand flushes every translation and,
+     like tlbi_vmalle1, names no address and is not a counted raw site. *)
+  rv_bare "fence" "fence";
+  rv_bare "fence_i" "fence.i";
+  rv_bare "sfence_vma" "sfence.vma";
+  (* GitHub issue #1548: the S-mode CSRs trap entry and the MMU need. A
+     satp write changes what every address means: a raw site, like
+     msr_ttbr0_el1. *)
+  csrr "sstatus"; csrw "sstatus";
+  csrr "sie"; csrw "sie";
+  csrr "sip";
+  csrr "stvec"; csrw "stvec";
+  csrr "sscratch"; csrw "sscratch";
+  csrr "sepc"; csrw "sepc";
+  csrr "scause";
+  csrr "stval";
+  csrr "satp";
+  { (csrw "satp") with raw_site = true };
 ]
 
 module StringMap = Map.Make (String)
@@ -143,19 +197,16 @@ let arity_message spec =
 
 (* The asm for a target triple, or the reason the row has none there. *)
 let asm_for_triple spec triple =
-  let starts prefix =
-    String.length triple >= String.length prefix
-    && String.sub triple 0 (String.length prefix) = prefix in
-  if starts "aarch64" then Ok spec.asm
-  else if starts "x86_64" then
-    (match spec.asm_x86_64 with
-     | Some asm -> Ok asm
-     | None -> Error (Printf.sprintf
-         "%s is an AArch64 instruction (%s) with no lowering for target '%s'"
-         spec.name spec.asm triple))
-  else Error (Printf.sprintf
-      "%s is an AArch64 instruction (%s) with no lowering for target '%s'"
-      spec.name spec.asm triple)
+  let lowered = match arch_of_triple triple with
+    | Some arch -> List.assoc_opt arch spec.lowerings
+    | None -> None in
+  match lowered with
+  | Some asm -> Ok asm
+  | None ->
+      let home, home_asm = List.hd spec.lowerings in
+      Error (Printf.sprintf
+        "%s is %s instruction (%s) with no lowering for target '%s'"
+        spec.name (arch_description home) home_asm triple)
 
 let names_with_role role =
   List.filter_map (fun spec ->

@@ -212,6 +212,27 @@ let with_codegen_target triple f =
       ignore (Llvm_gen.setup_target ~triple ~cpu ());
       f ())
 
+(* GitHub issue #1548: compile [src] for RV32IMA with Zicsr/Zifencei, emit
+   an object through LLVM's integrated assembler, and return llvm-objdump's
+   disassembly, so a test sees the encoded instruction, not the asm text. *)
+let riscv32_disassemble src =
+  Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
+    let machine = Llvm_gen.setup_target ~triple:"riscv32-unknown-none-elf"
+        ~features:"+m,+a,+zicsr,+zifencei" () in
+    ignore (gen_codegen src);
+    let obj = Filename.temp_file "takibi-rv32-" ".o" in
+    Fun.protect ~finally:(fun () -> Sys.remove obj) (fun () ->
+      Llvm_target.TargetMachine.emit_to_file !Llvm_gen.the_module
+        Llvm_target.CodeGenFileType.ObjectFile obj machine;
+      let ic = Unix.open_process_args_in "llvm-objdump-19"
+          [| "llvm-objdump-19"; "-d"; "--no-show-raw-insn";
+             "--mattr=+m,+a,+zicsr,+zifencei"; obj |] in
+      let text = In_channel.input_all ic in
+      (match Unix.close_process_in ic with
+       | Unix.WEXITED 0 -> ()
+       | _ -> Alcotest.failf "llvm-objdump-19 failed on %s" obj);
+      text))
+
 (* GitHub issue #315 follow-up: expect codegen to succeed AND to have
    recorded exactly [expected] "unnecessary unsafe" sites
    (Llvm_gen.unnecessary_unsafe_sites -- a statement/expr inside `unsafe`
@@ -21848,7 +21869,7 @@ let codegen_tests = [
           fn g() { f(buf); }" ();
        expect_type_error "cannot be redefined"
          "const DMA_CACHE_LINE: usize = 32; fn f() {}" ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case
     "DMA RX length requires a proven cache-line multiple" `Quick
@@ -21895,7 +21916,7 @@ let codegen_tests = [
          "fn any_usize_is_multiple_of_one(n: usize) -> multiple(1) usize {
             return n;
           }" ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case
     "DMA RX fixed array range cannot exceed its allocation" `Quick
@@ -21939,7 +21960,7 @@ let codegen_tests = [
           fn receive(status: *align(64) u8) {
             dma_prepare_rx(status, 128);
           }" ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "dma_finish_rx rejects an unproven pointer, dma_prepare_tx accepts it" `Quick
     (fun () ->
@@ -21972,7 +21993,7 @@ let codegen_tests = [
        expect_type_error "missing slot 2"
          "fn h() { while (true) { interrupt_wait(); } }
           vector_table { 0 => h; 1 => h; }" ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "vector_table rejects a slot listed twice" `Quick
     (fun () ->
@@ -21983,7 +22004,7 @@ let codegen_tests = [
             0=>h;1=>h;2=>h;3=>h;4=>h;5=>h;6=>h;7=>h;
             8=>h;9=>h;10=>h;11=>h;12=>h;13=>h;14=>h;14=>h;
           }" ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "vector_table rejects a slot number out of range" `Quick
     (fun () ->
@@ -21994,7 +22015,7 @@ let codegen_tests = [
             0=>h;1=>h;2=>h;3=>h;4=>h;5=>h;6=>h;7=>h;
             8=>h;9=>h;10=>h;11=>h;12=>h;13=>h;14=>h;16=>h;
           }" ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "vector_table rejects an undefined target name" `Quick
     (fun () ->
@@ -22004,7 +22025,7 @@ let codegen_tests = [
             0=>ghost;1=>ghost;2=>ghost;3=>ghost;4=>ghost;5=>ghost;6=>ghost;7=>ghost;
             8=>ghost;9=>ghost;10=>ghost;11=>ghost;12=>ghost;13=>ghost;14=>ghost;15=>ghost;
           }" ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "vector_table rejects a second declaration in the same program" `Quick
     (fun () ->
@@ -22019,7 +22040,7 @@ let codegen_tests = [
             0=>h;1=>h;2=>h;3=>h;4=>h;5=>h;6=>h;7=>h;
             8=>h;9=>h;10=>h;11=>h;12=>h;13=>h;14=>h;15=>h;
           }" ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "vector_table is unavailable on a target with no exception vector table contract" `Quick
     (fun () ->
@@ -22027,7 +22048,7 @@ let codegen_tests = [
        expect_type_error "no exception vector table contract"
          "fn h() { while (true) { interrupt_wait(); } }
           vector_table { 0 => h; }" ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "vector_table accepts an exhaustive, unique AArch64 declaration mixing fn and extern symbol targets" `Quick
     (fun () ->
@@ -22041,7 +22062,7 @@ let codegen_tests = [
             8=>asm_handler;9=>asm_handler;10=>tkb_handler;11=>tkb_handler;
             12=>tkb_handler;13=>tkb_handler;14=>tkb_handler;15=>tkb_handler;
           }" ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   (* GitHub issue #227 item 1 (prototype slice): `exception_entry name {
      frame: ...; dispatch: ...; before: ...; }` generates a save/[before]/
@@ -22067,7 +22088,7 @@ let codegen_tests = [
          (contains_substring asm "msr\ttpidr_el0, x9");
        Alcotest.(check bool) "frame remains stack aligned" true
          (contains_substring asm "sub\tsp, sp, #816");
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   (* GitHub issue #377: the three stack_guard keys add a single-bit SP test
      at the top of the entry. They describe one mechanism -- test a bit,
@@ -22105,7 +22126,7 @@ let codegen_tests = [
          (contains_substring asm "msr\tDAIFSet, #0xf");
        Alcotest.(check bool) "calls the named handler" true
          (contains_substring asm "bl\tmy_overflow");
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry tail guards a terminal assembly body without saving twice" `Quick
     (fun () ->
@@ -22132,7 +22153,7 @@ let codegen_tests = [
             "sub\tx0, sp, x0\n\tsub\tsp, sp, x0\n\tb\tsync_body");
        Alcotest.(check bool) "no generated register save" false
          (contains_substring asm "str\tx0, [sp,");
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry tail rejects a missing guard" `Quick
     (fun () ->
@@ -22144,7 +22165,7 @@ let codegen_tests = [
              frame: ExcFrame;
              tail: sync_body;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   (* GitHub issue #540: the code generated for an exception entry calls every
      hook it names, not only `dispatch` and `before`. The unused-function
@@ -22154,7 +22175,7 @@ let codegen_tests = [
     (fun () ->
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        let errors = Fun.protect
-           ~finally:(fun () -> Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi")
+           ~finally:(fun () -> Target_info.reset ())
            (fun () -> unused_errors ~external_entries:[]
               (exc_frame_src ^
                "const STACK_SHIFT: usize = 14;
@@ -22227,7 +22248,7 @@ let codegen_tests = [
             "mov\tsp, x1\n\tstr\txzr, [x1]\n.Lel1_current_irq_entry_nested:"
           && not (contains_substring asm
             ".Lel1_current_irq_entry_nested:\n\tstr\txzr"));
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry rejects dispatch_stack without a stack guard" `Quick
     (fun () ->
@@ -22241,7 +22262,7 @@ let codegen_tests = [
              dispatch: my_dispatch;
              dispatch_stack: my_irq_stack_top;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry without dispatch_stack keeps the interrupted stack" `Quick
     (fun () ->
@@ -22258,7 +22279,7 @@ let codegen_tests = [
          (contains_substring asm "mov\tx0, sp\n\tbl\tmy_dispatch");
        Alcotest.(check bool) "no stack switch" false
          (contains_substring asm "mov\tx19, sp");
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry after_switch runs masked on the selected frame" `Quick
     (fun () ->
@@ -22276,7 +22297,7 @@ let codegen_tests = [
        Alcotest.(check bool) "switch, mask, then hook" true
          (contains_substring asm
             "bl\tmy_dispatch\n\tmsr\tDAIFSet, #0x2\n\tmov\tsp, x0\n\tmov\tx0, sp\n\tbl\tmy_after");
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry rejects a dispatch_stack that is not an extern symbol" `Quick
     (fun () ->
@@ -22295,7 +22316,7 @@ let codegen_tests = [
              stack_guard_stack: guard_stack_top;
              stack_guard_handler: my_overflow;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry without stack_guard keys emits no test" `Quick
     (fun () ->
@@ -22309,7 +22330,7 @@ let codegen_tests = [
            }"));
        let asm = Buffer.contents Llvm_gen.raw_asm_buf in
        Alcotest.(check bool) "no bit test" false (contains_substring asm "tbz\tx0,");
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry rejects a partial stack_guard configuration" `Quick
     (fun () ->
@@ -22323,7 +22344,7 @@ let codegen_tests = [
              dispatch: my_dispatch;
              stack_guard_shift: STACK_SHIFT;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry rejects a stack_guard_shift that is not a constant" `Quick
     (fun () ->
@@ -22341,7 +22362,7 @@ let codegen_tests = [
              stack_guard_stack: guard_stack_top;
              stack_guard_handler: my_overflow;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry rejects a stack_guard_handler with the wrong signature" `Quick
     (fun () ->
@@ -22359,7 +22380,7 @@ let codegen_tests = [
              stack_guard_stack: guard_stack_top;
              stack_guard_handler: bad_overflow;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry rejects a stack_guard_stack that is not an extern symbol" `Quick
     (fun () ->
@@ -22376,7 +22397,7 @@ let codegen_tests = [
              stack_guard_stack: my_dispatch;
              stack_guard_handler: my_overflow;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry rejects a dispatch target with the wrong signature" `Quick
     (fun () ->
@@ -22388,7 +22409,7 @@ let codegen_tests = [
              frame: ExcFrame;
              dispatch: bad_dispatch;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry rejects a before target with the wrong signature" `Quick
     (fun () ->
@@ -22402,7 +22423,7 @@ let codegen_tests = [
              before: bad_before;
              dispatch: my_dispatch;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry rejects a frame struct missing a register field" `Quick
     (fun () ->
@@ -22414,7 +22435,7 @@ let codegen_tests = [
             frame: IncompleteFrame;
             dispatch: my_dispatch;
           }" ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_entry rejects a frame struct with a non-register-name field" `Quick
     (fun () ->
@@ -22427,7 +22448,7 @@ let codegen_tests = [
              frame: BadFrame;
              dispatch: my_dispatch;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   (* GitHub issue #227 item 1 follow-up: `exception_restore name { frame:
      ...; }` generates just the restore-frame/eret half, for a standalone
@@ -22443,7 +22464,7 @@ let codegen_tests = [
           "exception_restore el0_context_resume {
              frame: ExcFrame;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_restore emits a restore of the thread pointer" `Quick
     (fun () ->
@@ -22456,7 +22477,7 @@ let codegen_tests = [
        let asm = Buffer.contents Llvm_gen.raw_asm_buf in
        Alcotest.(check bool) "thread pointer restored" true
          (contains_substring asm "msr\ttpidr_el0, x9");
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_restore after_switch runs after masking and SP switch" `Quick
     (fun () ->
@@ -22472,7 +22493,7 @@ let codegen_tests = [
        Alcotest.(check bool) "mask, switch, then hook" true
          (contains_substring asm
             "msr\tDAIFSet, #0x2\n\tmov\tsp, x0\n\tmov\tx0, sp\n\tbl\tmy_after");
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_restore rejects a missing after_switch function" `Quick
     (fun () ->
@@ -22483,7 +22504,7 @@ let codegen_tests = [
              frame: ExcFrame;
              after_switch: missing_hook;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_restore rejects a wrong after_switch signature" `Quick
     (fun () ->
@@ -22495,7 +22516,7 @@ let codegen_tests = [
              frame: ExcFrame;
              after_switch: bad_after;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   (* 2026-08-13 post-mortem on issue #286: exception_frame_offsets (this
      function's own generator, lib/llvm_gen.ml) computes each field's byte
@@ -22555,7 +22576,7 @@ let codegen_tests = [
        Alcotest.(check bool)
          "q0 is NOT restored at the wrongly-realigned offset 288 (0x120)" false
          (contains_substring asm "ldr\tq0, [sp, #288]");
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_restore rejects an unknown key" `Quick
     (fun () ->
@@ -22566,14 +22587,14 @@ let codegen_tests = [
              frame: ExcFrame;
              dispatch: ExcFrame;
            }") ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_restore rejects a missing frame key" `Quick
     (fun () ->
        Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
        expect_type_error "missing required key 'frame'"
          "exception_restore el0_context_resume { }" ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   Alcotest.test_case "exception_restore rejects a frame missing a register field, same as exception_entry" `Quick
     (fun () ->
@@ -22583,7 +22604,7 @@ let codegen_tests = [
           exception_restore el0_context_resume {
             frame: IncompleteFrame;
           }" ();
-       Target_info.configure ~pointer_bits:32 "thumbv7em-none-eabi");
+       Target_info.reset ());
 
   (* GitHub issue #230: `embed_file("path")` reads a real file at compile
      time and becomes a `[u8; N]` array constant, N the file's real byte
@@ -24051,7 +24072,8 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          Alcotest.(check bool) "x86-64 atomics are not single-thread scoped"
            false (contains_substring ir "syncscope(\"singlethread\")"));
        with_codegen_target "thumbv7em-none-eabi" (fun () ->
-         expect_codegen_error "atomic operations are not implemented"
+         (* GitHub issue #1548: at type-check time, no longer at codegen. *)
+         expect_type_error "atomic operations are not implemented"
            "fn issue17_wrong_target(addr: usize) -> usize !{unsafe} {
               return unsafe { atomic_load_acquire(addr) };
             }" ()));
@@ -28302,10 +28324,140 @@ fn check() {
   Alcotest.test_case "issue #1005: AMD64 rejects an AArch64-only row with the table's text" `Quick
     (fun () ->
        with_codegen_target "x86_64-pc-linux-gnu" (fun () ->
-         expect_codegen_error
+         (* GitHub issue #1548: at type-check time, no longer at codegen. *)
+         expect_type_error
            "mrs_cntpct_el0 is an AArch64 instruction (mrs $0, cntpct_el0) with no lowering for target"
            "fn x86_counter() -> usize { return mrs_cntpct_el0(); }" ();
          expect_codegen_ok "fn x86_barrier() { dsb_ish(); dsb_ishst(); }" ()));
+
+  (* GitHub issue #1548: every RISC-V row, compiled for riscv32, assembled
+     by LLVM's integrated assembler and disassembled by llvm-objdump. The
+     expected text is written here, not derived from the row, so a wrong
+     row (a typo'd CSR, a missing operand) fails. *)
+  Alcotest.test_case "issue #1548: each RISC-V row disassembles to its instruction on riscv32" `Quick
+    (fun () ->
+       let expected = [
+         "fence", "fence";
+         "fence_i", "fence.i";
+         "sfence_vma", "sfence.vma";
+         "wfi", "wfi";
+         "csrr_sstatus", "csrr\ta0, sstatus";
+         "csrw_sstatus", "csrw\tsstatus, a0";
+         "csrr_sie", "csrr\ta0, sie";
+         "csrw_sie", "csrw\tsie, a0";
+         "csrr_sip", "csrr\ta0, sip";
+         "csrr_stvec", "csrr\ta0, stvec";
+         "csrw_stvec", "csrw\tstvec, a0";
+         "csrr_sscratch", "csrr\ta0, sscratch";
+         "csrw_sscratch", "csrw\tsscratch, a0";
+         "csrr_sepc", "csrr\ta0, sepc";
+         "csrw_sepc", "csrw\tsepc, a0";
+         "csrr_scause", "csrr\ta0, scause";
+         "csrr_stval", "csrr\ta0, stval";
+         "csrr_satp", "csrr\ta0, satp";
+         "csrw_satp", "csrw\tsatp, a0";
+       ] in
+       let rv_rows = List.filter (fun (spec : Takibi.Instr_spec.t) ->
+         List.mem_assoc Takibi.Instr_spec.Riscv32 spec.lowerings)
+         Takibi.Instr_spec.all in
+       Alcotest.(check (list string)) "every RISC-V row has an expectation"
+         (List.sort compare (List.map (fun (spec : Takibi.Instr_spec.t) ->
+            spec.name) rv_rows))
+         (List.sort compare (List.map fst expected));
+       List.iter (fun (name, insn) ->
+         let spec = Option.get (Takibi.Instr_spec.find name) in
+         (* One function per row, so each body holds exactly its own
+            instruction: a0 carries the argument or the result. *)
+         let src = match spec.shape with
+           | Takibi.Instr_spec.Read ->
+               Printf.sprintf "fn rv_row() -> usize { return %s(); }" name
+           | Takibi.Instr_spec.Write1 ->
+               Printf.sprintf "fn rv_row(v: usize) { %s(v); }" name
+           | _ -> Printf.sprintf "fn rv_row() { %s(); }" name in
+         let dis = riscv32_disassemble src in
+         if not (contains_substring dis ("\t" ^ insn ^ "\n")) then
+           Alcotest.failf "%s: expected %S in:\n%s" name insn dis) expected);
+
+  Alcotest.test_case "issue #1548: the raw atomics disassemble to RV32A on riscv32" `Quick
+    (fun () ->
+       let dis = riscv32_disassemble
+         "fn rv_load(a: usize) -> usize !{unsafe} {
+            return unsafe { atomic_load_acquire(a) };
+          }
+          fn rv_store(a: usize, v: usize) !{unsafe} {
+            unsafe { atomic_store_release(a, v); }
+          }
+          fn rv_swap(a: usize, v: usize) -> usize !{unsafe} {
+            return unsafe { atomic_swap_acquire(a, v) };
+          }
+          fn rv_add(a: usize, v: usize) -> usize !{unsafe} {
+            return unsafe { atomic_fetch_add_relaxed(a, v) };
+          }
+          fn rv_cas(a: usize, e: usize, d: usize) -> bool !{unsafe} {
+            return unsafe { atomic_compare_exchange_acquire(a, e, d) };
+          }
+          fn rv_cas_ar(a: usize, e: usize, d: usize) -> bool !{unsafe} {
+            return unsafe { atomic_compare_exchange_acq_rel(a, e, d) };
+          }" in
+       List.iter (fun insn ->
+         if not (contains_substring dis ("\t" ^ insn)) then
+           Alcotest.failf "expected %S in:\n%s" insn dis)
+         ["lw\ta0, 0x0(a0)\n"; "fence\tr, rw\n"; "fence\trw, w\n";
+          "sw\ta1, 0x0(a0)\n"; "amoswap.w.aq\t"; "amoadd.w\t";
+          "lr.w.aq\t"; "sc.w\t"; "sc.w.rl\t"]);
+
+  Alcotest.test_case "issue #1548: a builtin with no RV32 form is rejected on riscv32 at type-check time" `Quick
+    (fun () ->
+       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+         (* A 64-bit counter read: AArch64 has one instruction for it,
+            RV32 needs a rdtimeh/rdtime retry loop, so it has no row. *)
+         expect_type_error
+           "mrs_cntpct_el0 is an AArch64 instruction (mrs $0, cntpct_el0) with no lowering for target 'riscv32-unknown-none-elf'"
+           "fn rv_counter() -> usize { return mrs_cntpct_el0(); }" ();
+         expect_type_error "dsb_ish is an AArch64 instruction"
+           "fn rv_dsb() { dsb_ish(); }" ();
+         expect_type_error "svc5 is an AArch64 instruction"
+           "fn rv_svc() -> usize { return svc5(1, 2, 3, 4, 5, 6); }" ());
+       (* ARM64 and AMD64 do not gain the RISC-V rows. *)
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         expect_type_error
+           "csrr_satp is a RISC-V instruction (csrr $0, satp) with no lowering for target 'aarch64-none-elf'"
+           "fn arm_satp() -> usize { return csrr_satp(); }" ();
+         expect_type_error "fence is a RISC-V instruction"
+           "fn arm_fence() { fence(); }" ());
+       with_codegen_target "x86_64-pc-linux-gnu" (fun () ->
+         expect_type_error "sfence_vma is a RISC-V instruction"
+           "fn x86_sfence() { sfence_vma(); }" ());
+       (* riscv64 is not RV32: its usize is 64 bits and no row is checked
+          there yet, so it keeps rejecting even the shared wfi row. *)
+       with_codegen_target "riscv64-unknown-none-elf" (fun () ->
+         expect_type_error "wfi is an AArch64 instruction"
+           "fn rv64_wfi() { wfi(); }" ();
+         expect_type_error "atomic operations are not implemented for target 'riscv64"
+           "fn rv64_atomic(a: usize) -> usize !{unsafe} {
+              return unsafe { atomic_load_acquire(a) };
+            }" ());
+       (* Without a configured target (inference-only) the table is not
+          consulted: the historical acceptance. *)
+       Takibi.Target_info.reset ();
+       ignore (infer "fn any_fence() { fence(); wfi(); }"));
+
+  Alcotest.test_case "issue #1548: RV32 atomics without the A extension are refused at codegen" `Quick
+    (fun () ->
+       Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
+         ignore (Llvm_gen.setup_target ~triple:"riscv32-unknown-none-elf"
+                   ~features:"+m" ());
+         expect_codegen_error "needs the A extension"
+           "fn rv_noa(a: usize, v: usize) -> usize !{unsafe} {
+              return unsafe { atomic_swap_acquire(a, v) };
+            }" ()));
+
+  Alcotest.test_case "issue #1548: the RISC-V row names are reserved builtins" `Quick
+    (fun () ->
+       List.iter (fun name ->
+         expect_type_error "compiler builtin"
+           (Printf.sprintf "fn %s() {}" name) ())
+         ["fence"; "fence_i"; "sfence_vma"; "csrr_satp"; "csrw_satp"]);
 
   (* GitHub issue #762: every function an !{mmu_off} root reaches is
      compiled +strict-align, so LLVM forms no unaligned (merged vector)

@@ -5863,6 +5863,15 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
       let spec = Option.get (Instr_spec.find fname) in
       if List.length args <> Instr_spec.arity spec.shape then
         raise (TypeError (e.loc, Instr_spec.arity_message spec));
+      (* GitHub issue #1548: a row with no lowering for the configured
+         target is rejected here, with the row's own text, rather than at
+         codegen or in the assembler. *)
+      (match Target_info.configured_triple () with
+       | Some triple ->
+           (match Instr_spec.asm_for_triple spec triple with
+            | Ok _ -> ()
+            | Error message -> raise (TypeError (e.loc, message)))
+       | None -> ());
       List.iter (fun arg ->
         let t = infer_expr senv eenv tyenv fenv arg in
         unify_at arg.loc t TUsize) args;
@@ -5928,6 +5937,12 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
           fname))
       else
         note_type_checker_unsafe_use ();
+      (* GitHub issue #1548: the same target gate as the instruction rows. *)
+      (match Target_info.configured_triple () with
+       | Some triple when not (Atomic_spec.target_supported triple) ->
+           raise (TypeError (e.loc,
+             Atomic_spec.unsupported_message fname triple))
+       | _ -> ());
       let spec = Option.get (Atomic_spec.find fname) in
       (match spec.operation, args with
        | Atomic_spec.Load, [addr] -> check_addr addr; TUsize

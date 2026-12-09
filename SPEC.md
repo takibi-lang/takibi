@@ -4383,13 +4383,27 @@ the register chosen by LLVM's allocator rather than by the caller:
 `tlbi_vmalle1`, `tlbi_vmalle1is`, `tlbi_vae1is`,
 `tlbi_aside1is`;
 `dsb_ish`, `dsb_ishst`, `isb`, `wfi`; and the call gates `smc4`, `hvc4`,
-`svc5`. These are AArch64-only, but nothing rejects them during type
-checking -- the type checker does not know the target triple. On another
-target they reach the assembler and fail there with a raw mnemonic error
-(`invalid instruction mnemonic 'tlbi'`), which names the instruction
-rather than the rule. The atomics below are the one group that reports
-this properly, because their lowering had to branch on the triple anyway
--- and they support x86-64 rather than merely rejecting it.
+`svc5`. These are AArch64 instructions; `dsb_ish` and `dsb_ishst` also
+lower on x86-64 (`mfence`, for host-native kernel code) and `wfi` also on
+RV32.
+
+**RISC-V (RV32) instruction builtins**, the same shape: `fence` (the full
+`fence iorw, iorw`), `fence_i` (Zifencei), `sfence_vma` (no operand: every
+translation); and one CSR read `csrr_<csr>() -> usize` or write
+`csrw_<csr>(v: usize)` per CSR, never a CSR chosen by an operand:
+`csrr_sstatus`, `csrw_sstatus`, `csrr_sie`, `csrw_sie`, `csrr_sip`,
+`csrr_stvec`, `csrw_stvec`, `csrr_sscratch`, `csrw_sscratch`, `csrr_sepc`,
+`csrw_sepc`, `csrr_scause`, `csrr_stval`, `csrr_satp`, `csrw_satp`.
+`csrw_satp` is a counted raw site like `msr_ttbr0_el1`. A RISC-V `wfi` is
+not `interrupt_wait()` either (#85).
+
+Each instruction builtin lowers only on the targets its row in
+`lib/instr_spec.ml` lists (AArch64, x86-64, or `riscv32*`). Once a target
+is configured, a call to a builtin with no lowering there is a type error
+naming the row, for example `mrs_cntpct_el0 is an AArch64 instruction (mrs
+$0, cntpct_el0) with no lowering for target 'riscv32-unknown-none-elf'`;
+`riscv64` has no rows yet and rejects them all. The atomics below follow
+the same rule for their own target set.
 
 `mrs_daif` is what makes an interrupt-masking lock able to RESTORE the
 mask rather than unconditionally enable it: `msr_daifset_irq` /
@@ -4562,6 +4576,15 @@ store already a release, so there the inline asm exists only to carry the
 memory clobber that stops the compiler reordering across it. The
 read-modify-write pair needs no target branch at all and becomes `xchgq`
 and `lock xaddq`. It is not a target this kernel runs on.
+
+**RV32 with the A extension** (`riscv32*` with `+a` in `--features`) is
+the third target. The load is `lw` then `fence r, rw` and the store
+`fence rw, w` then `sw` (the standard acquire/release mapping); the
+read-modify-write operations become `amoswap.w.aq` and `amoadd.w`, and the
+compare operations an `lr.w.aq`/`sc.w` (`sc.w.rl` for acq_rel) retry loop.
+Without `+a` LLVM would call `__atomic_*` helpers, so codegen refuses
+instead. Any other configured target (Cortex-M, `riscv64`) rejects the
+atomics at type-check time.
 
 LLVM 19's OCaml bindings omit `build_cmpxchg`, although the installed LLVM C
 API provides `LLVMBuildAtomicCmpXchg`. A narrow project-local C stub exposes

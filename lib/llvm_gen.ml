@@ -4926,9 +4926,19 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       let triple = target_triple !the_module in
       let is_aarch64 = starts_with triple "aarch64" in
       let is_x86_64 = starts_with triple "x86_64" in
-      if not (is_aarch64 || is_x86_64) then
+      (* GitHub issue #1548: RV32 with the A extension. The RMW pair and
+         compare-exchange go through the same LLVM atomics (amoswap.w,
+         amoadd.w, lr.w/sc.w); without +a LLVM would call __atomic_*
+         helpers this kernel does not have, so that is refused here. *)
+      let is_riscv32 = starts_with triple "riscv32" in
+      if not (Atomic_spec.target_supported triple) then
+        raise (Error (Atomic_spec.unsupported_message name triple));
+      if is_riscv32
+         && not (List.mem "+a" (String.split_on_char ',' !configured_features))
+      then
         raise (Error (Printf.sprintf
-          "atomic operations are not implemented for target '%s'" triple));
+          "%s on target '%s' needs the A extension (+a in --features)"
+          name triple));
       let ity = usize_lltype () in
       let spec = Option.get (Atomic_spec.find name) in
       (match spec.operation, spec.ordering, args with
@@ -4940,7 +4950,12 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
               only that nothing be moved across it -- which is what the
               memory clobber says. AArch64 is not TSO and needs the
               instruction to carry the ordering itself. *)
-           let asm = if is_aarch64 then "ldar $0, [$1]" else "movq ($1), $0" in
+           (* RISC-V: the standard acquire mapping, a load then a fence
+              that keeps later accesses after it. *)
+           let asm =
+             if is_aarch64 then "ldar $0, [$1]"
+             else if is_riscv32 then "lw $0, 0($1)\n\tfence r, rw"
+             else (assert is_x86_64; "movq ($1), $0") in
            let inline = const_inline_asm fty asm "=r,r,~{memory}" true false in
            let v = build_call fty inline [| a |] "atomic.load" builder in
            (TypeUsize, v)
@@ -4950,7 +4965,10 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            let fty = function_type (void_type context) [| ity; ity |] in
            (* Same reasoning as the load, mirrored: on x86-64 an ordinary
               store is already a release. *)
-           let asm = if is_aarch64 then "stlr $1, [$0]" else "movq $1, ($0)" in
+           let asm =
+             if is_aarch64 then "stlr $1, [$0]"
+             else if is_riscv32 then "fence rw, w\n\tsw $1, 0($0)"
+             else (assert is_x86_64; "movq $1, ($0)") in
            let inline = const_inline_asm fty asm "r,r,~{memory}" true false in
            ignore (build_call fty inline [| a; v |] "" builder);
            (TypeVoid, const_null (i1_type context))
@@ -5113,7 +5131,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       let asm, constraints, arguments =
         if String.starts_with ~prefix:"aarch64" triple then
           let spec = Instr_spec.syscall_trap in
-          spec.asm, spec.constraints,
+          List.assoc Instr_spec.Aarch64 spec.lowerings, spec.constraints,
           [| const_int ity (if reading then 65 else 66); fd; ptr; count; const_int ity 0; const_int ity 0 |]
         else if String.starts_with ~prefix:"x86_64" triple && Text_search.contains triple "linux" then
           "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}",

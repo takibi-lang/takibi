@@ -92,7 +92,7 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | --- |
 | `protocol` |
 
-## Compiler builtins (90)
+## Compiler builtins (108)
 
 | Builtin | Kind |
 | --- | --- |
@@ -165,6 +165,24 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | `smc4` | instruction |
 | `hvc4` | instruction |
 | `svc5` | instruction |
+| `fence` | instruction |
+| `fence_i` | instruction |
+| `sfence_vma` | instruction |
+| `csrr_sstatus` | instruction |
+| `csrw_sstatus` | instruction |
+| `csrr_sie` | instruction |
+| `csrw_sie` | instruction |
+| `csrr_sip` | instruction |
+| `csrr_stvec` | instruction |
+| `csrw_stvec` | instruction |
+| `csrr_sscratch` | instruction |
+| `csrw_sscratch` | instruction |
+| `csrr_sepc` | instruction |
+| `csrw_sepc` | instruction |
+| `csrr_scause` | instruction |
+| `csrr_stval` | instruction |
+| `csrr_satp` | instruction |
+| `csrw_satp` | instruction |
 | `atomic_load_acquire` | atomic (atomic_spec.ml) |
 | `atomic_store_release` | atomic (atomic_spec.ml) |
 | `atomic_swap_acquire` | atomic (atomic_spec.ml) |
