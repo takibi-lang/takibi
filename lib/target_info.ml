@@ -35,10 +35,16 @@ let starts_with s prefix =
   let n = String.length prefix in
   String.length s >= n && String.sub s 0 n = prefix
 
-let configure triple =
-  pointer_bits :=
-    if starts_with triple "aarch64" || starts_with triple "x86_64"
-    then 64 else 32;
+(* GitHub issue #1547: [pointer_bits] is the target data layout's pointer
+   width (Llvm_gen.setup_target reads it from the configured TargetMachine),
+   so usize/isize and their range obligations match the backend on every
+   triple; a prefix list typed riscv64's usize as 32 bits.  Callers without
+   an LLVM target (inference-only tests) state the width explicitly. *)
+let configure ~pointer_bits:bits triple =
+  if bits <> 32 && bits <> 64 then
+    invalid_arg (Printf.sprintf
+      "Target_info.configure: unsupported pointer width %d for %s" bits triple);
+  pointer_bits := bits;
   dma_cache :=
     if starts_with triple "aarch64" then Cache_line 64
     else if starts_with triple "arm" || starts_with triple "thumb" then

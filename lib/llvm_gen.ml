@@ -1113,13 +1113,15 @@ let setup_target ?(triple = "") ?(cpu = "") ?(features = "") () =
   let _ = Llvm_all_backends.initialize () in
   configured_features := features;
   let triple = if triple = "" then Llvm_target.Target.default_triple () else triple in
-  Target_info.configure triple;
   set_target_triple triple !the_module;
   let target  = Llvm_target.Target.by_triple triple in
   let machine = Llvm_target.TargetMachine.create ~triple ~cpu ~features target in
   (* The maintained AArch64 kernel build checks the final static frame sizes. *)
   if triple = "aarch64-none-elf" then Llvm_ext.enable_stack_size_section machine;
   let layout  = Llvm_target.TargetMachine.data_layout machine in
+  (* GitHub issue #1547: the checker's usize width is the data layout's. *)
+  Target_info.configure
+    ~pointer_bits:(8 * Llvm_target.DataLayout.pointer_size layout) triple;
   let layout_str = Llvm_target.DataLayout.as_string layout in
   set_data_layout layout_str !the_module;
   target_data := Some layout;
