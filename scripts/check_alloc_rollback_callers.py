@@ -13,13 +13,15 @@ from pathlib import Path
 
 from alloc_rollback_callers import EXPECTED_CALLERS, caller_mismatch
 from pass_line import report_pass
+from source_scan import code_only, function_header
 
 
 def function_bodies(sources):
     bodies = {}
     for text in sources:
+        text = code_only(text)
         starts = [(m.start(), m.group(1)) for m in
-                  re.finditer(r"^(?:private )?fn ([a-z_0-9]+)\(", text, re.M)]
+                  function_header(suffix=r"\(").finditer(text)]
         for index, (start, name) in enumerate(starts):
             end = starts[index + 1][0] if index + 1 < len(starts) else len(text)
             bodies[name] = text[start:end]
