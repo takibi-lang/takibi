@@ -7504,7 +7504,7 @@ fn kernel_signal_return_deliver_selected(frame: borrow FrameRef[process, Excepti
     let mut words: CloseContinuationStorage align(16);
     zero_fill(words.words as [usize; 24..]);
     let reserved = kernel_process_selected_close_slot_reserve(admitted, current, frame, &words);
-    let mut end: ProcessEnd = process_end_exited(0);
+    let mut end: ProcessEnd = process_end_signaled(LINUX_SIGSEGV); // set on every path below
     // Missing below: no fatal signal was pending at this take. A forced
     // SIGSEGV (a caught signal whose frame cannot be written), or a fatal
     // signal that arrived since, can still answer Terminate; its signal is
