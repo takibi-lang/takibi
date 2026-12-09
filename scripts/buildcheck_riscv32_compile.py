@@ -15,6 +15,8 @@ import subprocess
 import sys
 import tempfile
 
+from pass_line import report_pass
+
 TRIPLE = "riscv32-unknown-none-elf"
 EM_RISCV = 243
 
@@ -65,8 +67,9 @@ def main(argv):
         print("FAIL riscv32-compile: " + line, file=sys.stderr)
     if failures:
         return 1
-    print("PASS riscv32-compile: %d kernel source(s) compile for %s to ELF32 "
-          "RISC-V objects" % (len(SOURCES), TRIPLE))
+    report_pass("riscv32-compile",
+                "%d kernel source(s) compile for %s to ELF32 RISC-V objects"
+                % (len(SOURCES), TRIPLE), sources=len(SOURCES))
     return 0
 
 
