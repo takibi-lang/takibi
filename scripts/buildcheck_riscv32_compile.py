@@ -9,7 +9,8 @@ standalone <takibi>
 kernel-ptr32 <inventory.tsv> -- <takibi command ...>
     The kernel image roots import kernel/arch/arm64 and do not compile for
     riscv32 yet, so the maintained aarch64 kernel compile is type-checked
-    with --internal-check-pointer-bits 32 (decision D5, #1550). Its
+    with --internal-check-pointer-bits 32 (decision D5, #1550) and
+    --internal-no-object (#1583: every check runs, no object is emitted). Its
     diagnostics must equal the pinned inventory, compared as (file, message)
     pairs so unrelated line shifts do not churn it. A new diagnostic fails
     (a 64-bit assumption was added); an inventory row the compiler no longer
@@ -196,7 +197,7 @@ def kernel_ptr32(inventory, cmd, shared_path=None, placeholder=None):
         cwd = placeholder_tree(tmp, placeholder) if placeholder else None
         proc = subprocess.run(
             cmd + ["--internal-check-pointer-bits", "32",
-                   "-o", os.path.join(tmp, "main.o")],
+                   "--internal-no-object"],
             capture_output=True, text=True, cwd=cwd)
     output = proc.stdout + "\n" + proc.stderr
     seen = parse_diagnostics(output)

@@ -52,7 +52,7 @@
 | --- | --- | --- |
 | `--generate` | `effects\|words\|cli\|tla <dir>\|protocol-source <dir>` | print EFFECTS.md, WORDS.md or CLI.md, or write each protocol's TLA+ model or generated source into <dir>, and exit |
 
-## Compiler development (7)
+## Compiler development (8)
 
 | Flag | Argument | Meaning |
 | --- | --- | --- |
@@ -62,6 +62,7 @@
 | `--internal-range-obligation-fault-control` | - | plant known-unsound range rules (z3 check's failing control) |
 | `--internal-kernel-pan-frame` | - | use the PAN leaf frame, requiring the maintained linked-body validation |
 | `--internal-check-pointer-bits` | `<bits>` | type-check usize/isize at this width instead of the target's (riscv32 lane; object not for linking) |
+| `--internal-no-object` | - | run every check and generate the module, but write no object or IR (ptr32 lane) |
 | `--internal-allow-unused` | - | accept a function nothing reachable uses (rejected by default) |
 
 ## Fact files (16)

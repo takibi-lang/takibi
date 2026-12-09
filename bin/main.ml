@@ -87,6 +87,7 @@ let () =
   let target_triple = ref "" in
   let kernel_pan_frame = ref false in
   let check_pointer_bits : int option ref = ref None in
+  let no_object = ref false in
   let target_cpu = ref "" in
   let target_features = ref "" in
   let debug_info = ref false in
@@ -229,6 +230,11 @@ let () =
              Printf.eprintf "Error: --internal-check-pointer-bits requires 32 or 64\n";
              exit 1))
       "type-check usize/isize at this width instead of the target's (riscv32 lane; object not for linking)";
+    (* GitHub issue #1583: the riscv32 lane's ptr32 compiles want only the
+       diagnostics. Every check, including code generation's own, still
+       runs; only LLVM's object emission (most of the time) is skipped. *)
+    flag "--internal-no-object" Development (on no_object)
+      "run every check and generate the module, but write no object or IR (ptr32 lane)";
     flag "--internal-allow-unused" Development (off reject_unused_functions)
       "accept a function nothing reachable uses (rejected by default)";
   ] in
@@ -815,7 +821,8 @@ let () =
       exit 1
     end;
 
-    if !output_file <> "" then
+    if !no_object then ()
+    else if !output_file <> "" then
       Llvm_gen.emit_object machine !output_file
     else
       Llvm.dump_module !Llvm_gen.the_module
