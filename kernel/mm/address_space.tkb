@@ -5,6 +5,7 @@ use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/arch/@/mm/mmu.tkb";
 use "kernel/arch/@/mm/asid.tkb";
+use "kernel/arch/@/mm/user_pte.tkb";
 
 // USER_TEXT_VA occupies one L1 slot. Its fixed per-root L2 page has 512
 // branches, each lazily backed by one 512-entry L3 page, so this first
@@ -16,7 +17,7 @@ const USER_SPACE_PAGE_COUNT: usize = 262144;
 
 // The user page descriptor encodings (USER_*_FLAGS, USER_PTE_PERMISSION_MASK,
 // USER_COW_BIT, USER_SHARED_BIT) are architecture formats and live in
-// kernel/arch/@/mm/mmu.tkb (GitHub issue #1562).
+// kernel/arch/@/mm/user_pte.tkb (GitHub issue #1562).
 
 // PTE mutation is serialized by process ownership today: a process is never
 // scheduled on two cores at once, and clone/exec/reap mutate only roots which
