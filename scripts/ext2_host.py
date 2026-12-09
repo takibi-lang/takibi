@@ -817,6 +817,7 @@ def build_mutant(work):
                     "linux_user/ext2_host/host_support.tkb",
                     "linux_user/ext2_host/ram_disk.tkb",
                     "linux_user/ext2_host/ext2_host.tkb",
+                    "--arch-dir", "kernel/arch/arm64",
                     "--internal-allow-unused", "-o", obj],
                    cwd=root, check=True, capture_output=True)
     stubs = os.path.join(work, "stubs.o")
