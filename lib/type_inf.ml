@@ -6206,6 +6206,12 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
 
   | Call (("publish_begin" | "publish_commit" | "publish_abandon"
           | "publish_copy") as fname, args) ->
+      (* GitHub issue #1578: refuse at type check the target codegen
+         cannot lower, from the same decision codegen uses. *)
+      (match Target_info.check_configured
+               (Target_info.publication_lowering ~what:fname) with
+       | Ok () -> ()
+       | Error message -> raise (TypeError (e.loc, message)));
       (* GitHub issue #299: the safe surface over #17's atomics that is not
          a lock. A record is published by writing its payload and then
          writing one designated field LAST, and read by loading that field,
@@ -6455,6 +6461,12 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
        | _ -> raise (TypeError (span.loc, name ^ " expects an I/O span")));
       if name = "io_span_end" then TVoid else TUsize
   | Call (("io_readv" | "io_writev") as name, fd :: spans) when spans <> [] ->
+      (* GitHub issue #1578: refuse at type check the target codegen
+         cannot lower, from the same decision codegen uses. *)
+      (match Target_info.check_configured
+               (Target_info.io_vector_lowering ~what:name) with
+       | Ok () -> ()
+       | Error message -> raise (TypeError (e.loc, message)));
       unify_at fd.loc TUsize (infer_expr senv eenv tyenv fenv fd);
       let required = if name = "io_readv" then Io_span.read_type else Io_span.write_type in
       List.iter (fun span ->
@@ -12181,6 +12193,12 @@ let infer_program (prog : Ast.toplevel list) : program_types =
               slot slot_count))
         done
     | Ast.ExceptionEntryDef (name, fields, loc) ->
+        (* GitHub issue #1578: the target gate, from the decision codegen
+           uses, so a non-AArch64 target gets a type error, not a codegen BUG. *)
+        (match Target_info.check_configured
+                 (Target_info.exception_frame_lowering ~what:"exception_entry") with
+         | Ok () -> ()
+         | Error message -> raise (TypeError (loc, message)));
         (* The declaration owns one generated entry symbol. A dispatch form
            saves and resumes; a tail form checks the stack and branches to
            a terminal assembly body, which saves its already-allocated
@@ -12285,6 +12303,12 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         Option.iter (check_symbol_target "dispatch_stack") !dispatch_stack;
         validate_exception_frame "exception_entry" name loc frame
     | Ast.ExceptionRestoreDef (name, fields, loc) ->
+        (* GitHub issue #1578: the target gate, from the decision codegen
+           uses, so a non-AArch64 target gets a type error, not a codegen BUG. *)
+        (match Target_info.check_configured
+                 (Target_info.exception_frame_lowering ~what:"exception_restore") with
+         | Ok () -> ()
+         | Error message -> raise (TypeError (loc, message)));
         let frame_name = ref None and after_switch = ref None in
         List.iter (fun (key, value) -> match key with
           | "frame" -> frame_name := Some value

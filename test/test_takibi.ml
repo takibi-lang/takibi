@@ -28765,6 +28765,73 @@ fn check() {
              ["\"wfe\""; "\"sev\""]))
          ["aarch64-none-elf"; "thumbv7em-none-eabi"]);
 
+  (* GitHub issue #1578: the declarations and builtins the riscv32 sweep
+     found reaching a codegen error (exception_entry/exception_restore as
+     an internal BUG) are refused at type check, one case per surface, and
+     still compile on a target codegen lowers. *)
+  Alcotest.test_case "issue #1578: exception_entry is rejected on riscv32 at type-check time" `Quick
+    (fun () ->
+       let src = exc_frame_src ^
+         "fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+          fn my_before() {}
+          exception_entry el1_current_irq_entry {
+            frame: ExcFrame;
+            before: my_before;
+            dispatch: my_dispatch;
+          }" in
+       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+         expect_type_error
+           "exception_entry has no lowering for target 'riscv32-unknown-none-elf'"
+           src ());
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         ignore (gen_codegen src)));
+
+  Alcotest.test_case "issue #1578: exception_restore is rejected on riscv32 at type-check time" `Quick
+    (fun () ->
+       let src = exc_frame_src ^
+         "exception_restore el0_context_resume { frame: ExcFrame; }" in
+       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+         expect_type_error
+           "exception_restore has no lowering for target 'riscv32-unknown-none-elf'"
+           src ());
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         ignore (gen_codegen src)));
+
+  Alcotest.test_case "issue #1578: publication record operations are rejected on riscv32 at type-check time" `Quick
+    (fun () ->
+       let src =
+         "struct publish Ev { seq: usize; cpu: usize; }
+          let mut slot: Ev;
+          let mut out: Ev;
+          fn i1578_write(cpu: usize, n: usize) {
+            let w = publish_begin(&slot);
+            w.cpu = cpu;
+            publish_commit(w, n);
+          }
+          fn i1578_read() -> usize { return publish_copy(&slot, &out); }" in
+       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+         expect_type_error
+           "publish_begin has no lowering for target 'riscv32-unknown-none-elf'"
+           src ();
+         expect_type_error
+           "publish_copy has no lowering for target 'riscv32-unknown-none-elf'"
+           "struct publish Ev { seq: usize; cpu: usize; }
+            let mut slot: Ev;
+            let mut out: Ev;
+            fn i1578_read() -> usize { return publish_copy(&slot, &out); }" ());
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         ignore (gen_codegen src)));
+
+  Alcotest.test_case "issue #1578: io_readv/io_writev are rejected on riscv32 at type-check time" `Quick
+    (fun () ->
+       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+         expect_type_error
+           "io_readv has no lowering for target 'riscv32-unknown-none-elf'"
+           "fn f(fd: usize) -> usize !{unsafe} { let mut a: [u8; 8]; let s = io_read_span(a as []u8); let n = unsafe { io_readv(fd, s) }; io_span_end(s); return n; }" ();
+         expect_type_error
+           "io_writev has no lowering for target 'riscv32-unknown-none-elf'"
+           "fn f(fd: usize) -> usize !{unsafe} { let s = io_write_span(bs\"abc\"); let n = unsafe { io_writev(fd, s) }; io_span_end(s); return n; }" ()));
+
   Alcotest.test_case "issue #1548: RV32 atomics without the A extension are refused at codegen" `Quick
     (fun () ->
        Fun.protect ~finally:Llvm_gen.reset_target (fun () ->

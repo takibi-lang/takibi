@@ -80,6 +80,48 @@ let interrupt_event_asm ~notify triple =
       "%s has no lowering for target '%s': interrupt event wait/notify needs \
        a retained event (ARM wfe/sev), and WFI is not a substitute"
       (if notify then "interrupt_notify" else "interrupt_wait") triple)
+(* GitHub issue #1578: exception_entry / exception_restore emit an AArch64
+   save/restore sequence (x0-x30, q0-q31, ELR/SPSR_EL1, eret), so only an
+   AArch64 triple has a lowering.  Like [interrupt_event_asm], one function
+   decides it for the type checker (which rejects the declaration on a
+   configured target without one) and for codegen. *)
+let exception_frame_lowering ~what triple =
+  if starts_with triple "aarch64" then Ok ()
+  else
+    Error (Printf.sprintf
+      "%s has no lowering for target '%s': its generated entry saves and \
+       restores an AArch64 exception frame"
+      what triple)
+
+(* GitHub issue #1578: the other two surfaces the riscv32 sweep found that
+   the type checker accepted and codegen refused.  Publication records
+   lower their acquire/release pair to AArch64 ldar/stlr or x86-64 mov;
+   io_readv/io_writev need the AArch64 syscall ABI or native Linux/AMD64. *)
+let publication_lowering ~what triple =
+  if starts_with triple "aarch64" || starts_with triple "x86_64" then Ok ()
+  else
+    Error (Printf.sprintf
+      "%s has no lowering for target '%s': publication records are \
+       implemented for AArch64 and x86-64 only"
+      what triple)
+
+let io_vector_lowering ~what triple =
+  if starts_with triple "aarch64"
+     || (starts_with triple "x86_64" && Text_search.contains triple "linux")
+  then Ok ()
+  else
+    Error (Printf.sprintf
+      "%s has no lowering for target '%s': it requires the AArch64 syscall \
+       ABI or native Linux/AMD64"
+      what triple)
+
+(* The type-check side of every lowering decision above: [None]
+   (inference-only tests, before [configure]) keeps the historical
+   target-agnostic acceptance. *)
+let check_configured lowering =
+  match !configured with
+  | None -> Ok ()
+  | Some triple -> lowering triple
 let vector_table_contract () = !vector_table
 let pointer_bit_width () = !pointer_bits
 let configured_triple () = !configured

@@ -5169,7 +5169,11 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         else if String.starts_with ~prefix:"x86_64" triple && Text_search.contains triple "linux" then
           "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}",
           [| const_int ity (if reading then 19 else 20); fd; ptr; count |]
-        else raise (Error (name ^ " requires the AArch64 syscall ABI or native Linux/AMD64")) in
+        else
+          raise (Error (match Target_info.io_vector_lowering ~what:name triple with
+            | Error message -> message
+            | Ok () -> "BUG: " ^ name ^ " lowering table disagrees with codegen"))
+      in
       let fty = function_type ity (Array.map (fun _ -> ity) arguments) in
       let inline = const_inline_asm fty asm constraints true false in
       (TypeUsize, build_call fty inline arguments (name ^ ".result") builder)
@@ -5372,10 +5376,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          this surface is that its ordering argument was made once, here. *)
       let triple = target_triple !the_module in
       let is_aarch64 = starts_with triple "aarch64" in
-      let is_x86_64 = starts_with triple "x86_64" in
-      if not (is_aarch64 || is_x86_64) then
-        raise (Error (Printf.sprintf
-          "publication records are not implemented for target '%s'" triple));
+      (match Target_info.publication_lowering ~what:name triple with
+       | Ok () -> ()
+       | Error message -> raise (Error message));
       let ity = usize_lltype () in
       let load_acquire ?(after_payload = false) addr label =
         let fty = function_type ity [| ity |] in
@@ -8602,11 +8605,10 @@ let emit_exception_restore off total =
    correctness over micro-optimization for what is an interrupt/fail-stop
    path, not a hot loop). *)
 let gen_exception_entry name frame dispatch tail before after_switch guard dispatch_stack =
-  let triple = target_triple !the_module in
-  if not (starts_with triple "aarch64") then
-    raise (Error
-      "BUG: exception_entry codegen reached for a non-AArch64 target -- \
-       type_inf.ml should have already rejected this");
+  (match Target_info.exception_frame_lowering ~what:"exception_entry"
+           (target_triple !the_module) with
+   | Ok () -> ()
+   | Error message -> raise (Error message));
   let (off, total) = exception_frame_offsets "exception_entry" name frame in
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   a "\t.section .text, \"ax\"\n\t.global %s\n%s:\n\tsub\tsp, sp, #%d\n" name name total;
@@ -8761,11 +8763,10 @@ let gen_exception_entry name frame dispatch tail before after_switch guard dispa
    call with the frame's own address already in x0 (AAPCS first-argument
    register) -- exactly el0_context_resume's existing shape. *)
 let gen_exception_restore name frame after_switch =
-  let triple = target_triple !the_module in
-  if not (starts_with triple "aarch64") then
-    raise (Error
-      "BUG: exception_restore codegen reached for a non-AArch64 target -- \
-       type_inf.ml should have already rejected this");
+  (match Target_info.exception_frame_lowering ~what:"exception_restore"
+           (target_triple !the_module) with
+   | Ok () -> ()
+   | Error message -> raise (Error message));
   let (off, total) = exception_frame_offsets "exception_restore" name frame in
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   a "\t.section .text, \"ax\"\n\t.global %s\n%s:\n" name name;
