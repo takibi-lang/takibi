@@ -7,6 +7,7 @@ those markers and the private ownership mint from silently disappearing. It
 reads tracked source only and does not prove the mint or allocator protocol.
 """
 
+import bisect
 from collections import Counter
 import pathlib
 import re
@@ -47,29 +48,54 @@ PRIVATE = (
 )
 FN_RE = function_header(suffix=r"\(")
 CONTRACT_RE = function_header(suffix=r"\([\s\S]*?\)\s*(?:->[^{}]+)?!\{([^}]*)\}")
-CALL_RE = re.compile(r"\bscheduled_process_record_(at|of)\s*\(")
-OWNER_RE = re.compile(r"\bscheduled_process_owner_new\s*\(")
+# GitHub issue #1573: unanchored literal prefixes, so re skips ahead with a
+# fast substring search; a leading \b or ^ made each pattern try every
+# offset of the 16k-line file for each of the controls' sixteen texts. The
+# word boundary and the header are checked at each candidate instead.
+FN_CANDIDATE_RE = re.compile(r"fn\s")
+CALL_RE = re.compile(r"scheduled_process_(?:record_(at|of)|(owner_new))\s*\(")
+WORD_RE = re.compile(r"\w")
+
+
+def headers_of(text: str) -> list[re.Match]:
+    """FN_RE's one-line matches, in order: what a line-by-line match finds."""
+    headers = []
+    seen = set()
+    for candidate in FN_CANDIDATE_RE.finditer(text):
+        line = text.rfind("\n", 0, candidate.start()) + 1
+        if line in seen:
+            continue
+        seen.add(line)
+        match = FN_RE.match(text, line)
+        if match and "\n" not in match[0]:
+            headers.append(match)
+    return headers
 
 
 def problems(text: str) -> list[str]:
+    text = code_only(text)  # GitHub issue #818: block comments too
+    headers = headers_of(text)
+    starts = [m.start() for m in headers]
+    private = {m[1] for m in headers if header_is_private(m)}
+    spans: dict[str, tuple[int, int]] = {}
+    for index, match in enumerate(headers):
+        end = starts[index + 1] if index + 1 < len(headers) else len(text)
+        spans[match[1]] = (match.start(), end)
     raw = Counter()
     owners = Counter()
-    bodies: dict[str, list[str]] = {}
-    private = set()
-    enclosing = "<file scope>"
-    text = code_only(text)  # GitHub issue #818: block comments too
-    for code in text.splitlines():
-        match = FN_RE.match(code)
-        if match:
-            enclosing = match[1]
-            bodies[enclosing] = []
-            if header_is_private(match):
-                private.add(enclosing)
-        if enclosing in bodies:
-            bodies[enclosing].append(code)
-        calls = code[match.end():] if match else code
-        raw.update((enclosing, m[1]) for m in CALL_RE.finditer(calls))
-        owners[enclosing] += len(OWNER_RE.findall(calls))
+    for match in CALL_RE.finditer(text):
+        if match.start() and WORD_RE.match(text, match.start() - 1):
+            continue  # no word boundary before the name
+        index = bisect.bisect_right(starts, match.start()) - 1
+        if index >= 0 and match.start() < headers[index].end():
+            continue  # the header's own name, not a call
+        enclosing = headers[index][1] if index >= 0 else "<file scope>"
+        if match[1]:
+            raw[(enclosing, match[1])] += 1
+        else:
+            owners[enclosing] += 1
+    bodies = {name: text[start:end] for name, (start, end) in spans.items()
+              if name in CONTRACTS}
     owners = +owners
     result = []
     if sum(raw.values()) != BUDGET or raw != RAW_CALLS:
@@ -77,13 +103,13 @@ def problems(text: str) -> list[str]:
     if owners != OWNER_MINTS:
         result.append("scheduled ownership mints differ from the eight "
                       "reviewed allocation/state-transfer bodies")
-    if not re.search(r"^private linear view ProcessCurrent\[", text, re.M):
+    if "\nprivate linear view ProcessCurrent[" not in "\n" + text:
         result.append("ProcessCurrent must remain a private view mint")
     for name in PRIVATE:
         if name not in private:
             result.append(f"{name} must remain private to its mint module")
     for name, required in CONTRACTS.items():
-        body = "\n".join(bodies.get(name, []))
+        body = bodies.get(name, "")
         header = CONTRACT_RE.match(body)
         effects = [] if header is None else [word.strip() for word in header[2].split(",")]
         if required not in effects:
