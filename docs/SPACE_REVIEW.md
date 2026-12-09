@@ -1383,3 +1383,7 @@ memory cost were not measured.
 The cast and negation check that follows adds no emitted code either:
 with it, the same 51 artifacts again match the `9a13a7fc1` compiler's
 hashes byte for byte.
+
+The parser type-position fold check likewise leaves those 51 artifacts
+byte-identical to the `9a13a7fc1` compiler's; its records live only in
+the compiler.
