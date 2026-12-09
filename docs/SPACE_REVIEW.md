@@ -1439,3 +1439,8 @@ Rejecting over-wide `usize`/`isize` literals and shift counts on 32-bit
 targets (#1558) leaves all 51 kernel/build ELF, image and binary artifacts
 byte-identical to the `e0a366b2f` compiler's: the rules are vacuous at
 64 bits and the builtin region text is unchanged there.
+
+Shifting the arch-neutral 64-bit splits and joins in `u64` (#1566) leaves
+75 of 77 kernel/build ELF, image and binary artifacts byte-identical to
+`f97b3a3c9`'s. The two kernel-debug.elf files differ only in DWARF line
+data; their .text, .rodata and .data sections are identical.
