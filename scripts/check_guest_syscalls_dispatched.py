@@ -30,7 +30,7 @@ import sys
 
 from check_lock_rank_wrappers import functions
 from pass_line import report_pass
-from source_scan import code_only, per_file
+from source_scan import code_only, function_header, per_file
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "kernel"
@@ -45,6 +45,7 @@ CONST_RE = re.compile(r"\bconst\s+([A-Z_][A-Z_0-9]*)\s*:\s*u(?:size|64)\s*=\s*" 
 SVC_RE = re.compile(r"\bsvc[0-9]+\(\s*([^,()]+?)\s*,")
 ASM_RE = re.compile(r"mov\s+x8\s*,\s*#?" + NUM + r"\s*(?:\\n\s*)?(?:\n\s*)?svc\s+#0")
 C_CALL_RE = re.compile(r"\bcall\(\s*" + NUM + r"\s*,")
+DISPATCH_HEADER_RE = function_header(DISPATCH_FN + r"\b")
 DISPATCH_RE = re.compile(r"\bnumber\s*==\s*([A-Za-z_0-9]+)\b")
 
 
@@ -84,6 +85,9 @@ def file_guest_numbers(path: str, raw: str):
     if path == SYSCALL_TKB:
         return (), ()
     if path.endswith(".tkb"):
+        if "svc" not in raw and "_SYSCALL" not in raw:
+            # Neither collected form can occur; skip the lexer (CPU budget).
+            return (), ()
         text = strip_tkb_comments(raw)
         table = consts(text)
         for name, value in table.items():
@@ -125,10 +129,17 @@ def guest_numbers(sources: dict):
 
 def dispatch_body(text: str) -> str:
     """The dispatch function's body, found as check_lock_rank_wrappers finds
-    one: an effect row's or refinement's `{` is not the body."""
-    for name, _header, body in functions(text):
-        if name == DISPATCH_FN:
-            return body
+    one: an effect row's or refinement's `{` is not the body.
+
+    The parse starts at each `fn kernel_syscall_dispatch_action` header
+    rather than at the top of syscall.tkb: walking every function before it
+    was most of this check's CPU and pushed its controls over the 2000 ms
+    langcheck member budget under a loaded allcheck (land of 952483798)."""
+    for header in DISPATCH_HEADER_RE.finditer(text):
+        for name, _header, body in functions(text[header.start():]):
+            if name == DISPATCH_FN:
+                return body
+            break
     return ""
 
 
