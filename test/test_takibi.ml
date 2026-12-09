@@ -68,8 +68,43 @@ let check_ast_strings prog =
       failwith ("Ast_strings disagrees with the printed item (#995): " ^ text))
     prog
 
+(* GitHub issue #1575: TAKIBI_TEST_DEFAULT_TARGET=riscv32-unknown-none-elf
+   reruns the suite with RV32IMA (Zicsr, Zifencei) as the default target, and
+   a case that took the default also emits its module to an object, so the
+   riscv32 backend sees every fixture rather than only what kernel code
+   happens to use. scripts/buildcheck_riscv32_fixtures.py compares the
+   failing cases with a shrink-only list. Unset, the default stays aarch64
+   and nothing is emitted, as before. *)
+let default_triple, default_features, emit_default, default_pointer_bits =
+  match Sys.getenv_opt "TAKIBI_TEST_DEFAULT_TARGET" with
+  | None | Some "" | Some "aarch64-none-elf" ->
+      ("aarch64-none-elf", "", false, 64)
+  | Some ("riscv32-unknown-none-elf" as t) ->
+      (t, "+m,+a,+zicsr,+zifencei", true, 32)
+  | Some other ->
+      failwith ("TAKIBI_TEST_DEFAULT_TARGET: unsupported target " ^ other)
+
+(* GitHub issue #1579: a type-check-only case (no LLVM target) infers for
+   the rerun's target too -- its usize width and its target-gated rules --
+   so riscv32-only type rules meet every fixture. A case that configured
+   Target_info or an LLVM target itself keeps its own. The default (aarch64)
+   run keeps the historical unconfigured inference (32-bit usize); see the
+   #1579 audit for why it does not follow aarch64 yet. A case that checks
+   the unconfigured behaviour itself uses [without_inference_target]. *)
+let inference_follows_default = ref emit_default
+
+let without_inference_target f =
+  Fun.protect ~finally:(fun () -> inference_follows_default := emit_default)
+    (fun () -> inference_follows_default := false; f ())
+
+let ensure_inference_target () =
+  if !inference_follows_default
+     && Option.is_none (Target_info.configured_triple ()) then
+    Target_info.configure ~pointer_bits:default_pointer_bits default_triple
+
 let parse src =
   Compilation_state.reset ();
+  ensure_inference_target ();
   let lexbuf = Lexing.from_string src in
   let prog = Parser.program Lexer.read lexbuf in
   check_ast_strings prog;
@@ -134,6 +169,7 @@ let call_graph_rows ?(regions = false) src =
    discipline (cross-file constant/layout state is meant to accumulate). *)
 let infer_files files =
   Compilation_state.reset ();
+  ensure_inference_target ();
   let prog = List.concat_map (fun (filename, src) ->
     let lexbuf = Lexing.from_string src in
     Lexing.set_filename lexbuf filename;
@@ -151,20 +187,6 @@ let infer_files files =
    cases are free to reuse the same function/global names -- each gen_codegen
    call starts from a genuinely empty module, matching bin/main.exe's own
    single-compilation-per-process behavior. *)
-(* GitHub issue #1575: TAKIBI_TEST_DEFAULT_TARGET=riscv32-unknown-none-elf
-   reruns the suite with RV32IMA (Zicsr, Zifencei) as the default target, and
-   a case that took the default also emits its module to an object, so the
-   riscv32 backend sees every fixture rather than only what kernel code
-   happens to use. scripts/buildcheck_riscv32_fixtures.py compares the
-   failing cases with a shrink-only list. Unset, the default stays aarch64
-   and nothing is emitted, as before. *)
-let default_triple, default_features, emit_default =
-  match Sys.getenv_opt "TAKIBI_TEST_DEFAULT_TARGET" with
-  | None | Some "" | Some "aarch64-none-elf" -> ("aarch64-none-elf", "", false)
-  | Some ("riscv32-unknown-none-elf" as t) -> (t, "+m,+a,+zicsr,+zifencei", true)
-  | Some other ->
-      failwith ("TAKIBI_TEST_DEFAULT_TARGET: unsupported target " ^ other)
-
 (* Select the default target when the case selected none; return its machine
    only in that case, so a case's own target is never emitted here. *)
 let ensure_default_target () =
@@ -28748,7 +28770,16 @@ fn check() {
        (* Without a configured target (inference-only) the table is not
           consulted: the historical acceptance. *)
        Takibi.Target_info.reset ();
-       ignore (infer "fn any_fence() { fence(); wfi(); }"));
+       without_inference_target (fun () ->
+         ignore (infer "fn any_fence() { fence(); wfi(); }")));
+
+  (* GitHub issue #1579: planted for the riscv32 rerun, where it fails and is
+     pinned. A type-check-only case infers for the rerun's target: the
+     AArch64-only barrier is accepted unconfigured (the default run) and
+     rejected on riscv32. Should the helpers stop following the rerun, the
+     pin goes stale and buildcheck_riscv32_fixtures.py refuses it. *)
+  Alcotest.test_case "issue #1579 planted: a type-check-only case infers for the rerun's target" `Quick
+    (fun () -> ignore (infer "fn planted1579() { dsb_ish(); }"));
 
   (* GitHub issue #1557: interrupt_wait/interrupt_notify and the DMA cache
      builtins have no RV32 lowering; the type checker refuses each one on
@@ -37875,7 +37906,10 @@ let named_groups_unisolated = [
 let named_groups =
   List.map (fun (group, cases) ->
     (group, List.map (fun (doc, speed, fn) ->
-       (doc, speed, fun arg -> Llvm_gen.reset_target (); fn arg)
+       (doc, speed, fun arg ->
+         Llvm_gen.reset_target ();
+         inference_follows_default := emit_default;
+         fn arg)
      ) cases)
   ) named_groups_unisolated
 
