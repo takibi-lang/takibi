@@ -31,6 +31,7 @@
 
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/task_mutex.tkb";
+use "kernel/kernel/spin_lock_class.tkb";
 use "kernel/drivers/virtio_used.tkb";
 
 const VIRTIO_NET_HDR_LEN: usize = 12;
@@ -167,27 +168,25 @@ variant VirtioPktHeld {
 }
 
 struct VirtioPktSlot {
-    private mutex: TaskMutex;
+    private mutex: SpinLock;
     private value: Place(VirtioPktHeld);
 }
 private let mut virtio_pkt_slots: [VirtioPktSlot; 10];
 
-private linear struct VirtioPktGuard[lock: addr] { private held: usize; }
+private linear struct VirtioPktGuard[lock: addr] { private held: SpinLockGuard[lock]; }
 
 // Packet slots and the retained receive handoff exchange owners
 // under this short guard.
-private fn virtio_pkt_lock(lock: *TaskMutex @ address,
-                            span: borrow PreemptOff[unit])
-        -> VirtioPktGuard[address] @ unit
+private fn virtio_pkt_lock(lock: *SpinLock @ address)
+        -> VirtioPktGuard[address]
         !{no_handler_lock, acquires_lock_30_virtio_pkt, lock_guard_30_virtio_pkt} {
-    task_mutex_acquire_short(lock);
-    let mut guard: VirtioPktGuard[address] = { 1 };
+    let held = spinlock_acquire(lock);
+    let mut guard: VirtioPktGuard[address] = { held };
     return guard;
 }
 
-private fn virtio_pkt_unlock(guard: sink VirtioPktGuard[address], lock: *TaskMutex @ address) {
-    let held: usize = guard.held;
-    task_mutex_release(lock);
+private fn virtio_pkt_unlock(guard: sink VirtioPktGuard[address], lock: *SpinLock @ address) {
+    spinlock_release(guard.held, lock);
 }
 
 // A slot never holds two owners; a displaced or misplaced one is an
@@ -196,12 +195,10 @@ fn virtio_pkt_lost(held: sink VirtioPktHeld) { kernel_invariant_stop(); }
 
 fn virtio_pkt_take(i: usize) -> Place(VirtioPktHeld) {
     if (i >= VIRTIO_PKTS) { return Place::Empty; }
-    let slot_span = preempt_span_begin();
-    let guard = virtio_pkt_lock(&virtio_pkt_slots[i].mutex, slot_span);
+    let guard = virtio_pkt_lock(&virtio_pkt_slots[i].mutex);
     let taken: Place(VirtioPktHeld) = place_take(
         guard, &virtio_pkt_slots[i].mutex, virtio_pkt_slots[i].value);
     virtio_pkt_unlock(guard, &virtio_pkt_slots[i].mutex);
-    preempt_span_end(slot_span);
     return taken;
 }
 
@@ -210,12 +207,10 @@ fn virtio_pkt_park(i: usize, held: VirtioPktHeld) {
         virtio_pkt_lost(held);
         return;
     }
-    let slot_span = preempt_span_begin();
-    let guard = virtio_pkt_lock(&virtio_pkt_slots[i].mutex, slot_span);
+    let guard = virtio_pkt_lock(&virtio_pkt_slots[i].mutex);
     let previous: Place(VirtioPktHeld) = place_put(
         guard, &virtio_pkt_slots[i].mutex, virtio_pkt_slots[i].value, held);
     virtio_pkt_unlock(guard, &virtio_pkt_slots[i].mutex);
-    preempt_span_end(slot_span);
     match previous {
         Place::Empty => {}
         Place::Full(other) => { virtio_pkt_lost(other); }
@@ -229,7 +224,7 @@ private fn virtio_pkt_claim_one(i: usize, memory: region(VirtioPacket)[b, 1]) {
 // The ordinary slot still counts as out while its completed RX owner
 // is parked in this shared handoff.
 struct NetRxHandoff {
-    private mutex: TaskMutex;
+    private mutex: SpinLock;
     private reading: AtomicWord;
     private packet: Place(exists pb: addr. exists po: usize. NetRxRetained[pb, po]);
 }
@@ -241,12 +236,10 @@ must_use variant NetRxStore[pb: addr, po: usize] {
 }
 
 fn virtio_pkt_park_rx(held: sink NetRxRetained[pb, po], restoring: bool) -> NetRxStore[pb, po] {
-    let slot_span = preempt_span_begin();
-    let guard = virtio_pkt_lock(&net_rx_handoff.mutex, slot_span);
+    let guard = virtio_pkt_lock(&net_rx_handoff.mutex);
     let reserved: bool = atomic_word_load(&net_rx_handoff.reading) != 0;
     if (reserved != restoring) {
         virtio_pkt_unlock(guard, &net_rx_handoff.mutex);
-        preempt_span_end(slot_span);
         return NetRxStore::Refused(held);
     }
     if (restoring) { atomic_word_store(&net_rx_handoff.reading, 0); }
@@ -255,43 +248,36 @@ fn virtio_pkt_park_rx(held: sink NetRxRetained[pb, po], restoring: bool) -> NetR
         Place::Empty => {
             let Place::Empty = place_put(guard, &net_rx_handoff.mutex, net_rx_handoff.packet, held);
             virtio_pkt_unlock(guard, &net_rx_handoff.mutex);
-            preempt_span_end(slot_span);
             return NetRxStore::Stored;
         }
         Place::Full(existing) => {
             let Place::Empty = place_put(guard, &net_rx_handoff.mutex, net_rx_handoff.packet, existing);
             virtio_pkt_unlock(guard, &net_rx_handoff.mutex);
-            preempt_span_end(slot_span);
             return NetRxStore::Refused(held);
         }
     }
 }
 
 fn virtio_pkt_take_rx() -> Place(exists b: addr. exists o: usize. NetRxRetained[b, o]) {
-    let slot_span = preempt_span_begin();
-    let guard = virtio_pkt_lock(&net_rx_handoff.mutex, slot_span);
+    let guard = virtio_pkt_lock(&net_rx_handoff.mutex);
     let taken = place_take(guard, &net_rx_handoff.mutex, net_rx_handoff.packet);
     match taken {
         Place::Empty => {
             virtio_pkt_unlock(guard, &net_rx_handoff.mutex);
-            preempt_span_end(slot_span);
             return Place::Empty;
         }
         Place::Full(held) => {
             atomic_word_store(&net_rx_handoff.reading, 1);
             virtio_pkt_unlock(guard, &net_rx_handoff.mutex);
-            preempt_span_end(slot_span);
             return Place::Full(held);
         }
     }
 }
 
 fn virtio_pkt_finish_rx() {
-    let slot_span = preempt_span_begin();
-    let guard = virtio_pkt_lock(&net_rx_handoff.mutex, slot_span);
+    let guard = virtio_pkt_lock(&net_rx_handoff.mutex);
     atomic_word_store(&net_rx_handoff.reading, 0);
     virtio_pkt_unlock(guard, &net_rx_handoff.mutex);
-    preempt_span_end(slot_span);
 }
 
 // The pool, claimed once by net_init: every buffer Free, and both used

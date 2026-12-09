@@ -1550,12 +1550,12 @@ close without reserving it, so the next receive publishes before recycle.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `Publish` | `net_rx_park`, `virtio_pkt_park_rx`, `gem_pkt_park_rx` | an empty unreserved handoff becomes occupied | the pool spare test -- modelled elsewhere: `PacketReserve.RetainRx` | `e823f8b88e97` |
-| `TakeRead` | `net_rx_begin_read`, `virtio_pkt_take_rx`, `gem_pkt_take_rx` | a live ticket consumes the parked owner and reserves the empty handoff | an absent ticket target -- irrelevant to `Exclusive`: a failed take acquires no owner | `e7dae6e5951e` |
+| `Publish` | `net_rx_park`, `virtio_pkt_park_rx`, `gem_pkt_park_rx` | an empty unreserved handoff becomes occupied | the pool spare test -- modelled elsewhere: `PacketReserve.RetainRx` | `d88dd40d60f9` |
+| `TakeRead` | `net_rx_begin_read`, `virtio_pkt_take_rx`, `gem_pkt_take_rx` | a live ticket consumes the parked owner and reserves the empty handoff | an absent ticket target -- irrelevant to `Exclusive`: a failed take acquires no owner | `581e9e63a458` |
 | `TakeClose` | `tcp_retained_discard`, `net_rx_begin_read` | close claims the owner using the same reserved take | the socket teardown outside the handoff -- irrelevant to `Exclusive`: it cannot publish another owner | `c5c9165d4e79` |
-| `Restore` | `net_rx_restore`, `virtio_pkt_park_rx`, `gem_pkt_park_rx` | restore and reservation release share a critical section | short-read and copy-fault outcomes -- irrelevant to `Exclusive`: both restore the same owner | `e570e5af2fc8` |
+| `Restore` | `net_rx_restore`, `virtio_pkt_park_rx`, `gem_pkt_park_rx` | restore and reservation release share a critical section | short-read and copy-fault outcomes -- irrelevant to `Exclusive`: both restore the same owner | `8aa1ade61f32` |
 | `Recycle` | `net_rx_finish_read`, `net_rx_retained_free` | the buffer becomes Free while the handoff is still reserved | the original slot's pool bookkeeping -- modelled elsewhere: `PacketReserve.FreeRx` | `c78ccc3cdb5c` |
-| `End` | `virtio_pkt_finish_rx`, `gem_pkt_finish_rx` | the reservation ends after recycle | the already recycled slot -- irrelevant to `Exclusive`: it is no longer a detached owner | `4ce0a1b45f2b` |
+| `End` | `virtio_pkt_finish_rx`, `gem_pkt_finish_rx` | the reservation ends after recycle | the already recycled slot -- irrelevant to `Exclusive`: it is no longer a detached owner | `6598098beb99` |
 
 ## PacketReserveScan.tla -- the reserve scan against off-turn frees (#740)
 

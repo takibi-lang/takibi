@@ -809,7 +809,8 @@ Three, and the distinction is which contexts may take them.
   decision D8 = D) does not mask either, and is for a short hold that never
   waits. Its guard carries a `PreemptOff` span, so preemption is off while it
   is held and a call that may reach `may_block` under it is a compile error
-  (the `production-spinlock` Alcotest cases). The RPi5 GEM ring, packet and
+  (the `production-spinlock` Alcotest cases). The virtio used-ring, packet
+  and RX-handoff slots, the RPi5 GEM ring, packet and
   RX-handoff slots and the xHCI ring, table and context slots use it. The
   remaining spinning `TaskMutex` acquires are to become adaptive (spin while
   the owner runs, otherwise park); that slice awaits the decision recorded on
