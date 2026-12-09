@@ -121,7 +121,8 @@ def kernel_ptr32(inventory, cmd):
             cmd + ["--internal-check-pointer-bits", "32",
                    "-o", os.path.join(tmp, "main.o")],
             capture_output=True, text=True)
-    seen = parse_diagnostics(proc.stdout + "\n" + proc.stderr)
+    output = proc.stdout + "\n" + proc.stderr
+    seen = parse_diagnostics(output)
     failures = compare(pinned, seen, proc.returncode)
     for line in failures:
         print("FAIL riscv32-ptr32: " + line, file=sys.stderr)
@@ -131,7 +132,7 @@ def kernel_ptr32(inventory, cmd):
                 "the aarch64 kernel type-checked with 32-bit usize reports "
                 "exactly the %d pinned diagnostic(s) in %s"
                 % (sum(pinned.values()), inventory),
-                compiler_runs=1)
+                compiler_output_lines=len(output.strip().splitlines()))
     return 0
 
 
