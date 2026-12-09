@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Controls for scripts/lane_cache.py (GitHub issue #1555).
+
+In a scratch repository with a commit chain A <- B and an unrelated commit C:
+
+  - a green verdict of A with the same key is reused when testing B, and the
+    reuse line names the key and the source commit;
+  - a stale key, a verdict naming C (not an ancestor), a malformed commit, a
+    red verdict and a verdict of another lane are each refused (forged or
+    stale verdicts cannot be reused);
+  - TAKIBI_LAND_FULL=1 refuses every reuse;
+  - a hardware lane is refused and cannot be recorded even when someone puts
+    it on the allowlist; a lane off the allowlist, or without a traced
+    witness, is refused.
+
+And on the real inventory: every allowlisted lane is a QEMU lane target in
+the Makefile and none names a board.
+
+Exit code only (0 = pass, 1 = fail).
+"""
+
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lane_cache  # noqa: E402
+from pass_line import report_pass  # noqa: E402
+
+FAILURES = []
+CHECKED = []
+
+
+def expect(name, condition):
+    CHECKED.append(name)
+    if not condition:
+        FAILURES.append(name)
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-c", "user.name=c", "-c", "user.email=c@c",
+                           *args], cwd=repo, check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def main():
+    inv = {"cacheable": ["lane-q", "lane-nowitness", "kernelcheck-rpi5"],
+           "lanes": {"lane-q": {"witness": "w"}, "lane-nowitness": {},
+                     "kernelcheck-rpi5": {"witness": "w"}, "lane-off": {"witness": "w"}}}
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        git(repo, "init", "-q")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "A")
+        a = git(repo, "rev-parse", "HEAD")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "B")
+        b = git(repo, "rev-parse", "HEAD")
+        git(repo, "checkout", "-q", "--orphan", "other")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "C")
+        c = git(repo, "rev-parse", "HEAD")
+        env = {}
+
+        def look(lane, key, verdict=None):
+            if verdict is not None:
+                d = lane_cache.verdict_dir(repo)
+                d.mkdir(parents=True, exist_ok=True)
+                (d / f"{lane}.json").write_text(json.dumps(verdict))
+            return lane_cache.lookup(inv, lane, key, b, repo, env)
+
+        expect("record green", lane_cache.record(inv, "lane-q", "k1", a, repo))
+        ok, line = look("lane-q", "k1")
+        expect("exact key reuses", ok and "key=k1" in line and a in line)
+        expect("stale key refused", not look("lane-q", "k2")[0])
+        expect("non-ancestor commit refused",
+               not look("lane-q", "k1", {"lane": "lane-q", "key": "k1", "commit": c, "status": "green"})[0])
+        expect("malformed commit refused",
+               not look("lane-q", "k1", {"lane": "lane-q", "key": "k1", "commit": "HEAD", "status": "green"})[0])
+        expect("red verdict refused",
+               not look("lane-q", "k1", {"lane": "lane-q", "key": "k1", "commit": a, "status": "red"})[0])
+        expect("other lane's verdict refused",
+               not look("lane-q", "k1", {"lane": "lane-x", "key": "k1", "commit": a, "status": "green"})[0])
+        look("lane-q", "k1", {"lane": "lane-q", "key": "k1", "commit": a, "status": "green"})
+        env["TAKIBI_LAND_FULL"] = "1"
+        expect("forced full run refuses", not look("lane-q", "k1")[0])
+        env.clear()
+        expect("hardware lane refused",
+               not look("kernelcheck-rpi5", "k1", {"lane": "kernelcheck-rpi5", "key": "k1", "commit": a, "status": "green"})[0])
+        expect("hardware lane not recorded",
+               not lane_cache.record(inv, "kernelcheck-rpi5", "k1", a, repo))
+        expect("lane off allowlist refused", lane_cache.eligible(inv, "lane-off") is not None)
+        expect("lane without witness refused", lane_cache.eligible(inv, "lane-nowitness") is not None)
+
+    real = json.loads((lane_cache.REPO / "scripts" / "lane_inputs.json").read_text())
+    makefile = (lane_cache.REPO / "Makefile").read_text()
+    for lane in real.get("cacheable", []):
+        expect(f"{lane} is a QEMU lane target",
+               lane.endswith("-qemu") and re.search(rf"^{re.escape(lane)}:", makefile, re.M))
+        expect(f"{lane} names no board", not lane_cache.HARDWARE.search(lane))
+
+    if FAILURES:
+        for name in FAILURES:
+            print(f"FAIL lane-cache-controls: {name}", file=sys.stderr)
+        return 1
+    report_pass("lane-cache-controls", "stale, forged and hardware verdicts are refused",
+                controls=len(CHECKED))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

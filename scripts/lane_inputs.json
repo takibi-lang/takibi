@@ -1,6 +1,9 @@
 {
  "version": 1,
  "comment": "GitHub issue #1555 stage 1: the inputs each allcheck lane reads. scripts/lane_inputs.py documents the fields. Only lanes listed here have an inventory; stage 1 covers a sample.",
+ "cacheable": [
+  "kernelcheck-dma-qemu"
+ ],
  "shared": [
   "Makefile",
   "kernel/*_FILES",
@@ -19,37 +22,287 @@
   "scripts/run_line_locked.sh",
   "scripts/__pycache__/"
  ],
- "shared_tools": ["base-system", "python3", "qemu"],
- "shared_env": ["TAKIBI_QEMU_SMP"],
+ "shared_tools": [
+  "base-system",
+  "python3",
+  "qemu"
+ ],
+ "shared_env": [
+  "TAKIBI_QEMU_SMP"
+ ],
  "tools": {
   "base-system": {
-   "version": ["sha256sum", "/var/lib/dpkg/status"],
-   "paths": ["/bin/", "/usr/bin/", "/lib/", "/lib64/", "/usr/lib/x86_64-linux-gnu/", "/usr/lib/locale/", "/usr/share/locale/", "/etc/ld.so.cache", "/etc/localtime", "/etc/gnutls/"],
+   "version": [
+    "sha256sum",
+    "/var/lib/dpkg/status"
+   ],
+   "paths": [
+    "/bin/",
+    "/usr/bin/",
+    "/lib/",
+    "/lib64/",
+    "/usr/lib/x86_64-linux-gnu/",
+    "/usr/lib/locale/",
+    "/usr/share/locale/",
+    "/etc/ld.so.cache",
+    "/etc/localtime",
+    "/etc/gnutls/"
+   ],
    "comment": "every dpkg-installed file: the package database hash moves when any package changes. Local edits under /etc are not covered."
   },
-  "python3": {"version": ["python3", "-VV"], "paths": ["/usr/lib/python3/", "/usr/lib/python3.12/"]},
-  "qemu": {"version": ["qemu-system-aarch64", "--version"], "paths": ["/usr/share/qemu/"]},
-  "gdb": {"version": ["gdb-multiarch", "--version"], "paths": ["/usr/share/gdb/"]},
-  "git": {"version": ["git", "--version"], "paths": ["/usr/local/bin/git"]}
+  "python3": {
+   "version": [
+    "python3",
+    "-VV"
+   ],
+   "paths": [
+    "/usr/lib/python3/",
+    "/usr/lib/python3.12/"
+   ]
+  },
+  "qemu": {
+   "version": [
+    "qemu-system-aarch64",
+    "--version"
+   ],
+   "paths": [
+    "/usr/share/qemu/"
+   ]
+  },
+  "gdb": {
+   "version": [
+    "gdb-multiarch",
+    "--version"
+   ],
+   "paths": [
+    "/usr/share/gdb/"
+   ]
+  },
+  "git": {
+   "version": [
+    "git",
+    "--version"
+   ],
+   "paths": [
+    "/usr/local/bin/git"
+   ]
+  }
  },
- "outputs": ["_build/"],
+ "outputs": [
+  "_build/"
+ ],
  "ignore": [
-  {"prefix": "/proc/", "reason": "kernel state, not content"},
-  {"prefix": "/sys/", "reason": "kernel state, not content"},
-  {"prefix": "/dev/", "reason": "devices"},
-  {"prefix": "/tmp/", "reason": "scratch"},
-  {"prefix": "/home/vscode/.takibi-sessions/leases/", "reason": "cross-session lease bookkeeping; decides when a lane runs, not its verdict"},
-  {"prefix": "/workspaces/takibi-claude/.git/", "reason": "setup_clone.sh reads git config to set hooks; no lane verdict depends on it"},
-  {"prefix": "/home/vscode/.gitconfig", "reason": "same: setup_clone.sh's git config read"}
+  {
+   "prefix": "/proc/",
+   "reason": "kernel state, not content"
+  },
+  {
+   "prefix": "/sys/",
+   "reason": "kernel state, not content"
+  },
+  {
+   "prefix": "/dev/",
+   "reason": "devices"
+  },
+  {
+   "prefix": "/tmp/",
+   "reason": "scratch"
+  },
+  {
+   "prefix": "/home/vscode/.takibi-sessions/leases/",
+   "reason": "cross-session lease bookkeeping; decides when a lane runs, not its verdict"
+  },
+  {
+   "prefix": "/workspaces/takibi-claude/.git/",
+   "reason": "setup_clone.sh reads git config to set hooks; no lane verdict depends on it"
+  },
+  {
+   "prefix": "/home/vscode/.gitconfig",
+   "reason": "same: setup_clone.sh's git config read"
+  }
  ],
  "lanes": {
   "kernelcheck-dma-qemu": {
-   "prereqs": ["kernelbuild-dma-qemu"],
-   "inputs": ["kernel/build/qemu/kernel-dma-fixture-positive.elf", "scripts/run_kernel_dma_qemutest.py", ".git"],
-   "tools": ["git"]
+   "prereqs": [
+    "kernelbuild-dma-qemu"
+   ],
+   "inputs": [
+    "kernel/build/qemu/kernel-dma-fixture-positive.elf",
+    "scripts/run_kernel_dma_qemutest.py",
+    ".git"
+   ],
+   "tools": [
+    "git"
+   ],
+   "witness": "2026-12-09 traced green run at d5a5e9871: 222 reads, lane_inputs.py check PASS; an added undeclared import was named"
   },
-  "kernelcheck-invariant-qemu": {"prereqs": ["kernelbuild-invariant-qemu"], "inputs": [], "tools": []},
-  "kernelcheck-gdb-helpers-qemu": {"prereqs": ["kernelbuild-check"], "inputs": [], "tools": []},
-  "kernelcheck-profile-qemu": {"prereqs": ["kernelbuild-check"], "inputs": [], "tools": []}
+  "kernelcheck-invariant-qemu": {
+   "prereqs": [
+    "kernelbuild-invariant-qemu"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-gdb-helpers-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-profile-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-qemu-main": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-qemu-fdt-multibank": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-qemu-debug-main": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-oops-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-ddb-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-stack-overflow-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-alloc-rollback-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-uart-wake-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-affinity-gdb-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-race-window-609-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-race-window-603-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-race-window-633-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-race-window-635-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-race-window-705-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-race-window-678-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-race-window-830-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-race-window-761-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-debug-return-abi-qemu": {
+   "prereqs": [
+    "build"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-probe-ticks-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-console-gdb-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  },
+  "kernelcheck-churn-gdb-qemu": {
+   "prereqs": [
+    "kernelbuild-check"
+   ],
+   "inputs": [],
+   "tools": []
+  }
  }
 }
