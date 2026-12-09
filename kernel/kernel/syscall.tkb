@@ -7593,7 +7593,7 @@ private fn selected_fatal_signal_repost(
 private fn selected_fatal_exit_retry(
         current: sink ProcessCurrent[process, ProcessState::Running]) !{unsafe} {
     process_current_end(current);
-    msr_daifset_irq();
+    irq_cpu_mask();
 }
 
 // A task that is not a clone child has no reserved reap: it answers
