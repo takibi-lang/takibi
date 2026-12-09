@@ -493,6 +493,42 @@ let NEGATED: i64 = -(sizeof(u16) as i64);
             reject negated "inferred 3, global initializer evaluated layout 2 before conversion"
         | _ -> Alcotest.fail "expected cast and negated global sizeof decisions"));
 
+  Alcotest.test_case "pointer-cast globals check the sizeof layout before conversion" `Quick
+    (fun () ->
+      with_codegen_target "aarch64-none-elf" (fun () ->
+        let prog = Declared_type_resolver.run (Monomorphize.run (parse {|let SIZED: *u8 = unsafe { sizeof(u64) as *u8 };
+|})) in
+        let types = Type_inf.infer_program prog in
+        let facts = types.Types.sizeof_decisions in
+        let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
+          (expr, size) :: acc) facts [] in
+        match occurrences with
+        | [(sized, Some 8)] ->
+            ignore (Llvm_gen.gen_program ~prog_types:types prog);
+            let global = match Llvm.lookup_global "SIZED" !Llvm_gen.the_module with
+              | Some global -> global
+              | None -> Alcotest.fail "missing LLVM global SIZED"
+            in
+            (match Llvm.global_initializer global with
+             | Some value ->
+                 Alcotest.(check bool) "pointer initializer" true
+                   (Llvm.classify_type (Llvm.type_of value) = Llvm.TypeKind.Pointer
+                    && contains_substring (Llvm.string_of_llvalue value) "i64 8")
+             | None -> Alcotest.fail "missing LLVM initializer for SIZED");
+            let reject diagnostic =
+              match Llvm_gen.gen_program ~prog_types:types prog with
+              | _ -> Alcotest.fail "changed pointer-cast sizeof decision was accepted"
+              | exception Llvm_gen.Error message ->
+                  Alcotest.(check bool) message true
+                    (contains_substring message diagnostic
+                     && contains_substring message (Types.loc_key sized.Ast.loc))
+            in
+            Local_bindings.Expr_table.replace facts sized (Some 9);
+            reject "inferred 9, global initializer evaluated layout 8 before conversion";
+            Local_bindings.Expr_table.remove facts sized;
+            reject "missing frontend sizeof decision"
+        | _ -> Alcotest.fail "expected one pointer-cast global sizeof decision"));
+
 ]
 
 
