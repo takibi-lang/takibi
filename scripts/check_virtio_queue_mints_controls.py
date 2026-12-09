@@ -102,7 +102,7 @@ def main():
         case(label,replace_once(BASE, 'virtio_blk_regs.queue_desc_low',
                                     snippet+'\n    virtio_blk_regs.queue_desc_low'),False)
     case('wrong MMIO sink',BASE.replace('queue_driver_low','queue_device_low'),False)
-    case('wrong low/high bits',BASE.replace('(desc >> 32)','(desc >> 16)'),False)
+    case('wrong low/high bits',BASE.replace('((desc as u64) >> 32)','((desc as u64) >> 16)'),False)
     case('address initializer altered',BASE.replace('offsetof(VirtioBlkQueue, avail);','offsetof(VirtioBlkQueue, desc);'),False)
     case('missing guard accessor',BASE.replace('guarded_ref(guard, virtio_blk_queue.queue)','virtio_blk_queue.queue'),False)
     case('no reviewed storage',BASE.replace(policy.DECL,''),False)

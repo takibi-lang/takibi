@@ -185,9 +185,12 @@ minutes and need no board, and they are the land's own prechecks: on
 2026-10-12 a linux_user test that imported a kernel file, and a host-script
 log expectation, each failed a land that the worker's chosen lanes had
 passed. Name the result in your report's verification line. When the branch
-changes anything under `scripts/`, also run `make slowcheck`: its controls copy
-partial trees and import scripts, and on 2026-10-19 a scripts/ change failed a
-land there that langcheck had passed. Do not move HEAD (no checkpoint commit)
+changes anything under `scripts/` or any kernel `.tkb` file, also run `make
+slowcheck`: its controls copy partial trees and import scripts, and on
+2026-10-19 a scripts/ change failed a land there that langcheck had passed.
+Its relayout-fragility controls pin exact kernel source text (for example
+check_virtio_queue_mints.py), and on 2026-12-09 a kernel-only #1566 change
+passed langcheck but failed slowcheck there. Do not move HEAD (no checkpoint commit)
 while a full run is in progress; a run that straddles a commit is not
 evidence for either head.
 
