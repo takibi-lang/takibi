@@ -2480,7 +2480,8 @@ _kernelbuild-check: _kernelbuild-images
 		buildcheck-process-current-phase 'python3 scripts/buildcheck_process_current_phase.py $(KERNELBUILD_CHECK_ARGS)' \
 		buildcheck-user-write-result 'python3 scripts/buildcheck_user_write_result.py $(KERNELBUILD_CHECK_ARGS)' \
 		buildcheck-exception-cpu-access 'python3 scripts/buildcheck_exception_cpu_access.py $(KERNELBUILD_CHECK_ARGS)' \
-		riscv32-compile-check '$(RISCV32_COMPILE_CHECK)'
+		riscv32-compile-check '$(RISCV32_COMPILE_CHECK)' \
+		riscv32-fixtures-check '$(RISCV32_FIXTURES_CHECK)'
 	MAKE='$(MAKE)' bash scripts/buildcheck_ext2_reproducible.sh $(KERNEL_USER_BUILD_DIR) $(KERNEL_EXT2_FAKE_TIME)
 	MAKE='$(MAKE)' bash scripts/buildcheck_kernel_reproducible.sh $(KERNEL_QEMU_MAIN_TKB)=$(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_TKB)=$(KERNEL_RPI5_MAIN_O)
 
@@ -3374,12 +3375,14 @@ riscv32-compile-check: build
 
 # GitHub issue #1575: the compiler test cases rerun with riscv32 as the
 # default target (each emits an RV32 object); the failing cases must equal
-# the shrink-only scripts/riscv32_fixture_failures.tsv. About 10 CPU-s, so it
-# stays outside the aggregates until the #908 lane placement is decided.
+# the shrink-only scripts/riscv32_fixture_failures.tsv. Decision D20 (#1552):
+# a build-layer check, run in _kernelbuild-check beside riscv32-compile-check;
+# the target stays for a direct run.
+RISCV32_FIXTURES_CHECK = python3 scripts/buildcheck_riscv32_fixtures.py --controls \
+	&& python3 scripts/buildcheck_riscv32_fixtures.py run scripts/riscv32_fixture_failures.tsv
 .PHONY: riscv32-fixtures-check
 riscv32-fixtures-check: build
-	@python3 scripts/buildcheck_riscv32_fixtures.py --controls
-	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_fixtures.py run scripts/riscv32_fixture_failures.tsv
+	@$(NICE_HEAVY) bash -c '$(RISCV32_FIXTURES_CHECK)'
 
 
 # GitHub issue #1552: z3 replays the range obligations of the ptr32 compile,

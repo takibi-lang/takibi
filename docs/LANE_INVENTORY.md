@@ -57,9 +57,10 @@ Totals: 13 integration QEMU lanes, 1792 s; 12 error-case lanes, 3807 s, which
 is about 68 % of QEMU lane-seconds and the most a simulation could save.
 
 Decision D20 (#1552) aligns checks by layer. The riscv32 compile check
-(`riscv32-compile-check`) is a build-layer check run inside
-`kernelbuild-check` beside the ARM kernel buildchecks, not a lane of its
-own, so it adds no QEMU lane; its z3 replay (`riscv32-ptr32-obligations`)
+(`riscv32-compile-check`) and the riscv32 fixture rerun
+(`riscv32-fixtures-check`, #1575) are build-layer checks run inside
+`kernelbuild-check` beside the ARM kernel buildchecks, not lanes of their
+own, so they add no QEMU lane; its z3 replay (`riscv32-ptr32-obligations`)
 stays in modelcheck. There is no riscv32 QEMU lane yet; when one exists it
 belongs in kernelcheck beside the ARM QEMU lanes and counts toward the
 leaf QEMU lane limit.
