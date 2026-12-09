@@ -17,7 +17,7 @@ let VIRT_TEST_BYTES: usize = 0x1000;
 let FINISHER_PASS: u32 = 0x5555;
 let FINISHER_FAIL: u32 = 0x13333;
 
-fn finisher_attach() -> bool !{unsafe} {
+fn finisher_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     let RegionBytes::Assumed(window) = region_bytes_assume(VIRT_TEST_BASE, VIRT_TEST_BYTES) else {};
     match io_handle_attach(&finisher, window) {
         IoAttach::TooSmall => { return false; }
@@ -26,11 +26,11 @@ fn finisher_attach() -> bool !{unsafe} {
 }
 
 fn main() !{unsafe} {
-    if (uart_attach() == false) {
-        // No console: the runner's timeout reports it.
-        while (true) {}
-    }
-    if (finisher_attach() == false) {
+    let mut phase = boot_phase_mint();
+    let attached: bool = uart_attach(phase) && finisher_attach(phase);
+    boot_phase_end(phase);
+    if (attached == false) {
+        // No console or no finisher: the runner's timeout reports it.
         while (true) {}
     }
     uart_puts(hello_line());

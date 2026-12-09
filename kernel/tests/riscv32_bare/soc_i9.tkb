@@ -7,7 +7,10 @@
 use "kernel/tests/riscv32_bare/hello.tkb";
 
 fn main() !{unsafe} {
-    if (uart_attach() == true) {
+    let mut phase = boot_phase_mint();
+    let attached: bool = uart_attach(phase);
+    boot_phase_end(phase);
+    if (attached) {
         uart_puts(hello_line());
         uart_drain();
     }

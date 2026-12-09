@@ -5,6 +5,10 @@
 // stops. Both machines place the UART at 0x10000000 with byte registers
 // (reg-shift 0): hw/riscv/virt.c, and takibi-hardware's soc_map.
 
+// The kernel's boot-phase token: handles are attached only while it is
+// held (scripts/check_io_handle_boot_phase.py).
+use "kernel/lib/boot_once.tkb";
+
 io struct Ns16550Regs {
     thr: u8 at 0x00;
     lsr: u8 at 0x05;
@@ -24,7 +28,7 @@ fn hello_line() -> []const u8 {
 
 // The platform constant is the external description; this is the one
 // place it becomes a register window.
-fn uart_attach() -> bool !{unsafe} {
+fn uart_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     let RegionBytes::Assumed(window) = region_bytes_assume(UART0_BASE, UART0_BYTES) else {};
     match io_handle_attach(&uart, window) {
         IoAttach::TooSmall => { return false; }

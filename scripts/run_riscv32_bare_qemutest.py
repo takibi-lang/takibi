@@ -56,7 +56,7 @@ PLATFORMS = {
 
 
 def run(cmd):
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout + proc.stderr)
         raise SystemExit("FAIL riscv32-bare: exit %d: %s"
@@ -67,9 +67,14 @@ def build(takibi, platform, out, start_src=None):
     main_src, start, script, flat = PLATFORMS[platform]
     os.makedirs(out, exist_ok=True)
     obj = os.path.join(out, platform + ".o")
-    run([takibi, os.path.join(SRC, main_src), "--target", TRIPLE,
+    # Root-relative sources: --check-unused-file names them as the
+    # compiler's diagnostics do. The unused check covers this directory's
+    # files, not the kernel library they use (boot_once.tkb).
+    rel = "kernel/tests/riscv32_bare/"
+    run([takibi, rel + main_src, "--target", TRIPLE,
          "--features", "+a", "--regions", "--external-entry", "main",
-         "-o", obj])
+         "--check-unused-file", rel + main_src,
+         "--check-unused-file", rel + "hello.tkb", "-o", obj])
     start = os.path.join(SRC, start)
     if start_src is not None:
         start = os.path.join(out, "hang_start.S")
