@@ -31102,6 +31102,34 @@ let raw_authority_policy_tests = [
       | [Unused_functions.Missing_check_file _] -> ()
       | errors -> Alcotest.failf "expected one missing entry, got %d" (List.length errors));
 
+  (* GitHub issue #1572: an absolute --check-unused-file was prefixed with
+     the cwd and refused as naming no Takibi functions. *)
+  Alcotest.test_case "an absolute --check-unused-file matches its file" `Quick
+    (fun () ->
+      let rel = "takibi-1572-unused.tkb" in
+      Out_channel.with_open_bin rel (fun oc ->
+        output_string oc "fn main() -> usize { return 42; } fn spare() {}");
+      Fun.protect ~finally:(fun () -> Sys.remove rel) (fun () ->
+        let parse_as name =
+          ignore (parse "fn reset_only() {}");
+          In_channel.with_open_bin rel (fun ic ->
+            let lexbuf = Lexing.from_channel ic in
+            Lexing.set_filename lexbuf name;
+            Parser.program Lexer.read lexbuf) in
+        let absolute = Filename.concat (Sys.getcwd ()) rel in
+        List.iter (fun (label, def_name, check_name) ->
+          let prog = parse_as def_name in
+          let types = Type_inf.infer_program prog in
+          match Unused_functions.check ~external_entries:["main"]
+                  ~check_files:[check_name] prog types with
+          | [Unused_functions.Unused f] ->
+              Alcotest.(check string) label "spare" f.Ast.name
+          | errors -> Alcotest.failf "%s: expected one unused function, got %d error(s)"
+                        label (List.length errors))
+          [("absolute check, relative definition", rel, absolute);
+           ("absolute check, absolute definition", absolute, absolute);
+           ("relative check, absolute definition", absolute, rel)]));
+
   Alcotest.test_case "raw-site counts cover declared and undeclared files" `Quick
     (fun () ->
       let source = "fn attach() !{unsafe} { let mapped = region_bytes_assume(4096, 64); } fn main() -> usize { return 42; }" in

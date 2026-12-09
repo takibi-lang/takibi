@@ -87,14 +87,12 @@ def build(takibi, platform, out, start_src=None):
     main_src, start, script, flat = PLATFORMS[platform]
     os.makedirs(out, exist_ok=True)
     obj = os.path.join(out, platform + ".o")
-    # Root-relative sources: --check-unused-file names them as the
-    # compiler's diagnostics do. The unused check covers this directory's
-    # files, not the kernel library they use (boot_once.tkb).
-    rel = "kernel/tests/riscv32_bare/"
-    run([takibi, rel + main_src, "--target", TRIPLE,
+    # The unused check covers this directory's files, not the kernel
+    # library they use (boot_once.tkb). Absolute paths work since #1572.
+    run([takibi, os.path.join(SRC, main_src), "--target", TRIPLE,
          "--features", "+a", "--regions", "--external-entry", "main",
-         "--check-unused-file", rel + main_src,
-         "--check-unused-file", rel + "hello.tkb", "-o", obj])
+         "--check-unused-file", os.path.join(SRC, main_src),
+         "--check-unused-file", os.path.join(SRC, "hello.tkb"), "-o", obj])
     start = os.path.join(SRC, start)
     if start_src is not None:
         start = os.path.join(out, "planted_start.S")

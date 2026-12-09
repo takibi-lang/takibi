@@ -72,10 +72,11 @@ let check ~external_entries ~check_files (prog : toplevel list) (types : program
   (* The working directory and each definition's file are read once: per
      definition and check file they were quadratic in the kernel (#917). *)
   let cwd = Sys.getcwd () in
-  let normalized_file file = Filename.concat cwd file in
-  let def_file f =
-    let file = Ast.source_file_of_loc f.def_loc in
-    if Filename.is_relative file then normalized_file file else file in
+  (* GitHub issue #1572: an absolute path is kept as given; prefixing the
+     cwd made every absolute --check-unused-file unknown. *)
+  let normalized_file file =
+    if Filename.is_relative file then Filename.concat cwd file else file in
+  let def_file f = normalized_file (Ast.source_file_of_loc f.def_loc) in
   let def_files = List.fold_left (fun acc f -> StringSet.add (def_file f) acc)
       StringSet.empty definitions in
   let check_set = List.fold_left (fun acc file ->
