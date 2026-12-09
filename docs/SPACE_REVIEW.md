@@ -1428,3 +1428,9 @@ production kernels' text, data, BSS and usable_ram_start unchanged against
 no data, BSS or read-only symbol changed size). The disassembly differs in
 two renamed symbols and one instruction: `tcp_pin_cost_clock` now inlines
 `mrs CNTPCT_EL0` where it called `read_cntpct`.
+
+Resolving `use "kernel/arch/@/...";` through `--arch-dir` (#1561) moves
+54 arch-neutral uses without changing the resolved closure. All 99
+kernel/build objects, ELFs, images, call graphs and depfiles of the QEMU and
+RPi5 release and debug builds hash identically with the uses written
+through `@` and spelled out as `kernel/arch/arm64`.
