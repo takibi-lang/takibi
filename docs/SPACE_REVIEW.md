@@ -1397,3 +1397,7 @@ compiler's facts sidecar; the 51 artifacts stay byte-identical to the
 
 Checking each `offsetof` decision at code generation (#1545) leaves
 all 49 linked ELFs byte-identical to the `ca3f1cc32` compiler's.
+
+Exporting `offset-value` obligations for `offsetof` decisions (#1546)
+changes only the compiler's facts sidecar. All 51 kernel/build ELF, image
+and binary artifacts stay byte-identical to the `8aa2ce49e` compiler's.
