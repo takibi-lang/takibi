@@ -255,3 +255,7 @@ if ! git push origin "$tested:refs/heads/main"; then
     exit 3
 fi
 echo "land: pushed $tested"
+# GitHub issue #1158 (maintainer, 2026-12-09): only a notice when the newest
+# docs/perf/ record is seven or more days old. The measurement is a separate
+# job (make perf-weekly); nothing here measures or can fail the land.
+python3 scripts/perf_records.py due || true

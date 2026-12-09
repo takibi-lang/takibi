@@ -2989,6 +2989,27 @@ load-qemu: kernelbuild-qemu
 hwcheck-load-rpi5: kernelbuild-rpi5
 	@RPI5_SERIAL_DEV="$(RPI5_SERIAL_DEV)" RPI5_SWD_SPEED="$(RPI5_SWD_SPEED)" python3 scripts/run_kernel_load.py --platform rpi5 --seconds $(LOAD_SECONDS) --jobs $(LOAD_JOBS) --loops $(LOAD_LOOPS) --record $(if $(LOAD_LINUX_TRANSCRIPT),--linux-transcript "$(LOAD_LINUX_TRANSCRIPT)") $(if $(LOAD_LINUX_TIMING_LOG),--linux-timing-log "$(LOAD_LINUX_TIMING_LOG)") $(if $(LOAD_PHASES),--phases $(LOAD_PHASES))
 
+## perf-weekly: GitHub issue #1158's weekly time/space record (maintainer,
+## 2026-12-09). In no aggregate and never run by land: scripts/land.sh only
+## prints a 'measurement due' notice after a push when the newest docs/perf/
+## record is seven or more days old, and the coordinator runs this as a
+## separate job on the published commit while no land is queued. It runs the
+## stage-1 load (as hwcheck-load-rpi5, through the same board lease)
+## PERF_REPETITIONS times and appends one JSON line to
+## docs/perf/<platform>.jsonl (docs/perf/README.md). A failure is recorded
+## and exits 1. PERF_PLATFORM=qemu records the QEMU four-vCPU series, whose
+## times measure the host. Linux is NOT re-run weekly: an RPi5 record names
+## the stored reference in docs/perf/linux-reference.jsonl (or
+## PERF_LINUX_REFERENCE_ID), stored once per environment with
+## `scripts/perf_weekly.py --record-linux-reference`; with none it says
+## "pending manual step". PERF_USB_STORAGE and PERF_NETWORK describe the
+## measured USB stick and network setup, recorded in every record.
+PERF_PLATFORM ?= rpi5
+PERF_REPETITIONS ?= 5
+.PHONY: perf-weekly
+perf-weekly: kernelbuild-$(PERF_PLATFORM)
+	@$(if $(filter qemu,$(PERF_PLATFORM)),$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE) &&) KERNEL_QEMU_SHELL_SMP=4 RPI5_SERIAL_DEV="$(RPI5_SERIAL_DEV)" RPI5_SWD_SPEED="$(RPI5_SWD_SPEED)" PERF_USB_STORAGE="$(PERF_USB_STORAGE)" PERF_NETWORK="$(PERF_NETWORK)" python3 scripts/perf_weekly.py --platform $(PERF_PLATFORM) --repetitions $(PERF_REPETITIONS) --seconds $(LOAD_SECONDS) --jobs $(LOAD_JOBS) --loops $(LOAD_LOOPS) $(if $(PERF_LINUX_REFERENCE_ID),--linux-reference-id "$(PERF_LINUX_REFERENCE_ID)") $(if $(PERF_OUT),--out "$(PERF_OUT)")
+
 ## churn-long-qemu / hwcheck-churn-long-rpi5: the single long boot, for what
 ## only accumulates. Two phases of CHURN_LONG_ROUNDS with DDB `vm` readings
 ## around them. It passes only if the ASID counter rolled over during the

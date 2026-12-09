@@ -31,6 +31,7 @@ on the same machine (#1158): a reference column, never a verdict.
 import argparse
 import datetime
 import hashlib
+import json
 import os
 from pathlib import Path
 import pty
@@ -535,6 +536,61 @@ def kernel_elf_identity(boot_dir):
     return f"{os.path.relpath(source, REPO_ROOT)} sha256:{digest}"
 
 
+def kernel_elf_source(boot_dir):
+    """The repository ELF the launcher was handed, or None."""
+    try:
+        with open(os.path.join(boot_dir, "source"), encoding="utf-8") as handle:
+            return handle.read().removesuffix("\n")
+    except OSError:
+        return None
+
+
+# Boot lines that describe the measured peripherals (USB storage, network
+# link), kept so a weekly record can show board drift (#1158).
+ENVIRONMENT_LINE = re.compile(rb"^[^\n]*(?:usb|xhci|storage|link)[^\n]*$",
+                              re.IGNORECASE | re.MULTILINE)
+
+
+def environment_lines(transcript_path, limit=12):
+    """The first distinct peripheral lines of the boot transcript."""
+    try:
+        with open(transcript_path, "rb") as handle:
+            text = handle.read().replace(b"\r", b"")
+    except (OSError, TypeError):
+        return []
+    lines = []
+    for match in ENVIRONMENT_LINE.finditer(text):
+        line = match.group(0).decode("ascii", "replace").strip()[:160]
+        if line and line not in lines and not line.startswith("load:"):
+            lines.append(line)
+        if len(lines) >= limit:
+            break
+    return lines
+
+
+def write_sample_json(path, args, record, reference, failure, kernel_identity,
+                      kernel_elf_path, revision, fixture_digest, unimpl, transcript_path=None):
+    """One sample, machine-readable, for scripts/perf_weekly.py (#1158)."""
+    if isinstance(reference, dict):
+        linux = {"kernel": reference.get("__kernel__"),
+                 "problem": reference.get("__problem__"),
+                 "phases": {name: entry for name, entry in reference.items()
+                            if not name.startswith("__")}}
+    else:
+        linux = {"none": reference}
+    sample = {"platform": args.platform, "phases": list(args.phases),
+              "seconds": args.seconds, "jobs": args.jobs, "loops": args.loops,
+              "failure": failure, "record": record, "linux": linux,
+              "kernel_identity": kernel_identity,
+              "kernel_elf": kernel_elf_path, "revision": revision,
+              "fixture_sha256": fixture_digest,
+              "unimpl": None if unimpl is None else [list(pair) for pair in unimpl],
+              "environment_lines": environment_lines(transcript_path)}
+    with open(path, "w", encoding="ascii") as handle:
+        json.dump(sample, handle, sort_keys=True)
+        handle.write("\n")
+
+
 def report_lines(label, args, record, unimpl, reference, kernel_identity, revision,
                  fixture_digest=None):
     if args.platform == "qemu":
@@ -606,6 +662,9 @@ def main():
                         help="source commit of a separately built kernel ELF")
     parser.add_argument("--record", action="store_true",
                         help="append this sample's tables to " + SERIES_NAME)
+    parser.add_argument("--json", default="",
+                        help="also write this sample as one JSON object to "
+                             "this path (scripts/perf_weekly.py, #1158)")
     parser.add_argument("--stall-seconds", type=int, default=0,
                         help="seconds without a load line that count as a "
                              "hang; 0 means 600, or three stressor runs plus "
@@ -728,6 +787,7 @@ def main():
             handle.write(bytes(session.transcript))
 
     kernel_identity = kernel_elf_identity(boot_dir.name)
+    kernel_elf_path = kernel_elf_source(boot_dir.name)
     if kernel_identity is None:
         kernel_identity = "unavailable"
         if failure is None:
@@ -762,6 +822,10 @@ def main():
         with open(os.path.join(REPO_ROOT, SERIES_NAME), "a", encoding="ascii") as handle:
             handle.write(section)
         lines.append(f"{label} recorded in {SERIES_NAME}")
+    if args.json:
+        write_sample_json(args.json, args, record, reference, failure,
+                          kernel_identity, kernel_elf_path, revision,
+                          fixture_digest, unimpl, transcript_path)
     with open(report_path, "w", encoding="ascii") as handle:
         handle.write("\n".join(lines) + "\n")
     for line in lines:

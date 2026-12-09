@@ -24,3 +24,7 @@ DECISIONS.md
 # is checked inside langcheck, which the light route still runs.
 .agents/
 .claude/
+# GitHub issue #1158: the weekly performance records. Each names the commit
+# it measured, so appending one needs no allcheck; check_perf_records.py, in
+# langcheck, still validates their format.
+docs/perf/

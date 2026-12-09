@@ -63,7 +63,7 @@ Act on its exit status:
 
 | Status | Meaning | What to do |
 | --- | --- | --- |
-| 0 | pushed, or nothing to push | report |
+| 0 | pushed, or nothing to push | report; relay a `perf measurement due` line (#1158): `make perf-weekly` runs as a separate job when no land is queued, never inside land |
 | 1 | a quick gate, clean or allcheck red | fix the named quick lane/clean failure, or see below for allcheck |
 | 2 | precondition failed, or a tracked file changed while allcheck ran | fix the tree/branch or current space checkpoint, then rerun; never edit the tree during a land |
 | 3 | `origin/main` moved | rerun; the whole allcheck runs again. After two such rounds, stop and report |
