@@ -85,9 +85,10 @@ case "$ALLOC_ROLLBACK_POINT" in
         ;;
     address-space-backing)
         # #672: the backing record's own allocation, inside
-        # address_space_ensure_root (#693 step 5).
+        # address_space_ensure_root (#693 step 5); since #1348 that is
+        # address_space_backing_allocate, whose refusal has no payload.
         ALLOC_ROLLBACK_POINT_ID=6
-        ALLOC_ROLLBACK_VARIANT='AddressSpaceBackingReady::Missing'
+        ALLOC_ROLLBACK_VARIANT='AddressSpaceFreshBacking::Unavailable'
         ;;
     cow-read)
         # #725: not part of the process chain. A read(2) into a shared
@@ -331,10 +332,9 @@ for _ in $(seq 1 50); do
         sleep 0.1
         continue
     fi
+    # Every forced point now returns in registers; the indirect (x8) path
+    # is covered by scripts/run_kernel_debug_return_abi_qemutest.sh.
     expected_return_abi=registers
-    if [ "$ALLOC_ROLLBACK_POINT" = address-space-backing ]; then
-        expected_return_abi=indirect
-    fi
     if grep -q "takibi-force-variant-return: $ALLOC_ROLLBACK_VARIANT via $expected_return_abi" "$gdb_log" &&
        grep -q "alloc-rollback: forced point=$ALLOC_ROLLBACK_POINT" "$gdb_log"; then
         if { [ "$ALLOC_ROLLBACK_POINT" != stack-run ] ||

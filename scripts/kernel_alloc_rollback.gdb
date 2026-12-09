@@ -200,20 +200,23 @@ end
             # #672: the backing record's pool grows through the page
             # allocator, and a refused backing used to be built into as if
             # it existed. Fail the record itself: since #693 step 5,
-            # address_space_ensure_root allocates it before allocate_root,
-            # and the answer is a variant whose Missing has no payload.
+            # address_space_ensure_root(_owned) allocates it before allocate_root.
+            # Since #1348 the record allocation is address_space_backing_allocate,
+            # and the refusal is a variant whose Unavailable has no payload.
             break scheduled_process_alloc_finish
             continue
             delete
             set $alloc_thread = $_thread
-            break address_space_ensure_root thread $alloc_thread
+            # Since #1348 scheduled_process_alloc_finish ensures through
+            # the owner; address_space_ensure_root is a different caller's.
+            break address_space_ensure_root_owned thread $alloc_thread
             continue
             delete
-            # Stop before the prologue can reuse the incoming x8 result buffer.
-            eval "break *%p thread %d", &address_space_backing_ensure, $alloc_thread
+            # Stop at the entry address, before the prologue runs.
+            eval "break *%p thread %d", &address_space_backing_allocate, $alloc_thread
             continue
             delete
-            takibi-force-variant-return AddressSpaceBackingReady Missing
+            takibi-force-variant-return AddressSpaceFreshBacking Unavailable
             printf "alloc-rollback: forced point=address-space-backing\n"
           else
             if $alloc_rollback_point == 7

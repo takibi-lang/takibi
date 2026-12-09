@@ -17,7 +17,8 @@ llvm-nm):
   runners drive the QEMU kernels, so this ELF is the one they name);
 - GDB command text is the .gdb lines outside python blocks and the literal
   argument of gdb.execute(); break/tbreak/hbreak/until/advance name a
-  symbol, and call/print/output/set var/x/printf/watch carry an expression;
+  symbol, and call/print/output/set var/x/printf/eval/watch carry an
+  expression;
 - Python reads are the literal arguments of gdb.parse_and_eval (an
   expression), gdb.lookup_type (a type), gdb.lookup_global_symbol and
   gdb.lookup_symbol (a symbol), and every value["field"] subscript;
@@ -379,7 +380,9 @@ class Checker:
             self.expression(where, rest)
         elif command in TAKIBI_COMMANDS:
             self.takibi_command(where, command, rest)
-        elif command == "printf":
+        elif command in ("printf", "eval"):
+            # eval has printf's shape; its arguments are expressions too
+            # (#1348's red land: eval "break *%p", &removed_fn passed).
             parts = re.split(r'"(?:[^"\\]|\\.)*"\s*,?', rest, maxsplit=1)
             if len(parts) == 2:
                 self.expression(where, parts[1])
@@ -1116,9 +1119,13 @@ CONTROLS += [
      'execution["pid"]', "pid"),
     # A Takibi variant and case, which only the metadata JSON has.
     ("kernel_alloc_rollback.gdb",
-     "takibi-force-variant-return AddressSpaceBackingReady Missing",
-     "takibi-force-variant-return AddressSpaceBackingReady Absent",
+     "takibi-force-variant-return AddressSpaceFreshBacking Unavailable",
+     "takibi-force-variant-return AddressSpaceFreshBacking Absent",
      "Absent"),
+    # An eval argument: a removed function named only as eval's %p
+    # argument passed until the #1348 red land.
+    ("kernel_alloc_rollback.gdb", "&address_space_backing_allocate,",
+     "&address_space_backing_ensure,", "address_space_backing_ensure"),
     # A member read through a loop name (record[name] for name in ...).
     ("kernel_state.gdb", '("cpu", "id", "a", "b", "c", "d")',
      '("cpu", "ident", "a", "b", "c", "d")', "ident"),
