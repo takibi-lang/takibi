@@ -28,6 +28,18 @@ kernel-ptr32 <inventory.tsv> --shared <qemu.tsv> --embed-placeholder <path> -- <
     with a fixed-size placeholder at that path: the check reads tracked
     files only and never builds or touches the real image.
 
+ptr32-obligations <facts-dir> -- <takibi command ...>
+    GitHub issue #1552: the same ptr32 compile with --facts, then z3 replays
+    every range obligation it wrote (scripts/buildcheck_range_obligations.py),
+    so a bound the checker accepted at 32 bits is proved at 32 bits. Any
+    sat, unknown or missing obligation fails. Runs in modelcheck (needs z3).
+
+ptr32-obligations-control <takibi>
+    Compile a store whose intermediate fits at 64 bits but wraps at 32; the
+    64-bit compile's no-wrap obligation must be unsat, and the same
+    obligation with its bound planted at 2^32 must be refuted (sat), so a
+    32-bit checker that accepted the store with the 64-bit bound is caught.
+
 --controls
     Plant a new diagnostic and drop a pinned one; both must be refused. For
     the RPi5 form, an unpinned RPi5-only diagnostic and an ownerless row are
@@ -35,6 +47,7 @@ kernel-ptr32 <inventory.tsv> --shared <qemu.tsv> --embed-placeholder <path> -- <
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -279,11 +292,111 @@ def controls():
     return 0
 
 
+REPLAY = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                      "buildcheck_range_obligations.py")
+WRAP_AT_32 = """struct Cursor { length: {0..<17 as usize}; }
+fn shift(cursor: borrow &mut Cursor, amount: usize) {
+  if (amount < 16) {
+    cursor.length = (amount + 4294967290) - 4294967290;
+  }
+}
+"""
+BOUND_64 = "18446744073709551616"
+
+
+def ptr32_obligations(facts, cmd):
+    if os.path.exists(facts):
+        shutil.rmtree(facts)
+    os.makedirs(facts)
+    proc = subprocess.run(
+        cmd + ["--internal-check-pointer-bits", "32", "--facts", facts,
+               "-o", os.path.join(facts, "main.o")],
+        capture_output=True, text=True)
+    if proc.returncode != 0:
+        print(proc.stdout + proc.stderr, file=sys.stderr)
+        print("FAIL riscv32-ptr32-obligations: the ptr32 compile failed "
+              "(exit %d)" % proc.returncode, file=sys.stderr)
+        return 1
+    return subprocess.run([sys.executable, REPLAY,
+                           os.path.join(facts, "rangeobl")]).returncode
+
+
+def replay_one(directory, name, text):
+    os.makedirs(directory)
+    with open(os.path.join(directory, name), "w") as f:
+        f.write(text)
+    proc = subprocess.run([sys.executable, REPLAY, directory],
+                          capture_output=True, text=True)
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def ptr32_obligations_control(takibi):
+    with tempfile.TemporaryDirectory(prefix="riscv32-ptr32-obl-") as tmp:
+        src = os.path.join(tmp, "wrap.tkb")
+        with open(src, "w") as f:
+            f.write(WRAP_AT_32)
+        refused = subprocess.run(
+            [takibi, src, "--regions", "--internal-allow-unused",
+             "--internal-check-pointer-bits", "32",
+             "-o", os.path.join(tmp, "w32.o")],
+            capture_output=True, text=True)
+        if refused.returncode == 0:
+            print("FAIL riscv32-ptr32-obligations control: the 32-bit "
+                  "checker accepted a store that wraps at 32 bits",
+                  file=sys.stderr)
+            return 1
+        facts = os.path.join(tmp, "facts")
+        proc = subprocess.run(
+            [takibi, src, "--regions", "--internal-allow-unused",
+             "--target", "aarch64-none-elf", "--facts", facts,
+             "-o", os.path.join(tmp, "w64.o")],
+            capture_output=True, text=True)
+        if proc.returncode != 0:
+            print(proc.stdout + proc.stderr, file=sys.stderr)
+            print("FAIL riscv32-ptr32-obligations control: the 64-bit "
+                  "compile refused the store", file=sys.stderr)
+            return 1
+        rangeobl = os.path.join(facts, "rangeobl")
+        adds = []
+        for name in sorted(os.listdir(rangeobl)):
+            with open(os.path.join(rangeobl, name)) as f:
+                text = f.read()
+            if "; rule: nowrap-add" in text and BOUND_64 in text:
+                adds.append((name, text))
+        if not adds:
+            print("FAIL riscv32-ptr32-obligations control: no 64-bit "
+                  "nowrap-add obligation in %s" % rangeobl, file=sys.stderr)
+            return 1
+        name, text = adds[0]
+        code, out = replay_one(os.path.join(tmp, "honest"), name, text)
+        if code != 0:
+            print(out, file=sys.stderr)
+            print("FAIL riscv32-ptr32-obligations control: the honest "
+                  "64-bit obligation was not proved", file=sys.stderr)
+            return 1
+        code, out = replay_one(os.path.join(tmp, "planted"), name,
+                               text.replace(BOUND_64, str(1 << 32)))
+        if code == 0 or "sat" not in out:
+            print(out, file=sys.stderr)
+            print("FAIL riscv32-ptr32-obligations control: the planted "
+                  "32-bit bound was not refuted", file=sys.stderr)
+            return 1
+    report_pass("riscv32-ptr32-obligations-control",
+                "a store that wraps at 32 bits is refused by the 32-bit "
+                "checker, and its 64-bit no-wrap obligation planted at "
+                "2^32 is refuted by z3", cases=3)
+    return 0
+
+
 def main(argv):
     if len(argv) >= 2 and argv[1] == "--controls":
         return controls()
     if len(argv) == 3 and argv[1] == "standalone":
         return standalone(argv[2])
+    if len(argv) == 3 and argv[1] == "ptr32-obligations-control":
+        return ptr32_obligations_control(argv[2])
+    if len(argv) >= 5 and argv[1] == "ptr32-obligations" and argv[3] == "--":
+        return ptr32_obligations(argv[2], argv[4:])
     if len(argv) >= 5 and argv[1] == "kernel-ptr32" and argv[3] == "--":
         return kernel_ptr32(argv[2], argv[4:])
     if (len(argv) >= 9 and argv[1] == "kernel-ptr32" and argv[3] == "--shared"

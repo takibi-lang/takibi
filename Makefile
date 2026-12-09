@@ -3332,7 +3332,7 @@ allbuild:
 # pinned in .devcontainer/devcontainer.json; CI's from scripts/build_herd7.sh), and their tie to the
 # instructions in the RPi5 kernel object.
 .PHONY: modelcheck litmuscheck range-obligation-control range-obligation-compile-control
-modelcheck: build litmuscheck range-obligation-control
+modelcheck: build litmuscheck range-obligation-control riscv32-ptr32-obligations
 	@bash scripts/lane_timing.sh begin modelcheck
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" $(NICE_HEAVY) bash scripts/run_model_checks.sh
 	@bash scripts/lane_timing.sh end modelcheck 0
@@ -3376,6 +3376,16 @@ riscv32-compile-check: build
 riscv32-fixtures-check: build
 	@python3 scripts/buildcheck_riscv32_fixtures.py --controls
 	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_fixtures.py run scripts/riscv32_fixture_failures.tsv
+
+
+# GitHub issue #1552: z3 replays the range obligations of the ptr32 compile,
+# so a bound the checker accepted at 32 bits is proved at 32 bits; the
+# control plants a 2^32 bound on a real 64-bit no-wrap obligation.
+.PHONY: riscv32-ptr32-obligations
+riscv32-ptr32-obligations: build
+	@python3 scripts/buildcheck_riscv32_compile.py ptr32-obligations-control $(TAKIBI)
+	@$(NICE_HEAVY) python3 scripts/buildcheck_riscv32_compile.py ptr32-obligations _build/riscv32-ptr32.facts -- \
+		$(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_UNUSED_CHECK_QEMU)
 
 range-obligation-control: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_range_obligations.py --control $(TAKIBI)
