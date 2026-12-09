@@ -173,7 +173,7 @@ The same directory holds one file per initialization coverage conclusion of
 from a slice bound or index the program bounds-checks, so no wrap is
 modelled. The checker prints the share of the cold z3 time budget these use
 (`init-obligation-budget`, 5 s on a kernel build; a cache entry keeps each
-obligation's cold time; `size-value` and `offset-value` are charged to
+obligation's cold time; `size-value`, `offset-value` and `align-value` are charged to
 `layout-obligation-budget`, 1 s, instead, #1564), and `make range-obligation-control` also plants a
 false coverage claim and requires the counterexample `k = 7`.
 
@@ -282,6 +282,7 @@ decision's conclusion over that recount is asserted false.
 | `size-dma-span` | `dma_device_span`'s largest end | `end <= sizeof(allocation)` |
 | `size-dma-range` | `dma_prepare_rx`/`dma_finish_rx` on a fixed allocation | `bytes <= sizeof(allocation)` |
 | `size-dma-lines` | a fixed DMA allocation's extent | `sizeof(allocation) mod L = 0` |
+| `align-value` | `alignof(T)`: the alignment code generation emits (#1580) | `alignof(T) = v` |
 | `size-value` | `sizeof(T)` as a refined constant, folded into an array length or refinement bound, or the emitted DataLayout size when the layout is target-dependent | `sizeof(T) = v` |
 | `offset-value` | `offsetof(T, f)`: the refined constant, or the emitted DataLayout offset when the layout is target-dependent | `offsetof(T, f) = v` |
 
@@ -366,8 +367,20 @@ for a packed struct, and its size is rounded up to that alignment. This
 is the layout issue #362 gave code generation. A field whose type is an
 `align(N)` struct is placed at that struct's alignment. A reference
 cannot be a struct field or a `sizeof` operand (issues #314 and #319), so
-no layout decision contains one. Types outside this list, such as `SrcLoc`, slices and
-variants, still write an omission row.
+no layout decision contains one.
+
+Issue #1580 adds `SrcLoc` (4 bytes), slices and non-generic variants. A
+slice is laid out like an unpacked struct of a pointer and a `usize`. A
+variant follows SPEC.md's "Runtime representation": an `i32` tag, then
+one field per runtime-bearing case in declaration order, with unpacked
+alignment and padding. Payload-less cases and erased-view payloads add no
+field, and an `exists` binder is erased to its body. The built-in `Place`
+and generic variant instances are not recounted and still write an
+omission row, as do other types outside this list. Issue #1580 also adds
+the `align-value` rule. `alignof` has no frontend figure, so code
+generation writes the alignment it emits against the recount's
+alignment. That alignment is an integer the recount computes from the
+declaration, without the DataLayout.
 
 `make range-obligation-control` plants three cases. First,
 `offsetof(Skew1546, c)` is one byte long in the frontend only (7 instead
@@ -390,7 +403,13 @@ z3 must refute all six emitted values: `sizeof(Skew1574Aligned) = 4`,
 `offsetof(Skew1574Holder, s) = 4`, `sizeof(Skew1574Enum) = 4`,
 `offsetof(Skew1574EnumHolder, c) = 4`, `sizeof(Skew1574Fn) = 16` and
 `offsetof(Skew1574Fn, c) = 8`. No other obligation of that compile may
-fail, and none of its shapes may write an omission row.
+fail, and none of its shapes may write an omission row. Issue #1580 adds
+three more plants to the same compile. The tag of `Skew1580Variant`, the
+`SrcLoc` field of `Skew1580Loc` and the slice length of `Skew1580Slice`
+are lowered 64-bit. z3 must refute `sizeof(Skew1580Variant) = 16`,
+`alignof(Skew1580Variant) = 8`, `sizeof(Skew1580Loc) = 16`,
+`offsetof(Skew1580Loc, c) = 8`, `alignof(Skew1580Loc) = 8`,
+`offsetof(Skew1580Slice, c) = 16` and `alignof(Skew1580Slice) = 8`.
 
 On the QEMU kernel (2026-10-30): 3
 `size-dma-lines`, 4 `size-dma-span` and 5 `size-value` obligations.
