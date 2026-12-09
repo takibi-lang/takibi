@@ -86,6 +86,7 @@ let () =
   let output_file = ref "" in
   let target_triple = ref "" in
   let kernel_pan_frame = ref false in
+  let check_pointer_bits : int option ref = ref None in
   let target_cpu = ref "" in
   let debug_info = ref false in
   let forbid_trap = ref true in
@@ -205,6 +206,19 @@ let () =
       "plant known-unsound range rules (z3 check's failing control)";
     flag "--internal-kernel-pan-frame" Development (on kernel_pan_frame)
       "use the PAN leaf frame, requiring the maintained linked-body validation";
+    (* GitHub issue #1550 (decision D5): type-check an image with a usize
+       narrower than its target's, so the riscv32 lane can pin the 64-bit
+       assumptions of a kernel that does not compile for riscv32 yet. The
+       object keeps the real target's layout and is not for linking. *)
+    flag "--internal-check-pointer-bits" Development ~arg:("<bits>", "32 or 64")
+      (Arg (fun v ->
+         match v with
+         | "32" -> check_pointer_bits := Some 32
+         | "64" -> check_pointer_bits := Some 64
+         | _ ->
+             Printf.eprintf "Error: --internal-check-pointer-bits requires 32 or 64\n";
+             exit 1))
+      "type-check usize/isize at this width instead of the target's (riscv32 lane; object not for linking)";
     flag "--internal-allow-unused" Development (off reject_unused_functions)
       "accept a function nothing reachable uses (rejected by default)";
   ] in
@@ -266,6 +280,9 @@ let () =
     exit 1
   end;
   Target_info.checked_kernel_pan_frame := !kernel_pan_frame;
+  (match !check_pointer_bits with
+   | Some bits -> Target_info.pointer_bits := bits
+   | None -> ());
   if !debug_info then Llvm_gen.enable_debug_info (List.hd input_files);
   Llvm_gen.set_frame_pointers !frame_pointers;
   Llvm_gen.set_function_sections !function_sections;
