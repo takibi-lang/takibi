@@ -1434,3 +1434,8 @@ Resolving `use "kernel/arch/@/...";` through `--arch-dir` (#1561) moves
 kernel/build objects, ELFs, images, call graphs and depfiles of the QEMU and
 RPi5 release and debug builds hash identically with the uses written
 through `@` and spelled out as `kernel/arch/arm64`.
+
+Rejecting over-wide `usize`/`isize` literals and shift counts on 32-bit
+targets (#1558) leaves all 51 kernel/build ELF, image and binary artifacts
+byte-identical to the `e0a366b2f` compiler's: the rules are vacuous at
+64 bits and the builtin region text is unchanged there.
