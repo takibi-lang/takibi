@@ -4,7 +4,7 @@
 
 The complete inventory of source words the compiler gives a meaning, generated from `lib/language_words.ml`. SPEC.md "Compiler-Owned Words and Names" defines the classes.
 
-## Hard keywords (77)
+## Hard keywords
 
 | Keyword | Class |
 | --- | --- |
@@ -86,13 +86,13 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | `isize` | core |
 | `usize` | core |
 
-## Contextual keywords (1)
+## Contextual keywords
 
 | Keyword |
 | --- |
 | `protocol` |
 
-## Compiler builtins (108)
+## Compiler builtins
 
 | Builtin | Kind |
 | --- | --- |
@@ -205,7 +205,7 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | `field_take` | general |
 | `field_put` | general |
 
-## Reserved, not public (7)
+## Reserved, not public
 
 No user source may call or define these.
 
@@ -219,7 +219,7 @@ No user source may call or define these.
 | `__protocol_dma_refresh_at` | generated-only (device protocol wrappers) |
 | `stable_replace` | removed (a use gets a diagnostic) |
 
-## Compiler-owned types (12)
+## Compiler-owned types
 
 | Type | Owner |
 | --- | --- |
@@ -236,7 +236,7 @@ No user source may call or define these.
 | `RegionBytes` | `lib/region_builtin.ml` |
 | `IoHandle(T)` | `lib/region_builtin.ml` |
 
-## Compiler-owned functions (4)
+## Compiler-owned functions
 
 | Function | Owner |
 | --- | --- |
@@ -245,7 +245,7 @@ No user source may call or define these.
 | `region_table_lock` | `lib/region_builtin.ml` |
 | `region_bytes_assume` | `lib/region_builtin.ml` |
 
-## Declaration qualifiers (12)
+## Declaration qualifiers
 
 | Form | Recorded by |
 | --- | --- |

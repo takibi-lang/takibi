@@ -15,6 +15,7 @@ let builtin_kind name =
     "atomic (atomic_spec.ml)"
   else "general"
 
+(* GitHub issue #1584: headings carry no counts; see Cli_flags.markdown. *)
 let markdown () =
   let b = Buffer.create 8192 in
   let p fmt = Printf.bprintf b fmt in
@@ -23,36 +24,34 @@ let markdown () =
   p "The complete inventory of source words the compiler gives a meaning, \
      generated from `lib/language_words.ml`. SPEC.md \"Compiler-Owned Words \
      and Names\" defines the classes.\n\n";
-  p "## Hard keywords (%d)\n\n" (List.length Language_words.classified_hard_keywords);
+  p "## Hard keywords\n\n";
   p "| Keyword | Class |\n| --- | --- |\n";
   List.iter (fun (w, c) ->
     p "| %s | %s |\n" (code w) (Language_words.keyword_class_name c))
     Language_words.classified_hard_keywords;
-  p "\n## Contextual keywords (%d)\n\n" (List.length Language_words.contextual_keywords);
+  p "\n## Contextual keywords\n\n";
   p "| Keyword |\n| --- |\n";
   List.iter (fun w -> p "| %s |\n" (code w)) Language_words.contextual_keywords;
-  p "\n## Compiler builtins (%d)\n\n" (List.length Language_words.compiler_builtins);
+  p "\n## Compiler builtins\n\n";
   p "| Builtin | Kind |\n| --- | --- |\n";
   List.iter (fun w -> p "| %s | %s |\n" (code w) (builtin_kind w))
     Language_words.compiler_builtins;
-  p "\n## Reserved, not public (%d)\n\n"
-    (List.length Language_words.generator_builtins
-     + List.length Language_words.removed_words);
+  p "\n## Reserved, not public\n\n";
   p "No user source may call or define these.\n\n";
   p "| Name | Why |\n| --- | --- |\n";
   List.iter (fun w -> p "| %s | generated-only (device protocol wrappers) |\n" (code w))
     Language_words.generator_builtins;
   List.iter (fun w -> p "| %s | removed (a use gets a diagnostic) |\n" (code w))
     Language_words.removed_words;
-  p "\n## Compiler-owned types (%d)\n\n" (List.length Language_words.compiler_owned_types);
+  p "\n## Compiler-owned types\n\n";
   p "| Type | Owner |\n| --- | --- |\n";
   List.iter (fun (w, m) -> p "| %s | `lib/%s` |\n" (code w) m)
     Language_words.compiler_owned_types;
-  p "\n## Compiler-owned functions (%d)\n\n" (List.length Language_words.compiler_owned_functions);
+  p "\n## Compiler-owned functions\n\n";
   p "| Function | Owner |\n| --- | --- |\n";
   List.iter (fun (w, m) -> p "| %s | `lib/%s` |\n" (code w) m)
     Language_words.compiler_owned_functions;
-  p "\n## Declaration qualifiers (%d)\n\n" (List.length Language_words.declaration_qualifiers);
+  p "\n## Declaration qualifiers\n\n";
   p "| Form | Recorded by |\n| --- | --- |\n";
   List.iter (fun (w, m) -> p "| %s | %s |\n" (code w) m)
     Language_words.declaration_qualifiers;

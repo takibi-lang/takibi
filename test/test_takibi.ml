@@ -2549,6 +2549,41 @@ let parser_tests = [
         (Language_words.generator_builtins @ Language_words.removed_words));
 
   Alcotest.test_case
+    "issue #1584: adding a CLI flag only inserts lines into CLI.md"
+    `Quick
+    (fun () ->
+      (* Two branches that each add a flag merge textually.  The merge is
+         right, or conflicts, only when each side's CLI.md keeps every base
+         line: a rewritten line (a count) is edited identically on both
+         sides and git merges it silently into a wrong value. *)
+      let lines s = String.split_on_char '\n' s in
+      let rec keeps base side = match base, side with
+        | [], _ -> true
+        | _, [] -> false
+        | b :: bs, s :: ss -> if b = s then keeps bs ss else keeps base ss in
+      let flag name group =
+        { Cli_flags.name; group; arg = None; help = "planted";
+          handler = Cli_flags.No_arg (fun () -> ()) } in
+      let facts = [("a.tsv", "planted")] in
+      let base = [flag "--x" Cli_flags.Codegen; flag "--y" Cli_flags.Policy] in
+      List.iter (fun extra ->
+        let doc fl = lines (Cli_flags.markdown ~facts fl) in
+        if not (keeps (doc base) (doc (base @ [extra]))) then
+          Alcotest.failf "adding %s rewrites a CLI.md line" extra.Cli_flags.name)
+        [flag "--ours" Cli_flags.Codegen; flag "--theirs" Cli_flags.Codegen;
+         flag "--other" Cli_flags.Development];
+      (* Planted control: the former count line fails the same check. *)
+      let counted n = ["# Compiler command line"; Printf.sprintf "%d flags" n] in
+      if keeps (counted 29) (counted 30) then
+        Alcotest.fail "control: a count line passed the insertion check";
+      (* WORDS.md headings carry no counts either. *)
+      List.iter (fun l ->
+        if String.length l > 3 && String.sub l 0 3 = "## "
+           && String.contains l '(' && l.[String.length l - 1] = ')' then
+          Alcotest.failf "WORDS.md heading carries a count: %s" l)
+        (lines (Words_doc.markdown ())));
+
+  Alcotest.test_case
     "issue #1004: dead, removed and generator-private words are not public builtins"
     `Quick
     (fun () ->

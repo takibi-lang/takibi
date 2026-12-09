@@ -2,9 +2,9 @@
 
 # Compiler command line
 
-`takibi <file.tkb>... [flags]`: 31 flags, from the table in `bin/main.ml`. GitHub issue #1027 plans their consolidation.
+`takibi <file.tkb>... [flags]`, from the table in `bin/main.ml`. GitHub issue #1027 plans their consolidation.
 
-## Target and output (6)
+## Target and output
 
 | Flag | Argument | Meaning |
 | --- | --- | --- |
@@ -15,14 +15,14 @@
 | `-g` | - | emit DWARF debug information |
 | `--version` | - | print the compiler version and exit |
 
-## Codegen (2)
+## Codegen
 
 | Flag | Argument | Meaning |
 | --- | --- | --- |
 | `--no-frame-pointers` | - | drop the frame-pointer chains kept by default (the kernel debugger walks them) |
 | `--no-function-sections` | - | one text section instead of one per function and global (the default, for --gc-sections) |
 
-## Policy gates (13)
+## Policy gates
 
 | Flag | Argument | Meaning |
 | --- | --- | --- |
@@ -40,19 +40,19 @@
 | `--external-entry` | `<function>` | a function called from outside Takibi (repeatable) |
 | `--check-unused-file` | `<path>` | restrict the unused-function check to this file (repeatable) |
 
-## Facts for build checks (1)
+## Facts for build checks
 
 | Flag | Argument | Meaning |
 | --- | --- | --- |
 | `--facts` | `<dir>` | write every fact file (listed below) into this directory |
 
-## Generated sources (1)
+## Generated sources
 
 | Flag | Argument | Meaning |
 | --- | --- | --- |
 | `--generate` | `effects\|words\|cli\|tla <dir>\|protocol-source <dir>` | print EFFECTS.md, WORDS.md or CLI.md, or write each protocol's TLA+ model or generated source into <dir>, and exit |
 
-## Compiler development (8)
+## Compiler development
 
 | Flag | Argument | Meaning |
 | --- | --- | --- |
@@ -65,7 +65,7 @@
 | `--internal-no-object` | - | run every check and generate the module, but write no object or IR (ptr32 lane) |
 | `--internal-allow-unused` | - | accept a function nothing reachable uses (rejected by default) |
 
-## Fact files (16)
+## Fact files
 
 `--facts DIR` writes every one of these, under these names.
 
