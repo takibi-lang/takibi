@@ -1555,3 +1555,10 @@ on the standard linked test images (`kernel.elf`): QEMU text 927664
 unchanged; RPi5 text 4322860 -> 4322892 (+32 B, the inlined
 UserFaultKind decode and match in the data-abort path). Data, BSS,
 read-only symbols and `usable_ram_start` unchanged on both. Accepted.
+
+## #1565 fixed-width literal rejection (incremental, measured)
+
+`python3 scripts/space_delta.py origin/main` at 9ce10d5d5 against the #1565
+branch: QEMU text 929892 and RPi5 text 4325168 on both sides; data, BSS,
+read-only symbols and `usable_ram_start` unchanged. The compiler change only
+adds a type error; its one rejected site was in linux_user, not the kernel.
