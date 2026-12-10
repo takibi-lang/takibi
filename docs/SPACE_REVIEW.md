@@ -1539,3 +1539,11 @@ data, BSS, read-only symbols and `usable_ram_start` are unchanged on QEMU
 and RPi5 (the static_assert emits no code; the bound test replaces a
 constant compare). Next trigger: the next change to kernel sources, layout,
 allocators or compiler code generation.
+
+## 2026-12-10 #1611 and #1609 arch fixture constants and leaf/branch names (incremental, measured)
+
+`python3 scripts/space_delta.py origin/main` at 2b2af454 against the branch,
+standard linked test images (`kernel.elf`): QEMU text 927664 and RPi5 text
+4322860 unchanged; data, BSS, read-only symbols and `usable_ram_start`
+unchanged. The only symbol difference is the rename of the two 24-byte
+leaf-table pool globals. Accepted.
