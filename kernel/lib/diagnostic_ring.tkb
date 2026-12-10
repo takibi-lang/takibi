@@ -121,18 +121,30 @@ fn diagnostic_trace_copy_cpu(
     let mut overwritten: usize = 0;
     if (cpu < DIAGNOSTIC_TRACE_CPUS) {
         let ring_cpu: {0..<DIAGNOSTIC_TRACE_CPUS as usize} = cpu;
+        // GitHub issue #1585: `next` is read once and is the newest
+        // sequence; the sequence word wraps (after 2^32 records on RV32), so
+        // the window is the EVENTS sequences ending at it, modulo the word,
+        // rather than 1..latest. The window's distance to `next` is at most
+        // EVENTS - 1 by construction. When `next` is below EVENTS the window
+        // reaches past zero: before the first fill those positions were
+        // never written, after a wrap they hold the last records before it.
+        // A copy there that matches is kept and one that does not is
+        // skipped rather than counted as damage. `overwritten` counts
+        // modulo the word. The one record numbered 0 after each wrap reads
+        // as an empty commit and is skipped.
         let latest: usize = atomic_word_load(&diagnostic_trace_next[ring_cpu]);
-        let mut first: usize = 1;
+        let first: usize = latest - (DIAGNOSTIC_TRACE_EVENTS - 1);
         if (latest > DIAGNOSTIC_TRACE_EVENTS) {
             overwritten = latest - DIAGNOSTIC_TRACE_EVENTS;
-            first = overwritten + 1;
         }
         for item: usize in 0..<DIAGNOSTIC_TRACE_EVENTS {
             let sequence: usize = first + item;
             // count never passes item, so it stays inside the output's
             // declared minimum; the check states that instead of a comment.
             let at: usize = count;
-            if (sequence <= latest && at < output.len) {
+            let past_zero: bool = latest < DIAGNOSTIC_TRACE_EVENTS &&
+                item < DIAGNOSTIC_TRACE_EVENTS - latest;
+            if (at < output.len) {
                 let slot: {0..<DIAGNOSTIC_TRACE_SLOTS as usize} =
                     diagnostic_trace_slot(ring_cpu, sequence);
                 let taken: usize = publish_copy(
@@ -142,7 +154,7 @@ fn diagnostic_trace_copy_cpu(
                 // consistent copy of a DIFFERENT record is still damage --
                 // the ring wrapped past this position while the copy ran.
                 if (taken > 0 && taken == sequence) { count = count + 1; }
-                else { damaged = damaged + 1; }
+                else if (past_zero == false) { damaged = damaged + 1; }
             }
         }
     }
