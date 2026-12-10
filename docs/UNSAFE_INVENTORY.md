@@ -54,6 +54,13 @@ probes are now counted too):
 | plain raw pointer types (`: *T`, `-> *T`) | 189 | 41 | 89 | 319 |
 | extern declarations | 102 | 4 | 28 | 134 |
 
+Keeping kernel-test machinery out of production images is maintainer
+decision D43: a production root and a test root, staged as #1630 (split
+`test_driver.tkb`, a test-root entry for `secondary.tkb`'s probes, the
+production-image land check) and #1629 (invert the counter hooks).
+This table replaces the #1618 baseline, which read only the two images and
+`user_payload_tkb.o`.
+
 The sections below are the 2026-09-29 snapshot.
 
 ## Headline
