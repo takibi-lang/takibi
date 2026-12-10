@@ -456,7 +456,6 @@ KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/arch/arm64/kernel/exception_frame.tkb \
 	kernel/arch/arm64/kernel/vector_table.tkb \
 	kernel/lib/execution_model.tkb \
-	kernel/arch/arm64/mm/user_pte.tkb \
 	kernel/lib/slotmap.tkb \
 	kernel/net/netconfig.tkb
 KERNEL_UNUSED_CHECKED := \
@@ -474,6 +473,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/kernel/timer.tkb \
 	kernel/arch/arm64/mm/asid.tkb \
 	kernel/arch/arm64/mm/asid_boot_config.tkb \
+	kernel/arch/arm64/mm/user_pte.tkb \
 	kernel/arch/arm64/mm/user_fault.tkb \
 	kernel/arch/arm64/mm/mmu.tkb \
 	kernel/drivers/virtio_ring.tkb \
