@@ -1,10 +1,10 @@
 # #1586 frame-free TaskMutex sleep: space review
 
-Stages 0-4 (branch issue-1586), measured 2026-12-10 with scripts/space_delta.py against origin/main b5b2dfffc, standard linked production kernels.
+Stages 0-4 (branch issue-1586), measured 2026-12-10 with scripts/space_delta.py against origin/main 60073e462, standard linked production kernels.
 
 ```
 | | qemu base | qemu change | rpi5 base | rpi5 change |
-| text | 927040 | 928476 | 4322224 | 4323644 |
+| text | 927352 | 928788 | 4322532 | 4323952 |
 | data | 4712 | 4728 | 5688 | 5704 |
 | bss | 1368064 | 1368064 | 1867776 | 1867776 |
 | usable_ram_start | 0x40238000 | 0x40238000 | 0x7f0000 | 0x7f0000 |
