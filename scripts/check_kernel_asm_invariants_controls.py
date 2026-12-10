@@ -301,6 +301,59 @@ def check_owned_user_l3_retirement_controls():
         assert any(reason in finding for finding in findings), (change, findings)
 
 
+def close_slot_frame(shape):
+    """A close caller's debug frame in one prologue shape (#1571)."""
+    reserve = "bl 0x9000 <kernel_process_close_slot_reserve>"
+    final = f"bl 0x8000 <{checker.CLOSE_SLOT_FINALIZER}>"
+    if shape == "new":
+        prologue = ["sub sp, sp, #0x1d0", "stp x29, x30, [sp, #0x190]"]
+        epilogue = ["ldp x29, x30, [sp, #0x190]", "add sp, sp, #0x1d0", "ret"]
+    else:
+        prologue = ["stp x29, x30, [sp, #-0x60]!", "sub sp, sp, #0x190"]
+        epilogue = ["add sp, sp, #0x190", "ldp x29, x30, [sp], #0x60", "ret"]
+    return prologue + ["add x1, sp, #0xc0", reserve,
+                       "add x2, sp, #0xc0", final] + epilogue
+
+
+def close_slot_verdict(caller_lines):
+    CASES.note()
+    finalizer = ["mov x19, x2", "mov x0, x19",
+                 "bl 0x9100 <trial_process_close_park_busy>", "mov x1, x19",
+                 "bl 0x9200 <trial_process_close_park_readers>", "ret"]
+    insns = [(0x8000 + i * 4, text, checker.CLOSE_SLOT_FINALIZER)
+             for i, text in enumerate(finalizer)]
+    caller = {0x7000 + i * 4: text for i, text in enumerate(caller_lines)}
+    final_pc = next(pc for pc, text in caller.items()
+                    if checker.CLOSE_SLOT_FINALIZER in text)
+    return checker.check_close_slot_out_of_line(insns, caller, final_pc)
+
+
+def check_close_slot_frame_controls():
+    """Both prologue shapes accepted; each weakened new shape refused (#1571)."""
+    verdicts = {}
+    for name in ("old", "new"):
+        found = close_slot_verdict(close_slot_frame(name))
+        verdicts[name + " shape"] = found
+        assert not found, (name, found)
+    new = close_slot_frame("new")
+    refused = {
+        # The 192-byte slot at 0x100 runs into the saves at 0x190.
+        "save area overlaps the slot": [
+            line.replace("add x1, sp, #0xc0", "add x1, sp, #0x100")
+                .replace("add x2, sp, #0xc0", "add x2, sp, #0x100")
+            for line in new],
+        "two allocations": new[:1] + ["sub sp, sp, #0x10"] + new[1:-2]
+                           + ["add sp, sp, #0x10"] + new[-2:],
+        "missing ldp": [line for line in new if not line.startswith("ldp")],
+        "release by a different add": new[:-2] + ["add sp, sp, #0x1c0", "ret"],
+    }
+    for reason, lines in refused.items():
+        found = close_slot_verdict(lines)
+        verdicts[reason] = found
+        assert found, reason
+    return verdicts
+
+
 def main():
     accepted = [
         "and x8, x8, #0xfffffffffffffffd",
@@ -624,6 +677,7 @@ def main():
     check_identity_table_publication_controls()
     check_user_l3_retirement_controls()
     check_owned_user_l3_retirement_controls()
+    check_close_slot_frame_controls()
     report_pass(
         "kernel-asm-alignment controls",
         "A-bit clear accepted and set rejected; both physical stack-handoff "
@@ -632,7 +686,8 @@ def main():
         "a mapped stack release bypassing its broadcast, a boot identity-table "
         "return bypassing its post-write barrier, and an L3 return "
         "bypassing its ASID guard, a reader drop bypassing its decrement/barrier, "
-        "or a crash output lacking its exact extent are refused",
+        "or a crash output lacking its exact extent are refused; both close-caller "
+        "debug frame shapes are accepted and four weakened ones refused",
         cases=CASES.ran)
     return 0
 

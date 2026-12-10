@@ -1886,30 +1886,40 @@ def check_close_slot_out_of_line(insns, caller, finalizer_call):
     if len(local) != 1 or not local[0][1] or len(slot) != 1:
         return ["close continuation: missing debug local frame or reserved slot"]
     frame_size = int(local[0][1][1], 16)
-    changes = [text for text in caller.values()
+    changes = [(pc, text) for pc, text in caller.items()
                if re.match(r"\w+ sp,", text)
                or re.search(r"\[sp(?:, [^]]+)?\](?:!|,)", text)]
-    # A smaller frame (#1571) is one allocation with the saved registers at
-    # its top: sub sp, #F; stp x29, x30, [sp, #L] ... add sp, #F. The local
-    # area is then [0, L), and the saves above it may not exceed 0x60 bytes.
+    texts = [text for _, text in changes]
+    # Two prologue shapes. The pre-indexed save then a local sub; or, for a
+    # smaller frame (#1571), one allocation with the saved registers at its
+    # top -- sub sp, #F; stp x29, x30, [sp, #L] ... ldp x29, x30, [sp, #L];
+    # add sp, #F -- whose local area is [0, L) with at most 0x60 of saves.
+    # Either way the release is that shape's own matched add.
     saves = [re.fullmatch(r"stp x29, x30, \[sp, #(0x[0-9a-f]+)\]", text)
              for text in caller.values()]
     saves = [match for match in saves if match]
     if (len(changes) == 2 and len(saves) == 1
-            and changes[0] == f"sub sp, sp, #0x{frame_size:x}"
-            and changes[1] == f"add sp, sp, #0x{frame_size:x}"
+            and texts[0] == f"sub sp, sp, #0x{frame_size:x}"
+            and texts[1] == f"add sp, sp, #0x{frame_size:x}"
             and 0 < frame_size - int(saves[0][1], 16) <= 0x60):
-        frame_size = int(saves[0][1], 16)
+        local_end = int(saves[0][1], 16)
+        release = changes[1][0]
+        restores = [pc for pc, text in caller.items()
+                    if text == f"ldp x29, x30, [sp, #0x{local_end:x}]"]
+        if len(restores) != 1 or not changes[0][0] < restores[0] < release:
+            return ["close continuation: debug caller must keep one fixed local area"]
+        frame_size = local_end
     elif (len(changes) != 4
-            or not re.fullmatch(r"stp x29, x30, \[sp, #-0x60\]!", changes[0])
-            or changes[1] != f"sub sp, sp, #0x{frame_size:x}"
-            or changes[2] != f"add sp, sp, #0x{frame_size:x}"
-            or not re.fullmatch(r"ldp x29, x30, \[sp\], #0x60", changes[3])):
+            or not re.fullmatch(r"stp x29, x30, \[sp, #-0x60\]!", texts[0])
+            or texts[1] != f"sub sp, sp, #0x{frame_size:x}"
+            or texts[2] != f"add sp, sp, #0x{frame_size:x}"
+            or not re.fullmatch(r"ldp x29, x30, \[sp\], #0x60", texts[3])):
         return ["close continuation: debug caller must keep one fixed local area"]
+    else:
+        release = changes[2][0]
     offset = int(slot[0][1], 16)
     if offset % 16 or offset + 192 > frame_size:
         return ["close continuation: debug slot exceeds its aligned local frame"]
-    release = next(pc for pc, text in caller.items() if text.startswith("add sp, sp, #"))
     if not close_slot_registers(caller, local[0][0] + 4, (),
                                 {reservation[0]: 1, finalizer_call: 2}, (offset, release)):
         return ["close continuation: debug finalizer did not receive the reserved slot"]
