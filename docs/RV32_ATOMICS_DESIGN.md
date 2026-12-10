@@ -96,7 +96,8 @@ Every tick-valued cell in `*_evidence.tkb`, `stall_probe.tkb` and
 ## Space measurement (2026-12-10)
 
 `scripts/space_delta.py` against origin/main, after the profiler period
-bound and the crash-trace age ordering: QEMU text 920084 -> 920412 (+328),
-RPi5 text 4315212 -> 4315508 (+296); data, BSS, read-only symbols and
-`usable_ram_start` unchanged. The growth is the crash-trace copy's head load
-and age comparisons and the period check.
+bound, the crash-trace age ordering and the diagnostic ring walk: QEMU
+text 920084 -> 920444 (+360), RPi5 text 4315212 -> 4315540 (+328); data,
+BSS, read-only symbols and `usable_ram_start` unchanged. The growth is the
+crash-trace copy's head load and age comparisons, the period check, and the
+diagnostic ring's past-zero test.
