@@ -14,7 +14,7 @@ kernel/kernel/process.tkb	integer literal 0x1194000000000030 does not fit the 32
 kernel/kernel/process.tkb	integer literal 0x1194000000000031 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/kernel/process.tkb	integer literal 0x1194000000000e10 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/kernel/process.tkb	integer literal 0xffffffff00000000 does not fit the 32-bit usize of this target (GitHub issue #1558)
-kernel/arch/arm64/mm/user_pte.tkb	integer literal 0xfffffffffffe does not fit the 32-bit usize of this target (GitHub issue #1558)
+kernel/arch/arm64/mm/mmu.tkb	integer literal 0xfffffffffffe does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/kernel/profile_session.tkb	integer literal 0x174876e800 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/user_pte.tkb	integer literal 0x100000000000000 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/user_pte.tkb	integer literal 0x20000000000fc7 does not fit the 32-bit usize of this target (GitHub issue #1558)
