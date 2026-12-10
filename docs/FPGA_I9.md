@@ -20,8 +20,9 @@ aggregate (`allcheck`, `kernelcheck`, `cicheck*`).
 
 `fpga-i9-kernel-*` refuse unless `FPGA_I9_FLASH_KERNEL=1`: they overwrite the
 board's flash kernel slot (whatever Linux image `soc-i9-flash` put there).
-The bitstream at flash offset 0 is never written. The image path is still
-an open decision on #1631 (below).
+The bitstream at flash offset 0 is never written. The maintainer approved
+this path (D44 on #1631, below); the variable keeps the flash write a
+deliberate step.
 
 ## How the kernel image reaches the SoC
 
@@ -30,7 +31,10 @@ Image from the SPI flash window at `FLASH_KERNEL_OFFSET` (0x210000) to RAM
 and enters it in S-mode with a0 = hart id and a1 = the DTB's flash address.
 The Verilator simulation (`riscv32-bare-soc`, #1553) already feeds the
 Takibi image through that slot, so the board path that needs no hardware
-change is the same slot in the real flash. Alternatives, both needing a
+change is the same slot in the real flash. That is the chosen path (D44,
+maintainer, 2026-12-10, recorded on #1631): write only the kernel slot,
+overwriting the Linux image there is accepted, never write offset 0, and
+only under the `fpga-i9` lease. Alternatives, both needing a
 paired takibi-hardware change: a UART loader in the boot ROM (no flash
 wear, about 9 s per 100 KiB at 115200 baud), or the image in BRAM
 initial values (the SoC has one 2 KiB DP16KD for its ROM; a kernel does not
