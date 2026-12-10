@@ -27,6 +27,8 @@ test	kernel/kernel/tcp_connection_contention_evidence.tkb	boot contention probe
 test	kernel/kernel/tcp_fixture_claim_contention_evidence.tkb	boot contention probe
 test	kernel/kernel/log_storm_evidence.tkb	boot probe: every core writes the log ring at once
 test	kernel/kernel/occupancy_drain_evidence.tkb	boot probe of occupancy_drain's give-up path
+test	kernel/kernel/irq_count_fixture.tkb	the boot SGI fixture for the per-CPU IRQ counts; moved out of irq_counts.tkb (#1638)
+test	kernel/lib/peer_round.tkb	the contention probes' per-peer rendezvous; only kernel-test files use it once fd_table.tkb no longer holds a probe (#1627, #1638)
 production	kernel/kernel/stall_probe.tkb	race-window stall diagnostics the scheduler, idle loop and workload evidence record and GDB reads (scripts/stall_probe.gdb); compiled out (KERNEL_STALL_PROBES 0) unless the race-window overlay turns them on: a tracepoint, not a fixture (#1629)
 production	kernel/kernel/process_test_evidence.tkb	counters process.tkb owns and bumps on its real paths; the evidence predicates and the test root only read them (#303, #1629)
 production	kernel/kernel/syscall_test_evidence.tkb	counters syscall.tkb owns and bumps on its real paths; the evidence predicates and the test root only read them (#294, #1629)

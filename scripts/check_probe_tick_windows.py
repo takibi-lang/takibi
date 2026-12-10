@@ -2,7 +2,7 @@
 """Reject direct wall-clock rendezvous loops in maintained boot probes.
 
 Discover every while condition in contention evidence, occupancy evidence,
-the FD refcount probe functions, kernel/lib/peer_round.tkb's waits, the boot
+the IRQ-count fixture, kernel/lib/peer_round.tkb's waits, the boot
 probe sequence and log.tkb's peer probes, including helper-based waits. Only the
 six reviewed deliberate wall-clock holds below remain. This source check
 catches the observed direct counter/deadline shape; it does not prove a
@@ -35,7 +35,7 @@ def sources():
     paths = sorted(Path('kernel/kernel').glob('*_contention_evidence.tkb'))
     # GitHub issue #859: the IRQ-count fixture's per-SGI wait was a fixed
     # CNTPCT window outside this list.
-    paths.append(Path('kernel/kernel/irq_counts.tkb'))
+    paths.append(Path('kernel/kernel/irq_count_fixture.tkb'))
     paths += [Path('kernel/kernel/occupancy_drain_evidence.tkb'),
               Path('kernel/lib/peer_tick_window.tkb'),
               # GitHub issue #756: the probes' shared per-peer waits.

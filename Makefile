@@ -509,6 +509,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/fd_table.tkb \
 	kernel/kernel/fd_refcount_contention_evidence.tkb \
 	kernel/kernel/irq_counts.tkb \
+	kernel/kernel/irq_count_fixture.tkb \
 	kernel/kernel/nic_irq_affinity.tkb \
 	kernel/kernel/uart_irq_affinity.tkb \
 	kernel/kernel/log_storm_evidence.tkb \
@@ -3585,8 +3586,10 @@ kernelcheck-invariant-qemu: kernelbuild-invariant-qemu
 # kernel-test file (scripts/trust_class.tsv; #1629 inverted the last
 # counter hooks). No lane boots them per land; booting one is on demand (D43: the
 # weekly full set). --internal-allow-unused: production files keep about
-# 470 functions only the test root calls (measured on QEMU, 2026-12-10), which
-# the linker drops; the test images run the unused check.
+# 500 functions only the test root calls (measured 2026-12-10), which the
+# linker drops; the test images run the unused check. GitHub issue #1638:
+# scripts/buildcheck_production_unused.py holds the compiler's list of them
+# (facts unused.tsv) to scripts/production_unused.tsv, which only falls.
 KERNEL_QEMU_PRODUCTION_TKB := $(KERNEL_DIR)/platform/qemu/production.tkb
 KERNEL_QEMU_PRODUCTION_O := $(KERNEL_QEMU_BUILD_DIR)/main-production.o
 KERNEL_QEMU_PRODUCTION_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-production.elf
@@ -3594,13 +3597,15 @@ KERNEL_RPI5_PRODUCTION_TKB := $(KERNEL_DIR)/platform/rpi5/production.tkb
 KERNEL_RPI5_PRODUCTION_O := $(KERNEL_BUILD_DIR)/main-production.o
 KERNEL_RPI5_PRODUCTION_ELF := $(KERNEL_BUILD_DIR)/kernel-production.elf
 KERNEL_PRODUCTION_ENTRIES := $(foreach entry,$(KERNEL_ASM_ENTRIES) $(KERNEL_DEBUGGER_ENTRIES),--external-entry $(entry))
-$(KERNEL_QEMU_PRODUCTION_O): $(KERNEL_QEMU_PRODUCTION_TKB) $(KERNEL_EXT2_IMAGE) $(TAKIBI) Makefile scripts/allowed_callers.tsv scripts/buildcheck_production_image.py scripts/trust_class.py scripts/trust_class.tsv | $(KERNEL_QEMU_BUILD_DIR)
+$(KERNEL_QEMU_PRODUCTION_O): $(KERNEL_QEMU_PRODUCTION_TKB) $(KERNEL_EXT2_IMAGE) $(TAKIBI) Makefile scripts/allowed_callers.tsv scripts/buildcheck_production_image.py scripts/trust_class.py scripts/trust_class.tsv scripts/buildcheck_production_unused.py scripts/production_unused.tsv | $(KERNEL_QEMU_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $< $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_PRODUCTION_ENTRIES) --internal-allow-unused --kernel-allowed-callers scripts/allowed_callers.tsv --facts $@.facts -o $@
 	python3 scripts/buildcheck_production_image.py $@.facts/deps.d
+	python3 scripts/buildcheck_production_unused.py qemu $@.facts/unused.tsv
 -include $(KERNEL_QEMU_PRODUCTION_O).facts/deps.d
-$(KERNEL_RPI5_PRODUCTION_O): $(KERNEL_RPI5_PRODUCTION_TKB) $(KERNEL_EXT2_TKZ) $(TAKIBI) Makefile scripts/allowed_callers.tsv scripts/buildcheck_production_image.py scripts/trust_class.py scripts/trust_class.tsv | $(KERNEL_BUILD_DIR)
+$(KERNEL_RPI5_PRODUCTION_O): $(KERNEL_RPI5_PRODUCTION_TKB) $(KERNEL_EXT2_TKZ) $(TAKIBI) Makefile scripts/allowed_callers.tsv scripts/buildcheck_production_image.py scripts/trust_class.py scripts/trust_class.tsv scripts/buildcheck_production_unused.py scripts/production_unused.tsv | $(KERNEL_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_RPI5_MMU_LAYOUT_TKB) $(KERNEL_RPI5_GEM_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_FDT_TKB) $< $(KERNEL_RPI5_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_PRODUCTION_ENTRIES) --internal-allow-unused --kernel-allowed-callers scripts/allowed_callers.tsv --facts $@.facts -o $@
 	python3 scripts/buildcheck_production_image.py $@.facts/deps.d
+	python3 scripts/buildcheck_production_unused.py rpi5 $@.facts/unused.tsv
 -include $(KERNEL_RPI5_PRODUCTION_O).facts/deps.d
 $(KERNEL_QEMU_PRODUCTION_ELF): $(KERNEL_QEMU_PRODUCTION_O) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_LINK_LD)
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_QEMU_LINK_LD) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $< -o $@

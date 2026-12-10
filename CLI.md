@@ -88,4 +88,5 @@
 | `frame-offsets.inc` | each exception frame's offsets as GAS .equ constants |
 | `debug-metadata.json` | debugger metadata: discriminant names and variant layout |
 | `srcloc.tsv` | the file index -> path table a SrcLoc names (#1024; scripts/decode_srcloc.py) |
+| `unused.tsv` | functions the unused check would reject, as file and name; filled only under --internal-allow-unused (#1638) |
 | `allocwords` | the OCaml words this compile allocated, written at exit (#923) |

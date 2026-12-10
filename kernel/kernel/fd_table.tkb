@@ -1,8 +1,6 @@
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/set_once.tkb";
-use "kernel/lib/peer_tick_window.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
-use "kernel/lib/peer_round.tkb";
 
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/pool_lock.tkb";

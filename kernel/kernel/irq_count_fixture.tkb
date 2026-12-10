@@ -1,0 +1,50 @@
+// Kernel-test file (scripts/trust_class.tsv): the boot fixture for the
+// per-CPU IRQ counts of kernel/kernel/irq_counts.tkb, linked only by the test
+// root (kernel/init/test_driver.tkb). GitHub issue #1638 moved it out of the
+// production file, which keeps only the counts and their readers.
+//
+// Current limitations:
+// - It reads core 1's row while core 1 runs and relies on the acquire load
+//   of one word only (irq_counts.tkb's limitations say the same).
+// - It raises the SGI on core 1 only, a fixed core, not every online core.
+
+use "kernel/kernel/irq_counts.tkb";
+use "kernel/lib/peer_tick_window.tkb";
+
+// The deterministic control: raise IRQ_COUNT_FIXTURE_SGI on core 1 a fixed
+// number of times, each only after core 1 has counted the one before, so a
+// pending SGI is never raised again and merged with it. DDB's `intr` view
+// must then show exactly that count for that INTID on core 1, and nothing
+// for it on core 0. Each round waits at most four of core 1's own ticks.
+//
+// GitHub issue #859: a round used to wait a fixed sixteenth of a second of
+// CNTPCT. Under QEMU each vCPU is a host thread and CNTPCT is host time, so
+// a core 1 descheduled by a loaded host for that long counted nothing
+// although nothing was wrong (the #851 shape). Four ticks of core 1 are the
+// same sixteenth of a second while core 1 runs and do not elapse while it
+// does not; the window's ten-second wall backstop still ends a dead core.
+fn irq_count_fixture() !{logs, unsafe} {
+    let core: {0..<KERNEL_MAX_CORES as usize} = 1;
+    let raw_intid: usize = IRQ_COUNT_FIXTURE_SGI;
+    if (raw_intid >= IRQ_COUNT_BANKED) { return; }
+    let intid: {0..<IRQ_COUNT_BANKED as usize} = raw_intid;
+    let start_count: usize = irq_count_banked_of(core, intid);
+    let mut counted: usize = 0;
+    for round: usize in 0..<IRQ_COUNT_FIXTURE_ROUNDS {
+        if (counted == round) {
+            platform_gic_sgi_send((1 << core) as u32, IRQ_COUNT_FIXTURE_SGI as u32);
+            let mut window = peer_tick_window_policy(core, PeerTickPolicy::Sgi);
+            while (peer_tick_window_open(window) &&
+                   irq_count_banked_of(core, intid) - start_count == round) { }
+            peer_tick_window_end(window);
+            counted = irq_count_banked_of(core, intid) - start_count;
+        }
+    }
+    kernel_boot_log("irq counts: cpu1 sgi");
+    uart_put_udec(intid);
+    kernel_boot_log(" raised=");
+    uart_put_udec(IRQ_COUNT_FIXTURE_ROUNDS);
+    kernel_boot_log(" counted=");
+    uart_put_udec(counted);
+    kernel_boot_log("\n");
+}
