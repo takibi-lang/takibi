@@ -45,6 +45,7 @@ REVIEWED = {
     "check_target_refusals": "controls read llvm_gen.ml and type_inf.ml once and call check() on inline text",
     "check_el0_raw_deref_audit": "reads the Makefile once",
     "check_lane_budget": "reads the Makefile and the lane timing receipts, no source scan",
+    "check_model_jvm_pin": "reads a few fixed runner files; controls pass inline text",
     "check_ash_bin_inventory": "reads five fixed files, no tree walk",
     "check_wall_clock_bounds": "controls walk small synthetic trees; production runs once",
     "check_legacy_dma_rx_scope": "controls pass small synthetic source maps",
