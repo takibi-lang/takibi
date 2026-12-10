@@ -12006,6 +12006,20 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
 // same root-0 leaf table.
 variant SyscallCowReadReport { Failed; Delivered; RefusedThenDelivered; }
 
+// The rendered length of `inode`, and its first eight bytes in `prefix` when
+// it has that many. noinline: the render buffer is on this frame so that it
+// is gone before the probe's read enters the dispatcher, whose call paths
+// are the deepest in the kernel.
+private noinline fn kernel_syscall_cow_read_expected(
+        inode: usize, prefix: borrow [u8; 8..]) -> usize !{unsafe} {
+    let mut text: [u8; 1024];
+    let total: usize = procfs_render_file(inode, text as [u8; 1024..]);
+    if (total >= 8) {
+        for i: usize in 0..<8 { prefix[i] = text[i]; }
+    }
+    return total;
+}
+
 // GitHub issue #725: read(2) into a page that is still copy-on-write.
 // Validation accepts the page without allocating its private copy, so the
 // copy happens inside the store, and may be refused. A refused copy must
@@ -12105,8 +12119,10 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
             UnifiedOpenResult::Ok => {}
         }
     }
-    let mut expected: [u8; 1024];
-    let total: usize = procfs_render_file(inode, expected as [u8; 1024..]);
+    let mut expected: [u8; 8];
+    for i: usize in 0..<8 { expected[i] = 0; }
+    let total: usize = kernel_syscall_cow_read_expected(
+        inode, expected as [u8; 8..]);
     let mut report: SyscallCowReadReport = SyscallCowReadReport::Failed;
     if (total < 8) { ok = false; }
     else if (ok) {
