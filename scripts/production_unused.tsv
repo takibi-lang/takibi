@@ -27,7 +27,7 @@ qemu	kernel/drivers/serial/uart_rx_ring.tkb	1
 qemu	kernel/fs/ext2/ext2.tkb	56
 qemu	kernel/fs/ext2/mutation_lock.tkb	1
 qemu	kernel/init/exec.tkb	2
-qemu	kernel/kernel/fd_table.tkb	26
+qemu	kernel/kernel/fd_table.tkb	22
 qemu	kernel/kernel/nic_irq_affinity.tkb	7
 qemu	kernel/kernel/pipe.tkb	1
 qemu	kernel/kernel/pool_lock_wait.tkb	4
@@ -83,7 +83,7 @@ rpi5	kernel/drivers/serial/uart_rx_ring.tkb	1
 rpi5	kernel/fs/ext2/ext2.tkb	56
 rpi5	kernel/fs/ext2/mutation_lock.tkb	1
 rpi5	kernel/init/exec.tkb	2
-rpi5	kernel/kernel/fd_table.tkb	26
+rpi5	kernel/kernel/fd_table.tkb	22
 rpi5	kernel/kernel/nic_irq_affinity.tkb	7
 rpi5	kernel/kernel/pipe.tkb	1
 rpi5	kernel/kernel/pool_lock_wait.tkb	4

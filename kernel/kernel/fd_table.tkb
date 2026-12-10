@@ -642,7 +642,7 @@ fn unified_fd_context_ensure(process: usize @ identity)
 
 // What ensure does once the slot was valid and had no context. Its process
 // can be gone by the time the context is published (#1312).
-private fn fd_context_allocate(process: usize @ identity)
+fn fd_context_allocate(process: usize @ identity)
         -> ProcessFdContextReady[identity] !{unsafe} {
     let guard = fd_context_pool_lock(&fd_context_pool);
     match region_alloc(guard) {
@@ -712,16 +712,6 @@ private fn fd_context_discard(pool: *RegionPool(ProcessFdContext) @ contexts,
             }
         }
     }
-}
-
-// #1312: as process_image_record_absent_publish_probe.
-fn unified_fd_context_absent_publish_probe(absent: usize) -> bool !{unsafe} {
-    let contexts: usize = unified_fd_context_live_count();
-    match fd_context_allocate(absent) {
-        ProcessFdContextReady::Ready(evidence) => { return false; }
-        ProcessFdContextReady::Missing => {}
-    }
-    return unified_fd_context_live_count() == contexts;
 }
 
 private fn fd_context_pool_grow(
@@ -998,7 +988,7 @@ fn unified_object_max_files() -> usize {
            (page_allocator_page_bytes() / 1024) / 10;
 }
 
-private fn unified_object_matches(handle: UnifiedObjectHandle) -> bool !{unsafe} {
+fn unified_object_matches(handle: UnifiedObjectHandle) -> bool !{unsafe} {
     match object_pin_handle(&object_pool, handle) {
         RegionPinned(SharedObject)::Stale => { return false; }
         RegionPinned(SharedObject)::Pinned(pin) => {
@@ -1071,7 +1061,7 @@ fn unified_object_retain(handle: UnifiedObjectHandle)
 
 // Boundary probes deliberately ask whether a chosen historical limit is
 // enforced. Production retains use the current guarded descriptor count above.
-private fn unified_object_retain_at_limit(
+fn unified_object_retain_at_limit(
         handle: UnifiedObjectHandle, limit: usize)
         -> UnifiedObjectRetainResult !{unsafe} {
     let guard = object_refcount_take();
@@ -3383,291 +3373,6 @@ fn unified_fd_destroy_in(cleanup: borrow mut Ext2InodeCleanup[scope], process: u
         }
     }
     return UnifiedFdResult::Ok;
-}
-
-// GitHub issue #391 replaces issue #295's exhaustion probe here, the same
-// way issue #257 replaced TCP's: there is no capacity of sixteen left to
-// be refused at, so what is worth proving is the OPPOSITE of what the old
-// probe proved -- the pool goes past the old ceiling, each object is its
-// own storage, a freed object's address is refused afterwards on the
-// generation rather than on a range, and the pool ends holding exactly
-// what it held before.
-//
-// It still drives the object pool directly, bypassing per-process fd
-// installation, for the reason the old one did: unified_fd_table_probe
-// covers the descriptor paths functionally, and this covers the pool.
-const OBJECT_POOL_PROBE_COUNT: usize = 24;
-
-fn unified_object_pool_probe() -> bool !{unsafe} {
-    unified_fd_table_init();
-    let before: usize = unified_object_live_count();
-    let mut handles: [UnifiedObjectHandle; OBJECT_POOL_PROBE_COUNT];
-    for i: usize in 0..<OBJECT_POOL_PROBE_COUNT {
-        match unified_object_alloc_first(UnifiedFdKind::OpenFile) {
-            UnifiedObjectResult::Invalid => { return false; }
-            UnifiedObjectResult::Full => { return false; }
-            UnifiedObjectResult::Allocated(handle) => { handles[i] = handle; }
-        }
-    }
-    for i: usize in 0..<OBJECT_POOL_PROBE_COUNT {
-        for j: usize in 0..<OBJECT_POOL_PROBE_COUNT {
-            if (i != j && handles[i].slot == handles[j].slot) { return false; }
-        }
-    }
-    if (unified_object_live_count() !=
-            before + OBJECT_POOL_PROBE_COUNT) {
-        return false;
-    }
-
-    let mut stale: UnifiedObjectHandle = {
-        handles[0].slot, handles[0].generation
-    };
-    unified_object_free(stale.slot, stale.generation);
-    if (unified_object_matches(stale)) { return false; }
-
-    for i: usize in 1..<OBJECT_POOL_PROBE_COUNT {
-        unified_object_free(handles[i].slot, handles[i].generation);
-    }
-    if (unified_object_live_count() != before) { return false; }
-    unified_fd_table_init();
-    return true;
-}
-
-// GitHub issue #295 boundary test, reworked by issue #401 and again by
-// issue #393. It used to retain a fixed SHARED_OBJECT_MAX_REFS times and
-// check that one more was refused -- a test that the constant equalled
-// itself. The bound is COMPUTED (unified_object_ref_bound: the descriptor
-// slots that exist), so what is worth proving is that it TRACKS: fill it
-// exactly, be refused at one past it, then make one more BLOCK of
-// descriptor slots exist and be allowed exactly FD_BLOCK_SLOTS more.
-//
-// What changed with #393 is where the slots come from. They used to exist
-// because a process existed (PROCESS_FD_MAX of them per context, whether
-// or not any were used); they exist now because a descriptor was
-// installed and needed a block. So the probe installs one.
-//
-// It still drives retain/release directly rather than through the
-// descriptor paths, which unified_fd_table_probe covers.
-fn unified_object_ref_ceiling_probe() -> bool !{unsafe} {
-    // GitHub issue #831: the process the probe stands on, the boot
-    // thread, rather than slot 0.
-    let process: usize = kernel_syscall_process_key();
-    unified_fd_table_init();
-    unified_fd_context_release(process);
-    match unified_fd_context_ensure(process) {
-        ProcessFdContextReady::Ready(evidence) => {}
-        ProcessFdContextReady::Missing => {
-            return false;
-        }
-    }
-    if (unified_object_ref_bound() != 0) { return false; }
-    match unified_object_alloc_first(UnifiedFdKind::OpenFile) {
-        UnifiedObjectResult::Invalid => { return false; }
-        UnifiedObjectResult::Full => { return false; }
-        UnifiedObjectResult::Allocated(handle) => {
-            let object_slot: usize = handle.slot;
-            let object_generation: usize = handle.generation;
-            // Installing it is what makes the first block, and therefore
-            // the first descriptor slots, exist. Before this line the
-            // bound is 0, which is the check above.
-            match unified_fd_install(process, 0, handle.slot, handle.generation) {
-                UnifiedFdInstallResult::Ok => {}
-                UnifiedFdInstallResult::Invalid => { return false; }
-                UnifiedFdInstallResult::RefOverflow => { return false; }
-                UnifiedFdInstallResult::NoMemory => { return false; }
-            }
-            let bound: usize = unified_object_ref_bound();
-            if (bound != FD_BLOCK_SLOTS) { return false; }
-            let mut ok: bool = true;
-            // fd 0 already holds one of them.
-            let mut retained: usize = 1;
-            while (retained < bound) {
-                match unified_object_retain_at_limit(handle, bound) {
-                    UnifiedObjectRetainResult::Ok => {}
-                    UnifiedObjectRetainResult::Invalid => { return false; }
-                    UnifiedObjectRetainResult::Overflow => { return false; }
-                }
-                retained = retained + 1;
-            }
-            match unified_object_retain_at_limit(handle, bound) {
-                UnifiedObjectRetainResult::Overflow => {}
-                UnifiedObjectRetainResult::Invalid => { ok = false; }
-                UnifiedObjectRetainResult::Ok => {
-                    retained = retained + 1;
-                    ok = false;
-                }
-            }
-            // ...and one more process holding one descriptor of its own
-            // means one more block of descriptor slots, so the same retain
-            // that was refused above is allowed now. This is the half a
-            // fixed constant could not have.
-            let mut extra_slot: ProcessSlot = scheduled_process_probe_slot_acquire();
-            let extra: usize = process_slot_address(extra_slot);
-            if (extra == 0) { ok = false; }
-            if (ok) {
-                unified_fd_context_release(extra);
-                match unified_fd_context_ensure(extra) {
-                    ProcessFdContextReady::Ready(evidence) => {}
-                    ProcessFdContextReady::Missing => { ok = false; }
-                }
-            }
-            if (ok) {
-                match unified_object_alloc_first(UnifiedFdKind::OpenFile) {
-                    UnifiedObjectResult::Invalid => { ok = false; }
-                    UnifiedObjectResult::Full => { ok = false; }
-                    UnifiedObjectResult::Allocated(other) => {
-                        match unified_fd_install(extra, 0, other.slot,
-                                                 other.generation) {
-                            UnifiedFdInstallResult::Ok => {}
-                            UnifiedFdInstallResult::Invalid => { ok = false; }
-                            UnifiedFdInstallResult::RefOverflow => { ok = false; }
-                            UnifiedFdInstallResult::NoMemory => { ok = false; }
-                        }
-                    }
-                }
-            }
-            let grown: usize = unified_object_ref_bound();
-            if (grown != bound + FD_BLOCK_SLOTS) { ok = false; }
-            if (ok) {
-                match unified_object_retain_at_limit(handle, grown) {
-                    UnifiedObjectRetainResult::Ok => { retained = retained + 1; }
-                    UnifiedObjectRetainResult::Invalid => { ok = false; }
-                    UnifiedObjectRetainResult::Overflow => { ok = false; }
-                }
-            }
-            match unified_fd_destroy(extra) {
-                UnifiedFdResult::Invalid => {}
-                UnifiedFdResult::Ok => {}
-            }
-            scheduled_process_probe_slot_release(extra_slot);
-            // fd 0's own reference goes back through the descriptor path,
-            // the rest through the same call that took them.
-            match unified_fd_destroy(process) {
-                UnifiedFdResult::Invalid => { ok = false; }
-                UnifiedFdResult::Ok => {}
-            }
-            let mut release_handle: UnifiedObjectHandle =
-                unified_object_handle_new(object_slot, object_generation);
-            let mut released: usize = 1;
-            while (released < retained) {
-                match unified_object_release(release_handle) {
-                    UnifiedObjectReleaseResult::Invalid => { ok = false; }
-                    UnifiedObjectReleaseResult::StillHeld => {}
-                    UnifiedObjectReleaseResult::Freed => {}
-                }
-                released = released + 1;
-                release_handle = unified_object_handle_new(
-                    object_slot, object_generation);
-            }
-            unified_fd_table_init();
-            return ok;
-        }
-    }
-}
-
-// GitHub issue #393 replaces issue #295's per-process exhaustion probe.
-// There is no PROCESS_FD_MAX to be refused at any more, so this proves the
-// two things that took its place: a process's descriptors go PAST the old
-// ceiling of 16, which needs the block chain to grow and was the part that
-// used to be impossible; and the refusal follows this process's own
-// RLIMIT_NOFILE rather than a constant -- lowered, the same table refuses
-// at the new number, and raised again it admits the same descriptor.
-//
-// Every descriptor here duplicates the SAME shared object, so this
-// isolates the descriptor namespace rather than conflating it with the
-// object pool's own boundary (unified_object_pool_probe covers that).
-const FD_TABLE_PROBE_COUNT: usize = 40;
-
-fn unified_fd_table_growth_probe() -> bool !{unsafe} {
-    // GitHub issue #831: the process the probe stands on, the boot
-    // thread, rather than slot 0.
-    let process: usize = kernel_syscall_process_key();
-    unified_fd_table_init();
-    unified_fd_context_release(process);
-    match unified_fd_context_ensure(process) {
-        ProcessFdContextReady::Ready(evidence) => {}
-        ProcessFdContextReady::Missing => {
-            return false;
-        }
-    }
-    match unified_object_alloc_first(UnifiedFdKind::OpenFile) {
-        UnifiedObjectResult::Invalid => { return false; }
-        UnifiedObjectResult::Full => { return false; }
-        UnifiedObjectResult::Allocated(handle) => {
-            match unified_fd_install(process, 0, handle.slot, handle.generation) {
-                UnifiedFdInstallResult::Invalid => { return false; }
-                UnifiedFdInstallResult::RefOverflow => { return false; }
-                UnifiedFdInstallResult::NoMemory => { return false; }
-                UnifiedFdInstallResult::Ok => {}
-            }
-        }
-    }
-    for fd: usize in 1..<FD_TABLE_PROBE_COUNT {
-        match unified_fd_duplicate(process, 0, fd) {
-            UnifiedFdInstallResult::Invalid => { return false; }
-            UnifiedFdInstallResult::RefOverflow => { return false; }
-            UnifiedFdInstallResult::NoMemory => { return false; }
-            UnifiedFdInstallResult::Ok => {}
-        }
-    }
-    // Past the old ceiling, and every one of them really is installed:
-    // the shared object counts exactly one holder per descriptor.
-    match unified_file_lookup(process, FD_TABLE_PROBE_COUNT - 1) {
-        UnifiedFileResult::Missing => { return false; }
-        UnifiedFileResult::Found(last) => {
-            if (unified_object_references(last) != FD_TABLE_PROBE_COUNT) {
-                return false;
-            }
-        }
-    }
-    // The next free descriptor is the one past the last installed, which
-    // is a descriptor no block holds yet -- the chain grows when it is
-    // installed, not when it is named.
-    let mut ok: bool = true;
-    match unified_fd_alloc(process, 0) {
-        UnifiedFdAllocResult::Full => { ok = false; }
-        UnifiedFdAllocResult::Allocated(next) => {
-            if (next != FD_TABLE_PROBE_COUNT) { ok = false; }
-        }
-    }
-    // Lower this process's own limit to exactly what it holds: the same
-    // table, the same descriptors, and now a refusal.
-    match unified_process_fd_limit_configure(process, FD_TABLE_PROBE_COUNT,
-                                             PROCESS_FD_LIMIT_DEFAULT_HARD) {
-        UnifiedFdResult::Invalid => { ok = false; }
-        UnifiedFdResult::Ok => {}
-    }
-    match unified_fd_alloc(process, 0) {
-        UnifiedFdAllocResult::Full => {}
-        UnifiedFdAllocResult::Allocated(unexpected) => { ok = false; }
-    }
-    // Raise it by one and the same descriptor is admitted again.
-    match unified_process_fd_limit_configure(process, FD_TABLE_PROBE_COUNT + 1,
-                                             PROCESS_FD_LIMIT_DEFAULT_HARD) {
-        UnifiedFdResult::Invalid => { ok = false; }
-        UnifiedFdResult::Ok => {}
-    }
-    match unified_fd_alloc(process, 0) {
-        UnifiedFdAllocResult::Full => { ok = false; }
-        UnifiedFdAllocResult::Allocated(again) => {
-            if (again != FD_TABLE_PROBE_COUNT) { ok = false; }
-        }
-    }
-    // A limit below a descriptor a process already holds is Linux's
-    // behaviour too: the open descriptor keeps working, and only the next
-    // allocation is refused.
-    if (unified_terminal_is_open(process, 0)) { ok = false; }
-    match unified_file_lookup(process, FD_TABLE_PROBE_COUNT - 1) {
-        UnifiedFileResult::Missing => { ok = false; }
-        UnifiedFileResult::Found(still) => {}
-    }
-    match unified_fd_destroy(process) {
-        UnifiedFdResult::Invalid => { ok = false; }
-        UnifiedFdResult::Ok => {}
-    }
-    if (unified_object_live_count() != 0) { ok = false; }
-    unified_fd_table_init();
-    return ok;
 }
 
 
