@@ -1503,3 +1503,14 @@ The root Makefile gains only the non-aggregate `fpga-i9-*` and `fpga-hw-ci`
 targets, which call `scripts/fpga_i9.sh`. No kernel source, compiler source,
 build flag or kernel recipe changes, so neither production kernel's bytes nor
 layout can move; the measurement recorded on main at the rebase base stands.
+
+## 2026-12-10 #1630 production and test roots (incremental, measured)
+
+`python3 scripts/space_delta.py origin/main` at 4f4f7152 against the #1630
+branch, standard linked test images (`kernel.elf`, which every lane boots):
+QEMU text 927040 -> 927352 (+312 B), RPi5 text 4322224 -> 4322532 (+308 B);
+data, BSS, read-only symbols and `usable_ram_start` unchanged. The growth is
+the split's call boundaries (`kernel_init_process_start`'s start result,
+`kernel_idle_test_probes`, `kernel_platform_boot_start`). The new
+`kernel-production.elf` images are built and checked per land but are not a
+measured configuration here. Accepted.
