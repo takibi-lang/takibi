@@ -34490,7 +34490,7 @@ let infer_production_machine_boundary ?(platform = "qemu") code =
     | _ -> false) (parse_here source) in
   Alcotest.(check int) "all production machine declarations extracted" 39
     (List.length boundary);
-  let platform_path = "kernel/platform/" ^ platform ^ "/init.tkb" in
+  let platform_path = "kernel/platform/" ^ platform ^ "/boot.tkb" in
   let path = List.find Sys.file_exists ["../" ^ platform_path; platform_path] in
   let channel = open_in_bin path in
   let platform_source = Fun.protect ~finally:(fun () -> close_in channel)

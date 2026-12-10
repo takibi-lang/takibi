@@ -2,8 +2,8 @@
 ; riscv32 rerun below (GitHub issue #1575).
 (rule
  (alias test_takibi_inputs)
- (deps %{exe:../bin/main.exe} ../kernel/lib/occupancy.tkb ../kernel/platform/qemu/init.tkb
-       ../kernel/platform/rpi5/init.tkb ../kernel/kernel/process.tkb
+ (deps %{exe:../bin/main.exe} ../kernel/lib/occupancy.tkb ../kernel/platform/qemu/boot.tkb
+       ../kernel/platform/rpi5/boot.tkb ../kernel/kernel/process.tkb
        ../kernel/fs/elf64.tkb ../kernel/lib/peer_tick_window.tkb
        ../kernel/lib/boot_once.tkb ../kernel/lib/task_mutex.tkb ../kernel/printk/log.tkb
        ../kernel/drivers/serial/terminal.tkb
