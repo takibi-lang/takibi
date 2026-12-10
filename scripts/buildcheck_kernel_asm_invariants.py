@@ -1889,7 +1889,18 @@ def check_close_slot_out_of_line(insns, caller, finalizer_call):
     changes = [text for text in caller.values()
                if re.match(r"\w+ sp,", text)
                or re.search(r"\[sp(?:, [^]]+)?\](?:!|,)", text)]
-    if (len(changes) != 4
+    # A smaller frame (#1571) is one allocation with the saved registers at
+    # its top: sub sp, #F; stp x29, x30, [sp, #L] ... add sp, #F. The local
+    # area is then [0, L), and the saves above it may not exceed 0x60 bytes.
+    saves = [re.fullmatch(r"stp x29, x30, \[sp, #(0x[0-9a-f]+)\]", text)
+             for text in caller.values()]
+    saves = [match for match in saves if match]
+    if (len(changes) == 2 and len(saves) == 1
+            and changes[0] == f"sub sp, sp, #0x{frame_size:x}"
+            and changes[1] == f"add sp, sp, #0x{frame_size:x}"
+            and 0 < frame_size - int(saves[0][1], 16) <= 0x60):
+        frame_size = int(saves[0][1], 16)
+    elif (len(changes) != 4
             or not re.fullmatch(r"stp x29, x30, \[sp, #-0x60\]!", changes[0])
             or changes[1] != f"sub sp, sp, #0x{frame_size:x}"
             or changes[2] != f"add sp, sp, #0x{frame_size:x}"
