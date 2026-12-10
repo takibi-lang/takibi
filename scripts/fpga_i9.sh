@@ -124,7 +124,12 @@ case "$cmd" in
     image=$(kernel_image)
     soc_build "$commit" "$soc_out"
     lease fpga-i9 "fpga-i9-$cmd"
+    # D45: openFPGALoader v1.2.0 reads the W25Q64's BP=7 (whole chip) as
+    # protecting only 0x400000-0x7fffff and so never unprotects before a
+    # 0x210000 write, which it then drops silently. Clear the protection
+    # bits on their own first (no data written); --verify catches the rest.
     flash_and_load() {
+      ( hw_env; openFPGALoader -b colorlight-i9 --unprotect-flash ) &&
       ( hw_env; openFPGALoader -b colorlight-i9 --unprotect-flash --verify \
           -o "$FLASH_KERNEL" -f "$image" ) &&
         load_checked "$soc_out/top.bit" "$commit"
