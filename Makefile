@@ -164,6 +164,7 @@ test: build
 	@bash scripts/lane_timing.sh begin test
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" $(NICE_HEAVY) env ALCOTEST_COMPACT=1 bash scripts/list_dune_test_failures.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" $(NICE_HEAVY) env ALCOTEST_COMPACT=1 SHUFFLE_TESTS=877156326 bash scripts/list_dune_test_failures.sh
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" $(NICE_HEAVY) bash -c '$(RISCV32_FIXTURES_CHECK)'
 	@bash scripts/lane_timing.sh end test 0
 
 ## coverage: instrument the OCaml compiler library, run its Alcotest suite,
@@ -2506,8 +2507,7 @@ _kernelbuild-check: _kernelbuild-images
 		buildcheck-process-current-phase 'python3 scripts/buildcheck_process_current_phase.py $(KERNELBUILD_CHECK_ARGS)' \
 		buildcheck-user-write-result 'python3 scripts/buildcheck_user_write_result.py $(KERNELBUILD_CHECK_ARGS)' \
 		buildcheck-exception-cpu-access 'python3 scripts/buildcheck_exception_cpu_access.py $(KERNELBUILD_CHECK_ARGS)' \
-		riscv32-compile-check '$(RISCV32_COMPILE_CHECK)' \
-		riscv32-fixtures-check '$(RISCV32_FIXTURES_CHECK)'
+		riscv32-compile-check '$(RISCV32_COMPILE_CHECK)'
 	MAKE='$(MAKE)' bash scripts/buildcheck_ext2_reproducible.sh $(KERNEL_USER_BUILD_DIR) $(KERNEL_EXT2_FAKE_TIME)
 	MAKE='$(MAKE)' bash scripts/buildcheck_kernel_reproducible.sh $(KERNEL_QEMU_MAIN_TKB)=$(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_TKB)=$(KERNEL_RPI5_MAIN_O)
 
@@ -3404,9 +3404,10 @@ riscv32-compile-check: build
 
 # GitHub issue #1575: the compiler test cases rerun with riscv32 as the
 # default target (each emits an RV32 object); the failing cases must equal
-# the shrink-only scripts/riscv32_fixture_failures.tsv. Decision D20 (#1552):
-# a build-layer check, run in _kernelbuild-check beside riscv32-compile-check;
-# the target stays for a direct run.
+# the shrink-only scripts/riscv32_fixture_failures.tsv. Maintainer decision
+# D18 (b), 2026-12-10: it runs in `make test` beside the Alcotest runs (it
+# costs about 13 CPU-s, over the check lane's 2 s); the target stays for a
+# direct run.
 RISCV32_FIXTURES_CHECK = python3 scripts/buildcheck_riscv32_fixtures.py --controls \
 	&& python3 scripts/buildcheck_riscv32_fixtures.py run scripts/riscv32_fixture_failures.tsv
 .PHONY: riscv32-fixtures-check
