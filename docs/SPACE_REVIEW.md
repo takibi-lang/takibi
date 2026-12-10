@@ -1570,3 +1570,16 @@ entered in a reference and prints it at exit only under the flag; the
 Makefile's `riscv32-compile-check` recipe gains a `phase-control` step. No
 kernel source, layout, kernel recipe or code generation changes, so neither
 production kernel's bytes can move and the #1565 measurement stands.
+
+## #1560 u64 ticks behind the arch timer API (incremental, measured)
+
+`scripts/space_delta.py` against origin/main 2b2af4540 on the two production
+kernels: text +308 B on QEMU (927664 -> 927972) and +308 B on RPi5
+(4322860 -> 4323168); data, BSS, read-only symbols and `usable_ram_start`
+unchanged. On AArch64 a u64 is the register a usize was and an AtomicU64 the
+same single word, so no record, global or allocation changed size; the text
+is the checked u64 add/multiply (kernel/lib/checked_u64.tkb) and the u64
+print helpers the usize ones now delegate to. Accepted. On RV32 the tick
+cells double from 4 to 8 bytes, which the RISC-V port (#50) measures. Next
+trigger: the next change to kernel sources, layout, allocators or compiler
+code generation.
