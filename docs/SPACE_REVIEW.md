@@ -1496,3 +1496,10 @@ only production-scope change is a comment above the Makefile's
 `trustedbasecheck` rule; no kernel source, layout or code generation
 changes, so the #638 R2 measurement in `docs/TASKMUTEX_ADAPTIVE_SPACE.md`
 is reused.
+
+## #1631 FPGA i9 board targets (reuse)
+
+The root Makefile gains only the non-aggregate `fpga-i9-*` and `fpga-hw-ci`
+targets, which call `scripts/fpga_i9.sh`. No kernel source, compiler source,
+build flag or kernel recipe changes, so neither production kernel's bytes nor
+layout can move; the measurement recorded on main at the rebase base stands.
