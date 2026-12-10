@@ -39,18 +39,23 @@ are about the report, each one checked by TLC from there on:
 Wire format, every line prefixed "log-ring-trace: ":
   begin cpus=C slots=N head=H stored=S lost=L
   w<cpu> reserve FIRST K
-  w<cpu> claim|refuse|commitlost FIRST K I WORD
+  w<cpu> claim FIRST K I WORD OWNER
+  w<cpu> refuse|commitlost FIRST K I WORD
   w<cpu> write|commit FIRST K I
   r begin FIRST END
   r head SEQ WORD copy|lost|skip
-  r copy SEQ
+  r copy SEQ OWNER copy|lost
   r check SEQ WORD kept|lost|cont
-  r ccopy SEQ WORD copy|lost
+  r ccopy SEQ WORD OWNER copy|lost
   r ccheck SEQ WORD kept|lost
   end
-WORD is the raw slot word, seq << 16 | cpu << 8 | span << 4 | state
-(0 Free, 1 Reserved, 2 Committed, 3 Discarded), decimal or 0x hex. Lines
-of one stream are in that stream's program order.
+WORD is the raw slot state word, seq << 2 | state (0 Free, 1 Reserved,
+2 Committed, 3 Discarded); OWNER the slot's owner word, span | cpu << 8,
+read beside it (GitHub issue #1585, D35). A claim's OWNER is the replaced
+occupant's; a copy's is the one LogRing.tla HeadCopy reads, which loses a
+stray continuation (span 0) there. Decimal or 0x hex. Lines of one stream
+are in that stream's program order. A WORD with no OWNER leaves the span
+unchecked (-1 in the module TLC reads).
 
 Every event but `r begin` may end in `@T0+D`: the system counter read
 before its atomic access (T0) and how much later it was read again after
@@ -114,9 +119,9 @@ REQUIRED = (("Reserve",), ("Claim",), ("Write",), ("Commit",),
             ("ReadHead",), ("HeadCopy",), ("HeadCheck",))
 
 STATES = {0: "Free", 1: "Reserved", 2: "Committed", 3: "Discarded"}
-WRITER_KINDS = {"reserve": 2, "claim": 4, "refuse": 4, "commitlost": 4,
+WRITER_KINDS = {"reserve": 2, "claim": 5, "refuse": 4, "commitlost": 4,
                 "write": 3, "commit": 3}
-READER_KINDS = {"head": ("copy", "lost", "skip"), "copy": None,
+READER_KINDS = {"head": ("copy", "lost", "skip"), "copy": ("copy", "lost"),
                 "check": ("kept", "lost", "cont"), "ccopy": ("copy", "lost"),
                 "ccheck": ("kept", "lost")}
 STATE_RANK = {"Free": 0, "Reserved": 1, "Committed": 2, "Discarded": 2}
@@ -136,17 +141,26 @@ class Word:
         return (self.seq, STATE_RANK[self.state])
 
 
-def decode(token):
+def raw_number(token, what):
     try:
-        raw = int(token, 0)
+        return int(token, 0)
     except ValueError:
-        raise TraceError(f"malformed slot word {token!r}") from None
+        raise TraceError(f"malformed {what} {token!r}") from None
+
+
+def owner_span(token):
+    return raw_number(token, "owner word") & 15
+
+
+def decode(token, owner=None):
+    raw = raw_number(token, "slot word")
+    span = -1 if owner is None else owner_span(owner)
     state = STATES[raw & 3]
     if state == "Free":
         if raw != 0:
             raise TraceError(f"a Free slot word that is not 0: {token}")
-        return Word(-1, "Free", 0)
-    return Word(raw >> 16, state, (raw >> 4) & 15)
+        return Word(-1, "Free", span)
+    return Word(raw >> 2, state, span)
 
 
 @dataclasses.dataclass
@@ -234,21 +248,26 @@ def parse(lines):
             if kind not in READER_KINDS:
                 raise TraceError(f"malformed event: {text}")
             outs = READER_KINDS[kind]
-            want = 1 if outs is None else 3
+            want = 4 if kind == "ccopy" else 3
             if len(args) != want:
                 raise TraceError(f"malformed event: {text}")
             event = Event(0, kind, seq=number(args[0], text), line=text)
             if stamp:
                 event.t0, event.t1 = stamp
-            if outs is not None:
+            if kind == "copy":
+                # The owner word alone: only its span is compared.
+                event.word = Word(-1, "Free", owner_span(args[1]))
+            elif kind == "ccopy":
+                event.word = decode(args[1], args[2])
+            else:
                 event.word = decode(args[1])
-                if event.word.span > MODEL_K:
-                    raise TraceError(
-                        f"a record of {event.word.span} slot(s) is outside "
-                        f"LogRing.tla's bound K = {MODEL_K}: {text}")
-                if args[2] not in outs:
-                    raise TraceError(f"malformed event: {text}")
-                event.out = args[2]
+            if event.word.span > MODEL_K and args[-1] != "lost":
+                raise TraceError(
+                    f"a record of {event.word.span} slot(s) is outside "
+                    f"LogRing.tla's bound K = {MODEL_K}: {text}")
+            if args[-1] not in outs:
+                raise TraceError(f"malformed event: {text}")
+            event.out = args[-1]
             window.streams[0].append(event)
             continue
         match = re.fullmatch(r"w(\d+)", who)
@@ -275,6 +294,8 @@ def parse(lines):
             event.seq = first + event.i
         if want == 4:
             event.word = decode(args[3])
+        if want == 5:
+            event.word = decode(args[3], args[4])
         window.streams[cpu + 1].append(event)
     for stream, items in window.streams.items():
         stamped = [e for e in items if e.t0 is not None]
@@ -316,24 +337,31 @@ def implied_words(window):
     words = []
     for stream, events in window.streams.items():
         for event in events:
-            if event.word is not None:
+            if event.word is not None and event.kind != "copy":
                 words.append((event.seq, event.word))
             if event.kind in ("claim", "write", "commit"):
-                words.append((event.seq, Word(event.seq, "Reserved",
-                                              mark(event.k, event.i))))
+                span = -1 if event.kind == "claim" else mark(event.k, event.i)
+                words.append((event.seq, Word(event.seq, "Reserved", span)))
         if stream and events and events[0].kind != "reserve":
             first = events[0]
             for j in range(first.k):
                 seq = first.first + j
                 held = Word(seq, "Reserved", mark(first.k, j))
                 if first.kind in ("claim", "refuse") and j < first.i:
+                    held = Word(seq, "Reserved", -1)
                     words.append((seq, held))
                 elif first.kind == "write":
-                    words.append((seq, held))
+                    # Slots before i are written, so carry the mark.
+                    words.append((seq, held if j < first.i else
+                                  Word(seq, "Reserved", -1)))
                 elif first.kind in ("commit", "commitlost"):
                     words.append((seq, held if j <= first.i else
                                   Word(seq, "Committed", mark(first.k, j))))
     return words
+
+
+def every_event(window):
+    return [e for s in sorted(window.streams) for e in window.streams[s]]
 
 
 def opening(window):
@@ -358,6 +386,23 @@ def opening(window):
         slot = seq % n
         if slot not in word or w.key() < word[slot].key():
             word[slot] = w
+    # A span the opening word does not carry: the one an event read beside
+    # that same word, else 0 (no event compares it).
+    for slot, w in list(word.items()):
+        if w.span >= 0:
+            continue
+        span = 0
+        for e in every_event(window):
+            if e.word is None or e.word.span < 0 or e.seq % n != slot:
+                continue
+            if e.kind == "copy":
+                if w.state == "Committed" and e.seq == w.seq:
+                    span = e.word.span
+                    break
+            elif (e.word.seq, e.word.state) == (w.seq, w.state):
+                span = e.word.span
+                break
+        word[slot] = Word(w.seq, w.state, span)
     text = {}
     for slot, w in word.items():
         if w.state == "Committed":

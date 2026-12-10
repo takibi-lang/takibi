@@ -71,11 +71,13 @@ const LOG_RING_TRACE_OUT_OTHER: usize = 2;
 
 // tag: kind | k << 4 | i << 8 | out << 12 | reader ordinal << 16 | delta << 32.
 // first: the record's first sequence (reader: the sequence; begin: FIRST).
-// word: the slot word observed (begin: END). t0: the counter before.
+// word: the slot word observed (begin: END). owner: the owner word observed
+// (claim, copy, ccopy; GitHub issue #1585, D35). t0: the counter before.
 struct LogRingTraceEvent {
     tag: AtomicWord;
     first: AtomicWord;
     word: AtomicWord;
+    owner: AtomicWord;
     t0: AtomicWord;
 }
 
@@ -117,19 +119,20 @@ fn log_ring_trace_t0() -> usize {
 }
 
 private fn log_ring_trace_store(t0: usize, kind: usize, first: usize, k: usize,
-                                i: usize, out: usize, word: usize, ordinal: usize) {
+                                i: usize, out: usize, word: usize, owner: usize,
+                                ordinal: usize) {
     let t1: usize = log_ring_trace_stamp();
     let raw: usize = cpu_id();
     if (raw >= KERNEL_MAX_CORES) { return; }
     let cpu: {0..<KERNEL_MAX_CORES as usize} = raw;
-    log_ring_trace_store_at(cpu, t0, t1, kind, first, k, i, out, word, ordinal);
+    log_ring_trace_store_at(cpu, t0, t1, kind, first, k, i, out, word, owner, ordinal);
 }
 
 // Atomic event storage needs a bounded slot, not authority to execute on it.
 // The explicit slot also lets the closed-window probe exercise migration.
 private fn log_ring_trace_store_at(cpu: {0..<KERNEL_MAX_CORES as usize},
         t0: usize, t1: usize, kind: usize, first: usize, k: usize,
-        i: usize, out: usize, word: usize, ordinal: usize) {
+        i: usize, out: usize, word: usize, owner: usize, ordinal: usize) {
     static_assert(LOG_RING_TRACE_READER_EVENTS <= 65536);
     if (ordinal >= LOG_RING_TRACE_READER_EVENTS) {
         // Saturated reader ordinals never wrap into apparently valid order.
@@ -148,6 +151,7 @@ private fn log_ring_trace_store_at(cpu: {0..<KERNEL_MAX_CORES as usize},
         ((ordinal & 0xFFFF) << 16) | (((delta as u64) << 32) as usize));
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].first, first);
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].word, word);
+    atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].owner, owner);
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].t0, t0);
 }
 
@@ -155,22 +159,36 @@ private fn log_ring_trace_store_at(cpu: {0..<KERNEL_MAX_CORES as usize},
 fn log_ring_trace_writer(t0: usize, kind: usize, first: usize, k: usize,
                          i: usize, word: usize) {
     if (t0 == 0) { return; }
-    log_ring_trace_store(t0, kind, first, k, i, 0, word, 0);
+    log_ring_trace_store(t0, kind, first, k, i, 0, word, 0, 0);
+}
+
+// A claim, with the owner word of the occupant it replaced.
+fn log_ring_trace_claim(t0: usize, first: usize, k: usize, i: usize, word: usize,
+                        owner: usize) {
+    if (t0 == 0) { return; }
+    log_ring_trace_store(t0, LOG_RING_TRACE_CLAIM, first, k, i, 0, word, owner, 0);
 }
 
 // After a reader's access to sequence `seq` that began at `t0`. `end` is the
 // head the read started from.
 fn log_ring_trace_reader(reader: borrow &mut LogRingTraceReader, t0: usize, kind: usize,
                          seq: usize, word: usize, out: usize, end: usize) {
+    log_ring_trace_reader_owned(reader, t0, kind, seq, word, 0, out, end);
+}
+
+// The same, for the copy and ccopy events, which also carry the owner word.
+fn log_ring_trace_reader_owned(reader: borrow &mut LogRingTraceReader, t0: usize,
+                               kind: usize, seq: usize, word: usize, owner: usize,
+                               out: usize, end: usize) {
     if (t0 == 0) { return; }
     if (reader.traced == false || seq < atomic_word_load(&log_ring_trace_from)) { return; }
     if (reader.begun == false) {
         reader.begun = true;
         let begin_order: usize = log_ring_trace_reader_order(reader);
-        log_ring_trace_store(t0, LOG_RING_TRACE_BEGIN, seq, 0, 0, 0, end, begin_order);
+        log_ring_trace_store(t0, LOG_RING_TRACE_BEGIN, seq, 0, 0, 0, end, 0, begin_order);
     }
     let order: usize = log_ring_trace_reader_order(reader);
-    log_ring_trace_store(t0, kind, seq, 0, 0, out, word, order);
+    log_ring_trace_store(t0, kind, seq, 0, 0, out, word, owner, order);
 }
 
 // At most 1024 events can survive in all CPU buffers. Saturate rather
@@ -216,11 +234,11 @@ fn log_ring_trace_order_probe() -> LogRingTraceOrderProbe {
     }
     let mut reader: LogRingTraceReader = { true, false, 0 };
     let begin: usize = log_ring_trace_reader_order(&reader);
-    log_ring_trace_store_at(1, 1, 2, LOG_RING_TRACE_BEGIN, 8, 0, 0, 0, 9, begin);
+    log_ring_trace_store_at(1, 1, 2, LOG_RING_TRACE_BEGIN, 8, 0, 0, 0, 9, 0, begin);
     let head: usize = log_ring_trace_reader_order(&reader);
-    log_ring_trace_store_at(0, 3, 4, LOG_RING_TRACE_HEAD, 8, 0, 0, 0, 0x80012, head);
+    log_ring_trace_store_at(0, 3, 4, LOG_RING_TRACE_HEAD, 8, 0, 0, 0, 0x22, 0, head);
     let copy: usize = log_ring_trace_reader_order(&reader);
-    log_ring_trace_store_at(1, 5, 6, LOG_RING_TRACE_COPY, 8, 0, 0, 0, 0, copy);
+    log_ring_trace_store_at(1, 5, 6, LOG_RING_TRACE_COPY, 8, 0, 0, 0, 0, 1, copy);
     // Negative old-order witness: CPU-grouped output starts with HEAD(1),
     // before BEGIN(0), which the unchanged parser must refuse.
     let old_first: usize = atomic_word_load(&log_ring_trace_cpus[0].events[0].tag);
@@ -244,7 +262,7 @@ fn log_ring_trace_order_probe() -> LogRingTraceOrderProbe {
     // Exhaustion is reported as loss rather than recycling an ordinal.
     reader.ordinal = LOG_RING_TRACE_READER_EVENTS;
     let exhausted: usize = log_ring_trace_reader_order(&reader);
-    log_ring_trace_store_at(0, 7, 8, LOG_RING_TRACE_CHECK, 8, 0, 0, 0, 0x80012, exhausted);
+    log_ring_trace_store_at(0, 7, 8, LOG_RING_TRACE_CHECK, 8, 0, 0, 0, 0x22, 0, exhausted);
     if (reader.ordinal != LOG_RING_TRACE_READER_EVENTS ||
         atomic_word_load(&log_ring_trace_cpus[0].claimed) <= LOG_RING_TRACE_EVENTS) {
         return LogRingTraceOrderProbe::Failed;
@@ -278,7 +296,8 @@ private fn log_ring_trace_out(kind: usize, out: usize) {
         else { kernel_boot_log(" cont"); }
         return;
     }
-    if (kind == LOG_RING_TRACE_HEAD || kind == LOG_RING_TRACE_CCOPY) {
+    if (kind == LOG_RING_TRACE_HEAD || kind == LOG_RING_TRACE_COPY ||
+        kind == LOG_RING_TRACE_CCOPY) {
         kernel_boot_log(" copy");
     } else {
         kernel_boot_log(" kept");
@@ -290,6 +309,7 @@ private fn log_ring_trace_line(cpu: {0..<KERNEL_MAX_CORES as usize},
     let tag: usize = atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].tag);
     let first: usize = atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].first);
     let word: usize = atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].word);
+    let owner: usize = atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].owner);
     let t0: usize = atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].t0);
     let kind: usize = tag & 15;
     let k: usize = (tag >> 4) & 15;
@@ -312,6 +332,7 @@ private fn log_ring_trace_line(cpu: {0..<KERNEL_MAX_CORES as usize},
             kind == LOG_RING_TRACE_COMMITLOST) {
             log_ring_trace_put(word);
         }
+        if (kind == LOG_RING_TRACE_CLAIM) { log_ring_trace_put(owner); }
     } else if (kind == LOG_RING_TRACE_BEGIN) {
         kernel_boot_log("r begin");
         log_ring_trace_put(first);
@@ -325,10 +346,11 @@ private fn log_ring_trace_line(cpu: {0..<KERNEL_MAX_CORES as usize},
         else if (kind == LOG_RING_TRACE_CCOPY) { kernel_boot_log("r ccopy"); }
         else { kernel_boot_log("r ccheck"); }
         log_ring_trace_put(first);
-        if (kind != LOG_RING_TRACE_COPY) {
-            log_ring_trace_put(word);
-            log_ring_trace_out(kind, out);
+        if (kind != LOG_RING_TRACE_COPY) { log_ring_trace_put(word); }
+        if (kind == LOG_RING_TRACE_COPY || kind == LOG_RING_TRACE_CCOPY) {
+            log_ring_trace_put(owner);
         }
+        log_ring_trace_out(kind, out);
     }
     kernel_boot_log(" @");
     uart_put_udec(t0);

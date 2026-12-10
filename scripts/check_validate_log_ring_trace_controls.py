@@ -46,7 +46,7 @@ def window(events, lost=0, end=True, stored=None, cpus=2):
     return lines
 
 
-GOOD = ["w0 reserve 8 1", "w0 claim 8 1 0 0x40012", "w0 write 8 1 0",
+GOOD = ["w0 reserve 8 1", "w0 claim 8 1 0 0x12 0x1", "w0 write 8 1 0",
         "w0 commit 8 1 0"]
 
 
@@ -109,24 +109,25 @@ def main() -> int:
     ok &= refusal("a slot index past its record",
                   window(["w0 write 8 1 1"]), "past its record")
     ok &= refusal("a Free word that is not zero",
-                  window(["w0 claim 8 1 0 0x40010"]), "Free slot word")
+                  window(["w0 claim 8 1 0 0x10 0x1"]), "Free slot word")
     ok &= refusal("a reader event before its begin",
                   window(["r copy 8"]), "before its begin")
     ok &= refusal("a reader outcome the kind lacks",
-                  window(["r begin 7 9", "r head 7 0x70012 kept"]),
+                  window(["r begin 7 9", "r head 7 0x1e kept"]),
                   "malformed event")
     ok &= refusal("a reader word wider than the model's K",
-                  window(["r begin 7 9", "r head 7 0x70032 copy"]),
+                  window(["r begin 7 9", "r head 7 0x1e copy",
+                          "r copy 7 0x3 copy"]),
                   "outside LogRing.tla's bound")
     ok &= refusal("a malformed stamp", window(["w0 reserve 8 1 @12"]),
                   "malformed stamp")
     ok &= refusal("a stamped begin", window(["r begin 7 9 @1+1"]),
                   "begin carries no stamp")
     ok &= refusal("a stream's stamps going backwards",
-                  window(["w0 reserve 8 1 @100+5", "w0 claim 8 1 0 0 @90+1"]),
+                  window(["w0 reserve 8 1 @100+5", "w0 claim 8 1 0 0 0 @90+1"]),
                   "go backwards")
     stamped = V.parse(window(["w0 reserve 8 1 @1000+5",
-                              "w0 claim 8 1 0 0"]))
+                              "w0 claim 8 1 0 0 0"]))
     when = V.stamps(stamped)
     first, second = stamped.streams[1]
     ok &= holds_true("stamps are rebased and an unstamped event overlaps "
@@ -153,7 +154,7 @@ def main() -> int:
     ok &= holds_true("the reader starts at its first sequence",
                      init["rnext"] == 7 - base)
     _, init = V.opening(V.parse(window(
-        ["w0 claim 12 1 0 0x80022", "w1 claim 16 1 0 0xc0022"])))
+        ["w0 claim 12 1 0 0x22 0x2", "w1 claim 16 1 0 0x32 0x2"])))
     ok &= holds_true("a slot starts at the earliest word seen for it",
                      init["word"][0] == V.Word(8, "Committed", 2),
                      f"({init['word'].get(0)})")

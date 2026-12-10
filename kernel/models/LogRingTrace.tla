@@ -100,6 +100,12 @@ Init ==
 \* @type: (Str) => Bool;
 Allowed(name) == WITHOUT # name
 
+\* The slot word an event saw: sequence and state, and the span when the
+\* event also read the owner word (-1: it did not; GitHub issue #1585, D35).
+Saw(e) ==
+    LET cur == word[e.seq % TraceN]
+    IN  cur.seq = e.w.seq /\ cur.st = e.w.st /\ (e.w.span < 0 \/ cur.span = e.w.span)
+
 \* Writer w's record is the one the event names, at the slot it names.
 At(w, e) == wseq[w] = e.first /\ wk[w] = e.k /\ wi[w] = e.i
 
@@ -108,15 +114,15 @@ WriterStep(w, e) ==
     \/ e.kind = "reserve" /\ Allowed("Reserve") /\ act' = "Reserve"
        /\ head = e.first /\ Ring!Reserve(w) /\ wk'[w] = e.k
     \/ e.kind = "claim" /\ Allowed("Claim") /\ act' = "Claim"
-       /\ At(w, e) /\ word[e.seq % TraceN] = e.w /\ Ring!Claim(w)
+       /\ At(w, e) /\ Saw(e) /\ Ring!Claim(w)
     \/ e.kind = "refuse" /\ Allowed("Refuse") /\ act' = "Refuse"
-       /\ At(w, e) /\ word[e.seq % TraceN] = e.w /\ Ring!Refuse(w)
+       /\ At(w, e) /\ Saw(e) /\ Ring!Refuse(w)
     \/ e.kind = "write" /\ Allowed("Write") /\ act' = "Write"
        /\ At(w, e) /\ Ring!Write(w)
     \/ e.kind = "commit" /\ Allowed("Commit") /\ act' = "Commit"
        /\ At(w, e) /\ Ring!Commit(w)
     \/ e.kind = "commitlost" /\ Allowed("CommitLost") /\ act' = "CommitLost"
-       /\ At(w, e) /\ word[e.seq % TraceN] = e.w /\ Ring!CommitLost(w)
+       /\ At(w, e) /\ Saw(e) /\ Ring!CommitLost(w)
 
 \* What the kernel's reader did with the sequence must be what the model's
 \* did: copied on, counted it lost, or skipped it uncounted.
@@ -126,24 +132,27 @@ Uncounted == reported' = reported
 \* The reader stream's event, as the model action of that name.
 ReaderStep(e) ==
     \/ e.kind = "head" /\ Allowed("ReadHead") /\ act' = "ReadHead"
-       /\ rnext = e.seq /\ word[e.seq % TraceN] = e.w /\ Ring!ReadHead
+       /\ rnext = e.seq /\ Saw(e) /\ Ring!ReadHead
        /\ \/ e.out = "copy" /\ rpc' = "headcopy"
           \/ e.out = "lost" /\ rpc' = "idle" /\ Lost(e.seq)
           \/ e.out = "skip" /\ rpc' = "idle" /\ Uncounted
+    \* The copy read the owner word: only its span is compared.
     \/ e.kind = "copy" /\ Allowed("HeadCopy") /\ act' = "HeadCopy"
-       /\ rnext = e.seq /\ Ring!HeadCopy
+       /\ rnext = e.seq /\ word[e.seq % TraceN].span = e.w.span /\ Ring!HeadCopy
+       /\ \/ e.out = "copy" /\ rpc' = "headcheck"
+          \/ e.out = "lost" /\ rpc' = "idle" /\ Lost(e.seq)
     \/ e.kind = "check" /\ Allowed("HeadCheck") /\ act' = "HeadCheck"
-       /\ rnext = e.seq /\ word[e.seq % TraceN] = e.w /\ Ring!HeadCheck
+       /\ rnext = e.seq /\ Saw(e) /\ Ring!HeadCheck
        /\ \/ e.out = "kept" /\ e.seq \in returned'
           \/ e.out = "lost" /\ rpc' = "idle" /\ e.seq \notin returned'
              /\ Lost(e.seq)
           \/ e.out = "cont" /\ rpc' = "contcopy"
     \/ e.kind = "ccopy" /\ Allowed("ContCopy") /\ act' = "ContCopy"
-       /\ rnext + 1 = e.seq /\ word[e.seq % TraceN] = e.w /\ Ring!ContCopy
+       /\ rnext + 1 = e.seq /\ Saw(e) /\ Ring!ContCopy
        /\ \/ e.out = "copy" /\ rpc' = "contcheck"
           \/ e.out = "lost" /\ rpc' = "idle" /\ Lost(e.seq)
     \/ e.kind = "ccheck" /\ Allowed("ContCheck") /\ act' = "ContCheck"
-       /\ rnext + 1 = e.seq /\ word[e.seq % TraceN] = e.w /\ Ring!ContCheck
+       /\ rnext + 1 = e.seq /\ Saw(e) /\ Ring!ContCheck
        /\ \/ e.out = "kept" /\ e.seq \in returned'
           \/ e.out = "lost" /\ e.seq \notin returned' /\ Lost(e.seq)
 

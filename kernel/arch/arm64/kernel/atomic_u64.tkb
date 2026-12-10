@@ -4,17 +4,28 @@
 // tree supplies the representation, selected by --arch-dir. On AArch64 a
 // usize is 64 bits, so the counter is one AtomicWord and every operation is
 // the single instruction the AtomicWord operation already is: `inline`, so
-// the code and layout are those of an AtomicWord used directly. A 32-bit
-// architecture has no 64-bit atomic and supplies a two-word seqlock with
-// the same operations.
+// the code and layout are those of an AtomicWord used directly.
+//
+// A 32-bit architecture has no 64-bit atomic. It supplies the same
+// operations over two words, lock-free (decision D35-1,
+// kernel/models/LogRingHead.tla). The low word advances by compare-swap,
+// and only the advance that wraps it stores hi + 1. A load reads hi, lo,
+// hi and retries when the two hi differ, or when the value is below the
+// caller's previous view (load_since). That is why the API has an advance
+// and not a general compare-swap, and a load that takes the previous view.
 //
 // Current limitations (2026-12-10):
 // - The bound the type exists for is that a 64-bit count does not wrap; a
 //   caller still has to say what it counts and that one increment per event
 //   keeps it below 2^64 (kernel/printk/log.tkb's head: records written).
 // - Orderings follow the AtomicWord operations: load acquires, store
-//   releases, compare-swap is acq_rel. No relaxed or fetch-add form exists
-//   because no caller needs one.
+//   releases, the advance's compare-swap is acq_rel. No relaxed or
+//   fetch-add form exists because no caller needs one.
+// - On a two-word architecture a view taken with no previous one (load,
+//   or load_since(0)) may be one low-word lap (2^32) behind while a
+//   wrapping advance has not yet stored hi. Two wraps before that store
+//   would lose one of them: the residual bound, a writer stalled for 2^32
+//   advances (LogRingHead.tla WrapOk).
 use "kernel/lib/atomic_word.tkb";
 
 struct no_copy AtomicU64 { private word: AtomicWord; }
@@ -34,10 +45,17 @@ inline fn atomic_u64_store(cell: &mut AtomicU64, value: u64) {
     atomic_word_store(&(*cell).word, value as usize);
 }
 
-inline fn atomic_u64_compare_swap_acq_rel(cell: &mut AtomicU64, expected: u64,
-                                          desired: u64) -> CasU64 {
+// A view no older than `previous`, a view this caller took before. One
+// load here: a 64-bit load never goes backwards.
+inline fn atomic_u64_load_since(cell: &mut AtomicU64, previous: u64) -> u64 {
+    return atomic_word_load(&(*cell).word) as u64;
+}
+
+// expected -> expected + by, if the counter is still `expected`.
+inline fn atomic_u64_advance_acq_rel(cell: &mut AtomicU64, expected: u64,
+                                     by: u64) -> CasU64 {
     match atomic_word_compare_swap_acq_rel(&(*cell).word, expected as usize,
-                                           desired as usize) {
+                                           (expected + by) as usize) {
         CasResult::Swapped => { return CasU64::Swapped; }
         CasResult::Observed(now) => { return CasU64::Observed(now as u64); }
     }

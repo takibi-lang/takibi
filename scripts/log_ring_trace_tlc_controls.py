@@ -10,8 +10,9 @@ says checked rather than only its exit status:
 - a torn read: the reader kept a copy although the slot's word changed
   under it (the second load saw another record), and a reader that kept a
   copy with no second load at all;
-- a silent loss: the reader passed an overwritten sequence, or the
-  continuation of a record whose first slot is gone, without counting it;
+- a silent loss: the reader passed an overwritten sequence without
+  counting it, or took the continuation of a record whose first slot is
+  gone as a record of its own;
 - a double owner: a writer claimed a slot another writer still holds. It
   is refused by the claim's guard, which --model CHECK_PREV=FALSE removes:
   the model then takes the claim and breaks NoDoubleOwner, so the refusal
@@ -48,11 +49,16 @@ CASES = CaseCount()
 STATE = {"F": 0, "R": 1, "C": 2, "D": 3}
 
 
-def word(seq, state, span=1, cpu=0):
-    """A raw slot word, as the kernel prints it."""
+def word(seq, state):
+    """A raw slot state word, seq << 2 | state, as the kernel prints it."""
     if state == "F":
         return "0"
-    return hex(seq << 16 | cpu << 8 | span << 4 | STATE[state])
+    return hex(seq << 2 | STATE[state])
+
+
+def own(span=1, cpu=0):
+    """A raw owner word, span | cpu << 8 (GitHub issue #1585, D35)."""
+    return hex(span | cpu << 8)
 
 
 def window(events, cpus=2, slots=4, head=8):
@@ -64,48 +70,50 @@ def window(events, cpus=2, slots=4, head=8):
 
 
 # Writer 0 writes sequence 8 (slot 0) whole.
-W0 = [f"w0 reserve 8 1", f"w0 claim 8 1 0 {word(4, 'C')}",
+W0 = [f"w0 reserve 8 1", f"w0 claim 8 1 0 {word(4, 'C')} {own()}",
       "w0 write 8 1 0", "w0 commit 8 1 0"]
 # The reader reads 7 then 8.
 READ_7_8 = ["r begin 7 9",
-            f"r head 7 {word(7, 'C')} copy", "r copy 7",
+            f"r head 7 {word(7, 'C')} copy", f"r copy 7 {own()} copy",
             f"r check 7 {word(7, 'C')} kept",
-            f"r head 8 {word(8, 'C')} copy", "r copy 8",
+            f"r head 8 {word(8, 'C')} copy", f"r copy 8 {own()} copy",
             f"r check 8 {word(8, 'C')} kept"]
 
 # Torn: the reader's second load of 7's slot sees writer 1's claim of 11
 # (slot 3), and the reader keeps the copy anyway.
 TORN = W0 + [
-    "w1 reserve 9 2", f"w1 claim 9 2 0 {word(5, 'C')}",
-    f"w1 claim 9 2 1 {word(6, 'C')}", "w1 write 9 2 0", "w1 write 9 2 1",
+    "w1 reserve 9 2", f"w1 claim 9 2 0 {word(5, 'C')} {own()}",
+    f"w1 claim 9 2 1 {word(6, 'C')} {own()}", "w1 write 9 2 0", "w1 write 9 2 1",
     "w1 commit 9 2 1", "w1 commit 9 2 0",
-    "w1 reserve 11 1", f"w1 claim 11 1 0 {word(7, 'C')}",
-    "r begin 7 9", f"r head 7 {word(7, 'C')} copy", "r copy 7",
-    f"r check 7 {word(11, 'R', cpu=1)} kept"]
+    "w1 reserve 11 1", f"w1 claim 11 1 0 {word(7, 'C')} {own()}",
+    "r begin 7 9", f"r head 7 {word(7, 'C')} copy", f"r copy 7 {own()} copy",
+    f"r check 7 {word(11, 'R')} kept"]
 # The unfixed reader: no second load, straight on to the next record.
 NO_RECHECK = W0 + ["r begin 7 9", f"r head 7 {word(7, 'C')} copy",
-                   "r copy 7", f"r head 8 {word(8, 'C')} copy"]
+                   f"r copy 7 {own()} copy", f"r head 8 {word(8, 'C')} copy"]
 # Silent: 7's slot already holds 11, Reserved; the reader skips 7 uncounted.
 SILENT = W0 + [
-    "w1 reserve 9 2", f"w1 claim 9 2 0 {word(5, 'C')}",
-    f"w1 claim 9 2 1 {word(6, 'C')}", "w1 write 9 2 0", "w1 write 9 2 1",
+    "w1 reserve 9 2", f"w1 claim 9 2 0 {word(5, 'C')} {own()}",
+    f"w1 claim 9 2 1 {word(6, 'C')} {own()}", "w1 write 9 2 0", "w1 write 9 2 1",
     "w1 commit 9 2 1", "w1 commit 9 2 0",
-    "w1 reserve 11 1", f"w1 claim 11 1 0 {word(7, 'C')}",
-    "r begin 7 9", f"r head 7 {word(11, 'R', cpu=1)} skip"]
+    "w1 reserve 11 1", f"w1 claim 11 1 0 {word(7, 'C')} {own()}",
+    "r begin 7 9", f"r head 7 {word(11, 'R')} skip"]
 # The same pass counted: accepted.
-COUNTED = SILENT[:-1] + [f"r head 7 {word(11, 'R', cpu=1)} lost"]
-# A continuation whose first slot was overwritten, skipped uncounted: the
-# kernel reader's shape before #824 (a Continuation view -> Skipped(1)).
-CONTINUATION = ["w0 reserve 8 1", f"w0 claim 8 1 0 {word(4, 'C', span=2)}",
-                "r begin 5 9", f"r head 5 {word(5, 'C', span=0)} skip"]
+COUNTED = SILENT[:-1] + [f"r head 7 {word(11, 'R')} lost"]
+# A continuation whose first slot was overwritten, taken as a record of its
+# own instead of counted lost. Since #1585 (D35) the continuation mark is
+# in the owner word, which the copy reads (LogRing.tla HeadCopy).
+CONTINUATION = ["w0 reserve 8 1", f"w0 claim 8 1 0 {word(4, 'C')} {own(2)}",
+                "r begin 5 9", f"r head 5 {word(5, 'C')} copy",
+                f"r copy 5 {own(0)} copy"]
 # Double owner: writer 1 claims 12 into slot 0 while writer 0 holds 8 there.
-DOUBLE = ["w0 reserve 8 1", f"w0 claim 8 1 0 {word(4, 'C')}",
-          "w1 reserve 9 2", f"w1 claim 9 2 0 {word(5, 'C')}",
-          f"w1 claim 9 2 1 {word(6, 'C')}", "w1 write 9 2 0",
+DOUBLE = ["w0 reserve 8 1", f"w0 claim 8 1 0 {word(4, 'C')} {own()}",
+          "w1 reserve 9 2", f"w1 claim 9 2 0 {word(5, 'C')} {own()}",
+          f"w1 claim 9 2 1 {word(6, 'C')} {own()}", "w1 write 9 2 0",
           "w1 write 9 2 1", "w1 commit 9 2 1", "w1 commit 9 2 0",
-          "w1 reserve 11 1", f"w1 claim 11 1 0 {word(7, 'C')}",
+          "w1 reserve 11 1", f"w1 claim 11 1 0 {word(7, 'C')} {own()}",
           "w1 write 11 1 0", "w1 commit 11 1 0",
-          "w1 reserve 12 1", f"w1 claim 12 1 0 {word(8, 'R', cpu=0)}"]
+          "w1 reserve 12 1", f"w1 claim 12 1 0 {word(8, 'R')} {own()}"]
 
 
 # The short window with counter stamps. In order: writer 0's record, then
@@ -177,8 +185,8 @@ def cases():
         expect("the same sequence counted lost: TLC accepts it, and only the "
                "probe policy refuses a window with no copy", window(COUNTED),
                (), False, ["never exercised"], absent="ERROR"),
-        expect("a silent loss: a stray continuation skipped uncounted",
-               window(CONTINUATION), (), False, [none, "r head 5", refused]),
+        expect("a silent loss: a stray continuation copied as a record",
+               window(CONTINUATION), (), False, [none, "r copy 5", refused]),
         expect("a double owner", window(DOUBLE), (), False,
                [none, "w1 claim 12", refused]),
         expect("a double owner, the claim's guard removed", window(DOUBLE),
@@ -206,8 +214,8 @@ def main() -> int:
         "it when the stamps put a load before the write it saw, refuses "
         "the synthetic one without Commit, "
         "and refuses a torn read (second load changed, or no second load), "
-        "a silent loss (an overwritten sequence or a stray continuation "
-        "skipped uncounted) and a double owner, which the model without the "
+        "a silent loss (an overwritten sequence skipped uncounted, or a "
+        "stray continuation copied as a record) and a double owner, which the model without the "
         "claim's guard takes and then breaks NoDoubleOwner",
         cases=CASES.ran)
     return 0

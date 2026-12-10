@@ -203,8 +203,8 @@ fn kernel_log_snapshot_give(guard: sink KernelLogSnapshotGuard[&kernel_log_snaps
 }
 
 // The head's compare-swap, acq_rel as every compare-swap of the ring.
-private fn kernel_log_head_cas(expected: u64, desired: u64) -> CasU64 !{unsafe} {
-    return atomic_u64_compare_swap_acq_rel(&kernel_log_head, expected, desired);
+private fn kernel_log_head_advance(expected: u64, by: usize) -> CasU64 !{unsafe} {
+    return atomic_u64_advance_acq_rel(&kernel_log_head, expected, by as u64);
 }
 
 // The word stores and loads the protocol above is made of.
@@ -318,7 +318,7 @@ private fn kernel_log_seq_is(word: usize, seq: usize) -> bool {
 // the trace stamp taken before the access that saw it (log_ring_trace.tkb):
 // the caller records the Refuse once the claimed slots are discarded, which
 // LogRing.tla does in the same step.
-private fn kernel_log_claim(first: usize, index: usize, span: usize, cpu: usize)
+private fn kernel_log_claim(first: usize, index: usize, span: usize)
         -> (bool, usize, usize) !{unsafe} {
     let seq: usize = first + index;
     let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
@@ -328,15 +328,14 @@ private fn kernel_log_claim(first: usize, index: usize, span: usize, cpu: usize)
         return (false, current, seen_at);
     }
     let t0: usize = log_ring_trace_t0();
+    // For the trace only: the finished occupant's owner word, which nobody
+    // changes before a claim of this slot succeeds.
+    let mut replaced_owner: usize = 0;
+    if (t0 != 0) { replaced_owner = kernel_log_observe(&kernel_log_owner[slot]); }
     match kernel_log_cas(&kernel_log_slots[slot], current,
                          kernel_log_word(seq, KERNEL_LOG_STATE_RESERVED)) {
         CasResult::Swapped => {
-            // The owner word, by the token's holder alone and before the
-            // commit's release (LogRing.tla Write sets it in the model).
-            let mut mark: usize = 0;
-            if (index == 0) { mark = span; }
-            kernel_log_publish(&kernel_log_owner[slot], kernel_log_owner_word(mark, cpu));
-            log_ring_trace_writer(t0, LOG_RING_TRACE_CLAIM, first, span, index, current);
+            log_ring_trace_claim(t0, first, span, index, current, replaced_owner);
             return (true, current, t0);
         }
         CasResult::Observed(now) => { return (false, now, t0); }
@@ -381,7 +380,7 @@ private fn kernel_log_reserve(span: usize) -> KernelLogReserve !{unsafe} {
     let mut reserved: bool = false;
     while (reserved == false) {
         let t0: usize = log_ring_trace_t0();
-        match kernel_log_head_cas(first_full, first_full + (span as u64)) {
+        match kernel_log_head_advance(first_full, span) {
             CasU64::Swapped => {
                 reserved = true;
                 log_ring_trace_writer(t0, LOG_RING_TRACE_RESERVE, first_full as usize,
@@ -398,7 +397,7 @@ private fn kernel_log_reserve(span: usize) -> KernelLogReserve !{unsafe} {
     let mut refused_at: usize = 0;
     for index: usize in 0..<KERNEL_LOG_RECORD_SLOTS {
         if (index < span && refused == false) {
-            let (taken, seen, at) = kernel_log_claim(first, index, span, cpu);
+            let (taken, seen, at) = kernel_log_claim(first, index, span);
             if (taken) {
                 claimed = index + 1;
             } else {
@@ -479,6 +478,14 @@ private fn kernel_log_write(token: borrow LogReservation[0],
             last_index = index;
             let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} =
                 kernel_log_slot_of(token.seq + index);
+            // LogRing.tla Write: the owner word (span | cpu << 8) goes with
+            // the text, by the token's holder alone, before the commit's
+            // release. Until then a Reserved slot's owner word is the
+            // previous occupant's.
+            let mut mark: usize = 0;
+            if (index == 0) { mark = token.span; }
+            kernel_log_publish(&kernel_log_owner[slot],
+                               kernel_log_owner_word(mark, token.cpu));
             for word: usize in 0..<KERNEL_LOG_SLOT_WORDS {
                 let mut value: usize = 0;
                 for byte: usize in 0..<8 {
@@ -2054,7 +2061,9 @@ must_use variant KernelLogRecordCopy {
 // end_full - (end - seq) and the distance is exact.
 private fn kernel_log_overtaken(seq: usize, end: usize, end_full: u64) -> bool !{unsafe} {
     let seq_full: u64 = end_full - ((end - seq) as u64);
-    return kernel_log_head_now() - seq_full > KERNEL_LOG_SLOT_COUNT as u64;
+    // No older than the read's own start (LogRingHead.tla's backwards check).
+    let now: u64 = atomic_u64_load_since(&kernel_log_head, end_full);
+    return now - seq_full > KERNEL_LOG_SLOT_COUNT as u64;
 }
 
 // Copy the first `count` bytes of slot `slot` into the snapshot.
@@ -2115,17 +2124,19 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
             return KernelLogRecordCopy::Skipped(1);
         }
     };
-    // LogRing.tla HeadCopy: the owner word, after the acquire above.
+    log_ring_trace_reader(reader, head_at, LOG_RING_TRACE_HEAD, seq, head_word,
+                          LOG_RING_TRACE_OUT_GO, end);
+    // LogRing.tla HeadCopy: the owner word, after the acquire above. A
+    // continuation mark (a stray continuation), a span too wide, or one past
+    // the head is lost here.
+    let copy_at: usize = log_ring_trace_t0();
     let owner: usize = kernel_log_owner_load(seq);
     let span: usize = kernel_log_owner_span(owner);
     if (span == 0 || span > KERNEL_LOG_RECORD_SLOTS || span > end - seq) {
-        log_ring_trace_reader(reader, head_at, LOG_RING_TRACE_HEAD, seq, head_word,
-                              LOG_RING_TRACE_OUT_LOST, end);
+        log_ring_trace_reader_owned(reader, copy_at, LOG_RING_TRACE_COPY, seq, 0, owner,
+                                    LOG_RING_TRACE_OUT_LOST, end);
         return KernelLogRecordCopy::Lost(1);
     }
-    log_ring_trace_reader(reader, head_at, LOG_RING_TRACE_HEAD, seq, head_word,
-                          LOG_RING_TRACE_OUT_GO, end);
-    let copy_at: usize = log_ring_trace_t0();
     let first: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
     let meta: usize = kernel_log_observe(&kernel_log_meta[first]);
     let line_tick: usize = kernel_log_observe(&kernel_log_ticks[first]);
@@ -2157,15 +2168,16 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
             // ContCopy's load: the continuation names this record.
             let mut cont_at: usize = 0;
             let mut cont_word: usize = expected;
+            let mut cont_owner: usize = 0;
             if (index != 0) {
                 cont_at = log_ring_trace_t0();
                 cont_word = kernel_log_observe(&kernel_log_slots[slot]);
+                cont_owner = kernel_log_owner_load(seq + index);
             }
             // The continuation mark is its owner word's span 0.
-            if (cont_word != expected ||
-                (index != 0 && kernel_log_owner_span(kernel_log_owner_load(seq + index)) != 0)) {
-                log_ring_trace_reader(reader, cont_at, LOG_RING_TRACE_CCOPY, seq + index, cont_word,
-                                      LOG_RING_TRACE_OUT_LOST, end);
+            if (cont_word != expected || kernel_log_owner_span(cont_owner) != 0) {
+                log_ring_trace_reader_owned(reader, cont_at, LOG_RING_TRACE_CCOPY, seq + index,
+                                            cont_word, cont_owner, LOG_RING_TRACE_OUT_LOST, end);
                 intact = false;
             } else {
                 let from: usize = index * KERNEL_LOG_SLOT_BYTES;
@@ -2176,10 +2188,11 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
                                               overwrite_mid_copy && index == 0);
                 }
                 if (index == 0) {
-                    log_ring_trace_reader(reader, copy_at, LOG_RING_TRACE_COPY, seq, 0, 0, end);
+                    log_ring_trace_reader_owned(reader, copy_at, LOG_RING_TRACE_COPY, seq, 0,
+                                                owner, LOG_RING_TRACE_OUT_GO, end);
                 } else {
-                    log_ring_trace_reader(reader, cont_at, LOG_RING_TRACE_CCOPY, seq + index,
-                                          cont_word, LOG_RING_TRACE_OUT_GO, end);
+                    log_ring_trace_reader_owned(reader, cont_at, LOG_RING_TRACE_CCOPY, seq + index,
+                                                cont_word, cont_owner, LOG_RING_TRACE_OUT_GO, end);
                 }
                 // HeadCheck / ContCheck: the word is still what it was.
                 if (second_check) {
