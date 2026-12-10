@@ -404,6 +404,16 @@ for target in slowcheck allbuild; do
     rm "$tmp_dir/host-check.ran"
     claim
 done
+# GitHub issue #1635: land priority covers the whole land and the model
+# checks. land.sh takes land.lock before its first make, and modelcheck's
+# recipe waits on it before its JVMs start. Lexical: running either here
+# would build the tree.
+first_make=$(grep -n '^ *make \|^ *if ! make ' "$repo_root/scripts/land.sh" | head -n 1 | cut -d: -f1)
+land_hold=$(grep -n '^ *if ! resource_lease_land_hold' "$repo_root/scripts/land.sh" | head -n 1 | cut -d: -f1)
+[ -n "$land_hold" ] && [ -n "$first_make" ] && [ "$land_hold" -lt "$first_make" ] \
+    && claim || fail "land.sh runs make (line ${first_make:-none}) before it holds land.lock (line ${land_hold:-none})"
+grep -qF '$(WORKER_LAND_WAIT)' <<<"$(awk '/^modelcheck: build/ { getline; print; exit }' "$repo_root/Makefile")" \
+    && claim || fail "modelcheck's recipe does not begin with the land wait"
 vcpu worker 10 "resource_lease_vcpu_acquire 1 lane-w && : > '$tmp_dir/worker.ran'" 2>/dev/null &
 worker_pid=$!
 sleep 0.5

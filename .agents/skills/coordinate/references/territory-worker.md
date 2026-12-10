@@ -29,7 +29,9 @@ anything: when you need them, stop and report (see "Report").
 - QEMU lanes are safe to run concurrently with other workers: every guest
   takes vCPUs from the host-wide budget and each worktree has its own port
   block. Hardware lanes (`*rpi5*`, `kernelcheck`, `allcheck`) wait on shared
-  leases; run them only at a natural boundary, as AGENTS.md says.
+  leases; run them only at a natural boundary, as AGENTS.md says. While a
+  land runs, a new QEMU guest, `modelcheck`, `slowcheck` or `allbuild` from
+  your worktree waits on land.lock and says so; that wait is normal (#1635).
 - Never change the lane budget (`scripts/check_lane_budget.py`'s limits, or
   the figures `docs/LANE_INVENTORY.md` and `docs/BUILD_CHECKS.md` quote from
   it) on your branch; only the coordinator's land changes it, after the

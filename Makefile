@@ -3345,6 +3345,7 @@ allbuild:
 # instructions in the RPi5 kernel object.
 .PHONY: modelcheck litmuscheck range-obligation-control range-obligation-compile-control
 modelcheck: build litmuscheck range-obligation-control riscv32-ptr32-obligations
+	@$(WORKER_LAND_WAIT)
 	@bash scripts/lane_timing.sh begin modelcheck
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" $(NICE_HEAVY) bash scripts/run_model_checks.sh
 	@bash scripts/lane_timing.sh end modelcheck 0

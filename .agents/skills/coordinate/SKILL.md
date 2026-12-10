@@ -154,7 +154,11 @@ refuses any branch but `main`).
    worker's receipts describe its own revision and may precede a rebase or
    stack. If either check fails, resolve it before starting land.
 5. Follow the `land` skill (`scripts/land.sh`). Never land two branches
-   concurrently; never edit the tree while a land runs.
+   concurrently; never edit the tree while a land runs. Do not message
+   workers to hold heavy runs first: land.sh holds land.lock for its whole
+   run, and new worker QEMU, modelcheck, slowcheck and allbuild runs wait on
+   it with a one-line message while runs already started finish (#1635,
+   maintainer decision D42 (2), 2026-12-10).
    Track the exact land with the [runtime wait procedure](references/runtime.md#wait-for-a-background-command).
    On a red land, put main back to `origin/main` before sending the failure
    to the worker: `git switch -C main origin/main` (main is clean during a

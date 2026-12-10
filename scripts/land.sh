@@ -188,6 +188,18 @@ if [ -n "$changed" ] && [ -f "$light_list" ]; then
 fi
 
 : > "$log"
+# GitHub issue #1145, #1635 (maintainer decision D42 (2), 2026-12-10): from
+# here until land.sh exits, land.lock is held, so new vCPU leases, model
+# checks and other heavy lanes started by other sessions wait with a one-line
+# message; leases already held run on, and the land's own lanes
+# (TAKIBI_LAND_ALLCHECK) do not wait. The lock is a flock on a descriptor of
+# this shell and its children, so a land that fails or is killed leaves no
+# state behind. The coordinator no longer asks workers to hold heavy runs.
+. scripts/vcpu_lease.sh
+if ! resource_lease_land_hold "$tested"; then
+    echo "land: FAIL taking the land lock on $tested" >&2
+    exit 1
+fi
 if [ "$light" -eq 1 ]; then
     echo "land: every changed path is in $light_list; make langcheck only on $tested (log: $log)"
     make langcheck 2>&1 | tee -a "$log"
@@ -230,13 +242,6 @@ else
     echo "land: make clean && make allcheck on $tested (log: $log)"
     if ! make clean >> "$log" 2>&1; then
         echo "land: FAIL clean on $tested; log: $log" >&2
-        exit 1
-    fi
-    # GitHub issue #1145: QEMU lanes other sessions start wait until this
-    # allcheck has finished (scripts/vcpu_lease.sh, resource_lease_land_wait).
-    . scripts/vcpu_lease.sh
-    if ! resource_lease_land_hold "$tested"; then
-        echo "land: FAIL taking the land lock on $tested" >&2
         exit 1
     fi
     # GitHub issue #1555: allowlisted QEMU lanes whose declared inputs are

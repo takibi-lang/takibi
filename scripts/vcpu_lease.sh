@@ -231,11 +231,13 @@ resource_lease_vcpu_queue_wait() {
 # busy lane-seconds with no lane change, and two lands went red on an 80 s
 # silence watchdog at host load 40-80 (#1021, #1080). The vCPU budget does
 # not cover this: it counts guests, not the load their timing suffers. So
-# scripts/land.sh holds land.lock exclusively while its allcheck runs and
-# exports TAKIBI_LAND_ALLCHECK to it; every other QEMU runner waits for the
+# scripts/land.sh holds land.lock exclusively from its first check until it
+# exits (#1635: its prechecks too) and exports TAKIBI_LAND_ALLCHECK to them; every other QEMU runner waits for the
 # lock (shared, released at once) before it asks for vCPUs, and says so. A
 # lane already running when the land starts runs on. Heavy non-QEMU
-# worker targets use the same admission wait before starting their work.
+# worker targets (slowcheck, allbuild, modelcheck's TLC/Apalache JVMs) use
+# the same admission wait before starting their work. The lock is a flock,
+# so a land that fails or is killed leaves nothing that blocks a worker.
 resource_lease_land_lock() {
     printf '%s/land.lock\n' "$(resource_lease_dir)"
 }
