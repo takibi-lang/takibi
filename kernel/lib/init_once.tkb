@@ -25,7 +25,7 @@ must_use variant InitOnceBegin[once: addr] {
 
 fn init_once_begin(once: &mut InitOnce @ id) -> InitOnceBegin[id]
         !{may_block, acquires_lock_30_init_once, lock_guard_30_init_once} {
-    task_mutex_acquire(&(*once).mutex);
+    task_mutex_acquire_frameless(&(*once).mutex);
     if ((*once).complete) {
         task_mutex_release(&(*once).mutex);
         return InitOnceBegin::AlreadyComplete;

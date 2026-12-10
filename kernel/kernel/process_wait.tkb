@@ -55,7 +55,7 @@ fn process_wait_uses_ext2_limited_resume(reason: ProcessWaitReason) -> bool {
            reason == ProcessWaitReason::Ext2GuardedReaderAdmission;
 }
 
-enum TaskMutexWaitDomain: u8 { None; Inode; Position; TcpConnection; }
+enum TaskMutexWaitDomain: u8 { None; Inode; Position; TcpConnection; Generic; }
 
 // The pools can reuse physical addresses over time, so both the domain
 // and the allocation generation are part of the wait identity.

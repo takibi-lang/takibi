@@ -25,7 +25,7 @@ must_use variant BlockDeviceTry {
 
 fn block_device_take_unaccounted() -> BlockDeviceGuard[&block_device_lock]
         !{acquires_lock_30_block_device, lock_guard_30_block_device} {
-    task_mutex_acquire(&block_device_lock);
+    task_mutex_acquire_frameless(&block_device_lock);
     let mut guard: BlockDeviceGuard[&block_device_lock] = { 1 };
     return guard;
 }

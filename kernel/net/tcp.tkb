@@ -1462,7 +1462,7 @@ private fn tcp_connection_open_slot(pool: *RegionPool(TcpConnection) @ conns,
         }
     };
     // GitHub issue #462: an owner means a held lock. The zeroed word is free.
-    task_mutex_acquire(&region_pin_record(pin).lock);
+    task_mutex_acquire_frameless(&region_pin_record(pin).lock);
     return TcpConnectionAllocResult::Allocated(tcp_connection_owner_new(pin));
 }
 
@@ -1522,7 +1522,7 @@ fn tcp_connection_take(slot_value: usize, generation: usize)
             return TcpConnectionTakeResult::Missing;
         }
     };
-    task_mutex_acquire(&region_pin_record(pin).lock);
+    task_mutex_acquire_frameless(&region_pin_record(pin).lock);
     if (region_pin_record(pin).retired) {
         tcp_connection_unlock(pin);
         tcp_connection_unpin(pin);

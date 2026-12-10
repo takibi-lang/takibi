@@ -230,7 +230,7 @@ fn pipe_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 
 private inline fn pipe_lock(mutex: *TaskMutex @ id)
         !{locks, may_block, unsafe, acquires_lock_30_connection, acquires(mutex)} {
-    task_mutex_acquire(mutex);
+    task_mutex_acquire_frameless(mutex);
 }
 
 private inline fn pipe_unlock(mutex: *TaskMutex @ id)

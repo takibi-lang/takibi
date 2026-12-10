@@ -515,6 +515,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/process.tkb \
 	kernel/kernel/process_test_evidence.tkb \
 	kernel/kernel/process_wait.tkb \
+	kernel/kernel/task_mutex_wait.tkb \
 	kernel/kernel/stack_poison.tkb \
 	kernel/kernel/stall_probe.tkb \
 	kernel/kernel/test_driver_phase.tkb \

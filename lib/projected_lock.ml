@@ -150,13 +150,15 @@ let verify_transition ~definition ~target ~word ~transition (f : Ast.func) info 
                       match arg.desc with
                       | Ast.IntLit _ | Ast.BoolLit _ | Ast.Var _ -> true
                       | _ -> place arg <> None in
-                    if List.length ids <> List.length args || not (List.for_all stable args) then
-                      fail e.loc "unresolved lock forwarding";
-                    let actual = List.fold_left2 (fun actual id arg ->
-                      match place arg with None -> actual | Some path -> I.add id path actual)
-                      I.empty ids args in
-                    if I.is_empty actual then neutral held args
-                    else function_body (key :: ancestors) callee callee_def callee_info actual held
+                    if not (List.exists (fun arg -> place arg <> None) args) then neutral held args
+                    else begin
+                      if List.length ids <> List.length args || not (List.for_all stable args) then
+                        fail e.loc "unresolved lock forwarding";
+                      let actual = List.fold_left2 (fun actual id arg ->
+                        match place arg with None -> actual | Some path -> I.add id path actual)
+                        I.empty ids args in
+                      function_body (key :: ancestors) callee callee_def callee_info actual held
+                    end
                 | None ->
                     if List.exists (fun arg -> place arg <> None) args then
                       fail e.loc "call in a lock primitive needs a checked direct body";

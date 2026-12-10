@@ -89,6 +89,37 @@ fn task_mutex_spin(m: *TaskMutex @ id, owner: usize) !{locks, unsafe} borrows(m)
     }
 }
 
+// The word as it is now, for the adaptive waiter's owner test. Never a
+// basis for entering: the answer can be stale before it is used.
+fn task_mutex_word(m: *TaskMutex @ id) -> usize !{unsafe} borrows(m) {
+    return atomic_word_load(&m.word);
+}
+
+fn task_mutex_word_held(seen: usize) -> bool {
+    return (seen & TASK_MUTEX_LOCKED) != 0;
+}
+
+// The owner a held word names; 0 when its holder named none.
+fn task_mutex_word_owner(seen: usize) -> usize {
+    return seen - (seen & (TASK_MUTEX_LOCKED | TASK_MUTEX_WAITERS));
+}
+
+// A waiter that holds nothing sets WAITERS in the held word it read. False
+// means the word changed (released, or another flag): read it again. The
+// caller has checked that `seen` was held, so the bit never lands in a
+// free word.
+fn task_mutex_mark_waiters(m: *TaskMutex @ id, seen: usize) -> bool
+        !{locks, unsafe} borrows(m) {
+    return atomic_word_compare_exchange(&m.word, seen, seen | TASK_MUTEX_WAITERS);
+}
+
+// The park fallback (maintainer D26, E2 a): spin until the word is free.
+// The caller holds the preempt count at zero, so its owner can run.
+fn task_mutex_spin_until_free(m: *TaskMutex @ id) !{unsafe} borrows(m) {
+    while (task_mutex_is_held(m)) {
+    }
+}
+
 // Free. Call once, before it is reachable by anything else.
 fn task_mutex_init(m: *TaskMutex @ id)  borrows(m) {
     static_assert(offsetof(TaskMutex, word) == 0,
@@ -109,7 +140,15 @@ fn task_mutex_init(m: *TaskMutex @ id)  borrows(m) {
 // linux_user/intrusive_pool/intrusive_pool_lib.tkb had already worked out that this is what
 // the annotation would do, and declined it there because a pool lock IS
 // safe from a handler. This is the case it declined it FOR.
-fn task_mutex_acquire(m: *TaskMutex @ id)
+//
+// Maintainer D22-1 (A): this frameless entry never parks. In the kernel it
+// is for callers with no ordinary frame to park on -- boot, the first
+// init_once, evidence probes, idle -- and scripts/allowed_callers.tsv
+// confines it to them (task-mutex-frameless-callers). Its holder names no
+// owner, so a waiter spins on it rather than parks. A frame-free in-kernel
+// sleep that would retire this entry is GitHub issue #1586. Everything
+// else takes task_mutex_acquire (kernel/kernel/task_mutex_wait.tkb).
+fn task_mutex_acquire_frameless(m: *TaskMutex @ id)
         !{locks, may_block, unsafe, acquires_lock_30_connection} borrows(m) {
     task_mutex_spin(m, 0);
 }
@@ -133,10 +172,16 @@ fn task_mutex_acquire_short(m: *TaskMutex @ id)
 // The release swaps in the free word with one AcqRel compare-exchange from
 // the word last read, so a WAITERS bit set meanwhile fails it and is read
 // again rather than lost (TaskMutexAdaptive flagstore).
+// A WAITERS bit the swap returned obliges a wake of the waiters registered
+// under this holder's owner tag (the key they read from the word); task_mutex_wake is the tree's waker (the kernel's
+// is in task_mutex_wait.tkb, a native test's is a stub).
 fn task_mutex_release(m: *TaskMutex @ id) !{locks, unsafe} borrows(m) {
     let mut seen: usize = atomic_word_load(&m.word);
     while (atomic_word_compare_exchange_acq_rel(&m.word, seen, 0) == false) {
         seen = atomic_word_load(&m.word);
+    }
+    if ((seen & TASK_MUTEX_WAITERS) != 0) {
+        task_mutex_wake(task_mutex_word_owner(seen));
     }
 }
 

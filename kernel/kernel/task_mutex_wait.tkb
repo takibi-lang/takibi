@@ -1,0 +1,110 @@
+// GitHub issue #638 R2 (maintainer D8 = D, D22, D26): the adaptive
+// TaskMutex acquire and the waker its release calls.
+//
+// A waiter spins only while the task its lock word names is on a CPU, with
+// no bound; otherwise it registers under the lock's key, sets the WAITERS
+// bit in the still-held word and parks on its ordinary frame. The release
+// (kernel/lib/task_mutex.tkb) swaps in the free word and, when the swap
+// returned WAITERS, wakes every waiter registered under that key. A park
+// that finds no ordinary stack spins until the word is free instead (E2 a).
+// kernel/models/TaskMutexAdaptive.tla checks this protocol (variants flag,
+// flag2, fallback, flagfallback; controls flagnobit, flagstore).
+//
+// Owner test (E4). Linux reads owner->on_cpu through the task pointer in the
+// word, under RCU. A process record here is a pooled slot with no lock-free
+// pin and no no-reclaim guarantee, so a waiter could reach it only by a new
+// raw read or the pool lock. Instead every CPU publishes the owner tag of
+// what it runs (execution_current_publish in process.tkb), and the waiter
+// asks whether any CPU publishes the tag its word names: the same answer,
+// at KERNEL_MAX_CORES loads per test.
+//
+// Current limitations (2026-12-09). Keep this list current as call sites
+// change; a limitation that goes stale here is worse than none.
+// - A FRAMELESS HOLDER NAMES NO OWNER. task_mutex_acquire_frameless,
+//   _boot and _short write tag 0, and a waiter spins on such a holder,
+//   because it cannot tell whether that holder runs. Those holders are boot,
+//   evidence probes, the first init_once and preempt-count holders.
+// - THE PUBLISHED TAG MAY BE ONE SWITCH OLD. A waiter that reads a stale
+//   "running" spins one more round; a stale "not running" parks, and the
+//   release's WAITERS check wakes it. Neither loses a wakeup.
+// - A TAG IS A SLOT ADDRESS, not a generation: a holder that exits holding
+//   the lock (it cannot: every holder's wrapper is linear) or a reused slot
+//   would only make a waiter spin longer, never enter.
+// - THE WAKE IS BROADCAST. Every waiter registered under the key is woken
+//   and retries; there is no handoff and no FIFO order.
+// - THE CALLER MUST HOLD NO PREEMPT COUNT: the waiter may park and its
+//   fallback spin relies on preemption to let the owner run. The effects
+//   (may_block, requires_irq_unmasked) say so to the compiler.
+use "kernel/lib/task_mutex.tkb";
+use "kernel/lib/execution_model.tkb";
+use "kernel/kernel/process_wait.tkb";
+
+// The owner tag each CPU publishes for what it runs; 0 when idle.
+private let mut task_mutex_cpu_owner: [AtomicWord; KERNEL_MAX_CORES];
+
+fn task_mutex_cpu_owner_publish(index: {0..<KERNEL_MAX_CORES as usize}, tag: usize) {
+    atomic_word_store(&task_mutex_cpu_owner[index], tag);
+}
+
+// Whether the task a held word names is on a CPU now. A holder that named
+// none is treated as running: the waiter cannot tell, so it spins.
+fn task_mutex_owner_running(owner: usize) -> bool {
+    if (owner == 0) { return true; }
+    for cpu: usize in 0..<KERNEL_MAX_CORES {
+        if (atomic_word_load(&task_mutex_cpu_owner[cpu]) == owner) { return true; }
+    }
+    return false;
+}
+
+// Waiters register under the owner tag their word names, not the lock's
+// address: a release wakes every waiter of any lock its holder held, and
+// a waiter of another of that holder's locks finds it still held and parks
+// again. The tag is nonzero here: a tag-0 holder is spun on, never parked on.
+private fn task_mutex_wait_key(address: usize) -> TaskMutexWaitKey {
+    let mut key: TaskMutexWaitKey = { TaskMutexWaitDomain::Generic, address, 1 };
+    return key;
+}
+
+// The waker task_mutex_release calls when its swap returned WAITERS.
+fn task_mutex_wake(owner: usize) !{unsafe} {
+    kernel_process_ext2_keyed_wake(task_mutex_wait_key(owner));
+}
+
+// Takes it, parking the caller's ordinary frame while the owner is off CPU.
+// One round: a free word is retried at once; a held word whose owner runs is
+// spun on (the compare-exchange fails without a write); otherwise the waiter
+// registers the exact key, then sets WAITERS in the word it read, then parks.
+// The registration comes first so the release that claims the bit finds it
+// (TaskMutexAdaptive Register before Unlock). A changed word clears the
+// registration and retries.
+fn task_mutex_acquire(m: &mut TaskMutex @ id, frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity)
+        !{locks, may_block, requires_irq_unmasked, unsafe, acquires_lock_30_connection}
+        borrows(m) {
+    let me: usize = kernel_process_task_mutex_tag();
+    while (task_mutex_try_owner(m, me) == false) {
+        let seen: usize = task_mutex_word(m);
+        if (task_mutex_word_held(seen) &&
+            task_mutex_owner_running(task_mutex_word_owner(seen)) == false) {
+            let mut key: TaskMutexWaitKey = task_mutex_wait_key(task_mutex_word_owner(seen));
+            if (kernel_process_ext2_keyed_wait_prepare(original, key)) {
+                if (task_mutex_mark_waiters(m, seen)) {
+                    if (task_mutex_park(frame, original) == false) {
+                        task_mutex_spin_until_free(m);
+                    }
+                } else {
+                    kernel_process_ext2_keyed_wait_clear(original);
+                }
+            }
+        }
+    }
+}
+
+// False: no ordinary stack to park on (E2 a), so the caller spins instead.
+private fn task_mutex_park(frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity) -> bool !{may_block, requires_irq_unmasked} {
+    match kernel_process_task_mutex_park(frame, original) {
+        ProcessExt2Park::NoOrdinaryStack => { return false; }
+        ProcessExt2Park::RetryAcquire => { return true; }
+    }
+}

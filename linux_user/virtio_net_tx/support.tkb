@@ -492,3 +492,7 @@ let mut rp1_dma_pci_offset: BootOnce(usize);
 fn boot_once_unwritten_stop() {
     check(false, "a BootOnce cell read before its boot write");
 }
+
+// The kernel's TaskMutex waker (kernel/kernel/task_mutex_wait.tkb) wakes
+// parked waiters; this native harness parks none.
+fn task_mutex_wake(address: usize) {}

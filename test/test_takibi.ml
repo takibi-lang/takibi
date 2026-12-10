@@ -33882,6 +33882,7 @@ let infer_production_boot_snapshot code =
     fn spin_lock(word: borrow *AtomicWord) !{locks, unsafe} {}
     fn spin_unlock(word: borrow *AtomicWord) !{locks, unsafe} {}
     fn task_mutex_spin(m: *TaskMutex @ id, owner: usize) !{locks, unsafe} {}
+    fn task_mutex_wake(address: usize) {}
   |} in
   let parse_at file source =
     let lexbuf = Lexing.from_string source in
@@ -34104,6 +34105,7 @@ let infer_production_retx code =
     fn spin_lock(word: *AtomicWord) !{locks, unsafe} {}
     fn spin_unlock(word: *AtomicWord) !{locks, unsafe} {}
     fn task_mutex_spin(m: *TaskMutex @ id, owner: usize) !{locks, unsafe} {}
+    fn task_mutex_wake(address: usize) {}
     fn preempt_count_add(value: usize) -> usize { return 1; }
     private fn preempt_off_exit() {}
     extern fn retx_test_wait() !{may_block};
@@ -34111,7 +34113,7 @@ let infer_production_retx code =
   let span = select "kernel/kernel/cpu_authority.tkb" ["CpuHere"; "PreemptOff"]
       ["preempt_span_begin"; "preempt_span_end"] in
   let mutex = select "kernel/lib/task_mutex.tkb" ["TaskMutex"]
-      ["task_mutex_acquire"; "task_mutex_acquire_short"; "task_mutex_release"] in
+      ["task_mutex_acquire_frameless"; "task_mutex_acquire_short"; "task_mutex_release"] in
   let retx = select "kernel/net/tcp.tkb" ["RetxGuard"]
       ["retx_lock"; "retx_unlock"] in
   let consumer = parse_at "kernel/net/tcp.tkb" code in

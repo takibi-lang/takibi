@@ -5,6 +5,7 @@ use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/stall_probe.tkb";
 use "kernel/arch/@/mm/user_pte.tkb";
 use "kernel/kernel/stack_poison.tkb";
+use "kernel/kernel/task_mutex_wait.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/lib/diagnostic_ring.tkb";
 use "kernel/lib/slotmap.tkb";
@@ -5701,6 +5702,29 @@ private fn execution_current_publish(guard: borrow ProcessRunGuard[&scheduled_pr
     guarded_ref(guard, execution_observation.current_pid)[index] = pid;
     guarded_ref(guard, execution_observation.current_live)[index] =
         execution_state[cpu].current_live;
+    // GitHub issue #638 R2 (D26, E4): the owner tag a TaskMutex waiter
+    // compares, published where current changes.
+    let mut tag: usize = 0;
+    if (execution_state[cpu].current_live) {
+        tag = process_task_mutex_tag_of(execution_state[cpu].current_handle);
+    }
+    task_mutex_cpu_owner_publish(index, tag);
+}
+
+// A process's TaskMutex owner tag: its record's slot address. Pool slots
+// are word aligned, so the two flag bits below TASK_MUTEX_OWNER_SHIFT are
+// clear.
+private inline fn process_task_mutex_tag_of(handle: ProcessHandle) -> usize {
+    return region_held_address(handle.pool_index);
+}
+
+// The tag the process running here writes into a TaskMutex it takes; 0
+// on an idle CPU.
+fn kernel_process_task_mutex_tag() -> usize {
+    let ProcessCurrentRead::Running(task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => { return 0; }
+    };
+    return process_task_mutex_tag_of(task);
 }
 
 private fn execution_stack_publish(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],

@@ -85,7 +85,7 @@ fn task_mutex_roundtrip() -> i32 !{unsafe} {
     task_mutex_release(&demo_task_lock);
     report(task_mutex_is_held(&demo_task_lock));
 
-    task_mutex_acquire(&demo_task_lock);
+    task_mutex_acquire_frameless(&demo_task_lock);
     report(task_mutex_is_held(&demo_task_lock));
     task_mutex_release(&demo_task_lock);
 
@@ -124,3 +124,7 @@ fn app_main() {
     task_mutex_roundtrip();
     block_device_roundtrip();
 }
+
+// The kernel's waker (kernel/kernel/task_mutex_wait.tkb) wakes parked
+// waiters; this single-thread test has none to wake.
+fn task_mutex_wake(address: usize) {}
