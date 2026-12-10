@@ -85,7 +85,7 @@ def main():
         elf = args.elf.read_bytes()
         report["input_elf_sha256"] = hashlib.sha256(elf).hexdigest()
         report.update(resolve(capture, elf, parse_instructions(objdump_lines(str(args.elf)))))
-        report["symbol"] = symbolize("llvm-addr2line-19", str(args.elf), [report["call_pc"]], 30)[0]
+        report["symbol"] = symbolize("llvm-addr2line-20", str(args.elf), [report["call_pc"]], 30)[0]
         if report["symbol"]["function"] is None:
             raise ValueError("exact ELF has no caller symbol")
         (args.out / "kernel.elf").write_bytes(elf)

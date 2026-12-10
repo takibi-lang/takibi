@@ -186,7 +186,7 @@ def main():
     parser.add_argument("--postmortem", required=True)
     parser.add_argument("--elf-map", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--symbolizer", default="llvm-addr2line-19")
+    parser.add_argument("--symbolizer", default="llvm-addr2line-20")
     parser.add_argument("--symbolizer-timeout", type=float, default=5)
     args = parser.parse_args()
     if not math.isfinite(args.symbolizer_timeout) or args.symbolizer_timeout <= 0:

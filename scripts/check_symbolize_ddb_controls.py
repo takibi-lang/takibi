@@ -57,7 +57,7 @@ def main():
                             "processes": [registration]}
                 mapping.write_text(json.dumps(manifest), encoding="ascii")
                 output = root / (("pie-" if pie else "exec-") + name)
-                status = reader.collect(capture, mapping, output, "llvm-addr2line-19", 2)
+                status = reader.collect(capture, mapping, output, "llvm-addr2line-20", 2)
                 report = json.loads((output / "symbols.json").read_text())
                 assert (output / "postmortem.raw.log").read_bytes() == capture.read_bytes()
                 return status, report, output
@@ -71,7 +71,7 @@ def main():
             saved = output / "elfs" / (record["sha256"] + ".elf")
             assert saved.read_bytes() == data
             elf.unlink()
-            assert reader.symbolize("llvm-addr2line-19", str(saved), [address], 2)[0]["function"] == "sampled"
+            assert reader.symbolize("llvm-addr2line-20", str(saved), [address], 2)[0]["function"] == "sampled"
             for name, changes, reason in (
                     ("identity", {"sha256": "0"*64}, "ELF identity mismatch"),
                     ("missing", {"elf": str(root / "absent")}, "No such file"),
