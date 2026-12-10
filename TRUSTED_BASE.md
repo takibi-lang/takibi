@@ -752,7 +752,7 @@ rules globally.
 - An execve's ELF metadata windows (the argv[0] image, a dynamic pair's
   primary and interpreter) are the same shape: a pool of `KERNEL_MAX_CORES`
   slots reached through a linear `ExecWindowSlot` (#981). Trusted:
-  `exec_window_slot_acquire` in `kernel/init/test_driver.tkb` returns a slot
+  `exec_window_slot_acquire` in `kernel/init/exec.tkb` returns a slot
   no other live token names (its compare-exchange). A resolved plan's image
   slice points into the slot's bytes and is not checked to die with the
   slot: kernel_process_child_exec_prepare maps it before the release. The

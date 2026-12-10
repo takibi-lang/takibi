@@ -487,6 +487,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/init/boot_memory.tkb \
 	kernel/init/boot_prologue.tkb \
 	kernel/init/contention_probes.tkb \
+	kernel/init/exec.tkb \
 	kernel/init/ext2_fixture.tkb \
 	kernel/init/pool_space.tkb \
 	kernel/init/secondary_boot.tkb \

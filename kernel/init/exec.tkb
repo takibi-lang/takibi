@@ -1,0 +1,782 @@
+// Exec support every kernel image runs (GitHub issue #1630, D43 stage 1):
+// resolving and mapping an execve's image from ext2 into the caller's
+// root, putting the parent's root back after a child exits, starting PID 1
+// from /bin/busybox.static, and the UART RX bridge the syscall wait paths
+// share. syscall.tkb and process.tkb call into it on every exec and exit.
+// It was half of kernel/init/test_driver.tkb, which is now only the boot
+// self-test driver; a production root uses this file without that one.
+
+use "kernel/lib/slot_pool_wait.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/drivers/serial/terminal_io.tkb";
+use "kernel/kernel/syscall.tkb";
+use "kernel/fs/elf64.tkb";
+use "kernel/mm/address_space.tkb";
+use "kernel/mm/process_image.tkb";
+use "kernel/mm/page.tkb";
+use "kernel/lib/pool_lock.tkb";
+use "kernel/printk/log.tkb";
+use "kernel/fs/ext2/ext2.tkb";
+use "kernel/kernel/cpu_authority.tkb";
+
+// ELF validation needs only the header and program table. PID 1 and
+// ordinary exec use one window, while a dynamic application/interpreter
+// pair needs two concurrent windows. PT_LOAD data itself streams from ext2.
+// GitHub issue #1066: the same window syscall_exec_elf_interpreter
+// validates, by definition, so syscall time and the mapping path refuse the
+// same files.
+const EXEC_METADATA_SIZE: usize = SYSCALL_EXEC_ELF_WINDOW_SIZE;
+// GitHub issue #610: an execve's ELF metadata windows -- the image the
+// pathname's inode names (#1065) and a dynamic exec's interpreter. A resolved plan's
+// `image` is a slice of one of them, mapped before the prepare ends; the
+// entry point and stack pointer leave in KernelChildExecPrepareResult's
+// Prepared payload, so nothing outlives the prepare.
+//
+// GitHub issue #981: the prepare reads ext2 (may_block) while it holds the
+// windows, so they are a pool of KERNEL_MAX_CORES slots, one per prepare in
+// flight, reached only through a linear ExecWindowSlot (the #638 shape:
+// ext2's, the block layer's and the exec staging's pools). Trusted here,
+// and only here (TRUSTED_BASE.md): exec_window_slot_acquire returns a slot
+// no other live ExecWindowSlot names; its compare-exchange over
+// exec_window_words is what makes that so. The one entry point is
+// kernel_process_child_exec_prepare (scripts/check_slot_pool_entries.py).
+const EXEC_WINDOWS_SIZE: usize = 2 * EXEC_METADATA_SIZE;
+const EXEC_WINDOW_PRIMARY: usize = 0;
+const EXEC_WINDOW_INTERPRETER: usize = EXEC_METADATA_SIZE;
+struct ExecWindows {
+    bytes: [u8; EXEC_WINDOWS_SIZE];
+}
+// Owned by the ExecWindowSlot that indexes it (GitHub issue #1159): an
+// element is reached only as `exec_windows[slot.index]`.
+private let mut exec_windows: [ExecWindows; KERNEL_MAX_CORES]
+    owned_by(ExecWindowSlot.index, 1);
+private let mut exec_window_words: [AtomicWord; KERNEL_MAX_CORES];
+
+// `[unit]` is always 0, as ProcessImageSlot's.
+linear struct ExecWindowSlot[unit: usize] {
+    private index: {0..<KERNEL_MAX_CORES as usize};
+}
+
+// A free slot, waiting for one if every slot is held. The acquire pairs with
+// the release store below, so the previous holder's reads of the windows
+// happen before this holder's ext2 reads overwrite them.
+private fn exec_window_slot_acquire() -> ExecWindowSlot[0] !{may_block} {
+    preempt_assert_blockable();
+    let mut index: {0..<KERNEL_MAX_CORES as usize} = 0;
+    let mut held: bool = false;
+    let mut waited: bool = false;
+    while (held == false) {
+        for i: usize in 0..<KERNEL_MAX_CORES {
+            if (held == false &&
+                atomic_word_compare_exchange(&exec_window_words[i], 0, 1)) {
+                index = i;
+                held = true;
+            }
+        }
+        // Every slot is held: retry. An unmasked spin, so the tick can switch
+        // to a holder this core preempted (kernel/CONCURRENCY.md, slot pools).
+        if (held == false && waited == false) {
+            slot_pool_wait_note(SlotPoolWaitPool::ExecWindow);
+            waited = true;
+        }
+    }
+    let mut slot: ExecWindowSlot[0] = { index };
+    return slot;
+}
+
+private fn exec_window_slot_release(slot: sink ExecWindowSlot[0]) {
+    atomic_word_store(&exec_window_words[slot.index], 0);
+}
+
+fn exec_metadata_prefix(metadata: [u8; EXEC_METADATA_SIZE..],
+                        length: usize) -> []u8 borrows(metadata -> metadata) {
+    if (length < EXEC_METADATA_SIZE + 1) {
+        let bounded: {0..<EXEC_METADATA_SIZE + 1 as usize} = length;
+        return metadata[0..<bounded];
+    }
+    return metadata[0..<EXEC_METADATA_SIZE];
+}
+
+struct Ext2ExecImage {
+    plan: DistroElfLoadPlan;
+    inode: usize;
+    file_length: usize;
+}
+// GitHub issue #1040: NotFound is "no regular file by this name", the one
+// case the static-BusyBox fallback exists for. Invalid is a file that is
+// there but is no image this kernel maps (unreadable, a length out of range,
+// or refused by the ELF validator); it used to be NotFound too, so an
+// ET_EXEC binary ran BusyBox. Every caller now says what Invalid means.
+must_use variant ExecResolveResult {
+    NotFound;
+    Invalid;
+    Resolved(Ext2ExecImage);
+}
+struct DynamicExt2ExecImages {
+    primary: Ext2ExecImage;
+    interpreter: Ext2ExecImage;
+}
+must_use variant DynamicExecResolveResult {
+    NotRequested;
+    Invalid;
+    Resolved(DynamicExt2ExecImages);
+}
+// GitHub issue #249: genuine execve() path resolution -- looks up a name
+// (no leading slash) directly against the mounted ext2
+// filesystem. Only the ELF header/program-table window is read into the
+// shared scratch buffer; PT_LOAD bytes are streamed later by
+// process_image_map_ext2_in_root(). A name that does not resolve is
+// NotFound; a file that resolves but is not a mappable image is Invalid
+// (#1040).
+fn kernel_exec_resolve_ext2_name_at(mount: borrow &Ext2Mount, name: borrow []const u8,
+                                    metadata: [u8; EXEC_METADATA_SIZE..])
+        -> ExecResolveResult !{unsafe} borrows(metadata -> metadata) {
+    match ext2_lookup_path(mount, name) {
+        Ext2LookupResult::Invalid => { return ExecResolveResult::NotFound; }
+        Ext2LookupResult::NotFound => { return ExecResolveResult::NotFound; }
+        Ext2LookupResult::Found(inode) => {
+            return kernel_exec_resolve_ext2_inode_at(mount, inode, metadata);
+        }
+    }
+}
+
+// The same resolution from an inode execve already looked up (#591).
+fn kernel_exec_resolve_ext2_inode_at(mount: borrow &Ext2Mount, inode: usize,
+                                     metadata: [u8; EXEC_METADATA_SIZE..])
+        -> ExecResolveResult !{unsafe} borrows(metadata -> metadata) {
+    let file_length: usize =
+        ext2_regular_file_size(mount, inode);
+    if (file_length == 0 ||
+        file_length > ext2_max_regular_file_size()) {
+        return ExecResolveResult::Invalid;
+    }
+    match ext2_read_file_chunk(mount, inode, 0, metadata) {
+        Ext2ReadResult::Invalid => {
+            return ExecResolveResult::Invalid;
+        }
+        Ext2ReadResult::Read(length) => {
+            match distro_elf_validate_with_length(
+                    exec_metadata_prefix(metadata, length),
+                    file_length) {
+                DistroElfResult::Invalid => {
+                    return ExecResolveResult::Invalid;
+                }
+                DistroElfResult::Valid(mut plan) => {
+                    plan.image_length = file_length;
+                    let mut image: Ext2ExecImage = {
+                        plan, inode, file_length
+                    };
+                    return ExecResolveResult::Resolved(image);
+                }
+            }
+        }
+    }
+}
+
+// The one interpreter this kernel maps: the musl loader. Its PT_INTERP
+// string, NUL included, is what a musl-linked Alpine binary carries.
+const EXEC_MUSL_INTERPRETER_LENGTH: usize = 26;
+
+fn kernel_exec_interpreter_is_musl(plan: DistroElfLoadPlan) -> bool borrows(plan) {
+    if (plan.interpreter_length != EXEC_MUSL_INTERPRETER_LENGTH) {
+        return false;
+    }
+    let image: []u8 = plan.image;
+    let offset: usize = plan.interpreter_offset;
+    if (offset > image.len ||
+        EXEC_MUSL_INTERPRETER_LENGTH > image.len - offset) {
+        return false;
+    }
+    let expected: [const u8; 26..] = bs"/lib/ld-musl-aarch64.so.1\0" as [const u8; 26..];
+    let actual: []u8 = image[offset..<image.len];
+    for index: usize in 0..<EXEC_MUSL_INTERPRETER_LENGTH {
+        if (index < actual.len) {
+            if (actual[index] != expected[index]) { return false; }
+        }
+    }
+    return true;
+}
+
+fn kernel_exec_resolve_musl_pair(primary: Ext2ExecImage, mount: borrow &Ext2Mount,
+                                 windows: [u8; EXEC_WINDOWS_SIZE..])
+        -> DynamicExecResolveResult !{unsafe} borrows(primary,windows -> primary,windows) {
+    if (kernel_exec_interpreter_is_musl(primary.plan) == false) {
+        return DynamicExecResolveResult::Invalid;
+    }
+    match kernel_exec_resolve_ext2_name_at(
+            mount, bs"lib/ld-musl-aarch64.so.1",
+            windows[EXEC_WINDOW_INTERPRETER..<
+                    EXEC_WINDOW_INTERPRETER + EXEC_METADATA_SIZE]) {
+        ExecResolveResult::NotFound => {
+            return DynamicExecResolveResult::Invalid;
+        }
+        ExecResolveResult::Invalid => {
+            return DynamicExecResolveResult::Invalid;
+        }
+        ExecResolveResult::Resolved(interpreter) => {
+            let mut images: DynamicExt2ExecImages = {
+                primary, interpreter
+            };
+            return DynamicExecResolveResult::Resolved(images);
+        }
+    }
+}
+
+// The boot-time loader check: the resident HTTPd's pair, by name.
+fn kernel_exec_resolve_dynamic_ext2_images(mount: borrow &Ext2Mount,
+                                           windows: [u8; EXEC_WINDOWS_SIZE..])
+        -> DynamicExecResolveResult !{unsafe} borrows(windows -> windows) {
+    match kernel_exec_resolve_ext2_name_at(
+            mount, bs"bin/busybox-extras",
+            windows[EXEC_WINDOW_PRIMARY..<
+                    EXEC_WINDOW_PRIMARY + EXEC_METADATA_SIZE]) {
+        ExecResolveResult::NotFound => {
+            return DynamicExecResolveResult::Invalid;
+        }
+        ExecResolveResult::Invalid => {
+            return DynamicExecResolveResult::Invalid;
+        }
+        ExecResolveResult::Resolved(primary) => {
+            return kernel_exec_resolve_musl_pair(primary, mount, windows);
+        }
+    }
+}
+
+// GitHub issue #1065: the image an exec maps is the ELF the pathname's
+// inode names -- the inode syscall_exec_format resolved, through any `#!`
+// chain, and saved with the pending exec -- and nothing else. argv[0] is
+// the caller's to choose (`execve("/bin/busybox", {"/etc/init.sh"})`, or
+// `httpd` for `/bin/httpd`) and used to pick the image here, with the
+// rootfs BusyBox as a fallback when it named no file. A static ELF maps
+// alone; one carrying PT_INTERP maps with the musl loader (#591), and one
+// naming any other interpreter is refused rather than mapped as static.
+must_use variant ExecImageResolveResult {
+    NoInode;
+    Invalid;
+    Static(Ext2ExecImage);
+    Dynamic(DynamicExt2ExecImages);
+}
+fn kernel_exec_resolve_ext2_exec(mount: borrow &Ext2Mount,
+                                 windows: [u8; EXEC_WINDOWS_SIZE..])
+        -> ExecImageResolveResult !{unsafe} borrows(windows -> windows) {
+    let inode: usize = syscall_exec_inode_number(kernel_syscall_exec_inode());
+    // Zero only when execve ran before the root was mounted, and the
+    // prepare has no mount then either.
+    if (inode == 0) { return ExecImageResolveResult::NoInode; }
+    match kernel_exec_resolve_ext2_inode_at(
+            mount, inode,
+            windows[EXEC_WINDOW_PRIMARY..<
+                    EXEC_WINDOW_PRIMARY + EXEC_METADATA_SIZE]) {
+        ExecResolveResult::NotFound => {
+            return ExecImageResolveResult::Invalid;
+        }
+        // GitHub issue #1040: syscall_exec_format already refused this
+        // inode with ENOEXEC unless it validated, against the same window
+        // and the same validator, so reaching here is an invariant break
+        // and fail-stops rather than running another program.
+        ExecResolveResult::Invalid => {
+            return ExecImageResolveResult::Invalid;
+        }
+        ExecResolveResult::Resolved(primary) => {
+            if (primary.plan.interpreter_length == 0) {
+                return ExecImageResolveResult::Static(primary);
+            }
+            match kernel_exec_resolve_musl_pair(primary, mount, windows) {
+                DynamicExecResolveResult::NotRequested => {
+                    return ExecImageResolveResult::Invalid;
+                }
+                DynamicExecResolveResult::Invalid => {
+                    return ExecImageResolveResult::Invalid;
+                }
+                DynamicExecResolveResult::Resolved(images) => {
+                    return ExecImageResolveResult::Dynamic(images);
+                }
+            }
+        }
+    }
+}
+
+fn kernel_exec_primary_is_busybox_extras(inode: usize) -> bool !{unsafe} {
+    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+        SyscallFilesystemReady::Unconfigured => { return false; }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    match ext2_lookup_path(&mount, bs"bin/busybox-extras") {
+        Ext2LookupResult::Invalid => { return false; }
+        Ext2LookupResult::NotFound => { return false; }
+        Ext2LookupResult::Found(found) => { return found == inode; }
+    }
+}
+
+// Where the interpreter goes: past the primary's extent, on the 64 KiB
+// boundary both images' PT_LOAD alignment asks for. busybox-extras'
+// extent 0x304b8 gives the 0x40000 the boot check measures.
+fn kernel_exec_interpreter_bias(primary: DistroElfLoadPlan) -> usize borrows(primary) {
+    return (primary.extent + 0xFFFF) & ~0xFFFF;
+}
+
+fn kernel_process_child_exec_map_result(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        pages_result: ProcessImageMapResult, child_root: AddressSpaceRoot, reservation: borrow PageReservation[0])
+        -> KernelChildExecPrepareResult {
+    match pages_result {
+        ProcessImageMapResult::InvalidImage => {
+            return KernelChildExecPrepareResult::StaticImageInvalid;
+        }
+        ProcessImageMapResult::OutOfMemory => {
+            return KernelChildExecPrepareResult::StaticMapOutOfMemory;
+        }
+        ProcessImageMapResult::Mapped(pages) => {
+            let mut user_entry: ExecUserEntry = {
+                process_image_entry(pages), process_image_stack_pointer(pages)
+            };
+            let (heap_start, heap_limit) = process_image_heap_range(pages);
+            match process_image_exec_install(pages, reservation) {
+                ProcessImageExecInstallResult::AlreadyInstalled => {
+                    return KernelChildExecPrepareResult::ImageAlreadyInstalled;
+                }
+                ProcessImageExecInstallResult::OutOfMemory => {
+                    return KernelChildExecPrepareResult::ImageRecordOutOfMemory;
+                }
+                ProcessImageExecInstallResult::NoTarget => {
+                    return KernelChildExecPrepareResult::ImageNoTargetRoot;
+                }
+                ProcessImageExecInstallResult::Installed => {}
+            }
+            kernel_syscall_process_configure_current(heap_start, heap_limit);
+            process_image_activate_root(current_authority);
+            kernel_process_child_exec_mark(current_authority);
+            // An exec commits here too, not only on the dynamic image path
+            // below. The checkpoint is scoped to the one tracked child pid,
+            // so what it means is unchanged -- but the tracked child's own
+            // execve reaches a static image whenever the command it was
+            // given is a `#!` script, and the interpreter, not the daemon,
+            // is what this process becomes.
+            if (kernel_syscall_persistent_shell_active()) {
+                kernel_syscall_persistent_shell_checkpoint_exec_commit(
+                    kernel_process_current_pid());
+            }
+            kernel_syscall_exec_clear();
+            return KernelChildExecPrepareResult::Prepared(user_entry);
+        }
+    }
+}
+
+// GitHub issue #693 step 5: the exec owns a page holding its argv for its
+// whole duration, allocated before anything is torn down -- by execve itself
+// since #700, before it decides ChildExec. The map path
+// takes the run lock, so argv cannot be the process record's command line
+// read under a guard held across it.
+// GitHub issue #1080: the page is the one execve allocated, carried here in
+// ChildExec. Only execve builds one, and it does so after setting the
+// pending mark, so neither a missing page nor a missing mark can reach here.
+fn kernel_process_child_exec_prepare(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        args_page: sink PageOwner[page]) -> KernelChildExecPrepareResult {
+    let args: [u8; PAGE_SIZE..] = page_bytes(args_page);
+    let argv: [u8; 512..] = args[0..<512];
+    kernel_syscall_exec_argv_copy(argv);
+    let slot: ExecWindowSlot[0] = exec_window_slot_acquire();
+    let result: KernelChildExecPrepareResult =
+        kernel_process_child_exec_prepare_with(
+            current_authority, argv,
+            exec_windows[slot.index].bytes as []u8);
+    exec_window_slot_release(slot);
+    let published: KernelChildExecPrepareResult = match result {
+        KernelChildExecPrepareResult::Prepared(entry) => {
+            scheduled_process_publish_executable_path(
+                current_authority, args[512..<768]);
+            KernelChildExecPrepareResult::Prepared(entry)
+        }
+        KernelChildExecPrepareResult::CloneVmMissing => {
+            KernelChildExecPrepareResult::CloneVmMissing
+        }
+        KernelChildExecPrepareResult::DynamicResolveInvalid => {
+            KernelChildExecPrepareResult::DynamicResolveInvalid
+        }
+        KernelChildExecPrepareResult::DynamicPairInvalid => {
+            KernelChildExecPrepareResult::DynamicPairInvalid
+        }
+        KernelChildExecPrepareResult::ImageAlreadyInstalled => {
+            KernelChildExecPrepareResult::ImageAlreadyInstalled
+        }
+        KernelChildExecPrepareResult::ImageNoTargetRoot => {
+            KernelChildExecPrepareResult::ImageNoTargetRoot
+        }
+        KernelChildExecPrepareResult::NoImageResolved => {
+            KernelChildExecPrepareResult::NoImageResolved
+        }
+        KernelChildExecPrepareResult::StaticImageInvalid => {
+            KernelChildExecPrepareResult::StaticImageInvalid
+        }
+        KernelChildExecPrepareResult::StaticMapOutOfMemory => {
+            KernelChildExecPrepareResult::StaticMapOutOfMemory
+        }
+        KernelChildExecPrepareResult::ImageRecordOutOfMemory => {
+            KernelChildExecPrepareResult::ImageRecordOutOfMemory
+        }
+        KernelChildExecPrepareResult::ReserveOutOfMemory => {
+            KernelChildExecPrepareResult::ReserveOutOfMemory
+        }
+    };
+    page_free(args_page);
+    return published;
+}
+
+private fn kernel_process_child_exec_prepare_with(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
+        windows: [u8; EXEC_WINDOWS_SIZE..])
+        -> KernelChildExecPrepareResult borrows(windows) {
+    kernel_process_trace_exec_prepare();
+    if (kernel_syscall_persistent_shell_active()) {
+        kernel_syscall_persistent_shell_checkpoint_exec_prepare(
+            kernel_process_current_pid());
+    }
+    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+        SyscallFilesystemReady::Unconfigured => {
+            return KernelChildExecPrepareResult::NoImageResolved;
+        }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    // GitHub issue #1079 (maintainer decision 2026-10-25, option c): the
+    // image is resolved and its pages reserved BEFORE the old image is torn
+    // down, so a shortage is ENOMEM to a caller that still exists. The
+    // resolve reads only the exec metadata windows, never the old image.
+    match kernel_exec_resolve_ext2_exec(&mount, windows) {
+        // From the pathname's inode only (#1065).
+        ExecImageResolveResult::NoInode => {
+            return KernelChildExecPrepareResult::NoImageResolved;
+        }
+        ExecImageResolveResult::Invalid => {
+            return KernelChildExecPrepareResult::DynamicResolveInvalid;
+        }
+        ExecImageResolveResult::Static(image) => {
+            let (bound, l3_bound) = process_image_exec_bound_static(image.plan);
+            return kernel_process_child_exec_reserved(current_authority,
+                argv, &mount, bound, l3_bound,
+                ExecImageResolveResult::Static(image));
+        }
+        ExecImageResolveResult::Dynamic(images) => {
+            let (bound, l3_bound) = process_image_exec_bound_pair(
+                images.primary.plan, images.interpreter.plan,
+                kernel_exec_interpreter_bias(images.primary.plan));
+            return kernel_process_child_exec_reserved(current_authority,
+                argv, &mount, bound, l3_bound,
+                ExecImageResolveResult::Dynamic(images));
+        }
+    }
+}
+
+private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
+        mount: borrow &Ext2Mount, bound: usize, l3_bound: usize,
+        resolved: ExecImageResolveResult)
+        -> KernelChildExecPrepareResult borrows(resolved) {
+    match page_reserve(bound) {
+        PageReserveResult::Refused => {
+            match resolved {
+                ExecImageResolveResult::NoInode => {}
+                ExecImageResolveResult::Invalid => {}
+                ExecImageResolveResult::Static(_) => {}
+                ExecImageResolveResult::Dynamic(_) => {}
+            }
+            return KernelChildExecPrepareResult::ReserveOutOfMemory;
+        }
+        PageReserveResult::Reserved(reservation) => {
+            let mut slots: AddressSpaceL3ExecSlots[current_process] =
+                match address_space_l3_exec_reserve(current_authority, l3_bound) {
+                AddressSpaceL3ExecReserve::Refused => {
+                    match resolved {
+                        ExecImageResolveResult::NoInode => {}
+                        ExecImageResolveResult::Invalid => {}
+                        ExecImageResolveResult::Static(_) => {}
+                        ExecImageResolveResult::Dynamic(_) => {}
+                    }
+                    let unused: usize = page_reservation_release(reservation);
+                    return KernelChildExecPrepareResult::ReserveOutOfMemory;
+                }
+                AddressSpaceL3ExecReserve::Reserved(held) => { held }
+            };
+            let result: KernelChildExecPrepareResult =
+                kernel_process_child_exec_commit(current_authority, argv,
+                    mount, resolved, reservation, slots);
+            address_space_l3_exec_reserve_end(current_authority, slots);
+            if (page_reservation_release(reservation) != 0) {
+                atomic_word_fetch_add(&kernel_exec_reserve_undercount, 1);
+            }
+            return result;
+        }
+    }
+}
+
+// GitHub issue #1079: an exec whose map allocated past its reservation,
+// which means process_image_exec_bound_* undercounted. Expected 0; the boot
+// report's exec reserve line prints it.
+private let mut kernel_exec_reserve_undercount: AtomicWord;
+
+fn kernel_exec_reserve_undercount_value() -> usize {
+    return atomic_word_load(&kernel_exec_reserve_undercount);
+}
+
+// Past the reservation: the point of no return is the teardown below, and
+// every failure after it ends the process (kernel_syscall_child_exec_return).
+private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
+        mount: borrow &Ext2Mount, resolved: ExecImageResolveResult,
+        reservation: borrow PageReservation[0],
+        l3_slots: borrow mut AddressSpaceL3ExecSlots[current_process])
+        -> KernelChildExecPrepareResult borrows(resolved) {
+    let mut child_space: AddressSpaceRoot =
+        match process_image_exec_clear_current(current_authority, reservation) {
+            ProcessImageExecClearResult::CloneMissing => {
+                match resolved {
+                    ExecImageResolveResult::NoInode => {}
+                    ExecImageResolveResult::Invalid => {}
+                    ExecImageResolveResult::Static(_) => {}
+                    ExecImageResolveResult::Dynamic(_) => {}
+                }
+                return KernelChildExecPrepareResult::CloneVmMissing;
+            }
+            ProcessImageExecClearResult::Cleared(root) => { root }
+        };
+
+    match resolved {
+        ExecImageResolveResult::NoInode => {
+            return KernelChildExecPrepareResult::NoImageResolved;
+        }
+        ExecImageResolveResult::Invalid => {
+            return KernelChildExecPrepareResult::DynamicResolveInvalid;
+        }
+        ExecImageResolveResult::Static(image) => {
+            return kernel_process_child_exec_map_result(current_authority,
+                process_image_map_ext2_in_root(
+                    image.plan, mount, image.inode, image.file_length, argv,
+                    kernel_syscall_exec_argc(), child_space, reservation, l3_slots), child_space, reservation);
+        }
+        ExecImageResolveResult::Dynamic(images) => {
+            match process_image_pair_map_ext2_in_root(
+                    images.primary.plan,
+                    mount,
+                    images.primary.inode,
+                    images.primary.file_length,
+                    images.interpreter.plan,
+                    mount,
+                    images.interpreter.inode,
+                    images.interpreter.file_length,
+                    kernel_exec_interpreter_bias(images.primary.plan),
+                    argv,
+                    kernel_syscall_exec_argc(),
+                    child_space, reservation, l3_slots) {
+                ProcessImagePairProbeResult::Invalid => {
+                    return KernelChildExecPrepareResult::DynamicPairInvalid;
+                }
+                ProcessImagePairProbeResult::Ready(pages) => {
+                    let mut user_entry: ExecUserEntry = {
+                        process_image_entry(pages),
+                        process_image_stack_pointer(pages)
+                    };
+                    let (heap_start, heap_limit) =
+                        process_image_heap_range(pages);
+                    match process_image_exec_install(pages, reservation) {
+                        ProcessImageExecInstallResult::AlreadyInstalled => {
+                            return KernelChildExecPrepareResult::ImageAlreadyInstalled;
+                        }
+                        ProcessImageExecInstallResult::OutOfMemory => {
+                            return KernelChildExecPrepareResult::ImageRecordOutOfMemory;
+                        }
+                        ProcessImageExecInstallResult::NoTarget => {
+                            return KernelChildExecPrepareResult::ImageNoTargetRoot;
+                        }
+                        ProcessImageExecInstallResult::Installed => {}
+                    }
+                    kernel_syscall_process_configure_current(
+                        heap_start, heap_limit);
+                    // HTTPd is a normal init-managed service. The host
+                    // integration runner ends the boot, so the kernel
+                    // must never turn an accept() count into process
+                    // termination for this unmodified BusyBox binary.
+                    //
+                    // GitHub issue #836: an exec no longer drains the TCP
+                    // connection pool. On Linux connections belong to
+                    // their descriptors and close-on-exec, not to the exec
+                    // event, and the boot fixtures close their own. What
+                    // is left for BusyBox Extras (#591) is the end of the
+                    // connected fixture's listener label and the peer-run
+                    // evidence line for the pinned httpd's exec (#828).
+                    if (kernel_exec_primary_is_busybox_extras(
+                            images.primary.inode)) {
+                        syscall_test_lifecycle_extras_exec();
+                        workload_peer_daemon_handoff();
+                    }
+                    if (kernel_syscall_persistent_shell_active()) {
+                        kernel_syscall_persistent_shell_checkpoint_exec_commit(
+                            kernel_process_current_pid());
+                    }
+                    process_image_activate_root(current_authority);
+                    kernel_process_child_exec_mark(current_authority);
+                    kernel_syscall_exec_clear();
+                    return KernelChildExecPrepareResult::Prepared(user_entry);
+                }
+            }
+        }
+    }
+}
+
+fn kernel_process_child_exec_reap() {
+    // GitHub issue #245: this runs after kernel_process_child_exit() has
+    // already switched to the parent, so the pid to ask about is the
+    // child that just exited (kernel_process_last_exited_child_pid()), not
+    // "current" (which is now the parent itself).
+    //
+    // GitHub issue #392: the child's IMAGE is already torn down by then --
+    // scheduled_process_reap_teardown does it, which is the last moment the child's
+    // own record still exists. What is left here is the half that can only
+    // happen now: putting the parent's root back in TTBR0.
+    let exited_pid: usize = kernel_process_last_exited_child_pid();
+    if (kernel_process_exec_image_live_for_pid(exited_pid)) {
+        process_image_exec_resume_root();
+        kernel_process_exec_clear_for_pid(exited_pid);
+    }
+}
+
+// GitHub issue #831: PID 1 is an ordinary pooled process (maintainer
+// decision 2026-10-20, item 2-1 A). It gets its own record, kernel stack,
+// root, image record and fd context from the allocator, BusyBox init is
+// mapped into that root, and it is published Ready with its first frame on
+// its own kernel stack. The caller then hands core 0 to the idle loop and never
+// returns; PID 1 runs wherever an idle loop finds it first. NotStarted
+// means PID 1 could not be built, and main() then shuts down as it always
+// did after a boot that never reached userspace.
+//
+// GitHub issue #1571: PID 1's ELF metadata is read into an exec window
+// slot, not onto this frame on the boot stack, and the slot goes back
+// as soon as the image is mapped, before PID 1 is published. The record is
+// created first because creating it while the window's metadata is live is
+// a record mutation the compiler refuses to overlap with that loan.
+//
+// GitHub issue #1630: the caller hands the boot over (and ends its phase
+// when PID 1 was not published), so a test root can record its baselines
+// between the publish and the handoff and a production root needs none.
+must_use variant KernelInitStartResult {
+    NotStarted;
+    Published;
+}
+
+fn kernel_init_process_start(mount: borrow &Ext2Mount)
+        -> KernelInitStartResult !{unsafe} {
+    let window = exec_window_slot_acquire();
+    let init: ProcessHandle = match kernel_process_init_create() {
+        InitProcessCreateResult::Full => {
+            exec_window_slot_release(window);
+            kernel_boot_log("init: no process record\n");
+            return KernelInitStartResult::NotStarted;
+        }
+        InitProcessCreateResult::Created(created) => { created }
+    };
+    let metadata: [u8; EXEC_METADATA_SIZE..] =
+        exec_windows[window.index].bytes[EXEC_WINDOW_PRIMARY..<EXEC_WINDOW_PRIMARY + EXEC_METADATA_SIZE];
+    zero_fill(metadata);
+    let image = match kernel_exec_resolve_ext2_name_at(
+            mount, bs"bin/busybox.static", metadata) {
+        ExecResolveResult::NotFound => {
+            exec_window_slot_release(window);
+            kernel_boot_log("rootfs image: /bin/busybox.static not found\n");
+            return KernelInitStartResult::NotStarted;
+        }
+        ExecResolveResult::Invalid => {
+            exec_window_slot_release(window);
+            kernel_boot_log("rootfs image: /bin/busybox.static invalid\n");
+            return KernelInitStartResult::NotStarted;
+        }
+        ExecResolveResult::Resolved(found) => { found }
+    };
+    kernel_boot_log("rootfs image: ext2 /bin/busybox.static ready\n");
+    let mut init_slot: ProcessSlot = kernel_process_init_slot(init);
+    let ordinary_reservation = page_allocation_ordinary();
+    let mut l3_slots: AddressSpaceL3ExecSlots[0] = address_space_l3_slots_ordinary();
+    let mapped = process_image_map_ext2_in_root(
+            image.plan, mount, image.inode, image.file_length,
+            bs"bin/busybox.static\0init\0", 2,
+            scheduled_process_address_space_root_lookup(init_slot), ordinary_reservation, l3_slots);
+    exec_window_slot_release(window);
+    address_space_l3_slots_ordinary_end(l3_slots);
+    page_allocation_ordinary_end(ordinary_reservation);
+    match mapped {
+        ProcessImageMapResult::InvalidImage => {
+            kernel_boot_log("script map: invalid image\n");
+        }
+        ProcessImageMapResult::OutOfMemory => {
+            kernel_boot_log("script map: out of memory\n");
+        }
+        ProcessImageMapResult::Mapped(script_pages) => {
+            if (process_image_page_count(script_pages) == 401) {
+                kernel_boot_log("distro map: pages=401 rx+rw-xn heap+stack=rw+xn\n");
+            }
+            if (process_image_gap_is_unmapped(script_pages)) {
+                kernel_boot_log("distro load: file bytes match bss=zero gap=unmapped\n");
+            }
+            let entry: usize = process_image_entry(script_pages);
+            let stack: usize = process_image_stack_pointer(script_pages);
+            if (entry == USER_TEXT_VA + 0x4524 &&
+                stack == USER_TEXT_VA + USER_SPACE_PAGE_COUNT * PAGE_SIZE -
+                         PROCESS_STACK_LAYOUT_BYTES) {
+                kernel_boot_log("distro stack: argc=2 argv auxv ready\n");
+                kernel_ddb_breakpoint_test_checkpoint();
+            }
+            // GitHub issue #270: PID 1 is a real program, so `ps` should say
+            // which one. Its image is mapped by the kernel rather than by
+            // execve, so nothing else records a command line for it.
+            let init_name_guard = process_run_lock();
+            scheduled_process_set_command_line(init_name_guard,
+                init_slot, bs"init\0" as []const u8, 5);
+            process_run_unlock(init_name_guard);
+            let (script_heap_start, script_heap_limit) =
+                process_image_heap_range(script_pages);
+            kernel_syscall_process_configure(init_slot,
+                script_heap_start, script_heap_limit);
+            // Installed as an exec image, as a child's is after its first
+            // execve, so PID 1's own execve replaces it the same way.
+            match process_image_exec_install_ordinary(script_pages) {
+                ProcessImageExecInstallResult::AlreadyInstalled => {
+                    kernel_boot_log("init: image already installed\n");
+                    return KernelInitStartResult::NotStarted;
+                }
+                ProcessImageExecInstallResult::OutOfMemory => {
+                    kernel_boot_log("init: image record out of memory\n");
+                    return KernelInitStartResult::NotStarted;
+                }
+                ProcessImageExecInstallResult::NoTarget => {
+                    kernel_boot_log("init: image has no target root\n");
+                    return KernelInitStartResult::NotStarted;
+                }
+                ProcessImageExecInstallResult::Installed => {}
+            }
+            if (kernel_process_init_publish(init, entry, stack) == false) {
+                kernel_boot_log("init: PID 1 could not be published\n");
+                return KernelInitStartResult::NotStarted;
+            }
+            return KernelInitStartResult::Published;
+        }
+    }
+    return KernelInitStartResult::NotStarted;
+}
+
+// Shared UART RX bridge used by syscall wait paths on both platforms.
+//
+// GitHub issue #547: the search for a Blocked reader and the push of a byte
+// nobody took are one critical section under the process-run lock, which is
+// the lock a reader publishes Blocked under. A reader on another CPU can then
+// neither become Blocked between the two, nor miss the byte afterwards. The
+// lock masks interrupts, so this core never interrupts its own holder.
+fn kernel_uart_rx_isr(c: u8) !{unsafe} {
+    let guard = process_run_lock();
+    match kernel_process_uart_wake(guard, c as usize) {
+        ProcessUartWakeResult::Missing => {}
+        ProcessUartWakeResult::Consumed => {
+            process_run_unlock(guard);
+            interrupt_notify();
+            return;
+        }
+        ProcessUartWakeResult::RetryRead => {}
+    }
+    terminal_io_receive(guard, c);
+    process_run_unlock(guard);
+    uart_terminal_resume_output();
+    kernel_log_terminal_flow_request();
+    interrupt_notify();
+}

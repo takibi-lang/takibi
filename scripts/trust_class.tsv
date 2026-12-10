@@ -6,7 +6,7 @@
 #   hook        IMPORTER  TEST_FILE REASON  -- a production file's `use` of a test file
 # Files compiled only outside kernel images (the EL0 payload and probes,
 # the kernel/tests fixture kernels) are el0-test from the depfiles; no row.
-production	kernel/init/test_driver.tkb	mixed: the boot self-test driver plus production exec support (syscall.tkb and process.tkb call its exec and reap paths) and the UART RX ISR; splitting it is the first step of D43
+test	kernel/init/test_driver.tkb	the boot self-test driver; its exec, reap, PID 1 start and UART RX support is kernel/init/exec.tkb (#1630)
 test	kernel/init/contention_probes.tkb	the two-core contention probes' driver
 test	kernel/init/ext2_fixture.tkb	the ext2 fixture and the probes that mutate it
 test	kernel/kernel/asid_contention_evidence.tkb	boot contention probe
@@ -62,9 +62,11 @@ hook	kernel/arch/arm64/kernel/secondary.tkb	kernel/kernel/schedule_contention_ev
 hook	kernel/arch/arm64/kernel/secondary.tkb	kernel/kernel/signal_contention_evidence.tkb	the secondary core entry joins each contention probe
 hook	kernel/arch/arm64/kernel/secondary.tkb	kernel/kernel/tcp_connection_contention_evidence.tkb	the secondary core entry joins each contention probe
 hook	kernel/arch/arm64/kernel/secondary.tkb	kernel/kernel/tcp_fixture_claim_contention_evidence.tkb	the secondary core entry joins each contention probe
-hook	kernel/init/test_driver.tkb	kernel/arch/arm64/kernel/fpsimd_probe_extern.tkb	the mixed test driver (a production row) runs this fixture
-hook	kernel/init/test_driver.tkb	kernel/kernel/syscall_test_lifecycle.tkb	the mixed test driver (a production row) runs this fixture
-hook	kernel/init/test_driver.tkb	kernel/kernel/test_driver_phase.tkb	the mixed test driver (a production row) runs this fixture
 hook	kernel/kernel/syscall.tkb	kernel/kernel/log_storm_evidence.tkb	the log syscall path feeds the log-storm probe
 hook	kernel/kernel/workload_evidence.tkb	kernel/kernel/console_contention_evidence.tkb	the mixed workload evidence (a production row) reads probe state
 hook	kernel/kernel/workload_evidence.tkb	kernel/kernel/stall_probe.tkb	the mixed workload evidence (a production row) reads probe state
+hook	kernel/kernel/process.tkb	kernel/init/test_driver.tkb	the boot fixture latches the reap of init's first child (kernel_init_boot_fixture_reaped)
+hook	kernel/kernel/syscall.tkb	kernel/init/test_driver.tkb	the boot fixture reports at PID 1's next syscall (kernel_init_boot_fixture_reaped, _poll)
+hook	kernel/platform/qemu/init.tkb	kernel/init/test_driver.tkb	platform entry runs the boot self-test driver
+hook	kernel/platform/rpi5/init.tkb	kernel/init/test_driver.tkb	platform entry runs the boot self-test driver
+hook	kernel/init/exec.tkb	kernel/kernel/syscall_test_lifecycle.tkb	exec paths checkpoint the persistent-shell fixture and count busybox-extras execs, as syscall.tkb does (a counter hook)

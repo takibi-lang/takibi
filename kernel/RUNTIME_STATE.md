@@ -46,7 +46,7 @@ syscall-return exec preparation, and path syscalls all use the same
 unconfigured outcomes. The descriptor's publication is separate from
 filesystem mutation locking.
 
-The test driver holds its PID 1 image plan until mapping, with
+PID 1's start (`kernel/init/exec.tkb`) holds its image plan until mapping, with
 `Unavailable` and `Ready(Ext2ExecImage)` cases. A mounted filesystem may
 lack that image. The plan refers to the permanent rootfs metadata window.
 Later execs use the published mount and resolve their own metadata.

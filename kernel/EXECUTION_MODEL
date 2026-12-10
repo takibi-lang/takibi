@@ -118,6 +118,7 @@ exempt kernel/net/socket_capability.tkb  every public operation takes network_ca
 exempt kernel/platform/qemu/intc.tkb  GIC addresses and INTIDs, written by CPU0's boot device discovery before secondaries start and read-only afterwards
 exempt kernel/platform/rpi5/intc.tkb  the RP1 MIP/MSI-X IoHandles, attached on CPU0 during boot before secondaries start
 exempt kernel/platform/rpi5/psci_dtb.tkb  the PSCI conduit flag, written by the boot core before CPU_ON; secondaries never enter the parser
+exempt kernel/init/exec.tkb  the exec metadata windows are reached only through an ExecWindowSlot claimed by compare-and-swap (owned_by); the reserve-undercount word is an AtomicWord
 # --- Test-only state, reached from the boot fixture on core 0.
 exempt kernel/init/test_driver.tkb  boot fixture state, driven from core 0's boot sequence only
 exempt kernel/kernel/process_test_evidence.tkb  test counters, read by the boot fixture only
