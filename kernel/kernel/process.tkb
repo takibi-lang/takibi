@@ -6472,6 +6472,9 @@ private let mut kernel_crash_trace_next: [AtomicWord; KERNEL_MAX_CORES];
 // is in progress. Readers reject across reset because sequence restarts.
 private let mut kernel_crash_trace_sequence: AtomicWord;
 private let mut kernel_crash_trace_reset_generation: AtomicWord;
+// The oldest record the crash-trace copy still orders against the head:
+// 2^31 - 1 on RV32, 2^63 - 1 on arm64 (half the sequence word).
+private fn kernel_crash_trace_age_max() -> usize { return ~(0 as usize) >> 1; }
 
 // Which segment this core writes. Bounded for the same reason
 // execution_state[cpu] bounds its index: cpu_id() reads a hardware affinity
@@ -6895,6 +6898,11 @@ fn kernel_process_trace_handle_peer_pid(event: usize, subject: ProcessHandle,
 
 // Copies oldest-to-newest into the caller-owned fixed array. This gives the
 // crash report a stable chronological tail even after the ring wrapped.
+// GitHub issue #1585: how far `sequence` is behind `head`, modulo the word.
+private fn kernel_crash_trace_age(head: usize, sequence: usize) -> usize {
+    return head - sequence;
+}
+
 fn kernel_process_crash_trace_copy(output: borrow uninit [usize; KERNEL_CRASH_TRACE_WORDS..]) -> usize
         ensures init(output[0..<KERNEL_CRASH_TRACE_WORDS]) {
     // A slot's commit sequence is written LAST and is zero while the record
@@ -6913,22 +6921,39 @@ fn kernel_process_crash_trace_copy(output: borrow uninit [usize; KERNEL_CRASH_TR
     // Cost: EVENTS * (CORES * EVENTS) comparisons, both bounds static, which
     // is 512 today. A snapshot is taken once, while the machine is already
     // stopping.
+    //
+    // GitHub issue #1585: the sequence is one usize and wraps (after 2^32
+    // records on RV32), so "newest" is measured as the age behind the
+    // global head, read once: age = head - committed, modulo the word. The
+    // wrap window: a committed record's age is the number of records
+    // written after it, unbounded for an idle core's segment, so a record
+    // more than 2^31 behind the head is dropped as too old to order rather
+    // than mistaken for a new one. The newest EVENTS records are within
+    // EVENTS of the head unless their writers are still in flight. Sequence
+    // 0 marks an in-flight slot, so the one record numbered 0 after each
+    // wrap is never shown.
     let generation: usize = atomic_word_load(&kernel_crash_trace_reset_generation);
-    let mut latest: usize = 0;
+    let head: usize = atomic_word_load(&kernel_crash_trace_sequence);
+    let mut found: bool = false;
+    let mut latest_age: usize = 0;
     for slot: usize in 0..<KERNEL_CRASH_TRACE_SLOTS {
         let slot_base: usize = slot * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
             KERNEL_PROCESS_TRACE_SEQUENCE_WORD;
         let committed: usize = atomic_word_load(&kernel_crash_trace[slot_base]);
-        if (committed > latest) { latest = committed; }
+        let age: usize = kernel_crash_trace_age(head, committed);
+        if (committed != 0 && age <= kernel_crash_trace_age_max() &&
+                (found == false || age < latest_age)) {
+            found = true;
+            latest_age = age;
+        }
     }
-    let mut first: usize = 1;
-    if (latest > KERNEL_CRASH_TRACE_EVENTS) {
-        first = latest - KERNEL_CRASH_TRACE_EVENTS + 1;
-    }
+    let latest: usize = head - latest_age;
     let mut written_words: {0..<KERNEL_CRASH_TRACE_WORDS + 1 as usize} = 0;
     for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
-        let sequence: usize = first + item;
-        if (sequence <= latest) {
+        // Oldest first: EVENTS - 1 - item records behind the newest.
+        let sequence: usize = latest - (KERNEL_CRASH_TRACE_EVENTS - 1 - item);
+        if (found && sequence != 0 &&
+                kernel_crash_trace_age(head, sequence) <= kernel_crash_trace_age_max()) {
             for slot: usize in 0..<KERNEL_CRASH_TRACE_SLOTS {
                 let source_base: usize =
                     slot * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
