@@ -111,7 +111,8 @@ private let mut kernel_log_slots: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
 // acquire of the state word and before its re-check (LogRing.tla Write and
 // HeadCopy).
 private let mut kernel_log_owner: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
-// A line's counter ticks since boot, 64 bits wide (GitHub issue #1560).
+// A line's counter ticks since boot: 64 bits at either pointer width
+// (GitHub issue #1560).
 private let mut kernel_log_ticks: [AtomicU64; KERNEL_LOG_SLOT_COUNT];
 private let mut kernel_log_meta: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
 // The next sequence to reserve. 64 bits on every architecture (GitHub issue

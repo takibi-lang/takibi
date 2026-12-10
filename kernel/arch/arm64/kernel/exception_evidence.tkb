@@ -2564,6 +2564,7 @@ private fn ddb_render_net_rx_retry(record: ProcessDdbRecord,
     } else {
         ddb_puts("core"); ddb_put_udec(record.tick_wake_core - 1);
     }
+    // A u64 tick; a usize is 64 bits on AArch64.
     ddb_puts(" due="); ddb_put_udec(record.tick_wake_due as usize);
     ddb_puts(" rx-cap="); ddb_put_pending_state(net_rx_capability);
 }
