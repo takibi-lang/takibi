@@ -1849,9 +1849,11 @@ private fn ddb_render_log(stopped: borrow MachineStopped[&kernel_world_stop]) !{
 private fn ddb_render_log_test() !{unsafe} {
     let seq: usize = kernel_log_raw_head() + 7;
     let skipped: usize = ddb_render_log_slot(
-        seq, kernel_log_raw_classify(kernel_log_raw_reserved_word(seq, 1), seq, 0));
+        seq, kernel_log_raw_classify(kernel_log_raw_reserved_word(seq),
+                                     kernel_log_raw_owner_word(1), seq, 0));
     let absent: usize = ddb_render_log_slot(
-        seq + 1, kernel_log_raw_classify(kernel_log_raw_reserved_word(seq, 1),
+        seq + 1, kernel_log_raw_classify(kernel_log_raw_reserved_word(seq),
+                                         kernel_log_raw_owner_word(1),
                                          seq + 1, 0));
 }
 

@@ -8,9 +8,13 @@ EXTENDS Integers, FiniteSets
 (* each action to its function).                                           *)
 (*                                                                         *)
 (* N fixed slots. Sequence s lives in slot s % N. Each slot has one state *)
-(* word (seq, state, span): state is Free (never used), Reserved,          *)
-(* Committed or Discarded; span is the record's slot count in its first   *)
-(* slot and 0 -- the continuation mark -- in the others.                   *)
+(* word (seq, state): state is Free (never used), Reserved, Committed or  *)
+(* Discarded. Beside it the slot has an owner field (`span` below, with   *)
+(* the cpu): the record's slot count in its first slot and 0 -- the       *)
+(* continuation mark -- in the others. GitHub issue #1585 (D35, Linux     *)
+(* printk_ringbuffer's layout): the owner field is not in the CAS word;   *)
+(* the owner writes it with the text, before the commit's release, and   *)
+(* the reader reads it with the text, after its acquire of the state.    *)
 (*                                                                         *)
 (* A writer reserves a record of k <= K slots with ONE CAS on `head`       *)
 (* (h -> h + k), then claims each slot h+i with a CAS from the previous   *)
@@ -24,9 +28,10 @@ EXTENDS Integers, FiniteSets
 (* continuations first and the first slot last.                            *)
 (*                                                                         *)
 (* One reader takes no lock. For the next sequence it acquire-loads the   *)
-(* first slot's word, requires (rnext, Committed, span >= 1), copies the  *)
-(* text, and re-loads the word; for a two-slot record it then does the    *)
-(* same on the continuation, requiring (rnext+1, Committed, 0). Anything  *)
+(* first slot's word, requires (rnext, Committed), reads span >= 1 and   *)
+(* copies the text, and re-loads the word; for a two-slot record it then *)
+(* does the same on the continuation, requiring (rnext+1, Committed) and *)
+(* span 0. Anything                                                       *)
 (* else is in flight, discarded (reported by the writer that refused) or  *)
 (* overwritten, and the reader reports the sequence lost and moves on.    *)
 (* Overwrite is oldest-first by construction: a claim of s replaces s-N.  *)
@@ -198,9 +203,10 @@ Claim(w) ==
         sl == s % N
     IN  /\ wpc[w] = "claim"
         /\ PrevDone(word[sl], s)
+        \* The CAS writes the state word only; the owner field keeps the
+        \* previous record's until Write.
         /\ word' = [word EXCEPT ![sl] =
-                      [seq |-> s, st |-> "Reserved",
-                       span |-> IF wi[w] = 0 THEN wk[w] ELSE 0]]
+                      [seq |-> s, st |-> "Reserved", span |-> word[sl].span]]
         /\ IF wi[w] + 1 = wk[w]
               THEN /\ wpc' = [wpc EXCEPT ![w] = "write"]
                    /\ wi' = [wi EXCEPT ![w] = 0]
@@ -227,17 +233,19 @@ Refuse(w) ==
         /\ wpc' = [wpc EXCEPT ![w] = "idle"]
         /\ UNCHANGED <<head, text, wseq, wk, wi, rvars, tornReturned>>
 
-\* Text into one slot through the token (release word stores).
+\* Text and the owner field into one slot through the token (release word
+\* stores).
 Write(w) ==
     LET s == wseq[w] + wi[w]
     IN  /\ wpc[w] = "write"
         /\ text' = [text EXCEPT ![s % N] = s]
+        /\ word' = [word EXCEPT ![s % N].span = IF wi[w] = 0 THEN wk[w] ELSE 0]
         /\ IF wi[w] + 1 = wk[w]
               THEN /\ wpc' = [wpc EXCEPT ![w] = "commit"]
                    /\ wi' = [wi EXCEPT ![w] = wk[w] - 1]
               ELSE /\ wpc' = [wpc EXCEPT ![w] = "write"]
                    /\ wi' = [wi EXCEPT ![w] = wi[w] + 1]
-        /\ UNCHANGED <<head, word, wseq, wk, rvars, reported, tornReturned, needless>>
+        /\ UNCHANGED <<head, wseq, wk, rvars, reported, tornReturned, needless>>
 
 \* kernel_log_commit: release CAS (s, Reserved) -> (s, Committed), the
 \* continuation first, the first slot last.
@@ -271,7 +279,6 @@ CommitLost(w) ==
 \* @type: ({seq: Int, st: Str, span: Int}, Int) => Bool;
 HeadOk(w, r) ==
     /\ SeqIs(w, r)
-    /\ w.span >= 1
     /\ (w.st = "Committed" \/ (TRUST_RESERVED /\ w.st = "Reserved"))
 
 \* A continuation the reader may copy as sequence r.
@@ -291,21 +298,28 @@ ReadHead ==
     LET w == word[rnext % N]
     IN  /\ rpc = "idle"
         /\ rnext < head
-        /\ IF HeadOk(w, rnext) /\ rnext + w.span <= head
-              THEN /\ rspan' = w.span
-                   /\ rpc' = "headcopy"
+        /\ IF HeadOk(w, rnext)
+              THEN /\ rpc' = "headcopy"
                    /\ UNCHANGED <<rnext, reported>>
               ELSE /\ IF w.st = "Discarded" /\ SeqIs(w, rnext) /\ HeadStill(rnext)
                         THEN Skip(rnext, 1, FALSE)   \* the refusing writer reported it
                         ELSE Skip(rnext, 1, TRUE)    \* in flight, overwritten, or a stray continuation
-                   /\ UNCHANGED rspan
-        /\ UNCHANGED <<head, word, text, wvars, copyH, copyC, returned, tornReturned, needless>>
+        /\ UNCHANGED <<head, word, text, wvars, rspan, copyH, copyC, returned, tornReturned, needless>>
 
+\* Read the owner field and copy the text. A span that is the continuation
+\* mark, too wide, or past the head is lost (a stray continuation, or the
+\* slot already reused); otherwise the re-check below decides.
 HeadCopy ==
-    /\ rpc = "headcopy"
-    /\ copyH' = text[rnext % N]
-    /\ rpc' = "headcheck"
-    /\ UNCHANGED <<head, word, text, wvars, rnext, rspan, copyC, returned, reported, tornReturned, needless>>
+    LET sp == word[rnext % N].span
+    IN  /\ rpc = "headcopy"
+        /\ IF sp >= 1 /\ rnext + sp <= head
+              THEN /\ rspan' = sp
+                   /\ copyH' = text[rnext % N]
+                   /\ rpc' = "headcheck"
+                   /\ UNCHANGED <<rnext, reported>>
+              ELSE /\ Skip(rnext, 1, TRUE)
+                   /\ UNCHANGED <<rspan, copyH>>
+        /\ UNCHANGED <<head, word, text, wvars, copyC, returned, tornReturned, needless>>
 
 \* Re-load the first slot's word.
 HeadCheck ==
@@ -420,7 +434,12 @@ CInitFixed2 == CInitBase(2, 2, TRUE, FALSE, TRUE, TRUE, TRUE, FALSE)
 CInitAba == CInitBase(2, 3, FALSE, FALSE, TRUE, TRUE, TRUE, FALSE)
 CInitTrustReserved == CInitBase(2, 3, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE)
 CInitNoPrev == CInitBase(2, 3, TRUE, FALSE, FALSE, TRUE, TRUE, FALSE)
-CInitContNoSeq == CInitBase(2, 3, TRUE, FALSE, TRUE, FALSE, TRUE, FALSE)
+\* The head check would also catch the overwritten continuation, so this
+\* control runs without it to show the continuation's sequence check alone.
+CInitContNoSeq ==
+    /\ NW = 2 /\ N = 3 /\ SEQ_IN_WORD = TRUE /\ TRUST_RESERVED = FALSE
+    /\ CHECK_PREV = TRUE /\ CONT_SEQ = FALSE /\ REPORT_REFUSAL = TRUE
+    /\ PREV_EXACT = FALSE /\ MAXSEQ = 6 /\ SEQ_MOD = 8 /\ HEAD_CHECK = FALSE
 CInitSilentRefuse == CInitBase(2, 3, TRUE, FALSE, TRUE, TRUE, FALSE, FALSE)
 CInitExactPrev == CInitBase(2, 2, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE)
 CInitNarrowSeq == CInitNarrow(TRUE)

@@ -81,17 +81,20 @@ const KERNEL_LOG_RECORD_SLOTS: usize = 4;
 const KERNEL_LOG_LINE_BYTES: usize = 640;
 const KERNEL_LOG_SNAPSHOT_CAPACITY: usize = 65536;
 
-// The state word: seq << 16 | cpu << 8 | span << 4 | state.
+// The state word: seq << 2 | state (GitHub issue #1585, D35, Linux
+// printk_ringbuffer's layout): the only word a compare-swap changes, so the
+// sequence keeps all usize bits but two -- 30 on RV32, 62 on AArch64. The
+// span and the reserving cpu are the slot's owner word beside it
+// (kernel_log_owner): span | cpu << 8.
 const KERNEL_LOG_STATE_FREE: usize = 0;
 const KERNEL_LOG_STATE_RESERVED: usize = 1;
 const KERNEL_LOG_STATE_COMMITTED: usize = 2;
 const KERNEL_LOG_STATE_DISCARDED: usize = 3;
 const KERNEL_LOG_STATE_MASK: usize = 3;
-const KERNEL_LOG_SPAN_SHIFT: usize = 4;
 const KERNEL_LOG_SPAN_MASK: usize = 15;
 const KERNEL_LOG_CPU_SHIFT: usize = 8;
 const KERNEL_LOG_CPU_MASK: usize = 255;
-const KERNEL_LOG_SEQ_SHIFT: usize = 16;
+const KERNEL_LOG_SEQ_SHIFT: usize = 2;
 // The first slot's metadata word: length | cpu << 16 | CONTINUED.
 const KERNEL_LOG_META_LENGTH_MASK: usize = 0xFFFF;
 const KERNEL_LOG_META_CPU_SHIFT: usize = 16;
@@ -103,6 +106,11 @@ const KERNEL_LOG_META_CUT: usize = 0x2000000;
 
 private let mut kernel_log_text: [AtomicWord; KERNEL_LOG_TEXT_WORDS];
 private let mut kernel_log_slots: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
+// Each slot's owner word, span | cpu << 8: written by the token's holder
+// with the text, before the commit's release; read by a reader after its
+// acquire of the state word and before its re-check (LogRing.tla Write and
+// HeadCopy).
+private let mut kernel_log_owner: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
 private let mut kernel_log_ticks: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
 private let mut kernel_log_meta: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
 // The next sequence to reserve. 64 bits on every architecture (GitHub issue
@@ -216,23 +224,25 @@ private fn kernel_log_cas(word: *AtomicWord, expected: usize, desired: usize)
     return atomic_word_compare_swap_acq_rel(word, expected, desired);
 }
 
-private fn kernel_log_word(seq: usize, cpu: usize, span: usize, state: usize)
-        -> usize {
-    return (seq << KERNEL_LOG_SEQ_SHIFT) |
-        ((cpu & KERNEL_LOG_CPU_MASK) << KERNEL_LOG_CPU_SHIFT) |
-        ((span & KERNEL_LOG_SPAN_MASK) << KERNEL_LOG_SPAN_SHIFT) | state;
+private fn kernel_log_word(seq: usize, state: usize) -> usize {
+    return (seq << KERNEL_LOG_SEQ_SHIFT) | state;
+}
+
+private fn kernel_log_owner_word(span: usize, cpu: usize) -> usize {
+    return (span & KERNEL_LOG_SPAN_MASK) |
+        ((cpu & KERNEL_LOG_CPU_MASK) << KERNEL_LOG_CPU_SHIFT);
 }
 
 private fn kernel_log_word_seq(word: usize) -> usize {
     return word >> KERNEL_LOG_SEQ_SHIFT;
 }
 
-private fn kernel_log_word_cpu(word: usize) -> usize {
-    return (word >> KERNEL_LOG_CPU_SHIFT) & KERNEL_LOG_CPU_MASK;
+private fn kernel_log_owner_cpu(owner: usize) -> usize {
+    return (owner >> KERNEL_LOG_CPU_SHIFT) & KERNEL_LOG_CPU_MASK;
 }
 
-private fn kernel_log_word_span(word: usize) -> usize {
-    return (word >> KERNEL_LOG_SPAN_SHIFT) & KERNEL_LOG_SPAN_MASK;
+private fn kernel_log_owner_span(owner: usize) -> usize {
+    return owner & KERNEL_LOG_SPAN_MASK;
 }
 
 private fn kernel_log_word_state(word: usize) -> usize {
@@ -277,12 +287,13 @@ private fn kernel_log_previous_done(current: usize, seq: usize) -> bool {
 
 // The occupant's sequence field is older than `seq`, modulo the field: the
 // field is seq's low (usize bits - KERNEL_LOG_SEQ_SHIFT) bits, so it wraps
-// (every 65536 records on RV32). Older means a nonzero distance below half
+// (every 2^30 records on RV32). Older means a nonzero distance below half
 // the field. The bound: an occupant that half the field or more behind is
 // read as newer and its claim refused (counted as given up), and one exactly
 // a whole field behind reads as the same sequence and is refused too; either
-// needs the slot to go unclaimed for 128 or 256 turns of the ring on RV32
-// (2^39 turns on AArch64), every claim of it refused behind a stalled one.
+// needs the slot to go unclaimed for 2^29 or 2^30 sequences -- 2^30 /
+// KERNEL_LOG_SLOT_COUNT (2^22) turns of the ring on RV32, 2^54 on AArch64 --
+// every claim of it refused behind a stalled one.
 // The reader meets the same occupant: its equality check
 // (kernel_log_seq_is) takes a finished record a whole field older for the
 // one it wants, and the head check (kernel_log_overtaken) does not see it,
@@ -290,14 +301,14 @@ private fn kernel_log_previous_done(current: usize, seq: usize) -> bool {
 // text as `seq`, or skips a Discarded one as reported. LogRing.tla's
 // narrowseq variant shows both at SEQ_MOD / N turns.
 private fn kernel_log_seq_older(current: usize, seq: usize) -> bool {
-    let distance: usize = kernel_log_word(seq, 0, 0, 0) -
-        kernel_log_word(kernel_log_word_seq(current), 0, 0, 0);
+    let distance: usize = kernel_log_word(seq, 0) -
+        kernel_log_word(kernel_log_word_seq(current), 0);
     return distance != 0 && distance <= (~(0 as usize) >> 1);
 }
 
 // The word's sequence field equals `seq`'s low bits.
 private fn kernel_log_seq_is(word: usize, seq: usize) -> bool {
-    return kernel_log_word_seq(word) == kernel_log_word_seq(kernel_log_word(seq, 0, 0, 0));
+    return kernel_log_word_seq(word) == kernel_log_word_seq(kernel_log_word(seq, 0));
 }
 
 // LogRing.tla Claim and Refuse, for slot `index` of the record of `span`
@@ -310,8 +321,6 @@ private fn kernel_log_seq_is(word: usize, seq: usize) -> bool {
 private fn kernel_log_claim(first: usize, index: usize, span: usize, cpu: usize)
         -> (bool, usize, usize) !{unsafe} {
     let seq: usize = first + index;
-    let mut mark: usize = 0;
-    if (index == 0) { mark = span; }
     let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
     let seen_at: usize = log_ring_trace_t0();
     let current: usize = kernel_log_observe(&kernel_log_slots[slot]);
@@ -320,9 +329,13 @@ private fn kernel_log_claim(first: usize, index: usize, span: usize, cpu: usize)
     }
     let t0: usize = log_ring_trace_t0();
     match kernel_log_cas(&kernel_log_slots[slot], current,
-                         kernel_log_word(seq, cpu, mark,
-                                         KERNEL_LOG_STATE_RESERVED)) {
+                         kernel_log_word(seq, KERNEL_LOG_STATE_RESERVED)) {
         CasResult::Swapped => {
+            // The owner word, by the token's holder alone and before the
+            // commit's release (LogRing.tla Write sets it in the model).
+            let mut mark: usize = 0;
+            if (index == 0) { mark = span; }
+            kernel_log_publish(&kernel_log_owner[slot], kernel_log_owner_word(mark, cpu));
             log_ring_trace_writer(t0, LOG_RING_TRACE_CLAIM, first, span, index, current);
             return (true, current, t0);
         }
@@ -333,19 +346,14 @@ private fn kernel_log_claim(first: usize, index: usize, span: usize, cpu: usize)
 // Reserved -> Discarded for the first `claimed` slots of a record this writer
 // holds. Nobody else changes a Reserved slot, so each swap succeeds; one that
 // does not is counted as a lost commit.
-private fn kernel_log_discard_slots(first: usize, cpu: usize, span: usize,
-                                    claimed: usize) !{unsafe} {
+private fn kernel_log_discard_slots(first: usize, claimed: usize) !{unsafe} {
     for index: usize in 0..<KERNEL_LOG_RECORD_SLOTS {
         if (index < claimed) {
             let seq: usize = first + index;
-            let mut mark: usize = 0;
-            if (index == 0) { mark = span; }
             let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
             match kernel_log_cas(&kernel_log_slots[slot],
-                                 kernel_log_word(seq, cpu, mark,
-                                                 KERNEL_LOG_STATE_RESERVED),
-                                 kernel_log_word(seq, cpu, mark,
-                                                 KERNEL_LOG_STATE_DISCARDED)) {
+                                 kernel_log_word(seq, KERNEL_LOG_STATE_RESERVED),
+                                 kernel_log_word(seq, KERNEL_LOG_STATE_DISCARDED)) {
                 CasResult::Swapped => { }
                 CasResult::Observed(_) => {
                     atomic_word_fetch_add(&kernel_log_commit_lost, 1);
@@ -401,7 +409,7 @@ private fn kernel_log_reserve(span: usize) -> KernelLogReserve !{unsafe} {
         }
     }
     if (refused) {
-        kernel_log_discard_slots(first, cpu, span, claimed);
+        kernel_log_discard_slots(first, claimed);
         log_ring_trace_writer(refused_at, LOG_RING_TRACE_REFUSE, first, span, claimed,
                               refused_word);
         kernel_log_note_given_up(first, span);
@@ -508,15 +516,11 @@ private fn kernel_log_commit(token: sink LogReservation[0]) !{unsafe} {
         if (step < token.span) {
             let index: usize = token.span - 1 - step;
             let seq: usize = token.seq + index;
-            let mut mark: usize = 0;
-            if (index == 0) { mark = token.span; }
             let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
             let t0: usize = log_ring_trace_t0();
             match kernel_log_cas(&kernel_log_slots[slot],
-                                 kernel_log_word(seq, token.cpu, mark,
-                                                 KERNEL_LOG_STATE_RESERVED),
-                                 kernel_log_word(seq, token.cpu, mark,
-                                                 KERNEL_LOG_STATE_COMMITTED)) {
+                                 kernel_log_word(seq, KERNEL_LOG_STATE_RESERVED),
+                                 kernel_log_word(seq, KERNEL_LOG_STATE_COMMITTED)) {
                 CasResult::Swapped => {
                     log_ring_trace_writer(t0, LOG_RING_TRACE_COMMIT, token.seq,
                                           token.span, index, 0);
@@ -534,7 +538,7 @@ private fn kernel_log_commit(token: sink LogReservation[0]) !{unsafe} {
 // Give a reservation up: its slots become Discarded and its sequences are
 // counted with the refused ones, so a reader skips them as reported.
 private fn kernel_log_discard(token: sink LogReservation[0]) !{unsafe} {
-    kernel_log_discard_slots(token.seq, token.cpu, token.span, token.span);
+    kernel_log_discard_slots(token.seq, token.span);
     kernel_log_note_given_up(token.seq, token.span);
 }
 
@@ -2012,9 +2016,6 @@ private fn kernel_log_slot_view(seq: usize, word: usize) -> KernelLogSlotView {
         return KernelLogSlotView::Unreported;
     }
     if (state == KERNEL_LOG_STATE_DISCARDED) { return KernelLogSlotView::WriterReported; }
-    if (kernel_log_word_span(word) == 0) {
-        return KernelLogSlotView::Unreported;
-    }
     let mut seen: KernelLogUnvalidated = { seq, word };
     return KernelLogSlotView::Readable(seen);
 }
@@ -2030,12 +2031,11 @@ private fn kernel_log_still(seen: KernelLogUnvalidated, now: usize) -> bool {
     return now == seen.word;
 }
 
-private fn kernel_log_seen_span(seen: KernelLogUnvalidated) -> usize {
-    return kernel_log_word_span(seen.word);
-}
-
-private fn kernel_log_seen_cpu(seen: KernelLogUnvalidated) -> usize {
-    return kernel_log_word_cpu(seen.word);
+// LogRing.tla HeadCopy's first load: the owner word of a slot, after the
+// acquire of its state word.
+private fn kernel_log_owner_load(seq: usize) -> usize !{unsafe} {
+    let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
+    return kernel_log_observe(&kernel_log_owner[slot]);
 }
 
 // What copying one record came to: kept, lost (in flight, overwritten, or a
@@ -2115,8 +2115,10 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
             return KernelLogRecordCopy::Skipped(1);
         }
     };
-    let span: usize = kernel_log_seen_span(seen);
-    if (span > KERNEL_LOG_RECORD_SLOTS || span > end - seq) {
+    // LogRing.tla HeadCopy: the owner word, after the acquire above.
+    let owner: usize = kernel_log_owner_load(seq);
+    let span: usize = kernel_log_owner_span(owner);
+    if (span == 0 || span > KERNEL_LOG_RECORD_SLOTS || span > end - seq) {
         log_ring_trace_reader(reader, head_at, LOG_RING_TRACE_HEAD, seq, head_word,
                               LOG_RING_TRACE_OUT_LOST, end);
         return KernelLogRecordCopy::Lost(1);
@@ -2151,8 +2153,7 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
     for index: usize in 0..<KERNEL_LOG_RECORD_SLOTS {
         if (index < span && intact) {
             let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq + index);
-            let expected: usize = kernel_log_word(seq + index, kernel_log_seen_cpu(seen),
-                                                  0, KERNEL_LOG_STATE_COMMITTED);
+            let expected: usize = kernel_log_word(seq + index, KERNEL_LOG_STATE_COMMITTED);
             // ContCopy's load: the continuation names this record.
             let mut cont_at: usize = 0;
             let mut cont_word: usize = expected;
@@ -2160,7 +2161,9 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
                 cont_at = log_ring_trace_t0();
                 cont_word = kernel_log_observe(&kernel_log_slots[slot]);
             }
-            if (cont_word != expected) {
+            // The continuation mark is its owner word's span 0.
+            if (cont_word != expected ||
+                (index != 0 && kernel_log_owner_span(kernel_log_owner_load(seq + index)) != 0)) {
                 log_ring_trace_reader(reader, cont_at, LOG_RING_TRACE_CCOPY, seq + index, cont_word,
                                       LOG_RING_TRACE_OUT_LOST, end);
                 intact = false;
@@ -2370,23 +2373,29 @@ fn kernel_log_raw_slot_count() -> usize {
 
 // One slot word, classified for sequence `seq`. Pure, so the debugger's
 // test-only command classifies a planted word through the same code.
-fn kernel_log_raw_classify(word: usize, seq: usize, length: usize) -> KernelLogRawSlot {
+fn kernel_log_raw_classify(word: usize, owner: usize, seq: usize, length: usize)
+        -> KernelLogRawSlot {
     let state: usize = kernel_log_word_state(word);
     if (state == KERNEL_LOG_STATE_FREE || kernel_log_seq_is(word, seq) == false) {
         return KernelLogRawSlot::Absent;
     }
     if (state == KERNEL_LOG_STATE_RESERVED) {
-        return KernelLogRawSlot::InFlight(kernel_log_word_cpu(word));
+        return KernelLogRawSlot::InFlight(kernel_log_owner_cpu(owner));
     }
     if (state == KERNEL_LOG_STATE_DISCARDED) { return KernelLogRawSlot::Discarded; }
-    let span: usize = kernel_log_word_span(word);
+    let span: usize = kernel_log_owner_span(owner);
     if (span == 0) { return KernelLogRawSlot::Continuation; }
-    return KernelLogRawSlot::Committed((span, kernel_log_word_cpu(word), length));
+    return KernelLogRawSlot::Committed((span, kernel_log_owner_cpu(owner), length));
 }
 
-// The word a reservation of one slot by `cpu` writes, for that command.
-fn kernel_log_raw_reserved_word(seq: usize, cpu: usize) -> usize {
-    return kernel_log_word(seq, cpu, 1, KERNEL_LOG_STATE_RESERVED);
+// The state and owner words a reservation of one slot by `cpu` writes, for
+// that command.
+fn kernel_log_raw_reserved_word(seq: usize) -> usize {
+    return kernel_log_word(seq, KERNEL_LOG_STATE_RESERVED);
+}
+
+fn kernel_log_raw_owner_word(cpu: usize) -> usize {
+    return kernel_log_owner_word(1, cpu);
 }
 
 fn kernel_log_raw_slot(seq: usize) -> KernelLogRawSlot !{unsafe} {
@@ -2394,6 +2403,7 @@ fn kernel_log_raw_slot(seq: usize) -> KernelLogRawSlot !{unsafe} {
     let length: usize = kernel_log_observe(&kernel_log_meta[slot]) &
         KERNEL_LOG_META_LENGTH_MASK;
     return kernel_log_raw_classify(kernel_log_observe(&kernel_log_slots[slot]),
+                                   kernel_log_observe(&kernel_log_owner[slot]),
                                    seq, length);
 }
 
@@ -2570,7 +2580,7 @@ private fn kernel_log_torn_read_probe(phase: borrow BootPhase[boot]) -> bool !{u
 // The span and metadata of the record that begins at `seq`, for the probe.
 private fn kernel_log_probe_span(seq: usize) -> usize !{unsafe} {
     let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
-    return kernel_log_word_span(kernel_log_observe(&kernel_log_slots[slot]));
+    return kernel_log_owner_span(kernel_log_observe(&kernel_log_owner[slot]));
 }
 
 private fn kernel_log_probe_meta(seq: usize) -> usize !{unsafe} {
