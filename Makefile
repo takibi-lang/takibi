@@ -507,6 +507,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/ext2_file_position.tkb \
 	kernel/kernel/ext2_inode_cache.tkb \
 	kernel/kernel/fd_table.tkb \
+	kernel/kernel/fd_refcount_contention_evidence.tkb \
 	kernel/kernel/irq_counts.tkb \
 	kernel/kernel/nic_irq_affinity.tkb \
 	kernel/kernel/uart_irq_affinity.tkb \

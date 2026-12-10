@@ -100,7 +100,9 @@ The sections below are the 2026-09-29 snapshot.
 `kernel/kernel/*_evidence.tkb` file except
 `kernel/arch/arm64/kernel/exception_evidence.tkb` (which is DDB and the crash
 reporter, and counted as production), plus the `fd_refcount_probe` blocks
-inside `kernel/kernel/fd_table.tkb`. All 383 probe blocks are raw atomics.
+inside `kernel/kernel/fd_table.tkb` (since #1627 their own kernel-test file,
+`kernel/kernel/fd_refcount_contention_evidence.tkb`, which the
+`*_evidence.tkb` rule covers). All 383 probe blocks are raw atomics.
 They are linked into the kernel, so they are part of its trusted base, but
 they are test machinery and do not decide the design.
 

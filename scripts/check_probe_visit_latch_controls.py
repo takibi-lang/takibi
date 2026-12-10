@@ -44,7 +44,9 @@ def main():
         'ASID_CONTENTION_ROUNDS;', ';')}, 1,
         'asid_contention_is_armed: armed for every peer alike')
     cases.note()
-    idle = checker.IDLE
+    # GitHub issue #1627: the fd refcount probe moved to the test root's
+    # kernel_idle_test_probes with the rest.
+    idle = checker.TEST_IDLE
     check({**tree, idle: replace_once(
         tree[idle], 'fd_refcount_contention_is_armed(core_id)',
         'fd_refcount_contention_is_armed(cpu_id())')}, 1, 'pass core_id')

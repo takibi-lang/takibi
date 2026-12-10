@@ -242,16 +242,13 @@ PROBE_ENTRIES = (
 # GitHub issue #756: every probe runs on every online peer and takes the
 # calling core's id.
 PROBE_ARGS = {name: "core_id" for name in PROBE_ENTRIES}
-# GitHub issue #1630: where each entry is called. The boot probes moved to the
-# test root's kernel_idle_test_probes; the production one stayed in the
-# idle loop.
-IDLE_LOOP_PROBES = ("fd_refcount_contention",)
+# GitHub issue #1630: where each entry is called: the test root's
+# kernel_idle_test_probes. #1627 moved the last one, the fd refcount probe,
+# there from the idle loop.
 
 
 def probe_site(name):
     """(file under kernel/, indentation) of the idle-loop call of NAME."""
-    if name in IDLE_LOOP_PROBES:
-        return "arch/arm64/kernel/secondary.tkb", " " * 20
     return "init/contention_probes.tkb", " " * 12
 
 

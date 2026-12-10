@@ -37,7 +37,6 @@ def sources():
     # CNTPCT window outside this list.
     paths.append(Path('kernel/kernel/irq_counts.tkb'))
     paths += [Path('kernel/kernel/occupancy_drain_evidence.tkb'),
-              Path('kernel/kernel/fd_table.tkb'),
               Path('kernel/lib/peer_tick_window.tkb'),
               # GitHub issue #756: the probes' shared per-peer waits.
               Path('kernel/lib/peer_round.tkb'),
@@ -75,8 +74,6 @@ def main(tree=None):
                 errors.append(f'{path}: shared window lost its peer-tick bound')
             continue
         for name in DEFINITION.findall(masked_sources(source)):
-            if path.endswith('/fd_table.tkb') and not name.startswith('fd_refcount_'):
-                continue
             if path.endswith('/log.tkb') and not name.startswith('kernel_log_peer_'):
                 continue
             body = function_body(name, source)

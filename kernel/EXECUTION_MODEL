@@ -38,6 +38,7 @@ exempt kernel/kernel/schedule_contention_evidence.tkb  the two-core probes; ever
 exempt kernel/kernel/occupancy_drain_evidence.tkb  the two-core probes; every shared word is an atomic by design
 exempt kernel/kernel/pool_walk_contention_evidence.tkb  the two-core probes; every shared word is an atomic by design
 exempt kernel/kernel/ext2_mutation_contention_evidence.tkb  the two-core probes; every shared word is an atomic by design
+exempt kernel/kernel/fd_refcount_contention_evidence.tkb  the two-core probe; its lookup key is SetOnce and every shared word is an atomic by design (#1627)
 exempt kernel/kernel/log_storm_evidence.tkb  the all-core log ring probe (#613); every shared word is an atomic and log_storm_last_round is indexed by the writing core
 exempt kernel/lib/diagnostic_ring.tkb  per-CPU rings published through GitHub issue #299's protocol; the commit word is an atomic and the reader re-checks it
 exempt kernel/printk/log_ring_trace.tkb  the log-ring trace window (#656): each CPU writes only its own buffer, indexed by cpu_id(); the window flag is an atomic; the reader fields are written by core 0 around its own read
@@ -112,7 +113,7 @@ exempt kernel/fs/ext2/mutation_lock.tkb  GitHub issue #533: the file's only muta
 exempt kernel/arch/arm64/kernel/platform_uart_common.tkb  the UART RX registration is a LockedCell; boot discard writes borrow BootPhase before secondary startup, and later exchanges and snapshots hold its IRQ-safe guard, released before invoking the copied callback
 exempt kernel/kernel/ext2_file_position.tkb  allocation and operation counts use the position pool guard; shared offset and admission state use the per-position lock
 exempt kernel/kernel/ext2_inode_cache.tkb  the inode lifetime pool is accessed through its typed pool guard; a fresh slot has exclusive ownership
-exempt kernel/kernel/fd_table.tkb  pools are guard-required by typing, refcounts and the slot total share the refcount Mutex, descriptor chains are owned by their process lifecycle, and the probe lookup key is SetOnce and its coordination words are atomic
+exempt kernel/kernel/fd_table.tkb  pools are guard-required by typing, refcounts and the slot total share the refcount Mutex, and descriptor chains are owned by their process lifecycle
 exempt kernel/lib/occupancy.tkb  the world-stop controller's words are atomics, its generation is written only by the holder of the atomic claim, and KERNEL_ACTIVE_CORES is only its storage bound
 exempt kernel/mm/address_space.tkb  the backing pool is guard-required by typing, its ready flag settles on core 0 before PSCI starts core 1, fallback storage is per-core, and root 0's backing is immutable after MMU-off boot
 exempt kernel/net/socket_capability.tkb  every public operation takes network_capability_store.mutex

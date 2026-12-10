@@ -54,7 +54,7 @@ kernel/drivers/net/virtio_net.tkb	1	0	0	present when the trusted-module list was
 kernel/init/boot_prologue.tkb	0	4	0	present when the trusted-module list was added (#1622)
 kernel/kernel/asid_contention_evidence.tkb	0	5	0	present when the trusted-module list was added (#1622)
 kernel/kernel/ext2_mutation_contention_evidence.tkb	0	6	0	present when the trusted-module list was added (#1622)
-kernel/kernel/fd_table.tkb	0	15	0	present when the trusted-module list was added (#1622)
+kernel/kernel/fd_refcount_contention_evidence.tkb	0	15	0	the fd refcount probe's stage-name string casts, moved with it out of fd_table.tkb (#1627); a kernel-test file
 kernel/kernel/freelist_contention_evidence.tkb	0	9	0	present when the trusted-module list was added (#1622)
 kernel/kernel/init_once_contention_evidence.tkb	0	4	0	present when the trusted-module list was added (#1622)
 kernel/kernel/occupancy_drain_evidence.tkb	0	7	0	present when the trusted-module list was added (#1622)

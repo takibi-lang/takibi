@@ -21,7 +21,7 @@ def main():
                 if line.startswith('root-held-fixture-scheduled_process_probe_root_slot\t'))
     release = next(line for line in caller_text.splitlines(True)
                    if line.startswith('root-held-fixture-scheduled_process_probe_slot_release\t'))
-    fd_probe = 'kernel/kernel/fd_table.tkb:fd_refcount_contention_probe'
+    fd_probe = 'kernel/kernel/fd_refcount_contention_evidence.tkb:fd_refcount_contention_probe'
     caller_mutations = []
     for suffix in ('acquire', 'release', 'slot'):
         prefix = f'root-held-fixture-scheduled_process_probe_root_{suffix}\t'

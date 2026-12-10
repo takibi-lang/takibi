@@ -210,15 +210,6 @@ fn kernel_idle_loop(clean: sink IdleStackClean[0]) !{unsafe} {
             // kernel_idle_test_probes (kernel/init/contention_probes.tkb)
             // polls each one; a production root's does nothing.
             kernel_idle_test_probes(core_id);
-            // GitHub issue #756: every contention probe rendezvouses with
-            // every online peer, the two-core case being the degenerate one.
-            // core-role: core 0 is every probe's primary and runs it from the
-            // boot sequence, never from this loop.
-            if (core_id != 0) {
-                if (fd_refcount_contention_is_armed(core_id)) {
-                    fd_refcount_contention_secondary_run(core_id);
-                }
-            }
             // The peer log probe (GitHub issue #465), the gated producer of
             // retained peer text, here because the effect checker refuses to
             // let an interrupt handler log. Every peer runs it and the peer
