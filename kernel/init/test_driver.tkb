@@ -12,6 +12,7 @@ use "kernel/drivers/serial/terminal_io.tkb";
 use "kernel/kernel/uart_irq_affinity.tkb";
 use "kernel/kernel/syscall.tkb";
 use "kernel/kernel/syscall_test_lifecycle.tkb";
+use "kernel/kernel/workload_evidence.tkb";
 use "kernel/fs/elf64.tkb";
 use "kernel/mm/address_space.tkb";
 use "kernel/mm/process_image.tkb";

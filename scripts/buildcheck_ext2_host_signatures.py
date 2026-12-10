@@ -9,7 +9,7 @@ from pass_line import report_pass
 HOST = "linux_user/ext2_host/host_support.tkb"
 RAM_DISK = "linux_user/ext2_host/ram_disk.tkb"
 VIRTIO = "kernel/drivers/block/virtio_blk.tkb"
-WORKLOAD = "kernel/kernel/workload_evidence.tkb"
+WORKLOAD = "kernel/kernel/workload_profile.tkb"
 QEMU_DISK = "kernel/platform/qemu/usb_disk_absent.tkb"
 RPI5_DISK = "kernel/platform/rpi5/usb_xhci.tkb"
 # Explicit provider paths keep a same-named utility from satisfying the check.

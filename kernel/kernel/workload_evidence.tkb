@@ -1,3 +1,10 @@
+// GitHub issue #1641: this is a kernel-test file (scripts/trust_class.tsv).
+// Only a test root links it (kernel/init/test_driver.tkb `use`s it). The
+// production paths that report to it -- the scheduler, the timer tick, the
+// workload-progress syscall, exec -- call root-supplied hooks; a production
+// root defines its own in kernel/init/production_workload.tkb. The per-core
+// profile counters those paths own are kernel/kernel/workload_profile.tkb's.
+//
 // The CPU-bound pair /etc/inittab starts, and the fairness question asked
 // about it.
 //
@@ -60,6 +67,7 @@ use "kernel/kernel/profile_samples.tkb";
 use "kernel/kernel/profile_session.tkb";
 use "kernel/arch/@/kernel/pmu_extern.tkb";
 use "kernel/kernel/profile_timeline.tkb";
+use "kernel/kernel/workload_profile.tkb";
 use "kernel/kernel/syscall_unimplemented.tkb";
 
 // The two inittab entries, told apart by the tag they pass rather than by
@@ -106,13 +114,6 @@ must_use variant WorkloadBusyProgressResult {
     // Answer with the value once the caller has pinned the process to
     // this CPU (GitHub issue #686).
     PinThen(usize);
-}
-
-must_use variant WorkloadPeerNetWakeResult {
-    Cpu(usize);
-    Block;
-    Resumed;
-    Refused;
 }
 
 // Observing the result on B's CPU is distinct from emitting it on the
@@ -420,7 +421,7 @@ private fn workload_busy_wait_end(worker: {0..<2 as usize}) {
 // `previous` is what this CPU ran until this pick.
 private fn workload_busy_wait_note_selected(core: usize, previous: usize,
                                             pid: usize) {
-    if (stop_cell_get(&workload_profile_active) == false) { return; }
+    if (workload_profile_is_active() == false) { return; }
     for worker: usize in 0..<2 {
         let worker_pid: usize = workload_busy_worker_pid(worker);
         if (worker_pid != 0) {
@@ -443,7 +444,7 @@ private fn workload_busy_wait_note_selected(core: usize, previous: usize,
 // holds no lock and so takes the run lock here -- only while the window is
 // open, which is the only time there is anything to count.
 fn workload_busy_note_tick() {
-    if (stop_cell_get(&workload_profile_active) == false) { return; }
+    if (workload_profile_is_active() == false) { return; }
     let guard = process_run_lock();
     workload_busy_note_tick_locked(guard);
     process_run_unlock(guard);
@@ -451,7 +452,7 @@ fn workload_busy_note_tick() {
 
 // Every timer tick, through workload_busy_note_tick.
 fn workload_busy_note_tick_locked(guard: borrow ProcessRunGuard[lock]) {
-    if (stop_cell_get(&workload_profile_active) == false) { return; }
+    if (workload_profile_is_active() == false) { return; }
     let core: usize = cpu_id();
     for worker: usize in 0..<2 {
         if ((atomic_word_load(&workload_busy_waits[worker].waiting) != 0) &&
@@ -622,341 +623,11 @@ const PEER_MUTATION_WRITE: usize = 8;
 // GitHub issue #611: /bin/peer-fork -- the CPU each fork by one process ran
 // on, and whether one on core 0 was reported first.
 
-enum WorkloadCpuMode: u8 { Idle; El0; El1; Irq; }
-
-// Word cells retain the IRQ-masked updates and stopped interval protocol.
-struct WorkloadProfileCore {
-    mode: Atomic(WorkloadCpuMode);
-    irq_resume_mode: Atomic(WorkloadCpuMode);
-    last_tick: AtomicWord;
-    el0_ticks: AtomicWord;
-    el1_ticks: AtomicWord;
-    irq_ticks: AtomicWord;
-    idle_ticks: AtomicWord;
-    context_switches: AtomicWord;
-    blocks: AtomicWord;
-    wakeups: AtomicWord;
-    syscalls: AtomicWord;
-    syscall_retrying: AtomicWord;
-    block_read_bytes: AtomicWord;
-    block_write_bytes: AtomicWord;
-    network_rx_bytes: AtomicWord;
-    network_tx_bytes: AtomicWord;
-    selected_pid: AtomicWord;
-    has_selected_pid: AtomicWord;
-}
-
-private let mut workload_profile_cores: [WorkloadProfileCore; KERNEL_MAX_CORES];
-// GitHub issue #1159: written only by workload_profile_start/_finish under
-// the interval's MachineStopped (StopCell), read freely by the hooks.
-private let mut workload_profile_active: StopCell(bool);
-
-private fn workload_profile_core_reset(cpu: {0..<KERNEL_MAX_CORES as usize}) {
-    let mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[cpu].mode;
-    let irq_resume_mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[cpu].irq_resume_mode;
-    atomic_enum_store(mode_cell, WorkloadCpuMode::Idle);
-    atomic_enum_store(irq_resume_mode_cell, WorkloadCpuMode::Idle);
-    atomic_word_store(&workload_profile_cores[cpu].last_tick, 0);
-    atomic_word_store(&workload_profile_cores[cpu].el0_ticks, 0);
-    atomic_word_store(&workload_profile_cores[cpu].el1_ticks, 0);
-    atomic_word_store(&workload_profile_cores[cpu].irq_ticks, 0);
-    atomic_word_store(&workload_profile_cores[cpu].idle_ticks, 0);
-    atomic_word_store(&workload_profile_cores[cpu].context_switches, 0);
-    atomic_word_store(&workload_profile_cores[cpu].blocks, 0);
-    atomic_word_store(&workload_profile_cores[cpu].wakeups, 0);
-    atomic_word_store(&workload_profile_cores[cpu].syscalls, 0);
-    atomic_word_store(&workload_profile_cores[cpu].syscall_retrying, 0);
-    atomic_word_store(&workload_profile_cores[cpu].block_read_bytes, 0);
-    atomic_word_store(&workload_profile_cores[cpu].block_write_bytes, 0);
-    atomic_word_store(&workload_profile_cores[cpu].network_rx_bytes, 0);
-    atomic_word_store(&workload_profile_cores[cpu].network_tx_bytes, 0);
-    atomic_word_store(&workload_profile_cores[cpu].selected_pid, 0);
-    atomic_word_store(&workload_profile_cores[cpu].has_selected_pid, 0);
-}
-
-private fn workload_profile_charge(cpu: {0..<KERNEL_MAX_CORES as usize},
-                                   now: usize) {
-    if (atomic_word_load(&workload_profile_cores[cpu].last_tick) == 0) {
-        atomic_word_store(&workload_profile_cores[cpu].last_tick, now);
-        return;
-    }
-    let spent: usize = now - atomic_word_load(&workload_profile_cores[cpu].last_tick);
-    let mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[cpu].mode;
-    match atomic_enum_load(mode_cell) {
-        WorkloadCpuMode::Idle => {
-            atomic_word_store(&workload_profile_cores[cpu].idle_ticks,
-                atomic_word_load(&workload_profile_cores[cpu].idle_ticks) + spent);
-        }
-        WorkloadCpuMode::El0 => {
-            atomic_word_store(&workload_profile_cores[cpu].el0_ticks,
-                atomic_word_load(&workload_profile_cores[cpu].el0_ticks) + spent);
-        }
-        WorkloadCpuMode::El1 => {
-            atomic_word_store(&workload_profile_cores[cpu].el1_ticks,
-                atomic_word_load(&workload_profile_cores[cpu].el1_ticks) + spent);
-        }
-        WorkloadCpuMode::Irq => {
-            atomic_word_store(&workload_profile_cores[cpu].irq_ticks,
-                atomic_word_load(&workload_profile_cores[cpu].irq_ticks) + spent);
-        }
-    }
-    atomic_word_store(&workload_profile_cores[cpu].last_tick, now);
-}
-
-private fn workload_profile_transition_masked(next: WorkloadCpuMode) {
-    // Syscall handling runs with IRQs enabled. Without one critical section,
-    // a timer IRQ can charge from the same last_tick before this transition
-    // stores its new boundary, making the classified total exceed wall time.
-    let before_irq_masked: usize = irq_save();
-    if (stop_cell_get(&workload_profile_active) == false) {
-        mutex_irq_restore(before_irq_masked);
-        return;
-    }
-    let cpu: usize = cpu_id();
-    if (cpu >= kernel_online_core_count() || cpu >= KERNEL_MAX_CORES) {
-        mutex_irq_restore(before_irq_masked);
-        return;
-    }
-    let bounded_cpu: {0..<KERNEL_MAX_CORES as usize} = cpu;
-    workload_profile_charge(bounded_cpu, read_cntpct() as usize);
-    let mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[bounded_cpu].mode;
-    atomic_enum_store(mode_cell, next);
-    mutex_irq_restore(before_irq_masked);
-}
-
-private fn workload_profile_transition(next: WorkloadCpuMode) {
-    if (stop_cell_get(&workload_profile_active) == false) { return; }
-    // EL1 syscall handling deliberately unmasks IRQs before entering Takibi
-    // code (user_entry.S), so these transitions are not inherently atomic.
-    // Save and restore DAIF.I rather than unconditionally enabling it: the
-    // same helpers are also valid at callers that arrived already masked.
-    let irq_was_masked: usize = irq_save();
-    workload_profile_transition_masked(next);
-    mutex_irq_restore(irq_was_masked);
-}
-
-fn workload_profile_el1_enter() { workload_profile_transition(WorkloadCpuMode::El1); }
-fn workload_profile_el0_enter() { workload_profile_transition(WorkloadCpuMode::El0); }
-fn workload_profile_idle_enter() { workload_profile_transition(WorkloadCpuMode::Idle); }
-
-fn workload_profile_interrupt_wait() !{may_block} {
-    preempt_assert_blockable();
-    workload_profile_idle_enter();
-    interrupt_wait();
-    workload_profile_el1_enter();
-}
-
-fn workload_profile_irq_enter() {
-    if (stop_cell_get(&workload_profile_active) == false) { return; }
-    let cpu: usize = cpu_id();
-    if (cpu >= kernel_online_core_count() || cpu >= KERNEL_MAX_CORES) { return; }
-    let bounded_cpu: {0..<KERNEL_MAX_CORES as usize} = cpu;
-    profile_timeline_irq_enter(
-        workload_profile_selected_pid(bounded_cpu));
-    let irq_resume_mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[bounded_cpu].irq_resume_mode;
-    let mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[bounded_cpu].mode;
-    atomic_enum_store(irq_resume_mode_cell,
-        atomic_enum_load(mode_cell));
-    workload_profile_transition_masked(WorkloadCpuMode::Irq);
-}
-
-fn workload_profile_irq_exit() {
-    if (stop_cell_get(&workload_profile_active) == false) { return; }
-    let cpu: usize = cpu_id();
-    if (cpu >= kernel_online_core_count() || cpu >= KERNEL_MAX_CORES) { return; }
-    let bounded_cpu: {0..<KERNEL_MAX_CORES as usize} = cpu;
-    profile_timeline_irq_exit(
-        workload_profile_selected_pid(bounded_cpu));
-    let irq_resume_mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[bounded_cpu].irq_resume_mode;
-    workload_profile_transition_masked(
-        atomic_enum_load(irq_resume_mode_cell));
-}
-
-private fn workload_profile_current_cpu() -> usize {
-    // Callers hold their local IRQ mask from this activation check through
-    // the last counter write. A future world-stop close can therefore wait
-    // for a complete update, rather than resume a half-finished one later.
-    if (stop_cell_get(&workload_profile_active) == false) { return KERNEL_MAX_CORES; }
-    let cpu: usize = cpu_id();
-    if (cpu >= kernel_online_core_count() || cpu >= KERNEL_MAX_CORES) {
-        return KERNEL_MAX_CORES;
-    }
-    return cpu;
-}
-
-private fn workload_profile_selected_pid(
-        cpu: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    if ((atomic_word_load(&workload_profile_cores[cpu].has_selected_pid) != 0)) {
-        return atomic_word_load(&workload_profile_cores[cpu].selected_pid);
-    }
-    return 0;
-}
-
-// A process can become the first occupant of an idle peer without a scheduler
-// switch being recorded after the busy-pair PIDs are known. Its first progress
-// syscall is the direct witness for that CPU; retain it so a later world-stop
-// profile boundary does not attribute the whole interval to nobody.
-private fn workload_profile_capture_current_pid(pid: usize) {
-    if (stop_cell_get(&workload_profile_active)) { return; }
-    let raw_cpu: usize = cpu_id();
-    if (raw_cpu >= KERNEL_MAX_CORES) { return; }
-    let cpu: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
-    atomic_word_store(&workload_profile_cores[cpu].selected_pid, pid);
-    atomic_word_store(&workload_profile_cores[cpu].has_selected_pid, 1);
-}
-
-fn workload_profile_note_syscall(number: usize) {
-    let irq_was_masked: usize = irq_save();
-    workload_profile_el1_enter();
-    let cpu: usize = workload_profile_current_cpu();
-    if (cpu < KERNEL_MAX_CORES) {
-        profile_timeline_syscall_enter(
-            workload_profile_selected_pid(cpu), number);
-        if ((atomic_word_load(&workload_profile_cores[cpu].syscall_retrying) != 0) == false) {
-            atomic_word_store(&workload_profile_cores[cpu].syscalls,
-                atomic_word_load(&workload_profile_cores[cpu].syscalls) + 1);
-        }
-    }
-    mutex_irq_restore(irq_was_masked);
-}
-
-fn workload_profile_syscall_wait(number: usize) {
-    let irq_was_masked: usize = irq_save();
-    let cpu: usize = workload_profile_current_cpu();
-    if (cpu < KERNEL_MAX_CORES) {
-        profile_timeline_syscall_wait(
-            workload_profile_selected_pid(cpu), number);
-        atomic_word_store(&workload_profile_cores[cpu].syscall_retrying, 1);
-    }
-    workload_profile_idle_enter();
-    mutex_irq_restore(irq_was_masked);
-}
-
-// A committed departure abandons this CPU's retry accounting. The next
-// admission on its destination is a new diagnostic attempt.
-fn workload_profile_syscall_depart() {
-    let irq_was_masked: usize = irq_save();
-    let cpu: usize = workload_profile_current_cpu();
-    if (cpu < KERNEL_MAX_CORES) {
-        atomic_word_store(&workload_profile_cores[cpu].syscall_retrying, 0);
-    }
-    mutex_irq_restore(irq_was_masked);
-}
-
-fn workload_profile_syscall_complete(number: usize) {
-    let irq_was_masked: usize = irq_save();
-    let cpu: usize = workload_profile_current_cpu();
-    if (cpu < KERNEL_MAX_CORES) {
-        profile_timeline_syscall_exit(
-            workload_profile_selected_pid(cpu), number);
-        atomic_word_store(&workload_profile_cores[cpu].syscall_retrying, 0);
-    }
-    mutex_irq_restore(irq_was_masked);
-}
-
-fn workload_profile_note_block(pid: usize) {
-    let irq_was_masked: usize = irq_save();
-    let cpu: usize = workload_profile_current_cpu();
-    if (cpu < KERNEL_MAX_CORES) {
-        profile_timeline_block(pid);
-        atomic_word_store(&workload_profile_cores[cpu].blocks,
-            atomic_word_load(&workload_profile_cores[cpu].blocks) + 1);
-    }
-    mutex_irq_restore(irq_was_masked);
-}
-
-fn workload_profile_note_wakeup(pid: usize) {
-    let irq_was_masked: usize = irq_save();
-    let cpu: usize = workload_profile_current_cpu();
-    if (cpu < KERNEL_MAX_CORES) {
-        profile_timeline_wakeup(pid);
-        atomic_word_store(&workload_profile_cores[cpu].wakeups,
-            atomic_word_load(&workload_profile_cores[cpu].wakeups) + 1);
-    }
-    mutex_irq_restore(irq_was_masked);
-}
-
-fn workload_profile_note_block_read(bytes: usize) {
-    let irq_was_masked: usize = irq_save();
-    let cpu: usize = workload_profile_current_cpu();
-    if (cpu < KERNEL_MAX_CORES) {
-        atomic_word_store(&workload_profile_cores[cpu].block_read_bytes,
-            atomic_word_load(&workload_profile_cores[cpu].block_read_bytes) + bytes);
-    }
-    mutex_irq_restore(irq_was_masked);
-}
-
-fn workload_profile_note_block_write(bytes: usize) {
-    let irq_was_masked: usize = irq_save();
-    let cpu: usize = workload_profile_current_cpu();
-    if (cpu < KERNEL_MAX_CORES) {
-        atomic_word_store(&workload_profile_cores[cpu].block_write_bytes,
-            atomic_word_load(&workload_profile_cores[cpu].block_write_bytes) + bytes);
-    }
-    mutex_irq_restore(irq_was_masked);
-}
-
-fn workload_profile_note_network_rx(bytes: usize) {
-    let irq_was_masked: usize = irq_save();
-    let cpu: usize = workload_profile_current_cpu();
-    if (cpu < KERNEL_MAX_CORES) {
-        atomic_word_store(&workload_profile_cores[cpu].network_rx_bytes,
-            atomic_word_load(&workload_profile_cores[cpu].network_rx_bytes) + bytes);
-    }
-    mutex_irq_restore(irq_was_masked);
-}
-
-fn workload_profile_note_network_tx(bytes: usize) {
-    let irq_was_masked: usize = irq_save();
-    let cpu: usize = workload_profile_current_cpu();
-    if (cpu < KERNEL_MAX_CORES) {
-        atomic_word_store(&workload_profile_cores[cpu].network_tx_bytes,
-            atomic_word_load(&workload_profile_cores[cpu].network_tx_bytes) + bytes);
-    }
-    mutex_irq_restore(irq_was_masked);
-}
-
 private fn workload_profile_start(
         stopped: borrow MachineStopped[&kernel_world_stop],
         guard: borrow ProcessRunGuard[lock], now: usize, pid: usize) {
     let online: usize = kernel_online_core_count();
-    let mut selected_at_start: [usize; KERNEL_MAX_CORES];
-    for cpu: usize in 0..<KERNEL_MAX_CORES {
-        selected_at_start[cpu] = workload_profile_selected_pid(cpu);
-    }
-    for cpu: usize in 0..<KERNEL_MAX_CORES {
-        workload_profile_core_reset(cpu);
-    }
-    // A core with no transition during the interval is idle for the whole
-    // interval, not absent from the partition. This also gives every active
-    // core the same wall-time boundary for the future multicore re-audit.
-    for cpu: usize in 0..<KERNEL_MAX_CORES {
-        if (cpu < online) {
-            atomic_word_store(&workload_profile_cores[cpu].last_tick, now);
-        }
-    }
-    for cpu: usize in 0..<KERNEL_MAX_CORES {
-        if (cpu < online) {
-            let selected: usize = selected_at_start[cpu];
-            atomic_word_store(&workload_profile_cores[cpu].selected_pid, selected);
-            atomic_word_store(&workload_profile_cores[cpu].has_selected_pid, (selected != 0) as usize);
-        }
-    }
-    // The core opening the interval is known even when it has not crossed a
-    // scheduler selection since the busy pair registered. Restore the other
-    // cores first, then make this current witness authoritative; doing this
-    // before the restore loop let a saved zero overwrite `pid`, and the
-    // process-attributed CPU-time report intermittently assigned this core's
-    // entire nonzero profile to nobody.
-    let current_cpu: usize = cpu_id();
-    if (current_cpu < online && current_cpu < KERNEL_MAX_CORES) {
-        let mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[current_cpu].mode;
-        atomic_enum_store(mode_cell, WorkloadCpuMode::El1);
-        atomic_word_store(&workload_profile_cores[current_cpu].last_tick, now);
-        atomic_word_store(&workload_profile_cores[current_cpu].selected_pid, pid);
-        atomic_word_store(&workload_profile_cores[current_cpu].has_selected_pid, 1);
-    }
-    stop_cell_set(&workload_profile_active, stopped, true);
+    workload_profile_interval_open(stopped, guard, now, pid);
     profile_timeline_start(
         stopped, atomic_word_load(&workload_busy_pair.a_pid), atomic_word_load(&workload_busy_pair.b_pid));
     // GitHub issue #572: the per-worker totals belong to THIS window, and
@@ -984,13 +655,7 @@ private fn workload_profile_finish(
         stopped: borrow MachineStopped[&kernel_world_stop],
         guard: borrow ProcessRunGuard[lock], now: usize) {
     let online: usize = kernel_online_core_count();
-    for cpu: usize in 0..<KERNEL_MAX_CORES {
-        if (cpu < online) {
-            workload_profile_charge(cpu, now);
-            profile_timeline_interval_finish_cpu(
-                stopped, cpu, workload_profile_selected_pid(cpu), now);
-        }
-    }
+    workload_profile_interval_charge(stopped, guard, now);
     // GitHub issue #572: close each core's in-flight interval against the
     // pid that core was actually running, which is the step the selection-
     // driven charge cannot make on its own -- a core that never switches
@@ -1029,23 +694,8 @@ private fn workload_profile_finish(
     workload_busy_wait_end(0);
     workload_busy_wait_end(1);
     profile_timeline_finish(stopped);
-    stop_cell_set(&workload_profile_active, stopped, false);
+    workload_profile_interval_close(stopped);
     profile_sample_finish(stopped);
-}
-
-private fn workload_profile_note_selected(pid: usize) {
-    // Reached only through workload_busy_note_selected_locked, under the
-    // IRQ-masking ProcessRunGuard. Keep that mask across the update.
-    let cpu: usize = workload_profile_current_cpu();
-    if (cpu < KERNEL_MAX_CORES) {
-        if ((atomic_word_load(&workload_profile_cores[cpu].has_selected_pid) != 0) &&
-            atomic_word_load(&workload_profile_cores[cpu].selected_pid) != pid) {
-            atomic_word_store(&workload_profile_cores[cpu].context_switches,
-                atomic_word_load(&workload_profile_cores[cpu].context_switches) + 1);
-        }
-        atomic_word_store(&workload_profile_cores[cpu].selected_pid, pid);
-        atomic_word_store(&workload_profile_cores[cpu].has_selected_pid, 1);
-    }
 }
 
 // Every time the scheduler picks one of the pair, counted where the pick

@@ -31,7 +31,7 @@ production	kernel/kernel/process_test_evidence.tkb	counters process.tkb owns and
 production	kernel/kernel/syscall_test_evidence.tkb	counters syscall.tkb owns and bumps on its real paths; the evidence predicates and the test root only read them (#294, #1629)
 test	kernel/kernel/syscall_test_lifecycle.tkb	test-driver-orchestrated syscall fields (#307)
 production	kernel/kernel/test_driver_phase.tkb	the boot thread phase before the handoff, which the production boot mints too (kernel/init/production.tkb); boot fixtures borrow it (#1462, #1629)
-production	kernel/kernel/workload_evidence.tkb	mixed: workload evidence counters that 14 production files (drivers, IRQ, timer, scheduler) update on their real paths; production until the counter-hook inversion follow-up
+test	kernel/kernel/workload_evidence.tkb	the busy pair and the peer workloads /etc/inittab's fixtures report to; the per-core profile counters production paths own are kernel/kernel/workload_profile.tkb (#1641)
 test	kernel/lib/signal_probe_gate.tkb	pure transitions of the boot signal probe
 test	kernel/arch/arm64/kernel/fpsimd_probe_extern.tkb	extern of the FP/SIMD-across-interrupt fixture (#223)
 production	kernel/arch/arm64/kernel/exception_evidence.tkb	DDB and the crash reporter (docs/UNSAFE_INVENTORY.md): runs on every production fault
@@ -39,7 +39,10 @@ hook	kernel/arch/arm64/kernel/secondary.tkb	kernel/init/contention_probes.tkb	th
 hook	kernel/kernel/process.tkb	kernel/init/test_driver.tkb	the boot fixture latches the reap of init's first child (kernel_init_boot_fixture_reaped)
 hook	kernel/kernel/syscall.tkb	kernel/init/test_driver.tkb	the boot fixture reports at PID 1's next syscall (kernel_init_boot_fixture_reaped, _poll)
 hook	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel/kernel/console_contention_evidence.tkb	DDB calls the root-supplied kernel_ddb_console_probe_report and _note_entry (#1629); a production root defines its own
-hook	kernel/kernel/workload_evidence.tkb	kernel/kernel/console_contention_evidence.tkb	the peer console workload calls the root-supplied kernel_workload_console_ddb_hold (#1629); a production root defines its own
 hook	kernel/kernel/syscall.tkb	kernel/kernel/log_storm_evidence.tkb	the protocol-trace syscall calls the root-supplied kernel_syscall_log_storm_trace_probe (#1629); a production root defines its own
 hook	kernel/kernel/syscall.tkb	kernel/kernel/syscall_test_lifecycle.tkb	syscall paths call the root-supplied persistent-shell lifecycle and listener label (#1629); a production root defines its own
 hook	kernel/init/exec.tkb	kernel/kernel/syscall_test_lifecycle.tkb	exec paths call the root-supplied persistent-shell lifecycle (#1629); a production root defines its own
+hook	kernel/kernel/process.tkb	kernel/kernel/workload_evidence.tkb	the scheduler, exit, clone, exec and wake paths call the root-supplied workload notes (workload_busy_note_selected, _starve_skips, workload_settings_wake_note_*) (#1641); a production root defines its own
+hook	kernel/kernel/syscall.tkb	kernel/kernel/workload_evidence.tkb	the workload-progress syscall and the socket, mutation and wait paths call the root-supplied workload probes and notes (#1641); a production root defines its own
+hook	kernel/arch/arm64/kernel/timer.tkb	kernel/kernel/workload_evidence.tkb	the timer tick calls the root-supplied workload_busy_note_tick (#1641); a production root defines its own
+hook	kernel/init/exec.tkb	kernel/kernel/workload_evidence.tkb	the daemon handoff calls the root-supplied workload_peer_daemon_handoff (#1641); a production root defines its own

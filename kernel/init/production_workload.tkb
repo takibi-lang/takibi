@@ -1,0 +1,145 @@
+// The production root's definitions of the workload probe hooks (GitHub
+// issue #1641). A test root links kernel/kernel/workload_evidence.tkb, the
+// busy pair and the peer workloads /etc/inittab's fixtures report to, and
+// the scheduler, the timer tick, exec and the workload-progress syscall call
+// its functions by name. A production image runs no such fixture, so each
+// hook here is what those paths do with nothing to report to: notes do
+// nothing, the scheduler skips no pick, and every workload-progress answer
+// refuses with EINVAL, as an unknown tag would.
+//
+// Current limitations (2026-12-10):
+// - The signatures are kept equal to workload_evidence.tkb's by the
+//   compiler only through the root that links each: both roots build on
+//   every land (kernelbuild), so a drifted signature fails there.
+
+fn workload_busy_starve_skips(pid: usize) -> bool {
+    return false;
+}
+
+fn workload_busy_note_tick() {
+}
+
+fn workload_busy_note_selected_locked(
+        guard: borrow ProcessRunGuard[lock], pid: usize) {
+}
+
+fn workload_busy_note_selected(pid: usize) {
+}
+
+fn workload_busy_peer_exit_stack_released(pid: usize, cpu: usize) {
+}
+
+fn workload_busy_peer_exit_reaped(pid: usize, parent_pid: usize,
+                                  stack_unowned: bool) {
+}
+
+fn workload_peer_read_reaped(pid: usize) {
+}
+
+fn workload_settings_wake_note_commit(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        command: usize, pending: bool) {
+}
+
+fn workload_settings_wake_note_ready(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], pid: usize) {
+}
+
+fn workload_settings_wake_note_running(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], pid: usize) {
+}
+
+fn workload_settings_wake_note_reblock(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], pid: usize) {
+}
+
+fn workload_settings_wake_ioctl_served(
+        guard: borrow ProcessRunGuard[process_run],
+        command: usize) {
+}
+
+fn workload_peer_socket_served(is_write: bool) {
+}
+
+fn workload_peer_socket_teardown(is_shutdown: bool) {
+}
+
+fn workload_peer_daemon_handoff() {
+}
+
+fn workload_ordinary_placement_note_syscall(number: usize) {
+}
+
+fn workload_peer_mutation_note(kind: usize) {
+}
+
+fn workload_peer_wait_note(blocked: bool) {
+}
+
+fn workload_exec_commit_note() {
+}
+
+fn workload_clone_note(parent: usize) {
+}
+
+// The workload-progress syscall's answers.
+fn workload_peer_read_progress(bytes: usize, checksum: usize) -> usize {
+    return LINUX_EINVAL;
+}
+
+fn workload_peer_core_read_ready() -> usize {
+    return LINUX_EINVAL;
+}
+
+fn workload_peer_read_peer_ready() -> usize {
+    return LINUX_EINVAL;
+}
+
+fn workload_peer_net_wake_progress(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], step: usize)
+        -> WorkloadPeerNetWakeResult !{unsafe} {
+    return WorkloadPeerNetWakeResult::Refused;
+}
+
+fn workload_peer_console_progress(first: usize, total: usize) -> usize {
+    return LINUX_EINVAL;
+}
+
+fn workload_peer_tty_progress(count: usize, checksum: usize) -> usize {
+    return LINUX_EINVAL;
+}
+
+fn workload_settings_wake_progress(operation: usize, count: usize,
+                                   checksum: usize) -> usize !{unsafe} {
+    return LINUX_EINVAL;
+}
+
+fn workload_peer_wait_report() -> usize {
+    return LINUX_EINVAL;
+}
+
+fn workload_peer_exec_report() -> usize {
+    return LINUX_EINVAL;
+}
+
+fn workload_peer_fork_report() -> usize {
+    return LINUX_EINVAL;
+}
+
+fn workload_peer_mutation_report() -> usize {
+    return LINUX_EINVAL;
+}
+
+fn workload_move_cost_progress(phase: usize, round: usize, cold: usize)
+        -> usize !{unsafe} {
+    return LINUX_EINVAL;
+}
+
+fn workload_busy_record_progress(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        tag: usize, checksum: usize, input_steps: usize) -> usize !{unsafe} {
+    return LINUX_EINVAL;
+}
+
+fn workload_peer_sleep_progress(step: usize, child: usize) -> usize !{unsafe} {
+    return LINUX_EINVAL;
+}

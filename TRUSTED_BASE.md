@@ -1104,7 +1104,10 @@ in the inventory as the kernel-test class. Each platform also has a
 production root (#1630, maintainer decision D43): the same boot without the
 self-test driver, the boot probes and the ext2 fixture. Every land builds
 it and refuses any kernel-test file in its depfile (the production-image
-check of `docs/BUILD_CHECKS.md`; #1629 inverted the counter hooks). What
+check of `docs/BUILD_CHECKS.md`; #1629 inverted the counter hooks, and
+#1641 split `workload_evidence.tkb` into the production per-core profile
+counters, `workload_profile.tkb`, and the kernel-test workload probes the
+production paths reach through root-supplied hooks). What
 that establishes is what the production image compiles; whether it boots is
 not checked per land.
 

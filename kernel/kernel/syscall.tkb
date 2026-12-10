@@ -18,7 +18,7 @@ use "kernel/kernel/fd_table.tkb";
 use "kernel/kernel/wait_status.tkb";
 use "kernel/kernel/syscall_test_evidence.tkb";
 use "kernel/kernel/syscall_unimplemented.tkb";
-use "kernel/kernel/workload_evidence.tkb";
+use "kernel/kernel/workload_profile.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/lib/occupancy.tkb";
@@ -6656,6 +6656,16 @@ private fn syscall_bind_claimed_with(slot: borrow SyscallSlot[0],
 // ready_label chooses it (GitHub issue #1629; a production root's always
 // answers Persistent).
 enum ListenerReadyLabel: u8 { ConnectedFixture; Persistent; }
+
+// The answer of the root-supplied workload_peer_net_wake_progress (GitHub
+// issue #1641): /bin/peer-net-wake's step, mapped to the syscall result
+// at its one call site below.
+must_use variant WorkloadPeerNetWakeResult {
+    Cpu(usize);
+    Block;
+    Resumed;
+    Refused;
+}
 
 // GitHub issue #598: listen's arm, run while its caller holds the
 // listener's claim (or found no listener, which the body answers).

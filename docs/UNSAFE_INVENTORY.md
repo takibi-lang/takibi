@@ -31,8 +31,11 @@ counts. Re-measure rather than trust these numbers once the tree has moved.
   file can call a test file it never `use`s, so `make trustedbasecheck`
   checks the kernel images' call graphs (`--facts callgraph.tsv`), and the
   fast gate checks only the `use` edges. `workload_evidence.tkb` is a
-  `production` row: driver, IRQ, timer and scheduler paths update it.
-  (`test_driver.tkb` was one too until #1630 split its production exec,
+  `test` row since #1641: the per-core profile counters driver, IRQ and
+  scheduler paths update moved to `workload_profile.tkb` (production), and
+  the scheduler, timer, exec and syscall paths call its probes as
+  root-supplied hooks (`kernel/init/production_workload.tkb` in a
+  production image). (`test_driver.tkb` was one too until #1630 split its production exec,
   reap, PID 1 and UART RX support into `kernel/init/exec.tkb`.) Still
   inside the trusted base: it runs at EL1 in every image.
 - **el0-test**: compiled only into objects that are not a kernel image (the

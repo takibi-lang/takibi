@@ -80,7 +80,7 @@ LISTED = {
     ("kernel/kernel/stall_probe.tkb", "stall_probe_refusals"): (CROSS, "read from GDB by symbol name; the probe is off by default (KERNEL_STALL_PROBES)"),
     ("kernel/kernel/stall_probe.tkb", "stall_probe_last_refused_pid"): (CROSS, "read from GDB by symbol name; the probe is off by default (KERNEL_STALL_PROBES)"),
     ("kernel/kernel/tcp_connection_contention_evidence.tkb", "tcp_pool_cost_mailboxes"): (CROSS, "the pool-cost probe's driver"),
-    ("kernel/kernel/workload_evidence.tkb", "workload_profile_cores"): (CROSS, "the workload profile report"),
+    ("kernel/kernel/workload_profile.tkb", "workload_profile_cores"): (CROSS, "the workload profile report (kernel/kernel/workload_evidence.tkb)"),
     ("kernel/printk/log.tkb", "kernel_log_emergency"): (CROSS, "atomic emergency polling mode, also read by stopped GDB"),
     ("kernel/printk/log.tkb", "kernel_log_peer_console_probe_sent"): (CROSS, "the console probe's driver"),
     ("kernel/printk/log.tkb", "kernel_log_storm_found"): (CROSS, "the log-storm report"),

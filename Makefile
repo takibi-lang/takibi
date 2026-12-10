@@ -429,6 +429,7 @@ KERNEL_GC_LIST = --print-gc-sections > $@.gc-sections
 # check: production files keep functions only the test root calls.
 KERNEL_UNUSED_EXEMPT := \
 	kernel/init/production.tkb \
+	kernel/init/production_workload.tkb \
 	kernel/platform/qemu/production.tkb \
 	kernel/platform/rpi5/production.tkb \
 	kernel/arch/arm64/kernel/el0_termios.tkb \
@@ -543,6 +544,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/tcp_connection_contention_evidence.tkb \
 	kernel/kernel/tcp_fixture_claim_contention_evidence.tkb \
 	kernel/kernel/workload_evidence.tkb \
+	kernel/kernel/workload_profile.tkb \
 	kernel/lib/peer_tick_window.tkb \
 	kernel/lib/peer_round.tkb \
 	kernel/lib/byte_slice.tkb \

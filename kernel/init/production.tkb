@@ -18,6 +18,8 @@
 //   scripts/buildcheck_production_image.py checks what it links.
 use "kernel/init/exec.tkb";
 use "kernel/kernel/test_driver_phase.tkb";
+// GitHub issue #1641: the workload probe hooks.
+use "kernel/init/production_workload.tkb";
 
 // The root-supplied hooks. A test root's definitions are in
 // kernel/init/contention_probes.tkb (kernel_idle_test_probes) and
@@ -41,14 +43,13 @@ fn kernel_irq_entry_test_hook() {
 }
 
 // kernel/kernel/console_contention_evidence.tkb: DDB's console lock probe
-// line and entry note, and the workload's console hold.
+// line and entry note. (The workload's console hold has no production
+// definition since #1641: only workload_evidence.tkb, a kernel-test file,
+// calls it.)
 fn kernel_ddb_console_probe_report() {
 }
 
 fn kernel_ddb_console_probe_note_entry() {
-}
-
-fn kernel_workload_console_ddb_hold() {
 }
 
 // kernel/kernel/log_storm_evidence.tkb: /bin/protocol-trace's window.
