@@ -25,7 +25,7 @@ production module as test therefore needs a hook row for each of its
 importers, which is visible in review; a hook row whose edge is gone is
 refused, so the list cannot go stale.
 
-`python3 scripts/trust_class.py` checks the table against the `use` edges
+`python3 scripts/check_trust_class.py` checks the table against the `use` edges
 (lexical, no build needed); measure_trusted_base.py repeats the check over
 the kernel images' call graphs, which also see calls without a `use`, and
 only there refuses a stale hook. measure_trusted_base.py imports the readers and
@@ -166,25 +166,3 @@ def unnamed_test_files(table: Table, image_sources: set[str]) -> list[str]:
         name for name in image_sources
         if TEST_NAME_RE.search(Path(name).name)
         and name not in table.test and name not in table.production)
-
-
-def main() -> int:
-    from pass_line import report_pass
-    table, problems = read_table()
-    edges = use_edges()
-    problems += table_problems(table, edges, lambda n: (REPO_ROOT / n).exists(),
-                               complete=False)
-    for problem in problems:
-        print(f"ERROR trust-class: {problem}")
-    if problems:
-        print(f"FAIL trust-class: {len(problems)} problem(s) in scripts/trust_class.tsv")
-        return 1
-    report_pass("trust-class",
-                f"{len(table.test)} kernel-test file(s) and {len(table.hooks)} "
-                f"hook(s) checked against {len(edges)} `use` edge(s)",
-                files=len(table.test), edges=len(edges))
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
