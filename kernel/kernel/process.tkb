@@ -347,6 +347,10 @@ struct ProcessRecord {
     // its address space underneath the read.
     command_line: [u8; 512];
     command_line_length: usize;
+    // GitHub issue #591: the ext2 inode execve named (ext2 inode numbers are
+    // 32-bit); zero means none was resolved. Its own field since #1559 (D13):
+    // packed above command_line_length it needed a 64-bit usize.
+    exec_inode: u32;
     // Snapshot of the selected executable name. Zero length means no name
     // has been published for this process.
     private executable_path: [u8; 256];
@@ -2468,18 +2472,13 @@ fn scheduled_process_set_init_signal_wait_logged(
     record.init_signal_wait_logged = logged;
 }
 
-// command_line_length needs ten bits for 0..512. Its remaining bits carry the
-// short-lived exec handoff metadata, avoiding a ProcessRecord size increase
+// command_line_length needs ten bits for 0..512. Its next bits carry the
+// short-lived exec argc and pending flag, avoiding a ProcessRecord size increase
 // that would push every intrusive-pool record across a page boundary.
 const PROCESS_COMMAND_LENGTH_MASK: usize = 0x3FF;
 const PROCESS_EXEC_ARGC_SHIFT: usize = 10;
 const PROCESS_EXEC_ARGC_MASK: usize = 0x3C00;
 const PROCESS_EXEC_PENDING: usize = 0x4000;
-// GitHub issue #591: the ext2 inode execve named, in the top 32 bits (ext2
-// inode numbers are 32-bit). Zero means none was resolved. Shifted in u64
-// (#1566); a 32-bit usize keeps no inode here until #1559 repacks it.
-const PROCESS_EXEC_INODE_SHIFT: u64 = 32;
-const PROCESS_EXEC_INODE_MASK: usize = 0xFFFFFFFF00000000;
 
 fn scheduled_process_exec_pending(guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> bool {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
@@ -2530,8 +2529,7 @@ fn scheduled_process_exec_inode(guard: borrow ProcessRunGuard[lock], slot: Proce
         ProcessRecordLookup::Absent => { return 0; }
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    return (((record.command_line_length &
-              PROCESS_EXEC_INODE_MASK) as u64) >> PROCESS_EXEC_INODE_SHIFT) as usize;
+    return record.exec_inode as usize;
 }
 
 // Called only by syscall.tkb's syscall_exec_inode_store, from a judged
@@ -2543,10 +2541,7 @@ fn scheduled_process_set_exec_inode(guard: borrow ProcessRunGuard[lock],
         ProcessRecordLookup::Absent => { return; }
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    record.command_line_length = record.command_line_length &
-                                 ~PROCESS_EXEC_INODE_MASK;
-    record.command_line_length = record.command_line_length |
-        ((((inode as u64) << PROCESS_EXEC_INODE_SHIFT) as usize) & PROCESS_EXEC_INODE_MASK);
+    record.exec_inode = inode as u32;
 }
 
 // The same reset applied to every live process, for
@@ -2592,8 +2587,8 @@ private fn scheduled_process_record_reset_syscall_state(
     // of syscall state leaves it.
     if (record.kernel_thread == false) { record.affinity_mask = 0; }
     record.command_line_length = record.command_line_length &
-        ~(PROCESS_EXEC_PENDING | PROCESS_EXEC_ARGC_MASK |
-          PROCESS_EXEC_INODE_MASK);
+        ~(PROCESS_EXEC_PENDING | PROCESS_EXEC_ARGC_MASK);
+    record.exec_inode = 0;
 }
 
 // GitHub issue #392: both directions between a pid and a slot, asked
@@ -3035,6 +3030,7 @@ fn scheduled_process_set_command_line(guard: borrow ProcessRunGuard[lock],
     let destination: []u8 = record.command_line as []u8;
     let copied: usize = slice_copy(destination, value);
     record.command_line_length = length;
+    record.exec_inode = 0;
 }
 
 // GitHub issue #693 step 5: the command line is the ps/procfs cache, read
@@ -3066,6 +3062,7 @@ private fn scheduled_process_copy_command_line(parent: borrow ProcessCurrent[p, 
     let destination: &mut ProcessRecord = scheduled_process_record_owned(child);
     destination.command_line_length = source.command_line_length &
                                       PROCESS_COMMAND_LENGTH_MASK;
+    destination.exec_inode = 0;
     for index: usize in 0..<512 {
         destination.command_line[index] = source.command_line[index];
     }
@@ -3778,6 +3775,7 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[lock],
     record.session_id = 0;
     record.start_time_ticks = 0;
     record.command_line_length = 0;
+    record.exec_inode = 0;
     record.saved_sp = 0;
     record.ordinary_saved_sp = 0;
     record.stack_owner_cpu = PROCESS_STACK_UNOWNED;

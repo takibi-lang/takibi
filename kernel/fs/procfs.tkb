@@ -36,8 +36,10 @@ const PROCFS_TAKIBI_INODE: usize = 0xF0000001;
 const PROCFS_TAKIBI_PROFILE_INODE: usize = 0xF0000002;
 const PROCFS_TAKIBI_SECURITY_INODE: usize = 0xF0000003;
 // The /proc root's getdents offset after "takibi" and before any pid; a
-// pid offset carries this bit too, so 0 still means "nothing yet".
-const PROCFS_ROOT_AFTER_TAKIBI: usize = 0x100000000;
+// pid offset carries this bit too, so 0 still means "nothing yet". Bit 31
+// exists at both usize widths and sits above PID_MAX (32768) (GitHub issue
+// #1559, D13).
+const PROCFS_ROOT_AFTER_TAKIBI: usize = 0x80000000;
 const PROCFS_PID_INODE_BASE: usize = 0xF1000000;
 
 fn procfs_inode(pid: usize, suffix: usize) -> usize {

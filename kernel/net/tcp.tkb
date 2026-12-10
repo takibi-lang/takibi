@@ -2168,8 +2168,9 @@ fn tcp_fixture_syn_ack_claim() -> bool {
 
 // A segment index no connection reaches, so the contention probe's armed data
 // claim cannot drop a real segment. The probe runs before any fixture arms a
-// drop, and leaves all three disarmed.
-const TCP_FIXTURE_PROBE_SEGMENT: usize = 0xFFFFFFFF;
+// drop, and leaves all three disarmed. The armed word holds index + 1, so the
+// index stays one below the 32-bit all-ones (GitHub issue #1559, D13).
+const TCP_FIXTURE_PROBE_SEGMENT: usize = 0xFFFFFFFE;
 
 fn tcp_fixture_data_claim() -> bool {
     return tcp_drop_data_segment_claim(TCP_FIXTURE_PROBE_SEGMENT);

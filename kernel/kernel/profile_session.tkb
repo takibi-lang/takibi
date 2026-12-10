@@ -473,11 +473,16 @@ fn profile_session_control(text: []const u8)
             } else {
                 let slot: usize = count - 2;
                 if (slot >= 3) { return ProfileControlResult::Invalid; }
-                if (byte < 0x30 || byte > 0x39 ||
-                        numbers[slot] > 100000000000) {
+                if (byte < 0x30 || byte > 0x39) {
                     return ProfileControlResult::Invalid;
                 }
-                numbers[slot] = numbers[slot] * 10 + ((byte - 0x30) as usize);
+                // GitHub issue #1559 (D13): refuse the digit that would
+                // overflow usize at either width.
+                let digit: usize = (byte - 0x30) as usize;
+                if (numbers[slot] > (~(0 as usize) - digit) / 10) {
+                    return ProfileControlResult::Invalid;
+                }
+                numbers[slot] = numbers[slot] * 10 + digit;
             }
         }
     }

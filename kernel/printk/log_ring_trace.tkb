@@ -69,16 +69,21 @@ const LOG_RING_TRACE_OUT_GO: usize = 0;
 const LOG_RING_TRACE_OUT_LOST: usize = 1;
 const LOG_RING_TRACE_OUT_OTHER: usize = 2;
 
-// tag: kind | k << 4 | i << 8 | out << 12 | reader ordinal << 16 | delta << 32.
+// tag: kind | k << 4 | i << 8 | out << 12 | reader ordinal << 16.
 // first: the record's first sequence (reader: the sequence; begin: FIRST).
 // word: the slot word observed (begin: END). owner: the owner word observed
 // (claim, copy, ccopy; GitHub issue #1585, D35). t0: the counter before.
+// delta: the counter after minus t0, saturated at 0xFFFFFFFF; its own field
+// since #1559 (D13), as the tag's bits 32.. exist only at a 64-bit usize. A
+// word, not a u64: the saturated value fits usize at both widths, and the
+// global needs an atomic field (#1012).
 struct LogRingTraceEvent {
     tag: AtomicWord;
     first: AtomicWord;
     word: AtomicWord;
     owner: AtomicWord;
     t0: AtomicWord;
+    delta: AtomicWord;
 }
 
 // `claimed`: the events ever claimed since the window opened, so at most
@@ -148,7 +153,8 @@ private fn log_ring_trace_store_at(cpu: {0..<KERNEL_MAX_CORES as usize},
     if (t1 >= t0 && t1 - t0 < 0xFFFFFFFF) { delta = t1 - t0; }
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].tag,
         (kind & 15) | ((k & 15) << 4) | ((i & 15) << 8) | ((out & 15) << 12) |
-        ((ordinal & 0xFFFF) << 16) | (((delta as u64) << 32) as usize));
+        ((ordinal & 0xFFFF) << 16));
+    atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].delta, delta);
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].first, first);
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].word, word);
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].owner, owner);
@@ -355,7 +361,7 @@ private fn log_ring_trace_line(cpu: {0..<KERNEL_MAX_CORES as usize},
     kernel_boot_log(" @");
     uart_put_udec(t0);
     kernel_boot_log("+");
-    uart_put_udec(((tag as u64) >> 32) as usize);
+    uart_put_udec(atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].delta));
     kernel_boot_log("\n");
 }
 

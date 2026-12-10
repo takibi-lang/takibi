@@ -5,24 +5,20 @@
 # began to run at 32 bits; the rows below are #1558's diagnostics.
 # GitHub issue #1558: over-wide usize/isize literals and folded constants in
 # arch-neutral files; owned by #1559, which left these: AArch64 descriptor
-# bits and the TTBR0 mask (#1562), AArch64 EL1 resume probe markers (#1561),
-# and encodings that need a layout decision (exec inode, procfs offset,
-# profile and tcp fixture bounds).
-kernel/fs/procfs.tkb	integer literal 0x100000000 does not fit the 32-bit usize of this target (GitHub issue #1558)
+# bits and the TTBR0 mask (#1562) and AArch64 EL1 resume probe markers
+# (#1561). D13 (#1559) removed the exec inode, procfs offset, profile and
+# tcp fixture rows.
 kernel/kernel/process.tkb	integer literal 0x1194000000000000 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/kernel/process.tkb	integer literal 0x1194000000000030 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/kernel/process.tkb	integer literal 0x1194000000000031 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/kernel/process.tkb	integer literal 0x1194000000000e10 does not fit the 32-bit usize of this target (GitHub issue #1558)
-kernel/kernel/process.tkb	integer literal 0xffffffff00000000 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/mmu.tkb	integer literal 0xfffffffffffe does not fit the 32-bit usize of this target (GitHub issue #1558)
-kernel/kernel/profile_session.tkb	integer literal 0x174876e800 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/user_pte.tkb	integer literal 0x100000000000000 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/user_pte.tkb	integer literal 0x20000000000fc7 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/user_pte.tkb	integer literal 0x60000000000f47 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/user_pte.tkb	integer literal 0x60000000000fc7 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/user_pte.tkb	integer literal 0x80000000000000 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/user_pte.tkb	integer literal 0xfe60000000000fff does not fit the 32-bit usize of this target (GitHub issue #1558)
-kernel/net/tcp.tkb	constant expression folds to 4294967296, which does not fit the 32-bit usize of this target (GitHub issue #1558)
 # GitHub issue #1558: arm64- and rpi5-only files the QEMU root still imports;
 # they leave the RV32 image with #1561 (arch-coupled imports), which owns them.
 kernel/arch/arm64/kernel/exception_evidence.tkb	integer literal 0x800000000 does not fit the 32-bit usize of this target (GitHub issue #1558)
