@@ -1,12 +1,12 @@
 {
   "date": "2026-12-10",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "c995eaa2c933edfd7c041bfd064cf90d6926f5d83a2afa6ed8b1f60d23c8c6ac",
-  "workload": "Issue #1599 changes only an OCaml comment in lib/llvm_ext.ml (the #1596 stub headers were LLVM 19); no code, layout or code generation changes. Reuses the #1590 LLVM 20 measurement against d9e897ff2.",
+  "decision": "measured",
+  "source_sha256": "645799c012b92e7226ca2df38b4cde4e40a92519fd1acf46b6df2520f798a4d2",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 359d402b: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/reuse). #638 R2 slice 3: adaptive TaskMutex acquire, lockword(0, owner), per-CPU owner tags, the pipe's dispatch-level parked route, single-take readv/writev and the published poll_state word; standard linked QEMU and RPi5 production kernels against origin/main d9e897ff2 (LLVM 20) (scripts/space_delta.py).",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/TASKMUTEX_ADAPTIVE_SPACE.md"
   ],
-  "assessment": "Comment-only compiler source change: kernel bytes cannot move, so the #1590 LLVM 20 measurement stands (docs/SPACE_REVIEW.md, #1599 section).",
+  "assessment": "Text +6308 (QEMU) / +6660 (RPi5) bytes, data +8, new 32-byte task_mutex_cpu_owner; RPi5 BSS -8192 from alignment; usable RAM starts unchanged; the pipe record's added word leaves two pipes per 3-page chunk. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
