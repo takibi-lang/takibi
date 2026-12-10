@@ -614,10 +614,14 @@ The design of docs/LOG_RING_DESIGN.md (option B, records spanning several
 slots), checked before its code and now implemented by
 `kernel/printk/log.tkb` (slice 5: every CPU writes, syslog on any CPU the
 reader). N slots; sequence s lives in slot s % N, and each
-slot has one state word (seq, state, span). A writer reserves k slots with
+slot has one state word (seq, state) and, beside it, an owner field (span,
+with the cpu). Since #1585 (D35, Linux printk_ringbuffer's layout) the
+owner field is not in the CAS word: the token's holder writes it with the
+text, before the commit's release, and the reader reads it with the text,
+after its acquire of the state. A writer reserves k slots with
 one CAS on `head`, then claims each slot by a CAS from its previous
 occupant -- finished (Committed or Discarded) and older, or Free -- to
-(s, Reserved), the first slot carrying span k and the others the
+(s, Reserved); its Write gives the first slot span k and the others the
 continuation mark (span 0). A previous occupant still Reserved -- a stalled
 writer -- or a newer one makes the claim Refused: the writer reports every
 sequence of the record lost, discards the slots it already claimed, and
@@ -665,7 +669,7 @@ Unfixed controls, each a constant, each failing in TLC:
   0 Free.
 - `noheadcheck` (GitHub issue #1585, `SEQ_MOD = 4`, `HEAD_CHECK = FALSE`):
   the state word keeps the sequence modulo two turns of a two-slot ring, as
-  RV32's 16-bit field keeps it modulo 256 turns, and the reader trusts its
+  RV32's 30-bit field keeps it modulo 2^22 turns, and the reader trusts its
   re-load. A slot reused twice and committed again during the copy passes
   the re-check. `NoTornRead`, 15 steps.
 
@@ -678,9 +682,39 @@ unclaimed for `SEQ_MOD / N` turns, every claim refused behind a stalled
 writer, holds a finished record whose truncated sequence matches the
 reader's, so the reader returns it (`NoTornRead`) or skips it as reported
 (`NoSilentLoss`). TLC finds both when the judgement is not limited
-(`Fresh`). In the kernel that is 256 turns on RV32 and 2^40 on AArch64;
-`kernel_log_seq_older` in kernel/printk/log.tkb states it. Every other
-variant keeps `SEQ_MOD` above `MAXSEQ`, so the field never wraps in them.
+(`Fresh`). In the kernel the bound is 2^30 / slot count turns (2^22) on
+RV32 and 2^54 on AArch64. `kernel_log_seq_older` in kernel/printk/log.tkb
+states it. Every other variant keeps `SEQ_MOD` above `MAXSEQ`, so the field
+never wraps in them. `contnoseq` runs without the head check, which would
+otherwise also catch the overwritten continuation.
+
+### LogRingHead.tla -- the 64-bit head on a 32-bit target (#1585, D35-1)
+
+LogRing.tla takes `head` as one counter. This module checks the two-word
+form of that counter on its own, with a four-value low word. The writer
+advances lo by CAS, and only the advance that wraps lo stores hi + 1. The
+reader loads hi, lo, hi and retries if the two hi differ, or if the value
+is below its previous view. `ViewOk` requires each view to be:
+
+- never ahead of the head;
+- never below the previous view;
+- not below the head at the read's start, except in two cases. A first
+  view taken while a wrap's hi store is pending is one lap behind. A view
+  taken a whole lap after the previous one may also be a lap behind; in
+  log.tkb both make the overtaken check report the record lost.
+
+The model assumes no second wrap before the first wrap's hi store
+(`WrapOk`), which is the residual bound: on RV32, a writer stalled for
+2^32 advances. The `fixed` run passes. Each control fails `ViewOk`:
+
+- `noback`: no backwards check. A view behind the previous one is
+  accepted.
+- `nohi`: the second hi is used without being compared to the first. That
+  value can be ahead of the head.
+
+kernel/arch/arm64/kernel/atomic_u64.tkb holds the API, with one native
+64-bit word on AArch64. A RISC-V implementation waits for a kernel/arch/riscv
+tree that riscv32-compile-check can select.
 
 ### Checked against real runs: LogRingTrace.tla (#656, host side only)
 
@@ -711,11 +745,11 @@ continuation skipped uncounted" is that shape.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `Reserve` | `kernel_log_reserve` | one compare-swap on the head takes k sequences, retried from the value a failed swap observed | the head's load before the swap -- irrelevant to `NoDoubleOwner`: only the swap decides, the load seeds its expected value | `81a7e0ee8b6d` |
-| `Claim`, `Refuse` | `kernel_log_claim`, `kernel_log_previous_done`, `kernel_log_discard_slots` | the occupant's load, the compare-swap from it to (s, Reserved) when it is finished and older or Free, and on refusal the claimed slots Discarded and the record's sequences counted in `kernel_log_discarded` | the reserving core in the state word -- irrelevant to `NoTornRead`: the reader compares whole words, so a further field only narrows what matches | `bdf179267f33` |
-| `Write` | `kernel_log_write` | each slot's text words, then the first slot's tick and metadata, all before the commit | packing the staged line's bytes into words -- irrelevant to `NoTornRead`: the model's text is one value per slot and each word store lands in its own slot | `177bbccf163d` |
+| `Reserve` | `kernel_log_reserve` | one compare-swap on the head takes k sequences, retried from the value a failed swap observed | the head's load before the swap -- irrelevant to `NoDoubleOwner`: only the swap decides, the load seeds its expected value | `3417a8703369` |
+| `Claim`, `Refuse` | `kernel_log_claim`, `kernel_log_previous_done`, `kernel_log_discard_slots` | the occupant's load, the compare-swap from it to (s, Reserved) when it is finished and older or Free, and on refusal the claimed slots Discarded and the record's sequences counted in `kernel_log_discarded` | the reserving core in the state word -- irrelevant to `NoTornRead`: the reader compares whole words, so a further field only narrows what matches | `8291ceef649a` |
+| `Write` | `kernel_log_write` | each slot's text words, then the first slot's tick and metadata, all before the commit | packing the staged line's bytes into words -- irrelevant to `NoTornRead`: the model's text is one value per slot and each word store lands in its own slot | `18e6dec9ae9c` |
 | `Commit`, `CommitLost` | `kernel_log_commit`, `kernel_log_discard` | release compare-swap (s, Reserved) to (s, Committed), continuations first and the first slot last; a failed swap is counted in `kernel_log_commit_lost` | giving a whole token up (`kernel_log_discard`) -- modelled elsewhere: `Refuse` | `f930c84e92a9` |
-| `ReadHead`, `HeadCopy`, `HeadCheck`, `ContCopy`, `ContCheck` | `kernel_log_snapshot_build`, `kernel_log_snapshot_record`, `kernel_log_slot_view`, `kernel_log_still`, `kernel_log_copy_slot_text` | the first slot's acquire load and classification, the text copy, its re-load; each continuation's load, copy and re-load; Discarded skipped as reported, anything else counted lost | records of more than two slots -- irrelevant to `NoTornRead`: each further continuation is the same `ContCopy`, `ContCheck` pair on its own slot; the snapshot's headers and timestamp formatting -- irrelevant to `NoTornRead`: derived from fields read between the two loads | `50f763891979` |
+| `ReadHead`, `HeadCopy`, `HeadCheck`, `ContCopy`, `ContCheck` | `kernel_log_snapshot_build`, `kernel_log_snapshot_record`, `kernel_log_slot_view`, `kernel_log_still`, `kernel_log_copy_slot_text` | the first slot's acquire load and classification, the text copy, its re-load; each continuation's load, copy and re-load; Discarded skipped as reported, anything else counted lost | records of more than two slots -- irrelevant to `NoTornRead`: each further continuation is the same `ContCopy`, `ContCheck` pair on its own slot; the snapshot's headers and timestamp formatting -- irrelevant to `NoTornRead`: derived from fields read between the two loads | `0616ecefe19f` |
 Slice 4 adds the table when the ring code lands (`Reserve`, `Claim`,
 `Refuse` to the reservation function; `Write` to the token's text writes;
 `Commit` to the commit; the reader's actions to the syslog and DDB

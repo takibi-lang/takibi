@@ -143,6 +143,14 @@ check_model LogRing Safety 7 \
     narrowseq:CInitNarrowSeq:pass:ok:3 \
     noheadcheck:CInitNoHeadCheck:NoTornRead:ok:3
 
+# GitHub issue #1585 (D35-1): the log ring's head as two words, lo by CAS
+# and hi stored by the advance that wraps lo; the reader's hi, lo, hi load
+# with its backwards check. noback and nohi each drop one of the checks.
+check_model LogRingHead Safety 12 \
+    fixed:CInitFixed:pass:ok \
+    noback:CInitNoBack:ViewOk:violated \
+    nohi:CInitNoHi:ViewOk:violated
+
 # GitHub issue #829: per-CPU tick-wake lists. Liveness is TLC's; the
 # core0only variant loses PeerSleeperWakes, which Apalache does not check,
 # so its shallow run shows only that it runs.
