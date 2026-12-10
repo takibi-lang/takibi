@@ -1488,3 +1488,11 @@ bytes #1597 recorded. usable_ram_start is unchanged (QEMU 0x40230000, RPi5
 Issue #1599 corrects a comment in `lib/llvm_ext.ml` (the #1596 stub headers
 were LLVM 19). No code, layout or code generation changes, so the #1590
 LLVM 20 measurement against d9e897ff2 is reused.
+
+## #1621 Makefile comment-only reuse
+
+Issue #1621 adds trust classes to the trusted-base inventory script. The
+only production-scope change is a comment above the Makefile's
+`trustedbasecheck` rule; no kernel source, layout or code generation
+changes, so the #638 R2 measurement in `docs/TASKMUTEX_ADAPTIVE_SPACE.md`
+is reused.
