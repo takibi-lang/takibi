@@ -1326,7 +1326,7 @@ fn kernel_syscall_heap_set(value: usize) -> bool {
 // region (the image, the brk heap, the stack) stays mapped, as it did
 // before the region existed.
 fn syscall_munmap_pages(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], address: usize, length: usize) !{unsafe} {
-    let (span_ok, first, last) = user_range_l3_span(address, length);
+    let (span_ok, first, last) = user_range_leaf_table_span(address, length);
     if (span_ok == false) { return; }
     mmap_region_unmap(kernel_process_current_root(current_authority), first, last);
 }
@@ -1355,7 +1355,7 @@ fn syscall_mmap_anonymous(current_authority: borrow ProcessCurrent[current_proce
         }
         if (fixed) {
             if (hint % PAGE_SIZE != 0) { return SyscallAction::Resume(LINUX_EINVAL); }
-            let (span_ok, first, last) = user_range_l3_span(hint, rounded);
+            let (span_ok, first, last) = user_range_leaf_table_span(hint, rounded);
             if (span_ok == false) { return SyscallAction::Resume(LINUX_ENOMEM); }
             // MAP_FIXED replaces what the range held, as on Linux.
             mmap_region_unmap(root_space, first, last);
@@ -1449,7 +1449,7 @@ fn syscall_madvise(current_authority: borrow ProcessCurrent[current_process, Pro
     if (address > ~(0 as usize) - rounded) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }
-    let (span_ok, first, last) = user_range_l3_span(address, rounded);
+    let (span_ok, first, last) = user_range_leaf_table_span(address, rounded);
     if (span_ok == false) { return SyscallAction::Resume(LINUX_ENOMEM); }
     let mut root_space: AddressSpaceRoot;
     if (advice == LINUX_MADV_POPULATE_READ || advice == LINUX_MADV_POPULATE_WRITE) {
@@ -11997,11 +11997,11 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
 //
 // GitHub issue #258: that page's virtual address is claimed via
 // user_va_find_free_run (kernel/mm/user_memory.tkb) instead of the former
-// hardcoded SYSCALL_SUBSET_PROBE_L3_INDEX = 503, whose only protection
+// hardcoded SYSCALL_SUBSET_PROBE_LEAF_TABLE_INDEX = 503, whose only protection
 // against colliding with issue #174's own probe was a hand-written prose
-// comment here saying it was "outside ... L3 indices 500-502" -- both
+// comment here saying it was "outside ... leaf-table indices 500-502" -- both
 // sat inside process_image.tkb's stack-growth region (448..510) in the
-// same root-0 L3 table.
+// same root-0 leaf table.
 variant SyscallCowReadReport { Failed; Delivered; RefusedThenDelivered; }
 
 // GitHub issue #725: read(2) into a page that is still copy-on-write.
@@ -13100,7 +13100,7 @@ private inline fn syscall_mprotect_current(
     if (addr % PAGE_SIZE != 0 || len == 0) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }
-    let (span_ok, first, last) = user_range_l3_span(addr, len);
+    let (span_ok, first, last) = user_range_leaf_table_span(addr, len);
     if (span_ok == false) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }

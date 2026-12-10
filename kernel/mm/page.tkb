@@ -214,7 +214,7 @@ enum PageOwnerTag: u8 {
     // A metadata slot whose physical page is outside the usable DTB map.
     // It is never linked into the free list and therefore never handed out.
     Unavailable;
-    // kernel/mm/address_space.tkb's L1/L2/L3 tables.
+    // kernel/mm/address_space.tkb's root, branch and leaf tables.
     PageTable;
     // Mapped into a process's address space: image, heap, stack, COW.
     UserPage;

@@ -58,10 +58,10 @@ if (writer.older().name() != "address_space_map_page"
 # The PTE writer receives the payload descriptor in x4, and page_free
 # receives the PageOwner physical word in x3 on this linked AArch64 ABI.
 payload = int(writer.read_register("x4")) & 0x0000FFFFFFFFF000
-slot = mmap_noslot_stop(gdb.Breakpoint("*address_space_l3_slot_for_publication", internal=True), thread)
+slot = mmap_noslot_stop(gdb.Breakpoint("*address_space_leaf_table_slot_for_publication", internal=True), thread)
 if slot.older().name() != "address_space_pte_write":
     raise gdb.GdbError("mmap NoSlot: expected the first page's writer")
-gdb.execute("takibi-force-variant-return AddressSpaceL3SlotForPublish NoSlot")
+gdb.execute("takibi-force-variant-return AddressSpaceLeafTableSlotForPublish NoSlot")
 for expected in ("address_space_pte_write", "address_space_map_page"):
     free = mmap_noslot_stop(gdb.Breakpoint("*page_free", internal=True), thread)
     if free.older().name() != expected:

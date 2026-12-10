@@ -73,23 +73,23 @@ BOOT_CONSTRUCTION = '''private fn address_space_initialize_boot_root()
                     page_free_boot(l1);
                     return AddressSpaceAllocateResult::OutOfMemory;
                 }
-                PageAllocResult::Allocated(l2) => {
+                PageAllocResult::Allocated(branch_table) => {
                     let l1_physical: usize = page_physical_address(l1);
-                    let l2_physical: usize = page_physical_address(l2);
+                    let branch_table_physical: usize = page_physical_address(branch_table);
                     let (numeric_asid, generation) = asid_assign_boot();
                     mmu_init_kernel_identity_tables();
-                    mmu_init_root(l1, l2);
+                    mmu_init_root(l1, branch_table);
                     address_space_backing_root0.secondary.l1_physical = l1_physical;
                     address_space_backing_root0.secondary.asid = numeric_asid;
                     kernel_boot_publish_secondary_root(&address_space_backing_root0.secondary);
                     kernel_mmu_activate(l1_physical, numeric_asid);
                     address_space_backing_root0.backing.l1_physical = l1_physical;
-                    address_space_backing_root0.backing.l2_physical = l2_physical;
+                    address_space_backing_root0.backing.branch_table_physical = branch_table_physical;
                     address_space_backing_root0.backing.asid = numeric_asid;
                     address_space_backing_root0.backing.asid_generation = generation;
                     address_space_backing_root0.backing.live = true;
                     page_owner_transfer(l1);
-                    page_owner_transfer(l2);
+                    page_owner_transfer(branch_table);
                     return AddressSpaceAllocateResult::Ok;
                 }
             }

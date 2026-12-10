@@ -135,11 +135,11 @@ kernel/kernel/syscall.tkb	kernel_syscall_ext2_configure	ladder	1	-	#1159	a secon
 kernel/mm/process_image.tkb	process_image_record_publish	ladder	1	-	#1159	a second publish of root 0's image record finds its SetOnce claimed: only the first ensure publishes it, an order no type states yet
 kernel/kernel/test_driver_phase.tkb	test_driver_phase_begin	unmodelled	1	-	#1462	the test-driver premise (CPU 0, not handed off, the boot thread current) is false at the one begin: a boot-order fact no model or type covers (TRUSTED_BASE, test-driver phase)
 kernel/kernel/process.tkb	kernel_process_activate_stable_owned_root	unmodelled	2	-	#1472	retained-owner activation has the same Invalid prepare/commit containment as current activation; backing/ASID validity is checked at runtime, not proved by RootHeld
-kernel/mm/address_space.tkb	address_space_l3_exec_slots_drain	ladder	1	-	#1513	Held slot identity must match its exec reservation chain during rollback or completion
-kernel/mm/address_space.tkb	address_space_l3_head	ladder	1	-	#1513	The admitted root must still own a live backing before reading its sparse index
-kernel/mm/address_space.tkb	address_space_l3_link	ladder	3	-	#1513	The same-root sorted index must have live links and no duplicate branch
-kernel/mm/address_space.tkb	address_space_l3_return_detached	ladder	3	-	#1513	After matched batch flush the detached record and its actual owner must remain live
-kernel/mm/address_space.tkb	address_space_l3_set_head	ladder	1	-	#1513	The admitted root must still own a live backing when its sparse index changes
-kernel/mm/address_space.tkb	address_space_l3_slot_for_publication	ladder	1	-	#1513	The preflight must supply a live Held slot for every missing L3 of the admitted exec
+kernel/mm/address_space.tkb	address_space_leaf_table_exec_slots_drain	ladder	1	-	#1513	Held slot identity must match its exec reservation chain during rollback or completion
+kernel/mm/address_space.tkb	address_space_leaf_table_head	ladder	1	-	#1513	The admitted root must still own a live backing before reading its sparse index
+kernel/mm/address_space.tkb	address_space_leaf_table_link	ladder	3	-	#1513	The same-root sorted index must have live links and no duplicate branch
+kernel/mm/address_space.tkb	address_space_leaf_table_return_detached	ladder	3	-	#1513	After matched batch flush the detached record and its actual owner must remain live
+kernel/mm/address_space.tkb	address_space_leaf_table_set_head	ladder	1	-	#1513	The admitted root must still own a live backing when its sparse index changes
+kernel/mm/address_space.tkb	address_space_leaf_table_slot_for_publication	ladder	1	-	#1513	The preflight must supply a live Held slot for every missing L3 of the admitted exec
 kernel/mm/address_space.tkb	address_space_pte_write	ladder	1	handler	#1513	A fresh or reserved metadata slot must be empty before any L2 descriptor changes
 kernel/mm/address_space.tkb	address_space_release_user_mappings	ladder	2	-	#1513	The sparse owners and actual L2 table descriptors must match before retiring the root

@@ -973,7 +973,7 @@ fn kernel_test_driver_run(kernel_test_init_script: bool) {
     // point), which would make an equality here mean nothing.
     kernel_pool_space_report("boot");
     kernel_test_common_probes();
-    // Root 0 permanently owns its L1/L2 backing pages, and the probes above
+    // Root 0 permanently owns its root and branch-table pages, and the probes above
     // leave a kernel stack RUN parked for reuse -- measured: one is still
     // held here, and one still is at the final check. Record that stable
     // kernel baseline after those probes so the final pages=0 verdict means
@@ -1098,8 +1098,8 @@ irq_uart_rx_unmask();
                             }
                             ProcessStackBootProbeResult::Verified => { true }
                         };
-                        let mut l3_slots: AddressSpaceL3ExecSlots[0] =
-                            address_space_l3_slots_ordinary();
+                        let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] =
+                            address_space_leaf_table_slots_ordinary();
                         let mapped = process_image_pair_map_ext2_in_root(
                                 images.primary.plan,
                                 &mount,
@@ -1110,8 +1110,8 @@ irq_uart_rx_unmask();
                                 images.interpreter.inode,
                                 images.interpreter.file_length,
                                 kernel_exec_interpreter_bias(images.primary.plan),
-                                bs"check\0", 1, address_space_boot_root(), ordinary_reservation, l3_slots);
-                        address_space_l3_slots_ordinary_end(l3_slots);
+                                bs"check\0", 1, address_space_boot_root(), ordinary_reservation, leaf_table_slots);
+                        address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
                         page_allocation_ordinary_end(ordinary_reservation);
                         match mapped {
                             ProcessImagePairProbeResult::Invalid => {

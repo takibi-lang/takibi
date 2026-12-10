@@ -83,7 +83,7 @@ private fn image_exists_control() -> ProcessImageRecordExists[0] {
 """, ("private", "ProcessImageRecordExists")),
     ])
     for field, value in [
-            ("active_page_count", "0"), ("stack_lowest_l3", "0"),
+            ("active_page_count", "0"), ("stack_lowest_leaf_table", "0"),
             ("stack_growth_active", "false"), ("stack_top_page", "0"),
             ("stack_low_page", "0"), ("heap_page_count", "0"),
             ("exec_image_installed", "false"), ("exec_image_page_count", "0"),

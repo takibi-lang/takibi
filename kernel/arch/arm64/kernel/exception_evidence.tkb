@@ -2920,7 +2920,7 @@ private fn kernel_ddb_enter_stopped(
                     scheduled_process_address_space_root_stopped(stopped_world, root_slot_of_key(guarded_ref(stopped_world, ddb_state.snapshot).processes[index].root_slot)),
                     guarded_ref(stopped_world, ddb_state.snapshot).processes[index].pid);
             if (process_vm.live) {
-                guarded_ref(stopped_world, ddb_state.snapshot).process_l2[index] = process_vm.l2_physical;
+                guarded_ref(stopped_world, ddb_state.snapshot).process_l2[index] = process_vm.branch_table_physical;
             }
         }
     }

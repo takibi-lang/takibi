@@ -2,8 +2,8 @@ use "kernel/mm/page.tkb";
 use "kernel/mm/address_space.tkb";
 use "kernel/mm/user_access.tkb";
 
-// One L1 slot of user VA: address_space.tkb lazily allocates an L3 table for
-// each populated L2 branch. The literal stays here because top-level const
+// One L1 slot of user VA: address_space.tkb lazily allocates a leaf table for
+// each populated branch-table entry. The literal stays here because top-level const
 // initializers cannot multiply another file's identifier.
 const USER_RANGE_WINDOW: usize = 0x40000000;
 // GitHub issue #1032: the user window as one interval. A range's base
@@ -17,15 +17,15 @@ const USER_RANGE_END: usize = USER_TEXT_VA + USER_RANGE_WINDOW;
 // Isolates AP/UXN/PXN/AF/nG attribute bits from the physical address in a
 // live PTE.
 
-// GitHub issue #258: there is no longer a hardcoded L3 index for the
-// boot-time probes' own throwaway pages. `USER_PROBE_L3_INDEX = 500`
-// (this file) and `SYSCALL_SUBSET_PROBE_L3_INDEX = 503`
+// GitHub issue #258: there is no longer a hardcoded leaf-table index for the
+// boot-time probes' own throwaway pages. `USER_PROBE_LEAF_TABLE_INDEX = 500`
+// (this file) and `SYSCALL_SUBSET_PROBE_LEAF_TABLE_INDEX = 503`
 // (kernel/kernel/syscall.tkb) used to pick fixed pages and then each
 // separately guard against having picked an occupied one -- with the
 // deconfliction between them done BY HAND, recorded only in a prose
-// comment in syscall.tkb ("outside issue #174's own probe's L3 indices
+// comment in syscall.tkb ("outside issue #174's own probe's leaf-table indices
 // 500-502"). Both indices sat inside process_image.tkb's own
-// stack-growth region (pages 448..510) inside the old first L3 branch
+// stack-growth region (pages 448..510) inside the old first leaf-table branch
 // (mmu.tkb: `user_pte_*` is always root 0, and process images run on
 // root 0 too), so nothing but that hand-maintained comment kept them
 // apart.
@@ -168,7 +168,7 @@ inline fn user_current_page_class_at(
     return user_page_class_at(kernel_process_current_root(current), index);
 }
 
-fn user_range_l3_span(address: usize, length: usize) -> (bool, usize, usize) {
+fn user_range_leaf_table_span(address: usize, length: usize) -> (bool, usize, usize) {
     if (address < USER_TEXT_VA || address >= USER_TEXT_VA + USER_RANGE_WINDOW ||
         length == 0 || length > USER_RANGE_WINDOW ||
         address - USER_TEXT_VA > USER_RANGE_WINDOW - length) {
@@ -216,7 +216,7 @@ private fn user_range_base(address: usize, length: usize) -> UserRangeBase {
 private fn user_range_span_ok(root: AddressSpaceRoot, address: usize, length: usize,
                       mode: UserAccessMode) -> bool {
     if (length == 0) { return true; }
-    let (span_ok, first, last) = user_range_l3_span(address, length);
+    let (span_ok, first, last) = user_range_leaf_table_span(address, length);
     if (span_ok == false) { return false; }
     let mut index: usize = first;
     while (index <= last) {
@@ -396,7 +396,7 @@ private fn user_range_resolve_cow(
         range: borrow UserWriteRange[process]) -> bool !{unsafe} {
     if (range.length == 0) { return true; }
     let (span_ok, first, last) =
-        user_range_l3_span(range.address, range.length);
+        user_range_leaf_table_span(range.address, range.length);
     if (span_ok == false) { return false; }
     let mut index: usize = first;
     while (index <= last) {
@@ -571,14 +571,14 @@ fn user_zero_fill(current: borrow ProcessCurrent[process, ProcessState::Running]
     return UserWriteResult::Written;
 }
 
-// Rewrites [first_l3, last_l3] in place, preserving each page's physical
+// Rewrites [first_leaf_table, last_leaf_table] in place, preserving each page's physical
 // frame and replacing only the attribute bits. Used by mprotect and rodata
 // segment mapping alike. `root` per user_range_check's own note above
 // (GitHub issue #263).
-private fn user_range_reprotect(root: AddressSpaceRoot, first_l3: usize, last_l3: usize,
+private fn user_range_reprotect(root: AddressSpaceRoot, first_leaf_table: usize, last_leaf_table: usize,
                         new_flags: usize) {
-    let mut index: usize = first_l3;
-    while (index <= last_l3) {
+    let mut index: usize = first_leaf_table;
+    while (index <= last_leaf_table) {
         let root_slot: usize = root_slot_word(address_space_root_slot(root));
         let write_result = address_space_reprotect_leaf(root, index, new_flags);
         match write_result {
@@ -592,8 +592,8 @@ private fn user_range_reprotect(root: AddressSpaceRoot, first_l3: usize, last_l3
 
 inline fn user_current_range_reprotect(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        first_l3: usize, last_l3: usize, new_flags: usize) !{unsafe} {
-    user_range_reprotect(kernel_process_current_root(current), first_l3, last_l3, new_flags);
+        first_leaf_table: usize, last_leaf_table: usize, new_flags: usize) !{unsafe} {
+    user_range_reprotect(kernel_process_current_root(current), first_leaf_table, last_leaf_table, new_flags);
 }
 
 // Boot-time negative-test coverage for issue #174: overflow, cross-page,
@@ -700,7 +700,7 @@ fn user_memory_boundary_probe_run(base: usize,
 // user_page_class_at used to always validate against root/slot 0's page
 // table regardless of which root value was actually meant, since neither
 // took a root parameter at all. Uses two temporary production address-space
-// records, mapped with DIFFERENT permissions at the SAME L3 index, and root
+// records, mapped with DIFFERENT permissions at the SAME leaf-table index, and root
 // 0 deliberately left unmapped at that same index throughout (root 0 is not
 // itself under test here, only used as the "wrong answer" a regression to
 // the old always-root-0 behavior would produce). If
@@ -838,7 +838,7 @@ fn user_memory_root_isolation_probe_run(root_a: AddressSpaceRoot, root_b: Addres
     if (user_page_class_at(checked_root_b, index) != 2) { ok = false; }
 
     // Keep one explicit leaf clear and let bulk release retire the other
-    // root's still-mapped leaf and its L3 table.
+    // root's still-mapped leaf and its leaf table.
     address_space_pte_clear(root_a, index);
     return ok && user_page_class_at(root_a, index) == 0 &&
         user_page_class_at(root_b, index) == 2;

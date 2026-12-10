@@ -15,7 +15,7 @@ use "kernel/kernel/cpu_authority.tkb";
 
 
 // User-page ownership is recorded only in the page tables. Address-space
-// cleanup walks populated L2 branches and their L3 PTEs, so neither image
+// cleanup walks populated branch-table entries and their leaf-table PTEs, so neither image
 // mappings nor clone rollback needs an enormous per-page shadow array.
 // Streaming ELF source selected only for the ext2-backed map entry point.
 // The metadata window still contains the ELF header/program table; file
@@ -133,7 +133,7 @@ private fn process_image_set_pair_source(slot: borrow ProcessImageSlot[0],
 // floors, 448 vs 504, and expressed that as two separate global
 // constants each consulted from its own set of sites). GitHub issue #254
 // needs exactly this: a process whose address space is bigger than one
-// L3 table gets a different `stack_top_page`, with no constant to chase.
+// leaf table gets a different `stack_top_page`, with no constant to chase.
 //
 // Same "one managed thing, one struct" rule as kernel/mm/page.tkb's
 // PageMeta (issue #253): a future per-address-space field belongs here,
@@ -141,7 +141,7 @@ private fn process_image_set_pair_source(slot: borrow ProcessImageSlot[0],
 struct ProcessImageRecord {
     // Live state.
     active_page_count: usize;
-    stack_lowest_l3: usize;      // current downward extent of the stack
+    stack_lowest_leaf_table: usize;      // current downward extent of the stack
     stack_growth_active: bool;
     // Layout proper.
     stack_top_page: usize;       // highest page; the initial stack page
@@ -416,7 +416,7 @@ private fn process_image_record_copy(record: borrow &mut ProcessImageRecord)
         -> ProcessImageRecord {
     let mut value: ProcessImageRecord;
     value.active_page_count = record.active_page_count;
-    value.stack_lowest_l3 = record.stack_lowest_l3;
+    value.stack_lowest_leaf_table = record.stack_lowest_leaf_table;
     value.stack_growth_active = record.stack_growth_active;
     value.stack_top_page = record.stack_top_page;
     value.stack_low_page = record.stack_low_page;
@@ -488,18 +488,18 @@ private fn process_image_set_active_page_count_pinned(
     process_image_record_unpin(pin);
 }
 
-fn process_image_set_stack_lowest_l3(root: usize @ identity,
+fn process_image_set_stack_lowest_leaf_table(root: usize @ identity,
         evidence: borrow ProcessImageRecordExists[identity], value: usize) !{unsafe} {
     let RegionPinned(ProcessImageRecord)::Pinned(pin) =
             process_image_record_pin(&process_image_pool, root) else {
         RegionPinned(ProcessImageRecord)::Stale => { process_image_record_lost(); return; }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.stack_lowest_l3 = value;
+    record.stack_lowest_leaf_table = value;
     process_image_record_unpin(pin);
 }
 
-private fn process_image_set_stack_lowest_l3_pinned(
+private fn process_image_set_stack_lowest_leaf_table_pinned(
         pinned: sink RegionPinned(ProcessImageRecord)[images],
         value: usize) !{unsafe} {
     let RegionPinned(ProcessImageRecord)::Pinned(pin) = pinned else {
@@ -509,7 +509,7 @@ private fn process_image_set_stack_lowest_l3_pinned(
         }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.stack_lowest_l3 = value;
+    record.stack_lowest_leaf_table = value;
     process_image_record_unpin(pin);
 }
 
@@ -645,12 +645,12 @@ fn process_image_set_clone_vm_page_count(root: usize @ identity,
 
 // The state a root's record starts in, written down rather than left as
 // whatever zeroing produced (issue #392). Zero is not the fresh value of
-// stack_lowest_l3: the stack grows DOWNWARD from the top page, so "nothing
+// stack_lowest_leaf_table: the stack grows DOWNWARD from the top page, so "nothing
 // grown yet" is the top page, not 0.
 private fn process_image_record_reset(record: borrow &mut ProcessImageRecord) {
     record.active_page_count = 0;
     record.stack_growth_active = false;
-    record.stack_lowest_l3 = process_stack_top_page();
+    record.stack_lowest_leaf_table = process_stack_top_page();
     record.stack_top_page = process_stack_top_page();
     record.stack_low_page = PROCESS_STACK_LOW;
     record.heap_page_count = PROCESS_HEAP_PAGES_DEFAULT;
@@ -944,7 +944,7 @@ private fn process_image_pte_read(target: AddressSpaceRoot, index: usize) -> usi
     return address_space_pte_read(target, index);
 }
 
-// Do not transfer PageOwner until the lazy-L3 allocation and PTE write have
+// Do not transfer PageOwner until the lazy leaf-table allocation and PTE write have
 // both succeeded. This is the mapping-side half of address_space.tkb's OOM
 // contract; the failure arm returns the still-owned physical page directly.
 private inline fn process_image_install_page_ordinary(target: AddressSpaceRoot,
@@ -952,9 +952,9 @@ private inline fn process_image_install_page_ordinary(target: AddressSpaceRoot,
                               index: usize, flags: usize) -> bool
         requires init(page_bytes(page)[0..<PAGE_SIZE]) {
     let reservation = page_allocation_ordinary();
-    let mut l3_slots: AddressSpaceL3ExecSlots[0] = address_space_l3_slots_ordinary();
-    let result = process_image_install_page(target, page, index, flags, reservation, l3_slots);
-    address_space_l3_slots_ordinary_end(l3_slots);
+    let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] = address_space_leaf_table_slots_ordinary();
+    let result = process_image_install_page(target, page, index, flags, reservation, leaf_table_slots);
+    address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
     page_allocation_ordinary_end(reservation);
     return result;
 }
@@ -962,9 +962,9 @@ private inline fn process_image_install_page_ordinary(target: AddressSpaceRoot,
 private fn process_image_install_page(target: AddressSpaceRoot,
                               page: sink PageOwner[page_id],
                               index: usize, flags: usize, reservation: borrow PageReservation[mode],
-        l3_slots: borrow mut AddressSpaceL3ExecSlots[process]) -> bool {
+        leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> bool {
     match address_space_map_page(
-            target, index, page, flags, reservation, l3_slots) {
+            target, index, page, flags, reservation, leaf_table_slots) {
         AddressSpacePteWriteResult::Invalid => {
             return false;
         }
@@ -1123,7 +1123,7 @@ fn process_clone_vm_rollback_with_reservation(dest_space: AddressSpaceRoot, rese
         };
         process_image_set_active_page_count(root, evidence, 0);
         process_image_set_stack_growth_active(root, evidence, false);
-        process_image_set_stack_lowest_l3(root, evidence, process_stack_top_page());
+        process_image_set_stack_lowest_leaf_table(root, evidence, process_stack_top_page());
         process_image_set_clone_vm_outstanding(root, evidence, false);
         process_image_set_clone_vm_page_count(root, evidence, 0);
         // GitHub issue #1151: its region's pages went with the mappings.
@@ -1218,7 +1218,7 @@ private fn process_image_clone_vm_begin(
     // stale counts would leak into the next fork.
     process_image_set_stack_growth_active(dest, evidence, false);
     process_image_set_active_page_count(dest, evidence, 0);
-    process_image_set_stack_lowest_l3(dest, evidence, process_stack_top_page());
+    process_image_set_stack_lowest_leaf_table(dest, evidence, process_stack_top_page());
     // GitHub issue #258 step 2: a child inherits the parent's layout, not a
     // global constant -- which is the whole point of the layout being data.
     process_image_set_stack_top_page(dest, evidence, process_stack_top_page());
@@ -1231,24 +1231,24 @@ private fn process_image_clone_vm_begin(
         process_clone_vm_rollback(dest_space);
         return ProcessCloneVmResult::OutOfMemory;
     }
-    // Tracks the lowest growth-region L3 index actually copied below, so the
+    // Tracks the lowest growth-region leaf-table index actually copied below, so the
     // child's watermark reflects its real page table rather than being
     // inherited verbatim from the parent's own
-    // process_image_record_read(source).stack_lowest_l3 bookkeeping, which only
+    // process_image_record_read(source).stack_lowest_leaf_table bookkeeping, which only
     // describes the parent's own demand-grown pages, not the child's.
-    let mut clone_stack_lowest_l3: usize = process_stack_top_page();
-    // GitHub issue #392: one BRANCH at a time. A branch with no L3 table
+    let mut clone_stack_lowest_leaf_table: usize = process_stack_top_page();
+    // GitHub issue #392: one BRANCH at a time. A branch with no leaf table
     // has no present PTEs, so the old flat 0..<USER_SPACE_PAGE_COUNT walk
     // asked 511 of every 512 questions for nothing -- 262144 validated
     // reads per fork, and forks are what this kernel does most. Same
-    // answer, same order (l3_index still ascends), ~200x less of it.
+    // answer, same order (leaf_table_index still ascends), ~200x less of it.
     for branch: usize in 0..<USER_LEAF_TABLE_COUNT {
-      if (address_space_l3_branch_present(parent.root, branch) == false) {
+      if (address_space_leaf_table_branch_present(parent.root, branch) == false) {
         continue;
       }
       for entry: usize in 0..<USER_LEAF_ENTRY_COUNT {
-        let l3_index: usize = branch * USER_LEAF_ENTRY_COUNT + entry;
-        let parent_pte: usize = address_space_pte_read(parent.root, l3_index);
+        let leaf_table_index: usize = branch * USER_LEAF_ENTRY_COUNT + entry;
+        let parent_pte: usize = address_space_pte_read(parent.root, leaf_table_index);
         if (parent_pte != 0) {
             let parent_physical: usize = parent_pte & USER_PAGE_PHYS_MASK;
             let retained = match page_mapping_retain_physical(parent_physical,
@@ -1278,7 +1278,7 @@ private fn process_image_clone_vm_begin(
             if (cow) {
                 child_pte = address_space_pte_cow_value(parent_pte);
             }
-            let write_result = address_space_map_retained(dest_space, l3_index,
+            let write_result = address_space_map_retained(dest_space, leaf_table_index,
                     parent_physical, child_pte, retained);
             match write_result {
                 AddressSpacePteWriteResult::Invalid => {
@@ -1292,7 +1292,7 @@ private fn process_image_clone_vm_begin(
                 AddressSpacePteWriteResult::Written => {
                     if (cow) {
                         let write_result = address_space_reprotect_leaf(
-                                parent.root, l3_index,
+                                parent.root, leaf_table_index,
                                 address_space_pte_cow_value(parent_pte));
                         match write_result {
                             AddressSpacePteWriteResult::Invalid => {
@@ -1308,11 +1308,11 @@ private fn process_image_clone_vm_begin(
                         }
                     }
                     clone_page_count = clone_page_count + 1;
-                    if (l3_index >=
+                    if (leaf_table_index >=
                             process_image_record_read(clone_src, source_evidence).stack_low_page &&
-                        l3_index < process_stack_top_page() &&
-                        l3_index < clone_stack_lowest_l3) {
-                        clone_stack_lowest_l3 = l3_index;
+                        leaf_table_index < process_stack_top_page() &&
+                        leaf_table_index < clone_stack_lowest_leaf_table) {
+                        clone_stack_lowest_leaf_table = leaf_table_index;
                     }
                 }
             }
@@ -1330,7 +1330,7 @@ private fn process_image_clone_vm_begin(
     // mapped at fork time (issue #219).
     process_image_set_active_page_count(dest, evidence, clone_page_count);
     process_image_set_stack_growth_active(dest, evidence, true);
-    process_image_set_stack_lowest_l3(dest, evidence, clone_stack_lowest_l3);
+    process_image_set_stack_lowest_leaf_table(dest, evidence, clone_stack_lowest_leaf_table);
     process_image_set_clone_vm_page_count(dest, evidence, clone_page_count);
     process_image_set_clone_vm_outstanding(dest, evidence, true);
     return ProcessCloneVmResult::Copied;
@@ -1576,7 +1576,7 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
     // page active, nothing yet grown below the top.
     process_image_set_stack_growth_active(0, evidence, true);
     process_image_set_active_page_count(0, evidence, 1);
-    process_image_set_stack_lowest_l3(0, evidence, process_stack_top_page());
+    process_image_set_stack_lowest_leaf_table(0, evidence, process_stack_top_page());
     process_image_set_stack_top_page(0, evidence, process_stack_top_page());
     process_image_set_stack_low_page(0, evidence, PROCESS_STACK_LOW);
     process_image_set_heap_page_count(0, evidence, PROCESS_HEAP_PAGES_DEFAULT);
@@ -1661,7 +1661,7 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
     address_space_pte_clear(address_space_boot_root(), process_stack_top_page());
     process_image_set_stack_growth_active(0, evidence, false);
     process_image_set_active_page_count(0, evidence, 0);
-    process_image_set_stack_lowest_l3(0, evidence, process_stack_top_page());
+    process_image_set_stack_lowest_leaf_table(0, evidence, process_stack_top_page());
     address_space_release_root(child_root_root);
     scheduled_process_probe_root_release(child_owner, child_running);
     return ok;
@@ -1865,7 +1865,7 @@ private fn process_image_teardown_finish(target: AddressSpaceRoot,
         process_image_record_pin_words(&process_image_pool, words), 0);
     process_image_set_stack_growth_active_pinned(
         process_image_record_pin_words(&process_image_pool, words), false);
-    process_image_set_stack_lowest_l3_pinned(
+    process_image_set_stack_lowest_leaf_table_pinned(
         process_image_record_pin_words(&process_image_pool, words), process_stack_top_page());
     atomic_word_fetch_add(&process_image_exec_reap_count, 1);
     if (process_image_root_window_is_clear(target)) {
@@ -2191,19 +2191,19 @@ private fn process_image_load_page(slot: borrow ProcessImageSlot[0],
                            plan: DistroElfLoadPlan,
                            header: DistroElfSegment,
                            load_bias: usize,
-                           l3_index: usize)
+                           leaf_table_index: usize)
         -> ProcessImagePageLoadResult !{unsafe} borrows(plan) {
     match process_image_staging[slot.index].source {
         ProcessImageSourceState::Absent => {}
         ProcessImageSourceState::Ext2(source) => {
             return process_image_load_page_ext2(
-                slot, page, plan, header, load_bias, l3_index);
+                slot, page, plan, header, load_bias, leaf_table_index);
         }
     }
     let bytes = page_bytes(page);
     for i: usize in 0..<4096 { bytes[i] = 0; }
 
-    let page_start: usize = l3_index * PAGE_SIZE;
+    let page_start: usize = leaf_table_index * PAGE_SIZE;
     let page_end: usize = page_start + PAGE_SIZE;
     let segment_start: usize = (header.virtual_address as usize) + load_bias;
     let file_size: usize = header.file_size;
@@ -2271,7 +2271,7 @@ private fn process_image_load_page_ext2(slot: borrow ProcessImageSlot[0],
                                 plan: DistroElfLoadPlan,
                                 header: DistroElfSegment,
                                 load_bias: usize,
-                                l3_index: usize)
+                                leaf_table_index: usize)
         -> ProcessImagePageLoadResult !{unsafe} borrows(plan) {
     let context: &mut ProcessImageStaging = &process_image_staging[slot.index];
     let mut source: ProcessImageExt2Source = match context.source {
@@ -2282,7 +2282,7 @@ private fn process_image_load_page_ext2(slot: borrow ProcessImageSlot[0],
     };
     let bytes = page_bytes(page);
     for i: usize in 0..<4096 { bytes[i] = 0; }
-    let page_start: usize = l3_index * PAGE_SIZE;
+    let page_start: usize = leaf_table_index * PAGE_SIZE;
     let page_end: usize = page_start + PAGE_SIZE;
     let segment_start: usize = (header.virtual_address as usize) + load_bias;
     let file_size: usize = header.file_size;
@@ -2353,8 +2353,8 @@ private fn process_image_load_page_ext2(slot: borrow ProcessImageSlot[0],
     return ProcessImagePageLoadResult::Loaded;
 }
 
-// Address-space cleanup walks the actual L2/L3 tree, releasing every
-// transferred user page and every dynamic L3 table page. It needs no
+// Address-space cleanup walks the actual branch/leaf-table tree, releasing every
+// transferred user page and every dynamic leaf table page. It needs no
 // per-image page-index list and scales with populated branches.
 private fn process_image_cleanup_root(target: AddressSpaceRoot, reservation: borrow PageReservation[mode]) {
     let root: usize = root_slot_word(address_space_root_slot(target));
@@ -2365,7 +2365,7 @@ private fn process_image_cleanup_root(target: AddressSpaceRoot, reservation: bor
     };
     process_image_set_active_page_count(root, evidence, 0);
     process_image_set_stack_growth_active(root, evidence, false);
-    process_image_set_stack_lowest_l3(root, evidence, process_stack_top_page());
+    process_image_set_stack_lowest_leaf_table(root, evidence, process_stack_top_page());
 }
 
 
@@ -2431,8 +2431,8 @@ private fn process_image_handle_translation_abort(target: AddressSpaceRoot, esr:
         return mmap_region_fault_in(
             target, (fault_address - USER_TEXT_VA) / PAGE_SIZE);
     }
-    // A missing PTE inside an existing L3 is a level-3 translation fault
-    // (0x07). A stack expansion into an unpopulated lazy-L3 branch faults
+    // A missing PTE inside an existing leaf table is a level-3 translation fault
+    // (0x07). A stack expansion into an unpopulated lazy leaf-table branch faults
     // one level earlier (0x06); both are valid only after the range checks
     // below prove this is the current process's reserved stack.
     let evidence = match process_image_record_ensure(root) {
@@ -2452,13 +2452,13 @@ private fn process_image_handle_translation_abort(target: AddressSpaceRoot, esr:
     }
     let fault_index: usize = (fault_address - USER_TEXT_VA) / PAGE_SIZE;
     if (fault_index < process_image_record_read(root, evidence).stack_low_page ||
-        fault_index >= process_image_record_read(root, evidence).stack_lowest_l3) {
+        fault_index >= process_image_record_read(root, evidence).stack_lowest_leaf_table) {
         return false;
     }
-    for l3_index: usize in
-            fault_index..<process_image_record_read(root, evidence).stack_lowest_l3 {
+    for leaf_table_index: usize in
+            fault_index..<process_image_record_read(root, evidence).stack_lowest_leaf_table {
         if (process_image_record_read(root, evidence).active_page_count >= USER_SPACE_PAGE_COUNT ||
-            process_image_pte_read(target, l3_index) != 0) {
+            process_image_pte_read(target, leaf_table_index) != 0) {
             return false;
         }
         match page_alloc(PageOwnerTag::UserPage) {
@@ -2467,7 +2467,7 @@ private fn process_image_handle_translation_abort(target: AddressSpaceRoot, esr:
                 let bytes = page_bytes(stack_page);
                 for i: usize in 0..<4096 { bytes[i] = 0; }
                 if (process_image_install_page_ordinary(target,
-                        stack_page, l3_index, USER_RW_XN_FLAGS) == false) {
+                        stack_page, leaf_table_index, USER_RW_XN_FLAGS) == false) {
                     return false;
                 }
                 process_image_set_active_page_count(root, evidence,
@@ -2475,7 +2475,7 @@ private fn process_image_handle_translation_abort(target: AddressSpaceRoot, esr:
             }
         }
     }
-    process_image_set_stack_lowest_l3(root, evidence, fault_index);
+    process_image_set_stack_lowest_leaf_table(root, evidence, fault_index);
     return true;
 }
 
@@ -2501,7 +2501,7 @@ private fn process_image_unmap_pages(target: AddressSpaceRoot, count: usize, res
                 process_image_record_read(root_index, evidence).active_page_count > count) {
                 process_image_set_stack_growth_active(root_index, evidence, false);
                 process_image_set_active_page_count(root_index, evidence, 0);
-                process_image_set_stack_lowest_l3(root_index, evidence,
+                process_image_set_stack_lowest_leaf_table(root_index, evidence,
         process_stack_top_page());
             }
             process_image_cleanup_root(process_image_root_space(root), reservation);
@@ -2527,7 +2527,7 @@ private fn process_image_map_segments(slot: borrow ProcessImageSlot[0],
                               plan: DistroElfLoadPlan,
                               load_bias: usize,
                               already_mapped: usize, reservation: borrow PageReservation[mode],
-        l3_slots: borrow mut AddressSpaceL3ExecSlots[process])
+        leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process])
         -> ProcessImageSegmentsResult borrows(plan) {
     if (plan.extent > USER_SPACE_BYTES ||
         load_bias > USER_SPACE_BYTES - plan.extent) {
@@ -2560,8 +2560,8 @@ private fn process_image_map_segments(slot: borrow ProcessImageSlot[0],
                 process_image_cleanup_root(target, reservation);
                 return ProcessImageSegmentsResult::OutOfMemory;
             }
-            for l3_index: usize in first_page..<last_page {
-                if (process_image_pte_read(target, l3_index) != 0) {
+            for leaf_table_index: usize in first_page..<last_page {
+                if (process_image_pte_read(target, leaf_table_index) != 0) {
                     process_image_cleanup_root(target, reservation);
                     return ProcessImageSegmentsResult::Invalid;
                 }
@@ -2572,7 +2572,7 @@ private fn process_image_map_segments(slot: borrow ProcessImageSlot[0],
                     }
                     PageAllocResult::Allocated(page) => {
                         match process_image_load_page(
-                                slot, page, plan, header, load_bias, l3_index) {
+                                slot, page, plan, header, load_bias, leaf_table_index) {
                             ProcessImagePageLoadResult::Invalid => {
                                 page_free(page);
                                 process_image_cleanup_root(target, reservation);
@@ -2591,7 +2591,7 @@ private fn process_image_map_segments(slot: borrow ProcessImageSlot[0],
                                     DistroElfAccess::ReadWrite => {}
                                 }
                                 if (process_image_install_page(target,
-                                        page, l3_index, flags, reservation, l3_slots) == false) {
+                                        page, leaf_table_index, flags, reservation, leaf_table_slots) == false) {
                                     process_image_cleanup_root(target, reservation);
                                     return ProcessImageSegmentsResult::OutOfMemory;
                                 }
@@ -2614,7 +2614,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                             interpreter_bias: usize,
                             argv: borrow []const u8,
                             argc: usize, reservation: borrow PageReservation[mode],
-        l3_slots: borrow mut AddressSpaceL3ExecSlots[process])
+        leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process])
         -> ProcessImagePairProbeResult borrows(primary,interpreter) {
     // GitHub issue #258 step 2: this path's own layout, seeded before any
     // consumer reads it. Its stack floor is higher than the static path's
@@ -2643,7 +2643,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
     process_image_set_stack_top_page(root, evidence, process_stack_top_page());
     process_image_set_stack_low_page(root, evidence, PROCESS_STACK_LOW);
     process_image_set_heap_page_count(root, evidence, PROCESS_HEAP_PAGES_DEFAULT);
-    match process_image_map_segments(slot, target, primary, 0, 0, reservation, l3_slots) {
+    match process_image_map_segments(slot, target, primary, 0, 0, reservation, leaf_table_slots) {
         ProcessImageSegmentsResult::Invalid => {
             return ProcessImagePairProbeResult::Invalid;
         }
@@ -2659,7 +2659,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                 }
             }
             match process_image_map_segments(
-                    slot, target, interpreter, interpreter_bias, primary_count, reservation, l3_slots) {
+                    slot, target, interpreter, interpreter_bias, primary_count, reservation, leaf_table_slots) {
                 ProcessImageSegmentsResult::Invalid => {
                     return ProcessImagePairProbeResult::Invalid;
                 }
@@ -2689,8 +2689,8 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                         return ProcessImagePairProbeResult::Invalid;
                     }
                     let mut mapped: usize = total;
-                    for l3_index: usize in heap_first_page..<heap_last_page {
-                        if (process_image_pte_read(target, l3_index) != 0) {
+                    for leaf_table_index: usize in heap_first_page..<heap_last_page {
+                        if (process_image_pte_read(target, leaf_table_index) != 0) {
                             process_image_cleanup_root(target, reservation);
                             return ProcessImagePairProbeResult::Invalid;
                         }
@@ -2703,8 +2703,8 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                                 let bytes = page_bytes(heap_page);
                                 for i: usize in 0..<4096 { bytes[i] = 0; }
                                 if (process_image_install_page(target,
-                                        heap_page, l3_index,
-                                        USER_RW_XN_FLAGS, reservation, l3_slots) == false) {
+                                        heap_page, leaf_table_index,
+                                        USER_RW_XN_FLAGS, reservation, leaf_table_slots) == false) {
                                     process_image_cleanup_root(target, reservation);
                                     return ProcessImagePairProbeResult::Invalid;
                                 }
@@ -2717,11 +2717,11 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                     // the top mapped; the much larger reservation below
                     // remains demand-faulted rather than eagerly consuming
                     // every page in the 1 GiB address-space slot.
-                    for l3_index: usize in
+                    for leaf_table_index: usize in
                             process_stack_top_page() -
                             (PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1)..<
                             process_stack_top_page() {
-                        if (process_image_pte_read(target, l3_index) != 0) {
+                        if (process_image_pte_read(target, leaf_table_index) != 0) {
                             process_image_cleanup_root(target, reservation);
                             return ProcessImagePairProbeResult::Invalid;
                         }
@@ -2734,8 +2734,8 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                                 let bytes = page_bytes(stack_page);
                                 for i: usize in 0..<4096 { bytes[i] = 0; }
                                 if (process_image_install_page(target,
-                                        stack_page, l3_index,
-                                        USER_RW_XN_FLAGS, reservation, l3_slots) == false) {
+                                        stack_page, leaf_table_index,
+                                        USER_RW_XN_FLAGS, reservation, leaf_table_slots) == false) {
                                     process_image_cleanup_root(target, reservation);
                                     return ProcessImagePairProbeResult::Invalid;
                                 }
@@ -2760,7 +2760,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                                 ProcessImageStackResult::Ready => {
                                         if (process_image_install_page(target,
                                                 stack, process_stack_top_page(),
-                                                USER_RW_XN_FLAGS, reservation, l3_slots) == false) {
+                                                USER_RW_XN_FLAGS, reservation, leaf_table_slots) == false) {
                                             process_image_cleanup_root(target, reservation);
                                             return ProcessImagePairProbeResult::Invalid;
                                         }
@@ -2815,7 +2815,7 @@ fn process_image_pair_map_ext2_in_root(
         argv: borrow []const u8,
         argc: usize,
         target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
-        l3_slots: borrow mut AddressSpaceL3ExecSlots[process]) -> ProcessImagePairProbeResult borrows(primary,interpreter) {
+        leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImagePairProbeResult borrows(primary,interpreter) {
     let root: usize = root_slot_word(address_space_root_slot(target));
     if (address_space_root_key_valid(root) == false ||
         address_space_is_live(target) == false) {
@@ -2827,7 +2827,7 @@ fn process_image_pair_map_ext2_in_root(
     process_image_set_pair_source(
         slot, interpreter_mount, interpreter_inode, interpreter_length);
     let result = process_image_pair_probe(
-        slot, target, primary, interpreter, interpreter_bias, argv, argc, reservation, l3_slots);
+        slot, target, primary, interpreter, interpreter_bias, argv, argc, reservation, leaf_table_slots);
     process_image_slot_release(slot);
     return result;
 }
@@ -2838,9 +2838,9 @@ private inline fn process_image_map_current_ordinary(slot: borrow ProcessImageSl
                              argv: borrow []const u8,
                              argc: usize) -> ProcessImageMapResult borrows(plan) {
     let reservation = page_allocation_ordinary();
-    let mut l3_slots: AddressSpaceL3ExecSlots[0] = address_space_l3_slots_ordinary();
-    let result = process_image_map_current(slot, target, plan, argv, argc, reservation, l3_slots);
-    address_space_l3_slots_ordinary_end(l3_slots);
+    let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] = address_space_leaf_table_slots_ordinary();
+    let result = process_image_map_current(slot, target, plan, argv, argc, reservation, leaf_table_slots);
+    address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
     page_allocation_ordinary_end(reservation);
     return result;
 }
@@ -2850,7 +2850,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
                              plan: DistroElfLoadPlan,
                              argv: borrow []const u8,
                              argc: usize, reservation: borrow PageReservation[mode],
-        l3_slots: borrow mut AddressSpaceL3ExecSlots[process]) -> ProcessImageMapResult borrows(plan) {
+        leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult borrows(plan) {
     // GitHub issue #516: the same refusal, through this function's own
     // "cannot map" case.
     let root: usize = match process_image_root_checked(target) {
@@ -2867,7 +2867,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
     };
     process_image_set_stack_growth_active(root, evidence, false);
     process_image_set_active_page_count(root, evidence, 0);
-    process_image_set_stack_lowest_l3(root, evidence, process_stack_top_page());
+    process_image_set_stack_lowest_leaf_table(root, evidence, process_stack_top_page());
     process_image_set_stack_top_page(root, evidence, process_stack_top_page());
     process_image_set_stack_low_page(root, evidence, PROCESS_STACK_LOW);
     process_image_set_heap_page_count(root, evidence, PROCESS_HEAP_PAGES_DEFAULT);
@@ -2875,7 +2875,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
         return ProcessImageMapResult::OutOfMemory;
     }
     let mut mapped: usize = 0;
-    match process_image_map_segments(slot, target, plan, 0, 0, reservation, l3_slots) {
+    match process_image_map_segments(slot, target, plan, 0, 0, reservation, leaf_table_slots) {
         ProcessImageSegmentsResult::Invalid => {
             return ProcessImageMapResult::InvalidImage;
         }
@@ -2898,8 +2898,8 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
         process_image_cleanup_root(target, reservation);
         return ProcessImageMapResult::OutOfMemory;
     }
-    for l3_index: usize in heap_first_page..<heap_last_page {
-        if (process_image_pte_read(target, l3_index) != 0) {
+    for leaf_table_index: usize in heap_first_page..<heap_last_page {
+        if (process_image_pte_read(target, leaf_table_index) != 0) {
             process_image_cleanup_root(target, reservation);
             return ProcessImageMapResult::InvalidImage;
         }
@@ -2912,7 +2912,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
                 let bytes = page_bytes(heap_page);
                 for i: usize in 0..<4096 { bytes[i] = 0; }
                 if (process_image_install_page(target,
-                        heap_page, l3_index, USER_RW_XN_FLAGS, reservation, l3_slots) == false) {
+                        heap_page, leaf_table_index, USER_RW_XN_FLAGS, reservation, leaf_table_slots) == false) {
                     process_image_cleanup_root(target, reservation);
                     return ProcessImageMapResult::OutOfMemory;
                 }
@@ -2939,7 +2939,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
                 ProcessImageStackResult::Ready => {
                         if (process_image_install_page(target,
                                 stack, process_stack_top_page(),
-                                USER_RW_XN_FLAGS, reservation, l3_slots) == false) {
+                                USER_RW_XN_FLAGS, reservation, leaf_table_slots) == false) {
                             process_image_cleanup_root(target, reservation);
                             return ProcessImageMapResult::OutOfMemory;
                         }
@@ -2988,7 +2988,7 @@ fn process_image_map_ext2_in_root(plan: DistroElfLoadPlan,
                                   argv: borrow []const u8,
                                   argc: usize,
                                   target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
-        l3_slots: borrow mut AddressSpaceL3ExecSlots[process]) -> ProcessImageMapResult borrows(plan) {
+        leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult borrows(plan) {
     let root: usize = root_slot_word(address_space_root_slot(target));
     if (address_space_root_key_valid(root) == false ||
         address_space_is_live(target) == false) {
@@ -2996,7 +2996,7 @@ fn process_image_map_ext2_in_root(plan: DistroElfLoadPlan,
     }
     let slot: ProcessImageSlot[0] = process_image_slot_acquire();
     process_image_set_source(slot, mount, inode, file_length);
-    let result = process_image_map_current(slot, target, plan, argv, argc, reservation, l3_slots);
+    let result = process_image_map_current(slot, target, plan, argv, argc, reservation, leaf_table_slots);
     process_image_slot_release(slot);
     return result;
 }
@@ -3005,7 +3005,7 @@ fn process_image_map_ext2_in_root(plan: DistroElfLoadPlan,
 // can reserve them (page_reserve) before the old image is torn down. Every
 // page the static and pair mappers allocate is a page of one of these
 // spans -- each PT_LOAD span, the heap, the eager stack -- plus at most one
-// lazily allocated L3 table per 2 MiB branch a span touches (a branch two
+// lazily allocated leaf table per 2 MiB branch a span touches (a branch two
 // spans share is counted twice, which only over-reserves). The argv page
 // is reserved by execve itself (#700), and the image record exists before
 // the exec (clone_vm_begin or an earlier exec made it). Every PT_LOAD page
@@ -3601,7 +3601,7 @@ private fn mmap_region_fault_in(target: AddressSpaceRoot, page: usize) -> bool !
 private fn mmap_region_populate(target: AddressSpaceRoot, address: usize,
                         length: usize) -> bool !{unsafe} {
     if (length == 0 || address < USER_TEXT_VA) { return true; }
-    let (span_ok, first, last) = user_range_l3_span(address, length);
+    let (span_ok, first, last) = user_range_leaf_table_span(address, length);
     if (span_ok == false || last < MMAP_REGION_FIRST_PAGE ||
         first >= MMAP_REGION_FIRST_PAGE + MMAP_REGION_PAGES) {
         return true;
@@ -3650,7 +3650,7 @@ inline fn mmap_region_populate_current(
 }
 
 // GitHub issue #1151: the boot suite's end-of-run page accounting. The
-// region pages and the L3 tables that map them.
+// region pages and the leaf tables that map them.
 fn mmap_region_resident_pages(
         current: borrow ProcessCurrent[process, ProcessState::Running]) -> usize !{unsafe} {
     let mut target: AddressSpaceRoot = kernel_process_current_root(current);
@@ -3658,7 +3658,7 @@ fn mmap_region_resident_pages(
     for branch: usize in 0..<USER_LEAF_TABLE_COUNT {
         if (branch >= MMAP_REGION_FIRST_PAGE / USER_LEAF_ENTRY_COUNT &&
             branch < (MMAP_REGION_FIRST_PAGE + MMAP_REGION_PAGES) / USER_LEAF_ENTRY_COUNT &&
-            address_space_l3_branch_present(target, branch)) {
+            address_space_leaf_table_branch_present(target, branch)) {
             count = count + 1;
         }
     }

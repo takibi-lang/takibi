@@ -14,8 +14,8 @@ use "kernel/arch/@/mm/user_pte.tkb";
 // mmu_user_leaf_* walk (GitHub issue #1590). This file names a user page by
 // its window index and splits it only as index / USER_LEAF_ENTRY_COUNT
 // (which leaf table) and index % USER_LEAF_ENTRY_COUNT (which PTE). The
-// "L3" and "l2" in this file's own names mean the leaf table and the fixed
-// branch table, not level numbers.
+// "leaf table" and "branch table" in this file's own names (GitHub issue
+// #1609) are these roles, not level numbers; arch code keeps its own names.
 
 
 // The user page descriptor encodings (USER_*_FLAGS, USER_PTE_PERMISSION_MASK,
@@ -83,7 +83,7 @@ inline fn root_slot_word(slot: RootSlot) -> usize {
 struct AddressSpaceBacking {
     live: bool;
     l1_physical: usize;
-    l2_physical: usize;
+    branch_table_physical: usize;
     // GitHub issue #402: the ASID and the generation it was handed out in.
     // Both, because a number alone cannot say whether it is still this
     // root's -- an ASID rollover hands every number out again, and what
@@ -91,8 +91,8 @@ struct AddressSpaceBacking {
     // root that has never been activated and therefore never needed one.
     asid: usize;
     asid_generation: usize;
-    private l3_head_address: usize;
-    private l3_head_generation: usize;
+    private leaf_table_head_address: usize;
+    private leaf_table_head_generation: usize;
 }
 
 // GitHub issue #392: pooled, not an array keyed by process slot. The
@@ -467,7 +467,7 @@ struct no_copy SecondaryBootstrapHandoff {
 struct BootRootBacking {
     private live: bool;
     private l1_physical: usize;
-    private l2_physical: usize;
+    private branch_table_physical: usize;
     private asid: usize;
     private asid_generation: usize;
 }
@@ -512,7 +512,7 @@ private fn address_space_backing_read_existing(root: AddressSpaceRoot)
 private fn address_space_backing_copy(backing: borrow &mut AddressSpaceBacking)
         -> AddressSpaceBacking {
     let mut value: AddressSpaceBacking = { backing.live, backing.l1_physical,
-        backing.l2_physical, backing.asid, backing.asid_generation, 0, 0 };
+        backing.branch_table_physical, backing.asid, backing.asid_generation, 0, 0 };
     return value;
 }
 
@@ -525,7 +525,7 @@ private fn address_space_backing_read_checked(root: AddressSpaceRoot)
     if (slot == 0) {
         value.live = address_space_backing_root0.backing.live;
         value.l1_physical = address_space_backing_root0.backing.l1_physical;
-        value.l2_physical = address_space_backing_root0.backing.l2_physical;
+        value.branch_table_physical = address_space_backing_root0.backing.branch_table_physical;
         value.asid = address_space_backing_root0.backing.asid;
         value.asid_generation = address_space_backing_root0.backing.asid_generation;
         return address_space_backing_exists(slot, root, value);
@@ -560,7 +560,7 @@ private fn address_space_backing_write(
             let backing: &mut AddressSpaceBacking = region_pin_record(pin);
             backing.live = value.live;
             backing.l1_physical = value.l1_physical;
-            backing.l2_physical = value.l2_physical;
+            backing.branch_table_physical = value.branch_table_physical;
             backing.asid = value.asid;
             backing.asid_generation = value.asid_generation;
             address_space_backing_unpin(pin);
@@ -632,11 +632,11 @@ fn address_space_l1_physical(root: AddressSpaceRoot) -> usize {
     return backing.l1_physical;
 }
 
-private fn address_space_l2_physical(root: AddressSpaceRoot) -> usize {
+private fn address_space_branch_table_physical(root: AddressSpaceRoot) -> usize {
     if (address_space_root_key_valid(root.slot) == false) { return 0; }
     let mut backing: AddressSpaceBacking = address_space_backing_read(root);
     if (backing.live == false) { return 0; }
-    return backing.l2_physical;
+    return backing.branch_table_physical;
 }
 
 fn address_space_asid(root: AddressSpaceRoot) -> usize {
@@ -649,7 +649,7 @@ fn address_space_asid(root: AddressSpaceRoot) -> usize {
 struct AddressSpaceDiagnosticSnapshot {
     live: bool;
     l1_physical: usize;
-    l2_physical: usize;
+    branch_table_physical: usize;
     asid: usize;
 }
 
@@ -676,7 +676,7 @@ fn address_space_diagnostic_snapshot(
     if (root.slot == 0) {
         snapshot.live = address_space_backing_root0.backing.live;
         snapshot.l1_physical = address_space_backing_root0.backing.l1_physical;
-        snapshot.l2_physical = address_space_backing_root0.backing.l2_physical;
+        snapshot.branch_table_physical = address_space_backing_root0.backing.branch_table_physical;
         snapshot.asid = address_space_backing_root0.backing.asid;
         return AddressSpaceDiagnosticResult::Ready(snapshot);
     }
@@ -687,7 +687,7 @@ fn address_space_diagnostic_snapshot(
             let mut backing: AddressSpaceBacking = address_space_backing_copy(region_inspection_record(inspected));
             snapshot.live = backing.live;
             snapshot.l1_physical = backing.l1_physical;
-            snapshot.l2_physical = backing.l2_physical;
+            snapshot.branch_table_physical = backing.branch_table_physical;
             snapshot.asid = backing.asid;
             region_inspection_drop(inspected);
             return AddressSpaceDiagnosticResult::Ready(snapshot);
@@ -698,17 +698,17 @@ fn address_space_diagnostic_snapshot(
 // Capture translation while stop authority is borrowed, then retain only
 // a physical address. Later rendering never reopens a process or VM pool.
 private fn address_space_diagnostic_translate(
-        stopped: borrow MachineStopped[&kernel_world_stop], l2: usize,
+        stopped: borrow MachineStopped[&kernel_world_stop], branch_table: usize,
         virtual: usize) -> usize {
     if (virtual < USER_TEXT_VA) { return 0; }
     let index: usize = (virtual - USER_TEXT_VA) / PAGE_SIZE;
     if (index >= USER_SPACE_PAGE_COUNT ||
-            page_ddb_kernel_address_readable(stopped, l2, PAGE_SIZE) == false) { return 0; }
+            page_ddb_kernel_address_readable(stopped, branch_table, PAGE_SIZE) == false) { return 0; }
     let branch: usize = index / USER_LEAF_ENTRY_COUNT;
     if (branch >= USER_LEAF_TABLE_COUNT) { return 0; }
-    let l3: usize = mmu_user_leaf_physical(l2, branch);
-    if (l3 == 0 || page_ddb_kernel_address_readable(stopped, l3, PAGE_SIZE) == false) { return 0; }
-    return mmu_pte_read(l3, index % USER_LEAF_ENTRY_COUNT) & USER_PAGE_PHYS_MASK;
+    let leaf_table: usize = mmu_user_leaf_physical(branch_table, branch);
+    if (leaf_table == 0 || page_ddb_kernel_address_readable(stopped, leaf_table, PAGE_SIZE) == false) { return 0; }
+    return mmu_pte_read(leaf_table, index % USER_LEAF_ENTRY_COUNT) & USER_PAGE_PHYS_MASK;
 }
 
 // Lookup and translation share this borrow of the complete machine stop.
@@ -719,8 +719,8 @@ fn address_space_diagnostic_snapshot_translate(
         AddressSpaceDiagnosticResult::Busy => { return (AddressSpaceDiagnosticResult::Busy, 0, 0); }
         AddressSpaceDiagnosticResult::Stale => { return (AddressSpaceDiagnosticResult::Stale, 0, 0); }
         AddressSpaceDiagnosticResult::Ready(snapshot) => {
-            let far_physical = address_space_diagnostic_translate(stopped, snapshot.l2_physical, far);
-            let elr_physical = address_space_diagnostic_translate(stopped, snapshot.l2_physical, elr);
+            let far_physical = address_space_diagnostic_translate(stopped, snapshot.branch_table_physical, far);
+            let elr_physical = address_space_diagnostic_translate(stopped, snapshot.branch_table_physical, elr);
             return (AddressSpaceDiagnosticResult::Ready(snapshot), far_physical, elr_physical);
         }
     }
@@ -755,18 +755,18 @@ fn address_space_stopped_pool_busy_probe() -> bool !{unsafe} {
 // alias.
 private fn address_space_record_backing(
         evidence: borrow AddressSpaceBackingExists[slot],
-        l1: sink PageOwner[l1_page], l2: sink PageOwner[l2_page]) {
+        l1: sink PageOwner[l1_page], branch_table: sink PageOwner[branch_table_page]) {
     let slot: usize = evidence.slot;
     let l1_physical: usize = page_physical_address(l1);
-    let l2_physical: usize = page_physical_address(l2);
+    let branch_table_physical: usize = page_physical_address(branch_table);
 
     // Build before dropping the fine-grained owners into this coarser
     // record. mmu_init_root has no allocation or fallible operation.
-    mmu_init_root(l1, l2);
-    let mut recorded: AddressSpaceBacking = { true, l1_physical, l2_physical, 0, 0, 0, 0 };
+    mmu_init_root(l1, branch_table);
+    let mut recorded: AddressSpaceBacking = { true, l1_physical, branch_table_physical, 0, 0, 0, 0 };
     address_space_backing_write(evidence, recorded);
     page_owner_transfer(l1);
-    page_owner_transfer(l2);
+    page_owner_transfer(branch_table);
 }
 
 // GitHub issue #295: address_space_allocate_root/_ensure_root used to return
@@ -808,8 +808,8 @@ private fn address_space_allocate_root(evidence: borrow AddressSpaceBackingExist
                     page_free(l1);
                     return AddressSpaceAllocateResult::OutOfMemory;
                 }
-                PageAllocResult::Allocated(l2) => {
-                    address_space_record_backing(evidence, l1, l2);
+                PageAllocResult::Allocated(branch_table) => {
+                    address_space_record_backing(evidence, l1, branch_table);
                     return AddressSpaceAllocateResult::Ok;
                 }
             }
@@ -837,27 +837,27 @@ private fn address_space_initialize_boot_root()
                     page_free_boot(l1);
                     return AddressSpaceAllocateResult::OutOfMemory;
                 }
-                PageAllocResult::Allocated(l2) => {
+                PageAllocResult::Allocated(branch_table) => {
                     let l1_physical: usize = page_physical_address(l1);
-                    let l2_physical: usize = page_physical_address(l2);
+                    let branch_table_physical: usize = page_physical_address(branch_table);
                     // Root 0 is the one root that takes its ASID eagerly:
                     // kernel_mmu_activate needs a number for the very
                     // first TTBR0_EL1 write, and there is nothing running
                     // yet for a rollover to alias -- the counter is at 1.
                     let (numeric_asid, generation) = asid_assign_boot();
                     mmu_init_kernel_identity_tables();
-                    mmu_init_root(l1, l2);
+                    mmu_init_root(l1, branch_table);
                     address_space_backing_root0.secondary.l1_physical = l1_physical;
                     address_space_backing_root0.secondary.asid = numeric_asid;
                     kernel_boot_publish_secondary_root(&address_space_backing_root0.secondary);
                     kernel_mmu_activate(l1_physical, numeric_asid);
                     address_space_backing_root0.backing.l1_physical = l1_physical;
-                    address_space_backing_root0.backing.l2_physical = l2_physical;
+                    address_space_backing_root0.backing.branch_table_physical = branch_table_physical;
                     address_space_backing_root0.backing.asid = numeric_asid;
                     address_space_backing_root0.backing.asid_generation = generation;
                     address_space_backing_root0.backing.live = true;
                     page_owner_transfer(l1);
-                    page_owner_transfer(l2);
+                    page_owner_transfer(branch_table);
                     return AddressSpaceAllocateResult::Ok;
                 }
             }
@@ -1166,28 +1166,28 @@ must_use variant AddressSpacePteWriteResult {
     Written;
 }
 
-private fn address_space_l3_physical_for_branch(root: AddressSpaceRoot,
+private fn address_space_leaf_table_physical_for_branch(root: AddressSpaceRoot,
         branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize {
     let slot: usize = root.slot;
     if (address_space_root_key_valid(slot) == false) { return 0; }
     let mut backing: AddressSpaceBacking = address_space_backing_read(root);
     if (backing.live == false) { return 0; }
-    return mmu_user_leaf_physical(backing.l2_physical, branch);
+    return mmu_user_leaf_physical(backing.branch_table_physical, branch);
 }
 
-private fn address_space_l3_physical_for_index(root: AddressSpaceRoot, index: usize) -> usize {
+private fn address_space_leaf_table_physical_for_index(root: AddressSpaceRoot, index: usize) -> usize {
     let slot: usize = root.slot;
     if (index >= USER_SPACE_PAGE_COUNT) { return 0; }
     let branch: usize = index / USER_LEAF_ENTRY_COUNT;
     if (branch >= USER_LEAF_TABLE_COUNT) { return 0; }
-    return address_space_l3_physical_for_branch(root, branch);
+    return address_space_leaf_table_physical_for_branch(root, branch);
 }
 
-// This function is intentionally the only owner of lazy L3-table
+// This function is intentionally the only owner of lazy leaf-table
 // allocation. A caller keeps its PageOwner until Written is returned, so an
-// L3-allocation failure cannot silently discard a mapped user page.
+// leaf-table allocation failure cannot silently discard a mapped user page.
 // A Held slot belongs to one in-flight exec until it is used or returned.
-struct AddressSpaceL3Record {
+struct AddressSpaceLeafTableRecord {
     private next_address: usize;
     private next_generation: usize;
     private root_generation: usize;
@@ -1195,60 +1195,60 @@ struct AddressSpaceL3Record {
     private branch: usize;
     private detached: bool;
     private owner: Place(exists page: usize. PageOwner[page])
-        guarded_by(address_space_l3_pool);
+        guarded_by(address_space_leaf_table_pool);
 }
 
-private let mut address_space_l3_pool: RegionPool(AddressSpaceL3Record);
+private let mut address_space_leaf_table_pool: RegionPool(AddressSpaceLeafTableRecord);
 
 // Root 0's runtime user-table index is distinct from its boot publication.
-private let mut address_space_l3_root0_head: LockedCell(ProcessPoolHandleWords);
+private let mut address_space_leaf_table_root0_head: LockedCell(ProcessPoolHandleWords);
 
-linear struct AddressSpaceL3ExecSlots[process: usize] {
+linear struct AddressSpaceLeafTableExecSlots[process: usize] {
     private head_address: usize;
     private head_generation: usize;
     private reserved: bool;
 }
 
-fn address_space_l3_slots_ordinary() -> AddressSpaceL3ExecSlots[0] {
-    let mut slots: AddressSpaceL3ExecSlots[0] = { 0, 0, false };
+fn address_space_leaf_table_slots_ordinary() -> AddressSpaceLeafTableExecSlots[0] {
+    let mut slots: AddressSpaceLeafTableExecSlots[0] = { 0, 0, false };
     return slots;
 }
 
-fn address_space_l3_slots_ordinary_end(slots: sink AddressSpaceL3ExecSlots[0]) {}
+fn address_space_leaf_table_slots_ordinary_end(slots: sink AddressSpaceLeafTableExecSlots[0]) {}
 
-must_use variant AddressSpaceL3ExecReserve[process: usize] {
+must_use variant AddressSpaceLeafTableExecReserve[process: usize] {
     Refused;
-    Reserved(AddressSpaceL3ExecSlots[process]);
+    Reserved(AddressSpaceLeafTableExecSlots[process]);
 }
 
-private fn address_space_l3_pool_lock()
-        -> RegionPoolGuard(AddressSpaceL3Record)[&address_space_l3_pool]
-        !{unsafe, acquires_lock_40_address_space_l3_pool, single_instance_lock,
-          lock_guard_40_address_space_l3_pool} {
-    return region_pool_lock_saving(&address_space_l3_pool, mutex_irq_save());
+private fn address_space_leaf_table_pool_lock()
+        -> RegionPoolGuard(AddressSpaceLeafTableRecord)[&address_space_leaf_table_pool]
+        !{unsafe, acquires_lock_40_address_space_leaf_table_pool, single_instance_lock,
+          lock_guard_40_address_space_leaf_table_pool} {
+    return region_pool_lock_saving(&address_space_leaf_table_pool, mutex_irq_save());
 }
 
-private fn address_space_l3_pool_unlock(
-        guard: sink RegionPoolGuard(AddressSpaceL3Record)[&address_space_l3_pool]) {
+private fn address_space_leaf_table_pool_unlock(
+        guard: sink RegionPoolGuard(AddressSpaceLeafTableRecord)[&address_space_leaf_table_pool]) {
     mutex_irq_restore(region_pool_unlock_saved(guard));
 }
 
-private fn address_space_l3_pool_return_chunk(bytes: sink region(u8)[b, n]) !{unsafe} {
+private fn address_space_leaf_table_pool_return_chunk(bytes: sink region(u8)[b, n]) !{unsafe} {
     let physical = region_bytes_address(bytes);
     region_release(bytes);
     page_run_transferred_release_physical(physical, 1);
 }
 
-private fn address_space_l3_pool_grow(
-        guard: borrow RegionPoolGuard(AddressSpaceL3Record)[&address_space_l3_pool]) -> bool !{unsafe} {
+private fn address_space_leaf_table_pool_grow(
+        guard: borrow RegionPoolGuard(AddressSpaceLeafTableRecord)[&address_space_leaf_table_pool]) -> bool !{unsafe} {
     match page_alloc_contiguous(1, PageOwnerTag::PoolChunk) {
         PageRunAllocResult::OutOfMemory => { return false; }
         PageRunAllocResult::Allocated(run) => {
             let RegionBytes::Assumed(bytes) = page_run_into_region(run) else {};
             match region_pool_grow(guard, bytes) {
-                RegionGrow(AddressSpaceL3Record)::Grown => { return true; }
-                RegionGrow(AddressSpaceL3Record)::TooSmall(back) => {
-                    address_space_l3_pool_return_chunk(back);
+                RegionGrow(AddressSpaceLeafTableRecord)::Grown => { return true; }
+                RegionGrow(AddressSpaceLeafTableRecord)::TooSmall(back) => {
+                    address_space_leaf_table_pool_return_chunk(back);
                     return false;
                 }
             }
@@ -1256,172 +1256,172 @@ private fn address_space_l3_pool_grow(
     }
 }
 
-private fn address_space_l3_pool_trim(
-        guard: borrow RegionPoolGuard(AddressSpaceL3Record)[&address_space_l3_pool]) !{unsafe} {
+private fn address_space_leaf_table_pool_trim(
+        guard: borrow RegionPoolGuard(AddressSpaceLeafTableRecord)[&address_space_leaf_table_pool]) !{unsafe} {
     let mut more: bool = true;
     while (more) {
         match region_pool_shrink(guard) {
-            RegionShrink(AddressSpaceL3Record)::Nothing => { more = false; }
-            RegionShrink(AddressSpaceL3Record)::Chunk(bytes) => {
-                address_space_l3_pool_return_chunk(bytes);
+            RegionShrink(AddressSpaceLeafTableRecord)::Nothing => { more = false; }
+            RegionShrink(AddressSpaceLeafTableRecord)::Chunk(bytes) => {
+                address_space_leaf_table_pool_return_chunk(bytes);
             }
         }
     }
 }
 
-must_use variant AddressSpaceL3SlotForPublish {
+must_use variant AddressSpaceLeafTableSlotForPublish {
     NoSlot;
-    Slot(exists key: usize. RegionSlot(AddressSpaceL3Record)[&address_space_l3_pool, key]);
+    Slot(exists key: usize. RegionSlot(AddressSpaceLeafTableRecord)[&address_space_leaf_table_pool, key]);
 }
 
-private inline fn address_space_l3_free_metadata(
-        guard: borrow RegionPoolGuard(AddressSpaceL3Record)[&address_space_l3_pool],
-        slot: sink RegionSlot(AddressSpaceL3Record)[&address_space_l3_pool, key]) {
+private inline fn address_space_leaf_table_free_metadata(
+        guard: borrow RegionPoolGuard(AddressSpaceLeafTableRecord)[&address_space_leaf_table_pool],
+        slot: sink RegionSlot(AddressSpaceLeafTableRecord)[&address_space_leaf_table_pool, key]) {
     region_free(guard, slot);
 }
 
-private fn address_space_l3_take_held(
-        guard: borrow RegionPoolGuard(AddressSpaceL3Record)[&address_space_l3_pool],
-        address: usize, generation: usize) -> AddressSpaceL3SlotForPublish !{unsafe} {
-    if (address == 0) { return AddressSpaceL3SlotForPublish::NoSlot; }
-    let mut held: RegionHeld(AddressSpaceL3Record) = region_held_at(guard, address);
+private fn address_space_leaf_table_take_held(
+        guard: borrow RegionPoolGuard(AddressSpaceLeafTableRecord)[&address_space_leaf_table_pool],
+        address: usize, generation: usize) -> AddressSpaceLeafTableSlotForPublish !{unsafe} {
+    if (address == 0) { return AddressSpaceLeafTableSlotForPublish::NoSlot; }
+    let mut held: RegionHeld(AddressSpaceLeafTableRecord) = region_held_at(guard, address);
     if (region_held_generation(held) != generation) {
-        return AddressSpaceL3SlotForPublish::NoSlot;
+        return AddressSpaceLeafTableSlotForPublish::NoSlot;
     }
     match region_take_held(guard, held) {
-        RegionTake(AddressSpaceL3Record)::Stale => { return AddressSpaceL3SlotForPublish::NoSlot; }
-        RegionTake(AddressSpaceL3Record)::Taken(slot) => {
-            return AddressSpaceL3SlotForPublish::Slot(slot);
+        RegionTake(AddressSpaceLeafTableRecord)::Stale => { return AddressSpaceLeafTableSlotForPublish::NoSlot; }
+        RegionTake(AddressSpaceLeafTableRecord)::Taken(slot) => {
+            return AddressSpaceLeafTableSlotForPublish::Slot(slot);
         }
     }
 }
 
-private fn address_space_l3_exec_slots_drain(
-        reservation: sink AddressSpaceL3ExecSlots[process]) !{unsafe} {
+private fn address_space_leaf_table_exec_slots_drain(
+        reservation: sink AddressSpaceLeafTableExecSlots[process]) !{unsafe} {
     let mut address: usize = reservation.head_address;
     let mut generation: usize = reservation.head_generation;
     while (address != 0) {
-        let guard = address_space_l3_pool_lock();
-        match address_space_l3_take_held(guard, address, generation) {
-            AddressSpaceL3SlotForPublish::NoSlot => {
-                address_space_l3_pool_unlock(guard);
+        let guard = address_space_leaf_table_pool_lock();
+        match address_space_leaf_table_take_held(guard, address, generation) {
+            AddressSpaceLeafTableSlotForPublish::NoSlot => {
+                address_space_leaf_table_pool_unlock(guard);
                 kernel_invariant_stop();
                 return;
             }
-            AddressSpaceL3SlotForPublish::Slot(slot) => {
+            AddressSpaceLeafTableSlotForPublish::Slot(slot) => {
                 let record = region_slot_record(slot);
                 address = record.next_address;
                 generation = record.next_generation;
-                address_space_l3_free_metadata(guard, slot);
-                address_space_l3_pool_unlock(guard);
+                address_space_leaf_table_free_metadata(guard, slot);
+                address_space_leaf_table_pool_unlock(guard);
             }
         }
     }
-    let guard = address_space_l3_pool_lock();
-    address_space_l3_pool_trim(guard);
-    address_space_l3_pool_unlock(guard);
+    let guard = address_space_leaf_table_pool_lock();
+    address_space_leaf_table_pool_trim(guard);
+    address_space_leaf_table_pool_unlock(guard);
 }
 
-must_use variant AddressSpaceL3HoldSlot { Held; Refused; }
+must_use variant AddressSpaceLeafTableHoldSlot { Held; Refused; }
 
-private fn address_space_l3_exec_hold_slot(
-        slots: borrow mut AddressSpaceL3ExecSlots[process]) -> AddressSpaceL3HoldSlot !{unsafe} {
-    let guard = address_space_l3_pool_lock();
-    match address_space_l3_alloc_slot(guard) {
-        AddressSpaceL3SlotForPublish::NoSlot => {
-            address_space_l3_pool_unlock(guard);
-            return AddressSpaceL3HoldSlot::Refused;
+private fn address_space_leaf_table_exec_hold_slot(
+        slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> AddressSpaceLeafTableHoldSlot !{unsafe} {
+    let guard = address_space_leaf_table_pool_lock();
+    match address_space_leaf_table_alloc_slot(guard) {
+        AddressSpaceLeafTableSlotForPublish::NoSlot => {
+            address_space_leaf_table_pool_unlock(guard);
+            return AddressSpaceLeafTableHoldSlot::Refused;
         }
-        AddressSpaceL3SlotForPublish::Slot(slot) => {
+        AddressSpaceLeafTableSlotForPublish::Slot(slot) => {
             let record = region_slot_record(slot);
             record.next_address = slots.head_address;
             record.next_generation = slots.head_generation;
-            let mut held: RegionHeld(AddressSpaceL3Record) = region_hold(guard, slot);
+            let mut held: RegionHeld(AddressSpaceLeafTableRecord) = region_hold(guard, slot);
             slots.head_address = region_held_address(held);
             slots.head_generation = region_held_generation(held);
-            address_space_l3_pool_unlock(guard);
-            return AddressSpaceL3HoldSlot::Held;
+            address_space_leaf_table_pool_unlock(guard);
+            return AddressSpaceLeafTableHoldSlot::Held;
         }
     }
 }
 
 // The lock protects each Held slot operation. The linear reservation owns
 // the chain across locks, so a large exec need not mask IRQs for the batch.
-fn address_space_l3_exec_reserve(
+fn address_space_leaf_table_exec_reserve(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        branch_bound: usize) -> AddressSpaceL3ExecReserve[process] !{unsafe} {
-    let mut reservation: AddressSpaceL3ExecSlots[process] = { 0, 0, true };
+        branch_bound: usize) -> AddressSpaceLeafTableExecReserve[process] !{unsafe} {
+    let mut reservation: AddressSpaceLeafTableExecSlots[process] = { 0, 0, true };
     let mut limit: usize = branch_bound;
     if (limit > USER_LEAF_TABLE_COUNT) { limit = USER_LEAF_TABLE_COUNT; }
     for branch: usize in 0..<limit {
-        match address_space_l3_exec_hold_slot(reservation) {
-            AddressSpaceL3HoldSlot::Held => {}
-            AddressSpaceL3HoldSlot::Refused => {
-                address_space_l3_exec_slots_drain(reservation);
-                return AddressSpaceL3ExecReserve::Refused;
+        match address_space_leaf_table_exec_hold_slot(reservation) {
+            AddressSpaceLeafTableHoldSlot::Held => {}
+            AddressSpaceLeafTableHoldSlot::Refused => {
+                address_space_leaf_table_exec_slots_drain(reservation);
+                return AddressSpaceLeafTableExecReserve::Refused;
             }
         }
     }
-    return AddressSpaceL3ExecReserve::Reserved(reservation);
+    return AddressSpaceLeafTableExecReserve::Reserved(reservation);
 }
 
-fn address_space_l3_exec_reserve_end(
+fn address_space_leaf_table_exec_reserve_end(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        reservation: sink AddressSpaceL3ExecSlots[process]) !{unsafe} {
-    address_space_l3_exec_slots_drain(reservation);
+        reservation: sink AddressSpaceLeafTableExecSlots[process]) !{unsafe} {
+    address_space_leaf_table_exec_slots_drain(reservation);
 }
 
-private fn address_space_l3_alloc_slot(
-        guard: borrow RegionPoolGuard(AddressSpaceL3Record)[&address_space_l3_pool])
-        -> AddressSpaceL3SlotForPublish !{unsafe} {
+private fn address_space_leaf_table_alloc_slot(
+        guard: borrow RegionPoolGuard(AddressSpaceLeafTableRecord)[&address_space_leaf_table_pool])
+        -> AddressSpaceLeafTableSlotForPublish !{unsafe} {
     match region_alloc(guard) {
-        RegionPoolAlloc(AddressSpaceL3Record)::Exhausted => { return AddressSpaceL3SlotForPublish::NoSlot; }
-        RegionPoolAlloc(AddressSpaceL3Record)::Allocated(slot) => {
+        RegionPoolAlloc(AddressSpaceLeafTableRecord)::Exhausted => { return AddressSpaceLeafTableSlotForPublish::NoSlot; }
+        RegionPoolAlloc(AddressSpaceLeafTableRecord)::Allocated(slot) => {
             region_slot_zero(slot);
-            return AddressSpaceL3SlotForPublish::Slot(slot);
+            return AddressSpaceLeafTableSlotForPublish::Slot(slot);
         }
-        RegionPoolAlloc(AddressSpaceL3Record)::Full => {}
+        RegionPoolAlloc(AddressSpaceLeafTableRecord)::Full => {}
     }
-    if (address_space_l3_pool_grow(guard) == false) {
-        return AddressSpaceL3SlotForPublish::NoSlot;
+    if (address_space_leaf_table_pool_grow(guard) == false) {
+        return AddressSpaceLeafTableSlotForPublish::NoSlot;
     }
     match region_alloc(guard) {
-        RegionPoolAlloc(AddressSpaceL3Record)::Full => { return AddressSpaceL3SlotForPublish::NoSlot; }
-        RegionPoolAlloc(AddressSpaceL3Record)::Exhausted => { return AddressSpaceL3SlotForPublish::NoSlot; }
-        RegionPoolAlloc(AddressSpaceL3Record)::Allocated(slot) => {
+        RegionPoolAlloc(AddressSpaceLeafTableRecord)::Full => { return AddressSpaceLeafTableSlotForPublish::NoSlot; }
+        RegionPoolAlloc(AddressSpaceLeafTableRecord)::Exhausted => { return AddressSpaceLeafTableSlotForPublish::NoSlot; }
+        RegionPoolAlloc(AddressSpaceLeafTableRecord)::Allocated(slot) => {
             region_slot_zero(slot);
-            return AddressSpaceL3SlotForPublish::Slot(slot);
+            return AddressSpaceLeafTableSlotForPublish::Slot(slot);
         }
     }
 }
 
-private fn address_space_l3_slot_for_publication(
-        guard: borrow RegionPoolGuard(AddressSpaceL3Record)[&address_space_l3_pool],
-        slots: borrow mut AddressSpaceL3ExecSlots[process])
-        -> AddressSpaceL3SlotForPublish !{unsafe} {
+private fn address_space_leaf_table_slot_for_publication(
+        guard: borrow RegionPoolGuard(AddressSpaceLeafTableRecord)[&address_space_leaf_table_pool],
+        slots: borrow mut AddressSpaceLeafTableExecSlots[process])
+        -> AddressSpaceLeafTableSlotForPublish !{unsafe} {
     if (slots.reserved == false) {
-        return address_space_l3_alloc_slot(guard);
+        return address_space_leaf_table_alloc_slot(guard);
     }
 
-    // The admitted image's span bound covers every missing L3 branch.
-    match address_space_l3_take_held(guard, slots.head_address, slots.head_generation) {
-        AddressSpaceL3SlotForPublish::NoSlot => { kernel_invariant_stop(); }
-        AddressSpaceL3SlotForPublish::Slot(slot) => {
+    // The admitted image's span bound covers every missing leaf-table branch.
+    match address_space_leaf_table_take_held(guard, slots.head_address, slots.head_generation) {
+        AddressSpaceLeafTableSlotForPublish::NoSlot => { kernel_invariant_stop(); }
+        AddressSpaceLeafTableSlotForPublish::Slot(slot) => {
             let record = region_slot_record(slot);
             slots.head_address = record.next_address;
             slots.head_generation = record.next_generation;
-            return AddressSpaceL3SlotForPublish::Slot(slot);
+            return AddressSpaceLeafTableSlotForPublish::Slot(slot);
         }
     }
 }
 
 // The current/constructing/reaping owner serializes each root's list.
-private fn address_space_l3_head(root: AddressSpaceRoot) -> ProcessPoolHandleWords {
+private fn address_space_leaf_table_head(root: AddressSpaceRoot) -> ProcessPoolHandleWords {
     if (root.slot == 0) {
-        let guard = locked_cell_take(&address_space_l3_root0_head);
+        let guard = locked_cell_take(&address_space_leaf_table_root0_head);
         let mut words: ProcessPoolHandleWords =
-            locked_cell_load(guard, &address_space_l3_root0_head);
-        locked_cell_give(&address_space_l3_root0_head, guard);
+            locked_cell_load(guard, &address_space_leaf_table_root0_head);
+        locked_cell_give(&address_space_leaf_table_root0_head, guard);
         return words;
     }
     let RegionPinned(AddressSpaceBacking)::Pinned(pin) =
@@ -1434,16 +1434,16 @@ private fn address_space_l3_head(root: AddressSpaceRoot) -> ProcessPoolHandleWor
     };
     let backing = region_pin_record(pin);
     let mut words: ProcessPoolHandleWords = {
-        backing.l3_head_address, backing.l3_head_generation };
+        backing.leaf_table_head_address, backing.leaf_table_head_generation };
     address_space_backing_unpin(pin);
     return words;
 }
 
-private fn address_space_l3_set_head(root: AddressSpaceRoot, words: ProcessPoolHandleWords) {
+private fn address_space_leaf_table_set_head(root: AddressSpaceRoot, words: ProcessPoolHandleWords) {
     if (root.slot == 0) {
-        let guard = locked_cell_take(&address_space_l3_root0_head);
-        locked_cell_store(guard, &address_space_l3_root0_head, words);
-        locked_cell_give(&address_space_l3_root0_head, guard);
+        let guard = locked_cell_take(&address_space_leaf_table_root0_head);
+        locked_cell_store(guard, &address_space_leaf_table_root0_head, words);
+        locked_cell_give(&address_space_leaf_table_root0_head, guard);
         return;
     }
     let RegionPinned(AddressSpaceBacking)::Pinned(pin) =
@@ -1451,28 +1451,28 @@ private fn address_space_l3_set_head(root: AddressSpaceRoot, words: ProcessPoolH
         RegionPinned(AddressSpaceBacking)::Stale => { kernel_invariant_stop(); return; }
     };
     let backing = region_pin_record(pin);
-    backing.l3_head_address = words.address;
-    backing.l3_head_generation = words.generation;
+    backing.leaf_table_head_address = words.address;
+    backing.leaf_table_head_generation = words.generation;
     address_space_backing_unpin(pin);
 }
 
-private fn address_space_l3_link(
-        guard: borrow RegionPoolGuard(AddressSpaceL3Record)[&address_space_l3_pool],
-        slot: sink RegionSlot(AddressSpaceL3Record)[&address_space_l3_pool, key],
+private fn address_space_leaf_table_link(
+        guard: borrow RegionPoolGuard(AddressSpaceLeafTableRecord)[&address_space_leaf_table_pool],
+        slot: sink RegionSlot(AddressSpaceLeafTableRecord)[&address_space_leaf_table_pool, key],
         head: ProcessPoolHandleWords, branch: usize) -> ProcessPoolHandleWords !{unsafe} {
     let mut next: ProcessPoolHandleWords = head;
     let mut previous: ProcessPoolHandleWords = { 0, 0 };
     while (next.address != 0) {
-        let mut handle: RegionHandle(AddressSpaceL3Record) =
+        let mut handle: RegionHandle(AddressSpaceLeafTableRecord) =
             region_handle_from(guard, next.address, next.generation);
-        let RegionTake(AddressSpaceL3Record)::Taken(entry) = region_take(guard, handle) else {
-            RegionTake(AddressSpaceL3Record)::Stale => { kernel_invariant_stop(); break; }
+        let RegionTake(AddressSpaceLeafTableRecord)::Taken(entry) = region_take(guard, handle) else {
+            RegionTake(AddressSpaceLeafTableRecord)::Stale => { kernel_invariant_stop(); break; }
         };
         let record = region_slot_record(entry);
         let following_address: usize = record.next_address;
         let following_generation: usize = record.next_generation;
         let following_branch: usize = record.branch;
-        let mut restored: RegionHandle(AddressSpaceL3Record) = region_give(guard, entry);
+        let mut restored: RegionHandle(AddressSpaceLeafTableRecord) = region_give(guard, entry);
         if (branch == following_branch) { kernel_invariant_stop(); }
         if (branch < following_branch) { break; }
         previous = next;
@@ -1482,23 +1482,23 @@ private fn address_space_l3_link(
     let record = region_slot_record(slot);
     record.next_address = next.address;
     record.next_generation = next.generation;
-    let mut handle: RegionHandle(AddressSpaceL3Record) = region_give(guard, slot);
+    let mut handle: RegionHandle(AddressSpaceLeafTableRecord) = region_give(guard, slot);
     let address: usize = region_handle_address(handle);
     let generation: usize = region_handle_generation(handle);
     if (previous.address == 0) {
         let mut words: ProcessPoolHandleWords = { address, generation };
         return words;
     }
-    let mut previous_handle: RegionHandle(AddressSpaceL3Record) =
+    let mut previous_handle: RegionHandle(AddressSpaceLeafTableRecord) =
         region_handle_from(guard, previous.address, previous.generation);
-    let RegionTake(AddressSpaceL3Record)::Taken(previous_slot) =
+    let RegionTake(AddressSpaceLeafTableRecord)::Taken(previous_slot) =
         region_take(guard, previous_handle) else {
-        RegionTake(AddressSpaceL3Record)::Stale => { kernel_invariant_stop(); return head; }
+        RegionTake(AddressSpaceLeafTableRecord)::Stale => { kernel_invariant_stop(); return head; }
     };
     let prior = region_slot_record(previous_slot);
     prior.next_address = address;
     prior.next_generation = generation;
-    let mut restored: RegionHandle(AddressSpaceL3Record) = region_give(guard, previous_slot);
+    let mut restored: RegionHandle(AddressSpaceLeafTableRecord) = region_give(guard, previous_slot);
     return head;
 }
 
@@ -1518,7 +1518,7 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
         index: usize @ virtual_page, value: usize @ descriptor,
         permit: sink LeafInstall[root_storage, root_address, root_generation, virtual_page, descriptor],
         reservation: borrow PageReservation[mode],
-        slots: borrow mut AddressSpaceL3ExecSlots[process])
+        slots: borrow mut AddressSpaceLeafTableExecSlots[process])
         -> AddressSpacePteWriteResult !{changes_witness_CowMappingLoan} {
     let mut root: AddressSpaceRoot = { (*root_ref).slot, (*root_ref).backing };
     let slot: usize = root.slot;
@@ -1531,10 +1531,10 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
     }
     let branch: usize = index / USER_LEAF_ENTRY_COUNT;
     if (branch >= USER_LEAF_TABLE_COUNT) { return AddressSpacePteWriteResult::Invalid; }
-    let l2_physical: usize = address_space_backing_read(root).l2_physical;
-    let mut l3_physical: usize =
-        mmu_user_leaf_physical(l2_physical, branch);
-    if (l3_physical == 0) {
+    let branch_table_physical: usize = address_space_backing_read(root).branch_table_physical;
+    let mut leaf_table_physical: usize =
+        mmu_user_leaf_physical(branch_table_physical, branch);
+    if (leaf_table_physical == 0) {
         // Clearing a never-populated branch is already complete and must
         // not spend a physical page merely to hold an all-zero table.
         if (value == 0) { return AddressSpacePteWriteResult::Written; }
@@ -1542,16 +1542,16 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
             PageAllocResult::OutOfMemory => {
                 return AddressSpacePteWriteResult::OutOfMemory;
             }
-            PageAllocResult::Allocated(l3) => {
-                let bytes = page_bytes(l3);
+            PageAllocResult::Allocated(leaf_table) => {
+                let bytes = page_bytes(leaf_table);
                 zero_fill(bytes[0..<PAGE_SIZE]);
-                let mut head: ProcessPoolHandleWords = address_space_l3_head(root);
-                let guard = address_space_l3_pool_lock();
-                let AddressSpaceL3SlotForPublish::Slot(owner_slot) =
-                    address_space_l3_slot_for_publication(guard, slots) else {
-                    AddressSpaceL3SlotForPublish::NoSlot => {
-                        address_space_l3_pool_unlock(guard);
-                        page_free(l3);
+                let mut head: ProcessPoolHandleWords = address_space_leaf_table_head(root);
+                let guard = address_space_leaf_table_pool_lock();
+                let AddressSpaceLeafTableSlotForPublish::Slot(owner_slot) =
+                    address_space_leaf_table_slot_for_publication(guard, slots) else {
+                    AddressSpaceLeafTableSlotForPublish::NoSlot => {
+                        address_space_leaf_table_pool_unlock(guard);
+                        page_free(leaf_table);
                         return AddressSpacePteWriteResult::OutOfMemory;
                     }
                 };
@@ -1560,10 +1560,10 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
                     Place::Full(prior) => {
                         let Place::Empty =
                             place_put(guard, region_slot_record(owner_slot).owner, prior);
-                        let mut quarantine: RegionHandle(AddressSpaceL3Record) =
+                        let mut quarantine: RegionHandle(AddressSpaceLeafTableRecord) =
                             region_give(guard, owner_slot);
-                        address_space_l3_pool_unlock(guard);
-                        page_free(l3);
+                        address_space_leaf_table_pool_unlock(guard);
+                        page_free(leaf_table);
                         kernel_invariant_stop();
                         return AddressSpacePteWriteResult::OutOfMemory;
                     }
@@ -1572,16 +1572,16 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
                 record.root_generation = root.backing.generation;
                 record.root_address = root.backing.address;
                 record.branch = branch;
-                l3_physical = mmu_user_leaf_install(l2_physical, branch, l3);
-                let Place::Empty = place_put(guard, region_slot_record(owner_slot).owner, l3);
+                leaf_table_physical = mmu_user_leaf_install(branch_table_physical, branch, leaf_table);
+                let Place::Empty = place_put(guard, region_slot_record(owner_slot).owner, leaf_table);
                 let mut linked: ProcessPoolHandleWords =
-                    address_space_l3_link(guard, owner_slot, head, branch);
-                address_space_l3_pool_unlock(guard);
-                if (linked.address != head.address) { address_space_l3_set_head(root, linked); }
+                    address_space_leaf_table_link(guard, owner_slot, head, branch);
+                address_space_leaf_table_pool_unlock(guard);
+                if (linked.address != head.address) { address_space_leaf_table_set_head(root, linked); }
             }
         }
     }
-    mmu_pte_update(l3_physical, root_ref, address, generation, index, value,
+    mmu_pte_update(leaf_table_physical, root_ref, address, generation, index, value,
                    address_space_backing_read(root).asid, permit);
     return AddressSpacePteWriteResult::Written;
 }
@@ -1590,12 +1590,12 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
 // teardown never needs to ignore an allocation-result variant.
 fn address_space_pte_clear(root: AddressSpaceRoot, index: usize) !{changes_witness_CowMappingLoan} {
     let slot: usize = root.slot;
-    let l3_physical: usize = address_space_l3_physical_for_index(root, index);
-    if (l3_physical != 0) {
+    let leaf_table_physical: usize = address_space_leaf_table_physical_for_index(root, index);
+    if (leaf_table_physical != 0) {
         let entry: usize = index % USER_LEAF_ENTRY_COUNT;
-        let pte: usize = mmu_pte_read(l3_physical, entry);
+        let pte: usize = mmu_pte_read(leaf_table_physical, entry);
         if (pte != 0) {
-            mmu_pte_clear(l3_physical, entry,
+            mmu_pte_clear(leaf_table_physical, entry,
                            address_space_asid(root),
                            USER_TEXT_VA + index * PAGE_SIZE);
             page_mapping_release_physical(pte & USER_PAGE_PHYS_MASK);
@@ -1605,9 +1605,9 @@ fn address_space_pte_clear(root: AddressSpaceRoot, index: usize) !{changes_witne
 
 fn address_space_pte_read(root: AddressSpaceRoot, index: usize) -> usize {
     let slot: usize = root.slot;
-    let l3_physical: usize = address_space_l3_physical_for_index(root, index);
-    if (l3_physical != 0) {
-        return mmu_pte_read(l3_physical, index % USER_LEAF_ENTRY_COUNT);
+    let leaf_table_physical: usize = address_space_leaf_table_physical_for_index(root, index);
+    if (leaf_table_physical != 0) {
+        return mmu_pte_read(leaf_table_physical, index % USER_LEAF_ENTRY_COUNT);
     }
     return 0;
 }
@@ -1636,16 +1636,16 @@ fn address_space_pte_cow_value(pte: usize) -> usize {
 }
 
 // Installs the first mapping of a freshly allocated page. PageOwner stays
-// linear until the fallible lazy-L3 allocation has succeeded; after that
+// linear until the fallible lazy leaf-table allocation has succeeded; after that
 // point page.tkb records one runtime mapping reference for the PTE.
 inline fn address_space_map_page_ordinary(root: AddressSpaceRoot, index: usize,
                           page: sink PageOwner[page_id],
                           flags: usize) -> AddressSpacePteWriteResult
         requires init(page_bytes(page)[0..<PAGE_SIZE]) {
     let reservation = page_allocation_ordinary();
-    let mut slots: AddressSpaceL3ExecSlots[0] = address_space_l3_slots_ordinary();
+    let mut slots: AddressSpaceLeafTableExecSlots[0] = address_space_leaf_table_slots_ordinary();
     let result = address_space_map_page(root, index, page, flags, reservation, slots);
-    address_space_l3_slots_ordinary_end(slots);
+    address_space_leaf_table_slots_ordinary_end(slots);
     page_allocation_ordinary_end(reservation);
     return result;
 }
@@ -1653,7 +1653,7 @@ inline fn address_space_map_page_ordinary(root: AddressSpaceRoot, index: usize,
 inline fn address_space_map_page(root: AddressSpaceRoot, index: usize,
                           page: sink PageOwner[page_id],
                           flags: usize, reservation: borrow PageReservation[mode],
-                          slots: borrow mut AddressSpaceL3ExecSlots[process]) -> AddressSpacePteWriteResult
+                          slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> AddressSpacePteWriteResult
         requires init(page_bytes(page)[0..<PAGE_SIZE]) {
     let slot: usize = root.slot;
     let physical: usize = page_physical_address(page);
@@ -1722,7 +1722,7 @@ fn address_space_resolve_boot_cow(index: usize) -> bool !{unsafe} {
 // source bytes and making an allocation failure leave the shared PTE intact.
 private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bool !{unsafe} {
     let slot: usize = root.slot;
-    let table: usize = address_space_l3_physical_for_index(root, index);
+    let table: usize = address_space_leaf_table_physical_for_index(root, index);
     if (table == 0) { return false; }
     let old_pte: usize = mmu_pte_read(table, index % USER_LEAF_ENTRY_COUNT);
     if (address_space_pte_is_cow(old_pte) == false) { return false; }
@@ -1783,9 +1783,9 @@ fn address_space_reprotect_leaf(root: AddressSpaceRoot, index: usize,
     if (backing.live == false) { return AddressSpacePteWriteResult::Invalid; }
     let branch: usize = index / USER_LEAF_ENTRY_COUNT;
     if (branch >= USER_LEAF_TABLE_COUNT) { return AddressSpacePteWriteResult::Invalid; }
-    let l3: usize = mmu_user_leaf_physical(backing.l2_physical, branch);
-    if (l3 == 0) { return AddressSpacePteWriteResult::Invalid; }
-    match mmu_pte_reprotect(l3, index % USER_LEAF_ENTRY_COUNT, flags, backing.asid,
+    let leaf_table: usize = mmu_user_leaf_physical(backing.branch_table_physical, branch);
+    if (leaf_table == 0) { return AddressSpacePteWriteResult::Invalid; }
+    match mmu_pte_reprotect(leaf_table, index % USER_LEAF_ENTRY_COUNT, flags, backing.asid,
                             USER_TEXT_VA + index * PAGE_SIZE) {
         MmuPteReprotectResult::Absent => { return AddressSpacePteWriteResult::Invalid; }
         MmuPteReprotectResult::Reprotected => { return AddressSpacePteWriteResult::Written; }
@@ -1799,14 +1799,14 @@ inline fn address_space_map_retained(root: AddressSpaceRoot, index: usize,
         retained: sink RetainedUserMapping[frame])
         -> AddressSpacePteWriteResult !{unsafe, changes_witness_CowMappingLoan} {
     let reservation = page_allocation_ordinary();
-    let mut slots: AddressSpaceL3ExecSlots[0] = address_space_l3_slots_ordinary();
+    let mut slots: AddressSpaceLeafTableExecSlots[0] = address_space_leaf_table_slots_ordinary();
     let address: usize = root.backing.address;
     let generation: usize = root.backing.generation;
     let value: usize = physical | (flags & ~(USER_PAGE_PHYS_MASK as usize));
     let permit = address_space_leaf_install_permit(&root, address, generation, index, value);
     let result = address_space_pte_write(&root, address, generation, index, value, permit,
                                          reservation, slots);
-    address_space_l3_slots_ordinary_end(slots);
+    address_space_leaf_table_slots_ordinary_end(slots);
     page_allocation_ordinary_end(reservation);
     match result {
         AddressSpacePteWriteResult::Invalid => {
@@ -1833,7 +1833,7 @@ fn address_space_pte_is_shared(pte: usize) -> bool {
 fn address_space_mark_shared(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, length: usize) -> bool {
-    let (span_ok, first, last) = user_range_l3_span(address, length);
+    let (span_ok, first, last) = user_range_leaf_table_span(address, length);
     if (span_ok == false) { return false; }
     let mut root: AddressSpaceRoot = kernel_process_current_root(current);
     let mut index: usize = first;
@@ -1883,29 +1883,29 @@ fn address_space_replace_with_zero(
 
 // Bound the temporary stack storage and the number of table pages waiting
 // for a walk-cache invalidate. Each populated branch contributes one page.
-const USER_L3_RETIRE_BATCH: usize = 16;
+const USER_LEAF_TABLE_RETIRE_BATCH: usize = 16;
 
 // Each mapped user page transferred its PageOwner when it was installed.
-// Walk the L2 branches rather than retaining a parallel page-index list:
+// Walk the branch-table entries rather than retaining a parallel page-index list:
 // the actual table is the ownership record and each populated branch also
-// owns one dynamic L3 page. This handles clone rollback, image cleanup, and
+// owns one dynamic leaf-table page. This handles clone rollback, image cleanup, and
 // root destruction without a USER_SPACE_PAGE_COUNT-sized shadow array.
 // The caller must exclude concurrent software walks of this user root.
 // Reaping gets this from the process lifetime handoff; a constructing
 // clone is unpublished, and current-image teardown owns the current root.
 // The slot stays Out across the descriptor stores. It still owns its page.
-private fn address_space_l3_take_published(
+private fn address_space_leaf_table_take_published(
         root: AddressSpaceRoot, branch: usize, physical: usize,
-        head: ProcessPoolHandleWords) -> AddressSpaceL3SlotForPublish !{unsafe} {
-    let guard = address_space_l3_pool_lock();
-    let mut handle: RegionHandle(AddressSpaceL3Record) =
+        head: ProcessPoolHandleWords) -> AddressSpaceLeafTableSlotForPublish !{unsafe} {
+    let guard = address_space_leaf_table_pool_lock();
+    let mut handle: RegionHandle(AddressSpaceLeafTableRecord) =
         region_handle_from(guard, head.address, head.generation);
     match region_take(guard, handle) {
-        RegionTake(AddressSpaceL3Record)::Stale => {
-            address_space_l3_pool_unlock(guard);
-            return AddressSpaceL3SlotForPublish::NoSlot;
+        RegionTake(AddressSpaceLeafTableRecord)::Stale => {
+            address_space_leaf_table_pool_unlock(guard);
+            return AddressSpaceLeafTableSlotForPublish::NoSlot;
         }
-        RegionTake(AddressSpaceL3Record)::Taken(slot) => {
+        RegionTake(AddressSpaceLeafTableRecord)::Taken(slot) => {
             let record = region_slot_record(slot);
             let valid: bool = record.root_generation == root.backing.generation &&
                 record.root_address == root.backing.address &&
@@ -1915,53 +1915,53 @@ private fn address_space_l3_take_published(
                 Place::Full(owner) => { page_physical_address(owner) == physical }
             };
             if (valid && same) {
-                address_space_l3_pool_unlock(guard);
-                return AddressSpaceL3SlotForPublish::Slot(slot);
+                address_space_leaf_table_pool_unlock(guard);
+                return AddressSpaceLeafTableSlotForPublish::Slot(slot);
             }
-            let mut restored: RegionHandle(AddressSpaceL3Record) = region_give(guard, slot);
-            address_space_l3_pool_unlock(guard);
-            return AddressSpaceL3SlotForPublish::NoSlot;
+            let mut restored: RegionHandle(AddressSpaceLeafTableRecord) = region_give(guard, slot);
+            address_space_leaf_table_pool_unlock(guard);
+            return AddressSpaceLeafTableSlotForPublish::NoSlot;
         }
     }
 }
 
-private fn address_space_l3_mark_detached(
-        slot: sink RegionSlot(AddressSpaceL3Record)[&address_space_l3_pool, key])
+private fn address_space_leaf_table_mark_detached(
+        slot: sink RegionSlot(AddressSpaceLeafTableRecord)[&address_space_leaf_table_pool, key])
         -> ProcessPoolHandleWords !{unsafe} {
     let record = region_slot_record(slot);
     record.detached = true;
-    let guard = address_space_l3_pool_lock();
-    let mut held: RegionHeld(AddressSpaceL3Record) = region_hold(guard, slot);
+    let guard = address_space_leaf_table_pool_lock();
+    let mut held: RegionHeld(AddressSpaceLeafTableRecord) = region_hold(guard, slot);
     let mut words: ProcessPoolHandleWords = {
         region_held_address(held), region_held_generation(held) };
-    address_space_l3_pool_unlock(guard);
+    address_space_leaf_table_pool_unlock(guard);
     return words;
 }
 
-struct AddressSpaceL3Batch {
+struct AddressSpaceLeafTableBatch {
     private root: AddressSpaceRoot;
-    private words: [ProcessPoolHandleWords; USER_L3_RETIRE_BATCH];
+    private words: [ProcessPoolHandleWords; USER_LEAF_TABLE_RETIRE_BATCH];
 }
 
-private linear view AddressSpaceL3BatchFlushed[storage: addr];
+private linear view AddressSpaceLeafTableBatchFlushed[storage: addr];
 
-private fn address_space_l3_flush_batch(
-        batch: borrow &AddressSpaceL3Batch @ storage) -> AddressSpaceL3BatchFlushed[storage] {
+private fn address_space_leaf_table_flush_batch(
+        batch: borrow &AddressSpaceLeafTableBatch @ storage) -> AddressSpaceLeafTableBatchFlushed[storage] {
     let asid: usize = address_space_asid((*batch).root);
     if (asid != 0) { mmu_tlb_invalidate_asid(asid); }
-    return view AddressSpaceL3BatchFlushed[storage];
+    return view AddressSpaceLeafTableBatchFlushed[storage];
 }
 
-private fn address_space_l3_return_detached(
-        flushed: borrow AddressSpaceL3BatchFlushed[storage],
-        batch: borrow &AddressSpaceL3Batch @ storage,
-        index: {0..<USER_L3_RETIRE_BATCH as usize}) !{unsafe} {
+private fn address_space_leaf_table_return_detached(
+        flushed: borrow AddressSpaceLeafTableBatchFlushed[storage],
+        batch: borrow &AddressSpaceLeafTableBatch @ storage,
+        index: {0..<USER_LEAF_TABLE_RETIRE_BATCH as usize}) !{unsafe} {
     let mut words: ProcessPoolHandleWords = (*batch).words[index];
-    let guard = address_space_l3_pool_lock();
-    let AddressSpaceL3SlotForPublish::Slot(slot) =
-        address_space_l3_take_held(guard, words.address, words.generation) else {
-        AddressSpaceL3SlotForPublish::NoSlot => {
-            address_space_l3_pool_unlock(guard);
+    let guard = address_space_leaf_table_pool_lock();
+    let AddressSpaceLeafTableSlotForPublish::Slot(slot) =
+        address_space_leaf_table_take_held(guard, words.address, words.generation) else {
+        AddressSpaceLeafTableSlotForPublish::NoSlot => {
+            address_space_leaf_table_pool_unlock(guard);
             kernel_invariant_stop();
             return;
         }
@@ -1975,28 +1975,28 @@ private fn address_space_l3_return_detached(
     match place_take(guard, region_slot_record(slot).owner) {
         Place::Empty => { kernel_invariant_stop(); }
         Place::Full(owner) => {
-            address_space_l3_free_metadata(guard, slot);
-            address_space_l3_pool_unlock(guard);
+            address_space_leaf_table_free_metadata(guard, slot);
+            address_space_leaf_table_pool_unlock(guard);
             page_free(owner);
         }
     }
 }
 
-private fn address_space_l3_flush_end(flushed: sink AddressSpaceL3BatchFlushed[storage]) {}
+private fn address_space_leaf_table_flush_end(flushed: sink AddressSpaceLeafTableBatchFlushed[storage]) {}
 
-private fn address_space_l3_complete_batch(
-        batch: borrow &AddressSpaceL3Batch @ storage,
+private fn address_space_leaf_table_complete_batch(
+        batch: borrow &AddressSpaceLeafTableBatch @ storage,
         count: usize) {
-    let flushed = address_space_l3_flush_batch(batch);
-    for index: usize in 0..<USER_L3_RETIRE_BATCH {
+    let flushed = address_space_leaf_table_flush_batch(batch);
+    for index: usize in 0..<USER_LEAF_TABLE_RETIRE_BATCH {
         if (index < count) {
-            address_space_l3_return_detached(flushed, batch, index);
+            address_space_leaf_table_return_detached(flushed, batch, index);
         }
     }
-    address_space_l3_flush_end(flushed);
-    let guard = address_space_l3_pool_lock();
-    address_space_l3_pool_trim(guard);
-    address_space_l3_pool_unlock(guard);
+    address_space_leaf_table_flush_end(flushed);
+    let guard = address_space_leaf_table_pool_lock();
+    address_space_leaf_table_pool_trim(guard);
+    address_space_leaf_table_pool_unlock(guard);
 }
 
 fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness_CowMappingLoan} {
@@ -2004,21 +2004,21 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
     if (address_space_root_key_valid(slot) == false) { return; }
     let checked: usize = slot;
     if (address_space_backing_read(root).live == false) { return; }
-    let l2_physical: usize = address_space_backing_read(root).l2_physical;
-    let mut head: ProcessPoolHandleWords = address_space_l3_head(root);
-    let mut retired: AddressSpaceL3Batch;
+    let branch_table_physical: usize = address_space_backing_read(root).branch_table_physical;
+    let mut head: ProcessPoolHandleWords = address_space_leaf_table_head(root);
+    let mut retired: AddressSpaceLeafTableBatch;
     retired.root = root;
     let mut empty: ProcessPoolHandleWords = { 0, 0 };
-    for index: usize in 0..<USER_L3_RETIRE_BATCH { retired.words[index] = empty; }
-    let mut retire_next: {0..<USER_L3_RETIRE_BATCH as usize} = 0;
+    for index: usize in 0..<USER_LEAF_TABLE_RETIRE_BATCH { retired.words[index] = empty; }
+    let mut retire_next: {0..<USER_LEAF_TABLE_RETIRE_BATCH as usize} = 0;
     let mut had_tables: bool = false;
     for branch: usize in 0..<USER_LEAF_TABLE_COUNT {
         let mut full: bool = false;
-        let l3_physical: usize = mmu_user_leaf_physical(l2_physical, branch);
-        if (l3_physical != 0) {
-            let AddressSpaceL3SlotForPublish::Slot(owner_slot) =
-                address_space_l3_take_published(root, branch, l3_physical, head) else {
-                AddressSpaceL3SlotForPublish::NoSlot => {
+        let leaf_table_physical: usize = mmu_user_leaf_physical(branch_table_physical, branch);
+        if (leaf_table_physical != 0) {
+            let AddressSpaceLeafTableSlotForPublish::Slot(owner_slot) =
+                address_space_leaf_table_take_published(root, branch, leaf_table_physical, head) else {
+                AddressSpaceLeafTableSlotForPublish::NoSlot => {
                     kernel_invariant_stop();
                     return;
                 }
@@ -2027,21 +2027,21 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
             head.address = owner_record.next_address;
             head.generation = owner_record.next_generation;
             for entry: usize in 0..<USER_LEAF_ENTRY_COUNT {
-                let pte: usize = mmu_pte_read(l3_physical, entry);
+                let pte: usize = mmu_pte_read(leaf_table_physical, entry);
                 if (pte != 0) {
                     mmu_pte_clear(
-                        l3_physical, entry,
+                        leaf_table_physical, entry,
                         address_space_backing_read(root).asid,
                         USER_TEXT_VA +
                             (branch * USER_LEAF_ENTRY_COUNT + entry) * PAGE_SIZE);
                     page_mapping_release_physical(pte & USER_PAGE_PHYS_MASK);
                 }
             }
-            mmu_clear_user_table(l3_physical);
-            mmu_user_leaf_remove(l2_physical, branch);
-            retired.words[retire_next] = address_space_l3_mark_detached(owner_slot);
+            mmu_clear_user_table(leaf_table_physical);
+            mmu_user_leaf_remove(branch_table_physical, branch);
+            retired.words[retire_next] = address_space_leaf_table_mark_detached(owner_slot);
             let next: usize = retire_next + 1;
-            if (next < USER_L3_RETIRE_BATCH) {
+            if (next < USER_LEAF_TABLE_RETIRE_BATCH) {
                 retire_next = next;
             } else {
                 full = true;
@@ -2053,15 +2053,15 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
             // walk-cache entries as well as non-global leaf translations.
             // An unactivated root has no cached translations to invalidate.
             if (full) {
-                address_space_l3_complete_batch(&retired, USER_L3_RETIRE_BATCH);
+                address_space_leaf_table_complete_batch(&retired, USER_LEAF_TABLE_RETIRE_BATCH);
             } else {
-                address_space_l3_complete_batch(&retired, retire_next);
+                address_space_leaf_table_complete_batch(&retired, retire_next);
             }
             retire_next = 0;
         }
     }
     if (head.address != 0) { kernel_invariant_stop(); }
-    address_space_l3_set_head(root, head);
+    address_space_leaf_table_set_head(root, head);
     // Preserve the existing whole-ASID maintenance for empty roots.
     if (had_tables == false) {
         let asid: usize = address_space_backing_read(root).asid;
@@ -2075,7 +2075,7 @@ fn address_space_clear_root(root: AddressSpaceRoot) {
 }
 
 // GitHub issue #392: ask about a root's whole user window one BRANCH at a
-// time. Every page of an absent L3 branch is absent, so reading 262144
+// time. Every page of an absent leaf-table branch is absent, so reading 262144
 // PTEs to find that out reads 511 of every 512 for nothing -- and each of
 // those reads now validates the process record and the address-space
 // backing against their pools, where an array cost one compare.
@@ -2091,21 +2091,21 @@ fn address_space_user_window_is_clear(root: AddressSpaceRoot) -> bool !{unsafe} 
     let slot: usize = root.slot;
     if (address_space_root_key_valid(slot) == false) { return true; }
     if (address_space_backing_read(root).live == false) { return true; }
-    let l2_physical: usize = address_space_backing_read(root).l2_physical;
+    let branch_table_physical: usize = address_space_backing_read(root).branch_table_physical;
     for branch: usize in 0..<USER_LEAF_TABLE_COUNT {
-        let l3_physical: usize = mmu_user_leaf_physical(l2_physical, branch);
-        if (l3_physical != 0) {
+        let leaf_table_physical: usize = mmu_user_leaf_physical(branch_table_physical, branch);
+        if (leaf_table_physical != 0) {
             for entry: usize in 0..<USER_LEAF_ENTRY_COUNT {
-                if (mmu_pte_read(l3_physical, entry) != 0) { return false; }
+                if (mmu_pte_read(leaf_table_physical, entry) != 0) { return false; }
             }
         }
     }
     return true;
 }
 
-fn address_space_l3_branch_present(root: AddressSpaceRoot,
+fn address_space_leaf_table_branch_present(root: AddressSpaceRoot,
         branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> bool {
-    return address_space_l3_physical_for_branch(root, branch) != 0;
+    return address_space_leaf_table_physical_for_branch(root, branch) != 0;
 }
 
 // Ready carries the checked backing snapshot through the ordinary reap
@@ -2228,12 +2228,12 @@ private fn address_space_release_root_tables(evidence: borrow AddressSpaceBackin
         address_space_activate_boot_root();
     }
     let l1_physical: usize = evidence.value.l1_physical;
-    let l2_physical: usize = evidence.value.l2_physical;
+    let branch_table_physical: usize = evidence.value.branch_table_physical;
     address_space_release_user_mappings(root);
     let mut cleared: AddressSpaceBacking = { false, 0, 0, 0,
         evidence.value.asid_generation, 0, 0 };
     address_space_backing_write(evidence, cleared);
-    page_transferred_release_physical(l2_physical);
+    page_transferred_release_physical(branch_table_physical);
     page_transferred_release_physical(l1_physical);
     // GitHub issue #402: nothing gives an ASID back any more. The number
     // this root held is simply abandoned; it becomes assignable again at
@@ -2296,7 +2296,7 @@ fn process_address_space_probe_map(
     }
 }
 
-// Maps the 511 pages below the former one-L3 ceiling. Together with the
+// Maps the 511 pages below the former one-leaf-table ceiling. Together with the
 // caller's page 511 and page 512 mappings, this makes root 1 contain 513
 // user pages and proves the old 512-page limit is gone without a shadow list.
 fn process_address_space_probe_fill_first_branch(root: AddressSpaceRoot) -> bool {
@@ -2315,16 +2315,16 @@ fn process_address_space_probe_fill_first_branch(root: AddressSpaceRoot) -> bool
 
 // Two branches are already populated. Add one leaf to each remaining
 // branch in a full retirement batch and to the first branch of its tail.
-private fn process_address_space_probe_l3_metadata_pages() -> usize {
-    let guard = address_space_l3_pool_lock();
+private fn process_address_space_probe_leaf_table_metadata_pages() -> usize {
+    let guard = address_space_leaf_table_pool_lock();
     let (chunks, capacity, occupancy, bytes) = region_pool_space_stats(guard);
-    address_space_l3_pool_unlock(guard);
+    address_space_leaf_table_pool_unlock(guard);
     return chunks;
 }
 
 private fn process_address_space_probe_fill_retirement_batches(
         root: AddressSpaceRoot) -> bool {
-    for branch: usize in 2..<USER_L3_RETIRE_BATCH + 1 {
+    for branch: usize in 2..<USER_LEAF_TABLE_RETIRE_BATCH + 1 {
         match page_alloc(PageOwnerTag::PageTable) {
             PageAllocResult::OutOfMemory => { return false; }
             PageAllocResult::Allocated(page) => {
@@ -2338,8 +2338,8 @@ private fn process_address_space_probe_fill_retirement_batches(
 }
 
 // Exercises production ownership with two temporary roots. Root 1 maps
-// pages 511 and 512, on opposite sides of the former one-L3/2-MiB boundary;
-// it also maps pages 0 through 510 and sparse leaves through one full L3
+// pages 511 and 512, on opposite sides of the former one-leaf-table/2-MiB boundary;
+// it also maps pages 0 through 510 and sparse leaves through one full leaf table
 // retirement batch and a partial batch. Root 2 maps the same low VA to a
 // different page. The final root releases check that the allocator reclaims
 // the table pages and all the transferred user pages.
@@ -2369,7 +2369,7 @@ fn process_address_space_probe() -> bool !{unsafe} {
         return false;
     }
     let before: usize = page_allocator_live_count();
-    let before_l3_metadata: usize = process_address_space_probe_l3_metadata_pages();
+    let before_leaf_table_metadata: usize = process_address_space_probe_leaf_table_metadata_pages();
     let mut roots_ok: bool = true;
     match address_space_ensure_root_owned(owner_a) {
         AddressSpaceEnsureResult::Ok => {}
@@ -2405,9 +2405,9 @@ fn process_address_space_probe() -> bool !{unsafe} {
     let backing_ok: bool =
         unassigned_ok &&
         address_space_l1_physical(root_a_root) != 0 &&
-        address_space_l2_physical(root_a_root) != 0 &&
+        address_space_branch_table_physical(root_a_root) != 0 &&
         address_space_l1_physical(root_b_root) != 0 &&
-        address_space_l2_physical(root_b_root) != 0 &&
+        address_space_branch_table_physical(root_b_root) != 0 &&
         address_space_asid(root_a_root) != 0 &&
         address_space_asid(root_b_root) != 0 &&
         address_space_asid(root_a_root) != address_space_asid(root_b_root);
@@ -2467,23 +2467,23 @@ fn process_address_space_probe() -> bool !{unsafe} {
                                 filled_first_branch &&
                                 process_address_space_probe_fill_retirement_batches(root_a_root);
                             // The two EL0 VAs on either side of the old
-                            // one-L3 boundary. They are reached only through
+                            // one-leaf-table boundary. They are reached only through
                             // user_memory's probe accessors, which validate
                             // each against the root they activate (#982).
                             let low_address: usize = USER_TEXT_VA + 511 * PAGE_SIZE;
                             let high_address: usize = USER_TEXT_VA + 512 * PAGE_SIZE;
                             let mut mapped_ok: bool =
                                 filled_retire_batches &&
-                                address_space_l3_physical_for_branch(root_a_root, 0) != 0 &&
-                                address_space_l3_physical_for_branch(root_a_root, 1) != 0 &&
-                                address_space_l3_physical_for_branch(root_a_root, 0) !=
-                                address_space_l3_physical_for_branch(root_a_root, 1) &&
-                                address_space_l3_physical_for_branch(root_b_root, 0) != 0 &&
-                                // Each extra branch owns one L3 and one leaf.
+                                address_space_leaf_table_physical_for_branch(root_a_root, 0) != 0 &&
+                                address_space_leaf_table_physical_for_branch(root_a_root, 1) != 0 &&
+                                address_space_leaf_table_physical_for_branch(root_a_root, 0) !=
+                                address_space_leaf_table_physical_for_branch(root_a_root, 1) &&
+                                address_space_leaf_table_physical_for_branch(root_b_root, 0) != 0 &&
+                                // Each extra branch owns one leaf table and one leaf.
                                 // Sparse ownership records share one-page chunks.
-                                page_allocator_live_count() + before_l3_metadata ==
-                                    before + 521 + 2 * (USER_L3_RETIRE_BATCH - 1) +
-                                        process_address_space_probe_l3_metadata_pages();
+                                page_allocator_live_count() + before_leaf_table_metadata ==
+                                    before + 521 + 2 * (USER_LEAF_TABLE_RETIRE_BATCH - 1) +
+                                        process_address_space_probe_leaf_table_metadata_pages();
                             if (mapped_ok == false) {
                                if (filled_first_branch) { kernel_boot_log("1"); }
                                 else { kernel_boot_log("0"); }
@@ -2504,7 +2504,7 @@ fn process_address_space_probe() -> bool !{unsafe} {
                                 // the table must agree.
                                 let (second_high_mapped, second_high) =
                                     user_probe_root_read_byte(owner_b, running_b, high_address);
-                                // In root B, mapped page 511 already allocated this L3.
+                                // In root B, mapped page 511 already allocated this leaf table.
                                 // Its unwritten neighbor must still hold a zero descriptor.
                                 let second_neighbor_empty: bool =
                                     address_space_pte_read(root_b_root, 510) == 0;
@@ -2528,7 +2528,7 @@ fn process_address_space_probe() -> bool !{unsafe} {
                                 address_space_is_live(root_a_root) == false &&
                                 address_space_is_live(root_b_root) == false &&
                                 page_allocator_live_count() == before &&
-                                process_address_space_probe_l3_metadata_pages() == before_l3_metadata;
+                                process_address_space_probe_leaf_table_metadata_pages() == before_leaf_table_metadata;
                             if (clean == false) {
                                if (mapped_ok) { kernel_boot_log("1"); }
                                 else { kernel_boot_log("0"); }

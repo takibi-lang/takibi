@@ -222,10 +222,10 @@ def l3_pool_snapshot():
     threads = inferior.threads()
     if not threads or any(not thread.is_stopped() for thread in threads):
         raise RuntimeError("metadata: expected all vCPUs stopped")
-    pool = gdb.parse_and_eval("address_space_l3_pool")
+    pool = gdb.parse_and_eval("address_space_leaf_table_pool")
     if int(pool["lock"]) != 0:
         raise RuntimeError("metadata: L3 pool lock still held")
-    stride = gdb.lookup_type("struct AddressSpaceL3Record").sizeof
+    stride = gdb.lookup_type("struct AddressSpaceLeafTableRecord").sizeof
     capacity = (4096 - 48) // (stride + 8)
     chunks = set()
     slots = {}
@@ -272,9 +272,9 @@ def metadata_refused(serial):
 
     # These are calls in the selected syscall, running on its private stack.
     stack = register("sp") & ~0x7FFF
-    hold = gdb.Breakpoint("*address_space_l3_exec_hold_slot")
+    hold = gdb.Breakpoint("*address_space_leaf_table_exec_hold_slot")
     hold.thread = 1
-    slot_type = gdb.lookup_type("struct AddressSpaceL3ExecSlots")
+    slot_type = gdb.lookup_type("struct AddressSpaceLeafTableExecSlots")
 
     def head():
         address = register("x0")
@@ -301,7 +301,7 @@ def metadata_refused(serial):
         raise RuntimeError("metadata: missing physical exec credits")
     print("exec-enomem: first sparse slot Held with physical credits", flush=True)
 
-    gdb.execute("takibi-force-variant-return AddressSpaceL3HoldSlot Refused")
+    gdb.execute("takibi-force-variant-return AddressSpaceLeafTableHoldSlot Refused")
     refused = gdb.Breakpoint("*kernel_syscall_child_exec_refused")
     refused.thread = 1
     reach(refused, "metadata-caller-return")

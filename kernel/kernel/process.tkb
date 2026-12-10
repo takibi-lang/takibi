@@ -836,7 +836,7 @@ private let mut scheduled_process_stale_first_generation: AtomicWord;
 //
 // So ONE run can be held with no live process owning it, including at the
 // end of the boot suite. The test driver's `resources: pages=0` subtracts
-// the spare's seven backing pages and any L3 page retained only by it.
+// the spare's seven backing pages and any leaf-table page retained only by it.
 // Live stack mappings remain in the measured workload's allocations.
 // A masking Mutex, not a TaskMutex (GitHub issue #1096, 2026-10-26): it is
 // taken under the rank-40 run lock by scheduled_process_slot_remove, and by
@@ -3958,7 +3958,7 @@ private fn scheduled_process_park_stack_run(
     }
 }
 
-// The boot suite discounts the cached run and any L3 page it alone
+// The boot suite discounts the cached run and any leaf-table page it alone
 // retains. PID 1 takes the run the boot probes parked, and a child can
 // leave another when it is reaped.
 fn kernel_process_spare_stack_run_pages() -> usize {

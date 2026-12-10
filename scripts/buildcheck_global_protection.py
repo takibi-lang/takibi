@@ -308,7 +308,7 @@ def boot_root_initializer_admitted(row, origin, text):
             f"{publish}(&{handoff});",
             "kernel_mmu_activate(l1_physical, numeric_asid);",
             f"{backing}.l1_physical = l1_physical;",
-            f"{backing}.l2_physical = l2_physical;",
+            f"{backing}.branch_table_physical = branch_table_physical;",
             f"{backing}.asid = numeric_asid;",
             f"{backing}.asid_generation = generation;",
             f"{backing}.live = true;",

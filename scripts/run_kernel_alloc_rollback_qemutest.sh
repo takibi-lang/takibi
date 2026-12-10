@@ -99,7 +99,7 @@ case "$ALLOC_ROLLBACK_POINT" in
     mmap-noslot)
         # Opt-in only. The fixture runs as a fresh static EL0 process.
         ALLOC_ROLLBACK_POINT_ID=8
-        ALLOC_ROLLBACK_VARIANT='AddressSpaceL3SlotForPublish::NoSlot'
+        ALLOC_ROLLBACK_VARIANT='AddressSpaceLeafTableSlotForPublish::NoSlot'
         ;;
     *)
         echo "error: unknown allocation rollback point '$ALLOC_ROLLBACK_POINT'" >&2
