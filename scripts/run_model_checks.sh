@@ -159,7 +159,9 @@ check_model TcpAccept Safety 10 \
 check_model PipeWait NoLostWakeup 10 \
     fixed:CInitFixed:pass:ok \
     unlocked:CInitUnlocked:NoLostWakeup:violated \
-    norecheck:CInitNoRecheck:NoLostWakeup:violated
+    norecheck:CInitNoRecheck:NoLostWakeup:violated \
+    poll:CInitPoll:pass:ok \
+    pollnorecheck:CInitPollNoRecheck:NoLostWakeup:violated
 
 # GitHub issue #1481: ext2 lock release racing Blocked publication.
 check_model Ext2KeyedWait NoLostWakeup 8 \

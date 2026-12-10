@@ -3178,11 +3178,19 @@ private fn syscall_pipe_copy_in(current_authority: borrow ProcessCurrent[current
 // Linux's pipe_poll reports the same four.
 fn syscall_pipe_poll_mask(pipe_address: usize, pipe_generation: usize, reader: bool)
         -> (bool, usize) !{unsafe} {
-    let PipeTakeResult::Ready(owner) = pipe_take(pipe_address, pipe_generation) else {
-        PipeTakeResult::Missing => { return (false, POLLNVAL); }
+    // GitHub issue #638 R2 (maintainer D31): without the pipe lock, as
+    // Linux's pipe_poll; the one-pipe wait looks again under it.
+    let PipePollState::State(state) = pipe_poll_state(pipe_address, pipe_generation) else {
+        PipePollState::Missing => { return (false, POLLNVAL); }
     };
-    let mask: usize = syscall_pipe_poll_mask_owned(owner, reader);
-    pipe_put(owner);
+    let mut mask: usize = 0;
+    if (reader) {
+        if (pipe_poll_readable(state)) { mask = mask | POLLIN; }
+        if (pipe_poll_writer_closed(state)) { mask = mask | POLLHUP; }
+    } else {
+        if (pipe_poll_writable(state)) { mask = mask | POLLOUT; }
+        if (pipe_poll_reader_closed(state)) { mask = mask | POLLERR; }
+    }
     return (true, mask);
 }
 

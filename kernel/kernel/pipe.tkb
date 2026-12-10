@@ -61,7 +61,21 @@ struct Pipe {
     start: {0..<PIPE_BUFFER_BYTES as usize};
     length: {0..<PIPE_BUFFER_BYTES + 1 as usize};
     buffer: [u8; PIPE_BUFFER_BYTES];
+    // GitHub issue #638 R2 (maintainer D31): the PIPE_POLL_* bits of the
+    // state above, stored by every holder before it lets go of the lock
+    // (pipe_owner_release), read without the lock by ppoll's
+    // scan (pipe_poll_state), as Linux's pipe_poll reads head and tail.
+    // kernel/models/PipeWait.tla, variant poll: a scan that finds the pipe
+    // not ready waits only through the locked look.
+    // Every bit is chosen so that zero is a new pipe's state: empty, with
+    // room, both ends open -- the zeroed slot needs no store before publish.
+    poll_state: AtomicWord;
 }
+
+const PIPE_POLL_READABLE: usize = 1;
+const PIPE_POLL_WRITER_CLOSED: usize = 2;
+const PIPE_POLL_FULL: usize = 4;
+const PIPE_POLL_READER_CLOSED: usize = 8;
 private let mut pipe_pool: RegionPool(Pipe);
 
 // Three pages hold two pipes, where two pages would hold one: a pipe is a
@@ -258,10 +272,43 @@ private fn pipe_owner_new(pin: sink RegionPin(Pipe)[p, k])
 
 private inline fn pipe_owner_release(owner: sink PipeOwner[p, k]) -> RegionPin(Pipe)[p, k]
         !{locks, unsafe} {
+    pipe_poll_publish(pipe_of(owner));
     let pin = owner.pin;
     pipe_unlock(&region_pin_record(pin).lock);
     return pin;
 }
+
+private fn pipe_poll_publish(pipe: borrow &mut Pipe) {
+    let mut state: usize = 0;
+    if (pipe.length != 0) { state = state | PIPE_POLL_READABLE; }
+    if (pipe.writer_open == false) { state = state | PIPE_POLL_WRITER_CLOSED; }
+    if (pipe.length >= PIPE_BUFFER_BYTES) { state = state | PIPE_POLL_FULL; }
+    if (pipe.reader_open == false) { state = state | PIPE_POLL_READER_CLOSED; }
+    atomic_word_store(&pipe.poll_state, state);
+}
+
+must_use variant PipePollState {
+    Missing;
+    State(usize);
+}
+
+// ppoll's look at a pipe without its lock: the state its last holder
+// published. The pin keeps the record; the answer may be stale by the time
+// it is used, which a scan tolerates -- not-ready waits only through the
+// locked look (syscall_pipe_poll_wait).
+fn pipe_poll_state(address: usize, generation: usize) -> PipePollState !{unsafe} {
+    let RegionPinned(Pipe)::Pinned(pin) = pipe_pin(&pipe_pool, address, generation) else {
+        RegionPinned(Pipe)::Stale => { return PipePollState::Missing; }
+    };
+    let state: usize = atomic_word_load(&region_pin_record(pin).poll_state);
+    pipe_unpin(pin);
+    return PipePollState::State(state);
+}
+
+fn pipe_poll_readable(state: usize) -> bool { return (state & PIPE_POLL_READABLE) != 0; }
+fn pipe_poll_writer_closed(state: usize) -> bool { return (state & PIPE_POLL_WRITER_CLOSED) != 0; }
+fn pipe_poll_writable(state: usize) -> bool { return (state & PIPE_POLL_FULL) == 0; }
+fn pipe_poll_reader_closed(state: usize) -> bool { return (state & PIPE_POLL_READER_CLOSED) != 0; }
 
 // The pipe an owner holds; it dies with the borrow of the owner.
 fn pipe_of(owner: borrow PipeOwner[p, pipe]) -> &mut Pipe @ pipe !{unsafe} {

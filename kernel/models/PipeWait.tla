@@ -24,6 +24,16 @@ EXTENDS Integers
 (* still Running, and it then sleeps. TLC must find NoLostWakeup violated  *)
 (* by each.                                                                *)
 (*                                                                         *)
+(* POLL = TRUE makes the reader a ppoll-then-read loop (GitHub issue #638 *)
+(* R2, maintainer D31): its scan reads the pipe's state without the pipe   *)
+(* lock, as Linux's pipe_poll, from a word every change publishes inside   *)
+(* its critical section, so between sections the word is the state. A     *)
+(* scan that finds the pipe ready reads; one that finds it not ready takes *)
+(* the locked look, whose wait branch is ReaderLook's (the poll wait names *)
+(* the pipe under the lock). POLL_RECHECK = FALSE trusts the lockless scan *)
+(* and names the pipe in a section of its own: TLC must find NoLostWakeup  *)
+(* violated.                                                               *)
+(*                                                                         *)
 (* Bytes are a count, not data: the ring's order is the user copy's, under *)
 (* the same lock, and no wait depends on it.                               *)
 (*                                                                         *)
@@ -34,11 +44,19 @@ CONSTANTS
     \* @type: Bool;
     NAMED_UNDER_LOCK,
     \* @type: Bool;
-    RECHECK
+    RECHECK,
+    \* @type: Bool;
+    POLL,
+    \* @type: Bool;
+    POLL_RECHECK
 
 ITEMS == 2
 CAP == 1
 Procs == {"r", "w"}
+\* Where the reader starts each call: the ppoll scan, or the read itself.
+RStart == IF POLL THEN "poll" ELSE "look"
+\* @type: (Str) => Str;
+Start(p) == IF p = "r" THEN RStart ELSE "look"
 
 VARIABLES
     \* @type: Int;
@@ -54,7 +72,7 @@ VARIABLES
     \* @type: Str -> Bool;
     named,       \* per process: its record's pipe_wait names this pipe
     \* @type: Str -> Str;
-    pc           \* per process: "look" | "decided" | "named" | "asleep" |
+    pc           \* per process: "poll" | "look" | "decided" | "named" | "asleep" |
                  \* "walk" | "done"
 
 vars == <<buf, written, got, writerOpen, waiting, named, pc>>
@@ -66,7 +84,7 @@ Init ==
     /\ writerOpen = TRUE
     /\ waiting = FALSE
     /\ named = [p \in Procs |-> FALSE]
-    /\ pc = [p \in Procs |-> "look"]
+    /\ pc = [p \in Procs |-> Start(p)]
 
 ----------------------------------------------------------------------------
 (* Actions *)
@@ -93,7 +111,7 @@ ReaderLook ==
     /\ IF buf > 0
          THEN /\ buf' = buf - 1
               /\ got' = got + 1
-              /\ pc' = [pc EXCEPT !["r"] = AfterChange("r", "look")]
+              /\ pc' = [pc EXCEPT !["r"] = AfterChange("r", RStart)]
               /\ waiting' = FALSE
               /\ UNCHANGED <<written, writerOpen, named>>
          ELSE IF ~writerOpen
@@ -120,6 +138,15 @@ WriterLook ==
            ELSE /\ MustWait("w")
                 /\ UNCHANGED <<buf, written, got, writerOpen>>
 
+\* syscall_poll_fd_ready's lockless look (pipe_poll_state): ready goes to
+\* the read; not ready goes to the locked look (syscall_pipe_poll_wait),
+\* or, in the control, straight to a name outside the lock.
+PollScan ==
+    /\ pc["r"] = "poll"
+    /\ pc' = [pc EXCEPT !["r"] =
+                IF buf > 0 \/ ~writerOpen \/ POLL_RECHECK THEN "look" ELSE "decided"]
+    /\ UNCHANGED <<buf, written, got, writerOpen, waiting, named>>
+
 \* NAMED_UNDER_LOCK = FALSE only: the name, after the pipe lock is gone.
 \* @type: (Str) => Bool;
 Name(p) ==
@@ -135,7 +162,7 @@ Name(p) ==
 \* @type: (Str) => Bool;
 Block(p) ==
     /\ pc[p] = "named"
-    /\ pc' = [pc EXCEPT ![p] = IF RECHECK /\ ~named[p] THEN "look" ELSE "asleep"]
+    /\ pc' = [pc EXCEPT ![p] = IF RECHECK /\ ~named[p] THEN Start(p) ELSE "asleep"]
     /\ UNCHANGED <<buf, written, got, writerOpen, waiting, named>>
 
 \* kernel_process_pipe_wake under the run lock: every record naming the pipe
@@ -146,8 +173,8 @@ Walk(p) ==
     /\ named' = [q \in Procs |-> FALSE]
     /\ pc' = [q \in Procs |->
                 IF q = p
-                  THEN (IF p = "w" /\ ~writerOpen THEN "done" ELSE "look")
-                  ELSE IF named[q] /\ pc[q] = "asleep" THEN "look" ELSE pc[q]]
+                  THEN (IF p = "w" /\ ~writerOpen THEN "done" ELSE Start(p))
+                  ELSE IF named[q] /\ pc[q] = "asleep" THEN Start(q) ELSE pc[q]]
     /\ UNCHANGED <<buf, written, got, writerOpen, waiting>>
 
 \* Both finished: nothing left to do.
@@ -156,12 +183,14 @@ Finished ==
     /\ UNCHANGED vars
 
 Next ==
+    \/ PollScan
     \/ ReaderLook
     \/ WriterLook
     \/ \E p \in Procs : Name(p) \/ Block(p) \/ Walk(p)
     \/ Finished
 
 Fairness ==
+    /\ WF_vars(PollScan)
     /\ WF_vars(ReaderLook)
     /\ WF_vars(WriterLook)
     /\ \A p \in Procs : WF_vars(Name(p)) /\ WF_vars(Block(p)) /\ WF_vars(Walk(p))
@@ -175,7 +204,7 @@ TypeOK ==
     /\ buf \in 0..CAP
     /\ written \in 0..ITEMS
     /\ got \in 0..ITEMS
-    /\ \A p \in Procs : pc[p] \in {"look", "decided", "named", "asleep", "walk", "done"}
+    /\ \A p \in Procs : pc[p] \in {"poll", "look", "decided", "named", "asleep", "walk", "done"}
 
 \* A sleeper beside what it waits for -- a byte or end of file for the
 \* reader, room for the writer -- is still named, and the other side is on
@@ -192,8 +221,10 @@ AllRead == <>(pc["r"] = "done" /\ got = ITEMS)
 ----------------------------------------------------------------------------
 (* Constant initializers for Apalache (TLC reads the .cfg files instead). *)
 
-CInitFixed == NAMED_UNDER_LOCK = TRUE /\ RECHECK = TRUE
-CInitUnlocked == NAMED_UNDER_LOCK = FALSE /\ RECHECK = TRUE
-CInitNoRecheck == NAMED_UNDER_LOCK = TRUE /\ RECHECK = FALSE
+CInitFixed == NAMED_UNDER_LOCK = TRUE /\ RECHECK = TRUE /\ POLL = FALSE /\ POLL_RECHECK = TRUE
+CInitUnlocked == NAMED_UNDER_LOCK = FALSE /\ RECHECK = TRUE /\ POLL = FALSE /\ POLL_RECHECK = TRUE
+CInitNoRecheck == NAMED_UNDER_LOCK = TRUE /\ RECHECK = FALSE /\ POLL = FALSE /\ POLL_RECHECK = TRUE
+CInitPoll == NAMED_UNDER_LOCK = TRUE /\ RECHECK = TRUE /\ POLL = TRUE /\ POLL_RECHECK = TRUE
+CInitPollNoRecheck == NAMED_UNDER_LOCK = TRUE /\ RECHECK = TRUE /\ POLL = TRUE /\ POLL_RECHECK = FALSE
 
 =============================================================================

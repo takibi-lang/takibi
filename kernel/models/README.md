@@ -418,10 +418,20 @@ Blocked publication that does not ask whether a wake already took the name:
 a change between the name and the block clears it while the waiter is still
 Running (`norecheck` breaks `NoLostWakeup`).
 
+`POLL = TRUE` (#638 R2, maintainer D31) makes the reader a ppoll-then-read
+loop whose scan reads the pipe without its lock, from the word each holder
+publishes before it lets go (`pipe_poll_publish`); between critical sections
+that word is the state, so the scan reads the state. Ready goes to the read;
+not ready goes to the locked look (`syscall_pipe_poll_wait`), whose wait
+branch is `ReaderLook`'s. `poll` keeps `NoLostWakeup` and `AllRead`;
+`POLL_RECHECK = FALSE`, a scan trusted to name the pipe outside the lock,
+breaks `NoLostWakeup` (`pollnorecheck`).
+
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
 | `ReaderLook` | `syscall_pipe_read`, `syscall_pipe_read_owned`, `syscall_pipe_readv`, `pipe_put_waiting_unchanged`, `pipe_change_merge`, `pipe_take`, `pipe_take_parked`, `pipe_consume`, `pipe_put_waiting`, `pipe_put_changed`, `kernel_process_pipe_wait_prepare` | one look under the pipe lock: a byte taken (a change, which reads and clears the waiting flag), end of file once the write end is closed, or the pipe named and the flag set before the lock is let go | the user copy and its fault -- irrelevant to `NoLostWakeup`: a faulted read changes nothing and so owes no wake; the byte count -- irrelevant to `NoLostWakeup`: a read takes what is buffered up to its request, and the model's one-byte reads take all of it; the ppoll look of one pipe end (`syscall_pipe_poll_wait`) -- irrelevant to `NoLostWakeup`: it names the pipe through the same `pipe_put_waiting` under the same lock, and names none when it is ready, which reruns the call at once | `e0dc50a2f202` |
 | `WriterLook` | `syscall_pipe_write`, `syscall_pipe_write_owned`, `syscall_pipe_writev`, `pipe_write_amount`, `pipe_produce`, `pipe_end_close`, `pipe_end_mark`, `pipe_put_waiting`, `pipe_put_changed` | one write under the pipe lock: a byte put, or the pipe named for room; after the last byte the write end's close, which is a change too | writes of more than one byte -- irrelevant to `NoLostWakeup`: one that does not fit decides to wait exactly as the model's full pipe does, and room comes only from a consume, which wakes it; EPIPE and the read end's close -- irrelevant to `NoLostWakeup`: a writer that finds the reader gone does not wait, and the model's reader never closes | `683f8b7351d1` |
+| `PollScan` | `syscall_pipe_poll_mask`, `pipe_poll_state`, `pipe_poll_publish`, `pipe_owner_release` | the lockless read of the published state; ready reads, not ready takes the locked look | the other bits of the mask and the scan's other descriptors -- irrelevant to `NoLostWakeup`: only the reader's own wait decides a sleep, and that decision is under the lock | `117882ad0f1c` |
 | `Name` | negative variant only: the name written after the pipe lock is let go | the window between the look and the name | nothing | `e3b0c44298fc` |
 | `Block` | `kernel_syscall_block_return`, `kernel_process_block_pipe`, `kernel_process_block_current`, `kernel_process_block_would_miss` | the Blocked publication under the run lock; with `RECHECK`, a name a wake already took reruns the call instead | the successor choice and the switch -- modelled elsewhere: `Wait4Block.Wait4Block`; a caught signal pending at the publication -- modelled elsewhere: `Wait4Block.SendSignal`; ext2 fatal selection -- irrelevant to `NoLostWakeup`: ext2 fatal and keyed branches apply only to filesystem wait reasons, and the pipe name is still rechecked under the run lock | `d6a77b0c6cbe` |
 | `Walk` | `kernel_process_pipe_wake`, `scheduled_process_wake` | under the run lock every record naming the pipe loses the name, and one Blocked on `Pipe` becomes Ready to look again | records naming another pipe or none -- irrelevant to `NoLostWakeup`: the walk leaves them alone; Free and Constructing records -- irrelevant to `NoLostWakeup`: neither can have named a pipe | `dd432de3027a` |
