@@ -34280,8 +34280,8 @@ let infer_production_stop_boundary ?(clock = false)
   |} ^ (if clock then {|
     fn kernel_tick_count_of(core: {0..<KERNEL_MAX_CORES as usize}) -> usize { return 0; }
     fn cpu_id() -> usize { return 0; }
-    fn read_cntpct() -> i64 { return 0; }
-    fn read_cntfrq() -> i64 { return 64; }
+    fn counter_read() -> u64 { return 0; }
+    fn counter_frequency() -> u64 { return 64; }
   |} else "")) in
   let clocks = if not clock then [] else
     let path = List.find Sys.file_exists
@@ -34516,8 +34516,8 @@ let infer_production_machine_boundary ?(platform = "qemu") code =
     fn mutex_irq_save() -> usize { return 0; }
     fn mutex_irq_restore(flags: usize) !{restores_saved_irq} {}
     fn cpu_id() -> usize { return 0; }
-    fn read_cntpct() -> i64 { return 0; }
-    fn read_cntfrq() -> i64 { return 1; }
+    fn counter_read() -> u64 { return 0; }
+    fn counter_frequency() -> u64 { return 1; }
     fn platform_world_stop_notify(mask: usize, owner: usize, debug: bool) !{unsafe} {}
   |} in
   let types = ["WorldStop"; "WorldStopped"; "WorldStopPartial";

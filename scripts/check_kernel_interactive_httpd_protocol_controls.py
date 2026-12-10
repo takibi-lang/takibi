@@ -71,8 +71,8 @@ def main() -> int:
               '    \\\n    # --interactive-httpd-listener-file "$INTERACTIVE_HTTPD_LISTENER" \\'),
              "missing init-managed HTTPd protocol step"),
         "accept deadline only in a .tkb comment":
-            (("kernel/net/tcp.tkb", "accept_deadline_ticks = counter_frequency",
-              "// accept_deadline_ticks = counter_frequency"),
+            (("kernel/net/tcp.tkb", "accept_deadline_ticks = frequency",
+              "// accept_deadline_ticks = frequency"),
              "after the accept deadline"),
     }
     for name, (plant, want) in refused.items():

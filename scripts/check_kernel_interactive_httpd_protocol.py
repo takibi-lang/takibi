@@ -96,7 +96,7 @@ def main(root: Path = ROOT) -> int:
         print("ERROR\taccept still contains request-count process termination")
         failed = True
     deadline = re.search(
-        r"accept_deadline_ticks\s*=\s*counter_frequency\s*\*\s*(\d+)",
+        r"accept_deadline_ticks\s*=\s*frequency\s*\*\s*(\d+)",
         read(root, "kernel/net/tcp.tkb"),
     )
     qemu_runner = read(root, "scripts/run_kernel_qemutest.sh")
