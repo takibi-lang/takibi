@@ -4,6 +4,7 @@ use "kernel/lib/atomic_enum.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/stall_probe.tkb";
 use "kernel/arch/@/mm/user_pte.tkb";
+use "kernel/arch/@/mm/user_fault.tkb";
 use "kernel/kernel/stack_poison.tkb";
 use "kernel/kernel/task_mutex_wait.tkb";
 use "kernel/mm/page.tkb";
@@ -14295,7 +14296,8 @@ fn kernel_process_handle_el0_data_abort(esr: usize, fault_address: usize)
     match process_running_here() {
         ProcessRunningHere::Idle => { return false; }
         ProcessRunningHere::Running(current) => {
-            let resolved = process_image_handle_current_data_abort(current, esr, fault_address);
+            let resolved = process_image_handle_current_data_abort(
+                current, user_fault_kind_of_syndrome(esr), fault_address);
             process_current_end(current);
             return resolved;
         }

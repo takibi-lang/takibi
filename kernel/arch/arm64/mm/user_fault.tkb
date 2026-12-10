@@ -1,0 +1,37 @@
+// GitHub issue #1644: AArch64 decoding of a user fault's syndrome into the
+// arch-neutral UserFaultKind that kernel/mm/process_image.tkb consumes, as
+// Linux's arch/arm64/mm/fault.c decodes ESR_EL1 (esr_to_fault_info,
+// is_el0_instruction_abort, is_write_abort) before handle_mm_fault sees
+// only neutral FAULT_FLAG_* bits. A Sv32 tree supplies the same function
+// over scause.
+//
+// Current limitations (2026-12-10):
+// - Only a lower-EL data abort (EC 0x24) decodes to a handled kind. An
+//   instruction abort, an access-flag fault (no user PTE clears AF) and a
+//   level-0..2 permission fault are Other, as the handler refused them
+//   before this move.
+
+const ESR_EC_SHIFT: usize = 26;
+const ESR_EC_MASK: usize = 0x3F;
+const ESR_EC_DATA_ABORT_LOWER_EL: usize = 0x24;
+const ESR_DFSC_MASK: usize = 0x3F;
+const ESR_DFSC_TRANSLATION_L2: usize = 0x06;
+const ESR_DFSC_TRANSLATION_L3: usize = 0x07;
+const ESR_DFSC_PERMISSION_L3: usize = 0x0F;
+const ESR_WNR_BIT: usize = 0x40;
+
+// A level-3 translation fault is a missing PTE inside a present leaf table;
+// a level-2 one is an address whose leaf table is not yet installed. A COW
+// write is a level-3 permission fault with WnR set.
+inline fn user_fault_kind_of_syndrome(esr: usize) -> UserFaultKind {
+    if (((esr >> ESR_EC_SHIFT) & ESR_EC_MASK) != ESR_EC_DATA_ABORT_LOWER_EL) {
+        return UserFaultKind::Other;
+    }
+    let status: usize = esr & ESR_DFSC_MASK;
+    if (status == ESR_DFSC_TRANSLATION_L3) { return UserFaultKind::MissingLeaf; }
+    if (status == ESR_DFSC_TRANSLATION_L2) { return UserFaultKind::MissingBranch; }
+    if (status == ESR_DFSC_PERMISSION_L3 && (esr & ESR_WNR_BIT) != 0) {
+        return UserFaultKind::WriteProtect;
+    }
+    return UserFaultKind::Other;
+}

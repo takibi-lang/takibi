@@ -474,6 +474,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/kernel/timer.tkb \
 	kernel/arch/arm64/mm/asid.tkb \
 	kernel/arch/arm64/mm/asid_boot_config.tkb \
+	kernel/arch/arm64/mm/user_fault.tkb \
 	kernel/arch/arm64/mm/mmu.tkb \
 	kernel/drivers/virtio_ring.tkb \
 	kernel/drivers/virtio_used.tkb \

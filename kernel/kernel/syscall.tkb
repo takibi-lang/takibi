@@ -7018,8 +7018,6 @@ const SIGFRAME_FPSIMD_MAGIC: usize = 0x46508001;
 const SIGFRAME_FPSIMD_SIZE: usize = 528;
 // EL0 may choose only the condition flags of the PSTATE it returns to.
 const SIGFRAME_PSTATE_USER_BITS: usize = 0xF0000000;
-// A lower-EL data abort (EC 0x24), level-3 translation fault (FSC 0x07).
-const SIGFRAME_STACK_GROWTH_ESR: usize = 0x90000007;
 
 // GitHub issue #1138: sigaltstack(2), as Linux's do_sigaltstack. stack_t is
 // { ss_sp (u64), ss_flags (int), ss_size (u64) }: 24 bytes.
@@ -7292,7 +7290,7 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
     // and the range check below is what decides.
     let irq_flags: usize = mutex_irq_save();
     let grown: bool = process_image_handle_current_translation_abort(
-        current_authority, SIGFRAME_STACK_GROWTH_ESR, base);
+        current_authority, UserFaultKind::MissingLeaf, base);
     mutex_irq_restore(irq_flags);
     match user_range_check_write(current_authority, base,
                                  SIGFRAME_SIZE) {

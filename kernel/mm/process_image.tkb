@@ -1620,12 +1620,11 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
                 (address_space_pte_read(child_root_root, top_page) & USER_PAGE_PHYS_MASK))) {
             ok = false;
         }
-        // A missing PTE in the already-populated top leaf table. The
-        // syndrome encodings are the arch's (kernel/arch/@/mm/user_pte.tkb).
+        // A missing PTE in the already-populated top leaf table.
         let first_page: usize = process_stack_top_page() - 11;
         let first_fault: usize = USER_TEXT_VA + first_page * PAGE_SIZE;
         if (process_image_handle_translation_abort(child_root_root,
-                USER_FAULT_FIXTURE_LEAF_MISSING_SYNDROME, first_fault) == false ||
+                UserFaultKind::MissingLeaf, first_fault) == false ||
             address_space_pte_read(child_root_root, first_page) == 0) {
             ok = false;
         }
@@ -1635,7 +1634,7 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
         let second_page: usize = process_stack_top_page() - USER_LEAF_ENTRY_COUNT;
         let second_fault: usize = USER_TEXT_VA + second_page * PAGE_SIZE;
         if (ok && (process_image_handle_translation_abort(child_root_root,
-                USER_FAULT_FIXTURE_BRANCH_MISSING_SYNDROME, second_fault) == false ||
+                UserFaultKind::MissingBranch, second_fault) == false ||
             address_space_pte_read(child_root_root, second_page) == 0 ||
             address_space_pte_read(child_root_root, second_page + 1) == 0 ||
             address_space_pte_read(child_root_root, first_page - 1) == 0)) {
@@ -2373,19 +2372,29 @@ private fn process_image_cleanup_root(target: AddressSpaceRoot, reservation: bor
 }
 
 
-// A COW write is a level-3 permission fault, handled before translation
-// faults for mmap or the downward-growing stack.
-private inline fn process_image_is_cow_fault(esr: usize) -> bool {
-    return ((esr >> 26) & 0x3F) == 0x24 &&
-        (esr & 0x3F) == 0x0F && (esr & (1 << 6)) != 0;
-}
+// GitHub issue #1644: the arch-neutral kind of a user fault. The arch
+// decodes its syndrome (kernel/arch/@/mm/user_fault.tkb), as Linux's
+// arch fault handlers hand handle_mm_fault only FAULT_FLAG_* bits.
+// MissingLeaf: no PTE inside a present leaf table. MissingBranch: the leaf
+// table itself is not installed. WriteProtect: a write to a present,
+// read-only leaf (COW). Other: anything this handler refuses.
+enum UserFaultKind { MissingLeaf; MissingBranch; WriteProtect; Other; }
 
+// A COW write is handled before translation faults for mmap or the
+// downward-growing stack.
 fn process_image_handle_current_data_abort(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        esr: usize, fault_address: usize) -> bool !{unsafe} {
+        kind: UserFaultKind, fault_address: usize) -> bool !{unsafe} {
     let mut target: AddressSpaceRoot = kernel_process_current_root(current);
-    if (process_image_is_cow_fault(esr) == false) {
-        return process_image_handle_translation_abort(target, esr, fault_address);
+    match kind {
+        UserFaultKind::WriteProtect => {}
+        UserFaultKind::MissingLeaf => {
+            return process_image_handle_translation_abort(target, kind, fault_address);
+        }
+        UserFaultKind::MissingBranch => {
+            return process_image_handle_translation_abort(target, kind, fault_address);
+        }
+        UserFaultKind::Other => { return false; }
     }
     match process_image_root_checked(target) {
         ProcessImageTargetRootResult::Missing => { return false; }
@@ -2400,18 +2409,18 @@ fn process_image_handle_current_data_abort(
 }
 
 // The signal-frame writer requests translation growth with a known
-// syndrome while interrupts are masked.
+// fault kind while interrupts are masked.
 inline fn process_image_handle_current_translation_abort(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        esr: usize, fault_address: usize) -> bool !{unsafe} {
+        kind: UserFaultKind, fault_address: usize) -> bool !{unsafe} {
     return process_image_handle_translation_abort(
-        kernel_process_current_root(current), esr, fault_address);
+        kernel_process_current_root(current), kind, fault_address);
 }
 
 // Explicit-root handling for boot probes and the shared translation-fault
 // path. Stack growth maps the gap through the fault address, leaving the
 // guard page below the reservation unmapped.
-private fn process_image_handle_translation_abort(target: AddressSpaceRoot, esr: usize,
+private fn process_image_handle_translation_abort(target: AddressSpaceRoot, kind: UserFaultKind,
                                                   fault_address: usize) -> bool {
     // GitHub issue #516: refuse the fault when no target is chosen, rather
     // than resolving it against root 0. kernel/kernel/process.tkb's reaper
@@ -2425,27 +2434,29 @@ private fn process_image_handle_translation_abort(target: AddressSpaceRoot, esr:
             process_image_root_index(checked)
         }
     };
-    let exception_class: usize = (esr >> 26) & 0x3F;
-    let fault_status: usize = esr & 0x3F;
+    let missing: bool = match kind {
+        UserFaultKind::MissingLeaf => { true }
+        UserFaultKind::MissingBranch => { true }
+        UserFaultKind::WriteProtect => { false }
+        UserFaultKind::Other => { false }
+    };
     // GitHub issue #1151: the first touch of a page an mmap holds maps it.
-    if (exception_class == 0x24 &&
-        (fault_status == 0x06 || fault_status == 0x07) &&
+    if (missing &&
         fault_address >= USER_TEXT_VA &&
         mmap_region_contains((fault_address - USER_TEXT_VA) / PAGE_SIZE)) {
         return mmap_region_fault_in(
             target, (fault_address - USER_TEXT_VA) / PAGE_SIZE);
     }
-    // A missing PTE inside an existing leaf table is a level-3 translation fault
-    // (0x07). A stack expansion into an unpopulated lazy leaf-table branch faults
-    // one level earlier (0x06); both are valid only after the range checks
+    // A missing PTE inside an existing leaf table is MissingLeaf. A stack
+    // expansion into an unpopulated lazy leaf-table branch faults one level
+    // earlier (MissingBranch); both are valid only after the range checks
     // below prove this is the current process's reserved stack.
     let evidence = match process_image_record_ensure(root) {
         ProcessImageRecordReady::Missing => { return false; }
         ProcessImageRecordReady::Ready(ready) => { ready }
     };
     if (process_image_record_read(root, evidence).stack_growth_active == false ||
-        exception_class != 0x24 ||
-        (fault_status != 0x06 && fault_status != 0x07)) {
+        missing == false) {
         return false;
     }
     let stack_start: usize = USER_TEXT_VA +
