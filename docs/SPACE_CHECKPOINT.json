@@ -2,11 +2,11 @@
   "date": "2026-12-10",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "d0e007cc3c8aa1a533d7fe6a8bdab6dad4b366c4a2c4de02ed7aa878979e27eb",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 615a2c3d: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/measured). #1595: neutral UserProtection/UserPteProtection enums; kernel/arch/arm64/mm/user_pte.tkb encodes (user_protection_pte_flags) and decodes (user_pte_protection, COW/SHARED helpers) the descriptor bits. Standard linked QEMU and RPi5 test kernels (kernel.elf), scripts/space_delta.py issue-1644 (5b62259a5).",
+  "source_sha256": "2304c9d5a46457a9090cc1bd279c02f475483690b7850031f665f9c3ad2bbabe",
+  "workload": "#1594: cow-read probe render buffer moved to a noinline helper. Standard linked QEMU and RPi5 test kernels (kernel.elf), scripts/space_delta.py origin/main at 5fe1baeda and again at 9ce10d5d5; deepest static call path from scripts/buildcheck_stack_depth.py on release and debug objects.",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/STACK_DEPTH_1594_SPACE.md"
   ],
-  "assessment": "Text +352 B on both QEMU (927664 -> 928016) and RPi5 (4322892 -> 4323244): enum-match decode sites (user_page_class_at, address_space_replace_with_zero's protection rebuild) and the reprotect path encoding its UserProtection argument. Data, BSS, read-only symbols and usable_ram_start unchanged on both. Accepted: under 0.04% of QEMU text for removing every AArch64 descriptor word from neutral mm. Re-recorded after moving user_pte.tkb between the Makefile unused-code lists (check-only, no byte change).",
+  "assessment": "Text +256 B on both kernels; data, BSS, read-only symbols and usable_ram_start unchanged. Deepest stack path falls about 830 B (QEMU 9760->8928, RPi5 9696->8832, debug 14240/14272->13536/13440). Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
