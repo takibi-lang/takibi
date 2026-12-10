@@ -347,10 +347,6 @@ struct ProcessRecord {
     // its address space underneath the read.
     command_line: [u8; 512];
     command_line_length: usize;
-    // GitHub issue #591: the ext2 inode execve named (ext2 inode numbers are
-    // 32-bit); zero means none was resolved. Its own field since #1559 (D13):
-    // packed above command_line_length it needed a 64-bit usize.
-    exec_inode: u32;
     // Snapshot of the selected executable name. Zero length means no name
     // has been published for this process.
     private executable_path: [u8; 256];
@@ -527,6 +523,11 @@ struct ProcessRecord {
     // survives core migration. (The inetd_mode flag beside it went with
     // inetd mode in #835.)
     init_signal_wait_logged: bool;
+    // GitHub issue #591: the ext2 inode execve named (ext2 inode numbers are
+    // 32-bit); zero means none was resolved. Its own field since #1559 (D13):
+    // packed above command_line_length it needed a 64-bit usize. Placed in
+    // the padding before affinity_mask so the record does not grow.
+    exec_inode: u32;
     // GitHub issue #9: sched_setaffinity's mask, one bit per CPU. 0 means
     // the process never set one, which is every online CPU.
     affinity_mask: usize;
