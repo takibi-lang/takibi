@@ -1473,3 +1473,12 @@ targets (mmu_root_table_of 20 bytes, kernel_process_root_authorities_check
 200 to 208 bytes). Of the RPi5 hardware fixtures only gem-tx window-closed
 changes: its .eh_frame grows 4 bytes, shifting its .got and .data by 8;
 its .text is unchanged apart from those address operands.
+
+Re-measured under LLVM 20 after the rebase onto `d9e897ff2` (#1596/#1597),
+with `scripts/space_delta.py origin/main`: llvm-size text (which counts
+.eh_frame) grows 4 bytes on both targets (QEMU 919516 to 919520, RPi5
+4314356 to 4314360), data is unchanged, and no data/BSS or read-only
+symbol changes size. RPi5 BSS falls 4096 bytes (1871872 to 1867776) with
+no symbol changed: the .bss start page alignment, the reverse of the 4096
+bytes #1597 recorded. usable_ram_start is unchanged (QEMU 0x40230000, RPi5
+0x7e8000) and the memory map check passes.

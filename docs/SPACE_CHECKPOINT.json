@@ -2,11 +2,11 @@
   "date": "2026-12-10",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "66b8e7f8258417ec809832ce97e1612203bc5418debb51b51fc97cb825723f2c",
-  "workload": "Re-recorded after a rebase onto b0349ecad: this branch's review, rebound to the merged sources (the #1590 diff alone leaves release code bytes unchanged). Issue #1590 moves the user walk shape (leaf-table count, PTEs per leaf table, user window pages) and the TTBR0 root-register decode from arch-neutral kernel/mm and kernel/kernel into kernel/arch/arm64/mm/mmu.tkb. Boundary: QEMU and RPi5 release and debug links and separately compiled objects against origin/main 4c96aea66, plus scripts/space_delta.py.",
+  "source_sha256": "f5c6bfcd23dfbbba156903ea73f9265467ab1e34999ac76b462bfe4ad27bc327",
+  "workload": "Issue #1590 moves the user walk shape (leaf-table count, PTEs per leaf table, user window pages) and the TTBR0 root-register decode from arch-neutral kernel/mm and kernel/kernel into kernel/arch/arm64/mm/mmu.tkb. Re-measured under LLVM 20 after the rebase onto d9e897ff2: QEMU and RPi5 production kernels against origin/main d9e897ff2 with scripts/space_delta.py; the LLVM 19 byte-level comparison against 4c96aea66 stays in docs/SPACE_REVIEW.md.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Release code and data bytes unchanged on both targets; .eh_frame +-4 bytes of linker padding; debug .text +32 bytes for the out-of-line inline helper; no data/BSS/rodata symbol or usable_ram_start change (docs/SPACE_REVIEW.md, #1590 section).",
+  "assessment": "LLVM 20: text +4 B on both targets (counts .eh_frame), data unchanged, RPi5 BSS -4096 B from .bss start page alignment only, no data/BSS/rodata symbol or usable_ram_start change, memory map check passes (docs/SPACE_REVIEW.md, #1590 section).",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
