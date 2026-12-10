@@ -383,6 +383,10 @@ private fn syscall_slot_acquire() -> SyscallSlot[0] !{may_block} {
     let mut held: bool = false;
     let mut waited: bool = false;
     while (held == false) {
+        // A round after a miss is armed first, so a task sleeps rather than
+        // spins while every slot is held (#1586, slot_pool_wait_arm).
+        let mut armed: bool = false;
+        if (waited) { armed = slot_pool_wait_arm(SlotPoolWaitPool::Syscall); }
         for i: usize in 0..<KERNEL_MAX_CORES {
             if (held == false &&
                 atomic_word_compare_exchange(&syscall_slot_words[i], 0, 1)) {
@@ -390,8 +394,7 @@ private fn syscall_slot_acquire() -> SyscallSlot[0] !{may_block} {
                 held = true;
             }
         }
-        // Every slot is held: retry. An unmasked spin, so the tick can switch
-        // to a holder this core preempted (kernel/CONCURRENCY.md, slot pools).
+        slot_pool_wait_finish(SlotPoolWaitPool::Syscall, armed, held);
         if (held == false && waited == false) {
             slot_pool_wait_note(SlotPoolWaitPool::Syscall);
             waited = true;
@@ -403,6 +406,7 @@ private fn syscall_slot_acquire() -> SyscallSlot[0] !{may_block} {
 
 private fn syscall_slot_release(slot: sink SyscallSlot[0]) {
     atomic_word_store(&syscall_slot_words[slot.index], 0);
+    slot_pool_wait_release(SlotPoolWaitPool::Syscall);
 }
 
 // GitHub issue #559: this syscall is a counted ext2 reader and owes

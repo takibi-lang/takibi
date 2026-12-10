@@ -91,6 +91,10 @@ private fn ext2_slot_acquire() -> Ext2Slot[0] !{may_block} {
     let mut held: bool = false;
     let mut waited: bool = false;
     while (held == false) {
+        // A round after a miss is armed first, so a task sleeps rather than
+        // spins while every slot is held (#1586, slot_pool_wait_arm).
+        let mut armed: bool = false;
+        if (waited) { armed = slot_pool_wait_arm(SlotPoolWaitPool::Ext2); }
         for i: usize in 0..<KERNEL_MAX_CORES {
             if (held == false &&
                 atomic_word_compare_exchange(&ext2_slot_words[i], 0, 1)) {
@@ -98,8 +102,7 @@ private fn ext2_slot_acquire() -> Ext2Slot[0] !{may_block} {
                 held = true;
             }
         }
-        // Every slot is held: retry. An unmasked spin, so the tick can switch
-        // to a holder this core preempted (kernel/CONCURRENCY.md, slot pools).
+        slot_pool_wait_finish(SlotPoolWaitPool::Ext2, armed, held);
         if (held == false && waited == false) {
             slot_pool_wait_note(SlotPoolWaitPool::Ext2);
             waited = true;
@@ -111,6 +114,7 @@ private fn ext2_slot_acquire() -> Ext2Slot[0] !{may_block} {
 
 private fn ext2_slot_release(slot: sink Ext2Slot[0]) {
     atomic_word_store(&ext2_slot_words[slot.index], 0);
+    slot_pool_wait_release(SlotPoolWaitPool::Ext2);
 }
 
 // GitHub issue #993, for ext2_mutation_contention_evidence.tkb only, while

@@ -28,6 +28,11 @@ variant SlotPoolWaitPool {
 
 private let mut slot_pool_waits: [AtomicWord; SLOT_POOL_WAIT_POOLS];
 
+inline fn slot_pool_wait_slot(pool: SlotPoolWaitPool)
+        -> {0..<SLOT_POOL_WAIT_POOLS as usize} {
+    return slot_pool_wait_index(pool);
+}
+
 private inline fn slot_pool_wait_index(pool: SlotPoolWaitPool)
         -> {0..<SLOT_POOL_WAIT_POOLS as usize} {
     match pool {

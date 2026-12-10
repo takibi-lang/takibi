@@ -35,16 +35,18 @@ argument or returned function value could later be invoked by a holder with
 no graph edge to its installer. This check does not prove nonescape, so even
 a local nonholder alias is refused; direct nonholder calls remain allowed.
 
-No slot is held across a sleeping wait (maintainer, 2026-10-17). A syscall
-sleeps only after its handler has returned: the dispatcher hands back
-SyscallAction::Block and kernel_syscall_block_return calls one of
-process.tkb's kernel_process_block_* functions. A slot-holding function of
-any pool must not reach one of those through the kernel's call graph
-(names resolved over every kernel .tkb file, so a cross-file path counts),
-and a pool's token never appears in a return type other than its acquire's,
-so it cannot outlive the function that acquired it and be carried to the
-sleep. Bounded waits -- a TaskMutex, a device completion -- are not sleeps
-and stay allowed.
+No slot is held across an event wait (maintainer, 2026-10-17, relaxed by
+D40 4 a on #1586 from "a sleeping wait"). An event sleep -- the syscall's
+SyscallAction::Block, kernel_syscall_block_return, one of process.tkb's
+kernel_process_block_* functions -- must not be reachable from a
+slot-holding function of any pool through the kernel's call graph (names
+resolved over every kernel .tkb file, so a cross-file path counts), and a
+pool's token never appears in a return type other than its acquire's, so it
+cannot outlive the function that acquired it and be carried to the sleep.
+Lock sleeps go through LOCK_SLEEPS, the one in-place sleep a TaskMutex, the
+ext2 reader drain and a full slot pool use; they are allowed under a slot,
+because the nesting order below keeps every lock a holder sleeps for inside
+its slots, and a full pool's acquire sleeps too (task_mutex_wait.tkb).
 
 Pools nest in one order, with the ext2 mutation lock outside them all (#993):
 under preemption holders can outnumber cores, every slot of a pool can be held
@@ -102,6 +104,8 @@ ACQUIRE_ALIASES = {
 # Guards of TaskMutexes that sit below every pool.
 INNER_GUARDS = ["BlockDeviceGuard", "TcpConnectionOwner", "XhciRingGuard",
                 "MscDmaGuard"]
+# The in-place lock sleep (#1586): not an event wait, so not followed.
+LOCK_SLEEPS = frozenset({"kernel_process_sleep_in_place"})
 # The scheduler sleeps a syscall takes after its handler returns.
 SLEEP = re.compile(r"^(?:kernel_process_block_\w+|kernel_syscall_block_return)$")
 IDENTIFIER = re.compile(r"\b[A-Za-z_]\w*\b")
@@ -238,14 +242,14 @@ def sleepers_in(files):
         called = set()
         for body in bodies:
             called |= references(body)
-        graph[name] = called
+        graph[name] = set() if name in LOCK_SLEEPS else called
     sleeping = {name for name in graph if SLEEP.match(name)}
     if selected_restore_declaration(code_skeleton(files.get(SELECTED_RESTORE_FILE, ""))):
         # Always run the full holder analysis for the only proposed wait entry.
         # The linked gate verifies the compiler-owned edge for this declaration.
         sleeping.add(SELECTED_RESTORE)
-    sleeping |= {c for called in graph.values() for c in called
-                 if SLEEP.match(c)}
+    sleeping |= {c for name, called in graph.items() for c in called
+                 if SLEEP.match(c) and name not in LOCK_SLEEPS}
     changed = True
     while changed:
         changed = False
@@ -446,6 +450,8 @@ def function_value_problems(files):
     known = set(fns) | set(boundaries)
     reverse = {}
     for name, bodies in fns.items():
+        if name in LOCK_SLEEPS:
+            continue
         for body in bodies:
             for callee in callees(body, known):
                 reverse.setdefault(callee, set()).add(name)
@@ -581,6 +587,15 @@ exception_restore {SELECTED_RESTORE} {{
             "fn mid(x: usize) { kernel_process_block_net(x); }\n"}):
         print("ERROR slot-pool-entries: control 'transitive sleeper' was not "
               "detected")
+        sys.exit(1)
+    # #1586: the lock sleep is not followed; an event sleep beside it is.
+    lock_sleep = sleepers_in({"kernel/x.tkb":
+        "fn lock_wait(x: usize) { kernel_process_sleep_in_place(x); }\n"
+        "fn kernel_process_sleep_in_place(x: usize) { kernel_process_block_to_idle(x); }\n"
+        "fn event_wait(x: usize) { lock_wait(x); kernel_process_block_net(x); }\n"})
+    if "lock_wait" in lock_sleep or "event_wait" not in lock_sleep:
+        print("ERROR slot-pool-entries: control 'lock sleep is not an event "
+              "wait' judged wrongly")
         sys.exit(1)
     outer = {
         "write holding a slot takes the mutation lock":

@@ -12,3 +12,12 @@ fn workload_profile_note_block_write(bytes: usize) { }
 // TaskMutex release has nobody to wake (the kernel's waker is in
 // kernel/kernel/task_mutex_wait.tkb).
 fn task_mutex_wake(owner: usize) {}
+// #1586: the kernel's sleeping acquire and slot-pool sleep; one thread here,
+// so the acquire is the spin and a full pool is never slept on.
+fn task_mutex_acquire(m: *TaskMutex @ id)
+        !{locks, may_block, unsafe, acquires_lock_30_connection} borrows(m) {
+    task_mutex_spin(m, 0);
+}
+fn slot_pool_wait_arm(pool: SlotPoolWaitPool) -> bool { return false; }
+fn slot_pool_wait_finish(pool: SlotPoolWaitPool, armed: bool, held: bool) !{may_block} {}
+fn slot_pool_wait_release(pool: SlotPoolWaitPool) {}

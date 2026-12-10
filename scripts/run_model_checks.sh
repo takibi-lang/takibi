@@ -243,7 +243,9 @@ check_model SlotPool NoDeadlock 4 \
     slotfirst:CInitSlotFirst:NoDeadlock:violated:16 \
     allslotfirst:CInitAllSlotFirst:NoDeadlock:violated:16 \
     innerouter:CInitInnerOuter:NoDeadlock:violated:16 \
-    masked:CInitMasked:deadlock:ok
+    masked:CInitMasked:deadlock:ok \
+    sleep:CInitSleep:pass:ok \
+    sleeplockonly:CInitSleepLockOnly:deadlock:ok
 
 # Three process roles and one parent root, with a completed reap on both
 # clone outcomes. The weakened variant must reach actual root retirement.

@@ -38,6 +38,7 @@
 use "kernel/lib/task_mutex.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/process_wait.tkb";
+use "kernel/lib/slot_pool_wait.tkb";
 
 // The owner tag each CPU publishes for what it runs; 0 when idle.
 private let mut task_mutex_cpu_owner: [AtomicWord; KERNEL_MAX_CORES];
@@ -124,3 +125,67 @@ fn task_mutex_no_task_spin_total() -> usize {
     return atomic_word_load(&task_mutex_no_task_spins);
 }
 
+
+// GitHub issue #1586 (maintainer D40 4 a): a scratch slot may be held
+// across a sleeping lock wait, so every slot of a pool can be held by
+// tasks that are asleep. A pool's acquire that finds every slot held must
+// then sleep too: a spinning acquire on every core would keep the lock
+// holders those sleepers wait for off every CPU (KERNEL_PREEMPTIBLE is 0).
+//
+// Protocol, the TCP connection lock's (TcpMutexWakeRepeat): the waiter
+// registers the pool's key, then publishes the pool's sleeper word, then
+// scans once more, then sleeps; the release stores the free slot word, then
+// claims the sleeper word, then wakes the key. One side sees the other, and
+// the run lock's recheck (the registration a wake clears) closes the rest.
+// The key's address is the pool's index plus one in the Generic domain: no
+// process record, the owner tags' address space, sits below a page.
+private let mut slot_pool_sleepers: [AtomicWord; SLOT_POOL_WAIT_POOLS];
+
+private fn slot_pool_wait_key(pool: SlotPoolWaitPool) -> TaskMutexWaitKey {
+    let mut key: TaskMutexWaitKey = {
+        TaskMutexWaitDomain::Generic, slot_pool_wait_slot(pool) + 1, 1 };
+    return key;
+}
+
+// Before a scan after the first: true when the caller is a task that is now
+// registered, so the scan's miss is followed by slot_pool_wait_sleep. False
+// (no task, or a registration already pending) means the caller spins.
+fn slot_pool_wait_arm(pool: SlotPoolWaitPool) -> bool {
+    let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+        ProcessTaskMutexWaiter::NoTask => { return false; }
+    };
+    if (kernel_process_ext2_keyed_wait_prepare(original, slot_pool_wait_key(pool)) == false) {
+        return false;
+    }
+    atomic_word_store(&slot_pool_sleepers[slot_pool_wait_slot(pool)], 1);
+    memory_barrier_full();
+    return true;
+}
+
+// After an armed scan: sleep when it found nothing, else drop the
+// registration. Either way the registration is gone on return.
+fn slot_pool_wait_finish(pool: SlotPoolWaitPool, armed: bool, held: bool) !{may_block} {
+    if (armed == false) { return; }
+    let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+        ProcessTaskMutexWaiter::NoTask => { return; }
+    };
+    if (held) {
+        kernel_process_ext2_keyed_wait_clear(original);
+        return;
+    }
+    match kernel_process_task_mutex_park(original) {
+        ProcessExt2Park::NoOrdinaryStack => {}
+        ProcessExt2Park::RetryAcquire => {}
+    }
+}
+
+// After a release stored its free slot word.
+fn slot_pool_wait_release(pool: SlotPoolWaitPool) !{unsafe} {
+    memory_barrier_full();
+    let index: {0..<SLOT_POOL_WAIT_POOLS as usize} = slot_pool_wait_slot(pool);
+    if (atomic_word_load(&slot_pool_sleepers[index]) == 0) { return; }
+    match atomic_word_compare_swap_acq_rel(&slot_pool_sleepers[index], 1, 0) {
+        CasResult::Swapped => { kernel_process_ext2_keyed_wake(slot_pool_wait_key(pool)); }
+        CasResult::Observed(seen) => {}
+    }
+}

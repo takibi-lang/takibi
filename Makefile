@@ -2434,6 +2434,13 @@ $(MODEL_MAP_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_DIR)/mo
 	python3 scripts/buildcheck_model_function_map.py $(MODEL_MAP_TABLES)
 	@touch $@
 
+## GitHub issue #1586: every lock guard type held across the in-place sleep
+## is on the reviewed list in the script, from both kernels' facts.
+SLEEP_HELD_GUARDS_STAMP = $(KERNEL_DIR)/build/sleep_held_guards.ok
+$(SLEEP_HELD_GUARDS_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) scripts/buildcheck_sleep_held_guards.py scripts/call_graph_table.py
+	python3 scripts/buildcheck_sleep_held_guards.py $(KERNEL_QEMU_MAIN_O).facts $(KERNEL_RPI5_MAIN_O).facts
+	@touch $@
+
 ## Every production `let mut` global's protection, from both kernels'
 ## globals.tsv facts (GitHub issue #1012 slice 1, docs/GLOBAL_PROTECTION.md):
 ## an unprotected global outside scripts/global_protection_allowlist.tsv, or
@@ -2459,7 +2466,7 @@ $(FRAME_API_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_DIR)/RA
 	@touch $@
 
 .PHONY: _kernelbuild
-_kernelbuild: _kernelbuild-rpi5 _kernelbuild-qemu _kernelbuild-dma-qemu _kernelbuild-invariant-qemu _kernel-memory-map-check $(MODEL_MAP_STAMP) $(GLOBAL_PROTECTION_STAMP) $(FRAME_API_STAMP)
+_kernelbuild: _kernelbuild-rpi5 _kernelbuild-qemu _kernelbuild-dma-qemu _kernelbuild-invariant-qemu _kernel-memory-map-check $(MODEL_MAP_STAMP) $(SLEEP_HELD_GUARDS_STAMP) $(GLOBAL_PROTECTION_STAMP) $(FRAME_API_STAMP)
 	python3 scripts/buildcheck_kernel_asm_entries.py $(KERNEL_QEMU_MAIN_O).facts/source-signatures.tsv $(KERNEL_RPI5_MAIN_O).facts/source-signatures.tsv
 	python3 scripts/check_probe_visit_latch.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
 	python3 scripts/buildcheck_copyout_caller_inventory.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
