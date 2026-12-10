@@ -1453,3 +1453,23 @@ the seven `.rodata.<const>` sections (same names and sizes), the call
 graphs only in shifted line numbers, the depfiles in the one new file, and
 kernel-debug.elf disassembles identically, differing only in
 `.debug_info` and `.debug_line` sizes (under 6 bytes each).
+
+## User walk shape and root-register decode in kernel/arch (#1590)
+
+Moving USER_LEAF_TABLE_COUNT, USER_LEAF_ENTRY_COUNT, USER_SPACE_PAGE_COUNT
+and the TTBR0 decode (mmu_root_table_of) into kernel/arch/arm64/mm/mmu.tkb,
+and renaming mmu_user_l3_* to mmu_user_leaf_*, leaves the code of both
+release kernels unchanged. Against `4c96aea66`, QEMU and RPi5 kernel.elf
+and kernel-shell.elf have identical .text, .rodata, .data and .bss bytes
+and identical disassembly with symbol names masked; they differ in the
+symbol names and in .eh_frame (QEMU 4 bytes smaller, RPi5 4 bytes larger:
+the linker's padding of the last record, since main.o carries one more,
+discarded, FDE). `scripts/space_delta.py` reports no data/BSS or
+read-only symbol size change and unchanged usable_ram_start (QEMU
+0x40238000, RPi5 0x7e8000). main.o adds only the 20-byte out-of-line copy
+of the inline mmu_root_table_of, which --gc-sections drops. The debug
+builds do not inline it: kernel-debug.elf .text grows by 32 bytes on both
+targets (mmu_root_table_of 20 bytes, kernel_process_root_authorities_check
+200 to 208 bytes). Of the RPi5 hardware fixtures only gem-tx window-closed
+changes: its .eh_frame grows 4 bytes, shifting its .got and .data by 8;
+its .text is unchanged apart from those address operands.
