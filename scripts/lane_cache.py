@@ -99,14 +99,16 @@ def lookup(inv, lane, key, tested, repo=REPO, env=os.environ):
     return True, f"lane-cache: reuse {lane} key={key} from {commit}"
 
 
-def record(inv, lane, key, commit, repo=REPO, env=os.environ):
+def record(inv, lane, key, commit, repo=REPO, env=os.environ, parts=None):
     if eligible(inv, lane):
         return False
     directory = verdict_dir(repo, env)
     directory.mkdir(parents=True, exist_ok=True)
     tmp = directory / f".{lane}.{os.getpid()}.tmp"
-    tmp.write_text(json.dumps({"lane": lane, "key": key, "commit": commit,
-                               "status": "green"}) + "\n", encoding="utf-8")
+    verdict = {"lane": lane, "key": key, "commit": commit, "status": "green"}
+    if parts is not None:
+        verdict["parts"] = parts
+    tmp.write_text(json.dumps(verdict) + "\n", encoding="utf-8")
     tmp.replace(directory / f"{lane}.json")
     return True
 
@@ -119,32 +121,46 @@ def _append(path, line):
 def begin(inv, lane, run_dir, tested, env=os.environ):
     if eligible(inv, lane):
         return False
-    key = run_key(inv, lane, run_dir)
+    key, parts = run_key(inv, lane, run_dir)
     ok, line = lookup(inv, lane, key, tested, env=env)
     if ok:
         print(line, flush=True)
         _append(run_dir / "reused", f"{lane} {key}")
         return True
+    if line == "key changed":
+        # D41: name the components that moved, so a run of misses shows
+        # whether scripts, the Makefile, the kernel images or a tool caused it.
+        line += ": " + ", ".join(lane_inputs.changed(
+            _recorded_parts(lane, env), parts))
     print(f"lane-cache: run {lane}: {line}", flush=True)
     (run_dir / f"pending-{lane}").write_text(key + "\n", encoding="ascii")
     return False
 
 
-def run_key(inv, lane, run_dir):
-    """The lane's key, hashed once per inventory per land run.
+def _recorded_parts(lane, env):
+    try:
+        return json.loads((verdict_dir(env=env) / f"{lane}.json").read_text(
+            encoding="utf-8")).get("parts")
+    except (OSError, ValueError, AttributeError):
+        return None
 
-    The first lane of an inventory hashes it under a lock and leaves the key
-    in DIR/key-<inventory>; every later lane sharing it reads that file.
+
+def run_key(inv, lane, run_dir):
+    """The lane's (key, components), hashed once per inventory per land run.
+
+    The first lane of an inventory hashes it under a lock and leaves the
+    result in DIR/key-<inventory>; every later lane sharing it reads that file.
     """
     name = lane_inputs.inventory_name(inv, lane)
     path = run_dir / f"key-{name}"
     with open(run_dir / f".key-{name}.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if path.exists():
-            return path.read_text().strip()
-        key = lane_inputs.key(lane, inv=inv)
-        path.write_text(key + "\n", encoding="ascii")
-        return key
+            parts = json.loads(path.read_text(encoding="ascii"))
+        else:
+            parts = lane_inputs.key_parts(lane, inv=inv)
+            path.write_text(json.dumps(parts) + "\n", encoding="ascii")
+        return lane_inputs.combine(parts), parts
 
 
 def ran(lane, run_dir):
@@ -166,12 +182,12 @@ def commit(inv, run_dir, tested, env=os.environ):
             lane, key = line.split()
             name = lane_inputs.inventory_name(inv, lane)
             if name not in now:
-                now[name] = lane_inputs.key(lane, inv=inv)
-            if now[name] != key:
+                now[name] = lane_inputs.key_parts(lane, inv=inv)
+            if lane_inputs.combine(now[name]) != key:
                 print(f"lane-cache: not recording {lane}: its inputs changed during the run",
                       flush=True)
                 continue
-            if record(inv, lane, key, tested, env=env):
+            if record(inv, lane, key, tested, env=env, parts=now[name]):
                 count += 1
     print(f"lane-cache: recorded {count} green verdict(s) for {tested}")
 

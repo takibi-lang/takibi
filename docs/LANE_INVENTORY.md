@@ -103,12 +103,33 @@ source commit, and `figures.jsonl` lists the reused lanes. Only QEMU lanes are
 on the list: `kernelcheck-rpi5` and every board lane run on every land, and
 `kernelcheck-debug-return-abi-qemu` runs because it compiles at lane time.
 
-Most lanes use the coarse `qemu_default` inventory: every tracked file under
-`scripts/` and `kernel/tests/`, the Makefile, every file under
-`kernel/build/qemu/` and `kernel/build/user/`, and the host and tool
-fingerprints. It over-invalidates rather than under-invalidates. Any script
-edit reruns every QEMU lane; a compiler, document or tool change that leaves
-the built kernels and images byte-identical reuses them. Each inventory is hashed once per land run and once more before
+Most lanes use the coarse `qemu_default` inventory: the `scripts/` files the
+lanes execute, every tracked file under `kernel/tests/`, the whole Makefile,
+every file under `kernel/build/qemu/` and `kernel/build/user/`, and the host
+and tool fingerprints. It over-invalidates rather than under-invalidates. An
+edit to a script a lane executes reruns every QEMU lane. An edit to a build
+check or a control does not, and neither does a compiler, document or tool
+change that leaves the built kernels and images byte-identical.
+
+The script list (maintainer decision D41, 2026-12-10) is derived from the
+Makefile without tracing by `scripts/lane_scripts.py`. The derivation starts
+from the lane's recipe and follows sub-make targets (with their
+prerequisites), make variables, `scripts/` and `kernel/tests/` paths, file
+names under `scripts/`, Python imports, and make calls in a script's command
+position. It skips the lane's own prerequisites, which run before the reuse
+decision, and comments, docstrings and prose. `check_lane_scripts.py` fails
+when a lane executes a script its key omits, or when the list holds a script
+no lane needs. `python3 scripts/lane_scripts.py update` regenerates the list,
+and `print LANE` shows why each script is needed. On 2026-12-10 the list
+holds 119 of 618 files. Replayed over 23 earlier land pairs, it makes 6
+of them reuse candidates, against 2 with all of `scripts/`, if the kernels
+rebuild byte-identically.
+
+A miss prints which key components changed, for example `lane-cache: run
+kernelcheck-qemu-main: key changed: artifacts, scripts`. The components are
+scripts, make, tests, artifacts, other, tools, env and inventory. Each
+verdict records its component hashes, but reuse still needs the whole key to
+match. Each inventory is hashed once per land run and once more before
 recording. If its key moved during the run (a build at lane time), none of
 its lanes is recorded. A lane with a
 narrow entry of its own (`kernelcheck-dma-qemu`) uses that entry instead.

@@ -151,7 +151,9 @@ def inventory_name(inv, lane):
 
 def _patterns(inv, lane):
     entry = entry_of(inv, lane)
-    return inv.get("shared", []) + entry.get("inputs", [])
+    # "scripts": the scripts/ files the lane executes (#1555 D41), derived by
+    # scripts/lane_scripts.py and checked complete by check_lane_scripts.py.
+    return inv.get("shared", []) + entry.get("inputs", []) + entry.get("scripts", [])
 
 
 def _matches(rel, patterns):
@@ -248,24 +250,69 @@ def tool_fingerprint(inv, name):
     return f"{name}:{out.returncode}:{out.stdout}{out.stderr}"
 
 
-def key(lane, repo=REPO, inv=None):
+def component(inv, lane, rel):
+    """The key component a declared file belongs to, for the miss diagnostic."""
+    for directory in entry_of(inv, lane).get("artifacts", []):
+        if rel.startswith(directory):
+            return "artifacts"
+    if rel.startswith("scripts/"):
+        return "scripts"
+    if rel == "Makefile" or rel.endswith(".mk"):
+        return "make"
+    if rel.startswith("kernel/tests/"):
+        return "tests"
+    return "other"
+
+
+def key_parts(lane, repo=REPO, inv=None):
+    """Return {component: sha256 hex} for LANE's inventory (#1555 D41).
+
+    The components (scripts, make, tests, artifacts, other, tools, env) only
+    name what changed when a verdict misses; reuse still needs the whole
+    key (combine()) to match exactly.
+    """
     if inv is None:
         inv = load(None if repo == REPO else repo / "scripts" / "lane_inputs.json")
-    digest = hashlib.sha256()
-    # Keyed by inventory, not lane: lanes sharing qemu_default share a key,
-    # so one land hashes it once (scripts/lane_cache.py memoizes it).
-    digest.update(f"inventory {inventory_name(inv, lane)}\n".encode())
+    digests = {}
+
+    def part(name):
+        return digests.setdefault(name, hashlib.sha256())
     for rel in declared_files(inv, lane, repo):
+        digest = part(component(inv, lane, rel))
         digest.update(f"file {rel}\n".encode())
         try:
             digest.update(hashlib.sha256((repo / rel).read_bytes()).digest())
         except FileNotFoundError:  # removed while listed: no stable key
             digest.update(b"missing")
     for name in sorted(set(inv.get("shared_tools", []) + entry_of(inv, lane).get("tools", []))):
-        digest.update(("tool " + tool_fingerprint(inv, name) + "\n").encode())
+        part("tools").update(("tool " + tool_fingerprint(inv, name) + "\n").encode())
     for var in sorted(inv.get("shared_env", []) + entry_of(inv, lane).get("env", [])):
-        digest.update(f"env {var}={os.environ.get(var, '')}\n".encode())
+        part("env").update(f"env {var}={os.environ.get(var, '')}\n".encode())
+    parts = {"inventory": hashlib.sha256(inventory_name(inv, lane).encode()).hexdigest()}
+    parts.update({name: d.hexdigest() for name, d in sorted(digests.items())})
+    return parts
+
+
+def combine(parts):
+    """The lane key: one hash over every component."""
+    digest = hashlib.sha256()
+    for name in sorted(parts):
+        digest.update(f"{name}={parts[name]}\n".encode())
     return digest.hexdigest()
+
+
+def changed(old_parts, new_parts):
+    """The component names whose hash differs, for the miss line."""
+    if not isinstance(old_parts, dict):
+        return ["unknown (the verdict records no components)"]
+    return sorted(n for n in set(old_parts) | set(new_parts)
+                  if old_parts.get(n) != new_parts.get(n))
+
+
+def key(lane, repo=REPO, inv=None):
+    # Keyed by inventory, not lane: lanes sharing qemu_default share a key,
+    # so one land hashes it once (scripts/lane_cache.py memoizes it).
+    return combine(key_parts(lane, repo, inv))
 
 
 def main(argv):

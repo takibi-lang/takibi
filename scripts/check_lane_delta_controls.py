@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Planted controls for lane_delta.py (GitHub issues #1569, #1576), without git."""
 
+from pathlib import Path
+
 import lane_inputs
 from check_lane_budget import MAKEFILE
 from control_patch import replace_once
@@ -85,9 +87,14 @@ def main() -> int:
 
     # #1576: an inventoried lane changes when its inventory hash does.
     inv = lane_inputs.load(lane_inputs.INVENTORY)
+    # #1555 D41: qemu_default keys a derived list of scripts. A listed
+    # helper no recipe names directly stands for an indirectly run script.
+    makefile_text = (lane_inputs.REPO / "Makefile").read_text(encoding="utf-8")
+    helper = next(p for p in inv["qemu_default"]["scripts"]
+                  if Path(p).name not in makefile_text)
     tree = {"Makefile": "m0", "scripts/run_lane.sh": "r0",
             "scripts/run_kernel_dma_qemutest.py": "d0",
-            "scripts/qemu_indirect_helper.py": "h0",
+            helper: "h0", "scripts/buildcheck_unlisted_helper.py": "u0",
             "kernel/kernel/process.tkb": "k0", "kernel/build/qemu/stale.o": "x0",
             "docs/README.md": "a0"}
     before = inventory_hashes(inv, tree)
@@ -103,7 +110,7 @@ def main() -> int:
                         base_inv=before, head_inv=after)
 
     cases.note()
-    indirect = run("scripts/qemu_indirect_helper.py", "h1")
+    indirect = run(helper, "h1")
     assert {r[1] for r in indirect["rows"]} == set(qemu_default) \
         and all(r[4].endswith("inventory") for r in indirect["rows"]), \
         "a script no recipe names marks every lane whose inventory covers it, only those"
@@ -112,6 +119,9 @@ def main() -> int:
     assert {r[1] for r in kernel["rows"]} == set(inv["cacheable"]) \
         and kernel["broad"] == ["kernel/kernel/process.tkb"], \
         "a kernel source change marks every lane built from it; others stay warned"
+    cases.note()
+    assert not run("scripts/buildcheck_unlisted_helper.py", "u1")["rows"], \
+        "a script no cacheable lane executes marks no inventoried lane (D41)"
     cases.note()
     assert not run("docs/README.md", "a1")["rows"] \
         and not run("kernel/build/qemu/stale.o", "x1")["rows"], \

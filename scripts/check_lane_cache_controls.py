@@ -115,18 +115,20 @@ def main():
         run_dir = repo / "run"
         run_dir.mkdir()
         calls = []
-        real_key = lane_cache.lane_inputs.key
+        real_parts = lane_cache.lane_inputs.key_parts
+        now_parts = {"scripts": "s1", "artifacts": "a1"}
+        k_now = lane_cache.lane_inputs.combine(now_parts)
 
         def counted(lane, repo=None, inv=None):
             calls.append(lane)
-            return "k-now"
-        lane_cache.lane_inputs.key = counted
+            return dict(now_parts)
+        lane_cache.lane_inputs.key_parts = counted
         try:
             first = lane_cache.run_key(shared, "lane-a", run_dir)
             second = lane_cache.run_key(shared, "lane-b", run_dir)
             expect("a shared inventory is hashed once per run",
-                   calls == ["lane-a"] and first == second == "k-now")
-            (run_dir / "ran").write_text("lane-a k-now\nlane-b k-then\n")
+                   calls == ["lane-a"] and first == second == (k_now, now_parts))
+            (run_dir / "ran").write_text(f"lane-a {k_now}\nlane-b k-then\n")
             verdicts = repo / "commit-verdicts"
             calls.clear()
             with contextlib.redirect_stdout(io.StringIO()):
@@ -134,8 +136,23 @@ def main():
             expect("commit rehashes a shared inventory once", calls == ["lane-a"])
             expect("a key that moved during the run is not recorded",
                    sorted(p.name for p in verdicts.glob("*.json")) == ["lane-a.json"])
+            recorded = json.loads((verdicts / "lane-a.json").read_text())
+            expect("a recorded verdict keeps its key components",
+                   recorded.get("parts") == now_parts and recorded["key"] == k_now)
+            # D41: a miss names exactly the components that moved.
+            now_parts["scripts"] = "s2"
+            miss_dir = repo / "miss"
+            miss_dir.mkdir()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                lane_cache.begin(shared, "lane-a", miss_dir, a,
+                                 {"TAKIBI_LANE_CACHE_VERDICTS": str(verdicts)})
+            expect("a miss names the changed component and only it",
+                   "key changed: scripts\n" in out.getvalue())
+            expect("a verdict without components is reported as unknown",
+                   lane_cache.lane_inputs.changed(None, now_parts)[0].startswith("unknown"))
         finally:
-            lane_cache.lane_inputs.key = real_key
+            lane_cache.lane_inputs.key_parts = real_parts
 
     # The lane budget's baseline is replaced only by a run that reused
     # nothing: every --keep-green in land.sh sits under the full-run guard.

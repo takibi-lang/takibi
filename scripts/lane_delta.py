@@ -90,7 +90,7 @@ def inventory_hashes(inv: dict, tree: dict[str, str]) -> dict[str, str]:
         name = lane_inputs.inventory_name(inv, lane)
         if name not in by_name:
             entry = lane_inputs.entry_of(inv, lane)
-            patterns = inv.get("shared", []) + entry.get("inputs", [])
+            patterns = lane_inputs._patterns(inv, lane)
             digest = hashlib.sha256(json.dumps(
                 [name, inv.get("shared", []), entry], sort_keys=True).encode())
             for path in sorted(tree):
