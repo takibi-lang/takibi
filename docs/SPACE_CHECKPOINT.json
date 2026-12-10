@@ -2,11 +2,11 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "03d576fe536bc0690d49a6456adc2317041ff165632355a376ae6f56605d2c46",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 0bffb332: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/measured). Issue #1589 adds a compile-time rejection of let mut x: T align(N), global or local, with N below T's alignment on the target (lib/type_layout.ml), on top of #1581's struct align(N) rejection (lib/type_layout.ml, lib/monomorphize.ml) and power-of-two align(N) parser check (lib/parser.mly). They emit no code. All 49 QEMU and RPi5 ELF artifacts built by make kernelbuild with this compiler and with the #1581 head 9dcfa03b1 compiler have identical sha256. The previous measured review (#1481, evidence below) still describes the kernels.",
+  "source_sha256": "268657338a823ee198f916c57fdbc3359a2152c2f4ce1c34a0c21349c2dee5d6",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto c951bb11: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 44823d4b: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). Issue #1562 moves the AArch64 user page descriptor constants and TTBR0_BADDR_MASK from kernel/mm/address_space.tkb and kernel/kernel/process.tkb into kernel/arch/arm64/mm/user_pte.tkb. Code generation is unchanged; the previous measured review (#1481, evidence below) still describes the kernels.",
   "evidence": [
     "docs/TASKMUTEX_SELECTED_FATAL_WAIT_SPACE.md"
   ],
-  "assessment": "Reuse: kernel storage, allocation and linked images unchanged (byte-identical QEMU and RPi5 kernel.elf and main.o); the change only adds a type error.",
+  "assessment": "Reuse: release ELFs, images and separately compiled objects hash identically; main.o differs only in .rodata.<const> section order and debug ELFs disassemble identically (docs/SPACE_REVIEW.md).",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
