@@ -281,6 +281,7 @@ condition below applies, and reports the land afterwards.
   (truncation, rounding, a smaller alignment than the type's, a narrowed
   value) is a default, not an escalation; new syntax, new semantics and
   accepting more programs still escalate. [active] #1558 #1581 #1589 #1559
+  #1565
 - 2026-12-10 A new check goes to the cheapest set that catches its class
   before land: the check lane when it costs under 2 s of CPU, else test or
   slowcheck; a new allcheck lane escalates. [active] #1553 #1575 #1621
