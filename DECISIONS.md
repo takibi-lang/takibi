@@ -1,5 +1,13 @@
 # Maintainer decisions
 
+- 2026-12-10 D7 (a): a target's pointer width is part of the meaning of
+  a program. On a 32-bit target, a usize/isize literal, cast literal or
+  folded constant outside the target's range, and a constant usize/isize
+  shift count outside 0..31, are type errors, not silent truncations.
+  Code meant for every target spells 64-bit values in u64/i64 or
+  width-neutrally. 64-bit targets accept the same programs as before.
+  SPEC.md "Pointer-width constants" is the normative rule. [active] #1558
+
 - 2026-12-03 Separate ordinary user leaf updates into fresh publication,
   permission changes of an existing leaf, and retained publication.
   Fresh mappings keep the full-page initialization clause on the
