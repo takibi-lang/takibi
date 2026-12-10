@@ -23,7 +23,6 @@
 
 use "kernel/lib/atomic_word.tkb";
 use "kernel/arch/@/kernel/atomic_u64.tkb";
-use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/lib/execution_model.tkb";
 
 const KERNEL_STALL_PROBES: usize = 0;

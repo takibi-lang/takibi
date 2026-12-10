@@ -504,7 +504,7 @@ WINDOWS["905-late-wake"] = {
               "    if (due == 0 || now < due) { return; }\n",
               "    kernel_process_tick_wake_note(core, now);\n"
               "    if (due == 0 ||\n"
-              "        atomic_word_load(&kernel_process_tick_wake_tick_before[core]) < due) { return; }\n"),
+              "        atomic_u64_load(&kernel_process_tick_wake_tick_before[core]) < due) { return; }\n"),
 }
 
 # GitHub issue #1339: the session mode claimed by a load and a store instead of
