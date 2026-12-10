@@ -2,11 +2,11 @@
   "date": "2026-12-10",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "62b247497df1b37b0bb36fa2cb9a61f96c3c6607a7f2d3dc14bee6b84f1582fb",
-  "workload": "#1630: production and test roots per platform, exec support split out of test_driver.tkb, idle-loop probes behind a root-supplied hook. Standard linked QEMU and RPi5 test kernels (kernel.elf), scripts/space_delta.py origin/main at 4f4f7152, rebound onto issue-1635 (5f5a7a7f1, #1631: Makefile fpga-i9 targets only, no kernel or compiler change).",
+  "source_sha256": "9daaf2849c256b9c1dc4439ec0072ad89bfe12583b4bc3a5d92b13f6cdfe7c95",
+  "workload": "Issue #1559 D13: exec inode in its own ProcessRecord field, log-ring trace delta in its own atomic word, procfs getdents flag at bit 31, profile control digit bound and period cap, tcp fixture probe index. QEMU and RPi5 production kernels against origin/main c57cf5142 with scripts/space_delta.py under LLVM 20.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text +312 B (QEMU) and +308 B (RPi5); data, BSS, read-only symbols and usable_ram_start unchanged. The production images are new and not measured against a base. Accepted.",
+  "assessment": "Text +40 B QEMU, +72 B RPi5; data unchanged; BSS +8192 B on both targets, all in log_ring_trace_cpus (one delta word per trace event); usable_ram_start +1 page on both; ProcessRecord 2728 B, still six records per 16 KiB pool chunk; memory map check passes (docs/SPACE_REVIEW.md, #1559 D13 section). Accepted with the maintainer's D13 approval.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
