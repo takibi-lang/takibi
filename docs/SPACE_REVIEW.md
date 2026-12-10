@@ -1547,3 +1547,11 @@ standard linked test images (`kernel.elf`): QEMU text 927664 and RPi5 text
 4322860 unchanged; data, BSS, read-only symbols and `usable_ram_start`
 unchanged. The only symbol difference is the rename of the two 24-byte
 leaf-table pool globals. Accepted.
+
+## 2026-12-10 #1644 arch decoding of the user fault syndrome (incremental, measured)
+
+`python3 scripts/space_delta.py issue-1611` (the branch base, 36d5d63c0)
+on the standard linked test images (`kernel.elf`): QEMU text 927664
+unchanged; RPi5 text 4322860 -> 4322892 (+32 B, the inlined
+UserFaultKind decode and match in the data-abort path). Data, BSS,
+read-only symbols and `usable_ram_start` unchanged on both. Accepted.
