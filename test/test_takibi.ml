@@ -38227,7 +38227,26 @@ let pointer_width_fold_tests =
   ]) ["aarch64-none-elf"; "riscv32-unknown-none-elf"] in
   rows @ wide_rows
 
+(* #1596: the startup refusal compares the stub's header major with the
+   linked LLVM major.  These cover the decision without needing either
+   environment; the live mismatch is shown by running main.exe. *)
+let llvm_major_tests = [
+  Alcotest.test_case "issue #1596: equal LLVM majors are accepted" `Quick (fun () ->
+    Alcotest.(check (option string)) "no refusal" None
+      (Llvm_ext.major_mismatch ~header:19 ~linked:19));
+  Alcotest.test_case "issue #1596: a linked major differing from the header is refused"
+    `Quick (fun () ->
+    match Llvm_ext.major_mismatch ~header:19 ~linked:20 with
+    | None -> Alcotest.fail "mismatch accepted"
+    | Some msg ->
+      List.iter (fun part ->
+        if not (Text_search.contains msg part) then
+          Alcotest.failf "message lacks %S: %s" part msg)
+        ["LLVM 19 headers"; "links LLVM 20"; "opam install llvm.19-static"]);
+]
+
 let named_groups_unisolated = [
+  "llvm-major", llvm_major_tests;
   "pointer-width-fold", pointer_width_fold_tests;
   "uart-registration", production_uart_registration_tests;
   "linked-init-domain", init_link_tests;

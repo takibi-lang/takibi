@@ -68,6 +68,9 @@ let rec mkdir_p dir =
   end
 
 let () =
+  (* #1596: refuse before any LLVM work when the stub's header major and the
+     linked LLVM major differ. *)
+  Takibi.Llvm_ext.check_linked_major ();
   (* Issue #916: a full kernel compile allocates about 53 GB of short-lived
      words; the default 256K-word minor heap and space_overhead 120 spent a
      third of the run in the GC.  A 4M-word (32 MiB) minor heap and

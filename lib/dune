@@ -10,11 +10,26 @@
  (foreign_stubs
   (language cxx)
   (names llvm_target_stubs)
+  ; #1596: dune does not track system headers.  The stamp names the LLVM
+  ; header config and the opam bindings version, so a change of either
+  ; rebuilds this object instead of reusing one compiled for another major.
+  (extra_deps llvm_major_stamp.h)
   (flags (:standard -std=c++17 -I/usr/lib/llvm-19/include)))
  (instrumentation
   (backend bisect_ppx_ng))
  (preprocess
   (pps ppx_deriving.show)))
+
+; #1596: the stub object depends on this stamp (see foreign_stubs above).
+(rule
+ (targets llvm_major_stamp.h)
+ (deps /usr/lib/llvm-19/include/llvm/Config/llvm-config.h)
+ (action
+  (with-stdout-to
+   %{targets}
+   (progn
+    (echo "/* Generated for #1596: opam llvm bindings %{version:llvm}. */\n")
+    (cat /usr/lib/llvm-19/include/llvm/Config/llvm-config.h)))))
 
 (menhir
  (modules parser)

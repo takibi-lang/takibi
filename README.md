@@ -31,6 +31,8 @@ opam init
 opam switch create takibi 5.4.0
 eval $(opam env --switch=takibi)
 opam install --deps-only --with-test .
+# takibi.opam pins llvm.19-static; the compiler refuses to start when the
+# linked LLVM major differs from its LLVM 19 stub headers (#1596).
 
 # The TLA+ model checkers and z3, which the build and the tests use
 bash scripts/fetch_model_tools.sh
