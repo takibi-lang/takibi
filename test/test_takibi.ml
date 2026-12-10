@@ -33897,6 +33897,7 @@ let infer_production_boot_snapshot code =
       | Ast.OwnedStructDef (name, _, _, _, _, _, _, _, _) -> List.mem name types
       | Ast.LetDef (name, _, _, _, _, _, _) -> List.mem name globals
       | Ast.FuncDef f -> List.mem f.name functions
+      | Ast.ConstDef (name, _, _, _) -> List.mem name functions
       | _ -> false) (parse_production file) in
     Alcotest.(check int) (file ^ ": production declarations present")
       (List.length types + List.length globals + List.length functions)
@@ -33905,7 +33906,8 @@ let infer_production_boot_snapshot code =
   let phase = select "kernel/lib/boot_once.tkb" ["BootPhase"]
       ["boot_phase_ended"] ["boot_phase_mint"; "boot_phase_end"] in
   let mutex = select "kernel/lib/task_mutex.tkb" ["TaskMutex"] []
-      ["task_mutex_acquire_boot"; "task_mutex_release"] in
+      ["TASK_MUTEX_WAITERS"; "TASK_MUTEX_LOCKED"; "task_mutex_word_owner";
+       "task_mutex_acquire_boot"; "task_mutex_release"] in
   (* Parse the real terminal constants before selecting log declarations.
      The parser needs them even for log functions this slice discards. *)
   ignore (parse_production "kernel/drivers/serial/terminal.tkb");
@@ -33937,6 +33939,7 @@ let infer_production_spinlock code =
       | Ast.StructDef (name, _, _, _, _, _)
       | Ast.OwnedStructDef (name, _, _, _, _, _, _, _, _) -> List.mem name types
       | Ast.FuncDef f -> List.mem f.name functions
+      | Ast.ConstDef (name, _, _, _) -> List.mem name functions
       | _ -> false) (parse_production file) in
     Alcotest.(check int) (file ^ ": production declarations present")
       (List.length types + List.length functions) (List.length selected);
@@ -34096,6 +34099,7 @@ let infer_production_retx code =
       | Ast.StructDef (name, _, _, _, _, _)
       | Ast.OwnedStructDef (name, _, _, _, _, _, _, _, _) -> List.mem name types
       | Ast.FuncDef f -> List.mem f.name functions
+      | Ast.ConstDef (name, _, _, _) -> List.mem name functions
       | _ -> false) (parse_at file source) in
     Alcotest.(check int) (file ^ ": production declarations present")
       (List.length types + List.length functions) (List.length declarations);
@@ -34113,7 +34117,8 @@ let infer_production_retx code =
   let span = select "kernel/kernel/cpu_authority.tkb" ["CpuHere"; "PreemptOff"]
       ["preempt_span_begin"; "preempt_span_end"] in
   let mutex = select "kernel/lib/task_mutex.tkb" ["TaskMutex"]
-      ["task_mutex_acquire_frameless"; "task_mutex_acquire_short"; "task_mutex_release"] in
+      ["TASK_MUTEX_WAITERS"; "TASK_MUTEX_LOCKED"; "task_mutex_word_owner";
+       "task_mutex_acquire_frameless"; "task_mutex_acquire_short"; "task_mutex_release"] in
   let retx = select "kernel/net/tcp.tkb" ["RetxGuard"]
       ["retx_lock"; "retx_unlock"] in
   let consumer = parse_at "kernel/net/tcp.tkb" code in
@@ -38233,6 +38238,7 @@ let production_uart_registration_files code =
     fn uart_rx_ready() -> bool { return false; }
     fn uart_isr_getc() -> u8 { return 0; }
     fn uart_rx_discard(c: u8) !{unsafe} {}
+    fn task_mutex_wake(owner: usize) !{unsafe} {}
     fn boot_once_unwritten_stop() {}
   |}) :: files
 
