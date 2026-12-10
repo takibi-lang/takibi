@@ -2,11 +2,11 @@
   "date": "2026-12-10",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "b1d82c621d6891ac9ff9143d08de9628250b8aba4485eb9da6e65d82d6c41e85",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto df521230: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/measured). #1611/#1609: ESR fixture syndromes moved to arch constants and neutral L3/L2 names renamed to leaf_table/branch_table. Standard linked QEMU and RPi5 test kernels (kernel.elf), scripts/space_delta.py origin/main at 2b2af454, rebound onto d004d9c9 (rename-only change, no byte delta to re-measure).",
+  "source_sha256": "c60cd53b5cd809de6815f08515aec7522268e11a55b5623aca0b86796eea211f",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 5fe1baed: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto d004d9c9: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/measured). #1586 stages 0-4 plus the contended-only no-task count: standard linked QEMU and RPi5 production kernels against origin/main 2b2af4540 (scripts/space_delta.py).",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/FRAMELESS_SLEEP_SPACE.md"
   ],
-  "assessment": "Text, data, BSS, read-only symbols and usable_ram_start unchanged on both QEMU and RPi5; only the renamed data symbols (address_space_leaf_table_pool, address_space_leaf_table_root0_head, 24 B each as before) differ. Accepted.",
+  "assessment": "Text +1452 (QEMU) / +1452 (RPi5) bytes; new globals task_mutex_no_task_spins (8) and slot_pool_sleepers (40); BSS and usable RAM unchanged; no per-task memory. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
