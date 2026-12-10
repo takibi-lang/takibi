@@ -650,7 +650,10 @@ Unfixed controls, each a constant, each failing in TLC:
   reused and committed again between the reader's two loads passes the
   re-check. `NoTornRead`, 13 steps.
 - `trustreserved`: the reader accepts a Reserved slot and copies text not
-  yet written. `NoTornRead`, 7 steps.
+  yet written. Since #1585 the claim CAS leaves the owner field to Write,
+  so a Reserved first slot shows the old span and is skipped; the tear is a
+  two-slot record whose continuation is still Reserved. `NoTornRead`,
+  9 steps.
 - `noprev` (`CHECK_PREV = FALSE`): a claim ignores the previous occupant
   and takes a slot a stalled writer still holds. `NoDoubleOwner`, 7 steps.
 - `contnoseq` (`CONT_SEQ = FALSE`): the reader accepts any committed

@@ -126,8 +126,10 @@ check_model StackOwnership CoreInvariants 6 \
 # to two slots; kernel/printk/log.tkb implements it (slice 4). The bound
 # (writers, slots, K = 2, sequences below 6) is stated in LogRing.tla and the
 # README. Shallow for Apalache: the fixed run at length 6 took 8 minutes;
-# TLC covers the whole state space. The aba (13 steps), contnoseq (20) and
-# silentrefuse (10) violations are TLC's to find; Apalache's short run of
+# TLC covers the whole state space. The aba (13 steps), contnoseq (20),
+# silentrefuse (10) and trustreserved (9: since #1585 the claim CAS leaves
+# the span to Write, so only a two-slot record with a Reserved continuation
+# tears) violations are TLC's to find; Apalache's short run of
 # those shows only that they run. fixed2 is exactprev's own bound with the
 # corrected claim rule.
 check_model LogRing Safety 7 \
@@ -135,7 +137,7 @@ check_model LogRing Safety 7 \
     fixed4:CInitFixed4:pass:ok:3 \
     fixed2:CInitFixed2:pass:ok:3 \
     aba:CInitAba:NoTornRead:ok:3 \
-    trustreserved:CInitTrustReserved:NoTornRead:violated \
+    trustreserved:CInitTrustReserved:NoTornRead:ok:3 \
     noprev:CInitNoPrev:NoDoubleOwner:violated \
     contnoseq:CInitContNoSeq:NoTornRead:ok:3 \
     silentrefuse:CInitSilentRefuse:NoSilentLoss:ok:3 \
