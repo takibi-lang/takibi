@@ -316,6 +316,8 @@ fn profile_session_start(period: usize, samples: usize, depth: usize)
     }
     static_assert(PROFILE_DEPTH_MAX < (1 << PROFILE_SETTINGS_DEPTH_BITS),
                   "the depth fits its field of the settings word");
+    static_assert(PROFILE_PERIOD_MAX < (1 << (31 - PROFILE_SETTINGS_DEPTH_BITS)),
+                  "the period fits its field of a 32-bit settings word");
     let mut kept_depth: usize = depth;
     if (kept_depth > PROFILE_DEPTH_MAX) { kept_depth = PROFILE_DEPTH_MAX; }
     if (kept_depth < 1) { kept_depth = 1; }
@@ -421,6 +423,10 @@ fn profile_session_irq(frame: borrow FrameRef[process, level]) !{interrupt, unsa
 // starts a session, `stop` stops it. Reading it reports the session.
 // `profile dump` in DDB prints the samples and frees the buffers.
 const PROFILE_PERIOD_DEFAULT: usize = 240000;
+// The longest period accepted: the settings word packs period << 5 | depth,
+// and a 32-bit usize (RV32) leaves the period 27 bits. 2^26 - 1 cycles is
+// about 28 ms at 2.4 GHz, far above any useful sampling period.
+const PROFILE_PERIOD_MAX: usize = 67108863;
 const PROFILE_SAMPLES_DEFAULT: usize = 2048;
 const PROFILE_DEPTH_DEFAULT: usize = PROFILE_DEPTH_MAX;
 
@@ -491,7 +497,8 @@ fn profile_session_control(text: []const u8)
     if (count >= 2) { period = numbers[0]; }
     if (count >= 3) { samples = numbers[1]; }
     if (count >= 4) { depth = numbers[2]; }
-    if (period < 1000 || samples < 1 || samples > 1000000 || depth < 1) {
+    if (period < 1000 || period > PROFILE_PERIOD_MAX || samples < 1 ||
+            samples > 1000000 || depth < 1) {
         return ProfileControlResult::Invalid;
     }
     match profile_session_start(period, samples, depth) {
