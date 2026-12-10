@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Exclusive use of one shared resource, across every container working on this
 # repository. Sourced by a runner, which then calls resource_lease_acquire with
-# the resource's name. Two exist: `rpi5` and `suite`. A third kind, the
+# the resource's name: `rpi5`, `suite`, `fpga-i9` (the Colorlight i9 board,
+# #1631) and `hardware-checkout` (the shared pinned takibi-hardware build,
+# scripts/fpga_i9.sh hw-ci). Another kind, the
 # host's vCPUs, is counted rather than exclusive; see scripts/vcpu_lease.sh.
 #
 # The runners' existing locks do not cover this. The maintained kernel lane

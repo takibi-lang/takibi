@@ -1,0 +1,71 @@
+# Colorlight i9 FPGA board (GitHub issue #1631)
+
+Part of #1628 (HDMI slides on Colorlight). Everything here runs against the
+takibi-hardware commit pinned in `hardware.lock` (checked out by
+`scripts/fetch_hardware.sh` under `TAKIBI_HARDWARE_HOME`;
+`TAKIBI_HARDWARE_DIR=<clone>` for paired changes). The hardware toolchain's
+environment is used only in subshells. None of these targets is in an
+aggregate (`allcheck`, `kernelcheck`, `cicheck*`).
+
+## Targets
+
+| Target | What it does | Board | Persistent |
+|---|---|---|---|
+| `make fpga-i9-prog` | build the SoC (`designs/soc_i9`, build output in `_build/fpga-i9/<commit>/soc`, not in the shared checkout) and load it into FPGA SRAM | yes | no |
+| `make fpga-i9-mcu-smoke` | build the i9 MCU (Dhrystone in BRAM), load it into SRAM, require `dhrystone: DMIPS/MHz=` on the UART within 90 s: the board, cable and UART work | yes | no |
+| `make fpga-i9-kernel-prog` | build `kernel/tests/riscv32_bare/soc_i9.tkb` (as `riscv32-bare-soc` does), write it into the SPI flash's kernel slot (offset 0x210000), then load the SoC into SRAM | yes | flash kernel slot |
+| `make fpga-i9-kernel-smoke` | `fpga-i9-kernel-prog`, then require `takibi riscv32 hello` on the UART within 60 s | yes | flash kernel slot |
+| `make fpga-i9-term` | picocom at 115200 on the DAPLink serial port | yes (UART) | no |
+| `make fpga-hw-ci [CHECKS="a b"]` | takibi-hardware's `make ci` set and the extra checks its `docs/WORKFLOW.md` names, pass/fail per check | no | no |
+
+`fpga-i9-kernel-*` refuse unless `FPGA_I9_FLASH_KERNEL=1`: they overwrite the
+board's flash kernel slot (whatever Linux image `soc-i9-flash` put there).
+The bitstream at flash offset 0 is never written. The image path is still
+an open decision on #1631 (below).
+
+## How the kernel image reaches the SoC
+
+The pinned SoC's boot ROM (`sw/linux/boot/boot.S`, in BRAM) copies a RISC-V
+Image from the SPI flash window at `FLASH_KERNEL_OFFSET` (0x210000) to RAM
+and enters it in S-mode with a0 = hart id and a1 = the DTB's flash address.
+The Verilator simulation (`riscv32-bare-soc`, #1553) already feeds the
+Takibi image through that slot, so the board path that needs no hardware
+change is the same slot in the real flash. Alternatives, both needing a
+paired takibi-hardware change: a UART loader in the boot ROM (no flash
+wear, about 9 s per 100 KiB at 115200 baud), or the image in BRAM
+initial values (the SoC has one 2 KiB DP16KD for its ROM; a kernel does not
+fit without a larger ROM).
+
+## Leases
+
+`fpga-i9` is a host-wide board lease (`scripts/resource_lease.sh`, the same
+mechanism and registry as `rpi5`): every `fpga-i9-*` target takes it before
+it touches the board, so two sessions never program or read the board at
+once. `make lease-status` shows its holder. `fpga-hw-ci` takes
+`hardware-checkout` instead: its checks build inside the shared pinned
+checkout.
+
+## Bitstream guard (#1556)
+
+Each build writes `top.bit.stamp` with the hardware commit and the
+bitstream's sha256. A load refuses a bitstream whose stamp names another
+commit than `hardware.lock` (or `TAKIBI_HARDWARE_DIR`'s HEAD, with
+`-dirty` for local changes) or whose hash differs.
+
+## Manual steps
+
+- The i9 sits on its ext board; the ext board's DAPLink (USB 0d28:0204) is
+  both the programmer (CMSIS-DAP) and the UART
+  (`/dev-host/serial/by-id/usb-ARM_DAPLink*-if01`, override with
+  `FPGA_I9_TTY`). The Raspberry Pi Debug Probe (2e8a:000c) belongs to the
+  RPi5 and is never used here.
+- When a load fails or the UART stays silent after a good load, the board
+  may need a power cycle: stop and tell the maintainer.
+
+## Check tiers
+
+`fpga-i9-kernel-smoke` is the FPGA board run of both tiers in
+`docs/RISCV_TIERS.md`; `fpga-hw-ci` (with `hardware-linux-sim`) belongs to
+the full tier (RTL change, weekly). The takibi-hardware board loads
+(`i9-prog`, `jtag-test`) are covered by the smokes here, and its
+`soc-i9-sim` by `make hardware-linux-sim`.

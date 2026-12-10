@@ -3562,6 +3562,26 @@ kernelcheck-gem-tx-irq-rpi5: kernelbuild-gem-tx-rpi5
 hardware-linux-sim:
 	scripts/hardware_linux_sim.sh
 
+## The Colorlight i9 board and takibi-hardware's own checks (#1631,
+## docs/FPGA_I9.md). Not in any aggregate. fpga-i9-* hold the host-wide
+## fpga-i9 board lease; fpga-i9-kernel-prog writes the SPI flash's kernel
+## slot and needs FPGA_I9_FLASH_KERNEL=1. fpga-hw-ci runs the pinned
+## checkout's make ci set plus the WORKFLOW.md extras, pass/fail per check
+## (CHECKS="a b" selects some).
+.PHONY: fpga-i9-prog fpga-i9-kernel-prog fpga-i9-kernel-smoke fpga-i9-mcu-smoke fpga-i9-term fpga-hw-ci
+fpga-i9-prog:
+	scripts/fpga_i9.sh prog
+fpga-i9-kernel-prog:
+	scripts/fpga_i9.sh kernel-prog
+fpga-i9-kernel-smoke:
+	scripts/fpga_i9.sh kernel-smoke
+fpga-i9-mcu-smoke:
+	scripts/fpga_i9.sh mcu-smoke
+fpga-i9-term:
+	scripts/fpga_i9.sh term
+fpga-hw-ci:
+	scripts/fpga_i9.sh hw-ci $(CHECKS)
+
 # GitHub issue #1549: hardware.lock against the shared takibi-hardware cache,
 # with planted controls. No network, about 0.1 s, so it runs in langcheck.
 .PHONY: hardware-lock-check
