@@ -238,15 +238,19 @@ map to `kernel_log_snapshot_take_boot`. That reviewed factory returns the
 existing linear snapshot guard tied to its borrowed BootPhase; the raw leaf
 alone does not extend that borrow after returning. No general caller may use
 the leaf to evade the returned-guard lifetime contract. This explicit boot
-entry spins. Ordinary TaskMutex acquisition with a frame is adaptive
+entry spins. Ordinary TaskMutex acquisition is adaptive
 (`task_mutex_acquire`, #638 R2): it spins while the task its lock word names
-is on a CPU and otherwise registers, sets WAITERS and parks. Which task runs
+is on a CPU and otherwise registers, sets WAITERS and sleeps in place from
+any process context (#1586). That the sleep returns as the same task is
+trusted at one function, `kernel_process_sleep_in_place`
+(`preserves_witness_ProcessCurrent`), and checked at run time by its
+landing's fail-stop. Which task runs
 where is read from per-CPU published owner tags, and that a published tag is
 at most one switch stale without losing a wake is reviewed against
 `kernel/models/TaskMutexAdaptive.tla`, not proved by the compiler. The
-frameless entry (`task_mutex_acquire_frameless`) still spins; its callers,
-and the callers of every wrapper that reaches it, are confined by
-`scripts/allowed_callers.tsv` (maintainer D31, #1586).
+frameless entry (`task_mutex_acquire_frameless`) still spins; it is
+confined to callers with no task (boot, init_once, evidence probes) by
+`scripts/allowed_callers.tsv` (maintainer D40, #1586).
 
 An authority-derived linear guard return checks the caller's consumption,
 lexical lifetime and non-escape obligations. It does not prove that the guard

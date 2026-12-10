@@ -1,0 +1,30 @@
+// Figure for docs/wont-compile/0011-process-witness-kept-across-a-context-change.md
+digraph process_witness_kept_across_a_context_change {
+  graph [bgcolor="#fffaf0", rankdir=TB, pad=0.35, nodesep=0.55, ranksep=0.9,
+         fontname="Helvetica", fontsize=15, fontcolor="#596078"];
+  node  [fontname="Helvetica", fontsize=15, shape=box, style="rounded,filled",
+         fillcolor="#ffffff", color="#17213f", fontcolor="#17213f",
+         penwidth=2, margin="0.26,0.18"];
+  edge  [fontname="Helvetica", fontsize=13, color="#17213f", penwidth=2,
+         fontcolor="#596078", arrowsize=0.9];
+
+  subgraph cluster_rejected {
+    label="Takibi: rejected at compile time";
+    labelloc="t"; fontname="Helvetica"; fontsize=16; fontcolor="#c9360d";
+    color="#f05a24"; penwidth=2.5; style="rounded,dashed"; margin=18;
+
+    held  [label="pointer to the current\nprocess's record"];
+    sleep [label="sleep: back as the\nsame process"];
+    exit  [label="exit or exec commit:\ncurrent replaced", fillcolor="#fff3df",
+           color="#f05a24"];
+
+    held -> sleep [label="  still valid"];
+    sleep -> exit [label="  pointer still live"];
+  }
+
+  board [label="On the board\l\lThe record is reaped and reused.\lA later write lands in another process.\l",
+         fillcolor="#f1f2f6", color="#17213f", fontcolor="#17213f"];
+
+  exit -> board [label="  C: a cached task_struct pointer", style=dashed,
+                 color="#c9360d", fontcolor="#c9360d", penwidth=2.5];
+}

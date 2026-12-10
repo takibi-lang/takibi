@@ -560,8 +560,13 @@ and initialization. Ordinary reap retains its Reapable-owner contract and may
 collect another process while the current witness remains live.
 Private mints,
 complete annotation of physical context changes, and remote CPU protocol
-correctness remain trusted. Kernel preemption must preserve or revise this
-boundary before a witness can survive suspension or migration.
+correctness remain trusted. One function may claim the opposite,
+`preserves_witness_ProcessCurrent` (#1586, maintainer D40):
+`kernel_process_sleep_in_place`, the frame-free in-place sleep, reaches the
+departure but fail-stops on landing unless the task that returns is the one
+that left, so a caller's witness and its loans survive that one voluntary
+suspension. The compiler allows one preserving function per kind.
+Involuntary suspension (preemption, #1626) must still revise this boundary.
 
 The destructive-loan contracts add no instruction or lock section. Owner
 lookup keeps one existing pool acquire/release and adds the expected-generation
@@ -818,18 +823,21 @@ Three, and the distinction is which contexts may take them.
   and RX-handoff slots, the RPi5 GEM ring, packet and
   RX-handoff slots, the xHCI ring, table and context slots, and every
   generated `dma_owner_*` slot (`lib/dma_fixed_record.ml`) use it. A
-  `TaskMutex` taken with a frame is adaptive (`task_mutex_acquire`,
+  `TaskMutex` is adaptive (`task_mutex_acquire`,
   `kernel/kernel/task_mutex_wait.tkb`, #638 R2): it spins while the task its
   lock word names runs on a CPU, with no bound, and otherwise registers under
-  that owner's key, sets WAITERS in the held word and parks; a release that
+  that owner's key, sets WAITERS in the held word and sleeps; a release that
   swapped out WAITERS wakes the key (`kernel/models/TaskMutexAdaptive.tla`).
-  Parking happens only on a dispatch-level route that owns the current and
-  the frame -- TCP's `syscall_connected_parked`, ext2's mutation take, the
-  pipe's `syscall_pipe_parked` (maintainer D31). A caller holding only a
-  borrowed current -- readv/writev, a syscall without a frame, close and
-  exit, block I/O, boot -- takes `task_mutex_acquire_frameless`, which
-  spins, and is listed one by one in `scripts/allowed_callers.tsv`; #1586
-  empties those rows down to callers with no task context.
+  Since #1586 (maintainer D40) any process context sleeps in place, as
+  Linux's `mutex_lock`: the task is found from the CPU, its EL0 frame at the
+  canonical slot, and the sleep departs to idle, uninterruptibly. A caller
+  with no task or no stack of its own (boot, idle, evidence probes) spins,
+  counted by `RECORDED task mutex spin without task`; only those may take
+  `task_mutex_acquire_frameless` (`scripts/allowed_callers.tsv`). Lock
+  guards may be held across the sleep; `scripts/buildcheck_sleep_held_guards.py`
+  lists the reviewed types. Scratch slots may be held across a lock sleep but
+  not an event wait, and a pool whose slots are all held is slept on, not
+  spun on (`kernel/models/SlotPool.tla`, sleep variants).
 
 Since #966 a pool or field lock that no interrupt handler reaches does not mask
 either: the fd context, fd block and shared-object pools, the object refcount

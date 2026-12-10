@@ -31,6 +31,7 @@ second specification.
 | [0008](0008-delivery-into-a-preempted-kernel-context.md) | A delivery written into a preempted kernel context | Enforced |
 | [0009](0009-interrupt-only-function-called-with-irqs-open.md) | An interrupt-only function called with IRQs open | Enforced |
 | [0010](0010-boot-configuration-written-after-boot.md) | Boot configuration written after boot | Enforced |
+| [0011](0011-process-witness-kept-across-a-context-change.md) | A process witness kept across a context change | Enforced |
 
 ## Conventions
 
