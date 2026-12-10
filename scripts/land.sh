@@ -259,6 +259,19 @@ else
         keep_failed_captures
         exit 1
     fi
+    # GitHub issue #1598 (maintainer decision D39): the lane CPU budget
+    # judges this run's own receipts, here, before anything records it: a
+    # refused run commits no cached verdict, keeps no green copy and is not
+    # pushed. A run that reused lanes takes their kept green figures.
+    judge=(--judge _build/lane-timing)
+    if ! python3 scripts/lane_cache.py full-run; then
+        judge+=("$(git rev-parse --path-format=absolute --git-common-dir)/takibi-land/lane-timing-green")
+    fi
+    python3 scripts/check_lane_budget.py "${judge[@]}" 2>&1 | tee -a "$log"
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+        echo "land: FAIL this allcheck is over the lane CPU budget on $tested; log: $log" >&2
+        exit 1
+    fi
     # Only a green allcheck records, and only the lanes it ran.
     python3 scripts/lane_cache.py commit | tee -a "$log"
     if [ "${TAKIBI_LAND_FULL:-}" = 1 ]; then

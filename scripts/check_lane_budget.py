@@ -49,11 +49,19 @@ Two bounds:
                    run's receipts stay in _build/lane-timing for diagnosis but
                    are never measured: a lane that hung to its timeout
                    inflated the sum past the budget and refused the next
-                   land's precheck. A green run that grew past the budget
-                   still fails the next land. Checked only when the copy is
-                   present, since a fresh worktree has none; a partial
-                   artifact (this gate runs beside allcheck's lanes) can only
-                   sum lower. A receipt with no `cpu` is refused, both when
+                   land's precheck.
+                   D39 (#1598): judging the kept copy in the next land's
+                   precheck deadlocked -- the green b0349ecad land, beside
+                   four workers, kept 15013 and refused every later land,
+                   and no green run could replace it. Now land.sh judges the
+                   run being landed (`--judge RUN [KEPT]`) after its allcheck
+                   is green and before it records anything, so an over-budget
+                   run refuses only its own land and is never kept. Without
+                   arguments (the langcheck member, outside a land) the kept
+                   copy is reported, not judged; there the static bounds
+                   (QEMU lanes, the CPU-shell list) still fail, and CPU
+                   growth a branch adds is projected by lane_delta.py.
+                   A receipt with no `cpu` is refused, both when
                    kept and when measured: it was written before #1198 or
                    by a lane whose CPU was not taken, and leaving it out
                    would sum low. A lane timed by `lane_timing.sh begin` in
@@ -152,9 +160,12 @@ QEMU_LANE_LIMIT = 25
 # fell from 5238 to 4222, so the excess was JVM contention, not growth.
 # D38 (2026-12-10): the land of f8646c028 ran beside three workers and
 # spent 15276 CPU s (modelcheck +810 with no model change, #1598), which
-# again locks every land out. For this one quiet-host land the limit is
-# 15300; the next commit returns it to 15000 from this land's figures.
-LANE_CPU_SECONDS_LIMIT = 15300.0
+# again locks every land out. One quiet-host land (c57cf5142, D38) ran at
+# 15300 and summed 15501.8 CPU s over 37 lanes, before #1598 pinned the
+# model-check JVM threads (modelcheck 4683 -> 3017 CPU s). With the pin and
+# D39's rule (the run being landed is judged, not the previous record) the
+# limit is back at 15000.
+LANE_CPU_SECONDS_LIMIT = 15000.0
 
 
 def rules(text: str) -> dict[str, list[str]]:
@@ -225,6 +236,55 @@ def lane_cpu_seconds(directory: pathlib.Path) -> tuple[float, int] | None:
     return total, count
 
 
+def lane_costs(directory: pathlib.Path) -> dict[str, float]:
+    """Lane -> CPU seconds; refuses what lane_cpu_seconds refuses."""
+    if lane_cpu_seconds(directory) is None:
+        return {}
+    costs: dict[str, float] = {}
+    for path in sorted(directory.glob("*.jsonl")):
+        for line in path.read_text().splitlines():
+            if line.strip():
+                record = json.loads(line)
+                costs[record["lane"]] = costs.get(record["lane"], 0.0) + float(record["cpu"])
+    return costs
+
+
+def run_cpu_seconds(run: pathlib.Path,
+                    kept: pathlib.Path | None = None) -> tuple[float, int] | None:
+    """The run being landed, judged on its own receipts (D39, #1598). A run
+    that reused cached lane verdicts (#1555) has no receipts for them; with
+    `kept`, each lane missing from the run takes its kept green figure, so
+    reuse never lowers the sum. That over-counts a lane the branch removed,
+    which errs toward refusing."""
+    costs = lane_costs(run)
+    if not costs:
+        return None
+    filled = dict(lane_costs(kept)) if kept is not None and kept.is_dir() else {}
+    filled.update(costs)
+    return sum(filled.values()), len(filled)
+
+
+LAND_SCRIPT = pathlib.Path(__file__).resolve().parent / "land.sh"
+
+
+def land_order_problems(text: str) -> list[str]:
+    """D39 (#1598): land.sh judges its own run and stops on refusal before
+    it commits cached verdicts or keeps the receipts, so a refused run is
+    never the green copy."""
+    judge = text.find('scripts/check_lane_budget.py "${judge[@]}"')
+    if judge < 0:
+        return ["land.sh does not judge its own run (check_lane_budget.py --judge)"]
+    after = text[judge:].splitlines()[1:4]
+    problems = []
+    if not (after and 'PIPESTATUS[0]}" -ne 0' in after[0] and any("exit 1" in l for l in after)):
+        problems.append("land.sh does not stop when its own run is refused")
+    for later in ("scripts/lane_cache.py commit", "--keep-green"):
+        at = text.find(later)
+        if at < 0 or at < judge:
+            problems.append(f"land.sh reaches `{later}` before judging its run")
+    return problems
+
+
 def cpu_shell_gaps(text: str) -> list[str]:
     """Lanes the Makefile times with `lane_timing.sh begin` that are not in
     LANE_CPU_SHELL_LANES, whose receipts would carry no CPU."""
@@ -266,15 +326,32 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(f"lane-budget: kept the green allcheck's receipts in {dest}")
         return 0
-    directory = pathlib.Path(args[0]) if args else green_dir()
     text = MAKEFILE.read_text(encoding="ascii")
     leaves = qemu_leaf_lanes(text)
+    # D39 (#1598): only the run being landed is judged. Without a run (the
+    # langcheck member, outside a land) the kept copy is reported, not
+    # judged: a noisy previous land must not refuse every later one.
+    judged = bool(args)
     try:
-        seconds = None if directory is None else lane_cpu_seconds(directory)
+        if args[:1] == ["--judge"]:
+            if len(args) not in (2, 3):
+                print("usage: check_lane_budget.py --judge RUN [KEPT]")
+                return 2
+            seconds = run_cpu_seconds(pathlib.Path(args[1]),
+                                      pathlib.Path(args[2]) if len(args) == 3 else None)
+        elif args:
+            seconds = lane_cpu_seconds(pathlib.Path(args[0]))
+        else:
+            kept = green_dir()
+            seconds = None if kept is None else lane_cpu_seconds(kept)
     except ValueError as error:
-        print(f"FAIL lane-budget: {error}")
-        return 1
-    failures = verdict(len(leaves), seconds)
+        if judged:
+            print(f"FAIL lane-budget: {error}")
+            return 1
+        print(f"lane-budget: the kept green copy cannot be read, not judged: {error}")
+        seconds = None
+    failures = verdict(len(leaves), seconds if judged else None)
+    failures += land_order_problems(LAND_SCRIPT.read_text())
     for lane in cpu_shell_gaps(text):
         failures.append(
             f"lane {lane} is timed by lane_timing.sh begin but missing from "
@@ -283,9 +360,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"FAIL lane-budget: {failure}")
     if failures:
         return 1
-    timing = ("no green lane timing artifact to read" if seconds is None else
-              f"last green allcheck {seconds[0]:.0f} of at most "
-              f"{LANE_CPU_SECONDS_LIMIT:.0f} CPU seconds")
+    if seconds is None:
+        timing = "no lane timing artifact to read"
+    elif judged:
+        timing = (f"this run {seconds[0]:.0f} of at most "
+                  f"{LANE_CPU_SECONDS_LIMIT:.0f} CPU seconds")
+    else:
+        timing = (f"last green allcheck {seconds[0]:.0f} CPU seconds (limit "
+                  f"{LANE_CPU_SECONDS_LIMIT:.0f}; judged on each land's own run, D39)")
     report_pass("lane-budget",
                 f"{len(leaves)} of at most {QEMU_LANE_LIMIT} QEMU lanes; {timing}",
                 lanes=len(leaves))

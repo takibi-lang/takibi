@@ -5,10 +5,12 @@ import json
 import pathlib
 import tempfile
 
-from check_lane_budget import (LANE_CPU_SECONDS_LIMIT, MAKEFILE, QEMU_LANE_LIMIT,
+from check_lane_budget import (LAND_SCRIPT, LANE_CPU_SECONDS_LIMIT, MAKEFILE, QEMU_LANE_LIMIT,
+                               land_order_problems, run_cpu_seconds,
                                cpu_shell_gaps, lane_cpu_seconds, prev_dir,
                                qemu_leaf_lanes, verdict)
 from check_lane_budget import main as budget_main
+from control_patch import replace_once
 from pass_line import CaseCount, report_pass
 
 
@@ -132,6 +134,52 @@ def main() -> int:
             and lane_cpu_seconds(kept) == (0.0, 1) \
             and not (root / "git" / "kept.old").exists(), \
             "a third green run shifts the second to .prev and drops the first"
+    # D39 (#1598): the run being landed is judged, not the previous land's.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        noisy, clean, grown, partial = (root / n for n in ("noisy", "clean", "grown", "partial"))
+        half = LANE_CPU_SECONDS_LIMIT / 2
+        for directory, figures in ((noisy, (half + 50, half)), (clean, (half - 50, half)),
+                                   (grown, (half + 50, half)), (partial, (half - 50,))):
+            directory.mkdir()
+            for lane, cpu in zip(("a", "b"), figures):
+                (directory / f"{lane}.jsonl").write_text(
+                    json.dumps({"lane": lane, "elapsed": 1.0, "cpu": cpu}) + "\n")
+        cases.note()
+        assert budget_main(["--judge", str(clean), str(noisy)]) == 0, \
+            "the deadlock shape: a noisy kept copy no longer refuses a clean run"
+        cases.note()
+        assert budget_main(["--judge", str(grown)]) == 1, \
+            "a run over the budget is refused in its own land"
+        cases.note()
+        assert budget_main(["--judge", str(partial), str(noisy)]) == 0 \
+            and budget_main(["--judge", str(partial), str(grown)]) == 0 \
+            and run_cpu_seconds(partial, noisy) == (LANE_CPU_SECONDS_LIMIT - 50, 2), \
+            "a reused lane takes its kept figure, so reuse never lowers the sum"
+        (noisy / "b.jsonl").write_text(json.dumps({"lane": "b", "cpu": half + 100}) + "\n")
+        cases.note()
+        assert budget_main(["--judge", str(partial), str(noisy)]) == 1, \
+            "a reused lane's kept figure counts toward the run's verdict"
+    # A refused run must never become the green copy: land.sh judges before
+    # it commits cached verdicts or keeps the receipts, and stops on refusal.
+    cases.note()
+    land = LAND_SCRIPT.read_text()
+    assert land_order_problems(land) == [], land_order_problems(land)
+    judge = '    python3 scripts/check_lane_budget.py "${judge[@]}" 2>&1 | tee -a "$log"\n'
+    cases.note()
+    assert land_order_problems(replace_once(land, judge, "")), \
+        "a land with no judgement of its own run is refused"
+    cases.note()
+    assert land_order_problems(replace_once(
+        land, '    if [ "${PIPESTATUS[0]}" -ne 0 ]; then\n        echo "land: FAIL this allcheck',
+        '    if false; then\n        echo "land: FAIL this allcheck')), \
+        "a land that ignores the judgement is refused"
+    cases.note()
+    late = replace_once(land, judge, "")
+    late = replace_once(late, "    # GitHub issue #1287: one line of this run's figures.",
+                        judge + "    # GitHub issue #1287: one line of this run's figures.")
+    assert land_order_problems(late), \
+        "a judgement after the receipts are kept is refused: a refused run would be kept"
     report_pass("lane-budget controls",
                 f"{len(leaves)} leaf lanes read; budget boundaries and "
                 f"{cases.ran} shapes behave", controls=cases.ran)
