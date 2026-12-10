@@ -101,3 +101,22 @@ text 920084 -> 920444 (+360), RPi5 text 4315212 -> 4315540 (+328); data,
 BSS, read-only symbols and `usable_ram_start` unchanged. The growth is the
 crash-trace copy's head load and age comparisons, the period check, and the
 diagnostic ring's past-zero test.
+
+Re-measured against the merge base d9e897ff2 after D32 (H) and D35. These
+changes add the 64-bit log head, the seq+state CAS word with the per-slot
+owner word, and the trace owner field. Results:
+
+- QEMU: text 919516 -> 920732 (+1216), data +8, BSS 1355776 -> 1368064
+  (+12288). `usable_ram_start` moves 0x40230000 -> 0x40238000 (+0x8000).
+- RPi5: text 4314356 -> 4315532 (+1176), data +8, BSS +4096.
+  `usable_ram_start` moves 0x7e8000 -> 0x7f0000 (+0x8000).
+
+The BSS growth comes from two symbols:
+
+- `kernel_log_owner`: 2048 B, one word for each of the 256 slots.
+- `log_ring_trace_cpus`: 32800 -> 40992 B, one owner word for each traced
+  event.
+
+Neither is a pool. The memory-map check passes on both kernels. On
+AArch64 the head stays one native word: AtomicU64 is an inline wrapper over
+AtomicWord, so the head adds no data.
