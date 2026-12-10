@@ -117,9 +117,9 @@ fn gem_fixture_rx_stage(name: *u8, desc: usize, buffer: usize) !{unsafe} {
     gem.rsr = 0x0F;
     let cleared: u32 = gem.frames_rx;
     gem.ncr = (1 << 4) | (1 << 2);
-    let start: i64 = read_cntpct();
-    let deadline: i64 = read_cntfrq() / 2;
-    while (read_cntpct() - start < deadline) {
+    let start: u64 = counter_read();
+    let deadline: u64 = counter_frequency() / 2;
+    while (counter_read() - start < deadline) {
     }
     gem.ncr = 1 << 4;
     let frames: u32 = gem.frames_rx;

@@ -3915,7 +3915,7 @@ private fn syscall_read_connected_owned(
     // userspace operation.
     if (conn.receive_waiting == false) {
         syscall_test_evidence_record_connected_read();
-        conn.receive_started_at = read_cntpct();
+        conn.receive_started_at = counter_read();
         conn.receive_waiting = true;
     }
     if (conn.socket_buffer_offset < conn.socket_buffer_length) {
@@ -10111,8 +10111,8 @@ private fn syscall_probe_ext2_position_holder(fd: usize, waiter: usize) -> usize
                 }
             }
             el1_position_probe_arm(waiter);
-            let until: i64 = read_cntpct() + read_cntfrq() * 2;
-            while (el1_position_probe_has_blocked() == false && read_cntpct() < until) {}
+            let until: u64 = counter_read() + counter_frequency() * 2;
+            while (el1_position_probe_has_blocked() == false && counter_read() < until) {}
             let mut result: usize = LINUX_EAGAIN;
             if (el1_position_probe_has_blocked()) {
                 preempt_off (cpu) {
@@ -11243,10 +11243,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
             }
             UserWriteRangeResult::Ok(range) => {
-                let frequency: i64 = read_cntfrq();
+                let frequency: u64 = counter_frequency();
                 let mut uptime: usize = 0;
                 if (frequency > 0) {
-                    uptime = (read_cntpct() / frequency) as usize;
+                    uptime = (counter_read() / frequency) as usize;
                 }
                 match user_write_join(user_zero_fill(current_authority, range),
                                       user_write_u64(current_authority, range, 0, uptime as u64)) {

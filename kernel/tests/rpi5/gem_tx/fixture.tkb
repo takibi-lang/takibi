@@ -38,9 +38,9 @@ fn gem_fixture_authority(cpu_expected: bool) {
 fn gem_fixture_reply(ready_in: sink NetRxCanAcquire[net], after_halt: bool)
         -> NetRxCanAcquire[net] !{may_block} {
     let mut ready = ready_in;
-    let start: i64 = read_cntpct();
-    let deadline: i64 = read_cntfrq() * 10;
-    while (read_cntpct() - start < deadline) {
+    let start: u64 = counter_read();
+    let deadline: u64 = counter_frequency() * 10;
+    while (counter_read() - start < deadline) {
         match net_rx_acquire(ready) {
             NetRxAcquire::None(next) => { ready = next; net_rx_wait(); }
             NetRxAcquire::Acquired(frame) => {

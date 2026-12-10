@@ -164,11 +164,11 @@ fn console_ddb_peer_hold() {
     // It is emitted before the bounded hold waits for the real BREAK.
     let marker = bs"console lock probe: held for UART BREAK\n";
     for byte in marker { uart_debug_putc(byte); }
-    let start: i64 = read_cntpct();
+    let start: u64 = counter_read();
     // Deliberate hold: wait for external UART BREAK while IRQs are masked.
-    let budget: i64 = read_cntfrq() * 5;
+    let budget: u64 = counter_frequency() * 5;
     let mut reason: usize = 0;
-    while (reason == 0 && read_cntpct() - start < budget) {
+    while (reason == 0 && counter_read() - start < budget) {
         // The request is observable even while this CPU masks its stop SGI.
         // Releasing the guard restores IRQs and lets the normal pen run.
         if (world_stop_reporter_word(2) != 0) { reason = 1; }

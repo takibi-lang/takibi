@@ -29,17 +29,17 @@ def instrument(text, retain):
         if body.count('region_pool_empty_chunks(guard) > 1') != 2:
             raise ValueError('retention premise changed')
         body = body.replace('region_pool_empty_chunks(guard) > 1', f'region_pool_empty_chunks(guard) > {retain}')
-        body = replace_once(body, 'let address: usize = region_bytes_address(bytes);', 'let started: usize = read_cntpct() as usize;\n                let address: usize = region_bytes_address(bytes);')
+        body = replace_once(body, 'let address: usize = region_bytes_address(bytes);', 'let started: u64 = counter_read();\n                let address: usize = region_bytes_address(bytes);')
         anchor = f'page_run_transferred_release_physical(address, {pages});'
-        body = replace_once(body, anchor, anchor+f'\n                {prefix}_shrinks = {prefix}_shrinks + 1;\n                {prefix}_shrink_ticks = {prefix}_shrink_ticks + ((read_cntpct() as usize) - started);')
+        body = replace_once(body, anchor, anchor+f'\n                {prefix}_shrinks = {prefix}_shrinks + 1;\n                {prefix}_shrink_ticks = {prefix}_shrink_ticks + ((counter_read() - started) as usize);')
         text = text[:start]+body+text[stop:]
         start = text.index(f'private fn {pool}_pool_grow(')
         stop = text.index('\n}\n', start)+3
         body = text[start:stop]
         anchor = f'    match page_alloc_contiguous({pages}, PageOwnerTag::PoolChunk)'
-        body = replace_once(body, anchor, '    let started: usize = read_cntpct() as usize;\n'+anchor)
+        body = replace_once(body, anchor, '    let started: u64 = counter_read();\n'+anchor)
         anchor = f'RegionGrow({ty})::Grown => {{ return true; }}'
-        body = replace_once(body, anchor, f'RegionGrow({ty})::Grown => {{\n                    {prefix}_grows = {prefix}_grows + 1;\n                    {prefix}_grow_ticks = {prefix}_grow_ticks + ((read_cntpct() as usize) - started);\n                    return true;\n                }}')
+        body = replace_once(body, anchor, f'RegionGrow({ty})::Grown => {{\n                    {prefix}_grows = {prefix}_grows + 1;\n                    {prefix}_grow_ticks = {prefix}_grow_ticks + ((counter_read() - started) as usize);\n                    return true;\n                }}')
         text = text[:start]+body+text[stop:]
         text += f'''
 private fn {prefix}_report(phase: *u8) !{{unsafe}} {{

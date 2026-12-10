@@ -113,14 +113,14 @@ fn uart_irq_evidence_report() !{logs, unsafe} {
 // interrupt. Only the lane's GDB writes it; the kernel only reads it, and
 // clears it when the spin ends.
 let mut uart_irq_hang_request: AtomicWord;
-const UART_IRQ_HANG_SECONDS: i64 = 8;
+const UART_IRQ_HANG_SECONDS: u64 = 8;
 
 fn uart_irq_hang_poll() !{interrupt, unsafe} {
     let requested: usize = atomic_word_load(&uart_irq_hang_request);
     if (requested == 0 || requested != cpu_id() + 1) { return; }
     atomic_word_store(&uart_irq_hang_active, requested);
-    let until: i64 = read_cntpct() + read_cntfrq() * UART_IRQ_HANG_SECONDS;
-    while (read_cntpct() < until) { }
+    let until: u64 = counter_read() + counter_frequency() * UART_IRQ_HANG_SECONDS;
+    while (counter_read() < until) { }
     atomic_word_store(&uart_irq_hang_active, 0);
     atomic_word_store(&uart_irq_hang_request, 0);
 }

@@ -245,7 +245,7 @@ struct TcpConnection {
     retired: bool;
     // The accept retry budget, including the abandoned state, fits in a byte.
     accept_syn_ack_retries: u8;
-    receive_started_at: i64;
+    receive_started_at: u64;
     data_segment_counter: usize;
     // GitHub issue #257: the syscall layer's own per-connection state,
     // which was four more [T; TCP_CONNECTION_MAX] arrays (private ones)
@@ -276,10 +276,10 @@ struct TcpConnection {
     // and everything it carried between iterations has to live somewhere
     // that outlives the call. That is here, beside the rest of this
     // connection's per-syscall state.
-    accept_start_at: i64;
-    accept_deadline_ticks: i64;
-    accept_retry_ticks: i64;
-    accept_syn_ack_sent_at: i64;
+    accept_start_at: u64;
+    accept_deadline_ticks: u64;
+    accept_retry_ticks: u64;
+    accept_syn_ack_sent_at: u64;
     // How many retransmit entries this connection still has on the queue.
     // Counted rather than walked: the chain is stable-owner storage, so
     // even a read-only walk of it has to take and put every link, and
@@ -584,7 +584,7 @@ struct RetxChain {
 // are both call-site-wide edits, so doing them in one pass touches each
 // site once.
 struct RetxRetryState {
-    sent_at: i64;
+    sent_at: u64;
     retries: usize;
 }
 
@@ -2570,7 +2570,7 @@ fn pending_tcp_record(ready: borrow NetRxCanAcquire[net], connection_owner: borr
             // exception for "I know it is private right now" is how that
             // property stops holding later.
             let init_guard = retx_lock(&entry.mutex);
-            let mut init_retry: RetxRetryState = { read_cntpct(), 0 };
+            let mut init_retry: RetxRetryState = { counter_read(), 0 };
             retx_retry_write(init_guard, entry, init_retry);
             retx_unlock(init_guard, &entry.mutex);
             entry.kept_slot = kept_slot;
@@ -2852,7 +2852,7 @@ must_use variant RetxEntryService[net: addr] {
 fn retx_entry_service(conn: borrow &mut TcpConnection,
                       parked: borrow RegionSlot(RetxEntry)[p, k],
                       ready_in: sink NetRxCanAcquire[net],
-                      now: i64, retry_ticks: i64)
+                      now: u64, retry_ticks: u64)
         -> RetxEntryService[net] !{may_block, unsafe} {
     let mut ready = ready_in;
     let entry: &mut RetxEntry = region_slot_record(parked);
@@ -2918,10 +2918,10 @@ fn retx_entry_service(conn: borrow &mut TcpConnection,
 // dropped segment gets it without close() or write() having to come first.
 fn pending_tcp_retransmit_due(conn: borrow &mut TcpConnection,
                               ready_in: sink NetRxCanAcquire[net],
-                              retry_ticks: i64)
+                              retry_ticks: u64)
         -> NetRxCanAcquire[net] !{may_block, unsafe} {
     let mut ready = ready_in;
-    let now: i64 = read_cntpct();
+    let now: u64 = counter_read();
     let mut link: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = retx_chain_take(retx_chain_turn(ready));
     let mut kept: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = Place::Empty;
     let mut walking: bool = true;
@@ -3000,27 +3000,27 @@ private let mut tcp_retx_due_at: AtomicU64;
 // left over keep tcp_retx_due_at in the past, and the next return or idle
 // iteration takes them.
 const TCP_RETX_PASS_SEND_MAX: usize = 4;
-const TCP_RETX_PASS_MICROS: i64 = 1000;
+const TCP_RETX_PASS_MICROS: u64 = 1000;
 
 // The retry interval every caller in this file passes: 200 ms.
-fn tcp_retx_retry_ticks() -> i64 {
-    return read_cntfrq() / 5;
+fn tcp_retx_retry_ticks() -> u64 {
+    return counter_frequency() / 5;
 }
 
-fn tcp_retx_due_lower(ready: borrow NetRxCanAcquire[net], due: i64) {
-    if (due <= 0) { return; }
+fn tcp_retx_due_lower(ready: borrow NetRxCanAcquire[net], due: u64) {
+    if (due == 0) { return; }
     let earliest: u64 = atomic_u64_load(&tcp_retx_due_at);
-    if (earliest == 0 || (due as u64) < earliest) {
-        atomic_u64_store(&tcp_retx_due_at, due as u64);
+    if (earliest == 0 || due < earliest) {
+        atomic_u64_store(&tcp_retx_due_at, due);
     }
 }
 
-private fn tcp_retx_due_set(ready: borrow NetRxCanAcquire[net], due: i64) {
-    if (due <= 0) {
+private fn tcp_retx_due_set(ready: borrow NetRxCanAcquire[net], due: u64) {
+    if (due == 0) {
         atomic_u64_store(&tcp_retx_due_at, 0);
         return;
     }
-    atomic_u64_store(&tcp_retx_due_at, due as u64);
+    atomic_u64_store(&tcp_retx_due_at, due);
 }
 
 // The hot-path test, without the capability: false while nothing is
@@ -3028,20 +3028,20 @@ private fn tcp_retx_due_set(ready: borrow NetRxCanAcquire[net], due: i64) {
 fn tcp_retx_pass_due() -> bool {
     let due: u64 = atomic_u64_load(&tcp_retx_due_at);
     if (due == 0) { return false; }
-    let now: i64 = read_cntpct();
-    if (now <= 0) { return false; }
-    return (now as u64) >= due;
+    let now: u64 = counter_read();
+    if (now == 0) { return false; }
+    return now >= due;
 }
 
 // When this entry is next due, read under its guard.
-private fn retx_entry_due_at(entry: borrow &mut RetxEntry, retry_ticks: i64) -> i64 {
+private fn retx_entry_due_at(entry: borrow &mut RetxEntry, retry_ticks: u64) -> u64 {
     let guard = retx_lock(&entry.mutex);
     let mut retry: RetxRetryState = retx_retry_read(guard, entry);
     retx_unlock(guard, &entry.mutex);
     return retry.sent_at + retry_ticks;
 }
 
-private fn retx_due_earliest(current: i64, candidate: i64) -> i64 {
+private fn retx_due_earliest(current: u64, candidate: u64) -> u64 {
     if (current == 0 || candidate < current) { return candidate; }
     return current;
 }
@@ -3063,11 +3063,11 @@ private fn retx_pass_try_take(attempt: bool, entry: borrow &mut RetxEntry)
 fn tcp_retx_service_all(ready_in: sink NetRxCanAcquire[net])
         -> NetRxCanAcquire[net] !{may_block, unsafe} {
     let mut ready = ready_in;
-    let retry_ticks: i64 = tcp_retx_retry_ticks();
-    let started: i64 = read_cntpct();
-    let time_budget: i64 = read_cntfrq() / 1000000 * TCP_RETX_PASS_MICROS;
+    let retry_ticks: u64 = tcp_retx_retry_ticks();
+    let started: u64 = counter_read();
+    let time_budget: u64 = counter_frequency() / 1000000 * TCP_RETX_PASS_MICROS;
     let mut sends: usize = 0;
-    let mut next_due: i64 = 0;
+    let mut next_due: u64 = 0;
     let mut link: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = retx_chain_take(retx_chain_turn(ready));
     let mut kept: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = Place::Empty;
     let mut walking: bool = true;
@@ -3077,7 +3077,7 @@ fn tcp_retx_service_all(ready_in: sink NetRxCanAcquire[net])
             Place::Full(parked) => {
                 let entry: &mut RetxEntry = region_slot_record(parked);
                 let following: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = retx_entry_take_next(entry);
-                let now: i64 = read_cntpct();
+                let now: u64 = counter_read();
                 let mut attempt: bool = false;
                 if (now >= retx_entry_due_at(entry, retry_ticks) &&
                     sends < TCP_RETX_PASS_SEND_MAX &&
@@ -3162,7 +3162,7 @@ fn tcp_retx_service_all(ready_in: sink NetRxCanAcquire[net])
 // change on a path with a history of them.
 fn pending_tcp_service_once(conn: borrow &mut TcpConnection,
                             ready_in: sink NetRxCanAcquire[net],
-                             retry_ticks: i64)
+                             retry_ticks: u64)
         -> NetRxCanAcquire[net] !{may_block, unsafe} {
     let mut ready = ready_in;
     match net_rx_acquire(ready) {
@@ -3510,9 +3510,9 @@ fn kernel_tcp_echo_check(ready_in: sink NetRxCanAcquire[net])
     atomic_word_store(&tcp_completed_handshakes, 0);
     atomic_word_store(&tcp_completed_echoes, 0);
     atomic_word_store(&tcp_completed_closes, 0);
-    let start: i64 = read_cntpct();
-    let deadline_ticks: i64 = read_cntfrq() * 30;
-    while ((read_cntpct() - start) < deadline_ticks) {
+    let start: u64 = counter_read();
+    let deadline_ticks: u64 = counter_frequency() * 30;
+    while ((counter_read() - start) < deadline_ticks) {
                 net_rx_wait();
                 match net_rx_acquire(ready) {
                     NetRxAcquire::None(next) => { ready = next; }
@@ -3659,9 +3659,9 @@ fn kernel_tcp_accept_begin(ready: borrow NetRxCanAcquire[net],
     // function), so -- unlike before -- this loop no longer needs to
     // opportunistically service leftover pending_tcp state itself.
     pending_tcp_reset_all(ready, conn);
-    let counter_frequency: i64 = read_cntfrq();
-    conn.accept_start_at = read_cntpct();
-    conn.accept_deadline_ticks = counter_frequency * 30;
+    let frequency: u64 = counter_frequency();
+    conn.accept_start_at = counter_read();
+    conn.accept_deadline_ticks = frequency * 30;
     // /20 (50ms) gave TCP_RETRY_LIMIT * retry_ticks = 150ms total budget for
     // the injected SYN-ACK-drop recovery check (kernel_tcp_inject_drop_next_
     // syn_ack) -- too tight against scripts/run_kernel_hwtest_rpi5.sh's
@@ -3674,7 +3674,7 @@ fn kernel_tcp_accept_begin(ready: borrow NetRxCanAcquire[net],
     // 5 immediate re-runs afterward did not reproduce it). /5 (200ms) gives
     // 600ms total, comfortably inside curl's 1s budget while still well
     // under accept_deadline_ticks.
-    conn.accept_retry_ticks = counter_frequency / 5;
+    conn.accept_retry_ticks = frequency / 5;
     conn.accept_syn_ack_sent_at = conn.accept_start_at;
     conn.accept_syn_ack_retries = 0;
 }
@@ -3713,8 +3713,8 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
     // need no argument for it -- which is the point: a step resumed by a
     // later syscall has only the connection to be told anything by.
     let port: u16 = conn.local_port;
-    let retry_ticks: i64 = conn.accept_retry_ticks;
-    let mut syn_ack_sent_at: i64 = conn.accept_syn_ack_sent_at;
+    let retry_ticks: u64 = conn.accept_retry_ticks;
+    let mut syn_ack_sent_at: u64 = conn.accept_syn_ack_sent_at;
     static_assert(TCP_ACCEPT_ABANDONED_LAST <= 255, "accept retry state fits in u8");
     let mut syn_ack_retries: u8 = conn.accept_syn_ack_retries;
         match net_rx_acquire(ready) {
@@ -3762,7 +3762,7 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                                             14 + (header.ihl as i32) + 20);
                                     }
                                     syn_ack_sent_at =
-                                        read_cntpct();
+                                        counter_read();
                                     syn_ack_retries = 0;
                                     conn.state =
                                         ConnState::SynRcvd;
@@ -3851,7 +3851,7 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                 }
             }
         }
-        let retry_now: i64 = read_cntpct();
+        let retry_now: u64 = counter_read();
         if (conn.state == ConnState::SynRcvd &&
             syn_ack_retries < (TCP_RETRY_LIMIT as u8) &&
             retry_now - syn_ack_sent_at >= retry_ticks) {
@@ -3890,7 +3890,7 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                    syn_ack_retries < (TCP_ACCEPT_ABANDONED_LAST as u8)) {
             // GitHub issue #1399: the abandoned handshake's backed-off
             // retransmissions (TcpAccept.tla, AbandonedRetry).
-            let mut backoff: i64 = retry_ticks * 2;
+            let mut backoff: u64 = retry_ticks * 2;
             if (syn_ack_retries > (TCP_ACCEPT_ABANDONED as u8)) {
                 backoff = retry_ticks * 4;
             }
@@ -3904,7 +3904,7 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
     tcp_connection_frame_unhold(owner, tx);
     conn.accept_syn_ack_sent_at = syn_ack_sent_at;
     conn.accept_syn_ack_retries = syn_ack_retries;
-    if ((read_cntpct() - conn.accept_start_at) >= conn.accept_deadline_ticks) {
+    if ((counter_read() - conn.accept_start_at) >= conn.accept_deadline_ticks) {
         return KernelTcpAcceptStep::GaveUp(ready);
     }
     return KernelTcpAcceptStep::Pending(ready);
@@ -4209,10 +4209,10 @@ fn kernel_tcp_receive_once(owner: borrow TcpConnectionOwner[connection_pool, con
     let mut ready = ready_in;
     let conn: &mut TcpConnection = tcp_connection_of(owner);
     if (conn.receive_waiting == false) {
-        conn.receive_started_at = read_cntpct();
+        conn.receive_started_at = counter_read();
         conn.receive_waiting = true;
     }
-    if (read_cntpct() - conn.receive_started_at >= read_cntfrq() * 30) {
+    if (counter_read() - conn.receive_started_at >= counter_frequency() * 30) {
         conn.receive_waiting = false;
         return KernelTcpReceiveResult::TimedOut(ready);
     }
@@ -4221,7 +4221,7 @@ fn kernel_tcp_receive_once(owner: borrow TcpConnectionOwner[connection_pool, con
     // would; a peer that answers only once it has them would otherwise
     // wait for this read forever. The wait retries on every tick.
     if (conn.retx_count != 0) {
-        ready = pending_tcp_retransmit_due(conn, ready, read_cntfrq() / 5);
+        ready = pending_tcp_retransmit_due(conn, ready, counter_frequency() / 5);
     }
     match net_rx_acquire(ready) {
         NetRxAcquire::None(next) => {
@@ -4457,7 +4457,7 @@ fn kernel_tcp_send_user(owner: borrow TcpConnectionOwner[connection_pool, connec
         // retransmission record now that pending_tcp_record finds its own
         // free slot instead of always overwriting slot 0.
         let mut serviced = pending_tcp_service_once(
-            conn, ready, read_cntfrq() / 5);
+            conn, ready, counter_frequency() / 5);
         let this_index: usize = conn.data_segment_counter;
         conn.data_segment_counter =
             conn.data_segment_counter + 1;
@@ -4602,12 +4602,12 @@ fn kernel_tcp_close_stream(owner: borrow TcpConnectionOwner[connection_pool, con
                                     frame, 54);
     }
     tcp_connection_frame_unhold(owner, tx);
-    let start: i64 = read_cntpct();
-    let counter_frequency: i64 = read_cntfrq();
-    let deadline_ticks: i64 = counter_frequency * 5;
-    let retry_ticks: i64 = counter_frequency / 5;
+    let start: u64 = counter_read();
+    let frequency: u64 = counter_frequency();
+    let deadline_ticks: u64 = frequency * 5;
+    let retry_ticks: u64 = frequency / 5;
     while (pending_tcp_any_active(conn) &&
-           (read_cntpct() - start) < deadline_ticks) {
+           (counter_read() - start) < deadline_ticks) {
         net_rx_wait();
         ready = pending_tcp_service_once(conn, ready, retry_ticks);
     }

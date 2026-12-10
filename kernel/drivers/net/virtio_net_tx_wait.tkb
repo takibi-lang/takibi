@@ -6,9 +6,9 @@
 must_use variant VirtioNetTxCompletion { Completed; Unconfirmed; }
 
 fn virtio_net_tx_wait(seen: VirtioRingIndex) -> VirtioNetTxCompletion !{may_block} {
-    let started: i64 = read_cntpct();
-    let deadline_ticks: i64 = read_cntfrq() * 1;
-    while (read_cntpct() - started < deadline_ticks) {
+    let started: u64 = counter_read();
+    let deadline_ticks: u64 = counter_frequency() * 1;
+    while (counter_read() - started < deadline_ticks) {
         if (virtio_net_tx_used_pending(seen) == false) {
             return VirtioNetTxCompletion::Completed;
         }

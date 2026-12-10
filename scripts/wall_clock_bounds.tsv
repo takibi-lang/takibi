@@ -1,5 +1,5 @@
 # Every kernel site that bounds a wait by host wall-clock time
-# (`read_cntfrq() * N`), declared by file and enclosing function.
+# (`counter_frequency() * N`), declared by file and enclosing function.
 # scripts/check_wall_clock_bounds.py holds the tree to this list: a site with
 # no row, a row with no site, or a different count fails.
 #
@@ -29,3 +29,4 @@ kernel/kernel/uart_irq_affinity.tkb	uart_irq_hang_poll	1	pending	DDB lane hung-c
 kernel/kernel/process.tkb	el1_preempt_spin_until_switch	1	backstop	the EL1 preemption scenario (#638 stage 8): 4 s for a tick that comes every millisecond, it only tells a dead consult from a slow one
 kernel/kernel/process.tkb	el1_preempt_spin_until_refused	1	backstop	the same scenario waiting for a refused tick
 kernel/kernel/syscall.tkb	syscall_probe_ext2_position_holder	1	backstop	same-CPU ext2 position fixture aborts after 2 s if the child never publishes Blocked; elapsed time never authorizes release as a passing contention sample
+kernel/kernel/workload_evidence.tkb	workload_peer_console_progress	1	pending	DDB peer-console hold waits up to 5 s for init to park on its signal wait, then holds anyway (#881); a starved host can end the wait early (found unlisted by #1646: a cast hid it from this scan)

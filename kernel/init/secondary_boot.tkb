@@ -43,9 +43,9 @@ fn kernel_secondary_boot_await(core: {0..<KERNEL_MAX_CORES as usize},
     if (status == PSCI_RET_INVALID_PARAMETERS) {
         return SecondaryBootResult::NotPresent;
     }
-    let start: i64 = read_cntpct();
-    let deadline_ticks: i64 = read_cntfrq();
-    while ((read_cntpct() - start) < deadline_ticks) {
+    let start: u64 = counter_read();
+    let deadline_ticks: u64 = counter_frequency();
+    while ((counter_read() - start) < deadline_ticks) {
         if (kernel_secondary_boot_state_value_for(core) == 0x100 + core) {
             if (status == 0) {
                 return SecondaryBootResult::Started;

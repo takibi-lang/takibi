@@ -137,8 +137,8 @@ private fn ext2_mutation_probe_reader(cpu: usize) !{unsafe} {
                peer_tick_window_open(taking)) { }
         peer_tick_window_end(taking);
         // Deliberate linger: expose a mutation that failed to wait for readers.
-        let linger: i64 = read_cntpct();
-        while (read_cntpct() - linger < (read_cntfrq() >> 6)) { }
+        let linger: u64 = counter_read();
+        while (counter_read() - linger < (counter_frequency() >> 6)) { }
         if (atomic_word_load(&ext2_mutation_probe_taken) == 1) {
             peer_tally_set(&ext2_mutation_probe_overlapped, cpu, 1);
         }
@@ -249,8 +249,8 @@ private fn ext2_mutation_probe_core0_reader(phase: usize) -> usize
            peer_tick_window_open(taking)) { }
     peer_tick_window_end(taking);
     // Deliberate linger: measure whether a peer bypassed reader exclusion.
-    let linger: i64 = read_cntpct();
-    while (read_cntpct() - linger < (read_cntfrq() >> 6)) { }
+    let linger: u64 = counter_read();
+    while (counter_read() - linger < (counter_frequency() >> 6)) { }
     let overlapped: usize = atomic_word_load(&ext2_mutation_probe_taken);
     atomic_word_store(&ext2_mutation_probe_left, 1);
     kernel_ext2_read_leave();

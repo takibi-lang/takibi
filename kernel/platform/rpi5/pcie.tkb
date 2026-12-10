@@ -50,7 +50,7 @@
 // .tkb functions in timer.tkb (GitHub issue #226) now, not extern
 // declarations of a hand-written .S stub; this is the one place that
 // pulls timer.tkb into the kernel_mmu_init build's compile line, so
-// every other file's read_cntfrq()/read_cntpct() call reaches it
+// every other file's counter_frequency()/counter_read() call reaches it
 // transitively.
 use "kernel/arch/@/kernel/timer.tkb";
 
@@ -130,22 +130,22 @@ let mut rpi5_pcie_address_map_dtb_status: BootOnce(usize);
 // step (already counting by the time any code, ours or firmware's, gets
 // control), and neither register's value depends on cache state, so
 // this stays correct regardless of whether SCTLR_EL2.C/I end up on.
-fn delay_us(us: i64) {
-    let freq: i64 = read_cntfrq();
-    let target_ticks: i64 = (freq * us) / 1000000;
-    let start: i64 = read_cntpct();
-    while ((read_cntpct() - start) < target_ticks) {
+fn delay_us(us: u64) {
+    let freq: u64 = counter_frequency();
+    let target_ticks: u64 = (freq * us) / 1000000;
+    let start: u64 = counter_read();
+    while ((counter_read() - start) < target_ticks) {
     }
 }
 
 // timed_out(t0, timeout_us): real-time-bounded-poll counterpart of
 // delay_us, for the two loops below that poll a status bit rather than
-// waiting a fixed duration -- t0 is a read_cntpct() timestamp taken
+// waiting a fixed duration -- t0 is a counter_read() timestamp taken
 // before the poll started.
-fn timed_out(t0: i64, timeout_us: i64) -> bool {
-    let freq: i64 = read_cntfrq();
-    let target_ticks: i64 = (freq * timeout_us) / 1000000;
-    return (read_cntpct() - t0) >= target_ticks;
+fn timed_out(t0: u64, timeout_us: u64) -> bool {
+    let freq: u64 = counter_frequency();
+    let target_ticks: u64 = (freq * timeout_us) / 1000000;
+    return (counter_read() - t0) >= target_ticks;
 }
 
 // pcie_rescal (from the RPi5 bring-up research in HISTORY.md: BCM2712's
@@ -161,7 +161,7 @@ fn pcie_rescal_reset() -> bool !{unsafe} {
     // iteration this file's other, explicitly-timed loops calibrate to)
     // -- reset-controller calibration is normally fast, and a boot-time
     // one-shot poll can afford slack a hot loop couldn't.
-    let t0: i64 = read_cntpct();
+    let t0: u64 = counter_read();
     let mut done: bool = false;
     while (timed_out(t0, 5000) == false) {
         if ((pcie_rescal.status & 1) != 0) {
@@ -273,7 +273,7 @@ fn pcie2_mdio_write(regad: u32, wrdata: u32) -> bool !{unsafe} {
     // 1ms timeout: generous compared to the original 2000-iteration
     // poll, the same count this file's own other ~100-200us-documented
     // loops use.
-    let t0: i64 = read_cntpct();
+    let t0: u64 = counter_read();
     let mut done: bool = false;
     while (timed_out(t0, 1000) == false) {
         let v: u32 = pcie2.mdio_wr_data;

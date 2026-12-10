@@ -40,8 +40,8 @@ fn workload_profile_note_network_rx(len: usize) {}
 fn workload_profile_note_network_tx(len: usize) {}
 fn kernel_boot_log(message: *u8) { timeout_logs = timeout_logs + 1; }
 fn kernel_invariant_stop() { check(false, "driver stopped on an invariant"); }
-fn read_cntpct() -> i64 { fake_now = fake_now + 1; return fake_now; }
-fn read_cntfrq() -> i64 { return 1000000; }
+fn counter_read() -> u64 { fake_now = fake_now + 1; return fake_now as u64; }
+fn counter_frequency() -> u64 { return 1000000; }
 
 fn check(ok: bool, label: *u8) {
     if (ok == false) {
@@ -238,7 +238,7 @@ fn drain_pool_busy_release_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcq
     let used_before: VirtioRingIndex = rx_used(again);
     block_device_give(guard);
     done_at = -1;
-    wake_ticks = read_cntfrq() / 64;
+    wake_ticks = (counter_frequency() / 64) as i64;
     let waited_before: usize = waits;
     net_rx_wait();
     check(waits == waited_before + 1 && atomic_word_load(&virtio_rx_irq_flag) == 0,

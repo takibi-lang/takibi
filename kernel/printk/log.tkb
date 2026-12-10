@@ -721,7 +721,7 @@ fn kernel_log_note_tx_byte() {
     atomic_word_fetch_add(&kernel_log_tx_bytes, 1);
 }
 
-fn kernel_log_note_tx_spin(ticks: i64) {
+fn kernel_log_note_tx_spin(ticks: u64) {
     atomic_word_fetch_add(&kernel_log_tx_spun, 1);
     if (ticks > 0) {
         atomic_word_fetch_add(&kernel_log_tx_spin_ticks, ticks as usize);
@@ -1191,9 +1191,9 @@ private fn kernel_log_tx_pop(guard: borrow ConsoleGuard[&console_tx_lock])
 // queue that has filled.
 private fn uart_tx_spin_store(c: u8) !{unsafe} {
     let guard = console_lock();
-    let spin_from: i64 = read_cntpct();
+    let spin_from: u64 = counter_read();
     while (uart_tx_fifo_full()) { }
-    kernel_log_note_tx_spin(read_cntpct() - spin_from);
+    kernel_log_note_tx_spin(counter_read() - spin_from);
     uart_tx_store(c);
     kernel_log_wire_note(guard, c);
     console_unlock(guard);
@@ -1202,9 +1202,9 @@ private fn uart_tx_spin_store(c: u8) !{unsafe} {
 // The same under a hold the caller already has, for a whole line.
 private fn uart_tx_spin_store_locked(guard: borrow ConsoleGuard[&console_tx_lock],
                                      c: u8) !{unsafe} {
-    let spin_from: i64 = read_cntpct();
+    let spin_from: u64 = counter_read();
     while (uart_tx_fifo_full()) { }
-    kernel_log_note_tx_spin(read_cntpct() - spin_from);
+    kernel_log_note_tx_spin(counter_read() - spin_from);
     uart_tx_store(c);
     kernel_log_note_tx_byte();
     kernel_log_terminal_column_byte(guard, c);

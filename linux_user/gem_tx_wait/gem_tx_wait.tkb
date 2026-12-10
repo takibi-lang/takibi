@@ -7,12 +7,12 @@ let mut wake_ticks: i64;
 let mut waits: usize;
 let mut checked_slot: usize;
 
-fn read_cntpct() -> i64 {
+fn counter_read() -> u64 {
     fake_now = fake_now + 1;
-    return fake_now;
+    return fake_now as u64;
 }
 
-fn read_cntfrq() -> i64 { return 1000000; }
+fn counter_frequency() -> u64 { return 1000000; }
 
 fn gem_tx_slot_done(slot: {0..<2 as usize}) -> bool {
     checked_slot = slot;

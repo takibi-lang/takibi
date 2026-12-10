@@ -108,7 +108,7 @@ suffix is description; dispatch reads only the prefix.
 | `check_arch_system_instructions_controls.py` | Planted refusals and legal placements for check_arch_system_instructions.py |
 | `check_arch_neutral_uses.py` | No `.tkb` outside kernel/arch (and kernel/tests/<arch>_bare) `use`s a specific kernel/arch/<arch> path; neutral code names arch files through `kernel/arch/@` (#1561) |
 | `check_arch_neutral_uses_controls.py` | Planted refusals and legal placements for check_arch_neutral_uses.py |
-| `check_tick_width.py` | No `.tkb` outside kernel/arch narrows a counter read (`read_cntpct`, `read_cntfrq`, `counter_read`, `counter_read_ordered`, `counter_frequency`) straight to `usize`, `u32` or `i32`; a tick stays a u64, and only a bounded difference is narrowed (#1560) |
+| `check_tick_width.py` | No `.tkb` outside kernel/arch narrows a counter read (`read_cntpct`, `read_cntfrq`, `counter_read`, `counter_read_ordered`, `counter_frequency`) straight to `usize`, `u32` or `i32`, or through a function-local bound to a bare read (`let now: u64 = counter_read(); ... now as usize`, #1646); calls no AArch64 `read_cntpct`/`read_cntfrq` outside kernel/arch (#1646); a tick stays a u64, and only a bounded difference is narrowed (#1560) |
 | `check_tick_width_controls.py` | Planted refusals and legal reads for check_tick_width.py |
 | `check_direct_mmio_literals.py` | MMIO pointers derive from validated resource bases |
 | `check_direct_mmio_literals_controls.py` | Positive and negative controls for check_direct_mmio_literals.py |
@@ -199,7 +199,7 @@ suffix is description; dispatch reads only the prefix.
 | `check_function_qualifier_controls.py` | Eight source-check function matchers recognize every supported inline/noinline qualifier; the actual liveness gate rejects an undeclared qualified escape by name |
 | `check_liveness_proof_escapes.py` | every place that drops a pool's liveness proof is declared with a reason |
 | `check_llvm_tool_major.py` | every versioned LLVM name (`llvm-<tool>-N`, `/usr/lib/llvm-N`, `clang-N`, `ld.lld-N`, `llc-N`, `opt-N`, `llvm.N-static`) in tracked scripts/, lib/, bin/, test/, .github/, .devcontainer/ and the Makefile uses the major pinned by `llvm.N-static` in .devcontainer/devcontainer.json; another major is refused with file:line unless its short historical list names it (fixture provenance); planted stale, matching and historical controls (#1599) |
-| `check_wall_clock_bounds.py` | every kernel wait bounded by host wall-clock time (`read_cntfrq() * N`) is declared in `scripts/wall_clock_bounds.tsv` with a class; `pending` rows, whose QEMU verdict a starved host can flip, are removed one at a time |
+| `check_wall_clock_bounds.py` | every kernel wait bounded by host wall-clock time (`counter_frequency() * N`) is declared in `scripts/wall_clock_bounds.tsv` with a class; `pending` rows, whose QEMU verdict a starved host can flip, are removed one at a time |
 | `check_wall_clock_bounds_controls.py` | an undeclared bound, a stale row, a wrong count and an unknown class are each refused |
 | `check_control_replace_once.py` | every negative control patches source text through `control_patch.replace_once`, which refuses an anchor that does not occur exactly once (#845); capture-mutating controls are exempt with a reason |
 | `check_process_running_mints_controls.py` | mutation controls reject missing context/phase markers, additional mints, public constructors, and unmarked writers |

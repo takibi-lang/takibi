@@ -865,7 +865,7 @@ private fn page_alloc_contiguous_with(count: usize, owner: PageOwnerTag, debit: 
         -> PageRunAllocResult !{allocates, requires_mmu, unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
-    let started: i64 = read_cntpct();
+    let started: u64 = counter_read();
     let result: PageRunAllocResult = match place_borrow(guard, page_meta_store.metas) {
         Place::Empty => { PageRunAllocResult::OutOfMemory }
         Place::Full(metas) => {
@@ -882,7 +882,7 @@ private fn page_alloc_contiguous_with(count: usize, owner: PageOwnerTag, debit: 
             inner
         }
     };
-    let spent: usize = (read_cntpct() - started) as usize;
+    let spent: usize = (counter_read() - started) as usize;
     pool.run_calls = pool.run_calls + 1;
     pool.run_ticks = pool.run_ticks + spent;
     if (spent > pool.run_max_ticks) { pool.run_max_ticks = spent; }
@@ -1540,9 +1540,9 @@ fn page_allocator_apply_memory(memory: FdtMemoryMap)
     if (page_allocator_build_frames(pool, metas, extents, slots, tag_bytes) == false) {
         kernel_invariant_stop();
     }
-    let walk_started: i64 = read_cntpct();
+    let walk_started: u64 = counter_read();
     pool.available_pages = page_allocator_total_count_locked(pool, metas, extents);
-    pool.available_walk_ticks = (read_cntpct() - walk_started) as usize;
+    pool.available_walk_ticks = (counter_read() - walk_started) as usize;
     // The bootstrap places are retired: every bootstrap page is in an
     // extent's places now, or out with an owner that gives it back there
     // by address. The store's bootstrap array becomes an empty one.
@@ -2050,7 +2050,7 @@ private fn page_discontiguous_extent_probe_locked(pool: borrow &mut BootPagePool
 const PAGE_TIMING_PAIRS: usize = 1024;
 
 fn page_allocator_timing_probe() !{unsafe} {
-    let start: i64 = read_cntpct();
+    let start: u64 = counter_read();
     let mut done: usize = 0;
     for i: usize in 0..<PAGE_TIMING_PAIRS {
         match page_alloc(PageOwnerTag::UserPage) {
@@ -2061,7 +2061,7 @@ fn page_allocator_timing_probe() !{unsafe} {
             }
         }
     }
-    let elapsed: i64 = read_cntpct() - start;
+    let elapsed: u64 = counter_read() - start;
     kernel_boot_log("RECORDED page allocator timing: pairs=");
     uart_put_udec(done);
     kernel_boot_log(" ticks=");

@@ -213,7 +213,7 @@ fn schedule_contention_is_armed(cpu: usize) -> bool !{unsafe} {
 // Bounded by attempts and by a wall-clock budget, because the boot this
 // runs in has a 90-second deadline.
 const SCHEDULE_CONTENTION_ATTEMPTS: usize = 8;
-const SCHEDULE_CONTENTION_ATTEMPT_SECONDS: i64 = 5;
+const SCHEDULE_CONTENTION_ATTEMPT_SECONDS: u64 = 5;
 
 // Phase 1 attempts spent by the run being reported. Printed, never
 // asserted: how hard the machine made this is evidence about the machine.
@@ -394,15 +394,15 @@ fn schedule_contention_probe() -> bool !{unsafe} {
     // reported prints a stage line; `attempts=` in the counts line carries
     // the rest.
     // Deliberate retry budget: limit collision attempts for the whole phase.
-    let attempt_budget: i64 =
-        read_cntfrq() * SCHEDULE_CONTENTION_ATTEMPT_SECONDS;
-    let attempt_start: i64 = read_cntpct();
+    let attempt_budget: u64 =
+        counter_frequency() * SCHEDULE_CONTENTION_ATTEMPT_SECONDS;
+    let attempt_start: u64 = counter_read();
     let mut attempts: usize = 0;
     let mut unlocked_ran: bool = true;
     let mut raced: usize = 0;
     while (unlocked_ran && raced == 0 &&
            attempts < SCHEDULE_CONTENTION_ATTEMPTS &&
-           read_cntpct() - attempt_start < attempt_budget) {
+           counter_read() - attempt_start < attempt_budget) {
         attempts = attempts + 1;
         atomic_word_store(&schedule_probe_attempts, attempts);
         unlocked_ran = schedule_contention_run_phase(0, handle);

@@ -26,9 +26,9 @@ use "kernel/lib/execution_model.tkb";
 enum PeerTickPolicy: usize { Sgi = 4; Entry = 16; Arrival = 32; Complete = 64; Finish = 128; }
 struct PeerTickStamp[p: usize] { private value: usize; }
 struct PeerTickBudget[p: usize] { private ticks: usize; }
-struct WallTickStamp { private value: i64; }
-struct WallHoldBudget { private cycles: i64; }
-struct WallBackstopBudget { private cycles: i64; }
+struct WallTickStamp { private value: u64; }
+struct WallHoldBudget { private cycles: u64; }
+struct WallBackstopBudget { private cycles: u64; }
 linear struct PeerTickWindow[p: usize] {
     private peer: {0..<KERNEL_MAX_CORES as usize} @ p;
     private ticks_start: PeerTickStamp[p];
@@ -53,20 +53,20 @@ fn peer_tick_budget(peer: {0..<KERNEL_MAX_CORES as usize} @ p,
     return budget;
 }
 fn wall_tick_stamp() -> WallTickStamp !{unsafe} {
-    let mut stamp: WallTickStamp = { read_cntpct() }; return stamp;
+    let mut stamp: WallTickStamp = { counter_read() }; return stamp;
 }
 fn wall_stopped_hold_budget() -> WallHoldBudget !{unsafe} {
-    let mut budget: WallHoldBudget = { read_cntfrq() >> 4 }; return budget;
+    let mut budget: WallHoldBudget = { counter_frequency() >> 4 }; return budget;
 }
 private fn wall_emergency_budget() -> WallBackstopBudget !{unsafe} {
-    let mut budget: WallBackstopBudget = { read_cntfrq() * 10 }; return budget;
+    let mut budget: WallBackstopBudget = { counter_frequency() * 10 }; return budget;
 }
 fn wall_hold_open(start: WallTickStamp, budget: WallHoldBudget) -> bool !{unsafe} {
-    return read_cntpct() - start.value < budget.cycles;
+    return counter_read() - start.value < budget.cycles;
 }
 private fn wall_emergency_open(start: WallTickStamp) -> bool !{unsafe} {
     let mut budget: WallBackstopBudget = wall_emergency_budget();
-    return read_cntpct() - start.value < budget.cycles;
+    return counter_read() - start.value < budget.cycles;
 }
 fn peer_tick_window_start(peer: {0..<KERNEL_MAX_CORES as usize} @ p,
                           budget: PeerTickBudget[p]) -> PeerTickWindow[p] !{unsafe} {

@@ -178,7 +178,7 @@ def problems(tree: dict[str, str]) -> list[str]:
         result.append("DDB held notification can omit its terminating newline")
     if release not in probe:
         result.append("DDB hold restores IRQs before publishing its release decision")
-    if "while (reason == 0 && read_cntpct() - start < budget)" not in probe:
+    if "while (reason == 0 && counter_read() - start < budget)" not in probe:
         result.append("DDB console hold has no bounded recovery")
     if "process_run_unlock(guard);\n    // Console is innermost." not in evidence:
         result.append("DDB console hold retains the outer run guard")
@@ -268,7 +268,7 @@ def main() -> int:
                                      "    atomic_word_store(&console_ddb_phase, 2);\n    console_unlock(guard);",
                                      "    console_unlock(guard);\n    atomic_word_store(&console_ddb_phase, 2);"),
         "unbounded DDB holder": ("kernel/kernel/console_contention_evidence.tkb",
-                                "reason == 0 && read_cntpct() - start < budget",
+                                "reason == 0 && counter_read() - start < budget",
                                 "reason == 0"),
         "run guard kept across DDB hold": ("kernel/kernel/workload_evidence.tkb",
                                            "process_run_unlock(guard);\n    // Console is innermost.",

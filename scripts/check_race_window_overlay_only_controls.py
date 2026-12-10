@@ -16,7 +16,7 @@ CASES = CaseCount()
 CLEAN = "fn kernel_process_stack_idle_blocked() {\n    let core: usize = 0;\n}\n"
 # Assembled, so this file does not carry the marker it plants.
 MARKER = "race_window" + "_start"
-SPUN = ("fn f() {\n    let " + MARKER + ": i64 = read_cntpct();\n}\n")
+SPUN = ("fn f() {\n    let " + MARKER + ": u64 = counter_read();\n}\n")
 BUILT = SPUN
 
 

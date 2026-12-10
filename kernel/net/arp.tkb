@@ -74,9 +74,9 @@ fn arp_prepare_reply(frame: borrow [u8; 42..]) -> bool {
 fn kernel_arp_reply_once(ready_in: sink NetRxCanAcquire[net])
         -> KernelArpResult[net] !{may_block} {
     let mut ready = ready_in;
-    let start: i64 = read_cntpct();
-    let deadline_ticks: i64 = read_cntfrq() * 15;
-    while ((read_cntpct() - start) < deadline_ticks) {
+    let start: u64 = counter_read();
+    let deadline_ticks: u64 = counter_frequency() * 15;
+    while ((counter_read() - start) < deadline_ticks) {
         net_rx_wait();
         match net_rx_acquire(ready) {
             NetRxAcquire::None(next) => { ready = next; }

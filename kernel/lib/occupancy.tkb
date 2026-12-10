@@ -401,8 +401,8 @@ private fn world_stop_machine_begin_kind(spins: usize, debug: bool)
     // The bound is time on the generic counter, one second, not a spin count:
     // the holder is another vCPU or core whose progress a local loop count
     // does not measure.
-    let start: i64 = read_cntpct();
-    let budget: i64 = read_cntfrq();
+    let start: u64 = counter_read();
+    let budget: u64 = counter_frequency();
     let mut retry: bool = true;
     let mut acquired: bool = false;
     while (retry) {
@@ -411,7 +411,7 @@ private fn world_stop_machine_begin_kind(spins: usize, debug: bool)
             WorldStopClaimResult::Acquired => { acquired = true; }
             WorldStopClaimResult::StopHeld => {}
             WorldStopClaimResult::StartHeld => {
-                retry = read_cntpct() - start < budget;
+                retry = counter_read() - start < budget;
             }
         }
     }

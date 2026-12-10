@@ -31,9 +31,9 @@ def spin(label: str, peer_only: bool) -> str:
     return (
         f"    // race window {label} (scripts/build_qemu_race_window.py)\n"
         f"    if ({guard}) {{\n"
-        "        let race_window_start: i64 = read_cntpct();\n"
-        "        while (read_cntpct() - race_window_start <\n"
-        "               (read_cntfrq() >> 5)) {}\n"
+        "        let race_window_start: u64 = counter_read();\n"
+        "        while (counter_read() - race_window_start <\n"
+        "               (counter_frequency() >> 5)) {}\n"
         "    }\n"
     )
 
@@ -258,9 +258,9 @@ def probe_site(name):
 def probe_entry_delay(indent):
     return (
         f"{indent}let saved_probe_irq: usize = mutex_irq_save();\n"
-        f"{indent}let delayed_probe_entry: i64 = read_cntpct();\n"
-        f"{indent}while (read_cntpct() - delayed_probe_entry <\n"
-        f"{indent}       (read_cntfrq() >> 1) + (read_cntfrq() >> 2)) {{}}\n"
+        f"{indent}let delayed_probe_entry: u64 = counter_read();\n"
+        f"{indent}while (counter_read() - delayed_probe_entry <\n"
+        f"{indent}       (counter_frequency() >> 1) + (counter_frequency() >> 2)) {{}}\n"
         f"{indent}mutex_irq_restore(saved_probe_irq);\n")
 WINDOWS["651"] = {
     "spin": None,
@@ -274,8 +274,8 @@ WINDOWS["651"] = {
     "check": ('lib/peer_tick_window.tkb',
  '    return kernel_tick_count_of(window.peer) - window.ticks_start.value <\n'
  '               window.tick_budget.ticks && wall_emergency_open(window.wall_start);\n',
- '    return read_cntpct() - window.wall_start.value <\n'
- '               (read_cntfrq() >> 6) * (window.tick_budget.ticks as i64);\n'),
+ '    return counter_read() - window.wall_start.value <\n'
+ '               (counter_frequency() >> 6) * (window.tick_budget.ticks as u64);\n'),
 }
 WINDOWS["651-no-peer"] = {
     "spin": None,
@@ -363,9 +363,9 @@ WINDOWS["1517-admitted-drain"] = {
         (SIGNAL_DRAIN_FILE,
          "    signal_probe_leave(visit);\n",
          "    if (cpu == 1) {\n"
-         "        let signal_drain_fixture_start: i64 = read_cntpct();\n"
+         "        let signal_drain_fixture_start: u64 = counter_read();\n"
          "        while ((atomic_word_load(&signal_probe_gate) & SIGNAL_PROBE_GATE_STATE) != 3 &&\n"
-         "               read_cntpct() - signal_drain_fixture_start < read_cntfrq() * 15) {}\n"
+         "               counter_read() - signal_drain_fixture_start < counter_frequency() * 15) {}\n"
          "    }\n"
          "    signal_probe_leave(visit);\n"
          "    if (cpu == 1) {\n"
@@ -482,9 +482,9 @@ WINDOWS["1211"] = {
          "    process_run_unlock(guard);\n"
          "    // race window 1211 (scripts/build_qemu_race_window.py)\n"
          "    if ((c == 10 || c == 13) && terminal_echo_pending()) {\n"
-         "        let race_window_start: i64 = read_cntpct();\n"
-         "        while (read_cntpct() - race_window_start <\n"
-         "               (read_cntfrq() >> 4)) {}\n"
+         "        let race_window_start: u64 = counter_read();\n"
+         "        while (counter_read() - race_window_start <\n"
+         "               (counter_frequency() >> 4)) {}\n"
          "    }\n"),
     ],
     "check": ("printk/log.tkb",
@@ -578,18 +578,18 @@ fn race_1481_secondary_run(cpu: usize) !{unsafe} {
         TcpConnectionTryTakeResult::Busy => { atomic_word_store(&race_1481_state, 4); }
         TcpConnectionTryTakeResult::Ready(owner) => {
             atomic_word_store(&race_1481_state, 3);
-            let start: i64 = read_cntpct();
+            let start: u64 = counter_read();
             while (atomic_word_load(&race_1481_busy) == 0 &&
-                   read_cntpct() - start < read_cntfrq()) {}
-            let held: i64 = read_cntpct();
-            while (read_cntpct() - held < (read_cntfrq() >> 5)) {}
+                   counter_read() - start < counter_frequency()) {}
+            let held: u64 = counter_read();
+            while (counter_read() - held < (counter_frequency() >> 5)) {}
             atomic_word_store(&race_1481_released, 1);
             tcp_connection_put(owner);
             // A lost wake would leave the suite to its stall timeout; stop
             // within about two seconds instead, naming it.
-            let released: i64 = read_cntpct();
+            let released: u64 = counter_read();
             while (atomic_word_load(&race_1481_resumed) == 0 &&
-                   read_cntpct() - released < (read_cntfrq() << 1)) {}
+                   counter_read() - released < (counter_frequency() << 1)) {}
             if (atomic_word_load(&race_1481_resumed) == 0) {
                 kernel_boot_log("race-window 1481: no same-task wake after the release\\n");
                 kernel_invariant_stop();
@@ -604,9 +604,9 @@ fn race_1481_hold(slot: usize, generation: usize) !{unsafe} {
     atomic_word_store(&race_1481_slot, slot);
     atomic_word_store(&race_1481_generation, generation);
     atomic_word_store(&race_1481_state, 1);
-    let start: i64 = read_cntpct();
+    let start: u64 = counter_read();
     while (atomic_word_load(&race_1481_state) < 3 &&
-           read_cntpct() - start < read_cntfrq()) {}
+           counter_read() - start < counter_frequency()) {}
     if (atomic_word_load(&race_1481_state) != 3) {
         atomic_word_store(&race_1481_state, 0);
     }
@@ -730,9 +730,9 @@ fn race_1481_secondary_run(cpu: usize) !{unsafe} {
         TcpConnectionTryTakeResult::Busy => { atomic_word_store(&race_1481_state, 4); }
         TcpConnectionTryTakeResult::Ready(owner) => {
             atomic_word_store(&race_1481_state, 3);
-            let start: i64 = read_cntpct();
+            let start: u64 = counter_read();
             while (atomic_word_load(&race_1481_refused) == 0 &&
-                   read_cntpct() - start < read_cntfrq()) {}
+                   counter_read() - start < counter_frequency()) {}
             tcp_connection_put(owner);
         }
     }
@@ -743,9 +743,9 @@ fn race_1481_hold(slot: usize, generation: usize) !{unsafe} {
     atomic_word_store(&race_1481_slot, slot);
     atomic_word_store(&race_1481_generation, generation);
     atomic_word_store(&race_1481_state, 1);
-    let start: i64 = read_cntpct();
+    let start: u64 = counter_read();
     while (atomic_word_load(&race_1481_state) < 3 &&
-           read_cntpct() - start < read_cntfrq()) {}
+           counter_read() - start < counter_frequency()) {}
     if (atomic_word_load(&race_1481_state) != 3) {
         atomic_word_store(&race_1481_state, 0);
     }

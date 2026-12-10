@@ -44,7 +44,7 @@ let mut console_tx_lock: Mutex;
 // through a critical section can leave it held.
 linear struct ConsoleGuard[lock: addr] {
     private flags: usize;
-    private started: i64;
+    private started: u64;
     private measured: bool;
 }
 
@@ -54,9 +54,9 @@ linear struct ConsoleGuard[lock: addr] {
 fn console_lock() -> ConsoleGuard[&console_tx_lock]
         !{acquires_lock_50_console, lock_guard_50_console,
           irq_masking_guard} {
-    let before: i64 = read_cntpct();
+    let before: u64 = counter_read();
     let mut acquisition: MutexAcquisition = mutex_acquire_measured(&console_tx_lock);
-    let started: i64 = read_cntpct();
+    let started: u64 = counter_read();
     let mut guard: ConsoleGuard[&console_tx_lock] =
         { acquisition.flags, started, false };
     guard.measured = console_measure_note_acquire(
@@ -66,7 +66,7 @@ fn console_lock() -> ConsoleGuard[&console_tx_lock]
 
 fn console_unlock(guard: sink ConsoleGuard[&console_tx_lock]) {
     if (guard.measured) {
-        console_measure_note_release(guard, (read_cntpct() - guard.started) as usize);
+        console_measure_note_release(guard, (counter_read() - guard.started) as usize);
     }
     mutex_release(&console_tx_lock, guard.flags);
 }

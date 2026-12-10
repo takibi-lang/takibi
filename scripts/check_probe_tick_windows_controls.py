@@ -44,7 +44,7 @@ def main():
              ' &&\n                   kernel_log_peer_console_probe_done(cpu)')):
         anchor = f'peer_tick_window_open({binding})' + tail
         previous = replace_once(tree[path], anchor,
-                                'read_cntpct() - begin < read_cntfrq() >> 2' + tail)
+                                'counter_read() - begin < counter_frequency() >> 2' + tail)
         check({**tree, path: previous}, 1, f'{name}: wall-clock-only probe wait')
         cases.note()
     # GitHub issue #848: the shape that escaped, a fixed host-time window in
@@ -52,25 +52,25 @@ def main():
     log = 'kernel/printk/log.tkb'
     check({**tree, log: tree[log] + (
         'fn kernel_log_peer_console_probe() -> bool {\n'
-        '    while (read_cntpct() - start < window) {}\n    return false;\n}\n'
-        'fn kernel_log_other() { while (read_cntpct() < limit) {} }\n')}, 1,
+        '    while (counter_read() - start < window) {}\n    return false;\n}\n'
+        'fn kernel_log_other() { while (counter_read() < limit) {} }\n')}, 1,
         'kernel_log_peer_console_probe: wall-clock-only probe wait')
     cases.note()
     check({**tree, log: tree[log] +
-           'fn kernel_log_other() { while (read_cntpct() < limit) {} }\n'}, 0)
+           'fn kernel_log_other() { while (counter_read() < limit) {} }\n'}, 0)
     cases.note()
     path = 'kernel/kernel/new_contention_evidence.tkb'
-    body = 'fn fresh_wait() { while (read_cntpct() < deadline) {} }\n'
+    body = 'fn fresh_wait() { while (counter_read() < deadline) {} }\n'
     for source in (body, body.replace('fn ', 'private noinline fn '),
                    body.replace('fresh_wait', 'helper_wait').replace('deadline', 'limit')):
         check({**tree, path: source}, 1, 'wall-clock-only probe wait')
         cases.note()
-    check({**tree, path: '// while (read_cntpct() < deadline) {}\n'
-           'fn harmless() { let text: *u8 = "while (read_cntpct())"; }'}, 0)
+    check({**tree, path: '// while (counter_read() < deadline) {}\n'
+           'fn harmless() { let text: *u8 = "while (counter_read())"; }'}, 0)
     cases.note()
     held = 'kernel/kernel/signal_contention_evidence.tkb'
-    check({**tree, held: replace_once(tree[held], '    let start: i64 = read_cntpct();', '    while (read_cntpct() < another_deadline) {}\n'
-          '    let start: i64 = read_cntpct();')}, 1,
+    check({**tree, held: replace_once(tree[held], '    let start: u64 = counter_read();', '    while (counter_read() < another_deadline) {}\n'
+          '    let start: u64 = counter_read();')}, 1,
           'expected one reviewed deliberate wall-clock hold, found 2')
     cases.note()
     check({**tree, held: tree[held].replace('// Deliberate hold:', '// Hold:')},

@@ -9394,7 +9394,7 @@ private fn kernel_stack_guard_timing_report() !{unsafe} {
         return;
     }
     let mut disturbed: usize = 0;
-    let held_start: i64 = read_cntpct();
+    let held_start: u64 = counter_read();
     for round: usize in 0..<STACK_GUARD_TIMING_ROUNDS {
         if (kernel_stack_bottom(chosen) != 0) {
             disturbed = disturbed + kernel_stack_run_depth(chosen,
@@ -9404,8 +9404,8 @@ private fn kernel_stack_guard_timing_report() !{unsafe} {
                 KERNEL_PROCESS_STACK_SIZE, KERNEL_STACK_WITNESS_BYTES);
         }
     }
-    let held_ticks: i64 = read_cntpct() - held_start;
-    let plain_start: i64 = read_cntpct();
+    let held_ticks: u64 = counter_read() - held_start;
+    let plain_start: u64 = counter_read();
     for round: usize in 0..<STACK_GUARD_TIMING_ROUNDS {
         let bottom: usize = kernel_stack_bottom(chosen);
         if (bottom != 0) {
@@ -9419,7 +9419,7 @@ private fn kernel_stack_guard_timing_report() !{unsafe} {
             }
         }
     }
-    let plain_ticks: i64 = read_cntpct() - plain_start;
+    let plain_ticks: u64 = counter_read() - plain_start;
     kernel_boot_log("RECORDED stack guard timing: rounds=");
     uart_put_udec(STACK_GUARD_TIMING_ROUNDS);
     kernel_boot_log(" permission_ticks=");
@@ -9726,21 +9726,21 @@ const EL1_PREEMPT_SPIN_ROUNDS: usize = 100000;
 // Spin in the window until a switch has come and gone, or four seconds pass.
 // False when a register did not survive, or nothing happened in time.
 private fn el1_preempt_spin_until_switch(from: usize) -> bool !{unsafe} {
-    let start: i64 = read_cntpct();
-    let deadline: i64 = read_cntfrq() * 4;
+    let start: u64 = counter_read();
+    let deadline: u64 = counter_frequency() * 4;
     while (el1_preempt_switches_read() == from) {
         if (el1_preempt_spin(EL1_PREEMPT_SPIN_ROUNDS) != 1) { return false; }
-        if (read_cntpct() - start >= deadline) { return false; }
+        if (counter_read() - start >= deadline) { return false; }
     }
     return true;
 }
 
 private fn el1_preempt_spin_until_refused(from: usize) -> bool !{unsafe} {
-    let start: i64 = read_cntpct();
-    let deadline: i64 = read_cntfrq() * 4;
+    let start: u64 = counter_read();
+    let deadline: u64 = counter_frequency() * 4;
     while (el1_preempt_count_refusals_read() == from) {
         if (el1_preempt_spin(EL1_PREEMPT_SPIN_ROUNDS) != 1) { return false; }
-        if (read_cntpct() - start >= deadline) { return false; }
+        if (counter_read() - start >= deadline) { return false; }
     }
     return true;
 }

@@ -294,12 +294,12 @@ fn pool_contention_probe() -> bool !{unsafe} {
     // GitHub issue #745: the pool-operation cost, recorded rather than
     // judged -- CONTENTION_ROUNDS uncontended allocate/hold/take-back/free
     // cycles on core 0, before the secondary is armed.
-    let cost_start: i64 = read_cntpct();
+    let cost_start: u64 = counter_read();
     let mut cost_cycles: usize = 0;
     for round: usize in 0..<CONTENTION_ROUNDS {
         if (contention_cycle()) { cost_cycles = cost_cycles + 1; }
     }
-    let cost_ticks: i64 = read_cntpct() - cost_start;
+    let cost_ticks: u64 = counter_read() - cost_start;
     kernel_boot_log("RECORDED pool cycle timing: cycles=");
     uart_put_udec(cost_cycles);
     kernel_boot_log(" ticks=");

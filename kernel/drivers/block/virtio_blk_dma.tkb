@@ -253,9 +253,9 @@ fn virtio_blk_reset(guard: borrow BlockDeviceGuard[&block_device_lock])
     virtio_blk_regs.status = 0;
     // A zero readback is the virtio reset completion point: the device must
     // stop interacting with the queue before it reports that status.
-    let reset_start: i64 = read_cntpct();
-    let reset_ticks: i64 = read_cntfrq() * VIRTIO_BLK_COMPLETION_SECONDS;
-    while (read_cntpct() - reset_start < reset_ticks &&
+    let reset_start: u64 = counter_read();
+    let reset_ticks: u64 = counter_frequency() * VIRTIO_BLK_COMPLETION_SECONDS;
+    while (counter_read() - reset_start < reset_ticks &&
            virtio_blk_regs.status != 0) {
     }
     match virtio_used_reclaim_block_after_reset(guard) {

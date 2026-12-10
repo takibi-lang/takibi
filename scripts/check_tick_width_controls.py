@@ -5,7 +5,9 @@ Each case builds a temporary root holding one clean neutral file, plants one
 more file, and runs the check on that root: a counter read narrowed straight
 to a usize (or a 32-bit integer) outside kernel/arch must be refused, and a
 u64 read, a bounded difference, a comment, or the same text inside
-kernel/arch must pass.
+kernel/arch must pass. GitHub issue #1646: the AArch64 names outside
+kernel/arch and a narrowing through a local bound to a read are refused; a
+local holding a difference, or a name reused in another function, passes.
 """
 
 from __future__ import annotations
@@ -30,14 +32,40 @@ REFUSED = [
      "counter_read()  as  usize"),
     ("linux_user/planted/planted.tkb", "fn f() -> u32 { return counter_read_ordered() as u32; }\n",
      "counter_read_ordered() as u32"),
+    # GitHub issue #1646: the AArch64 names outside kernel/arch, even as u64.
+    ("kernel/net/planted.tkb", "fn f() -> u64 { return read_cntpct() as u64; }\n",
+     "read_cntpct() outside kernel/arch"),
+    ("kernel/lib/planted.tkb", "fn f() -> i64 { return read_cntfrq(); }\n",
+     "read_cntfrq() outside kernel/arch"),
+    # GitHub issue #1646: narrowing through a local, tcp_retx_pass_due's
+    # pre-#1560 shape, by `let` and by a later assignment.
+    ("kernel/net/planted.tkb",
+     "fn f(due: usize) -> bool {\n    let now: u64 = counter_read();\n"
+     "    return (now as usize) >= due;\n}\n",
+     "now as usize (a counter read, bound on line 2)"),
+    ("kernel/kernel/planted.tkb",
+     "fn f() -> u32 {\n    let mut t: u64 = 0;\n    t = counter_frequency();\n"
+     "    return t as u32;\n}\n",
+     "t as u32 (a counter read, bound on line 3)"),
 ]
 
 ACCEPTED = [
     ("kernel/kernel/planted.tkb", "fn f() -> u64 { return counter_read(); }\n"),
-    ("kernel/mm/planted.tkb", "fn f(s: i64) -> usize { return (read_cntpct() - s) as usize; }\n"),
+    ("kernel/mm/planted.tkb", "fn f(s: u64) -> usize { return (counter_read() - s) as usize; }\n"),
     ("kernel/net/planted.tkb", "fn f() -> i64 { return counter_read_ordered() as i64; }\n"),
     ("kernel/kernel/planted.tkb", "// read_cntpct() as usize\nfn f() {}\n"),
     ("kernel/arch/arm64/kernel/planted.tkb", "fn f() -> usize { return read_cntpct() as usize; }\n"),
+    # A local holding a bounded difference, a local narrowed in another
+    # function than the one that bound it, and a cast that keeps 64 bits.
+    ("kernel/mm/planted.tkb",
+     "fn f(s: u64) -> usize {\n    let spent: u64 = counter_read() - s;\n"
+     "    return spent as usize;\n}\n"),
+    ("kernel/mm/planted.tkb",
+     "fn f() -> u64 {\n    let now: u64 = counter_read();\n    return now;\n}\n"
+     "fn g(now: u64) -> usize {\n    return (now - 1) as usize;\n}\n"
+     "fn h(now: usize) -> usize {\n    return now as usize;\n}\n"),
+    ("kernel/net/planted.tkb",
+     "fn f() -> i64 {\n    let now: u64 = counter_read();\n    return now as i64;\n}\n"),
 ]
 
 

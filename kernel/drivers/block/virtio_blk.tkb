@@ -20,7 +20,7 @@ const VIRTIO_BLK_T_OUT: u32 = 1;
 // guest instructions. QEMU services the queue on a host thread whose progress
 // is independent of how quickly the vCPU executes this polling loop.
 //
-const VIRTIO_BLK_COMPLETION_SECONDS: i64 = 1;
+const VIRTIO_BLK_COMPLETION_SECONDS: u64 = 1;
 
 struct packed VirtioBlkDesc {
     addr: usize;
@@ -442,10 +442,10 @@ private fn virtio_blk_submit_owned(guard: borrow BlockDeviceGuard[&block_device_
         virtio_blk_submit_status(guard, body, data_flags, status_span);
     virtio_blk_submit_notify(guard, ready);
 
-    let completion_start: i64 = read_cntpct();
-    let completion_ticks: i64 =
-        read_cntfrq() * VIRTIO_BLK_COMPLETION_SECONDS;
-    while (read_cntpct() - completion_start < completion_ticks &&
+    let completion_start: u64 = counter_read();
+    let completion_ticks: u64 =
+        counter_frequency() * VIRTIO_BLK_COMPLETION_SECONDS;
+    while (counter_read() - completion_start < completion_ticks &&
            virtio_blk_used_pending(guard)) {
     }
     let mut written: u32 = 0;
@@ -482,7 +482,7 @@ private fn virtio_blk_submit_owned(guard: borrow BlockDeviceGuard[&block_device_
             return false;
         }
     }
-    let waited: usize = (read_cntpct() - completion_start) as usize;
+    let waited: usize = (counter_read() - completion_start) as usize;
     // Raise the maximum by compare-and-swap: a failed swap means another
     // writer stored a newer value, observed by the failed swap; try again
     // while ours is still larger.

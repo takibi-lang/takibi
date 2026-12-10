@@ -189,7 +189,7 @@ fn kernel_platform_root_device() -> KernelBlockDeviceResult {
         }
         KernelBlockDeviceResult::Ready(usb_device) => {
             disk_reset_write10_command_count();
-            let provision_start: i64 = read_cntpct();
+            let provision_start: u64 = counter_read();
             match usb_provision_rootfs(usb_device) {
                 UsbProvisionResult::Invalid => {
                     kernel_boot_log("usb ext2: provision failed, no root filesystem\n");
@@ -198,8 +198,8 @@ fn kernel_platform_root_device() -> KernelBlockDeviceResult {
                 UsbProvisionResult::Copied => { }
             }
             kernel_boot_log("usb ext2: provisioned blocks=6144\n");
-            let provision_ticks: i64 = read_cntpct() - provision_start;
-            let provision_frequency: i64 = read_cntfrq();
+            let provision_ticks: u64 = counter_read() - provision_start;
+            let provision_frequency: u64 = counter_frequency();
             if (provision_frequency > 0) {
                 kernel_boot_log("usb provision metrics: write10_commands=");
                 uart_put_udec(disk_write10_command_count());

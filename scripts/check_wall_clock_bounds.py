@@ -3,7 +3,7 @@
 starved host can turn into a functional failure only go down (2026-10-04).
 
 A QEMU lane's verdict is meant to be functional (ROADMAP, 2026-10-03), but a
-wait bounded by `read_cntfrq() * N` decides by elapsed host time. Under load
+wait bounded by `counter_frequency() * N` decides by elapsed host time. Under load
 that flipped verdicts: a 1 s virtio-blk completion bound timed out every
 sector of an ext2 write, and two-core probes reported `incomplete` (#678,
 #670). Removing those bounds is staged work, so this pins the inventory in
@@ -27,7 +27,12 @@ KERNEL = pathlib.Path("kernel")
 TABLE = pathlib.Path("scripts/wall_clock_bounds.tsv")
 CLASSES = {"pending", "protocol", "backstop"}
 FN_RE = function_header(suffix=r"\(")
-SITE_RE = re.compile(r"read_cntfrq\(\)\s*\*")
+FREQUENCY = r"\b(?:counter_frequency|read_cntfrq)\(\)"
+# The frequency times a count, either order; a cast of the read between the
+# two (`(read_cntfrq() as usize) * N`) hid the DDB peer-console
+# hold bound from this inventory until #1646.
+SITE_RE = re.compile(FREQUENCY + r"(?:\s+as\s+\w+\s*\))?\s*\*"
+                     r"|\*\s*\(?\s*" + FREQUENCY)
 
 
 def main(kernel: pathlib.Path = KERNEL, table: pathlib.Path = TABLE) -> int:

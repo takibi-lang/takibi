@@ -53,8 +53,8 @@ fn gem_probe_note_irq(status: u32) {
 fn gem_probe_peer(ready_in: sink NetRxCanAcquire[net])
         -> NetRxCanAcquire[net] !{may_block} {
     let mut ready = ready_in;
-    let started: i64 = read_cntpct();
-    while (read_cntpct() - started < read_cntfrq() * 10) {
+    let started: u64 = counter_read();
+    while (counter_read() - started < counter_frequency() * 10) {
         match net_rx_acquire(ready) {
             NetRxAcquire::None(next) => { ready = next; net_rx_wait(); }
             NetRxAcquire::Acquired(frame) => {

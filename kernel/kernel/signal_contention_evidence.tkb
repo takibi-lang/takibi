@@ -191,9 +191,9 @@ private fn signal_probe_hold_locked(round: usize) -> bool
         !{unsafe} {
     // Deliberate hold: the run lock masks IRQs and prevents peer completion.
     // This measures a short collision opportunity, not an arrival deadline.
-    let start: i64 = read_cntpct();
-    let window: i64 = read_cntfrq() >> 10;
-    while (read_cntpct() - start < window) {
+    let start: u64 = counter_read();
+    let window: u64 = counter_frequency() >> 10;
+    while (counter_read() - start < window) {
         if (peer_tally_peers_sum(&signal_probe_done) != 0 &&
             peer_tally_peers_least(&signal_probe_done) == round) {
             return true;

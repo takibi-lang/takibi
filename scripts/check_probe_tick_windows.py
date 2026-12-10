@@ -26,6 +26,9 @@ HOLDS = {
     'schedule_contention_probe': 'whole-phase collision retry budget',
 }
 DEFINITION = function_header(suffix=r"\s*\(")
+# GitHub issue #1646: the arch-neutral counter read, and the AArch64 name it
+# replaced outside kernel/arch.
+COUNTER_READ = r'\b(?:counter_read(?:_ordered)?|read_cntpct)\s*\('
 
 
 def sources():
@@ -82,7 +85,7 @@ def main(tree=None):
                 continue
             for condition in conditions(body):
                 waits += 1
-                if (re.search(r'\bread_cntpct\s*\(', condition) or
+                if (re.search(COUNTER_READ, condition) or
                         (name == 'world_stop_probe' and
                          re.search(r'\bwall_hold_open\s*\(', condition))):
                     if name not in HOLDS:

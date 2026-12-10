@@ -9,11 +9,11 @@
 // by a timer period plus interrupt/scheduling delay. False feeds #707's
 // halt path; it never grants CPU access to an unconfirmed DMA buffer.
 fn gem_tx_wait(slot: {0..<2 as usize}) -> bool !{may_block} {
-    let started: i64 = read_cntpct();
-    let deadline_ticks: i64 = read_cntfrq() * 14 / 1000;
+    let started: u64 = counter_read();
+    let deadline_ticks: u64 = counter_frequency() * 14 / 1000;
     while (true) {
         if (gem_tx_slot_done(slot)) { return true; }
-        if (read_cntpct() - started >= deadline_ticks) { return false; }
+        if (counter_read() - started >= deadline_ticks) { return false; }
         workload_profile_interrupt_wait();
     }
 }
