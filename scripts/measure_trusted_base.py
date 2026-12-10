@@ -19,6 +19,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+import trust_class
 from pass_line import report_pass
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -304,91 +305,148 @@ def count_pattern(paths: list[Path], pattern: str) -> int:
     return sum(len(regex.findall(path.read_text())) for path in paths)
 
 
+RAW_POINTER_TYPE_PATTERN = r"(?::|->)\s*\*(?!io\b)\w"
+EXTERN_PATTERN = r"\bextern\s+(?:fn|symbol)\b"
+DMA_PATTERN = (r"\b(?:dma_prepare_tx|dma_prepare_rx|dma_finish_rx|dma_publish"
+               r"|dma_consume)\s*\(")
+UNSAFE_CATEGORIES = (
+    ATOMIC_CATEGORY, "MMIO pointer construction/access",
+    "raw memory pointer/cast", "unchecked indexing/slice operation",
+    "unclassified",
+)
+CLASSES = (trust_class.PRODUCTION, trust_class.KERNEL_TEST, trust_class.EL0_TEST)
+IMAGE_OBJECTS = ("main.o.facts", "main.debug.o.facts")
+
+
+def build_depfiles(build: Path = KERNEL_DIR / "build") -> tuple[list[Path], list[Path]]:
+    """(kernel image depfiles, every other kernel object's depfile)."""
+    for required in ("rpi5/main.o.facts", "qemu/main.o.facts",
+                     "rpi5/user_payload_tkb.o.facts"):
+        if not (build / required / "deps.d").exists():
+            sys.exit(f"error: {build / required}/deps.d does not exist -- "
+                     "run `make kernelbuild` first")
+    images, others = [], []
+    for platform in ("rpi5", "qemu"):
+        for depfile in sorted((build / platform).glob("*.o.facts/deps.d")):
+            kind = images if depfile.parent.name in IMAGE_OBJECTS else others
+            kind.append(depfile)
+    return images, others
+
+
+def class_sources(images: list[Path], others: list[Path],
+                  table: "trust_class.Table") -> tuple[dict[str, list[str]], list[str]]:
+    """Each class's compiled sources, and what the classification refuses."""
+    image_sources = set().union(*(read_depfile_sources(d) for d in images))
+    every = image_sources.union(*(read_depfile_sources(d) for d in others))
+    by_class: dict[str, list[str]] = {name: [] for name in CLASSES}
+    for name in sorted(every):
+        by_class[trust_class.classify(name, table, image_sources)].append(name)
+    problems = [
+        f"{name}: linked into a kernel image and named like test machinery, "
+        "with no test or production row in scripts/trust_class.tsv"
+        for name in trust_class.unnamed_test_files(table, image_sources)]
+    problems += [
+        f"{name}: a test row, but no kernel image compiles it; delete the row "
+        "(a file outside every image is el0-test from the depfiles)"
+        for name in sorted(table.test) if name not in image_sources]
+    return by_class, problems
+
+
+def measure(paths: list[Path]) -> dict:
+    blocks: dict[str, int] = defaultdict(int)
+    lines: dict[str, int] = defaultdict(int)
+    for path in paths:
+        for _, body in unsafe_blocks(path):
+            category = classify_unsafe(body)
+            blocks[category] += 1
+            lines[category] += body.count("\n") + 1
+    return {
+        "files": len(paths), "lines": count_lines(paths),
+        "blocks": blocks, "block_lines": lines,
+        "casts": classify_raw_pointer_casts(paths),
+        "raw_types": count_pattern(paths, RAW_POINTER_TYPE_PATTERN),
+        "externs": count_pattern(paths, EXTERN_PATTERN),
+        "dma": count_pattern(paths, DMA_PATTERN),
+    }
+
+
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "--check-raw-deref":
         sys.exit(check_raw_deref_main(sys.argv[2:]))
     parser = argparse.ArgumentParser()
     parser.add_argument("--verbose", action="store_true",
-                        help="list exact sources and unsafe-site classifications")
+                        help="list each class's sources and unsafe-site classifications")
     args = parser.parse_args()
 
-    targets = {
-        "RPi5 kernel": read_depfile_sources(KERNEL_DIR / "build/rpi5/main.o.facts/deps.d"),
-        "QEMU kernel": read_depfile_sources(KERNEL_DIR / "build/qemu/main.o.facts/deps.d"),
-        "EL0 test payload": read_depfile_sources(
-            KERNEL_DIR / "build/rpi5/user_payload_tkb.o.facts/deps.d"
-        ),
-    }
-    source_names = sorted(set().union(*map(set, targets.values())))
-    source_paths = [REPO_ROOT / name for name in source_names]
-    outside = sorted(set(KERNEL_DIR.rglob("*.tkb")) - set(source_paths))
+    images, others = build_depfiles()
+    table, problems = trust_class.read_table()
+    by_class, more = class_sources(images, others, table)
+    problems += more
+    for problem in problems:
+        print(f"ERROR trust-class: {problem}")
+    if problems:
+        sys.exit(f"FAIL trust-class: {len(problems)} problem(s) classifying "
+                 "the build's sources")
+    paths = {c: [REPO_ROOT / n for n in by_class[c]] for c in CLASSES}
+    all_paths = [p for c in CLASSES for p in paths[c]]
+    outside = sorted(set(KERNEL_DIR.rglob("*.tkb")) - set(all_paths)
+                     - set((KERNEL_DIR / "build").rglob("*.tkb")))
+    stats = {c: measure(paths[c]) for c in CLASSES}
+    stats["total"] = measure(all_paths)
+    columns = CLASSES + ("total",)
 
-    sites: dict[str, list[tuple[Path, int]]] = defaultdict(list)
-    # How much code is inside them, not only how many there are. A block count
-    # alone cannot tell "one block wrapping forty lines" from "eight blocks
-    # wrapping one register access each", and those are opposite directions:
-    # splitting one platform routine into named single-access primitives
-    # RAISES the block count while lowering the amount of code the compiler
-    # cannot check. Measured on 2026-09-09, when exactly that change added
-    # eight blocks and no unchecked lines.
-    body_lines: dict[str, int] = defaultdict(int)
-    for path in source_paths:
-        for line, body in unsafe_blocks(path):
-            category = classify_unsafe(body)
-            sites[category].append((path, line))
-            body_lines[category] += body.count("\n") + 1
-    atomic_files = {
-        path.relative_to(KERNEL_DIR).as_posix()
-        for path, _ in sites[ATOMIC_CATEGORY]
-    }
-    raw_casts = classify_raw_pointer_casts(source_paths)
-    assembly = classify_assembly()
+    def row(label: str, value) -> None:
+        print(f"  {label:40}" + "".join(f"{value(stats[c]):>13}" for c in columns))
 
     print("Takibi trusted-boundary inventory")
     print("=================================")
-    print("Checked kernel source coverage")
-    print(f"  source union      : {len(source_paths)} files, {count_lines(source_paths)} lines")
-    for target, names in targets.items():
-        print(f"  {target:19}: {len(names)} files")
-    print(f"  outside that union  : {len(outside)} kernel .tkb files")
-
+    print("Trust classes (scripts/trust_class.py, GitHub issue #1621): production")
+    print("and kernel-test are linked into a kernel image, so both are inside the")
+    print("trusted base; el0-test is compiled only into EL0 test programs and")
+    print("fixture kernels.")
+    print(f"  {'':40}" + "".join(f"{c:>13}" for c in columns))
+    row("source files", lambda s: s["files"])
+    row("source lines", lambda s: s["lines"])
     print("Explicit unsafe blocks (primary syntactic rationale)")
-    categories = (
-        ATOMIC_CATEGORY, "MMIO pointer construction/access",
-        "raw memory pointer/cast", "unchecked indexing/slice operation",
-        "unclassified",
-    )
-    for category in categories:
-        print(f"  {category:36}: {len(sites[category]):4} blocks, "
-              f"{body_lines[category]:5} lines")
-    print(f"  atomic ordering files (mint-listed, #989): {len(atomic_files)}")
-    print(f"  {'total':36}: "
-          f"{sum(len(sites[c]) for c in categories):4} blocks, "
-          f"{sum(body_lines[c] for c in categories):5} lines")
-
+    for category in UNSAFE_CATEGORIES:
+        row(category, lambda s, c=category: s["blocks"][c])
+    row("total blocks", lambda s: sum(s["blocks"].values()))
+    row("total lines inside blocks", lambda s: sum(s["block_lines"].values()))
     print("Other explicit source boundaries")
-    print(f"  raw pointer casts                  : {raw_casts['total']}")
-    print(f"    memory / MMIO / string           : {raw_casts['memory']} / {raw_casts['device']} / {raw_casts['string']}")
-    print(f"  extern function/symbol declarations: {count_pattern(source_paths, r'\bextern\s+(?:fn|symbol)\b')}")
-    dma_pattern = r"\b(?:dma_prepare_tx|dma_prepare_rx|dma_finish_rx|dma_publish|dma_consume)\s*\("
-    print(f"  DMA/cache builtin operations       : {count_pattern(source_paths, dma_pattern)}")
+    row("raw pointer casts", lambda s: s["casts"]["total"])
+    row("  memory / MMIO / string",
+        lambda s: "{memory}/{device}/{string}".format(**s["casts"]))
+    row("plain raw pointer types (: *T, -> *T)", lambda s: s["raw_types"])
+    row("extern function/symbol declarations", lambda s: s["externs"])
+    row("DMA/cache builtin operations", lambda s: s["dma"])
+    atomic_files = {path for path in all_paths for _, body in unsafe_blocks(path)
+                    if classify_unsafe(body) == ATOMIC_CATEGORY}
+    print(f"  atomic ordering files (mint-listed, #989): {len(atomic_files)}")
+    print("Checked kernel source coverage (depfiles)")
+    for depfile in images + others:
+        print(f"  {depfile.parent.relative_to(KERNEL_DIR / 'build').as_posix():44}: "
+              f"{len(read_depfile_sources(depfile))} files")
+    print(f"  outside every build: {len(outside)} kernel .tkb files")
 
+    assembly = classify_assembly()
     print("Assembly boundary")
     for category in ("production handwritten", "generated", "fixture"):
-        paths = assembly[category]
-        print(f"  {category:24}: {len(paths)} files, {count_lines(paths)} lines")
+        found = assembly[category]
+        print(f"  {category:24}: {len(found)} files, {count_lines(found)} lines")
 
     if args.verbose:
-        print("\nExact source union")
-        for name in source_names:
-            print(f"  {name}")
-        print("\nKernel .tkb files outside that union")
+        for c in CLASSES:
+            print(f"\n{c} sources")
+            for name in by_class[c]:
+                print(f"  {name}")
+        print("\nKernel .tkb files outside every build")
         for path in outside:
             print(f"  {path.relative_to(REPO_ROOT)}")
         print("\nUnsafe-site classifications")
-        for category in sorted(sites):
-            for path, line in sites[category]:
-                print(f"  {category}: {path.relative_to(REPO_ROOT)}:{line}")
+        for path in all_paths:
+            for line, body in unsafe_blocks(path):
+                print(f"  {classify_unsafe(body)}: "
+                      f"{path.relative_to(REPO_ROOT)}:{line}")
 
 
 if __name__ == "__main__":

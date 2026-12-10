@@ -15,6 +15,41 @@ counts. Re-measure rather than trust these numbers once the tree has moved.
   depfiles, the same set `scripts/measure_trusted_base.py` reads: 113 files,
   65,259 lines. The 15 kernel `.tkb` files outside that union are not counted.
 
+## Trust classes (2026-12-10, GitHub issue #1621)
+
+`make trustedbasecheck` now reports every count in three trust classes
+(`scripts/trust_class.py` states the rules):
+
+- **production**: compiled into a kernel image (`main.o`/`main.debug.o`
+  depfiles) and not listed as test. The default, so a missing row
+  overstates production rather than hiding it.
+- **kernel-test**: linked into the kernel image but test machinery, each
+  file a `test` row of `scripts/trust_class.tsv` with its reason. Every
+  production `use` of such a file is a `hook` row, so classing a production
+  module as test needs a reviewed hook per importer. Still inside the
+  trusted base: it runs at EL1 in every image.
+- **el0-test**: compiled only into objects that are not a kernel image (the
+  EL0 test payload, the EL0 probes, the `kernel/tests` fixture kernels).
+  Derived from the depfiles, so a file any kernel image compiles is never
+  el0-test. The EL0 programs run under the kernel's isolation and are not
+  part of its trusted base; they ship inside the image only as files of the
+  embedded ext2 fixture.
+
+`exception_evidence.tkb` (DDB and the crash reporter) is a `production` row.
+Measured on the issue's branch, over every built depfile (the former
+report read only the two images and `user_payload_tkb.o`, so the EL0
+probes are now counted too):
+
+| Measure | production | kernel-test | el0-test | total |
+| --- | ---: | ---: | ---: | ---: |
+| source files | 160 | 26 | 31 | 217 |
+| `unsafe { ... }` blocks | 52 | 0 | 131 | 183 |
+| raw pointer casts | 210 | 65 | 502 | 777 |
+| plain raw pointer types (`: *T`, `-> *T`) | 189 | 41 | 89 | 319 |
+| extern declarations | 102 | 4 | 28 | 134 |
+
+The sections below are the 2026-09-29 snapshot.
+
 ## Headline
 
 | Measure | Production | Boot-time probes | Total |

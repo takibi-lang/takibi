@@ -2506,6 +2506,8 @@ _kernel-debug-layout-check: _kernelbuild _kernelbuild-qemu-debug
 ## trustedbasecheck: repeatable inventory of the maintained kernel's checked
 ## source coverage and explicit trusted boundaries. Reads build-produced
 ## depfiles, so it depends on kernelbuild rather than guessing from the tree.
+## Counts are split by trust class (production, kernel-test, el0-test;
+## scripts/trust_class.py, #1621).
 .PHONY: trustedbasecheck
 trustedbasecheck: kernelbuild
 	python3 scripts/measure_trusted_base.py
