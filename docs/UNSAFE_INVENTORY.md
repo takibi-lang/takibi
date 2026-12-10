@@ -25,8 +25,14 @@ counts. Re-measure rather than trust these numbers once the tree has moved.
   overstates production rather than hiding it.
 - **kernel-test**: linked into the kernel image but test machinery, each
   file a `test` row of `scripts/trust_class.tsv` with its reason. Every
-  production `use` of such a file is a `hook` row, so classing a production
-  module as test needs a reviewed hook per importer. Still inside the
+  production `use` of, or call into, such a file is a `hook` row, so
+  classing a production module as test needs a reviewed hook per caller.
+  Calls count because Takibi resolves names across the compiled closure: a
+  file can call a test file it never `use`s, so `make trustedbasecheck`
+  checks the kernel images' call graphs (`--facts callgraph.tsv`), and the
+  fast gate checks only the `use` edges. `test_driver.tkb` and
+  `workload_evidence.tkb` are `production` rows: production exec, reap,
+  UART RX and driver paths call into them. Still inside the
   trusted base: it runs at EL1 in every image.
 - **el0-test**: compiled only into objects that are not a kernel image (the
   EL0 test payload, the EL0 probes, the `kernel/tests` fixture kernels).
@@ -42,7 +48,7 @@ probes are now counted too):
 
 | Measure | production | kernel-test | el0-test | total |
 | --- | ---: | ---: | ---: | ---: |
-| source files | 160 | 26 | 31 | 217 |
+| source files | 162 | 24 | 31 | 217 |
 | `unsafe { ... }` blocks | 52 | 0 | 131 | 183 |
 | raw pointer casts | 210 | 65 | 502 | 777 |
 | plain raw pointer types (`: *T`, `-> *T`) | 189 | 41 | 89 | 319 |

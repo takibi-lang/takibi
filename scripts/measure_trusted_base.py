@@ -334,7 +334,8 @@ def build_depfiles(build: Path = KERNEL_DIR / "build") -> tuple[list[Path], list
 
 
 def class_sources(images: list[Path], others: list[Path],
-                  table: "trust_class.Table") -> tuple[dict[str, list[str]], list[str]]:
+                  table: "trust_class.Table",
+                  exists=lambda name: (REPO_ROOT / name).exists()) -> tuple[dict[str, list[str]], list[str]]:
     """Each class's compiled sources, and what the classification refuses."""
     image_sources = set().union(*(read_depfile_sources(d) for d in images))
     every = image_sources.union(*(read_depfile_sources(d) for d in others))
@@ -345,6 +346,13 @@ def class_sources(images: list[Path], others: list[Path],
         f"{name}: linked into a kernel image and named like test machinery, "
         "with no test or production row in scripts/trust_class.tsv"
         for name in trust_class.unnamed_test_files(table, image_sources)]
+    edges = trust_class.use_edges()
+    for depfile in images:
+        callgraph = depfile.parent / "callgraph.tsv"
+        if callgraph.exists():
+            edges |= trust_class.call_edges(callgraph)
+    problems += trust_class.table_problems(
+        table, {e for e in edges if e[0] in image_sources}, exists)
     problems += [
         f"{name}: a test row, but no kernel image compiles it; delete the row "
         "(a file outside every image is el0-test from the depfiles)"

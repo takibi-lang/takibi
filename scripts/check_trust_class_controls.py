@@ -45,12 +45,12 @@ HOOK = f"hook\t{PROD}\t{TEST}\tcounts\n"
 
 if problems(BASE + HOOK, {(PROD, TEST)}):
     raise SystemExit("a hooked edge was refused")
-expect(problems(BASE, {(PROD, TEST)}), f"{PROD} uses test file {TEST}",
+expect(problems(BASE, {(PROD, TEST)}), f"{PROD} reaches test file {TEST}",
        "an undeclared production use of a test file")
 # Classing a production module as test needs a hook per importer.
 expect(problems(BASE + f"test\t{HELPER}\tmislabelled\n", {(PROD, HELPER)}),
-       f"{PROD} uses test file {HELPER}", "a production helper listed as test")
-expect(problems(BASE + HOOK, set()), "no such `use`", "a stale hook")
+       f"{PROD} reaches test file {HELPER}", "a production helper listed as test")
+expect(problems(BASE + HOOK, set()), "no `use` or call", "a stale hook")
 expect(problems(HOOK, {(PROD, TEST)}), "the target has no test row",
        "a hook to a file without a test row")
 expect(problems(BASE + f"test\t{PROD}\tx\n" + HOOK, {(PROD, TEST)}),
@@ -87,7 +87,7 @@ with tempfile.TemporaryDirectory() as temporary:
     el0 = depfile("payload.o.facts", ["kernel/arch/arm64/kernel/user_payload.tkb", PROD])
     rows = BASE + "test\tkernel/kernel/gone_probe.tkb\tx\n"
     CASES.note()
-    by_class, found = inventory.class_sources([image], [el0], table(rows))
+    by_class, found = inventory.class_sources([image], [el0], table(rows), lambda name: True)
     if (by_class["production"] != sorted([PROD, "kernel/init/test_driver.tkb"])
             or by_class["kernel-test"] != [TEST]
             or by_class["el0-test"] != ["kernel/arch/arm64/kernel/user_payload.tkb"]):
@@ -98,9 +98,24 @@ with tempfile.TemporaryDirectory() as temporary:
            "a test row outside every image")
     CASES.note()
     rows = BASE + "production\tkernel/init/test_driver.tkb\tx\n"
-    _, found = inventory.class_sources([image], [el0], table(rows))
+    _, found = inventory.class_sources([image], [el0], table(rows), lambda name: True)
     if found:
         raise SystemExit(f"a production row did not satisfy the name rule: {found}")
+
+# A call with no `use` (#1621: syscall.tkb into test_driver.tkb) is an edge.
+with tempfile.TemporaryDirectory() as temporary:
+    CASES.note()
+    graph = Path(temporary) / "callgraph.tsv"
+    graph.write_text(
+        "# takibi call graph\n"
+        "file\tline\tend_line\tname\tcallers\n"
+        f"{TEST}\t1\t2\tprobe\tsyscall_entry@{PROD}:9,probe_self@{TEST}:4\n"
+        f"{PROD}\t1\t2\tsyscall_entry\t-\n")
+    edges = trust_class.call_edges(graph)
+    if edges != {(PROD, TEST)}:
+        raise SystemExit(f"call_edges read {edges}")
+    expect(problems(BASE, edges), f"{PROD} reaches test file {TEST}",
+           "a call into a test file without a use")
 
 report_pass("trust-class-controls",
             f"{CASES.ran} trust-class scenario(s) refused or accepted as expected",

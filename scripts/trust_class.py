@@ -18,15 +18,17 @@ surface apart from test machinery:
   names is never el0-test.
 
 The control that keeps a production file from being classed kernel-test
-quietly: every `use` of a test file from a file that is neither a test file
+quietly: every `use` of, or call into, a test file from a file that is neither a test file
 nor under kernel/tests/ must be a `hook` row of the same table, naming the
 importer, the test file and why production code reaches it. Listing a real
 production module as test therefore needs a hook row for each of its
-importers, which is visible in review; a hook row whose `use` is gone is
+importers, which is visible in review; a hook row whose edge is gone is
 refused, so the list cannot go stale.
 
-`python3 scripts/trust_class.py` checks the table against the sources
-(lexical, no build needed). measure_trusted_base.py imports the readers and
+`python3 scripts/trust_class.py` checks the table against the `use` edges
+(lexical, no build needed); measure_trusted_base.py repeats the check over
+the kernel images' call graphs, which also see calls without a `use`, and
+only there refuses a stale hook. measure_trusted_base.py imports the readers and
 `classify` for its report, and checks there that every kernel-image file
 whose name says probe/evidence/fixture/test has a row (`production` rows
 record the exceptions such as exception_evidence.tkb, which is DDB and the
@@ -93,7 +95,36 @@ def use_edges(root: Path = REPO_ROOT) -> set[tuple[str, str]]:
     return edges
 
 
-def table_problems(table: Table, edges: set[tuple[str, str]], exists) -> list[str]:
+def call_edges(callgraph: Path) -> set[tuple[str, str]]:
+    """(caller file, callee file) from a build's --facts callgraph.tsv.
+
+    Takibi resolves names across the whole compiled closure, so a file can
+    call into a test file it never `use`s (#1621: syscall.tkb calls
+    test_driver.tkb and secondary.tkb calls every contention probe that
+    way). The call graph is the authoritative edge set; `use` edges are the
+    lexical pre-check the fast gate can run without a build.
+    """
+    lines = callgraph.read_text(encoding="utf-8").splitlines()
+    rows = [line.split("\t") for line in lines if not line.startswith("#")]
+    if not rows or rows[0][:4] != ["file", "line", "end_line", "name"]:
+        sys.exit(f"error: {callgraph} is not a takibi call graph")
+    header = rows[0]
+    file_at, callers_at = header.index("file"), header.index("callers")
+    edges = set()
+    for row in rows[1:]:
+        if row[callers_at] == "-":
+            continue
+        for caller in row[callers_at].split(","):
+            caller_file = caller.split("@", 1)[1].rsplit(":", 1)[0]
+            if caller_file != row[file_at]:
+                edges.add((caller_file, row[file_at]))
+    return edges
+
+
+def table_problems(table: Table, edges: set[tuple[str, str]], exists,
+                   complete: bool = True) -> list[str]:
+    """`complete` says `edges` holds every reference (use and call edges of
+    a build); only then is a hook with no edge stale."""
     problems = []
     for name in sorted({**table.test, **table.production}):
         if not name.startswith("kernel/") or not name.endswith(".tkb"):
@@ -107,17 +138,18 @@ def table_problems(table: Table, edges: set[tuple[str, str]], exists) -> list[st
                 and not importer.startswith(TEST_TREE)
                 and (importer, target) not in table.hooks):
             problems.append(
-                f"{importer} uses test file {target}: a production file that "
-                "reaches test machinery is declared by a hook row with its "
-                "reason, or the importer is test too")
+                f"{importer} reaches test file {target}: a production file "
+                "that reaches test machinery (by `use` or by a call) is "
+                "declared by a hook row with its reason, or it is test too")
     for (importer, target) in sorted(table.hooks):
         if target not in table.test:
             problems.append(f"hook {importer} -> {target}: the target has no test row")
         elif importer in table.test:
             problems.append(f"hook {importer} -> {target}: the importer is test; "
                             "delete the hook")
-        elif (importer, target) not in edges:
-            problems.append(f"hook {importer} -> {target}: no such `use`; delete the hook")
+        elif complete and (importer, target) not in edges:
+            problems.append(f"hook {importer} -> {target}: no `use` or call "
+                            "in the build; delete the hook")
     return problems
 
 
@@ -140,7 +172,8 @@ def main() -> int:
     from pass_line import report_pass
     table, problems = read_table()
     edges = use_edges()
-    problems += table_problems(table, edges, lambda n: (REPO_ROOT / n).exists())
+    problems += table_problems(table, edges, lambda n: (REPO_ROOT / n).exists(),
+                               complete=False)
     for problem in problems:
         print(f"ERROR trust-class: {problem}")
     if problems:
