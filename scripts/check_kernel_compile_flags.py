@@ -49,6 +49,9 @@ OPT_OUT_EXEMPT = {
     "scripts/buildcheck_process_current_phase.py": "overlay cases add functions nothing calls",
     "scripts/buildcheck_user_write_result.py": "overlay cases add functions nothing calls",
     "scripts/buildcheck_exception_cpu_access.py": "overlay cases add functions nothing calls; production compiles keep strict defaults",
+    "$(KERNEL_PRODUCTION_ENTRIES)": "the production-root images (#1630) leave the "
+                                    "functions only the test root calls uncalled; the "
+                                    "test images compile the same files with the unused check",
 }
 EXEMPT_DEFINES = {
     # EL0 user payloads: separate programs linked into the image as data,

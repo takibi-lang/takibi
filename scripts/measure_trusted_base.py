@@ -315,7 +315,7 @@ UNSAFE_CATEGORIES = (
     "unclassified",
 )
 CLASSES = (trust_class.PRODUCTION, trust_class.KERNEL_TEST, trust_class.EL0_TEST)
-IMAGE_OBJECTS = ("main.o.facts", "main.debug.o.facts")
+IMAGE_OBJECTS = ("main.o.facts", "main.debug.o.facts", "main-production.o.facts")
 
 
 def build_depfiles(build: Path = KERNEL_DIR / "build") -> tuple[list[Path], list[Path]]:

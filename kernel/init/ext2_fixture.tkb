@@ -1713,3 +1713,14 @@ fn kernel_ext2_mount_and_run(device: KernelBlockDevice,
         }
     }
 }
+
+// The root device each platform's boot.tkb finds, mounted and fixture-run
+// (GitHub issue #1630: it was a copy in each platform's init.tkb).
+fn kernel_test_platform_storage(phase: borrow TestDriverPhase[driver]) {
+    match kernel_platform_root_device() {
+        KernelBlockDeviceResult::Invalid => {}
+        KernelBlockDeviceResult::Ready(device) => {
+            kernel_ext2_mount_and_run(device, phase);
+        }
+    }
+}

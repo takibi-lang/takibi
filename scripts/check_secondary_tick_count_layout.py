@@ -67,7 +67,7 @@ ONLINE_CALLERS = {
     "kernel_secondary_boot_state_clear": "kernel/init/secondary_boot.tkb:kernel_secondary_boot_report",
     "kernel_online_core_note_cpu_on": "kernel/init/secondary_boot.tkb:kernel_secondary_boot_attempt",
     "kernel_secondary_boot_attempt": "kernel/init/secondary_boot.tkb:kernel_secondary_boot_report",
-    "kernel_secondary_boot_report": "kernel/platform/qemu/init.tkb:main,kernel/platform/rpi5/init.tkb:main",
+    "kernel_secondary_boot_report": "kernel/init/production.tkb:kernel_production_main,kernel/init/test_driver.tkb:kernel_test_main",
 }
 
 

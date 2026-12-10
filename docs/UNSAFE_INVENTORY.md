@@ -20,8 +20,8 @@ counts. Re-measure rather than trust these numbers once the tree has moved.
 `make trustedbasecheck` now reports every count in three trust classes
 (`scripts/trust_class.py` states the rules):
 
-- **production**: compiled into a kernel image (`main.o`/`main.debug.o`
-  depfiles) and not listed as test. The default, so a missing row
+- **production**: compiled into a kernel image (`main.o`/`main.debug.o`/
+  `main-production.o` depfiles) and not listed as test. The default, so a missing row
   overstates production rather than hiding it.
 - **kernel-test**: linked into the kernel image but test machinery, each
   file a `test` row of `scripts/trust_class.tsv` with its reason. Every
@@ -30,10 +30,11 @@ counts. Re-measure rather than trust these numbers once the tree has moved.
   Calls count because Takibi resolves names across the compiled closure: a
   file can call a test file it never `use`s, so `make trustedbasecheck`
   checks the kernel images' call graphs (`--facts callgraph.tsv`), and the
-  fast gate checks only the `use` edges. `test_driver.tkb` and
-  `workload_evidence.tkb` are `production` rows: production exec, reap,
-  UART RX and driver paths call into them. Still inside the
-  trusted base: it runs at EL1 in every image.
+  fast gate checks only the `use` edges. `workload_evidence.tkb` is a
+  `production` row: driver, IRQ, timer and scheduler paths update it.
+  (`test_driver.tkb` was one too until #1630 split its production exec,
+  reap, PID 1 and UART RX support into `kernel/init/exec.tkb`.) Still
+  inside the trusted base: it runs at EL1 in every image.
 - **el0-test**: compiled only into objects that are not a kernel image (the
   EL0 test payload, the EL0 probes, the `kernel/tests` fixture kernels).
   Derived from the depfiles, so a file any kernel image compiles is never
@@ -55,9 +56,24 @@ probes are now counted too):
 | extern declarations | 102 | 4 | 28 | 134 |
 
 Keeping kernel-test machinery out of production images is maintainer
-decision D43: a production root and a test root, staged as #1630 (split
-`test_driver.tkb`, a test-root entry for `secondary.tkb`'s probes, the
-production-image land check) and #1629 (invert the counter hooks).
+decision D43: a production root and a test root, staged as #1630 and #1629
+(invert the counter hooks). Since #1630 each platform has two roots. The
+test root, `kernel/platform/<platform>/init.tkb` (`kernel_test_main` in
+`kernel/init/test_driver.tkb`), is the image every lane boots. The
+production root, `kernel/platform/<platform>/production.tkb`
+(`kernel_production_main` in `kernel/init/production.tkb`), boots without
+the FP/SIMD fixture, the contention probes, the test driver and the ext2
+fixture: it mounts the root device, starts PID 1 and idles. The idle loop
+reaches the boot probes only through the root-supplied
+`kernel_idle_test_probes`, and syscall/process reach the boot fixture's
+report only through `kernel_init_boot_fixture_reaped`/`_poll`; a
+production root defines all three as no-ops. Every land builds both
+production images (`kernelbuild`), and
+`scripts/buildcheck_production_image.py` refuses a kernel-test file in
+their depfiles beyond the eight counter-hook targets #1629 removes. On
+2026-12-10 the production images compiled 138 (QEMU) and 159 (RPi5)
+sources against the test images' 156 and 177. No lane boots a production
+image per land (D43).
 This table replaces the #1618 baseline, which read only the two images and
 `user_payload_tkb.o`.
 

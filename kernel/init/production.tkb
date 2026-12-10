@@ -1,0 +1,102 @@
+// The production boot (GitHub issue #1630, maintainer decision D43 (C)):
+// what both platforms' production.tkb roots run, and the root-supplied hooks
+// a production image defines where a test root runs its fixtures.
+//
+// It is the test root's boot (kernel/init/test_driver.tkb, kernel_test_main)
+// with every fixture left out: no FP/SIMD fixture, no contention probes, no
+// common probes, no ext2 fixture, no boot loader check and no end-of-run
+// report. What is left mounts the root filesystem, starts PID 1 from it, and
+// hands core 0 to the idle loop.
+//
+// Current limitations (2026-12-10):
+// - The boot still mints the test-driver phase (kernel/kernel/
+//   test_driver_phase.tkb): ext2_mount_driver and kernel_process_boot_handoff
+//   take it. That is one of the counter hooks GitHub issue #1629 inverts;
+//   until then it is a hook row of scripts/trust_class.tsv.
+// - No lane boots this image on every land (D43): the land builds it and
+//   scripts/buildcheck_production_image.py checks what it links.
+use "kernel/init/exec.tkb";
+use "kernel/kernel/test_driver_phase.tkb";
+
+// The root-supplied hooks. A test root's definitions are in
+// kernel/init/contention_probes.tkb (kernel_idle_test_probes) and
+// kernel/init/test_driver.tkb (the boot fixture's reap latch and report);
+// a production image has no fixture to run, so each does nothing.
+fn kernel_idle_test_probes(core_id: usize) {
+}
+
+fn kernel_init_boot_fixture_reaped(reaper_pid: usize, status: ProcessEnd) {
+}
+
+fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {
+}
+
+// Mount the platform's root device, configure the syscall path from it and
+// start PID 1. Returns only when PID 1 could not be started.
+private fn kernel_production_init_run() !{unsafe} {
+    // GitHub issue #241: the RX handler and its IRQ, before any process can
+    // block reading the console.
+    uart_set_rx_handler(kernel_uart_rx_isr);
+    irq_uart_rx_unmask();
+    // The boot thread is current from here, as the test driver makes it
+    // before its fixtures: the mount below may block.
+    kernel_process_execution_reset();
+    let mut driver_phase =
+        test_driver_phase_begin(kernel_test_driver_phase_premise());
+    let device: KernelBlockDevice = match kernel_platform_root_device() {
+        KernelBlockDeviceResult::Invalid => {
+            test_driver_phase_end(driver_phase);
+            return;
+        }
+        KernelBlockDeviceResult::Ready(found) => { found }
+    };
+    match ext2_mount_driver(device, driver_phase) {
+        Ext2MountDriverResult::Busy => {
+            kernel_boot_log("ext2 mount: busy\n");
+            test_driver_phase_end(driver_phase);
+            return;
+        }
+        Ext2MountDriverResult::Invalid => {
+            kernel_boot_log("ext2 mount: invalid\n");
+            test_driver_phase_end(driver_phase);
+            return;
+        }
+        Ext2MountDriverResult::Mounted(mounted) => {
+            kernel_syscall_ext2_configure(mounted);
+        }
+    }
+    match syscall_filesystem_lookup() {
+        SyscallFilesystemReady::Unconfigured => {
+            test_driver_phase_end(driver_phase);
+        }
+        SyscallFilesystemReady::Configured(mut mount) => {
+            match kernel_init_process_start(&mount) {
+                KernelInitStartResult::NotStarted => {
+                    test_driver_phase_end(driver_phase);
+                }
+                KernelInitStartResult::Published => {
+                    // A test root turns the process trace on after its
+                    // fixtures; this boot has none.
+                    kernel_process_trace_enable();
+                    kernel_process_boot_handoff(driver_phase);
+                    kernel_idle_boot_enter();
+                }
+            }
+        }
+    }
+}
+
+fn kernel_production_main() !{unsafe} {
+    // GitHub issue #1013: the boot phase, ended just before CPU_ON below.
+    let mut phase = boot_phase_mint();
+    kernel_platform_boot_start(phase);
+    kernel_platform_net_link_up(phase);
+    boot_phase_end(phase);
+    if (kernel_secondary_boot_report()) { }
+    kernel_production_init_run();
+    // Reached only when PID 1 could not be started. GitHub issue #454: the
+    // last flush point, before the park.
+    uart_tx_flush();
+    platform_shutdown();
+    while (true) { }
+}

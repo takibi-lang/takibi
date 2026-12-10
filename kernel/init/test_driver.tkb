@@ -75,11 +75,6 @@ private let mut init_boot_fixture_reported: AtomicWord;
 private let mut init_boot_fixture_display_shell_code: AtomicWord;
 private let mut init_boot_fixture_pending: AtomicWord;
 private let mut clone_growth_probe_ok: AtomicWord;
-// GitHub issue #1630: the boot-time loader check's own ELF metadata windows.
-// It used to borrow an exec window slot; the slots are kernel/init/exec.tkb's
-// and stay private to it. Only the boot thread reads these, once, before the
-// boot handoff.
-private let mut boot_loader_check_windows: ExecWindows;
 
 // GitHub issue #270: the bounded boot fixture used to end at an event the
 // kernel could see directly -- init.sh calling execve on itself to hand PID
@@ -1058,10 +1053,10 @@ irq_uart_rx_unmask();
     match syscall_filesystem_lookup() {
         SyscallFilesystemReady::Unconfigured => {}
         SyscallFilesystemReady::Configured(mut mount) => {
-            // The returned plans borrow these windows until their final
-            // map use.
+            // The returned plans borrow this slot until their final map use.
+            let boot_exec_slot = exec_window_slot_acquire();
             match kernel_exec_resolve_dynamic_ext2_images(
-                    &mount, boot_loader_check_windows.bytes as []u8) {
+                    &mount, exec_windows[boot_exec_slot.index].bytes as []u8) {
                 DynamicExecResolveResult::NotRequested => {}
                 DynamicExecResolveResult::Invalid => {
                     kernel_boot_log("httpd images: invalid ext2 pair\n");
@@ -1142,6 +1137,7 @@ irq_uart_rx_unmask();
                     }
                 }
             }
+            exec_window_slot_release(boot_exec_slot);
         }
     }
 
@@ -1221,4 +1217,48 @@ irq_uart_rx_unmask();
     // cleanup alongside every other init-launched applet.
 }
 
+}
+
+// The test root's main (GitHub issue #1630), shared by both platforms'
+// init.tkb: the production boot (kernel/init/production.tkb) with the
+// FP/SIMD fixture, the contention probes and this driver in it.
+fn kernel_test_main() !{unsafe} {
+    // GitHub issue #1013: the boot phase, ended just before CPU_ON below.
+    let mut phase = boot_phase_mint();
+    kernel_platform_boot_start(phase);
+
+    // GitHub issue #223: the Current-EL-SPx IRQ entry used to save general
+    // registers only, so an interrupt taken while EL1 kernel code held live
+    // q registers would have destroyed them the moment anything on the
+    // dispatch path used SIMD. It now saves the same full exception frame
+    // as the EL0 entries; this fixture holds a pattern in q0-q31 and FPSR
+    // across a real interrupt whose entry path deliberately scrambles both
+    // (kernel/arch/arm64/kernel/fpsimd_probe.S), so the frame is the only
+    // thing that can restore them. Runs here, right after the interrupt
+    // path comes up, since the timer PPI it waits on is armed by
+    // platform_irq_init() above and nothing later depends on it.
+    if (fpsimd_irq_probe() == 0) {
+        kernel_boot_log("fp/simd irq: q0-q31+fpsr preserved across current-el irq\n");
+    } else {
+        kernel_boot_log("fp/simd irq: failed\n");
+    }
+
+    kernel_platform_net_link_up(phase);
+    boot_phase_end(phase);
+    // The probes race core 1 against core 0 and nothing else; see the
+    // matching gate in kernel_secondary_main.
+    if (kernel_secondary_boot_report()) {
+        contention_probes();
+        irq_count_fixture();
+    }
+
+    kernel_test_driver_run(true);
+
+    // GitHub issue #454: the last flush point the issue names. Nothing after
+    // this line runs, so a byte still in the transmit queue would never leave
+    // -- the park is exactly the case where "must be on the wire before it
+    // proceeds" means "before it stops proceeding at all".
+    uart_tx_flush();
+    platform_shutdown();
+    while (true) { }
 }

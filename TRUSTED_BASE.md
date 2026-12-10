@@ -1099,6 +1099,15 @@ added, and shrinking it is the follow-up work of #1618. Raw dereference
 through an existing pointer is not one of the three; the raw-deref budget
 below ratchets it.
 
+Test machinery still runs at EL1 in the image every lane boots, so it stays
+in the inventory as the kernel-test class. Each platform also has a
+production root (#1630, maintainer decision D43): the same boot without the
+self-test driver, the boot probes and the ext2 fixture. Every land builds
+it and refuses a kernel-test file in its depfile beyond the counter hooks
+#1629 inverts (the production-image check of `docs/BUILD_CHECKS.md`). What
+that establishes is what the production image compiles; whether it boots is
+not checked per land.
+
 The trust ledger keeps the dated series those counts form
 (`docs/TRUST_LEDGER.json`, #986 slice 1). Each entry records the date, the
 HEAD it measured and one count per category -- the frame (`RAW_MINT_FILES`

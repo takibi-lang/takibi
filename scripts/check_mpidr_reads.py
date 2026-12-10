@@ -26,8 +26,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "kernel"
 
 ALLOWED = {
-    "platform/qemu/init.tkb": "cpu_id(): QEMU's core number is Aff0",
-    "platform/rpi5/init.tkb": "cpu_id(): RPi5's core number is Aff1",
+    "platform/qemu/boot.tkb": "cpu_id(): QEMU's core number is Aff0",
+    "platform/rpi5/boot.tkb": "cpu_id(): RPi5's core number is Aff1",
     "arch/arm64/boot/entry.S": "boot parks cores before any Takibi code runs",
     "arch/arm64/boot/entry_qemu.S": "boot parks cores before any Takibi code runs",
     "platform/rpi5/jtag/smp_probe.S": "standalone hardware probe, not linked into the kernel",

@@ -318,6 +318,8 @@ make kernelbuild-qemu  # build kernel/build/qemu/kernel.elf
 make kernelcheck-qemu  # build and run the complete QEMU integration test (no hardware needed)
 make kernelcheck-shell-qemu  # PTY smoke test for the interactive QEMU ash path
 make kernelbuild-qemu-debug  # build kernel/build/qemu/kernel-debug.elf with DWARF info
+make kernelbuild-production  # build kernel/build/{qemu,rpi5}/kernel-production.elf, the production roots
+                              # (platform/*/production.tkb: no self-test driver or boot probes, #1630)
 make kernelcheck-qemu-debug  # run the complete QEMU integration test against the DWARF build, lifecycle trace on from main
 make kernelcheck-trace-from-boot-control  # on demand: a trace-on boot that fail-stops after exec must fail that runner
 make kernelcheck-qemu-debug-repeat  # repeat it 5 times, preserving each boot's artifacts

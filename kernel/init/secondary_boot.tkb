@@ -17,7 +17,6 @@
 // The deadline is one second of the architected counter, and it is what
 // separates NotStarted from a core that simply has not answered yet.
 use "kernel/printk/log.tkb";
-use "kernel/init/contention_probes.tkb";
 use "kernel/kernel/irq_counts.tkb";
 
 must_use variant SecondaryBootResult {
@@ -73,7 +72,9 @@ private fn kernel_secondary_boot_attempt(core: {0..<KERNEL_MAX_CORES as usize})
     }
 }
 
-fn kernel_secondary_boot_report() !{logs, unsafe} {
+// True when core 1 started: the test root then runs the contention probes
+// (GitHub issue #1630 moved that call out to it).
+fn kernel_secondary_boot_report() -> bool !{logs, unsafe} {
     kernel_secondary_boot_state_clear();
     let mut core_one_started: bool = false;
     for raw: usize in 1..<KERNEL_MAX_CORES {
@@ -106,10 +107,5 @@ fn kernel_secondary_boot_report() !{logs, unsafe} {
             }
         }
     }
-    // The probes race core 1 against core 0 and nothing else; see the
-    // matching gate in kernel_secondary_main.
-    if (core_one_started) {
-        contention_probes();
-        irq_count_fixture();
-    }
+    return core_one_started;
 }

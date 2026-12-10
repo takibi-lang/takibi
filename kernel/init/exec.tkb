@@ -18,6 +18,17 @@ use "kernel/lib/pool_lock.tkb";
 use "kernel/printk/log.tkb";
 use "kernel/fs/ext2/ext2.tkb";
 use "kernel/kernel/cpu_authority.tkb";
+// What the platform entry used to reach only through the test driver's own
+// `use` lines, and every image needs (GitHub issue #1630).
+use "kernel/kernel/uart_irq_affinity.tkb";
+use "kernel/kernel/pool_lock_wait.tkb";
+use "kernel/kernel/profile_session.tkb";
+use "kernel/arch/@/mm/asid.tkb";
+use "kernel/net/tcp.tkb";
+use "kernel/net/socket_capability.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
+use "kernel/arch/@/kernel/exception_evidence.tkb";
+use "kernel/arch/@/kernel/vector_table.tkb";
 
 // ELF validation needs only the header and program table. PID 1 and
 // ordinary exec use one window, while a dynamic application/interpreter
@@ -48,7 +59,10 @@ struct ExecWindows {
 }
 // Owned by the ExecWindowSlot that indexes it (GitHub issue #1159): an
 // element is reached only as `exec_windows[slot.index]`.
-private let mut exec_windows: [ExecWindows; KERNEL_MAX_CORES]
+// Not private (GitHub issue #1630): the boot self-test driver, in its own
+// file since then, reaches its slot's element; owned_by still limits every
+// access to a live slot's element, and only this file mints a slot.
+let mut exec_windows: [ExecWindows; KERNEL_MAX_CORES]
     owned_by(ExecWindowSlot.index, 1);
 private let mut exec_window_words: [AtomicWord; KERNEL_MAX_CORES];
 
@@ -60,7 +74,7 @@ linear struct ExecWindowSlot[unit: usize] {
 // A free slot, waiting for one if every slot is held. The acquire pairs with
 // the release store below, so the previous holder's reads of the windows
 // happen before this holder's ext2 reads overwrite them.
-private fn exec_window_slot_acquire() -> ExecWindowSlot[0] !{may_block} {
+fn exec_window_slot_acquire() -> ExecWindowSlot[0] !{may_block} {
     preempt_assert_blockable();
     let mut index: {0..<KERNEL_MAX_CORES as usize} = 0;
     let mut held: bool = false;
@@ -84,7 +98,7 @@ private fn exec_window_slot_acquire() -> ExecWindowSlot[0] !{may_block} {
     return slot;
 }
 
-private fn exec_window_slot_release(slot: sink ExecWindowSlot[0]) {
+fn exec_window_slot_release(slot: sink ExecWindowSlot[0]) {
     atomic_word_store(&exec_window_words[slot.index], 0);
 }
 

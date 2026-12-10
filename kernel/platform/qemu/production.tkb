@@ -1,0 +1,10 @@
+// The QEMU production root (GitHub issue #1630, D43): the boot without the
+// self-test driver, the boot probes or the ext2 fixture. It links no
+// kernel-test file except those the remaining counter hooks reach
+// (scripts/trust_class.tsv; scripts/buildcheck_production_image.py).
+use "kernel/platform/qemu/boot.tkb";
+use "kernel/init/production.tkb";
+
+fn main() !{unsafe} {
+    kernel_production_main();
+}

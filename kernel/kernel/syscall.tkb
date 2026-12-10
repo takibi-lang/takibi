@@ -18,6 +18,7 @@ use "kernel/kernel/fd_table.tkb";
 use "kernel/kernel/wait_status.tkb";
 use "kernel/kernel/syscall_test_evidence.tkb";
 use "kernel/kernel/syscall_test_lifecycle.tkb";
+use "kernel/kernel/log_storm_evidence.tkb";
 use "kernel/kernel/syscall_unimplemented.tkb";
 use "kernel/kernel/workload_evidence.tkb";
 use "kernel/lib/execution_model.tkb";

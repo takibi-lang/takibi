@@ -14,7 +14,7 @@ QEMU_DISK = "kernel/platform/qemu/usb_disk_absent.tkb"
 RPI5_DISK = "kernel/platform/rpi5/usb_xhci.tkb"
 # Explicit provider paths keep a same-named utility from satisfying the check.
 PROVIDERS = (
-    ("cpu_id", HOST, "kernel/platform/qemu/init.tkb", "kernel/platform/rpi5/init.tkb"),
+    ("cpu_id", HOST, "kernel/platform/qemu/boot.tkb", "kernel/platform/rpi5/boot.tkb"),
     ("virtio_blk_capacity_sectors", HOST, VIRTIO, VIRTIO),
     ("virtio_blk_read_block", HOST, VIRTIO, VIRTIO),
     ("virtio_blk_write_block", HOST, VIRTIO, VIRTIO),

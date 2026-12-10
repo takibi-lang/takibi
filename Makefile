@@ -424,8 +424,13 @@ KERNEL_DEBUGGER_ENTRIES := kernel_process_trace_report page_owner_description
 KERNEL_LDFLAGS := --gc-sections $(addprefix --undefined=,$(KERNEL_DEBUGGER_ENTRIES))
 KERNEL_GC_LIST = --print-gc-sections > $@.gc-sections
 # The DMA and GEM fixtures have their own --check-unused-file invocations and are
-# absent from both production closures.
+# absent from both production closures. The production roots (GitHub issue
+# #1630) are compiled only into the production images, which run no unused
+# check: production files keep functions only the test root calls.
 KERNEL_UNUSED_EXEMPT := \
+	kernel/init/production.tkb \
+	kernel/platform/qemu/production.tkb \
+	kernel/platform/rpi5/production.tkb \
 	kernel/arch/arm64/kernel/el0_termios.tkb \
 	kernel/arch/arm64/kernel/el0_clock.tkb \
 	kernel/arch/arm64/kernel/el0_affinity.tkb \
@@ -576,6 +581,7 @@ KERNEL_UNUSED_CHECKED_QEMU := \
 	kernel/drivers/net/virtio_net_tx_wait.tkb \
 	kernel/drivers/net/virtio_net_tx_dma.tkb \
 	kernel/mm/page.tkb \
+	kernel/platform/qemu/boot.tkb \
 	kernel/platform/qemu/init.tkb \
 	kernel/platform/qemu/intc.tkb \
 	kernel/platform/qemu/irq_source.tkb \
@@ -593,6 +599,7 @@ KERNEL_UNUSED_CHECKED_RPI5 := \
 	kernel/drivers/usb/init_report.tkb \
 	kernel/drivers/usb/xhci_event_match.tkb \
 	kernel/drivers/usb/xhci_regs.tkb \
+	kernel/platform/rpi5/boot.tkb \
 	kernel/platform/rpi5/gic_dtb.tkb \
 	kernel/platform/rpi5/init.tkb \
 	kernel/platform/rpi5/intc.tkb \
@@ -3521,6 +3528,40 @@ kernelbuild-invariant-qemu: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _kernelbuild-invariant-qemu
 kernelcheck-invariant-qemu: kernelbuild-invariant-qemu
 	@bash scripts/run_lane.sh $@ python3 scripts/run_kernel_invariant_qemutest.py $(KERNEL_INVARIANT_ELF)
+
+# GitHub issue #1630 (maintainer decision D43 (C)): the production images,
+# each platform's production.tkb root -- the boot without the self-test
+# driver, the boot probes and the ext2 fixture. Every land builds them and
+# scripts/buildcheck_production_image.py checks that the depfile names no
+# kernel-test file (scripts/trust_class.tsv) beyond the counter hooks it
+# lists. No lane boots them per land; booting one is on demand (D43: the
+# weekly full set). --internal-allow-unused: production files keep about
+# 470 functions only the test root calls (measured on QEMU, 2026-12-10), which
+# the linker drops; the test images run the unused check.
+KERNEL_QEMU_PRODUCTION_TKB := $(KERNEL_DIR)/platform/qemu/production.tkb
+KERNEL_QEMU_PRODUCTION_O := $(KERNEL_QEMU_BUILD_DIR)/main-production.o
+KERNEL_QEMU_PRODUCTION_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-production.elf
+KERNEL_RPI5_PRODUCTION_TKB := $(KERNEL_DIR)/platform/rpi5/production.tkb
+KERNEL_RPI5_PRODUCTION_O := $(KERNEL_BUILD_DIR)/main-production.o
+KERNEL_RPI5_PRODUCTION_ELF := $(KERNEL_BUILD_DIR)/kernel-production.elf
+KERNEL_PRODUCTION_ENTRIES := $(foreach entry,$(KERNEL_ASM_ENTRIES) $(KERNEL_DEBUGGER_ENTRIES),--external-entry $(entry))
+$(KERNEL_QEMU_PRODUCTION_O): $(KERNEL_QEMU_PRODUCTION_TKB) $(KERNEL_EXT2_IMAGE) $(TAKIBI) Makefile scripts/allowed_callers.tsv scripts/buildcheck_production_image.py scripts/trust_class.py scripts/trust_class.tsv | $(KERNEL_QEMU_BUILD_DIR)
+	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $< $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_PRODUCTION_ENTRIES) --internal-allow-unused --kernel-allowed-callers scripts/allowed_callers.tsv --facts $@.facts -o $@
+	python3 scripts/buildcheck_production_image.py $@.facts/deps.d
+-include $(KERNEL_QEMU_PRODUCTION_O).facts/deps.d
+$(KERNEL_RPI5_PRODUCTION_O): $(KERNEL_RPI5_PRODUCTION_TKB) $(KERNEL_EXT2_TKZ) $(TAKIBI) Makefile scripts/allowed_callers.tsv scripts/buildcheck_production_image.py scripts/trust_class.py scripts/trust_class.tsv | $(KERNEL_BUILD_DIR)
+	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_RPI5_MMU_LAYOUT_TKB) $(KERNEL_RPI5_GEM_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_FDT_TKB) $< $(KERNEL_RPI5_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_PRODUCTION_ENTRIES) --internal-allow-unused --kernel-allowed-callers scripts/allowed_callers.tsv --facts $@.facts -o $@
+	python3 scripts/buildcheck_production_image.py $@.facts/deps.d
+-include $(KERNEL_RPI5_PRODUCTION_O).facts/deps.d
+$(KERNEL_QEMU_PRODUCTION_ELF): $(KERNEL_QEMU_PRODUCTION_O) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_LINK_LD)
+	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_QEMU_LINK_LD) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $< -o $@
+$(KERNEL_RPI5_PRODUCTION_ELF): $(KERNEL_RPI5_PRODUCTION_O) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $(KERNEL_RPI5_LINK_LD)
+	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_RPI5_LINK_LD) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $< -o $@
+.PHONY: _kernelbuild-production kernelbuild-production
+_kernelbuild-production: $(KERNEL_QEMU_PRODUCTION_ELF) $(KERNEL_RPI5_PRODUCTION_ELF)
+kernelbuild-production: build
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _kernelbuild-production
+_kernelbuild: _kernelbuild-production
 
 # Physical GEM failure-branch fixtures preserve the production ownership and
 # halt bodies, hiding only completion/quiescence observations. These images
