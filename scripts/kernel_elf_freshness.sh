@@ -15,11 +15,19 @@
 # `make` gets this right through the dependency graph. This is for the person
 # who bypassed make, and it says which target to run rather than only that
 # something is wrong.
+#
+# kernel/build is build OUTPUT, not source, and is never searched (GitHub
+# issue #1590): the riscv32 bare-metal controls write planted .S files
+# there, and treating them as sources refused every QEMU lane after them
+# even straight after `make kernelbuild-check`. The optional third argument
+# names the tree to search; only the controls pass it.
 kernel_elf_refuse_stale() {
     local elf="$1"
     local label="${2:-$(basename "$elf")}"
-    local repo_root
-    repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    local repo_root="${3:-}"
+    if [ -z "$repo_root" ]; then
+        repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    fi
     if [ ! -f "$elf" ]; then
         echo "error: $label does not exist. Build it with" \
              "\`make kernelbuild-check\`." >&2
@@ -27,6 +35,7 @@ kernel_elf_refuse_stale() {
     fi
     local newer
     newer="$(find "$repo_root/kernel" "$repo_root/lib" \
+        -path "$repo_root/kernel/build" -prune -o \
         \( -name '*.tkb' -o -name '*.S' -o -name '*.ld' \) \
         -newer "$elf" -print -quit 2>/dev/null)"
     if [ -n "$newer" ]; then

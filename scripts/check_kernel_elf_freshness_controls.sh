@@ -44,4 +44,22 @@ grep -q "stale kernel" <<<"$message" \
 kernel_elf_refuse_stale "$tmp_dir/absent.elf" "absent kernel" 2>/dev/null \
     && fail "a kernel that does not exist was accepted" || claim
 
-echo "PASS kernel-elf-freshness controls: $cases claims -- a fresh kernel is accepted, a stale one is refused with the target that builds it named, and a missing one is refused rather than read as up to date"
+# GitHub issue #1590: generated output under kernel/build is not a source.
+# A fabricated tree: an old source, a kernel built after it, then a newer
+# generated .S under kernel/build. The kernel must still count as fresh;
+# touching a real source afterwards must still make it stale.
+tree="$tmp_dir/tree"
+mkdir -p "$tree/kernel/mm" "$tree/kernel/build/riscv32_bare/hang" "$tree/lib"
+: >"$tree/kernel/mm/source.tkb"
+touch -d '2001-01-01' "$tree/kernel/mm/source.tkb"
+built="$tmp_dir/built.elf"
+: >"$built"
+touch -d '2002-01-01' "$built"
+: >"$tree/kernel/build/riscv32_bare/hang/planted_start.S"
+kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>/dev/null \
+    && claim || fail "a generated .S under kernel/build made the kernel stale"
+: >"$tree/kernel/mm/source.tkb"
+kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>/dev/null \
+    && fail "a source newer than the kernel was accepted beside kernel/build" || claim
+
+echo "PASS kernel-elf-freshness controls: $cases claims -- a fresh kernel is accepted, a stale one is refused with the target that builds it named, a missing one is refused rather than read as up to date, and generated output under kernel/build is not a source"
