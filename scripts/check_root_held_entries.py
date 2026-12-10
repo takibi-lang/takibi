@@ -95,7 +95,9 @@ IMAGE_CALLS = {
     'process_image_map_current': {'process_image_map_segments': 'slot,target,',
                                   'process_image_install_page': 'target,'},
     'process_image_pair_probe': {'process_image_map_segments': 'slot,target,',
-                                'process_image_install_page': 'target,'},
+                                 'process_image_pair_finish': 'target,'},
+    # GitHub issue #1650: the heap, stack and entry setup after both images.
+    'process_image_pair_finish': {'process_image_install_page': 'target,'},
     'process_image_map_segments': {'process_image_install_page': 'target,'},
     'process_image_install_page': {'address_space_map_page': 'target,'},
     'process_image_unmap': {'process_image_unmap_pages': 'target,'},
@@ -129,7 +131,7 @@ def image_problems(source):
             matching = body.count(callee + '(' + prefix)
             if calls == 0 or calls != matching:
                 found.append(f'{name}: every {callee} call must use the explicit image target')
-    for name in ['process_image_map_current', 'process_image_pair_probe']:
+    for name in ['process_image_map_current', 'process_image_pair_finish']:
         if not re.search(r'letmutpages:ProcessImagePages\[[^]]+\]=\{image,target,', bodies.get(name, '')):
             found.append(f'{name}: mapped pages must retain their actual target root')
     return tuple(found)
