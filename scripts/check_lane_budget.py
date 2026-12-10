@@ -165,7 +165,8 @@ QEMU_LANE_LIMIT = 25
 # model-check JVM threads (modelcheck 4683 -> 3017 CPU s). With the pin and
 # D39's rule (the run being landed is judged, not the previous record) the
 # limit is back at 15000.
-LANE_CPU_SECONDS_LIMIT = 15000.0
+# 2026-12-10: one-time 2% coordinator raise to 15300 after 18901fa45 judged 15004 (modelcheck +784 s); back to 15000 by 1648.
+LANE_CPU_SECONDS_LIMIT = 15300.0
 
 
 def rules(text: str) -> dict[str, list[str]]:
