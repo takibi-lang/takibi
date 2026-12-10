@@ -50,18 +50,18 @@ fields) and every atomic write to it.
 
 | Cell | File | Class | Wrap window / bound | Verdict |
 |---|---|---|---|---|
-| `kernel_log_slots[]` state word `seq << 16 \| cpu << 8 \| span << 4 \| state` | kernel/printk/log.tkb | packed word + compared sequence | seq keeps 16 bits on RV32. Order: `kernel_log_previous_done` requires occupant seq < claimer seq. Identity: `kernel_log_slot_view` and the reader's recheck require word seq == seq. The identity window is the number of records written while one reader copies one record; the reader runs in syslog(2), may be switched out, so the window has no bound. The order window is the age of a slot's occupant; a slot that keeps being skipped behind a stalled Reserved slot has no bound either. | **no bound: stop** |
-| `kernel_log_head`, `kernel_log_last_discarded` | kernel/printk/log.tkb | compared sequence | head - KERNEL_LOG_SLOT_COUNT etc. are distances to the current head, bounded by the ring; but they feed the 16-bit slot seq above | follows the slot word |
+| `kernel_log_slots[]` state word (seq and state) and `kernel_log_owner[]` | kernel/printk/log.tkb | packed word + compared sequence | The 16-bit seq had no wrap window (inventory finding). Maintainer decisions D32 (H) and D35 replaced it: the CAS word holds the low bits of the record's seq (16 on RV32) and its state only, the cpu and span moved to a per-slot owner word, and the head is a 64-bit `AtomicU64` that the reader rechecks after its copy (`kernel_log_overtaken`), so a wrapped slot seq is never trusted (kernel/models/LogRing.tla, LogRingHead.tla) | resolved (D32 H, D35) |
+| `kernel_log_head`, `kernel_log_last_discarded` | kernel/printk/log.tkb | compared sequence | the head is an `AtomicU64` (two words on a 32-bit target, LogRingHead.tla); distances to it are bounded by the ring | resolved (D32 H) |
 | `kernel_log_ticks[]`, `kernel_log_boot_tick` | kernel/printk/log.tkb | tick | 64-bit counter | tick (#1560) |
-| `tag` of log_ring_trace events: `... \| ordinal << 16 \| delta << 32` | kernel/printk/log_ring_trace.tkb | packed word | delta is lost entirely on RV32 | owned by #1559 (decision D13 item 2) |
+| `delta` of log_ring_trace events | kernel/printk/log_ring_trace.tkb | bounded | moved out of the tag's bits 32.. into its own word, saturated at 0xFFFFFFFF (#1559, decision D13 item 2) | bounded |
 | `profile_session_settings`: `period << 5 \| depth` | kernel/kernel/profile_session.tkb | packed word | period is user input, checked to lie in 1000..PROFILE_PERIOD_MAX (2^26 - 1); a static_assert ties the maximum to the 27 bits a 32-bit word leaves | bounded (arm64 now refuses larger periods with EINVAL) |
 | `kernel_crash_trace_sequence` | kernel/kernel/process.tkb | compared sequence | the crash-trace copy reads the global head once and orders records by age = head - committed modulo the word; a record more than 2^31 - 1 (RV32) behind is dropped as too old to order, since an idle core's segment has no age bound | wrap-aware (bound by construction) |
 | `kernel_crash_trace_reset_generation` | kernel/kernel/process.tkb | compared sequence (identity, odd = resetting) | compared for equality across one snapshot; the window is resets during one snapshot, which runs while the machine stops | bounded (< 2^31 resets per snapshot) |
 | `protocol_trace_sequence` | kernel/kernel/protocol_trace.tkb | compared sequence | reset to 0 at each trace start; bounded by the trace's own row count | bounded |
 | `diagnostic_trace_next[]` | kernel/lib/diagnostic_ring.tkb | compared sequence | the copy reads `next` once and walks the EVENTS sequences ending at it, modulo the word: distance at most EVENTS - 1 by construction; positions past zero (before the first fill, or the last records before a wrap) are kept when they match and otherwise skipped | wrap-aware (bound by construction) |
-| `profile_session_epoch`, `synced_epoch` | kernel/kernel/profile_session.tkb | compared sequence (identity) | one increment per start/stop; a core compares its synced copy for equality. Identity is wrong only after exactly 2^32 sessions between two syncs of one core | bounded in practice; needs a written bound |
+| `profile_session_epoch`, `synced_epoch` | kernel/kernel/profile_session.tkb | compared sequence (identity) | one increment per start/stop; a core compares its synced copy for equality and syncs on every timer tick. Wrong only if a multiple of 2^32 control writes land between two ticks of one core | bounded (written at the declaration) |
 | `kernel_world_stop.generation`/`requested`/`ack[]` | kernel/lib/occupancy.tkb | saturating + identity | `previous == ~0` returns Busy; identity compares only the current generation | correct at 32 bits (2^32 world stops) |
-| `kernel_process_trace_omit_events` (`1 << event`) | kernel/kernel/process.tkb | packed word (bit set) | needs every event number < 32 | check the event count |
+| `kernel_process_trace_omit_events` (`1 << event`) | kernel/kernel/process.tkb | packed word (bit set) | a static_assert keeps ProcessTraceEventLast < 32, and the record path tests only kinds up to it | bounded |
 | `participants` (`1 << core`) | kernel/lib/occupancy.tkb | packed word (cpu mask) | KERNEL_MAX_CORES <= 32 | bounded |
 | `terminal_flow_controls` (`b26 << 8 \| b25`) | kernel/drivers/serial/terminal.tkb | packed word | 16 bits | bounded |
 | `kernel_process_itimer_due`, `kernel_process_tick_wake_due[]`, `..._tick_now[]`, `..._tick_before[]` | kernel/kernel/process.tkb | tick | deadlines | tick (#1560) |
@@ -78,20 +78,16 @@ The remaining production counters (`*_count`, `*_missing_count`,
 Every tick-valued cell in `*_evidence.tkb`, `stall_probe.tkb` and
 `kernel/tests/` is a tick and moves with #1560's sites.
 
-## Open design questions (beyond D6)
+## Design questions (beyond D6), resolved
 
-- The two-word seqlock type has to be one `AtomicWord` on 64-bit targets to
-  keep arm64 code and layout unchanged, and two words with a sequence on
-  32-bit targets. The language has no per-target type or file selection
-  (decision D12 for #1561 is open), so either the type is two words on
-  every target (arm64 layout and code change), or it waits for D12.
-- Its value type is the 64-bit tick type of GitHub issue #1560; its
-  callers are the tick sites that issue converts.
-- The log ring has no wrap window at 16 bits. Options: store the lap
-  number instead of the sequence, move the
-  sequence to its own word next to the state word (a second CAS target, a
-  protocol and model change in kernel/models/LogRing.tla), or bound the
-  reader by masking interrupts and preemption on RV32 (D6 (4)).
+- The 64-bit type is `AtomicU64` (D32, kernel/arch/arm64/kernel/atomic_u64.tkb):
+  one `AtomicWord` on AArch64, selected per architecture by `--arch-dir`, and
+  two lock-free words on a 32-bit architecture (D35-1, LogRingHead.tla). The
+  RV32 representation is written with the RISC-V arch tree (#50).
+- Tick values move to the 64-bit tick type of GitHub issue #1560, which
+  converts the tick rows above; they are not part of this inventory's work.
+- The log ring's 16-bit sequence is replaced by D32 (H) and D35 (see the
+  first table row).
 
 ## Space measurement (2026-12-10)
 

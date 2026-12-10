@@ -6634,7 +6634,11 @@ fn kernel_process_trace_record(event: usize, pid: usize, generation: usize,
                                state: usize, wait_reason: usize, root: usize,
                                saved_sp: usize, aux: usize) !{unsafe} {
     if (kernel_process_trace_is_enabled() == false) { return; }
-    if (event < 64 &&
+    // The omit mask has one bit per event kind in a usize, which is 32 bits
+    // on RV32 (GitHub issue #1585, docs/RV32_ATOMICS_DESIGN.md).
+    static_assert(ProcessTraceEventLast < 32,
+                  "every event kind has a bit in a 32-bit omit mask");
+    if (event <= ProcessTraceEventLast &&
         (atomic_word_load(&kernel_process_trace_omit_events) & (1 << event)) != 0) {
         return;
     }

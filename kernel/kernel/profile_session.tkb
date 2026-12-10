@@ -119,6 +119,10 @@ const PROFILE_MODE_STARTING: usize = 3;
 private let mut profile_session_mode: AtomicWord;
 // Bumped at every start and stop; a core whose synced_epoch differs arms
 // or disarms on its next timer tick (or on leaving the world-stop pen).
+// Compared for identity only and allowed to wrap: a core misses a change
+// only if exactly a multiple of 2^32 (RV32) starts and stops land between
+// two of its syncs, and every core syncs on each timer tick while a start
+// or stop is one control write (GitHub issue #1585).
 private let mut profile_session_epoch: AtomicWord;
 // Period << PROFILE_SETTINGS_DEPTH_BITS | depth: one word, so a reader never
 // pairs one session's period with another's depth. Written only by the start
