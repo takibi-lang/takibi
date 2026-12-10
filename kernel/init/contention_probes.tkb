@@ -19,6 +19,7 @@
 // Raising KERNEL_ACTIVE_CORES changes that call site, and the point of this
 // file is that it changes in one place.
 
+use "kernel/kernel/tcp_evidence.tkb";
 use "kernel/kernel/pool_contention_evidence.tkb";
 use "kernel/kernel/freelist_contention_evidence.tkb";
 use "kernel/kernel/page_contention_evidence.tkb";

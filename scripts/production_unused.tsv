@@ -58,7 +58,7 @@ qemu	kernel/mm/process_image.tkb	18
 qemu	kernel/mm/user_memory.tkb	10
 qemu	kernel/net/arp.tkb	1
 qemu	kernel/net/icmp.tkb	5
-qemu	kernel/net/tcp.tkb	35
+qemu	kernel/net/tcp.tkb	30
 qemu	kernel/platform/qemu/usb_disk_absent.tkb	2
 qemu	kernel/platform/rpi5/pcie.tkb	19
 qemu	kernel/printk/console_lock.tkb	3
@@ -115,7 +115,7 @@ rpi5	kernel/mm/process_image.tkb	18
 rpi5	kernel/mm/user_memory.tkb	10
 rpi5	kernel/net/arp.tkb	1
 rpi5	kernel/net/icmp.tkb	5
-rpi5	kernel/net/tcp.tkb	35
+rpi5	kernel/net/tcp.tkb	30
 rpi5	kernel/platform/rpi5/usb_xhci.tkb	3
 rpi5	kernel/printk/console_lock.tkb	3
 rpi5	kernel/printk/log.tkb	17

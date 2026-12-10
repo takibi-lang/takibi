@@ -43,6 +43,7 @@ use "kernel/kernel/cpu_authority.tkb";
 use "kernel/init/exec.tkb";
 use "kernel/kernel/irq_count_fixture.tkb";
 use "kernel/kernel/fd_table_evidence.tkb";
+use "kernel/kernel/tcp_evidence.tkb";
 
 // GitHub issue #270: the boot-resource baselines were locals of
 // kernel_test_driver_run() while the end-of-fixture report ran inside it.

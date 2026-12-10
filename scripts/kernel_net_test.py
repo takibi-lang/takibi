@@ -15,7 +15,7 @@
 # QEMU/virtio-net counterpart for examples/tcp_echo) -- same frame
 # builder, same checksum helpers, same handshake/echo/close/reconnect
 # ordering, retargeted at kernel/net/netconfig.tkb's own MAC/IP.
-# kernel/net/tcp.tkb's kernel_tcp_echo_check() returns Verified only once
+# kernel/kernel/tcp_evidence.tkb's kernel_tcp_echo_check() returns Verified only once
 # it has counted >= 2 completed handshakes, >= 1 echo, and >= 1 close, so
 # the reconnect at the end is load-bearing, not decorative. The
 # "SYN with TCP options" case that script also covers is deliberately not
