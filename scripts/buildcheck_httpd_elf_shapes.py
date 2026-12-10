@@ -15,7 +15,7 @@ FIELDS = ("entry", "loads", "extent")
 
 def read_elf(path, *options):
     result = subprocess.run(
-        ["llvm-readelf-19", "--elf-output-style=JSON", *options, str(path)],
+        ["llvm-readelf-20", "--elf-output-style=JSON", *options, str(path)],
         capture_output=True, text=True,
     )
     if result.returncode or result.stderr:

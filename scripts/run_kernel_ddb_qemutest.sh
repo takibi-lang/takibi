@@ -38,7 +38,7 @@ TIMEOUT_SECS="${KERNEL_QEMU_DDB_TIMEOUT:-180}"
 # The UART driver renews its inactivity budget on output. Its helpers must
 # remain alive up to the same three-budget outer ceiling.
 CEILING_SECS="$((TIMEOUT_SECS * 3))"
-KERNEL_READ_ADDRESS="$(llvm-nm-19 "$ELF" | awk '$3 == "kernel_ddb_breakpoint_test_enabled" && !seen { print $1; seen = 1 }')"
+KERNEL_READ_ADDRESS="$(llvm-nm-20 "$ELF" | awk '$3 == "kernel_ddb_breakpoint_test_enabled" && !seen { print $1; seen = 1 }')"
 if [ -z "$KERNEL_READ_ADDRESS" ]; then
     echo "kernel DDB read-test symbol not found" >&2
     exit 1

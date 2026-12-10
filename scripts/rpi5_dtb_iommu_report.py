@@ -77,7 +77,7 @@ shutdown
 
 
 def symbol_address(elf, name):
-    listing = subprocess.run(["llvm-nm-19", str(elf)], check=True,
+    listing = subprocess.run(["llvm-nm-20", str(elf)], check=True,
                              capture_output=True, text=True, timeout=10).stdout
     for line in listing.splitlines():
         fields = line.split()

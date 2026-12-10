@@ -100,7 +100,7 @@ RESET_ADDR=0x00180000
 CACHE_PUBLISH_ADDR=0x00180100
 PSCI_SYSTEM_RESET=0x84000009
 RPI5_SAFE_PC_MAX_HEX="0000000002000000"
-EL1_VECTORS="0x$(llvm-nm-19 "$REPO_ROOT/kernel/build/rpi5/kernel.elf" |
+EL1_VECTORS="0x$(llvm-nm-20 "$REPO_ROOT/kernel/build/rpi5/kernel.elf" |
     awk '$3=="el1_vectors"{print $1}')"
 if [ -z "${EL1_VECTORS#0x}" ]; then
     echo "error: cannot locate el1_vectors in the built RPi5 kernel" >&2
@@ -229,9 +229,9 @@ fi
 # An unrecognized, unreadable or non-EL1H peer stays untouched.
 reset_from_verified_peer() {
     local elf="$REPO_ROOT/kernel/build/rpi5/kernel.elf" anchors entry_limit
-    entry_limit=$(llvm-nm-19 "$elf" | awk '$3=="kernel_text_end"{print "0x"$1}')
+    entry_limit=$(llvm-nm-20 "$elf" | awk '$3=="kernel_text_end"{print "0x"$1}')
     if [ -z "$entry_limit" ]; then return 1; fi
-    if ! anchors=$(llvm-objdump-19 -d --disassemble-symbols=_start,rpi5_psci_cpu_on "$elf" | awk '
+    if ! anchors=$(llvm-objdump-20 -d --disassemble-symbols=_start,rpi5_psci_cpu_on "$elf" | awk '
         /<_start>:$/ { part = 1; next }
         /<rpi5_psci_cpu_on>:$/ { part = 2; next }
         /^[[:xdigit:]]+ </ { part = 0 }

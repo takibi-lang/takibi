@@ -14,8 +14,8 @@
     must be refused, and a matching clean cache accepted.
 
 --tools
-    The riscv32 tools #1553 needs are present: qemu-system-riscv32, llc-19
-    with the riscv32 target, ld.lld-19, and the hardware toolchain's
+    The riscv32 tools #1553 needs are present: qemu-system-riscv32, llc-20
+    with the riscv32 target, ld.lld-20, and the hardware toolchain's
     riscv-none-elf-gcc under TAKIBI_HARDWARE_HOME. Not in any aggregate: it
     depends on the container image and the downloaded hardware toolchain.
 """
@@ -156,18 +156,18 @@ def tools():
     home = os.environ.get("TAKIBI_HARDWARE_HOME",
                           os.path.expanduser("~/.takibi-hardware"))
     missing, found = [], []
-    for exe in ("qemu-system-riscv32", "llc-19", "ld.lld-19"):
+    for exe in ("qemu-system-riscv32", "llc-20", "ld.lld-20"):
         if shutil.which(exe) is None:
             missing.append(exe)
         else:
             found.append(exe)
-    if shutil.which("llc-19"):
-        out = subprocess.run(["llc-19", "--version"], capture_output=True,
+    if shutil.which("llc-20"):
+        out = subprocess.run(["llc-20", "--version"], capture_output=True,
                              text=True).stdout
         if not re.search(r"^\s*riscv32\s", out, re.M):
-            missing.append("llc-19 riscv32 target")
+            missing.append("llc-20 riscv32 target")
         else:
-            found.append("llc-19 riscv32")
+            found.append("llc-20 riscv32")
     gcc = glob.glob(os.path.join(home, "toolchain", "riscv-gcc-*", "bin",
                                  "riscv-none-elf-gcc"))
     if not gcc:
@@ -179,8 +179,8 @@ def tools():
         for m in missing:
             print("ERROR riscv32-tools: missing %s" % m, file=sys.stderr)
         return 1
-    report_pass("riscv32-tools", "qemu-system-riscv32, llc-19 riscv32, "
-                "ld.lld-19 and %s present" % gcc[0], tools=len(found))
+    report_pass("riscv32-tools", "qemu-system-riscv32, llc-20 riscv32, "
+                "ld.lld-20 and %s present" % gcc[0], tools=len(found))
     return 0
 
 

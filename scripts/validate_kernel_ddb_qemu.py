@@ -13,7 +13,7 @@ from ddb_qemu_checks import REQUIREMENTS, capture_problems
 
 def elf_metadata(elf, source, online_cpus):
     symbols = {}
-    for line in subprocess.check_output(["llvm-nm-19", str(elf)], text=True).splitlines():
+    for line in subprocess.check_output(["llvm-nm-20", str(elf)], text=True).splitlines():
         fields = line.split()
         if len(fields) == 3 and fields[2] in (
                 "kernel_ddb_breakpoint_test_enabled", "kernel_generated_text_start",

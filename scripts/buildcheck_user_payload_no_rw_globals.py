@@ -36,7 +36,7 @@ import sys
 
 from pass_line import report_pass
 
-LLVM_READELF = "llvm-readelf-19"
+LLVM_READELF = "llvm-readelf-20"
 
 # Matches e.g. "  [ 3] .bss              NOBITS          ... 000004 00  WA  0   0  8"
 SECTION_RE = re.compile(

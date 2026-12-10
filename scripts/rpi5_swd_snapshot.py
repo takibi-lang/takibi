@@ -89,7 +89,7 @@ shutdown
 
 def symbols(elf):
     """Sorted (address, name) of the ELF's text symbols, and the tick address."""
-    listing = subprocess.run(["llvm-nm-19", "-n", str(elf)], check=True,
+    listing = subprocess.run(["llvm-nm-20", "-n", str(elf)], check=True,
                              capture_output=True, text=True, timeout=10).stdout
     table, ticks = [], None
     for line in listing.splitlines():

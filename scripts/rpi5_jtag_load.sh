@@ -78,12 +78,12 @@ if [ ! -f "$ELF" ]; then
     exit 1
 fi
 
-entry_pc="0x$(llvm-readelf-19 -h "$ELF" | awk '/Entry point address/{sub(/^0x/,"",$NF); print $NF}')"
-warm_entry_pc="0x$(llvm-nm-19 "$ELF" | awk '$3=="kernel_warm_el1_entry"{print $1}')"
-warm_secondary_pc="0x$(llvm-nm-19 "$ELF" | awk '$3=="kernel_secondary_warm_el1_entry"{print $1}')"
-kernel_file_end="0x$(llvm-nm-19 "$ELF" | awk '$3=="kernel_file_end"{print $1}')"
-secondary_boot_call_pc="0x$(llvm-nm-19 "$ELF" | awk '$3=="kernel_secondary_boot_cpu_on"{print $1}')"
-stack_top="0x$(llvm-nm-19 "$ELF" | awk '$3=="stack_top"{print $1}')"
+entry_pc="0x$(llvm-readelf-20 -h "$ELF" | awk '/Entry point address/{sub(/^0x/,"",$NF); print $NF}')"
+warm_entry_pc="0x$(llvm-nm-20 "$ELF" | awk '$3=="kernel_warm_el1_entry"{print $1}')"
+warm_secondary_pc="0x$(llvm-nm-20 "$ELF" | awk '$3=="kernel_secondary_warm_el1_entry"{print $1}')"
+kernel_file_end="0x$(llvm-nm-20 "$ELF" | awk '$3=="kernel_file_end"{print $1}')"
+secondary_boot_call_pc="0x$(llvm-nm-20 "$ELF" | awk '$3=="kernel_secondary_boot_cpu_on"{print $1}')"
+stack_top="0x$(llvm-nm-20 "$ELF" | awk '$3=="stack_top"{print $1}')"
 SMP_CORES="${RPI5_SMP_CORES:-0}"
 if [ "$SMP_CORES" != "0" ] && [ "$SMP_CORES" != "2" ]; then
     echo "error: RPI5_SMP_CORES must be 0 or 2" >&2
@@ -91,7 +91,7 @@ if [ "$SMP_CORES" != "0" ] && [ "$SMP_CORES" != "2" ]; then
 fi
 smp_trampoline=""
 if [ "$SMP_CORES" = "2" ]; then
-    smp_trampoline="0x$(llvm-nm-19 "$ELF" | awk '$3=="rpi5_el3_secondary_trampoline"{print $1}')"
+    smp_trampoline="0x$(llvm-nm-20 "$ELF" | awk '$3=="rpi5_el3_secondary_trampoline"{print $1}')"
     if [ -z "${smp_trampoline#0x}" ]; then
         echo "error: two-core load requested but rpi5_el3_secondary_trampoline is absent" >&2
         exit 1
@@ -100,9 +100,9 @@ fi
 ddb_breakpoint_test_address=""
 ddb_breakpoint_checkpoint_address=""
 if [ "${RPI5_ARM_KERNEL_DDB_BREAKPOINT:-0}" = "1" ]; then
-    ddb_breakpoint_test_address="0x$(llvm-nm-19 "$ELF" |
+    ddb_breakpoint_test_address="0x$(llvm-nm-20 "$ELF" |
         awk '$3=="kernel_ddb_breakpoint_test_enabled" && !seen{print $1; seen = 1 }')"
-    ddb_breakpoint_checkpoint_address="0x$(llvm-nm-19 "$ELF" |
+    ddb_breakpoint_checkpoint_address="0x$(llvm-nm-20 "$ELF" |
         awk '$3=="kernel_ddb_breakpoint_test_checkpoint" && !seen{print $1; seen = 1 }')"
     if [ -z "${ddb_breakpoint_test_address#0x}" ] ||
             [ -z "${ddb_breakpoint_checkpoint_address#0x}" ]; then
@@ -122,9 +122,9 @@ fi
 peer_console_ddb_test_address=""
 peer_console_ddb_checkpoint_address=""
 if [ "${RPI5_ARM_PEER_CONSOLE_DDB:-0}" = "1" ]; then
-    peer_console_ddb_test_address="0x$(llvm-nm-19 "$ELF" |
+    peer_console_ddb_test_address="0x$(llvm-nm-20 "$ELF" |
         awk '$3=="kernel_ddb_console_test_enabled" && !seen{print $1; seen = 1 }')"
-    peer_console_ddb_checkpoint_address="0x$(llvm-nm-19 "$ELF" |
+    peer_console_ddb_checkpoint_address="0x$(llvm-nm-20 "$ELF" |
         awk '$3=="kernel_boot_prologue" && !seen{print $1; seen = 1 }')"
     if [ -z "${peer_console_ddb_test_address#0x}" ] ||
             [ -z "${peer_console_ddb_checkpoint_address#0x}" ]; then

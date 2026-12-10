@@ -7,7 +7,7 @@ import sys
 from pass_line import report_pass
 
 
-LLVM_NM = "llvm-nm-19"
+LLVM_NM = "llvm-nm-20"
 
 
 def symbol_address(elf_path, symbol):

@@ -26,31 +26,31 @@ PIPEFAIL = "#!/usr/bin/env bash\nset -euo pipefail\n"
 SCENARIOS = [
     # (label, script body, expected findings)
     ("the pipeline that broke CI",
-     'A="$(llvm-nm-19 "$E" | awk \'$3 == "s" { print $1; exit }\')"\n', 1),
+     'A="$(llvm-nm-20 "$E" | awk \'$3 == "s" { print $1; exit }\')"\n', 1),
     ("the same pipeline reading to EOF",
-     'A="$(llvm-nm-19 "$E" | awk \'$3 == "s" && !seen { print $1; seen = 1 }\')"\n',
+     'A="$(llvm-nm-20 "$E" | awk \'$3 == "s" && !seen { print $1; seen = 1 }\')"\n',
      0),
     ("head after a large producer",
-     'A="$(llvm-objdump-19 -d "$E" | head -1)"\n', 1),
+     'A="$(llvm-objdump-20 -d "$E" | head -1)"\n', 1),
     ("grep -q after a large producer",
-     'llvm-readelf-19 -S "$E" | grep -q bss\n', 1),
+     'llvm-readelf-20 -S "$E" | grep -q bss\n', 1),
     ("grep -m after a large producer",
-     'llvm-nm-19 "$E" | grep -m 1 sym\n', 1),
+     'llvm-nm-20 "$E" | grep -m 1 sym\n', 1),
     ("sed q after a large producer",
-     'llvm-nm-19 "$E" | sed -n "1p;q"\n', 1),
+     'llvm-nm-20 "$E" | sed -n "1p;q"\n', 1),
     ("objdump, which is on the list too",
      'objdump -d "$E" | head -2\n', 1),
     # Not flagged, and each for its own reason.
     ("a large producer read to EOF by cat",
-     'llvm-nm-19 "$E" | cat > /dev/null\n', 0),
+     'llvm-nm-20 "$E" | cat > /dev/null\n', 0),
     ("an early-exit consumer fed by a small producer",
      'echo hello | head -1\n', 0),
     ("a large producer with no pipe at all",
-     'llvm-nm-19 "$E" > /tmp/out\n', 0),
+     'llvm-nm-20 "$E" > /tmp/out\n', 0),
 ]
 
 NO_PIPEFAIL = ("#!/usr/bin/env bash\nset -eu\n"
-               'A="$(llvm-nm-19 "$E" | awk \'{ print $1; exit }\')"\n')
+               'A="$(llvm-nm-20 "$E" | awk \'{ print $1; exit }\')"\n')
 
 
 def load():
@@ -107,14 +107,14 @@ def main() -> int:
             return 1
 
         # A declared line stops being reported, and only that exact line.
-        body = PIPEFAIL + 'A="$(llvm-nm-19 "$E" | head -1)"\n'
-        checker.DECLARED[("planted.sh", 'A="$(llvm-nm-19 "$E" | head -1)"')] = \
+        body = PIPEFAIL + 'A="$(llvm-nm-20 "$E" | head -1)"\n'
+        checker.DECLARED[("planted.sh", 'A="$(llvm-nm-20 "$E" | head -1)"')] = \
             "planted by the control"
         if findings_for(checker, tree, body):
             print("FAIL pipefail-early-exit control: a declared line was "
                   "still reported")
             return 1
-        edited = PIPEFAIL + 'A="$(llvm-nm-19 "$E" | head -2)"\n'
+        edited = PIPEFAIL + 'A="$(llvm-nm-20 "$E" | head -2)"\n'
         if not findings_for(checker, tree, edited):
             print("FAIL pipefail-early-exit control: editing a declared line "
                   "did not bring it back for review")

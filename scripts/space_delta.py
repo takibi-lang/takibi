@@ -41,7 +41,7 @@ def build(tree):
 
 
 def sizes(elf):
-    out = subprocess.run(["llvm-size-19", str(elf)], text=True, check=True,
+    out = subprocess.run(["llvm-size-20", str(elf)], text=True, check=True,
                          stdout=subprocess.PIPE).stdout.splitlines()[1].split()
     return {"text": int(out[0]), "data": int(out[1]), "bss": int(out[2])}
 
@@ -72,10 +72,10 @@ def symbol_deltas(target, before, after, *, ambiguous=()):
 
 
 def symbols(elf):
-    out = subprocess.run(["llvm-nm-19", "-S", str(elf)], text=True, check=True,
+    out = subprocess.run(["llvm-nm-20", "-S", str(elf)], text=True, check=True,
                          stdout=subprocess.PIPE).stdout
     table, readonly, ambiguous = symbol_sizes(out)
-    out = subprocess.run(["llvm-nm-19", str(elf)], text=True, check=True,
+    out = subprocess.run(["llvm-nm-20", str(elf)], text=True, check=True,
                          stdout=subprocess.PIPE).stdout
     for line in out.splitlines():
         parts = line.split()

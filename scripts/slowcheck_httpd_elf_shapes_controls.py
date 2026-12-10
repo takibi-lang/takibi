@@ -24,7 +24,7 @@ def main():
                 declarations += [f".globl {name}", f".type {name}, %object",
                                  f"{name}: .quad {value}", f".size {name}, 8"]
         asm.write_text("\n".join(declarations) + "\n")
-        subprocess.run(["llvm-mc-19", "--triple=aarch64-none-elf", "--filetype=obj",
+        subprocess.run(["llvm-mc-20", "--triple=aarch64-none-elf", "--filetype=obj",
                         str(asm), "-o", str(expected)], check=True)
         busybox, matching, stale, unloadable, invalid = (
             root / name for name in ("busybox", "matching", "stale", "unloadable", "invalid")

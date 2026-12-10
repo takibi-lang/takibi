@@ -56,9 +56,9 @@ rm -f "$RUN_DIR"/uart.log "$RUN_DIR"/gdb.log "$RUN_DIR"/qemu.log
 "$TAKIBI" "$FIXTURE/fixture.tkb" --target aarch64-none-elf --cpu cortex-a53 \
     "${FLAGS[@]}" --facts "$RUN_DIR/facts" -o "$RUN_DIR/fixture.o"
 cp "$RUN_DIR/facts/debug-metadata.json" "$RUN_DIR/metadata.json"
-llvm-mc-19 --triple=aarch64-none-elf --filetype=obj "$FIXTURE/entry.S" \
+llvm-mc-20 --triple=aarch64-none-elf --filetype=obj "$FIXTURE/entry.S" \
     -o "$RUN_DIR/entry.o"
-ld.lld-19 -T "$FIXTURE/link.ld" "$RUN_DIR/entry.o" \
+ld.lld-20 -T "$FIXTURE/link.ld" "$RUN_DIR/entry.o" \
     "$RUN_DIR/fixture.o" -o "$RUN_DIR/fixture.elf"
 # GitHub issue #766: debug_return_abi.gdb breaks on the fixture's probes by
 # name; refuse a fixture that no longer defines them before booting it.

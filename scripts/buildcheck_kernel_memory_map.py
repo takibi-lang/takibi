@@ -92,7 +92,7 @@ OFFSET_ANCHOR = "boot_stack_run_bottom"
 # holds them, read from the build rather than from the document.
 ORDERED_BOUNDARIES = ("_start", "__bss_start", "__bss_end", OFFSET_ANCHOR,
                       "usable_ram_start")
-NM_CANDIDATES = ["llvm-nm-19", "llvm-nm", "nm"]
+NM_CANDIDATES = ["llvm-nm-20", "llvm-nm", "nm"]
 
 
 def fail(message):

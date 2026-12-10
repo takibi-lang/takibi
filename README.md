@@ -4,7 +4,7 @@ Takibi is a from-scratch systems language and a Linux-ABI-compatible
 monolithic kernel, designed and developed together, to turn kernel runtime
 failures into compile-time errors.
 
-The compiler is written in OCaml and emits native code through LLVM 19. The
+The compiler is written in OCaml and emits native code through LLVM 20. The
 kernel boots on QEMU/AArch64 and Raspberry Pi 5 with several cores, runs
 existing Alpine AArch64 binaries (BusyBox, musl) unmodified at EL0, mounts an
 ext2 root, and serves files with BusyBox HTTPd over its own TCP/IP stack.
@@ -21,8 +21,8 @@ The commands below assume Debian GNU/Linux stable. Everything needed comes
 from apt and opam.
 
 ```bash
-# System packages: LLVM 19, QEMU, filesystem tools, Python, Java
-sudo apt install opam cmake llvm-19 llvm-19-dev lld-19 libzstd-dev \
+# System packages: LLVM 20, QEMU, filesystem tools, Python, Java
+sudo apt install opam cmake llvm-20 llvm-20-dev lld-20 libzstd-dev \
     qemu-system-arm qemu-user ipxe-qemu gdb-multiarch curl \
     mtools cpio e2fsprogs e2tools python3-serial openjdk-21-jre-headless
 
@@ -31,8 +31,8 @@ opam init
 opam switch create takibi 5.4.0
 eval $(opam env --switch=takibi)
 opam install --deps-only --with-test .
-# takibi.opam pins llvm.19-static; the compiler refuses to start when the
-# linked LLVM major differs from its LLVM 19 stub headers (#1596).
+# takibi.opam pins llvm.20-static; the compiler refuses to start when the
+# linked LLVM major differs from its LLVM 20 stub headers (#1596).
 
 # The TLA+ model checkers and z3, which the build and the tests use
 bash scripts/fetch_model_tools.sh

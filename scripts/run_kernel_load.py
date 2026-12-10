@@ -396,7 +396,7 @@ def rpi5_fixture_digest(elf):
 
     def readelf(argument):
         return subprocess.check_output(
-            ["llvm-readelf-19", argument, "--wide", str(elf)],
+            ["llvm-readelf-20", argument, "--wide", str(elf)],
             text=True, stderr=subprocess.STDOUT)
 
     symbols = symbol_records(readelf("--symbols"), (symbol_name,))

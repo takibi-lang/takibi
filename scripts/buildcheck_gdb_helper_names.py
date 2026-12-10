@@ -88,8 +88,8 @@ from pathlib import Path
 from pass_line import report_pass
 
 
-LLVM_DWARFDUMP = "llvm-dwarfdump-19"
-LLVM_NM = "llvm-nm-19"
+LLVM_DWARFDUMP = "llvm-dwarfdump-20"
+LLVM_NM = "llvm-nm-20"
 
 # Subscript keys of a helper's own Python dicts, not a kernel value: the
 # file, then the keys it may use.

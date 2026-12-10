@@ -821,11 +821,11 @@ def build_mutant(work):
                     "--internal-allow-unused", "-o", obj],
                    cwd=root, check=True, capture_output=True)
     stubs = os.path.join(work, "stubs.o")
-    subprocess.run(["llvm-mc-19", "--triple=x86_64-pc-linux-gnu", "--filetype=obj",
+    subprocess.run(["llvm-mc-20", "--triple=x86_64-pc-linux-gnu", "--filetype=obj",
                     os.path.join(REPO, "linux_user/ext2_host/host_stubs.S"), "-o", stubs],
                    check=True)
     build = os.path.join(REPO, "linux_user/build")
-    subprocess.run(["ld.lld-19", "-static", "-nostdlib", "-e", "_start", obj,
+    subprocess.run(["ld.lld-20", "-static", "-nostdlib", "-e", "_start", obj,
                     os.path.join(build, "startup.o"), os.path.join(build, "syscall.o"),
                     stubs, "-o", exe], check=True)
     return exe

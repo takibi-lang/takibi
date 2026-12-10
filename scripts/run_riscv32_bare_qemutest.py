@@ -99,14 +99,14 @@ def build(takibi, platform, out, start_src=None):
         with open(start, "w") as f:
             f.write(start_src)
     start_o = os.path.join(out, platform + "_" + os.path.basename(start) + ".o")
-    run(["llvm-mc-19", "--triple=" + TRIPLE, "--filetype=obj", start,
+    run(["llvm-mc-20", "--triple=" + TRIPLE, "--filetype=obj", start,
          "-o", start_o])
     stem = os.path.join(out, platform + ("_planted" if start_src else ""))
-    run(["ld.lld-19", "-T", os.path.join(SRC, script), start_o, obj,
+    run(["ld.lld-20", "-T", os.path.join(SRC, script), start_o, obj,
          "-o", stem + ".elf"])
     if not flat:
         return stem + ".elf"
-    run(["llvm-objcopy-19", "-O", "binary", stem + ".elf", stem + ".bin"])
+    run(["llvm-objcopy-20", "-O", "binary", stem + ".elf", stem + ".bin"])
     return stem + ".bin"
 
 

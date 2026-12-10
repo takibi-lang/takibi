@@ -60,9 +60,9 @@ else
         --dtb "$capture/cold.dtb" --observation "$capture" --review "$review" --out "$work"
     cp "$capture"/{cold.dtb,peer-state.txt,resident-stub.img} "$work/"
     cp "$review" "$work/firmware-review.json"
-    llvm-mc-19 --triple=aarch64-none-elf --filetype=obj \
+    llvm-mc-20 --triple=aarch64-none-elf --filetype=obj \
         "$root/scripts/rpi5_linux_swd_publish.S" -o "$work/publish.o"
-    llvm-objcopy-19 -O binary "$work/publish.o" "$work/publish.bin"
+    llvm-objcopy-20 -O binary "$work/publish.o" "$work/publish.bin"
     test -s "$work/publish.bin"
     test "$(stat -c %s "$work/publish.bin")" -le 16384
 fi

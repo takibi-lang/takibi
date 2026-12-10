@@ -164,9 +164,9 @@ if ! flock -n 9; then
     exit 1
 fi
 if [ "$ALLOC_ROLLBACK_POINT" = mmap-noslot ]; then
-    llvm-mc-19 --triple=aarch64-none-elf --filetype=obj \
+    llvm-mc-20 --triple=aarch64-none-elf --filetype=obj \
         "$REPO_ROOT/kernel/tests/mmap_noslot/entry.S" -o "$ARTIFACT_POINT_DIR/mmap-noslot.o"
-    ld.lld-19 -pie --no-dynamic-linker -e _start "$ARTIFACT_POINT_DIR/mmap-noslot.o" \
+    ld.lld-20 -pie --no-dynamic-linker -e _start "$ARTIFACT_POINT_DIR/mmap-noslot.o" \
         -o "$ARTIFACT_POINT_DIR/mmap-noslot.elf"
     (
         cd "$ARTIFACT_POINT_DIR"

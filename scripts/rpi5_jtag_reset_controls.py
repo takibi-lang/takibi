@@ -104,14 +104,14 @@ def run_case(case: str) -> tuple[subprocess.CompletedProcess[str], int, list[lis
         fake = temp / "openocd"
         fake.write_text(FAKE_OPENOCD, encoding="ascii")
         fake.chmod(0o755)
-        fake_nm = temp / "llvm-nm-19"
+        fake_nm = temp / "llvm-nm-20"
         fake_nm.write_text(
             "#!/bin/sh\nprintf '%s\\n' '0000000000200800 T el1_vectors'"
             " '0000000000300000 T kernel_text_end'\n",
             encoding="ascii")
         fake_nm.chmod(0o755)
         if case in ("peer_eligible", "peer_unreadable"):
-            fake_objdump = temp / "llvm-objdump-19"
+            fake_objdump = temp / "llvm-objdump-20"
             start = [f"{0x200000 + 4 * i:x}: d503201f nop" for i in range(7)]
             psci = [f"{0x201000 + 4 * i:x}: d503201f nop" for i in range(7)]
             output = ["0000000000200000 <_start>:", *start,
@@ -272,12 +272,12 @@ def verify_loader_refuses_high_pc() -> None:
             "printf '%s\\n' '0x00100000: edfe0dd0'\n",
             encoding="ascii")
         executable.chmod(0o755)
-        readelf = temp / "llvm-readelf-19"
+        readelf = temp / "llvm-readelf-20"
         readelf.write_text(
             "#!/bin/sh\nprintf '%s\\n' 'Entry point address: 0x200000'\n",
             encoding="ascii")
         readelf.chmod(0o755)
-        nm = temp / "llvm-nm-19"
+        nm = temp / "llvm-nm-20"
         nm.write_text(
             "#!/bin/sh\n"
             "printf '%s\\n' "

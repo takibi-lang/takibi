@@ -37,8 +37,8 @@ OPENOCD_ARGS=(
 work_dir=$(mktemp -d)
 trap 'rm -rf "$work_dir"' EXIT
 
-llvm-mc-19 --triple=aarch64-none-elf --filetype=obj "$PROBE_S" -o "$work_dir/smp_probe.o"
-ld.lld-19 -T "$PROBE_LD" "$work_dir/smp_probe.o" -o "$work_dir/smp_probe.elf"
+llvm-mc-20 --triple=aarch64-none-elf --filetype=obj "$PROBE_S" -o "$work_dir/smp_probe.o"
+ld.lld-20 -T "$PROBE_LD" "$work_dir/smp_probe.o" -o "$work_dir/smp_probe.elf"
 
 echo "Loading MPIDR_EL1 probe (kernel/platform/rpi5/jtag/smp_probe.S) at $PROBE_ADDR via bcm2712.cpu3..."
 openocd "${OPENOCD_ARGS[@]}" \

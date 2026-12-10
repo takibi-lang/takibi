@@ -56,9 +56,9 @@ TAKIBI  := _build/default/bin/main.exe
 # left at normal priority, win the CPU when both want it.
 # scripts/check_nice_heavy.py holds every heavy recipe to it.
 NICE_HEAVY := nice -n 10
-LLVM_MC      := llvm-mc-19
-LLD          := ld.lld-19
-LLVM_OBJCOPY := llvm-objcopy-19
+LLVM_MC      := llvm-mc-20
+LLD          := ld.lld-20
+LLVM_OBJCOPY := llvm-objcopy-20
 
 # -- This file covers kernel/ + the compiler only ------------------------------
 # All new implementation and maintenance work happens under `kernel/` (see
@@ -3404,7 +3404,7 @@ range-obligation-control: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_range_obligations.py --control $(TAKIBI)
 
 HERD7        ?= herd7
-LLVM_OBJDUMP ?= llvm-objdump-19
+LLVM_OBJDUMP ?= llvm-objdump-20
 # The kernel object is built under the kernel build lock, like every lane's
 # kernel output: as a direct prerequisite it raced allcheck's kernel lanes
 # building the same ext2.img (scripts/check_lane_kernel_prereqs.py).
@@ -3565,7 +3565,7 @@ hardware-lock-check:
 	@python3 scripts/buildcheck_hardware_lock.py --controls
 
 ## The riscv32 tools bare-metal RISC-V work (#1553) needs: qemu-system-riscv32,
-## llc-19 with riscv32, ld.lld-19 and the hardware toolchain's gcc. Not in any
+## llc-20 with riscv32, ld.lld-20 and the hardware toolchain's gcc. Not in any
 ## aggregate: it depends on the container image and TAKIBI_HARDWARE_HOME.
 .PHONY: riscv32-tools-check
 riscv32-tools-check:

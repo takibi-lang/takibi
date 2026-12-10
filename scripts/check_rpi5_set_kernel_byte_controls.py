@@ -38,7 +38,7 @@ def run_case(mode: str) -> subprocess.CompletedProcess[str]:
         shutil.copy2(SOURCE, scripts / SOURCE.name)
         (tree / "kernel.elf").write_bytes(b"ELF")
         executable(
-            tools / "llvm-nm-19",
+            tools / "llvm-nm-20",
             "#!/bin/sh\n"
             "printf '%s\\n' '0000000000555651 B test_flag' "
             "'0000000000201820 T gic_irq_dispatch'\n",

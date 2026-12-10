@@ -241,9 +241,9 @@ def qemu_boot_controls():
             elf = root / f"image-{size}.elf"
             asm.write_text(f".bss\n.skip {size}\n")
             for command in (
-                ["llvm-mc-19", "-triple=aarch64", "-filetype=obj", str(asm),
+                ["llvm-mc-20", "-triple=aarch64", "-filetype=obj", str(asm),
                  "-o", str(obj)],
-                ["ld.lld-19", "-T", str(script), str(obj), "-o", str(elf)],
+                ["ld.lld-20", "-T", str(script), str(obj), "-o", str(elf)],
             ):
                 subprocess.run(command, check=True, capture_output=True)
             result = subprocess.run(
@@ -325,9 +325,9 @@ def link_image(root, base, size):
     elf = root / f"image-{base:x}-{size:x}.elf"
     asm.write_text(f".bss\n.skip {size}\n")
     for command in (
-        ["llvm-mc-19", "-triple=aarch64", "-filetype=obj", str(asm),
+        ["llvm-mc-20", "-triple=aarch64", "-filetype=obj", str(asm),
          "-o", str(obj)],
-        ["ld.lld-19", "-T", str(script), str(obj), "-o", str(elf)],
+        ["ld.lld-20", "-T", str(script), str(obj), "-o", str(elf)],
     ):
         subprocess.run(command, check=True, capture_output=True)
     return elf

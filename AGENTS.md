@@ -1,7 +1,7 @@
 # takibi
 
 Takibi is a self-made language compiler written in OCaml 5.4.0. It generates
-native machine code through an LLVM 19 backend.
+native machine code through an LLVM 20 backend.
 
 The project's ultimate goal is to demonstrate that runtime errors in a
 monolithic Unix-like kernel can be lifted into compile-time errors using
@@ -458,6 +458,6 @@ runs, gating `allbuild` for several of them so no kernel lane ran at all.
 
 ## Toolchain
 
-The repository uses OCaml 5.4.0, dune, menhir, LLVM 19 OCaml bindings,
-`llvm-mc-19`, `ld.lld-19`, `qemu-system-aarch64`, and `gdb-multiarch`.
+The repository uses OCaml 5.4.0, dune, menhir, LLVM 20 OCaml bindings,
+`llvm-mc-20`, `ld.lld-20`, `qemu-system-aarch64`, and `gdb-multiarch`.
 Stock host GDB is not an AArch64 substitute in this environment.

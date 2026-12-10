@@ -24,12 +24,12 @@ SYMBOL="$2"
 VALUE="$3"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BCM2712_CFG="$REPO_ROOT/kernel/platform/rpi5/jtag/bcm2712.cfg"
-address="0x$(llvm-nm-19 "$ELF" | awk -v symbol="$SYMBOL" '$3 == symbol { print $1 }')"
+address="0x$(llvm-nm-20 "$ELF" | awk -v symbol="$SYMBOL" '$3 == symbol { print $1 }')"
 if [ -z "${address#0x}" ]; then
     echo "error: symbol not found in $ELF: $SYMBOL" >&2
     exit 1
 fi
-irq_address="0x$(llvm-nm-19 "$ELF" | awk '$3 == "gic_irq_dispatch" && !seen { print $1; seen = 1 }')"
+irq_address="0x$(llvm-nm-20 "$ELF" | awk '$3 == "gic_irq_dispatch" && !seen { print $1; seen = 1 }')"
 if [ -z "${irq_address#0x}" ]; then
     echo "error: gic_irq_dispatch not found in $ELF" >&2
     exit 1

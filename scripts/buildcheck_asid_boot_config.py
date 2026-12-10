@@ -184,9 +184,9 @@ def handoff_instruction_problems(instructions, storage):
 def image(elf, facts):
     structs = read_structs(facts)
     symbols = symbol_records(subprocess.check_output(
-        ['llvm-readelf-19', '--symbols', '--wide', str(elf)], text=True))
+        ['llvm-readelf-20', '--symbols', '--wide', str(elf)], text=True))
     sections = section_records(subprocess.check_output(
-        ['llvm-readelf-19', '--sections', '--wide', str(elf)], text=True))
+        ['llvm-readelf-20', '--sections', '--wide', str(elf)], text=True))
     found = (image_problems(elf.read_bytes(), symbols, sections, structs) +
              handoff_layout_problems(symbols, sections, structs))
     if not found:

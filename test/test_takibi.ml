@@ -282,13 +282,13 @@ let riscv32_disassemble src =
     Fun.protect ~finally:(fun () -> Sys.remove obj) (fun () ->
       Llvm_target.TargetMachine.emit_to_file !Llvm_gen.the_module
         Llvm_target.CodeGenFileType.ObjectFile obj machine;
-      let ic = Unix.open_process_args_in "llvm-objdump-19"
-          [| "llvm-objdump-19"; "-d"; "--no-show-raw-insn";
+      let ic = Unix.open_process_args_in "llvm-objdump-20"
+          [| "llvm-objdump-20"; "-d"; "--no-show-raw-insn";
              "--mattr=+m,+a,+zicsr,+zifencei"; obj |] in
       let text = In_channel.input_all ic in
       (match Unix.close_process_in ic with
        | Unix.WEXITED 0 -> ()
-       | _ -> Alcotest.failf "llvm-objdump-19 failed on %s" obj);
+       | _ -> Alcotest.failf "llvm-objdump-20 failed on %s" obj);
       text))
 
 (* GitHub issue #315 follow-up: expect codegen to succeed AND to have
@@ -38233,16 +38233,16 @@ let pointer_width_fold_tests =
 let llvm_major_tests = [
   Alcotest.test_case "issue #1596: equal LLVM majors are accepted" `Quick (fun () ->
     Alcotest.(check (option string)) "no refusal" None
-      (Llvm_ext.major_mismatch ~header:19 ~linked:19));
+      (Llvm_ext.major_mismatch ~header:20 ~linked:20));
   Alcotest.test_case "issue #1596: a linked major differing from the header is refused"
     `Quick (fun () ->
-    match Llvm_ext.major_mismatch ~header:19 ~linked:20 with
+    match Llvm_ext.major_mismatch ~header:20 ~linked:19 with
     | None -> Alcotest.fail "mismatch accepted"
     | Some msg ->
       List.iter (fun part ->
         if not (Text_search.contains msg part) then
           Alcotest.failf "message lacks %S: %s" part msg)
-        ["LLVM 19 headers"; "links LLVM 20"; "opam install llvm.19-static"]);
+        ["LLVM 20 headers"; "links LLVM 19"; "opam install llvm.20-static"]);
 ]
 
 let named_groups_unisolated = [

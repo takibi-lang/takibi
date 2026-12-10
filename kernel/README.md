@@ -2094,7 +2094,7 @@ Beyond the compiler dependencies listed in the top-level README, kernel
 workflows use:
 
 ```text
-llvm-mc-19 and ld.lld-19
+llvm-mc-20 and ld.lld-20
 openocd and gdb-multiarch
 curl
 e2fsprogs and e2tools

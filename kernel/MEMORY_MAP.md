@@ -109,7 +109,7 @@ earns the interruption.
 An exact address for any of the three is one command away and is never stale:
 
 ```
-llvm-nm-19 kernel/build/rpi5/kernel.elf | grep __bss_end
+llvm-nm-20 kernel/build/rpi5/kernel.elf | grep __bss_end
 ```
 
 ### Load address

@@ -63,7 +63,7 @@ def problems(symbols, names):
 
 
 def read_symbols(elf):
-    listing = subprocess.run(["llvm-nm-19", "-S", str(elf)], check=True,
+    listing = subprocess.run(["llvm-nm-20", "-S", str(elf)], check=True,
                              capture_output=True, text=True, timeout=30).stdout
     symbols = {}
     for line in listing.splitlines():

@@ -11,7 +11,7 @@ from pass_line import CaseCount, report_pass
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECKER = ROOT / "scripts" / "buildcheck_elf_symbol_alignment.py"
-LLVM_MC = "llvm-mc-19"
+LLVM_MC = "llvm-mc-20"
 
 
 # GitHub issue #526: a control asserts the number of scenarios it ran.

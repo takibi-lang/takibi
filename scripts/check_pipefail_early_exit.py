@@ -7,7 +7,7 @@ writing takes SIGPIPE -- so a pipeline that got its answer reports a failure,
 and `set -e` aborts the script on it.
 
 That is not hypothetical. `scripts/run_kernel_ddb_qemutest.sh` read one symbol
-address with `llvm-nm-19 "$ELF" | awk '$3 == "sym" { print $1; exit }'`, and
+address with `llvm-nm-20 "$ELF" | awk '$3 == "sym" { print $1; exit }'`, and
 LLVM's SIGPIPE handler exits `EX_IOERR`, which is 74. The symbol table is
 123,783 bytes against a 64 KiB pipe buffer, so whether the producer had
 finished writing when awk left came down to scheduling: this development host
@@ -18,8 +18,8 @@ before the script's first echo is silent setup (GitHub issue #521).
 Deterministic once asked directly:
 
     set -o pipefail
-    llvm-nm-19 kernel-debug.elf | head -1 >/dev/null ; echo $?   -> 74
-    llvm-nm-19 kernel-debug.elf | cat  >/dev/null ; echo $?      ->  0
+    llvm-nm-20 kernel-debug.elf | head -1 >/dev/null ; echo $?   -> 74
+    llvm-nm-20 kernel-debug.elf | cat  >/dev/null ; echo $?      ->  0
 
 ## What this refuses, and what it deliberately does not
 

@@ -29,7 +29,7 @@ from pathlib import Path
 
 from pass_line import report_pass
 
-LLVM_OBJDUMP = "llvm-objdump-19"
+LLVM_OBJDUMP = "llvm-objdump-20"
 
 # GitHub issue #231: kernel/arch/arm64/mm/mmu.tkb's init_root() (originally
 # mmu.S's INIT_ROOT macro, textually duplicated once per root) is now one
@@ -576,7 +576,7 @@ def check_pan_leaf_frame(elf_path):
     if header[:7] != b"\x7fELF\x02\x01\x01" or header[16:20] != b"\x02\x00\xb7\x00":
         return ["PAN leaf frame verification requires a linked little-endian AArch64 ELF"]
     table = subprocess.run(
-        ["llvm-readelf-19", "--symbols", "--wide", elf_path], check=True,
+        ["llvm-readelf-20", "--symbols", "--wide", elf_path], check=True,
         capture_output=True, text=True).stdout
     symbols = {}
     for line in table.splitlines():
@@ -2564,7 +2564,7 @@ ASM_GENERATED_SYMBOLS = {
 
 def nm_symbols(obj):
     """(defined function names, defined names, undefined names) of `obj`."""
-    out = subprocess.run(["llvm-nm-19", obj], check=True,
+    out = subprocess.run(["llvm-nm-20", obj], check=True,
                          capture_output=True, text=True).stdout
     functions, defined, undefined = set(), set(), set()
     for line in out.splitlines():
@@ -2580,7 +2580,7 @@ def nm_symbols(obj):
 
 def relocation_counts(obj):
     """How many relocations of `obj` name each symbol."""
-    out = subprocess.run(["llvm-objdump-19", "-r", obj], check=True,
+    out = subprocess.run(["llvm-objdump-20", "-r", obj], check=True,
                          capture_output=True, text=True).stdout
     counts = {}
     for line in out.splitlines():

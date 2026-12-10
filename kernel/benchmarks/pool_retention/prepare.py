@@ -101,7 +101,7 @@ def main():
     sources += ['kernel/drivers/net/'+('virtio_net' if platform == 'qemu' else 'rp1_gem')+'.tkb', 'kernel/drivers/block/virtio_blk.tkb', f'kernel/platform/{platform}/init.tkb']
     subprocess.run([str(ROOT/'_build/default/bin/main.exe'), *sources, '--target', 'aarch64-none-elf', '--cpu', 'cortex-a53' if platform == 'qemu' else 'cortex-a76', '--regions', '-g', '-o', str(out/'main.o')], cwd=out, check=True)
     objects = [ROOT/f'kernel/build/{platform}/{name}.o' for name in ('entry', 'user_entry', 'fpsimd_probe', 'pmu')]
-    subprocess.run(['ld.lld-19', '-T', str(ROOT/('kernel/arch/arm64/boot/link_qemu.ld' if platform == 'qemu' else 'kernel/arch/arm64/boot/link.ld')), *map(str, objects), str(out/'main.o'), '-o', str(out/'kernel.elf')], check=True)
+    subprocess.run(['ld.lld-20', '-T', str(ROOT/('kernel/arch/arm64/boot/link_qemu.ld' if platform == 'qemu' else 'kernel/arch/arm64/boot/link.ld')), *map(str, objects), str(out/'main.o'), '-o', str(out/'kernel.elf')], check=True)
     subprocess.run(['python3', str(ROOT/'scripts/buildcheck_kernel_asm_invariants.py'), str(out/'kernel.elf'), '1' if platform == 'qemu' else '2'], check=True)
     subprocess.run(['python3', str(ROOT/'scripts/buildcheck_elf_symbol_alignment.py'), str(out/'kernel.elf'), 'boot_page_pool_cell', '16'], check=True)
 

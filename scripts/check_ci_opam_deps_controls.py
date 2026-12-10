@@ -48,7 +48,7 @@ PROJECT_OK = """
  (name takibi)
  (depends
   (ocaml (>= 5.4.0))
-  (llvm (= 19-static))
+  (llvm (= 20-static))
   dune-build-info
   menhir
   ppx_deriving

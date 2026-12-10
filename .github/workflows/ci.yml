@@ -56,8 +56,8 @@ concurrency:
 
 jobs:
   hardware-free:
-    # Pinned to 24.04 (noble), not ubuntu-latest: clang-19, llvm-19 and
-    # lld-19 come from noble's own signed archive (#1359), and a moved
+    # Pinned to 24.04 (noble), not ubuntu-latest: clang-20, llvm-20 and
+    # lld-20 come from noble's own signed archive (#1359), and a moved
     # `latest` would change which LLVM major the archive offers.
     runs-on: ubuntu-24.04
     strategy:
@@ -94,7 +94,7 @@ jobs:
       - name: Toolchain packages
         run: |
           bash scripts/run_lane.sh ci-apt bash -euo pipefail -c '
-            # GitHub issue #1359: clang-19 comes from the runner image
+            # GitHub issue #1359: clang-20 comes from the runner image
             # Ubuntu archive, verified by the signed apt index, not from an
             # unpinned https://apt.llvm.org/llvm.sh run as root.
             sudo apt-get update
@@ -105,7 +105,7 @@ jobs:
             # runs at all. qemu-user carries qemu-aarch64, the host oracle
             # of scripts/ext2_eq.py and scripts/busybox_reference.sh (#1131).
             sudo apt-get install -y --no-install-recommends \
-              clang-19 llvm-19 llvm-19-dev lld-19 libzstd-dev cmake \
+              clang-20 llvm-20 llvm-20-dev lld-20 libzstd-dev cmake \
               qemu-system-arm qemu-user ipxe-qemu gdb-multiarch \
               mtools cpio e2fsprogs e2tools python3-serial
           '
