@@ -4,7 +4,7 @@ GitHub issue #908. Each QEMU lane costs a guest boot (often several) and adds
 roughly its own time to every land, because allcheck is throughput bound
 (#886: 34 lanes on 24 host threads, about 9000 lane-seconds).
 `scripts/check_lane_budget.py` holds the number of leaf QEMU lanes at 25 and
-the CPU seconds of the last green allcheck's lanes at 17500 (provisional, #1587; #1198, re-derived 2026-11-07 to 14900, provisionally raised to 15000; scripts/check_lane_budget.py holds the authoritative value); AGENTS.md says a new error-case
+the CPU seconds of the last green allcheck's lanes at 15000 (#1587; #1198, re-derived 2026-11-07 to 14900, provisionally raised to 15000; scripts/check_lane_budget.py holds the authoritative value); AGENTS.md says a new error-case
 test joins an existing lane and a new lane needs the maintainer.
 
 This page classifies every leaf lane so that a new case knows where to go and
