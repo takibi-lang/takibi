@@ -1583,3 +1583,14 @@ print helpers the usize ones now delegate to. Accepted. On RV32 the tick
 cells double from 4 to 8 bytes, which the RISC-V port (#50) measures. Next
 trigger: the next change to kernel sources, layout, allocators or compiler
 code generation.
+
+## #1646 arch-neutral counter callers on the u64 timer API (incremental, measured)
+
+`scripts/space_delta.py` against issue-1560 b21b4d16d on the two production
+kernels: text -256 B on QEMU (927972 -> 927716) and -208 B on RPi5
+(4323168 -> 4322960); data, BSS, read-only symbols and `usable_ram_start`
+unchanged. The i64 reads became the same `mrs` as u64 and signed compares
+became unsigned ones; the few bytes saved are sign-handling the i64
+deadline and retransmit paths no longer need. Accepted. Next trigger: the
+next change to kernel sources, layout, allocators or compiler code
+generation.
