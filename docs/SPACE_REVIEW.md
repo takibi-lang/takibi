@@ -1634,3 +1634,12 @@ BSS, read-only symbols and usable_ram_start are unchanged. The fd refcount
 probe moved to a kernel-test file, so the production images no longer link
 its secondary side. A measure-only production QEMU boot reached ash readiness
 at 988.8 ms.
+
+## #1638 second slice review
+
+Against 01b9bc898 (issue-1639), `scripts/space_delta.py` shows text +288 B on
+QEMU (928280 -> 928568) and +304 B on RPi5 (4323524 -> 4323828) test kernels;
+data, BSS, read-only symbols and usable_ram_start are unchanged. The fd table
+and TCP boot probes moved to kernel-test files, so the production images no
+longer carry them. A measure-only production QEMU boot reached ash readiness
+at 947.3 ms.
