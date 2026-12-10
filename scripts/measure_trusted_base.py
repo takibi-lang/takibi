@@ -401,6 +401,11 @@ def main() -> None:
                      - set((KERNEL_DIR / "build").rglob("*.tkb")))
     stats = {c: measure(paths[c]) for c in CLASSES}
     stats["total"] = measure(all_paths)
+    import trusted_modules  # it imports this module
+    listed_names = set(trusted_modules.read_table()[0])
+    for c in CLASSES:
+        stats[c]["listed"] = len(listed_names & set(by_class[c]))
+    stats["total"]["listed"] = sum(stats[c]["listed"] for c in CLASSES)
     columns = CLASSES + ("total",)
 
     def row(label: str, value) -> None:
@@ -430,6 +435,10 @@ def main() -> None:
     atomic_files = {path for path in all_paths for _, body in unsafe_blocks(path)
                     if classify_unsafe(body) == ATOMIC_CATEGORY}
     print(f"  atomic ordering files (mint-listed, #989): {len(atomic_files)}")
+    # The only files that may hold the three counts above (#1622); the
+    # fast gate's check_trusted_modules.py holds each row to its file.
+    row("trusted modules (scripts/trusted_modules.tsv)",
+        lambda s: s["listed"])
     print("Checked kernel source coverage (depfiles)")
     for depfile in images + others:
         print(f"  {depfile.parent.relative_to(KERNEL_DIR / 'build').as_posix():44}: "

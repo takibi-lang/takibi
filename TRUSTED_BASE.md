@@ -1087,6 +1087,18 @@ raw casts, MMIO, extern declarations, and DMA/cache operations are reported as
 separate boundaries. Counts intentionally live in generated output rather than
 this document so that prose cannot silently become a stale status dashboard.
 
+Unsafe blocks, raw pointer casts and extern declarations are confined to
+the trusted modules of `scripts/trusted_modules.tsv` (#1622): each row names
+a kernel `.tkb` file, its count in each of the three categories and a reason.
+`scripts/check_trusted_modules.py` (fast gate, lexical, counted as the
+inventory counts) refuses one of the three in any unlisted file and holds
+every row to its file in each category, so the inventory's counts only fall
+and `--lower` records a fall in the same commit. The list covers every trust
+class; it began as the files that held one of the three when the check was
+added, and shrinking it is the follow-up work of #1618. Raw dereference
+through an existing pointer is not one of the three; the raw-deref budget
+below ratchets it.
+
 The trust ledger keeps the dated series those counts form
 (`docs/TRUST_LEDGER.json`, #986 slice 1). Each entry records the date, the
 HEAD it measured and one count per category -- the frame (`RAW_MINT_FILES`
