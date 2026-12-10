@@ -32,8 +32,6 @@ CEILING = 2048
 # physical frame growth. Lower an entry when its frame shrinks; delete it
 # at or under the ceiling.
 BUDGET = {
-    # Boot-only scheduler probe, run once on the boot stack early in boot.
-    "kernel_process_scheduler_probe": 3312,
     # ext2 write path; runs on a process stack with a shallow caller chain.
     "ext2_update_regular_file": 2640,
 }

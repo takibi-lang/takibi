@@ -6367,6 +6367,17 @@ const KERNEL_CRASH_TRACE_WORDS: usize = 192;
 const KERNEL_CRASH_TRACE_STORAGE_WORDS: usize = 768;
 // How many records the storage holds in total, for the reader's walk.
 const KERNEL_CRASH_TRACE_SLOTS: usize = 64;
+// GitHub issue #1571: the boot probes' copy of the crash trace. A 1536-byte
+// array on the probe's own frame put kernel_process_scheduler_probe at 3 KiB
+// on the boot stack. Each copy and the scan of it run inside one preempt_off
+// region, so only the running CPU touches its element and nothing in the
+// region blocks; no interrupt handler uses this store. The live report
+// (kernel_process_trace_report, also called from GDB) keeps its own stack
+// copy because a debugger call can land inside a probe's region.
+struct per_cpu ProcessProbeTraceCell {
+    private words: [usize; KERNEL_CRASH_TRACE_WORDS];
+}
+private let mut process_probe_trace: [ProcessProbeTraceCell; KERNEL_MAX_CORES];
 const ProcessTraceFork: usize = 1;
 const ProcessTraceExecPrepare: usize = 2;
 const ProcessTraceExecCommit: usize = 3;
@@ -12748,28 +12759,30 @@ fn kernel_process_trace_block_wake_probe() -> bool !{unsafe} {
             }
         }
     }
-    let mut trace: [usize; KERNEL_CRASH_TRACE_WORDS];
-    let trace_count: usize = kernel_process_crash_trace_copy(trace as []usize);
     let mut saw_block: bool = false;
     let mut saw_wake: bool = false;
-    for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
-        if (item < trace_count) {
-            let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
-            let kind: usize =
-                trace[base + KERNEL_PROCESS_TRACE_EVENT_WORD];
-            if (kind == ProcessTraceBlock &&
-                trace[base + KERNEL_PROCESS_TRACE_PID_WORD] == parent_pid + 1 &&
-                trace[base + KERNEL_PROCESS_TRACE_PEER_PID_WORD] == parent_pid &&
-                trace[base + KERNEL_PROCESS_TRACE_STATE_WORD] == 3 &&
-                trace[base + KERNEL_PROCESS_TRACE_WAIT_REASON_WORD] == 1) {
-                saw_block = true;
-            }
-            if (kind == ProcessTraceWake &&
-                trace[base + KERNEL_PROCESS_TRACE_PID_WORD] == parent_pid + 1 &&
-                trace[base + KERNEL_PROCESS_TRACE_PEER_PID_WORD] == parent_pid &&
-                trace[base + KERNEL_PROCESS_TRACE_STATE_WORD] == 1 &&
-                trace[base + KERNEL_PROCESS_TRACE_WAIT_REASON_WORD] == 0) {
-                saw_wake = true;
+    preempt_off (cpu) {
+        let trace = process_probe_trace[cpu].words as []usize;
+        let trace_count: usize = kernel_process_crash_trace_copy(trace);
+        for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
+            if (item < trace_count) {
+                let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
+                let kind: usize =
+                    trace[base + KERNEL_PROCESS_TRACE_EVENT_WORD];
+                if (kind == ProcessTraceBlock &&
+                    trace[base + KERNEL_PROCESS_TRACE_PID_WORD] == parent_pid + 1 &&
+                    trace[base + KERNEL_PROCESS_TRACE_PEER_PID_WORD] == parent_pid &&
+                    trace[base + KERNEL_PROCESS_TRACE_STATE_WORD] == 3 &&
+                    trace[base + KERNEL_PROCESS_TRACE_WAIT_REASON_WORD] == 1) {
+                    saw_block = true;
+                }
+                if (kind == ProcessTraceWake &&
+                    trace[base + KERNEL_PROCESS_TRACE_PID_WORD] == parent_pid + 1 &&
+                    trace[base + KERNEL_PROCESS_TRACE_PEER_PID_WORD] == parent_pid &&
+                    trace[base + KERNEL_PROCESS_TRACE_STATE_WORD] == 1 &&
+                    trace[base + KERNEL_PROCESS_TRACE_WAIT_REASON_WORD] == 0) {
+                    saw_wake = true;
+                }
             }
         }
     }
@@ -13308,16 +13321,18 @@ fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
     // Fork is deliberately checked before the later scheduler tail wraps it
     // out. The ring's job is to retain the most recent causal history, not
     // to promise that an older lifecycle event survives arbitrary switches.
-    let mut fork_trace: [usize; KERNEL_CRASH_TRACE_WORDS];
-    let fork_trace_count: usize =
-        kernel_process_crash_trace_copy(fork_trace as []usize);
     let mut saw_fork: bool = false;
-    for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
-        if (item < fork_trace_count &&
-            fork_trace[
-                item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
-                KERNEL_PROCESS_TRACE_EVENT_WORD] == ProcessTraceFork) {
-            saw_fork = true;
+    preempt_off (cpu) {
+        let fork_trace = process_probe_trace[cpu].words as []usize;
+        let fork_trace_count: usize =
+            kernel_process_crash_trace_copy(fork_trace);
+        for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
+            if (item < fork_trace_count &&
+                fork_trace[
+                    item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
+                    KERNEL_PROCESS_TRACE_EVENT_WORD] == ProcessTraceFork) {
+                saw_fork = true;
+            }
         }
     }
     kernel_process_scheduler_enable();
@@ -13354,19 +13369,21 @@ fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
         kernel_process_scheduler_probe_stack_arrive() == false) {
         return false;
     }
-    let mut trace: [usize; KERNEL_CRASH_TRACE_WORDS];
-    let trace_count: usize = kernel_process_crash_trace_copy(trace as []usize);
     let mut saw_schedule: bool = false;
     let mut saw_resume: bool = false;
     let mut saw_activate: bool = false;
-    for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
-        if (item < trace_count) {
-            let kind: usize = trace[
-                item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
-                KERNEL_PROCESS_TRACE_EVENT_WORD];
-            if (kind == ProcessTraceSchedule) { saw_schedule = true; }
-            if (kind == ProcessTraceResume) { saw_resume = true; }
-            if (kind == ProcessTraceAddressSpaceActivate) { saw_activate = true; }
+    preempt_off (cpu) {
+        let trace = process_probe_trace[cpu].words as []usize;
+        let trace_count: usize = kernel_process_crash_trace_copy(trace);
+        for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
+            if (item < trace_count) {
+                let kind: usize = trace[
+                    item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
+                    KERNEL_PROCESS_TRACE_EVENT_WORD];
+                if (kind == ProcessTraceSchedule) { saw_schedule = true; }
+                if (kind == ProcessTraceResume) { saw_resume = true; }
+                if (kind == ProcessTraceAddressSpaceActivate) { saw_activate = true; }
+            }
         }
     }
     let ok: bool = parent_sp == kernel_process_scheduler_probe_frame_a() && child_sp == el1_frame &&
@@ -13566,23 +13583,26 @@ fn kernel_process_crash_trace_ring_probe() -> bool {
                                     event + 200, event + 2000, 3, 2,
                                     7, event + 300, event + 400);
     }
-    let mut copied: [usize; KERNEL_CRASH_TRACE_WORDS];
-    let count: usize = kernel_process_crash_trace_copy(copied as []usize);
-    let mut ok: bool = count == KERNEL_CRASH_TRACE_EVENTS;
-    for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
-        let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
-        let expected: usize = item + 3;
-        if (copied[base] != expected ||
-            copied[base + 1] != 0 ||
-            copied[base + 2] != expected ||
-            copied[base + 3] != expected + 100 ||
-            copied[base + 4] != expected + 1000 ||
-            copied[base + 5] != expected + 200 ||
-            copied[base + 6] != expected + 2000 ||
-            copied[base + 7] != 3 || copied[base + 8] != 2 ||
-            copied[base + 9] != 7 || copied[base + 10] != expected + 300 ||
-            copied[base + 11] != expected + 400) {
-            ok = false;
+    let mut ok: bool = false;
+    preempt_off (cpu) {
+        let copied = process_probe_trace[cpu].words as []usize;
+        let count: usize = kernel_process_crash_trace_copy(copied);
+        ok = count == KERNEL_CRASH_TRACE_EVENTS;
+        for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
+            let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
+            let expected: usize = item + 3;
+            if (copied[base] != expected ||
+                copied[base + 1] != 0 ||
+                copied[base + 2] != expected ||
+                copied[base + 3] != expected + 100 ||
+                copied[base + 4] != expected + 1000 ||
+                copied[base + 5] != expected + 200 ||
+                copied[base + 6] != expected + 2000 ||
+                copied[base + 7] != 3 || copied[base + 8] != 2 ||
+                copied[base + 9] != 7 || copied[base + 10] != expected + 300 ||
+                copied[base + 11] != expected + 400) {
+                ok = false;
+            }
         }
     }
     kernel_process_execution_reset();
