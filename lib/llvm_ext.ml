@@ -24,7 +24,7 @@ external enable_stack_size_section : Llvm_target.TargetMachine.t -> unit
 (* #1596: lib/llvm_target_stubs.cpp writes TargetOptions at the offsets of
    the LLVM headers it was compiled against.  If the opam bindings link a
    different LLVM major, those writes land at wrong offsets (an unpinned
-   reinstall of llvm.20-static against llvm-20 headers dropped .stack_sizes
+   reinstall of llvm.20-static against LLVM 19 headers dropped .stack_sizes
    from every kernel object).  Refuse to run instead. *)
 external header_major : unit -> int = "takibi_llvm_header_major" [@@noalloc]
 external linked_major : unit -> int = "takibi_llvm_linked_major" [@@noalloc]
