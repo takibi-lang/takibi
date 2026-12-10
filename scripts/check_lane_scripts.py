@@ -64,6 +64,15 @@ def audit(inv, deriver):
     for lane in inv.get("cacheable", []):
         for rel, why in sorted(uncovered(inv, lane, deriver.derive(lane)).items()):
             lines.append(f"{lane} executes {rel} (needed by {why}), which its key omits")
+    # An artifact left out of the key must be one no lane reads.
+    for item in inv.get("qemu_default", {}).get("artifact_ignore", []):
+        word = item["glob"].rsplit("/", 1)[-1].strip("*")
+        for lane in inv.get("cacheable", []):
+            for rel in deriver.derive(lane):
+                body = deriver.body(rel) if rel not in lane_scripts.NOT_SCANNED else None
+                if body and word in body:
+                    lines.append(f"{lane} executes {rel}, which names {word},"
+                                 " an artifact the key ignores")
     needed = lane_scripts.required_default(inv, deriver)
     for rel in inv.get("qemu_default", {}).get("scripts", []):
         if rel not in needed:

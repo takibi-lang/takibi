@@ -236,11 +236,17 @@ def declared_files(inv, lane, repo=REPO):
                 if path.is_file():
                     files.add(str(path.relative_to(repo)))
     # Build output directories: every file on disk, tracked or not.
+    # Measurements the build writes beside its outputs that vary between
+    # rebuilds of identical sources and that no lane reads (#1555): keying
+    # them would make every land miss.
+    ignored = [item["glob"] for item in entry_of(inv, lane).get("artifact_ignore", [])]
     for directory in entry_of(inv, lane).get("artifacts", []):
         root = repo / directory
         for dirpath, _dirs, names in os.walk(root):
             for name in names:
-                files.add(str((Path(dirpath) / name).relative_to(repo)))
+                rel = str((Path(dirpath) / name).relative_to(repo))
+                if not any(fnmatch.fnmatchcase(rel, glob) for glob in ignored):
+                    files.add(rel)
     return sorted(files)
 
 

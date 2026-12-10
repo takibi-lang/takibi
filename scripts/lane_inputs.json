@@ -269,6 +269,12 @@
    "scripts/validate_log_ring_trace.py",
    "scripts/validate_protocol_trace.py",
    "scripts/verify_exception_frame.py"
+  ],
+  "artifact_ignore": [
+   {
+    "glob": "*.o.facts/allocwords",
+    "reason": "the compiler's GC allocation count for this compile (#923): it differs on every rebuild of identical sources, and no lane reads it (check_lane_scripts.py checks that no lane-executed script names it)"
+   }
   ]
  },
  "outputs": [

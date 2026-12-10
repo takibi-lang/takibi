@@ -125,6 +125,14 @@ holds 119 of 618 files. Replayed over 23 earlier land pairs, it makes 6
 of them reuse candidates, against 2 with all of `scripts/`, if the kernels
 rebuild byte-identically.
 
+The artifacts exclude `*.o.facts/allocwords`, the compiler's GC allocation
+count for each compile (#923). On 2026-12-10 two builds of the same tree
+(`make kernelbuild-check`, then `make -B kernelbuild-check`) left 12569 of
+12574 files under `kernel/build/qemu/` and `kernel/build/user/`
+byte-identical. The other 5 were allocwords files. Keyed, they would have
+made every land miss. `check_lane_scripts.py` checks that no lane-executed
+script names an ignored artifact.
+
 A miss prints which key components changed, for example `lane-cache: run
 kernelcheck-qemu-main: key changed: artifacts, scripts`. The components are
 scripts, make, tests, artifacts, other, tools, env and inventory. Each

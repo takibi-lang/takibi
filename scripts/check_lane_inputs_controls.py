@@ -150,6 +150,23 @@ def main():
         (repo / "kernel" / "build" / "qemu" / "extra.img").write_bytes(b"img")
         expect("a new built file moves the default key",
                lane_inputs.key("lane-b", repo) != after_elf)
+        # #1555: a measurement the build writes that varies on every
+        # rebuild (allocwords) is ignored, and only it; the miss diagnostic
+        # names the artifacts component for an ELF change.
+        coarse["qemu_default"]["artifact_ignore"] = [{"glob": "*.o.facts/allocwords", "reason": "r"}]
+        (repo / "scripts" / "lane_inputs.json").write_text(json.dumps(coarse))
+        facts = repo / "kernel" / "build" / "qemu" / "main.o.facts"
+        facts.mkdir()
+        (facts / "allocwords").write_text("1\n")
+        (facts / "deps.d").write_text("a\n")
+        ignored = lane_inputs.key_parts("lane-b", repo)
+        (facts / "allocwords").write_text("2\n")
+        expect("an ignored build measurement keeps the key",
+               lane_inputs.key_parts("lane-b", repo) == ignored)
+        (facts / "deps.d").write_text("b\n")
+        moved = lane_inputs.key_parts("lane-b", repo)
+        expect("a sibling build fact still moves the key, as the artifacts component",
+               lane_inputs.changed(ignored, moved) == ["artifacts"])
         expect("a lane's own entry wins over the default",
                lane_inputs.entry_of(coarse, "lane-a") is coarse["lanes"]["lane-a"])
 
