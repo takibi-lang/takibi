@@ -1531,3 +1531,11 @@ placement after `command_line_length` made the record 2752 B, which left
 room for only five records per chunk. No read-only symbol changes size.
 Runtime and stack watermarks were not measured. The maintainer accepted
 the trace word as the cost of D13 (2).
+
+## #1585 rest: omit-mask width and epoch bound (incremental, measured)
+
+`scripts/space_delta.py 80155293d` on the two production kernels: text,
+data, BSS, read-only symbols and `usable_ram_start` are unchanged on QEMU
+and RPi5 (the static_assert emits no code; the bound test replaces a
+constant compare). Next trigger: the next change to kernel sources, layout,
+allocators or compiler code generation.
