@@ -41,6 +41,7 @@ EXEMPT = {
     'check_nice_heavy.py': 'lexical lint over the Makefile',
     'check_qemu_vcpu_lease.py': 'lexical lint over runner sources',
     'check_workflow_shell.py': 'bash -n over workflow text',
+    'check_trust_ledger.py': 'reads land.sh as text for its receipt command (#1643)',
     'check_land_env_isolation.py': 'this rule itself; reads members as text',
     'check_land_env_isolation_controls.py': 'plants text members in a temp tree',
     'slowcheck_land_env_rerun.sh': 'the rerun itself; its members clear the variables',
