@@ -2,13 +2,15 @@
 // TaskMutex acquire and the waker its release calls.
 //
 // A waiter spins only while the task its lock word names is on a CPU, with
-// no bound; otherwise it registers under the lock's key, sets the WAITERS
-// bit in the still-held word and parks on its ordinary frame. The release
+// no bound; otherwise it registers under the owner's key, sets the WAITERS
+// bit in the still-held word and sleeps in place (#1586: any process
+// context, no frame handed in, kernel_process_task_mutex_park). The release
 // (kernel/lib/task_mutex.tkb) swaps in the free word and, when the swap
 // returned WAITERS, wakes every waiter registered under that key. A park
 // that finds no ordinary stack spins until the word is free instead (E2 a).
 // kernel/models/TaskMutexAdaptive.tla checks this protocol (variants flag,
-// flag2, fallback, flagfallback; controls flagnobit, flagstore).
+// flag2, fallback, flagfallback, nested, nested2; controls flagnobit,
+// flagstore, enteronwake).
 //
 // Owner test (E4). Linux reads owner->on_cpu through the task pointer in the
 // word, under RCU. A process record here is a pooled slot with no lock-free
@@ -18,12 +20,15 @@
 // asks whether any CPU publishes the tag its word names: the same answer,
 // at KERNEL_MAX_CORES loads per test.
 //
-// Current limitations (2026-12-09). Keep this list current as call sites
+// Current limitations (2026-12-10). Keep this list current as call sites
 // change; a limitation that goes stale here is worse than none.
 // - A FRAMELESS HOLDER NAMES NO OWNER. task_mutex_acquire_frameless,
-//   _boot and _short write tag 0, and a waiter spins on such a holder,
-//   because it cannot tell whether that holder runs. Those holders are boot,
-//   evidence probes, the first init_once and preempt-count holders.
+//   _boot, _short and task_mutex_trylock write tag 0, and a waiter spins on
+//   such a holder, because it cannot tell whether that holder runs. Those
+//   holders are boot, evidence probes, the first init_once, preempt-count
+//   holders and the trylock paths (TCP's pinned try, ext2's try take).
+// - A CALLER WITH NO TASK SPINS (D40 3 a, 10 a): idle, the boot thread and
+//   evidence probes; RECORDED task mutex spin without task counts them.
 // - THE PUBLISHED TAG MAY BE ONE SWITCH OLD. A waiter that reads a stale
 //   "running" spins one more round; a stale "not running" parks, and the
 //   release's WAITERS check wakes it. Neither loses a wakeup.
@@ -32,9 +37,10 @@
 //   would only make a waiter spin longer, never enter.
 // - THE WAKE IS BROADCAST. Every waiter registered under the key is woken
 //   and retries; there is no handoff and no FIFO order.
-// - THE CALLER MUST HOLD NO PREEMPT COUNT: the waiter may park and its
-//   fallback spin relies on preemption to let the owner run. The effects
-//   (may_block, requires_irq_unmasked) say so to the compiler.
+// - THE CALLER MUST HOLD NO PREEMPT COUNT: the waiter may sleep, and its
+//   fallback spin relies on the owner running elsewhere. may_block says so
+//   to the compiler. Lock guards may be held across the sleep; the reviewed
+//   types are in scripts/buildcheck_sleep_held_guards.py.
 use "kernel/lib/task_mutex.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/process_wait.tkb";

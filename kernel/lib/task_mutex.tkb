@@ -141,13 +141,13 @@ fn task_mutex_init(m: *TaskMutex @ id)  borrows(m) {
 // the annotation would do, and declined it there because a pool lock IS
 // safe from a handler. This is the case it declined it FOR.
 //
-// Maintainer D22-1 (A): this frameless entry never parks. In the kernel it
-// is for callers with no ordinary frame to park on -- boot, the first
-// init_once, evidence probes, idle -- and scripts/allowed_callers.tsv
-// confines it to them (task-mutex-frameless-callers). Its holder names no
-// owner, so a waiter spins on it rather than parks. A frame-free in-kernel
-// sleep that would retire this entry is GitHub issue #1586. Everything
-// else takes task_mutex_acquire (kernel/kernel/task_mutex_wait.tkb).
+// Maintainer D22-1 (A), D40: this frameless entry never sleeps. In the
+// kernel it is for callers that can only run with no task -- boot, the first
+// init_once, evidence probes -- and scripts/allowed_callers.tsv confines it
+// to them (task-mutex-frameless-callers). Its holder names no owner, so a
+// waiter spins on it rather than sleeps. Every process-context caller takes
+// task_mutex_acquire (kernel/kernel/task_mutex_wait.tkb), which sleeps in
+// place since #1586.
 fn task_mutex_acquire_frameless(m: *TaskMutex @ id)
         !{locks, may_block, unsafe, acquires_lock_30_connection} borrows(m) {
     task_mutex_spin(m, 0);

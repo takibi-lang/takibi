@@ -2,16 +2,19 @@
 //
 // The five scratch pools (ext2's, the block layer's, the exec staging's, the
 // syscall scratch's, the exec windows') keep KERNEL_MAX_CORES slots under
-// preemption. An operation that finds them all held spins with interrupts
-// unmasked and retries, and the tick moves a preempted holder back onto a
-// core; kernel/models/SlotPool.tla is the argument that every such wait ends.
+// preemption. An operation that finds them all held retries; from the second
+// round a task sleeps until a release (#1586, slot_pool_wait_arm in
+// task_mutex_wait.tkb), since a holder may itself be asleep on a lock, and
+// only a caller with no task spins. kernel/models/SlotPool.tla is the
+// argument that every such wait ends (its sleep variants).
 // This count is the measurement a capacity change would have to start from:
 // one per acquire that waited, however long it waited.
 //
-// Current limitations (2026-11-01):
+// Current limitations (2026-12-10):
 // - A total for the boot, not per core and not a duration.
-// - While KERNEL_PREEMPTIBLE is 0 holders do not outnumber cores, so only the
-//   two-core probe in ext2_mutation_contention_evidence.tkb makes it nonzero.
+// - Since #1586 a holder may sleep on a lock, so holders can outnumber cores
+//   even while KERNEL_PREEMPTIBLE is 0; the count is no longer bounded by
+//   the two-core probe in ext2_mutation_contention_evidence.tkb.
 
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";

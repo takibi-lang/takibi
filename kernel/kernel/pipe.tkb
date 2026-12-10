@@ -518,16 +518,12 @@ fn pipe_write_amount(pipe: borrow &mut Pipe, requested: usize) -> usize {
     return room;
 }
 
-// GitHub issue #638 stage 9 (lock-holder review, 2026-11-08), the tcp.tkb
-// verdict: the pipe lock is a TaskMutex, which does not mask interrupts. With
-// preemption on, a preempted holder and a same-core waiter both make progress,
-// slowly: the waiter spins with the preempt count at zero (task_mutex_acquire
-// is may_block, which no PreemptOff span may reach, #1350), so the next tick
-// switches it away and the successor walk reaches the holder. The cost is up
-// to a tick of spinning per contention, which the route review's
-// waiter-yields TaskMutex removes. Kept until the flip so the cost is a
-// decision, not an accident.
+// GitHub issue #638 stage 9 (lock-holder review, 2026-11-08) asserted the
+// cost of a TaskMutex waiter spinning a tick for a preempted holder. Since
+// #1586 such a waiter sleeps in place instead, so that cost is gone; the
+// assertion stays because this file's globals were reviewed only with
+// preemption off, and the flip (#1626) is where that review is redone.
 fn pipe_execution_model_assumption() {
     static_assert(KERNEL_PREEMPTIBLE == 0,
-                  "a TaskMutex waiter spins until the tick switches it to the holder (live: the acquire is may_block, so no span holds it, and the tick walks the run order); lifted at the flip, with the waiter-yields TaskMutex of the route review (GitHub issue #638)");
+                  "this file's globals were reviewed with preemption off; a TaskMutex waiter for a preempted holder sleeps since #1586, the rest is redone at the flip (GitHub issue #1626)");
 }
