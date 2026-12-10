@@ -166,7 +166,7 @@ linear struct KernelLogSnapshotGuard[lock: addr] { private held: usize; }
 // The first holder claims the storage.
 fn kernel_log_snapshot_take() -> KernelLogSnapshotGuard[&kernel_log_snapshot_lock]
         !{may_block, acquires_lock_30_log_snapshot, lock_guard_30_log_snapshot} {
-    task_mutex_acquire_frameless(&kernel_log_snapshot_lock);
+    task_mutex_acquire(&kernel_log_snapshot_lock);
     let mut guard: KernelLogSnapshotGuard[&kernel_log_snapshot_lock] = { 1 };
     kernel_log_snapshot_prepare(guard);
     return guard;
