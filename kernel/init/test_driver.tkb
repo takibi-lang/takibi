@@ -920,6 +920,102 @@ fn kernel_test_common_probes() !{unsafe} {
 
 // kernel_test_init_script: main's choice of init script (GitHub issue #1159:
 // a parameter, not a global).
+// GitHub issue #1650: noinline, so the resolved httpd images and the copies
+// its map passes are not on kernel_test_driver_run's frame, which stays live
+// under every boot probe, the kernel's deepest static call paths among them.
+private noinline fn kernel_test_httpd_images_probe() {
+    match syscall_filesystem_lookup() {
+        SyscallFilesystemReady::Unconfigured => {}
+        SyscallFilesystemReady::Configured(mut mount) => {
+            // The returned plans borrow this slot until their final map use.
+            let boot_exec_slot = exec_window_slot_acquire();
+            match kernel_exec_resolve_dynamic_ext2_images(
+                    &mount, exec_windows[boot_exec_slot.index].bytes as []u8) {
+                DynamicExecResolveResult::NotRequested => {}
+                DynamicExecResolveResult::Invalid => {
+                    kernel_boot_log("httpd images: invalid ext2 pair\n");
+                }
+                DynamicExecResolveResult::Resolved(images) => {
+                    if (images.primary.plan.entry == HTTPD_BUSYBOX_ENTRY &&
+                        images.primary.plan.load_segments == HTTPD_BUSYBOX_LOADS &&
+                        images.primary.plan.extent == HTTPD_BUSYBOX_EXTENT &&
+                        images.interpreter.plan.entry == HTTPD_MUSL_ENTRY &&
+                        images.interpreter.plan.load_segments == HTTPD_MUSL_LOADS &&
+                        images.interpreter.plan.extent == HTTPD_MUSL_EXTENT) {
+                        kernel_boot_log("httpd images: busybox-extras+musl valid\n");
+                        match httpd_image_mapping_check(
+                                &mount, images.primary, images.interpreter) {
+                            HttpdImageMapCheckResult::Invalid => {
+                                kernel_boot_log("httpd map: invalid\n");
+                            }
+                            HttpdImageMapCheckResult::Verified => {}
+                        }
+                        let ordinary_reservation = page_allocation_ordinary();
+                        let stack_probe = process_stack_boot_probe(
+                                images.primary.plan,
+                                kernel_exec_interpreter_bias(images.primary.plan),
+                                ordinary_reservation);
+                        let stack_ok: bool = match stack_probe {
+                            ProcessStackBootProbeResult::OutOfMemory => {
+                                kernel_boot_log("httpd map: auxv scratch allocation failed\n");
+                                false
+                            }
+                            ProcessStackBootProbeResult::DynamicInvalid => {
+                                kernel_boot_log("httpd map: dynamic auxv stack check failed\n");
+                                false
+                            }
+                            ProcessStackBootProbeResult::StaticInvalid => {
+                                kernel_boot_log("httpd map: static auxv stack check failed\n");
+                                false
+                            }
+                            ProcessStackBootProbeResult::Verified => { true }
+                        };
+                        let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] =
+                            address_space_leaf_table_slots_ordinary();
+                        let mapped = process_image_pair_map_ext2_in_root(
+                                images.primary.plan,
+                                &mount,
+                                images.primary.inode,
+                                images.primary.file_length,
+                                images.interpreter.plan,
+                                &mount,
+                                images.interpreter.inode,
+                                images.interpreter.file_length,
+                                kernel_exec_interpreter_bias(images.primary.plan),
+                                bs"check\0", 1, address_space_boot_root(), ordinary_reservation, leaf_table_slots);
+                        address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
+                        page_allocation_ordinary_end(ordinary_reservation);
+                        match mapped {
+                            ProcessImagePairProbeResult::Invalid => {
+                                kernel_boot_log("httpd map: combined invalid\n");
+                            }
+                            ProcessImagePairProbeResult::Ready(dynamic_pages) => {
+                                // The mapper no longer asserts these numbers
+                                // (#591), so the line claims only what it checks.
+                                if (stack_ok &&
+                                    process_image_page_count(dynamic_pages) == 331 &&
+                                    kernel_exec_interpreter_bias(
+                                        images.primary.plan) == 0x40000) {
+                                    kernel_boot_log("httpd map: combined pages=331 musl-bias=0x40000 auxv ready clean\n");
+                                } else if (stack_ok) {
+                                    kernel_boot_log("httpd map: combined layout changed\n");
+                                }
+                                let (dynamic_heap_start, dynamic_heap_limit) =
+                                    process_image_heap_range(dynamic_pages);
+                                kernel_syscall_process_configure(
+                                    kernel_syscall_process_slot(),
+                                    dynamic_heap_start, dynamic_heap_limit);
+                                process_image_unmap_ordinary(dynamic_pages);
+                            }
+                        }
+                    }
+                }
+            }
+            exec_window_slot_release(boot_exec_slot);
+        }
+    }
+}
+
 fn kernel_test_driver_run(kernel_test_init_script: bool) {
     console_measure_begin();
     // GitHub issue #414: the same baseline idea, one layer up, and
@@ -1056,96 +1152,7 @@ irq_uart_rx_unmask();
     // second kernel-side launch of the persistent demo shell -- collapsing
     // to a single top-level launch removed that gap, since init.sh's own
     // run no longer returns in the normal case (see below).
-    match syscall_filesystem_lookup() {
-        SyscallFilesystemReady::Unconfigured => {}
-        SyscallFilesystemReady::Configured(mut mount) => {
-            // The returned plans borrow this slot until their final map use.
-            let boot_exec_slot = exec_window_slot_acquire();
-            match kernel_exec_resolve_dynamic_ext2_images(
-                    &mount, exec_windows[boot_exec_slot.index].bytes as []u8) {
-                DynamicExecResolveResult::NotRequested => {}
-                DynamicExecResolveResult::Invalid => {
-                    kernel_boot_log("httpd images: invalid ext2 pair\n");
-                }
-                DynamicExecResolveResult::Resolved(images) => {
-                    if (images.primary.plan.entry == HTTPD_BUSYBOX_ENTRY &&
-                        images.primary.plan.load_segments == HTTPD_BUSYBOX_LOADS &&
-                        images.primary.plan.extent == HTTPD_BUSYBOX_EXTENT &&
-                        images.interpreter.plan.entry == HTTPD_MUSL_ENTRY &&
-                        images.interpreter.plan.load_segments == HTTPD_MUSL_LOADS &&
-                        images.interpreter.plan.extent == HTTPD_MUSL_EXTENT) {
-                        kernel_boot_log("httpd images: busybox-extras+musl valid\n");
-                        match httpd_image_mapping_check(
-                                &mount, images.primary, images.interpreter) {
-                            HttpdImageMapCheckResult::Invalid => {
-                                kernel_boot_log("httpd map: invalid\n");
-                            }
-                            HttpdImageMapCheckResult::Verified => {}
-                        }
-                        let ordinary_reservation = page_allocation_ordinary();
-                        let stack_probe = process_stack_boot_probe(
-                                images.primary.plan,
-                                kernel_exec_interpreter_bias(images.primary.plan),
-                                ordinary_reservation);
-                        let stack_ok: bool = match stack_probe {
-                            ProcessStackBootProbeResult::OutOfMemory => {
-                                kernel_boot_log("httpd map: auxv scratch allocation failed\n");
-                                false
-                            }
-                            ProcessStackBootProbeResult::DynamicInvalid => {
-                                kernel_boot_log("httpd map: dynamic auxv stack check failed\n");
-                                false
-                            }
-                            ProcessStackBootProbeResult::StaticInvalid => {
-                                kernel_boot_log("httpd map: static auxv stack check failed\n");
-                                false
-                            }
-                            ProcessStackBootProbeResult::Verified => { true }
-                        };
-                        let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] =
-                            address_space_leaf_table_slots_ordinary();
-                        let mapped = process_image_pair_map_ext2_in_root(
-                                images.primary.plan,
-                                &mount,
-                                images.primary.inode,
-                                images.primary.file_length,
-                                images.interpreter.plan,
-                                &mount,
-                                images.interpreter.inode,
-                                images.interpreter.file_length,
-                                kernel_exec_interpreter_bias(images.primary.plan),
-                                bs"check\0", 1, address_space_boot_root(), ordinary_reservation, leaf_table_slots);
-                        address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
-                        page_allocation_ordinary_end(ordinary_reservation);
-                        match mapped {
-                            ProcessImagePairProbeResult::Invalid => {
-                                kernel_boot_log("httpd map: combined invalid\n");
-                            }
-                            ProcessImagePairProbeResult::Ready(dynamic_pages) => {
-                                // The mapper no longer asserts these numbers
-                                // (#591), so the line claims only what it checks.
-                                if (stack_ok &&
-                                    process_image_page_count(dynamic_pages) == 331 &&
-                                    kernel_exec_interpreter_bias(
-                                        images.primary.plan) == 0x40000) {
-                                    kernel_boot_log("httpd map: combined pages=331 musl-bias=0x40000 auxv ready clean\n");
-                                } else if (stack_ok) {
-                                    kernel_boot_log("httpd map: combined layout changed\n");
-                                }
-                                let (dynamic_heap_start, dynamic_heap_limit) =
-                                    process_image_heap_range(dynamic_pages);
-                                kernel_syscall_process_configure(
-                                    kernel_syscall_process_slot(),
-                                    dynamic_heap_start, dynamic_heap_limit);
-                                process_image_unmap_ordinary(dynamic_pages);
-                            }
-                        }
-                    }
-                }
-            }
-            exec_window_slot_release(boot_exec_slot);
-        }
-    }
+    kernel_test_httpd_images_probe();
 
     if (kernel_test_init_script) {
     // The first userspace process is an ext2-resident ash init

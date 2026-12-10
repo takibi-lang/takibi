@@ -2683,135 +2683,157 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                     return ProcessImagePairProbeResult::Invalid;
                 }
                 ProcessImageSegmentsResult::Mapped(total) => {
-                    let combined_extent: usize =
-                        interpreter_bias + interpreter.extent;
-                    let heap_first_page: usize =
-                        (combined_extent + PAGE_SIZE - 1) / PAGE_SIZE;
-                    let heap_last_page: usize =
-                        heap_first_page +
-                        process_image_record_read(root, evidence).heap_page_count;
-                    // GitHub issue #1151: as the static path's region.
-                    mmap_region_clear_with_reservation(root, evidence, reservation);
-                    // The exact page counts that used to be asserted here
-                    // were busybox-extras + musl's; any musl binary maps
-                    // through this path since #591, so the layout is what
-                    // is checked, and the boot's httpd_loader view keeps
-                    // the measured numbers for that pair.
-                    if (heap_last_page > MMAP_REGION_FIRST_PAGE ||
-                        process_image_record_read(root, evidence).stack_low_page >=
-                            process_stack_top_page() -
-                            PROCESS_DYNAMIC_STACK_INITIAL_PAGES) {
-                        process_image_cleanup_root(target, reservation);
-                        return ProcessImagePairProbeResult::Invalid;
-                    }
-                    let mut mapped: usize = total;
-                    for leaf_table_index: usize in heap_first_page..<heap_last_page {
-                        if (process_image_pte_read(target, leaf_table_index) != 0) {
-                            process_image_cleanup_root(target, reservation);
-                            return ProcessImagePairProbeResult::Invalid;
-                        }
-                        match page_alloc_with_reservation(PageOwnerTag::UserPage, reservation) {
-                            PageAllocResult::OutOfMemory => {
-                                process_image_cleanup_root(target, reservation);
-                                return ProcessImagePairProbeResult::Invalid;
-                            }
-                            PageAllocResult::Allocated(heap_page) => {
-                                let bytes = page_bytes(heap_page);
-                                for i: usize in 0..<4096 { bytes[i] = 0; }
-                                if (process_image_install_page(target,
-                                        heap_page, leaf_table_index,
-                                        user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
-                                    process_image_cleanup_root(target, reservation);
-                                    return ProcessImagePairProbeResult::Invalid;
-                                }
-                                mapped = mapped + 1;
-                            }
-                        }
-                    }
-                    // musl and BusyBox httpd use more than one page while
-                    // parsing a request. Keep eight pages immediately below
-                    // the top mapped; the much larger reservation below
-                    // remains demand-faulted rather than eagerly consuming
-                    // every page in the 1 GiB address-space slot.
-                    for leaf_table_index: usize in
-                            process_stack_top_page() -
-                            (PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1)..<
-                            process_stack_top_page() {
-                        if (process_image_pte_read(target, leaf_table_index) != 0) {
-                            process_image_cleanup_root(target, reservation);
-                            return ProcessImagePairProbeResult::Invalid;
-                        }
-                        match page_alloc_with_reservation(PageOwnerTag::UserPage, reservation) {
-                            PageAllocResult::OutOfMemory => {
-                                process_image_cleanup_root(target, reservation);
-                                return ProcessImagePairProbeResult::Invalid;
-                            }
-                            PageAllocResult::Allocated(stack_page) => {
-                                let bytes = page_bytes(stack_page);
-                                for i: usize in 0..<4096 { bytes[i] = 0; }
-                                if (process_image_install_page(target,
-                                        stack_page, leaf_table_index,
-                                        user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
-                                    process_image_cleanup_root(target, reservation);
-                                    return ProcessImagePairProbeResult::Invalid;
-                                }
-                                mapped = mapped + 1;
-                            }
-                        }
-                    }
-                    match page_alloc_with_reservation(PageOwnerTag::UserPage, reservation) {
-                        PageAllocResult::OutOfMemory => {
-                            process_image_cleanup_root(target, reservation);
-                            return ProcessImagePairProbeResult::Invalid;
-                        }
-                        PageAllocResult::Allocated(stack) => {
-                            match process_dynamic_prepare_stack(
-                                    stack, primary, interpreter_bias,
-                                    argv, argc) {
-                                ProcessImageStackResult::Invalid => {
-                                    page_free(stack);
-                                    process_image_cleanup_root(target, reservation);
-                                    return ProcessImagePairProbeResult::Invalid;
-                                }
-                                ProcessImageStackResult::Ready => {
-                                        if (process_image_install_page(target,
-                                                stack, process_stack_top_page(),
-                                                user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
-                                            process_image_cleanup_root(target, reservation);
-                                            return ProcessImagePairProbeResult::Invalid;
-                                        }
-                                        mapped = mapped + 1;
-                                }
-                            }
-                        }
-                    }
-                    if (mapped == total +
-                            process_image_record_read(root, evidence).heap_page_count +
-                            PROCESS_DYNAMIC_STACK_INITIAL_PAGES) {
-                        let image: usize @ 1 = 1;
-                        let entry: usize = USER_TEXT_VA + interpreter_bias +
-                                           interpreter.entry;
-                        let stack_pointer: usize = USER_TEXT_VA +
-                            process_stack_top_page() * PAGE_SIZE + PAGE_SIZE -
-                            PROCESS_STACK_LAYOUT_BYTES;
-                        let heap_start: usize =
-                            USER_TEXT_VA + heap_first_page * PAGE_SIZE;
-                        let heap_limit: usize =
-                            USER_TEXT_VA + heap_last_page * PAGE_SIZE;
-                        let mut pages: ProcessImagePages[1] = {
-                            image, target, mapped, entry, stack_pointer,
-                            heap_start, heap_limit
-                        };
-                        process_image_set_active_page_count(root, evidence, mapped);
-                        process_image_set_stack_growth_active(root, evidence, true);
-                        return ProcessImagePairProbeResult::Ready(pages);
-                    }
-                    process_image_cleanup_root(target, reservation);
-                    return ProcessImagePairProbeResult::Invalid;
+                    return process_image_pair_finish(target, primary,
+                        interpreter_bias, interpreter.extent, interpreter.entry,
+                        argv, argc, root, evidence, total, reservation,
+                        leaf_table_slots);
                 }
             }
         }
     }
+}
+
+// GitHub issue #1650: the heap, stack and entry setup after both images are
+// mapped. noinline, so its temporaries (three by-value image records among
+// them) are not on process_image_pair_probe's frame, which stays live under
+// the segment loads on the kernel's deepest static call path.
+private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
+                            primary: DistroElfLoadPlan,
+                            interpreter_bias: usize,
+                            interpreter_extent: usize,
+                            interpreter_entry: usize,
+                            argv: borrow []const u8,
+                            argc: usize,
+                            root: usize @ identity,
+                            evidence: borrow ProcessImageRecordExists[identity],
+                            total: usize, reservation: borrow PageReservation[mode],
+        leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process])
+        -> ProcessImagePairProbeResult borrows(primary) {
+    let combined_extent: usize =
+        interpreter_bias + interpreter_extent;
+    let heap_first_page: usize =
+        (combined_extent + PAGE_SIZE - 1) / PAGE_SIZE;
+    let heap_last_page: usize =
+        heap_first_page +
+        process_image_record_read(root, evidence).heap_page_count;
+    // GitHub issue #1151: as the static path's region.
+    mmap_region_clear_with_reservation(root, evidence, reservation);
+    // The exact page counts that used to be asserted here
+    // were busybox-extras + musl's; any musl binary maps
+    // through this path since #591, so the layout is what
+    // is checked, and the boot's httpd_loader view keeps
+    // the measured numbers for that pair.
+    if (heap_last_page > MMAP_REGION_FIRST_PAGE ||
+        process_image_record_read(root, evidence).stack_low_page >=
+            process_stack_top_page() -
+            PROCESS_DYNAMIC_STACK_INITIAL_PAGES) {
+        process_image_cleanup_root(target, reservation);
+        return ProcessImagePairProbeResult::Invalid;
+    }
+    let mut mapped: usize = total;
+    for leaf_table_index: usize in heap_first_page..<heap_last_page {
+        if (process_image_pte_read(target, leaf_table_index) != 0) {
+            process_image_cleanup_root(target, reservation);
+            return ProcessImagePairProbeResult::Invalid;
+        }
+        match page_alloc_with_reservation(PageOwnerTag::UserPage, reservation) {
+            PageAllocResult::OutOfMemory => {
+                process_image_cleanup_root(target, reservation);
+                return ProcessImagePairProbeResult::Invalid;
+            }
+            PageAllocResult::Allocated(heap_page) => {
+                let bytes = page_bytes(heap_page);
+                for i: usize in 0..<4096 { bytes[i] = 0; }
+                if (process_image_install_page(target,
+                        heap_page, leaf_table_index,
+                        user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
+                    process_image_cleanup_root(target, reservation);
+                    return ProcessImagePairProbeResult::Invalid;
+                }
+                mapped = mapped + 1;
+            }
+        }
+    }
+    // musl and BusyBox httpd use more than one page while
+    // parsing a request. Keep eight pages immediately below
+    // the top mapped; the much larger reservation below
+    // remains demand-faulted rather than eagerly consuming
+    // every page in the 1 GiB address-space slot.
+    for leaf_table_index: usize in
+            process_stack_top_page() -
+            (PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1)..<
+            process_stack_top_page() {
+        if (process_image_pte_read(target, leaf_table_index) != 0) {
+            process_image_cleanup_root(target, reservation);
+            return ProcessImagePairProbeResult::Invalid;
+        }
+        match page_alloc_with_reservation(PageOwnerTag::UserPage, reservation) {
+            PageAllocResult::OutOfMemory => {
+                process_image_cleanup_root(target, reservation);
+                return ProcessImagePairProbeResult::Invalid;
+            }
+            PageAllocResult::Allocated(stack_page) => {
+                let bytes = page_bytes(stack_page);
+                for i: usize in 0..<4096 { bytes[i] = 0; }
+                if (process_image_install_page(target,
+                        stack_page, leaf_table_index,
+                        user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
+                    process_image_cleanup_root(target, reservation);
+                    return ProcessImagePairProbeResult::Invalid;
+                }
+                mapped = mapped + 1;
+            }
+        }
+    }
+    match page_alloc_with_reservation(PageOwnerTag::UserPage, reservation) {
+        PageAllocResult::OutOfMemory => {
+            process_image_cleanup_root(target, reservation);
+            return ProcessImagePairProbeResult::Invalid;
+        }
+        PageAllocResult::Allocated(stack) => {
+            match process_dynamic_prepare_stack(
+                    stack, primary, interpreter_bias,
+                    argv, argc) {
+                ProcessImageStackResult::Invalid => {
+                    page_free(stack);
+                    process_image_cleanup_root(target, reservation);
+                    return ProcessImagePairProbeResult::Invalid;
+                }
+                ProcessImageStackResult::Ready => {
+                        if (process_image_install_page(target,
+                                stack, process_stack_top_page(),
+                                user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
+                            process_image_cleanup_root(target, reservation);
+                            return ProcessImagePairProbeResult::Invalid;
+                        }
+                        mapped = mapped + 1;
+                }
+            }
+        }
+    }
+    if (mapped == total +
+            process_image_record_read(root, evidence).heap_page_count +
+            PROCESS_DYNAMIC_STACK_INITIAL_PAGES) {
+        let image: usize @ 1 = 1;
+        let entry: usize = USER_TEXT_VA + interpreter_bias +
+                           interpreter_entry;
+        let stack_pointer: usize = USER_TEXT_VA +
+            process_stack_top_page() * PAGE_SIZE + PAGE_SIZE -
+            PROCESS_STACK_LAYOUT_BYTES;
+        let heap_start: usize =
+            USER_TEXT_VA + heap_first_page * PAGE_SIZE;
+        let heap_limit: usize =
+            USER_TEXT_VA + heap_last_page * PAGE_SIZE;
+        let mut pages: ProcessImagePages[1] = {
+            image, target, mapped, entry, stack_pointer,
+            heap_start, heap_limit
+        };
+        process_image_set_active_page_count(root, evidence, mapped);
+        process_image_set_stack_growth_active(root, evidence, true);
+        return ProcessImagePairProbeResult::Ready(pages);
+    }
+    process_image_cleanup_root(target, reservation);
+    return ProcessImagePairProbeResult::Invalid;
 }
 
 // Map a dynamic application/interpreter pair whose two backing files both
