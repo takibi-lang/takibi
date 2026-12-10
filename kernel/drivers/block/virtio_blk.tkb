@@ -153,6 +153,9 @@ let mut virtio_blk_timeouts: AtomicWord;
 // issue #1012), so DDB and the test driver read whole words from any core.
 let mut virtio_blk_completion_max_ticks: AtomicWord;
 let mut virtio_blk_completions: AtomicWord;
+// The total is a lifetime sum of tick differences, printed modulo the word:
+// on RV32 it wraps after 2^32 ticks of waiting (GitHub issue #1585, D6:
+// accepted, it is only reported).
 let mut virtio_blk_completion_total_ticks: AtomicWord;
 fn virtio_blk_completion_total() -> usize { return atomic_word_load(&virtio_blk_completion_total_ticks); }
 fn virtio_blk_completion_max() -> usize { return atomic_word_load(&virtio_blk_completion_max_ticks); }

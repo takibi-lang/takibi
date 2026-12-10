@@ -67,7 +67,7 @@ fields) and every atomic write to it.
 | `kernel_process_itimer_due`, `kernel_process_tick_wake_due[]`, `..._tick_now[]`, `..._tick_before[]` | kernel/kernel/process.tkb | tick | deadlines | tick (#1560) |
 | `tcp_retx_due_at` | kernel/net/tcp.tkb | tick | deadline | tick (#1560) |
 | `profile_session_started`/`stopped`, irqsoff `opened`/`longest` | kernel/kernel/profile_session.tkb | tick | timestamps and one interval | tick (#1560); `longest` is a bounded difference |
-| `virtio_blk_completion_total_ticks`, `..._max_ticks`, `kernel_log_tx_spin_ticks` | kernel/drivers/block/virtio_blk.tkb, kernel/printk/log.tkb | tick sum | lifetime sums of tick differences: report-only, but 2^32 ticks of waiting is minutes on a 10 MHz RV32 timer | report-only counter (prints modulo 2^32) or tick-sum type: needs a decision |
+| `virtio_blk_completion_total_ticks`, `..._max_ticks`, `kernel_log_tx_spin_ticks` | kernel/drivers/block/virtio_blk.tkb, kernel/printk/log.tkb | tick sum | lifetime sums of tick differences: report-only, but 2^32 ticks of waiting is minutes on a 10 MHz RV32 timer | report-only counter: printed modulo 2^32 (maintainer decision, 2026-12-10); `_max_ticks` is one bounded difference |
 | `secondary_tick_count[]` | kernel/arch/arm64/kernel/secondary.tkb | report-only counter | arm64-only file | arm64-only |
 
 The remaining production counters (`*_count`, `*_missing_count`,

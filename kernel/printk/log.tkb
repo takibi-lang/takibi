@@ -644,6 +644,9 @@ private fn kernel_log_owner_here(cpu: CpuHere) -> usize {
 // #830 the UART interrupt, the console queue and terminal output run on any
 // core, so a core-0-only count no longer measured the console. The counters
 // are atomic because any core, or an interrupt on the counting core, may add.
+// A lifetime sum of tick differences, printed modulo the word: on RV32 it
+// wraps after 2^32 ticks of spinning (GitHub issue #1585, D6: accepted, it
+// is only reported).
 private let mut kernel_log_tx_spin_ticks: AtomicWord;
 private let mut kernel_log_tx_bytes: AtomicWord;
 // Bytes that had to WAIT, which is no longer every byte: once the queue is
