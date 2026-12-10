@@ -69,3 +69,13 @@ TaskMutexAdaptive fixed Next: the fallback-spin stutter disjunct needs a failed 
 TaskMutexAdaptive fixed2 Next: the fallback-spin stutter disjunct needs a failed park
 TaskMutexAdaptive flag Next: the fallback-spin stutter disjunct needs a failed park
 TaskMutexAdaptive flag2 Next: the fallback-spin stutter disjunct needs a failed park
+TaskMutexAdaptive fixed UnlockOther: only variants nested, nested2 and enteronwake give the owner a second lock (NESTED)
+TaskMutexAdaptive fixed2 UnlockOther: only variants nested, nested2 and enteronwake give the owner a second lock (NESTED)
+TaskMutexAdaptive flag UnlockOther: only variants nested, nested2 and enteronwake give the owner a second lock (NESTED)
+TaskMutexAdaptive flag2 UnlockOther: only variants nested, nested2 and enteronwake give the owner a second lock (NESTED)
+TaskMutexAdaptive fallback UnlockOther: only variants nested, nested2 and enteronwake give the owner a second lock (NESTED)
+TaskMutexAdaptive flagfallback UnlockOther: only variants nested, nested2 and enteronwake give the owner a second lock (NESTED)
+TaskMutexAdaptive nested2 ParkFails: nested2 runs without the fallback (PARK_CAN_FAIL = FALSE); liveness with it needs more CPUs than the variant models
+TaskMutexAdaptive nested2 FallbackExit: no fallback spin without a failed park
+TaskMutexAdaptive nested2 PreemptWaiter: only the fallback spin is modelled as preemptible
+TaskMutexAdaptive nested2 Next: the fallback-spin stutter disjunct needs a failed park
