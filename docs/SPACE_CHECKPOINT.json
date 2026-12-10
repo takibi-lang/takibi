@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-09",
+  "date": "2026-12-10",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "546975c87668138e6e403d8fcf83dc4d3b306bccaea792cccb3b3d479338e1f1",
-  "workload": "Issue #1571 (D25 option D): the boot probes' crash-trace copies move to a per-CPU store, PID 1's ELF metadata to an exec window slot, and Ext2Mount parameters to borrow &Ext2Mount. Standard QEMU and RPi5 production kernels linked at origin/main 44823d4be and at this branch (scripts/space_delta.py), plus the deepest static call path of the release and debug objects. The later Makefile change only adds the buildcheck_stack_depth.py step; the kernels it checks are the ones measured.",
+  "source_sha256": "4badfc760845d1d0c3c93268b5522564357be62dd2afabae3d743693c3baefe4",
+  "workload": "Issues #1597/#1596: the toolchain moves from LLVM 19 to LLVM 20 (stub headers, opam llvm.20-static, ld.lld-20, llvm-*-20 tools) and the compiler refuses a header/linked LLVM major mismatch at startup. Standard QEMU and RPi5 production kernels linked with make kernelbuild, compared with #1571's LLVM 19 measurement of the same kernel sources, because origin/main cannot build its base in this environment (scripts/space_delta.py refused it).",
   "evidence": [
-    "docs/STACK_DEPTH_1571_SPACE.md"
+    "docs/LLVM20_1597_SPACE.md"
   ],
-  "assessment": "Adopted. BSS gains process_probe_trace (6144 B, 4 CPUs x 1536 B); usable_ram_start is unchanged on RPi5 and 32 KiB lower on QEMU. Text shrinks about 29 KiB in both kernels. Deepest static path falls 10624 -> 9728 B (QEMU release), 15360 -> 14240 B (QEMU debug), 10576 -> 9696 B (RPi5 release), 15456 -> 14336 B (RPi5 debug). No pool or allocator behavior changes.",
+  "assessment": "Pending maintainer review. Text falls 568 B (QEMU) and 856 B (RPi5); RPi5 BSS grows 4096 B with the cause not isolated; usable_ram_start unchanged on both. Deepest static path 9728 -> 9712 B (QEMU release), 9696 -> 9680 B (RPi5 release), 14336 B unchanged (RPi5 debug). No budget changed.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
