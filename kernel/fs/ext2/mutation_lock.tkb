@@ -125,9 +125,45 @@ fn ext2_mutation_take() -> Ext2MutationGuard[&ext2_mutation_lock]
         !{acquires_lock_20_ext2_mutation, lock_guard_20_ext2_mutation,
           unsafe} {
     static_assert(KERNEL_PREEMPTIBLE == 0,
-                  "a mutator spins for every CPU's ext2 readers holding a TaskMutex; with preemption it spins until the tick switches it to a reader preempted on its CPU (live, not forever: the take is may_block, so no span holds it). Lock-holder group of GitHub issue #638: lifted at the flip, with the waiter-yields TaskMutex of the route review");
+                  "a mutator with no task (boot fixture, evidence probes) still spins for ext2 readers; a task sleeps since #1586. With preemption the spin lasts until a tick switches in a reader preempted on its CPU (live: the take is may_block, so no span holds it). Lifted at the flip (#1626)");
     task_mutex_acquire(&ext2_mutation_lock);
-    return ext2_mutation_wait_for_readers();
+    memory_barrier_full();
+    let mut admission: Ext2DrainGuard[&ext2_mutation_lock] = { ext2_mutation_guard_mint_cpu() };
+    return ext2_mutation_drain_readers(admission);
+}
+
+// D40 (9 a), #1586: wait for the readers counted before the lock was
+// visibly held. A task sleeps under Ext2ReaderDrain; a caller with no task
+// or no stack of its own spins as before. The barrier in the take is the
+// Dekker half: the lock is visibly held before the count is read, and
+// ext2_read_admit publishes its count before it reads the lock, so at least
+// one side sees the other. A reader that saw the lock free is counted here
+// and waited for; one that saw it held has undone its count.
+private fn ext2_mutation_drain_readers(initial: sink Ext2DrainGuard[&ext2_mutation_lock])
+        -> Ext2MutationGuard[&ext2_mutation_lock]
+        !{may_block, lock_guard_20_ext2_mutation, unsafe} {
+    let mut admission: Ext2DrainGuard[&ext2_mutation_lock] = initial;
+    while (true) {
+        match ext2_mutation_check_drain(admission) {
+            Ext2DrainCheck::Drained(guard) => { return guard; }
+            Ext2DrainCheck::ActiveReaders(waiting) => { admission = waiting; }
+        }
+        let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+            ProcessTaskMutexWaiter::NoTask => { return ext2_mutation_spin_drained(admission); }
+        };
+        match kernel_process_ext2_drain_sleep(admission, original) {
+            ProcessExt2Park::RetryAcquire => {}
+            ProcessExt2Park::NoOrdinaryStack => { return ext2_mutation_spin_drained(admission); }
+        }
+    }
+    return ext2_mutation_spin_drained(admission);
+}
+
+private fn ext2_mutation_spin_drained(admission: sink Ext2DrainGuard[&ext2_mutation_lock])
+        -> Ext2MutationGuard[&ext2_mutation_lock] !{lock_guard_20_ext2_mutation, unsafe} {
+    while (atomic_word_load(&ext2_readers) != 0) { }
+    let mut guard: Ext2MutationGuard[&ext2_mutation_lock] = { admission.cpu };
+    return guard;
 }
 
 // This field records the mint CPU. The guard names the mutex and does
@@ -173,18 +209,6 @@ fn ext2_mutation_abort_drain(guard: sink Ext2DrainGuard[&ext2_mutation_lock]) {
     task_mutex_release(&ext2_mutation_lock);
 }
 
-private fn ext2_mutation_wait_for_readers() -> Ext2MutationGuard[&ext2_mutation_lock]
-        !{lock_guard_20_ext2_mutation, unsafe} {
-    // The Dekker half: the lock is visibly held before the count is read,
-    // and ext2_read_admit publishes its count before it reads the lock, so
-    // at least one side sees the other. A reader that saw the lock free is
-    // counted here and waited for; one that saw it held has undone its
-    // count and gone to core 0.
-    memory_barrier_full();
-    while (atomic_word_load(&ext2_readers) != 0) { }
-    let mut guard: Ext2MutationGuard[&ext2_mutation_lock] = { ext2_mutation_guard_mint_cpu() };
-    return guard;
-}
 
 // For kernel/kernel/ext2_mutation_contention_evidence.tkb's control phase
 // only: the lock without the wait, which is what ext2_mutation_take was

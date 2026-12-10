@@ -197,6 +197,8 @@ check_model TcpMutexWakeRepeat NoLostWakeup 11 \
 # flag* put the wake hint in the lock word (choice E1 (a)): flagnobit never
 # sets the WAITERS bit and flagstore releases with a plain store that drops
 # it. fallback spins when the park finds no ordinary stack (choice E2 (a)).
+# nested (#1586) gives the holder a second lock whose release wakes the
+# waiter under the shared owner tag; enteronwake takes that wake as the lock.
 check_model TaskMutexAdaptive Safety 10 \
     fixed:CInitFixed:pass:ok \
     fixed2:CInitFixed2:pass:ok \
@@ -207,7 +209,10 @@ check_model TaskMutexAdaptive Safety 10 \
     fallback:CInitFallback:pass:ok \
     flagfallback:CInitFlagFallback:pass:ok \
     flagnobit:CInitFlagNoBit:NoLostWakeup:violated \
-    flagstore:CInitFlagStore:NoLostWakeup:violated
+    flagstore:CInitFlagStore:NoLostWakeup:violated \
+    nested:CInitNested:pass:ok \
+    nested2:CInitNested2:pass:ok \
+    enteronwake:CInitEnterOnWake:MutualExclusion:violated
 
 # GitHub issue #1481: a position-guarded reader waits out ext2 mutation.
 check_model Ext2ReaderAdmission Safety 6 \

@@ -16429,6 +16429,24 @@ fn kernel_process_task_mutex_waiter() -> ProcessTaskMutexWaiter {
 // task itself exits. scripts/check_witness_preserve.py confines the word
 // to this function.
 fn kernel_process_task_mutex_park(original: ProcessWaitIdentity) -> ProcessExt2Park
+        !{may_block} {
+    let result = kernel_process_sleep_in_place(original, ProcessWaitReason::TaskMutex, 15);
+    kernel_process_ext2_keyed_wait_clear(original);
+    return result;
+}
+
+// D40 (9 a): the mutation take's wait for ext2 readers, the same sleep under
+// reason Ext2ReaderDrain. kernel_process_block_would_miss rechecks the
+// reader count under the run lock, and the last reader's
+// kernel_ext2_read_leave wakes the reason, so no wakeup is lost.
+fn kernel_process_ext2_drain_sleep(
+        admission: borrow Ext2DrainGuard[&ext2_mutation_lock],
+        original: ProcessWaitIdentity) -> ProcessExt2Park !{may_block} {
+    return kernel_process_sleep_in_place(original, ProcessWaitReason::Ext2ReaderDrain, 9);
+}
+
+private fn kernel_process_sleep_in_place(original: ProcessWaitIdentity,
+        reason: ProcessWaitReason, trace_aux: usize) -> ProcessExt2Park
         !{may_block, preserves_witness_ProcessCurrent} {
     let ProcessCurrentRead::Running(task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return ProcessExt2Park::NoOrdinaryStack; }
@@ -16441,10 +16459,7 @@ fn kernel_process_task_mutex_park(original: ProcessWaitIdentity) -> ProcessExt2P
     let frame = frame_ref_from_el0_entry(
         bottom + KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE,
         task.generation);
-    let result = kernel_process_ext2_limited_park(
-        frame, original, ProcessWaitReason::TaskMutex, 15);
-    kernel_process_ext2_keyed_wait_clear(original);
-    return result;
+    return kernel_process_ext2_limited_park(frame, original, reason, trace_aux);
 }
 
 // A guarded wait departs to idle. Reserving a successor on this stack
