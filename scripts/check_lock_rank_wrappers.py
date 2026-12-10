@@ -212,8 +212,10 @@ def main() -> int:
         print("FAIL lock-rank-wrappers: " + line, file=sys.stderr)
     if found:
         return 1
-    wrappers = sum(1 for text in sources.values() for _, _, body in functions(text)
-                   if ACQUIRE_RE.search(body))
+    # file_scan's takers are exactly the fns whose body matches ACQUIRE_RE;
+    # reuse its cached result instead of re-parsing every file (#638 R2 land:
+    # the second parse put this check over the 2000 ms member budget).
+    wrappers = sum(len(file_scan(text)[0]) for text in sources.values())
     report_pass("lock-rank-wrappers",
                 f"{wrappers} lock-taking functions in {len(sources)} files carry a rank "
                 f"({len(EXEMPT)} exempt)", wrappers=wrappers)
