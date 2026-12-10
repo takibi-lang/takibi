@@ -1626,3 +1626,11 @@ prerequisite on `linux-reference-qemu` and `linux-reference-rpi5`; the Linux
 reference scripts gain `/linux-release`. No kernel source, layout, kernel
 recipe or code generation changes, so the latest measured review on main
 (#1560 + #1646) stands.
+## #1639, #1627 and #1638 first slice review
+
+Against origin/main df5212307, `scripts/space_delta.py` shows text +192 B on
+both QEMU (928088 -> 928280) and RPi5 (4323332 -> 4323524) test kernels; data,
+BSS, read-only symbols and usable_ram_start are unchanged. The fd refcount
+probe moved to a kernel-test file, so the production images no longer link
+its secondary side. A measure-only production QEMU boot reached ash readiness
+at 988.8 ms.
