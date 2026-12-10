@@ -10,3 +10,8 @@ fn uart_isr_getc() -> u8 {
 fn boot_once_unwritten_stop() {
     linux_exit(1);
 }
+
+// GitHub issue #638 R2: no waiter parks in this host program, so a
+// TaskMutex release has nobody to wake (the kernel's waker is in
+// kernel/kernel/task_mutex_wait.tkb).
+fn task_mutex_wake(owner: usize) {}

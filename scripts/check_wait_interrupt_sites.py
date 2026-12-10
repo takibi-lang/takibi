@@ -34,10 +34,11 @@ FUNCTION = function_header()
 # function -> (count, reason)
 ALLOWED = {
     "kernel_syscall_dispatch_action": (
-        8, "transient: ext2 mutation in flight (including getdents without an "
+        9, "transient: ext2 mutation in flight (including getdents without an "
            "ordinary EL0 frame), listener claim busy, wait4 "
-           "zombie stack held or zombie pick race, and the pass-through of "
-           "an exit with no successor"),
+           "zombie stack held or zombie pick race, the pass-through of "
+           "an exit with no successor, and the pass-through of "
+           "syscall_ppoll_dispatch's own WaitInterrupt (#638 R2, D31)"),
     "syscall_ppoll_dispatch": (
         1, "invalid-slot fallback: no scheduled process to block"),
     "syscall_read_uart": (

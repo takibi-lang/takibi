@@ -281,3 +281,8 @@ fn mutex_irq_save() -> usize {
 }
 
 fn mutex_irq_restore(flags: usize) {}
+
+// GitHub issue #638 R2: the kernel's TaskMutex waker
+// (kernel/kernel/task_mutex_wait.tkb) wakes parked waiters; these host
+// programs never park a waiter, so a release has nobody to wake.
+fn task_mutex_wake(owner: usize) {}

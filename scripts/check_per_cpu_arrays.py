@@ -51,6 +51,7 @@ LISTED = {
     ("kernel/kernel/syscall.tkb", "syscall_slot_words"): (POOL, "SyscallSlot's acquire words"),
     ("kernel/init/test_driver.tkb", "exec_window_words"): (POOL, "ExecWindowSlot's acquire words"),
     # Read by another CPU.
+    ("kernel/kernel/task_mutex_wait.tkb", "task_mutex_cpu_owner"): (CROSS, "each CPU publishes the TaskMutex owner tag it runs; any waiter scans all of them (#638 R2, E4)"),
     ("kernel/arch/arm64/kernel/exception_evidence.tkb", "crash_snapshot_published"): (CROSS, "builtin publication; checked copies into each reader CPU's typed scratch"),
     ("kernel/arch/arm64/kernel/exception_evidence.tkb", "ddb_stopped_sequence"): (CROSS, "AtomicWord sequence metadata; peer payload requires complete-stop authority"),
     ("kernel/arch/arm64/kernel/secondary.tkb", "kernel_secondary_boot_state"): (CROSS, "the boot CPU's secondary handshake"),

@@ -7,3 +7,8 @@ fn virtio_blk_read_block(guard: borrow BlockDeviceGuard[&block_device_lock], sec
 fn virtio_blk_write_block(guard: borrow BlockDeviceGuard[&block_device_lock], sector: u32, buf: borrow [u8; 1024..]) -> bool { return false; }
 fn workload_profile_note_block_read(bytes: usize) { }
 fn workload_profile_note_block_write(bytes: usize) { }
+
+// GitHub issue #638 R2: no waiter parks in this host program, so a
+// TaskMutex release has nobody to wake (the kernel's waker is in
+// kernel/kernel/task_mutex_wait.tkb).
+fn task_mutex_wake(owner: usize) {}
