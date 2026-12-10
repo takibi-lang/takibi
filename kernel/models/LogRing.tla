@@ -58,6 +58,11 @@ CONSTANTS
     \* @type: Bool;
     PREV_EXACT,      \* TRUE: a claim requires exactly seq s-N, not any older
     \* @type: Int;
+    SEQ_MOD,         \* the state word keeps seq modulo this (GitHub issue
+                     \* #1585: 2^16 on RV32, 2^48 on AArch64)
+    \* @type: Bool;
+    HEAD_CHECK,      \* FALSE: the reader skips the head check after its copy
+    \* @type: Int;
     MAXSEQ           \* sequences below it: 6 in every cfg; larger only in
                      \* LogRingTrace.tla's replay of a kernel window (#656)
 
@@ -133,7 +138,28 @@ Init ==
 \* Does word w carry sequence s? Without seq in the word (the ABA control)
 \* every comparison of the sequence passes.
 \* @type: ({seq: Int, st: Str, span: Int}, Int) => Bool;
-SeqIs(w, s) == ~SEQ_IN_WORD \/ w.seq = s
+\* The word keeps only seq % SEQ_MOD (#1585), so a word of a sequence a
+\* multiple of SEQ_MOD away passes too. PrevDone below still compares the
+\* full sequences: the writer's wrap-aware comparison in log.tkb agrees with
+\* it while the occupant is less than half the field behind, which this
+\* bound does not reach.
+SeqIs(w, s) == ~SEQ_IN_WORD \/ (w.seq >= 0 /\ w.seq % SEQ_MOD = s % SEQ_MOD)
+
+\* #1585 (D32): the head is a 64-bit count and never wraps. After its copy
+\* the reader requires that no claim of a sequence one ring past the record
+\* was reserved: head <= r + N. Then every slot of the record holds it or
+\* an older one, and the truncated sequence in the word cannot name a newer
+\* record.
+HeadStill(r) == ~HEAD_CHECK \/ head <= r + N
+
+\* NoTornRead is judged for sequences below SEQ_MOD. At or above it the
+\* field has wrapped once, and a slot left unclaimed for SEQ_MOD / N turns
+\* (every claim of it refused behind a stalled writer) holds a finished
+\* record whose truncated sequence equals the reader's while the head check
+\* passes: the residual bound of the narrow field, which the head check does
+\* not remove (log.tkb, kernel_log_seq_older). Every cfg but narrowseq and
+\* noheadcheck keeps SEQ_MOD above MAXSEQ, so there it judges every read.
+Fresh(r) == r < SEQ_MOD
 
 ----------------------------------------------------------------------------
 (* Writers *)
@@ -269,7 +295,7 @@ ReadHead ==
               THEN /\ rspan' = w.span
                    /\ rpc' = "headcopy"
                    /\ UNCHANGED <<rnext, reported>>
-              ELSE /\ IF w.st = "Discarded" /\ SeqIs(w, rnext)
+              ELSE /\ IF w.st = "Discarded" /\ SeqIs(w, rnext) /\ HeadStill(rnext)
                         THEN Skip(rnext, 1, FALSE)   \* the refusing writer reported it
                         ELSE Skip(rnext, 1, TRUE)    \* in flight, overwritten, or a stray continuation
                    /\ UNCHANGED rspan
@@ -287,9 +313,12 @@ HeadCheck ==
     /\ IF ~HeadOk(word[rnext % N], rnext)
           THEN /\ Skip(rnext, rspan, TRUE)
                /\ UNCHANGED <<returned, tornReturned>>
+          ELSE IF rspan = 1 /\ ~HeadStill(rnext)
+          THEN /\ Skip(rnext, 1, TRUE)
+               /\ UNCHANGED <<returned, tornReturned>>
           ELSE IF rspan = 1
           THEN /\ returned' = returned \cup {rnext}
-               /\ tornReturned' = (tornReturned \/ copyH # rnext)
+               /\ tornReturned' = (tornReturned \/ (Fresh(rnext) /\ copyH # rnext))
                /\ Skip(rnext, 1, FALSE)
           ELSE /\ rpc' = "contcopy"
                /\ UNCHANGED <<rnext, reported, returned, tornReturned>>
@@ -309,9 +338,10 @@ ContCopy ==
 \* Re-load the continuation's word.
 ContCheck ==
     /\ rpc = "contcheck"
-    /\ IF ContOk(word[(rnext + 1) % N], rnext + 1)
+    /\ IF ContOk(word[(rnext + 1) % N], rnext + 1) /\ HeadStill(rnext)
           THEN /\ returned' = returned \cup {rnext, rnext + 1}
-               /\ tornReturned' = (tornReturned \/ copyH # rnext \/ copyC # rnext + 1)
+               /\ tornReturned' = (tornReturned \/
+                                   (Fresh(rnext) /\ (copyH # rnext \/ copyC # rnext + 1)))
                /\ Skip(rnext, 2, FALSE)
           ELSE /\ Skip(rnext, 2, TRUE)
                /\ UNCHANGED <<returned, tornReturned>>
@@ -375,7 +405,14 @@ Safety == TypeOK /\ NoTornRead /\ NoSilentLoss /\ NoDoubleOwner /\ NoNeedlessRef
 CInitBase(nw, n, seq, trust, prev, cont, report, exact) ==
     /\ NW = nw /\ N = n /\ SEQ_IN_WORD = seq /\ TRUST_RESERVED = trust
     /\ CHECK_PREV = prev /\ CONT_SEQ = cont /\ REPORT_REFUSAL = report
-    /\ PREV_EXACT = exact /\ MAXSEQ = 6
+    /\ PREV_EXACT = exact /\ MAXSEQ = 6 /\ SEQ_MOD = 8 /\ HEAD_CHECK = TRUE
+
+\* #1585: the state word keeps the sequence modulo 2N (two turns of the
+\* ring), with and without the reader's head check.
+CInitNarrow(check) ==
+    /\ NW = 2 /\ N = 2 /\ SEQ_IN_WORD = TRUE /\ TRUST_RESERVED = FALSE
+    /\ CHECK_PREV = TRUE /\ CONT_SEQ = TRUE /\ REPORT_REFUSAL = TRUE
+    /\ PREV_EXACT = FALSE /\ MAXSEQ = 6 /\ SEQ_MOD = 4 /\ HEAD_CHECK = check
 
 CInitFixed == CInitBase(3, 3, TRUE, FALSE, TRUE, TRUE, TRUE, FALSE)
 CInitFixed4 == CInitBase(2, 4, TRUE, FALSE, TRUE, TRUE, TRUE, FALSE)
@@ -386,5 +423,7 @@ CInitNoPrev == CInitBase(2, 3, TRUE, FALSE, FALSE, TRUE, TRUE, FALSE)
 CInitContNoSeq == CInitBase(2, 3, TRUE, FALSE, TRUE, FALSE, TRUE, FALSE)
 CInitSilentRefuse == CInitBase(2, 3, TRUE, FALSE, TRUE, TRUE, FALSE, FALSE)
 CInitExactPrev == CInitBase(2, 2, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE)
+CInitNarrowSeq == CInitNarrow(TRUE)
+CInitNoHeadCheck == CInitNarrow(FALSE)
 
 =============================================================================

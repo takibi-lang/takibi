@@ -663,6 +663,24 @@ Unfixed controls, each a constant, each failing in TLC:
   boot probe's held reservation poisoned slot 0. `NoNeedlessRefusal`, 4
   steps: one writer reserves 0..1, another 2, and the claim of 2 finds slot
   0 Free.
+- `noheadcheck` (GitHub issue #1585, `SEQ_MOD = 4`, `HEAD_CHECK = FALSE`):
+  the state word keeps the sequence modulo two turns of a two-slot ring, as
+  RV32's 16-bit field keeps it modulo 256 turns, and the reader trusts its
+  re-load. A slot reused twice and committed again during the copy passes
+  the re-check. `NoTornRead`, 15 steps.
+
+`narrowseq` is the same narrow field with the head check (`HEAD_CHECK`):
+after its copy the reader requires the 64-bit head to be at most one ring
+past the record, and a Discarded slot counts as the writer's report only
+then. It passes `NoTornRead` for the sequences below `SEQ_MOD`. At and above
+it lies the residual bound the head check does not remove: a slot left
+unclaimed for `SEQ_MOD / N` turns, every claim refused behind a stalled
+writer, holds a finished record whose truncated sequence matches the
+reader's, so the reader returns it (`NoTornRead`) or skips it as reported
+(`NoSilentLoss`). TLC finds both when the judgement is not limited
+(`Fresh`). In the kernel that is 256 turns on RV32 and 2^40 on AArch64;
+`kernel_log_seq_older` in kernel/printk/log.tkb states it. Every other
+variant keeps `SEQ_MOD` above `MAXSEQ`, so the field never wraps in them.
 
 ### Checked against real runs: LogRingTrace.tla (#656, host side only)
 
@@ -693,11 +711,11 @@ continuation skipped uncounted" is that shape.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `Reserve` | `kernel_log_reserve` | one compare-swap on the head takes k sequences, retried from the value a failed swap observed | the head's load before the swap -- irrelevant to `NoDoubleOwner`: only the swap decides, the load seeds its expected value | `088699932faa` |
-| `Claim`, `Refuse` | `kernel_log_claim`, `kernel_log_previous_done`, `kernel_log_discard_slots` | the occupant's load, the compare-swap from it to (s, Reserved) when it is finished and older or Free, and on refusal the claimed slots Discarded and the record's sequences counted in `kernel_log_discarded` | the reserving core in the state word -- irrelevant to `NoTornRead`: the reader compares whole words, so a further field only narrows what matches | `038cee65a3ed` |
+| `Reserve` | `kernel_log_reserve` | one compare-swap on the head takes k sequences, retried from the value a failed swap observed | the head's load before the swap -- irrelevant to `NoDoubleOwner`: only the swap decides, the load seeds its expected value | `8c4544b51977` |
+| `Claim`, `Refuse` | `kernel_log_claim`, `kernel_log_previous_done`, `kernel_log_discard_slots` | the occupant's load, the compare-swap from it to (s, Reserved) when it is finished and older or Free, and on refusal the claimed slots Discarded and the record's sequences counted in `kernel_log_discarded` | the reserving core in the state word -- irrelevant to `NoTornRead`: the reader compares whole words, so a further field only narrows what matches | `b3d0eda48843` |
 | `Write` | `kernel_log_write` | each slot's text words, then the first slot's tick and metadata, all before the commit | packing the staged line's bytes into words -- irrelevant to `NoTornRead`: the model's text is one value per slot and each word store lands in its own slot | `177bbccf163d` |
 | `Commit`, `CommitLost` | `kernel_log_commit`, `kernel_log_discard` | release compare-swap (s, Reserved) to (s, Committed), continuations first and the first slot last; a failed swap is counted in `kernel_log_commit_lost` | giving a whole token up (`kernel_log_discard`) -- modelled elsewhere: `Refuse` | `b43c36c486a8` |
-| `ReadHead`, `HeadCopy`, `HeadCheck`, `ContCopy`, `ContCheck` | `kernel_log_snapshot_build`, `kernel_log_snapshot_record`, `kernel_log_slot_view`, `kernel_log_still`, `kernel_log_copy_slot_text` | the first slot's acquire load and classification, the text copy, its re-load; each continuation's load, copy and re-load; Discarded skipped as reported, anything else counted lost | records of more than two slots -- irrelevant to `NoTornRead`: each further continuation is the same `ContCopy`, `ContCheck` pair on its own slot; the snapshot's headers and timestamp formatting -- irrelevant to `NoTornRead`: derived from fields read between the two loads | `7340125639bc` |
+| `ReadHead`, `HeadCopy`, `HeadCheck`, `ContCopy`, `ContCheck` | `kernel_log_snapshot_build`, `kernel_log_snapshot_record`, `kernel_log_slot_view`, `kernel_log_still`, `kernel_log_copy_slot_text` | the first slot's acquire load and classification, the text copy, its re-load; each continuation's load, copy and re-load; Discarded skipped as reported, anything else counted lost | records of more than two slots -- irrelevant to `NoTornRead`: each further continuation is the same `ContCopy`, `ContCheck` pair on its own slot; the snapshot's headers and timestamp formatting -- irrelevant to `NoTornRead`: derived from fields read between the two loads | `4cf80a4b497d` |
 Slice 4 adds the table when the ring code lands (`Reserve`, `Claim`,
 `Refuse` to the reservation function; `Write` to the token's text writes;
 `Commit` to the commit; the reader's actions to the syslog and DDB

@@ -283,6 +283,12 @@ private fn kernel_log_previous_done(current: usize, seq: usize) -> bool {
 // a whole field behind reads as the same sequence and is refused too; either
 // needs the slot to go unclaimed for 128 or 256 turns of the ring on RV32
 // (2^39 turns on AArch64), every claim of it refused behind a stalled one.
+// The reader meets the same occupant: its equality check
+// (kernel_log_seq_is) takes a finished record a whole field older for the
+// one it wants, and the head check (kernel_log_overtaken) does not see it,
+// because the head has not passed seq + N. It then returns that record's
+// text as `seq`, or skips a Discarded one as reported. LogRing.tla's
+// narrowseq variant shows both at SEQ_MOD / N turns.
 private fn kernel_log_seq_older(current: usize, seq: usize) -> bool {
     let distance: usize = kernel_log_word(seq, 0, 0, 0) -
         kernel_log_word(kernel_log_word_seq(current), 0, 0, 0);
@@ -2095,6 +2101,15 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
             return KernelLogRecordCopy::Lost(1);
         }
         KernelLogSlotView::WriterReported => {
+            // GitHub issue #1585: a Discarded word whose truncated sequence
+            // matches is this record's writer's report only while the head
+            // is at most one ring past it (LogRing.tla HeadStill);
+            // otherwise the reader reports the sequence itself.
+            if (second_check && kernel_log_overtaken(seq, end, end_full)) {
+                log_ring_trace_reader(reader, head_at, LOG_RING_TRACE_HEAD, seq, head_word,
+                                      LOG_RING_TRACE_OUT_LOST, end);
+                return KernelLogRecordCopy::Lost(1);
+            }
             log_ring_trace_reader(reader, head_at, LOG_RING_TRACE_HEAD, seq, head_word,
                                   LOG_RING_TRACE_OUT_OTHER, end);
             return KernelLogRecordCopy::Skipped(1);

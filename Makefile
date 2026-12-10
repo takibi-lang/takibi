@@ -455,6 +455,7 @@ KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/net/netconfig.tkb
 KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/boot/cpu.tkb \
+	kernel/arch/arm64/kernel/atomic_u64.tkb \
 	kernel/arch/arm64/kernel/arch_frame.tkb \
 	kernel/arch/arm64/kernel/barrier.tkb \
 	kernel/arch/arm64/kernel/cache_geometry.tkb \

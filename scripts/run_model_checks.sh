@@ -139,7 +139,9 @@ check_model LogRing Safety 7 \
     noprev:CInitNoPrev:NoDoubleOwner:violated \
     contnoseq:CInitContNoSeq:NoTornRead:ok:3 \
     silentrefuse:CInitSilentRefuse:NoSilentLoss:ok:3 \
-    exactprev:CInitExactPrev:NoNeedlessRefusal:violated
+    exactprev:CInitExactPrev:NoNeedlessRefusal:violated \
+    narrowseq:CInitNarrowSeq:pass:ok:3 \
+    noheadcheck:CInitNoHeadCheck:NoTornRead:ok:3
 
 # GitHub issue #829: per-CPU tick-wake lists. Liveness is TLC's; the
 # core0only variant loses PeerSleeperWakes, which Apalache does not check,

@@ -68,6 +68,7 @@ ring == <<head, word, text, wpc, wseq, wk, wi, rpc, rnext, rspan, copyH,
 
 Ring == INSTANCE LogRing WITH
     NW <- TraceNW, N <- TraceN, SEQ_IN_WORD <- TRUE, PREV_EXACT <- FALSE,
+    SEQ_MOD <- TraceMaxSeq + 2, HEAD_CHECK <- TRUE,
     MAXSEQ <- TraceMaxSeq
 
 Streams == DOMAIN Trace
