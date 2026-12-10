@@ -136,7 +136,12 @@ QEMU_LANE_LIMIT = 25
 # measured about 14900; #1587 then shortened the Apalache runs of models
 # TLC already explores completely (about -330 s), and the green land of
 # 4c96aea66, beside workers, used 14681. The limit is back at 15000.
-LANE_CPU_SECONDS_LIMIT = 15000.0
+# Maintainer decision D34 (2026-12-10): the green land of b0349ecad, run
+# beside four workers, spent 15013 CPU s; the gate reads the last green run,
+# so no land could pass and no new green run could replace it. For the one
+# LLVM 20 land (#1597), run on a quiet host, the limit is 15100; the next
+# commit returns it to 15000 from that land's per-lane figures.
+LANE_CPU_SECONDS_LIMIT = 15100.0
 
 
 def rules(text: str) -> dict[str, list[str]]:
