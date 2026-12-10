@@ -17,7 +17,7 @@ def main():
     budget = {"img": 1000}
     # main > a (inlined away, no frame) > b; main > c; b > main is recursion.
     graph = callees(table([("main", ["a", "c"]), ("a", ["b"]), ("b", ["main"]), ("c", [])]))
-    frames = {"main": 100, "b": 600, "c": 50}
+    frames = dict(main=100, b=600, c=50)
     CASES.note()
     depth, path = deepest(frames, graph)
     # Entering the cycle at a: a > b > main > c, the back edge main > a cut.
@@ -26,7 +26,7 @@ def main():
     assert not problems("img", 900, path, budget, MARGIN)
     # Planted: a 400-byte array on b's frame makes the path deeper than budget.
     CASES.note()
-    deeper = deepest({**frames, "b": 1000}, graph)
+    deeper = deepest(dict(frames, b=1000), graph)
     found = problems("img", deeper[0], deeper[1], budget, MARGIN)
     assert found and "exceeds its budget" in found[0], found
     CASES.note()
