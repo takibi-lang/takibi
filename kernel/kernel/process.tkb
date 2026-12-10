@@ -16445,6 +16445,19 @@ fn kernel_process_ext2_drain_sleep(
     return kernel_process_sleep_in_place(original, ProcessWaitReason::Ext2ReaderDrain, 9);
 }
 
+// ext2_mutation_take's drain hook: true after a sleep (check again), false
+// when there is no task or no own stack (spin).
+fn kernel_ext2_drain_sleep(admission: borrow Ext2DrainGuard[&ext2_mutation_lock])
+        -> bool !{may_block} {
+    let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+        ProcessTaskMutexWaiter::NoTask => { return false; }
+    };
+    match kernel_process_ext2_drain_sleep(admission, original) {
+        ProcessExt2Park::RetryAcquire => { return true; }
+        ProcessExt2Park::NoOrdinaryStack => { return false; }
+    }
+}
+
 private fn kernel_process_sleep_in_place(original: ProcessWaitIdentity,
         reason: ProcessWaitReason, trace_aux: usize) -> ProcessExt2Park
         !{may_block, preserves_witness_ProcessCurrent} {

@@ -21,3 +21,5 @@ fn task_mutex_acquire(m: *TaskMutex @ id)
 fn slot_pool_wait_arm(pool: SlotPoolWaitPool) -> bool { return false; }
 fn slot_pool_wait_finish(pool: SlotPoolWaitPool, armed: bool, held: bool) !{may_block} {}
 fn slot_pool_wait_release(pool: SlotPoolWaitPool) {}
+fn kernel_ext2_drain_sleep(admission: borrow Ext2DrainGuard[&ext2_mutation_lock])
+        -> bool !{may_block} { return false; }

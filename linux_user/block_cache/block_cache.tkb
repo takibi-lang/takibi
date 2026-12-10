@@ -13,6 +13,13 @@
 // and 1 -- not the file's constants. linux_user/uart_rx_ring is where a test
 // phrased in terms of the constant was shown to agree with any value at all.
 
+// #1586: block_slot.tkb's acquire sleeps in the kernel when every slot is
+// held (kernel/kernel/task_mutex_wait.tkb); this single-threaded harness
+// never fills the pool, so the hooks do nothing.
+fn slot_pool_wait_arm(pool: SlotPoolWaitPool) -> bool { return false; }
+fn slot_pool_wait_finish(pool: SlotPoolWaitPool, armed: bool, held: bool) !{may_block} {}
+fn slot_pool_wait_release(pool: SlotPoolWaitPool) {}
+
 fn check(label: *u8, ok: bool) {
     if (ok) {
         uart_puts("ok     ");

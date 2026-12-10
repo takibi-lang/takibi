@@ -148,12 +148,9 @@ private fn ext2_mutation_drain_readers(initial: sink Ext2DrainGuard[&ext2_mutati
             Ext2DrainCheck::Drained(guard) => { return guard; }
             Ext2DrainCheck::ActiveReaders(waiting) => { admission = waiting; }
         }
-        let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
-            ProcessTaskMutexWaiter::NoTask => { return ext2_mutation_spin_drained(admission); }
-        };
-        match kernel_process_ext2_drain_sleep(admission, original) {
-            ProcessExt2Park::RetryAcquire => {}
-            ProcessExt2Park::NoOrdinaryStack => { return ext2_mutation_spin_drained(admission); }
+        // The kernel's sleep (process.tkb); a host harness spins.
+        if (kernel_ext2_drain_sleep(admission) == false) {
+            return ext2_mutation_spin_drained(admission);
         }
     }
     return ext2_mutation_spin_drained(admission);
