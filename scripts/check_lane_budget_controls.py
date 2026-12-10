@@ -6,8 +6,8 @@ import pathlib
 import tempfile
 
 from check_lane_budget import (LANE_CPU_SECONDS_LIMIT, MAKEFILE, QEMU_LANE_LIMIT,
-                               cpu_shell_gaps, lane_cpu_seconds, qemu_leaf_lanes,
-                               verdict)
+                               cpu_shell_gaps, lane_cpu_seconds, prev_dir,
+                               qemu_leaf_lanes, verdict)
 from check_lane_budget import main as budget_main
 from pass_line import CaseCount, report_pass
 
@@ -96,6 +96,13 @@ def main() -> int:
         cases.note()
         assert budget_main(["--keep-green", str(red), str(kept)]) == 0 \
             and budget_main([str(kept)]) == 1, "a green run over the budget still fails"
+        # #1598: the copy a green run replaces is kept beside it, so the
+        # lane that grew can be found; only the newer one is measured.
+        prev = prev_dir(kept)
+        cases.note()
+        assert lane_cpu_seconds(prev) == (0.0, 1) \
+            and lane_cpu_seconds(kept) == (LANE_CPU_SECONDS_LIMIT * 3 + 1, 1), \
+            "the replaced green copy moves to .prev"
         # #1193: a lane that began and wrote no receipt (the quiet 5f79f0c0
         # run's langcheck.start) is refused, both when measured and when
         # kept, since the sum would leave its seconds out.
@@ -117,6 +124,14 @@ def main() -> int:
             and not (root / "git" / "kept.old").exists(), "no staging copy is left"
         assert budget_main(["--keep-green", str(root / "absent"), str(kept)]) == 1 \
             and budget_main([str(kept)]) == 1, "a missing source is refused, the copy kept"
+        cases.note()
+        assert lane_cpu_seconds(prev) == (0.0, 1), "a refused run leaves .prev alone"
+        assert budget_main(["--keep-green", str(green_run), str(kept)]) == 0
+        cases.note()
+        assert lane_cpu_seconds(prev)[0] == LANE_CPU_SECONDS_LIMIT * 3 + 1 \
+            and lane_cpu_seconds(kept) == (0.0, 1) \
+            and not (root / "git" / "kept.old").exists(), \
+            "a third green run shifts the second to .prev and drops the first"
     report_pass("lane-budget controls",
                 f"{len(leaves)} leaf lanes read; budget boundaries and "
                 f"{cases.ran} shapes behave", controls=cases.ran)

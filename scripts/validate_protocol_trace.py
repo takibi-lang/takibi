@@ -67,6 +67,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODELS = ROOT / "kernel" / "models"
+# GitHub issue #1598: the JVM pin of scripts/run_tlc.sh (check_model_jvm_pin.py).
+JVM_PIN = ("-XX:ActiveProcessorCount=1", "-XX:ParallelGCThreads=1",
+           "-XX:ConcGCThreads=1")
 SPECS = (MODELS / "StackOwnershipTrace.tla", MODELS / "StackOwnership.tla")
 
 LINE_RE = re.compile(r"^protocol-trace: (.*)$")
@@ -388,7 +391,7 @@ def run_tlc(cores, obs, without, model, stop_at=0):
             (work / spec.name).write_bytes(spec.read_bytes())
         # Each JVM gets private standard-module files (scripts/run_tlc.sh).
         result = subprocess.run(
-            ["java", f"-Djava.io.tmpdir={work}", "-XX:+UseSerialGC",
+            ["java", f"-Djava.io.tmpdir={work}", *JVM_PIN, "-XX:+UseSerialGC",
              "-cp", tla_jar(), "tlc2.TLC", "-workers", "1", "-deadlock",
              "-nowarning", "-config", "StackOwnershipTrace.cfg",
              "-metadir", "states", "StackOwnershipTrace.tla"],

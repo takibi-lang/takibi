@@ -18,6 +18,11 @@ TLC jobs run concurrently with a private JVM temporary directory per job
 (`scripts/run_tlc.sh`), because the pinned resolver extracts standard
 modules to fixed basenames and deletes them on JVM exit. Apalache jobs
 likewise have separate output directories.
+Every model-check JVM (TLC, Apalache, the trace validators) is pinned to one
+CPU's worth of threads (`-XX:ActiveProcessorCount=1`, one parallel and one
+concurrent GC thread; GitHub issue #1598), so its CPU seconds, which the lane
+budget sums, do not grow with host load; `scripts/check_model_jvm_pin.py`
+keeps the copies in step.
 
 For a Linux workstation trial, opt in explicitly:
 

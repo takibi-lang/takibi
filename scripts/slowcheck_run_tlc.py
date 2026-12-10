@@ -26,6 +26,12 @@ args = sys.argv[1:]
 if not args or not args[0].startswith('-Djava.io.tmpdir='):
     sys.exit('missing private TLC temporary directory')
 tmp = Path(args.pop(0).split('=', 1)[1])
+# GitHub issue #1598: run_tlc.sh pins the JVM's parallelism.
+pin = []
+while args and args[0].startswith('-XX:'):
+    pin.append(args.pop(0))
+if '-XX:ActiveProcessorCount=1' not in pin:
+    sys.exit('TLC JVM parallelism not pinned')
 tag, status = args
 module = tmp / 'Integers.tla'
 module.write_text(tag)

@@ -44,6 +44,10 @@ MDIR="$MODELS"
 # CI to keep QEMU lanes from starving each other's guest vCPUs, which says
 # nothing about these JVMs -- and on CI no other lane runs beside this one.
 JOBS="${MODELCHECK_JOBS:-$(nproc)}"
+# GitHub issue #1598: apalache-mc reads JVM_ARGS. The same JVM pin as
+# scripts/run_tlc.sh; setting JVM_ARGS drops apalache-mc's default heap, so
+# it is given here.
+export JVM_ARGS="-Xmx4096m -XX:ActiveProcessorCount=1 -XX:ParallelGCThreads=1 -XX:ConcGCThreads=1"
 QUEUE="$OUT/jobs.list"
 : >"$QUEUE"
 EXPECT="$OUT/expect.list"

@@ -56,7 +56,7 @@ import sys
 import hashlib
 
 import lane_inputs
-from check_lane_budget import LANE_CPU_SECONDS_LIMIT, green_dir, lane_cpu_seconds
+from check_lane_budget import LANE_CPU_SECONDS_LIMIT, green_dir, lane_cpu_seconds, prev_dir
 
 # The lanes allcheck runs are reached from these targets (Makefile allcheck).
 ROOTS = ("allcheck-prebuild", "modelcheck", "langcheck", "slowcheck", "test",
@@ -276,6 +276,26 @@ def report(result: dict, out=sys.stdout) -> None:
           file=out)
 
 
+def drift(prev: dict[str, float], green: dict[str, float], shown: int = 8) -> list[str]:
+    """Per-lane CPU change from the previous kept green run to the last one
+    (GitHub issue #1598): when the last green run grew, the lanes that moved
+    most are named, largest first. Empty with no previous copy."""
+    if not prev:
+        return []
+    order = sorted(set(prev) | set(green),
+                   key=lambda lane: (-abs(green.get(lane, 0.0) - prev.get(lane, 0.0)), lane))
+    total = sum(green.values()) - sum(prev.values())
+    lines = [f"lane-delta: last green {sum(green.values()):.0f} CPU s against the "
+             f"previous green {sum(prev.values()):.0f} ({total:+.0f})"]
+    for lane in order[:shown]:
+        old, new = prev.get(lane), green.get(lane)
+        change = (new or 0.0) - (old or 0.0)
+        old_text = "absent" if old is None else f"{old:.0f}"
+        new_text = "absent" if new is None else f"{new:.0f}"
+        lines.append(f"lane-delta: green drift {lane}: {old_text} -> {new_text} CPU s ({change:+.0f})")
+    return lines
+
+
 def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
@@ -299,6 +319,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", default="origin/main")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--green", type=pathlib.Path, help="kept green receipts")
+    parser.add_argument("--prev", type=pathlib.Path,
+                        help="previous kept green receipts (default: the green copy's .prev)")
     parser.add_argument("--measured", type=pathlib.Path, help="receipts for added/changed lanes")
     parser.add_argument("--strict", action="store_true",
                         help="fail an added lane with no measured receipt")
@@ -306,6 +328,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         green_path = args.green or green_dir()
         green = receipts(green_path) if green_path is not None else {}
+        prev_path = args.prev or (prev_dir(green_path) if green_path is not None else None)
+        prev = receipts(prev_path) if prev_path is not None else {}
         measured = receipts(args.measured) if args.measured else {}
         merge = git("merge-base", args.base, args.head).strip()
         base = lanes(git("show", f"{merge}:Makefile"))
@@ -322,6 +346,8 @@ def main(argv: list[str] | None = None) -> int:
     result = estimate(base, head, paths, green, measured,
                       base_inv=base_inv, head_inv=head_inv)
     report(result)
+    for line in drift(prev, green):
+        print(line)
     if result["over"]:
         print("FAIL lane-delta: the projected allcheck CPU total is over the budget; "
               "fold the case into an existing lane (docs/LANE_INVENTORY.md) or "

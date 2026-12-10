@@ -77,8 +77,16 @@ case "${1:-}" in
         fi
         finish="$(now)"
         elapsed="$(awk -v a="$finish" -v b="$start" 'BEGIN { printf "%.3f", a - b }')"
-        printf '{"lane":"%s","start":%s,"finish":%s,"elapsed":%s,"status":%s%s}\n' \
-            "$lane" "$start" "$finish" "$elapsed" "$status" "$cpu" \
+        # GitHub issue #1598: the host's load and concurrent runs at the
+        # finish, so contention noise can be told apart from growth.
+        # Evidence only; a receipt is written without it if it fails.
+        host="$(python3 "$(dirname "$0")/host_load.py" 2>/dev/null)" || host=""
+        case "$host" in
+            '{'*'}') host=",\"host\":$host" ;;
+            *) host="" ;;
+        esac
+        printf '{"lane":"%s","start":%s,"finish":%s,"elapsed":%s,"status":%s%s%s}\n' \
+            "$lane" "$start" "$finish" "$elapsed" "$status" "$cpu" "$host" \
             >>"$TIMING_DIR/$(sanitize "$lane").jsonl"
         ;;
     begin)
@@ -109,7 +117,12 @@ case "${1:-}" in
         [ "$#" -le 2 ] || { echo "usage: lane_timing.sh origin [EPOCH]" >&2; exit 2; }
         enabled || exit 0
         mkdir -p "$TIMING_DIR" || exit 0
-        [ -f "$TIMING_DIR/run.origin" ] || printf '%s\n' "${2:-$(now)}" >"$TIMING_DIR/run.origin"
+        [ -f "$TIMING_DIR/run.origin" ] || {
+            printf '%s\n' "${2:-$(now)}" >"$TIMING_DIR/run.origin"
+            # #1598: the host as the run began (each receipt carries it at
+            # its lane's finish). Evidence only.
+            python3 "$(dirname "$0")/host_load.py" >"$TIMING_DIR/run.host" 2>/dev/null || true
+        }
         ;;
     *)
         echo "usage: lane_timing.sh now|record|begin|end|origin ..." >&2

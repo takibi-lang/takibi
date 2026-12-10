@@ -478,7 +478,7 @@ def run_tlc(window, without, model, stop_at=0):
         except _PT.TraceError as error:
             raise TraceError(str(error)) from None
         result = subprocess.run(
-            ["java", f"-Djava.io.tmpdir={work}", "-XX:+UseSerialGC",
+            ["java", f"-Djava.io.tmpdir={work}", *_PT.JVM_PIN, "-XX:+UseSerialGC",
              "-cp", jar, "tlc2.TLC", "-workers", "1", "-deadlock",
              "-nowarning", "-config", "LogRingTrace.cfg",
              "-metadir", "states", "LogRingTrace.tla"],

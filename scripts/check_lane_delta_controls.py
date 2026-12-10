@@ -4,7 +4,7 @@
 import lane_inputs
 from check_lane_budget import MAKEFILE
 from control_patch import replace_once
-from lane_delta import estimate, inventory_hashes, lanes
+from lane_delta import drift, estimate, inventory_hashes, lanes
 from pass_line import CaseCount, report_pass
 
 NEW_LANE = """
@@ -124,6 +124,23 @@ def main() -> int:
                     base_inv=before, head_inv=before)
     assert {r[1] for r in held["rows"]} == {"kernelcheck-debug-return-abi-qemu"}, \
         "an inventoried lane follows its hash, not the recipe test; others keep it"
+
+    # #1598: the lane that moved between the previous and the last green run
+    # is named first, a lane present in only one is shown as absent, and with
+    # no previous copy nothing is claimed.
+    cases.note()
+    assert drift({}, green) == [], "no previous green copy, no drift claimed"
+    cases.note()
+    grew = dict(green, modelcheck=green["modelcheck"] + 810.0, langcheck=green["langcheck"] - 5.0)
+    lines = drift(green, grew, shown=2)
+    assert len(lines) == 3 and "(+805)" in lines[0] \
+        and "green drift modelcheck: 100 -> 910 CPU s (+810)" in lines[1] \
+        and "green drift langcheck:" in lines[2], "the largest mover is named first"
+    cases.note()
+    gone = dict(green)
+    del gone["langcheck"]
+    assert "langcheck: 100 -> absent" in drift(green, gone, shown=1)[1], \
+        "a lane missing from the last green run is named as absent"
     report_pass("lane-delta controls",
                 f"{len(base)} allcheck lanes found; {cases.ran} planted shapes behave",
                 controls=cases.ran)

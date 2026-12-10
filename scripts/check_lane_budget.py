@@ -97,9 +97,16 @@ def unfinished(directory: pathlib.Path) -> list[str]:
     return sorted(path.name[:-len(".start")] for path in directory.glob("*.start"))
 
 
+def prev_dir(dest: pathlib.Path) -> pathlib.Path:
+    """Where keep_green moves the copy it replaces (GitHub issue #1598)."""
+    return dest.with_name(dest.name + ".prev")
+
+
 def keep_green(source: pathlib.Path, dest: pathlib.Path) -> None:
     """Replace dest with a copy of a green run's receipts, so a reader sees
-    the old copy or the new one, never half of each."""
+    the old copy or the new one, never half of each. The copy replaced moves
+    to dest.prev (#1598): when a green run grows, the lane that grew is found
+    by comparing the two (lane_delta.py), which a deleted copy could not."""
     if not source.is_dir():
         raise ValueError(f"{source} is not a lane timing artifact")
     missing = unfinished(source)
@@ -111,11 +118,14 @@ def keep_green(source: pathlib.Path, dest: pathlib.Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     staging = dest.with_name(dest.name + ".new")
     old = dest.with_name(dest.name + ".old")
+    prev = prev_dir(dest)
     for stale in (staging, old):
         shutil.rmtree(stale, ignore_errors=True)
     shutil.copytree(source, staging)
     if dest.exists():
-        dest.rename(old)
+        if prev.exists():
+            prev.rename(old)
+        dest.rename(prev)
     staging.rename(dest)
     shutil.rmtree(old, ignore_errors=True)
 QEMU_LANE_LIMIT = 25
