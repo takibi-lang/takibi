@@ -2,8 +2,8 @@
   "date": "2026-12-10",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "f8c7f73886b3b05676a577f096c0ca8bfa435c1b03ca5e022422b4d847501a5d",
-  "workload": "Issue #1590 moves the user walk shape (leaf-table count, PTEs per leaf table, user window pages) and the TTBR0 root-register decode from arch-neutral kernel/mm and kernel/kernel into kernel/arch/arm64/mm/mmu.tkb. Boundary: QEMU and RPi5 release and debug links and separately compiled objects against origin/main 4c96aea66, plus scripts/space_delta.py.",
+  "source_sha256": "66b8e7f8258417ec809832ce97e1612203bc5418debb51b51fc97cb825723f2c",
+  "workload": "Re-recorded after a rebase onto b0349ecad: this branch's review, rebound to the merged sources (the #1590 diff alone leaves release code bytes unchanged). Issue #1590 moves the user walk shape (leaf-table count, PTEs per leaf table, user window pages) and the TTBR0 root-register decode from arch-neutral kernel/mm and kernel/kernel into kernel/arch/arm64/mm/mmu.tkb. Boundary: QEMU and RPi5 release and debug links and separately compiled objects against origin/main 4c96aea66, plus scripts/space_delta.py.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
