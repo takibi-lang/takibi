@@ -1,0 +1,44 @@
+// A 64-bit counter shared without a lock, for values that must not wrap
+// (GitHub issue #1585, maintainer decision D32). The caller-visible type and
+// operations are the same on every architecture; each kernel/arch/<arch>/
+// tree supplies the representation, selected by --arch-dir. On AArch64 a
+// usize is 64 bits, so the counter is one AtomicWord and every operation is
+// the single instruction the AtomicWord operation already is: `inline`, so
+// the code and layout are those of an AtomicWord used directly. A 32-bit
+// architecture has no 64-bit atomic and supplies a two-word seqlock with
+// the same operations.
+//
+// Current limitations (2026-12-10):
+// - The bound the type exists for is that a 64-bit count does not wrap; a
+//   caller still has to say what it counts and that one increment per event
+//   keeps it below 2^64 (kernel/printk/log.tkb's head: records written).
+// - Orderings follow the AtomicWord operations: load acquires, store
+//   releases, compare-swap is acq_rel. No relaxed or fetch-add form exists
+//   because no caller needs one.
+use "kernel/lib/atomic_word.tkb";
+
+struct no_copy AtomicU64 { private word: AtomicWord; }
+
+// The outcome of a compare-swap: the value the failing access read, as
+// CasResult carries for a word.
+must_use variant CasU64 {
+    Swapped;
+    Observed(u64);
+}
+
+inline fn atomic_u64_load(cell: &mut AtomicU64) -> u64 {
+    return atomic_word_load(&(*cell).word) as u64;
+}
+
+inline fn atomic_u64_store(cell: &mut AtomicU64, value: u64) {
+    atomic_word_store(&(*cell).word, value as usize);
+}
+
+inline fn atomic_u64_compare_swap_acq_rel(cell: &mut AtomicU64, expected: u64,
+                                          desired: u64) -> CasU64 {
+    match atomic_word_compare_swap_acq_rel(&(*cell).word, expected as usize,
+                                           desired as usize) {
+        CasResult::Swapped => { return CasU64::Swapped; }
+        CasResult::Observed(now) => { return CasU64::Observed(now as u64); }
+    }
+}

@@ -20,6 +20,7 @@
 // that needs to name a slot outside those paths makes this a privilege
 // question first: add a syslog privilege check before it.
 use "kernel/lib/atomic_word.tkb";
+use "kernel/arch/@/kernel/atomic_u64.tkb";
 use "kernel/lib/task_mutex.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/printk/number.tkb";
@@ -104,8 +105,24 @@ private let mut kernel_log_text: [AtomicWord; KERNEL_LOG_TEXT_WORDS];
 private let mut kernel_log_slots: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
 private let mut kernel_log_ticks: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
 private let mut kernel_log_meta: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
-// The next sequence to reserve.
-private let mut kernel_log_head: AtomicWord;
+// The next sequence to reserve. 64 bits on every architecture (GitHub issue
+// #1585, maintainer decision D32): the one bound the ring's sequences rely on
+// is that this count of reserved sequences does not wrap. A slot's state
+// word keeps only the low usize bits of a sequence above
+// KERNEL_LOG_SEQ_SHIFT (48 on AArch64, 16 on RV32), so a reader also checks
+// the head after its copy (kernel_log_overtaken).
+private let mut kernel_log_head: AtomicU64;
+
+// The full head now: an acquire load, as kernel_log_observe.
+private fn kernel_log_head_now() -> u64 !{unsafe} {
+    return atomic_u64_load(&kernel_log_head);
+}
+
+// The head's low usize bits: the sequence as slots, state words and the
+// boot probes use it.
+private fn kernel_log_head_low() -> usize !{unsafe} {
+    return kernel_log_head_now() as usize;
+}
 // Sequences a writer gave up (refused or discarded): the writer's report of
 // a loss, which readers print rather than infer.
 private let mut kernel_log_discarded: AtomicWord;
@@ -175,6 +192,11 @@ private fn kernel_log_snapshot_prepare(
 fn kernel_log_snapshot_give(guard: sink KernelLogSnapshotGuard[&kernel_log_snapshot_lock]) {
     let held: usize = guard.held;
     task_mutex_release(&kernel_log_snapshot_lock);
+}
+
+// The head's compare-swap, acq_rel as every compare-swap of the ring.
+private fn kernel_log_head_cas(expected: u64, desired: u64) -> CasU64 !{unsafe} {
+    return atomic_u64_compare_swap_acq_rel(&kernel_log_head, expected, desired);
 }
 
 // The word stores and loads the protocol above is made of.
@@ -250,7 +272,26 @@ private fn kernel_log_previous_done(current: usize, seq: usize) -> bool {
         state != KERNEL_LOG_STATE_DISCARDED) {
         return false;
     }
-    return kernel_log_word_seq(current) < seq;
+    return kernel_log_seq_older(current, seq);
+}
+
+// The occupant's sequence field is older than `seq`, modulo the field: the
+// field is seq's low (usize bits - KERNEL_LOG_SEQ_SHIFT) bits, so it wraps
+// (every 65536 records on RV32). Older means a nonzero distance below half
+// the field. The bound: an occupant that half the field or more behind is
+// read as newer and its claim refused (counted as given up), and one exactly
+// a whole field behind reads as the same sequence and is refused too; either
+// needs the slot to go unclaimed for 128 or 256 turns of the ring on RV32
+// (2^39 turns on AArch64), every claim of it refused behind a stalled one.
+private fn kernel_log_seq_older(current: usize, seq: usize) -> bool {
+    let distance: usize = kernel_log_word(seq, 0, 0, 0) -
+        kernel_log_word(kernel_log_word_seq(current), 0, 0, 0);
+    return distance != 0 && distance <= (~(0 as usize) >> 1);
+}
+
+// The word's sequence field equals `seq`'s low bits.
+private fn kernel_log_seq_is(word: usize, seq: usize) -> bool {
+    return kernel_log_word_seq(word) == kernel_log_word_seq(kernel_log_word(seq, 0, 0, 0));
 }
 
 // LogRing.tla Claim and Refuse, for slot `index` of the record of `span`
@@ -322,18 +363,21 @@ private fn kernel_log_reserve(span: usize) -> KernelLogReserve !{unsafe} {
         return KernelLogReserve::Refused;
     }
     let cpu: usize = cpu_id();
-    let mut first: usize = kernel_log_observe(&kernel_log_head);
+    let mut first_full: u64 = kernel_log_head_now();
     let mut reserved: bool = false;
     while (reserved == false) {
         let t0: usize = log_ring_trace_t0();
-        match kernel_log_cas(&kernel_log_head, first, first + span) {
-            CasResult::Swapped => {
+        match kernel_log_head_cas(first_full, first_full + (span as u64)) {
+            CasU64::Swapped => {
                 reserved = true;
-                log_ring_trace_writer(t0, LOG_RING_TRACE_RESERVE, first, span, 0, 0);
+                log_ring_trace_writer(t0, LOG_RING_TRACE_RESERVE, first_full as usize,
+                                      span, 0, 0);
             }
-            CasResult::Observed(now) => { first = now; }
+            CasU64::Observed(now) => { first_full = now; }
         }
     }
+    // Slots, state words and the token use the low usize bits.
+    let first: usize = first_full as usize;
     let mut claimed: usize = 0;
     let mut refused: bool = false;
     let mut refused_word: usize = 0;
@@ -533,7 +577,7 @@ fn kernel_log_init(phase: borrow BootPhase[boot]) {
     kernel_log_publish(&kernel_log_discarded, 0);
     kernel_log_publish(&kernel_log_last_discarded, 0);
     kernel_log_publish(&kernel_log_commit_lost, 0);
-    kernel_log_publish(&kernel_log_head, 0);
+    atomic_u64_store(&kernel_log_head, 0);
 }
 
 // Keeping `capturing` set across a fragment without '\n' captures
@@ -1534,7 +1578,7 @@ fn kernel_log_tx_writer_room() -> bool {
 // all of them, by sequence.
 fn kernel_log_ring_report() !{logs, unsafe} {
     kernel_boot_log("kernel log: records=");
-    uart_put_udec(kernel_log_observe(&kernel_log_head));
+    uart_put_udec(kernel_log_head_low());
     kernel_boot_log(" discarded=");
     uart_put_udec(kernel_log_observe(&kernel_log_discarded));
     let last: usize = kernel_log_observe(&kernel_log_last_discarded);
@@ -1955,7 +1999,7 @@ private fn kernel_log_slot_view(seq: usize, word: usize) -> KernelLogSlotView {
     if (state == KERNEL_LOG_STATE_FREE) {
         return KernelLogSlotView::Unreported;
     }
-    if (kernel_log_word_seq(word) != seq) {
+    if (kernel_log_seq_is(word, seq) == false) {
         return KernelLogSlotView::Unreported;
     }
     if (state == KERNEL_LOG_STATE_RESERVED) {
@@ -1998,6 +2042,15 @@ must_use variant KernelLogRecordCopy {
     Skipped(usize);
 }
 
+// The ring passed record `seq` (low bits; `end` and `end_full` are the head
+// the read started from): the head now is more than one ring past it. The
+// bound is the 64-bit head's: it does not wrap, so the full sequence is
+// end_full - (end - seq) and the distance is exact.
+private fn kernel_log_overtaken(seq: usize, end: usize, end_full: u64) -> bool !{unsafe} {
+    let seq_full: u64 = end_full - ((end - seq) as u64);
+    return kernel_log_head_now() - seq_full > KERNEL_LOG_SLOT_COUNT as u64;
+}
+
 // Copy the first `count` bytes of slot `slot` into the snapshot.
 private fn kernel_log_copy_slot_text(snapshot: borrow &mut KernelLogSnapshot, slot: {0..<KERNEL_LOG_SLOT_COUNT as usize},
                                      count: usize, record: usize,
@@ -2026,8 +2079,8 @@ private fn kernel_log_copy_slot_text(snapshot: borrow &mut KernelLogSnapshot, sl
 // deterministic. Both are false for syslog(2).
 private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
                                       reader: borrow &mut LogRingTraceReader,
-                                      seq: usize, end: usize, second_check: bool,
-                                      overwrite_mid_copy: bool)
+                                      seq: usize, end: usize, end_full: u64,
+                                      second_check: bool, overwrite_mid_copy: bool)
         -> KernelLogRecordCopy !{unsafe} {
     let mark: usize = snapshot.length;
     // Each load below is stamped for log_ring_trace.tkb, which records it
@@ -2048,7 +2101,7 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
         }
     };
     let span: usize = kernel_log_seen_span(seen);
-    if (span > KERNEL_LOG_RECORD_SLOTS || seq + span > end) {
+    if (span > KERNEL_LOG_RECORD_SLOTS || span > end - seq) {
         log_ring_trace_reader(reader, head_at, LOG_RING_TRACE_HEAD, seq, head_word,
                               LOG_RING_TRACE_OUT_LOST, end);
         return KernelLogRecordCopy::Lost(1);
@@ -2133,6 +2186,15 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
             }
         }
     }
+    // GitHub issue #1585 (D32): the head after the copy. A slot of this
+    // record is reused only by the claim of its sequence + N, which the head
+    // passes first; while the head is at most seq + N, every slot still
+    // holds this record or an older one, so the state word's truncated
+    // sequence cannot name a newer record. The negative control's reader
+    // trusts its copy and skips this too.
+    if (intact && second_check && kernel_log_overtaken(seq, end, end_full)) {
+        intact = false;
+    }
     if (intact == false) {
         snapshot.length = mark;
         return KernelLogRecordCopy::Lost(span);
@@ -2170,12 +2232,16 @@ private fn kernel_log_snapshot_fill(snapshot: borrow &mut KernelLogSnapshot, flo
                                     traced: bool) -> usize !{unsafe} {
     let mut reader: LogRingTraceReader = { traced, false, 0 };
     snapshot.length = 0;
-    let end: usize = kernel_log_observe(&kernel_log_head);
+    // GitHub issue #1585: the full head once; the sequences below are its
+    // low usize bits, and `seq` and `end` are compared by their distance,
+    // which never exceeds one ring.
+    let end_full: u64 = kernel_log_head_now();
+    let end: usize = end_full as usize;
     let mut begin: usize = 0;
-    if (end > KERNEL_LOG_SLOT_COUNT) {
+    if (end_full > KERNEL_LOG_SLOT_COUNT as u64) {
         begin = end - KERNEL_LOG_SLOT_COUNT;
     }
-    if (floor > begin && floor <= end) { begin = floor; }
+    if (floor != begin && floor - begin <= end - begin) { begin = floor; }
     if (begin != 0) {
         kernel_log_snapshot_text(snapshot, bs"<4>kernel log: overwritten records=");
         kernel_log_snapshot_decimal6(snapshot, begin % 1000000);
@@ -2185,8 +2251,9 @@ private fn kernel_log_snapshot_fill(snapshot: borrow &mut KernelLogSnapshot, flo
     let mut first_lost: usize = 0;
     let mut seq: usize = begin;
     for step: usize in 0..<KERNEL_LOG_SLOT_COUNT {
-        if (seq < end) {
-            match kernel_log_snapshot_record(snapshot, &reader, seq, end, true, false) {
+        if (seq != end && end - seq <= KERNEL_LOG_SLOT_COUNT) {
+            match kernel_log_snapshot_record(snapshot, &reader, seq, end, end_full, true,
+                                             false) {
                 KernelLogRecordCopy::Kept(span) => { seq = seq + span; }
                 KernelLogRecordCopy::Lost(count) => {
                     if (lost == 0) { first_lost = seq; }
@@ -2275,7 +2342,7 @@ must_use variant KernelLogRawSlot {
 }
 
 fn kernel_log_raw_head() -> usize !{unsafe} {
-    return kernel_log_observe(&kernel_log_head);
+    return kernel_log_head_low();
 }
 
 fn kernel_log_raw_discarded() -> usize !{unsafe} {
@@ -2290,7 +2357,7 @@ fn kernel_log_raw_slot_count() -> usize {
 // test-only command classifies a planted word through the same code.
 fn kernel_log_raw_classify(word: usize, seq: usize, length: usize) -> KernelLogRawSlot {
     let state: usize = kernel_log_word_state(word);
-    if (state == KERNEL_LOG_STATE_FREE || kernel_log_word_seq(word) != seq) {
+    if (state == KERNEL_LOG_STATE_FREE || kernel_log_seq_is(word, seq) == false) {
         return KernelLogRawSlot::Absent;
     }
     if (state == KERNEL_LOG_STATE_RESERVED) {
@@ -2364,7 +2431,7 @@ private fn kernel_log_probe_record(byte: u8) {
 // during a peer's copy.
 private fn kernel_log_overwrite_slot_for_probe(record: usize) !{unsafe} {
     for step: usize in 0..<KERNEL_LOG_SLOT_COUNT {
-        if (kernel_log_observe(&kernel_log_head) <=
+        if (kernel_log_head_low() <=
             record + KERNEL_LOG_SLOT_COUNT) {
             kernel_log_probe_record(98);
         }
@@ -2380,7 +2447,8 @@ private fn kernel_log_probe_snapshot_record(phase: borrow BootPhase[boot], seq: 
     let answer: KernelLogRecordCopy = match place_borrow(guard, kernel_log_snapshot_store.state) {
         Place::Empty => { KernelLogRecordCopy::Lost(0) }
         Place::Full(states) => {
-            kernel_log_snapshot_record(region_at(states, 0), &reader, seq, end, second_check,
+            kernel_log_snapshot_record(region_at(states, 0), &reader, seq, end, end as u64,
+                                       second_check,
                                        overwrite_mid_copy)
         }
     };
@@ -2423,11 +2491,11 @@ private fn kernel_log_probe_snapshot_byte(phase: borrow BootPhase[boot], index: 
 // taken over but its continuation slot is not; the continuation's sequence
 // must come back Lost(1), and the snapshot must name it on its loss line.
 private fn kernel_log_stray_continuation_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
-    let wide: usize = kernel_log_observe(&kernel_log_head);
+    let wide: usize = kernel_log_head_low();
     kernel_log_probe_line(118, KERNEL_LOG_SLOT_BYTES);
     if (kernel_log_probe_span(wide) != 2) { return false; }
     kernel_log_overwrite_slot_for_probe(wide);
-    let end: usize = kernel_log_observe(&kernel_log_head);
+    let end: usize = kernel_log_head_low();
     if (end != wide + KERNEL_LOG_SLOT_COUNT + 1) { return false; }
     match kernel_log_probe_snapshot_record(phase, wide + 1, end, true, false) {
         KernelLogRecordCopy::Lost(count) => { if (count != 1) { return false; } }
@@ -2464,7 +2532,7 @@ private fn kernel_log_stray_continuation_probe(phase: borrow BootPhase[boot]) ->
 private fn kernel_log_torn_read_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     kernel_log_probe_record(97);
     kernel_log_probe_snapshot_clear(phase);
-    let checked_end: usize = kernel_log_observe(&kernel_log_head);
+    let checked_end: usize = kernel_log_head_low();
     match kernel_log_probe_snapshot_record(phase, checked_end - 1, checked_end, true, true) {
         KernelLogRecordCopy::Kept(_) => { return false; }
         KernelLogRecordCopy::Lost(_) => {}
@@ -2472,7 +2540,7 @@ private fn kernel_log_torn_read_probe(phase: borrow BootPhase[boot]) -> bool !{u
     }
     if (kernel_log_probe_snapshot_length(phase) != 0) { return false; }
     kernel_log_probe_record(97);
-    let unchecked_end: usize = kernel_log_observe(&kernel_log_head);
+    let unchecked_end: usize = kernel_log_head_low();
     match kernel_log_probe_snapshot_record(phase, unchecked_end - 1, unchecked_end, false, true) {
         KernelLogRecordCopy::Lost(_) => { return false; }
         KernelLogRecordCopy::Skipped(_) => { return false; }
@@ -2513,13 +2581,13 @@ private fn kernel_log_probe_line(byte: u8, count: usize) {
 private fn kernel_log_second_writer_probe() -> bool !{unsafe} {
     preempt_off (cpu) {
         kernel_log_begin_fragment_here(cpu);
-        let start: usize = kernel_log_observe(&kernel_log_head);
+        let start: usize = kernel_log_head_low();
         let first_p: bool = kernel_log_stage_byte(cpu, 1, 112, false);
         let first_q: bool = kernel_log_stage_byte(cpu, 1, 113, false);
-        if (kernel_log_observe(&kernel_log_head) != start) { return false; }
+        if (kernel_log_head_low() != start) { return false; }
         let second_r: bool = kernel_log_stage_byte(cpu, 2, 114, false);
         let second_end: bool = kernel_log_stage_byte(cpu, 2, 10, false);
-        if (kernel_log_observe(&kernel_log_head) != start + 2) { return false; }
+        if (kernel_log_head_low() != start + 2) { return false; }
         let cut: usize = kernel_log_probe_meta(start);
         let whole: usize = kernel_log_probe_meta(start + 1);
         return (cut & KERNEL_LOG_META_LENGTH_MASK) == 3 &&
@@ -2834,7 +2902,7 @@ fn kernel_log_bounds_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
         KernelLogReserve::Refused => { return false; }
     }
     kernel_log_probe_record(120);
-    if (kernel_log_observe(&kernel_log_head) != KERNEL_LOG_SLOT_COUNT + 2 ||
+    if (kernel_log_head_low() != KERNEL_LOG_SLOT_COUNT + 2 ||
         kernel_log_observe(&kernel_log_discarded) != 2 ||
         kernel_log_observe(&kernel_log_commit_lost) != 0) {
         return false;
@@ -2849,11 +2917,11 @@ fn kernel_log_bounds_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     if (kernel_log_torn_read_probe(phase) == false) { return false; }
     if (kernel_log_stray_continuation_probe(phase) == false) { return false; }
     if (kernel_log_second_writer_probe() == false) { return false; }
-    let wide: usize = kernel_log_observe(&kernel_log_head);
+    let wide: usize = kernel_log_head_low();
     kernel_log_probe_line(121, KERNEL_LOG_SLOT_BYTES);
-    let long: usize = kernel_log_observe(&kernel_log_head);
+    let long: usize = kernel_log_head_low();
     kernel_log_probe_line(122, KERNEL_LOG_LINE_BYTES + 60);
-    let after: usize = kernel_log_observe(&kernel_log_head);
+    let after: usize = kernel_log_head_low();
     if (long != wide + 2 || kernel_log_probe_span(wide) != 2 ||
         after != long + KERNEL_LOG_RECORD_SLOTS + 1 ||
         kernel_log_probe_span(long) != KERNEL_LOG_RECORD_SLOTS ||
@@ -2872,7 +2940,7 @@ fn kernel_log_bounds_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     }
     let mut staged: usize = 0;
     preempt_off (cpu) { staged = kernel_log_core_state[cpu].length; }
-    let head: usize = kernel_log_observe(&kernel_log_head);
+    let head: usize = kernel_log_head_low();
     // Arrange the live-queue case without emitting artificial bytes. A
     // terminal writer must leave polling selected even without the later
     // crash-console entry; stack-guard fail-stop has no such continuation.
@@ -2884,7 +2952,7 @@ fn kernel_log_bounds_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
         return flow_ok && visible && kernel_log_core_state[cpu].capturing == false &&
             kernel_log_tx_is_live() == false && staged == 3 &&
             kernel_log_core_state[cpu].length == staged &&
-            kernel_log_observe(&kernel_log_head) == head;
+            kernel_log_head_low() == head;
     }
 }
 
