@@ -2,12 +2,12 @@
   "date": "2026-12-10",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "821faafc9fd6b1eca04d81f6685f37da130d8a9acc282f375ce500dcc8d1bd70",
-  "workload": "Issue #1631 adds only non-aggregate fpga-i9-* and fpga-hw-ci targets to the root Makefile; no kernel or compiler source, flag or recipe changes. Reuses the #638 R2 measurement (docs/TASKMUTEX_ADAPTIVE_SPACE.md) that main reuses at b5b2dfffc.",
+  "source_sha256": "299e59a3e07652eda70298a7de8d0e7953e979dc5dcd3a606734aa8968fd0616",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto be2855dc: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/reuse). #1635: Makefile modelcheck recipe gains the worker land wait; scripts/land.sh takes land.lock earlier; lease docs. No kernel source, layout or code generation change. The #638 R2 measurement (standard linked QEMU and RPi5 production kernels, scripts/space_delta.py) is reused.",
   "evidence": [
     "docs/TASKMUTEX_ADAPTIVE_SPACE.md",
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Makefile-only change outside every kernel recipe: kernel bytes and layout cannot move, so the existing measurement stands (docs/SPACE_REVIEW.md, #1631 section).",
+  "assessment": "No size change possible from host build-script and Makefile recipe changes; the reused #638 R2 figures stand. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
