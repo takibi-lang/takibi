@@ -299,6 +299,9 @@ condition below applies, and reports the land afterwards.
   the same kind of decision three times, the coordinator drafts a default
   line here and presents the drafts together at the next status check.
   [active] #753
+- 2026-12-10 takibi-hardware defects found from this repo are recorded in
+  takibi-hardware/BUGS.md (its own format, with a pointer to the takibi
+  issue); the takibi issue stays the place the work is tracked. [active] #1640
 
 ### Escalate to the maintainer when
 

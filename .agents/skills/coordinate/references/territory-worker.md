@@ -61,6 +61,10 @@ anything: when you need them, stop and report (see "Report").
   #1570's draft overwrote the same path and was appended to #1569's audit).
   `audit_append.py` refuses a section whose first heading names another
   issue than the audit file, so head each section with `#<issue>`.
+- A defect you find in takibi-hardware (RTL, its scripts or its toolchain)
+  also gets an entry in takibi-hardware/BUGS.md in a local clone, in that
+  file's format, pointing to the takibi issue; report the clone and commit
+  (DECISIONS.md 2026-12-10).
 - Do not delete files in bulk or rewrite history you did not create.
 
 ## Stop and report instead of guessing
