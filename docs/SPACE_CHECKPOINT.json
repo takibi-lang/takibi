@@ -2,8 +2,8 @@
   "date": "2026-12-09",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "681175df4d8ec67ad8438727ab093ea99f6547a294bbce1b617c55cc1249bf34",
-  "workload": "Issue #1571 (D25 option D): the boot probes' crash-trace copies move to a per-CPU store, PID 1's ELF metadata to an exec window slot, and Ext2Mount parameters to borrow &Ext2Mount. Standard QEMU and RPi5 production kernels linked at origin/main 44823d4be and at this branch (scripts/space_delta.py), plus the deepest static call path of the release and debug objects.",
+  "source_sha256": "546975c87668138e6e403d8fcf83dc4d3b306bccaea792cccb3b3d479338e1f1",
+  "workload": "Issue #1571 (D25 option D): the boot probes' crash-trace copies move to a per-CPU store, PID 1's ELF metadata to an exec window slot, and Ext2Mount parameters to borrow &Ext2Mount. Standard QEMU and RPi5 production kernels linked at origin/main 44823d4be and at this branch (scripts/space_delta.py), plus the deepest static call path of the release and debug objects. The later Makefile change only adds the buildcheck_stack_depth.py step; the kernels it checks are the ones measured.",
   "evidence": [
     "docs/STACK_DEPTH_1571_SPACE.md"
   ],
