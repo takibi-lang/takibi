@@ -1909,7 +1909,7 @@ def check_close_slot_out_of_line(insns, caller, finalizer_call):
     offset = int(slot[0][1], 16)
     if offset % 16 or offset + 192 > frame_size:
         return ["close continuation: debug slot exceeds its aligned local frame"]
-    release = next(pc for pc, text in caller.items() if text == changes[2])
+    release = next(pc for pc, text in caller.items() if text.startswith("add sp, sp, #"))
     if not close_slot_registers(caller, local[0][0] + 4, (),
                                 {reservation[0]: 1, finalizer_call: 2}, (offset, release)):
         return ["close continuation: debug finalizer did not receive the reserved slot"]
