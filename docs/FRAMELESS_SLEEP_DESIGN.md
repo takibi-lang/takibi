@@ -231,7 +231,8 @@ wrapper in section 2 calls it instead of the frameless entry.
   a release that wakes only the first lock's waiters. `StackOwnership.tla`:
   the park is the existing ordinary-continuation action from a new set of
   functions; review and restamp the map rows, and add the frame-free park to
-  the trace replay. `SlotPool.tla`: holders that sleep (D4). `SignalDelivery`
+  the trace replay (moved to #1626: the window needs a TaskMutex holder
+  preempted in the EL1 real window, so a waiter parks with reason 15). `SlotPool.tla`: holders that sleep (D4). `SignalDelivery`
   and `Wait4Block`: review that a task Blocked for `TaskMutex` is never
   woken by a signal or a child's exit. None of this needs a new model file.
 
