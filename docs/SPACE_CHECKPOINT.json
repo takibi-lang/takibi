@@ -1,12 +1,12 @@
 {
   "date": "2026-12-10",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "f5c6bfcd23dfbbba156903ea73f9265467ab1e34999ac76b462bfe4ad27bc327",
-  "workload": "Issue #1590 moves the user walk shape (leaf-table count, PTEs per leaf table, user window pages) and the TTBR0 root-register decode from arch-neutral kernel/mm and kernel/kernel into kernel/arch/arm64/mm/mmu.tkb. Re-measured under LLVM 20 after the rebase onto d9e897ff2: QEMU and RPi5 production kernels against origin/main d9e897ff2 with scripts/space_delta.py; the LLVM 19 byte-level comparison against 4c96aea66 stays in docs/SPACE_REVIEW.md.",
+  "decision": "reuse",
+  "source_sha256": "c995eaa2c933edfd7c041bfd064cf90d6926f5d83a2afa6ed8b1f60d23c8c6ac",
+  "workload": "Issue #1599 changes only an OCaml comment in lib/llvm_ext.ml (the #1596 stub headers were LLVM 19); no code, layout or code generation changes. Reuses the #1590 LLVM 20 measurement against d9e897ff2.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "LLVM 20: text +4 B on both targets (counts .eh_frame), data unchanged, RPi5 BSS -4096 B from .bss start page alignment only, no data/BSS/rodata symbol or usable_ram_start change, memory map check passes (docs/SPACE_REVIEW.md, #1590 section).",
+  "assessment": "Comment-only compiler source change: kernel bytes cannot move, so the #1590 LLVM 20 measurement stands (docs/SPACE_REVIEW.md, #1599 section).",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }

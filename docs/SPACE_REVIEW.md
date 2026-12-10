@@ -1482,3 +1482,9 @@ symbol changes size. RPi5 BSS falls 4096 bytes (1871872 to 1867776) with
 no symbol changed: the .bss start page alignment, the reverse of the 4096
 bytes #1597 recorded. usable_ram_start is unchanged (QEMU 0x40230000, RPi5
 0x7e8000) and the memory map check passes.
+
+## #1599 comment-only reuse
+
+Issue #1599 corrects a comment in `lib/llvm_ext.ml` (the #1596 stub headers
+were LLVM 19). No code, layout or code generation changes, so the #1590
+LLVM 20 measurement against d9e897ff2 is reused.
