@@ -220,8 +220,15 @@ parameter value, or top-level declaration name.
   value is outside `-2^31..<2^32` (`isize`: `-2^31..<2^31`); and a
   constant shift count of a `usize`/`isize` operand outside `0..31`.
   On 64-bit targets these rules accept every program (a `usize` shift by
-  64 or more stays a code generation error). Fixed-width types are not
-  covered by this rule.
+  64 or more stays a code generation error).
+- Fixed-width literals (GitHub issue #1565): on every target, a literal
+  unified with `u8`/`u16`/`u32` (and `u16be`/`u32be`) outside
+  `0..2^N-1`, or with `i8`/`i16`/`i32` outside `0..2^(N-1)-1`, is a type
+  error naming the value and type; it used to be truncated silently. The
+  signed minimum written `-N` or `0 - N` is allowed, and so is a `for`
+  loop's literal exclusive end one past the counter's largest value
+  (`for i in 0..<256` over a `u8`). An explicit cast (`0x1FF as u8`) and
+  folded constant expressions are not covered by this rule.
 - Character literals: `'a'`, `'\n'`, `'\r'`, `'\t'`, `'\0'`, `'\\'` --
   desugared to an integer literal (`Char.code c`).
   Array/slice indices and subslice bounds use `usize` exclusively; bare

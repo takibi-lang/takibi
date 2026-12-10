@@ -29511,6 +29511,37 @@ fn check() {
          List.iter (fun src -> expect_codegen_ok src ())
            [literal; mask; folded; signed; shift; shift32]));
 
+  (* GitHub issue #1565: a literal wider than its fixed-width type was
+     accepted and silently truncated on every target, aarch64 included. *)
+  Alcotest.test_case
+    "issue #1565: integer literals wider than u8..u32 / i8..i32 are rejected"
+    `Quick
+    (fun () ->
+       List.iter (fun triple ->
+         with_codegen_target triple (fun () ->
+           expect_type_error "integer literal 0x100000000 does not fit u32"
+             "fn a1565() -> u32 { let b: u32 = 0x100000000; return b; }" ();
+           expect_type_error "integer literal 0x100 does not fit u8"
+             "fn b1565(x: u8) -> u8 { return x + 256; }" ();
+           expect_type_error "integer literal 0x10000 does not fit u16"
+             "fn c1565() -> u16 { return 0x10000; }" ();
+           expect_type_error "integer literal 0x80 does not fit i8"
+             "fn d1565() -> i8 { let v: i8 = 128; return v; }" ();
+           expect_type_error "integer literal 0x8001 does not fit i16"
+             "fn e1565() -> i16 { let v: i16 = -32769; return v; }" ();
+           expect_type_error "integer literal 0x80000000 does not fit i32"
+             "fn f1565() -> i32 { let v: i32 = 0x80000000; return v; }" ();
+           (* The widest values that still fit, and the negated minimum. *)
+           expect_codegen_ok
+             "fn g1565(x: u8) -> i64 {
+                let mut a: u8 = 255; let b: u16 = 0xFFFF; let c: u32 = 0xFFFFFFFF;
+                let d: i8 = -128; let e: i16 = 32767; let f: i32 = 0 - 2147483648;
+                let g: u64 = 0xFFFFFFFFFFFFFFFF;
+                for i in 0..<256 { a = a + i; }
+                return (x + a) as i64 + (b as i64) + (c as i64) + (d as i64)
+                  + (e as i64) + (f as i64) + ((g & 1) as i64); }" ()))
+         ["aarch64-none-elf"; "riscv32-unknown-none-elf"]);
+
   Alcotest.test_case
     "DMA cache builtins lower to real dc cvac/dc ivac range loops on \
      AArch64 (issue #146: previously only a bare dsb was emitted here, \

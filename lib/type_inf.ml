@@ -3553,6 +3553,11 @@ let pending_pointer_width_checks : pointer_width_check list ref = ref []
    (0 - 2147483648 is the 32-bit minimum). Compared physically. *)
 let negated_width_literals : Ast.expr list ref = ref []
 
+(* GitHub issue #1565: a `for` loop's exclusive `..<` end may be one past
+   its fixed-width counter's largest value (`for i in 0..<256` over a u8).
+   Compared physically. *)
+let exclusive_end_literals : Ast.expr list ref = ref []
+
 let pointer_sized_base t =
   match repr t with
   | TSingleton _ | TRefinedInt _ | TMultiple _ ->
@@ -3561,6 +3566,19 @@ let pointer_sized_base t =
   | TUsize -> Some false
   | TIsize -> Some true
   | _ -> None
+
+(* GitHub issue #1565: the fixed-width integer types narrower than 64 bits.
+   A literal resolved to one of them that does not fit used to be accepted
+   and silently truncated on every target (`let b: u32 = 0x100000000`). *)
+let fixed_width_base t =
+  let of_base = function
+    | TU8 -> Some (false, 8) | TU16 | TU16Be -> Some (false, 16)
+    | TU32 | TU32Be -> Some (false, 32)
+    | TI8 -> Some (true, 8) | TI16 -> Some (true, 16) | TI32 -> Some (true, 32)
+    | _ -> None in
+  match repr t with
+  | TSingleton _ | TRefinedInt _ | TMultiple _ -> of_base (repr (canon_ty (repr t)))
+  | t -> of_base t
 
 (* Whether a literal leaf of [e] alone already does not fit; a folded
    expression containing one is reported at the leaf only. *)
@@ -3604,7 +3622,19 @@ let check_pointer_width_constants () =
              err lit.loc (Printf.sprintf
                "integer literal 0x%Lx does not fit the %d-bit %s of this \
                 target (GitHub issue #1558)" k bits (name signed))
-         | _ -> ())
+         | Some _ -> ()
+         | None ->
+             (match fixed_width_base t with
+              | Some (true, w) when Int64.equal k (Int64.shift_left 1L (w - 1))
+                                    && (List.memq lit !negated_width_literals
+                                        || List.memq lit !exclusive_end_literals) -> ()
+              | Some (false, w) when Int64.equal k (Int64.shift_left 1L w)
+                                     && List.memq lit !exclusive_end_literals -> ()
+              | Some (signed, w) when not (width_literal_fits ~signed w k) ->
+                  err lit.loc (Printf.sprintf
+                    "integer literal 0x%Lx does not fit %s (GitHub issue #1565)"
+                    k (Types.to_string (repr (canon_ty (repr t)))))
+              | _ -> ()))
     | Width_folded (e, t) ->
         (match pointer_sized_base t with
          | Some signed when bits < 64 && not (has_unfit_literal_leaf ~signed bits e) ->
@@ -3635,7 +3665,8 @@ let check_pointer_width_constants () =
          | _ -> ()))
     (List.rev !pending_pointer_width_checks);
   pending_pointer_width_checks := [];
-  negated_width_literals := []
+  negated_width_literals := [];
+  exclusive_end_literals := []
 
 let is_io_pointee = function
   | TIo _ -> true
@@ -9107,6 +9138,9 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
       in
       (tyenv, raw_locals')
   | For (name, ty_opt, lo_expr, hi_expr, body) ->
+      (match hi_expr.desc with
+       | IntLit _ -> exclusive_end_literals := hi_expr :: !exclusive_end_literals
+       | _ -> ());
       let lo_ty = infer_expr senv eenv tyenv fenv lo_expr in
       let hi_ty = infer_expr senv eenv tyenv fenv hi_expr in
       (* The loop counter's base follows the BOUNDS' own type, instead of
@@ -10313,6 +10347,7 @@ let reset_compilation_state () =
   collected_type_errors := [];  (* fresh per compilation / per unit test *)
   pending_pointer_width_checks := [];  (* GitHub issue #1558, same lifetime *)
   negated_width_literals := [];
+  exclusive_end_literals := [];
   type_checker_unsafe_use_marker := 0;  (* GitHub issue #328, fresh per compilation / per unit test *)
   type_checker_lint_active := false;
   Hashtbl.reset type_checker_consumed_unsafe_at;
