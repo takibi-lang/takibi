@@ -768,7 +768,12 @@ from any CPU, and a pipeline's reader and writer usually run on two. Every
 field of a pipe -- the ring, both ends' open flags and the waiting flag -- is
 read and written under the pipe's own `TaskMutex`, taken through a linear
 `PipeOwner` that a pin and the lock make together, and held across the user
-copy. The wait is the decide-then-sleep shape of #550, closed the same way:
+copy. A readv or writev holds it once for the whole vector and waits only
+when nothing has moved, as Linux's pipe_read and pipe_write (#638 R2,
+maintainer D31). ppoll's scan reads no field: it loads `poll_state`, a
+word every holder publishes before it lets go, as Linux's pipe_poll reads
+head and tail; a scan that finds the pipe not ready waits only through the
+locked look (`PipeWait.tla`, variant `poll`). The wait is the decide-then-sleep shape of #550, closed the same way:
 
 - A read that finds nothing, or a write that finds no room, names the pipe in
   its own process record and sets the pipe's waiting flag while it still
@@ -812,10 +817,19 @@ Three, and the distinction is which contexts may take them.
   (the `production-spinlock` Alcotest cases). The virtio used-ring, packet
   and RX-handoff slots, the RPi5 GEM ring, packet and
   RX-handoff slots, the xHCI ring, table and context slots, and every
-  generated `dma_owner_*` slot (`lib/dma_fixed_record.ml`) use it. The
-  remaining spinning `TaskMutex` acquires are to become adaptive (spin while
-  the owner runs, otherwise park); that slice awaits the decision recorded on
-  #638 about callers without a park frame.
+  generated `dma_owner_*` slot (`lib/dma_fixed_record.ml`) use it. A
+  `TaskMutex` taken with a frame is adaptive (`task_mutex_acquire`,
+  `kernel/kernel/task_mutex_wait.tkb`, #638 R2): it spins while the task its
+  lock word names runs on a CPU, with no bound, and otherwise registers under
+  that owner's key, sets WAITERS in the held word and parks; a release that
+  swapped out WAITERS wakes the key (`kernel/models/TaskMutexAdaptive.tla`).
+  Parking happens only on a dispatch-level route that owns the current and
+  the frame -- TCP's `syscall_connected_parked`, ext2's mutation take, the
+  pipe's `syscall_pipe_parked` (maintainer D31). A caller holding only a
+  borrowed current -- readv/writev, a syscall without a frame, close and
+  exit, block I/O, boot -- takes `task_mutex_acquire_frameless`, which
+  spins, and is listed one by one in `scripts/allowed_callers.tsv`; #1586
+  empties those rows down to callers with no task context.
 
 Since #966 a pool or field lock that no interrupt handler reaches does not mask
 either: the fd context, fd block and shared-object pools, the object refcount
