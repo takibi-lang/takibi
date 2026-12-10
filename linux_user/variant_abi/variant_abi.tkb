@@ -20,7 +20,7 @@ noinline fn end_signal(signal: usize) -> End { return End::Signaled((signal & 0x
 noinline fn end_code(end: End) -> usize {
     match end {
         End::Exited(code) => { return code as usize; }
-        End::Signaled(signal) => { return 1000 + signal as usize; }
+        End::Signaled(signal) => { return 1000 + (signal as usize); }
     }
 }
 
