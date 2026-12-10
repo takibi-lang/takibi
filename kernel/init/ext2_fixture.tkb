@@ -1670,16 +1670,16 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
     } else {
         kernel_boot_log("ext2 exhaustion: write fault mid-check left state behind\n");
     }
-    let exhaustion_start: usize = read_cntpct() as usize;
+    let exhaustion_start: u64 = counter_read();
     let exhaustion_reads: usize = block_read_call_total();
     let exhaustion_writes: usize = block_write_call_total();
     let exhausted: bool = ext2_exhaustion_run(guard, mount);
     kernel_ext2_mutation_give(guard);
-    let exhaustion_ticks: usize = (read_cntpct() as usize) - exhaustion_start;
+    let exhaustion_ticks: u64 = counter_read() - exhaustion_start;
     kernel_boot_log("ext2 exhaustion cost: ticks=");
-    uart_put_udec(exhaustion_ticks);
+    uart_put_udec_u64(exhaustion_ticks);
     kernel_boot_log(" frequency=");
-    uart_put_udec(read_cntfrq() as usize);
+    uart_put_udec_u64(counter_frequency());
     kernel_boot_log(" reads=");
     uart_put_udec(block_read_call_total() - exhaustion_reads);
     kernel_boot_log(" writes=");

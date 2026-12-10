@@ -166,7 +166,7 @@ private fn tcp_pin_cost_report(sample: usize, pin_ticks: i64,
     kernel_boot_log(" checksum1480=");
     uart_put_udec(large_ticks as usize);
     kernel_boot_log(" frequency=");
-    uart_put_udec(read_cntfrq() as usize);
+    uart_put_udec_u64(counter_frequency());
     kernel_boot_log("\n");
 }
 
@@ -214,7 +214,7 @@ private fn irq_mask_cost_report(sample: usize) !{unsafe} {
     kernel_boot_log(" sampled=");
     uart_put_udec(sampled as usize);
     kernel_boot_log(" frequency=");
-    uart_put_udec(read_cntfrq() as usize);
+    uart_put_udec_u64(counter_frequency());
     kernel_boot_log("\n");
 }
 
@@ -513,7 +513,7 @@ fn pin_sharing_evidence() -> TcpPinCostEvidence !{unsafe} {
         kernel_boot_log("/"); uart_put_udec(atomic_word_load(&tcp_pool_cost_samples[sample].owner_parallel));
         kernel_boot_log(" sharing="); uart_put_udec(shared);
         kernel_boot_log("/"); uart_put_udec(separate);
-        kernel_boot_log(" frequency="); uart_put_udec(read_cntfrq() as usize);
+        kernel_boot_log(" frequency="); uart_put_udec_u64(counter_frequency());
         kernel_boot_log("\n");
     }
     atomic_word_store(&tcp_pool_cost_round, 0);

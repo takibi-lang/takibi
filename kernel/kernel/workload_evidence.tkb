@@ -60,6 +60,7 @@
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/atomic_enum.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/arch/@/kernel/atomic_u64.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/lib/occupancy.tkb";
@@ -154,9 +155,9 @@ struct WorkloadBusyPair {
     // core something else to do: `cpu_a=26048999 cpu_b=0` for a worker that
     // had completed nine rounds.
     last_pid: [AtomicWord; KERNEL_MAX_CORES];
-    last_tick: [AtomicWord; KERNEL_MAX_CORES];
-    start_ticks: AtomicWord;
-    end_ticks: AtomicWord;
+    last_tick: [AtomicU64; KERNEL_MAX_CORES];
+    start_ticks: AtomicU64;
+    end_ticks: AtomicU64;
     profile_cpu: AtomicWord;
     reported: AtomicWord;
     finish_ready: AtomicWord;
@@ -625,7 +626,7 @@ const PEER_MUTATION_WRITE: usize = 8;
 
 private fn workload_profile_start(
         stopped: borrow MachineStopped[&kernel_world_stop],
-        guard: borrow ProcessRunGuard[lock], now: usize, pid: usize) {
+        guard: borrow ProcessRunGuard[lock], now: u64, pid: usize) {
     let online: usize = kernel_online_core_count();
     workload_profile_interval_open(stopped, guard, now, pid);
     profile_timeline_start(
@@ -641,7 +642,7 @@ private fn workload_profile_start(
         if (cpu < online) {
             let selected: usize = workload_profile_selected_pid(cpu);
             atomic_word_store(&workload_busy_pair.last_pid[cpu], selected);
-            atomic_word_store(&workload_busy_pair.last_tick[cpu], now);
+            atomic_u64_store(&workload_busy_pair.last_tick[cpu], now);
             profile_timeline_interval_start_cpu(stopped, cpu, selected, now);
         }
     }
@@ -653,7 +654,7 @@ private fn workload_profile_start(
 
 private fn workload_profile_finish(
         stopped: borrow MachineStopped[&kernel_world_stop],
-        guard: borrow ProcessRunGuard[lock], now: usize) {
+        guard: borrow ProcessRunGuard[lock], now: u64) {
     let online: usize = kernel_online_core_count();
     workload_profile_interval_charge(stopped, guard, now);
     // GitHub issue #572: close each core's in-flight interval against the
@@ -675,8 +676,8 @@ private fn workload_profile_finish(
     // two halves now have one rule between them instead of two that
     // disagree above one core.
     for cpu: usize in 0..<KERNEL_MAX_CORES {
-        if (cpu < online && atomic_word_load(&workload_busy_pair.last_tick[cpu]) != 0) {
-            let spent: usize = now - atomic_word_load(&workload_busy_pair.last_tick[cpu]);
+        if (cpu < online && atomic_u64_load(&workload_busy_pair.last_tick[cpu]) != 0) {
+            let spent: usize = (now - atomic_u64_load(&workload_busy_pair.last_tick[cpu])) as usize;
             if (atomic_word_load(&workload_busy_pair.a_pid) != 0 &&
                 atomic_word_load(&workload_busy_pair.last_pid[cpu]) ==
                     atomic_word_load(&workload_busy_pair.a_pid)) {
@@ -688,7 +689,7 @@ private fn workload_profile_finish(
                 atomic_word_store(&workload_busy_pair.b_ticks,
                     atomic_word_load(&workload_busy_pair.b_ticks) + spent);
             }
-            atomic_word_store(&workload_busy_pair.last_tick[cpu], now);
+            atomic_u64_store(&workload_busy_pair.last_tick[cpu], now);
         }
     }
     workload_busy_wait_end(0);
@@ -716,9 +717,9 @@ fn workload_busy_note_selected_locked(
     let raw_cpu: usize = cpu_id();
     if (raw_cpu >= KERNEL_MAX_CORES) { return; }
     let core: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
-    let now: usize = read_cntpct() as usize;
-    if (atomic_word_load(&workload_busy_pair.last_tick[core]) != 0) {
-        let spent: usize = now - atomic_word_load(&workload_busy_pair.last_tick[core]);
+    let now: u64 = counter_read();
+    if (atomic_u64_load(&workload_busy_pair.last_tick[core]) != 0) {
+        let spent: usize = (now - atomic_u64_load(&workload_busy_pair.last_tick[core])) as usize;
         if (atomic_word_load(&workload_busy_pair.a_pid) != 0 &&
             atomic_word_load(&workload_busy_pair.last_pid[core]) == atomic_word_load(&workload_busy_pair.a_pid)) {
             atomic_word_store(&workload_busy_pair.a_ticks,
@@ -733,7 +734,7 @@ fn workload_busy_note_selected_locked(
     workload_busy_wait_note_selected(
         core, atomic_word_load(&workload_busy_pair.last_pid[core]), pid);
     atomic_word_store(&workload_busy_pair.last_pid[core], pid);
-    atomic_word_store(&workload_busy_pair.last_tick[core], now);
+    atomic_u64_store(&workload_busy_pair.last_tick[core], now);
     if (atomic_word_load(&workload_busy_pair.a_pid) != 0 && pid == atomic_word_load(&workload_busy_pair.a_pid)) {
         atomic_word_store(&workload_busy_pair.a_slices, atomic_word_load(&workload_busy_pair.a_slices) + 1);
         if (atomic_enum_load(restart_state_cell) ==
@@ -1188,7 +1189,7 @@ const PEER_CONSOLE_ABANDONED: usize = 0xDEAD;
 // counter reading at its first refusal (0 before one). Written under the
 // run lock.
 const DDB_HOLD_PARK_SECONDS: usize = 5;
-private let mut workload_ddb_hold_park_since: AtomicWord;
+private let mut workload_ddb_hold_park_since: AtomicU64;
 
 fn workload_peer_console_progress(first: usize, total: usize) -> usize {
     let guard = process_run_lock();
@@ -1319,12 +1320,12 @@ fn workload_peer_console_progress(first: usize, total: usize) -> usize {
     // respawn loop once kept init in its post-reap sleep for the whole RPi5
     // lane; the RPi5 driver now fails unless `wait` shows init parked.
     if (kernel_process_pid_parked_on_signal(guard, 1) == false) {
-        let now: usize = read_cntpct() as usize;
-        if (atomic_word_load(&workload_ddb_hold_park_since) == 0) {
-            atomic_word_store(&workload_ddb_hold_park_since, now);
+        let now: u64 = counter_read();
+        if (atomic_u64_load(&workload_ddb_hold_park_since) == 0) {
+            atomic_u64_store(&workload_ddb_hold_park_since, now);
         }
-        if (now - atomic_word_load(&workload_ddb_hold_park_since) <
-                (read_cntfrq() as usize) * DDB_HOLD_PARK_SECONDS) {
+        if (now - atomic_u64_load(&workload_ddb_hold_park_since) <
+                counter_frequency() * (DDB_HOLD_PARK_SECONDS as u64)) {
             process_run_unlock(guard);
             return 4;
         }
@@ -1784,10 +1785,10 @@ private fn workload_busy_start_profile(pid: usize, input_steps: usize)
                 atomic_word_store(&workload_busy_pair.start_requested, 0);
                 atomic_word_store(&workload_busy_pair.a_base, atomic_word_load(&workload_busy_pair.a_rounds));
                 atomic_word_store(&workload_busy_pair.b_base, atomic_word_load(&workload_busy_pair.b_rounds));
-                atomic_word_store(&workload_busy_pair.start_ticks, read_cntpct() as usize);
+                atomic_u64_store(&workload_busy_pair.start_ticks, counter_read());
                 atomic_word_store(&workload_busy_pair.profile_cpu, cpu_id());
                 workload_profile_start(
-                    stopped, start_guard, atomic_word_load(&workload_busy_pair.start_ticks), pid);
+                    stopped, start_guard, atomic_u64_load(&workload_busy_pair.start_ticks), pid);
                 kernel_boot_log("profile: begin name=busy-pair input_steps=");
                 uart_put_udec(input_steps);
                 kernel_boot_log(" cpu_count=");
@@ -2163,9 +2164,9 @@ fn workload_busy_record_progress(
             // and publication of inactive state.
             if ((atomic_word_load(&workload_busy_pair.finish_requested) != 0) &&
                     atomic_word_load(&workload_busy_pair.reported) == 0) {
-                atomic_word_store(&workload_busy_pair.end_ticks, read_cntpct() as usize);
+                atomic_u64_store(&workload_busy_pair.end_ticks, counter_read());
                 workload_profile_finish(
-                    stopped, finish_guard, atomic_word_load(&workload_busy_pair.end_ticks));
+                    stopped, finish_guard, atomic_u64_load(&workload_busy_pair.end_ticks));
                 atomic_word_store(&workload_busy_pair.reported, 1);
                 atomic_word_store(&workload_busy_pair.finish_requested, 0);
                 workload_busy_pair_report(stopped);
@@ -2290,8 +2291,8 @@ private fn workload_busy_pair_report(stopped: borrow MachineStopped[&kernel_worl
     kernel_boot_log(" rounds=");
     uart_put_udec(WORKLOAD_BUSY_ROUNDS * 2);
     kernel_boot_log(" elapsed=");
-    uart_put_udec(atomic_word_load(&workload_busy_pair.end_ticks) -
-                  atomic_word_load(&workload_busy_pair.start_ticks));
+    uart_put_udec_u64(atomic_u64_load(&workload_busy_pair.end_ticks) -
+                  atomic_u64_load(&workload_busy_pair.start_ticks));
     kernel_boot_log(" cpu_a=");
     uart_put_udec(atomic_word_load(&workload_busy_pair.a_ticks));
     kernel_boot_log(" cpu_b=");
@@ -2301,17 +2302,17 @@ private fn workload_busy_pair_report(stopped: borrow MachineStopped[&kernel_worl
     kernel_boot_log("/");
     uart_put_udec(atomic_word_load(&workload_busy_pair.b_slices));
     kernel_boot_log(" tickfreq=");
-    uart_put_udec(read_cntfrq() as usize);
+    uart_put_udec_u64(counter_frequency());
     kernel_boot_log(" restarts=");
     uart_put_udec(atomic_word_load(&workload_busy_pair.a_restarts) +
                   atomic_word_load(&workload_busy_pair.b_restarts));
     kernel_boot_log("\n");
     workload_busy_waits_report();
     kernel_boot_log("profile: end name=busy-pair elapsed_cycles=");
-    uart_put_udec(atomic_word_load(&workload_busy_pair.end_ticks) -
-                  atomic_word_load(&workload_busy_pair.start_ticks));
+    uart_put_udec_u64(atomic_u64_load(&workload_busy_pair.end_ticks) -
+                  atomic_u64_load(&workload_busy_pair.start_ticks));
     kernel_boot_log(" tick_frequency=");
-    uart_put_udec(read_cntfrq() as usize);
+    uart_put_udec_u64(counter_frequency());
     kernel_boot_log(" iterations_a=");
     uart_put_udec(atomic_word_load(&workload_busy_pair.a_rounds) - atomic_word_load(&workload_busy_pair.a_base));
     kernel_boot_log(" iterations_b=");
@@ -2326,8 +2327,8 @@ private fn workload_busy_pair_report(stopped: borrow MachineStopped[&kernel_worl
         kernel_boot_log("profile: cpu name=busy-pair cpu=");
         uart_put_udec(cpu);
         kernel_boot_log(" wall_cycles=");
-        uart_put_udec(atomic_word_load(&workload_busy_pair.end_ticks) -
-                      atomic_word_load(&workload_busy_pair.start_ticks));
+        uart_put_udec_u64(atomic_u64_load(&workload_busy_pair.end_ticks) -
+                      atomic_u64_load(&workload_busy_pair.start_ticks));
         kernel_boot_log(" el0_cycles=");
         uart_put_udec(atomic_word_load(&workload_profile_cores[cpu].el0_ticks));
         kernel_boot_log(" el1_cycles=");
@@ -2356,7 +2357,7 @@ private fn workload_busy_pair_report(stopped: borrow MachineStopped[&kernel_worl
         }
     }
     profile_timeline_report(stopped,
-        atomic_word_load(&workload_busy_pair.start_ticks), atomic_word_load(&workload_busy_pair.end_ticks));
+        atomic_u64_load(&workload_busy_pair.start_ticks), atomic_u64_load(&workload_busy_pair.end_ticks));
     if (atomic_word_load(&workload_busy_pair.refused) != 0) {
         kernel_boot_log("workload: busy pair REFUSED reports=");
         uart_put_udec(atomic_word_load(&workload_busy_pair.refused));
@@ -2457,7 +2458,7 @@ fn workload_peer_sleep_progress(step: usize, child: usize) -> usize !{unsafe} {
         return 0;
     }
     if (atomic_word_swap(&workload_peer_sleep_done, 1) != 0) { return 0; }
-    let frequency: usize = read_cntfrq() as usize;
+    let frequency: u64 = counter_frequency();
     let saved_irq: usize = mutex_irq_save();
     let arm_guard = process_run_lock();
     kernel_process_tick_wake_watch(arm_guard, child);
@@ -2465,8 +2466,8 @@ fn workload_peer_sleep_progress(step: usize, child: usize) -> usize !{unsafe} {
     armed.sleep_armed = true;
     workload_peer_put(arm_guard, armed);
     process_run_unlock(arm_guard);
-    let start: usize = read_cntpct() as usize;
-    let mut now: usize = start;
+    let start: u64 = counter_read();
+    let mut now: u64 = start;
     let mut woken_core: usize = 0;
     let mut first: bool = false;
     while (woken_core == 0 && now - start < frequency * 10) {
@@ -2508,10 +2509,10 @@ fn workload_peer_sleep_progress(step: usize, child: usize) -> usize !{unsafe} {
 // The run lock is not fair: re-taken in a tight loop on RPi5 it starved
 // CPU 1's tick, which needs the same lock to wake the sleeper -- the masked
 // window then measured the probe, not the lists. Returns the time after.
-private fn workload_peer_sleep_pause(frequency: usize) -> usize {
-    let start: usize = read_cntpct() as usize;
-    let mut now: usize = start;
-    while (now - start < (frequency >> 14)) { now = read_cntpct() as usize; }
+private fn workload_peer_sleep_pause(frequency: u64) -> u64 {
+    let start: u64 = counter_read();
+    let mut now: u64 = start;
+    while (now - start < (frequency >> 14)) { now = counter_read(); }
     return now;
 }
 

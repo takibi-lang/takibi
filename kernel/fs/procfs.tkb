@@ -220,9 +220,17 @@ private fn procfs_put_usize(output: borrow uninit [u8; 1024..], offset_in: usize
                             value_in: usize) -> usize
         requires init(output[0..<offset_in])
         ensures init(output[0..<result]) {
+    return procfs_put_u64(output, offset_in, value_in as u64);
+}
+
+// A u64 field: the start time, from the 64-bit counter (GitHub issue #1560).
+private fn procfs_put_u64(output: borrow uninit [u8; 1024..], offset_in: usize,
+                          value_in: u64) -> usize
+        requires init(output[0..<offset_in])
+        ensures init(output[0..<result]) {
     let mut digits: [u8; 20];
     let mut count: usize = 0;
-    let mut value: usize = value_in;
+    let mut value: u64 = value_in;
     if (value == 0) { return procfs_put_byte(output, offset_in, 0x30); }
     while (value != 0 && count < 20) {
         digits[count] = 0x30 + ((value % 10) as u8);
@@ -405,7 +413,7 @@ fn procfs_render_file(inode: usize, output: borrow uninit [u8; 1024..])
     offset = procfs_put_usize(output, offset, procfs_clock_ticks(snapshot.cpu_children.system_ticks));
     offset = procfs_put_text(output, offset,
         bs" 0 0 1 0 ");
-    offset = procfs_put_usize(output, offset, snapshot.start_time_ticks);
+    offset = procfs_put_u64(output, offset, snapshot.start_time_ticks);
     offset = procfs_put_byte(output, offset, 0x20);
     offset = procfs_put_usize(output, offset,
                               snapshot.resident_pages * 4096);

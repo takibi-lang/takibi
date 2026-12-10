@@ -2067,7 +2067,7 @@ fn page_allocator_timing_probe() !{unsafe} {
     kernel_boot_log(" ticks=");
     uart_put_udec(elapsed as usize);
     kernel_boot_log(" freq=");
-    uart_put_udec(read_cntfrq() as usize);
+    uart_put_udec_u64(counter_frequency());
     kernel_boot_log("\n");
 }
 
@@ -3424,7 +3424,7 @@ fn page_run_stats_log() !{unsafe} {
     kernel_boot_log(" max_ticks=");
     uart_put_udec(longest);
     kernel_boot_log(" freq=");
-    uart_put_udec(read_cntfrq() as usize);
+    uart_put_udec_u64(counter_frequency());
     kernel_boot_log("\n");
     page_allocator_total_count_log();
 }

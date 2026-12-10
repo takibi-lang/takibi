@@ -41,6 +41,12 @@ private let kernel_decimal_places: [u64; KERNEL_DECIMAL_PLACES] = {
 };
 
 fn uart_put_udec(value: usize) {
+    uart_put_udec_u64(value as u64);
+}
+
+// A u64 in decimal: tick counts and the counter frequency (GitHub issue
+// #1560), which are 64 bits at either pointer width.
+fn uart_put_udec_u64(value: u64) {
     static_assert(kernel_decimal_places[19] == 1);
     static_assert(kernel_decimal_places[0] == kernel_decimal_places[1] * 10);
     static_assert(kernel_decimal_places[1] == kernel_decimal_places[2] * 10);
@@ -68,7 +74,7 @@ fn uart_put_udec(value: usize) {
         // do not currently refine a runtime-indexed load. Keep this narrowing
         // until the type system can prove the divisor nonzero directly.
         if (place == 0) { return; }
-        let digit: u64 = ((value as u64) / place) % 10;
+        let digit: u64 = (value / place) % 10;
         if (digit != 0 || leading == false || place == 1) {
             uart_putc((digit as u8) + 48);
             leading = false;

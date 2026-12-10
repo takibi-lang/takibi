@@ -1,0 +1,32 @@
+// GitHub issue #1560: kernel/lib/checked_u64.tkb, the overflow-reporting u64
+// add and multiply that tick deadlines use (nanosleep, sigtimedwait,
+// setitimer), and kernel/printk/number.tkb's uart_put_udec_u64. Each
+// operation is checked at the last representable result and the first
+// overflowing one; a tick is a u64 at every pointer width, so these are the
+// same on RV32 as here.
+//
+// Expected output (linux_user/checked_u64/checked_u64.expected): one line
+// per case, the decimal result or "overflow".
+
+fn show(result: CheckedU64) {
+    match result {
+        CheckedU64::Value(value) => { uart_put_udec_u64(value); }
+        CheckedU64::Overflow => { uart_puts("overflow"); }
+    }
+    uart_puts("\n");
+}
+
+fn app_main() {
+    show(u64_checked_add(0, 0));
+    show(u64_checked_add(18446744073709551614, 1));
+    show(u64_checked_add(18446744073709551615, 1));
+    show(u64_checked_add(1, 18446744073709551615));
+    // 2^32 + 2^32: past a 32-bit usize, still a u64.
+    show(u64_checked_add(4294967296, 4294967296));
+    show(u64_checked_mul(0, 18446744073709551615));
+    show(u64_checked_mul(18446744073709551615, 1));
+    show(u64_checked_mul(4294967296, 4294967295));
+    show(u64_checked_mul(4294967296, 4294967296));
+    // A ten-minute deadline on a 10 MHz counter: 6 * 10^9 ticks.
+    show(u64_checked_mul(600, 10000000));
+}

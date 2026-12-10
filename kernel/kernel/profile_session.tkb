@@ -60,6 +60,7 @@ use "kernel/kernel/cpu_authority.tkb";
 use "kernel/arch/@/kernel/pmu_extern.tkb";
 use "kernel/arch/@/kernel/caller_frame_extern.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/arch/@/kernel/atomic_u64.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/atomic_word.tkb";
 
@@ -69,7 +70,7 @@ const PROFILE_DEPTH_MAX: usize = 16;
 
 // One sample. 8 * (5 + 16) = 168 bytes.
 struct ProfileRecord {
-    timestamp: usize;
+    timestamp: u64;
     pid: usize;
     skid: usize;
     // bit 0: EL0. bits 15:8: frames stored in pcs.
@@ -129,8 +130,8 @@ private let mut profile_session_epoch: AtomicWord;
 // that holds PROFILE_MODE_STARTING.
 const PROFILE_SETTINGS_DEPTH_BITS: usize = 5;
 private let mut profile_session_settings: AtomicWord;
-private let mut profile_session_started: AtomicWord;
-private let mut profile_session_stopped: AtomicWord;
+private let mut profile_session_started: AtomicU64;
+private let mut profile_session_stopped: AtomicU64;
 
 private linear struct ProfileBufferGuard[lock: addr] {
     private flags: usize;
@@ -327,8 +328,8 @@ fn profile_session_start(period: usize, samples: usize, depth: usize)
     if (kept_depth < 1) { kept_depth = 1; }
     atomic_word_store(&profile_session_settings,
                       (period << PROFILE_SETTINGS_DEPTH_BITS) | kept_depth);
-    atomic_word_store(&profile_session_started, read_cntpct() as usize);
-    atomic_word_store(&profile_session_stopped, 0);
+    atomic_u64_store(&profile_session_started, counter_read());
+    atomic_u64_store(&profile_session_stopped, 0);
     irqsoff_reset();
     atomic_word_store(&profile_session_epoch,
                       atomic_word_load(&profile_session_epoch) + 1);
@@ -344,7 +345,7 @@ fn profile_session_stop() -> bool {
                                      PROFILE_MODE_STOPPED) == false) {
         return false;
     }
-    atomic_word_store(&profile_session_stopped, read_cntpct() as usize);
+    atomic_u64_store(&profile_session_stopped, counter_read());
     atomic_word_store(&profile_session_epoch,
                       atomic_word_load(&profile_session_epoch) + 1);
     return true;
@@ -543,7 +544,7 @@ const IRQSOFF_DEPTH: usize = 3;
 
 struct IrqsoffCore {
     // Counter value at the open, 0 when no span is open.
-    opened: AtomicWord;
+    opened: AtomicU64;
     longest: AtomicWord;
     // Odd while this core rewrites longest and its sites, so a reader on
     // another core can tell a matched set (irqsoff_core_read).
@@ -579,7 +580,7 @@ struct IrqsoffClass {
 
 struct per_cpu IrqsoffStanding {
     // Counter value at the open, 0 when no span is open.
-    opened: usize;
+    opened: u64;
     longest: usize;
     // The smallest ticks in classes: a span must beat it to be walked.
     floor: usize;
@@ -671,8 +672,8 @@ fn irqsoff_open() !{unsafe} {
         irqsoff_walk(cpu, IrqsoffSink::Open, caller_frame_address(),
                      caller_stack_address());
     }
-    let now: usize = counter_read();
-    if (profiling) { atomic_word_store(&irqsoff_core[cpu_here_index(cpu)].opened, now); }
+    let now: u64 = counter_read();
+    if (profiling) { atomic_u64_store(&irqsoff_core[cpu_here_index(cpu)].opened, now); }
     if (standing) { irqsoff_standing[cpu].opened = now; }
 }
 
@@ -686,7 +687,7 @@ fn irqsoff_close() !{unsafe} {
     if (raw_cpu >= KERNEL_MAX_CORES) { return; }
     let checked: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
     let mut cpu: CpuHere = irqsoff_masked_cpu_here(checked);
-    let now: usize = counter_read();
+    let now: u64 = counter_read();
     if (standing) {
         if (irqsoff_standing_close(cpu, now)) {
             irqsoff_walk(cpu, IrqsoffSink::Standing, caller_frame_address(),
@@ -695,12 +696,15 @@ fn irqsoff_close() !{unsafe} {
         }
     }
     if (profiling == false) { return; }
-    let opened: usize = atomic_word_load(&irqsoff_core[cpu_here_index(cpu)].opened);
+    let opened: u64 = atomic_u64_load(&irqsoff_core[cpu_here_index(cpu)].opened);
     if (opened == 0) { return; }
-    atomic_word_store(&irqsoff_core[cpu_here_index(cpu)].opened, 0);
-    if (now >= opened && now - opened > atomic_word_load(&irqsoff_core[cpu_here_index(cpu)].longest)) {
+    atomic_u64_store(&irqsoff_core[cpu_here_index(cpu)].opened, 0);
+    if (now < opened) { return; }
+    // A span with IRQs masked: a bounded difference, kept as a usize.
+    let span: usize = (now - opened) as usize;
+    if (span > atomic_word_load(&irqsoff_core[cpu_here_index(cpu)].longest)) {
         atomic_word_fetch_add(&irqsoff_core[cpu_here_index(cpu)].version, 1);
-        atomic_word_store(&irqsoff_core[cpu_here_index(cpu)].longest, now - opened);
+        atomic_word_store(&irqsoff_core[cpu_here_index(cpu)].longest, span);
         for slot: usize in 0..<IRQSOFF_DEPTH {
             atomic_word_store(&irqsoff_core[cpu_here_index(cpu)].longest_from[slot], atomic_word_load(&irqsoff_core[cpu_here_index(cpu)].open_pcs[slot]));
         }
@@ -713,12 +717,13 @@ fn irqsoff_close() !{unsafe} {
 // Ends this core's standing span; true when it beats the class table's
 // floor, so the caller walks the closing chain and records it.
 private fn irqsoff_standing_close(cpu: CpuHere,
-                                  now: usize) -> bool {
-    let opened: usize = irqsoff_standing[cpu].opened;
+                                  now: u64) -> bool {
+    let opened: u64 = irqsoff_standing[cpu].opened;
     if (opened == 0) { return false; }
     irqsoff_standing[cpu].opened = 0;
     if (now < opened) { return false; }
-    let span: usize = now - opened;
+    // A span with IRQs masked: a bounded difference, kept as a usize.
+    let span: usize = (now - opened) as usize;
     if (span > irqsoff_standing[cpu].longest) {
         irqsoff_standing[cpu].longest = span;
     }
@@ -833,7 +838,7 @@ fn irqsoff_standing_log() !{unsafe, acquires_lock_10_world_stop} {
             kernel_boot_log(" longest=");
             uart_put_udec(snapshot.records[cpu].longest);
             kernel_boot_log(" freq=");
-            uart_put_udec(read_cntfrq() as usize);
+            uart_put_udec_u64(counter_frequency());
             kernel_boot_log("\n");
             for slot: usize in 0..<IRQSOFF_CLASS_SLOTS {
                 if (snapshot.records[cpu].classes[slot].ticks != 0) {
@@ -883,7 +888,7 @@ fn irqsoff_core_read(cpu: {0..<KERNEL_MAX_CORES as usize}) -> IrqsoffRead {
 // a span meanwhile: the mode is not 1 until the caller publishes it.
 private fn irqsoff_reset() {
     for cpu: usize in 0..<KERNEL_MAX_CORES {
-        atomic_word_store(&irqsoff_core[cpu].opened, 0);
+        atomic_u64_store(&irqsoff_core[cpu].opened, 0);
         atomic_word_store(&irqsoff_core[cpu].longest, 0);
         for slot: usize in 0..<IRQSOFF_DEPTH {
             atomic_word_store(&irqsoff_core[cpu].open_pcs[slot], 0);
@@ -928,7 +933,7 @@ private fn profile_record_fill(record: borrow &mut ProfileRecord,
                                frame: borrow FrameRef[process, level], skid: usize,
                                pid: usize)
         !{interrupt, unsafe} {
-    record.timestamp = read_cntpct() as usize;
+    record.timestamp = counter_read();
     record.pid = pid;
     record.skid = skid;
     let el0: bool = frame_saved_state_is_user(frame_saved_state(frame));
@@ -994,11 +999,16 @@ private fn profile_puts(text: []const u8) {
 }
 
 private fn profile_put_hex(value: usize) {
+    profile_put_hex_u64(value as u64);
+}
+
+// Ticks are u64 at either pointer width (GitHub issue #1560).
+private fn profile_put_hex_u64(value: u64) {
     let mut started: bool = false;
-    let mut shift: usize = 60;
+    let mut shift: u64 = 60;
     let mut going: bool = true;
     while (going) {
-        let digit: usize = (value >> shift) & 0xF;
+        let digit: u64 = (value >> shift) & 0xF;
         if (digit != 0 || started || shift == 0) {
             started = true;
             if (digit < 10) { uart_debug_putc((digit as u8) + 48); }
@@ -1009,9 +1019,13 @@ private fn profile_put_hex(value: usize) {
 }
 
 private fn profile_put_udec(value_in: usize) {
+    profile_put_udec_u64(value_in as u64);
+}
+
+private fn profile_put_udec_u64(value_in: u64) {
     let mut digits: [u8; 20];
     let mut count: usize = 0;
-    let mut value: usize = value_in;
+    let mut value: u64 = value_in;
     if (value == 0) { uart_debug_putc(0x30); return; }
     while (value != 0 && count < 20) {
         digits[count] = 0x30 + ((value % 10) as u8);
@@ -1040,11 +1054,11 @@ fn profile_session_dump() !{unsafe} {
     profile_puts(bs" mode=");
     profile_put_udec(atomic_word_load(&profile_session_mode));
     profile_puts(bs" started=");
-    profile_put_udec(atomic_word_load(&profile_session_started));
+    profile_put_udec_u64(atomic_u64_load(&profile_session_started));
     profile_puts(bs" stopped=");
-    profile_put_udec(atomic_word_load(&profile_session_stopped));
+    profile_put_udec_u64(atomic_u64_load(&profile_session_stopped));
     profile_puts(bs" cntfrq=");
-    profile_put_udec(read_cntfrq() as usize);
+    profile_put_udec_u64(counter_frequency());
     profile_puts(bs"\n");
     let mut total: usize = 0;
     let mut lost: usize = 0;
@@ -1121,7 +1135,7 @@ private fn profile_record_print(cpu: usize, record: borrow &mut ProfileRecord) {
     profile_puts(bs"profile-session: sample cpu=");
     profile_put_udec(cpu);
     profile_puts(bs" t=");
-    profile_put_hex(record.timestamp);
+    profile_put_hex_u64(record.timestamp);
     profile_puts(bs" pid=");
     profile_put_udec(record.pid);
     profile_puts(bs" el=");
@@ -1142,7 +1156,7 @@ private fn profile_record_print(cpu: usize, record: borrow &mut ProfileRecord) {
 }
 
 // GitHub issue #479's coverage rule: what makes this file's mutable globals
-// safe. The mode, epoch, settings and timestamps are AtomicWords; a /proc/takibi/profile
+// safe. The mode, epoch and settings are AtomicWords, the timestamps AtomicU64s; a /proc/takibi/profile
 // writer or DDB claims a start or a stop by compare-and-swap of the mode (#1315),
 // and the sample interrupt reads them with its own IRQs masked. The per-core
 // state is AtomicWords too: an element is written by its own core's interrupt,

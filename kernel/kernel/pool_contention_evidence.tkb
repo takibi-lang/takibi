@@ -305,7 +305,7 @@ fn pool_contention_probe() -> bool !{unsafe} {
     kernel_boot_log(" ticks=");
     uart_put_udec(cost_ticks as usize);
     kernel_boot_log(" freq=");
-    uart_put_udec(read_cntfrq() as usize);
+    uart_put_udec_u64(counter_frequency());
     kernel_boot_log("\n");
 
     peer_tally_reset(&contention_tally, kernel_online_core_count());

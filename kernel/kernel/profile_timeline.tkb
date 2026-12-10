@@ -39,7 +39,7 @@ enum ProfileTimelineKind {
 
 struct ProfileTimelineEvent {
     sequence: usize;
-    timestamp: usize;
+    timestamp: u64;
     kind: ProfileTimelineKind;
     pid: usize;
     peer: usize;
@@ -110,7 +110,7 @@ private fn profile_timeline_note_here(cpu: CpuHere, kind: ProfileTimelineKind,
     let slot: {0..<PROFILE_TIMELINE_EVENTS as usize} = stored;
     profile_timeline_cores[cpu].events[slot].sequence = sequence;
     profile_timeline_cores[cpu].events[slot].timestamp =
-        read_cntpct() as usize;
+        counter_read();
     profile_timeline_cores[cpu].events[slot].kind = kind;
     profile_timeline_cores[cpu].events[slot].pid = pid;
     profile_timeline_cores[cpu].events[slot].peer = peer;
@@ -134,7 +134,7 @@ fn profile_timeline_start(stopped: borrow MachineStopped[&kernel_world_stop],
 // pretending cpu_id() observed an event there.
 fn profile_timeline_interval_start_cpu(
         stopped: borrow MachineStopped[&kernel_world_stop],
-        cpu: {0..<KERNEL_MAX_CORES as usize}, pid: usize, timestamp: usize) {
+        cpu: {0..<KERNEL_MAX_CORES as usize}, pid: usize, timestamp: u64) {
     if (profile_timeline_pid_relevant(pid) == false) { return; }
     let slot: usize = stopped_read(stopped, profile_timeline_cores[cpu].stored);
     if (slot >= PROFILE_TIMELINE_EVENTS) { return; }
@@ -152,7 +152,7 @@ fn profile_timeline_interval_start_cpu(
 
 fn profile_timeline_interval_finish_cpu(
         stopped: borrow MachineStopped[&kernel_world_stop],
-        cpu: {0..<KERNEL_MAX_CORES as usize}, pid: usize, timestamp: usize) {
+        cpu: {0..<KERNEL_MAX_CORES as usize}, pid: usize, timestamp: u64) {
     if (profile_timeline_pid_relevant(pid) == false) { return; }
     let slot: usize = stopped_read(stopped, profile_timeline_cores[cpu].stored);
     if (slot >= PROFILE_TIMELINE_EVENTS) {
@@ -257,15 +257,15 @@ private fn profile_timeline_put_kind(kind: ProfileTimelineKind) {
 }
 
 fn profile_timeline_report(stopped: borrow MachineStopped[&kernel_world_stop],
-                           start: usize, finish: usize) {
+                           start: u64, finish: u64) {
     let online: usize = kernel_online_core_count();
     kernel_boot_log(
         "profile: timeline name=busy-pair start_cycles=");
-    uart_put_udec(start);
+    uart_put_udec_u64(start);
     kernel_boot_log(" end_cycles=");
-    uart_put_udec(finish);
+    uart_put_udec_u64(finish);
     kernel_boot_log(" frequency=");
-    uart_put_udec(read_cntfrq() as usize);
+    uart_put_udec_u64(counter_frequency());
     kernel_boot_log(" cpu_count=");
     uart_put_udec(online);
     kernel_boot_log(" capacity=");
@@ -289,7 +289,7 @@ fn profile_timeline_report(stopped: borrow MachineStopped[&kernel_world_stop],
                 uart_put_udec(
                     stopped_read(stopped, profile_timeline_cores[cpu].events[slot].sequence));
                 kernel_boot_log(" timestamp=");
-                uart_put_udec(
+                uart_put_udec_u64(
                     stopped_read(stopped, profile_timeline_cores[cpu].events[slot].timestamp));
                 kernel_boot_log(" cpu=");
                 uart_put_udec(cpu);

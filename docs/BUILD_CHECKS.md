@@ -108,6 +108,8 @@ suffix is description; dispatch reads only the prefix.
 | `check_arch_system_instructions_controls.py` | Planted refusals and legal placements for check_arch_system_instructions.py |
 | `check_arch_neutral_uses.py` | No `.tkb` outside kernel/arch (and kernel/tests/<arch>_bare) `use`s a specific kernel/arch/<arch> path; neutral code names arch files through `kernel/arch/@` (#1561) |
 | `check_arch_neutral_uses_controls.py` | Planted refusals and legal placements for check_arch_neutral_uses.py |
+| `check_tick_width.py` | No `.tkb` outside kernel/arch narrows a counter read (`read_cntpct`, `read_cntfrq`, `counter_read`, `counter_read_ordered`, `counter_frequency`) straight to `usize`, `u32` or `i32`; a tick stays a u64, and only a bounded difference is narrowed (#1560) |
+| `check_tick_width_controls.py` | Planted refusals and legal reads for check_tick_width.py |
 | `check_direct_mmio_literals.py` | MMIO pointers derive from validated resource bases |
 | `check_direct_mmio_literals_controls.py` | Positive and negative controls for check_direct_mmio_literals.py |
 | `check_documented_counts.py` | a count transcribed into documentation still matches the tree it counts |

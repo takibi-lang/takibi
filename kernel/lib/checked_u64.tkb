@@ -1,0 +1,33 @@
+// GitHub issue #1560: u64 arithmetic that reports overflow instead of
+// wrapping, for tick deadlines and durations. A tick is a u64 at every
+// pointer width (kernel/arch/@/kernel/timer.tkb's counter_read), and the
+// compiler's checked_add_usize/checked_mul_usize are usize-only, so a
+// deadline computed with them would be a usize again -- 32 bits on RV32,
+// where a 10 MHz counter passes 2^32 after 429 s.
+//
+// The same shape as the usize builtins: a must_use result whose Overflow
+// case the caller has to name, never a silent wrap and never a trap.
+//
+// Current limitations (2026-12-10):
+// - Add and multiply only; nothing needs a checked subtract (a deadline
+//   compare comes first) or divide (the divisor is a nonzero frequency
+//   checked by the caller).
+// - Ordinary .tkb, two compares per operation, not a compiler builtin: the
+//   callers are syscall paths, not per-instruction hot loops.
+
+const CHECKED_U64_MAX: u64 = 0xFFFFFFFFFFFFFFFF;
+
+must_use variant CheckedU64 {
+    Value(u64);
+    Overflow;
+}
+
+fn u64_checked_add(a: u64, b: u64) -> CheckedU64 {
+    if (b > CHECKED_U64_MAX - a) { return CheckedU64::Overflow; }
+    return CheckedU64::Value(a + b);
+}
+
+fn u64_checked_mul(a: u64, b: u64) -> CheckedU64 {
+    if (a != 0 && b > CHECKED_U64_MAX / a) { return CheckedU64::Overflow; }
+    return CheckedU64::Value(a * b);
+}

@@ -70,7 +70,7 @@ const PROFILE_SAMPLE_PERIOD_CYCLES: usize = 20000000;
 enum ProfileSampleLevel { El0; El1; }
 
 struct ProfileSample {
-    timestamp: usize;
+    timestamp: u64;
     pc: usize;
     pid: usize;
     level: ProfileSampleLevel;
@@ -113,7 +113,7 @@ private fn profile_sample_core_reset(
 // `stored` is proved below PROFILE_SAMPLE_MAX by the early return, which is
 // what lets the slot be indexed without a runtime bounds check.
 private fn profile_sample_store(cpu: CpuHere,
-                                timestamp: usize, pc: usize, pid: usize,
+                                timestamp: u64, pc: usize, pid: usize,
                                 level: ProfileSampleLevel) {
     let stored: usize = profile_sample_cores[cpu].stored;
     if (stored >= PROFILE_SAMPLE_MAX) {
@@ -192,7 +192,7 @@ fn profile_sample_irq(frame: borrow FrameRef[process, level]) !{interrupt, unsaf
     // EL0t, anything else here is this kernel's own EL1.
     let mut level: ProfileSampleLevel = ProfileSampleLevel::El1;
     if (frame_saved_state_is_user(frame_saved_state(frame))) { level = ProfileSampleLevel::El0; }
-    profile_sample_store(pmu_sample_cpu_here(bounded_cpu), read_cntpct() as usize, frame_return_address(frame),
+    profile_sample_store(pmu_sample_cpu_here(bounded_cpu), counter_read(), frame_return_address(frame),
                          kernel_process_current_pid(), level);
     pmu_sample_rearm(PROFILE_SAMPLE_PERIOD_CYCLES);
 }
@@ -233,7 +233,7 @@ fn profile_sample_report(stopped: borrow MachineStopped[&kernel_world_stop]) {
                 kernel_boot_log("profile: sample name=busy-pair sequence=");
                 uart_put_udec(sequence);
                 kernel_boot_log(" timestamp=");
-                uart_put_udec(stopped_read(stopped, profile_sample_cores[cpu].samples[slot].timestamp));
+                uart_put_udec_u64(stopped_read(stopped, profile_sample_cores[cpu].samples[slot].timestamp));
                 kernel_boot_log(" cpu=");
                 uart_put_udec(cpu);
                 kernel_boot_log(" pid=");

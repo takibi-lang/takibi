@@ -22,6 +22,8 @@
 // - Two watched pids, one ring of 32: an older event is overwritten.
 
 use "kernel/lib/atomic_word.tkb";
+use "kernel/arch/@/kernel/atomic_u64.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/lib/execution_model.tkb";
 
 const KERNEL_STALL_PROBES: usize = 0;
@@ -39,11 +41,11 @@ const STALL_PROBE_IDLE_PASS: usize = 1;
 const STALL_PROBE_WFI: usize = 2;
 const STALL_PROBE_RESUME: usize = 3;
 
-private let mut stall_probe_last_tick: [AtomicWord; KERNEL_MAX_CORES];
+private let mut stall_probe_last_tick: [AtomicU64; KERNEL_MAX_CORES];
 private let mut stall_probe_idle_passes: [AtomicWord; KERNEL_MAX_CORES];
-private let mut stall_probe_last_idle_pass: [AtomicWord; KERNEL_MAX_CORES];
-private let mut stall_probe_last_wfi: [AtomicWord; KERNEL_MAX_CORES];
-private let mut stall_probe_last_resume: [AtomicWord; KERNEL_MAX_CORES];
+private let mut stall_probe_last_idle_pass: [AtomicU64; KERNEL_MAX_CORES];
+private let mut stall_probe_last_wfi: [AtomicU64; KERNEL_MAX_CORES];
+private let mut stall_probe_last_resume: [AtomicU64; KERNEL_MAX_CORES];
 private let mut stall_probe_refusals: [AtomicWord; KERNEL_MAX_CORES];
 private let mut stall_probe_last_refused_pid: [AtomicWord; KERNEL_MAX_CORES];
 
@@ -52,20 +54,20 @@ private let mut stall_probe_next: AtomicWord;
 private let mut stall_probe_event_pid: [AtomicWord; STALL_PROBE_EVENTS];
 private let mut stall_probe_event_kind: [AtomicWord; STALL_PROBE_EVENTS];
 private let mut stall_probe_event_cpu: [AtomicWord; STALL_PROBE_EVENTS];
-private let mut stall_probe_event_time: [AtomicWord; STALL_PROBE_EVENTS];
+private let mut stall_probe_event_time: [AtomicU64; STALL_PROBE_EVENTS];
 
 fn stall_probe_note(which: usize) !{} {
     if (KERNEL_STALL_PROBES == 0) { return; }
     let raw: usize = cpu_id();
     if (raw >= KERNEL_MAX_CORES) { return; }
     let core: {0..<KERNEL_MAX_CORES as usize} = raw;
-    let now: usize = read_cntpct() as usize;
-    if (which == STALL_PROBE_TICK) { atomic_word_store(&stall_probe_last_tick[core], now); }
+    let now: u64 = counter_read();
+    if (which == STALL_PROBE_TICK) { atomic_u64_store(&stall_probe_last_tick[core], now); }
     else if (which == STALL_PROBE_IDLE_PASS) {
         let passes: usize = atomic_word_fetch_add(&stall_probe_idle_passes[core], 1);
-        atomic_word_store(&stall_probe_last_idle_pass[core], now);
-    } else if (which == STALL_PROBE_WFI) { atomic_word_store(&stall_probe_last_wfi[core], now); }
-    else { atomic_word_store(&stall_probe_last_resume[core], now); }
+        atomic_u64_store(&stall_probe_last_idle_pass[core], now);
+    } else if (which == STALL_PROBE_WFI) { atomic_u64_store(&stall_probe_last_wfi[core], now); }
+    else { atomic_u64_store(&stall_probe_last_resume[core], now); }
 }
 
 fn stall_probe_refused(pid: usize) {
@@ -99,6 +101,6 @@ fn stall_probe_event(pid: usize, kind: usize) {
         atomic_word_store(&stall_probe_event_pid[slot], pid);
         atomic_word_store(&stall_probe_event_kind[slot], kind);
         atomic_word_store(&stall_probe_event_cpu[slot], cpu_id());
-        atomic_word_store(&stall_probe_event_time[slot], read_cntpct() as usize);
+        atomic_u64_store(&stall_probe_event_time[slot], counter_read());
     }
 }

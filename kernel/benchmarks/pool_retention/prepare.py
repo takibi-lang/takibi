@@ -59,7 +59,7 @@ private fn {prefix}_report(phase: *u8) !{{unsafe}} {{
     kernel_boot_log(" capacity="); uart_put_udec(capacity);
     kernel_boot_log(" live="); uart_put_udec(live);
     kernel_boot_log(" bytes="); uart_put_udec(bytes);
-    kernel_boot_log(" frequency="); uart_put_udec(read_cntfrq() as usize);
+    kernel_boot_log(" frequency="); uart_put_udec_u64(counter_frequency());
     kernel_boot_log("\\n");
 }}
 '''

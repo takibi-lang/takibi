@@ -37,10 +37,10 @@ private fn tcp_isn_jitter_word(salt: u64) -> u64 {
     let mut acc: u64 = salt;
     let mut i: u64 = 0;
     while (i < 256) {
-        let before: u64 = read_cntpct() as u64;
+        let before: u64 = counter_read();
         let mut spin: u64 = (acc & 15) + 1;
         while (spin != 0) { spin = spin - 1; }
-        let after: u64 = read_cntpct() as u64;
+        let after: u64 = counter_read();
         acc = siphash24_two_words(acc, i, before, after - before);
         i = i + 1;
     }
@@ -84,7 +84,7 @@ fn tcp_isn_for(local_ip: u32, local_port: u16, remote_ip: u32,
         boot_once_get(&tcp_isn_key1), m0, m1);
     // M: the counter in about 4 us ticks -- 256 counter ticks are 4.1 us
     // at QEMU's 62.5 MHz and 4.7 us at RPi5's 54 MHz -- with no divide.
-    let m: u64 = (read_cntpct() as u64) >> 8;
+    let m: u64 = counter_read() >> 8;
     return (f + m) as u32;
 }
 

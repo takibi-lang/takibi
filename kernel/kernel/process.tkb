@@ -1,4 +1,6 @@
 use "kernel/lib/atomic_word.tkb";
+use "kernel/arch/@/kernel/atomic_u64.tkb";
+use "kernel/lib/checked_u64.tkb";
 use "kernel/kernel/test_driver_phase.tkb";
 use "kernel/lib/atomic_enum.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
@@ -337,7 +339,7 @@ struct ProcessRecord {
     // change and the Unix one: `pid - 1` was a valid way to find a
     // process only while a pid named a table row.
     pid: usize;
-    start_time_ticks: usize;
+    start_time_ticks: u64;
     // With no setpgid API, each session has exactly one process group.
     // Both IDs are inherited by fork and preserved by exec. Zero is the
     // boot thread's group, and PID 1's until it creates its userspace
@@ -373,7 +375,7 @@ struct ProcessRecord {
     ext2_reader_fatal: u8;
     // Absolute generic-counter deadline for nanosleep/clock_nanosleep and
     // finite ppoll. Meaningful only while the published wait is Deadline.
-    deadline_ticks: usize;
+    deadline_ticks: u64;
     // GitHub issue #829: this record's place on the tick-wake list of the
     // core it blocked on (kernel_process_tick_wake_enqueue). tick_wake_core
     // is that core plus one while queued and 0 otherwise; tick_wake_next is
@@ -429,8 +431,8 @@ struct ProcessRecord {
     // under the process-run lock. A zeroed record is disarmed, so a fork
     // child starts without a timer, as on Linux; execve keeps it, as on
     // Linux.
-    itimer_real_due: usize;
-    itimer_real_interval_ticks: usize;
+    itimer_real_due: u64;
+    itimer_real_interval_ticks: u64;
     itimer_real_interval_us: usize;
     // GitHub issue #1309: CPU time for getrusage and /proc/<pid>/stat, in
     // timer ticks (PROCESS_CPU_TICKS_PER_SECOND). Sampled: the tick charges
@@ -1686,7 +1688,7 @@ struct ProcessDiagnosticSnapshot {
     session_id: usize;
     state: u8;
     resident_pages: usize;
-    start_time_ticks: usize;
+    start_time_ticks: u64;
     cpu: ProcessCpuTime;
     cpu_children: ProcessCpuTime;
     command_line: [u8; 512];
@@ -1731,7 +1733,7 @@ struct ProcessDdbRecord {
     // will ever retry -- the lost-wake suspect a bare `Blocked` cannot
     // distinguish from a wait that is retried and keeps failing.
     tick_wake_core: usize;
-    tick_wake_due: usize;
+    tick_wake_due: u64;
     // GitHub issue #887: the first DDB_COMMAND_BYTES of the command line the
     // record already caches for ps/procfs (argv joined by NUL), and its full
     // length, so a fixed-size ps row names the image without a heap or a
@@ -1817,7 +1819,7 @@ private fn scheduled_process_ddb_record(
     if (queued_core >= 1 && queued_core <= KERNEL_MAX_CORES) {
         let core: {0..<KERNEL_MAX_CORES as usize} = queued_core - 1;
         result.tick_wake_due =
-            atomic_word_load(&kernel_process_tick_wake_due[core]);
+            atomic_u64_load(&kernel_process_tick_wake_due[core]);
     }
     result.command_length =
         record.command_line_length & PROCESS_COMMAND_LENGTH_MASK;
@@ -4351,11 +4353,10 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
         { let mut __creating_result: ScheduledProcessAllocResult = ScheduledProcessAllocResult::Full; scheduled_process_owner_drop(creating); return __creating_result; }
     }
     scheduled_process_record_owned(creating).session_id = 0;
-    let counter_frequency: usize = read_cntfrq() as usize;
-    let tick_divisor: usize = counter_frequency / 100;
+    let tick_divisor: u64 = counter_frequency() / 100;
     if (tick_divisor != 0) {
         scheduled_process_record_owned(creating).start_time_ticks =
-            (read_cntpct() as usize) / tick_divisor;
+            counter_read() / tick_divisor;
     } else {
         scheduled_process_record_owned(creating).start_time_ticks = 0;
     }
@@ -8743,9 +8744,9 @@ fn kernel_process_activate_stable_owned_root(
 // or exception root, under an IRQ-masking guard, or after a bare
 // disable_irq a compile error.
 fn kernel_process_rollover_backoff() !{requires_irq_unmasked} {
-    let ticks: usize = (read_cntfrq() as usize / 10000) * (cpu_id() + 1);
-    let start: usize = read_cntpct() as usize;
-    while ((read_cntpct() as usize) - start < ticks) {}
+    let ticks: u64 = (counter_frequency() / 10000) * ((cpu_id() + 1) as u64);
+    let start: u64 = counter_read();
+    while (counter_read() - start < ticks) {}
 }
 
 // GitHub issue #244: distinguishes "no child at all" (wait4 should fail
@@ -9428,7 +9429,7 @@ private fn kernel_stack_guard_timing_report() !{unsafe} {
     kernel_boot_log(" disturbed=");
     uart_put_udec(disturbed);
     kernel_boot_log(" freq=");
-    uart_put_udec(read_cntfrq() as usize);
+    uart_put_udec_u64(counter_frequency());
     kernel_boot_log("\n");
 }
 
@@ -10386,7 +10387,7 @@ fn kernel_process_current_cpu_time(current_authority: borrow ProcessCurrent[curr
     return time;
 }
 
-fn kernel_process_current_arm_deadline(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], deadline_ticks: usize,
+fn kernel_process_current_arm_deadline(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], deadline_ticks: u64,
                                        result: usize) {
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
@@ -10418,7 +10419,7 @@ fn kernel_process_current_deadline_rerun(current_authority: borrow ProcessCurren
     }
 }
 
-fn kernel_process_current_deadline_ticks(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) -> usize {
+fn kernel_process_current_deadline_ticks(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) -> u64 {
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(_) => {
@@ -10940,11 +10941,11 @@ fn kernel_process_current_set_signal_altstack(
 // - THE WALK IS OVER EVERY RECORD, as the pipe and UART TX wakes are, and
 //   runs only when something is due. Resolution is the tick (1/64 s).
 // - ITIMER_VIRTUAL and ITIMER_PROF do not exist (setitimer answers EINVAL).
-private let mut kernel_process_itimer_due: AtomicWord;
+private let mut kernel_process_itimer_due: AtomicU64;
 
 struct ProcessItimerReal {
-    due: usize;
-    interval_ticks: usize;
+    due: u64;
+    interval_ticks: u64;
     interval_us: usize;
 }
 
@@ -10970,9 +10971,9 @@ fn kernel_process_current_itimer_real_swap(
         record.itimer_real_interval_ticks = timer.interval_ticks;
         record.itimer_real_interval_us = timer.interval_us;
         if (timer.due != 0) {
-            let earliest: usize = atomic_word_load(&kernel_process_itimer_due);
+            let earliest: u64 = atomic_u64_load(&kernel_process_itimer_due);
             if (earliest == 0 || timer.due < earliest) {
-                atomic_word_store(&kernel_process_itimer_due, timer.due);
+                atomic_u64_store(&kernel_process_itimer_due, timer.due);
             }
         }
     }
@@ -10985,12 +10986,12 @@ fn kernel_process_current_itimer_real_swap(
 // rearm or the disarm. Every core's tick calls this; it takes the run lock
 // only when the earliest timer is due.
 fn kernel_process_itimer_fire_if_due() !{interrupt, unsafe} {
-    let due: usize = atomic_word_load(&kernel_process_itimer_due);
+    let due: u64 = atomic_u64_load(&kernel_process_itimer_due);
     if (due == 0) { return; }
-    if ((read_cntpct() as usize) < due) { return; }
+    if (counter_read() < due) { return; }
     let guard = process_run_lock();
-    let now: usize = read_cntpct() as usize;
-    let mut next_due: usize = 0;
+    let now: u64 = counter_read();
+    let mut next_due: u64 = 0;
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     while (walking) {
@@ -11004,12 +11005,12 @@ fn kernel_process_itimer_fire_if_due() !{interrupt, unsafe} {
                     ProcessRecordLookup::Absent => {}
                     ProcessRecordLookup::Found(found) => {
                         let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-                        let armed: usize = record.itimer_real_due;
+                        let armed: u64 = record.itimer_real_due;
                         if (state != ProcessSlotState::Free &&
                             state != ProcessSlotState::Constructing &&
                             state != ProcessSlotState::Exited &&
                             state != ProcessSlotState::Reaping && armed != 0) {
-                            let mut rearmed: usize = armed;
+                            let mut rearmed: u64 = armed;
                             if (now >= armed) {
                                 match scheduled_process_handle_of_slot(guard, slot) {
                                     ProcessHandleOfSlot::Absent => {}
@@ -11021,20 +11022,20 @@ fn kernel_process_itimer_fire_if_due() !{interrupt, unsafe} {
                                         }
                                     }
                                 }
-                                let interval: usize = record.itimer_real_interval_ticks;
+                                let interval: u64 = record.itimer_real_interval_ticks;
                                 rearmed = 0;
                                 if (interval != 0) {
                                     // Missed periods are not queued: a standard
                                     // signal does not queue either.
-                                    match checked_add_usize(armed, interval) {
-                                        CheckedUsize::Overflow => {}
-                                        CheckedUsize::Value(value) => { rearmed = value; }
+                                    match u64_checked_add(armed, interval) {
+                                        CheckedU64::Overflow => {}
+                                        CheckedU64::Value(value) => { rearmed = value; }
                                     }
                                     if (rearmed != 0 && rearmed <= now) {
                                         rearmed = 0;
-                                        match checked_add_usize(now, interval) {
-                                            CheckedUsize::Overflow => {}
-                                            CheckedUsize::Value(value) => { rearmed = value; }
+                                        match u64_checked_add(now, interval) {
+                                            CheckedU64::Overflow => {}
+                                            CheckedU64::Value(value) => { rearmed = value; }
                                         }
                                     }
                                 }
@@ -11050,7 +11051,7 @@ fn kernel_process_itimer_fire_if_due() !{interrupt, unsafe} {
             }
         }
     }
-    atomic_word_store(&kernel_process_itimer_due, next_due);
+    atomic_u64_store(&kernel_process_itimer_due, next_due);
     process_run_unlock(guard);
 }
 
@@ -11222,7 +11223,7 @@ fn kernel_process_current_directory_signal_pending(
 struct SignalInterruption {
     signum: usize;
     flags: usize;
-    deadline: usize;
+    deadline: u64;
 }
 
 must_use variant ProcessSignalInterrupt {
@@ -11252,7 +11253,7 @@ fn kernel_process_current_signal_interrupt(
     }
     let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = signum - 1;
     let flags: usize = record.signal_actions[index].flags;
-    let deadline: usize = record.deadline_ticks;
+    let deadline: u64 = record.deadline_ticks;
     record.pending_block_reason = ProcessWaitReason::None;
     record.deadline_ticks = 0;
     record.deadline_result = 0;
@@ -11729,7 +11730,7 @@ fn kernel_process_block_deadline(current: borrow FrameRef[process, level])
 // - Unlink walks its core's list from the head, so it is linear in the
 //   sleepers queued on one core, which is a handful.
 
-private let mut kernel_process_tick_wake_due: [AtomicWord; KERNEL_MAX_CORES];
+private let mut kernel_process_tick_wake_due: [AtomicU64; KERNEL_MAX_CORES];
 
 // GitHub issue #863: what a tick-wake records for a probe, so the probe
 // reads a fact the waking core wrote instead of sampling the sleeper from
@@ -11741,8 +11742,8 @@ private let mut kernel_process_tick_wake_due: [AtomicWord; KERNEL_MAX_CORES];
 // run lock): when a tick ends its deadline wait, the tick records its core
 // plus one and whether it was that core's first tick at or after the
 // deadline (the tick before it fell short of the deadline).
-private let mut kernel_process_tick_wake_tick_now: [AtomicWord; KERNEL_MAX_CORES];
-private let mut kernel_process_tick_wake_tick_before: [AtomicWord; KERNEL_MAX_CORES];
+private let mut kernel_process_tick_wake_tick_now: [AtomicU64; KERNEL_MAX_CORES];
+private let mut kernel_process_tick_wake_tick_before: [AtomicU64; KERNEL_MAX_CORES];
 
 // The list heads and the watch, reached only under the run lock that already
 // orders the lists' links in the process records. Empty, until the first write,
@@ -11830,16 +11831,16 @@ fn kernel_process_tick_wake_watched_first_locked(guard: borrow ProcessRunGuard[&
 }
 
 // The start of a tick on core: shift its tick times. Own core only.
-private fn kernel_process_tick_wake_note(core: {0..<KERNEL_MAX_CORES as usize}, now: usize) {
-    atomic_word_store(&kernel_process_tick_wake_tick_before[core],
-                      atomic_word_load(&kernel_process_tick_wake_tick_now[core]));
-    atomic_word_store(&kernel_process_tick_wake_tick_now[core], now);
+private fn kernel_process_tick_wake_note(core: {0..<KERNEL_MAX_CORES as usize}, now: u64) {
+    atomic_u64_store(&kernel_process_tick_wake_tick_before[core],
+                      atomic_u64_load(&kernel_process_tick_wake_tick_now[core]));
+    atomic_u64_store(&kernel_process_tick_wake_tick_now[core], now);
 }
 
 // What a Blocked record's wait asks of a tick: 0 for nothing (not a tick
 // wait), 1 for a NetRx retry on every tick, else its absolute deadline.
 private fn kernel_process_tick_wake_due_of(
-        guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> usize !{unsafe} {
+        guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> u64 !{unsafe} {
     let reason: ProcessWaitReason =
         scheduled_process_record_wait_reason_locked(guard, slot);
     if (reason == ProcessWaitReason::NetRx) { return 1; }
@@ -11858,7 +11859,7 @@ private fn kernel_process_tick_wake_due_of(
 // when its wait is one a tick ends. Called from scheduled_process_block only.
 private fn kernel_process_tick_wake_enqueue(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock], slot: ProcessSlot) !{unsafe} {
-    let due: usize = kernel_process_tick_wake_due_of(guard, slot);
+    let due: u64 = kernel_process_tick_wake_due_of(guard, slot);
     if (due == 0) { return; }
     let raw_core: usize = cpu_id();
     if (raw_core >= KERNEL_MAX_CORES) { return; }
@@ -11871,9 +11872,9 @@ private fn kernel_process_tick_wake_enqueue(
     let head: usize = tick_wake_head_of(guard, core);
     record.tick_wake_next = head;
     tick_wake_head_set(guard, core, slot.word | 1);
-    let earliest: usize = atomic_word_load(&kernel_process_tick_wake_due[core]);
+    let earliest: u64 = atomic_u64_load(&kernel_process_tick_wake_due[core]);
     if (earliest == 0 || due < earliest) {
-        atomic_word_store(&kernel_process_tick_wake_due[core], due);
+        atomic_u64_store(&kernel_process_tick_wake_due[core], due);
     }
 }
 
@@ -11948,7 +11949,7 @@ private fn kernel_process_tick_wake_one(
                 if (raw_core < KERNEL_MAX_CORES) {
                     let core: {0..<KERNEL_MAX_CORES as usize} = raw_core;
                     let first: bool =
-                        atomic_word_load(&kernel_process_tick_wake_tick_before[core]) <
+                        atomic_u64_load(&kernel_process_tick_wake_tick_before[core]) <
                             scheduled_process_record_owned(owner).deadline_ticks;
                     match place_take(guard, tick_wake_store.lists) {
                         Place::Empty => {}
@@ -11982,8 +11983,8 @@ private fn kernel_process_tick_wake_one(
 // record it stands on.
 fn kernel_process_tick_wake_scan(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                  core: {0..<KERNEL_MAX_CORES as usize},
-                                 now: usize) !{interrupt, unsafe} {
-    let mut next_due: usize = 0;
+                                 now: u64) !{interrupt, unsafe} {
+    let mut next_due: u64 = 0;
     let mut link: usize = tick_wake_head_of(guard, core);
     while (link != 0) {
         let mut slot: ProcessSlot = process_slot_from_pool(link ^ 1);
@@ -11992,7 +11993,7 @@ fn kernel_process_tick_wake_scan(guard: borrow ProcessRunGuard[&scheduled_proces
         };
         let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
         let next: usize = record.tick_wake_next;
-        let due: usize = kernel_process_tick_wake_due_of(guard, slot);
+        let due: u64 = kernel_process_tick_wake_due_of(guard, slot);
         if (scheduled_process_record_state_locked(guard, slot) ==
                 ProcessSlotState::Blocked && due != 0 && now >= due) {
             kernel_process_tick_wake_one(guard, slot);
@@ -12001,7 +12002,7 @@ fn kernel_process_tick_wake_scan(guard: borrow ProcessRunGuard[&scheduled_proces
         }
         link = next;
     }
-    atomic_word_store(&kernel_process_tick_wake_due[core], next_due);
+    atomic_u64_store(&kernel_process_tick_wake_due[core], next_due);
 }
 
 // Every core's tick (GitHub issue #932), which holds no lock: it takes the
@@ -12011,12 +12012,12 @@ fn kernel_process_tick_wake_if_due() !{interrupt, unsafe} {
     let raw_core: usize = cpu_id();
     if (raw_core >= KERNEL_MAX_CORES) { return; }
     let core: {0..<KERNEL_MAX_CORES as usize} = raw_core;
-    let due: usize = atomic_word_load(&kernel_process_tick_wake_due[core]);
-    let now: usize = read_cntpct() as usize;
+    let due: u64 = atomic_u64_load(&kernel_process_tick_wake_due[core]);
+    let now: u64 = counter_read();
     kernel_process_tick_wake_note(core, now);
     if (due == 0 || now < due) { return; }
     let guard = process_run_lock();
-    kernel_process_tick_wake_scan(guard, core, read_cntpct() as usize);
+    kernel_process_tick_wake_scan(guard, core, counter_read());
     process_run_unlock(guard);
 }
 
@@ -12028,7 +12029,7 @@ private fn kernel_process_tick_wake_clear() !{unsafe} {
         Place::Full(lists) => { tick_wake_lists_retire(lists); }
     }
     for core: usize in 0..<KERNEL_MAX_CORES {
-        atomic_word_store(&kernel_process_tick_wake_due[core], 0);
+        atomic_u64_store(&kernel_process_tick_wake_due[core], 0);
     }
     process_run_unlock(guard);
 }
@@ -13252,7 +13253,7 @@ private fn execution_publication_cost_log() -> bool {
     kernel_boot_log(" published=");
     uart_put_udec(published as usize);
     kernel_boot_log(" samples=3 live_pid=0 trace=0 freq=");
-    uart_put_udec(read_cntfrq() as usize);
+    uart_put_udec_u64(counter_frequency());
     kernel_boot_log("\n");
     return true;
 }

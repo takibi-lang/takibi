@@ -1,4 +1,5 @@
 use "kernel/lib/set_once.tkb";
+use "kernel/lib/checked_u64.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/mm/address_space.tkb";
 use "kernel/mm/user_memory.tkb";
@@ -4628,8 +4629,8 @@ must_use variant SyscallDeadlineResult {
 fn syscall_deadline_wait(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], timespec_address: usize, absolute: bool)
         -> SyscallDeadlineResult {
     if (timespec_address == 0) { return SyscallDeadlineResult::Invalid; }
-    let mut seconds: usize = 0;
-    let mut nanoseconds: usize = 0;
+    let mut seconds: u64 = 0;
+    let mut nanoseconds: u64 = 0;
     match user_range_check_read(current_authority, timespec_address, 16) {
         UserReadRangeResult::Fault => {
             return SyscallDeadlineResult::Fault;
@@ -4640,14 +4641,14 @@ fn syscall_deadline_wait(current_authority: borrow ProcessCurrent[current_proces
             if (seconds_ok == false || nanoseconds_ok == false) {
                 return SyscallDeadlineResult::Invalid;
             }
-            seconds = seconds_raw as usize;
-            nanoseconds = nanoseconds_raw as usize;
+            seconds = seconds_raw;
+            nanoseconds = nanoseconds_raw;
         }
     }
     if (nanoseconds >= 1000000000) {
         return SyscallDeadlineResult::Invalid;
     }
-    let now: usize = read_cntpct() as usize;
+    let now: u64 = counter_read();
     if (kernel_process_current_pending_block_reason(current_authority) ==
             ProcessWaitReason::Deadline) {
         if (now >= kernel_process_current_deadline_ticks(current_authority)) {
@@ -4656,29 +4657,29 @@ fn syscall_deadline_wait(current_authority: borrow ProcessCurrent[current_proces
         }
         return SyscallDeadlineResult::Block;
     }
-    let frequency: usize = read_cntfrq() as usize;
-    let whole_ticks: usize = match checked_mul_usize(seconds, frequency) {
-        CheckedUsize::Overflow => { return SyscallDeadlineResult::Invalid; }
-        CheckedUsize::Value(value) => { value }
+    let frequency: u64 = counter_frequency();
+    let whole_ticks: u64 = match u64_checked_mul(seconds, frequency) {
+        CheckedU64::Overflow => { return SyscallDeadlineResult::Invalid; }
+        CheckedU64::Value(value) => { value }
     };
-    let subsecond_product: usize =
-        match checked_mul_usize(nanoseconds, frequency) {
-            CheckedUsize::Overflow => { return SyscallDeadlineResult::Invalid; }
-            CheckedUsize::Value(value) => { value }
+    let subsecond_product: u64 =
+        match u64_checked_mul(nanoseconds, frequency) {
+            CheckedU64::Overflow => { return SyscallDeadlineResult::Invalid; }
+            CheckedU64::Value(value) => { value }
         };
-    let requested_ticks: usize = match checked_add_usize(
+    let requested_ticks: u64 = match u64_checked_add(
             whole_ticks, subsecond_product / 1000000000) {
-        CheckedUsize::Overflow => { return SyscallDeadlineResult::Invalid; }
-        CheckedUsize::Value(value) => { value }
+        CheckedU64::Overflow => { return SyscallDeadlineResult::Invalid; }
+        CheckedU64::Value(value) => { value }
     };
-    let mut deadline: usize = requested_ticks;
+    let mut deadline: u64 = requested_ticks;
     if (absolute == false) {
         if (requested_ticks == 0) { return SyscallDeadlineResult::Ready; }
-        match checked_add_usize(now, requested_ticks) {
-            CheckedUsize::Overflow => {
+        match u64_checked_add(now, requested_ticks) {
+            CheckedU64::Overflow => {
                 return SyscallDeadlineResult::Invalid;
             }
-            CheckedUsize::Value(value) => { deadline = value; }
+            CheckedU64::Value(value) => { deadline = value; }
         }
     }
     if (deadline <= now) { return SyscallDeadlineResult::Ready; }
@@ -4695,10 +4696,10 @@ fn syscall_signal_wait(current_authority: borrow ProcessCurrent[current_process,
         }
         ProcessSignalPendingResult::Missing => {}
     }
-    let now: usize = read_cntpct() as usize;
+    let now: u64 = counter_read();
     if (kernel_process_current_pending_block_reason(current_authority) ==
             ProcessWaitReason::Signal) {
-        let armed: usize = kernel_process_current_deadline_ticks(current_authority);
+        let armed: u64 = kernel_process_current_deadline_ticks(current_authority);
         if (armed != 0 && now >= armed) {
             kernel_process_current_clear_deadline(current_authority);
             return SyscallAction::Resume(LINUX_EAGAIN);
@@ -4706,8 +4707,8 @@ fn syscall_signal_wait(current_authority: borrow ProcessCurrent[current_process,
         return SyscallAction::Block;
     }
     if (timeout_address != 0) {
-        let mut seconds: usize = 0;
-        let mut nanoseconds: usize = 0;
+        let mut seconds: u64 = 0;
+        let mut nanoseconds: u64 = 0;
         match user_range_check_read(current_authority, timeout_address, 16) {
             UserReadRangeResult::Fault => {
                 return SyscallAction::Resume(LINUX_EFAULT);
@@ -4719,42 +4720,42 @@ fn syscall_signal_wait(current_authority: borrow ProcessCurrent[current_process,
                 if (seconds_ok == false || nanoseconds_ok == false) {
                     return SyscallAction::Resume(LINUX_EINVAL);
                 }
-                seconds = seconds_raw as usize;
-                nanoseconds = nanoseconds_raw as usize;
+                seconds = seconds_raw;
+                nanoseconds = nanoseconds_raw;
             }
         }
         if (nanoseconds >= 1000000000) {
             return SyscallAction::Resume(LINUX_EINVAL);
         }
-        let frequency: usize = read_cntfrq() as usize;
-        let whole_ticks: usize = match checked_mul_usize(seconds, frequency) {
-            CheckedUsize::Overflow => {
+        let frequency: u64 = counter_frequency();
+        let whole_ticks: u64 = match u64_checked_mul(seconds, frequency) {
+            CheckedU64::Overflow => {
                 return SyscallAction::Resume(LINUX_EINVAL);
             }
-            CheckedUsize::Value(value) => { value }
+            CheckedU64::Value(value) => { value }
         };
-        let subsecond_product: usize =
-            match checked_mul_usize(nanoseconds, frequency) {
-                CheckedUsize::Overflow => {
+        let subsecond_product: u64 =
+            match u64_checked_mul(nanoseconds, frequency) {
+                CheckedU64::Overflow => {
                     return SyscallAction::Resume(LINUX_EINVAL);
                 }
-                CheckedUsize::Value(value) => { value }
+                CheckedU64::Value(value) => { value }
             };
-        let duration: usize = match checked_add_usize(
+        let duration: u64 = match u64_checked_add(
                 whole_ticks, subsecond_product / 1000000000) {
-            CheckedUsize::Overflow => {
+            CheckedU64::Overflow => {
                 return SyscallAction::Resume(LINUX_EINVAL);
             }
-            CheckedUsize::Value(value) => { value }
+            CheckedU64::Value(value) => { value }
         };
         if (duration == 0) {
             return SyscallAction::Resume(LINUX_EAGAIN);
         }
-        let deadline: usize = match checked_add_usize(now, duration) {
-            CheckedUsize::Overflow => {
+        let deadline: u64 = match u64_checked_add(now, duration) {
+            CheckedU64::Overflow => {
                 return SyscallAction::Resume(LINUX_EINVAL);
             }
-            CheckedUsize::Value(value) => { value }
+            CheckedU64::Value(value) => { value }
         };
         kernel_process_current_arm_deadline(current_authority, deadline, LINUX_EAGAIN);
     }
@@ -5256,9 +5257,11 @@ private fn kernel_syscall_note_init_child_exit(status: ProcessEnd) !{unsafe} {
     }
     process_run_unlock(guard);
     if (parent != 1) { return; }
-    let frequency: usize = read_cntfrq() as usize;
+    let frequency: u64 = counter_frequency();
+    // A window id compared for equality only: the low bits of the second
+    // count are enough.
     let mut second: usize = 0;
-    if (frequency != 0) { second = (read_cntpct() as usize) / frequency; }
+    if (frequency != 0) { second = (counter_read() / frequency) as usize; }
     if (atomic_word_load(&init_child_exit_log_window) != second + 1) {
         atomic_word_store(&init_child_exit_log_window, second + 1);
         atomic_word_store(&init_child_exit_log_count, 0);
@@ -7043,6 +7046,8 @@ const MICROS_PER_SECOND: usize = 1000000;
 // A time too large to count in ticks is never reached; a saturated due
 // time stands for it.
 let ITIMER_NEVER: usize = 0 - 1;
+// The same in counter ticks, which are u64 at every pointer width (#1560).
+const ITIMER_NEVER_TICKS: u64 = 0xFFFFFFFFFFFFFFFF;
 
 // One struct timeval of a user itimerval as microseconds, saturated; false
 // when it is not a valid timeval (negative, or tv_usec past a second), as
@@ -7070,21 +7075,22 @@ fn itimer_timeval_us(range: borrow UserReadRange[process], offset: usize)
 
 // Microseconds as generic-counter ticks, rounded up so a timer never fires
 // early; saturated.
-fn itimer_us_ticks(micros: usize) -> usize {
-    let frequency: usize = read_cntfrq() as usize;
-    let whole: usize = match checked_mul_usize(micros / MICROS_PER_SECOND, frequency) {
-        CheckedUsize::Overflow => { return ITIMER_NEVER; }
-        CheckedUsize::Value(value) => { value }
+fn itimer_us_ticks(micros: usize) -> u64 {
+    let frequency: u64 = counter_frequency();
+    let per_second: u64 = MICROS_PER_SECOND as u64;
+    let whole: u64 = match u64_checked_mul((micros as u64) / per_second, frequency) {
+        CheckedU64::Overflow => { return ITIMER_NEVER_TICKS; }
+        CheckedU64::Value(value) => { value }
     };
     // Below 10^6 * 2^32, so the product does not overflow for any counter
     // frequency under 2^32 Hz; checked all the same.
-    let part: usize = match checked_mul_usize(micros % MICROS_PER_SECOND, frequency) {
-        CheckedUsize::Overflow => { return ITIMER_NEVER; }
-        CheckedUsize::Value(value) => { value }
+    let part: u64 = match u64_checked_mul((micros as u64) % per_second, frequency) {
+        CheckedU64::Overflow => { return ITIMER_NEVER_TICKS; }
+        CheckedU64::Value(value) => { value }
     };
-    match checked_add_usize(whole, (part + MICROS_PER_SECOND - 1) / MICROS_PER_SECOND) {
-        CheckedUsize::Overflow => { return ITIMER_NEVER; }
-        CheckedUsize::Value(value) => { return value; }
+    match u64_checked_add(whole, (part + per_second - 1) / per_second) {
+        CheckedU64::Overflow => { return ITIMER_NEVER_TICKS; }
+        CheckedU64::Value(value) => { return value; }
     }
 }
 
@@ -7094,23 +7100,25 @@ fn itimer_write_value(current_authority: borrow ProcessCurrent[current_process, 
                       address: usize, timer: ProcessItimerReal) -> bool !{unsafe} {
     let mut remaining_us: usize = 0;
     if (timer.due != 0) {
-        let now: usize = read_cntpct() as usize;
+        let now: u64 = counter_read();
         if (timer.due > now) {
-            let frequency: usize = read_cntfrq() as usize;
-            let left: usize = timer.due - now;
+            let frequency: u64 = counter_frequency();
+            let left: u64 = timer.due - now;
             if (frequency == 0) { return false; }
-            let seconds: usize = left / frequency;
+            let seconds: u64 = left / frequency;
             // The remainder is below the frequency, so the product fits.
             let mut part: usize = 0;
-            match checked_mul_usize(left % frequency, MICROS_PER_SECOND) {
-                CheckedUsize::Overflow => {}
-                CheckedUsize::Value(value) => { part = value / frequency; }
+            match u64_checked_mul(left % frequency, MICROS_PER_SECOND as u64) {
+                CheckedU64::Overflow => {}
+                CheckedU64::Value(value) => { part = (value / frequency) as usize; }
             }
             remaining_us = ITIMER_NEVER - MICROS_PER_SECOND;
-            match checked_mul_usize(seconds, MICROS_PER_SECOND) {
-                CheckedUsize::Overflow => {}
-                CheckedUsize::Value(value) => {
-                    if (value < ITIMER_NEVER - MICROS_PER_SECOND) { remaining_us = value + part; }
+            match u64_checked_mul(seconds, MICROS_PER_SECOND as u64) {
+                CheckedU64::Overflow => {}
+                CheckedU64::Value(value) => {
+                    if (value < (ITIMER_NEVER - MICROS_PER_SECOND) as u64) {
+                        remaining_us = (value as usize) + part;
+                    }
                 }
             }
         }
@@ -7156,10 +7164,10 @@ fn syscall_setitimer(current_authority: borrow ProcessCurrent[current_process, P
     }
     let mut timer: ProcessItimerReal = { 0, 0, 0 };
     if (value_us != 0) {
-        timer.due = ITIMER_NEVER;
-        match checked_add_usize(read_cntpct() as usize, itimer_us_ticks(value_us)) {
-            CheckedUsize::Overflow => {}
-            CheckedUsize::Value(value) => { timer.due = value; }
+        timer.due = ITIMER_NEVER_TICKS;
+        match u64_checked_add(counter_read(), itimer_us_ticks(value_us)) {
+            CheckedU64::Overflow => {}
+            CheckedU64::Value(value) => { timer.due = value; }
         }
         timer.interval_us = interval_us;
         if (interval_us != 0) { timer.interval_ticks = itimer_us_ticks(interval_us); }
@@ -7446,13 +7454,13 @@ private fn syscall_block_interrupt(
 // `rem` faults, which Linux answers with EFAULT instead of EINTR.
 private fn syscall_sleep_remaining_write(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        address: usize, deadline: usize) -> bool {
-    let now: usize = read_cntpct() as usize;
-    let frequency: usize = read_cntfrq() as usize;
-    let mut seconds: usize = 0;
-    let mut nanoseconds: usize = 0;
+        address: usize, deadline: u64) -> bool {
+    let now: u64 = counter_read();
+    let frequency: u64 = counter_frequency();
+    let mut seconds: u64 = 0;
+    let mut nanoseconds: u64 = 0;
     if (deadline > now && frequency != 0) {
-        let left: usize = deadline - now;
+        let left: u64 = deadline - now;
         seconds = left / frequency;
         // Below one second of ticks times 10^9: fits in 64 bits for any
         // counter frequency under 18 GHz.
@@ -7461,8 +7469,8 @@ private fn syscall_sleep_remaining_write(
     match user_range_check_write(current_authority, address, 16) {
         UserWriteRangeResult::Fault => { return false; }
         UserWriteRangeResult::Ok(range) => {
-            let mut written = user_write_u64(current_authority, range, 0, seconds as u64);
-            written = user_write_join(written, user_write_u64(current_authority, range, 8, nanoseconds as u64));
+            let mut written = user_write_u64(current_authority, range, 0, seconds);
+            written = user_write_join(written, user_write_u64(current_authority, range, 8, nanoseconds));
             match written {
                 UserWriteResult::Fault => { return false; }
                 UserWriteResult::Written => { return true; }
@@ -11184,23 +11192,23 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 if (x0 != 0 && x0 != 1) {
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
                 }
-                let frequency: usize = read_cntfrq() as usize;
+                let frequency: u64 = counter_frequency();
                 if (frequency == 0) {
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
                 }
-                let ticks: usize = read_cntpct() as usize;
-                let mut whole: usize = ticks / frequency;
-                let remainder: usize = ticks % frequency;
-                let nanos: u64 = ((remainder * 1000000000) / frequency) as u64;
+                let ticks: u64 = counter_read();
+                let mut whole: u64 = ticks / frequency;
+                let remainder: u64 = ticks % frequency;
+                let nanos: u64 = (remainder * 1000000000) / frequency;
                 if (x0 == 0) {
-                    match checked_add_usize(whole, 1700000000) {
-                        CheckedUsize::Overflow => {
+                    match u64_checked_add(whole, 1700000000) {
+                        CheckedU64::Overflow => {
                             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
                         }
-                        CheckedUsize::Value(value) => { whole = value; }
+                        CheckedU64::Value(value) => { whole = value; }
                     }
                 }
-                let seconds: u64 = whole as u64;
+                let seconds: u64 = whole;
                 match user_write_join(user_write_u64(current_authority, range, 0, seconds),
                                       user_write_u64(current_authority, range, 8, nanos)) {
                     UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }

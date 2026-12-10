@@ -1730,7 +1730,7 @@ fn tcp_pool_lock_wait_cost_log() !{unsafe, acquires_lock_40_tcp_connection_pool,
     kernel_boot_log(" counted=");
     uart_put_udec(counted as usize);
     kernel_boot_log(" freq=");
-    uart_put_udec(read_cntfrq() as usize);
+    uart_put_udec_u64(counter_frequency());
     kernel_boot_log("\n");
 }
 
@@ -1756,7 +1756,7 @@ fn kernel_process_current_read_cost_log() !{unsafe} {
     kernel_boot_log(" running=");
     uart_put_udec(running);
     kernel_boot_log(" freq=");
-    uart_put_udec(read_cntfrq() as usize);
+    uart_put_udec_u64(counter_frequency());
     kernel_boot_log("\n");
 }
 
@@ -2991,7 +2991,7 @@ private fn retx_chain_keep(kept: Place(exists p: addr. exists k: usize. RegionSl
 // syscall's own walk retransmitted it) costs one empty pass, never a
 // missed one: every record lowers it, and every pass recomputes it from
 // what it leaves on the chain.
-private let mut tcp_retx_due_at: AtomicWord;
+private let mut tcp_retx_due_at: AtomicU64;
 
 // At most this many retransmits per pass, and none started once the pass
 // has run for TCP_RETX_PASS_MICROS: on the EL0-return path the pass delays
@@ -3009,28 +3009,28 @@ fn tcp_retx_retry_ticks() -> i64 {
 
 fn tcp_retx_due_lower(ready: borrow NetRxCanAcquire[net], due: i64) {
     if (due <= 0) { return; }
-    let earliest: usize = atomic_word_load(&tcp_retx_due_at);
-    if (earliest == 0 || (due as usize) < earliest) {
-        atomic_word_store(&tcp_retx_due_at, due as usize);
+    let earliest: u64 = atomic_u64_load(&tcp_retx_due_at);
+    if (earliest == 0 || (due as u64) < earliest) {
+        atomic_u64_store(&tcp_retx_due_at, due as u64);
     }
 }
 
 private fn tcp_retx_due_set(ready: borrow NetRxCanAcquire[net], due: i64) {
     if (due <= 0) {
-        atomic_word_store(&tcp_retx_due_at, 0);
+        atomic_u64_store(&tcp_retx_due_at, 0);
         return;
     }
-    atomic_word_store(&tcp_retx_due_at, due as usize);
+    atomic_u64_store(&tcp_retx_due_at, due as u64);
 }
 
 // The hot-path test, without the capability: false while nothing is
 // outstanding (one load), or while the earliest entry is not yet due.
 fn tcp_retx_pass_due() -> bool {
-    let due: usize = atomic_word_load(&tcp_retx_due_at);
+    let due: u64 = atomic_u64_load(&tcp_retx_due_at);
     if (due == 0) { return false; }
     let now: i64 = read_cntpct();
     if (now <= 0) { return false; }
-    return (now as usize) >= due;
+    return (now as u64) >= due;
 }
 
 // When this entry is next due, read under its guard.

@@ -23,17 +23,28 @@ fn read_cntpct() -> i64 {
 // GitHub issue #1551: the system counter for arch-neutral code, which names
 // no AArch64 system instruction (scripts/check_arch_system_instructions.py).
 // `inline`, so each is the instruction sequence the caller spelled before.
-inline fn counter_read() -> usize {
-    return mrs_cntpct_el0();
+//
+// GitHub issue #1560: a tick is a u64 on every architecture. The counter is
+// 64 bits on AArch64 (CNTPCT_EL0) and on RISC-V (mtime), while a usize is 32
+// bits on RV32, where a 10 MHz tick count would wrap every 429 s. Deadlines
+// and timestamps are compared as u64; a usize holds only a difference the
+// caller has already bounded.
+inline fn counter_read() -> u64 {
+    return mrs_cntpct_el0() as u64;
 }
 
 // The counter with every earlier instruction complete before the read and no
 // later one started before it (`isb` on both sides).
-inline fn counter_read_ordered() -> usize {
+inline fn counter_read_ordered() -> u64 {
     isb();
-    let now: usize = mrs_cntpct_el0();
+    let now: u64 = mrs_cntpct_el0() as u64;
     isb();
     return now;
+}
+
+// Counter ticks per second (CNTFRQ_EL0).
+inline fn counter_frequency() -> u64 {
+    return mrs_cntfrq_el0() as u64;
 }
 
 // The ARM Generic Timer physical comparator, CNTP_TVAL_EL0, is

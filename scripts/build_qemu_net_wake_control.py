@@ -74,7 +74,7 @@ def main() -> None:
         "        for every_core: usize in 0..<KERNEL_MAX_CORES {\n"
         "            if (every_core < KERNEL_MAX_CORES) {\n"
         "                let walked: {0..<KERNEL_MAX_CORES as usize} = every_core;\n"
-        "                kernel_process_tick_wake_scan(guard, walked, read_cntpct() as usize);\n"
+        "                kernel_process_tick_wake_scan(guard, walked, counter_read());\n"
         "            }\n"
         "        }\n"
         "        process_run_unlock(guard);\n"

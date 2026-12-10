@@ -43,8 +43,12 @@ fields) and every atomic write to it.
 - **packed word**: several fields in one word with shifts. Needs each field's
   width to fit 32 bits.
 - **tick**: a timer-counter value, deadline, or tick sum. The counter is 64
-  bits on both architectures; these are class (3) and wait for the tick type
-  of GitHub issue #1560.
+  bits on both architectures; these are class (3). GitHub issue #1560 made a
+  tick a `u64` (`counter_read`, `counter_read_ordered` and
+  `counter_frequency` in kernel/arch/@/kernel/timer.tkb) and every tick cell
+  an `AtomicU64`; a `usize` holds only a bounded difference, and
+  `scripts/check_tick_width.py` refuses a counter read narrowed to a `usize`
+  outside kernel/arch.
 
 ## Production cells that need a decision or a change
 
@@ -52,7 +56,7 @@ fields) and every atomic write to it.
 |---|---|---|---|---|
 | `kernel_log_slots[]` state word (seq and state) and `kernel_log_owner[]` | kernel/printk/log.tkb | packed word + compared sequence | The 16-bit seq had no wrap window (inventory finding). Maintainer decisions D32 (H) and D35 replaced it: the CAS word holds the low bits of the record's seq (16 on RV32) and its state only, the cpu and span moved to a per-slot owner word, and the head is a 64-bit `AtomicU64` that the reader rechecks after its copy (`kernel_log_overtaken`), so a wrapped slot seq is never trusted (kernel/models/LogRing.tla, LogRingHead.tla) | resolved (D32 H, D35) |
 | `kernel_log_head`, `kernel_log_last_discarded` | kernel/printk/log.tkb | compared sequence | the head is an `AtomicU64` (two words on a 32-bit target, LogRingHead.tla); distances to it are bounded by the ring | resolved (D32 H) |
-| `kernel_log_ticks[]`, `kernel_log_boot_tick` | kernel/printk/log.tkb | tick | 64-bit counter | tick (#1560) |
+| `kernel_log_ticks[]`, `kernel_log_boot_tick`, `kernel_log_frequency` | kernel/printk/log.tkb | tick | 64-bit counter | `AtomicU64` (#1560) |
 | `delta` of log_ring_trace events | kernel/printk/log_ring_trace.tkb | bounded | moved out of the tag's bits 32.. into its own word, saturated at 0xFFFFFFFF (#1559, decision D13 item 2) | bounded |
 | `profile_session_settings`: `period << 5 \| depth` | kernel/kernel/profile_session.tkb | packed word | period is user input, checked to lie in 1000..PROFILE_PERIOD_MAX (2^26 - 1); a static_assert ties the maximum to the 27 bits a 32-bit word leaves | bounded (arm64 now refuses larger periods with EINVAL) |
 | `kernel_crash_trace_sequence` | kernel/kernel/process.tkb | compared sequence | the crash-trace copy reads the global head once and orders records by age = head - committed modulo the word; a record more than 2^31 - 1 (RV32) behind is dropped as too old to order, since an idle core's segment has no age bound | wrap-aware (bound by construction) |
@@ -64,9 +68,9 @@ fields) and every atomic write to it.
 | `kernel_process_trace_omit_events` (`1 << event`) | kernel/kernel/process.tkb | packed word (bit set) | a static_assert keeps ProcessTraceEventLast < 32, and the record path tests only kinds up to it | bounded |
 | `participants` (`1 << core`) | kernel/lib/occupancy.tkb | packed word (cpu mask) | KERNEL_MAX_CORES <= 32 | bounded |
 | `terminal_flow_controls` (`b26 << 8 \| b25`) | kernel/drivers/serial/terminal.tkb | packed word | 16 bits | bounded |
-| `kernel_process_itimer_due`, `kernel_process_tick_wake_due[]`, `..._tick_now[]`, `..._tick_before[]` | kernel/kernel/process.tkb | tick | deadlines | tick (#1560) |
-| `tcp_retx_due_at` | kernel/net/tcp.tkb | tick | deadline | tick (#1560) |
-| `profile_session_started`/`stopped`, irqsoff `opened`/`longest` | kernel/kernel/profile_session.tkb | tick | timestamps and one interval | tick (#1560); `longest` is a bounded difference |
+| `kernel_process_itimer_due`, `kernel_process_tick_wake_due[]`, `..._tick_now[]`, `..._tick_before[]` | kernel/kernel/process.tkb | tick | deadlines | `AtomicU64`; the records' `deadline_ticks`, `itimer_real_due` and `itimer_real_interval_ticks` are `u64` (#1560) |
+| `tcp_retx_due_at` | kernel/net/tcp.tkb | tick | deadline | `AtomicU64` (#1560) |
+| `profile_session_started`/`stopped`, irqsoff `opened`/`longest` | kernel/kernel/profile_session.tkb | tick | timestamps and one interval | `AtomicU64` (#1560); `longest` is a bounded difference, a usize |
 | `virtio_blk_completion_total_ticks`, `..._max_ticks`, `kernel_log_tx_spin_ticks` | kernel/drivers/block/virtio_blk.tkb, kernel/printk/log.tkb | tick sum | lifetime sums of tick differences: report-only, but 2^32 ticks of waiting is minutes on a 10 MHz RV32 timer | report-only counter: printed modulo 2^32 (maintainer decision, 2026-12-10); `_max_ticks` is one bounded difference |
 | `secondary_tick_count[]` | kernel/arch/arm64/kernel/secondary.tkb | report-only counter | arm64-only file | arm64-only |
 
@@ -76,7 +80,9 @@ The remaining production counters (`*_count`, `*_missing_count`,
 `slot_pool_waits`, `irq_counts`, the profile sample counters and the
 `*_irq_taken`/`*_irq_turn` affinity counters) are report-only counters.
 Every tick-valued cell in `*_evidence.tkb`, `stall_probe.tkb` and
-`kernel/tests/` is a tick and moves with #1560's sites.
+`kernel/tests/` is a tick; #1560 made the timestamps `AtomicU64` or `u64`
+and left per-interval sums (`a_ticks`, `el0_ticks`, ...) as report-only
+usize counters of bounded differences.
 
 ## Design questions (beyond D6), resolved
 
@@ -84,8 +90,8 @@ Every tick-valued cell in `*_evidence.tkb`, `stall_probe.tkb` and
   one `AtomicWord` on AArch64, selected per architecture by `--arch-dir`, and
   two lock-free words on a 32-bit architecture (D35-1, LogRingHead.tla). The
   RV32 representation is written with the RISC-V arch tree (#50).
-- Tick values move to the 64-bit tick type of GitHub issue #1560, which
-  converts the tick rows above; they are not part of this inventory's work.
+- Tick values are `u64` (GitHub issue #1560, which converted the tick rows
+  above; Linux keeps cycles and ktime in a u64 as well).
 - The log ring's 16-bit sequence is replaced by D32 (H) and D35 (see the
   first table row).
 

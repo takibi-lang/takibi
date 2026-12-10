@@ -44,6 +44,7 @@
 //   and the validator refuses the window.
 
 use "kernel/lib/atomic_word.tkb";
+use "kernel/arch/@/kernel/atomic_u64.tkb";
 use "kernel/lib/execution_model.tkb";
 
 const LOG_RING_TRACE_EVENTS: usize = 256;
@@ -76,13 +77,14 @@ const LOG_RING_TRACE_OUT_OTHER: usize = 2;
 // delta: the counter after minus t0, saturated at 0xFFFFFFFF; its own field
 // since #1559 (D13), as the tag's bits 32.. exist only at a 64-bit usize. A
 // word, not a u64: the saturated value fits usize at both widths, and the
-// global needs an atomic field (#1012).
+// global needs an atomic field (#1012). t0 is a u64 counter value (GitHub
+// issue #1560).
 struct LogRingTraceEvent {
     tag: AtomicWord;
     first: AtomicWord;
     word: AtomicWord;
     owner: AtomicWord;
-    t0: AtomicWord;
+    t0: AtomicU64;
     delta: AtomicWord;
 }
 
@@ -110,23 +112,23 @@ private let mut log_ring_trace_from: AtomicWord;
 
 // The system counter, after every earlier memory access has completed and
 // before any later one starts. Never 0, which means "not recording".
-private fn log_ring_trace_stamp() -> usize {
+private fn log_ring_trace_stamp() -> u64 {
     memory_barrier_full();
-    let now: usize = counter_read_ordered();
+    let now: u64 = counter_read_ordered();
     if (now == 0) { return 1; }
     return now;
 }
 
 // Before an atomic access: the counter when a window is open, else 0.
-fn log_ring_trace_t0() -> usize {
+fn log_ring_trace_t0() -> u64 {
     if (atomic_word_load(&log_ring_trace_active) == 0) { return 0; }
     return log_ring_trace_stamp();
 }
 
-private fn log_ring_trace_store(t0: usize, kind: usize, first: usize, k: usize,
+private fn log_ring_trace_store(t0: u64, kind: usize, first: usize, k: usize,
                                 i: usize, out: usize, word: usize, owner: usize,
                                 ordinal: usize) {
-    let t1: usize = log_ring_trace_stamp();
+    let t1: u64 = log_ring_trace_stamp();
     let raw: usize = cpu_id();
     if (raw >= KERNEL_MAX_CORES) { return; }
     let cpu: {0..<KERNEL_MAX_CORES as usize} = raw;
@@ -136,7 +138,7 @@ private fn log_ring_trace_store(t0: usize, kind: usize, first: usize, k: usize,
 // Atomic event storage needs a bounded slot, not authority to execute on it.
 // The explicit slot also lets the closed-window probe exercise migration.
 private fn log_ring_trace_store_at(cpu: {0..<KERNEL_MAX_CORES as usize},
-        t0: usize, t1: usize, kind: usize, first: usize, k: usize,
+        t0: u64, t1: u64, kind: usize, first: usize, k: usize,
         i: usize, out: usize, word: usize, owner: usize, ordinal: usize) {
     static_assert(LOG_RING_TRACE_READER_EVENTS <= 65536);
     if (ordinal >= LOG_RING_TRACE_READER_EVENTS) {
@@ -150,7 +152,7 @@ private fn log_ring_trace_store_at(cpu: {0..<KERNEL_MAX_CORES as usize},
     let slot: {0..<LOG_RING_TRACE_EVENTS as usize} = stored;
     // A wider interval than the truth is sound; a narrower one is not.
     let mut delta: usize = 0xFFFFFFFF;
-    if (t1 >= t0 && t1 - t0 < 0xFFFFFFFF) { delta = t1 - t0; }
+    if (t1 >= t0 && t1 - t0 < 0xFFFFFFFF) { delta = (t1 - t0) as usize; }
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].tag,
         (kind & 15) | ((k & 15) << 4) | ((i & 15) << 8) | ((out & 15) << 12) |
         ((ordinal & 0xFFFF) << 16));
@@ -158,18 +160,18 @@ private fn log_ring_trace_store_at(cpu: {0..<KERNEL_MAX_CORES as usize},
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].first, first);
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].word, word);
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].owner, owner);
-    atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].t0, t0);
+    atomic_u64_store(&log_ring_trace_cpus[cpu].events[slot].t0, t0);
 }
 
 // After a writer's atomic access that began at `t0` (0: no window then).
-fn log_ring_trace_writer(t0: usize, kind: usize, first: usize, k: usize,
+fn log_ring_trace_writer(t0: u64, kind: usize, first: usize, k: usize,
                          i: usize, word: usize) {
     if (t0 == 0) { return; }
     log_ring_trace_store(t0, kind, first, k, i, 0, word, 0, 0);
 }
 
 // A claim, with the owner word of the occupant it replaced.
-fn log_ring_trace_claim(t0: usize, first: usize, k: usize, i: usize, word: usize,
+fn log_ring_trace_claim(t0: u64, first: usize, k: usize, i: usize, word: usize,
                         owner: usize) {
     if (t0 == 0) { return; }
     log_ring_trace_store(t0, LOG_RING_TRACE_CLAIM, first, k, i, 0, word, owner, 0);
@@ -177,13 +179,13 @@ fn log_ring_trace_claim(t0: usize, first: usize, k: usize, i: usize, word: usize
 
 // After a reader's access to sequence `seq` that began at `t0`. `end` is the
 // head the read started from.
-fn log_ring_trace_reader(reader: borrow &mut LogRingTraceReader, t0: usize, kind: usize,
+fn log_ring_trace_reader(reader: borrow &mut LogRingTraceReader, t0: u64, kind: usize,
                          seq: usize, word: usize, out: usize, end: usize) {
     log_ring_trace_reader_owned(reader, t0, kind, seq, word, 0, out, end);
 }
 
 // The same, for the copy and ccopy events, which also carry the owner word.
-fn log_ring_trace_reader_owned(reader: borrow &mut LogRingTraceReader, t0: usize,
+fn log_ring_trace_reader_owned(reader: borrow &mut LogRingTraceReader, t0: u64,
                                kind: usize, seq: usize, word: usize, owner: usize,
                                out: usize, end: usize) {
     if (t0 == 0) { return; }
@@ -316,7 +318,7 @@ private fn log_ring_trace_line(cpu: {0..<KERNEL_MAX_CORES as usize},
     let first: usize = atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].first);
     let word: usize = atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].word);
     let owner: usize = atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].owner);
-    let t0: usize = atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].t0);
+    let t0: u64 = atomic_u64_load(&log_ring_trace_cpus[cpu].events[slot].t0);
     let kind: usize = tag & 15;
     let k: usize = (tag >> 4) & 15;
     let i: usize = (tag >> 8) & 15;
@@ -359,7 +361,7 @@ private fn log_ring_trace_line(cpu: {0..<KERNEL_MAX_CORES as usize},
         log_ring_trace_out(kind, out);
     }
     kernel_boot_log(" @");
-    uart_put_udec(t0);
+    uart_put_udec_u64(t0);
     kernel_boot_log("+");
     uart_put_udec(atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].delta));
     kernel_boot_log("\n");
