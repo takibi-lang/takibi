@@ -41,6 +41,10 @@ from pass_line import report_pass
 from source_scan import function_header
 
 IDLE = 'kernel/arch/arm64/kernel/secondary.tkb'
+# GitHub issue #1630: the idle loop asks the boot probes through the test
+# root's kernel_idle_test_probes; its questions are the idle loop's own.
+TEST_IDLE = 'kernel/init/contention_probes.tkb'
+TEST_IDLE_FUNCTION = 'kernel_idle_test_probes'
 CALL = re.compile(r'\b(\w+_is_armed)\s*\(((?:[^()]|\([^()]*\))*)\)')
 # A read of the calling core's own progress.
 OWN = re.compile(r'peer_tally_count\s*\([^,]+,\s*cpu\s*\)'
@@ -72,6 +76,7 @@ def sources():
     paths = sorted(Path('kernel/kernel').glob('*.tkb'))
     paths += sorted(Path('kernel/lib').glob('*.tkb'))
     paths.append(Path(IDLE))
+    paths.append(Path(TEST_IDLE))
     return {str(path): path.read_text(encoding='ascii') for path in paths}
 
 
@@ -81,6 +86,10 @@ def armed_errors(tree):
     if idle is None:
         return [f'{IDLE}: cannot find kernel_idle_loop'], 0
     calls = CALL.findall(masked_sources(idle))
+    test_idle = function_body(TEST_IDLE_FUNCTION, tree.get(TEST_IDLE, ''))
+    if test_idle is None:
+        return [f'{TEST_IDLE}: cannot find {TEST_IDLE_FUNCTION}'], 0
+    calls += CALL.findall(masked_sources(test_idle))
     if not calls:
         errors.append(f'{IDLE}: kernel_idle_loop asks no probe whether it is armed')
     for name, argument in calls:

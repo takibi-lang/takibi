@@ -242,19 +242,33 @@ PROBE_ENTRIES = (
 # GitHub issue #756: every probe runs on every online peer and takes the
 # calling core's id.
 PROBE_ARGS = {name: "core_id" for name in PROBE_ENTRIES}
-PROBE_ENTRY_DELAY = (
-    "                    let saved_probe_irq: usize = mutex_irq_save();\n"
-    "                    let delayed_probe_entry: i64 = read_cntpct();\n"
-    "                    while (read_cntpct() - delayed_probe_entry <\n"
-    "                           (read_cntfrq() >> 1) + (read_cntfrq() >> 2)) {}\n"
-    "                    mutex_irq_restore(saved_probe_irq);\n"
-)
+# GitHub issue #1630: where each entry is called. The boot probes moved to the
+# test root's kernel_idle_test_probes; the production one stayed in the
+# idle loop.
+IDLE_LOOP_PROBES = ("fd_refcount_contention",)
+
+
+def probe_site(name):
+    """(file under kernel/, indentation) of the idle-loop call of NAME."""
+    if name in IDLE_LOOP_PROBES:
+        return "arch/arm64/kernel/secondary.tkb", " " * 20
+    return "init/contention_probes.tkb", " " * 12
+
+
+def probe_entry_delay(indent):
+    return (
+        f"{indent}let saved_probe_irq: usize = mutex_irq_save();\n"
+        f"{indent}let delayed_probe_entry: i64 = read_cntpct();\n"
+        f"{indent}while (read_cntpct() - delayed_probe_entry <\n"
+        f"{indent}       (read_cntfrq() >> 1) + (read_cntfrq() >> 2)) {{}}\n"
+        f"{indent}mutex_irq_restore(saved_probe_irq);\n")
 WINDOWS["651"] = {
     "spin": None,
     "prepare": [
-        ("arch/arm64/kernel/secondary.tkb",
-         f"                    {name}_secondary_run({PROBE_ARGS.get(name, '')});\n",
-         PROBE_ENTRY_DELAY + f"                    {name}_secondary_run({PROBE_ARGS.get(name, '')});\n")
+        (probe_site(name)[0],
+         f"{probe_site(name)[1]}{name}_secondary_run({PROBE_ARGS.get(name, '')});\n",
+         probe_entry_delay(probe_site(name)[1]) +
+         f"{probe_site(name)[1]}{name}_secondary_run({PROBE_ARGS.get(name, '')});\n")
         for name in PROBE_ENTRIES
     ],
     "check": ('lib/peer_tick_window.tkb',
@@ -266,9 +280,9 @@ WINDOWS["651"] = {
 WINDOWS["651-no-peer"] = {
     "spin": None,
     "check": [
-        ("arch/arm64/kernel/secondary.tkb",
-         f"                    {name}_secondary_run({PROBE_ARGS.get(name, '')});\n",
-         f"                    if (cpu_id() == 0) {{ {name}_secondary_run({PROBE_ARGS.get(name, '')}); }}\n")
+        (probe_site(name)[0],
+         f"{probe_site(name)[1]}{name}_secondary_run({PROBE_ARGS.get(name, '')});\n",
+         f"{probe_site(name)[1]}if (cpu_id() == 0) {{ {name}_secondary_run({PROBE_ARGS.get(name, '')}); }}\n")
         for name in PROBE_ENTRIES
     ] + [('kernel/occupancy_drain_evidence.tkb',
   '    match world_stop_begin(\n'
@@ -461,7 +475,7 @@ WINDOWS["638-zero-pid"] = {
 WINDOWS["1211"] = {
     "spin": None,
     "prepare": [
-        ("init/test_driver.tkb",
+        ("init/exec.tkb",
          "    terminal_io_receive(guard, c);\n"
          "    process_run_unlock(guard);\n",
          "    terminal_io_receive(guard, c);\n"
@@ -668,12 +682,12 @@ WINDOWS["1481-selected-busy"] = {
          "    return kernel_syscall_exit_child_after_fds(current, end);\n",
          "    race_1481_report();\n"
          "    return kernel_syscall_exit_child_after_fds(current, end);\n"),
-        ("arch/arm64/kernel/secondary.tkb",
-         "                if (world_stop_peer_probe_is_armed(core_id)) {\n",
-         "                if (race_1481_is_armed(core_id)) {\n"
-         "                    race_1481_secondary_run(core_id);\n"
-         "                }\n"
-         "                if (world_stop_peer_probe_is_armed(core_id)) {\n"),
+        ("init/contention_probes.tkb",
+         "        if (world_stop_peer_probe_is_armed(core_id)) {\n",
+         "        if (race_1481_is_armed(core_id)) {\n"
+         "            race_1481_secondary_run(core_id);\n"
+         "        }\n"
+         "        if (world_stop_peer_probe_is_armed(core_id)) {\n"),
     ],
     "check": ("net/tcp.tkb",
               RACE_1481_WAIT.replace("{publish}", RACE_1481_PUBLISH),
@@ -806,12 +820,12 @@ WINDOWS["1481-selected-refused"] = {
          "            selected_fatal_exit_retry(retained);\n",
          "            race_1481_refused_observe();\n"
          "            selected_fatal_exit_retry(retained);\n"),
-        ("arch/arm64/kernel/secondary.tkb",
-         "                if (world_stop_peer_probe_is_armed(core_id)) {\n",
-         "                if (race_1481_is_armed(core_id)) {\n"
-         "                    race_1481_secondary_run(core_id);\n"
-         "                }\n"
-         "                if (world_stop_peer_probe_is_armed(core_id)) {\n"),
+        ("init/contention_probes.tkb",
+         "        if (world_stop_peer_probe_is_armed(core_id)) {\n",
+         "        if (race_1481_is_armed(core_id)) {\n"
+         "            race_1481_secondary_run(core_id);\n"
+         "        }\n"
+         "        if (world_stop_peer_probe_is_armed(core_id)) {\n"),
     ],
     "check": ("kernel/syscall.tkb", RACE_1481R_RESTORE,
               RACE_1481R_RESTORE.replace(

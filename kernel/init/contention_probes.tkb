@@ -246,3 +246,67 @@ private fn contention_probes_run() !{unsafe} {
         kernel_boot_log("world stop from a peer: failed\n");
     }
 }
+
+// GitHub issue #1630: what every idle loop polls for the boot probes, moved
+// out of kernel/arch/arm64/kernel/secondary.tkb so that only a test root
+// links them; a production root supplies a kernel_idle_test_probes that does
+// nothing. The probes' order here does not matter: core 0 arms one at a time.
+fn kernel_idle_test_probes(core_id: usize) !{unsafe} {
+    tcp_pool_cost_secondary_poll(core_id);
+    // GitHub issue #613 slice 5: every online secondary, not core 1
+    // alone -- the point is all CPUs writing the log ring at once.
+    if (log_storm_is_armed(core_id)) {
+        log_storm_secondary_run();
+    }
+    // GitHub issue #756: each takes this core's id and returns at once on a
+    // core outside the online set its primary fixed when it armed.
+    // core-role: core 0 is every probe's primary and runs it from the boot
+    // sequence, never from an idle loop.
+    if (core_id != 0) {
+        if (pid_contention_is_armed(core_id)) {
+            pid_contention_secondary_run(core_id);
+        }
+        if (asid_contention_is_armed(core_id)) {
+            asid_contention_secondary_run(core_id);
+        }
+        if (pool_contention_is_armed(core_id)) {
+            pool_contention_secondary_run(core_id);
+        }
+        if (page_contention_is_armed(core_id)) {
+            page_contention_secondary_run(core_id);
+        }
+        if (schedule_contention_is_armed(core_id)) {
+            schedule_contention_secondary_run(core_id);
+        }
+        if (freelist_contention_is_armed(core_id)) {
+            freelist_contention_secondary_run(core_id);
+        }
+        if (occupancy_drain_is_armed(core_id)) {
+            occupancy_drain_secondary_run(core_id);
+        }
+        if (init_once_contention_is_armed(core_id)) {
+            init_once_contention_secondary_run(core_id);
+        }
+        if (tcp_connection_contention_is_armed(core_id)) {
+            tcp_connection_contention_secondary_run(core_id);
+        }
+        if (tcp_fixture_claim_contention_is_armed(core_id)) {
+            tcp_fixture_claim_contention_secondary_run(core_id);
+        }
+        if (console_contention_is_armed(core_id)) {
+            console_contention_secondary_run(core_id);
+        }
+        if (signal_contention_is_armed(core_id)) {
+            signal_contention_secondary_run(core_id);
+        }
+        if (pool_walk_contention_is_armed(core_id)) {
+            pool_walk_contention_secondary_run(core_id);
+        }
+        if (ext2_mutation_contention_is_armed(core_id)) {
+            ext2_mutation_contention_secondary_run(core_id);
+        }
+        if (world_stop_peer_probe_is_armed(core_id)) {
+            world_stop_peer_probe_secondary_run(core_id);
+        }
+    }
+}

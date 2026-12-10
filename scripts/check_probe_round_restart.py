@@ -19,6 +19,9 @@ from pass_line import report_pass
 from source_scan import function_header
 
 DRIVER = 'kernel/arch/arm64/kernel/secondary.tkb'
+# GitHub issue #1630: the boot probes' entries are the test root's
+# kernel_idle_test_probes, which the idle loop calls; both files dispatch.
+TEST_DRIVER = 'kernel/init/contention_probes.tkb'
 # The call passes nothing or the idle loop's core id (GitHub issue #756).
 CALL = re.compile(r'\b(\w+_secondary_run)\s*\(\s*(?:core_id)?\s*\)\s*;')
 DEFINITION = function_header(r"\w+_secondary_run", r"\s*\(")
@@ -28,7 +31,8 @@ LOCAL_ROUNDS = re.compile(
 
 def problems(sources):
     errors = []
-    calls = sorted(set(CALL.findall(masked_sources(sources.get(DRIVER, '')))))
+    calls = sorted(set(CALL.findall(masked_sources(
+        sources.get(DRIVER, '') + sources.get(TEST_DRIVER, '')))))
     if not calls:
         errors.append('no secondary probe entries found in the idle dispatcher')
     definitions = {}
@@ -41,7 +45,7 @@ def problems(sources):
     # matched, so a call shape CALL does not recognise cannot hide an entry
     # from the round check below.
     for name in sorted(set(definitions) - set(calls)):
-        errors.append(f'{name}: defined but no call in {DRIVER} matched; '
+        errors.append(f'{name}: defined but no call in {DRIVER} or {TEST_DRIVER} matched; '
                       'widen CALL or remove the dead entry')
     for name in calls:
         candidates = definitions.get(name, [])

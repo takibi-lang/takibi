@@ -46,15 +46,26 @@ def main():
     cases.note()
     idle = checker.IDLE
     check({**tree, idle: replace_once(
-        tree[idle], 'occupancy_drain_is_armed(core_id)',
+        tree[idle], 'fd_refcount_contention_is_armed(core_id)',
+        'fd_refcount_contention_is_armed(cpu_id())')}, 1, 'pass core_id')
+    cases.note()
+    test_idle = checker.TEST_IDLE
+    check({**tree, test_idle: replace_once(
+        tree[test_idle], 'occupancy_drain_is_armed(core_id)',
         'occupancy_drain_is_armed(cpu_id())')}, 1, 'pass core_id')
     cases.note()
     # A hold that the idle loop no longer asks is a stale entry.
-    check({**tree, idle: replace_once(
-        tree[idle],
-        '                if (signal_contention_is_armed(core_id)) {\n'
-        '                    signal_contention_secondary_run(core_id);\n'
-        '                }\n', '')}, 1, 'listed in HOLDS but not asked')
+    check({**tree, test_idle: replace_once(
+        tree[test_idle],
+        '        if (signal_contention_is_armed(core_id)) {\n'
+        '            signal_contention_secondary_run(core_id);\n'
+        '        }\n', '')}, 1, 'listed in HOLDS but not asked')
+    cases.note()
+    # The test root's entry is required, not optional.
+    check({**tree, test_idle: replace_once(
+        tree[test_idle], 'fn kernel_idle_test_probes(',
+        'fn kernel_idle_test_probes_renamed(')}, 1,
+        'cannot find kernel_idle_test_probes')
     cases.note()
     # The #756 / #860 aggregate shape: core 0 waits on every writer's count
     # with CPU 1's clock.

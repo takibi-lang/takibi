@@ -49,7 +49,7 @@ LISTED = {
     ("kernel/drivers/block/block_cache.tkb", "block_cache_hits"): (POOL, "BlockSlot's index; totalled by the block report"),
     ("kernel/mm/process_image.tkb", "process_image_slot_words"): (POOL, "ProcessImageSlot's acquire words"),
     ("kernel/kernel/syscall.tkb", "syscall_slot_words"): (POOL, "SyscallSlot's acquire words"),
-    ("kernel/init/test_driver.tkb", "exec_window_words"): (POOL, "ExecWindowSlot's acquire words"),
+    ("kernel/init/exec.tkb", "exec_window_words"): (POOL, "ExecWindowSlot's acquire words"),
     # Read by another CPU.
     ("kernel/kernel/task_mutex_wait.tkb", "task_mutex_cpu_owner"): (CROSS, "each CPU publishes the TaskMutex owner tag it runs; any waiter scans all of them (#638 R2, E4)"),
     ("kernel/arch/arm64/kernel/exception_evidence.tkb", "crash_snapshot_published"): (CROSS, "builtin publication; checked copies into each reader CPU's typed scratch"),

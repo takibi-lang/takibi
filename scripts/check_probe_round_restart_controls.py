@@ -64,7 +64,8 @@ def main():
     duplicate = {**sources, 'kernel/kernel/duplicate.tkb': old}
     check(duplicate, 1, 'freelist_contention_secondary_run: expected one maintained body, found 2')
     cases.note()
-    check({**sources, checker.DRIVER: '// no probe entries\n'}, 1,
+    check({**sources, checker.DRIVER: '// no probe entries\n',
+           checker.TEST_DRIVER: '// no probe entries\n'}, 1,
           'no secondary probe entries found')
     cases.note()
     # Document the real strength: unrelated fixed-size buffer loops are allowed.
