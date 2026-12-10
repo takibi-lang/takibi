@@ -1,12 +1,12 @@
 {
   "date": "2026-12-09",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "268657338a823ee198f916c57fdbc3359a2152c2f4ce1c34a0c21349c2dee5d6",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto c951bb11: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 44823d4b: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/reuse). Issue #1562 moves the AArch64 user page descriptor constants and TTBR0_BADDR_MASK from kernel/mm/address_space.tkb and kernel/kernel/process.tkb into kernel/arch/arm64/mm/user_pte.tkb. Code generation is unchanged; the previous measured review (#1481, evidence below) still describes the kernels.",
+  "decision": "measured",
+  "source_sha256": "681175df4d8ec67ad8438727ab093ea99f6547a294bbce1b617c55cc1249bf34",
+  "workload": "Issue #1571 (D25 option D): the boot probes' crash-trace copies move to a per-CPU store, PID 1's ELF metadata to an exec window slot, and Ext2Mount parameters to borrow &Ext2Mount. Standard QEMU and RPi5 production kernels linked at origin/main 44823d4be and at this branch (scripts/space_delta.py), plus the deepest static call path of the release and debug objects.",
   "evidence": [
-    "docs/TASKMUTEX_SELECTED_FATAL_WAIT_SPACE.md"
+    "docs/STACK_DEPTH_1571_SPACE.md"
   ],
-  "assessment": "Reuse: release ELFs, images and separately compiled objects hash identically; main.o differs only in .rodata.<const> section order and debug ELFs disassemble identically (docs/SPACE_REVIEW.md).",
+  "assessment": "Adopted. BSS gains process_probe_trace (6144 B, 4 CPUs x 1536 B); usable_ram_start is unchanged on RPi5 and 32 KiB lower on QEMU. Text shrinks about 29 KiB in both kernels. Deepest static path falls 10624 -> 9728 B (QEMU release), 15360 -> 14240 B (QEMU debug), 10576 -> 9696 B (RPi5 release), 15456 -> 14336 B (RPi5 debug). No pool or allocator behavior changes.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
