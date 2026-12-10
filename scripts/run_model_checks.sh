@@ -148,10 +148,13 @@ check_model LogRing Safety 7 \
 # GitHub issue #1585 (D35-1): the log ring's head as two words, lo by CAS
 # and hi stored by the advance that wraps lo; the reader's hi, lo, hi load
 # with its backwards check. noback and nohi each drop one of the checks.
-check_model LogRingHead Safety 12 \
+# TLC explores every variant completely; Apalache's bound is the shortest
+# that still finds each violation (noback at 9 steps, nohi at 6). At 12 the
+# fixed run alone took 240-333 CPU s for nothing TLC does not cover (#1648).
+check_model LogRingHead Safety 9 \
     fixed:CInitFixed:pass:ok \
     noback:CInitNoBack:ViewOk:violated \
-    nohi:CInitNoHi:ViewOk:violated
+    nohi:CInitNoHi:ViewOk:violated:6
 
 # GitHub issue #829: per-CPU tick-wake lists. Liveness is TLC's; the
 # core0only variant loses PeerSleeperWakes, which Apalache does not check,
