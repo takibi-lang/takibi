@@ -2943,13 +2943,10 @@ private fn kernel_ddb_enter_stopped(
     let console: KernelLogTxStandDown =
         kernel_log_tx_stand_down_stopped(KERNEL_CONSOLE_PRIORITY_DEBUGGER);
     ddb_puts("\nddb: interrupt-safe UART debugger\n");
-    ddb_puts("ddb: console lock probe phase=");
-    ddb_put_udec(console_ddb_probe_phase());
-    ddb_puts(" release=");
-    ddb_put_udec(console_ddb_probe_release_reason());
-    ddb_puts(" entry-held=");
-    if (console_ddb_probe_entry_held()) { ddb_puts("yes\n"); }
-    else { ddb_puts("no\n"); }
+    // GitHub issue #1629: the console lock probe's line is the root's to
+    // supply. A test root's (kernel/kernel/console_contention_evidence.tkb)
+    // prints the probe state; a production root's prints nothing.
+    kernel_ddb_console_probe_report();
     ddb_puts("ddb: world-stop complete mask=");
     ddb_put_hex(machine_stopped_mask(stopped_world));
     ddb_puts("\n");
@@ -3196,7 +3193,8 @@ private fn ddb_report_stop_refusal(partial: bool, stopped_mask: usize)
 // never waits for a lock (debug_stopped).
 fn kernel_ddb_enter(frame_sp: usize, entry_kind: usize, entry_source: usize)
         !{interrupt, unsafe, debug_stopped} {
-    console_ddb_note_entry();
+    // Root-supplied (GitHub issue #1629), as kernel_ddb_console_probe_report.
+    kernel_ddb_console_probe_note_entry();
     match world_stop_debug_begin(DDB_WORLD_STOP_SPINS) {
         MachineStopResult::Busy => {
             ddb_report_stop_refusal(false, 0);

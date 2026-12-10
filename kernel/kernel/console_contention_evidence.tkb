@@ -209,3 +209,25 @@ fn console_ddb_hold_checkpoint() {
         atomic_word_store(&console_ddb_phase, 3);
     }
 }
+
+// GitHub issue #1629: the root-supplied hooks a test root defines here and a
+// production root (kernel/init/production.tkb) defines as no-ops, so that
+// DDB (kernel/arch/arm64/kernel/exception_evidence.tkb) and the workload
+// evidence reach this probe only in a test image.
+fn kernel_ddb_console_probe_report() !{unsafe} {
+    ddb_puts("ddb: console lock probe phase=");
+    ddb_put_udec(console_ddb_probe_phase());
+    ddb_puts(" release=");
+    ddb_put_udec(console_ddb_probe_release_reason());
+    ddb_puts(" entry-held=");
+    if (console_ddb_probe_entry_held()) { ddb_puts("yes\n"); }
+    else { ddb_puts("no\n"); }
+}
+
+fn kernel_ddb_console_probe_note_entry() {
+    console_ddb_note_entry();
+}
+
+fn kernel_workload_console_ddb_hold() {
+    console_ddb_peer_hold();
+}

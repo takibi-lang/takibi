@@ -67,10 +67,15 @@ fixture: it mounts the root device, starts PID 1 and idles. The idle loop
 reaches the boot probes only through the root-supplied
 `kernel_idle_test_probes`, and syscall/process reach the boot fixture's
 report only through `kernel_init_boot_fixture_reaped`/`_poll`; a
-production root defines all three as no-ops. Every land builds both
-production images (`kernelbuild`), and
-`scripts/buildcheck_production_image.py` refuses a kernel-test file in
-their depfiles beyond the eight counter-hook targets #1629 removes. On
+production root defines all three as no-ops. Since #1629 the counter hooks
+are inverted the same way: the IRQ entry's FP/SIMD fixture step, DDB's
+console lock probe line, the workload's console hold, the log-storm trace
+syscall and the persistent-shell lifecycle are root-supplied, and the
+counters and phase token that production paths own (process and syscall
+evidence, the stall probe, the test-driver phase) are production rows of
+`scripts/trust_class.tsv`. Every land builds both production images
+(`kernelbuild`), and `scripts/buildcheck_production_image.py` refuses any
+kernel-test file in their depfiles. On
 2026-12-10 the production images compiled 138 (QEMU) and 159 (RPi5)
 sources against the test images' 156 and 177. No lane boots a production
 image per land (D43).

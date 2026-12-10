@@ -17,10 +17,16 @@ from pass_line import CaseCount, report_pass
 CASES = CaseCount()
 TABLE, TABLE_PROBLEMS = trust_class.read_table()
 PRODUCTION = "kernel/kernel/syscall.tkb"
+# Production rows named like test machinery (scripts/trust_class.tsv): a
+# production image links them, so they must pass.
+PRODUCTION_ROWS = ["kernel/kernel/process_test_evidence.tkb",
+                   "kernel/kernel/syscall_test_evidence.tkb",
+                   "kernel/kernel/test_driver_phase.tkb",
+                   "kernel/kernel/stall_probe.tkb",
+                   "kernel/kernel/workload_evidence.tkb"]
 
 
-def depfile_problems(sources: list[str], absolute: bool = False,
-                     allowed=None) -> list[str]:
+def depfile_problems(sources: list[str], absolute: bool = False) -> list[str]:
     CASES.note()
     with tempfile.TemporaryDirectory() as temporary:
         path = Path(temporary) / "deps.d"
@@ -31,8 +37,7 @@ def depfile_problems(sources: list[str], absolute: bool = False,
         compiled = check.compiled(path)
     if compiled != set(sources):
         raise SystemExit(f"depfile read {sorted(compiled)}, planted {sorted(sources)}")
-    return check.problems(compiled, TABLE,
-                          check.COUNTER_HOOKS if allowed is None else allowed)
+    return check.problems(compiled, TABLE)
 
 
 def expect(found: list[str], needle: str, case: str) -> None:
@@ -43,11 +48,10 @@ def expect(found: list[str], needle: str, case: str) -> None:
 def main() -> int:
     if TABLE_PROBLEMS:
         raise SystemExit(f"scripts/trust_class.tsv refused: {TABLE_PROBLEMS}")
-    hooks = sorted(check.COUNTER_HOOKS)
-    clean = [PRODUCTION] + hooks
+    clean = [PRODUCTION] + PRODUCTION_ROWS
     found = depfile_problems(clean)
     if found:
-        raise SystemExit(f"production sources and the counter hooks: refused {found}")
+        raise SystemExit(f"production sources: refused {found}")
     found = depfile_problems(clean, absolute=True)
     if found:
         raise SystemExit(f"absolute depfile paths: refused {found}")
@@ -57,16 +61,14 @@ def main() -> int:
         expect(depfile_problems(clean + [name]), name, f"{name} in the image")
     expect(depfile_problems(clean + ["kernel/tests/ext2/httpd_elf_shapes.tkb"]),
            "a kernel/tests file", "a kernel/tests file in the image")
-    # A counter hook the image stopped linking is stale.
-    expect(depfile_problems([PRODUCTION] + hooks[1:]), hooks[0],
-           "a listed counter hook the image no longer links")
-    # A listed name that is not a test row is refused.
-    expect(depfile_problems(clean + [PRODUCTION],
-                            allowed={**check.COUNTER_HOOKS, PRODUCTION: "x"}),
-           "not a test row", "a production file listed as a counter hook")
+    # A kernel-test file a production file once reached directly (GitHub
+    # issue #1629's counter hooks) is refused like any other.
+    for name in ("kernel/kernel/syscall_test_lifecycle.tkb",
+                 "kernel/kernel/log_storm_evidence.tkb"):
+        expect(depfile_problems(clean + [name]), name, f"{name} in the image")
     report_pass("production-image controls",
-                "test-root files and kernel/tests files are refused by name, a "
-                "stale or mislabelled counter hook is refused, the real list passes",
+                "test-root and kernel-test files and kernel/tests files are "
+                "refused by name, production rows named like tests pass",
                 cases=CASES.ran)
     return 0
 

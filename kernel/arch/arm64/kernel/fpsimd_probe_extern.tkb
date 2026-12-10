@@ -21,3 +21,11 @@ extern fn fpsimd_irq_probe() -> usize;
 // (previously "called from assembly only, no declaration needed") because
 // exception_entry's `before` key is checked against known .tkb functions.
 extern fn fpsimd_irq_clobber();
+
+// GitHub issue #1629: el1_current_irq_entry's `before` step is the root's to
+// supply, so that only a test root links this fixture. A test root's is this
+// one, which reaches the clobber; a production root's
+// (kernel/init/production.tkb) does nothing.
+fn kernel_irq_entry_test_hook() {
+    fpsimd_irq_clobber();
+}

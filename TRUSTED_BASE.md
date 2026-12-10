@@ -1103,8 +1103,8 @@ Test machinery still runs at EL1 in the image every lane boots, so it stays
 in the inventory as the kernel-test class. Each platform also has a
 production root (#1630, maintainer decision D43): the same boot without the
 self-test driver, the boot probes and the ext2 fixture. Every land builds
-it and refuses a kernel-test file in its depfile beyond the counter hooks
-#1629 inverts (the production-image check of `docs/BUILD_CHECKS.md`). What
+it and refuses any kernel-test file in its depfile (the production-image
+check of `docs/BUILD_CHECKS.md`; #1629 inverted the counter hooks). What
 that establishes is what the production image compiles; whether it boots is
 not checked per land.
 

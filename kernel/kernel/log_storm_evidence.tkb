@@ -235,3 +235,10 @@ fn log_storm_trace_probe() -> bool !{logs, unsafe} {
     log_ring_trace_report();
     return joined && opening && mine && finished && read != 0;
 }
+
+// GitHub issue #1629: syscall.tkb's /bin/protocol-trace window (x0 22) is
+// the root's to supply. A test root's is this one; a production root's
+// (kernel/init/production.tkb) answers false without touching the log ring.
+fn kernel_syscall_log_storm_trace_probe() -> bool !{logs, unsafe} {
+    return log_storm_trace_probe();
+}

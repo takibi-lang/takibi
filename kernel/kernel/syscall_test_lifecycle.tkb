@@ -11,6 +11,15 @@
 // ever calls a named, self-contained function, never touches these
 // fields directly.
 //
+// GitHub issue #1629: syscall.tkb and kernel/init/exec.tkb no longer `use`
+// this file. Every function they call here (the shell flag's clear and
+// test, the listener label, the extras-exec retirement and the four
+// checkpoints) is root-supplied: a test root links these definitions
+// through kernel/init/test_driver.tkb, and a production root
+// (kernel/init/production.tkb) defines each as what it would be with no
+// fixture run -- no persistent shell, every listener persistent, no
+// checkpoint. ListenerReadyLabel is syscall.tkb's.
+//
 // Current limitations (2026-10-30): every flag is an AtomicWord, and a
 // one-shot is one swap, so two CPUs take it once (GitHub issues #598, #1012).
 // Nothing orders the words against each other: the child pid is stored after
@@ -47,8 +56,6 @@ private let mut syscall_persistent_shell_checkpoint_exec_commit_logged: AtomicWo
 fn syscall_test_lifecycle_persistent_shell_clear() {
     atomic_word_store(&syscall_persistent_shell, 0);
 }
-
-enum ListenerReadyLabel: u8 { ConnectedFixture; Persistent; }
 
 // Encapsulates listen()'s "which one-shot boot-log line applies" check
 // (moved from syscall.tkb's own listen() handler): checks and consumes

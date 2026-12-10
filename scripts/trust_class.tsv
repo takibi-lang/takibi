@@ -26,29 +26,20 @@ test	kernel/kernel/tcp_connection_contention_evidence.tkb	boot contention probe
 test	kernel/kernel/tcp_fixture_claim_contention_evidence.tkb	boot contention probe
 test	kernel/kernel/log_storm_evidence.tkb	boot probe: every core writes the log ring at once
 test	kernel/kernel/occupancy_drain_evidence.tkb	boot probe of occupancy_drain's give-up path
-test	kernel/kernel/stall_probe.tkb	race-window stall probes, off unless the race-window overlay turns them on
-test	kernel/kernel/process_test_evidence.tkb	counters read only by the process evidence predicates (#303)
-test	kernel/kernel/syscall_test_evidence.tkb	counters read only by the syscall evidence predicates (#294)
+production	kernel/kernel/stall_probe.tkb	race-window stall diagnostics the scheduler, idle loop and workload evidence record and GDB reads (scripts/stall_probe.gdb); compiled out (KERNEL_STALL_PROBES 0) unless the race-window overlay turns them on: a tracepoint, not a fixture (#1629)
+production	kernel/kernel/process_test_evidence.tkb	counters process.tkb owns and bumps on its real paths; the evidence predicates and the test root only read them (#303, #1629)
+production	kernel/kernel/syscall_test_evidence.tkb	counters syscall.tkb owns and bumps on its real paths; the evidence predicates and the test root only read them (#294, #1629)
 test	kernel/kernel/syscall_test_lifecycle.tkb	test-driver-orchestrated syscall fields (#307)
-test	kernel/kernel/test_driver_phase.tkb	the test-driver phase token boot fixtures borrow (#1462)
+production	kernel/kernel/test_driver_phase.tkb	the boot thread phase before the handoff, which the production boot mints too (kernel/init/production.tkb); boot fixtures borrow it (#1462, #1629)
 production	kernel/kernel/workload_evidence.tkb	mixed: workload evidence counters that 14 production files (drivers, IRQ, timer, scheduler) update on their real paths; production until the counter-hook inversion follow-up
 test	kernel/lib/signal_probe_gate.tkb	pure transitions of the boot signal probe
 test	kernel/arch/arm64/kernel/fpsimd_probe_extern.tkb	extern of the FP/SIMD-across-interrupt fixture (#223)
 production	kernel/arch/arm64/kernel/exception_evidence.tkb	DDB and the crash reporter (docs/UNSAFE_INVENTORY.md): runs on every production fault
-hook	kernel/arch/arm64/kernel/exception_frame.tkb	kernel/arch/arm64/kernel/fpsimd_probe_extern.tkb	the IRQ path reports to the FP/SIMD fixture
-hook	kernel/arch/arm64/kernel/secondary.tkb	kernel/kernel/stall_probe.tkb	stall probe points, off unless KERNEL_STALL_PROBES
-hook	kernel/kernel/process.tkb	kernel/kernel/stall_probe.tkb	stall probe points, off unless KERNEL_STALL_PROBES
-hook	kernel/kernel/process.tkb	kernel/kernel/process_test_evidence.tkb	process paths bump evidence counters
-hook	kernel/kernel/process.tkb	kernel/kernel/test_driver_phase.tkb	boot fixtures borrow the test-driver phase token
-hook	kernel/drivers/block/memory.tkb	kernel/kernel/test_driver_phase.tkb	the memory block device's fixture path takes the phase token
-hook	kernel/kernel/syscall.tkb	kernel/kernel/syscall_test_evidence.tkb	syscall paths bump evidence counters
-hook	kernel/kernel/syscall.tkb	kernel/kernel/syscall_test_lifecycle.tkb	test-driver-orchestrated syscall fields
-hook	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel/kernel/console_contention_evidence.tkb	the crash reporter prints the console contention probe state
 hook	kernel/arch/arm64/kernel/secondary.tkb	kernel/init/contention_probes.tkb	the idle loop calls the root-supplied kernel_idle_test_probes (#1630); a production root defines its own
-hook	kernel/kernel/syscall.tkb	kernel/kernel/log_storm_evidence.tkb	the log syscall path feeds the log-storm probe
-hook	kernel/kernel/workload_evidence.tkb	kernel/kernel/console_contention_evidence.tkb	the mixed workload evidence (a production row) reads probe state
-hook	kernel/kernel/workload_evidence.tkb	kernel/kernel/stall_probe.tkb	the mixed workload evidence (a production row) reads probe state
 hook	kernel/kernel/process.tkb	kernel/init/test_driver.tkb	the boot fixture latches the reap of init's first child (kernel_init_boot_fixture_reaped)
 hook	kernel/kernel/syscall.tkb	kernel/init/test_driver.tkb	the boot fixture reports at PID 1's next syscall (kernel_init_boot_fixture_reaped, _poll)
-hook	kernel/init/exec.tkb	kernel/kernel/syscall_test_lifecycle.tkb	exec paths checkpoint the persistent-shell fixture and count busybox-extras execs, as syscall.tkb does (a counter hook)
-hook	kernel/init/production.tkb	kernel/kernel/test_driver_phase.tkb	the production boot mints and ends the phase token ext2_mount_driver and kernel_process_boot_handoff take (a counter hook)
+hook	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel/kernel/console_contention_evidence.tkb	DDB calls the root-supplied kernel_ddb_console_probe_report and _note_entry (#1629); a production root defines its own
+hook	kernel/kernel/workload_evidence.tkb	kernel/kernel/console_contention_evidence.tkb	the peer console workload calls the root-supplied kernel_workload_console_ddb_hold (#1629); a production root defines its own
+hook	kernel/kernel/syscall.tkb	kernel/kernel/log_storm_evidence.tkb	the protocol-trace syscall calls the root-supplied kernel_syscall_log_storm_trace_probe (#1629); a production root defines its own
+hook	kernel/kernel/syscall.tkb	kernel/kernel/syscall_test_lifecycle.tkb	syscall paths call the root-supplied persistent-shell lifecycle and listener label (#1629); a production root defines its own
+hook	kernel/init/exec.tkb	kernel/kernel/syscall_test_lifecycle.tkb	exec paths call the root-supplied persistent-shell lifecycle (#1629); a production root defines its own

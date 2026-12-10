@@ -8,11 +8,12 @@
 // report. What is left mounts the root filesystem, starts PID 1 from it, and
 // hands core 0 to the idle loop.
 //
+// The boot mints the test-driver phase (kernel/kernel/test_driver_phase.tkb):
+// ext2_mount_driver and kernel_process_boot_handoff take it. It is the boot
+// thread's phase before the handoff, which this boot has too, so the file is
+// a production row of scripts/trust_class.tsv (GitHub issue #1629).
+//
 // Current limitations (2026-12-10):
-// - The boot still mints the test-driver phase (kernel/kernel/
-//   test_driver_phase.tkb): ext2_mount_driver and kernel_process_boot_handoff
-//   take it. That is one of the counter hooks GitHub issue #1629 inverts;
-//   until then it is a hook row of scripts/trust_class.tsv.
 // - No lane boots this image on every land (D43): the land builds it and
 //   scripts/buildcheck_production_image.py checks what it links.
 use "kernel/init/exec.tkb";
@@ -29,6 +30,58 @@ fn kernel_init_boot_fixture_reaped(reaper_pid: usize, status: ProcessEnd) {
 }
 
 fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {
+}
+
+// GitHub issue #1629: the counter hooks' root-supplied halves. A test root's
+// definitions are in the kernel-test file each names; here each is what the
+// production path does with no fixture or probe to report to.
+// kernel/arch/arm64/kernel/fpsimd_probe_extern.tkb: el1_current_irq_entry's
+// `before` step.
+fn kernel_irq_entry_test_hook() {
+}
+
+// kernel/kernel/console_contention_evidence.tkb: DDB's console lock probe
+// line and entry note, and the workload's console hold.
+fn kernel_ddb_console_probe_report() {
+}
+
+fn kernel_ddb_console_probe_note_entry() {
+}
+
+fn kernel_workload_console_ddb_hold() {
+}
+
+// kernel/kernel/log_storm_evidence.tkb: /bin/protocol-trace's window.
+fn kernel_syscall_log_storm_trace_probe() -> bool {
+    return false;
+}
+
+// kernel/kernel/syscall_test_lifecycle.tkb: no persistent-shell fixture runs,
+// so no checkpoint fires, and every listener is a persistent server's.
+fn syscall_test_lifecycle_persistent_shell_clear() {
+}
+
+fn kernel_syscall_persistent_shell_active() -> bool {
+    return false;
+}
+
+fn syscall_test_lifecycle_listener_ready_label() -> ListenerReadyLabel {
+    return ListenerReadyLabel::Persistent;
+}
+
+fn syscall_test_lifecycle_extras_exec() {
+}
+
+fn kernel_syscall_persistent_shell_checkpoint_fork(pid: usize) {
+}
+
+fn kernel_syscall_persistent_shell_checkpoint_selected() {
+}
+
+fn kernel_syscall_persistent_shell_checkpoint_exec_prepare(pid: usize) {
+}
+
+fn kernel_syscall_persistent_shell_checkpoint_exec_commit(pid: usize) {
 }
 
 // Mount the platform's root device, configure the syscall path from it and

@@ -1,7 +1,7 @@
 // The RPi5 production root (GitHub issue #1630, D43): the boot without the
 // self-test driver, the boot probes or the ext2 fixture. It links no
-// kernel-test file except those the remaining counter hooks reach
-// (scripts/trust_class.tsv; scripts/buildcheck_production_image.py).
+// kernel-test file (scripts/trust_class.tsv;
+// scripts/buildcheck_production_image.py, GitHub issue #1629).
 use "kernel/platform/rpi5/boot.tkb";
 use "kernel/init/production.tkb";
 

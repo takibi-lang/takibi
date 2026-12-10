@@ -3533,8 +3533,8 @@ kernelcheck-invariant-qemu: kernelbuild-invariant-qemu
 # each platform's production.tkb root -- the boot without the self-test
 # driver, the boot probes and the ext2 fixture. Every land builds them and
 # scripts/buildcheck_production_image.py checks that the depfile names no
-# kernel-test file (scripts/trust_class.tsv) beyond the counter hooks it
-# lists. No lane boots them per land; booting one is on demand (D43: the
+# kernel-test file (scripts/trust_class.tsv; #1629 inverted the last
+# counter hooks). No lane boots them per land; booting one is on demand (D43: the
 # weekly full set). --internal-allow-unused: production files keep about
 # 470 functions only the test root calls (measured on QEMU, 2026-12-10), which
 # the linker drops; the test images run the unused check.

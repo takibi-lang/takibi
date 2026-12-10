@@ -56,7 +56,6 @@ use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/lib/occupancy.tkb";
-use "kernel/kernel/console_contention_evidence.tkb";
 use "kernel/kernel/profile_samples.tkb";
 use "kernel/kernel/profile_session.tkb";
 use "kernel/arch/@/kernel/pmu_extern.tkb";
@@ -1684,7 +1683,10 @@ fn workload_peer_console_progress(first: usize, total: usize) -> usize {
     process_run_unlock(guard);
     // Console is innermost. No run guard may survive this hold: the BREAK
     // and its world-stop must be able to inspect and wake the workload.
-    console_ddb_peer_hold();
+    // Root-supplied (GitHub issue #1629): a test root's holds the console
+    // lock for the DDB lane (kernel/kernel/console_contention_evidence.tkb);
+    // a production root's does nothing.
+    kernel_workload_console_ddb_hold();
     return 2;
 }
 

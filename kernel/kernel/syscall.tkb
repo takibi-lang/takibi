@@ -17,8 +17,6 @@ use "kernel/net/tcp.tkb";
 use "kernel/kernel/fd_table.tkb";
 use "kernel/kernel/wait_status.tkb";
 use "kernel/kernel/syscall_test_evidence.tkb";
-use "kernel/kernel/syscall_test_lifecycle.tkb";
-use "kernel/kernel/log_storm_evidence.tkb";
 use "kernel/kernel/syscall_unimplemented.tkb";
 use "kernel/kernel/workload_evidence.tkb";
 use "kernel/lib/execution_model.tkb";
@@ -6653,6 +6651,12 @@ private fn syscall_bind_claimed_with(slot: borrow SyscallSlot[0],
     return SyscallAction::Resume(0);
 }
 
+// Which boot-log line listen() prints: the connected fixture's, or a
+// persistent server's. The root-supplied syscall_test_lifecycle_listener_
+// ready_label chooses it (GitHub issue #1629; a production root's always
+// answers Persistent).
+enum ListenerReadyLabel: u8 { ConnectedFixture; Persistent; }
+
 // GitHub issue #598: listen's arm, run while its caller holds the
 // listener's claim (or found no listener, which the body answers).
 private fn syscall_listen_claimed(number: usize, x0: usize, x1: usize,
@@ -10360,7 +10364,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
         // /bin/protocol-trace's log-ring window (GitHub issue #656).
         if (x0 == 22) {
-            if (log_storm_trace_probe()) {
+            // Root-supplied (GitHub issue #1629): a test root's runs the
+            // log-storm probe (kernel/kernel/log_storm_evidence.tkb); a
+            // production root's answers false.
+            if (kernel_syscall_log_storm_trace_probe()) {
                 return syscall_finish_current(frame, SyscallAction::Resume(1), current_authority);
             }
             return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);

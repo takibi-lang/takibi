@@ -1,4 +1,3 @@
-use "kernel/arch/arm64/kernel/fpsimd_probe_extern.tkb";
 
 // GitHub issue #237 (QEMU port): this file no longer `use`s a specific
 // platform's intc.tkb directly. dispatch: below names platform_irq_
@@ -51,9 +50,11 @@ struct packed ExceptionFrame {
 
 // Current-EL-SPx IRQ entry (GitHub issue #187 originally; #223 widened the
 // frame to include FP/SIMD; #227 item 1 replaces the hand-written version
-// entirely). `before: fpsimd_irq_clobber` runs after the frame save,
-// before dispatch, matching entry.S's own former ordering exactly (see
-// that hook's own comment in fpsimd_probe_extern.tkb).
+// entirely). `before: kernel_irq_entry_test_hook` runs after the frame
+// save, before dispatch, matching entry.S's own former ordering exactly. It
+// is root-supplied (GitHub issue #1629): a test root's reaches the FP/SIMD
+// fixture's fpsimd_irq_clobber (fpsimd_probe_extern.tkb), a production
+// root's does nothing.
 // GitHub issue #378: `dispatch_stack` runs the handler on a stack of its
 // own. The FRAME still lands on whichever kernel stack was interrupted --
 // it IS the interrupted context, and dispatch may hand back a different
@@ -73,7 +74,7 @@ struct packed ExceptionFrame {
 // nothing, which is why the second key exists.
 exception_entry el1_current_irq_entry {
     frame: ExceptionFrame;
-    before: fpsimd_irq_clobber;
+    before: kernel_irq_entry_test_hook;
     dispatch: platform_irq_dispatch;
     // GitHub issue #638 stage 8: its body runs only when the tick switched.
     after_switch: kernel_irq_el1_return_complete;
