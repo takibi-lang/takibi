@@ -155,7 +155,7 @@ HEAD you will report. Run both commands from that worktree:
 
 ```sh
 git rev-parse HEAD
-python3 scripts/check_trust_ledger.py
+python3 scripts/check_trust_ledger.py --require-attributed-falls
 python3 scripts/space_checkpoint.py --base origin/main --head HEAD
 ```
 

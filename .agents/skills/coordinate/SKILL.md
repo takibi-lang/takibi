@@ -126,7 +126,7 @@ refuses any branch but `main`).
    approval; present it, then stop and wait for that branch.
 3. **Land gates on the branch.** Match the worker's reported HEAD to the
    clean branch and verify its explicit passing receipts for
-   `python3 scripts/check_trust_ledger.py` and
+   `python3 scripts/check_trust_ledger.py --require-attributed-falls` and
    `python3 scripts/space_checkpoint.py --base origin/main --head HEAD`,
    both run after the last commit. Confirm any issue-closing commit is on
    the branch. Send a missing, stale or failed receipt back to the worker.

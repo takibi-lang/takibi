@@ -45,7 +45,9 @@ categories from the two normal kernel objects.
 Modes:
   check_trust_ledger.py                 check the series and the tree
   check_trust_ledger.py --require-attributed-falls
-                                        also refuse trust falls in the tree
+                                        also refuse trust falls in the tree;
+                                        land's precheck and the worker receipt
+                                        must both use it (checked, #1643)
   check_trust_ledger.py --check-raw-sites DIR
                                         check growth after building both kernels
   check_trust_ledger.py --report [--build-dir DIR]
@@ -164,6 +166,12 @@ PREMISE = re.compile(r"\bstatic_assert\s*\(\s*KERNEL_(?:PREEMPTIBLE|ACTIVE_CORES
 STAMP = re.compile(r"`[0-9a-f]{12}`")
 NAMED_SCRIPT = re.compile(r"\b((?:check|buildcheck|measure|run|lz4)_[a-z0-9_]+\.(?:py|sh))\b")
 TRUST_CHECKS = ROOT / "scripts" / "trust_checks.tsv"
+# The land precheck and the receipt a worker reports must run the same check
+# (#1643: #1629's receipt passed a frame_lines fall that land refused).
+RECEIPT_SOURCES = ("scripts/land.sh",
+                   ".agents/skills/coordinate/references/territory-worker.md",
+                   ".agents/skills/coordinate/SKILL.md")
+RECEIPT_COMMAND = re.compile(r"python3 scripts/check_trust_ledger\.py((?: --[a-z-]+)*)")
 JUDGE_DEFECTS = ROOT / "scripts" / "trust_judge_defects.tsv"
 
 
@@ -461,6 +469,24 @@ def tree_problems(last, tree, *, require_attributed_falls=False):
     return problems
 
 
+def strict_flag(argv):
+    return argv == ["--require-attributed-falls"]
+
+
+def receipt_problems(sources):
+    """Each source must name the tree check only in its strict form."""
+    problems = []
+    for name, text in sources.items():
+        gates = [args for args in (m.group(1).split() for m in RECEIPT_COMMAND.finditer(text))
+                 if not args or strict_flag(args)]
+        if not gates:
+            problems.append(f"{name} names no check_trust_ledger.py receipt")
+        if not all(strict_flag(args) for args in gates):
+            problems.append(f"{name} runs check_trust_ledger.py without "
+                            "--require-attributed-falls, which land requires")
+    return problems
+
+
 def premise_total(counts):
     return sum(count for name, count in counts.items()
                if category_kind(name) == TRUST and name not in NOT_IN_TOTAL
@@ -584,7 +610,16 @@ def controls():
             "append the built measurement and its reason",
             "raw_sites_qemu grew from 9 to 10; append the built measurement and its reason"]:
         sys.exit("ERROR trust-ledger: control: raw growth missed across a source-only row")
-    return len(cases) + 14
+    planted = dict(base["counts"], raw_mint_files=15)
+    receipt = "python3 scripts/check_trust_ledger.py --require-attributed-falls\n"
+    if not tree_problems(base, planted, require_attributed_falls=strict_flag(
+            RECEIPT_COMMAND.search(receipt).group(1).split())):
+        sys.exit("ERROR trust-ledger: control: the receipt passed a planted fall")
+    if receipt_problems({"land.sh": receipt}):
+        sys.exit("ERROR trust-ledger: control: the strict receipt was refused")
+    if not receipt_problems({"worker.md": "python3 scripts/check_trust_ledger.py\n"}):
+        sys.exit("ERROR trust-ledger: control: a permissive receipt was accepted")
+    return len(cases) + 17
 
 
 def append(args):
@@ -641,7 +676,7 @@ def main(argv):
                     "both normal kernels fit the recorded raw-site budgets",
                     categories=len(counts))
         return
-    require_attributed_falls = argv == ["--require-attributed-falls"]
+    require_attributed_falls = strict_flag(argv)
     if argv and not require_attributed_falls:
         sys.exit(f"usage: {sys.argv[0]} [--require-attributed-falls] "
                  "[--check-raw-sites DIR] [--report [--build-dir DIR]] "
@@ -653,6 +688,8 @@ def main(argv):
     if not problems:
         problems = tree_problems(series[-1], tree,
                                  require_attributed_falls=require_attributed_falls)
+    problems += receipt_problems({name: (ROOT / name).read_text()
+                                  for name in RECEIPT_SOURCES})
     problems += named_check_problems(
         (ROOT / "TRUSTED_BASE.md").read_text(), tsv_rows(TRUST_CHECKS))
     if problems:
