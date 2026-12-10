@@ -22,8 +22,7 @@ PRODUCTION = "kernel/kernel/syscall.tkb"
 PRODUCTION_ROWS = ["kernel/kernel/process_test_evidence.tkb",
                    "kernel/kernel/syscall_test_evidence.tkb",
                    "kernel/kernel/test_driver_phase.tkb",
-                   "kernel/kernel/stall_probe.tkb",
-                   "kernel/kernel/workload_evidence.tkb"]
+                   "kernel/kernel/stall_probe.tkb"]
 
 
 def depfile_problems(sources: list[str], absolute: bool = False) -> list[str]:
