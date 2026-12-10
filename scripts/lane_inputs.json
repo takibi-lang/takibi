@@ -53,7 +53,8 @@
   "scripts/lane_inputs.py",
   "scripts/lane_inputs.json",
   "scripts/signal_env.py",
-  "scripts/pass_line.py"
+  "scripts/pass_line.py",
+  "scripts/host_load.py"
  ],
  "shared_tools": [
   "base-system",
