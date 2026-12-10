@@ -235,7 +235,7 @@ resource_lease_vcpu_queue_wait() {
 # exits (#1635: its prechecks too) and exports TAKIBI_LAND_ALLCHECK to them; every other QEMU runner waits for the
 # lock (shared, released at once) before it asks for vCPUs, and says so. A
 # lane already running when the land starts runs on. Heavy non-QEMU
-# worker targets (slowcheck, allbuild, modelcheck's TLC/Apalache JVMs) use
+# worker targets (slowcheck, allbuild, modelcheck's JVMs, fpga-*, Verilator) use
 # the same admission wait before starting their work. The lock is a flock,
 # so a land that fails or is killed leaves nothing that blocks a worker.
 resource_lease_land_lock() {

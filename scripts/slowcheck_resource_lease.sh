@@ -412,8 +412,13 @@ first_make=$(grep -n '^ *make \|^ *if ! make ' "$repo_root/scripts/land.sh" | he
 land_hold=$(grep -n '^ *if ! resource_lease_land_hold' "$repo_root/scripts/land.sh" | head -n 1 | cut -d: -f1)
 [ -n "$land_hold" ] && [ -n "$first_make" ] && [ "$land_hold" -lt "$first_make" ] \
     && claim || fail "land.sh runs make (line ${first_make:-none}) before it holds land.lock (line ${land_hold:-none})"
-grep -qF '$(WORKER_LAND_WAIT)' <<<"$(awk '/^modelcheck: build/ { getline; print; exit }' "$repo_root/Makefile")" \
-    && claim || fail "modelcheck's recipe does not begin with the land wait"
+# The FPGA synthesis, board and Verilator targets (#1631) take the same wait.
+for heavy in 'modelcheck: build' fpga-i9-prog: fpga-i9-kernel-prog: \
+        fpga-i9-kernel-smoke: fpga-i9-mcu-smoke: fpga-hw-ci: hardware-linux-sim:; do
+    grep -qF '$(WORKER_LAND_WAIT)' <<<"$(awk -v t="$heavy" 'index($0, t) == 1 { getline; print; exit }' "$repo_root/Makefile")" \
+        || fail "the ${heavy%%:*} recipe does not begin with the land wait"
+done
+claim
 vcpu worker 10 "resource_lease_vcpu_acquire 1 lane-w && : > '$tmp_dir/worker.ran'" 2>/dev/null &
 worker_pid=$!
 sleep 0.5

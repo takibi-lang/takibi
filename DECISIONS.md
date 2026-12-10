@@ -658,7 +658,8 @@ condition below applies, and reports the land afterwards.
 - 2026-10-26 QEMU lanes from a worktree do not run while a land's allcheck
   runs: host CPU contention inflates busy lane-seconds and trips silence
   watchdogs. Until #1145 makes the lanes wait on the land's lease, the
-  coordinator holds workers' QEMU runs during a land. [active] #1145
+  coordinator holds workers' QEMU runs during a land. [superseded by #1635:
+  land.sh holds land.lock for the whole land; no message is needed] #1145
 - 2026-10-25 Assembly is a leaf (#1133): called from Takibi it returns to its
   caller and never relays between Takibi functions; asm-started paths save
   state and enter one Takibi function. #1080 option (A) is the first

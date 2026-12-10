@@ -3561,6 +3561,7 @@ kernelcheck-gem-tx-irq-rpi5: kernelbuild-gem-tx-rpi5
 ## on first use and takes minutes.
 .PHONY: hardware-linux-sim
 hardware-linux-sim:
+	@$(WORKER_LAND_WAIT)
 	scripts/hardware_linux_sim.sh
 
 ## The Colorlight i9 board and takibi-hardware's own checks (#1631,
@@ -3571,16 +3572,21 @@ hardware-linux-sim:
 ## (CHECKS="a b" selects some).
 .PHONY: fpga-i9-prog fpga-i9-kernel-prog fpga-i9-kernel-smoke fpga-i9-mcu-smoke fpga-i9-term fpga-hw-ci
 fpga-i9-prog:
+	@$(WORKER_LAND_WAIT)
 	scripts/fpga_i9.sh prog
 fpga-i9-kernel-prog:
+	@$(WORKER_LAND_WAIT)
 	scripts/fpga_i9.sh kernel-prog
 fpga-i9-kernel-smoke:
+	@$(WORKER_LAND_WAIT)
 	scripts/fpga_i9.sh kernel-smoke
 fpga-i9-mcu-smoke:
+	@$(WORKER_LAND_WAIT)
 	scripts/fpga_i9.sh mcu-smoke
 fpga-i9-term:
 	scripts/fpga_i9.sh term
 fpga-hw-ci:
+	@$(WORKER_LAND_WAIT)
 	scripts/fpga_i9.sh hw-ci $(CHECKS)
 
 # GitHub issue #1549: hardware.lock against the shared takibi-hardware cache,

@@ -2,8 +2,8 @@
   "date": "2026-12-10",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "299e59a3e07652eda70298a7de8d0e7953e979dc5dcd3a606734aa8968fd0616",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto be2855dc: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/reuse). #1635: Makefile modelcheck recipe gains the worker land wait; scripts/land.sh takes land.lock earlier; lease docs. No kernel source, layout or code generation change. The #638 R2 measurement (standard linked QEMU and RPi5 production kernels, scripts/space_delta.py) is reused.",
+  "source_sha256": "ef620ffc98c19b2ccab14617f6f2735457f746f44573de136f3d5a29928f3868",
+  "workload": "#1635 on top of #1631: Makefile modelcheck, fpga-* and hardware-linux-sim recipes gain the worker land wait; scripts/land.sh takes land.lock earlier; lease docs. No kernel source, layout or code generation change. The #638 R2 measurement (standard linked QEMU and RPi5 production kernels, scripts/space_delta.py) is reused.",
   "evidence": [
     "docs/TASKMUTEX_ADAPTIVE_SPACE.md",
     "docs/SPACE_REVIEW.md"

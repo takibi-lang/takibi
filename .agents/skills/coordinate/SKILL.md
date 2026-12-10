@@ -156,7 +156,7 @@ refuses any branch but `main`).
 5. Follow the `land` skill (`scripts/land.sh`). Never land two branches
    concurrently; never edit the tree while a land runs. Do not message
    workers to hold heavy runs first: land.sh holds land.lock for its whole
-   run, and new worker QEMU, modelcheck, slowcheck and allbuild runs wait on
+   run, and new worker QEMU, modelcheck, FPGA, slowcheck and allbuild runs wait on
    it with a one-line message while runs already started finish (#1635,
    maintainer decision D42 (2), 2026-12-10).
    Track the exact land with the [runtime wait procedure](references/runtime.md#wait-for-a-background-command).

@@ -30,7 +30,7 @@ anything: when you need them, stop and report (see "Report").
   takes vCPUs from the host-wide budget and each worktree has its own port
   block. Hardware lanes (`*rpi5*`, `kernelcheck`, `allcheck`) wait on shared
   leases; run them only at a natural boundary, as AGENTS.md says. While a
-  land runs, a new QEMU guest, `modelcheck`, `slowcheck` or `allbuild` from
+  land runs, a new QEMU guest, `modelcheck`, `fpga-*`, `slowcheck` or `allbuild` from
   your worktree waits on land.lock and says so; that wait is normal (#1635).
 - Never change the lane budget (`scripts/check_lane_budget.py`'s limits, or
   the figures `docs/LANE_INVENTORY.md` and `docs/BUILD_CHECKS.md` quote from
