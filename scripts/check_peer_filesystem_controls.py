@@ -50,7 +50,7 @@ def problems(tree: dict[str, str]) -> list[str]:
         result.append("device acquisition does not record a failed first try")
     for shape in (
         "if (task_mutex_trylock(&block_device_lock) == false) { return BlockDeviceTry::Busy; }",
-        "task_mutex_acquire_frameless(&block_device_lock);",
+        "task_mutex_acquire(&block_device_lock);",
         "task_mutex_release(&block_device_lock);",
     ):
         if shape not in device_lock:

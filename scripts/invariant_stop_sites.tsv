@@ -143,3 +143,4 @@ kernel/mm/address_space.tkb	address_space_leaf_table_set_head	ladder	1	-	#1513	T
 kernel/mm/address_space.tkb	address_space_leaf_table_slot_for_publication	ladder	1	-	#1513	The preflight must supply a live Held slot for every missing L3 of the admitted exec
 kernel/mm/address_space.tkb	address_space_pte_write	ladder	1	handler	#1513	A fresh or reserved metadata slot must be empty before any L2 descriptor changes
 kernel/mm/address_space.tkb	address_space_release_user_mappings	ladder	2	-	#1513	The sparse owners and actual L2 table descriptors must match before retiring the root
+kernel/kernel/process.tkb	kernel_process_ext2_save_address	ladder	1	handler	#1586	stage 0 evidence that a parked frame is the canonical EL0 slot the frame-free sleep derives (StackOwnership.tla states the stack layout); retired with the frame parameter when the dispatch-level parked routes go

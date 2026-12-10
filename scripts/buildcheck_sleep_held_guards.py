@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import call_graph_table  # noqa: E402
+from pass_line import report_pass  # noqa: E402
 
 SLEEP = "kernel_process_sleep_in_place"
 
@@ -113,8 +114,10 @@ def main():
         print("ERROR sleep-held-guards: ALLOWED lists guard types no kernel "
               f"holds across a sleep any more: {sorted(stale)}; remove them")
         sys.exit(1)
-    print(f"PASS sleep-held-guards: {len(seen)} guard type(s) held across an "
-          f"in-place sleep, each reviewed; a planted one is refused")
+    report_pass("sleep-held-guards",
+                f"{len(seen)} guard type(s) held across an in-place sleep, "
+                "each reviewed; a planted one is refused",
+                guard_types=len(seen), tables=len(sys.argv) - 1)
 
 
 if __name__ == "__main__":
