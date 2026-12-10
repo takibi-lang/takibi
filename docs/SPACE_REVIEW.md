@@ -1518,17 +1518,16 @@ measured configuration here. Accepted.
 ## Width-neutral exec inode, trace delta and control bounds (#1559, D13)
 
 Measured with `scripts/space_delta.py` under LLVM 20 against origin/main
-c57cf5142. Text grows by 40 B on QEMU and 72 B on RPi5. Initialized data
-does not change. BSS grows by 8192 B on both targets, and all of it is in
-`log_ring_trace_cpus` (32800 -> 40992 B). Each trace event gains an
-8-byte delta word, so the tag no longer needs bits 32 and up. Usable RAM
-starts one page (0x8000) later on both targets: QEMU moves from 0x40230000
-to 0x40238000 and RPi5 from 0x7e8000 to 0x7f0000.
-
-`ProcessRecord` gains a 4-byte `exec_inode` field. It is 2728 B in the
-QEMU debug DWARF, so a 16 KiB process pool chunk still holds six records
-with 16 B to spare. Its size before the change was not taken from DWARF.
-
-No read-only symbol changes size, and the memory map check passes.
+60073e462, which already includes #1585's owner word (same figures as on 4f4f7152b
+and b5b2dfffc). Text grows by 16 B
+on QEMU and 32 B on RPi5. Initialized data does not change. BSS grows by
+8192 B on both targets, and all of it is in `log_ring_trace_cpus` (40992
+-> 49184 B). Each trace event gains an 8-byte delta word, so the tag no
+longer needs bits 32 and up. usable_ram_start does not change on either
+target. `ProcessRecord` stays at 2728 B in the QEMU debug DWARF, the same
+as the base, because `exec_inode` (u32) sits in alignment padding before
+`affinity_mask`. A 16 KiB pool chunk still holds six records. An earlier
+placement after `command_line_length` made the record 2752 B, which left
+room for only five records per chunk. No read-only symbol changes size.
 Runtime and stack watermarks were not measured. The maintainer accepted
 the trace word as the cost of D13 (2).
