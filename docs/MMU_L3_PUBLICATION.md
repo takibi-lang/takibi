@@ -59,7 +59,7 @@ Baseline `aae4cc731`, normal linked kernels with lazy user L3 allocation:
 | Usable RAM start | 0x40210000 | 0x40210000 | 0x7e0000 | 0x7e0000 |
 
 The only named linked text symbols whose sizes change are
-`address_space_pte_write` (344 to 408 bytes) and `mmu_user_l3_install`
+`address_space_pte_write` (344 to 408 bytes) and `mmu_user_leaf_install`
 (72 to 28 bytes) on both targets. The sum of those symbol changes is 20 bytes. The reported image deltas
 come from the full linked images.
 Raw trust rows are unchanged versus that built baseline. The proof adds

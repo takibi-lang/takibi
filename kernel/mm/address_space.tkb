@@ -7,12 +7,15 @@ use "kernel/arch/@/mm/mmu.tkb";
 use "kernel/arch/@/mm/asid.tkb";
 use "kernel/arch/@/mm/user_pte.tkb";
 
-// USER_TEXT_VA occupies one L1 slot. Its fixed per-root L2 page has 512
-// branches, each lazily backed by one 512-entry L3 page, so this first
-// multi-level slice covers the complete 1 GiB L1 slot.
-const USER_L2_BRANCH_COUNT: usize = 512;
-const USER_L3_PAGE_COUNT: usize = 512;
-const USER_SPACE_PAGE_COUNT: usize = 262144;
+// The shape of the user window's walk -- how many leaf tables a root's
+// fixed branch table holds and how many PTEs each leaf table holds -- is an
+// architecture format: USER_LEAF_TABLE_COUNT, USER_LEAF_ENTRY_COUNT and
+// USER_SPACE_PAGE_COUNT live in kernel/arch/@/mm/mmu.tkb with the
+// mmu_user_leaf_* walk (GitHub issue #1590). This file names a user page by
+// its window index and splits it only as index / USER_LEAF_ENTRY_COUNT
+// (which leaf table) and index % USER_LEAF_ENTRY_COUNT (which PTE). The
+// "L3" and "l2" in this file's own names mean the leaf table and the fixed
+// branch table, not level numbers.
 
 
 // The user page descriptor encodings (USER_*_FLAGS, USER_PTE_PERMISSION_MASK,
@@ -701,11 +704,11 @@ private fn address_space_diagnostic_translate(
     let index: usize = (virtual - USER_TEXT_VA) / PAGE_SIZE;
     if (index >= USER_SPACE_PAGE_COUNT ||
             page_ddb_kernel_address_readable(stopped, l2, PAGE_SIZE) == false) { return 0; }
-    let branch: usize = index / USER_L3_PAGE_COUNT;
-    if (branch >= USER_L2_BRANCH_COUNT) { return 0; }
-    let l3: usize = mmu_user_l3_physical(l2, branch);
+    let branch: usize = index / USER_LEAF_ENTRY_COUNT;
+    if (branch >= USER_LEAF_TABLE_COUNT) { return 0; }
+    let l3: usize = mmu_user_leaf_physical(l2, branch);
     if (l3 == 0 || page_ddb_kernel_address_readable(stopped, l3, PAGE_SIZE) == false) { return 0; }
-    return mmu_pte_read(l3, index % USER_L3_PAGE_COUNT) & USER_PAGE_PHYS_MASK;
+    return mmu_pte_read(l3, index % USER_LEAF_ENTRY_COUNT) & USER_PAGE_PHYS_MASK;
 }
 
 // Lookup and translation share this borrow of the complete machine stop.
@@ -1164,19 +1167,19 @@ must_use variant AddressSpacePteWriteResult {
 }
 
 private fn address_space_l3_physical_for_branch(root: AddressSpaceRoot,
-        branch: {0..<USER_L2_BRANCH_COUNT as usize}) -> usize {
+        branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize {
     let slot: usize = root.slot;
     if (address_space_root_key_valid(slot) == false) { return 0; }
     let mut backing: AddressSpaceBacking = address_space_backing_read(root);
     if (backing.live == false) { return 0; }
-    return mmu_user_l3_physical(backing.l2_physical, branch);
+    return mmu_user_leaf_physical(backing.l2_physical, branch);
 }
 
 private fn address_space_l3_physical_for_index(root: AddressSpaceRoot, index: usize) -> usize {
     let slot: usize = root.slot;
     if (index >= USER_SPACE_PAGE_COUNT) { return 0; }
-    let branch: usize = index / USER_L3_PAGE_COUNT;
-    if (branch >= USER_L2_BRANCH_COUNT) { return 0; }
+    let branch: usize = index / USER_LEAF_ENTRY_COUNT;
+    if (branch >= USER_LEAF_TABLE_COUNT) { return 0; }
     return address_space_l3_physical_for_branch(root, branch);
 }
 
@@ -1349,7 +1352,7 @@ fn address_space_l3_exec_reserve(
         branch_bound: usize) -> AddressSpaceL3ExecReserve[process] !{unsafe} {
     let mut reservation: AddressSpaceL3ExecSlots[process] = { 0, 0, true };
     let mut limit: usize = branch_bound;
-    if (limit > USER_L2_BRANCH_COUNT) { limit = USER_L2_BRANCH_COUNT; }
+    if (limit > USER_LEAF_TABLE_COUNT) { limit = USER_LEAF_TABLE_COUNT; }
     for branch: usize in 0..<limit {
         match address_space_l3_exec_hold_slot(reservation) {
             AddressSpaceL3HoldSlot::Held => {}
@@ -1526,11 +1529,11 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
     if (address_space_backing_read(root).live == false) {
         return AddressSpacePteWriteResult::Invalid;
     }
-    let branch: usize = index / USER_L3_PAGE_COUNT;
-    if (branch >= USER_L2_BRANCH_COUNT) { return AddressSpacePteWriteResult::Invalid; }
+    let branch: usize = index / USER_LEAF_ENTRY_COUNT;
+    if (branch >= USER_LEAF_TABLE_COUNT) { return AddressSpacePteWriteResult::Invalid; }
     let l2_physical: usize = address_space_backing_read(root).l2_physical;
     let mut l3_physical: usize =
-        mmu_user_l3_physical(l2_physical, branch);
+        mmu_user_leaf_physical(l2_physical, branch);
     if (l3_physical == 0) {
         // Clearing a never-populated branch is already complete and must
         // not spend a physical page merely to hold an all-zero table.
@@ -1569,7 +1572,7 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
                 record.root_generation = root.backing.generation;
                 record.root_address = root.backing.address;
                 record.branch = branch;
-                l3_physical = mmu_user_l3_install(l2_physical, branch, l3);
+                l3_physical = mmu_user_leaf_install(l2_physical, branch, l3);
                 let Place::Empty = place_put(guard, region_slot_record(owner_slot).owner, l3);
                 let mut linked: ProcessPoolHandleWords =
                     address_space_l3_link(guard, owner_slot, head, branch);
@@ -1589,7 +1592,7 @@ fn address_space_pte_clear(root: AddressSpaceRoot, index: usize) !{changes_witne
     let slot: usize = root.slot;
     let l3_physical: usize = address_space_l3_physical_for_index(root, index);
     if (l3_physical != 0) {
-        let entry: usize = index % USER_L3_PAGE_COUNT;
+        let entry: usize = index % USER_LEAF_ENTRY_COUNT;
         let pte: usize = mmu_pte_read(l3_physical, entry);
         if (pte != 0) {
             mmu_pte_clear(l3_physical, entry,
@@ -1604,7 +1607,7 @@ fn address_space_pte_read(root: AddressSpaceRoot, index: usize) -> usize {
     let slot: usize = root.slot;
     let l3_physical: usize = address_space_l3_physical_for_index(root, index);
     if (l3_physical != 0) {
-        return mmu_pte_read(l3_physical, index % USER_L3_PAGE_COUNT);
+        return mmu_pte_read(l3_physical, index % USER_LEAF_ENTRY_COUNT);
     }
     return 0;
 }
@@ -1721,7 +1724,7 @@ private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bo
     let slot: usize = root.slot;
     let table: usize = address_space_l3_physical_for_index(root, index);
     if (table == 0) { return false; }
-    let old_pte: usize = mmu_pte_read(table, index % USER_L3_PAGE_COUNT);
+    let old_pte: usize = mmu_pte_read(table, index % USER_LEAF_ENTRY_COUNT);
     if (address_space_pte_is_cow(old_pte) == false) { return false; }
     let old_physical: usize = old_pte & USER_PAGE_PHYS_MASK;
     // A sibling root may already have unmapped or resolved its COW view.
@@ -1778,11 +1781,11 @@ fn address_space_reprotect_leaf(root: AddressSpaceRoot, index: usize,
     }
     let mut backing: AddressSpaceBacking = address_space_backing_read(root);
     if (backing.live == false) { return AddressSpacePteWriteResult::Invalid; }
-    let branch: usize = index / USER_L3_PAGE_COUNT;
-    if (branch >= USER_L2_BRANCH_COUNT) { return AddressSpacePteWriteResult::Invalid; }
-    let l3: usize = mmu_user_l3_physical(backing.l2_physical, branch);
+    let branch: usize = index / USER_LEAF_ENTRY_COUNT;
+    if (branch >= USER_LEAF_TABLE_COUNT) { return AddressSpacePteWriteResult::Invalid; }
+    let l3: usize = mmu_user_leaf_physical(backing.l2_physical, branch);
     if (l3 == 0) { return AddressSpacePteWriteResult::Invalid; }
-    match mmu_pte_reprotect(l3, index % USER_L3_PAGE_COUNT, flags, backing.asid,
+    match mmu_pte_reprotect(l3, index % USER_LEAF_ENTRY_COUNT, flags, backing.asid,
                             USER_TEXT_VA + index * PAGE_SIZE) {
         MmuPteReprotectResult::Absent => { return AddressSpacePteWriteResult::Invalid; }
         MmuPteReprotectResult::Reprotected => { return AddressSpacePteWriteResult::Written; }
@@ -2009,9 +2012,9 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
     for index: usize in 0..<USER_L3_RETIRE_BATCH { retired.words[index] = empty; }
     let mut retire_next: {0..<USER_L3_RETIRE_BATCH as usize} = 0;
     let mut had_tables: bool = false;
-    for branch: usize in 0..<USER_L2_BRANCH_COUNT {
+    for branch: usize in 0..<USER_LEAF_TABLE_COUNT {
         let mut full: bool = false;
-        let l3_physical: usize = mmu_user_l3_physical(l2_physical, branch);
+        let l3_physical: usize = mmu_user_leaf_physical(l2_physical, branch);
         if (l3_physical != 0) {
             let AddressSpaceL3SlotForPublish::Slot(owner_slot) =
                 address_space_l3_take_published(root, branch, l3_physical, head) else {
@@ -2023,19 +2026,19 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
             let owner_record = region_slot_record(owner_slot);
             head.address = owner_record.next_address;
             head.generation = owner_record.next_generation;
-            for entry: usize in 0..<USER_L3_PAGE_COUNT {
+            for entry: usize in 0..<USER_LEAF_ENTRY_COUNT {
                 let pte: usize = mmu_pte_read(l3_physical, entry);
                 if (pte != 0) {
                     mmu_pte_clear(
                         l3_physical, entry,
                         address_space_backing_read(root).asid,
                         USER_TEXT_VA +
-                            (branch * USER_L3_PAGE_COUNT + entry) * PAGE_SIZE);
+                            (branch * USER_LEAF_ENTRY_COUNT + entry) * PAGE_SIZE);
                     page_mapping_release_physical(pte & USER_PAGE_PHYS_MASK);
                 }
             }
             mmu_clear_user_table(l3_physical);
-            mmu_user_l3_remove(l2_physical, branch);
+            mmu_user_leaf_remove(l2_physical, branch);
             retired.words[retire_next] = address_space_l3_mark_detached(owner_slot);
             let next: usize = retire_next + 1;
             if (next < USER_L3_RETIRE_BATCH) {
@@ -2045,7 +2048,7 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
             }
             had_tables = true;
         }
-        if (full || (retire_next != 0 && branch == USER_L2_BRANCH_COUNT - 1)) {
+        if (full || (retire_next != 0 && branch == USER_LEAF_TABLE_COUNT - 1)) {
             // Each unlink completed its store barrier. ASIDE1IS covers
             // walk-cache entries as well as non-global leaf translations.
             // An unactivated root has no cached translations to invalidate.
@@ -2089,10 +2092,10 @@ fn address_space_user_window_is_clear(root: AddressSpaceRoot) -> bool !{unsafe} 
     if (address_space_root_key_valid(slot) == false) { return true; }
     if (address_space_backing_read(root).live == false) { return true; }
     let l2_physical: usize = address_space_backing_read(root).l2_physical;
-    for branch: usize in 0..<USER_L2_BRANCH_COUNT {
-        let l3_physical: usize = mmu_user_l3_physical(l2_physical, branch);
+    for branch: usize in 0..<USER_LEAF_TABLE_COUNT {
+        let l3_physical: usize = mmu_user_leaf_physical(l2_physical, branch);
         if (l3_physical != 0) {
-            for entry: usize in 0..<USER_L3_PAGE_COUNT {
+            for entry: usize in 0..<USER_LEAF_ENTRY_COUNT {
                 if (mmu_pte_read(l3_physical, entry) != 0) { return false; }
             }
         }
@@ -2101,7 +2104,7 @@ fn address_space_user_window_is_clear(root: AddressSpaceRoot) -> bool !{unsafe} 
 }
 
 fn address_space_l3_branch_present(root: AddressSpaceRoot,
-        branch: {0..<USER_L2_BRANCH_COUNT as usize}) -> bool {
+        branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> bool {
     return address_space_l3_physical_for_branch(root, branch) != 0;
 }
 
@@ -2325,7 +2328,7 @@ private fn process_address_space_probe_fill_retirement_batches(
         match page_alloc(PageOwnerTag::PageTable) {
             PageAllocResult::OutOfMemory => { return false; }
             PageAllocResult::Allocated(page) => {
-                if (process_address_space_probe_map(root, branch * USER_L3_PAGE_COUNT, page) == false) {
+                if (process_address_space_probe_map(root, branch * USER_LEAF_ENTRY_COUNT, page) == false) {
                     return false;
                 }
             }

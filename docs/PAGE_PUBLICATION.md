@@ -170,7 +170,7 @@ describes the retention and retirement of existing mappings.
 For a lazy user L3 allocation, the map path obtains a sparse owner
 record before any descriptor write. It clears the entire new table
 through its `PageOwner`, then lends that same owner to
-`mmu_user_l3_install`. The helper requires full initialization and
+`mmu_user_leaf_install`. The helper requires full initialization and
 publishes the L2 descriptor before returning through DSB ISHST.
 The caller puts the owner in the guarded record. The root's list holds
 one live record per populated branch, ordered by branch. The permanent

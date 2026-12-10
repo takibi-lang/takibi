@@ -755,7 +755,7 @@ private fn ddb_translate_user(stopped: borrow MachineStopped[&kernel_world_stop]
     if (page_ddb_kernel_address_readable(stopped, l2, PAGE_SIZE) == false) {
         return DdbUserTranslateResult::Fault;
     }
-    let branch: usize = index / USER_L3_PAGE_COUNT;
+    let branch: usize = index / USER_LEAF_ENTRY_COUNT;
     match ddb_read_kernel_word(l2 + branch * 8) {
         DdbWordReadResult::Fault => { return DdbUserTranslateResult::Fault; }
         DdbWordReadResult::Read(l2_entry) => {
@@ -767,7 +767,7 @@ private fn ddb_translate_user(stopped: borrow MachineStopped[&kernel_world_stop]
                     stopped, l3, PAGE_SIZE) == false) {
                 return DdbUserTranslateResult::Fault;
             }
-            let entry: usize = index % USER_L3_PAGE_COUNT;
+            let entry: usize = index % USER_LEAF_ENTRY_COUNT;
             match ddb_read_kernel_word(l3 + entry * 8) {
                 DdbWordReadResult::Fault => {
                     return DdbUserTranslateResult::Fault;

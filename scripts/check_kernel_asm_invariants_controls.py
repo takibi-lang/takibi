@@ -199,12 +199,12 @@ def check_identity_table_publication_controls():
 
 def check_user_l3_retirement_controls():
     release = "address_space_release_user_mappings"
-    unlink = "mmu_user_l3_remove"
+    unlink = "mmu_user_leaf_remove"
     invalidate = "mmu_tlb_invalidate_asid"
     code = [
-        (0x100, "bl 0x500 <mmu_user_l3_physical>", release),
+        (0x100, "bl 0x500 <mmu_user_leaf_physical>", release),
         (0x104, "nop", release),
-        (0x108, "bl 0x200 <mmu_user_l3_remove>", release),
+        (0x108, "bl 0x200 <mmu_user_leaf_remove>", release),
         (0x10c, "bl 0x400 <address_space_backing_read>", release),
         (0x110, "str x3, [sp, #0x10]", release),
         (0x114, "cbz x3, 0x120 <release+0x20>", release),
@@ -247,13 +247,13 @@ def check_user_l3_retirement_controls():
 
 def check_owned_user_l3_retirement_controls():
     release = "address_space_release_user_mappings"
-    unlink = "mmu_user_l3_remove"
+    unlink = "mmu_user_leaf_remove"
     invalidate = "mmu_tlb_invalidate_asid"
     complete = "address_space_l3_complete_batch"
     flush = "address_space_l3_flush_batch"
     returned = "address_space_l3_return_detached"
     code = [
-        (0x100, "bl 0x500 <mmu_user_l3_physical>", release),
+        (0x100, "bl 0x500 <mmu_user_leaf_physical>", release),
         (0x104, f"bl 0x200 <{unlink}>", release),
         (0x108, "bl 0x900 <address_space_l3_mark_detached>", release),
         (0x10c, "stp x0, x1, [x9, #0x18]", release),

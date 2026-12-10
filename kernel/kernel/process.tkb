@@ -5845,15 +5845,15 @@ private fn kernel_process_frame_belongs_to(
 // #981: the fault path now takes the current record's root, this one.)
 //
 // Measured before it became a fail-stop: 6615 EL0 returns in one QEMU boot,
-// no disagreement. TTBR0_BADDR_MASK is the arch MMU layer's
-// (kernel/arch/@/mm/user_pte.tkb).
+// no disagreement. The root-register format is the arch MMU layer's
+// (mmu_root_table_of, kernel/arch/@/mm/mmu.tkb, GitHub issue #1590).
 
 private fn kernel_process_root_authorities_check(incoming: ProcessHandle,
                                                  frame: borrow FrameRef[process, level]) {
     let mut slot: ProcessSlot = process_slot_of(incoming.pool_index);
     let record_l1: usize = address_space_l1_physical(
         scheduled_process_address_space_root_lookup(slot));
-    let hardware_l1: usize = crash_snapshot_read_user_root() & TTBR0_BADDR_MASK;
+    let hardware_l1: usize = mmu_root_table_of(crash_snapshot_read_user_root());
     if (record_l1 == hardware_l1) { return; }
     kernel_boot_log("oops: root authorities disagree at EL0 return: pid=");
     uart_put_udec(scheduled_process_pid_of_handle(incoming));

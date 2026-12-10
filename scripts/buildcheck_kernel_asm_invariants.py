@@ -1674,8 +1674,8 @@ def check_owned_user_l3_retirement(insns, release):
     complete = linked_function_body(insns, complete_name)
     flush = linked_function_body(insns, flush_name)
     owner_return = linked_function_body(insns, return_name)
-    lookup = set(linked_calls(release, "mmu_user_l3_physical"))
-    unlink = set(linked_calls(release, "mmu_user_l3_remove"))
+    lookup = set(linked_calls(release, "mmu_user_leaf_physical"))
+    unlink = set(linked_calls(release, "mmu_user_leaf_remove"))
     detached = set(linked_calls(release, "address_space_l3_mark_detached"))
     completed = set(linked_calls(release, complete_name))
     if not (lookup and unlink and detached and completed):
@@ -1730,7 +1730,7 @@ def check_owned_user_l3_retirement(insns, release):
 def check_user_l3_retirement(insns):
     """Check the linked ASID gate before bulk L3 table returns."""
     invalidate = "mmu_tlb_invalidate_asid"
-    unlink = linked_function_body(insns, "mmu_user_l3_remove")
+    unlink = linked_function_body(insns, "mmu_user_leaf_remove")
     writer = set(linked_calls(unlink, "mmu_table_entry_write"))
     flush = linked_function_body(insns, invalidate)
     for name, code, effects in (
@@ -1751,11 +1751,11 @@ def check_user_l3_retirement(insns):
     body = linked_function_body(insns, "address_space_release_user_mappings")
     if linked_function_body(insns, "address_space_l3_complete_batch"):
         return check_owned_user_l3_retirement(insns, body)
-    lookups = set(linked_calls(body, "mmu_user_l3_physical"))
+    lookups = set(linked_calls(body, "mmu_user_leaf_physical"))
     backing = set(linked_calls(body, "address_space_backing_read"))
     returns = set(linked_calls(body, "page_transferred_release_physical"))
     flushes = set(linked_calls(body, invalidate))
-    unlinks = set(linked_calls(body, "mmu_user_l3_remove"))
+    unlinks = set(linked_calls(body, "mmu_user_leaf_remove"))
     if not (lookups and unlinks and returns and flushes):
         return ["user L3 retirement: missing lookup, unlink, invalidate or table return"]
 

@@ -338,7 +338,7 @@ separate configurable `const` limit.
 | `BOOTSTRAP_PAGE_COUNT` | 2048 | `kernel/mm/page.tkb` | CHECKED (const); pre-DTB page tables only, not runtime capacity |
 | `KERNEL_STACK_PAGES` | 4 | `kernel/kernel/process.tkb` | CHECKED (const) |
 | `KERNEL_STACK_SHIFT` | 14 | `kernel/kernel/process.tkb` | CHECKED (const) |
-| `USER_SPACE_PAGE_COUNT` | 262144 | `kernel/mm/address_space.tkb` | CHECKED (const) |
+| `USER_SPACE_PAGE_COUNT` | 262144 | `kernel/arch/arm64/mm/mmu.tkb` | CHECKED (const) |
 | `USER_RANGE_WINDOW` | `0x40000000` | `kernel/mm/user_memory.tkb` | CHECKED (const) |
 | `PROCESS_HEAP_PAGES_DEFAULT` | 128 | `kernel/mm/process_image.tkb` | CHECKED (const) |
 | `MMAP_REGION_FIRST_PAGE` | 196608 | `kernel/mm/process_image.tkb` | CHECKED (const) |

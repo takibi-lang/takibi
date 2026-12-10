@@ -1242,12 +1242,12 @@ private fn process_image_clone_vm_begin(
     // asked 511 of every 512 questions for nothing -- 262144 validated
     // reads per fork, and forks are what this kernel does most. Same
     // answer, same order (l3_index still ascends), ~200x less of it.
-    for branch: usize in 0..<USER_L2_BRANCH_COUNT {
+    for branch: usize in 0..<USER_LEAF_TABLE_COUNT {
       if (address_space_l3_branch_present(parent.root, branch) == false) {
         continue;
       }
-      for entry: usize in 0..<USER_L3_PAGE_COUNT {
-        let l3_index: usize = branch * USER_L3_PAGE_COUNT + entry;
+      for entry: usize in 0..<USER_LEAF_ENTRY_COUNT {
+        let l3_index: usize = branch * USER_LEAF_ENTRY_COUNT + entry;
         let parent_pte: usize = address_space_pte_read(parent.root, l3_index);
         if (parent_pte != 0) {
             let parent_physical: usize = parent_pte & USER_PAGE_PHYS_MASK;
@@ -1630,7 +1630,7 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
         // DFSC=0x06 (translation fault, level 2). The handler must create
         // that L3 page and map the gap in one call.
         let l2_esr: usize = 0x90000006;
-        let second_page: usize = process_stack_top_page() - 512;
+        let second_page: usize = process_stack_top_page() - USER_LEAF_ENTRY_COUNT;
         let second_fault: usize = USER_TEXT_VA + second_page * PAGE_SIZE;
         if (ok && (process_image_handle_translation_abort(child_root_root, l2_esr, second_fault) == false ||
             address_space_pte_read(child_root_root, second_page) == 0 ||
@@ -3013,8 +3013,8 @@ fn process_image_map_ext2_in_root(plan: DistroElfLoadPlan,
 // is reserved: .bss is still allocated eagerly (#1084).
 private fn process_image_span_bound(first: usize, last: usize) -> (usize, usize) {
     if (last <= first || last > USER_SPACE_PAGE_COUNT) { return (0, 0); }
-    let tables: usize = (last - 1) / USER_L3_PAGE_COUNT -
-                        first / USER_L3_PAGE_COUNT + 1;
+    let tables: usize = (last - 1) / USER_LEAF_ENTRY_COUNT -
+                        first / USER_LEAF_ENTRY_COUNT + 1;
     return ((last - first) + tables, tables);
 }
 
@@ -3656,9 +3656,9 @@ fn mmap_region_resident_pages(
         current: borrow ProcessCurrent[process, ProcessState::Running]) -> usize !{unsafe} {
     let mut target: AddressSpaceRoot = kernel_process_current_root(current);
     let mut count: usize = 0;
-    for branch: usize in 0..<USER_L2_BRANCH_COUNT {
-        if (branch >= MMAP_REGION_FIRST_PAGE / USER_L3_PAGE_COUNT &&
-            branch < (MMAP_REGION_FIRST_PAGE + MMAP_REGION_PAGES) / USER_L3_PAGE_COUNT &&
+    for branch: usize in 0..<USER_LEAF_TABLE_COUNT {
+        if (branch >= MMAP_REGION_FIRST_PAGE / USER_LEAF_ENTRY_COUNT &&
+            branch < (MMAP_REGION_FIRST_PAGE + MMAP_REGION_PAGES) / USER_LEAF_ENTRY_COUNT &&
             address_space_l3_branch_present(target, branch)) {
             count = count + 1;
         }

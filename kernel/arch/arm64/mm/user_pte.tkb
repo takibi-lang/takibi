@@ -1,6 +1,7 @@
 // GitHub issue #1562: AArch64 stage-1 encodings of the user page
-// protections and of the TTBR0 root value that arch-neutral kernel code names
-// through kernel/arch/@/mm/user_pte.tkb. Constants only: no raw sites, so the
+// protections that arch-neutral kernel code names through
+// kernel/arch/@/mm/user_pte.tkb. The root-register value moved to mmu.tkb's
+// mmu_activate_root/mmu_root_table_of (GitHub issue #1590). Constants only: no raw sites, so the
 // file stays outside kernel/RAW_MINT_FILES. An Sv32 tree supplies the same
 // names with its own encodings.
 //
@@ -29,7 +30,3 @@ const USER_COW_BIT: usize = 0x0080000000000000;
 // address space, page.tkb) frees it when the last mapping goes. Only a
 // writable PTE carries it; mprotect's downgrade drops it.
 const USER_SHARED_BIT: usize = 0x0100000000000000;
-
-// TTBR0_EL1.BADDR: the root table address bits of a TTBR0 value, without
-// the ASID (bits 63:48) and CnP (bit 0). Moved from kernel/kernel/process.tkb.
-const TTBR0_BADDR_MASK: usize = 0x0000FFFFFFFFFFFE;

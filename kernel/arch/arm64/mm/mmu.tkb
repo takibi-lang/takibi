@@ -3,6 +3,18 @@
 // backing table, belongs to kernel/mm/address_space.tkb above this layer.
 
 const MMU_TABLE_ENTRY_COUNT: usize = 512;
+
+// GitHub issue #1590: the user window's walk, as arch-neutral kernel/mm sees
+// it. USER_TEXT_VA occupies one L1 slot; its fixed per-root L2 page (the
+// branch table kernel/mm records as l2_physical) has 512 branches, each
+// lazily backed by one 512-entry L3 page (the leaf table), so the window is
+// the complete 1 GiB L1 slot. kernel/mm assumes only that the window is
+// USER_LEAF_TABLE_COUNT leaf tables of USER_LEAF_ENTRY_COUNT PTEs reached
+// through one fixed branch table, not the number of levels: an Sv32 tree
+// supplies 1024-entry tables with its root as the branch table.
+const USER_LEAF_TABLE_COUNT: usize = 512;
+const USER_LEAF_ENTRY_COUNT: usize = 512;
+const USER_SPACE_PAGE_COUNT: usize = 262144;
 const USER_PAGE_PHYS_MASK: usize = 0x0000FFFFFFFFF000;
 
 // GitHub issue #231: AP[2:1]=00 on a block/page descriptor denies EL0 data
@@ -117,7 +129,7 @@ fn mmu_clear_user_table(l3_physical: usize) !{changes_witness_CowMappingLoan} {
     mmu_table_clear(l3_physical);
 }
 
-fn mmu_user_l3_physical(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize {
+fn mmu_user_leaf_physical(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize {
     let entry: usize = mmu_table_entry_read(l2_physical, l2_index);
     if ((entry & 3) != 3) { return 0; }
     return entry & 0x0000FFFFFFFFF000;
@@ -125,7 +137,7 @@ fn mmu_user_l3_physical(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT
 
 // The allocator and lifetime decisions stay above this layer. Install
 // the initialized owner's physical address in the resolved parent table.
-inline fn mmu_user_l3_install(
+inline fn mmu_user_leaf_install(
         l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize},
         l3: borrow PageOwner[page]) -> usize !{unsafe}
         requires init(page_bytes(l3)[0..<PAGE_SIZE]) {
@@ -135,7 +147,7 @@ inline fn mmu_user_l3_install(
     return l3_physical;
 }
 
-fn mmu_user_l3_remove(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) !{changes_witness_CowMappingLoan} {
+fn mmu_user_leaf_remove(l2_physical: usize, l2_index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) !{changes_witness_CowMappingLoan} {
     mmu_table_entry_write(l2_physical, l2_index, 0);
     dsb_ishst();
 }
@@ -504,11 +516,23 @@ private fn mmu_init_root_physical(l1_physical: usize, l2_physical: usize) {
 // A normal process switch only changes TTBR0_EL1. The full MAIR/TCR/SCTLR
 // enable sequence below is reserved for the primary and secondary boot
 // paths, which both pass their already-resolved bootstrap root explicitly.
+// The root-register value is composed here and decoded by mmu_root_table_of
+// below; arch-neutral code sees neither format (GitHub issue #1590).
 fn mmu_activate_root(l1_physical: usize, asid: usize) {
     let ttbr: usize = l1_physical | (asid << 48);
     dsb_ish();
     msr_ttbr0_el1(ttbr);
     isb();
+}
+
+// TTBR0_EL1.BADDR: the root table address bits of a TTBR0 value, without
+// the ASID (bits 63:48) and CnP (bit 0). Moved from user_pte.tkb (#1590).
+const TTBR0_BADDR_MASK: usize = 0x0000FFFFFFFFFFFE;
+
+// GitHub issue #1590: the root table address a root-register value names,
+// the inverse of mmu_activate_root's composition.
+inline fn mmu_root_table_of(root_value: usize) -> usize {
+    return root_value & TTBR0_BADDR_MASK;
 }
 
 fn kernel_mmu_activate(l1_physical: usize, asid: usize) {

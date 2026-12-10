@@ -34,7 +34,7 @@ RATCHET = {
         (EXPORT, "CPU physical address of a DMA span, for a DDB cache read"),
     # Physical addresses that callers turn back into access: these move to
     # owners.
-    ("kernel/arch/arm64/mm/mmu.tkb", "mmu_user_l3_physical"):
+    ("kernel/arch/arm64/mm/mmu.tkb", "mmu_user_leaf_physical"):
         ("#637", "an L3 table's physical address; moves to a page-table owner"),
 }
 
