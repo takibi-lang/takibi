@@ -30,3 +30,12 @@ const USER_COW_BIT: usize = 0x0080000000000000;
 // address space, page.tkb) frees it when the last mapping goes. Only a
 // writable PTE carries it; mprotect's downgrade drops it.
 const USER_SHARED_BIT: usize = 0x0100000000000000;
+
+// GitHub issue #1611: the fault syndromes the boot stack-growth fixture
+// (kernel/mm/process_image.tkb) passes to the translation-fault handler,
+// moved out of that arch-neutral file. ESR_EL1 values for a data abort from
+// EL0 (EC=0x24): a missing PTE inside a present leaf table is a
+// level-3 translation fault (DFSC=0x07); an address whose leaf table is not
+// yet installed faults one level earlier (DFSC=0x06).
+const USER_FAULT_FIXTURE_LEAF_MISSING_SYNDROME: usize = 0x90000007;
+const USER_FAULT_FIXTURE_BRANCH_MISSING_SYNDROME: usize = 0x90000006;

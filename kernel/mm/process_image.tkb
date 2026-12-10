@@ -1616,23 +1616,22 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
                 (address_space_pte_read(child_root_root, top_page) & USER_PAGE_PHYS_MASK))) {
             ok = false;
         }
-        // EC=0x24 (data abort from a lower EL), DFSC=0x07 (translation
-        // fault, level 3) for a missing PTE in the already-populated top
-        // L3 branch.
-        let l3_esr: usize = 0x90000007;
+        // A missing PTE in the already-populated top leaf table. The
+        // syndrome encodings are the arch's (kernel/arch/@/mm/user_pte.tkb).
         let first_page: usize = process_stack_top_page() - 11;
         let first_fault: usize = USER_TEXT_VA + first_page * PAGE_SIZE;
-        if (process_image_handle_translation_abort(child_root_root, l3_esr, first_fault) == false ||
+        if (process_image_handle_translation_abort(child_root_root,
+                USER_FAULT_FIXTURE_LEAF_MISSING_SYNDROME, first_fault) == false ||
             address_space_pte_read(child_root_root, first_page) == 0) {
             ok = false;
         }
-        // Crossing into branch 510 finds no L3 descriptor at all, producing
-        // DFSC=0x06 (translation fault, level 2). The handler must create
-        // that L3 page and map the gap in one call.
-        let l2_esr: usize = 0x90000006;
+        // Crossing into the next lower branch finds no leaf table at all,
+        // which faults one level earlier. The handler must create that leaf
+        // table and map the gap in one call.
         let second_page: usize = process_stack_top_page() - USER_LEAF_ENTRY_COUNT;
         let second_fault: usize = USER_TEXT_VA + second_page * PAGE_SIZE;
-        if (ok && (process_image_handle_translation_abort(child_root_root, l2_esr, second_fault) == false ||
+        if (ok && (process_image_handle_translation_abort(child_root_root,
+                USER_FAULT_FIXTURE_BRANCH_MISSING_SYNDROME, second_fault) == false ||
             address_space_pte_read(child_root_root, second_page) == 0 ||
             address_space_pte_read(child_root_root, second_page + 1) == 0 ||
             address_space_pte_read(child_root_root, first_page - 1) == 0)) {
