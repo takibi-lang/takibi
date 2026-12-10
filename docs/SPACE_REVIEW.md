@@ -1594,3 +1594,13 @@ became unsigned ones; the few bytes saved are sign-handling the i64
 deadline and retransmit paths no longer need. Accepted. Next trigger: the
 next change to kernel sources, layout, allocators or compiler code
 generation.
+
+## #1560 + #1646 rebased onto 9ce10d5d5 (incremental, measured)
+
+`scripts/space_delta.py origin/main` (9ce10d5d5) on the two production
+kernels for the stacked #1560 and #1646 branch: text +68 B on QEMU
+(929892 -> 929960) and +100 B on RPi5 (4325168 -> 4325268); data, BSS,
+read-only symbols and `usable_ram_start` unchanged. The checked u64 helpers
+#1560 added outweigh the unsigned compares #1646 saves. Accepted. Next
+trigger: the next change to kernel sources, layout, allocators or compiler
+code generation.
