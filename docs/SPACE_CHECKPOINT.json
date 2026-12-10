@@ -2,11 +2,11 @@
   "date": "2026-12-10",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "92e1c7e674b2af7bbf94fe034193e3cf639ad7dca9490d50d0607a93639f6ca0",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto d004d9c9: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/measured). #1641: workload_evidence.tkb split into the production per-core profile counters (workload_profile.tkb) and the kernel-test workload probes reached through root-supplied hooks. Standard linked QEMU and RPi5 test kernels (kernel.elf), scripts/space_delta.py origin/main at 2b2af454.",
+  "source_sha256": "b1d82c621d6891ac9ff9143d08de9628250b8aba4485eb9da6e65d82d6c41e85",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto df521230: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/measured). #1611/#1609: ESR fixture syndromes moved to arch constants and neutral L3/L2 names renamed to leaf_table/branch_table. Standard linked QEMU and RPi5 test kernels (kernel.elf), scripts/space_delta.py origin/main at 2b2af454, rebound onto d004d9c9 (rename-only change, no byte delta to re-measure).",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text +424 B QEMU, +472 B RPi5 in the test kernels (the profile interval open/charge/close and is_active helpers are now separate functions called across files); data, BSS, read-only symbols and usable_ram_start unchanged. The production images link no workload probe code, only empty hook stubs. Accepted.",
+  "assessment": "Text, data, BSS, read-only symbols and usable_ram_start unchanged on both QEMU and RPi5; only the renamed data symbols (address_space_leaf_table_pool, address_space_leaf_table_root0_head, 24 B each as before) differ. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
