@@ -92,3 +92,11 @@ Every tick-valued cell in `*_evidence.tkb`, `stall_probe.tkb` and
   sequence to its own word next to the state word (a second CAS target, a
   protocol and model change in kernel/models/LogRing.tla), or bound the
   reader by masking interrupts and preemption on RV32 (D6 (4)).
+
+## Space measurement (2026-12-10)
+
+`scripts/space_delta.py` against origin/main, after the profiler period
+bound and the crash-trace age ordering: QEMU text 920084 -> 920412 (+328),
+RPi5 text 4315212 -> 4315508 (+296); data, BSS, read-only symbols and
+`usable_ram_start` unchanged. The growth is the crash-trace copy's head load
+and age comparisons and the period check.
