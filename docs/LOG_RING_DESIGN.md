@@ -40,9 +40,11 @@ kernel/printk/log.tkb (see "As built, slice 4" and "As built, slice 5").
   error), so the linear owner of the Ext2Slot precedent is what carries
   "write after commit" and "reserved, never finished" as compile errors.
 - Reader: kernel_log_slot_view returns a sealed KernelLogUnvalidated (the
-  observed word) only for (seq, Committed, span >= 1); kernel_log_still must
+  observed word) only for (seq, Committed); the copy reads the owner span; kernel_log_still must
   find the same word after the copy. DDB `log` reads raw under the world
-  stop and prints a Reserved slot as `in-flight cpu=C`; the stall walk of
+  stop and prints a Reserved slot as `in-flight` (no cpu: since #1585 D35
+  the owner word is written with the text, so a Reserved slot still holds
+  the previous occupant's); the stall walk of
   ordinary lanes sends it too.
 - Every compare-swap is atomic_compare_swap_acq_rel (CASAL), through one
   helper. The text stores stay STLR: the slice-2 finding that the claim's

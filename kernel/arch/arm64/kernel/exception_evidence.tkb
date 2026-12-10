@@ -1788,10 +1788,9 @@ private fn ddb_render_log_slot(seq: usize, slot: KernelLogRawSlot) -> usize !{un
             ddb_puts("\n");
             return span;
         }
-        KernelLogRawSlot::InFlight(cpu) => {
+        KernelLogRawSlot::InFlight => {
             ddb_puts("ddb: log seq="); ddb_put_udec(seq);
-            ddb_puts(" in-flight cpu="); ddb_put_udec(cpu);
-            ddb_puts("\n");
+            ddb_puts(" in-flight\n");
         }
         KernelLogRawSlot::Discarded => {
             ddb_puts("ddb: log seq="); ddb_put_udec(seq);

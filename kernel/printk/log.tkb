@@ -2364,8 +2364,9 @@ private fn kernel_log_snapshot_copy_out(snapshot: borrow &mut KernelLogSnapshot,
 must_use variant KernelLogRawSlot {
     // The record's span, core and length.
     Committed((usize, usize, usize));
-    // The reserving core.
-    InFlight(usize);
+    // Reserved. No core: the owner word is written with the text, so until
+    // then it is the previous occupant's (GitHub issue #1585, D35).
+    InFlight;
     Discarded;
     Continuation;
     // Another sequence, or never used.
@@ -2393,7 +2394,7 @@ fn kernel_log_raw_classify(word: usize, owner: usize, seq: usize, length: usize)
         return KernelLogRawSlot::Absent;
     }
     if (state == KERNEL_LOG_STATE_RESERVED) {
-        return KernelLogRawSlot::InFlight(kernel_log_owner_cpu(owner));
+        return KernelLogRawSlot::InFlight;
     }
     if (state == KERNEL_LOG_STATE_DISCARDED) { return KernelLogRawSlot::Discarded; }
     let span: usize = kernel_log_owner_span(owner);
@@ -2401,12 +2402,12 @@ fn kernel_log_raw_classify(word: usize, owner: usize, seq: usize, length: usize)
     return KernelLogRawSlot::Committed((span, kernel_log_owner_cpu(owner), length));
 }
 
-// The state and owner words a reservation of one slot by `cpu` writes, for
-// that command.
+// The state word a reservation of one slot writes, for that command.
 fn kernel_log_raw_reserved_word(seq: usize) -> usize {
     return kernel_log_word(seq, KERNEL_LOG_STATE_RESERVED);
 }
 
+// A previous occupant's owner word, which a Reserved slot still holds.
 fn kernel_log_raw_owner_word(cpu: usize) -> usize {
     return kernel_log_owner_word(1, cpu);
 }
@@ -3128,7 +3129,7 @@ fn kernel_log_storm_verify(start: usize, end: usize, round: usize)
                     advance = span;
                 }
                 KernelLogRawSlot::Continuation => { }
-                KernelLogRawSlot::InFlight(_) => { missing = true; }
+                KernelLogRawSlot::InFlight => { missing = true; }
                 KernelLogRawSlot::Discarded => { missing = true; }
                 KernelLogRawSlot::Absent => { missing = true; }
             }

@@ -91,7 +91,7 @@ REQUIREMENTS = (
     # and a slot a stopped writer holds shown in flight by sequence.
     ('log header', '^ddb: log head=[1-9][0-9]* oldest=[0-9]+ discarded=0$', 1, None, 'both'),
     ('log committed record', '^ddb: log seq=[0-9]+ cpu=[0-9]+ span=[1-4] text=.', 1, None, 'both'),
-    ('log in-flight slot', '^ddb: log seq=[1-9][0-9]* in-flight cpu=1$', 1, 1, 'both'),
+    ('log in-flight slot', '^ddb: log seq=[1-9][0-9]* in-flight$', 1, 1, 'both'),
     ('log absent slot', '^ddb: log seq=[1-9][0-9]* absent$', 1, 1, 'both'),
     ('kernel read address', '^ddb: xk address=0x0*{address} count=2$', 1, None, 'both'),
     ('kernel read bytes', '^ddb: xk byte address=0x.* value=0x', 2, None, 'both'),
