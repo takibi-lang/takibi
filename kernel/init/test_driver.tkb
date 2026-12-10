@@ -180,7 +180,7 @@ must_use variant DynamicExecResolveResult {
 // process_image_map_ext2_in_root(). A name that does not resolve is
 // NotFound; a file that resolves but is not a mappable image is Invalid
 // (#1040).
-fn kernel_exec_resolve_ext2_name_at(mount: Ext2Mount, name: borrow []const u8,
+fn kernel_exec_resolve_ext2_name_at(mount: borrow &Ext2Mount, name: borrow []const u8,
                                     metadata: [u8; EXEC_METADATA_SIZE..])
         -> ExecResolveResult !{unsafe} borrows(metadata -> metadata) {
     match ext2_lookup_path(mount, name) {
@@ -193,7 +193,7 @@ fn kernel_exec_resolve_ext2_name_at(mount: Ext2Mount, name: borrow []const u8,
 }
 
 // The same resolution from an inode execve already looked up (#591).
-fn kernel_exec_resolve_ext2_inode_at(mount: Ext2Mount, inode: usize,
+fn kernel_exec_resolve_ext2_inode_at(mount: borrow &Ext2Mount, inode: usize,
                                      metadata: [u8; EXEC_METADATA_SIZE..])
         -> ExecResolveResult !{unsafe} borrows(metadata -> metadata) {
     let file_length: usize =
@@ -249,7 +249,7 @@ fn kernel_exec_interpreter_is_musl(plan: DistroElfLoadPlan) -> bool borrows(plan
     return true;
 }
 
-fn kernel_exec_resolve_musl_pair(primary: Ext2ExecImage, mount: Ext2Mount,
+fn kernel_exec_resolve_musl_pair(primary: Ext2ExecImage, mount: borrow &Ext2Mount,
                                  windows: [u8; EXEC_WINDOWS_SIZE..])
         -> DynamicExecResolveResult !{unsafe} borrows(primary,windows -> primary,windows) {
     if (kernel_exec_interpreter_is_musl(primary.plan) == false) {
@@ -275,7 +275,7 @@ fn kernel_exec_resolve_musl_pair(primary: Ext2ExecImage, mount: Ext2Mount,
 }
 
 // The boot-time loader check: the resident HTTPd's pair, by name.
-fn kernel_exec_resolve_dynamic_ext2_images(mount: Ext2Mount,
+fn kernel_exec_resolve_dynamic_ext2_images(mount: borrow &Ext2Mount,
                                            windows: [u8; EXEC_WINDOWS_SIZE..])
         -> DynamicExecResolveResult !{unsafe} borrows(windows -> windows) {
     match kernel_exec_resolve_ext2_name_at(
@@ -308,7 +308,7 @@ must_use variant ExecImageResolveResult {
     Static(Ext2ExecImage);
     Dynamic(DynamicExt2ExecImages);
 }
-fn kernel_exec_resolve_ext2_exec(mount: Ext2Mount,
+fn kernel_exec_resolve_ext2_exec(mount: borrow &Ext2Mount,
                                  windows: [u8; EXEC_WINDOWS_SIZE..])
         -> ExecImageResolveResult !{unsafe} borrows(windows -> windows) {
     let inode: usize = syscall_exec_inode_number(kernel_syscall_exec_inode());
@@ -349,11 +349,11 @@ fn kernel_exec_resolve_ext2_exec(mount: Ext2Mount,
 }
 
 fn kernel_exec_primary_is_busybox_extras(inode: usize) -> bool !{unsafe} {
-    let mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
         SyscallFilesystemReady::Unconfigured => { return false; }
         SyscallFilesystemReady::Configured(found) => { found }
     };
-    match ext2_lookup_path(mount, bs"bin/busybox-extras") {
+    match ext2_lookup_path(&mount, bs"bin/busybox-extras") {
         Ext2LookupResult::Invalid => { return false; }
         Ext2LookupResult::NotFound => { return false; }
         Ext2LookupResult::Found(found) => { return found == inode; }
@@ -954,7 +954,7 @@ private fn kernel_process_child_exec_prepare_with(current_authority: borrow Proc
         kernel_syscall_persistent_shell_checkpoint_exec_prepare(
             kernel_process_current_pid());
     }
-    let mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
         SyscallFilesystemReady::Unconfigured => {
             return KernelChildExecPrepareResult::NoImageResolved;
         }
@@ -964,7 +964,7 @@ private fn kernel_process_child_exec_prepare_with(current_authority: borrow Proc
     // image is resolved and its pages reserved BEFORE the old image is torn
     // down, so a shortage is ENOMEM to a caller that still exists. The
     // resolve reads only the exec metadata windows, never the old image.
-    match kernel_exec_resolve_ext2_exec(mount, windows) {
+    match kernel_exec_resolve_ext2_exec(&mount, windows) {
         // From the pathname's inode only (#1065).
         ExecImageResolveResult::NoInode => {
             return KernelChildExecPrepareResult::NoImageResolved;
@@ -975,7 +975,7 @@ private fn kernel_process_child_exec_prepare_with(current_authority: borrow Proc
         ExecImageResolveResult::Static(image) => {
             let (bound, l3_bound) = process_image_exec_bound_static(image.plan);
             return kernel_process_child_exec_reserved(current_authority,
-                argv, mount, bound, l3_bound,
+                argv, &mount, bound, l3_bound,
                 ExecImageResolveResult::Static(image));
         }
         ExecImageResolveResult::Dynamic(images) => {
@@ -983,14 +983,14 @@ private fn kernel_process_child_exec_prepare_with(current_authority: borrow Proc
                 images.primary.plan, images.interpreter.plan,
                 kernel_exec_interpreter_bias(images.primary.plan));
             return kernel_process_child_exec_reserved(current_authority,
-                argv, mount, bound, l3_bound,
+                argv, &mount, bound, l3_bound,
                 ExecImageResolveResult::Dynamic(images));
         }
     }
 }
 
 private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
-        mount: Ext2Mount, bound: usize, l3_bound: usize,
+        mount: borrow &Ext2Mount, bound: usize, l3_bound: usize,
         resolved: ExecImageResolveResult)
         -> KernelChildExecPrepareResult borrows(resolved) {
     match page_reserve(bound) {
@@ -1038,7 +1038,7 @@ private let mut kernel_exec_reserve_undercount: AtomicWord;
 // Past the reservation: the point of no return is the teardown below, and
 // every failure after it ends the process (kernel_syscall_child_exec_return).
 private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
-        mount: Ext2Mount, resolved: ExecImageResolveResult,
+        mount: borrow &Ext2Mount, resolved: ExecImageResolveResult,
         reservation: borrow PageReservation[0],
         l3_slots: borrow mut AddressSpaceL3ExecSlots[current_process])
         -> KernelChildExecPrepareResult borrows(resolved) {
@@ -1216,7 +1216,7 @@ must_use variant HttpdImageMapCheckResult { Invalid; Verified; }
 // below name as address_space_boot_root() -- that function's choice, not an
 // arbitrary index (GitHub issue #516).
 
-fn httpd_image_mapping_check(mount: Ext2Mount, httpd: Ext2ExecImage,
+fn httpd_image_mapping_check(mount: borrow &Ext2Mount, httpd: Ext2ExecImage,
                              musl: Ext2ExecImage)
         -> HttpdImageMapCheckResult borrows(httpd,musl) {
     match process_image_map_ext2(
@@ -1658,11 +1658,11 @@ irq_uart_rx_unmask();
     // run no longer returns in the normal case (see below).
     match syscall_filesystem_lookup() {
         SyscallFilesystemReady::Unconfigured => {}
-        SyscallFilesystemReady::Configured(mount) => {
+        SyscallFilesystemReady::Configured(mut mount) => {
             // The returned plans borrow this slot until their final map use.
             let boot_exec_slot = exec_window_slot_acquire();
             match kernel_exec_resolve_dynamic_ext2_images(
-                    mount, exec_windows[boot_exec_slot.index].bytes as []u8) {
+                    &mount, exec_windows[boot_exec_slot.index].bytes as []u8) {
                 DynamicExecResolveResult::NotRequested => {}
                 DynamicExecResolveResult::Invalid => {
                     kernel_boot_log("httpd images: invalid ext2 pair\n");
@@ -1676,7 +1676,7 @@ irq_uart_rx_unmask();
                         images.interpreter.plan.extent == HTTPD_MUSL_EXTENT) {
                         kernel_boot_log("httpd images: busybox-extras+musl valid\n");
                         match httpd_image_mapping_check(
-                                mount, images.primary, images.interpreter) {
+                                &mount, images.primary, images.interpreter) {
                             HttpdImageMapCheckResult::Invalid => {
                                 kernel_boot_log("httpd map: invalid\n");
                             }
@@ -1706,11 +1706,11 @@ irq_uart_rx_unmask();
                             address_space_l3_slots_ordinary();
                         let mapped = process_image_pair_map_ext2_in_root(
                                 images.primary.plan,
-                                mount,
+                                &mount,
                                 images.primary.inode,
                                 images.primary.file_length,
                                 images.interpreter.plan,
-                                mount,
+                                &mount,
                                 images.interpreter.inode,
                                 images.interpreter.file_length,
                                 kernel_exec_interpreter_bias(images.primary.plan),
@@ -1786,9 +1786,9 @@ irq_uart_rx_unmask();
     kernel_syscall_connected_fixture_start();
     match syscall_filesystem_lookup() {
         SyscallFilesystemReady::Unconfigured => { test_driver_phase_end(driver_phase); }
-        SyscallFilesystemReady::Configured(mount) => {
+        SyscallFilesystemReady::Configured(mut mount) => {
             let init_window = exec_window_slot_acquire();
-            kernel_init_process_start(mount, init_window, driver_phase);
+            kernel_init_process_start(&mount, init_window, driver_phase);
         }
     }
 
@@ -1817,7 +1817,7 @@ irq_uart_rx_unmask();
 // as soon as the image is mapped, before PID 1 is published. The record is
 // created first because creating it while the window's metadata is live is
 // a record mutation the compiler refuses to overlap with that loan.
-private fn kernel_init_process_start(mount: Ext2Mount, window: sink ExecWindowSlot[0],
+private fn kernel_init_process_start(mount: borrow &Ext2Mount, window: sink ExecWindowSlot[0],
                                      driver_phase: sink TestDriverPhase[driver]) !{unsafe} {
     let init: ProcessHandle = match kernel_process_init_create() {
         InitProcessCreateResult::Full => {

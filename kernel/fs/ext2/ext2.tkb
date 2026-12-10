@@ -223,12 +223,12 @@ struct Ext2MountHeader {
 must_use variant Ext2MountHeaderResult { Invalid; Header(Ext2MountHeader); }
 
 // Total on-disk block count, including metadata, for exhaustion diagnostics.
-fn ext2_block_capacity(mount: Ext2Mount) -> usize {
+fn ext2_block_capacity(mount: borrow &Ext2Mount) -> usize {
     return mount.filesystem_blocks;
 }
 
 // The device a mount reads, so the boot can say which one the root is on.
-fn ext2_mount_device(mount: Ext2Mount) -> KernelBlockDevice {
+fn ext2_mount_device(mount: borrow &Ext2Mount) -> KernelBlockDevice {
     return mount.device;
 }
 must_use variant Ext2InodeResult { Invalid; Inode(Ext2Inode); }
@@ -583,12 +583,12 @@ private fn ext2_mount_finish(slot: borrow Ext2Slot[0], device: KernelBlockDevice
     return Ext2MountResult::Mounted(mount);
 }
 
-fn ext2_fixture_geometry_is_expected(mount: Ext2Mount) -> bool {
+fn ext2_fixture_geometry_is_expected(mount: borrow &Ext2Mount) -> bool {
     return mount.inode_count == 1024 && mount.filesystem_blocks == 6144 &&
            mount.inodes_per_group == 1024 && mount.inode_size == 128;
 }
 
-fn ext2_read_inode(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+fn ext2_read_inode(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_number: usize)
         -> Ext2InodeResult {
     if (inode_number == 0 || inode_number > mount.inode_count ||
@@ -658,7 +658,7 @@ private fn ext2_lookup_result(result: Ext2DetailedLookupResult) -> Ext2LookupRes
     }
 }
 
-fn ext2_lookup_directory(mount: Ext2Mount, directory_inode: usize,
+fn ext2_lookup_directory(mount: borrow &Ext2Mount, directory_inode: usize,
                          name: borrow []const u8) -> Ext2LookupResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2LookupResult = ext2_lookup_directory_with(slot, mount,
@@ -668,14 +668,14 @@ fn ext2_lookup_directory(mount: Ext2Mount, directory_inode: usize,
 }
 
 private fn ext2_lookup_directory_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, directory_inode: usize,
+        mount: borrow &Ext2Mount, directory_inode: usize,
         name: borrow []const u8) -> Ext2LookupResult !{unsafe} {
     return ext2_lookup_result(
         ext2_lookup_directory_detailed_with(slot, mount, directory_inode, name));
 }
 
 private fn ext2_lookup_directory_detailed_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, directory_inode: usize,
+        mount: borrow &Ext2Mount, directory_inode: usize,
         name: borrow []const u8) -> Ext2DetailedLookupResult !{unsafe} {
     if (name.len == 0 || name.len > 255) {
         return Ext2DetailedLookupResult::Invalid;
@@ -745,7 +745,7 @@ private fn ext2_lookup_directory_detailed_with(slot: borrow Ext2Slot[0],
     return Ext2DetailedLookupResult::NotFound;
 }
 
-fn ext2_lookup_root(mount: Ext2Mount, name: []const u8)
+fn ext2_lookup_root(mount: borrow &Ext2Mount, name: []const u8)
         -> Ext2LookupResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2LookupResult = ext2_lookup_root_with(slot, mount, name);
@@ -753,7 +753,7 @@ fn ext2_lookup_root(mount: Ext2Mount, name: []const u8)
     return result;
 }
 
-private inline fn ext2_lookup_root_with(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private inline fn ext2_lookup_root_with(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         name: []const u8)
         -> Ext2LookupResult !{unsafe} {
     return ext2_lookup_directory_with(slot, mount, 2, name);
@@ -761,7 +761,7 @@ private inline fn ext2_lookup_root_with(slot: borrow Ext2Slot[0], mount: Ext2Mou
 
 // Mutation adapters walk the parent prefix, which can end midway through
 // a run of separators. The public legacy lookups retain their path rules.
-fn ext2_lookup_mutation_parent_from(mount: Ext2Mount, start_inode: usize,
+fn ext2_lookup_mutation_parent_from(mount: borrow &Ext2Mount, start_inode: usize,
         name: borrow []const u8) -> Ext2DetailedLookupResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2DetailedLookupResult = ext2_lookup_path_detailed_with(
@@ -770,7 +770,7 @@ fn ext2_lookup_mutation_parent_from(mount: Ext2Mount, start_inode: usize,
     return result;
 }
 
-fn ext2_lookup_path_from(mount: Ext2Mount, start_inode: usize, name: borrow []const u8)
+fn ext2_lookup_path_from(mount: borrow &Ext2Mount, start_inode: usize, name: borrow []const u8)
         -> Ext2LookupResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result = ext2_lookup_path_detailed_with(slot, mount, start_inode, name, false);
@@ -779,7 +779,7 @@ fn ext2_lookup_path_from(mount: Ext2Mount, start_inode: usize, name: borrow []co
 }
 
 private fn ext2_lookup_path_detailed_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, start_inode: usize, name: borrow []const u8,
+        mount: borrow &Ext2Mount, start_inode: usize, name: borrow []const u8,
         allow_empty_components: bool) -> Ext2DetailedLookupResult !{unsafe} {
     if (name.len == 0 || name.len > 255) {
         return Ext2DetailedLookupResult::Invalid;
@@ -845,7 +845,7 @@ private fn ext2_lookup_path_detailed_with(slot: borrow Ext2Slot[0],
     return Ext2DetailedLookupResult::Found(current_inode);
 }
 
-fn ext2_lookup_path(mount: Ext2Mount, name: borrow []const u8)
+fn ext2_lookup_path(mount: borrow &Ext2Mount, name: borrow []const u8)
         -> Ext2LookupResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result = ext2_lookup_path_detailed_with(slot, mount, 2, name, false);
@@ -857,7 +857,7 @@ fn ext2_lookup_path(mount: Ext2Mount, name: borrow []const u8)
 // is told apart from a failed read or an out-of-range pointer.
 must_use variant Ext2PointerResult { Invalid; Hole; Block(usize); }
 
-private fn ext2_pointer_entry(mount: Ext2Mount, block: usize)
+private fn ext2_pointer_entry(mount: borrow &Ext2Mount, block: usize)
         -> Ext2PointerResult {
     if (block == 0) { return Ext2PointerResult::Hole; }
     if (block < 2 || block >= mount.filesystem_blocks) {
@@ -874,7 +874,7 @@ private fn ext2_pointer_entry(mount: Ext2Mount, block: usize)
 // of 256 little-endian u32 entries. Invalid for an out-of-range index or
 // pointer, or any failed metadata read; Hole for a pointer of 0 at any
 // level.
-fn ext2_file_block_lookup(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+fn ext2_file_block_lookup(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode: Ext2Inode, index: usize) -> Ext2PointerResult {
     let pointers: usize = ext2_pointer_count();
     if (pointers == 0) { return Ext2PointerResult::Invalid; }
@@ -935,7 +935,7 @@ fn ext2_file_block_lookup(slot: borrow Ext2Slot[0], mount: Ext2Mount,
 
 // The block i_block[index] names, 0 for a hole or a failed read: the
 // directory walks, which have no holes, treat both as a bad directory.
-fn ext2_inode_block_pointer(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+fn ext2_inode_block_pointer(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode: Ext2Inode, index: usize) -> usize {
     match ext2_file_block_lookup(slot, mount, inode, index) {
         Ext2PointerResult::Invalid => { return 0; }
@@ -946,7 +946,7 @@ fn ext2_inode_block_pointer(slot: borrow Ext2Slot[0], mount: Ext2Mount,
 
 // Regular file block BLOCK_INDEX into the file buffer: its bytes, or
 // zeros for a hole (#1087). False on a bad pointer or a failed read.
-private fn ext2_file_block_fill(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_file_block_fill(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode: Ext2Inode, block_index: usize) -> bool !{unsafe} {
     match ext2_file_block_lookup(slot, mount, inode, block_index) {
         Ext2PointerResult::Invalid => { return false; }
@@ -966,7 +966,7 @@ private fn ext2_file_block_fill(slot: borrow Ext2Slot[0], mount: Ext2Mount,
     }
 }
 
-fn ext2_read_small_file(mount: Ext2Mount, inode_number: usize,
+fn ext2_read_small_file(mount: borrow &Ext2Mount, inode_number: usize,
                         destination: borrow []u8)
         -> Ext2ReadResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -977,7 +977,7 @@ fn ext2_read_small_file(mount: Ext2Mount, inode_number: usize,
 }
 
 private inline fn ext2_read_small_file_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, inode_number: usize,
+        mount: borrow &Ext2Mount, inode_number: usize,
                         destination: borrow []u8)
         -> Ext2ReadResult !{unsafe} {
     match ext2_read_inode(slot, mount, inode_number) {
@@ -1034,7 +1034,7 @@ private inline fn ext2_read_small_file_with(slot: borrow Ext2Slot[0],
 // The supported range is derived from the 12 direct pointers and the
 // single- and double-indirect pointer fanout of this filesystem's block size.
 // Triple-indirect traversal remains outside the present rootfs requirement.
-fn ext2_read_file_chunk(mount: Ext2Mount, inode_number: usize,
+fn ext2_read_file_chunk(mount: borrow &Ext2Mount, inode_number: usize,
                         offset: usize, destination: borrow uninit []u8)
         -> Ext2ReadResult !{unsafe}
         ensures match result { Ext2ReadResult::Read(n) => init(destination[0..<n]),
@@ -1047,7 +1047,7 @@ fn ext2_read_file_chunk(mount: Ext2Mount, inode_number: usize,
 }
 
 private inline fn ext2_read_file_chunk_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, inode_number: usize,
+        mount: borrow &Ext2Mount, inode_number: usize,
                         offset: usize, destination: borrow uninit []u8)
         -> Ext2ReadResult !{unsafe}
         ensures match result { Ext2ReadResult::Read(n) => init(destination[0..<n]),
@@ -1095,7 +1095,7 @@ private inline fn ext2_read_file_chunk_with(slot: borrow Ext2Slot[0],
     }
 }
 
-fn ext2_read_directory_chunk(mount: Ext2Mount, inode_number: usize,
+fn ext2_read_directory_chunk(mount: borrow &Ext2Mount, inode_number: usize,
                              offset: usize, destination: borrow uninit []u8)
         -> Ext2ReadResult !{unsafe}
         ensures match result { Ext2ReadResult::Read(n) => init(destination[0..<n]),
@@ -1108,7 +1108,7 @@ fn ext2_read_directory_chunk(mount: Ext2Mount, inode_number: usize,
 }
 
 private inline fn ext2_read_directory_chunk_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, inode_number: usize,
+        mount: borrow &Ext2Mount, inode_number: usize,
                              offset: usize, destination: borrow uninit []u8)
         -> Ext2ReadResult !{unsafe}
         ensures match result { Ext2ReadResult::Read(n) => init(destination[0..<n]),
@@ -1162,7 +1162,7 @@ private inline fn ext2_read_directory_chunk_with(slot: borrow Ext2Slot[0],
     }
 }
 
-fn ext2_inode_is_symlink(mount: Ext2Mount, inode_number: usize) -> bool {
+fn ext2_inode_is_symlink(mount: borrow &Ext2Mount, inode_number: usize) -> bool {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: bool = ext2_inode_is_symlink_with(slot, mount, inode_number);
     ext2_slot_release(slot);
@@ -1170,7 +1170,7 @@ fn ext2_inode_is_symlink(mount: Ext2Mount, inode_number: usize) -> bool {
 }
 
 private inline fn ext2_inode_is_symlink_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, inode_number: usize) -> bool {
+        mount: borrow &Ext2Mount, inode_number: usize) -> bool {
     match ext2_read_inode(slot, mount, inode_number) {
         Ext2InodeResult::Invalid => { return false; }
         Ext2InodeResult::Inode(inode) => {
@@ -1179,7 +1179,7 @@ private inline fn ext2_inode_is_symlink_with(slot: borrow Ext2Slot[0],
     }
 }
 
-fn ext2_regular_file_size(mount: Ext2Mount, inode_number: usize) -> usize {
+fn ext2_regular_file_size(mount: borrow &Ext2Mount, inode_number: usize) -> usize {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: usize = ext2_regular_file_size_with(slot, mount, inode_number);
     ext2_slot_release(slot);
@@ -1187,7 +1187,7 @@ fn ext2_regular_file_size(mount: Ext2Mount, inode_number: usize) -> usize {
 }
 
 private inline fn ext2_regular_file_size_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, inode_number: usize) -> usize {
+        mount: borrow &Ext2Mount, inode_number: usize) -> usize {
     match ext2_read_inode(slot, mount, inode_number) {
         Ext2InodeResult::Invalid => { return 0; }
         Ext2InodeResult::Inode(inode) => {
@@ -1197,14 +1197,14 @@ private inline fn ext2_regular_file_size_with(slot: borrow Ext2Slot[0],
     }
 }
 
-fn ext2_inode_mode(mount: Ext2Mount, inode_number: usize) -> usize {
+fn ext2_inode_mode(mount: borrow &Ext2Mount, inode_number: usize) -> usize {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: usize = ext2_inode_mode_with(slot, mount, inode_number);
     ext2_slot_release(slot);
     return result;
 }
 
-private fn ext2_inode_mode_with(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_inode_mode_with(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_number: usize) -> usize {
     match ext2_read_inode(slot, mount, inode_number) {
         Ext2InodeResult::Invalid => { return 0; }
@@ -1212,14 +1212,14 @@ private fn ext2_inode_mode_with(slot: borrow Ext2Slot[0], mount: Ext2Mount,
     }
 }
 
-fn ext2_inode_size(mount: Ext2Mount, inode_number: usize) -> usize {
+fn ext2_inode_size(mount: borrow &Ext2Mount, inode_number: usize) -> usize {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: usize = ext2_inode_size_with(slot, mount, inode_number);
     ext2_slot_release(slot);
     return result;
 }
 
-private inline fn ext2_inode_size_with(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private inline fn ext2_inode_size_with(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_number: usize) -> usize {
     match ext2_read_inode(slot, mount, inode_number) {
         Ext2InodeResult::Invalid => { return 0; }
@@ -1229,7 +1229,7 @@ private inline fn ext2_inode_size_with(slot: borrow Ext2Slot[0], mount: Ext2Moun
 
 must_use variant Ext2RegularFileStat { Invalid; Found((usize, usize)); }
 
-fn ext2_regular_file_stat(mount: Ext2Mount, inode_number: usize)
+fn ext2_regular_file_stat(mount: borrow &Ext2Mount, inode_number: usize)
         -> Ext2RegularFileStat {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2RegularFileStat = ext2_regular_file_stat_with(slot, mount, inode_number);
@@ -1237,7 +1237,7 @@ fn ext2_regular_file_stat(mount: Ext2Mount, inode_number: usize)
     return result;
 }
 
-private fn ext2_regular_file_stat_with(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_regular_file_stat_with(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_number: usize) -> Ext2RegularFileStat {
     match ext2_read_inode(slot, mount, inode_number) {
         Ext2InodeResult::Invalid => { return Ext2RegularFileStat::Invalid; }
@@ -1253,7 +1253,7 @@ private fn ext2_regular_file_stat_with(slot: borrow Ext2Slot[0], mount: Ext2Moun
     }
 }
 
-fn ext2_regular_file_allocated_sectors(mount: Ext2Mount,
+fn ext2_regular_file_allocated_sectors(mount: borrow &Ext2Mount,
                                        inode_number: usize)
         -> Ext2CountResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -1263,7 +1263,7 @@ fn ext2_regular_file_allocated_sectors(mount: Ext2Mount,
 }
 
 private inline fn ext2_regular_file_allocated_sectors_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount,
+        mount: borrow &Ext2Mount,
                                        inode_number: usize)
         -> Ext2CountResult {
     match ext2_read_inode(slot, mount, inode_number) {
@@ -1285,7 +1285,7 @@ private inline fn ext2_regular_file_allocated_sectors_with(slot: borrow Ext2Slot
     }
 }
 
-fn ext2_resize_small_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, inode_number: usize,
+fn ext2_resize_small_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, inode_number: usize,
                           source: borrow []const u8)
         -> Ext2ResizeResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -1296,14 +1296,14 @@ fn ext2_resize_small_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], 
 }
 
 private inline fn ext2_resize_small_file_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, inode_number: usize,
+        mount: borrow &Ext2Mount, inode_number: usize,
                           source: borrow []const u8)
         -> Ext2ResizeResult !{unsafe} {
     return ext2_replace_regular_file_with(guard, slot, mount, inode_number, source,
                                      EXT2_MAX_WRITE_ALLOCATIONS);
 }
 
-fn ext2_read_fast_symlink(mount: Ext2Mount, inode_number: usize,
+fn ext2_read_fast_symlink(mount: borrow &Ext2Mount, inode_number: usize,
                           destination: borrow []u8)
         -> Ext2SymlinkResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -1314,7 +1314,7 @@ fn ext2_read_fast_symlink(mount: Ext2Mount, inode_number: usize,
 }
 
 private inline fn ext2_read_fast_symlink_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, inode_number: usize,
+        mount: borrow &Ext2Mount, inode_number: usize,
                           destination: borrow []u8)
         -> Ext2SymlinkResult !{unsafe} {
     match ext2_read_inode(slot, mount, inode_number) {
@@ -1354,7 +1354,7 @@ private inline fn ext2_read_fast_symlink_with(slot: borrow Ext2Slot[0],
     }
 }
 
-fn ext2_update_free_counts(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+fn ext2_update_free_counts(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_counter: bool,
                            allocate: bool) -> Ext2CounterResult {
     match block_read(mount.device, EXT2_SUPERBLOCK_BLOCK,
@@ -1421,14 +1421,14 @@ struct Ext2Statfs {
 
 must_use variant Ext2StatfsResult { Invalid; Counts(Ext2Statfs); }
 
-fn ext2_statfs(mount: Ext2Mount) -> Ext2StatfsResult {
+fn ext2_statfs(mount: borrow &Ext2Mount) -> Ext2StatfsResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2StatfsResult = ext2_statfs_with(slot, mount);
     ext2_slot_release(slot);
     return result;
 }
 
-private fn ext2_statfs_with(slot: borrow Ext2Slot[0], mount: Ext2Mount)
+private fn ext2_statfs_with(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount)
         -> Ext2StatfsResult {
     match block_read(mount.device, EXT2_SUPERBLOCK_BLOCK,
                      ext2_scratch[slot.index].metadata as []u8) {
@@ -1471,7 +1471,7 @@ private fn ext2_statfs_with(slot: borrow Ext2Slot[0], mount: Ext2Mount)
     return Ext2StatfsResult::Counts(counts);
 }
 
-fn ext2_free_counts(mount: Ext2Mount) -> Ext2FreeCountsResult {
+fn ext2_free_counts(mount: borrow &Ext2Mount) -> Ext2FreeCountsResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2FreeCountsResult = ext2_free_counts_with(slot, mount);
     ext2_slot_release(slot);
@@ -1479,7 +1479,7 @@ fn ext2_free_counts(mount: Ext2Mount) -> Ext2FreeCountsResult {
 }
 
 private fn ext2_free_counts_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount) -> Ext2FreeCountsResult {
+        mount: borrow &Ext2Mount) -> Ext2FreeCountsResult {
     match block_read(mount.device, EXT2_SUPERBLOCK_BLOCK,
                      ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => { return Ext2FreeCountsResult::Invalid; }
@@ -1503,7 +1503,7 @@ private fn ext2_free_counts_with(slot: borrow Ext2Slot[0],
     return Ext2FreeCountsResult::Counts((free_blocks, free_inodes));
 }
 
-fn ext2_block_bitmap_snapshot(mount: Ext2Mount,
+fn ext2_block_bitmap_snapshot(mount: borrow &Ext2Mount,
                               destination: borrow [u8; KERNEL_BLOCK_SIZE..])
         -> Ext2ReadResult {
     match block_read(mount.device, mount.block_bitmap_block, destination) {
@@ -1559,7 +1559,7 @@ fn ext2_is_fenced() -> bool { return atomic_word_load(&ext2_fenced) != 0; }
 // Every mutating write goes through here, so a fenced mount refuses all of
 // them -- create, unlink, mkdir and rename included, which report their
 // ordinary failure. Repair uses the raw block_write.
-private fn ext2_block_write(mount: Ext2Mount, block: usize,
+private fn ext2_block_write(mount: borrow &Ext2Mount, block: usize,
                             source: borrow [u8; KERNEL_BLOCK_SIZE..])
         -> BlockIoResult !{unsafe} {
     if (atomic_word_load(&ext2_fenced) != 0) { return BlockIoResult::Invalid; }
@@ -1568,7 +1568,7 @@ private fn ext2_block_write(mount: Ext2Mount, block: usize,
 
 // Clear one bitmap bit whether or not it is set. True when the bit is clear
 // on the device afterwards.
-private fn ext2_bitmap_force_clear(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_bitmap_force_clear(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_bitmap: bool,
                                    index: usize) -> bool !{unsafe} {
     let mut bitmap_block: usize = mount.block_bitmap_block;
@@ -1597,7 +1597,7 @@ private fn ext2_bitmap_force_clear(slot: borrow Ext2Slot[0], mount: Ext2Mount,
     }
 }
 
-private fn ext2_count_free(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_count_free(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_bitmap: bool)
         -> Ext2CountResult !{unsafe} {
     let mut bitmap_block: usize = mount.block_bitmap_block;
@@ -1629,7 +1629,7 @@ private fn ext2_count_free(slot: borrow Ext2Slot[0], mount: Ext2Mount,
 // Rewrite the superblock's and the group descriptor's free counts from the
 // bitmaps. True when both writes completed.
 private fn ext2_recount(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount) -> bool !{unsafe} {
+        mount: borrow &Ext2Mount) -> bool !{unsafe} {
     let free_blocks: usize = match ext2_count_free(slot, mount, false) {
         Ext2CountResult::Invalid => { return false; }
         Ext2CountResult::Counted(count) => { count }
@@ -1671,7 +1671,7 @@ private fn ext2_recount(slot: borrow Ext2Slot[0],
 
 // The invariant a repair restores: both counters equal the number of clear
 // bits in their bitmaps.
-fn ext2_counters_match_bitmaps(mount: Ext2Mount) -> bool !{unsafe} {
+fn ext2_counters_match_bitmaps(mount: borrow &Ext2Mount) -> bool !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: bool = ext2_counters_match_bitmaps_with(slot, mount);
     ext2_slot_release(slot);
@@ -1679,7 +1679,7 @@ fn ext2_counters_match_bitmaps(mount: Ext2Mount) -> bool !{unsafe} {
 }
 
 private inline fn ext2_counters_match_bitmaps_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount) -> bool !{unsafe} {
+        mount: borrow &Ext2Mount) -> bool !{unsafe} {
     let free_blocks: usize = match ext2_count_free(slot, mount, false) {
         Ext2CountResult::Invalid => { return false; }
         Ext2CountResult::Counted(count) => { count }
@@ -1711,7 +1711,7 @@ linear struct Ext2BitmapFill[unit: usize] {
 }
 must_use variant Ext2BitmapFillResult { Invalid; Filled(Ext2BitmapFill[0]); }
 
-fn ext2_bitmap_fill(mount: Ext2Mount, inode_bitmap: bool,
+fn ext2_bitmap_fill(mount: borrow &Ext2Mount, inode_bitmap: bool,
                     saved: borrow uninit [u8; KERNEL_BLOCK_SIZE..])
         -> Ext2BitmapFillResult !{unsafe}
         ensures match result { Ext2BitmapFillResult::Filled(fill) => init(saved[0..<KERNEL_BLOCK_SIZE]), _ => true } {
@@ -1771,7 +1771,7 @@ fn ext2_bitmap_fill_marked(fill: borrow Ext2BitmapFill[0]) -> usize {
 
 // Puts the saved bitmap back with the raw write, as a repair does, so a
 // fence raised meanwhile cannot strand the marked items.
-fn ext2_bitmap_fill_restore(mount: Ext2Mount, fill: sink Ext2BitmapFill[0],
+fn ext2_bitmap_fill_restore(mount: borrow &Ext2Mount, fill: sink Ext2BitmapFill[0],
                             saved: borrow [u8; KERNEL_BLOCK_SIZE..])
         -> Ext2OwnerReleaseResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -1782,7 +1782,7 @@ fn ext2_bitmap_fill_restore(mount: Ext2Mount, fill: sink Ext2BitmapFill[0],
 }
 
 private fn ext2_bitmap_fill_restore_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, fill: sink Ext2BitmapFill[0],
+        mount: borrow &Ext2Mount, fill: sink Ext2BitmapFill[0],
         saved: borrow [u8; KERNEL_BLOCK_SIZE..])
         -> Ext2OwnerReleaseResult !{unsafe} {
     let mut bitmap_block: usize = mount.block_bitmap_block;
@@ -1801,7 +1801,7 @@ private fn ext2_bitmap_fill_restore_with(slot: borrow Ext2Slot[0],
 
 // Give back one claim that will never be handed out. Fences the mount when
 // the bit or the counters cannot be made right.
-private fn ext2_settle_claim(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_settle_claim(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_bitmap: bool,
                              index: usize) !{unsafe} {
     if (ext2_bitmap_force_clear(slot, mount, inode_bitmap, index) == false ||
@@ -1814,7 +1814,7 @@ private fn ext2_settle_claim(guard: borrow Ext2MutationGuard[&ext2_mutation_lock
 // Try to make a fenced mount writable again: the counters are rewritten from
 // the bitmaps and read back as agreeing. Blocks leaked by the failure that
 // fenced it stay allocated (see the limitations above).
-fn ext2_recover(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> Ext2RecoverResult !{unsafe} {
+fn ext2_recover(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> Ext2RecoverResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2RecoverResult = ext2_recover_with(guard, slot, mount);
     ext2_slot_release(slot);
@@ -1822,7 +1822,7 @@ fn ext2_recover(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext
 }
 
 private inline fn ext2_recover_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount) -> Ext2RecoverResult !{unsafe} {
+        mount: borrow &Ext2Mount) -> Ext2RecoverResult !{unsafe} {
     // GitHub issue #1088: a release whose rollback failed finishes it first.
     let owed: usize = atomic_word_load(&ext2_undo_owed);
     if (owed > 0) {
@@ -1938,7 +1938,7 @@ private fn ext2_undo_save(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], 
 // Write `block` from the buffer whose range ext2_undo_save just kept. The
 // row joins the log only when the write landed: a rejected write left the
 // block as it was, so there is nothing of it to put back.
-private fn ext2_undo_write(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_undo_write(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         undo: borrow mut Ext2Undo[0], block: usize, in_file: bool)
         -> bool !{unsafe} {
     let row: usize = undo.count;
@@ -1964,7 +1964,7 @@ private fn ext2_undo_write(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
 
 // Put row `row` back with the raw block_write, a repair a fenced mount still
 // allows. Uses the metadata buffer.
-private fn ext2_undo_put_back(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_undo_put_back(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         row: usize) -> bool !{unsafe} {
     if (row >= EXT2_UNDO_ROWS) { return false; }
     let block: usize = guarded_ref(guard, ext2_mutation_state.undo)[row].block;
@@ -1996,7 +1996,7 @@ private fn ext2_undo_put_back(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
 // still owed: zero when all landed, otherwise the rows up to and including
 // the first that did not. Putting a row back twice writes the same bytes,
 // so replaying rows already put back is harmless.
-private fn ext2_undo_replay(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_undo_replay(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         rows: usize) -> usize !{unsafe} {
     let mut remaining: usize = rows;
     for step: usize in 0..<EXT2_UNDO_ROWS {
@@ -2016,7 +2016,7 @@ private fn ext2_undo_commit(undo: sink Ext2Undo[0]) {}
 
 // The operation failed: put its rows back. False when a row could not be,
 // in which case the mount is fenced and owes the rest (see above).
-private fn ext2_undo_abort(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_undo_abort(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         undo: sink Ext2Undo[0]) -> bool !{unsafe} {
     let owed: usize = ext2_undo_replay(guard, slot, mount, undo.count);
     if (owed == 0) { return true; }
@@ -2030,7 +2030,7 @@ private fn ext2_undo_abort(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
 // the operation happened (the mount is fenced too when the recount failed).
 must_use variant Ext2ReleaseResult { RolledBack; Fenced; Committed; }
 
-private fn ext2_release_abort(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_release_abort(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         undo: sink Ext2Undo[0]) -> Ext2ReleaseResult !{unsafe} {
     if (ext2_undo_abort(guard, slot, mount, undo)) {
         return Ext2ReleaseResult::RolledBack;
@@ -2049,7 +2049,7 @@ struct Ext2BlockMap {
 
 must_use variant Ext2BlockMapResult { Invalid; Map(Ext2BlockMap); }
 
-private fn ext2_block_map_read(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_block_map_read(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         file: Ext2Inode) -> Ext2BlockMapResult {
     if (file.size > ext2_max_regular_file_size()) {
         return Ext2BlockMapResult::Invalid;
@@ -2078,7 +2078,7 @@ private fn ext2_block_map_read(slot: borrow Ext2Slot[0], mount: Ext2Mount,
 // effort, after the commit.
 variant Ext2WalkMode { Check; Clear; Scrub; }
 
-private fn ext2_walk_visit(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_walk_visit(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         mode: Ext2WalkMode, block: usize) -> bool !{unsafe} {
     if (block < 2 || block >= mount.filesystem_blocks) { return false; }
     let index: usize = block - 1;
@@ -2109,7 +2109,7 @@ private fn ext2_walk_visit(slot: borrow Ext2Slot[0], mount: Ext2Mount,
 // Entry `index` of pointer block `block`, read afresh into the metadata
 // buffer: a scrub in between overwrites the file buffer, and the visits of
 // Check and Clear read the file buffer only.
-private fn ext2_walk_entry(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_walk_entry(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         block: usize, index: usize) -> Ext2CountResult {
     match block_read(mount.device, block,
                      ext2_scratch[slot.index].metadata as []u8) {
@@ -2123,7 +2123,7 @@ private fn ext2_walk_entry(slot: borrow Ext2Slot[0], mount: Ext2Mount,
 // The data blocks of one pointer block, `count` of them at most, then the
 // pointer block itself, so a scrub reads every entry before it zeroes them.
 private fn ext2_walk_pointer_block(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, mode: Ext2WalkMode, block: usize, count: usize)
+        mount: borrow &Ext2Mount, mode: Ext2WalkMode, block: usize, count: usize)
         -> bool !{unsafe} {
     if (block < 2 || block >= mount.filesystem_blocks) { return false; }
     for index: usize in 0..<ext2_pointer_count() {
@@ -2146,7 +2146,7 @@ private fn ext2_walk_pointer_block(slot: borrow Ext2Slot[0],
 // Every block the map names -- data blocks, the singly-indirect block, and
 // the doubly-indirect block with its second-level blocks. False on the
 // first block that fails its visit or pointer block that cannot be read.
-private fn ext2_walk_map(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_walk_map(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         map: Ext2BlockMap, mode: Ext2WalkMode) -> bool !{unsafe} {
     let pointers: usize = ext2_pointer_count();
     let blocks: usize = map.blocks;
@@ -2189,7 +2189,7 @@ private fn ext2_walk_map(slot: borrow Ext2Slot[0], mount: Ext2Mount,
 // block bitmap, then the counters are recounted from the bitmaps and the
 // freed blocks scrubbed. A failed read, a block whose bit is already clear,
 // or a rejected bitmap write rolls the log back instead.
-private fn ext2_release_commit(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_release_commit(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         undo: sink Ext2Undo[0], map: Ext2BlockMap)
         -> Ext2ReleaseResult !{unsafe} {
     let mut cleared: bool = false;
@@ -2215,7 +2215,7 @@ private fn ext2_release_commit(guard: borrow Ext2MutationGuard[&ext2_mutation_lo
 
 // The blocks of `map` all marked allocated: a release checks this before its
 // first write, so a corrupt map is refused with nothing written.
-private fn ext2_release_check(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_release_check(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         map: Ext2BlockMap) -> bool !{unsafe} {
     match block_read(mount.device, mount.block_bitmap_block,
                      ext2_scratch[slot.index].file as []u8) {
@@ -2226,7 +2226,7 @@ private fn ext2_release_check(slot: borrow Ext2Slot[0], mount: Ext2Mount,
 }
 
 // Logged: the whole inode record zeroed, as ext2_release_inode does.
-private fn ext2_inode_clear_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_inode_clear_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         undo: borrow mut Ext2Undo[0], file: Ext2Inode) -> bool !{unsafe} {
     match block_read(mount.device, file.table_block,
                      ext2_scratch[slot.index].metadata as []u8) {
@@ -2245,7 +2245,7 @@ private fn ext2_inode_clear_logged(guard: borrow Ext2MutationGuard[&ext2_mutatio
 
 // Logged: O_TRUNC's inode -- size 0, no sectors, no block pointers.
 private fn ext2_inode_truncate_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, undo: borrow mut Ext2Undo[0], file: Ext2Inode)
+        mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0], file: Ext2Inode)
         -> bool !{unsafe} {
     match block_read(mount.device, file.table_block,
                      ext2_scratch[slot.index].metadata as []u8) {
@@ -2272,7 +2272,7 @@ private fn ext2_inode_truncate_logged(guard: borrow Ext2MutationGuard[&ext2_muta
 }
 
 // Logged: an inode's link count.
-private fn ext2_inode_links_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_inode_links_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         undo: borrow mut Ext2Undo[0], file: Ext2Inode, links: usize)
         -> bool !{unsafe} {
     if (links > 0xFFFF) { return false; }
@@ -2294,7 +2294,7 @@ private fn ext2_inode_links_logged(guard: borrow Ext2MutationGuard[&ext2_mutatio
 // Logged: an inode's bitmap bit set (a create, GitHub issue #1120) or
 // cleared. The counters move at the recount.
 private fn ext2_inode_bitmap_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, undo: borrow mut Ext2Undo[0], inode_number: usize,
+        mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0], inode_number: usize,
         set: bool) -> bool !{unsafe} {
     if (inode_number < 2 || inode_number > mount.inode_count) { return false; }
     match block_read(mount.device, mount.inode_bitmap_block,
@@ -2319,7 +2319,7 @@ private fn ext2_inode_bitmap_logged(guard: borrow Ext2MutationGuard[&ext2_mutati
 
 // Logged: the group's used-directories count, up (mkdir) or down by one.
 private fn ext2_used_directories_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, undo: borrow mut Ext2Undo[0], increment: bool)
+        mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0], increment: bool)
         -> bool !{unsafe} {
     match block_read(mount.device, 2, ext2_scratch[slot.index].file as []u8) {
         BlockIoResult::Invalid => { return false; }
@@ -2342,7 +2342,7 @@ private fn ext2_used_directories_logged(guard: borrow Ext2MutationGuard[&ext2_mu
 // record is zeroed and its bit cleared, logged, and its blocks are freed by
 // the commit. The caller has logged the removal of its last name.
 private fn ext2_release_file_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, undo: sink Ext2Undo[0], file: Ext2Inode,
+        mount: borrow &Ext2Mount, undo: sink Ext2Undo[0], file: Ext2Inode,
         inode_number: usize) -> Ext2ReleaseResult !{unsafe} {
     let mut log: Ext2Undo[0] = undo;
     match ext2_block_map_read(slot, mount, file) {
@@ -2413,7 +2413,7 @@ fn ext2_retirement_complete(retirement: sink Ext2Retirement[stored_inode],
 
 private fn ext2_retirement_release_with(
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, inode_number: usize) -> Ext2ReleaseResult !{unsafe} {
+        mount: borrow &Ext2Mount, inode_number: usize) -> Ext2ReleaseResult !{unsafe} {
     match ext2_read_inode(slot, mount, inode_number) {
         Ext2InodeResult::Invalid => { return Ext2ReleaseResult::RolledBack; }
         Ext2InodeResult::Inode(file) => {
@@ -2427,7 +2427,7 @@ private fn ext2_retirement_release_with(
 }
 
 fn ext2_retirement_try(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
-        mount: Ext2Mount, permit: sink Ext2RetirementIo[inode, generation])
+        mount: borrow &Ext2Mount, permit: sink Ext2RetirementIo[inode, generation])
         -> Ext2RetirementAttempt[inode, generation] !{unsafe} {
     if (ext2_is_fenced()) {
         ext2_retirement_io_cancel(permit);
@@ -2456,7 +2456,7 @@ fn ext2_retirement_try(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
     }
 }
 
-fn ext2_bitmap_claim(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+fn ext2_bitmap_claim(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_bitmap: bool,
                      first_index: usize, item_count: usize)
         -> Ext2BitmapClaimResult {
@@ -2504,7 +2504,7 @@ fn ext2_bitmap_claim(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot:
     return Ext2BitmapClaimResult::Full;
 }
 
-fn ext2_bitmap_release(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+fn ext2_bitmap_release(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_bitmap: bool,
                        index: usize) -> Ext2BitmapReleaseResult {
     let mut bitmap_block: usize = mount.block_bitmap_block;
@@ -2539,7 +2539,7 @@ fn ext2_bitmap_release(slot: borrow Ext2Slot[0], mount: Ext2Mount,
     }
 }
 
-fn ext2_bitmap_roundtrip_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount)
+fn ext2_bitmap_roundtrip_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount)
         -> Ext2BitmapProbeResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2BitmapProbeResult = ext2_bitmap_roundtrip_check_with(guard, slot,
@@ -2549,7 +2549,7 @@ fn ext2_bitmap_roundtrip_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lo
 }
 
 private inline fn ext2_bitmap_roundtrip_check_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount)
+        mount: borrow &Ext2Mount)
         -> Ext2BitmapProbeResult {
     let mut before_blocks: usize = 0;
     let mut before_inodes: usize = 0;
@@ -2650,7 +2650,7 @@ fn ext2_inode_owner_new(bitmap_index: usize,
 }
 
 fn ext2_allocate_block(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount) -> Ext2BlockAllocResult {
+        mount: borrow &Ext2Mount) -> Ext2BlockAllocResult {
     let inode_table_bytes: usize = mount.inode_count * mount.inode_size;
     let inode_table_blocks: usize =
         (inode_table_bytes + KERNEL_BLOCK_SIZE - 1) / KERNEL_BLOCK_SIZE;
@@ -2688,7 +2688,7 @@ fn ext2_allocate_block(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slo
 }
 
 fn ext2_allocate_inode(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount) -> Ext2InodeAllocResult {
+        mount: borrow &Ext2Mount) -> Ext2InodeAllocResult {
     // Inodes 1..10 are ext2 reserved in revision 1. Bitmap index 10 is
     // therefore the first allocatable inode (inode number 11).
     match ext2_bitmap_claim(guard, slot, mount, true, 10, mount.inode_count) {
@@ -2745,7 +2745,7 @@ fn ext2_inode_number(owner: borrow Ext2InodeOwner[inode]) -> usize @ inode {
     return owner.witness;
 }
 
-fn ext2_release_block(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+fn ext2_release_block(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
                       owner: sink Ext2BlockOwner[block])
         -> Ext2OwnerReleaseResult {
     for i: usize in 0..<KERNEL_BLOCK_SIZE { ext2_scratch[slot.index].file[i] = 0; }
@@ -2774,7 +2774,7 @@ private fn ext2_write_allocations_begin() -> Ext2WriteAllocations[0] {
 private fn ext2_block_owner_staged(owner: sink Ext2BlockOwner[block]) {}
 
 private fn ext2_write_allocations_record(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, allocations: sink Ext2WriteAllocations[0],
+        mount: borrow &Ext2Mount, allocations: sink Ext2WriteAllocations[0],
         owner: sink Ext2BlockOwner[block]) -> Ext2WriteRecordResult {
     let index: usize = allocations.count;
     if (index >= EXT2_MAX_WRITE_ALLOCATIONS) {
@@ -2806,7 +2806,7 @@ private fn ext2_write_allocations_block(slot: borrow Ext2Slot[0],
 // recount completed. A failed scrub is not counted: the block is already free,
 // and the scrub only keeps the staged bytes from a later owner.
 private fn ext2_write_allocations_rollback(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, allocations: sink Ext2WriteAllocations[0])
+        mount: borrow &Ext2Mount, allocations: sink Ext2WriteAllocations[0])
         -> Ext2WriteFinishResult !{unsafe} {
     let mut settled: bool = true;
     for index: usize in 0..<EXT2_MAX_WRITE_ALLOCATIONS {
@@ -2845,7 +2845,7 @@ private fn ext2_write_allocations_rollback(guard: borrow Ext2MutationGuard[&ext2
     return Ext2WriteFinishResult::Invalid;
 }
 
-private fn ext2_write_abort(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_write_abort(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
                             allocations: sink Ext2WriteAllocations[0])
         -> Ext2ResizeResult !{unsafe} {
     match ext2_write_allocations_rollback(guard, slot, mount, allocations) {
@@ -2857,7 +2857,7 @@ private fn ext2_write_abort(guard: borrow Ext2MutationGuard[&ext2_mutation_lock]
 }
 
 // Exhaustion keeps its reason only after rollback has proved consistency.
-private fn ext2_write_no_space_abort(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_write_no_space_abort(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
                                     allocations: sink Ext2WriteAllocations[0])
         -> Ext2ResizeResult !{unsafe} {
     match ext2_write_abort(guard, slot, mount, allocations) {
@@ -2874,7 +2874,7 @@ private fn ext2_write_allocations_published(
 // Replace a regular file through one indirect level. Every new block is
 // filled before the inode names any of them. A failed claim or data write
 // rolls back the entire new set and leaves the old inode/data untouched.
-fn ext2_replace_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, inode_number: usize,
+fn ext2_replace_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, inode_number: usize,
                              source: borrow []const u8, allocation_budget: usize)
         -> Ext2ResizeResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -2885,14 +2885,14 @@ fn ext2_replace_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock
 }
 
 private fn ext2_replace_regular_file_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, inode_number: usize,
+        mount: borrow &Ext2Mount, inode_number: usize,
                              source: borrow []const u8, allocation_budget: usize)
         -> Ext2ResizeResult !{unsafe} {
     return ext2_update_regular_file(guard, slot, mount, inode_number, 0, source,
                                     false, allocation_budget);
 }
 
-fn ext2_write_regular_file_range(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, inode_number: usize,
+fn ext2_write_regular_file_range(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, inode_number: usize,
                                  offset: usize, source: borrow []const u8)
         -> Ext2ResizeResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -2903,7 +2903,7 @@ fn ext2_write_regular_file_range(guard: borrow Ext2MutationGuard[&ext2_mutation_
 }
 
 private inline fn ext2_write_regular_file_range_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, inode_number: usize,
+        mount: borrow &Ext2Mount, inode_number: usize,
                                  offset: usize, source: borrow []const u8)
         -> Ext2ResizeResult !{unsafe} {
     if (source.len == 0) { return Ext2ResizeResult::Invalid; }
@@ -2970,7 +2970,7 @@ private fn ext2_named_blocks(old_blocks: borrow [usize; EXT2_MAX_SINGLE_FILE_BLO
     return named;
 }
 
-private fn ext2_update_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_update_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_number: usize,
                                     offset: usize, source: borrow []const u8,
                                     preserve_existing: bool,
@@ -3334,7 +3334,7 @@ private fn ext2_update_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutati
 
 // A small exercise of the same runtime-sized owner that file replacement
 // uses: two claims must be released by one rollback obligation.
-fn ext2_write_allocations_roundtrip_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount)
+fn ext2_write_allocations_roundtrip_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount)
         -> Ext2BitmapProbeResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2BitmapProbeResult = ext2_write_allocations_roundtrip_check_with(guard, slot, mount);
@@ -3342,7 +3342,7 @@ fn ext2_write_allocations_roundtrip_check(guard: borrow Ext2MutationGuard[&ext2_
     return result;
 }
 
-private inline fn ext2_write_allocations_roundtrip_check_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount)
+private inline fn ext2_write_allocations_roundtrip_check_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount)
         -> Ext2BitmapProbeResult {
     let mut before_blocks: usize = 0;
     let mut before_inodes: usize = 0;
@@ -3426,7 +3426,7 @@ private inline fn ext2_write_allocations_roundtrip_check_with(guard: borrow Ext2
     return Ext2BitmapProbeResult::Invalid;
 }
 
-fn ext2_release_inode(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+fn ext2_release_inode(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
                       owner: sink Ext2InodeOwner[inode])
         -> Ext2OwnerReleaseResult {
     let byte_offset: usize = owner.bitmap_index * mount.inode_size;
@@ -3460,7 +3460,7 @@ fn ext2_release_inode(slot: borrow Ext2Slot[0], mount: Ext2Mount,
     }
 }
 
-fn ext2_owner_roundtrip_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> Ext2BitmapProbeResult {
+fn ext2_owner_roundtrip_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> Ext2BitmapProbeResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2BitmapProbeResult = ext2_owner_roundtrip_check_with(guard, slot,
             mount);
@@ -3469,7 +3469,7 @@ fn ext2_owner_roundtrip_check(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
 }
 
 private inline fn ext2_owner_roundtrip_check_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount) -> Ext2BitmapProbeResult {
+        mount: borrow &Ext2Mount) -> Ext2BitmapProbeResult {
     match ext2_allocate_block(guard, slot, mount) {
         Ext2BlockAllocResult::NoSpace => {
             return Ext2BitmapProbeResult::Invalid;
@@ -3557,7 +3557,7 @@ private fn ext2_directory_block_count(directory: Ext2Inode) -> usize {
     return directory.size / KERNEL_BLOCK_SIZE;
 }
 
-private fn ext2_directory_block_at(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_directory_block_at(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         directory: Ext2Inode,
                                    index: usize) -> usize {
     let block: usize = ext2_inode_block_pointer(slot, mount, directory, index);
@@ -3631,7 +3631,7 @@ private fn ext2_claims_hold(claims: borrow Ext2Claims[0], block: usize)
 // A free block for `claims`, chosen without writing: the first clear bit
 // past the inode table that `claims` does not hold already. Uses the
 // metadata buffer.
-private fn ext2_claim_pick(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_claim_pick(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         claims: borrow mut Ext2Claims[0]) -> Ext2BitmapClaimResult {
     let count: usize = claims.count;
     if (count >= EXT2_CLAIM_BLOCKS) { return Ext2BitmapClaimResult::Invalid; }
@@ -3668,7 +3668,7 @@ private fn ext2_claim_pick(slot: borrow Ext2Slot[0], mount: Ext2Mount,
 // is clear until the commit, so nothing reads it, and a rollback leaves it
 // free with these bytes in it: an allocation zeroes a block before handing
 // it out.
-private fn ext2_claimed_write(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_claimed_write(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         claims: borrow Ext2Claims[0], block: usize) -> bool !{unsafe} {
     if (ext2_claims_hold(claims, block) == false) { return false; }
     match ext2_block_write(mount, block,
@@ -3681,7 +3681,7 @@ private fn ext2_claimed_write(slot: borrow Ext2Slot[0], mount: Ext2Mount,
 // The inode a create claims, chosen without writing: the first clear bit
 // from inode 11 (1..10 are reserved in revision 1). Uses the metadata
 // buffer.
-private fn ext2_inode_pick(slot: borrow Ext2Slot[0], mount: Ext2Mount)
+private fn ext2_inode_pick(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount)
         -> Ext2BitmapClaimResult {
     if (mount.inode_count > KERNEL_BLOCK_SIZE * 8) {
         return Ext2BitmapClaimResult::Invalid;
@@ -3704,7 +3704,7 @@ private fn ext2_inode_pick(slot: borrow Ext2Slot[0], mount: Ext2Mount)
 
 // Logged: a claimed inode's record written whole -- mode, size, links,
 // sectors and its first block pointer, everything else zero.
-private fn ext2_inode_init_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_inode_init_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         undo: borrow mut Ext2Undo[0], inode_number: usize, mode: usize,
         size: usize, links: usize, sectors: usize, block: usize)
         -> bool !{unsafe} {
@@ -3746,7 +3746,7 @@ private fn ext2_inode_init_logged(guard: borrow Ext2MutationGuard[&ext2_mutation
 // `..` naming its parent, and the second record spans the rest of the
 // block. Written to the claimed block.
 private fn ext2_directory_init_claimed(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, claims: borrow Ext2Claims[0], block: usize,
+        mount: borrow &Ext2Mount, claims: borrow Ext2Claims[0], block: usize,
         inode_number: usize, parent_inode: usize) -> bool !{unsafe} {
     if (inode_number == 0 || parent_inode == 0 ||
         inode_number > mount.inode_count) {
@@ -3783,7 +3783,7 @@ private fn ext2_directory_init_claimed(slot: borrow Ext2Slot[0],
 // (GitHub issues #698, #968). GitHub issue #1120: the new blocks are
 // claimed, the pointer-block entry and the directory's inode logged.
 private fn ext2_directory_grow_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, undo: borrow mut Ext2Undo[0],
+        mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0],
         claims: borrow mut Ext2Claims[0], directory: Ext2Inode, blocks: usize,
         inode_number: usize, name: borrow []const u8)
         -> Ext2DirectoryAddResult !{unsafe} {
@@ -3914,7 +3914,7 @@ private fn ext2_directory_grow_logged(guard: borrow Ext2MutationGuard[&ext2_muta
 // length when the entry splits off its slack, or, for a dead record, its
 // inode and name length. Putting it back makes the new entry slack again.
 private fn ext2_directory_add_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, undo: borrow mut Ext2Undo[0],
+        mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0],
         claims: borrow mut Ext2Claims[0], directory_inode: usize,
         inode_number: usize, name: borrow []const u8)
         -> Ext2DirectoryAddResult !{unsafe} {
@@ -4018,7 +4018,7 @@ private fn ext2_directory_add_logged(guard: borrow Ext2MutationGuard[&ext2_mutat
 // when `recount` or a block was claimed. A failed recount fences, and
 // ext2_recover recounts. With no block claimed the last logged write was
 // the commit.
-private fn ext2_create_commit(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_create_commit(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         undo: sink Ext2Undo[0], claims: borrow Ext2Claims[0], recount: bool)
         -> Ext2ReleaseResult !{unsafe} {
     let count: usize = claims.count;
@@ -4070,7 +4070,7 @@ private fn ext2_create_commit(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
 // bitmap or directory and the rollback landed) or committed.
 must_use variant Ext2CreateStep { Invalid; NoSpace; Created; }
 
-private fn ext2_create_finish(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_create_finish(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         undo: sink Ext2Undo[0], claims: sink Ext2Claims[0], linked: bool,
         no_space: bool, recount: bool) -> Ext2CreateStep !{unsafe} {
     let mut held: Ext2Claims[0] = claims;
@@ -4102,7 +4102,7 @@ private fn ext2_create_step(result: Ext2ReleaseResult, no_space: bool)
 // in place, which is rename's replacement of an existing target (GitHub
 // issue #1088) -- one write, so the target name never goes missing.
 private fn ext2_directory_rewrite_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, undo: borrow mut Ext2Undo[0],
+        mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0],
         directory_inode: usize, inode_number: usize,
         name: borrow []const u8, replacement: usize)
         -> Ext2DirectoryResult !{unsafe} {
@@ -4227,7 +4227,7 @@ private fn ext2_directory_rewrite_logged(guard: borrow Ext2MutationGuard[&ext2_m
 // The live entries of a directory, across every block it occupies, with dead
 // records skipped. It is the fixture's measure of "enumerated completely":
 // a walk that stopped at the first block would undercount a grown directory.
-fn ext2_directory_live_entries(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+fn ext2_directory_live_entries(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         directory_inode: usize)
         -> Ext2CountResult !{unsafe} {
     match ext2_read_inode(slot, mount, directory_inode) {
@@ -4296,7 +4296,7 @@ const EXT2_ROOT_INODE: usize = 2;
 // replacements made after publication, rather than this initial owner.
 fn ext2_linked_file_keep(linked: sink Ext2LinkedFile[inode, block]) {}
 
-fn ext2_create_root_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, name: []const u8, content: []const u8)
+fn ext2_create_root_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, name: []const u8, content: []const u8)
         -> Ext2CreateResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2CreateResult = ext2_create_root_file_with(guard, slot, mount,
@@ -4306,13 +4306,13 @@ fn ext2_create_root_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], m
 }
 
 private inline fn ext2_create_root_file_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, name: []const u8, content: []const u8)
+        mount: borrow &Ext2Mount, name: []const u8, content: []const u8)
         -> Ext2CreateResult {
     return ext2_create_file_in_with(guard, slot, mount, EXT2_ROOT_INODE, name,
             content);
 }
 
-fn ext2_unlink_root_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount,
+fn ext2_unlink_root_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
                          linked: sink Ext2LinkedFile[inode, block],
                          name: []const u8) -> Ext2UnlinkResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -4323,13 +4323,13 @@ fn ext2_unlink_root_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], m
 }
 
 private inline fn ext2_unlink_root_file_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount,
+        mount: borrow &Ext2Mount,
                          linked: sink Ext2LinkedFile[inode, block],
                          name: []const u8) -> Ext2UnlinkResult {
     return ext2_unlink_file_in_with(guard, slot, mount, EXT2_ROOT_INODE, linked, name);
 }
 
-fn ext2_create_file_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, directory_inode: usize,
+fn ext2_create_file_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, directory_inode: usize,
                        name: []const u8, content: []const u8) -> Ext2CreateResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2CreateResult = ext2_create_file_in_with(guard, slot, mount,
@@ -4338,7 +4338,7 @@ fn ext2_create_file_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mou
     return result;
 }
 
-private fn ext2_create_file_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_create_file_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         directory_inode: usize,
                        name: []const u8, content: []const u8) -> Ext2CreateResult {
     // GitHub issue #1120: the data block is claimed and written, the inode
@@ -4411,7 +4411,7 @@ must_use variant Ext2CreateEmptyResult { Invalid; NoSpace; Created(usize); }
 
 // GitHub issue #1147: `permissions` is the new inode's permission bits
 // (the low 12 of i_mode), the caller's mode with its umask applied.
-fn ext2_create_empty_file_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, directory_inode: usize,
+fn ext2_create_empty_file_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, directory_inode: usize,
                              name: borrow []const u8, permissions: usize)
         -> Ext2CreateEmptyResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -4422,7 +4422,7 @@ fn ext2_create_empty_file_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock
 }
 
 private fn ext2_create_empty_file_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, directory_inode: usize, name: borrow []const u8,
+        mount: borrow &Ext2Mount, directory_inode: usize, name: borrow []const u8,
         permissions: usize)
         -> Ext2CreateEmptyResult !{unsafe} {
     if (atomic_word_load(&ext2_fenced) != 0) { return Ext2CreateEmptyResult::Invalid; }
@@ -4465,7 +4465,7 @@ private fn ext2_create_empty_file_in_with(guard: borrow Ext2MutationGuard[&ext2_
     }
 }
 
-fn ext2_unlink_file_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, directory_inode: usize,
+fn ext2_unlink_file_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, directory_inode: usize,
                        linked: sink Ext2LinkedFile[inode, block],
                        name: []const u8) -> Ext2UnlinkResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -4475,7 +4475,7 @@ fn ext2_unlink_file_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mou
     return result;
 }
 
-private fn ext2_unlink_file_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_unlink_file_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         directory_inode: usize,
                        linked: sink Ext2LinkedFile[inode, block],
                        name: []const u8) -> Ext2UnlinkResult {
@@ -4531,7 +4531,7 @@ private fn ext2_linked_directory_new(block_owner: sink Ext2BlockOwner[block],
 fn ext2_directory_keep(linked: sink Ext2LinkedDirectory[inode, block]) {}
 
 // `permissions` as ext2_create_empty_file_in's (GitHub issue #1147).
-fn ext2_make_directory_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, parent_inode: usize,
+fn ext2_make_directory_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, parent_inode: usize,
                           name: borrow []const u8, permissions: usize)
         -> Ext2MkdirResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -4542,7 +4542,7 @@ fn ext2_make_directory_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], 
 }
 
 private fn ext2_make_directory_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, parent_inode: usize,
+        mount: borrow &Ext2Mount, parent_inode: usize,
                           name: borrow []const u8, permissions: usize)
         -> Ext2MkdirResult {
     match ext2_lookup_directory_with(slot, mount, parent_inode, name) {
@@ -4614,7 +4614,7 @@ private fn ext2_make_directory_in_with(guard: borrow Ext2MutationGuard[&ext2_mut
 
 // Everything short of writing: the directory must be the one-block
 // directory this owner made and must hold nothing but `.` and `..`.
-private fn ext2_rmdir_check(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_rmdir_check(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_number: usize, block_number: usize) -> Ext2RmdirStep !{unsafe} {
     match ext2_read_inode(slot, mount, inode_number) {
         Ext2InodeResult::Invalid => { return Ext2RmdirStep::Refused; }
@@ -4643,7 +4643,7 @@ private fn ext2_linked_directory_spent(
 // GitHub issue #1088: the entry, the parent's link, the group's
 // used-directories count, the inode record and its bit, all logged, then the
 // block freed by the commit. A rejected write puts every one back.
-private fn ext2_rmdir_release(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_rmdir_release(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         parent_inode: usize, linked: sink Ext2LinkedDirectory[inode, block],
         directory: Ext2Inode, name: borrow []const u8)
         -> Ext2RmdirResult !{unsafe} {
@@ -4713,7 +4713,7 @@ private fn ext2_linked_directory_mint(inode_bitmap_index: usize,
 // scheduler that nothing in this file could check, and which issue #9
 // removes. A peer READER takes no lock; it asks whether a mutation is in
 // flight and is sent to core 0 if one is.
-fn ext2_claim_directory(mount: Ext2Mount, parent_inode: usize,
+fn ext2_claim_directory(mount: borrow &Ext2Mount, parent_inode: usize,
                         name: borrow []const u8) -> Ext2ClaimResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2ClaimResult = ext2_claim_directory_with(slot, mount,
@@ -4723,7 +4723,7 @@ fn ext2_claim_directory(mount: Ext2Mount, parent_inode: usize,
 }
 
 private inline fn ext2_claim_directory_with(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, parent_inode: usize,
+        mount: borrow &Ext2Mount, parent_inode: usize,
                         name: borrow []const u8) -> Ext2ClaimResult !{unsafe} {
     if (name.len == 0) { return Ext2ClaimResult::Invalid; }
     if (name.len == 1) {
@@ -4788,7 +4788,7 @@ must_use variant Ext2RetainedUnlinkResult[inode: usize] {
     Retained(Ext2LastNameRemoved[inode]);
 }
 
-fn ext2_unlink_name(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, parent_inode: usize,
+fn ext2_unlink_name(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, parent_inode: usize,
                     name: borrow []const u8) -> Ext2UnlinkNameResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let mut retention: Ext2NameRetention = { 0, false };
@@ -4812,7 +4812,7 @@ must_use variant Ext2UnlinkPreparation {
 }
 
 // Checks the original error cases before the first metadata write.
-private fn ext2_unlink_prepare(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_unlink_prepare(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         parent_inode: usize, name: borrow []const u8, expected_inode: usize) -> Ext2UnlinkPreparation !{unsafe} {
     if (name.len == 0) { return Ext2UnlinkPreparation::Invalid; }
     if (name.len == 1) {
@@ -4856,7 +4856,7 @@ private fn ext2_unlink_prepare(slot: borrow Ext2Slot[0], mount: Ext2Mount,
     }
 }
 
-private fn ext2_unlink_read_and_apply(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_unlink_read_and_apply(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         parent_inode: usize, name: borrow []const u8, retention: &mut Ext2NameRetention)
         -> Ext2UnlinkNameResult !{unsafe} {
     let Ext2UnlinkPreparation::Ready(target) =
@@ -4871,7 +4871,7 @@ private fn ext2_unlink_read_and_apply(guard: borrow Ext2MutationGuard[&ext2_muta
 
 // The snapshot was read under the same namespace guard as this commit.
 private fn ext2_unlink_name_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
-        slot: borrow Ext2Slot[0], mount: Ext2Mount, parent_inode: usize,
+        slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, parent_inode: usize,
         name: borrow []const u8, target: Ext2UnlinkTarget,
         retention: &mut Ext2NameRetention) -> Ext2UnlinkNameResult !{unsafe} {
     let inode_number: usize = target.inode;
@@ -4904,7 +4904,7 @@ fn ext2_name_slot_give(slot: sink Ext2Slot[0]) {
 }
 
 fn ext2_unlink_preflight(namespace: borrow Ext2MutationGuard[&ext2_mutation_lock],
-        slot: borrow Ext2Slot[0], mount: Ext2Mount, parent: usize,
+        slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, parent: usize,
         name: borrow []const u8) -> Ext2UnlinkPreparation !{unsafe} {
     return ext2_unlink_prepare(slot, mount, parent, name, 0);
 }
@@ -4916,7 +4916,7 @@ inline fn ext2_unlink_target_retirement(target: Ext2UnlinkTarget) -> usize {
 
 fn ext2_unlink_apply_linked(
         namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, parent: usize, name: borrow []const u8, target: Ext2UnlinkTarget)
+        mount: borrow &Ext2Mount, parent: usize, name: borrow []const u8, target: Ext2UnlinkTarget)
         -> Ext2UnlinkNameResult !{unsafe} {
     if (target.file.links <= 1) { return Ext2UnlinkNameResult::Invalid; }
     let mut retention: Ext2NameRetention = { 0, false };
@@ -4925,7 +4925,7 @@ fn ext2_unlink_apply_linked(
 
 fn ext2_unlink_apply_prepared(
         namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, parent: usize, name: borrow []const u8, target: Ext2UnlinkTarget,
+        mount: borrow &Ext2Mount, parent: usize, name: borrow []const u8, target: Ext2UnlinkTarget,
         retained_inode: usize @ inode) -> Ext2RetainedUnlinkResult[inode] !{unsafe} {
     if (retained_inode != 0 && retained_inode != target.inode) {
         return Ext2RetainedUnlinkResult::Invalid;
@@ -4948,7 +4948,7 @@ fn ext2_unlink_apply_prepared(
 
 // The rest of an unlink whose entry the log holds removed: one link fewer,
 // or, for the last, the file released (GitHub issues #1020, #1088).
-private fn ext2_unlink_release(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_unlink_release(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         undo: sink Ext2Undo[0], file: Ext2Inode, inode_number: usize,
         retention: &mut Ext2NameRetention) -> Ext2UnlinkNameResult !{unsafe} {
     let mut log: Ext2Undo[0] = undo;
@@ -4991,7 +4991,7 @@ private fn ext2_unlink_release(guard: borrow Ext2MutationGuard[&ext2_mutation_lo
 // Truncated with nothing written.
 must_use variant Ext2TruncateResult { Invalid; Truncated; }
 
-fn ext2_truncate_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, inode_number: usize)
+fn ext2_truncate_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, inode_number: usize)
         -> Ext2TruncateResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2TruncateResult = ext2_truncate_regular_file_with(guard, slot,
@@ -5001,7 +5001,7 @@ fn ext2_truncate_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
 }
 
 private fn ext2_truncate_regular_file_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, inode_number: usize)
+        mount: borrow &Ext2Mount, inode_number: usize)
         -> Ext2TruncateResult !{unsafe} {
     if (atomic_word_load(&ext2_fenced) != 0) { return Ext2TruncateResult::Invalid; }
     if (inode_number < 2) { return Ext2TruncateResult::Invalid; }
@@ -5067,7 +5067,7 @@ must_use variant Ext2RenameReplacement {
 }
 
 private fn ext2_rename_replacement_prepare(slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, target: usize) -> Ext2RenameReplacement !{unsafe} {
+        mount: borrow &Ext2Mount, target: usize) -> Ext2RenameReplacement !{unsafe} {
     match ext2_read_inode(slot, mount, target) {
         Ext2InodeResult::Invalid => { return Ext2RenameReplacement::Invalid; }
         Ext2InodeResult::Inode(file) => {
@@ -5092,7 +5092,7 @@ private fn ext2_rename_replacement_prepare(slot: borrow Ext2Slot[0],
 // undo log, so a rejected write leaves both names as they were. The old
 // order (unlink the target, then add the new name) lost the target when the
 // add failed.
-private fn ext2_rename_over(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_rename_over(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         old_parent: usize, old_name: borrow []const u8,
         new_parent: usize, new_name: borrow []const u8,
         inode_number: usize, replacement: Ext2UnlinkTarget, retention: &mut Ext2NameRetention)
@@ -5150,7 +5150,7 @@ private fn ext2_rename_over(guard: borrow Ext2MutationGuard[&ext2_mutation_lock]
 // target is replaced, as rename(2) specifies, through ext2_rename_over; an
 // existing directory target is refused. A target that already names the
 // source is left alone and counts as done, as POSIX says.
-fn ext2_rename_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, old_parent: usize, old_name: borrow []const u8,
+fn ext2_rename_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, old_parent: usize, old_name: borrow []const u8,
                   new_parent: usize, new_name: borrow []const u8)
         -> Ext2RenameResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -5188,7 +5188,7 @@ must_use variant Ext2RenamePreparation {
     Replace(Ext2RenameReplacementTarget);
 }
 
-private fn ext2_rename_prepare(slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_rename_prepare(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         old_parent: usize, old_name: borrow []const u8,
         new_parent: usize, new_name: borrow []const u8,
         expected_inode: usize) -> Ext2RenamePreparation !{unsafe} {
@@ -5243,7 +5243,7 @@ private fn ext2_rename_prepare(slot: borrow Ext2Slot[0], mount: Ext2Mount,
 }
 
 fn ext2_rename_preflight(namespace: borrow Ext2MutationGuard[&ext2_mutation_lock],
-        slot: borrow Ext2Slot[0], mount: Ext2Mount, old_parent: usize, old_name: borrow []const u8,
+        slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, old_parent: usize, old_name: borrow []const u8,
         new_parent: usize, new_name: borrow []const u8) -> Ext2RenamePreparation !{unsafe} {
     return ext2_rename_prepare(slot, mount, old_parent, old_name, new_parent, new_name, 0);
 }
@@ -5253,13 +5253,13 @@ inline fn ext2_rename_target_retirement(move: Ext2RenameReplacementTarget) -> us
 }
 
 fn ext2_rename_apply_new(namespace: borrow Ext2MutationGuard[&ext2_mutation_lock],
-        slot: borrow Ext2Slot[0], mount: Ext2Mount, old_parent: usize, old_name: borrow []const u8,
+        slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, old_parent: usize, old_name: borrow []const u8,
         new_parent: usize, new_name: borrow []const u8, source: usize) -> Ext2RenameResult !{unsafe} {
     return ext2_rename_new(namespace, slot, mount, old_parent, old_name, new_parent, new_name, source);
 }
 
 fn ext2_rename_apply_linked(namespace: borrow Ext2MutationGuard[&ext2_mutation_lock],
-        slot: borrow Ext2Slot[0], mount: Ext2Mount, old_parent: usize, old_name: borrow []const u8,
+        slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, old_parent: usize, old_name: borrow []const u8,
         new_parent: usize, new_name: borrow []const u8,
         move: Ext2RenameReplacementTarget) -> Ext2RenameResult !{unsafe} {
     if (move.target.file.links <= 1) { return Ext2RenameResult::Invalid; }
@@ -5269,7 +5269,7 @@ fn ext2_rename_apply_linked(namespace: borrow Ext2MutationGuard[&ext2_mutation_l
 }
 
 fn ext2_rename_apply_prepared(namespace: borrow Ext2MutationGuard[&ext2_mutation_lock],
-        slot: borrow Ext2Slot[0], mount: Ext2Mount, old_parent: usize, old_name: borrow []const u8,
+        slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount, old_parent: usize, old_name: borrow []const u8,
         new_parent: usize, new_name: borrow []const u8,
         move: Ext2RenameReplacementTarget, retained_inode: usize @ inode)
         -> Ext2RetainedRenameResult[inode] !{unsafe} {
@@ -5292,7 +5292,7 @@ fn ext2_rename_apply_prepared(namespace: borrow Ext2MutationGuard[&ext2_mutation
     }
 }
 
-private inline fn ext2_rename_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private inline fn ext2_rename_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         old_parent: usize, old_name: borrow []const u8,
         new_parent: usize, new_name: borrow []const u8, retention: &mut Ext2NameRetention)
         -> Ext2RenameResult !{unsafe} {
@@ -5320,7 +5320,7 @@ private inline fn ext2_rename_in_with(guard: borrow Ext2MutationGuard[&ext2_muta
 // that grows claims its block, set by the commit), so a rejected write
 // leaves the old name alone, never both. The old order removed the new name
 // with a forward write, and a second rejection left two names for one link.
-private fn ext2_rename_new(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: Ext2Mount,
+private fn ext2_rename_new(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         old_parent: usize, old_name: borrow []const u8,
         new_parent: usize, new_name: borrow []const u8, inode_number: usize)
         -> Ext2RenameResult !{unsafe} {
@@ -5348,7 +5348,7 @@ private fn ext2_rename_new(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
     }
 }
 
-fn ext2_remove_directory_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, parent_inode: usize,
+fn ext2_remove_directory_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, parent_inode: usize,
                             linked: sink Ext2LinkedDirectory[inode, block],
                             name: borrow []const u8) -> Ext2RmdirResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -5359,7 +5359,7 @@ fn ext2_remove_directory_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock]
 }
 
 private inline fn ext2_remove_directory_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: Ext2Mount, parent_inode: usize,
+        mount: borrow &Ext2Mount, parent_inode: usize,
                             linked: sink Ext2LinkedDirectory[inode, block],
                             name: borrow []const u8) -> Ext2RmdirResult {
     match ext2_rmdir_check(slot, mount, linked.inode_number,

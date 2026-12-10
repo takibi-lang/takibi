@@ -134,7 +134,7 @@ fn parse_number(word: borrow []const u8) -> usize {
 // A path's directory, resolved, and where its last component starts.
 must_use variant HostParent { Missing; NotDirectory; Found((usize, usize)); }
 
-fn host_parent(mount: Ext2Mount, path: borrow []const u8) -> HostParent !{unsafe} {
+fn host_parent(mount: borrow &Ext2Mount, path: borrow []const u8) -> HostParent !{unsafe} {
     let mut slash: usize = path.len;
     let mut i: usize = 0;
     while (i < path.len) {
@@ -159,7 +159,7 @@ fn host_parent(mount: Ext2Mount, path: borrow []const u8) -> HostParent !{unsafe
 // openat(2) of PATH for writing: its inode, or the errno.
 must_use variant HostOpen { Errno(usize); Opened(usize); }
 
-fn host_open(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+fn host_open(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
              path: borrow []const u8, truncate: bool) -> HostOpen !{unsafe} {
     match host_parent(mount, path) {
         HostParent::Missing => { return HostOpen::Errno(LINUX_ENOENT); }
@@ -184,7 +184,7 @@ fn host_open(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lo
 
 // The directory-entry operations: resolve the parent, copy the leaf into a
 // mutable buffer (the syscalls hand ext2 a []u8 from the path buffer).
-fn host_leaf_op(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+fn host_leaf_op(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
                 op: usize, path: borrow []const u8) -> usize !{unsafe} {
     match host_parent(mount, path) {
         HostParent::Missing => { return LINUX_ENOENT; }
@@ -205,7 +205,7 @@ fn host_leaf_op(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation
     }
 }
 
-fn host_rename(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+fn host_rename(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
                old_path: borrow []const u8, new_path: borrow []const u8) -> usize !{unsafe} {
     let mut old_parent: usize = 0;
     let mut old_start: usize = 0;
@@ -246,7 +246,7 @@ fn host_rename(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_
 }
 
 // write(2)s of LEN pattern bytes from OFF, at most WRITE_CHUNK each.
-fn host_pwrite(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+fn host_pwrite(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
                inode: usize, offset: usize, length: usize, seed: usize) -> usize !{unsafe} {
     let mut done: usize = 0;
     host_written = 0;
@@ -272,7 +272,7 @@ fn host_pwrite(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_
 
 // dd if=SRC of=DST conv=notrunc: read SRC a block at a time, write each at
 // the same offset of DST.
-fn host_overwrite(mount: Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+fn host_overwrite(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
                   inode: usize, source_path: borrow []const u8) -> usize !{unsafe} {
     let source: usize = match ext2_lookup_path(mount, source_path) {
         Ext2LookupResult::Found(found) => { found }
@@ -309,7 +309,7 @@ let mut walk_errors: usize = 0;
 let mut walk_bytes: usize = 0;
 let mut walk_sum: usize = 0;
 
-fn walk_read_file(mount: Ext2Mount, inode: usize) !{unsafe} {
+fn walk_read_file(mount: borrow &Ext2Mount, inode: usize) !{unsafe} {
     let buffer = walk_file as []u8;
     let mut offset: usize = 0;
     let limit: usize = ext2_max_regular_file_size();
@@ -343,7 +343,7 @@ fn walk_le32(bytes: borrow []const u8, at: usize) -> usize {
 // Every directory reachable from the root, each read once (a directory
 // is pushed only when first seen; a cycle of directory entries is a
 // corrupt image, bounded by WALK_DIRS_MAX), every regular file read whole.
-fn host_walk(mount: Ext2Mount) !{unsafe} {
+fn host_walk(mount: borrow &Ext2Mount) !{unsafe} {
     walk_dirs = 0; walk_files = 0; walk_errors = 0; walk_bytes = 0; walk_sum = 0;
     let stack = walk_stack as []usize;
     let block = walk_block as []u8;
@@ -437,7 +437,7 @@ fn load_script() -> bool {
     return false;
 }
 
-fn run_line(mount: Ext2Mount, number: usize, line: []const u8) !{unsafe} {
+fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) !{unsafe} {
     let mut words: [[]const u8; WORDS_MAX];
     let mut count: usize = 0;
     let mut rest: []const u8 = line;
@@ -625,7 +625,7 @@ private fn host_driver_mount_controls(device: KernelBlockDevice) -> bool !{unsaf
         Ext2MountDriverResult::Invalid => { test_driver_phase_end(phase); return false; }
         Ext2MountDriverResult::Mounted(found) => { found }
     };
-    if (ext2_fixture_geometry_is_expected(cold) == false) {
+    if (ext2_fixture_geometry_is_expected(&cold) == false) {
         test_driver_phase_end(phase); return false;
     }
     let guard = match block_device_try_take() {
@@ -635,9 +635,9 @@ private fn host_driver_mount_controls(device: KernelBlockDevice) -> bool !{unsaf
     let warm: bool = match ext2_mount_driver(device, phase) {
         Ext2MountDriverResult::Busy => { false }
         Ext2MountDriverResult::Invalid => { false }
-        Ext2MountDriverResult::Mounted(found) => { ext2_fixture_geometry_is_expected(found) &&
-            ext2_block_capacity(cold) == ext2_block_capacity(found) &&
-            block_device_same(ext2_mount_device(cold), ext2_mount_device(found)) }
+        Ext2MountDriverResult::Mounted(mut found) => { ext2_fixture_geometry_is_expected(&found) &&
+            ext2_block_capacity(&cold) == ext2_block_capacity(&found) &&
+            block_device_same(ext2_mount_device(&cold), ext2_mount_device(&found)) }
     };
     block_device_give(guard);
     if (warm == false) {
@@ -662,9 +662,9 @@ private fn host_driver_mount_controls(device: KernelBlockDevice) -> bool !{unsaf
     block_forget_all();
     let ordinary: bool = match ext2_mount(device) {
         Ext2MountResult::Invalid => { false }
-        Ext2MountResult::Mounted(found) => { ext2_fixture_geometry_is_expected(found) &&
-            ext2_block_capacity(cold) == ext2_block_capacity(found) &&
-            block_device_same(ext2_mount_device(cold), ext2_mount_device(found)) }
+        Ext2MountResult::Mounted(mut found) => { ext2_fixture_geometry_is_expected(&found) &&
+            ext2_block_capacity(&cold) == ext2_block_capacity(&found) &&
+            block_device_same(ext2_mount_device(&cold), ext2_mount_device(&found)) }
     };
     block_forget_all();
     let primed: bool = host_driver_read(device, phase, 100);
@@ -714,7 +714,7 @@ fn app_main() !{unsafe} {
         }
         return;
     }
-    let mount: Ext2Mount = match ext2_mount(device) {
+    let mut mount: Ext2Mount = match ext2_mount(device) {
         Ext2MountResult::Invalid => {
             uart_puts("mount invalid\n");
             linux_exit(3);
@@ -723,7 +723,7 @@ fn app_main() !{unsafe} {
         Ext2MountResult::Mounted(found) => { found }
     };
     uart_puts("mounted");
-    match ext2_free_counts(mount) {
+    match ext2_free_counts(&mount) {
         Ext2FreeCountsResult::Invalid => { uart_puts(" free=invalid"); }
         Ext2FreeCountsResult::Counts(counts) => {
             let (blocks, inodes) = counts;
@@ -741,11 +741,11 @@ fn app_main() !{unsafe} {
     while (rest.len > 0) {
         match byte_slice_split_first(rest, 0x0A) {
             ByteSliceSplitResult::Absent => {
-                run_line(mount, number, rest);
+                run_line(&mount, number, rest);
                 rest = bs"";
             }
             ByteSliceSplitResult::Found(split) => {
-                run_line(mount, number, split.before);
+                run_line(&mount, number, split.before);
                 rest = split.after;
             }
         }

@@ -63,7 +63,7 @@ CLOSE_CALLER = "syscall_finish_inode_retirement"
 CLOSE_MINT = "syscall_close_release_ext2_reader"
 CLOSE_DRAIN = "syscall_close_retirement_drain"
 CLOSE_BODIES = {
-    CLOSE_CALLER: "3d752ffe69087c44dd886c2fae9d3b88",
+    CLOSE_CALLER: "79bc152210f4a81a33aff160e448cf9f",
     CLOSE_MINT: "9fa81d084ca850bfe5db414fd62cdebe",
 }
 
@@ -85,10 +85,10 @@ def close_release_edge(rows: dict[str, dict]) -> tuple[str, str] | None:
 # statement order. Keep the reviewed release-to-call edges tied to the bodies
 # and keep inspecting every other edge.
 POSITION_RELEASE_BODIES = {
-    (POSITION, POSITION_WRITE): "05b54385920554ff175a564e953aa2a2",
-    (POSITION, "syscall_write_segment"): "05b54385920554ff175a564e953aa2a2",
-    (POSITION, "syscall_writev_current"): "05b54385920554ff175a564e953aa2a2",
-    (INACTIVE_RETIREMENT, TAKE): "61e830a5f4c8997537bc03cefaa95204",
+    (POSITION, POSITION_WRITE): "3b9f6f1b7801a838bfa6950b7ae9e59c",
+    (POSITION, "syscall_write_segment"): "3b9f6f1b7801a838bfa6950b7ae9e59c",
+    (POSITION, "syscall_writev_current"): "3b9f6f1b7801a838bfa6950b7ae9e59c",
+    (INACTIVE_RETIREMENT, TAKE): "fd8123dc955fe9a02992a317f72daeda",
 }
 
 

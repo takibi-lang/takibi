@@ -53,7 +53,7 @@ struct Ext2FixtureState {
 }
 private let mut ext2_fixture_state: Ext2FixtureState;
 
-private fn ext2_write_fixture_counts_match(mount: Ext2Mount,
+private fn ext2_write_fixture_counts_match(mount: borrow &Ext2Mount,
                                            blocks: usize, inodes: usize)
         -> bool {
     match ext2_free_counts(mount) {
@@ -65,7 +65,7 @@ private fn ext2_write_fixture_counts_match(mount: Ext2Mount,
     }
 }
 
-private fn ext2_write_fixture_sectors_match(mount: Ext2Mount,
+private fn ext2_write_fixture_sectors_match(mount: borrow &Ext2Mount,
                                             inode_number: usize,
                                             expected: usize) -> bool {
     match ext2_regular_file_allocated_sectors(mount, inode_number) {
@@ -80,7 +80,7 @@ must_use variant Ext2ExhaustionMode { Invalid; Interactive; Integration; }
 
 // Only the finite sysinit image runs user_payload and releases the fillers.
 // Interactive images skip sysinit, so they must retain their normal space.
-private fn ext2_exhaustion_mode(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> Ext2ExhaustionMode {
+private fn ext2_exhaustion_mode(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> Ext2ExhaustionMode {
     let mut inode: usize = 0;
     match ext2_lookup_path(mount, bs"etc/inittab") {
         Ext2LookupResult::Invalid => { return Ext2ExhaustionMode::Invalid; }
@@ -121,7 +121,7 @@ private fn ext2_exhaustion_mode(guard: borrow Ext2MutationGuard[&ext2_mutation_l
 // it as holes (#1087).
 // EL0 shrinks and removes both after observing ENOSPC; no test syscall or
 // unowned bitmap reservation is carried across userspace execution.
-private fn ext2_exhaustion_filler(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, name: []const u8,
+private fn ext2_exhaustion_filler(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, name: []const u8,
                                   blocks: usize) -> bool {
     if (blocks == 0 || blocks > EXT2_MAX_SINGLE_FILE_BLOCKS) { return false; }
     match ext2_create_root_file(guard, mount, name, bs"x") {
@@ -153,7 +153,7 @@ private fn ext2_exhaustion_filler(guard: borrow Ext2MutationGuard[&ext2_mutation
 // Leave thirteen real free blocks: the thirteen data blocks can be staged,
 // but the fourteenth claim, for the indirect block, must roll them back.
 // The original file and the complete bitmap must survive before EL0 runs.
-private fn ext2_write_exhaustion_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool {
+private fn ext2_write_exhaustion_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     let mut free: usize = 0;
     let mut inodes: usize = 0;
     match ext2_free_counts(mount) {
@@ -227,7 +227,7 @@ private fn ext2_write_exhaustion_check(guard: borrow Ext2MutationGuard[&ext2_mut
 // 12288 bytes, and peer-mutate later failed naming the wrong cause. Undo
 // what the check made: recover a fence, unlink both fillers (absent is
 // fine), and require /mutable.txt and the free counts as they were.
-private fn ext2_exhaustion_filler_remove(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount,
+private fn ext2_exhaustion_filler_remove(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
                                          name: []const u8) -> bool !{unsafe} {
     match ext2_unlink_name(guard, mount, EXT2_ROOT_INODE, name) {
         Ext2UnlinkNameResult::Unlinked => { return true; }
@@ -238,7 +238,7 @@ private fn ext2_exhaustion_filler_remove(guard: borrow Ext2MutationGuard[&ext2_m
     }
 }
 
-private fn ext2_exhaustion_restore(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, blocks: usize,
+private fn ext2_exhaustion_restore(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, blocks: usize,
                                    inodes: usize) -> bool !{unsafe} {
     if (ext2_is_fenced()) {
         match ext2_recover(guard, mount) {
@@ -265,7 +265,7 @@ private fn ext2_exhaustion_restore(guard: borrow Ext2MutationGuard[&ext2_mutatio
 // lands inside enospc-a's one-byte range writes.
 const EXT2_EXHAUSTION_FAULT_SKIP: usize = 50;
 
-private fn ext2_exhaustion_fault_case(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool !{unsafe} {
+private fn ext2_exhaustion_fault_case(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool !{unsafe} {
     match ext2_free_counts(mount) {
         Ext2FreeCountsResult::Invalid => { return false; }
         Ext2FreeCountsResult::Counts(counts) => {
@@ -281,7 +281,7 @@ private fn ext2_exhaustion_fault_case(guard: borrow Ext2MutationGuard[&ext2_muta
 
 // The real check. On failure it restores and answers false, so the caller
 // halts before EL0 runs its ENOSPC fixture against a volume with room.
-private fn ext2_exhaustion_run(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool !{logs, unsafe} {
+private fn ext2_exhaustion_run(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool !{logs, unsafe} {
     match ext2_free_counts(mount) {
         Ext2FreeCountsResult::Invalid => {
             kernel_boot_log("ext2 exhaustion: failed, free counts unreadable\n");
@@ -312,7 +312,7 @@ private fn ext2_exhaustion_run(guard: borrow Ext2MutationGuard[&ext2_mutation_lo
 // BSS: a test-only buffer must not cost the production image its page
 // reservation (a 1 KiB BSS array moved usable_ram_start by 32 KiB).
 
-private fn ext2_full_names_absent(mount: Ext2Mount) -> bool {
+private fn ext2_full_names_absent(mount: borrow &Ext2Mount) -> bool {
     match ext2_lookup_root(mount, bs"full-dir") {
         Ext2LookupResult::NotFound => { }
         Ext2LookupResult::Invalid => { return false; }
@@ -325,7 +325,7 @@ private fn ext2_full_names_absent(mount: Ext2Mount) -> bool {
     }
 }
 
-private fn ext2_full_refuses(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool {
+private fn ext2_full_refuses(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     let mut refused: bool = true;
     match ext2_make_directory_in(guard, mount, 2, bs"full-dir", 0x1ED) {
         Ext2MkdirResult::NoSpace => { }
@@ -354,7 +354,7 @@ private fn ext2_full_refuses(guard: borrow Ext2MutationGuard[&ext2_mutation_lock
     return refused;
 }
 
-private fn ext2_full_control(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool {
+private fn ext2_full_control(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     let mut ok: bool = false;
     match ext2_make_directory_in(guard, mount, 2, bs"full-dir", 0x1ED) {
         Ext2MkdirResult::NoSpace => { }
@@ -380,7 +380,7 @@ private fn ext2_full_control(guard: borrow Ext2MutationGuard[&ext2_mutation_lock
     }
 }
 
-private fn ext2_full_check_one(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, inode_bitmap: bool,
+private fn ext2_full_check_one(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, inode_bitmap: bool,
                                blocks: usize, inodes: usize) -> bool {
     match page_alloc(PageOwnerTag::BootFixture) {
         PageAllocResult::OutOfMemory => { return false; }
@@ -394,7 +394,7 @@ private fn ext2_full_check_one(guard: borrow Ext2MutationGuard[&ext2_mutation_lo
     }
 }
 
-private fn ext2_full_check_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, inode_bitmap: bool,
+private fn ext2_full_check_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, inode_bitmap: bool,
                               blocks: usize, inodes: usize,
                               saved: borrow uninit [u8; KERNEL_BLOCK_SIZE..]) -> bool
         ensures init(saved[0..<KERNEL_BLOCK_SIZE]) if (result) {
@@ -440,7 +440,7 @@ private fn ext2_full_check_in(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
            ext2_counters_match_bitmaps(mount);
 }
 
-fn ext2_full_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool {
+fn ext2_full_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     let mut blocks: usize = 0;
     let mut inodes: usize = 0;
     match ext2_free_counts(mount) {
@@ -458,7 +458,7 @@ fn ext2_full_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: 
            ext2_counters_match_bitmaps(mount);
 }
 
-private fn ext2_write_indirect_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool {
+private fn ext2_write_indirect_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     let mut before_blocks: usize = 0;
     let mut before_inodes: usize = 0;
     match ext2_free_counts(mount) {
@@ -614,7 +614,7 @@ private fn ext2_write_indirect_check(guard: borrow Ext2MutationGuard[&ext2_mutat
 // The ext2 mutation helpers. They were reachable only from the QEMU fixture
 // until this file existed; both platforms run them now, and `ext2_mutation`
 // is a common view.
-fn ext2_create_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool {
+fn ext2_create_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     match ext2_create_root_file(guard, mount, bs"created.txt", bs"created on ext2\n") {
         Ext2CreateResult::Invalid => { return false; }
         Ext2CreateResult::NoSpace => { return false; }
@@ -656,7 +656,7 @@ fn ext2_create_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount
 // `/etc` is used because the fixture already builds it and BusyBox already
 // reads from it, so this asserts against a directory the rest of the boot
 // depends on rather than one invented for the test.
-fn ext2_create_in_directory_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool {
+fn ext2_create_in_directory_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     let mut directory: usize = 0;
     match ext2_lookup_root(mount, bs"etc") {
         Ext2LookupResult::Found(inode_number) => { directory = inode_number; }
@@ -735,7 +735,7 @@ private fn ext2_io_sectors(large: bool) -> usize {
     return 4;
 }
 
-private fn ext2_io_bitmap_matches(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool {
+private fn ext2_io_bitmap_matches(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     match ext2_block_bitmap_snapshot(
             mount, guarded_ref(guard, ext2_fixture_state.readback) as [u8; KERNEL_BLOCK_SIZE..]) {
         Ext2ReadResult::Invalid => { return false; }
@@ -754,7 +754,7 @@ private fn ext2_io_bitmap_matches(guard: borrow Ext2MutationGuard[&ext2_mutation
 
 // The file holds the payload (`payload`) or the fixture's original seven
 // bytes, in size, sectors and every byte.
-private fn ext2_io_file_is(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, inode: usize, large: bool,
+private fn ext2_io_file_is(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, inode: usize, large: bool,
                            payload: bool) -> bool {
     if (payload == false) {
         if (ext2_regular_file_size(mount, inode) != 7 ||
@@ -798,7 +798,7 @@ private fn ext2_io_file_is(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
 
 // Run the replacement with a failure armed and classify what it left. Every
 // check goes through a mount made afresh from the device.
-private fn ext2_io_case(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, inode: usize, large: bool,
+private fn ext2_io_case(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, inode: usize, large: bool,
                         on_write: bool, skip: usize, sticky: bool,
                         base_blocks: usize, base_inodes: usize)
         -> Ext2IoCase {
@@ -837,15 +837,15 @@ private fn ext2_io_case(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mo
     if (ext2_is_fenced()) { return Ext2IoCase::Broken; }
     match ext2_mount(ext2_mount_device(mount)) {
         Ext2MountResult::Invalid => { return Ext2IoCase::Broken; }
-        Ext2MountResult::Mounted(fresh) => {
+        Ext2MountResult::Mounted(mut fresh) => {
             let blocks: usize = ext2_io_blocks(large);
             if (outcome == 1) {
                 // Rolled back: the state before the call, exactly.
                 if (injected == 0 ||
-                    ext2_io_file_is(guard, fresh, inode, large, false) == false ||
+                    ext2_io_file_is(guard, &fresh, inode, large, false) == false ||
                     ext2_write_fixture_counts_match(
-                        fresh, base_blocks, base_inodes) == false ||
-                    ext2_io_bitmap_matches(guard, fresh) == false) {
+                        &fresh, base_blocks, base_inodes) == false ||
+                    ext2_io_bitmap_matches(guard, &fresh) == false) {
                     return Ext2IoCase::Broken;
                 }
                 return Ext2IoCase::RolledBack;
@@ -854,13 +854,13 @@ private fn ext2_io_case(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mo
             // back, and the counters agreeing with the bitmap.
             let mut pointer: usize = 0;
             if (large) { pointer = 1; }
-            if (ext2_io_file_is(guard, fresh, inode, large, true) == false ||
+            if (ext2_io_file_is(guard, &fresh, inode, large, true) == false ||
                 ext2_write_fixture_counts_match(
-                    fresh, base_blocks - (blocks + pointer) + 1,
+                    &fresh, base_blocks - (blocks + pointer) + 1,
                     base_inodes) == false) {
                 return Ext2IoCase::Broken;
             }
-            if (ext2_counters_match_bitmaps(fresh) == false) {
+            if (ext2_counters_match_bitmaps(&fresh) == false) {
                 return Ext2IoCase::Broken;
             }
             if (injected == 0) { return Ext2IoCase::Clean; }
@@ -872,7 +872,7 @@ private fn ext2_io_case(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mo
 // Put the fixture file back to its original seven bytes with the device
 // healthy, recovering the mount first when it was fenced, and check that the
 // bitmap and counters are the ones the fixture started with.
-private fn ext2_io_restore(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, inode: usize,
+private fn ext2_io_restore(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, inode: usize,
                            base_blocks: usize, base_inodes: usize) -> bool {
     if (ext2_is_fenced()) {
         match ext2_recover(guard, mount) {
@@ -893,7 +893,7 @@ private fn ext2_io_restore(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
 
 // Fail one access of the chosen kind at each position from `first` on, until
 // a run finishes before reaching the position. False on any broken verdict.
-private fn ext2_io_sweep(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, inode: usize, large: bool,
+private fn ext2_io_sweep(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, inode: usize, large: bool,
                          on_write: bool, first: usize, last: usize,
                          base_blocks: usize, base_inodes: usize) -> bool {
     let mut done: bool = false;
@@ -918,7 +918,7 @@ private fn ext2_io_sweep(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], m
 // A device that keeps failing from write number `skip` on: the mutation must
 // end Fenced, refuse the next one with the device healthy again, and leave
 // the mount consistent once ext2_recover has run.
-private fn ext2_io_fence(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, inode: usize, skip: usize,
+private fn ext2_io_fence(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, inode: usize, skip: usize,
                          committed: bool, base_blocks: usize,
                          base_inodes: usize) -> bool {
     match ext2_io_case(guard, mount, inode, false, true, skip, true,
@@ -967,7 +967,7 @@ enum Ext2IoFixturePhase: u8 {
 
 must_use variant Ext2IoFixtureResult { Passed; Failed(Ext2IoFixturePhase); }
 
-private fn ext2_io_failure_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> Ext2IoFixtureResult {
+private fn ext2_io_failure_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> Ext2IoFixtureResult {
     let mut base_blocks: usize = 0;
     let mut base_inodes: usize = 0;
     match ext2_free_counts(mount) {
@@ -1090,7 +1090,7 @@ const EXT2_RELEASE_SWEEP_LIMIT: usize = 16;
 const EXT2_RELEASE_FILE_BYTES: usize = 2 * KERNEL_BLOCK_SIZE;
 
 
-private fn ext2_release_lookup(mount: Ext2Mount, name: []const u8) -> usize {
+private fn ext2_release_lookup(mount: borrow &Ext2Mount, name: []const u8) -> usize {
     match ext2_lookup_root(mount, name) {
         Ext2LookupResult::Invalid => { return 1; }
         Ext2LookupResult::NotFound => { return 0; }
@@ -1099,7 +1099,7 @@ private fn ext2_release_lookup(mount: Ext2Mount, name: []const u8) -> usize {
 }
 
 // A new file of `length` payload bytes, or 0.
-private fn ext2_release_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, name: []const u8,
+private fn ext2_release_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, name: []const u8,
                              length: usize) -> usize {
     match ext2_create_empty_file_in(guard, mount, 2, name, 0x1A4) {
         Ext2CreateEmptyResult::Invalid => { return 0; }
@@ -1116,7 +1116,7 @@ private fn ext2_release_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock
     }
 }
 
-private fn ext2_release_setup(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, op: usize) -> bool {
+private fn ext2_release_setup(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, op: usize) -> bool {
     guarded_ref(guard, ext2_fixture_state.release_first) = 0;
     guarded_ref(guard, ext2_fixture_state.release_second) = 0;
     if (op == EXT2_RELEASE_OP_CREATE || op == EXT2_RELEASE_OP_MKDIR) {
@@ -1153,7 +1153,7 @@ private fn ext2_release_setup(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
     return true;
 }
 
-private fn ext2_release_rmdir(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool {
+private fn ext2_release_rmdir(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     match ext2_claim_directory(mount, 2, bs"release.dir") {
         Ext2ClaimResult::Invalid => { return false; }
         Ext2ClaimResult::NotFound => { return false; }
@@ -1176,7 +1176,7 @@ private fn ext2_release_rmdir(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
     }
 }
 
-private fn ext2_release_run(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, op: usize) -> bool {
+private fn ext2_release_run(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, op: usize) -> bool {
     if (op == EXT2_RELEASE_OP_TRUNCATE) {
         match ext2_truncate_regular_file(guard, mount, guarded_ref(guard, ext2_fixture_state.release_first)) {
             Ext2TruncateResult::Invalid => { return false; }
@@ -1236,7 +1236,7 @@ private fn ext2_release_run(guard: borrow Ext2MutationGuard[&ext2_mutation_lock]
 
 // release.bin as the setup wrote it: two direct blocks, and its first
 // block's bytes.
-private fn ext2_release_full_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, inode: usize) -> bool {
+private fn ext2_release_full_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, inode: usize) -> bool {
     if (ext2_regular_file_size(mount, inode) != EXT2_RELEASE_FILE_BYTES ||
         ext2_write_fixture_sectors_match(mount, inode, 4) == false) {
         return false;
@@ -1258,7 +1258,7 @@ private fn ext2_release_full_file(guard: borrow Ext2MutationGuard[&ext2_mutation
 }
 
 // The names and the file as the operation leaves them: done or not done.
-private fn ext2_release_names_are(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, op: usize,
+private fn ext2_release_names_are(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, op: usize,
                                   done: bool) -> bool {
     if (op == EXT2_RELEASE_OP_CREATE) {
         let fresh: usize = ext2_release_lookup(mount, bs"release.new");
@@ -1307,7 +1307,7 @@ private fn ext2_release_names_are(guard: borrow Ext2MutationGuard[&ext2_mutation
 }
 
 // Back to the state before the setup, with the device healthy.
-private fn ext2_release_teardown(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool {
+private fn ext2_release_teardown(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     if (ext2_release_lookup(mount, bs"release.dir") > 1 &&
         ext2_release_rmdir(guard, mount) == false) {
         return false;
@@ -1335,7 +1335,7 @@ private fn ext2_release_teardown(guard: borrow Ext2MutationGuard[&ext2_mutation_
     }
 }
 
-private fn ext2_release_case(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, op: usize, skip: usize,
+private fn ext2_release_case(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, op: usize, skip: usize,
                              sticky: bool, base_blocks: usize,
                              base_inodes: usize) -> Ext2ReleaseCase {
     if (ext2_release_setup(guard, mount, op) == false) {
@@ -1417,7 +1417,7 @@ private fn ext2_release_case(guard: borrow Ext2MutationGuard[&ext2_mutation_lock
 // Fail one write at each position from 0 on until a run commits (or
 // finishes before reaching it), then once with every write failing from the
 // second on. False on a broken verdict, or when no position rolled back.
-private fn ext2_release_sweep(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount, op: usize,
+private fn ext2_release_sweep(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, op: usize,
                               base_blocks: usize, base_inodes: usize)
         -> bool {
     let mut done: bool = false;
@@ -1442,7 +1442,7 @@ private fn ext2_release_sweep(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
     return done && rolled_back;
 }
 
-fn ext2_release_failure_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount) -> bool {
+fn ext2_release_failure_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
     let mut base_blocks: usize = 0;
     let mut base_inodes: usize = 0;
     match ext2_free_counts(mount) {
@@ -1488,13 +1488,13 @@ private fn ext2_log_virtio_timeout_snapshot(timeouts: usize) {
     kernel_boot_log("\n");
 }
 
-fn kernel_ext2_fixture_run(mount: Ext2Mount, phase: borrow TestDriverPhase[driver])
+fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPhase[driver])
         !{logs, unsafe} {
     // This mount is the root filesystem every process runs
     // from. Configure the syscall path from it; otherwise
     // openat(2) observes an unconfigured filesystem and
     // reports EBADF for /etc/init.sh.
-    kernel_syscall_ext2_configure(mount);
+    kernel_syscall_ext2_configure(*mount);
     if (kernel_syscall_filesystem_configured_probe()) {
         kernel_boot_log("filesystem context: configured root readable\n");
     } else {
@@ -1708,8 +1708,8 @@ fn kernel_ext2_mount_and_run(device: KernelBlockDevice,
         Ext2MountDriverResult::Invalid => {
             kernel_boot_log("ext2 mount: invalid\n");
         }
-        Ext2MountDriverResult::Mounted(mount) => {
-            kernel_ext2_fixture_run(mount, phase);
+        Ext2MountDriverResult::Mounted(mut mount) => {
+            kernel_ext2_fixture_run(&mount, phase);
         }
     }
 }

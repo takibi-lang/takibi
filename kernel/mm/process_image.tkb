@@ -105,16 +105,16 @@ private fn process_image_slot_release(slot: sink ProcessImageSlot[0]) {
 }
 
 private fn process_image_set_source(slot: borrow ProcessImageSlot[0],
-                                    mount: Ext2Mount, inode: usize,
+                                    mount: borrow &Ext2Mount, inode: usize,
                                     length: usize) {
-    let mut source: ProcessImageExt2Source = { mount, inode, length };
+    let mut source: ProcessImageExt2Source = { *mount, inode, length };
     process_image_staging[slot.index].source = ProcessImageSourceState::Ext2(source);
 }
 
 private fn process_image_set_pair_source(slot: borrow ProcessImageSlot[0],
-                                         mount: Ext2Mount, inode: usize,
+                                         mount: borrow &Ext2Mount, inode: usize,
                                          length: usize) {
-    let mut source: ProcessImageExt2Source = { mount, inode, length };
+    let mut source: ProcessImageExt2Source = { *mount, inode, length };
     process_image_staging[slot.index].pair_source = ProcessImageSourceState::Ext2(source);
 }
 // GitHub issue #448: the destination root and the running page count of "the clone in flight" live in the destination's own
@@ -2275,7 +2275,7 @@ private fn process_image_load_page_ext2(slot: borrow ProcessImageSlot[0],
                                 l3_index: usize)
         -> ProcessImagePageLoadResult !{unsafe} borrows(plan) {
     let context: &mut ProcessImageStaging = &process_image_staging[slot.index];
-    let source: ProcessImageExt2Source = match context.source {
+    let mut source: ProcessImageExt2Source = match context.source {
         ProcessImageSourceState::Absent => {
             return ProcessImagePageLoadResult::Invalid;
         }
@@ -2308,7 +2308,7 @@ private fn process_image_load_page_ext2(slot: borrow ProcessImageSlot[0],
                 return ProcessImagePageLoadResult::Invalid;
             }
             match ext2_read_file_chunk(
-                    source.mount, source.inode,
+                    &source.mount, source.inode,
                     source_offset, context.block as []u8) {
                 Ext2ReadResult::Invalid => {
                     return ProcessImagePageLoadResult::Invalid;
@@ -2654,9 +2654,9 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
         ProcessImageSegmentsResult::Mapped(primary_count) => {
             match process_image_staging[slot.index].pair_source {
                 ProcessImageSourceState::Absent => {}
-                ProcessImageSourceState::Ext2(source) => {
+                ProcessImageSourceState::Ext2(mut source) => {
                     process_image_set_source(
-                        slot, source.mount, source.inode, source.length);
+                        slot, &source.mount, source.inode, source.length);
                 }
             }
             match process_image_map_segments(
@@ -2805,11 +2805,11 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
 // two segment passes.
 fn process_image_pair_map_ext2_in_root(
         primary: DistroElfLoadPlan,
-        primary_mount: Ext2Mount,
+        primary_mount: borrow &Ext2Mount,
         primary_inode: usize,
         primary_length: usize,
         interpreter: DistroElfLoadPlan,
-        interpreter_mount: Ext2Mount,
+        interpreter_mount: borrow &Ext2Mount,
         interpreter_inode: usize,
         interpreter_length: usize,
         interpreter_bias: usize,
@@ -2969,7 +2969,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
 // PT_LOAD contents are fetched through ext2_read_file_chunk() while pages
 // are being built.
 fn process_image_map_ext2(plan: DistroElfLoadPlan,
-                          mount: Ext2Mount,
+                          mount: borrow &Ext2Mount,
                           inode: usize,
                           file_length: usize,
                           argv: borrow []const u8,
@@ -2983,7 +2983,7 @@ fn process_image_map_ext2(plan: DistroElfLoadPlan,
 }
 
 fn process_image_map_ext2_in_root(plan: DistroElfLoadPlan,
-                                  mount: Ext2Mount,
+                                  mount: borrow &Ext2Mount,
                                   inode: usize,
                                   file_length: usize,
                                   argv: borrow []const u8,

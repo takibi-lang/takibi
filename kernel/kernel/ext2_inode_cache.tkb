@@ -719,7 +719,7 @@ must_use variant TrialExt2RetainedUnlink[inode: usize] {
 // Mutation runs only after admission. The same
 // reservation brands the returned obligation and its publication.
 fn trial_ext2_unlink_reserving_retirement(
-        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], cleanup: borrow mut Ext2InodeCleanup[scope], mount: Ext2Mount,
+        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], cleanup: borrow mut Ext2InodeCleanup[scope], mount: borrow &Ext2Mount,
         operation: sink Ext2InodeOperation[&ext2_inode_lifetime_pool, key],
         slot: borrow Ext2Slot[0], parent: usize, leaf: borrow []const u8,
         target: Ext2UnlinkTarget, inode_number: usize @ inode)
@@ -761,7 +761,7 @@ must_use variant TrialExt2RetainedRename[inode: usize] {
 
 // The replacement target, rather than the source, carries the obligation.
 fn trial_ext2_rename_reserving_retirement(
-        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], cleanup: borrow mut Ext2InodeCleanup[scope], mount: Ext2Mount,
+        namespace: borrow Ext2MutationGuard[&ext2_mutation_lock], cleanup: borrow mut Ext2InodeCleanup[scope], mount: borrow &Ext2Mount,
         operation: sink Ext2InodeOperation[&ext2_inode_lifetime_pool, key],
         slot: borrow Ext2Slot[0], old_parent: usize, old_name: borrow []const u8,
         new_parent: usize, new_name: borrow []const u8, move: Ext2RenameReplacementTarget,
@@ -857,7 +857,7 @@ private fn ext2_inode_reclaim_claim_ready(
 must_use variant Ext2InodeReclaimOutcome { Released; Retained; }
 
 private fn ext2_inode_reclaim_try(
-        guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount,
+        guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
         claim: sink Ext2InodeReclaim[&ext2_inode_lifetime_pool, key, inode, generation])
         -> Ext2InodeReclaimOutcome !{unsafe} {
     let record = field_take(claim.record);
@@ -912,7 +912,7 @@ private fn ext2_inode_reclaim_retry_enqueue(
 
 private fn ext2_inode_reclaim_retry_one(
         mutation: borrow Ext2MutationGuard[&ext2_mutation_lock],
-        mount: Ext2Mount) !{unsafe} {
+        mount: borrow &Ext2Mount) !{unsafe} {
     let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
     let claim = ext2_inode_reclaim_retry_claim(guard);
     ext2_inode_pool_unlock(guard);
@@ -1035,7 +1035,7 @@ private fn ext2_inode_cleanup_enqueue(
 // Acquire rank 20 before removing any cleanup entry. A caller that must
 // park keeps the intact batch and never holds a claim across that wait.
 fn ext2_inode_cleanup_drain(
-        guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: Ext2Mount,
+        guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
         initial: sink Ext2InodeCleanup[scope]) !{unsafe} {
     // Retry at most one previous failure under the existing mutation guard.
     // A failure in this batch stays queued for a later admission.

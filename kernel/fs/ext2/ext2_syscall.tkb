@@ -54,7 +54,7 @@ fn ext2_syscall_write_errno(result: Ext2ResizeResult) -> usize {
 // every write, at offset 0 too, overwrites the bytes it covers and extends
 // only past EOF, as Linux does; shrinking is O_TRUNC's (#1016), not a
 // write's.
-fn ext2_syscall_write_at(mount: Ext2Mount,
+fn ext2_syscall_write_at(mount: borrow &Ext2Mount,
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
         inode: usize, offset: usize, content: []u8) -> usize !{unsafe} {
     let length: usize = content.len;
@@ -73,7 +73,7 @@ fn ext2_syscall_write_at(mount: Ext2Mount,
 // create it (O_CREAT). Opened carries the inode the caller installs.
 must_use variant Ext2SyscallOpenResult { Errno(usize); Opened(usize); }
 
-fn ext2_syscall_open_leaf(mount: Ext2Mount,
+fn ext2_syscall_open_leaf(mount: borrow &Ext2Mount,
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
         parent_inode: usize, leaf: borrow []u8,
         create: bool, exclusive: bool, truncate: bool, permissions: usize)
@@ -111,7 +111,7 @@ fn ext2_syscall_open_leaf(mount: Ext2Mount,
     }
 }
 
-fn ext2_syscall_mkdir(mount: Ext2Mount,
+fn ext2_syscall_mkdir(mount: borrow &Ext2Mount,
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
         parent_inode: usize, leaf: borrow []u8, permissions: usize)
         -> usize !{unsafe} {
@@ -152,7 +152,7 @@ fn ext2_syscall_unlink_errno(result: Ext2UnlinkNameResult) -> usize {
 // The claim and the removal are one section: the owner minted from the tree
 // lives across both, and handing it back is what ext2_directory_keep does on
 // every path that does not remove.
-fn ext2_syscall_rmdir(mount: Ext2Mount,
+fn ext2_syscall_rmdir(mount: borrow &Ext2Mount,
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
         parent_inode: usize, leaf: borrow []u8) -> usize !{unsafe} {
     let mut answer: usize = 0;
