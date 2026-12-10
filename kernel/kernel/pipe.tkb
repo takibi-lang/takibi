@@ -228,9 +228,21 @@ fn pipe_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     return sample;
 }
 
+// The frameless take (maintainer D31): for a caller holding only a
+// borrowed current -- readv/writev, a syscall entered with no frame, close
+// and exit. scripts/allowed_callers.tsv lists it (#1586).
 private inline fn pipe_lock(mutex: *TaskMutex @ id)
         !{locks, may_block, unsafe, acquires_lock_30_connection, acquires(mutex)} {
     task_mutex_acquire_frameless(mutex);
+}
+
+// The parking take (maintainer D31): read, write, sendto and the ppoll
+// wait with a frame, reached through syscall_pipe_parked.
+private inline fn pipe_lock_parked(mutex: &mut TaskMutex @ id,
+        frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
+        !{locks, may_block, requires_irq_unmasked, unsafe, acquires_lock_30_connection,
+          acquires(mutex)} {
+    task_mutex_acquire(mutex, frame, original);
 }
 
 private inline fn pipe_unlock(mutex: *TaskMutex @ id)
@@ -263,6 +275,23 @@ fn pipe_take(address: usize, generation: usize) -> PipeTakeResult !{unsafe} {
         RegionPinned(Pipe)::Stale => { return PipeTakeResult::Missing; }
     };
     pipe_lock(&region_pin_record(pin).lock);
+    if (region_pin_record(pin).retired) {
+        pipe_unlock(&region_pin_record(pin).lock);
+        pipe_unpin(pin);
+        return PipeTakeResult::Missing;
+    }
+    return PipeTakeResult::Ready(pipe_owner_new(pin));
+}
+
+// pipe_take for a caller with a frame to park on while the lock is held by
+// a task that is off CPU (kernel/kernel/task_mutex_wait.tkb).
+fn pipe_take_parked(address: usize, generation: usize,
+        frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
+        -> PipeTakeResult !{unsafe, may_block, requires_irq_unmasked} {
+    let RegionPinned(Pipe)::Pinned(pin) = pipe_pin(&pipe_pool, address, generation) else {
+        RegionPinned(Pipe)::Stale => { return PipeTakeResult::Missing; }
+    };
+    pipe_lock_parked(&region_pin_record(pin).lock, frame, original);
     if (region_pin_record(pin).retired) {
         pipe_unlock(&region_pin_record(pin).lock);
         pipe_unpin(pin);

@@ -3035,6 +3035,13 @@ fn syscall_pipe_read(current_authority: borrow ProcessCurrent[current_process, P
     let PipeTakeResult::Ready(owner) = pipe_take(pipe_address, pipe_generation) else {
         PipeTakeResult::Missing => { return SyscallIoResult::Errno(LINUX_EBADF); }
     };
+    return syscall_pipe_read_owned(current_authority, owner, address, requested);
+}
+
+// The read once the pipe lock is held; it releases it.
+private fn syscall_pipe_read_owned(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+                     owner: sink PipeOwner[p, pipe], address: usize, requested: usize)
+        -> SyscallIoResult !{unsafe} {
     if (pipe_of(owner).length == 0) {
         if (pipe_of(owner).writer_open == false) {
             pipe_put(owner);
@@ -3091,6 +3098,13 @@ fn syscall_pipe_write(current_authority: borrow ProcessCurrent[current_process, 
     let PipeTakeResult::Ready(owner) = pipe_take(pipe_address, pipe_generation) else {
         PipeTakeResult::Missing => { return SyscallIoResult::Errno(LINUX_EBADF); }
     };
+    return syscall_pipe_write_owned(current_authority, owner, address, length);
+}
+
+// The write once the pipe lock is held; it releases it.
+private fn syscall_pipe_write_owned(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+                      owner: sink PipeOwner[p, pipe], address: usize, length: usize)
+        -> SyscallIoResult !{unsafe} {
     if (pipe_of(owner).reader_open == false) {
         pipe_put(owner);
         return SyscallIoResult::PipeBroken;
@@ -3173,6 +3187,13 @@ fn syscall_pipe_poll_wait(current_authority: borrow ProcessCurrent[current_proce
     let PipeTakeResult::Ready(owner) = pipe_take(pipe_address, pipe_generation) else {
         PipeTakeResult::Missing => { return SyscallAction::Resume(0); }
     };
+    return syscall_pipe_poll_wait_owned(current_authority, owner, reader, events);
+}
+
+// The ppoll wait once the pipe lock is held; it releases it.
+private fn syscall_pipe_poll_wait_owned(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+                          owner: sink PipeOwner[p, pipe], reader: bool, events: usize)
+        -> SyscallAction !{unsafe} {
     let mask: usize = syscall_pipe_poll_mask_owned(owner, reader);
     if ((mask & (events | POLLERR | POLLHUP)) != 0) {
         pipe_put_ready(owner);
@@ -3952,6 +3973,135 @@ private fn syscall_read_connected_owned(
     }
 }
 
+// GitHub issue #638 R2 (maintainer D31): a pipe's read, write, sendto and
+// ppoll wait reach the pipe lock here, at dispatch, where the owned current
+// and the frame are. With a frame the take parks while the holder is off
+// CPU; with none it takes the frameless path (scripts/allowed_callers.tsv,
+// task-mutex-frameless-callers, #1586).
+enum SyscallPipeIo: u8 { Read; Write; WriteNoSignal; PollWait; }
+
+private fn syscall_pipe_parked(reader: &mut SyscallExt2Reader,
+        frame: MaybeFrame, current: sink ProcessCurrent[process, ProcessState::Running],
+        fd: usize, address: usize, length: usize, operation: SyscallPipeIo) -> SyscallAction
+        !{unsafe, may_block, requires_irq_unmasked} {
+    let MaybeFrame::Frame(entry) = frame else {
+        MaybeFrame::NoFrame => {
+            return syscall_pipe_finish(reader, MaybeFrame::NoFrame, operation,
+                syscall_pipe_frameless(current, fd, address, length, operation), current);
+        }
+    };
+    let UnifiedPipeResult::Found(found) =
+            unified_pipe_lookup(kernel_syscall_process_key(), fd) else {
+        UnifiedPipeResult::Missing => {
+            return syscall_pipe_finish(reader, MaybeFrame::Frame(entry), operation,
+                syscall_pipe_frameless(current, fd, address, length, operation), current);
+        }
+    };
+    let (pipe_address, pipe_generation, read_end) = found;
+    let mut wrong_end: bool = read_end;
+    if (operation == SyscallPipeIo::Read) { wrong_end = read_end == false; }
+    if (operation == SyscallPipeIo::PollWait) { wrong_end = false; }
+    if (wrong_end || (length == 0 && operation != SyscallPipeIo::PollWait)) {
+        return syscall_pipe_finish(reader, MaybeFrame::Frame(entry), operation,
+            syscall_pipe_frameless(current, fd, address, length, operation), current);
+    }
+    let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(current);
+    let taken = pipe_take_parked(pipe_address, pipe_generation, entry, original);
+    let ProcessRunningHere::Running(resumed) = kernel_process_ext2_wait_complete(original) else {
+        ProcessRunningHere::Idle => {
+            match taken {
+                PipeTakeResult::Missing => {}
+                PipeTakeResult::Ready(owner) => { pipe_put(owner); }
+            }
+            return SyscallAction::Unreachable;
+        }
+    };
+    let PipeTakeResult::Ready(owner) = taken else {
+        PipeTakeResult::Missing => {
+            if (operation == SyscallPipeIo::PollWait) {
+                return syscall_pipe_finish(reader, MaybeFrame::Frame(entry), operation,
+                    SyscallAction::Resume(0), resumed);
+            }
+            return syscall_pipe_finish(reader, MaybeFrame::Frame(entry), operation,
+                syscall_pipe_io_action(resumed, operation, SyscallIoResult::Errno(LINUX_EBADF)),
+                resumed);
+        }
+    };
+    match operation {
+        SyscallPipeIo::PollWait => {
+            let waited = syscall_pipe_poll_wait_owned(resumed, owner, read_end, address);
+            return syscall_pipe_finish(reader, MaybeFrame::Frame(entry), operation, waited, resumed);
+        }
+        SyscallPipeIo::Read => {
+            let read = syscall_pipe_read_owned(resumed, owner, address, length);
+            return syscall_pipe_finish(reader, MaybeFrame::Frame(entry), operation,
+                syscall_pipe_io_action(resumed, operation, read), resumed);
+        }
+        SyscallPipeIo::Write => {
+            let written = syscall_pipe_write_owned(resumed, owner, address, length);
+            return syscall_pipe_finish(reader, MaybeFrame::Frame(entry), operation,
+                syscall_pipe_io_action(resumed, operation, written), resumed);
+        }
+        SyscallPipeIo::WriteNoSignal => {
+            let written = syscall_pipe_write_owned(resumed, owner, address, length);
+            return syscall_pipe_finish(reader, MaybeFrame::Frame(entry), operation,
+                syscall_pipe_io_action(resumed, operation, written), resumed);
+        }
+    }
+}
+
+// The path a pipe operation takes without parking: the frameless pipe
+// take. For ppoll, `address` carries the events. A descriptor that is no
+// longer a pipe, or the wrong end, answers EBADF as the segment path does.
+private fn syscall_pipe_frameless(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        fd: usize, address: usize, length: usize, operation: SyscallPipeIo)
+        -> SyscallAction !{unsafe} {
+    if (operation == SyscallPipeIo::PollWait) {
+        return syscall_pipe_poll_wait(current_authority, fd, address);
+    }
+    let UnifiedPipeResult::Found(found) =
+            unified_pipe_lookup(kernel_syscall_process_key(), fd) else {
+        UnifiedPipeResult::Missing => {
+            return syscall_pipe_io_action(current_authority, operation,
+                SyscallIoResult::Errno(LINUX_EBADF));
+        }
+    };
+    let (pipe_address, pipe_generation, read_end) = found;
+    if (operation == SyscallPipeIo::Read) {
+        if (read_end == false) {
+            return syscall_pipe_io_action(current_authority, operation,
+                SyscallIoResult::Errno(LINUX_EBADF));
+        }
+        return syscall_pipe_io_action(current_authority, operation,
+            syscall_pipe_read(current_authority, address, length, pipe_address, pipe_generation));
+    }
+    if (read_end) {
+        return syscall_pipe_io_action(current_authority, operation,
+            SyscallIoResult::Errno(LINUX_EBADF));
+    }
+    return syscall_pipe_io_action(current_authority, operation,
+        syscall_pipe_write(current_authority, address, length, pipe_address, pipe_generation));
+}
+
+private fn syscall_pipe_io_action(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        operation: SyscallPipeIo, result: SyscallIoResult) -> SyscallAction {
+    if (operation == SyscallPipeIo::WriteNoSignal) {
+        return syscall_io_action_nosignal(current_authority, result);
+    }
+    return syscall_io_action(current_authority, result);
+}
+
+private fn syscall_pipe_finish(reader: &mut SyscallExt2Reader, frame: MaybeFrame,
+        operation: SyscallPipeIo, action: SyscallAction,
+        current: ProcessCurrent[process, ProcessState::Running]) -> SyscallAction !{unsafe} {
+    match operation {
+        SyscallPipeIo::Read => { return syscall_finish_ext2_reader(reader, frame, action, current); }
+        SyscallPipeIo::Write => { return syscall_finish_write(frame, action, current); }
+        SyscallPipeIo::WriteNoSignal => { return syscall_finish_current(frame, action, current); }
+        SyscallPipeIo::PollWait => { return syscall_finish_current(frame, action, current); }
+    }
+}
+
 enum SyscallConnectedIo: u8 { Read; Write; WriteNoSignal; }
 
 private fn syscall_finish_connected_io(
@@ -4592,8 +4742,13 @@ fn syscall_signal_wait(current_authority: borrow ProcessCurrent[current_process,
     return SyscallAction::Block;
 }
 
+// The one-pipe ppoll wait that dispatch takes on the parked pipe route
+// (maintainer D31): set by syscall_ppoll_dispatch in place of the wait.
+struct SyscallPpollPipeWait { wanted: bool; fd: usize; events: usize; }
+
 fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], fds_address: usize, raw_nfds: usize,
-                          timeout_address: usize, sigmask_address: usize)
+                          timeout_address: usize, sigmask_address: usize,
+                          pipe_wait_out: &mut SyscallPpollPipeWait)
         -> SyscallAction !{unsafe} {
     if (raw_nfds == 0) {
         // GitHub issue #870: ppoll(0, NULL) is musl's pause(). It sleeps,
@@ -4698,8 +4853,10 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
             }
             if (ready_count == 0 && pipe_wait && timeout_address == 0 &&
                 sigmask_address == 0) {
-                return syscall_pipe_poll_wait(current_authority, pipe_wait_fd,
-                                              pipe_wait_events);
+                pipe_wait_out.wanted = true;
+                pipe_wait_out.fd = pipe_wait_fd;
+                pipe_wait_out.events = pipe_wait_events;
+                return SyscallAction::Block;
             }
             if (ready_count == 0 && uart_wait && timeout_address == 0 &&
                 sigmask_address == 0) {
@@ -10214,6 +10371,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             return syscall_connected_parked(frame, current_authority, x0, x1, x2,
                 SyscallConnectedIo::Write);
         }
+        if (kernel_syscall_pipe_is_open(x0)) {
+            return syscall_pipe_parked(ext2_reader, frame, current_authority, x0, x1, x2,
+                SyscallPipeIo::Write);
+        }
         if (syscall_write_reaches_ext2(x0, x2)) {
             match frame {
                 MaybeFrame::Frame(entry) => {
@@ -10241,6 +10402,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             let mut operation = SyscallConnectedIo::Write;
             if ((x3 & LINUX_MSG_NOSIGNAL) != 0) { operation = SyscallConnectedIo::WriteNoSignal; }
             return syscall_connected_parked(frame, current_authority, x0, x1, x2, operation);
+        }
+        if (kernel_syscall_pipe_is_open(x0)) {
+            let mut piped = SyscallPipeIo::Write;
+            if ((x3 & LINUX_MSG_NOSIGNAL) != 0) { piped = SyscallPipeIo::WriteNoSignal; }
+            return syscall_pipe_parked(ext2_reader, frame, current_authority, x0, x1, x2, piped);
         }
         let sent: SyscallIoResult = syscall_write_segment(current_authority, x0, x1, x2);
         if ((x3 & LINUX_MSG_NOSIGNAL) != 0) {
@@ -10332,6 +10498,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         if (kernel_connected_fd_is_open(x0)) {
             return syscall_connected_parked(frame, current_authority, x0, x1, x2,
                 SyscallConnectedIo::Read);
+        }
+        if (kernel_syscall_pipe_is_open(x0)) {
+            return syscall_pipe_parked(ext2_reader, frame, current_authority, x0, x1, x2,
+                SyscallPipeIo::Read);
         }
         if (kernel_syscall_file_is_open(x0) &&
                 procfs_inode_is_ours(kernel_syscall_file_inode(x0)) == false) {
@@ -11508,7 +11678,39 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_write(frame, syscall_writev_current(current_authority, x0, x1, x2), current_authority);
     }
     if (number == AARCH64_NR_PPOLL) {
-        return syscall_finish_current(frame, syscall_ppoll_dispatch(current_authority, x0, x1, x2, x3), current_authority);
+        let mut pipe_wait: SyscallPpollPipeWait = { false, 0, 0 };
+        let polled = syscall_ppoll_dispatch(current_authority, x0, x1, x2, x3, &pipe_wait);
+        match polled {
+            SyscallAction::Block => {
+                if (pipe_wait.wanted) {
+                    return syscall_pipe_parked(ext2_reader, frame, current_authority, pipe_wait.fd,
+                        pipe_wait.events, 0, SyscallPipeIo::PollWait);
+                }
+                return syscall_finish_current(frame, SyscallAction::Block, current_authority);
+            }
+            SyscallAction::Unreachable => {
+                return syscall_finish_current(frame, SyscallAction::Unreachable, current_authority);
+            }
+            SyscallAction::Resume(value) => {
+                return syscall_finish_current(frame, SyscallAction::Resume(value), current_authority);
+            }
+            SyscallAction::Exit(status) => {
+                return syscall_finish_current(frame, SyscallAction::Exit(status), current_authority);
+            }
+            SyscallAction::CloneChild(pid) => {
+                return syscall_finish_current(frame, SyscallAction::CloneChild(pid), current_authority);
+            }
+            SyscallAction::CloneParent(sp) => {
+                return syscall_finish_current(frame, SyscallAction::CloneParent(sp), current_authority);
+            }
+            SyscallAction::WaitInterrupt => {
+                return syscall_finish_current(frame, SyscallAction::WaitInterrupt, current_authority);
+            }
+            SyscallAction::OrdinaryExit(switched) => {
+                process_current_end(current_authority);
+                return SyscallAction::OrdinaryExit(switched);
+            }
+        }
     }
     if (number == AARCH64_NR_NANOSLEEP) {
         match syscall_deadline_wait(current_authority, x0, false) {
