@@ -1,13 +1,12 @@
 {
   "date": "2026-12-10",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "ef620ffc98c19b2ccab14617f6f2735457f746f44573de136f3d5a29928f3868",
-  "workload": "#1635 on top of #1631: Makefile modelcheck, fpga-* and hardware-linux-sim recipes gain the worker land wait; scripts/land.sh takes land.lock earlier; lease docs. No kernel source, layout or code generation change. The #638 R2 measurement (standard linked QEMU and RPi5 production kernels, scripts/space_delta.py) is reused.",
+  "decision": "measured",
+  "source_sha256": "62b247497df1b37b0bb36fa2cb9a61f96c3c6607a7f2d3dc14bee6b84f1582fb",
+  "workload": "#1630: production and test roots per platform, exec support split out of test_driver.tkb, idle-loop probes behind a root-supplied hook. Standard linked QEMU and RPi5 test kernels (kernel.elf), scripts/space_delta.py origin/main at 4f4f7152, rebound onto issue-1635 (5f5a7a7f1, #1631: Makefile fpga-i9 targets only, no kernel or compiler change).",
   "evidence": [
-    "docs/TASKMUTEX_ADAPTIVE_SPACE.md",
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No size change possible from host build-script and Makefile recipe changes; the reused #638 R2 figures stand. Accepted.",
+  "assessment": "Text +312 B (QEMU) and +308 B (RPi5); data, BSS, read-only symbols and usable_ram_start unchanged. The production images are new and not measured against a base. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
