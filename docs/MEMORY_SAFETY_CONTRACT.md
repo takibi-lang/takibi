@@ -166,7 +166,7 @@ The linked QEMU and RPi5 compiler call graphs agree on the callers of
 the two bulk copy-out entries. `copy_to_user` is reached from
 `copy_to_user_span`, `syscall_prlimit64_with`, `syscall_syslog_copy`,
 `syscall_uname_with` and the `getcwd` arm of `kernel_syscall_dispatch_action`.
-`copy_to_user_span` is reached from `syscall_pipe_read_owned`,
+`copy_to_user_span` is reached from `syscall_pipe_copy_out`,
 `syscall_read_segment_with`, `syscall_ext2_read_chunk`,
 `syscall_readlinkat_executable`, `tcp_retained_rx_copy_span`, `tcp_rx_copy` and
 the `getpeername` arm of `kernel_syscall_dispatch_action`.

@@ -3050,18 +3050,34 @@ private fn syscall_pipe_read_owned(current_authority: borrow ProcessCurrent[curr
         pipe_put_waiting(owner);
         return SyscallIoResult::PipeWait;
     }
-    let (offset, first, second) = pipe_read_plan(pipe_of(owner), requested);
-    match user_range_check_write(current_authority, address, first) {
-        UserWriteRangeResult::Fault => {
+    let SyscallPipeCopy::Copied(delivered) =
+            syscall_pipe_copy_out(current_authority, owner, address, requested) else {
+        SyscallPipeCopy::Fault => {
             pipe_put(owner);
             return SyscallIoResult::Errno(LINUX_EFAULT);
         }
+    };
+    let consumed = pipe_consume(owner, delivered);
+    pipe_put_changed(owner, consumed);
+    return SyscallIoResult::Transferred(delivered);
+}
+
+must_use variant SyscallPipeCopy {
+    Fault;
+    Copied(usize);
+}
+
+// Up to `requested` buffered bytes out to the user, from the buffer's
+// start; the caller consumes what was copied. Fault only when nothing was.
+private fn syscall_pipe_copy_out(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+                     owner: borrow PipeOwner[p, pipe], address: usize, requested: usize)
+        -> SyscallPipeCopy !{unsafe} {
+    let (offset, first, second) = pipe_read_plan(pipe_of(owner), requested);
+    match user_range_check_write(current_authority, address, first) {
+        UserWriteRangeResult::Fault => { return SyscallPipeCopy::Fault; }
         UserWriteRangeResult::Ok(range) => {
             match copy_to_user_span(current_authority, range, pipe_of(owner).buffer as []u8, offset, first) {
-                UserWriteResult::Fault => {
-                    pipe_put(owner);
-                    return SyscallIoResult::Errno(LINUX_EFAULT);
-                }
+                UserWriteResult::Fault => { return SyscallPipeCopy::Fault; }
                 UserWriteResult::Written => {}
             }
         }
@@ -3083,9 +3099,7 @@ private fn syscall_pipe_read_owned(current_authority: borrow ProcessCurrent[curr
             }
         }
     }
-    let consumed = pipe_consume(owner, delivered);
-    pipe_put_changed(owner, consumed);
-    return SyscallIoResult::Transferred(delivered);
+    return SyscallPipeCopy::Copied(delivered);
 }
 
 // One write to a pipe's write end: EPIPE when the read end is closed; the
@@ -3114,16 +3128,29 @@ private fn syscall_pipe_write_owned(current_authority: borrow ProcessCurrent[cur
         pipe_put_waiting(owner);
         return SyscallIoResult::PipeWait;
     }
-    let (offset, first, second) = pipe_write_plan(pipe_of(owner), amount);
-    match user_range_check_read(current_authority, address, first) {
-        UserReadRangeResult::Fault => {
+    let SyscallPipeCopy::Copied(accepted) =
+            syscall_pipe_copy_in(current_authority, owner, address, amount) else {
+        SyscallPipeCopy::Fault => {
             pipe_put(owner);
             return SyscallIoResult::Errno(LINUX_EFAULT);
         }
+    };
+    let produced = pipe_produce(owner, accepted);
+    pipe_put_changed(owner, produced);
+    return SyscallIoResult::Transferred(accepted);
+}
+
+// `amount` bytes, which fit, in from the user after what is buffered; the
+// caller produces what was copied. Fault only when nothing was.
+private fn syscall_pipe_copy_in(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+                      owner: borrow PipeOwner[p, pipe], address: usize, amount: usize)
+        -> SyscallPipeCopy !{unsafe} {
+    let (offset, first, second) = pipe_write_plan(pipe_of(owner), amount);
+    match user_range_check_read(current_authority, address, first) {
+        UserReadRangeResult::Fault => { return SyscallPipeCopy::Fault; }
         UserReadRangeResult::Ok(range) => {
             if (copy_from_user_span(range, pipe_of(owner).buffer as []u8, offset, first) == false) {
-                pipe_put(owner);
-                return SyscallIoResult::Errno(LINUX_EFAULT);
+                return SyscallPipeCopy::Fault;
             }
         }
     }
@@ -3143,9 +3170,7 @@ private fn syscall_pipe_write_owned(current_authority: borrow ProcessCurrent[cur
             }
         }
     }
-    let produced = pipe_produce(owner, accepted);
-    pipe_put_changed(owner, produced);
-    return SyscallIoResult::Transferred(accepted);
+    return SyscallPipeCopy::Copied(accepted);
 }
 
 // ppoll's view of a pipe end: POLLIN with bytes to read, POLLHUP once the
@@ -13101,6 +13126,17 @@ private inline fn syscall_readv_current(
         match user_range_check_read(current_authority, iov_address, array_bytes) {
             UserReadRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
             UserReadRangeResult::Ok(array_range) => {
+                // A pipe takes its lock once for the whole vector, as
+                // Linux's pipe_read and pipe_write (maintainer D31).
+                match unified_pipe_lookup(kernel_syscall_process_key(), fd) {
+                    UnifiedPipeResult::Missing => {}
+                    UnifiedPipeResult::Found(found) => {
+                        let (pipe_address, pipe_generation, read_end) = found;
+                        if (read_end == false) { return SyscallAction::Resume(LINUX_EBADF); }
+                        return syscall_pipe_readv(current_authority, array_range, iovcnt,
+                            pipe_address, pipe_generation);
+                    }
+                }
                 let mut total: usize = 0;
                 for index: usize in 0..<iovcnt {
                     let (base_ok, iov_base) = user_read_u64(
@@ -13161,6 +13197,133 @@ private inline fn syscall_readv_current(
     return SyscallAction::Resume(LINUX_EINVAL);
 }
 
+// readv of a pipe under one take of its lock: each segment copies from
+// what is buffered; a short segment, a fault after a transfer or an empty
+// pipe after one ends the call with the total. Only an empty pipe before
+// any transfer waits. The take is frameless (task-mutex-frameless-callers,
+// #1586): this path holds only a borrowed current.
+private fn syscall_pipe_readv(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        array_range: borrow UserReadRange[process], iovcnt: {0..<IOV_MAX as usize},
+        pipe_address: usize, pipe_generation: usize) -> SyscallAction !{unsafe} {
+    let PipeTakeResult::Ready(owner) = pipe_take(pipe_address, pipe_generation) else {
+        PipeTakeResult::Missing => { return SyscallAction::Resume(LINUX_EBADF); }
+    };
+    let mut change = pipe_change_none(owner);
+    let mut total: usize = 0;
+    for index: usize in 0..<iovcnt {
+        let (base_ok, iov_base) = user_read_u64(
+            array_range, index * sizeof(Iovec) + offsetof(Iovec, iov_base));
+        let (len_ok, iov_len) = user_read_u64(
+            array_range, index * sizeof(Iovec) + offsetof(Iovec, iov_len));
+        if (base_ok == false || len_ok == false) {
+            pipe_put_changed(owner, change);
+            if (total == 0) { return SyscallAction::Resume(LINUX_EFAULT); }
+            return SyscallAction::Resume(total);
+        }
+        if (iov_len != 0) {
+            if (pipe_of(owner).length == 0) {
+                if (total == 0 && pipe_of(owner).writer_open) {
+                    if (pipe_put_waiting_unchanged(owner, change)) {
+                        return syscall_io_action(current_authority, SyscallIoResult::PipeWait);
+                    }
+                    return SyscallAction::Resume(0);
+                }
+                pipe_put_changed(owner, change);
+                return SyscallAction::Resume(total);
+            }
+            let SyscallPipeCopy::Copied(delivered) = syscall_pipe_copy_out(
+                    current_authority, owner, iov_base as usize, iov_len as usize) else {
+                SyscallPipeCopy::Fault => {
+                    pipe_put_changed(owner, change);
+                    if (total == 0) { return SyscallAction::Resume(LINUX_EFAULT); }
+                    return SyscallAction::Resume(total);
+                }
+            };
+            let consumed = pipe_consume(owner, delivered);
+            change = pipe_change_merge(change, consumed);
+            match checked_add_usize(total, delivered) {
+                CheckedUsize::Overflow => {
+                    pipe_put_changed(owner, change);
+                    return SyscallAction::Resume(total);
+                }
+                CheckedUsize::Value(v) => { total = v; }
+            }
+            if (delivered < iov_len as usize) {
+                pipe_put_changed(owner, change);
+                return SyscallAction::Resume(total);
+            }
+        }
+    }
+    pipe_put_changed(owner, change);
+    return SyscallAction::Resume(total);
+}
+
+// writev of a pipe under one take of its lock: each segment is written as
+// syscall_pipe_write would write it alone; a segment that does not fit
+// after a transfer ends the call with the total, so only a vector that has
+// moved nothing waits. Frameless, as syscall_pipe_readv.
+private fn syscall_pipe_writev(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        array_range: borrow UserReadRange[process], iovcnt: {0..<IOV_MAX as usize},
+        pipe_address: usize, pipe_generation: usize) -> SyscallAction !{unsafe} {
+    let PipeTakeResult::Ready(owner) = pipe_take(pipe_address, pipe_generation) else {
+        PipeTakeResult::Missing => { return SyscallAction::Resume(LINUX_EBADF); }
+    };
+    let mut change = pipe_change_none(owner);
+    let mut total: usize = 0;
+    for index: usize in 0..<iovcnt {
+        let (base_ok, iov_base) = user_read_u64(
+            array_range, index * sizeof(Iovec) + offsetof(Iovec, iov_base));
+        let (len_ok, iov_len) = user_read_u64(
+            array_range, index * sizeof(Iovec) + offsetof(Iovec, iov_len));
+        if (base_ok == false || len_ok == false) {
+            pipe_put_changed(owner, change);
+            if (total == 0) { return SyscallAction::Resume(LINUX_EFAULT); }
+            return SyscallAction::Resume(total);
+        }
+        if (iov_len != 0) {
+            if (pipe_of(owner).reader_open == false) {
+                pipe_put_changed(owner, change);
+                if (total != 0) { return SyscallAction::Resume(total); }
+                return syscall_io_action(current_authority, SyscallIoResult::PipeBroken);
+            }
+            let amount: usize = pipe_write_amount(pipe_of(owner), iov_len as usize);
+            if (amount == 0) {
+                if (total == 0) {
+                    if (pipe_put_waiting_unchanged(owner, change)) {
+                        return syscall_io_action(current_authority, SyscallIoResult::PipeWait);
+                    }
+                    return SyscallAction::Resume(0);
+                }
+                pipe_put_changed(owner, change);
+                return SyscallAction::Resume(total);
+            }
+            let SyscallPipeCopy::Copied(accepted) = syscall_pipe_copy_in(
+                    current_authority, owner, iov_base as usize, amount) else {
+                SyscallPipeCopy::Fault => {
+                    pipe_put_changed(owner, change);
+                    if (total == 0) { return SyscallAction::Resume(LINUX_EFAULT); }
+                    return SyscallAction::Resume(total);
+                }
+            };
+            let produced = pipe_produce(owner, accepted);
+            change = pipe_change_merge(change, produced);
+            match checked_add_usize(total, accepted) {
+                CheckedUsize::Overflow => {
+                    pipe_put_changed(owner, change);
+                    return SyscallAction::Resume(total);
+                }
+                CheckedUsize::Value(v) => { total = v; }
+            }
+            if (accepted < iov_len as usize) {
+                pipe_put_changed(owner, change);
+                return SyscallAction::Resume(total);
+            }
+        }
+    }
+    pipe_put_changed(owner, change);
+    return SyscallAction::Resume(total);
+}
+
 // Borrow current through the writev operation; ownership stays at dispatch.
 private inline fn syscall_writev_current(
         current_authority: borrow ProcessCurrent[process, ProcessState::Running], x0: usize, x1: usize, x2: usize)
@@ -13178,6 +13341,17 @@ private inline fn syscall_writev_current(
         match user_range_check_read(current_authority, iov_address, array_bytes) {
             UserReadRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
             UserReadRangeResult::Ok(array_range) => {
+                // A pipe takes its lock once for the whole vector, as
+                // Linux's pipe_read and pipe_write (maintainer D31).
+                match unified_pipe_lookup(kernel_syscall_process_key(), fd) {
+                    UnifiedPipeResult::Missing => {}
+                    UnifiedPipeResult::Found(found) => {
+                        let (pipe_address, pipe_generation, read_end) = found;
+                        if (read_end) { return SyscallAction::Resume(LINUX_EBADF); }
+                        return syscall_pipe_writev(current_authority, array_range, iovcnt,
+                            pipe_address, pipe_generation);
+                    }
+                }
                 let mut total: usize = 0;
                 for index: usize in 0..<iovcnt {
                     let (base_ok, iov_base) = user_read_u64(

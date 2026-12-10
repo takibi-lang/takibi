@@ -331,6 +331,21 @@ fn pipe_put_waiting(owner: sink PipeOwner[p, pipe]) !{unsafe} {
     pipe_put(owner);
 }
 
+// The release of a readv or writev that found nothing to move: when no
+// segment before changed the pipe, this is pipe_put_waiting and answers
+// true; otherwise it is pipe_put_changed and answers false -- a vector
+// never waits after a partial transfer (maintainer D31).
+fn pipe_put_waiting_unchanged(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe])
+        -> bool !{unsafe} {
+    if (change.changed) {
+        pipe_put_changed(owner, change);
+        return false;
+    }
+    let unchanged: bool = change.changed;
+    pipe_put_waiting(owner);
+    return true;
+}
+
 // The release after a look that found what a ppoll asked for after all:
 // no name, so the block that follows reruns the ppoll at once.
 fn pipe_put_ready(owner: sink PipeOwner[p, pipe]) !{unsafe} {
@@ -403,6 +418,19 @@ fn pipe_consume(owner: borrow PipeOwner[p, pipe], amount: usize) -> PipeChange[p
         record.start = moved;
     }
     if (record.length == 0) { record.start = 0; }
+    return change;
+}
+
+// No change yet: the start of a readv or writev, which merges the change
+// of each segment it moves under the one lock (maintainer D31).
+fn pipe_change_none(owner: borrow PipeOwner[p, pipe]) -> PipeChange[pipe] {
+    let mut change: PipeChange[pipe] = { false };
+    return change;
+}
+
+fn pipe_change_merge(first: sink PipeChange[pipe], second: sink PipeChange[pipe])
+        -> PipeChange[pipe] {
+    let mut change: PipeChange[pipe] = { first.changed || second.changed };
     return change;
 }
 
