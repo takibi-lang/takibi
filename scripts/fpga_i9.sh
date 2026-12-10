@@ -125,7 +125,7 @@ case "$cmd" in
     soc_build "$commit" "$soc_out"
     lease fpga-i9 "fpga-i9-$cmd"
     flash_and_load() {
-      ( hw_env; openFPGALoader -b colorlight-i9 --unprotect-flash \
+      ( hw_env; openFPGALoader -b colorlight-i9 --unprotect-flash --verify \
           -o "$FLASH_KERNEL" -f "$image" ) &&
         load_checked "$soc_out/top.bit" "$commit"
     }

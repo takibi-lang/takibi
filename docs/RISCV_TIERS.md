@@ -38,8 +38,8 @@ Always, in langcheck (so cicheck and allcheck) whatever the tier:
 |---|---|---|---|
 | `riscv32-bare-qemu` | yes | yes | 0.7 s (one leased vCPU) |
 | `riscv32-bare-qemu-controls` | yes | yes | 4.0 s (3 s hang timeout) |
-| `fpga-i9-kernel-smoke` (FPGA board, docs/FPGA_I9.md) | yes | yes | not measured (flash write pending a decision on #1631) |
-| `fpga-hw-ci` (takibi-hardware make ci set) | no | yes | not measured yet |
+| `fpga-i9-kernel-smoke` (FPGA board, docs/FPGA_I9.md) | yes | yes | not passing yet (flash write blocked, #1631) |
+| `fpga-hw-ci` (takibi-hardware make ci set) | no | yes | about 27 min, 18 checks (2026-12-10: board-sim-i9 368 s, riscv-tests 323 s, synth 250 s, netlist-sim-i9 245 s, test 142 s) |
 | `riscv32-tools-check` | no | yes | under 1 s |
 | `riscv32-bare-soc` (Verilator) | no (see open question) | yes | 25.5 s (20 s model build) |
 | `riscv32-bare-soc-controls` | no | yes | 78 s |
