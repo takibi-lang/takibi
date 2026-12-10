@@ -91,6 +91,10 @@ fn task_mutex_acquire(m: *TaskMutex @ id)
         borrows(m) {
     let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
         ProcessTaskMutexWaiter::NoTask => {
+            // Counted only when the word is held: an uncontended take from
+            // the boot thread or an idle peer (the TCP pin-cost and owner
+            // probes, about 90k a boot) is not a spin.
+            if (task_mutex_try_owner(m, 0)) { return; }
             task_mutex_no_task_spin_count();
             task_mutex_spin(m, 0);
             return;
@@ -119,7 +123,8 @@ fn task_mutex_acquire(m: *TaskMutex @ id)
     }
 }
 
-// D40 3 a: how often a caller found no task (or no stack) and spun.
+// D40 3 a: how often a caller with no task (or no stack) found the word
+// held and spun. Uncontended no-task takes are not counted (#1586).
 // Read by the task-mutex evidence; a task should never be counted.
 private let mut task_mutex_no_task_spins: AtomicWord;
 
