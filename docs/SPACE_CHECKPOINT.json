@@ -2,11 +2,11 @@
   "date": "2026-12-10",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "f55900f2f628cbb7d72d99924e54b21b3487e92d64ad75fadd9a04fab79c28b8",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 80155293: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/measured). #1629: counter hooks inverted (root-supplied hooks for the FP/SIMD IRQ step, DDB console probe, workload console hold, log-storm trace syscall and persistent-shell lifecycle). Standard linked QEMU and RPi5 test kernels (kernel.elf), scripts/space_delta.py origin/main at 60073e46.",
+  "source_sha256": "a73ef4bd0b7d10e7fa00f01a5d490144cb7b87385a8cb5437b6cb26e81620eb7",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 2b2af454: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/measured). Issue #1585 rest: process-trace omit-mask static_assert and bound, profile epoch comment. QEMU and RPi5 production kernels against 80155293d with scripts/space_delta.py under LLVM 20.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text +296 B on both QEMU and RPi5 (the hook wrappers' extra calls); data, BSS, read-only symbols and usable_ram_start unchanged. The production images drop the FP/SIMD, console and log-storm probe code. Accepted.",
+  "assessment": "No change: text, data, BSS, read-only symbols and usable_ram_start identical on both targets; docs/SPACE_REVIEW.md #1585 rest section.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
