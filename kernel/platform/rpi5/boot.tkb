@@ -22,8 +22,6 @@ use "kernel/init/boot_prologue.tkb";
 use "kernel/platform/rpi5/usb_provision.tkb";
 use "kernel/init/secondary_boot.tkb";
 
-extern fn kernel_boot_is_warm() -> usize;
-
 // GitHub issue #445: which core is asking, as a callable function.
 //
 // BCM2712 numbers its cores in MPIDR_EL1.Aff1 (bits [9:8]), not Aff0 --

@@ -109,14 +109,6 @@ boot_dtb_address_read:
     ldr     x0, [x0]
     ret
 
-    .global kernel_boot_is_warm
-    .type kernel_boot_is_warm, %function
-kernel_boot_is_warm:
-    adrp    x0, boot_warm_flag
-    add     x0, x0, :lo12:boot_warm_flag
-    ldr     x0, [x0]
-    ret
-
     .section .bss.boot, "aw", %nobits
     .align 3
 boot_dtb_address:
