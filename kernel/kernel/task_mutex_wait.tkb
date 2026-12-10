@@ -70,17 +70,25 @@ fn task_mutex_wake(owner: usize) !{unsafe} {
     kernel_process_ext2_keyed_wake(task_mutex_wait_key(owner));
 }
 
-// Takes it, parking the caller's ordinary frame while the owner is off CPU.
-// One round: a free word is retried at once; a held word whose owner runs is
-// spun on (the compare-exchange fails without a write); otherwise the waiter
-// registers the exact key, then sets WAITERS in the word it read, then parks.
-// The registration comes first so the release that claims the bit finds it
-// (TaskMutexAdaptive Register before Unlock). A changed word clears the
-// registration and retries.
-fn task_mutex_acquire(m: &mut TaskMutex @ id, frame: borrow FrameRef[process, ExceptionLevel::El0],
-        original: ProcessWaitIdentity)
-        !{locks, may_block, requires_irq_unmasked, unsafe, acquires_lock_30_connection}
+// Takes it, sleeping while the owner is off CPU. Any process context may
+// call it (#1586, maintainer D40): the waiting task is found from the CPU,
+// and a caller with no task, or no stack of its own, spins until the word is
+// free (D40 3 a, 10 a). One round: a free word is retried at once; a held
+// word whose owner runs is spun on (the compare-exchange fails without a
+// write); otherwise the waiter registers the exact key, then sets WAITERS in
+// the word it read, then sleeps. The registration comes first so the release
+// that claims the bit finds it (TaskMutexAdaptive Register before Unlock). A
+// changed word clears the registration and retries.
+fn task_mutex_acquire(m: *TaskMutex @ id)
+        !{locks, may_block, unsafe, acquires_lock_30_connection}
         borrows(m) {
+    let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+        ProcessTaskMutexWaiter::NoTask => {
+            task_mutex_no_task_spin_count();
+            task_mutex_spin(m, 0);
+            return;
+        }
+    };
     let me: usize = kernel_process_task_mutex_tag();
     while (task_mutex_try_owner(m, me) == false) {
         let seen: usize = task_mutex_word(m);
@@ -89,8 +97,12 @@ fn task_mutex_acquire(m: &mut TaskMutex @ id, frame: borrow FrameRef[process, Ex
             let mut key: TaskMutexWaitKey = task_mutex_wait_key(task_mutex_word_owner(seen));
             if (kernel_process_ext2_keyed_wait_prepare(original, key)) {
                 if (task_mutex_mark_waiters(m, seen)) {
-                    if (task_mutex_park(frame, original) == false) {
-                        task_mutex_spin_until_free(m);
+                    match kernel_process_task_mutex_park(original) {
+                        ProcessExt2Park::NoOrdinaryStack => {
+                            task_mutex_no_task_spin_count();
+                            task_mutex_spin_until_free(m);
+                        }
+                        ProcessExt2Park::RetryAcquire => {}
                     }
                 } else {
                     kernel_process_ext2_keyed_wait_clear(original);
@@ -100,11 +112,15 @@ fn task_mutex_acquire(m: &mut TaskMutex @ id, frame: borrow FrameRef[process, Ex
     }
 }
 
-// False: no ordinary stack to park on (E2 a), so the caller spins instead.
-private fn task_mutex_park(frame: borrow FrameRef[process, ExceptionLevel::El0],
-        original: ProcessWaitIdentity) -> bool !{may_block, requires_irq_unmasked} {
-    match kernel_process_task_mutex_park(frame, original) {
-        ProcessExt2Park::NoOrdinaryStack => { return false; }
-        ProcessExt2Park::RetryAcquire => { return true; }
-    }
+// D40 3 a: how often a caller found no task (or no stack) and spun.
+// Read by the task-mutex evidence; a task should never be counted.
+private let mut task_mutex_no_task_spins: AtomicWord;
+
+private fn task_mutex_no_task_spin_count() {
+    atomic_word_fetch_add(&task_mutex_no_task_spins, 1);
 }
+
+fn task_mutex_no_task_spin_total() -> usize {
+    return atomic_word_load(&task_mutex_no_task_spins);
+}
+

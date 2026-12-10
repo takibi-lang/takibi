@@ -33682,6 +33682,28 @@ let witness_change_tests =
       {|fn take(current: Current[g], value: usize) { end(current); }
         fn changed() -> usize { replace(); return 0; }
         fn probe() { take(mint(1), changed()); }|};
+    good "preserving sleep lets a borrowed current survive (#1586)"
+      {|fn sleep() !{preserves_witness_Current} { replace(); }
+        fn probe(current: borrow Current[g]) { sleep(); }|};
+    good "preserving sleep through a wrapper keeps the owned current"
+      {|fn sleep() !{preserves_witness_Current} { forward(); }
+        fn acquire() { sleep(); }
+        fn probe(current: Current[g]) { acquire(); end(current); }|};
+    bad "preserving sleep body still checks its own witness"
+      {|fn sleep(current: borrow Current[g]) !{preserves_witness_Current} { replace(); }|};
+    bad "a real change beside a preserving sleep is still refused"
+      {|fn sleep() !{preserves_witness_Current} { replace(); }
+        fn probe(current: borrow Current[g]) { sleep(); forward(); }|};
+    Alcotest.test_case "preserve and change on one function is refused" `Quick
+      (expect_type_error "cannot both change and preserve"
+        (witness_change_fixture ^ {|fn both() !{changes_witness_Current, preserves_witness_Current} {}|}));
+    Alcotest.test_case "a second preserving function is refused" `Quick
+      (expect_type_error "only one function may preserve"
+        (witness_change_fixture ^ {|fn sleep() !{preserves_witness_Current} { replace(); }
+          fn nap() !{preserves_witness_Current} { replace(); }|}));
+    Alcotest.test_case "preserve of an unchanged kind is refused" `Quick
+      (expect_type_error "names a kind no function changes"
+        (witness_change_fixture ^ {|fn sleep() !{preserves_witness_Other} {}|}));
     good "owned forwarding followed by a fresh witness"
       {|fn probe(current: Current[g]) { transfer(current); let next = mint(2); let v = read(next); end(next); }|};
     Alcotest.test_case "transitive change cannot escape through callback" `Quick

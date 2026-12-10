@@ -256,7 +256,7 @@ private inline fn pipe_lock_parked(mutex: &mut TaskMutex @ id,
         frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
         !{locks, may_block, requires_irq_unmasked, unsafe, acquires_lock_30_connection,
           acquires(mutex)} {
-    task_mutex_acquire(mutex, frame, original);
+    task_mutex_acquire(mutex);
 }
 
 private inline fn pipe_unlock(mutex: *TaskMutex @ id)

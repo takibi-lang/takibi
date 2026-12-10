@@ -1592,7 +1592,7 @@ fn tcp_connection_take_parked(initial: sink RegionPin(TcpConnection)[p, k],
             }
             TcpConnectionPinnedTry::Busy(retry) => { pin = retry; }
         }
-        match kernel_process_task_mutex_park(frame, original) {
+        match kernel_process_task_mutex_park(original) {
             ProcessExt2Park::NoOrdinaryStack => {
                 tcp_connection_unpin(pin);
                 return TcpConnectionTakeResult::Missing;

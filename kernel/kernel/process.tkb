@@ -16088,6 +16088,13 @@ private fn kernel_process_ext2_save_address(frame: borrow FrameRef[process, Exce
         }
         process_run_unlock(guard);
     }
+    // #1586 stage 0: the frame-free sleep names the EL0 frame at the
+    // canonical slot instead of taking one; every park checks that slot.
+    if (address != 0 && frame_ref_address(frame) !=
+        kernel_stack_bottom(original.slot) + KERNEL_PROCESS_STACK_SIZE -
+            KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE) {
+        kernel_invariant_stop_with_frame(frame);
+    }
     return address;
 }
 
@@ -16387,9 +16394,54 @@ private fn kernel_process_ext2_ordinary_park(
     return ProcessExt2Park::RetryAcquire;
 }
 
-fn kernel_process_task_mutex_park(frame: borrow FrameRef[process, ExceptionLevel::El0],
-        original: ProcessWaitIdentity) -> ProcessExt2Park !{may_block, requires_irq_unmasked} {
-    let result = kernel_process_ext2_ordinary_park(
+// GitHub issue #1586 (maintainer D40): the frame-free TaskMutex sleep.
+//
+// Who may wait (D40 3 a, 10 a): the task this CPU runs, found from the CPU as
+// Linux finds `current`. NoTask (idle, a CPU between tasks) and a task with
+// no stack of its own (the boot thread, pid 0) are answered here or by the
+// park's NoOrdinaryStack, and the caller spins.
+must_use variant ProcessTaskMutexWaiter {
+    NoTask;
+    Task(ProcessWaitIdentity);
+}
+
+fn kernel_process_task_mutex_waiter() -> ProcessTaskMutexWaiter {
+    let ProcessCurrentRead::Running(task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => { return ProcessTaskMutexWaiter::NoTask; }
+    };
+    let mut identity: ProcessWaitIdentity = {
+        process_slot_of(task.pool_index), task.generation };
+    return ProcessTaskMutexWaiter::Task(identity);
+}
+
+// The sleep. Its EL0 frame is not handed in: a task that entered from EL0
+// has it at the canonical slot at the top of its own stack (D40 1 a), which
+// kernel_process_ext2_save_address checks again. It always departs to idle
+// (D40 5 a), the shape the guarded ext2 waits already use, so it needs no
+// unmasked-IRQ promise and may run under the non-masking lock guards.
+// Uninterruptible (D40 6 a): a signal stays pending until the lock is taken.
+//
+// preserves_witness_ProcessCurrent (D40 2 a): the body reaches the
+// context-changing departure, but the landing fail-stops unless the task
+// that returns is `original` (kernel_process_ordinary_validate), so a
+// caller's ProcessCurrent, and loans derived from it, stay valid across
+// the call. The record cannot be reaped while its task is Blocked: only the
+// task itself exits. scripts/check_witness_preserve.py confines the word
+// to this function.
+fn kernel_process_task_mutex_park(original: ProcessWaitIdentity) -> ProcessExt2Park
+        !{may_block, preserves_witness_ProcessCurrent} {
+    let ProcessCurrentRead::Running(task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => { return ProcessExt2Park::NoOrdinaryStack; }
+    };
+    if (process_wait_identity_matches(original, task) == false) {
+        return ProcessExt2Park::NoOrdinaryStack;
+    }
+    let bottom: usize = kernel_stack_bottom(original.slot);
+    if (bottom == 0) { return ProcessExt2Park::NoOrdinaryStack; }
+    let frame = frame_ref_from_el0_entry(
+        bottom + KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE,
+        task.generation);
+    let result = kernel_process_ext2_limited_park(
         frame, original, ProcessWaitReason::TaskMutex, 15);
     kernel_process_ext2_keyed_wait_clear(original);
     return result;

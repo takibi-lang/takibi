@@ -14545,13 +14545,37 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.ExternFuncDef (name, _, _, words, _) -> add name Lexing.dummy_pos
         (Option.value words ~default:[])
     | _ -> seeds) StringMap.empty prog in
-  let witness_changes = StringMap.map (fun seeds ->
+  (* #1586: a preserving function stops the summary at itself. *)
+  let witness_preserves = List.fold_left (fun acc item ->
+    let add key loc words = List.fold_left (fun acc word ->
+      match Effect_rules.witness_preserve_annotation word with
+      | None -> acc
+      | Some kind ->
+          let seeded = match StringMap.find_opt kind witness_change_seeds with
+            | Some s -> StringSet.mem key s | None -> false in
+          if seeded then raise (TypeError (loc,
+            "a function cannot both change and preserve a witness kind"));
+          if not (StringMap.mem kind witness_change_seeds) then
+            raise (TypeError (loc,
+              "witness preserve annotation names a kind no function changes"));
+          (* One trusted "returns as the same context" statement per kind:
+             a second preserving function is a second unreviewed claim. *)
+          if List.mem_assoc kind acc then raise (TypeError (loc,
+            Printf.sprintf "only one function may preserve witness kind %s" kind));
+          (kind, key) :: acc) acc words in
+    match item with
+    | Ast.FuncDef f -> add (overload_key f.name f.params) f.def_loc
+        (Option.value f.effects ~default:[])
+    | _ -> acc) [] prog in
+  let witness_changes = StringMap.mapi (fun kind seeds ->
+    let preserved key = List.mem (kind, key) witness_preserves in
     let reach = ref seeds in
     let changed = ref true in
     while !changed do
       changed := false;
       StringMap.iter (fun caller callees ->
         if not (StringSet.mem caller !reach)
+           && not (preserved caller)
            && not (StringSet.is_empty (StringSet.inter callees !reach)) then
           (reach := StringSet.add caller !reach; changed := true)) lock_callees
     done;

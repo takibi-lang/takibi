@@ -6468,6 +6468,24 @@ This rule checks local ownership at declared boundaries; it does not infer
 context replacement from arbitrary writes or prove cross-core exclusion.
 It inserts no runtime operand, pin, branch, lock, or counter.
 
+`preserves_witness_<Authority>` marks a function whose body may reach a
+changing function but which returns in the same logical context, such as a
+sleep that switches away and is switched back to the same task (GitHub issue
+#1586). Its callers inherit no context-change summary from it, so a caller's
+witness and the loans derived from it may stay live across the call. The
+function's own body is checked as usual: it may not hold a live witness of
+that kind across a change inside it. A function may not both change and
+preserve one kind, the kind must have at least one changing function, and at
+most one function in a program may preserve a given kind. That the function
+really returns in the original context is trusted; the one function that
+claims it must check it at run time.
+
+```takibi
+fn sleep() !{preserves_witness_Current} { replace(); }
+fn probe(current: borrow Current[g]) { sleep(); }    // accepted
+fn wrong(current: borrow Current[g]) { sleep(); forward(); }    // rejected
+```
+
 ## Register Blocks and Device Handles (GitHub issue #637 stage 3, step A)
 
 A device's registers are declared as an `io struct`, with each register's

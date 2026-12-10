@@ -102,6 +102,16 @@ let witness_change_annotation name =
       (String.length name - String.length prefix))
   else None
 
+(* GitHub issue #1586 (maintainer D40 (2)): the one sleep primitive that
+   reaches context-changing leaves but returns as the same logical context.
+   Its callers inherit no change summary; its own body is still checked. *)
+let witness_preserve_annotation name =
+  let prefix = "preserves_witness_" in
+  if String.starts_with ~prefix name && String.length name > String.length prefix
+  then Some (String.sub name (String.length prefix)
+      (String.length name - String.length prefix))
+  else None
+
 (* A private, checked source-loan to destination-authority return boundary. *)
 let loan_transfer_annotation = "loan_transfer"
 
@@ -174,6 +184,11 @@ let checker_words = [
   { pattern = "changes_witness_<Kind>";
     matches = some witness_change_annotation;
     marks = "a logical-context replacement of linear witness kind <Kind>";
+    read_by = "witness change";
+    replaced_by = "witness and authority types (#850)" };
+  { pattern = "preserves_witness_<Kind>";
+    matches = some witness_preserve_annotation;
+    marks = "a sleep that returns in the same logical context of <Kind> (#1586)";
     read_by = "witness change";
     replaced_by = "witness and authority types (#850)" };
   { pattern = "loan_transfer";

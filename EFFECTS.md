@@ -44,4 +44,5 @@ Accepted in an explicit `!{...}` row only; never in a function-pointer row, neve
 | `handle_of_witness` | the trusted accessor from a live witness to its handle | effect-indexed invalidation (#493) | witness and authority types (#850) |
 | `record_mutates_<Kind>` | a destructive boundary keyed by an indexed authority kind | record mutation | witness and authority types (#850) |
 | `changes_witness_<Kind>` | a logical-context replacement of linear witness kind <Kind> | witness change | witness and authority types (#850) |
+| `preserves_witness_<Kind>` | a sleep that returns in the same logical context of <Kind> (#1586) | witness change | witness and authority types (#850) |
 | `loan_transfer` | a checked source-loan to destination-authority return | loan transfer | witness and authority types (#850) |

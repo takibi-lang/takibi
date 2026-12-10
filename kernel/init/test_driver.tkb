@@ -380,6 +380,10 @@ fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[curren
     page_run_stats_log();
     pool_lock_wait_log();
     slot_pool_wait_log();
+    // GitHub issue #1586 (D40 3 a): TaskMutex acquires that found no task.
+    kernel_boot_log("RECORDED task mutex spin without task: ");
+    uart_put_udec(task_mutex_no_task_spin_total());
+    kernel_boot_log("\n");
     // GitHub issue #958: the longest IRQ-masked spans per lock class since
     // boot; scripts/report_irqsoff_spans.py symbolizes them.
     irqsoff_standing_log();
