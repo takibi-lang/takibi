@@ -7,6 +7,6 @@
   "evidence": [
     "docs/LLVM20_1597_SPACE.md"
   ],
-  "assessment": "Pending maintainer review. Text falls 568 B (QEMU) and 856 B (RPi5); RPi5 BSS grows 4096 B with the cause not isolated; usable_ram_start unchanged on both. Deepest static path 9728 -> 9712 B (QEMU release), 9696 -> 9680 B (RPi5 release), 14336 B unchanged (RPi5 debug). No budget changed.",
+  "assessment": "Pending maintainer review. Text falls 568 B (QEMU) and 856 B (RPi5); RPi5 BSS grows 4096 B from .bss start page alignment only (no symbol changed); usable_ram_start unchanged on both. Deepest static path 9728 -> 9712 B (QEMU release), 9696 -> 9680 B (RPi5 release), 14240 B (QEMU debug) and 14336 B (RPi5 debug) unchanged. No budget changed.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }

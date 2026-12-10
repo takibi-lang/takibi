@@ -20,15 +20,26 @@ sources (origin/main has no kernel source change since that measurement).
 | bss | 1355776 | 1355776 | 1867776 | 1871872 |
 | usable_ram_start | 0x40230000 | 0x40230000 | 0x7e8000 | 0x7e8000 |
 
-Text shrinks 568 B (QEMU) and 856 B (RPi5). RPi5 BSS grows 4096 B; its
-cause (section alignment or a symbol) was not isolated because no same-tree
-LLVM 19 build is possible here. usable_ram_start does not move.
+Text shrinks 568 B (QEMU) and 856 B (RPi5). usable_ram_start does not move.
+
+The RPi5 BSS growth of 4096 B is page alignment, not a new or larger symbol.
+Baseline: the main checkout's kernel/build/rpi5/kernel.elf from 2026-12-10
+01:47 UTC, built with LLVM 19 (`.comment` names LLVM 19.1.1, and main.o has
+`.stack_sizes`). Its kernel sources are identical to this branch's.
+Both ELFs have the same 5414 symbols, and `llvm-nm-20 -S` shows no data or BSS
+symbol whose size changed. In section headers, LLVM 19's `.data` ends at
+0x61f0b8, so `.bss` (4096-aligned) starts at 0x620000 with size 0x168000.
+LLVM 20's smaller `.text`/`.rodata` make `.data` end at exactly 0x61f000, so
+`.bss` starts one page lower with size 0x169000. In both images `.bss` ends at
+0x788000 and `.stack` starts there. llvm-size counts the alignment padding
+that moved from the gap below BSS into the BSS section as BSS.
 
 ## Deepest static call path (buildcheck_stack_depth.py)
 
 | image | LLVM 19 (#1571) | LLVM 20 |
 |---|---|---|
 | QEMU release | 9728 | 9712 |
+| QEMU debug | 14240 | 14240 |
 | RPi5 release | 9696 | 9680 |
 | RPi5 debug | 14336 | 14336 |
 
