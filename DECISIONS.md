@@ -197,6 +197,21 @@ maintainer when" below); routine calls follow the coordinator defaults.
   syntax rather than replacing them all at once. [active] #789
 - 2026-10-12 Closed issues stay as project records and leave the active queue. [active] #720
 
+## Direction (maintainer, 2026-12-10)
+
+Workers use these when choosing between options; a choice against them
+escalates.
+
+- Keep the Linux-compatible user API; Takibi does not design or maintain a
+  separate OS API.
+- The differentiation is enforcing hardware/software contracts (register
+  maps, DMA, interrupt context) as types, and enforcing kernel-specific
+  context rules (sleep, preemption, IRQ, per-CPU, lock order) in the
+  language.
+- Hardware check infrastructure, an AMD64 port, Linux ABI breadth,
+  performance comparison and Lean stay at the minimum the near goals need.
+- Near goal: #1628, HDMI slides on the Colorlight board.
+
 ## Coordinator defaults (decide without asking)
 
 The coordinator applies these itself, records each call as one line on the
@@ -259,6 +274,32 @@ condition below applies, and reports the land afterwards.
 - 2026-10-16 Low-abstraction details (a specific constant such as a reserve
   count) are not recorded here; record the principle, not the value. [active] #753
 
+- 2026-12-10 Linux first: when a kernel behaviour choice has a Linux
+  precedent and the type system cannot do clearly better, follow Linux;
+  escalate only a departure from Linux. [active] #1481 #1563 #85 #1586
+- 2026-12-10 Rejecting a program whose meaning was already silently wrong
+  (truncation, rounding, a smaller alignment than the type's, a narrowed
+  value) is a default, not an escalation; new syntax, new semantics and
+  accepting more programs still escalate. [active] #1558 #1581 #1589 #1559
+- 2026-12-10 A new check goes to the cheapest set that catches its class
+  before land: the check lane when it costs under 2 s of CPU, else test or
+  slowcheck; a new allcheck lane escalates. [active] #1553 #1575 #1621
+- 2026-12-10 An implementation adjustment of a decided option that keeps the
+  decision's intent and rejects no further programs (a different width
+  forced by a type rule, failing safe on out-of-range input, staging the
+  rest into follow-up issues) is decided by the coordinator and reported.
+  [active] #1559 #1586 #1621
+- 2026-12-10 32-bit and 64-bit targets: prefer a separate field or an
+  explicit width over packing values into one word. [active] #1559 #1585
+- 2026-12-10 Lane CPU budget: the land is judged on its own run (#1598); a
+  run over budget files an issue naming the lane that grew. A one-time limit
+  raise backed by a quiet-host measurement is a coordinator call up to 2%
+  over the constant; more escalates. [active] #1598
+- 2026-12-10 Promotion: when the maintainer accepts the recommendation for
+  the same kind of decision three times, the coordinator drafts a default
+  line here and presents the drafts together at the next status check.
+  [active] #753
+
 ### Escalate to the maintainer when
 
 - the call contradicts an active line in this file;
@@ -267,7 +308,8 @@ condition below applies, and reports the land afterwards.
 - it changes surface syntax or grammar;
 - it brings a large language design change beyond surface syntax: new or
   changed semantics, type-system rules, the ownership/linearity model, the
-  capability or protocol model, or which programs are accepted;
+  capability or protocol model, or which programs are accepted (except
+  rejecting silently wrong programs, a default above);
 - it widens scope beyond the issue;
 - it trades zero-copy against compile-time safety;
 - it is trust-relevant beyond a TRUSTED_BASE.md note, or the coordinator has

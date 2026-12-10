@@ -62,6 +62,10 @@ and partial audit. Continue other eligible issues, including another issue
 in the slot freed by the paused worker. Never infer approval
 from absence or elapsed time, and do not land an escalated branch.
 
+Ask at once only a decision that blocks a land or a queue. Hold the rest
+in the decision file and present them together at the next status check
+(decided 2026-12-10, #753).
+
 Consolidate newly needed decisions into one Japanese Markdown file for the
 away period, `~/.takibi-sessions/decisions/<YYYY-MM-DD>.md`. Reuse that file
 for the period; if the date's existing file belongs to another period or
