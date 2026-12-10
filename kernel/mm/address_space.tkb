@@ -18,9 +18,12 @@ use "kernel/arch/@/mm/user_pte.tkb";
 // #1609) are these roles, not level numbers; arch code keeps its own names.
 
 
-// The user page descriptor encodings (USER_*_FLAGS, USER_PTE_PERMISSION_MASK,
-// USER_COW_BIT, USER_SHARED_BIT) are architecture formats and live in
-// kernel/arch/@/mm/user_pte.tkb (GitHub issue #1562).
+// The user page descriptor encodings are architecture formats and live in
+// kernel/arch/@/mm/user_pte.tkb (GitHub issue #1562). Neutral code names a
+// protection as UserProtection and reads one back as UserPteProtection
+// (GitHub issue #1595), as Linux's vm_flags/pgprot_t split.
+enum UserProtection { Rx; R; RwXn; }
+enum UserPteProtection { Rx; R; RwXn; Invalid; }
 
 // PTE mutation is serialized by process ownership today: a process is never
 // scheduled on two cores at once, and clone/exec/reap mutate only roots which
@@ -1623,16 +1626,15 @@ fn address_space_pte_read(root: AddressSpaceRoot, index: usize) -> usize {
 // here as one line.
 
 fn address_space_pte_is_cow(pte: usize) -> bool {
-    return (pte & USER_COW_BIT) != 0;
+    return user_pte_is_cow(pte);
 }
 
 fn address_space_pte_is_writable(pte: usize) -> bool {
-    return pte != 0 &&
-           (pte & USER_PTE_PERMISSION_MASK) == USER_RW_XN_FLAGS;
+    return user_pte_protection(pte) == UserPteProtection::RwXn;
 }
 
 fn address_space_pte_cow_value(pte: usize) -> usize {
-    return (pte & USER_PAGE_PHYS_MASK) | USER_RODATA_R_FLAGS | USER_COW_BIT;
+    return user_pte_make_cow(pte);
 }
 
 // Installs the first mapping of a freshly allocated page. PageOwner stays
@@ -1736,7 +1738,7 @@ private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bo
     if (page_mapping_refcount_cow(loan, old_pte) == 1) {
         cow_mapping_loan_end(loan);
         let write_result = address_space_reprotect_leaf(
-                root, index, USER_RW_XN_FLAGS);
+                root, index, user_protection_pte_flags(UserProtection::RwXn));
         match write_result {
             AddressSpacePteWriteResult::Invalid => { return false; }
             AddressSpacePteWriteResult::OutOfMemory => { return false; }
@@ -1760,7 +1762,7 @@ private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bo
                 return false;
             }
             cow_mapping_loan_end(loan);
-            match address_space_map_page_ordinary(root, index, page, USER_RW_XN_FLAGS) {
+            match address_space_map_page_ordinary(root, index, page, user_protection_pte_flags(UserProtection::RwXn)) {
                 AddressSpacePteWriteResult::Invalid => { return false; }
                 AddressSpacePteWriteResult::OutOfMemory => { return false; }
                 AddressSpacePteWriteResult::Written => {
@@ -1825,7 +1827,7 @@ inline fn address_space_map_retained(root: AddressSpaceRoot, index: usize,
 }
 
 fn address_space_pte_is_shared(pte: usize) -> bool {
-    return (pte & USER_SHARED_BIT) != 0;
+    return user_pte_is_shared(pte);
 }
 
 // Mark every writable page of a fresh MAP_SHARED mapping. Derive one
@@ -1841,7 +1843,7 @@ fn address_space_mark_shared(
         let pte: usize = address_space_pte_read(root, index);
         if (address_space_pte_is_writable(pte) == false) { return false; }
         let write_result = address_space_reprotect_leaf(
-            root, index, pte | USER_SHARED_BIT);
+            root, index, user_pte_make_shared(pte));
         match write_result {
             AddressSpacePteWriteResult::Invalid => { return false; }
             AddressSpacePteWriteResult::OutOfMemory => { return false; }
@@ -1862,8 +1864,16 @@ fn address_space_replace_with_zero(
     let mut root: AddressSpaceRoot = kernel_process_current_root(current);
     let old_pte: usize = address_space_pte_read(root, index);
     if (old_pte == 0) { return true; }
-    let mut flags: usize = old_pte & USER_PTE_PERMISSION_MASK;
-    if (address_space_pte_is_cow(old_pte)) { flags = USER_RW_XN_FLAGS; }
+    let mut protection: UserProtection = UserProtection::RwXn;
+    if (address_space_pte_is_cow(old_pte) == false) {
+        match user_pte_protection(old_pte) {
+            UserPteProtection::Rx => { protection = UserProtection::Rx; }
+            UserPteProtection::R => { protection = UserProtection::R; }
+            UserPteProtection::RwXn => {}
+            UserPteProtection::Invalid => { return false; }
+        }
+    }
+    let flags: usize = user_protection_pte_flags(protection);
     match page_alloc(PageOwnerTag::UserPage) {
         PageAllocResult::OutOfMemory => { return false; }
         PageAllocResult::Allocated(page) => {
@@ -2283,7 +2293,7 @@ fn process_address_space_probe_map(
         root: AddressSpaceRoot, index: usize, page: sink PageOwner[page_id]) -> bool {
     let bytes = page_bytes(page);
     for i: usize in 0..<4096 { bytes[i] = 0; }
-    match address_space_map_page_ordinary(root, index, page, USER_RW_XN_FLAGS) {
+    match address_space_map_page_ordinary(root, index, page, user_protection_pte_flags(UserProtection::RwXn)) {
         AddressSpacePteWriteResult::Invalid => {
             return false;
         }

@@ -12027,7 +12027,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
             for i: usize in 0..<4096 { bytes[i] = 0; }
             let physical: usize = page_physical_address(page);
             match address_space_map_page_ordinary(root, probe_index, page,
-                                         USER_RW_XN_FLAGS) {
+                                         user_protection_pte_flags(UserProtection::RwXn)) {
                 AddressSpacePteWriteResult::Invalid => {
                     return SyscallCowReadReport::Failed;
                 }
@@ -12060,7 +12060,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
                 PageMappingRetainResult::RefCeilingReached => {}
                 PageMappingRetainResult::Retained(retained) => {
                     let cow_pte: usize = address_space_pte_cow_value(
-                        shared_physical | USER_RW_XN_FLAGS);
+                        shared_physical | user_protection_pte_flags(UserProtection::RwXn));
                     let write_result = address_space_map_retained(sibling_root, probe_index,
                             shared_physical, cow_pte, retained);
                     match write_result {
@@ -12124,7 +12124,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
         } else if (first_action == 1 && first_value == LINUX_EFAULT &&
                    kernel_syscall_file_offset(fd) == 0 &&
                    after_first == address_space_pte_cow_value(
-                       shared_physical | USER_RW_XN_FLAGS) &&
+                       shared_physical | user_protection_pte_flags(UserProtection::RwXn)) &&
                    page_mapping_refcount_physical(shared_physical) == 2) {
             let (retry_action, retry_value) = kernel_syscall_dispatch(
                 SYSCALL_TRAP_ESR, 63, fd, address, 8, 0, 0, 0);
@@ -12159,7 +12159,7 @@ fn kernel_syscall_subset_probe() -> bool !{unsafe} {
             let bytes = page_bytes(page);
             for i: usize in 0..<4096 { bytes[i] = 0; }
             match address_space_map_page_ordinary(
-                    address_space_boot_root(), probe_index, page, USER_RW_XN_FLAGS) {
+                    address_space_boot_root(), probe_index, page, user_protection_pte_flags(UserProtection::RwXn)) {
                 AddressSpacePteWriteResult::Invalid => {
                     return false;
                 }
@@ -13128,7 +13128,7 @@ private inline fn syscall_mprotect_current(
     // re-widening permissions is refused rather than risked -- a real
     // error, never false success.
     if (prot == LINUX_PROT_READ && class == 3) {
-        user_current_range_reprotect(current_authority, first, last, USER_RODATA_R_FLAGS);
+        user_current_range_reprotect(current_authority, first, last, UserProtection::R);
         return SyscallAction::Resume(0);
     }
     if (prot == (LINUX_PROT_READ | LINUX_PROT_WRITE) && class == 3) {

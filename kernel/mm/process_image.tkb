@@ -1559,7 +1559,7 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
             let bytes = page_bytes(stack_page);
             for i: usize in 0..<4096 { bytes[i] = 0; }
             match address_space_map_page_ordinary(
-                    address_space_boot_root(), process_stack_top_page(), stack_page, USER_RW_XN_FLAGS) {
+                    address_space_boot_root(), process_stack_top_page(), stack_page, user_protection_pte_flags(UserProtection::RwXn)) {
                 AddressSpacePteWriteResult::Invalid => {
                     address_space_release_root(child_root_root);
                     scheduled_process_probe_root_release(child_owner, child_running);
@@ -2482,7 +2482,7 @@ private fn process_image_handle_translation_abort(target: AddressSpaceRoot, kind
                 let bytes = page_bytes(stack_page);
                 for i: usize in 0..<4096 { bytes[i] = 0; }
                 if (process_image_install_page_ordinary(target,
-                        stack_page, leaf_table_index, USER_RW_XN_FLAGS) == false) {
+                        stack_page, leaf_table_index, user_protection_pte_flags(UserProtection::RwXn)) == false) {
                     return false;
                 }
                 process_image_set_active_page_count(root, evidence,
@@ -2594,17 +2594,18 @@ private fn process_image_map_segments(slot: borrow ProcessImageSlot[0],
                                 return ProcessImageSegmentsResult::Invalid;
                             }
                             ProcessImagePageLoadResult::Loaded => {
-                                let mut flags: usize = USER_RW_XN_FLAGS;
+                                let mut protection: UserProtection = UserProtection::RwXn;
                                 match header.access {
                                     DistroElfAccess::ReadExecute => {
-                                        flags = USER_TEXT_RX_FLAGS;
+                                        protection = UserProtection::Rx;
                                         user_code_sync_page(page);
                                     }
                                     DistroElfAccess::Read => {
-                                        flags = USER_RODATA_R_FLAGS;
+                                        protection = UserProtection::R;
                                     }
                                     DistroElfAccess::ReadWrite => {}
                                 }
+                                let flags: usize = user_protection_pte_flags(protection);
                                 if (process_image_install_page(target,
                                         page, leaf_table_index, flags, reservation, leaf_table_slots) == false) {
                                     process_image_cleanup_root(target, reservation);
@@ -2719,7 +2720,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                                 for i: usize in 0..<4096 { bytes[i] = 0; }
                                 if (process_image_install_page(target,
                                         heap_page, leaf_table_index,
-                                        USER_RW_XN_FLAGS, reservation, leaf_table_slots) == false) {
+                                        user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
                                     process_image_cleanup_root(target, reservation);
                                     return ProcessImagePairProbeResult::Invalid;
                                 }
@@ -2750,7 +2751,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                                 for i: usize in 0..<4096 { bytes[i] = 0; }
                                 if (process_image_install_page(target,
                                         stack_page, leaf_table_index,
-                                        USER_RW_XN_FLAGS, reservation, leaf_table_slots) == false) {
+                                        user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
                                     process_image_cleanup_root(target, reservation);
                                     return ProcessImagePairProbeResult::Invalid;
                                 }
@@ -2775,7 +2776,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                                 ProcessImageStackResult::Ready => {
                                         if (process_image_install_page(target,
                                                 stack, process_stack_top_page(),
-                                                USER_RW_XN_FLAGS, reservation, leaf_table_slots) == false) {
+                                                user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
                                             process_image_cleanup_root(target, reservation);
                                             return ProcessImagePairProbeResult::Invalid;
                                         }
@@ -2927,7 +2928,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
                 let bytes = page_bytes(heap_page);
                 for i: usize in 0..<4096 { bytes[i] = 0; }
                 if (process_image_install_page(target,
-                        heap_page, leaf_table_index, USER_RW_XN_FLAGS, reservation, leaf_table_slots) == false) {
+                        heap_page, leaf_table_index, user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
                     process_image_cleanup_root(target, reservation);
                     return ProcessImageMapResult::OutOfMemory;
                 }
@@ -2954,7 +2955,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
                 ProcessImageStackResult::Ready => {
                         if (process_image_install_page(target,
                                 stack, process_stack_top_page(),
-                                USER_RW_XN_FLAGS, reservation, leaf_table_slots) == false) {
+                                user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
                             process_image_cleanup_root(target, reservation);
                             return ProcessImageMapResult::OutOfMemory;
                         }
@@ -3587,7 +3588,7 @@ private fn mmap_region_page_in(target: AddressSpaceRoot,
         PageAllocResult::Allocated(fresh) => {
             let bytes = page_bytes(fresh);
             for i: usize in 0..<4096 { bytes[i] = 0; }
-            return process_image_install_page_ordinary(target, fresh, page, USER_RW_XN_FLAGS);
+            return process_image_install_page_ordinary(target, fresh, page, user_protection_pte_flags(UserProtection::RwXn));
         }
     }
 }

@@ -137,10 +137,7 @@ fn user_page_writable(pte: usize) -> bool {
 }
 
 fn user_page_readable(pte: usize) -> bool {
-    if (pte == 0) { return false; }
-    let masked: usize = pte & USER_PTE_PERMISSION_MASK;
-    return masked == USER_RW_XN_FLAGS || masked == USER_TEXT_RX_FLAGS ||
-           masked == USER_RODATA_R_FLAGS;
+    return user_pte_protection(pte) != UserPteProtection::Invalid;
 }
 
 fn user_page_allows(pte: usize, mode: UserAccessMode) -> bool {
@@ -154,12 +151,12 @@ fn user_page_allows(pte: usize, mode: UserAccessMode) -> bool {
 // process's buffer was actually being validated.
 private fn user_page_class_at(root: AddressSpaceRoot, index: usize) -> usize {
     let pte: usize = address_space_pte_read(root, index);
-    if (pte == 0) { return 0; }
-    let masked: usize = pte & USER_PTE_PERMISSION_MASK;
-    if (masked == USER_TEXT_RX_FLAGS) { return 1; }
-    if (masked == USER_RODATA_R_FLAGS) { return 2; }
-    if (masked == USER_RW_XN_FLAGS) { return 3; }
-    return 0;
+    match user_pte_protection(pte) {
+        UserPteProtection::Rx => { return 1; }
+        UserPteProtection::R => { return 2; }
+        UserPteProtection::RwXn => { return 3; }
+        UserPteProtection::Invalid => { return 0; }
+    }
 }
 
 inline fn user_current_page_class_at(
@@ -576,7 +573,8 @@ fn user_zero_fill(current: borrow ProcessCurrent[process, ProcessState::Running]
 // segment mapping alike. `root` per user_range_check's own note above
 // (GitHub issue #263).
 private fn user_range_reprotect(root: AddressSpaceRoot, first_leaf_table: usize, last_leaf_table: usize,
-                        new_flags: usize) {
+                        protection: UserProtection) {
+    let new_flags: usize = user_protection_pte_flags(protection);
     let mut index: usize = first_leaf_table;
     while (index <= last_leaf_table) {
         let root_slot: usize = root_slot_word(address_space_root_slot(root));
@@ -592,8 +590,8 @@ private fn user_range_reprotect(root: AddressSpaceRoot, first_leaf_table: usize,
 
 inline fn user_current_range_reprotect(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        first_leaf_table: usize, last_leaf_table: usize, new_flags: usize) !{unsafe} {
-    user_range_reprotect(kernel_process_current_root(current), first_leaf_table, last_leaf_table, new_flags);
+        first_leaf_table: usize, last_leaf_table: usize, protection: UserProtection) !{unsafe} {
+    user_range_reprotect(kernel_process_current_root(current), first_leaf_table, last_leaf_table, protection);
 }
 
 // Boot-time negative-test coverage for issue #174: overflow, cross-page,
@@ -634,7 +632,7 @@ fn user_memory_boundary_probe_run(base: usize,
     let mut root: AddressSpaceRoot = address_space_boot_root();
     let data_page_bytes = page_bytes(data_page);
     for i: usize in 0..<4096 { data_page_bytes[i] = 0; }
-    match address_space_map_page_ordinary(address_space_boot_root(), base, data_page, USER_RW_XN_FLAGS) {
+    match address_space_map_page_ordinary(address_space_boot_root(), base, data_page, user_protection_pte_flags(UserProtection::RwXn)) {
         AddressSpacePteWriteResult::Invalid => {
             page_free(text_page);
             return false;
@@ -647,7 +645,7 @@ fn user_memory_boundary_probe_run(base: usize,
     }
     let text_page_bytes = page_bytes(text_page);
     for i: usize in 0..<4096 { text_page_bytes[i] = 0; }
-    match address_space_map_page_ordinary(address_space_boot_root(), base + 2, text_page, USER_TEXT_RX_FLAGS) {
+    match address_space_map_page_ordinary(address_space_boot_root(), base + 2, text_page, user_protection_pte_flags(UserProtection::Rx)) {
         AddressSpacePteWriteResult::Invalid => {
             user_pte_clear(base);
             return false;
@@ -684,11 +682,11 @@ fn user_memory_boundary_probe_run(base: usize,
     // mprotect-style downgrade/upgrade on the data page.
     if (user_range_probe_write(root, data_va, 8) == false) { ok = false; }
     user_range_reprotect(root, base, base,
-                         USER_RODATA_R_FLAGS);
+                         UserProtection::R);
     if (user_range_probe_write(root, data_va, 8)) { ok = false; }
     if (user_range_probe_read(root, data_va, 8) == false) { ok = false; }
     user_range_reprotect(root, base, base,
-                         USER_RW_XN_FLAGS);
+                         UserProtection::RwXn);
     if (user_range_probe_write(root, data_va, 8) == false) { ok = false; }
 
     user_pte_clear(base);
@@ -805,7 +803,7 @@ fn user_memory_root_isolation_probe_run(root_a: AddressSpaceRoot, root_b: Addres
     // unmapped (0) at this same index the whole time.
     let page_a_bytes = page_bytes(page_a);
     for i: usize in 0..<4096 { page_a_bytes[i] = 0; }
-    match address_space_map_page_ordinary(root_a, index, page_a, USER_RW_XN_FLAGS) {
+    match address_space_map_page_ordinary(root_a, index, page_a, user_protection_pte_flags(UserProtection::RwXn)) {
         AddressSpacePteWriteResult::Invalid => {
             page_free(page_b);
             return false;
@@ -818,7 +816,7 @@ fn user_memory_root_isolation_probe_run(root_a: AddressSpaceRoot, root_b: Addres
     }
     let page_b_bytes = page_bytes(page_b);
     for i: usize in 0..<4096 { page_b_bytes[i] = 0; }
-    match address_space_map_page_ordinary(root_b, index, page_b, USER_RODATA_R_FLAGS) {
+    match address_space_map_page_ordinary(root_b, index, page_b, user_protection_pte_flags(UserProtection::R)) {
         AddressSpacePteWriteResult::Invalid => {
             address_space_pte_clear(root_a, index);
             return false;
