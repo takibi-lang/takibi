@@ -1,12 +1,12 @@
 {
   "date": "2026-12-09",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "677111d315a215207cec634aa3e81d9d06fc163b8909f88952c0408e9946b4a8",
-  "workload": "Issue #1559 width-neutral all-ones, errno and mask constants in arch-neutral kernel files (fdt, syscall, ext2_syscall, page, process, printk/number and 14 others): make kernelbuild-images on a34968b66 (#1566) and on this branch; sha256 of all 122 kernel/build .o/.elf/.img/.bin artifacts (QEMU and RPi5), plus .text/.rodata/.data of the two kernel-debug.elf.",
+  "decision": "reuse",
+  "source_sha256": "03d576fe536bc0690d49a6456adc2317041ff165632355a376ae6f56605d2c46",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 0bffb332: this branch's review, rebound to the merged sources (upstream's record was 2026-12-09 incremental/measured). Issue #1589 adds a compile-time rejection of let mut x: T align(N), global or local, with N below T's alignment on the target (lib/type_layout.ml), on top of #1581's struct align(N) rejection (lib/type_layout.ml, lib/monomorphize.ml) and power-of-two align(N) parser check (lib/parser.mly). They emit no code. All 49 QEMU and RPi5 ELF artifacts built by make kernelbuild with this compiler and with the #1581 head 9dcfa03b1 compiler have identical sha256. The previous measured review (#1481, evidence below) still describes the kernels.",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/TASKMUTEX_SELECTED_FATAL_WAIT_SPACE.md"
   ],
-  "assessment": "118 of 122 artifacts are byte-identical, including both main.o and every kernel ELF and image; the QEMU and RPi5 main.debug.o and kernel-debug.elf differ only in DWARF (lines moved by added comments, and number.tkb's place/digit locals typed u64), and their .text, .rodata and .data sections are identical. ~(k as usize), 0 - n globals and the u64 place table fold to the same AArch64 constants, so text, data, BSS, reservations and fixtures are unchanged. Compiler time and memory were not measured.",
-  "next_trigger": "Remeasure when a pointer-width rewrite changes emitted AArch64 code, or when the riscv32 build lane starts building kernel images."
+  "assessment": "Reuse: kernel storage, allocation and linked images unchanged (byte-identical QEMU and RPi5 kernel.elf and main.o); the change only adds a type error.",
+  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
