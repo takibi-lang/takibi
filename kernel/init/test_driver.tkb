@@ -1787,7 +1787,8 @@ irq_uart_rx_unmask();
     match syscall_filesystem_lookup() {
         SyscallFilesystemReady::Unconfigured => { test_driver_phase_end(driver_phase); }
         SyscallFilesystemReady::Configured(mount) => {
-            kernel_init_process_start(mount, driver_phase);
+            let init_window = exec_window_slot_acquire();
+            kernel_init_process_start(mount, init_window, driver_phase);
         }
     }
 
@@ -1810,19 +1811,36 @@ irq_uart_rx_unmask();
 // returns; PID 1 runs wherever an idle loop finds it first. Returns only
 // when PID 1 could not be built, and main() then shuts down as it always did
 // after a boot that never reached userspace.
-private fn kernel_init_process_start(mount: Ext2Mount,
+//
+// GitHub issue #1571: PID 1's ELF metadata is read into the caller's exec
+// window slot, not onto this frame on the boot stack, and the slot goes back
+// as soon as the image is mapped, before PID 1 is published. The record is
+// created first because creating it while the window's metadata is live is
+// a record mutation the compiler refuses to overlap with that loan.
+private fn kernel_init_process_start(mount: Ext2Mount, window: sink ExecWindowSlot[0],
                                      driver_phase: sink TestDriverPhase[driver]) !{unsafe} {
-    let mut metadata: [u8; EXEC_METADATA_SIZE];
-    zero_fill(metadata as [u8; EXEC_METADATA_SIZE..]);
+    let init: ProcessHandle = match kernel_process_init_create() {
+        InitProcessCreateResult::Full => {
+            exec_window_slot_release(window);
+            kernel_boot_log("init: no process record\n");
+            test_driver_phase_end(driver_phase);
+            return;
+        }
+        InitProcessCreateResult::Created(created) => { created }
+    };
+    let metadata: [u8; EXEC_METADATA_SIZE..] =
+        exec_windows[window.index].bytes[EXEC_WINDOW_PRIMARY..<EXEC_WINDOW_PRIMARY + EXEC_METADATA_SIZE];
+    zero_fill(metadata);
     let image = match kernel_exec_resolve_ext2_name_at(
-            mount, bs"bin/busybox.static",
-            metadata as [u8; EXEC_METADATA_SIZE..]) {
+            mount, bs"bin/busybox.static", metadata) {
         ExecResolveResult::NotFound => {
+            exec_window_slot_release(window);
             kernel_boot_log("rootfs image: /bin/busybox.static not found\n");
             test_driver_phase_end(driver_phase);
             return;
         }
         ExecResolveResult::Invalid => {
+            exec_window_slot_release(window);
             kernel_boot_log("rootfs image: /bin/busybox.static invalid\n");
             test_driver_phase_end(driver_phase);
             return;
@@ -1830,14 +1848,6 @@ private fn kernel_init_process_start(mount: Ext2Mount,
         ExecResolveResult::Resolved(found) => { found }
     };
     kernel_boot_log("rootfs image: ext2 /bin/busybox.static ready\n");
-    let init: ProcessHandle = match kernel_process_init_create() {
-        InitProcessCreateResult::Full => {
-            kernel_boot_log("init: no process record\n");
-            test_driver_phase_end(driver_phase);
-            return;
-        }
-        InitProcessCreateResult::Created(created) => { created }
-    };
     let mut init_slot: ProcessSlot = kernel_process_init_slot(init);
     let ordinary_reservation = page_allocation_ordinary();
     let mut l3_slots: AddressSpaceL3ExecSlots[0] = address_space_l3_slots_ordinary();
@@ -1845,6 +1855,7 @@ private fn kernel_init_process_start(mount: Ext2Mount,
             image.plan, mount, image.inode, image.file_length,
             bs"bin/busybox.static\0init\0", 2,
             scheduled_process_address_space_root_lookup(init_slot), ordinary_reservation, l3_slots);
+    exec_window_slot_release(window);
     address_space_l3_slots_ordinary_end(l3_slots);
     page_allocation_ordinary_end(ordinary_reservation);
     match mapped {
