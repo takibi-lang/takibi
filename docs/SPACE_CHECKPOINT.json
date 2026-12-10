@@ -1,12 +1,13 @@
 {
   "date": "2026-12-10",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "ca22c82ba71c2e8d3bc6a24b1e2eca5d5f268b0eedf9443b1bf46e00ed0ca107",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto c57cf514: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto f8646c02: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/measured). Issue #1585 (D6, D32 H, D35): the profiler period upper bound, the crash-trace copy ordered by age behind its head, the diagnostic ring walked back from next, the 64-bit log head with the reader's head check, the seq+state slot CAS word with a per-slot owner word, and the log-ring trace's owner field. Standard QEMU and RPi5 production kernels linked at merge base d9e897ff2 and at this branch (scripts/space_delta.py).",
+  "decision": "reuse",
+  "source_sha256": "2c197bac9034c9f2674293d6e33ce3a36594fb38869379b26c3441f51e4d512b",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 4f4f7152: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/measured). #1621: a comment above the Makefile's trustedbasecheck rule; no kernel source, layout or code generation change. The #638 R2 measurement (standard linked QEMU and RPi5 production kernels, scripts/space_delta.py) is reused.",
   "evidence": [
-    "docs/RV32_ATOMICS_DESIGN.md"
+    "docs/TASKMUTEX_ADAPTIVE_SPACE.md",
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Adopted. Text grows 1216 B (QEMU) and 1176 B (RPi5); data +8 B. BSS grows 12288 B (QEMU) and 4096 B (RPi5): kernel_log_owner (2048 B, one owner word per slot) and log_ring_trace_cpus (32800 -> 40992 B, one owner word per traced event). usable_ram_start moves by one 32 KiB step on both (QEMU 0x40230000 -> 0x40238000, RPi5 0x7e8000 -> 0x7f0000); the kernel memory-map check passes. No pool or allocator behavior changes.",
+  "assessment": "No size change possible from a Makefile comment; the reused #638 R2 figures stand. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
