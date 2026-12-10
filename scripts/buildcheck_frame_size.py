@@ -33,7 +33,7 @@ CEILING = 2048
 # at or under the ceiling.
 BUDGET = {
     # ext2 write path; runs on a process stack with a shallow caller chain.
-    "ext2_update_regular_file": 2640,
+    "ext2_update_regular_file": 2512,
 }
 
 # The object format emitted by LLVM for aarch64-none-elf.
