@@ -3045,13 +3045,20 @@ load-qemu: kernelbuild-qemu
 ## boot partition> (re)installs the Takibi stub, the card's only Takibi part.
 ## None of these touches a board; downloads are cached outside the tree.
 .PHONY: linux-reference-qemu linux-reference-rpi5 rpi5-sdcard
-linux-reference-qemu:
+linux-reference-qemu: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE)
 	bash scripts/build_load_linux_reference.sh $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_USER_BUILD_DIR)/load-linux
 	@cd $(KERNEL_USER_BUILD_DIR)/load-linux && sha256sum Image initramfs.cpio
-linux-reference-rpi5:
+linux-reference-rpi5: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE)
 	bash scripts/build_rpi5_linux_reference.sh $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_USER_BUILD_DIR)/rpi5-linux
+## usb-root-qemu-check: #1657, usb-root inspect/restore/run from the RPi5
+## RAM init archive against a QEMU usb-storage disk, with a corrupted prefix
+## restored to the pristine digest. Not in an aggregate; run it after
+## changing the Linux reference scripts.
+.PHONY: usb-root-qemu-check
+usb-root-qemu-check: linux-reference-rpi5 linux-reference-qemu
+	bash scripts/vcpu_lease_run.sh 4 bash scripts/check_usb_root_qemu.sh $(KERNEL_USER_BUILD_DIR)/rpi5-linux $(KERNEL_USER_BUILD_DIR)/load-linux
 rpi5-sdcard: rpi5-jtag-stub
 	@test -n "$(SDCARD_BOOT)" || { echo "usage: make rpi5-sdcard SDCARD_BOOT=/path/to/mounted/boot/partition" >&2; exit 2; }
 	bash scripts/rpi5_prepare_sdcard.sh "$(SDCARD_BOOT)"

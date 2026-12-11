@@ -3,8 +3,8 @@
 # Linux handoff.
 set -euo pipefail
 
-if [ "$#" -ne 2 ]; then
-    echo "usage: $0 EXT2_FIXTURE INITRAMFS.cpio" >&2
+if [ "$#" -ne 3 ]; then
+    echo "usage: $0 EXT2_FIXTURE INITRAMFS.cpio LINUX_RELEASE" >&2
     exit 2
 fi
 
@@ -21,6 +21,8 @@ if [ "$extent" -ne $((6 * 1024 * 1024)) ]; then
     echo "expected the 6 MiB raw Takibi ext2 fixture" >&2
     exit 1
 fi
+# `usb-root run` refuses any other kernel release.
+printf '%s\n' "$3" >"$root/linux-release"
 sha256sum "$fixture" | cut -d ' ' -f 1 >"$root/fixture.sha256"
 # The pristine fixture itself: usb-root writes it to the USB prefix before
 # and after a run, replacing a full-device backup (#1158, decision D51).

@@ -50,7 +50,7 @@ fi
 mv "$out/Image.tmp" "$out/Image"
 echo "Linux $release (Raspberry Pi firmware $firmware)" >"$out/kernel-version"
 
-bash "$script_dir/build_rpi5_linux_ram_init.sh" "$fixture" "$out/initramfs.cpio"
+bash "$script_dir/build_rpi5_linux_ram_init.sh" "$fixture" "$out/initramfs.cpio" "$release"
 (
     cd "$out"
     sha256sum Image initramfs.cpio

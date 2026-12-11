@@ -83,7 +83,9 @@ done
 
 if [ "$action" = run ]; then
     linux_release=$(busybox uname -r)
-    [ "$linux_release" = 6.18.60-v8-16k+ ] &&
+    # The pinned release, written by scripts/build_rpi5_linux_reference.sh;
+    # #1657's QEMU check overlays its own to exercise the same path.
+    [ "$linux_release" = "$(busybox cat /linux-release)" ] &&
         [ "$(busybox cat /sys/devices/system/cpu/online)" = 0-3 ] ||
         fail "benchmark needs the pinned Linux kernel and four online CPUs"
 fi

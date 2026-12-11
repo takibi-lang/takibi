@@ -39,6 +39,19 @@ writes the first 6 MiB on every boot. `usb-root run` and `usb-root restore`
 write the same pristine fixture from the RAM archive. Nothing beyond the
 6 MiB prefix is written, so the prefix is the whole recovery.
 
+`make usb-root-qemu-check` (#1657) runs that archive's `usb-root` without a
+board. It uses QEMU usb-storage on xHCI. The pinned RPi5 `Image` has no
+generic PCI host, so the mainline QEMU reference kernel boots instead. It
+loads `usb-storage` from the matching pinned Ubuntu modules package (about
+250 MB, cached beside the kernel). An appended cpio adds only that module,
+the test's PID 1 and `/linux-release`. `usb-root run` checks the kernel
+release against `/linux-release`. The check runs a wrong-serial restore,
+which must write nothing, and inspects a corrupted prefix. It then runs
+restore, inspects again, corrupts the prefix from the guest, and runs one
+short `xargs` phase. The prefix must end at the pristine digest, and the
+bytes beyond 6 MiB must not change. The archive's own `/init` PID 1 branch,
+SWD entry and the real USB stick stay for the board.
+
 ## Cold observation
 
 1. Start `scripts/rpi5_linux_swd.sh session` and keep its lease shell open
