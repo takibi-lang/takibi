@@ -1716,3 +1716,15 @@ writes a skip receipt, and allcheck/cicheck name it. No kernel source,
 compiler source, build flag or kernel recipe changes, so neither
 production kernel's bytes nor layout can move; the measurement recorded on
 main at the rebase base stands.
+
+## #1563 rt_sigaction and timespec per user ABI (measured)
+
+`scripts/space_delta.py origin/main` on cca5734ca against 56d89aa08: text
+931356 -> 932596 B (+1240) on QEMU and 4326608 -> 4327848 B (+1240) on
+RPi5; data, BSS, read-only symbols and `usable_ram_start` unchanged. The
+cost is the new out-of-line helpers (syscall_timespec_read,
+syscall_sigaction_read/write, user_write_word) with their ABI dispatch and
+the descriptor calls, which the compiler does not fold for the constant
+Lp64. Accepted for the RISC-V port: the same code reads the ilp32 layouts.
+Folding the dispatch when user_abi_current() is a constant would recover
+most of it (a compiler optimisation, not pursued here).
