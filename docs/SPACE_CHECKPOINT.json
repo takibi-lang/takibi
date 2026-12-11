@@ -1,12 +1,12 @@
 {
   "date": "2026-12-11",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "2f326ee1cf10196b032576814fc54aa9f689700b1b92b463fbebbacb83de4d59",
-  "workload": "Issue #1655: the root Makefile gains only the non-aggregate defects-md target, which runs scripts/check_defect_ledger.py --list. No kernel source, compiler source, build flag or kernel recipe changes.",
+  "decision": "measured",
+  "source_sha256": "2e6e24ff511cb9aa47cf10644c4c27be7c9d3b33609b1407f70ba006ccd45c7f",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 5d50b002: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/reuse). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto fbed058f: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/reuse). #1008/#1649 privacy modules: standard linked QEMU and RPi5 kernels (kernel.elf) against origin/main c30d0788d (scripts/space_delta.py). The change is a type-checking rule (module-wide private, private const) and a module root with no code.",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/MODULE_PRIVACY_1008_SPACE.md"
   ],
-  "assessment": "No linked kernel source, layout or code generation changes; the measurement recorded on main at the rebase base (fbed058fb) stands. docs/SPACE_REVIEW.md '#1655 defects-md Makefile target (reuse)' section.",
+  "assessment": "Both kernels are byte-identical in size: QEMU text 930684, data 4728, BSS 1376256; RPi5 text 4325960, data 5704, BSS 1875968; usable_ram_start unchanged. Privacy is erased before codegen. Adopted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
