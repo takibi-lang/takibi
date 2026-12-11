@@ -227,6 +227,7 @@ root = pathlib.Path(__file__).resolve().parent.parent
 digest = hashlib.sha256(b''.join(p.read_bytes() for p in sorted((root / 'kernel').glob('*.tkb')))).hexdigest()[:12]
 readme = root / 'kernel/models/README.md'
 if sys.argv[1:2] == ['--restamp']:
+    (root / 'kernel/models/function_map_digests.tsv').write_text('kernel_a\\t' + digest + '\\n')
     readme.write_text(re.sub(r'`[0-9a-f]+` \\|$', '`' + digest + '` |', readme.read_text(), flags=re.M))
 '''
 
