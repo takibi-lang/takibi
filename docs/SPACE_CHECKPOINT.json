@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-10",
+  "date": "2026-12-11",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "e4a20d31d48892e8ff6d90ae57a517f584d4c8385032d77a5590bc2536a75fd7",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 108fe923: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/measured). #1565 fixed-width literal rejection: standard linked QEMU and RPi5 test kernels (kernel.elf) against origin/main 9ce10d5d5 (scripts/space_delta.py).",
+  "decision": "reuse",
+  "source_sha256": "4b82b1c74ac7b71bbf62eff32649cad07864920ae0f66169b2f11d57f6cc0c34",
+  "workload": "Issue #1575 on top of 216d6065c (#1565, whose measured review this reuses): the only production-scope change moves the riscv32 fixture rerun recipe from kernelbuild-check into make test; no compiler, kernel or linker source or kernel build rule changes, so both linked kernels are the reviewed #1565 build. Earlier #1565 review: standard linked QEMU and RPi5 test kernels against origin/main 9ce10d5d5 (scripts/space_delta.py).",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text (QEMU 929892, RPi5 4325168), data, BSS, read-only symbols and usable_ram_start unchanged on both kernels: the rule only adds a type error. Accepted.",
+  "assessment": "Reuse: no kernel byte can move (Makefile check-recipe and docs change only). Text (QEMU 929892, RPi5 4325168), data, BSS and usable_ram_start as recorded by #1565. Not remeasured.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
