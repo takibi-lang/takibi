@@ -5,6 +5,8 @@ use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/mm/address_space.tkb";
 use "kernel/fs/elf64.tkb";
+use "kernel/lib/user_abi.tkb";
+use "kernel/arch/@/kernel/user_abi_current.tkb";
 use "kernel/fs/ext2/ext2.tkb";
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/atomic_word.tkb";
@@ -1073,12 +1075,25 @@ const AT_GID: usize = 13;
 const AT_EGID: usize = 14;
 const AT_EXECFN: usize = 31;
 
-// The userspace ABI is little-endian AArch64. Keep the stack as the byte
-// slice carried by PageOwner and encode words explicitly; this avoids
-// discarding the page view's bounds/ownership evidence by minting a u64*.
+// Keep the stack as the byte slice carried by PageOwner and encode words
+// explicitly; this avoids discarding the page view's bounds/ownership
+// evidence by minting a u64*. GitHub issue #1563: a word is the user ABI's
+// (kernel/lib/user_abi.tkb): 8 bytes on lp64, 4 on ilp32. The block is
+// sized for 8-byte words, so an ilp32 word index is in range too.
 fn process_stack_store_word(stack: borrow [u8; PROCESS_STACK_LAYOUT_BYTES..],
                             index: {0..<PROCESS_STACK_WORDS as usize},
                             value: u64) {
+    match user_abi_current() {
+        UserAbi::Lp64 => {}
+        UserAbi::Ilp32 => {
+            let narrow: usize = index * 4;
+            stack[narrow] = value as u8;
+            stack[narrow + 1] = (value >> 8) as u8;
+            stack[narrow + 2] = (value >> 16) as u8;
+            stack[narrow + 3] = (value >> 24) as u8;
+            return;
+        }
+    }
     let offset: usize = index * 8;
     stack[offset] = value as u8;
     stack[offset + 1] = (value >> 8) as u8;
@@ -1092,6 +1107,16 @@ fn process_stack_store_word(stack: borrow [u8; PROCESS_STACK_LAYOUT_BYTES..],
 
 fn process_stack_load_word(stack: borrow [u8; PROCESS_STACK_LAYOUT_BYTES..],
                            index: {0..<PROCESS_STACK_WORDS as usize}) -> u64 {
+    match user_abi_current() {
+        UserAbi::Lp64 => {}
+        UserAbi::Ilp32 => {
+            let narrow: usize = index * 4;
+            return (stack[narrow] as u64) |
+                   ((stack[narrow + 1] as u64) << 8) |
+                   ((stack[narrow + 2] as u64) << 16) |
+                   ((stack[narrow + 3] as u64) << 24);
+        }
+    }
     let offset: usize = index * 8;
     return (stack[offset] as u64) |
            ((stack[offset + 1] as u64) << 8) |
@@ -1928,7 +1953,8 @@ fn process_image_prepare_stack(page: borrow PageOwner[page],
     // argc, argv[], argv terminator, envp terminator, then eight auxv
     // key/value pairs and AT_NULL. The random bytes immediately follow.
     let auxv_start: usize = argument_count + PROCESS_STACK_HEAD_WORDS;
-    let random_offset: usize = (auxv_start + PROCESS_STACK_AUXV_WORDS_STATIC) * 8;
+    let random_offset: usize = (auxv_start + PROCESS_STACK_AUXV_WORDS_STATIC) *
+        user_abi_word_bytes(user_abi_current());
     let mut string_offset: usize = random_offset + PROCESS_STACK_RANDOM_BYTES;
     if (string_offset > PROCESS_STACK_LAYOUT_BYTES) {
         return ProcessImageStackResult::Invalid;
@@ -2038,7 +2064,8 @@ fn process_dynamic_prepare_stack(page: borrow PageOwner[page],
                               process_stack_top_page() * PAGE_SIZE +
                               PAGE_SIZE - PROCESS_STACK_LAYOUT_BYTES;
     let auxv_start: usize = argument_count + PROCESS_STACK_HEAD_WORDS;
-    let random_offset: usize = (auxv_start + PROCESS_STACK_AUXV_WORDS_DYNAMIC) * 8;
+    let random_offset: usize = (auxv_start + PROCESS_STACK_AUXV_WORDS_DYNAMIC) *
+        user_abi_word_bytes(user_abi_current());
     let mut string_offset: usize = random_offset + PROCESS_STACK_RANDOM_BYTES;
     if (string_offset > PROCESS_STACK_LAYOUT_BYTES) {
         return ProcessImageStackResult::Invalid;

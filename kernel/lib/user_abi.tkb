@@ -1,0 +1,125 @@
+// GitHub issue #1563 (RISC-V port, #50): the user ABI descriptor. Decision
+// D11 (2026-12-10): RV32 user space is Linux rv32 ilp32 as is; AArch64 user
+// space stays Linux lp64. Each arch tree names its ABI with
+// user_abi_current() (kernel/arch/@/kernel/user_abi_current.tkb); the
+// process stack builder and the syscall layer take word sizes and struct
+// layouts from here instead of spelling 8.
+//
+// Layouts follow the Linux uapi headers:
+// - long, pointer and size_t: 8 bytes (lp64), 4 bytes (ilp32).
+// - struct iovec { void *iov_base; size_t iov_len; }: 16 / 8 bytes.
+// - struct __kernel_timespec (time64; rv32 has no 32-bit time_t syscalls):
+//   { s64 tv_sec; long long tv_nsec; } -- 16 bytes and the same offsets in
+//   both ABIs. ilp32 libcs store nsec as long plus padding; the kernel reads
+//   the low 32 bits only there (Linux's get_timespec64 on compat/ilp32).
+// - struct sigaction as rt_sigaction takes it (asm-generic, no
+//   sa_restorer on RISC-V): handler, flags (unsigned long), then the
+//   8-byte sigset at 2 words; AArch64 has sa_restorer between flags and mask,
+//   so the mask is at 3 words.
+// Arch-neutral and standalone: compiles for riscv32 in
+// scripts/buildcheck_riscv32_compile.py, tested in linux_user/user_abi.
+//
+// Current limitations (2026-12-11):
+// - The kernel consults only the word size so far: the process stack words
+//   (kernel/mm/process_image.tkb) and the iovec reads through
+//   user_read_word (kernel/mm/user_memory.tkb). rt_sigaction, the timespec
+//   readers and the other user structs in kernel/kernel/syscall.tkb still
+//   spell lp64 offsets; they are correct only while user_abi_current() is
+//   Lp64, which every built kernel is today (#1563 lists them).
+// - Nothing ties user_abi_current() to the compile target: the arch tree's
+//   choice is trusted. A RISC-V tree returning Lp64 would build.
+// - Purely arithmetic; no shared state.
+
+variant UserAbi { Lp64; Ilp32; }
+
+fn user_abi_word_bytes(abi: UserAbi) -> {4..<9 as usize} {
+    match abi {
+        UserAbi::Lp64 => { return 8; }
+        UserAbi::Ilp32 => { return 4; }
+    }
+}
+
+// The largest value a user word holds.
+fn user_abi_word_max(abi: UserAbi) -> u64 {
+    match abi {
+        UserAbi::Lp64 => { return 0xFFFFFFFFFFFFFFFF; }
+        UserAbi::Ilp32 => { return 0xFFFFFFFF; }
+    }
+}
+
+fn user_abi_iovec_bytes(abi: UserAbi) -> usize {
+    return 2 * user_abi_word_bytes(abi);
+}
+
+fn user_abi_iovec_base_offset(abi: UserAbi) -> usize { return 0; }
+
+fn user_abi_iovec_length_offset(abi: UserAbi) -> usize {
+    return user_abi_word_bytes(abi);
+}
+
+fn user_abi_timespec_bytes(abi: UserAbi) -> usize { return 16; }
+fn user_abi_timespec_seconds_offset(abi: UserAbi) -> usize { return 0; }
+fn user_abi_timespec_nanoseconds_offset(abi: UserAbi) -> usize { return 8; }
+// Bytes of tv_nsec the kernel reads: the whole long long on lp64, the low
+// half (little endian) on ilp32, whose libc leaves the rest as padding.
+fn user_abi_timespec_nanoseconds_bytes(abi: UserAbi) -> usize {
+    return user_abi_word_bytes(abi);
+}
+
+fn user_abi_sigaction_flags_offset(abi: UserAbi) -> usize {
+    return user_abi_word_bytes(abi);
+}
+
+fn user_abi_sigaction_mask_offset(abi: UserAbi) -> usize {
+    match abi {
+        UserAbi::Lp64 => { return 24; }
+        UserAbi::Ilp32 => { return 8; }
+    }
+}
+
+fn user_abi_sigaction_bytes(abi: UserAbi) -> usize {
+    return user_abi_sigaction_mask_offset(abi) + 8;
+}
+
+must_use variant UserAbiStore { Stored; Refused; }
+
+// Store `value` as one little-endian user word at word `index` of `bytes`.
+// Refused when the word does not fit in `bytes` or the value does not fit
+// in a word of this ABI (an ilp32 stack never truncates an address).
+fn user_abi_store_word(abi: UserAbi, bytes: borrow []u8, index: usize,
+                       value: u64) -> UserAbiStore {
+    let width: usize = user_abi_word_bytes(abi);
+    if (value > user_abi_word_max(abi)) { return UserAbiStore::Refused; }
+    if (index > bytes.len / width) { return UserAbiStore::Refused; }
+    let offset: usize = index * width;
+    if (width > bytes.len - offset) { return UserAbiStore::Refused; }
+    for i: usize in 0..<8 {
+        if (i < width) {
+            let at: usize = offset + i;
+            if (at < bytes.len) {
+                bytes[at] = (value >> ((i * 8) as u64)) as u8;
+            }
+        }
+    }
+    return UserAbiStore::Stored;
+}
+
+must_use variant UserAbiLoad { Missing; Word(u64); }
+
+fn user_abi_load_word(abi: UserAbi, bytes: borrow []u8,
+                      index: usize) -> UserAbiLoad {
+    let width: usize = user_abi_word_bytes(abi);
+    if (index > bytes.len / width) { return UserAbiLoad::Missing; }
+    let offset: usize = index * width;
+    if (width > bytes.len - offset) { return UserAbiLoad::Missing; }
+    let mut value: u64 = 0;
+    for i: usize in 0..<8 {
+        if (i < width) {
+            let at: usize = offset + i;
+            if (at < bytes.len) {
+                value = value | ((bytes[at] as u64) << ((i * 8) as u64));
+            }
+        }
+    }
+    return UserAbiLoad::Word(value);
+}

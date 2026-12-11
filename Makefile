@@ -405,7 +405,10 @@ LINUX_UNUSED_CHECK       := --external-entry main
 # - lib/task_mutex.tkb: linux_user/spinlock drives init and is_held, which
 #   the kernel's static instances never need;
 # - platform/rpi5/usb_xhci.tkb: keeps the FatFs-shaped disk_* API its
-#   comments describe.
+#   comments describe;
+# - lib/user_abi.tkb: the per-arch user ABI layouts (#1563); the kernel
+#   reaches the word size only so far, and linux_user/user_abi drives every
+#   layout and both ABIs.
 # The invariant-stop fixture has its own --check-unused-file invocation.
 # KERNEL_UNUSED_NO_FUNCTIONS holds files the flag rejects outright, because
 # they define no Takibi function (_extern.tkb files are skipped by name).
@@ -457,7 +460,8 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/drivers/block/block_slot.tkb \
 	kernel/lib/freelist.tkb \
 	kernel/lib/task_mutex.tkb \
-	kernel/platform/rpi5/usb_xhci.tkb
+	kernel/platform/rpi5/usb_xhci.tkb \
+	kernel/lib/user_abi.tkb
 KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/drivers/dma_fixed.tkb \
 	kernel/kernel/profile.tkb \
@@ -472,6 +476,7 @@ KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/net/netconfig.tkb
 KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/boot/cpu.tkb \
+	kernel/arch/arm64/kernel/user_abi_current.tkb \
 	kernel/arch/arm64/kernel/atomic_u64.tkb \
 	kernel/arch/arm64/kernel/arch_frame.tkb \
 	kernel/arch/arm64/kernel/barrier.tkb \
@@ -673,7 +678,7 @@ COMMON_LINUX_PRINT_BASE  := $(LINUX_USER_DIR)/common/print.tkb $(LINUX_USER_DIR)
 # native process starts in a few milliseconds, so batching buys nothing.
 # This split-not-batched shape is the template to follow when adding new
 # linux_user/ tests for a new algorithm or data structure.
-LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32_validate bump percpu page_pool \
+LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32_validate user_abi bump percpu page_pool \
                              freelist_pool freelist_generic slotmap refcount_slotmap growable_pool \
                              intrusive_pool intrusive_pool_portable pool_container branded_cell page_run tcp_pool_shape \
                              hello print_int print_hex print_ptr mem array struct struct_refined \
@@ -706,6 +711,7 @@ LINUX_USER_OBJS          := $(foreach e,$(LINUX_USER_EXAMPLES) $(LINUX_USER_DRIV
 $(LINUX_USER_DIR)/checked_usize/checked_usize_exe.o: $(LINUX_USER_DIR)/common/checked_usize.tkb
 $(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: $(LINUX_USER_DIR)/common/elf64_validate.tkb $(LINUX_USER_DIR)/common/checked_usize.tkb kernel/fs/elf64.tkb
 $(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: kernel/fs/elf32.tkb
+$(LINUX_USER_DIR)/user_abi/user_abi_exe.o: kernel/lib/user_abi.tkb
 $(LINUX_USER_DIR)/page_pool/page_pool_exe.o: $(LINUX_USER_DIR)/page_pool/page_pool_core.tkb
 $(LINUX_USER_DIR)/inet_checksum/inet_checksum_exe.o: $(LINUX_USER_DIR)/common/inet_checksum.tkb
 $(LINUX_USER_DIR)/gem_tx_wait/gem_tx_wait_exe.o: kernel/drivers/net/gem_tx_wait.tkb

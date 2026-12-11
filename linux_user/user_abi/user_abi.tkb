@@ -1,0 +1,95 @@
+// GitHub issue #1563: kernel/lib/user_abi.tkb, both ABIs. Layout values are
+// the Linux uapi ones (lp64: AArch64; ilp32: rv32, time64 only).
+
+use "kernel/lib/user_abi.tkb";
+
+private let mut buffer: [u8; 32] align(8);
+
+fn expect(label: *u8, ok: bool) {
+    uart_puts(label);
+    if (ok) { uart_puts("PASS\n"); } else { uart_puts("FAIL\n"); }
+}
+
+fn clear() {
+    for i: usize in 0..<32 { buffer[i] = 0xEE; }
+}
+
+fn stored(result: UserAbiStore) -> bool {
+    match result {
+        UserAbiStore::Stored => { return true; }
+        UserAbiStore::Refused => { return false; }
+    }
+}
+
+fn loaded(result: UserAbiLoad, value: u64) -> bool {
+    match result {
+        UserAbiLoad::Missing => { return false; }
+        UserAbiLoad::Word(word) => { return word == value; }
+    }
+}
+
+fn missing(result: UserAbiLoad) -> bool {
+    match result {
+        UserAbiLoad::Missing => { return true; }
+        UserAbiLoad::Word(word) => { return false; }
+    }
+}
+
+fn app_main() {
+    let lp = UserAbi::Lp64;
+    let ilp = UserAbi::Ilp32;
+    expect("word bytes: ", user_abi_word_bytes(lp) == 8 &&
+                           user_abi_word_bytes(ilp) == 4);
+    expect("iovec layout: ",
+           user_abi_iovec_bytes(lp) == 16 && user_abi_iovec_bytes(ilp) == 8 &&
+           user_abi_iovec_base_offset(lp) == 0 &&
+           user_abi_iovec_base_offset(ilp) == 0 &&
+           user_abi_iovec_length_offset(lp) == 8 &&
+           user_abi_iovec_length_offset(ilp) == 4);
+    expect("timespec64 layout: ",
+           user_abi_timespec_bytes(lp) == 16 &&
+           user_abi_timespec_bytes(ilp) == 16 &&
+           user_abi_timespec_seconds_offset(ilp) == 0 &&
+           user_abi_timespec_nanoseconds_offset(lp) == 8 &&
+           user_abi_timespec_nanoseconds_offset(ilp) == 8 &&
+           user_abi_timespec_nanoseconds_bytes(lp) == 8 &&
+           user_abi_timespec_nanoseconds_bytes(ilp) == 4);
+    expect("sigaction layout: ",
+           user_abi_sigaction_flags_offset(lp) == 8 &&
+           user_abi_sigaction_flags_offset(ilp) == 4 &&
+           user_abi_sigaction_mask_offset(lp) == 24 &&
+           user_abi_sigaction_mask_offset(ilp) == 8 &&
+           user_abi_sigaction_bytes(lp) == 32 &&
+           user_abi_sigaction_bytes(ilp) == 16);
+
+    // An ilp32 word is 4 little-endian bytes and touches nothing else.
+    clear();
+    let bytes = buffer as []u8;
+    let ok = stored(user_abi_store_word(ilp, bytes, 1, 0x40001234));
+    expect("ilp32 store: ", ok && buffer[3] == 0xEE && buffer[4] == 0x34 &&
+           buffer[5] == 0x12 && buffer[6] == 0x00 && buffer[7] == 0x40 &&
+           buffer[8] == 0xEE);
+    expect("ilp32 load: ", loaded(user_abi_load_word(ilp, bytes, 1), 0x40001234));
+
+    clear();
+    let ok64 = stored(user_abi_store_word(lp, bytes, 1, 0x0102030405060708));
+    expect("lp64 store: ", ok64 && buffer[7] == 0xEE && buffer[8] == 0x08 &&
+           buffer[15] == 0x01 && buffer[16] == 0xEE);
+    expect("lp64 load: ", loaded(user_abi_load_word(lp, bytes, 1),
+                                 0x0102030405060708));
+
+    // Controls: a value wider than an ilp32 word, and words past the end.
+    clear();
+    expect("ilp32 wide value refused: ",
+           stored(user_abi_store_word(ilp, bytes, 0, 0x100000000)) == false &&
+           buffer[0] == 0xEE);
+    expect("ilp32 last word: ", stored(user_abi_store_word(ilp, bytes, 7, 1)));
+    expect("ilp32 past end refused: ",
+           stored(user_abi_store_word(ilp, bytes, 8, 1)) == false);
+    expect("lp64 past end refused: ",
+           stored(user_abi_store_word(lp, bytes, 4, 1)) == false);
+    expect("lp64 load past end: ", missing(user_abi_load_word(lp, bytes, 4)));
+    let short = bytes[0..<6];
+    expect("ilp32 partial word refused: ",
+           missing(user_abi_load_word(ilp, short, 1)));
+}

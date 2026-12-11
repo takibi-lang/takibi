@@ -1,0 +1,14 @@
+word bytes: PASS
+iovec layout: PASS
+timespec64 layout: PASS
+sigaction layout: PASS
+ilp32 store: PASS
+ilp32 load: PASS
+lp64 store: PASS
+lp64 load: PASS
+ilp32 wide value refused: PASS
+ilp32 last word: PASS
+ilp32 past end refused: PASS
+lp64 past end refused: PASS
+lp64 load past end: PASS
+ilp32 partial word refused: PASS

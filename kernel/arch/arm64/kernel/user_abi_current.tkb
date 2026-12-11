@@ -1,0 +1,8 @@
+// GitHub issue #1563: the AArch64 user ABI is Linux lp64 (decision D11
+// keeps it unchanged). A RISC-V tree supplies the same name returning
+// UserAbi::Ilp32.
+use "kernel/lib/user_abi.tkb";
+
+inline fn user_abi_current() -> UserAbi {
+    return UserAbi::Lp64;
+}

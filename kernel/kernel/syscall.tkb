@@ -4254,8 +4254,8 @@ private fn syscall_connected_iovec(
     match user_range_check_read(current, cursor, sizeof(Iovec)) {
         UserReadRangeResult::Fault => { return SyscallConnectedIovec::Fault; }
         UserReadRangeResult::Ok(item) => {
-            let (base_ok, base) = user_read_u64(item, offsetof(Iovec, iov_base));
-            let (len_ok, length) = user_read_u64(item, offsetof(Iovec, iov_len));
+            let (base_ok, base) = user_read_word(item, offsetof(Iovec, iov_base));
+            let (len_ok, length) = user_read_word(item, offsetof(Iovec, iov_len));
             if (base_ok == false || len_ok == false) { return SyscallConnectedIovec::Fault; }
             return SyscallConnectedIovec::Item((base as usize, length as usize));
         }
@@ -9734,8 +9734,8 @@ private fn syscall_readv_position(
     };
     let mut total: usize = 0;
     for index: usize in 0..<count {
-        let (base_ok, base) = user_read_u64(range, index * sizeof(Iovec) + offsetof(Iovec, iov_base));
-        let (len_ok, len) = user_read_u64(range, index * sizeof(Iovec) + offsetof(Iovec, iov_len));
+        let (base_ok, base) = user_read_word(range, index * sizeof(Iovec) + offsetof(Iovec, iov_base));
+        let (len_ok, len) = user_read_word(range, index * sizeof(Iovec) + offsetof(Iovec, iov_len));
         if (base_ok == false || len_ok == false) {
             if (total == 0) { return LINUX_EFAULT; }
             return total;
@@ -9835,9 +9835,9 @@ private fn syscall_write_position_iovec(
                     return SyscallWriteIovec::Fault;
                 }
                 UserReadRangeResult::Ok(range) => {
-                    let (base_ok, base) = user_read_u64(
+                    let (base_ok, base) = user_read_word(
                         range, index * sizeof(Iovec) + offsetof(Iovec, iov_base));
-                    let (len_ok, len) = user_read_u64(
+                    let (len_ok, len) = user_read_word(
                         range, index * sizeof(Iovec) + offsetof(Iovec, iov_len));
                     process_current_end(current);
                     if (base_ok == false || len_ok == false) { return SyscallWriteIovec::Fault; }

@@ -1,6 +1,7 @@
 use "kernel/mm/page.tkb";
 use "kernel/mm/address_space.tkb";
 use "kernel/mm/user_access.tkb";
+use "kernel/arch/@/kernel/user_abi_current.tkb";
 
 // One L1 slot of user VA: address_space.tkb lazily allocates a leaf table for
 // each populated branch-table entry. The literal stays here because top-level const
@@ -536,6 +537,25 @@ fn user_read_u64(range: borrow UserReadRange[process], offset: usize) -> (bool, 
     let value: u64 = *field;
     user_access_window_close(window);
     return (true, value);
+}
+
+// GitHub issue #1563: one user word (long, pointer, size_t) of the current
+// user ABI, widened to usize. The kernel's usize is the user word on both
+// supported ABIs (lp64 on AArch64, ilp32 on RV32, decision D11), so a
+// struct of usize fields such as Iovec has the user layout.
+fn user_read_word(range: borrow UserReadRange[process], offset: usize) -> (bool, usize) !{unsafe} {
+    static_assert(sizeof(usize) == 8 || sizeof(usize) == 4,
+                  "#1563: the user word is the kernel usize");
+    match user_abi_current() {
+        UserAbi::Lp64 => {
+            let (ok, value) = user_read_u64(range, offset);
+            return (ok, value as usize);
+        }
+        UserAbi::Ilp32 => {
+            let (ok, value) = user_read_u32(range, offset);
+            return (ok, value as usize);
+        }
+    }
 }
 
 // A 2-byte write, little-endian, via two already-proven-safe byte writes

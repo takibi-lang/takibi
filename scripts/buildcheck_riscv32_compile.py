@@ -81,6 +81,7 @@ SOURCES = [
     "kernel/benchmarks/service_space/fd_layout.tkb",
     "kernel/tests/ext2/httpd_elf_shapes.tkb",
     "kernel/fs/elf32.tkb",
+    "kernel/lib/user_abi.tkb",
 ]
 
 # GitHub issue #1563: a library source whose callers are not yet in any
@@ -88,6 +89,14 @@ SOURCES = [
 # unused-function check still runs on the rest of it.
 ENTRIES = {
     "kernel/fs/elf32.tkb": ["elf32_validate_with_length"],
+    "kernel/lib/user_abi.tkb": [
+        "user_abi_store_word", "user_abi_load_word", "user_abi_iovec_bytes",
+        "user_abi_iovec_base_offset", "user_abi_iovec_length_offset",
+        "user_abi_timespec_bytes", "user_abi_timespec_seconds_offset",
+        "user_abi_timespec_nanoseconds_offset",
+        "user_abi_timespec_nanoseconds_bytes",
+        "user_abi_sigaction_flags_offset", "user_abi_sigaction_bytes",
+    ],
 }
 
 DIAG = re.compile(r'^File "([^"#]+)[^"]*", line \d+, character \d+: (.*)$')
