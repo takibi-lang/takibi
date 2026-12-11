@@ -459,6 +459,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/lib/task_mutex.tkb \
 	kernel/platform/rpi5/usb_xhci.tkb
 KERNEL_UNUSED_NO_FUNCTIONS := \
+	kernel/drivers/dma_fixed.tkb \
 	kernel/kernel/profile.tkb \
 	kernel/arch/arm64/arch.tkb \
 	kernel/tests/ext2/httpd_elf_shapes.tkb \
@@ -2469,10 +2470,9 @@ $(SLEEP_HELD_GUARDS_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) scripts/
 ## a stale row there, fails the build.
 GLOBAL_PROTECTION_TABLES = $(KERNEL_QEMU_MAIN_O).facts/globals.tsv $(KERNEL_RPI5_MAIN_O).facts/globals.tsv
 GLOBAL_PROTECTION_STAMP  = $(KERNEL_DIR)/build/global_protection.ok
-$(GLOBAL_PROTECTION_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_QEMU_ELF) $(KERNEL_RPI5_ELF) scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_global_protection.py scripts/buildcheck_unread_globals.py scripts/global_protection_allowlist.tsv scripts/debugger_set_globals.tsv scripts/buildcheck_dma_mint_files.py scripts/check_exception_cpu_snapshots.py scripts/allowed_callers.tsv scripts/kernel_caller_facts.py
+$(GLOBAL_PROTECTION_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_QEMU_ELF) $(KERNEL_RPI5_ELF) scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_global_protection.py scripts/buildcheck_unread_globals.py scripts/global_protection_allowlist.tsv scripts/debugger_set_globals.tsv scripts/check_exception_cpu_snapshots.py scripts/allowed_callers.tsv scripts/kernel_caller_facts.py
 	python3 scripts/buildcheck_global_protection.py $(GLOBAL_PROTECTION_TABLES)
 	python3 scripts/buildcheck_unread_globals.py $(GLOBAL_PROTECTION_TABLES)
-	python3 scripts/buildcheck_dma_mint_files.py $(KERNEL_QEMU_MAIN_O).facts/fields.tsv $(KERNEL_RPI5_MAIN_O).facts/fields.tsv
 	@touch $@
 
 .PHONY: _model-map-restamp model-map-restamp
@@ -3505,7 +3505,7 @@ KERNEL_DMA_SRCS := kernel/platform/qemu/uart.tkb kernel/platform/rpi5/pcie.tkb k
 # GitHub issue #637 stage 3: the production kernels confine raw access to
 # the files in kernel/RAW_MINT_FILES (a ratchet; see that file).
 KERNEL_RAW_MINT_FILES := $(shell grep -v '^\#' kernel/RAW_MINT_FILES | grep -v '^$$')
-KERNEL_RAW_CONFINE := --confine-raw-authority $(foreach f,$(KERNEL_RAW_MINT_FILES),--raw-mint-file $(f))
+KERNEL_RAW_CONFINE := --confine-raw-authority $(foreach f,$(KERNEL_RAW_MINT_FILES),--raw-mint-file $(f)) --dma-fixed-module dma
 # GitHub issue #988: every kernel file with a mutable global states its
 # execution model (a static_assert naming a constant, or an exemption with a
 # reason in kernel/EXECUTION_MODEL); replaces check_execution_model_coverage.py.

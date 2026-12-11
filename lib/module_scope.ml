@@ -24,7 +24,7 @@ type root = { r_file : string; r_members : string list; r_loc : Lexing.position 
 
 let roots : (string, root) Hashtbl.t = Hashtbl.create 4
 let decls : (string, string * Lexing.position) Hashtbl.t = Hashtbl.create 8
-let files_with_items : (string, unit) Hashtbl.t = Hashtbl.create 64
+let files_with_items : (string, Lexing.position) Hashtbl.t = Hashtbl.create 64
 let file_module : (string, string) Hashtbl.t = Hashtbl.create 64
 let grants : (string, string list * Lexing.position) Hashtbl.t = Hashtbl.create 8
 let private_consts : (string, string) Hashtbl.t = Hashtbl.create 8
@@ -51,7 +51,9 @@ let canonical path =
     | s -> s :: acc) [] parts in
   "/" ^ String.concat "/" (List.rev stack)
 
-let note_item (pos : Lexing.position) = Hashtbl.replace files_with_items (file_of pos) ()
+let note_item (pos : Lexing.position) =
+  if not (Hashtbl.mem files_with_items (file_of pos)) then
+    Hashtbl.replace files_with_items (file_of pos) pos
 
 let declare name (pos : Lexing.position) =
   let file = file_of pos in
@@ -111,6 +113,37 @@ let scope_text decl_file =
   match module_of decl_file with
   | Some m -> Printf.sprintf "module '%s' (declared in '%s')" m decl_file
   | None -> Printf.sprintf "'%s'" decl_file
+
+(* GitHub issue #1008 s3: `--dma-fixed-module NAME`. Every `struct
+   dma_fixed` record is declared in a member of module NAME (its root is
+   the reviewed list of trusted DMA claim files), and every member in the
+   compile set other than the root declares one, so the list cannot go
+   stale. [record_files] maps each record to its declaring file. This
+   replaced scripts/buildcheck_dma_mint_files.py. *)
+let check_record_module ~name ~(record_files : (string * string) list) =
+  (* A file's first item locates a refusal about the whole file. *)
+  let at f =
+    Hashtbl.fold (fun file pos acc ->
+      if acc = None && canonical file = canonical f then Some pos else acc)
+      files_with_items None
+    |> Option.value ~default:Lexing.dummy_pos in
+  List.iter (fun (record, file) ->
+    if module_of file <> Some name then
+      fail (at file) (Printf.sprintf
+        "fixed DMA record '%s' is declared in '%s', which is not a member of \
+         module '%s': the whole file would become trusted to return device \
+         ownership (add it to the module's root only after review)"
+        record file name)) record_files;
+  let declaring = List.map (fun (_, f) -> canonical f) record_files in
+  Hashtbl.iter (fun file m ->
+    if m = name then
+      match Hashtbl.find_opt roots name with
+      | Some r when canonical r.r_file = file -> ()
+      | _ ->
+          if not (List.mem file declaring) then
+            fail (at file) (Printf.sprintf
+              "'%s' is a member of module '%s' but declares no fixed DMA \
+               record; remove it from the module" file name)) file_module
 
 (* After parsing: check membership both ways, fill [file_module], check
    grants and the constant references the parser resolved. [files] are

@@ -20,6 +20,8 @@ use "kernel/lib/task_mutex.tkb";
 use "kernel/kernel/spin_lock_class.tkb";
 use "kernel/drivers/virtio_used.tkb";
 use "kernel/lib/set_once.tkb";
+use "kernel/drivers/dma_fixed.tkb";
+module dma;  // #1008: the fixed-DMA claim files, listed by kernel/drivers/dma_fixed.tkb
 
 // The used ring's own backing global (modern transport, GitHub issue #740).
 private region let mut virtio_blk_used_ring: [VirtqUsedRing; 1] align(64);

@@ -112,6 +112,7 @@ let () =
   let show_version = ref false in
   let facts_dir = ref "" in
   let kernel_caller_rules = ref "" in
+  let dma_fixed_module = ref "" in
   let dma_rx_caller_rules = ref "" in
   let check_ext2_release_log = ref false in
   let generate = ref None in
@@ -162,6 +163,8 @@ let () =
       "check that ext2 release and create write through the undo log";
     flag "--kernel-allowed-callers" Policy ~arg:path (set kernel_caller_rules)
       "enforce the kernel caller policy compiled from this TSV in the repository root";
+    flag "--dma-fixed-module" Policy ~arg:("<name>", "a module name") (set dma_fixed_module)
+      "every dma_fixed record is declared in a member of this module, and every member declares one";
     flag "--dma-rx-allowed-callers" Policy ~arg:path (set dma_rx_caller_rules)
       "enforce the RX extent mint rows of the kernel caller policy";
     (* GitHub issue #1561: what a `use` path's reserved `@` segment names. *)
@@ -494,6 +497,10 @@ let () =
     enter "type-check";
     Type_inf.set_held_guard_audit_enabled facts_on;
     let prog_types = Typechecker.infer_program prog in
+    if !dma_fixed_module <> "" then
+      Module_scope.check_record_module ~name:!dma_fixed_module
+        ~record_files:(Hashtbl.fold (fun r f acc -> (r, f) :: acc)
+                         Dma_fixed_registry.decl_files []);
 
     List.iter (function
       | Ast.FuncDef f when List.mem f.name !external_entries ->

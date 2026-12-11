@@ -1,0 +1,16 @@
+// GitHub issue #1008 s3 (#716, #717): the root of module `dma`, the files
+// trusted to declare `struct dma_fixed` records and so to claim, through
+// dma_finish_owned_rx/_tx, that the device is done with a buffer. The
+// kernel builds pass `--dma-fixed-module dma`: a record declared outside
+// these files, or a member that declares none, is a compile error. Adding
+// a file here widens the trusted code and is a review. Paths are relative
+// to this file.
+//
+// Current limitations (2026-12-11). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - Membership also widens every `private` of the member files to both of
+//   them; the finish builtins stay confined to each record's own file.
+module dma {
+    "block/virtio_blk_dma.tkb",
+    "../platform/rpi5/usb_xhci_dma.tkb"
+}

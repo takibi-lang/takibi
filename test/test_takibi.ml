@@ -38629,7 +38629,32 @@ let caller_policy_tests = [
     | Error e -> Alcotest.failf "refused: %s" (String.concat "; " e));
 ]
 
+(* GitHub issue #1008 s3: --dma-fixed-module. *)
+let dma_module_check files =
+  ignore (infer_files files);
+  Module_scope.check_record_module ~name:"dma"
+    ~record_files:(Hashtbl.fold (fun r f acc -> (r, f) :: acc)
+                     Dma_fixed_registry.decl_files [])
+let dma_record = "struct dma_fixed GemRx { private bytes: [u8; 2048]; }\nprivate let mut gem_rx: GemRx align(64);"
+let dma_root = "drv/dma.tkb", {|module dma { "a_dma.tkb" }|}
+let dma_module_tests = [
+  Alcotest.test_case "dma module: a record in a member is accepted" `Quick (fun () ->
+    dma_module_check [dma_root; "drv/a_dma.tkb", "module dma;\n" ^ dma_record]);
+  Alcotest.test_case "dma module: a record outside the module is refused" `Quick (fun () ->
+    match dma_module_check [dma_root; "drv/a_dma.tkb", "module dma;\n" ^ dma_record;
+                            "drv/driver.tkb", "struct dma_fixed Other { private bytes: [u8; 64]; }\nprivate let mut other: Other align(64);"] with
+    | () -> Alcotest.fail "accepted a record outside module dma"
+    | exception Types.TypeError (_, msg) ->
+        Alcotest.(check bool) "names the module" true (contains_substring msg "not a member of module 'dma'"));
+  Alcotest.test_case "dma module: a member with no record is refused" `Quick (fun () ->
+    match dma_module_check [dma_root; "drv/a_dma.tkb", "module dma;\nfn f() -> u64 { return 1; }"] with
+    | () -> Alcotest.fail "accepted a member with no record"
+    | exception Types.TypeError (_, msg) ->
+        Alcotest.(check bool) "says it declares none" true (contains_substring msg "declares no fixed DMA record"));
+]
+
 let named_groups_unisolated = [
+  "dma-module", dma_module_tests;
   "caller-policy", caller_policy_tests;
   "modules", module_tests;
   "llvm-major", llvm_major_tests;

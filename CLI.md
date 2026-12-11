@@ -35,6 +35,7 @@
 | `--check-diagnostic-event-ids` | `<path>` | check resolved diagnostic event IDs declared in this file |
 | `--check-ext2-release-log` | - | check that ext2 release and create write through the undo log |
 | `--kernel-allowed-callers` | `<path>` | enforce the kernel caller policy compiled from this TSV in the repository root |
+| `--dma-fixed-module` | `<name>` | every dma_fixed record is declared in a member of this module, and every member declares one |
 | `--dma-rx-allowed-callers` | `<path>` | enforce the RX extent mint rows of the kernel caller policy |
 | `--device-semantics-file` | `<path>` | a file allowed to declare device semantics (repeatable) |
 | `--regions` | - | enable the region built-ins |

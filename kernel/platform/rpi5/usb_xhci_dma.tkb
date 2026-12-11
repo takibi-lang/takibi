@@ -20,6 +20,8 @@
 
 use "kernel/lib/task_mutex.tkb";
 use "kernel/kernel/spin_lock_class.tkb";
+use "kernel/drivers/dma_fixed.tkb";
+module dma;  // #1008: the fixed-DMA claim files, listed by kernel/drivers/dma_fixed.tkb
 
 struct dma_fixed XhciControlReceive { private bytes: [u8; 256]; }
 private let mut xhci_control_receive: XhciControlReceive align(64);
