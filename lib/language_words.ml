@@ -110,7 +110,7 @@ let hard_keywords = List.map fst classified_hard_keywords
    not listed: they are plain identifiers there too, checked by
    Protocol_decl, and listing them would make an unrelated syntax error next
    to a variable named `state` report a contextual keyword. *)
-let contextual_keywords = ["protocol"]
+let contextual_keywords = ["protocol"; "module"]
 
 let compiler_builtins = [
   "slice_copy"; "slice_eq"; "zero_fill"; "assume_init"; "place_take"; "place_put"; "place_borrow"; "place_is_full"; "min"; "max";
@@ -206,6 +206,7 @@ let declaration_qualifiers = [
   "scratch let mut", "init_state.ml";
   "region let mut", "region_backing.ml";
   "protocol", "protocol_decl.ml, device_protocol_registry.ml";
+  "module NAME; module NAME { files }; private(M); private const", "module_scope.ml";
 ]
 
 let predeclared_names = ["DMA_CACHE_LINE"]

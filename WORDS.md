@@ -91,6 +91,7 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | Keyword |
 | --- |
 | `protocol` |
+| `module` |
 
 ## Compiler builtins
 
@@ -262,6 +263,7 @@ No user source may call or define these.
 | `scratch let mut` | init_state.ml |
 | `region let mut` | region_backing.ml |
 | `protocol` | protocol_decl.ml, device_protocol_registry.ml |
+| `module NAME; module NAME { files }; private(M); private const` | module_scope.ml |
 
 ## Predeclared names and checker intrinsics
 

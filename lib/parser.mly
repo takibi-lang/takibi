@@ -349,8 +349,28 @@ program:
   | items EOF { $1 }
 
 items:
-  | item { [$1] }
-  | item items { $1 :: $2 }
+  | entry { $1 }
+  | entry items { $1 @ $2 }
+
+(* GitHub issue #1008 (D49/D52): a module declaration or root is recorded
+   in Module_scope and produces no item. *)
+entry:
+  | it = item
+    { (match it with Ast.UseDef _ -> () | _ -> Module_scope.note_item $symbolstartpos);
+      Module_scope.attach_grant (match it with
+        | Ast.FuncDef f -> Some f.Ast.name
+        | Ast.LetDef (n, _, _, _, _, _, _) | Ast.ConstDef (n, _, _, _) -> Some n
+        | _ -> None);
+      [it] }
+  | kw = IDENT name = IDENT SEMI
+    { if kw <> "module" then raise (Types.TypeError ($symbolstartpos, "Syntax error"));
+      Module_scope.declare name $symbolstartpos; [] }
+  | kw = IDENT name = IDENT LBRACE paths = separated_list(COMMA, STRING) RBRACE
+    { if kw <> "module" then raise (Types.TypeError ($symbolstartpos, "Syntax error"));
+      if paths = [] then
+        raise (Types.TypeError ($symbolstartpos, Printf.sprintf
+          "module root '%s' lists no member files" name));
+      Module_scope.define_root name paths $symbolstartpos; [] }
 
 %inline mut_flag:
   | /* empty */ { false }
@@ -359,11 +379,14 @@ items:
 %inline private_flag:
   | /* empty */ { false }
   | PRIVATE     { true }
+  | PRIVATE LPAREN ms = separated_nonempty_list(COMMA, IDENT) RPAREN
+    { Module_scope.set_pending_grant ms $startpos(ms); true }
 
 item:
   | func_def { FuncDef $1 }
-  | CONST name = IDENT COLON ty = type_expr ASSIGN n = array_size SEMI
+  | p = private_flag CONST name = IDENT COLON ty = type_expr ASSIGN n = array_size SEMI
     { let loc = $symbolstartpos in
+      if p then Module_scope.note_private_const name loc;
       if Const_env.is_builtin name then
         raise (Types.TypeError (loc,
           Printf.sprintf
@@ -1607,7 +1630,7 @@ array_size:
   | n = INT   { Ast.ASLit (narrow_int64 $symbolstartpos "array size" n) }
   | name = IDENT
     { match Const_env.find name with
-      | Some n -> Const_env.note_wrapped_name $symbolstartpos name; Ast.ASLit n
+      | Some n -> Module_scope.note_const_ref name $symbolstartpos; Const_env.note_wrapped_name $symbolstartpos name; Ast.ASLit n
       | None ->
           if Generic_scope.mem name then Ast.ASParam name
           else raise (Types.TypeError ($symbolstartpos,
@@ -1659,7 +1682,7 @@ alignment_int:
   | n = INT { narrow_int64 $symbolstartpos "alignment" n }
   | name = IDENT
     { match Const_env.find name with
-      | Some n -> n
+      | Some n -> Module_scope.note_const_ref name $symbolstartpos; n
       | None ->
           raise (Types.TypeError ($symbolstartpos,
             Printf.sprintf
@@ -1720,7 +1743,7 @@ refined_bound:
   | n = INT { narrow_refined_bound $symbolstartpos n }
   | name = IDENT
     { match Const_env.find name with
-      | Some n -> n
+      | Some n -> Module_scope.note_const_ref name $symbolstartpos; n
       | None ->
           raise (Types.TypeError ($symbolstartpos,
             Printf.sprintf

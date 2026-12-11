@@ -1,0 +1,167 @@
+(* GitHub issue #1008, maintainer decisions D49/D52 (2026-12-11): a
+   provisional privacy module spanning several files, kept small until the
+   M2 syntax edition (#1006/#1009) settles its spelling.
+
+   - A module ROOT file lists its members, paths relative to the root:
+       module arch { "mm/mmu.tkb", "mm/user_pte.tkb" }
+     The root file belongs to the module itself.
+   - Each member file declares `module arch;` before its first item.
+   - `private` in a member is visible to every file of the module; a file
+     in no module keeps file privacy.
+   - `private(M, ...)` on a fn, let or const also opens it to the named
+     modules; it is allowed in a file with no module.
+   - `private const` hides a compile-time constant the same way.
+
+   Membership is checked in both directions once the whole program is
+   parsed ([check]): a member not listed by its module's root, a listed
+   file in the compile set that does not declare the module, a file listed
+   by two roots, a listed file that does not exist, a member whose root is
+   not in the compile set, and two roots for one module are refused.
+   Names stay flat; nothing here changes name resolution. *)
+
+type root = { r_file : string; r_members : string list; r_loc : Lexing.position }
+
+let roots : (string, root) Hashtbl.t = Hashtbl.create 4
+let decls : (string, string * Lexing.position) Hashtbl.t = Hashtbl.create 8
+let files_with_items : (string, unit) Hashtbl.t = Hashtbl.create 64
+let file_module : (string, string) Hashtbl.t = Hashtbl.create 64
+let grants : (string, string list * Lexing.position) Hashtbl.t = Hashtbl.create 8
+let private_consts : (string, string) Hashtbl.t = Hashtbl.create 8
+let const_refs : (string * Lexing.position) list ref = ref []
+let pending_grant : (string list * Lexing.position) option ref = ref None
+
+let reset () =
+  Hashtbl.reset roots; Hashtbl.reset decls; Hashtbl.reset files_with_items;
+  Hashtbl.reset file_module; Hashtbl.reset grants;
+  Hashtbl.reset private_consts; const_refs := []; pending_grant := None
+
+let file_of (pos : Lexing.position) = Ast.source_file_of_loc pos
+
+let fail pos msg = raise (Types.TypeError (pos, msg))
+
+(* An absolute path with "." and ".." segments removed, so a root's
+   relative member list and the compile set's spellings compare. *)
+let canonical path =
+  let abs = if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path in
+  let parts = String.split_on_char '/' abs in
+  let stack = List.fold_left (fun acc seg -> match seg with
+    | "" | "." -> acc
+    | ".." -> (match acc with _ :: rest -> rest | [] -> [])
+    | s -> s :: acc) [] parts in
+  "/" ^ String.concat "/" (List.rev stack)
+
+let note_item (pos : Lexing.position) = Hashtbl.replace files_with_items (file_of pos) ()
+
+let declare name (pos : Lexing.position) =
+  let file = file_of pos in
+  if Hashtbl.mem decls file then
+    fail pos (Printf.sprintf "'%s' declares a module twice; a file belongs to at most one module" file);
+  if Hashtbl.mem files_with_items file then
+    fail pos (Printf.sprintf "`module %s;` must come before every other item of '%s'" name file);
+  Hashtbl.replace decls file (name, pos)
+
+let define_root name members (pos : Lexing.position) =
+  (match Hashtbl.find_opt roots name with
+   | Some r -> fail pos (Printf.sprintf "module '%s' already has a root, '%s'" name r.r_file)
+   | None -> ());
+  let file = file_of pos in
+  let dir = Filename.dirname file in
+  let members = List.map (fun m -> canonical (Filename.concat dir m)) members in
+  Hashtbl.replace roots name { r_file = file; r_members = members; r_loc = pos }
+
+let set_pending_grant mods pos =
+  let rec dup = function
+    | [] -> () | m :: rest ->
+        if List.mem m rest then fail pos (Printf.sprintf "module '%s' is granted twice" m);
+        dup rest in
+  dup mods;
+  pending_grant := Some (mods, pos)
+
+(* The item just parsed carries the pending grant, if any. *)
+let attach_grant (name : string option) =
+  match !pending_grant with
+  | None -> ()
+  | Some (mods, pos) ->
+      pending_grant := None;
+      (match name with
+       | Some n -> Hashtbl.replace grants n (mods, pos)
+       | None -> fail pos "a module grant `private(M)` applies only to a fn, let or const")
+
+let note_private_const name (pos : Lexing.position) =
+  Hashtbl.replace private_consts name (file_of pos)
+
+let note_const_ref name pos = const_refs := (name, pos) :: !const_refs
+
+let module_of file = Hashtbl.find_opt file_module (canonical file)
+
+let visible ?name ~decl_file (use_loc : Lexing.position) =
+  let use_file = file_of use_loc in
+  decl_file = use_file
+  || (match module_of decl_file, module_of use_file with
+      | Some a, Some b -> a = b | _ -> false)
+  || (match name, module_of use_file with
+      | Some n, Some m ->
+          (match Hashtbl.find_opt grants n with
+           | Some (ms, _) -> List.mem m ms | None -> false)
+      | _ -> false)
+
+(* How a refusal names the declaration's scope. *)
+let scope_text decl_file =
+  match module_of decl_file with
+  | Some m -> Printf.sprintf "module '%s' (declared in '%s')" m decl_file
+  | None -> Printf.sprintf "'%s'" decl_file
+
+(* After parsing: check membership both ways, fill [file_module], check
+   grants and the constant references the parser resolved. [files] are
+   the source files of the compile set. [decl_file_of] maps a granted name
+   to its declaring file. *)
+let check ~(files : string list) ~(decl_file_of : string -> string option) =
+  Hashtbl.reset file_module;
+  let in_set = Hashtbl.create 64 in
+  List.iter (fun f -> Hashtbl.replace in_set (canonical f) f) files;
+  Hashtbl.iter (fun f _ -> Hashtbl.replace in_set (canonical f) f) decls;
+  let listed = Hashtbl.create 16 in
+  Hashtbl.iter (fun name r ->
+    Hashtbl.replace file_module (canonical r.r_file) name;
+    if Hashtbl.mem decls r.r_file then
+      fail r.r_loc (Printf.sprintf
+        "module root '%s' must not also declare `module ...;`" r.r_file);
+    List.iter (fun m ->
+      (match Hashtbl.find_opt listed m with
+       | Some other -> fail r.r_loc (Printf.sprintf
+           "'%s' is listed by two module roots, '%s' and '%s'" m other name)
+       | None -> Hashtbl.replace listed m name);
+      match Hashtbl.find_opt in_set m with
+      | None ->
+          if not (Sys.file_exists m) then
+            fail r.r_loc (Printf.sprintf "module '%s' lists '%s', which does not exist" name m)
+      | Some f ->
+          (match Hashtbl.find_opt decls f with
+           | Some (n, _) when n = name -> ()
+           | Some (n, pos) -> fail pos (Printf.sprintf
+               "'%s' declares module '%s' but is listed by module '%s''s root" f n name)
+           | None -> fail r.r_loc (Printf.sprintf
+               "module '%s' lists '%s', which does not declare `module %s;`" name f name))
+    ) r.r_members) roots;
+  Hashtbl.iter (fun file (name, pos) ->
+    match Hashtbl.find_opt roots name with
+    | None -> fail pos (Printf.sprintf
+        "module '%s' has no root in this compile set; `use` the file that lists its members" name)
+    | Some r ->
+        if not (List.mem (canonical file) r.r_members) then
+          fail pos (Printf.sprintf
+            "'%s' declares module '%s' but its root '%s' does not list it" file name r.r_file);
+        Hashtbl.replace file_module (canonical file) name) decls;
+  Hashtbl.iter (fun n (mods, pos) ->
+    let own = Option.bind (decl_file_of n) module_of in
+    List.iter (fun m ->
+      if not (Hashtbl.mem roots m) then
+        fail pos (Printf.sprintf "'%s' is granted to module '%s', which no root in this compile set defines" n m);
+      if own = Some m then
+        fail pos (Printf.sprintf "'%s' is granted to its own module '%s'" n m)) mods) grants;
+  List.iter (fun (n, pos) ->
+    match Hashtbl.find_opt private_consts n with
+    | Some decl_file when not (visible ~name:n ~decl_file pos) ->
+        fail pos (Printf.sprintf
+          "'%s' is a private constant of %s; it may not be named here" n (scope_text decl_file))
+    | _ -> ()) !const_refs

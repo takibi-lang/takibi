@@ -33,6 +33,14 @@ bounded model check to the level of a proof by calling it one.
 
 ## What the compiler checks
 
+Privacy modules (#1008, D52) widen `private` from a file to the files
+that a module root lists, such as `kernel/arch/arm64/arch.tkb`. The
+compiler checks membership in both directions. Who may join is trusted:
+adding a file to a root admits that file to every private of the module,
+so an edit to a root is a review in the same way as an edit to a raw-mint
+list. The `arch` module keeps the AArch64 descriptor and syndrome
+encodings `private const` (#1649).
+
 Guarded field declarations bind each protected field to a lock identity.
 Direct field operations require the matching guard; aggregate value transfers,
 whole-value stores, typed bulk operations and byte views cannot bypass that

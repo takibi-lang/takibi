@@ -38491,7 +38491,83 @@ let llvm_major_tests = [
         ["LLVM 20 headers"; "links LLVM 19"; "opam install llvm.20-static"]);
 ]
 
+(* GitHub issue #1008 (D49/D52): the provisional privacy module. A root
+   lists its members relative to itself; each member declares the module. *)
+let module_root = "arch/arch.tkb", {|module arch { "mm/a.tkb" }|}
+let module_a = "arch/mm/a.tkb", {|module arch;
+private const BIT: u64 = 4;
+private fn helper() -> u64 { return BIT; }
+fn arch_entry() -> u64 { return helper(); }
+|}
+let module_lender = "arch/mm/a.tkb", {|module arch;
+private(net) fn lent() -> u64 { return 1; }
+|}
+let module_ok files () = ignore (infer_files files)
+let module_refused name fragment files =
+  Alcotest.test_case name `Quick (expect_type_error_files fragment files)
+let module_tests = [
+  Alcotest.test_case "module: a private fn and const are visible across the module" `Quick
+    (module_ok ["arch/arch.tkb", {|module arch { "mm/a.tkb", "mm/b.tkb" }|}; module_a;
+      "arch/mm/b.tkb", {|module arch;
+fn arch_b(i: {0..<BIT as u64}) -> u64 { return helper() + BIT + i; }|}]);
+  module_refused "module: a private fn is refused outside the module" "private function"
+    [module_root; module_a; "kernel/x.tkb", "fn x() -> u64 { return helper(); }"];
+  module_refused "module: a private const is refused outside the module in an expression"
+    "private constant" [module_root; module_a; "kernel/x.tkb", "fn x() -> u64 { return BIT; }"];
+  module_refused "module: a private const is refused outside the module in an array size"
+    "private constant"
+    [module_root; module_a; "kernel/x.tkb", "fn x(i: {0..<BIT as u64}) -> u64 { return i; }"];
+  module_refused "module: a private const is refused in another file with no module"
+    "private constant" ["a.tkb", "private const K: u64 = 1;"; "b.tkb", "fn b() -> u64 { return K; }"];
+  Alcotest.test_case "module: a grant opens a declaration to the named module" `Quick
+    (module_ok [module_root; module_lender; "net/net.tkb", {|module net { "n.tkb" }|};
+      "net/n.tkb", "module net;\nfn n() -> u64 { return lent(); }"]);
+  module_refused "module: a grant does not open to an ungranted module" "private function"
+    [module_root; module_lender; "net/net.tkb", {|module net { "n.tkb" }|};
+     "net/n.tkb", "module net;\nfn n() -> u64 { return lent(); }";
+     "fs/fs.tkb", {|module fs { "f.tkb" }|}; "fs/f.tkb", "module fs;\nfn f() -> u64 { return lent(); }"];
+  Alcotest.test_case "module: a file with no module may grant" `Quick
+    (module_ok ["c.tkb", "private(net) fn c() -> u64 { return 1; }";
+      "net/net.tkb", {|module net { "n.tkb" }|};
+      "net/n.tkb", "module net;\nfn n() -> u64 { return c(); }"]);
+  module_refused "module: a grant to an unknown module is refused" "no root"
+    ["c.tkb", "private(nowhere) fn c() -> u64 { return 1; }"];
+  module_refused "module: a grant to its own module is refused" "its own module"
+    [module_root; "arch/mm/a.tkb", "module arch;\nprivate(arch) fn c() -> u64 { return 1; }"];
+  module_refused "module: a duplicate grant is refused" "granted twice"
+    ["net/net.tkb", {|module net { "n.tkb" }|}; "net/n.tkb", "module net;";
+     "c.tkb", "private(net, net) fn c() -> u64 { return 1; }"];
+  module_refused "module: a grant on a struct is refused" "applies only to a fn, let or const"
+    ["net/net.tkb", {|module net { "n.tkb" }|}; "net/n.tkb", "module net;";
+     "c.tkb", "private(net) opaque struct C;"];
+  module_refused "module: a member its root does not list is refused" "does not list it"
+    [module_root; module_a; "arch/mm/c.tkb", "module arch;\nfn c() -> u64 { return 1; }"];
+  module_refused "module: a listed file that does not declare the module is refused"
+    "which does not declare" [module_root; "arch/mm/a.tkb", "fn a() -> u64 { return 1; }"];
+  module_refused "module: a listed file declaring another module is refused"
+    "is listed by module" [module_root; "arch/mm/a.tkb", "module net;\nfn a() -> u64 { return 1; }";
+      "net/net.tkb", {|module net { "../arch/mm/b.tkb" }|}];
+  module_refused "module: a file listed by two roots is refused" "listed by two module roots"
+    [module_root; module_a; "net/net.tkb", {|module net { "../arch/mm/a.tkb" }|}];
+  module_refused "module: a listed file that does not exist is refused" "does not exist"
+    ["arch/arch.tkb", {|module arch { "mm/no_such_file_1008.tkb" }|}];
+  module_refused "module: a member whose root is not in the compile set is refused" "has no root"
+    [module_a];
+  module_refused "module: two roots for one module are refused" "already has a root"
+    [module_root; "other/arch.tkb", {|module arch { "x.tkb" }|}];
+  module_refused "module: a file declaring two modules is refused" "declares a module twice"
+    [module_root; "arch/mm/a.tkb", "module arch;\nmodule arch;"];
+  module_refused "module: the declaration after another item is refused" "must come before"
+    [module_root; "arch/mm/a.tkb", "fn a() -> u64 { return 1; }\nmodule arch;"];
+  module_refused "module: a root that also declares a module is refused" "must not also declare"
+    ["arch/arch.tkb", "module arch;\nmodule arch { \"mm/a.tkb\" }"];
+  Alcotest.test_case "module: a file with no module keeps file privacy" `Quick (fun () ->
+    expect_type_error_files "private function"
+      ["a.tkb", "private fn p() -> u64 { return 1; }"; "b.tkb", "fn b() -> u64 { return p(); }"] ());
+]
+
 let named_groups_unisolated = [
+  "modules", module_tests;
   "llvm-major", llvm_major_tests;
   "pointer-width-fold", pointer_width_fold_tests;
   "uart-registration", production_uart_registration_tests;

@@ -10,6 +10,7 @@
    Protocol_decl device file lists) are set by the driver, not reset. *)
 let reset () =
   Const_env.reset ();
+  Module_scope.reset ();
   Type_layout.reset ();
   Publish_registry.reset ();
   No_copy_registry.reset ();

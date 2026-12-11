@@ -3162,9 +3162,57 @@ that precedes all of them. `private` globals remain file-scoped either way;
 cross-file access goes through an accessor function, which the first rule
 makes free.
 
-## File-Granular Privacy (`private`)
+Modules (next section) do not change name resolution: names stay flat and
+global, a duplicate name is an error whichever modules declare it, and
+`use` stays the dependency closure without granting visibility.
 
-The file is takibi's module and trust boundary (GitHub issue #108,
+## Module and File Privacy (`private`)
+
+### Modules (provisional, GitHub issue #1008, D49/D52)
+
+A module is a privacy unit spanning several files. Its spelling is
+provisional until the M2 syntax edition (#1006/#1009).
+
+```
+// kernel/arch/arm64/arch.tkb -- the module root
+module arch { "mm/mmu.tkb", "mm/user_pte.tkb" }
+
+// kernel/arch/arm64/mm/user_pte.tkb -- a member
+use "kernel/arch/@/arch.tkb";
+module arch;
+private const USER_COW_BIT: usize = 0x0080000000000000;
+private(net) fn shared_helper() -> u64 { ... }
+```
+
+- The root lists its members, with paths relative to the root file. The
+  root belongs to the module, and so does every file it lists. Adding a
+  member is an edit to the root.
+- Each member declares `module NAME;` before every item except its
+  leading `use` lines. A member `use`s its root, because a member whose
+  root is not in the compile set is refused.
+- In a member, `private` means visible to every file of the module. All
+  six rules below take this scope (global, function, opaque, view,
+  struct field, constant). A file in no module keeps file privacy.
+- `private(M, ...)` on a `fn`, `let` or `const` also opens it to the
+  named modules. It is allowed in a file with no module. Each named
+  module must have its root in the compile set; a declaration may not
+  grant to its own module or name a module twice.
+- `private const` hides a compile-time constant from every other file or
+  module. This covers expressions, array sizes, refined bounds and
+  alignments.
+- Membership is checked in both directions. The compiler refuses:
+  - a member that its root does not list;
+  - a listed file in the compile set that does not declare the module, or
+    that declares another module;
+  - a file that two roots list;
+  - a listed file that does not exist;
+  - two roots for one module, or a root that also declares a module;
+  - two `module` lines in one file, or one after another item.
+
+### File privacy
+
+
+Without a module, the file is takibi's privacy and trust boundary (GitHub issue #108,
 OWNERSHIP_KERNEL.md Stage 2): a narrow, human-reviewed file can force
 everything outside it to go through its functions. `private` appears in
 five places, all checked at compile time against the referencing

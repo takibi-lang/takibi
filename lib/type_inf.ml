@@ -2907,11 +2907,17 @@ let check_private_global_access (use_loc : Ast.loc) (name : string) : unit =
   if StringSet.mem name !locally_bound_names then ()
   else
     match Hashtbl.find_opt private_globals name with
-    | Some decl_file when decl_file <> Ast.source_file_of_loc use_loc ->
+    | Some decl_file when not (Module_scope.visible ~name ~decl_file use_loc) ->
         raise (TypeError (use_loc, Printf.sprintf
-          "'%s' is a private global declared in '%s'; it may only be referenced \
-           from that same file" name decl_file))
-    | _ -> ()
+          "'%s' is a private global declared in %s; it may only be referenced \
+           from that same file or module" name (Module_scope.scope_text decl_file)))
+    | _ ->
+        match Hashtbl.find_opt Module_scope.private_consts name with
+        | Some decl_file when not (Module_scope.visible ~name ~decl_file use_loc) ->
+            raise (TypeError (use_loc, Printf.sprintf
+              "'%s' is a private constant of %s; it may not be named here"
+              name (Module_scope.scope_text decl_file)))
+        | _ -> ()
 
 (* GitHub issue #269: `private fn` name -> the source file it was declared
    in, same discipline as private_globals above. Populated once in
@@ -2925,10 +2931,11 @@ let check_private_function_access (use_loc : Ast.loc) (name : string) : unit =
   else if Per_cpu_registry.is_preempt_off_call name use_loc then ()
   else
     match Hashtbl.find_opt private_functions name with
-    | Some decl_file when decl_file <> Ast.source_file_of_loc use_loc ->
+    | Some decl_file when not (Module_scope.visible ~name ~decl_file use_loc) ->
         raise (TypeError (use_loc, Printf.sprintf
-          "'%s' is a private function declared in '%s'; it may only be \
-           referenced from that same file" name decl_file))
+          "'%s' is a private function declared in %s; it may only be \
+           referenced from that same file or module" name
+           (Module_scope.scope_text decl_file)))
     | _ -> ()
 
 (* OWNERSHIP_KERNEL.md Stage 2 (GitHub issue #108) tables, populated once
@@ -3133,7 +3140,7 @@ let private_views : (string, string) Hashtbl.t = Hashtbl.create 8
 
 let check_private_view_construction (loc : Ast.loc) name =
   match Hashtbl.find_opt private_views name with
-  | Some file when file <> Ast.source_file_of_loc loc ->
+  | Some file when not (Module_scope.visible ~decl_file:file loc) ->
       raise (TypeError (loc, Printf.sprintf
         "cannot mint private view '%s' outside its declaring file '%s'"
         name file))
@@ -3173,7 +3180,7 @@ let contains_cpu_authority_value_ty (senv : senv) ty =
    is itself a permission value. No initialization/liveness claim is made. *)
 let check_private_default_construction ~zeroed (senv : senv) loc ty =
   let check table name = match Hashtbl.find_opt table name with
-    | Some file when file <> Ast.source_file_of_loc loc ->
+    | Some file when not (Module_scope.visible ~decl_file:file loc) ->
         raise (TypeError (loc, Printf.sprintf
           "cannot default-construct private ownership-bearing type '%s' \
            outside its declaring file '%s'; use that file's constructor" name file))
@@ -3267,7 +3274,7 @@ let check_private_type_construction (loc : Ast.loc) (target : Ast.type_expr) =
                n record))
          | None -> ());
         (match Hashtbl.find_opt private_opaque_types n with
-         | Some file when file <> Ast.source_file_of_loc loc ->
+         | Some file when not (Module_scope.visible ~decl_file:file loc) ->
              raise (TypeError (loc, Printf.sprintf
                "cannot construct a value of private type '%s' outside its \
                 declaring file '%s' (that file's functions are the only \
@@ -3283,7 +3290,7 @@ let check_private_type_construction (loc : Ast.loc) (target : Ast.type_expr) =
         if readonly_dma_owner n then
           raise (TypeError (loc, "a cast cannot construct a sealed DMA receive owner"));
         (match Hashtbl.find_opt private_struct_lit n with
-         | Some file when file <> Ast.source_file_of_loc loc ->
+         | Some file when not (Module_scope.visible ~decl_file:file loc) ->
              raise (TypeError (loc, Printf.sprintf
                "cannot construct a value of private type '%s' outside its declaring file '%s'"
                n file))
@@ -3304,7 +3311,7 @@ let check_private_field_access (loc : Ast.loc) (sname : string) (fname : string)
                 && Hashtbl.fold (fun _ (d : Owned_by_registry.decl) acc ->
                      acc || (d.token = sname && d.field = fname))
                      Owned_by_registry.decls false -> ()
-  | Some file when file <> Ast.source_file_of_loc loc ->
+  | Some file when not (Module_scope.visible ~decl_file:file loc) ->
       raise (TypeError (loc, Printf.sprintf
         "field '%s.%s' is private to '%s'; go through that file's accessor \
          functions" sname fname file))
@@ -3312,7 +3319,7 @@ let check_private_field_access (loc : Ast.loc) (sname : string) (fname : string)
 
 let check_private_struct_literal (loc : Ast.loc) (sname : string) =
   match Hashtbl.find_opt private_struct_lit sname with
-  | Some file when file <> Ast.source_file_of_loc loc ->
+  | Some file when not (Module_scope.visible ~decl_file:file loc) ->
       raise (TypeError (loc, Printf.sprintf
         "cannot construct struct '%s' with a literal outside '%s': it has \
          private fields (use that file's constructor functions)" sname file))
@@ -10791,6 +10798,22 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.LetDef (name, _, _, Some n, _, _, _) -> StringMap.add name n m
     | _ -> m
   ) StringMap.empty prog;
+  (* GitHub issue #1008 (D52): module membership, grants and the parser's
+     constant references, before any privacy table is read. *)
+  (let decl_file = Hashtbl.create 64 in
+   let files = Hashtbl.create 64 in
+   List.iter (fun item ->
+     let note name loc =
+       let f = Ast.source_file_of_loc loc in
+       Hashtbl.replace files f ();
+       Option.iter (fun n -> Hashtbl.replace decl_file n f) name in
+     match item with
+     | Ast.FuncDef f -> note (Some f.name) f.def_loc
+     | Ast.LetDef (n, _, _, _, _, _, loc) | Ast.ConstDef (n, _, _, loc) -> note (Some n) loc
+     | _ -> ()) prog;
+   Module_scope.check
+     ~files:(Hashtbl.fold (fun f () acc -> f :: acc) files [])
+     ~decl_file_of:(Hashtbl.find_opt decl_file));
   Hashtbl.reset private_globals;
   List.iter (function
     | Ast.LetDef (name, _, _, _, _, true, loc) ->
@@ -11027,7 +11050,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
           raise (TypeError (loc, Printf.sprintf
             "global address '&%s' must name a global let declaration" name));
         (match Hashtbl.find_opt private_globals name with
-         | Some file when file <> Ast.source_file_of_loc use_loc ->
+         | Some file when not (Module_scope.visible ~name ~decl_file:file use_loc) ->
              raise (TypeError (use_loc, Printf.sprintf
                "'%s' is a private global declared in '%s'; it may only be referenced from that same file"
                name file))

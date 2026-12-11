@@ -1,21 +1,24 @@
 # Maintainer decisions
 
-- 2026-12-11 D49: a provisional module form is introduced now, as a bridge
-  until the M2 syntax edition (#1006/#1009) settles the spelling; it need
-  not be complete. Proposed design (awaiting approval, #1008 comment):
-  `module NAME;` as the first item of a file makes its `private` visible to
-  every file that declares NAME; a file with no module keeps file privacy.
-  `private(M, ...)` grants a declaration to named modules, never to files
-  or functions. `private const` is added for #1649. Names stay flat, and
-  `use` stays the dependency closure with no effect on visibility. Joining
-  a module is reviewed through `kernel/MODULES.tsv` (`--module-manifest`,
-  stale rows refused). An `allowed_callers.tsv` row becomes `private` when
-  its caller set is exactly one scope; function-granular rows stay as
-  compiler policy. Python caller checks retire one by one, each deleting
-  its script: #1649, cpu_authority_mints, dma_mint_files (function part),
-  slot_pool_entries (block_cache), root_held_entries, stopped_pool /
-  stack_proof_states. A new "only these files may name X" rule is written
-  as privacy, never as a script. [proposed] #1008 #1649 #567
+- 2026-12-11 D49/D52: a provisional privacy module is introduced now, as a
+  bridge until the M2 syntax edition (#1006/#1009) settles the spelling; it
+  stays small and is revised when another use case appears. A root .tkb
+  lists its members (`module arch { "mm/mmu.tkb", ... }`, paths relative to
+  the root); each member declares `module arch;`; the compiler refuses a
+  mismatch in either direction (unlisted member, listed file not declaring,
+  file listed by two roots, missing file). No TSV manifest: joining a module
+  is an edit to its root. `private` in a member is module-wide; a file with
+  no module keeps file privacy. `private(M, ...)` grants a fn/let/const to
+  named modules, also from a file with no module. `private const` hides a
+  constant (#1649). Names stay flat; `use` stays the dependency closure.
+  An allowed_callers.tsv row whose caller set is exactly one scope becomes
+  `private`; function-granular rows stay as compiler policy. Every Python
+  check or row that module privacy makes redundant is deleted, not kept
+  alongside; the migration order is cpu_authority_mints, dma_mint_files
+  (function part), slot_pool_entries (block_cache), root_held_entries
+  (same-file half), then rule-1 rows in batches. A new "only these files
+  may name X" rule is written as privacy, never as a script. [active]
+  #1008 #1649 #567
 
 - 2026-12-10 D7 (a): a target's pointer width is part of the meaning of
   a program. On a 32-bit target, a usize/isize literal, cast literal or
