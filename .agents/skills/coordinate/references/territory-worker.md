@@ -152,7 +152,10 @@ glance that every defect got every question:
 | Defect | Root cause | Debugging aid that would have helped | Prevention rung taken, why not higher (done / issue #) | Model check (yes, how / no, why) | Compile-time check (yes, how / no, why) | SMT/Z3 (yes, obligation, #952 comment / no, why) | Proof assistant (yes, compiler or .tkb level, #955 URL / no, why) | Rust baseline (verdict/reason and #1043 URL) | Invariant proposer (rung or none, reason and #1456 URL) |
 |---|---|---|---|---|---|---|---|---|
 
-Write "none" when no defect was found; do not drop the table. Include the
+Write "none" when no defect was found; do not drop the table. Each row
+also becomes one committed `docs/defects.tsv` row on the branch, with a short
+public English summary (defect-followup, "Add the defect ledger row"); the
+audit reference column names this audit's file stem and row. Include the
 owning issue and a link to each required evidence comment, or label draft
 evidence explicitly for the coordinator to post. A draft is pending until
 the coordinator records the URL. Add a row for defects found after the

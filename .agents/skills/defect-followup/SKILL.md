@@ -81,6 +81,22 @@ session, the worker can supply draft text and the coordinator posts it; replace
 drafts with actual URLs before landing. A local audit row or a fix commit alone
 does not complete the external evidence record.
 
+## Add the defect ledger row
+
+Append one row per fixed defect to `docs/defects.tsv` (#1655), including test
+and harness defects and red land retries, then run
+`python3 scripts/check_defect_ledger.py --write` to regenerate
+`docs/DEFECTS.md`. Columns, tab-separated: the next `D` id, today's date,
+provenance `audit`, the Found-by value, class (compiler, kernel, linux_user,
+model, test, tooling, docs, hardware, other), root cause, why the tests
+missed it, the strongest prevention rung taken (type system, compiler lint,
+model check, build check, test, none), why not higher, `#issue` list, fix
+commit hashes (or `-` until committed), and the audit reference
+`<audit file stem>:<row>`. The repository is public: write a short English
+factual summary, never the audit's private text. `make langcheck` refuses a
+malformed row, a stale `DEFECTS.md`, and an issue-closing commit whose
+Found-by is not `design` while no row names the issue.
+
 ## Prevention placement policy
 
 Classify each responsibility, not the defect or the whole tool. First use

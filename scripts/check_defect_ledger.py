@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""The defect ledger: docs/defects.tsv is well formed and docs/DEFECTS.md is current.
+
+GitHub issue #1655. One row per defect, with its cause and the prevention
+taken, so trends over time are visible. This check refuses:
+
+- a malformed row (column count, id sequence, date, vocabulary, references);
+- a docs/DEFECTS.md that is not exactly what the table generates
+  (regenerate with `python3 scripts/check_defect_ledger.py --write`);
+- an issue-closing commit after the ledger started (LEDGER_BASE) whose
+  `Found-by:` names a defect channel (anything but `design`) while no row
+  names the closed issue.
+
+Category 3 of the defect-followup placement policy: it compares a tracked
+table with commit messages and needs no Takibi syntax.
+
+Controls: scripts/check_defect_ledger_controls.py.
+"""
+
+import collections
+import datetime
+import pathlib
+import re
+import subprocess
+import sys
+
+from pass_line import report_pass
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TABLE = "docs/defects.tsv"
+DOC = "docs/DEFECTS.md"
+# origin/main when the ledger was introduced; closing commits after it need rows.
+LEDGER_BASE = "216d6065c"
+
+COLUMNS = ["id", "date", "provenance", "found_by", "class", "root_cause",
+           "why_missed", "rung", "why_not_higher", "issues", "commits", "audit"]
+PROVENANCE = {
+    "audit": "a row of a session audit's defect table (complete from 2026-10-11)",
+    "issue+commit": "reconstructed from a closed issue's Found-by and its closing commit only",
+    "intermittent": "a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known)",
+    "wont-compile": "a defect class of docs/wont-compile, enforced by the compiler",
+}
+FOUND_BY = ["type-error", "compiler-lint", "runtime-check", "test", "qemu",
+            "hardware", "review", "design"]
+CLASSES = ["compiler", "kernel", "linux_user", "model", "test", "tooling",
+           "docs", "hardware", "other"]
+# Strongest first, as AGENTS.md's prevention order prefers.
+RUNGS = ["type system", "compiler lint", "model check", "build check", "test",
+         "none"]
+ISSUES = re.compile(r"^(-|#\d+(,#\d+)*)$")
+COMMITS = re.compile(r"^(-|[0-9a-f]{7,40}(,[0-9a-f]{7,40})*)$")
+AUDIT = re.compile(r"^(-|[0-9]{4}-[0-9]{2}-[0-9]{2}[A-Za-z0-9_.-]*:\d+)$")
+CLOSING = re.compile(
+    r"\b(?:[Cc]los(?:e|es|ed)|[Ff]ix(?:es|ed)?|[Rr]esolv(?:e|es|ed))\s+#(\d+)")
+FOUND_BY_TRAILER = re.compile(r"^Found-by:\s*([a-z-]+)", re.M)
+
+
+def parse(text):
+    """Rows as dicts, and the problems found."""
+    problems = []
+    lines = text.split("\n")
+    if not text.endswith("\n") or lines[-1] != "":
+        problems.append(f"{TABLE} does not end in exactly one newline")
+    lines = lines[:-1] if lines and lines[-1] == "" else lines
+    if not lines or lines[0].split("\t") != COLUMNS:
+        return [], [f"{TABLE}: the header is not {chr(9).join(COLUMNS)!r}"]
+    rows = []
+    last_date = ""
+    for number, line in enumerate(lines[1:], 2):
+        where = f"{TABLE}:{number}"
+        if not line.isascii():
+            problems.append(f"{where}: non-ASCII text")
+        cells = line.split("\t")
+        if len(cells) != len(COLUMNS):
+            problems.append(f"{where}: {len(cells)} columns, want {len(COLUMNS)}")
+            continue
+        row = dict(zip(COLUMNS, cells))
+        for name, value in row.items():
+            if value != value.strip() or not value:
+                problems.append(f"{where}: empty or padded {name}")
+        want = f"D{len(rows) + 1:04d}"
+        if row["id"] != want:
+            problems.append(f"{where}: id {row['id']!r}, want {want!r}")
+        try:
+            datetime.date.fromisoformat(row["date"])
+        except ValueError:
+            problems.append(f"{where}: date {row['date']!r} is not a real date")
+        else:
+            if row["date"] < last_date:
+                problems.append(f"{where}: date {row['date']} is before the "
+                                f"previous row's {last_date}; rows are in date order")
+            last_date = row["date"]
+        for name, allowed in (("provenance", PROVENANCE), ("found_by", FOUND_BY),
+                              ("class", CLASSES), ("rung", RUNGS)):
+            if row[name] not in allowed:
+                problems.append(f"{where}: {name} {row[name]!r} is not one of "
+                                f"{', '.join(allowed)}")
+        for name, shape in (("issues", ISSUES), ("commits", COMMITS),
+                            ("audit", AUDIT)):
+            if not shape.match(row[name]):
+                problems.append(f"{where}: {name} {row[name]!r} is not in the "
+                                f"checked shape")
+        if row["provenance"] == "audit" and row["audit"] == "-":
+            problems.append(f"{where}: an audit row names no audit")
+        if row["provenance"] != "audit" and row["audit"] != "-":
+            problems.append(f"{where}: a {row['provenance']} row names an audit")
+        if row["found_by"] == "design" and row["provenance"] != "wont-compile":
+            problems.append(f"{where}: found_by design is not a defect")
+        rows.append(row)
+    return rows, problems
+
+
+def table(header, body):
+    out = ["| " + " | ".join(header) + " |",
+           "| " + " | ".join("---" for _ in header) + " |"]
+    out += ["| " + " | ".join(str(c) for c in line) + " |" for line in body]
+    return out
+
+
+def crosstab(rows, key, values, by="month"):
+    months = sorted({r["date"][:7] for r in rows})
+    count = collections.Counter((r["date"][:7], r[key]) for r in rows)
+    body = [[m] + [count[(m, v)] for v in values] +
+            [sum(count[(m, v)] for v in values)] for m in months]
+    return table([by] + values + ["total"], body)
+
+
+def render(rows):
+    """docs/DEFECTS.md, a pure function of the rows."""
+    by_prov = collections.Counter(r["provenance"] for r in rows)
+    spans = {}
+    for r in rows:
+        lo, hi = spans.get(r["provenance"], (r["date"], r["date"]))
+        spans[r["provenance"]] = (min(lo, r["date"]), max(hi, r["date"]))
+    out = [
+        "# Defect ledger",
+        "",
+        "Generated from `docs/defects.tsv` by `python3 scripts/check_defect_ledger.py",
+        "--write`; do not edit by hand. `make langcheck` refuses a stale copy.",
+        "",
+        "One row per defect: when it was found, by which channel (the Found-by",
+        "vocabulary of the github-workflow skill), its class, its root cause, why",
+        "the tests missed it, and the strongest prevention rung taken. The",
+        "defect-followup skill adds a row for every fixed defect; an issue-closing",
+        "commit whose Found-by is not `design` must have a row naming its issue.",
+        "",
+        "## Coverage",
+        "",
+        "Each row records where it came from. The periods are not equally complete:",
+        "",
+    ]
+    body = []
+    for name, meaning in PROVENANCE.items():
+        lo, hi = spans.get(name, ("-", "-"))
+        body.append([f"`{name}`", by_prov[name], f"{lo} .. {hi}", meaning])
+    out += table(["provenance", "rows", "dates", "meaning"], body)
+    out += [
+        "",
+        "- Issues closed before 2026-08-27 carry no Found-by field, so the",
+        "  ledger has nothing for them beyond the wont-compile classes.",
+        "- Before 2026-10-11 there are no session audits: those months are",
+        "  reconstructed from issues and closing commits only, so defects fixed",
+        "  without an issue are missing and the cause columns are not recorded.",
+        "- From 2026-10-11 to 2026-12-10 rows come from the audits' defect tables",
+        "  (complete as far as each audit recorded its defects). Issues closed in",
+        "  that period without an audit are reconstructed rows.",
+        "- Backfilled rows hold classified labels, not the audits' text: class,",
+        "  cause and rung were assigned by keyword and are approximate. Rows added",
+        "  from 2026-12-11 on are written by hand and are exact.",
+        "",
+        "## Totals",
+        "",
+    ]
+    for key, values, title in (("class", CLASSES, "Class"),
+                               ("found_by", FOUND_BY, "Found by"),
+                               ("rung", RUNGS, "Prevention rung")):
+        count = collections.Counter(r[key] for r in rows)
+        out += [f"### {title}", ""]
+        out += table([key, "rows"], [[v, count[v]] for v in values])
+        out.append("")
+    out += ["## Trends by month", ""]
+    for key, values, title in (("class", CLASSES, "Class"),
+                               ("found_by", FOUND_BY, "Found by"),
+                               ("rung", RUNGS, "Prevention rung")):
+        out += [f"### {title}", ""]
+        out += crosstab(rows, key, values)
+        out.append("")
+    out += ["## Root cause (rows written from 2026-12-11)", ""]
+    recent = [r for r in rows if r["date"] >= "2026-12-11"]
+    if recent:
+        out += table(["id", "date", "class", "root cause", "rung", "issues"],
+                     [[r["id"], r["date"], r["class"], r["root_cause"],
+                       r["rung"], r["issues"]] for r in recent])
+    else:
+        out.append("None yet.")
+    out.append("")
+    return "\n".join(out)
+
+
+def closing_problems(messages, rows):
+    """Defect-closing commits (Found-by other than design) with no row."""
+    named = {int(n) for r in rows for n in re.findall(r"#(\d+)", r["issues"])}
+    problems = []
+    for commit, message in messages:
+        found = FOUND_BY_TRAILER.search(message)
+        if not found or found.group(1) == "design":
+            continue
+        for issue in sorted({int(n) for n in CLOSING.findall(message)}):
+            if issue not in named:
+                problems.append(
+                    f"commit {commit[:9]} closes #{issue} with Found-by: "
+                    f"{found.group(1)}, and no {TABLE} row names #{issue}")
+    return problems
+
+
+def git_messages(root):
+    finished = subprocess.run(
+        ["git", "log", "--format=%H%x00%B%x01", f"{LEDGER_BASE}..HEAD"],
+        cwd=root, capture_output=True, text=True)
+    if finished.returncode != 0:
+        return None, finished.stderr.strip()
+    out = []
+    for chunk in finished.stdout.split("\x01"):
+        chunk = chunk.strip("\n")
+        if chunk:
+            commit, _, message = chunk.partition("\x00")
+            out.append((commit, message))
+    return out, ""
+
+
+def check(root, write=False, messages=None):
+    root = pathlib.Path(root)
+    rows, problems = parse((root / TABLE).read_text(encoding="ascii",
+                                                    errors="replace"))
+    if problems:
+        return rows, problems
+    text = render(rows)
+    doc = root / DOC
+    if write:
+        doc.write_text(text, encoding="ascii")
+    elif not doc.exists() or doc.read_text(encoding="ascii", errors="replace") != text:
+        problems.append(f"{DOC} is stale: run python3 scripts/check_defect_ledger.py --write")
+    if messages is None:
+        messages, error = git_messages(root)
+        if messages is None:
+            problems.append(f"cannot read commits after {LEDGER_BASE}: {error}")
+            messages = []
+    problems += closing_problems(messages, rows)
+    return rows, problems
+
+
+def main(argv):
+    rows, problems = check(ROOT, write="--write" in argv)
+    for problem in problems:
+        print(f"ERROR\tdefect-ledger: {problem}")
+    if problems:
+        print("FAIL defect ledger")
+        return 1
+    report_pass("defect ledger",
+                f"{len(rows)} rows are well formed, {DOC} is current, and every "
+                f"defect-closing commit after {LEDGER_BASE} has a row",
+                rows=len(rows))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
