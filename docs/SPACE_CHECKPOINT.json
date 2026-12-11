@@ -1,12 +1,12 @@
 {
   "date": "2026-12-11",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "8724cf10300f8219a76b0990959f20052aab634cf4b504d0b46d4287d25bbf6e",
-  "workload": "Issue #1657 on top of origin/main, whose #1560/#1646 measured review this reuses: the only production-scope change is host-only Makefile (usb-root-qemu-check, a build prerequisite on linux-reference-qemu/-rpi5) and Linux reference scripts; no compiler, kernel or linker source or kernel build rule changes, so both linked kernels are the reviewed build.",
+  "decision": "measured",
+  "source_sha256": "9087576924f7ed3861a9d30ba0237f25e9d0acf2a10be90ff00ce3474689a855",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto c51886af: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/reuse). #1639/#1627/#1638 (slices 1-3) rebased onto 3b7f6574: dead extern kernel_boot_is_warm removed; fd refcount probe, fd table and TCP boot probes, the syscall subset probe and the no-task TaskMutex spin count moved to kernel-test files (the last through a root-supplied hook); compiler facts unused.tsv ratchet. Standard linked QEMU and RPi5 test kernels (kernel.elf), scripts/space_delta.py origin/main at 3b7f6574.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse: no kernel byte can move (host-only Makefile targets, scripts and docs). Figures as recorded by the #1560 + #1646 review. Not remeasured.",
+  "assessment": "Text +480 B QEMU, +432 B RPi5 in the test kernels (handle accessors and cross-file calls of the moved probes); data, BSS, read-only symbols and usable_ram_start unchanged. The production images link none of the moved probes. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
