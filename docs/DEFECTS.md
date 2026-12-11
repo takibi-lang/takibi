@@ -16,7 +16,7 @@ Each row records where it came from. The periods are not equally complete:
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
 | `audit` | 2146 | 2026-10-12 .. 2026-12-11 | a row of a session audit's defect table (complete from 2026-10-11) |
-| `issue+commit` | 444 | 2026-08-27 .. 2026-12-10 | reconstructed from a closed issue's Found-by and its closing commit only |
+| `issue+commit` | 445 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
 
@@ -62,7 +62,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | class | all rows (indicative) | reviewed only |
 | --- | --- | --- |
 | compiler | 233 | 18 |
-| kernel | 684 | 25 |
+| kernel | 685 | 26 |
 | linux_user | 16 | 1 |
 | model | 114 | 1 |
 | test | 421 | 13 |
@@ -81,7 +81,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | test | 599 | 29 |
 | qemu | 25 | 0 |
 | hardware | 31 | 2 |
-| review | 1922 | 33 |
+| review | 1923 | 34 |
 | design | 11 | 11 |
 
 ### Prevention rung
@@ -93,7 +93,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | model check | 81 | 1 |
 | build check | 789 | 25 |
 | test | 228 | 10 |
-| none | 1284 | 27 |
+| none | 1285 | 28 |
 
 ## Trends by month (all rows, indicative only)
 
@@ -106,7 +106,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 3 | 29 | 1 | 0 | 12 | 10 | 0 | 3 | 50 | 108 |
 | 2026-10 | 111 | 209 | 12 | 71 | 227 | 128 | 75 | 40 | 458 | 1331 |
 | 2026-11 | 43 | 368 | 2 | 30 | 90 | 41 | 22 | 6 | 162 | 764 |
-| 2026-12 | 71 | 74 | 1 | 13 | 90 | 31 | 19 | 11 | 77 | 387 |
+| 2026-12 | 71 | 75 | 1 | 13 | 90 | 31 | 19 | 11 | 77 | 388 |
 
 ### Found by
 
@@ -117,7 +117,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 0 | 2 | 0 | 21 | 11 | 9 | 64 | 1 | 108 |
 | 2026-10 | 2 | 10 | 8 | 347 | 11 | 20 | 928 | 5 | 1331 |
 | 2026-11 | 0 | 1 | 0 | 160 | 1 | 0 | 602 | 0 | 764 |
-| 2026-12 | 0 | 2 | 0 | 71 | 0 | 1 | 312 | 1 | 387 |
+| 2026-12 | 0 | 2 | 0 | 71 | 0 | 1 | 313 | 1 | 388 |
 
 ### Prevention rung
 
@@ -128,7 +128,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
 | 2026-10 | 113 | 56 | 46 | 386 | 128 | 602 | 1331 |
 | 2026-11 | 37 | 2 | 21 | 235 | 49 | 420 | 764 |
-| 2026-12 | 18 | 0 | 7 | 135 | 28 | 199 | 387 |
+| 2026-12 | 18 | 0 | 7 | 135 | 28 | 200 | 388 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -138,3 +138,4 @@ column of each total counts just the rows checked by hand (`sample` and
 | D2612 | 2026-12-11 | test | control fixture with non-ASCII text was written with the ascii codec and raised | test | #1655 |
 | D2613 | 2026-12-11 | test | a control patched a fixture with str.replace(..., 1) instead of replace_once | build check | #1655 |
 | D2614 | 2026-12-11 | tooling | issue titles quoting removed compiler flags tripped the removed-flag check | build check | #1655 |
+| D2615 | 2026-12-11 | kernel | exec chain frames (prepare_with, commit, pair_probe) made the deepest kernel stack path too deep | none | #1650 |
