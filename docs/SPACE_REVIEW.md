@@ -1663,3 +1663,11 @@ read-only symbols and usable_ram_start are unchanged. The third slice moved
 the syscall subset probe and the no-task TaskMutex spin count out of
 production files.
 kernelcheck-qemu passed on the rebased head; the production boot was measured before this rebase (981.9 ms).
+## #1563 ELF32 validator (reuse)
+
+`kernel/fs/elf32.tkb` is new and imported by no kernel image root; only
+`linux_user/elf32_validate` and the riscv32 standalone compile check use it.
+The Makefile gains that linux_user test and its prerequisite line, and
+`scripts/buildcheck_riscv32_compile.py` an external-entry list. No linked
+kernel source, layout, kernel recipe or code generation changes, so neither
+production kernel's bytes can move and the #1560 + #1646 measurement stands.
