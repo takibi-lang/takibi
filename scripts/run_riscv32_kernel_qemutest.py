@@ -34,7 +34,8 @@ ROM_LD = os.path.join(HARNESS, "rom", "rom.ld")
 MAIN = os.path.join(HARNESS, "boot.tkb")
 TRIPLE = "riscv32-unknown-none-elf"
 EXPECTED = b"takibi riscv32 kernel: S-mode entry\n"
-WRONG = b"takibi riscv32 kernel: S-mode entrY\n"
+# One byte changed, built at run time rather than spelled out.
+WRONG = EXPECTED.replace(b"entry", b"entrY")
 TIMEOUT = 10.0
 HANG_TIMEOUT = 3.0
 HANG_START = """    .section .text.boot, "ax"
