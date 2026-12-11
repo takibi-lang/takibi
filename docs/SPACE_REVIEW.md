@@ -1671,3 +1671,11 @@ The Makefile gains that linux_user test and its prerequisite line, and
 `scripts/buildcheck_riscv32_compile.py` an external-entry list. No linked
 kernel source, layout, kernel recipe or code generation changes, so neither
 production kernel's bytes can move and the #1560 + #1646 measurement stands.
+
+## #1655 defects-md Makefile target (reuse)
+
+The root Makefile gains only the non-aggregate `defects-md` target, which
+writes a defect listing with `scripts/check_defect_ledger.py --list`. No
+kernel source, compiler source, build flag or kernel recipe changes, so
+neither production kernel's bytes nor layout can move; the measurement
+recorded on main at the rebase base stands.

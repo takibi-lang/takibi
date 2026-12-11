@@ -2,11 +2,11 @@
   "date": "2026-12-11",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "1b51a3a1d791bb9783f0be72fd0a3d779bef7d01500af982bd77bbd1cb8d3605",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 01b8c957: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/measured). Issue #1563 slice 1: kernel/fs/elf32.tkb, linked into no kernel image; only linux_user/elf32_validate and the riscv32 standalone compile check use it.",
+  "source_sha256": "2f326ee1cf10196b032576814fc54aa9f689700b1b92b463fbebbacb83de4d59",
+  "workload": "Issue #1655: the root Makefile gains only the non-aggregate defects-md target, which runs scripts/check_defect_ledger.py --list. No kernel source, compiler source, build flag or kernel recipe changes.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No linked kernel source, layout or code generation changes; the #1560 + #1646 measurement on db02a7c79 stands. docs/SPACE_REVIEW.md '#1563 ELF32 validator (reuse)' section.",
+  "assessment": "No linked kernel source, layout or code generation changes; the measurement recorded on main at the rebase base (fbed058fb) stands. docs/SPACE_REVIEW.md '#1655 defects-md Makefile target (reuse)' section.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
