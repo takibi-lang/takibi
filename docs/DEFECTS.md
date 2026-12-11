@@ -55,7 +55,7 @@ against their source (the audit row or the issue) and corrected in place
 
 A rung is not judged when the public facts do not show it (10 rows).
 **The auto class and rung are unreliable**: 50% and 65% agreement on a sample of 50.
-The other 2160 auto rows are uncorrected, so every total and
+The other 1719 auto rows are uncorrected, so every total and
 trend table below that includes them is indicative only, and the cause
 column of an auto row is a coarse keyword category. The `reviewed only`
 column of each total counts just the rows checked by hand (`sample` and
@@ -67,39 +67,39 @@ column of each total counts just the rows checked by hand (`sample` and
 
 | class | all rows (indicative) | reviewed only |
 | --- | --- | --- |
-| compiler | 217 | 70 |
-| kernel | 681 | 93 |
-| linux_user | 21 | 7 |
-| model | 112 | 12 |
-| test | 421 | 101 |
-| tooling | 312 | 147 |
-| docs | 118 | 20 |
-| hardware | 52 | 3 |
-| other | 692 | 13 |
+| compiler | 243 | 118 |
+| kernel | 500 | 189 |
+| linux_user | 31 | 17 |
+| model | 108 | 25 |
+| test | 454 | 180 |
+| tooling | 400 | 251 |
+| docs | 122 | 32 |
+| hardware | 49 | 3 |
+| other | 719 | 92 |
 
 ### Found by
 
 | found_by | all rows (indicative) | reviewed only |
 | --- | --- | --- |
-| type-error | 7 | 4 |
-| compiler-lint | 17 | 5 |
-| runtime-check | 8 | 0 |
-| test | 626 | 122 |
-| qemu | 28 | 3 |
+| type-error | 39 | 36 |
+| compiler-lint | 20 | 8 |
+| runtime-check | 12 | 4 |
+| test | 721 | 271 |
+| qemu | 29 | 4 |
 | hardware | 37 | 9 |
-| review | 1892 | 312 |
+| review | 1757 | 564 |
 | design | 11 | 11 |
 
 ### Prevention rung
 
 | rung | all rows (indicative) | reviewed only |
 | --- | --- | --- |
-| type system | 192 | 50 |
-| compiler lint | 58 | 0 |
-| model check | 80 | 7 |
-| build check | 823 | 190 |
-| test | 253 | 62 |
-| none | 1220 | 157 |
+| type system | 235 | 110 |
+| compiler lint | 59 | 2 |
+| model check | 82 | 18 |
+| build check | 813 | 311 |
+| test | 281 | 109 |
+| none | 1156 | 357 |
 
 ## Trends by month (all rows, indicative only)
 
@@ -111,7 +111,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-08 | 3 | 4 | 0 | 0 | 2 | 1 | 1 | 1 | 10 | 22 |
 | 2026-09 | 3 | 29 | 1 | 0 | 12 | 10 | 0 | 3 | 50 | 108 |
 | 2026-10 | 111 | 209 | 12 | 71 | 227 | 128 | 75 | 40 | 458 | 1331 |
-| 2026-11 | 43 | 368 | 2 | 30 | 90 | 41 | 22 | 6 | 162 | 764 |
+| 2026-11 | 69 | 187 | 12 | 26 | 123 | 129 | 26 | 3 | 189 | 764 |
 | 2026-12 | 55 | 71 | 6 | 11 | 90 | 132 | 20 | 2 | 12 | 399 |
 
 ### Found by
@@ -122,7 +122,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-08 | 1 | 0 | 0 | 0 | 2 | 1 | 16 | 2 | 22 |
 | 2026-09 | 0 | 2 | 0 | 21 | 11 | 9 | 64 | 1 | 108 |
 | 2026-10 | 2 | 10 | 8 | 347 | 11 | 20 | 928 | 5 | 1331 |
-| 2026-11 | 0 | 1 | 0 | 160 | 1 | 0 | 602 | 0 | 764 |
+| 2026-11 | 32 | 4 | 4 | 255 | 2 | 0 | 467 | 0 | 764 |
 | 2026-12 | 4 | 4 | 0 | 98 | 3 | 7 | 282 | 1 | 399 |
 
 ### Prevention rung
@@ -133,7 +133,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-08 | 2 | 0 | 0 | 0 | 0 | 20 | 22 |
 | 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
 | 2026-10 | 113 | 56 | 46 | 386 | 128 | 602 | 1331 |
-| 2026-11 | 37 | 2 | 21 | 235 | 49 | 420 | 764 |
+| 2026-11 | 80 | 3 | 23 | 225 | 77 | 356 | 764 |
 | 2026-12 | 36 | 0 | 6 | 169 | 53 | 135 | 399 |
 
 ## Root cause (rows written from 2026-12-11)
