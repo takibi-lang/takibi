@@ -219,6 +219,11 @@ let record_held_guard_site site =
    rebuilds the call and asks summarize_effect_body what it contributes. *)
 let span_call_table : (Ast.loc * string * int * string * string * string * bool * string) list ref = ref []
 
+(* GitHub issue #1008 s2: a public CpuHere mint in the authority file,
+   raised after the bodies so a more specific refusal (an authority escaping
+   its preempt_off block) is reported first. *)
+let public_mint_rejections : (Ast.loc * string) list ref = ref []
+
 let merge_overflow_audit_facts left right =
   match left, right with
   | Some a, Some b
@@ -10320,10 +10325,10 @@ let validate_per_cpu (prog : Ast.toplevel list) =
                         && (match f.borrow_contract with
                             | Some { borrow_inputs = _ :: _; _ } -> false
                             | _ -> true) ->
-             fail f.def_loc (Printf.sprintf
+             public_mint_rejections := (f.def_loc, Printf.sprintf
                "function '%s' returns the CPU authority and must be \
                 `private` or `private(M)`: a public mint bypasses the \
-                reviewed callers" f.name)
+                reviewed callers" f.name) :: !public_mint_rejections
          | _ -> ());
         let types = List.filter_map snd f.params @ Option.to_list f.ret_type in
         List.iter (fun ty ->
@@ -10383,6 +10388,7 @@ let reset_compilation_state () =
   raw_reference_mint_table := UnsafeSites.empty;
   held_guard_table := HeldGuardSites.empty;
   span_call_table := [];
+  public_mint_rejections := [];
   active_audit_function := "<global>";
   Hashtbl.reset divisor_proven_nonzero_at;
   pending_value_proofs := [];
@@ -17780,6 +17786,9 @@ let infer_program (prog : Ast.toplevel list) : program_types =
           (if definite then "held" else "possibly held") path)
           :: !span_rejections
     | _ -> ()) (List.rev !span_call_table);
+  (match List.rev !public_mint_rejections with
+   | (loc, message) :: _ -> raise (TypeError (loc, message))
+   | [] -> ());
   (match List.rev !span_rejections with
    | [] -> ()
    | (first_loc, _, _, first) :: rest ->

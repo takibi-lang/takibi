@@ -4580,7 +4580,7 @@ let async_tx_fixture =
 (* Issue #370: a durable cell preserves one concrete global pool brand. *)
 let per_cpu_base = "
   struct cpu_authority CpuIndex704 { private id: {0..<4 as usize}; }
-  fn cpu_here704(raw: {0..<4 as usize}) -> CpuIndex704 {
+  private fn cpu_here704(raw: {0..<4 as usize}) -> CpuIndex704 {
     let mut c: CpuIndex704 = { raw };
     return c;
   }
@@ -35089,7 +35089,7 @@ let cpu_authority_initialization_tests =
     struct per_cpu Store738 { value: usize; }
     private let mut stores738: [Store738; 2];
     fn read738(cpu: Cpu738) -> usize { return stores738[cpu].value; }
-    fn mint738(id: {0..<2 as usize}) -> Cpu738 {
+    private fn mint738(id: {0..<2 as usize}) -> Cpu738 {
       let mut cpu: Cpu738 = { id }; return cpu;
     }" in
   let bad title body = Alcotest.test_case title `Quick
