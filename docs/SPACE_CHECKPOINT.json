@@ -2,7 +2,7 @@
   "date": "2026-12-11",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "69b568cdff4a9b17dca4eedec58ef4ada657f1c4738cdff5e9535cd868b8dcd7",
+  "source_sha256": "8724cf10300f8219a76b0990959f20052aab634cf4b504d0b46d4287d25bbf6e",
   "workload": "Issue #1657 on top of origin/main, whose #1560/#1646 measured review this reuses: the only production-scope change is host-only Makefile (usb-root-qemu-check, a build prerequisite on linux-reference-qemu/-rpi5) and Linux reference scripts; no compiler, kernel or linker source or kernel build rule changes, so both linked kernels are the reviewed build.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
