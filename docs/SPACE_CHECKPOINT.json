@@ -1,12 +1,12 @@
 {
   "date": "2026-12-11",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "d2441c31ec0cbd022ca7a11ac92829eb7ba8d2f0ad15185b3af14d12f83692d7",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 5fc30eae: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/measured). #1008 s3 dma_mint_files retirement: standard linked QEMU and RPi5 kernels against issue-1008-s2 9ed01531f (scripts/space_delta.py). A policy flag and a module root only.",
+  "decision": "reuse",
+  "source_sha256": "7f083f0d2b2794a1533b431085cccee6e2b71e8b54ec057ab1b257f4257dee70",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 97443725: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/measured). Issue #1556: the root Makefile gains only the non-aggregate riscv-tier target; host scripts (riscv_tier.py, perf_records.py) and docs change. No kernel source, compiler source, build flag or kernel recipe changes.",
   "evidence": [
-    "docs/MODULE_PRIVACY_1008_SPACE.md"
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both kernels byte-identical in size against 9ed01531f (QEMU text 930684, RPi5 text 4325960; data, BSS, usable_ram_start and every symbol unchanged). Adopted.",
+  "assessment": "No linked kernel source, layout or code generation changes; the measurement recorded on main at the rebase base (5d50b0027) stands. docs/SPACE_REVIEW.md '#1556 RISC-V tier runner (reuse)' section.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
