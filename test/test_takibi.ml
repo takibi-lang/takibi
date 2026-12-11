@@ -24886,7 +24886,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
             #[expect(fd_number, reason = \"  \")]
             return fd == 0;
           }" ();
-       expect_type_error "attaches to a statement or a function"
+       expect_type_error "attaches to a statement, a function or a global"
          "#[expect(fd_number, reason = \"x\")]
           const K: u64 = 1;
           fn main() -> i32 { return 0; }" ())
@@ -24961,6 +24961,49 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          (fn_ "let mut i: usize = 0;\n #[expect(unbounded_poll, reason = \"stale\")]\n while (i < 3) { i = i + 1; }") ();
        expect_type_error "#[expect(silent_poll_end)] covers no site"
          (fn_ (Printf.sprintf "let mut polls: usize = 0;\n #[expect(silent_poll_end, reason = \"stale\")]\n while (polls < LIMIT && %s == 0) { polls = polls + 1; }\n if (polls >= LIMIT) { x_fail(bs\"x: lost\\n\"); }" poll)) ())
+  ;
+  Alcotest.test_case
+    "issue #1669: unreleased_pool rejects a pool with no release path and a stale expect"
+    `Quick
+    (fun () ->
+       (* The rule reads the parsed program only, so the region built-ins
+          need not be expanded: RegionPool(T) parses to RegionPool__T. *)
+       let errors src =
+         Expect_lint.check_program (parse src) |> List.map snd in
+       let check name expected src =
+         let got = errors src in
+         Alcotest.(check int) (name ^ ": error count") (List.length expected) (List.length got);
+         List.iter2 (fun fragment msg ->
+           if not (contains_substring msg fragment) then
+             Alcotest.failf "%s: %S does not contain %S" name msg fragment) expected got in
+       check "no release path" ["pool 'kept' (RegionPool(Node)) has no region_free"]
+         "struct Node { v: u64; }
+          private let mut kept: RegionPool(Node);";
+       check "released by name" []
+         "struct Node { v: u64; }
+          private let mut freed: RegionPool(Node);
+          fn give_back(s: u64) { region_free(&freed, s); }";
+       check "released through the element type" []
+         "struct Node { v: u64; }
+          private let mut freed: RegionPool(Node);
+          fn give_back(g: RegionPoolGuard(Node), s: u64) { region_retire(g, s); }";
+       check "a type named without a release call does not count"
+         ["pool 'kept'"]
+         "struct Node { v: u64; }
+          private let mut kept: RegionPool(Node);
+          fn look(g: RegionPoolGuard(Node)) {}";
+       check "expected" []
+         "struct Node { v: u64; }
+          #[expect(unreleased_pool, reason = \"boot records live for the whole run\")]
+          private let mut kept: RegionPool(Node);";
+       check "stale expect" ["covers no pool without a release path"]
+         "struct Node { v: u64; }
+          #[expect(unreleased_pool, reason = \"stale\")]
+          private let mut freed: RegionPool(Node);
+          fn give_back(s: u64) { region_free(&freed, s); }";
+       check "stale file-level expect" ["covers no pool"]
+         "#![expect(unreleased_pool, reason = \"stale\")]
+          fn main() -> i32 { return 0; }")
   ;
   Alcotest.test_case
     "issue #613: compare-swap lowers to one cmpxchg with acquire failure"

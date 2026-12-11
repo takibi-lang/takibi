@@ -6382,8 +6382,8 @@ fn g(fd: u64) -> u64 {
 ```
 
 - `#[expect(...)]` precedes a statement (its span is the whole statement,
-  nested blocks included) or a function definition (the whole definition).
-  Before any other top-level item it is an error.
+  nested blocks included), a function definition (the whole definition)
+  or a global `let`. Before any other top-level item it is an error.
 - `#![expect(...)]` stands before a file's first item and spans the file.
 - The attribute name is `expect`, the second argument is spelled
   `reason = "..."`, and the reason must not be blank. The lint name must be
@@ -6391,7 +6391,10 @@ fn g(fd: u64) -> u64 {
 - An `expect` whose span contains no site its lint rejects is an error, so
   a reason cannot outlive the code it explained.
 - The check runs on each file as parsed, before monomorphization; a
-  generic function's body is checked once, as written.
+  generic function's body is checked once, as written. `unreleased_pool`
+  needs the whole program and runs only under `--require-pool-release`,
+  which the kernel build passes; without the flag its expects are not
+  checked.
 
 Lint registry:
 
@@ -6400,6 +6403,7 @@ Lint registry:
 | `fd_number` | `==` or `!=` between a descriptor name -- `fd`, or a variable or field whose name ends in `_fd` -- and the literal 0, 1 or 2, in either order. The terminal is recognized by the object a descriptor names, so a dup of it behaves as it does (GitHub issues #902, #1222). |
 | `unbounded_poll` | a `while` whose condition or body names `WORKLOAD_PROGRESS_SYSCALL` (an EL0 fixture asking the kernel for a verdict or a turn) and does not count: its body has no `n = n + 1` (or `n += 1`) with `n < BOUND` or `n >= BOUND` in its condition or body, `BOUND` an UPPER_CASE name. A lost report would stall the boot with no line naming the fixture (GitHub issue #844). |
 | `silent_poll_end` | such a counted loop whose exhaustion names no failure: neither an `if (n >= BOUND)` in the body nor an `if` right after the loop calls something with a `bs"..."` argument in its then-block (GitHub issue #904). |
+| `unreleased_pool` | a global `let mut p: RegionPool(T);` that no function calling `region_free` or `region_retire` names, neither as `&p` nor through `T` in `RegionPoolGuard`, `RegionSlot`, `RegionPin`, `RegionPinned`, `RegionTake`, `RegionRetire` or `RegionReleaseSlot(T)`: every record it hands out is kept for the life of the kernel (GitHub issue #414). |
 
 ## Source Locations: `src_loc()` and `SrcLoc` (GitHub issue #1024)
 

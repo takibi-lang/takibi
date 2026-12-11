@@ -371,12 +371,13 @@ items:
 entry:
   | HASH_LBRACKET a = expect_body RBRACKET it = item
     { (match it with
-       | Ast.FuncDef _ -> Expect_lint.record a $startpos(it) $endpos(it)
+       | Ast.FuncDef _ | Ast.LetDef _ -> Expect_lint.record a $startpos(it) $endpos(it)
        | _ -> raise (Types.TypeError ($startpos(it),
-           "#[expect(...)] attaches to a statement or a function; use #![...] before the first item for a whole file")));
+           "#[expect(...)] attaches to a statement, a function or a global `let`; use #![...] before the first item for a whole file")));
       (match it with Ast.UseDef _ -> () | _ -> Module_scope.note_item $startpos(it));
       Module_scope.attach_grant (match it with
         | Ast.FuncDef f -> Some f.Ast.name
+        | Ast.LetDef (n, _, _, _, _, _, _) -> Some n
         | _ -> None);
       [it] }
   | it = item

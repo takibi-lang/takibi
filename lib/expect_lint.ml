@@ -26,16 +26,27 @@
    - silent_poll_end: such a counted loop whose exhaustion names no
      failure: neither an `if (n >= BOUND)` in the body nor an `if` right
      after the loop has, in its then-block, a call with a bs"..." literal
-     argument (GitHub issue #904). *)
+     argument (GitHub issue #904).
+   - unreleased_pool (whole program, under --require-pool-release, which
+     the kernel build passes): a global `let mut p: RegionPool(T);` that no
+     function calling region_free or region_retire names, neither as `&p`
+     nor through T in RegionPoolGuard/RegionSlot/RegionPin/RegionPinned/
+     RegionTake/RegionRetire/RegionReleaseSlot(T). Every record such a pool
+     hands out is kept for the life of the kernel (GitHub issue #414). *)
 
 open Ast
 
-let registry = [ "fd_number"; "unbounded_poll"; "silent_poll_end" ]
+let registry = [ "fd_number"; "unbounded_poll"; "silent_poll_end"; "unreleased_pool" ]
+
+(* Lints that need the whole program rather than one file; finish_file
+   keeps their spans for check_program. *)
+let program_lints = [ "unreleased_pool" ]
 
 type attribute = { lint : string; reason : string; at : loc }
 
 type span = {
   attr : attribute;
+  file : string;
   first : int;  (* pos_cnum, inclusive *)
   last : int;   (* pos_cnum, inclusive; max_int for a whole file *)
 }
@@ -43,7 +54,10 @@ type span = {
 (* The spans recorded while the current file is parsed. *)
 let pending : span list ref = ref []
 
-let reset () = pending := []
+(* Spans of program_lints from every file parsed so far. *)
+let program_spans : span list ref = ref []
+
+let reset () = pending := []; program_spans := []
 
 let attribute at keyword lint key reason =
   let fail message = raise (Types.TypeError (at, message)) in
@@ -59,10 +73,11 @@ let attribute at keyword lint key reason =
   { lint; reason; at }
 
 let record attr (first : loc) (last : loc) =
-  pending := { attr; first = first.Lexing.pos_cnum; last = last.Lexing.pos_cnum } :: !pending
+  pending := { attr; file = Ast.source_file_of_loc first;
+               first = first.Lexing.pos_cnum; last = last.Lexing.pos_cnum } :: !pending
 
 let record_file attr (_ : loc) =
-  pending := { attr; first = 0; last = max_int } :: !pending
+  pending := { attr; file = Ast.source_file_of_loc attr.at; first = 0; last = max_int } :: !pending
 
 (* --- fd_number --- *)
 
@@ -194,6 +209,7 @@ let covers span (loc : loc) =
 let finish_file (items : toplevel list) =
   let spans = !pending in
   pending := [];
+  program_spans := List.filter (fun s -> List.mem s.attr.lint program_lints) spans @ !program_spans;
   List.iter (fun lint ->
     let mine = List.filter (fun s -> s.attr.lint = lint) spans in
     let found = sites lint items in
@@ -204,4 +220,105 @@ let finish_file (items : toplevel list) =
       if not (List.exists (covers s) found) then
         raise (Types.TypeError (s.attr.at, Printf.sprintf
           "#[expect(%s)] covers no site the lint would reject; delete it (reason was: %s)"
-          lint s.attr.reason))) (List.rev mine)) registry
+          lint s.attr.reason))) (List.rev mine))
+    (List.filter (fun l -> not (List.mem l program_lints)) registry)
+
+(* --- unreleased_pool --- *)
+
+let release_types =
+  [ "RegionPoolGuard__"; "RegionSlot__"; "RegionPin__"; "RegionPinned__";
+    "RegionTake__"; "RegionRetire__"; "RegionReleaseSlot__" ]
+
+let ident_char = function 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' -> true | _ -> false
+
+(* Every T in text after one of [prefixes]: the element types a function's
+   signature and body name through RegionPool types. *)
+let element_types prefixes text =
+  let n = String.length text in
+  let found = ref [] in
+  List.iter (fun prefix ->
+    let k = String.length prefix in
+    for i = 0 to n - k do
+      if String.sub text i k = prefix && (i = 0 || not (ident_char text.[i - 1])) then begin
+        let j = ref (i + k) in
+        while !j < n && ident_char text.[!j] do incr j done;
+        if !j > i + k then found := String.sub text (i + k) (!j - i - k) :: !found
+      end
+    done) prefixes;
+  !found
+
+(* The element types named through the release types, in both spellings
+   the parser produces: `RegionSlot(T)[b, k]` becomes the mangled
+   TypeIndexed name RegionSlot__T, and a bare `RegionPoolGuard(T)` stays
+   TypeGenericInst ("RegionPoolGuard", [TypeNamed "T"]). Read from the
+   printed function so every type position (signature, let, cast) counts. *)
+let release_elements text =
+  let generic = List.concat_map (fun mangled ->
+    let base = String.sub mangled 0 (String.length mangled - 2) in
+    let opener = "\"" ^ base ^ "\", [" in
+    let named = "TypeNamed \"" in
+    let n = String.length text and k = String.length opener in
+    let found = ref [] in
+    for i = 0 to n - k do
+      if String.sub text i k = opener then begin
+        let window = String.sub text (i + k) (min 40 (n - i - k)) in
+        let m = String.length named in
+        let rec find j =
+          if j + m > String.length window then ()
+          else if String.sub window j m = named then begin
+            let start = j + m in
+            let e = ref start in
+            while !e < String.length window && ident_char window.[!e] do incr e done;
+            if !e > start then found := String.sub window start (!e - start) :: !found
+          end else find (j + 1) in
+        find 0
+      end
+    done;
+    !found) release_types in
+  generic @ element_types release_types text
+
+let pool_element = function
+  | TypeNamed n when String.starts_with ~prefix:"RegionPool__" n ->
+      Some (String.sub n 12 (String.length n - 12))
+  | _ -> None
+
+let releases (f : func) =
+  let calls = ref false and named = ref [] in
+  List.iter (Cas_load_rule.iter_stmt (fun (e : expr) -> match e.desc with
+    | Call (("region_free" | "region_retire"), _) -> calls := true
+    | AddrOf { desc = Var n; _ } -> named := n :: !named
+    | _ -> ())) f.body;
+  if !calls then Some (release_elements (show_func f), !named) else None
+
+(* Errors for --require-pool-release, over the parsed program. *)
+let check_program (prog : toplevel list) : (loc * string) list =
+  let user = List.filter (function
+    | FuncDef f -> Ast.source_file_of_loc f.def_loc <> Ast.builtin_region_file
+    | LetDef (_, _, _, _, _, _, loc) -> Ast.source_file_of_loc loc <> Ast.builtin_region_file
+    | _ -> false) prog in
+  let types, names = List.fold_left (fun (ts, ns) -> function
+    | FuncDef f -> (match releases f with Some (t, n) -> (t @ ts, n @ ns) | None -> (ts, ns))
+    | _ -> (ts, ns)) ([], []) user in
+  let spans = List.filter (fun s -> s.attr.lint = "unreleased_pool") !program_spans in
+  let covered loc = List.filter (fun s ->
+    s.file = Ast.source_file_of_loc loc && covers s loc) spans in
+  let sites = List.filter_map (function
+    | LetDef (name, Some ty, _, _, true, _, loc) ->
+        (match pool_element ty with
+         | Some t when not (List.mem t types || List.mem name names) -> Some (name, t, loc)
+         | _ -> None)
+    | _ -> None) user in
+  let uncovered = List.filter_map (fun (name, t, loc) ->
+    if covered loc = [] then Some (loc, Printf.sprintf
+      "pool '%s' (RegionPool(%s)) has no region_free or region_retire naming it or \
+       its element type: every record it hands out is kept for the life of the \
+       kernel (#414); give it a release path, or state why with \
+       #[expect(unreleased_pool, reason = \"...\")]" name t)
+    else None) sites in
+  let stale = List.filter_map (fun s ->
+    if List.exists (fun (_, _, loc) -> s.file = Ast.source_file_of_loc loc && covers s loc) sites
+    then None
+    else Some (s.attr.at, Printf.sprintf
+      "#[expect(unreleased_pool)] covers no pool without a release path; delete it (reason was: %s)"
+      s.attr.reason)) spans in
+  uncovered @ stale
