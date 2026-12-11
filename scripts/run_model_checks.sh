@@ -225,6 +225,12 @@ check_model Ext2ReaderAdmission Safety 6 \
     norecheck:CInitNoRecheck:NoCancelledSleeper:violated \
     noarm:CInitNoArm:NoCancelledSleeper:violated
 
+# GitHub issue #1647: a refused poll-mode ext2 reader on the CPU its drain
+# writer is pinned to. spin is the WaitInterrupt answer that starves it.
+check_model Ext2PollReader Safety 6 \
+    fixed:CInitFixed:pass:ok \
+    spin:CInitSpin:temporal:ok
+
 # GitHub issue #667: a canonical-to-raw settings change racing a UART
 # reader's Blocked publication.
 check_model TerminalSettingsWake Safety 5 \

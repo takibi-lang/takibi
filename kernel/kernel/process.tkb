@@ -12197,6 +12197,16 @@ fn kernel_process_ext2_keyed_wake(key: TaskMutexWaitKey) !{unsafe} {
 // GitHub issue #1042: a pipe read found nothing to read with a writer still
 // open, or a pipe write found no room with a reader still open. The frame was
 // rewound before this, so the woken process runs the same call again.
+// GitHub issue #1647: a poll-mode ext2 reader (openat, close, stat, exec,
+// lseek) refused admission sleeps on its rewound frame until the mutation
+// ends. kernel_process_block_would_miss rechecks the mutation, and
+// kernel_process_ext2_wake(Ext2Mutation) wakes this reason.
+fn kernel_process_block_ext2_poll_reader(current: borrow FrameRef[process, level])
+        -> BlockSwitch {
+    return kernel_process_block_current(
+        current, ProcessWaitReason::Ext2ReaderAdmission, 10);
+}
+
 fn kernel_process_block_pipe(current: borrow FrameRef[process, level])
         -> BlockSwitch {
     return kernel_process_block_current(

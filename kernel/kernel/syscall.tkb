@@ -5733,6 +5733,15 @@ private fn kernel_syscall_block_choose(
         rewound.done = true;
         return kernel_process_block_pipe(frame);
     } else if (reason ==
+                   ProcessWaitReason::Ext2ReaderAdmission) {
+        process_current_end(current_authority);
+        // GitHub issue #1647: a poll-mode ext2 reader refused admission.
+        // The rerun asks for admission again; the Blocked publication
+        // rechecks the mutation under the run lock its wake takes.
+        el0_context_retry_syscall(frame);
+        rewound.done = true;
+        return kernel_process_block_ext2_poll_reader(frame);
+    } else if (reason ==
                    ProcessWaitReason::UartTx) {
         process_current_end(current_authority);
         // GitHub issue #544: as with accept above, the woken writer runs
@@ -10284,8 +10293,23 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             let ProcessRunningHere::Running(before) = reader_current else {
                 ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
             };
+            // GitHub issue #1647: a refused poll-mode reader sleeps until the
+            // mutation ends and reruns the syscall. WaitInterrupt's wfe
+            // never left the CPU, and the kernel is not preemptible (#1626),
+            // so a drain writer this refusal made Ready on the same CPU never
+            // ran to end the mutation (kernel/models/Ext2PollReader.tla).
             if (read_mode == SyscallExt2ReadMode::Poll) {
-                return syscall_finish_current(reader_frame, SyscallAction::WaitInterrupt, before);
+                match reader_frame {
+                    MaybeFrame::NoFrame => {
+                        return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::WaitInterrupt, before);
+                    }
+                    MaybeFrame::Frame(entry) => {
+                        kernel_process_current_set_pending_block(
+                            before, ProcessWaitReason::Ext2ReaderAdmission, 0);
+                        return syscall_finish_current(
+                            MaybeFrame::Frame(entry), SyscallAction::Block, before);
+                    }
+                }
             }
             match reader_frame {
                 MaybeFrame::NoFrame => {

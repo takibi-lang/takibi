@@ -79,3 +79,7 @@ TaskMutexAdaptive nested2 ParkFails: nested2 runs without the fallback (PARK_CAN
 TaskMutexAdaptive nested2 FallbackExit: no fallback spin without a failed park
 TaskMutexAdaptive nested2 PreemptWaiter: only the fallback spin is modelled as preemptible
 TaskMutexAdaptive nested2 Next: the fallback-spin stutter disjunct needs a failed park
+
+# The fixed poll reader blocks instead of waiting for an interrupt; only the
+# pre-#1647 variant spin takes the wfe-and-rerun loop.
+Ext2PollReader fixed WaitInterrupt: only variant spin answers WaitInterrupt
