@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2154 | 2026-10-12 .. 2026-12-11 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2155 | 2026-10-12 .. 2026-12-11 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -67,7 +67,7 @@ column of each total counts just the rows checked by hand (`sample` and
 
 | class | all rows (indicative) | reviewed only |
 | --- | --- | --- |
-| compiler | 273 | 166 |
+| compiler | 274 | 167 |
 | kernel | 500 | 275 |
 | linux_user | 32 | 20 |
 | model | 104 | 34 |
@@ -81,7 +81,7 @@ column of each total counts just the rows checked by hand (`sample` and
 
 | found_by | all rows (indicative) | reviewed only |
 | --- | --- | --- |
-| type-error | 48 | 45 |
+| type-error | 49 | 46 |
 | compiler-lint | 19 | 8 |
 | runtime-check | 12 | 4 |
 | test | 735 | 386 |
@@ -95,7 +95,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | rung | all rows (indicative) | reviewed only |
 | --- | --- | --- |
 | type system | 260 | 154 |
-| compiler lint | 60 | 4 |
+| compiler lint | 61 | 5 |
 | model check | 78 | 26 |
 | build check | 795 | 393 |
 | test | 292 | 146 |
@@ -112,7 +112,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 3 | 29 | 1 | 0 | 12 | 10 | 0 | 3 | 50 | 108 |
 | 2026-10 | 111 | 209 | 12 | 71 | 227 | 128 | 75 | 40 | 458 | 1331 |
 | 2026-11 | 97 | 187 | 13 | 22 | 140 | 164 | 27 | 0 | 114 | 764 |
-| 2026-12 | 57 | 71 | 6 | 11 | 90 | 132 | 20 | 2 | 12 | 401 |
+| 2026-12 | 58 | 71 | 6 | 11 | 90 | 132 | 20 | 2 | 12 | 402 |
 
 ### Found by
 
@@ -123,7 +123,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 0 | 2 | 0 | 21 | 11 | 9 | 64 | 1 | 108 |
 | 2026-10 | 2 | 10 | 8 | 347 | 11 | 20 | 928 | 5 | 1331 |
 | 2026-11 | 40 | 3 | 4 | 269 | 2 | 0 | 446 | 0 | 764 |
-| 2026-12 | 5 | 4 | 0 | 98 | 3 | 7 | 283 | 1 | 401 |
+| 2026-12 | 6 | 4 | 0 | 98 | 3 | 7 | 283 | 1 | 402 |
 
 ### Prevention rung
 
@@ -134,7 +134,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
 | 2026-10 | 113 | 56 | 46 | 386 | 128 | 602 | 1331 |
 | 2026-11 | 105 | 2 | 19 | 207 | 88 | 343 | 764 |
-| 2026-12 | 36 | 2 | 6 | 169 | 53 | 135 | 401 |
+| 2026-12 | 36 | 3 | 6 | 169 | 53 | 135 | 402 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -158,3 +158,4 @@ column of each total counts just the rows checked by hand (`sample` and
 | D2626 | 2026-12-11 | tooling | scripts/lane_delta.py kept its own copy (ROOTS) of the allcheck lane list, so a lane added to allcheck (riscvcheck) was projected as +0 CPU s | build check | #1668 |
 | D2627 | 2026-12-11 | compiler | a const initializer using an operator outside the array_size grammar (e.g. 1 << 6) fell through to the generic parser error, a bare Syntax error | compiler lint | #1645 |
 | D2628 | 2026-12-11 | compiler | a constant expression folding outside its u8..u32/i8..i32 type (200 + 100 typed u8) wrapped silently; #1565 checked only literal leaves and #1558 folds only pointer-sized types | compiler lint | #1652 |
+| D2629 | 2026-12-11 | compiler | as binds looser than + - * / % << >>, so a + b as T computed the operator in the operand type (128 + signal as usize in u8) while reading as Rust a + (b as T) | compiler lint | #1653 |
