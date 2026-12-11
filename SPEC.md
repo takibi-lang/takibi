@@ -3904,6 +3904,22 @@ back to DMA.
   follow. Dereferencing, indexing, or reading a field from a live tied value
   produces ordinary copied data when the result is scalar. A pointer or slice
   result remains tied because it is another address alias.
+- **Call-scoped shared record borrow** (GitHub issue #1651, D64 stage 1):
+  one exception to the rule above. `&x` or `&x.f` of a local record that
+  carries a borrowed slice or pointer is accepted when it is written directly
+  as a call argument whose parameter is `borrow &T`, the callee is a named
+  Takibi function (not an `extern fn` or an indirect call), and the record
+  type holds no affine, linear, must-use, indexed-owner or view component.
+  The argument keeps `x`'s ties and its storage: an earlier or later argument
+  of the same call cannot consume or release those authorities, and the
+  argument itself cannot be checked after they ended. The pointer lives only
+  for the call, the callee's `borrow &T` is body-verified non-retaining, and
+  slices it reads through the parameter keep the parameter's tie. Inside the
+  callee, the parameter, or `&p.f` of it, may be forwarded to another
+  `borrow &U` parameter. A `let` binding of the address, a return, a store,
+  an aggregate, a retaining `&T` parameter and a `borrow &mut T` parameter
+  stay refused. Block-scoped borrows and matching through a reference are
+  later stages of D64.
 - **Callee retention boundary**: an authority-derived pointer or slice may be
   passed to a named Takibi function only when the corresponding parameter is
   declared `borrow &T`, `borrow &mut T`, `borrow *T`,

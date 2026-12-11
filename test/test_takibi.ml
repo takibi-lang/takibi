@@ -3548,6 +3548,38 @@ let region_fixture =
    fn reg_release(o: sink RegOwn[d]) {}
    "
 
+(* GitHub issue #1651 (D64 stage 1): a record that carries a borrowed
+   slice, lent for one call to a `borrow &T` parameter. *)
+let shared_plan_fixture =
+  region_fixture ^
+  "struct Plan { image: []u8; n: usize; }
+   must_use variant PlanResult { Invalid; Valid(Plan); }
+   fn plan_make(image: []u8) -> PlanResult borrows(image -> image) {
+     let mut p: Plan = { image, 3 };
+     return PlanResult::Valid(p);
+   }
+   fn plan_peek(p: borrow &Plan) -> u8 { return p.image[0]; }
+   fn plan_with(p: borrow &Plan, x: u8) -> u8 { return p.image[0] + x; }
+   fn plan_after(x: u8, p: borrow &Plan) -> u8 { return p.image[0] + x; }
+   fn reg_end(o: sink RegOwn[d]) -> u8 { return 0; }
+   "
+
+(* The caller body around one use of the tied local `plan`. *)
+let shared_plan_case use =
+  shared_plan_fixture ^
+  "fn plan_case() -> u8 {
+     let idx: {0..<4 as usize} = 0;
+     let o = reg_make(idx);
+     let f = reg_frame(o);
+     let mut r: u8 = 0;
+     match plan_make(f) {
+       PlanResult::Invalid => {}
+       PlanResult::Valid(mut plan) => { " ^ use ^ " }
+     }
+     reg_release(o);
+     return r;
+   }"
+
 (* Issue #128: a pointer returned by an accessor can be tied to the static
    identity carried by a borrowed lock guard. The pointer stays ordinary
    runtime data, but its local binding cannot outlive that authority. *)
@@ -8938,6 +8970,129 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
            reg_release(o);
            return x as i32;
          }")));
+
+  Alcotest.test_case
+    "shared record borrow: &x of a tied record enters a borrow &T call (#1651)"
+    `Quick
+    (fun () -> ignore (infer (shared_plan_case "r = plan_peek(&plan);")));
+
+  Alcotest.test_case
+    "shared record borrow: fields and borrow parameters forward (#1651)"
+    `Quick
+    (fun () -> ignore (infer (shared_plan_fixture ^
+      "struct Outer { inner: Plan; k: usize; }
+       fn plan_fwd(p: borrow &Plan) -> u8 { return plan_peek(p); }
+       fn outer_fwd(q: borrow &Outer) -> u8 { return plan_peek(&q.inner); }
+       fn plan_case() -> u8 {
+         let idx: {0..<4 as usize} = 0;
+         let o = reg_make(idx);
+         let f = reg_frame(o);
+         let mut r: u8 = 0;
+         match plan_make(f) {
+           PlanResult::Invalid => {}
+           PlanResult::Valid(mut plan) => {
+             let mut outer: Outer = { plan, 1 };
+             r = plan_fwd(&plan) + outer_fwd(&outer) + plan_peek(&outer.inner);
+           }
+         }
+         reg_release(o);
+         return r;
+       }")));
+
+  (* The case the rule would get wrong if it were wider: a sibling argument
+     that ends the authority behind the lent record while the callee still
+     reads its slice. *)
+  Alcotest.test_case
+    "shared record borrow: a later sibling cannot end the lent authority (#1651)"
+    `Quick
+    (expect_type_error "cannot consume a provenance loan owner during argument evaluation"
+      (shared_plan_fixture ^
+        "fn plan_case() -> u8 {
+           let idx: {0..<4 as usize} = 0;
+           let o = reg_make(idx);
+           let f = reg_frame(o);
+           match plan_make(f) {
+             PlanResult::Invalid => { reg_release(o); return 0; }
+             PlanResult::Valid(mut plan) => { return plan_with(&plan, reg_end(o)); }
+           }
+         }"));
+
+  Alcotest.test_case
+    "shared record borrow: an earlier sibling cannot end the lent authority (#1651)"
+    `Quick
+    (expect_type_error "derived from linear value 'o' and cannot be used after 'o' is consumed"
+      (shared_plan_fixture ^
+        "fn plan_case() -> u8 {
+           let idx: {0..<4 as usize} = 0;
+           let o = reg_make(idx);
+           let f = reg_frame(o);
+           match plan_make(f) {
+             PlanResult::Invalid => { reg_release(o); return 0; }
+             PlanResult::Valid(mut plan) => { return plan_after(reg_end(o), &plan); }
+           }
+         }"));
+
+  Alcotest.test_case
+    "shared record borrow: the lent record cannot outlive its authority (#1651)"
+    `Quick
+    (expect_type_error "derived from linear value 'o' and cannot be used after 'o' is consumed"
+      (shared_plan_fixture ^
+        "fn plan_case() -> u8 {
+           let idx: {0..<4 as usize} = 0;
+           let o = reg_make(idx);
+           let f = reg_frame(o);
+           match plan_make(f) {
+             PlanResult::Invalid => { reg_release(o); return 0; }
+             PlanResult::Valid(mut plan) => {
+               reg_release(o);
+               return plan_peek(&plan);
+             }
+           }
+         }"));
+
+  Alcotest.test_case
+    "shared record borrow: a let binding is not a call argument (#1651)"
+    `Quick
+    (expect_type_error "cannot take the address of"
+      (shared_plan_case "let q: &Plan = &plan; r = plan_peek(q);"));
+
+  Alcotest.test_case
+    "shared record borrow: &mut of a tied record stays refused (#1651)"
+    `Quick
+    (expect_type_error "is stack-derived and cannot be passed to retaining parameter of 'plan_mut'"
+      ("fn plan_mut(p: borrow &mut Plan) -> u8 { return p.image[0]; }\n" ^
+       shared_plan_case "r = plan_mut(&plan);"));
+
+  Alcotest.test_case
+    "shared record borrow: a retaining &T parameter stays refused (#1651)"
+    `Quick
+    (expect_type_error "cannot take the address of authority-derived value 'plan'"
+      ("fn plan_keep(p: &Plan) -> u8 { return 0; }\n" ^
+       shared_plan_case "r = plan_keep(&plan);"));
+
+  Alcotest.test_case
+    "shared record borrow: a lendable record has no resource part (#1651)"
+    `Quick
+    (expect_type_error "can hold only a plain variant (no must_use"
+      (shared_plan_fixture ^
+        "struct Held { image: []u8; result: PlanResult; }
+         fn held_peek(h: borrow &Held) -> u8 { return h.image[0]; }
+         fn plan_case() -> u8 {
+           let idx: {0..<4 as usize} = 0;
+           let o = reg_make(idx);
+           let f = reg_frame(o);
+           let mut h: Held = { f, PlanResult::Invalid };
+           let r: u8 = held_peek(&h);
+           reg_release(o);
+           return r;
+         }"));
+
+  Alcotest.test_case
+    "shared record borrow: the callee cannot return the lent slice (#1651)"
+    `Quick
+    (expect_type_error "owner-derived slice '<value>' cannot be returned from this function (it is tied to owner 'p')"
+      (shared_plan_fixture ^
+        "fn plan_leak(p: borrow &Plan) -> []u8 { return p.image; }"));
 
   Alcotest.test_case
     "region call: a tied slice cannot enter a retaining parameter" `Quick

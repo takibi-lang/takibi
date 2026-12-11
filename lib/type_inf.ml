@@ -14064,6 +14064,41 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     in
     visit StringSet.empty (strip_borrow ty)
   in
+  (* GitHub issue #1651 (D64 stage 1): a record that may be lent by a
+     call-scoped shared borrow while it carries a borrowed slice or pointer.
+     Plain data, slices and non-resource pointers only: no affine, linear,
+     must-use, indexed-owner or view component, so duplicating a shared view
+     of it duplicates no obligation. *)
+  let shared_borrow_plain_data ty =
+    let rec visit seen ty =
+      if is_tracked_type ty then false
+      else match ty with
+        | Ast.TypeIndexed _ | Ast.TypeView _ | Ast.TypeExists _
+        | Ast.TypeSink _ | Ast.TypeBorrow _ | Ast.TypeBorrowMut _ -> false
+        | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t)
+        | Ast.TypeSingleton (t, _) | Ast.TypeArray (t, _) | Ast.TypeIo t
+        | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t) | Ast.TypeRef t
+        | Ast.TypeRefMut t | Ast.TypeSlice (t, _, _) -> visit seen t
+        | Ast.TypeTuple ts -> List.for_all (visit seen) ts
+        | Ast.TypeNamed name | Ast.TypeVariant (name, _, []) ->
+            if StringSet.mem name seen then true
+            else
+              let seen = StringSet.add name seen in
+              (match StringMap.find_opt name senv with
+               | Some (fields, _, _) ->
+                   List.for_all (fun (_, field_ty) -> visit seen field_ty) fields
+               | None ->
+                   (match Hashtbl.find_opt variant_defs name with
+                    | Some cases ->
+                        List.for_all (fun (_, payload) ->
+                          Option.fold ~none:true ~some:(visit seen) payload)
+                          cases
+                    | None -> true))
+        | Ast.TypeVariant _ -> false
+        | _ -> true
+    in
+    visit StringSet.empty ty
+  in
   (* A provenance summary is checked against its Takibi body. Runtime
      function values cannot erase the summary because TFun has no such row. *)
   let checked_loans = List.fold_left (fun rows -> function
@@ -15853,7 +15888,8 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                 | Ast.TypeRef inner | Ast.TypeRefMut inner)) ->
           not (type_contains_region_alias inner)
       | _ -> false in
-    let rec check_expr ?(as_place = false) taints moved consume (e : Ast.expr) =
+    let rec check_expr ?(as_place = false) ?(call_borrow = false)
+        taints moved consume (e : Ast.expr) =
       (match e.desc with
        | Ast.Call (name, args) ->
            let target = checked_call_target e name in
@@ -16330,6 +16366,36 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                     && List.for_all2 compatible expected actual -> ()
                   | _ -> raise (TypeError (arg.loc,
                       "scoped callbacks require a named function with matching borrowed-owner parameters"))));
+            (* GitHub issue #1651 (D64 stage 1): `&x` or `&x.f` of a local
+               record that carries a borrowed slice or pointer may be lent
+               to a `borrow &T` parameter of a checked Takibi body for the
+               call only. The pointer cannot outlive the call (the callee's
+               borrow is body-verified non-retaining), a shared `&T` admits
+               no write that could replace the tied field behind the taint
+               domain, and the argument keeps taint(x) plus x's storage
+               among the pending region arguments, so no sibling argument
+               can end those authorities while the callee runs. *)
+            let shared_record_borrow =
+              let rec local_place (place : Ast.expr) = match place.desc with
+                | Ast.Var name -> StringMap.mem name !var_types
+                | Ast.FieldGet (base, _) ->
+                    (match Option.map strip_borrow (expr_ast_type base) with
+                     | Some (Ast.TypePtr _ | Ast.TypeAlignedPtr _ | Ast.TypeRef _
+                             | Ast.TypeRefMut _ | Ast.TypeSlice _) -> false
+                     | _ -> local_place base)
+                | _ -> false in
+              match arg.desc, param with
+              | Ast.AddrOf place,
+                Some (Ast.TypeBorrow (Ast.TypeRef inner)) ->
+                  local_place place
+                  && not (opaque_indirect_call e)
+                  && StringSet.mem target checked_loan_bodies
+                  && type_contains_region_alias inner
+                  && shared_borrow_plain_data inner
+                  && (match expr_ast_type place with
+                      | Some ty -> shared_borrow_plain_data ty
+                      | None -> false)
+              | _ -> false in
             let arg_taint =
               let origins = expr_taint taints arg in
               if List.mem index loan_parameters
@@ -16343,6 +16409,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                && not (accepts_region_borrow param
                        && (not (has_loan_origin arg_taint)
                            || loan_borrow param))
+               && not shared_record_borrow
                && not (List.mem index loan_parameters)
                && not (PathSet.subset arg_taint handoff_authorities) then begin
               let value_kind = Option.value
@@ -16366,7 +16433,8 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                    | _ -> true)
               | _ -> false
             in
-            let moved = check_expr taints moved consume_arg arg in
+            let moved = check_expr ~call_borrow:shared_record_borrow
+                taints moved consume_arg arg in
             let saved_arguments = !pending_region_arguments in
             let saved_guards = !pending_guard_arguments in
             let saved_witnesses = !pending_witness_arguments in
@@ -16550,7 +16618,8 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                  | _ -> check_slot base)
             | Ast.Unsafe inner -> check_slot inner
             | _ -> require_no_taint_address e.loc taints place in
-          check_slot a;
+          (* #1651: a call-scoped shared borrow accepted by check_args. *)
+          if not call_borrow then check_slot a;
           check_expr ~as_place:true taints moved false a
       | Ast.Deref a ->
           if not as_place then
