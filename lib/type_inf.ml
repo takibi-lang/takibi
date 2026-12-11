@@ -3661,7 +3661,25 @@ let check_pointer_width_constants () =
                        the %d-bit %s of this target (GitHub issue #1558)"
                       v bits (name signed))
               | None -> ())
-         | _ -> ())
+         | Some _ -> ()
+         | None ->
+             (* GitHub issue #1652 (D47): the #1565 literal rule's
+                counterpart for a folded constant expression, e.g.
+                `200 + 100` typed u8, which used to wrap silently. *)
+             (match fixed_width_base t with
+              | Some (signed, w) when not (has_unfit_literal_leaf ~signed w e) ->
+                  (* fold-not-proof: a rejection; a fold outside the width is refused. *)
+                  (match Const_env.folded_value e with
+                   | Some v ->
+                       let lo = if signed then - (1 lsl (w - 1)) else 0 in
+                       let hi = if signed then 1 lsl (w - 1) else 1 lsl w in
+                       if v < lo || v >= hi then
+                         err e.loc (Printf.sprintf
+                           "constant expression folds to %d, which does not \
+                            fit %s (GitHub issue #1652)"
+                           v (Types.to_string (repr (canon_ty (repr t)))))
+                   | None -> ())
+              | _ -> ()))
     | Width_shift (loc, t, amount) ->
         (* At 64 bits codegen's #234 check already rejects the same counts
            with its own message; this rule closes the ptr32 gap only. *)

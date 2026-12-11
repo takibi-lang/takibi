@@ -227,8 +227,11 @@ parameter value, or top-level declaration name.
   error naming the value and type; it used to be truncated silently. The
   signed minimum written `-N` or `0 - N` is allowed, and so is a `for`
   loop's literal exclusive end one past the counter's largest value
-  (`for i in 0..<256` over a `u8`). An explicit cast (`0x1FF as u8`) and
-  folded constant expressions are not covered by this rule.
+  (`for i in 0..<256` over a `u8`). An explicit cast (`0x1FF as u8`) is
+  not covered by this rule. A constant `+`/`-`/`*` expression of one of
+  these types whose folded value (or a folded sub-expression's) lies
+  outside the type's range is also a type error (GitHub issue #1652):
+  `let v: u8 = 200 + 100;` and `let w: u32 = 0 - 1;` are rejected.
 - Character literals: `'a'`, `'\n'`, `'\r'`, `'\t'`, `'\0'`, `'\\'` --
   desugared to an integer literal (`Char.code c`).
   Array/slice indices and subslice bounds use `usize` exclusively; bare
@@ -258,9 +261,13 @@ parameter value, or top-level declaration name.
   the primitive integer types (`i8`/`u8`/.../`isize`/`usize`). It is the
   only user declaration form recorded for type-level integer positions
   such as array sizes, refined integer bounds, and compile-time-proven
-  `for` bounds. No pointers, `io`, arrays, structs, `sizeof`/`offsetof`
-  values, forward references, or constant folding are supported here; use
-  a global `let` for those runtime constants.
+  `for` bounds. The initializer may also be a constant expression over
+  integer literals, earlier `const` names and `sizeof(T)` combined with
+  `+`/`-`/`*`/`/` and parentheses (the array-size grammar), folded at
+  parse time; any other operator (`<<`, `&`, ...) is an error that names
+  these forms (GitHub issue #1645). No pointers, `io`, arrays, structs,
+  `offsetof` values or forward references are supported here; use a
+  global `let` for those runtime constants.
 - At **global** scope: plain `let NAME: T = e;` is an immutable runtime
   global (reassignment and `&NAME` are compile errors, and it must have
   an initializer); `let mut NAME: T = e;` is a mutable global variable.

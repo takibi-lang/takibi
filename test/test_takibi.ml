@@ -29639,6 +29639,27 @@ fn check() {
                   + (e as i64) + (f as i64) + ((g & 1) as i64); }" ()))
          ["aarch64-none-elf"; "riscv32-unknown-none-elf"]);
 
+  (* GitHub issue #1652 (D47): a constant expression that folds outside
+     its fixed-width type wrapped silently; #1565 only caught literals. *)
+  Alcotest.test_case
+    "issue #1652: constant expressions folding outside u8..u32 / i8..i32 are rejected"
+    `Quick
+    (fun () ->
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         expect_type_error "constant expression folds to 300, which does not fit u8"
+           "fn a1652() -> u8 { let v: u8 = 200 + 100; return v; }" ();
+         expect_type_error "constant expression folds to -1, which does not fit u32"
+           "fn b1652() -> u32 { let v: u32 = 0 - 1; return v; }" ();
+         expect_type_error "constant expression folds to 128, which does not fit i8"
+           "fn c1652() -> i8 { let v: i8 = 64 * 2; return v; }" ();
+         expect_type_error "constant expression folds to 65536, which does not fit u16"
+           "const K1652: u16 = 256; fn d1652() -> u16 { return K1652 * 256; }" ();
+         expect_codegen_ok
+           "fn e1652() -> i64 {
+              let a: u8 = 200 + 55; let b: i8 = 0 - 128; let c: u16 = 255 * 257;
+              let d: u32 = 0x7FFFFFFF + 0x80000000; let e: i32 = 0 - 2147483648;
+              return (a as i64) + (b as i64) + (c as i64) + (d as i64) + (e as i64); }" ()));
+
   (* GitHub issue #1645: an unsupported operator in a const initializer
      named the accepted forms instead of a bare "Syntax error". *)
   Alcotest.test_case
