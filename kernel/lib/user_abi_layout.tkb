@@ -1,40 +1,42 @@
 // GitHub issue #1563: the user ABI struct layouts the syscall layer reads
 // per ABI (kernel/kernel/syscall.tkb: rt_sigaction and the timespec
-// readers). The layout sources are listed in kernel/lib/user_abi.tkb.
+// readers, getitimer/setitimer). The layout sources are listed in
+// kernel/lib/user_abi.tkb. The getters are inline so a constant ABI folds
+// (#1563 slice 4: out of line they cost about 830 B of text per kernel).
 //
 // Current limitations (2026-12-11):
-// - Only the timespec and struct sigaction layouts; other user structs in
-//   kernel/kernel/syscall.tkb still spell lp64 offsets (#1563).
+// - timespec, struct sigaction and itimerval only; stack_t (sigaltstack)
+//   still spells lp64 offsets in kernel/kernel/syscall.tkb (#1563).
 // - Purely arithmetic; no shared state.
 use "kernel/lib/user_abi.tkb";
 
-fn user_abi_timespec_bytes(abi: UserAbi) -> usize { return 16; }
-fn user_abi_timespec_seconds_offset(abi: UserAbi) -> usize { return 0; }
-fn user_abi_timespec_nanoseconds_offset(abi: UserAbi) -> usize { return 8; }
+inline fn user_abi_timespec_bytes(abi: UserAbi) -> usize { return 16; }
+inline fn user_abi_timespec_seconds_offset(abi: UserAbi) -> usize { return 0; }
+inline fn user_abi_timespec_nanoseconds_offset(abi: UserAbi) -> usize { return 8; }
 // Bytes of tv_nsec the kernel reads: the whole long long on lp64, the low
 // half (little endian) on ilp32, whose libc leaves the rest as padding.
-fn user_abi_timespec_nanoseconds_bytes(abi: UserAbi) -> usize {
+inline fn user_abi_timespec_nanoseconds_bytes(abi: UserAbi) -> usize {
     return user_abi_word_bytes(abi);
 }
 
-fn user_abi_sigaction_flags_offset(abi: UserAbi) -> usize {
+inline fn user_abi_sigaction_flags_offset(abi: UserAbi) -> usize {
     return user_abi_word_bytes(abi);
 }
 
-fn user_abi_sigaction_mask_offset(abi: UserAbi) -> usize {
+inline fn user_abi_sigaction_mask_offset(abi: UserAbi) -> usize {
     match abi {
         UserAbi::Lp64 => { return 24; }
         UserAbi::Ilp32 => { return 8; }
     }
 }
 
-fn user_abi_sigaction_bytes(abi: UserAbi) -> usize {
+inline fn user_abi_sigaction_bytes(abi: UserAbi) -> usize {
     return user_abi_sigaction_mask_offset(abi) + 8;
 }
 
 // AArch64's struct sigaction carries sa_restorer (SA_RESTORER); RISC-V's
 // does not, its handlers return through the vDSO trampoline.
-fn user_abi_sigaction_has_restorer(abi: UserAbi) -> bool {
+inline fn user_abi_sigaction_has_restorer(abi: UserAbi) -> bool {
     match abi {
         UserAbi::Lp64 => { return true; }
         UserAbi::Ilp32 => { return false; }
@@ -42,6 +44,18 @@ fn user_abi_sigaction_has_restorer(abi: UserAbi) -> bool {
 }
 
 // sa_restorer's offset where user_abi_sigaction_has_restorer holds.
-fn user_abi_sigaction_restorer_offset(abi: UserAbi) -> usize {
+inline fn user_abi_sigaction_restorer_offset(abi: UserAbi) -> usize {
     return 2 * user_abi_word_bytes(abi);
+}
+
+// struct __kernel_old_itimerval { struct __kernel_old_timeval
+// it_interval, it_value; } with timeval { long tv_sec; long tv_usec; }:
+// four user words. Whether an ABI has getitimer/setitimer at all is the
+// syscall table's question, not the layout's.
+inline fn user_abi_timeval_bytes(abi: UserAbi) -> usize {
+    return 2 * user_abi_word_bytes(abi);
+}
+
+inline fn user_abi_itimerval_bytes(abi: UserAbi) -> usize {
+    return 2 * user_abi_timeval_bytes(abi);
 }

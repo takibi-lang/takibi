@@ -25,11 +25,13 @@
 //
 // Current limitations (2026-12-11):
 // - The kernel follows the ABI in the process stack words
-//   (kernel/mm/process_image.tkb), the iovec reads (user_read_word), the
-//   timespec reads and rt_sigaction (kernel/kernel/syscall.tkb). The other
-//   user structs there still spell lp64 offsets; they are correct only
-//   while user_abi_current() is Lp64, which every built kernel is today
-//   (#1563 lists them).
+//   (kernel/mm/process_image.tkb), the iovec reads (user_read_word), and in
+//   kernel/kernel/syscall.tkb the timespec reads, rt_sigaction and
+//   getitimer/setitimer. Structs whose layout is the same on both ABIs need
+//   no descriptor: rlimit64 (prlimit64), the 8-byte kernel sigset,
+//   linux_dirent64 (getdents64) and the time64 timespec writes. struct stat
+//   (newfstatat, fstat) has no rv32 syscall at all (rv32 uses statx), and
+//   stack_t (sigaltstack) still spells lp64 offsets (#1563).
 // - Under Ilp32 rt_sigaction refuses a handler (EINVAL): there is no
 //   sa_restorer and no vDSO sigreturn trampoline yet (#1563).
 // - Nothing ties user_abi_current() to the compile target: the arch tree's
@@ -38,7 +40,7 @@
 
 variant UserAbi { Lp64; Ilp32; }
 
-fn user_abi_word_bytes(abi: UserAbi) -> {4..<9 as usize} {
+inline fn user_abi_word_bytes(abi: UserAbi) -> {4..<9 as usize} {
     match abi {
         UserAbi::Lp64 => { return 8; }
         UserAbi::Ilp32 => { return 4; }

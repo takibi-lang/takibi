@@ -241,7 +241,7 @@ extent and the completion and cache transition remain trusted premises.
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 43 direct edges into
+The normal QEMU and RPi5 call graphs agree on 42 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes
@@ -256,7 +256,8 @@ write calls across eight syscall arms: one each to the two bulk copy-out
 entries, four 32-bit stores, five 64-bit stores and two zero-fills.
 GitHub issue #1563: rt_sigaction's old-action copy-out moved into
 `syscall_sigaction_write`, which stores through the user-ABI word writer
-`user_write_word` (itself a `user_write_u32`/`user_write_u64` caller).
+`user_write_word` (itself a `user_write_u32`/`user_write_u64` caller);
+`itimer_write_value` stores through `user_write_word` as well.
 This source count excludes writers reached through helper calls, including
 delivery to a resumed wait4 caller.
 

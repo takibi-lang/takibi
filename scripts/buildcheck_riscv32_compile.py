@@ -98,6 +98,7 @@ ENTRIES = {
         "user_abi_timespec_nanoseconds_bytes",
         "user_abi_sigaction_flags_offset", "user_abi_sigaction_bytes",
         "user_abi_sigaction_has_restorer", "user_abi_sigaction_restorer_offset",
+        "user_abi_itimerval_bytes",
     ],
     "kernel/lib/user_abi_words.tkb": [
         "user_abi_store_word", "user_abi_load_word", "user_abi_iovec_bytes",

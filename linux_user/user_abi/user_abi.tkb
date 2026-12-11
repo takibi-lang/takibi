@@ -66,6 +66,11 @@ fn app_main() {
            user_abi_sigaction_has_restorer(ilp) == false &&
            user_abi_sigaction_restorer_offset(lp) == 16);
 
+    expect("itimerval layout: ",
+           user_abi_timeval_bytes(lp) == 16 && user_abi_timeval_bytes(ilp) == 8 &&
+           user_abi_itimerval_bytes(lp) == 32 &&
+           user_abi_itimerval_bytes(ilp) == 16);
+
     // An ilp32 word is 4 little-endian bytes and touches nothing else.
     clear();
     let bytes = buffer as []u8;

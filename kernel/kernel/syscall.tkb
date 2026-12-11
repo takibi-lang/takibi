@@ -7111,7 +7111,6 @@ const SIGFRAME_UC_STACK: usize = 144;
 // ITIMER_PROF would need per-process CPU-time accounting this kernel does
 // not keep, so they are EINVAL, as is any other `which`.
 const LINUX_ITIMER_REAL: usize = 0;
-const ITIMERVAL_BYTES: usize = 32;
 const MICROS_PER_SECOND: usize = 1000000;
 // A time too large to count in ticks is never reached; a saturated due
 // time stands for it.
@@ -7124,11 +7123,11 @@ const ITIMER_NEVER_TICKS: u64 = 0xFFFFFFFFFFFFFFFF;
 // Linux's timeval_valid.
 fn itimer_timeval_us(range: borrow UserReadRange[process], offset: usize)
         -> (bool, usize) !{unsafe} {
-    let (seconds_ok, seconds_raw) = user_read_u64(range, offset);
-    let (micros_ok, micros_raw) = user_read_u64(range, offset + 8);
+    // GitHub issue #1563: a timeval is two user words (long).
+    let (seconds_ok, seconds) = user_read_word(range, offset);
+    let (micros_ok, micros) = user_read_word(
+        range, offset + user_abi_word_bytes(user_abi_current()));
     if (seconds_ok == false || micros_ok == false) { return (false, 0); }
-    let seconds: usize = seconds_raw as usize;
-    let micros: usize = micros_raw as usize;
     if (seconds >= ~(~(0 as usize) >> 1) || micros >= MICROS_PER_SECOND) {
         return (false, 0);
     }
@@ -7193,13 +7192,16 @@ fn itimer_write_value(current_authority: borrow ProcessCurrent[current_process, 
             }
         }
     }
-    match user_range_check_write(current_authority, address, ITIMERVAL_BYTES) {
+    let abi: UserAbi = user_abi_current();
+    let word: usize = user_abi_word_bytes(abi);
+    match user_range_check_write(current_authority, address,
+                                 user_abi_itimerval_bytes(abi)) {
         UserWriteRangeResult::Fault => { return false; }
         UserWriteRangeResult::Ok(range) => {
-            let mut written = user_write_u64(current_authority, range, 0, (timer.interval_us / MICROS_PER_SECOND) as u64);
-            written = user_write_join(written, user_write_u64(current_authority, range, 8, (timer.interval_us % MICROS_PER_SECOND) as u64));
-            written = user_write_join(written, user_write_u64(current_authority, range, 16, (remaining_us / MICROS_PER_SECOND) as u64));
-            written = user_write_join(written, user_write_u64(current_authority, range, 24, (remaining_us % MICROS_PER_SECOND) as u64));
+            let mut written = user_write_word(current_authority, range, 0, timer.interval_us / MICROS_PER_SECOND);
+            written = user_write_join(written, user_write_word(current_authority, range, word, timer.interval_us % MICROS_PER_SECOND));
+            written = user_write_join(written, user_write_word(current_authority, range, 2 * word, remaining_us / MICROS_PER_SECOND));
+            written = user_write_join(written, user_write_word(current_authority, range, 3 * word, remaining_us % MICROS_PER_SECOND));
             match written {
                 UserWriteResult::Fault => { return false; }
                 UserWriteResult::Written => { return true; }
@@ -7219,11 +7221,14 @@ fn syscall_setitimer(current_authority: borrow ProcessCurrent[current_process, P
     let mut interval_us: usize = 0;
     let mut value_us: usize = 0;
     if (value_address != 0) {
-        match user_range_check_read(current_authority, value_address, ITIMERVAL_BYTES) {
+        let abi: UserAbi = user_abi_current();
+        match user_range_check_read(current_authority, value_address,
+                                    user_abi_itimerval_bytes(abi)) {
             UserReadRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
             UserReadRangeResult::Ok(range) => {
                 let (interval_ok, interval) = itimer_timeval_us(range, 0);
-                let (value_ok, value) = itimer_timeval_us(range, 16);
+                let (value_ok, value) =
+                    itimer_timeval_us(range, user_abi_timeval_bytes(abi));
                 if (interval_ok == false || value_ok == false) {
                     return SyscallAction::Resume(LINUX_EINVAL);
                 }
