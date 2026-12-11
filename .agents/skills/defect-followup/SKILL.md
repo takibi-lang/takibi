@@ -92,7 +92,8 @@ model, test, tooling, docs, hardware, other), root cause, why the tests
 missed it, the strongest prevention rung taken (type system, compiler lint,
 model check, build check, test, none), why not higher, `#issue` list, fix
 commit hashes (or `-` until committed), and the audit reference
-`<audit file stem>:<row>`. The repository is public: write a short English
+`<audit file stem>:<row>`, then `reviewed` and `-` (the classified and
+auto_label columns). The repository is public: write a short English
 factual summary, never the audit's private text. `make langcheck` refuses a
 malformed row, a stale `DEFECTS.md`, and an issue-closing commit whose
 Found-by is not `design` while no row names the issue.

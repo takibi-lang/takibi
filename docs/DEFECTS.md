@@ -29,8 +29,24 @@ Each row records where it came from. The periods are not equally complete:
   (complete as far as each audit recorded its defects). Issues closed in
   that period without an audit are reconstructed rows.
 - Backfilled rows hold classified labels, not the audits' text: class,
-  cause and rung were assigned by keyword and are approximate. Rows added
-  from 2026-12-11 on are written by hand and are exact.
+  cause and rung were assigned by keyword (`classified` = `auto`). Rows
+  added from 2026-12-11 on are written by hand (`reviewed`).
+
+### Reliability of the keyword classification
+
+50 auto rows, drawn with a fixed seed, were checked by hand
+against their source (the audit row or the issue) and corrected in place
+(`classified` = `sample`, the keyword answer kept in `auto_label`):
+
+| column | agreed | judged | agreement |
+| --- | --- | --- | --- |
+| class | 25 | 50 | 50% |
+| rung | 26 | 40 | 65% |
+
+A rung is not judged when the public facts do not show it (10 rows).
+The other 2536 auto rows are uncorrected; treat their class and
+rung counts as estimates at that agreement, and their cause column as a
+coarse keyword category.
 
 ## Totals
 
@@ -39,14 +55,14 @@ Each row records where it came from. The periods are not equally complete:
 | class | rows |
 | --- | --- |
 | compiler | 233 |
-| kernel | 679 |
+| kernel | 684 |
 | linux_user | 16 |
-| model | 115 |
-| test | 422 |
-| tooling | 198 |
-| docs | 118 |
-| hardware | 62 |
-| other | 771 |
+| model | 114 |
+| test | 421 |
+| tooling | 211 |
+| docs | 117 |
+| hardware | 61 |
+| other | 757 |
 
 ### Found by
 
@@ -65,12 +81,12 @@ Each row records where it came from. The periods are not equally complete:
 
 | rung | rows |
 | --- | --- |
-| type system | 173 |
-| compiler lint | 62 |
+| type system | 174 |
+| compiler lint | 58 |
 | model check | 81 |
-| build check | 786 |
-| test | 225 |
-| none | 1287 |
+| build check | 789 |
+| test | 228 |
+| none | 1284 |
 
 ## Trends by month
 
@@ -80,9 +96,9 @@ Each row records where it came from. The periods are not equally complete:
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-07 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
 | 2026-08 | 3 | 4 | 0 | 0 | 2 | 1 | 1 | 1 | 10 | 22 |
-| 2026-09 | 4 | 26 | 1 | 0 | 12 | 11 | 0 | 2 | 52 | 108 |
-| 2026-10 | 111 | 208 | 12 | 72 | 228 | 116 | 75 | 42 | 467 | 1331 |
-| 2026-11 | 42 | 367 | 2 | 30 | 90 | 39 | 23 | 6 | 165 | 764 |
+| 2026-09 | 3 | 29 | 1 | 0 | 12 | 10 | 0 | 3 | 50 | 108 |
+| 2026-10 | 111 | 209 | 12 | 71 | 227 | 128 | 75 | 40 | 458 | 1331 |
+| 2026-11 | 43 | 368 | 2 | 30 | 90 | 41 | 22 | 6 | 162 | 764 |
 | 2026-12 | 71 | 74 | 1 | 13 | 90 | 31 | 19 | 11 | 77 | 387 |
 
 ### Found by
@@ -102,10 +118,10 @@ Each row records where it came from. The periods are not equally complete:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-07 | 2 | 0 | 0 | 0 | 0 | 0 | 2 |
 | 2026-08 | 2 | 0 | 0 | 0 | 0 | 20 | 22 |
-| 2026-09 | 1 | 0 | 7 | 33 | 24 | 43 | 108 |
-| 2026-10 | 113 | 60 | 46 | 381 | 125 | 606 | 1331 |
-| 2026-11 | 37 | 2 | 21 | 236 | 48 | 420 | 764 |
-| 2026-12 | 18 | 0 | 7 | 136 | 28 | 198 | 387 |
+| 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
+| 2026-10 | 113 | 56 | 46 | 386 | 128 | 602 | 1331 |
+| 2026-11 | 37 | 2 | 21 | 235 | 49 | 420 | 764 |
+| 2026-12 | 18 | 0 | 7 | 135 | 28 | 199 | 387 |
 
 ## Root cause (rows written from 2026-12-11)
 

@@ -33,7 +33,15 @@ DOC = "docs/DEFECTS.md"
 LEDGER_BASE = "216d6065c"
 
 COLUMNS = ["id", "date", "provenance", "found_by", "class", "root_cause",
-           "why_missed", "rung", "why_not_higher", "issues", "commits", "audit"]
+           "why_missed", "rung", "why_not_higher", "issues", "commits", "audit",
+           "classified", "auto_label"]
+# auto: class and rung assigned by keyword in the one-time backfill.
+# sample: an auto row in the seeded 50-row hand review; auto_label keeps the
+# keyword answer ("class/rung", "?" for a rung not judgeable from public
+# facts) so DEFECTS.md can state the agreement rate.
+# reviewed: written or checked by hand.
+CLASSIFIED = ["auto", "sample", "reviewed"]
+AUTO_LABEL = re.compile(r"^(-|[a-z_]+/([a-z ]+|\?))$")
 PROVENANCE = {
     "audit": "a row of a session audit's defect table (complete from 2026-10-11)",
     "issue+commit": "reconstructed from a closed issue's Found-by and its closing commit only",
@@ -100,6 +108,13 @@ def parse(text):
             if not shape.match(row[name]):
                 problems.append(f"{where}: {name} {row[name]!r} is not in the "
                                 f"checked shape")
+        if row["classified"] not in CLASSIFIED:
+            problems.append(f"{where}: classified {row['classified']!r} is not "
+                            f"one of {', '.join(CLASSIFIED)}")
+        if not AUTO_LABEL.match(row["auto_label"]) or (
+                (row["auto_label"] != "-") != (row["classified"] == "sample")):
+            problems.append(f"{where}: auto_label {row['auto_label']!r} must be "
+                            f"class/rung exactly on a sample row, else -")
         if row["provenance"] == "audit" and row["audit"] == "-":
             problems.append(f"{where}: an audit row names no audit")
         if row["provenance"] != "audit" and row["audit"] != "-":
@@ -123,6 +138,32 @@ def crosstab(rows, key, values, by="month"):
     body = [[m] + [count[(m, v)] for v in values] +
             [sum(count[(m, v)] for v in values)] for m in months]
     return table([by] + values + ["total"], body)
+
+
+def reliability(rows):
+    sample = [r for r in rows if r["classified"] == "sample"]
+    if not sample:
+        return ["No hand-reviewed sample yet."]
+    labels = [(r, r["auto_label"].split("/")) for r in sample]
+    cls = sum(r["class"] == a[0] for r, a in labels)
+    judged = [(r, a) for r, a in labels if a[1] != "?"]
+    rung = sum(r["rung"] == a[1] for r, a in judged)
+    counts = collections.Counter(r["classified"] for r in rows)
+    return [
+        f"{len(sample)} auto rows, drawn with a fixed seed, were checked by hand",
+        "against their source (the audit row or the issue) and corrected in place",
+        "(`classified` = `sample`, the keyword answer kept in `auto_label`):",
+        "",
+    ] + table(["column", "agreed", "judged", "agreement"], [
+        ["class", cls, len(sample), f"{100 * cls // len(sample)}%"],
+        ["rung", rung, len(judged), f"{100 * rung // max(len(judged), 1)}%"],
+    ]) + [
+        "",
+        f"A rung is not judged when the public facts do not show it ({len(sample) - len(judged)} rows).",
+        f"The other {counts['auto']} auto rows are uncorrected; treat their class and",
+        "rung counts as estimates at that agreement, and their cause column as a",
+        "coarse keyword category.",
+    ]
 
 
 def render(rows):
@@ -165,8 +206,12 @@ def render(rows):
         "  (complete as far as each audit recorded its defects). Issues closed in",
         "  that period without an audit are reconstructed rows.",
         "- Backfilled rows hold classified labels, not the audits' text: class,",
-        "  cause and rung were assigned by keyword and are approximate. Rows added",
-        "  from 2026-12-11 on are written by hand and are exact.",
+        "  cause and rung were assigned by keyword (`classified` = `auto`). Rows",
+        "  added from 2026-12-11 on are written by hand (`reviewed`).",
+        "",
+        "### Reliability of the keyword classification",
+        "",
+    ] + reliability(rows) + [
         "",
         "## Totals",
         "",

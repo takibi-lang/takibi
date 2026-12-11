@@ -18,9 +18,9 @@ from pass_line import CaseCount, report_pass
 HEADER = "\t".join(ledger.COLUMNS) + "\n"
 ROW1 = ("D0001\t2026-12-11\taudit\ttest\tkernel\tlock released before the "
         "store\tno test raced the store\tmodel check\thighest that fits\t"
-        "#1700\tabc1234\t2026-12-11_1700:1\n")
+        "#1700\tabc1234\t2026-12-11_1700:1\treviewed\t-\n")
 ROW2 = ("D0002\t2026-12-12\tissue+commit\treview\tcompiler\twidth rule "
-        "missed\tnot recorded\ttest\tno type for it yet\t#1701\t-\t-\n")
+        "missed\tnot recorded\ttest\tno type for it yet\t#1701\t-\t-\tsample\tother/test\n")
 GOOD = HEADER + ROW1 + ROW2
 CASES = CaseCount()
 
@@ -70,7 +70,7 @@ def main():
     failures += case("a missing DEFECTS.md", "is stale", write_first=False)
     failures += case("a defect-closing commit with no row", "no docs/defects.tsv row names #1702",
                      messages=[("c" * 40, "Fix #1702 race\n\nFound-by: qemu\n")])
-    failures += case("a column too few", "columns", text=GOOD.replace("\t-\t-\n", "\t-\n"))
+    failures += case("a column too few", "columns", text=GOOD.replace("\t-\t-\tsample", "\t-\tsample"))
     failures += case("an id out of sequence", "id 'D0003'", text=GOOD.replace("D0002", "D0003"))
     failures += case("dates out of order", "date order", text=GOOD.replace("2026-12-12", "2026-12-01"))
     failures += case("a non-date", "not a real date", text=GOOD.replace("2026-12-12", "2026-13-45"))
@@ -82,7 +82,11 @@ def main():
                      text=GOOD.replace("2026-12-11_1700:1", "-"))
     failures += case("an issue without #", "issues", text=GOOD.replace("#1701", "1701"))
     failures += case("an empty cell", "empty or padded", text=GOOD.replace("no type for it yet", ""))
-    failures += case("non-ASCII text", "non-ASCII", text=GOOD.replace("width", "wédth"))
+    failures += case("non-ASCII text", "non-ASCII", text=GOOD.replace("width", "w\u00e9dth"))
+    failures += case("a sample row without its keyword label", "auto_label",
+                     text=GOOD.replace("other/test", "-"))
+    failures += case("an unknown classified value", "classified",
+                     text=GOOD.replace("\treviewed\t", "\tguessed\t"))
     failures += case("a moved header", "the header", text=replace_once(GOOD, "\trung\t", "\tlevel\t"))
 
     for failure in failures:
