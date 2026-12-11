@@ -62,9 +62,13 @@ Decision D20 (#1552) aligns checks by layer. The riscv32 compile check
 own, so it adds no QEMU lane. The riscv32 fixture rerun
 (`riscv32-fixtures-check`, #1575) runs in `make test` beside the Alcotest
 runs (maintainer decision D18 (b), 2026-12-10). The compile check's z3
-replay (`riscv32-ptr32-obligations`) stays in modelcheck. There is no riscv32 QEMU lane yet; when one exists it
-belongs in kernelcheck beside the ARM QEMU lanes and counts toward the
-leaf QEMU lane limit.
+replay (`riscv32-ptr32-obligations`) stays in modelcheck. Maintainer
+decision D54 (#1668) places the one riscv32 QEMU lane, `riscv32-bare-qemu`,
+in allcheck as `riscvcheck` beside langcheck, gated by the branch's RISC-V
+tier (`docs/RISCV_TIERS.md`): it runs at tier software or full and writes a
+0 CPU-s skip receipt at tier none. It is not in `KERNELCHECK_QEMU_LANES`, so
+it does not count toward the leaf QEMU lane limit; its cost when it runs is
+about 1 CPU-s after allcheck's prebuild (measured 2026-12-11).
 
 Every lane whose runner hands QEMU a writable disk judges that disk after the
 guest stops with `scripts/ext2_postcheck.py` (#1033: `e2fsck -fn`, free

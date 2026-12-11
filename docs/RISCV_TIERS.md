@@ -4,8 +4,10 @@ Maintainer decision on #1556 (2026-12-09): an RTL change runs the full
 set (Verilator RTL run, FPGA board, QEMU); a compiler or software change
 runs only qemu-system-riscv32 and the FPGA board; the full set also runs
 weekly beside the #1158 measurement notice, as a separate job and never
-inside land. This note maps change classes to lanes. It places no lane in
-an aggregate: placement stays with the maintainer (#908, D10, D14).
+inside land. This note maps change classes to lanes. Only riscv32-bare-qemu
+is in an aggregate: allcheck runs it as `riscvcheck` when the tier is not
+none (D54, #1668, "Lane cache and lane budget" below); other placement
+stays with the maintainer (#908, D10, D14).
 
 ## Change classes and how a diff is detected
 
@@ -106,14 +108,27 @@ set on an RTL bump and weekly.
 
 ## Lane cache (#1555) and lane budget (#908)
 
-No RISC-V lane is in allcheck, so the lane cache does not apply today. If
-one is placed there, it compiles its kernel with the compiler at lane time
-and must be keyed like `kernelcheck-debug-return-abi-qemu` (not cacheable,
-or with `lib/`, `bin/` and `hardware.lock` in its inventory).
+Maintainer decision D54 (#1668, option 3 on #908 / #1556): allcheck runs
+the lane `riscvcheck` beside langcheck, slowcheck, test and linuxcheck.
+It classifies `origin/main...HEAD` with `scripts/riscv_tier.py`; at tier
+software or full it runs `riscv32-bare-qemu` under `scripts/run_lane.sh`
+(receipt `riscvcheck` with its CPU), and at tier none it runs nothing,
+prints `SKIP riscvcheck: RISC-V tier none ...` and writes a receipt with
+0 CPU-s, so `scripts/check_lane_budget.py` always finds one receipt for
+the lane. Under GitHub Actions (no qemu-system-riscv32 in the image) or
+with no `origin/main` it skips the same way and says why; a classification
+that fails fails the lane. Its controls, the Verilator lanes and the FPGA
+lanes stay out of allcheck (weekly, RTL bump, or `make riscv-tier` on
+request).
 
-allcheck is at its 15000 CPU-s budget (`scripts/check_lane_budget.py`), so
-`make riscv-tier` is in no aggregate: the coordinator runs it on each
-branch whose tier is not `none`, before land, as a separate job (option 1
-on #1556). Moving `riscv32-bare-qemu` and its controls (about 5 s, one
-vCPU) into slowcheck or allcheck remains a maintainer placement choice
-(#908); the Verilator and FPGA lanes stay out of every aggregate.
+Measured 2026-12-11 (#1668): with the compiler already built, as after
+allcheck's prebuild, the lane took 0.9 s wall and 0.9 CPU-s; the skip
+receipt 0 CPU-s. From a cold `build` the lane took 15.7 s wall and 58 CPU-s,
+nearly all the compiler build that the prebuild does once. Against the
+15000 CPU-s budget (recent lands about 13500) the addition is about 1 CPU-s.
+
+`riscvcheck` is not in the lane cache allowlist (#1555), so it runs on
+every land whose tier is not none. It compiles its program with the
+compiler at lane time; if it is ever made cacheable it must be keyed like
+`kernelcheck-debug-return-abi-qemu` (with `lib/`, `bin/` and
+`hardware.lock` in its inventory).

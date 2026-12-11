@@ -3247,7 +3247,7 @@ allcheck:
 	resource_lease_run_suite allcheck bash -c \
 		'$(MAKE) MODELCHECK_JOBS="$${MODELCHECK_JOBS}" allcheck-prebuild || exit $$?; \
 		model_status=0; $(MAKE) MODELCHECK_JOBS="$${MODELCHECK_JOBS}" modelcheck || model_status=$$?; \
-		$(MAKE) MODELCHECK_JOBS="$${MODELCHECK_JOBS}" langcheck slowcheck test linuxcheck kernelcheck || exit $$?; \
+		$(MAKE) MODELCHECK_JOBS="$${MODELCHECK_JOBS}" langcheck slowcheck test linuxcheck riscvcheck kernelcheck || exit $$?; \
 		exit $$model_status' \
 		|| status=$$?; \
 	echo; \
@@ -3256,7 +3256,7 @@ allcheck:
 	python3 scripts/untracked_leaks.py report "$(LANE_TIMING_DIR)" || true; \
 	echo "lane timing artifact: $(LANE_TIMING_DIR:$(CURDIR)/%=%)"; \
 	if [ $$status -eq 0 ]; then \
-		echo "PASS allcheck: langcheck slowcheck test linuxcheck modelcheck $(KERNELCHECK_LANES)"; \
+		echo "PASS allcheck: langcheck slowcheck test linuxcheck riscvcheck modelcheck $(KERNELCHECK_LANES)"; \
 	else \
 		echo "FAIL allcheck: one or more checks failed (see the lane output above)" >&2; \
 		exit $$status; \
@@ -3289,7 +3289,7 @@ allcheck:
 ## a part cannot drop a lane that allcheck runs without cicheck dropping it
 ## too. scripts/check_ci_parts.py checks that the workflow's matrix names
 ## every part exactly once.
-CICHECK_PART_LANG := langcheck slowcheck test linuxcheck
+CICHECK_PART_LANG := langcheck slowcheck test linuxcheck riscvcheck
 CICHECK_PART_MODELS := modelcheck
 ##
 ## The QEMU lanes are two parts, split by measured duration (#816 follow-up):
@@ -3724,6 +3724,30 @@ riscv-tier:
 	if [ -n "$$failed" ]; then echo "FAIL riscv-tier $$tier:$$failed" >&2; exit 1; fi; \
 	echo "PASS riscv-tier $$tier"
 
+## riscvcheck: allcheck's RISC-V lane (maintainer decision D54, #1668).
+## When scripts/riscv_tier.py classifies origin/main...HEAD as software or
+## full, it runs riscv32-bare-qemu under run_lane.sh (the full tier's RTL
+## lanes and the FPGA lanes stay weekly / on request, docs/RISCV_TIERS.md).
+## At tier none, under GitHub Actions (whose image installs no
+## qemu-system-riscv32), or with no origin/main to classify against,
+## it runs nothing and writes a skip receipt with 0 CPU-s, so the lane
+## budget reads one receipt for the lane either way. A classification that
+## fails fails the lane.
+.PHONY: riscvcheck
+riscvcheck:
+	@if [ -n "$${GITHUB_ACTIONS:-}" ]; then tier="none (GitHub Actions: no qemu-system-riscv32 or origin/main history)"; \
+	elif git rev-parse -q --verify origin/main >/dev/null; then \
+	  out=$$(python3 scripts/riscv_tier.py) || { echo "FAIL riscvcheck: scripts/riscv_tier.py failed" >&2; exit 1; }; \
+	  tier=$$(printf '%s\n' "$$out" | sed -n 's/^tier: //p'); \
+	else tier="none (no origin/main)"; fi; \
+	echo "riscvcheck: RISC-V tier $$tier"; \
+	case "$$tier" in \
+	  software|full) bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory riscv32-bare-qemu ;; \
+	  none*) bash scripts/lane_timing.sh record $@ "$$(bash scripts/lane_timing.sh now)" 0 0 || exit 1; \
+	    echo "SKIP riscvcheck: RISC-V tier $$tier, riscv32-bare-qemu not run (skip receipt written)" ;; \
+	  *) echo "FAIL riscvcheck: unexpected tier '$$tier'" >&2; exit 1 ;; \
+	esac
+
 # GitHub issue #1549: hardware.lock against the shared takibi-hardware cache,
 # with planted controls. No network, about 0.1 s, so it runs in langcheck.
 .PHONY: hardware-lock-check
@@ -3742,8 +3766,8 @@ riscv32-tools-check:
 ## one line over the ns16550 UART. riscv32-bare-qemu boots it on QEMU virt
 ## (exit through the test finisher); riscv32-bare-soc on the takibi-hardware
 ## SoC pinned in hardware.lock, in Verilator (needs make hardware-linux-sim
-## once). Not in any aggregate yet: lane placement is proposed on #1553
-## under #908. The -controls targets also plant a wrong expected line and a
+## once). riscv32-bare-qemu runs in allcheck through riscvcheck (D54, #1668);
+## the others are in no aggregate. The -controls targets plant a wrong line and a
 ## hung program, which must be refused within their bounds.
 RISCV32_BARE_BUILD_DIR := $(KERNEL_DIR)/build/riscv32_bare
 .PHONY: riscv32-bare-qemu riscv32-bare-qemu-controls riscv32-bare-soc riscv32-bare-soc-controls

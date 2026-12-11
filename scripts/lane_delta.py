@@ -60,7 +60,7 @@ from check_lane_budget import LANE_CPU_SECONDS_LIMIT, green_dir, lane_cpu_second
 
 # The lanes allcheck runs are reached from these targets (Makefile allcheck).
 ROOTS = ("allcheck-prebuild", "modelcheck", "langcheck", "slowcheck", "test",
-         "linuxcheck", "kernelcheck")
+         "linuxcheck", "riscvcheck", "kernelcheck")
 # Paths whose change can move any lane but that no lane definition names.
 BROAD_PREFIXES = ("kernel/", "linux_user/", "lib/", "bin/", "compiler/", "test/",
                   "dune", "Makefile")

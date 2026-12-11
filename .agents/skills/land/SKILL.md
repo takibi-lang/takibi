@@ -56,6 +56,11 @@ the rule above in code. It:
    (`_build/*-failures`) to `.git/takibi-land/failures/`, and keeps only the
    newest five of those and thirty allcheck logs, so evidence survives the next
    run and the directory cannot grow without bound;
+   inside that allcheck, `riscvcheck` (D54, #1668) runs `riscv32-bare-qemu`
+   when `scripts/riscv_tier.py` classifies the rebased `origin/main...HEAD`
+   as software or full, and otherwise prints `SKIP riscvcheck` and writes a
+   0 CPU-s skip receipt; the full tier and the FPGA lanes are never run by
+   land (`docs/RISCV_TIERS.md`);
    inside that allcheck, an allowlisted QEMU lane whose declared inputs are
    unchanged reuses its last green verdict, and the log lists every reused
    lane (#1555, `docs/LANE_INVENTORY.md`). Board lanes always run.

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Planted controls for lane_delta.py (GitHub issues #1569, #1576), without git."""
 
+import re
 from pathlib import Path
 
 import lane_inputs
 from check_lane_budget import MAKEFILE
 from control_patch import replace_once
-from lane_delta import drift, estimate, inventory_hashes, lanes
+from lane_delta import ROOTS, drift, estimate, inventory_hashes, lanes
 from pass_line import CaseCount, report_pass
 
 NEW_LANE = """
@@ -29,6 +30,14 @@ def main() -> int:
     cases.note()
     assert "kernelcheck-qemu" not in base and "kernelcheck-qemu-perf" not in base, \
         "an aggregate is not a lane, and a lane outside allcheck is not counted"
+    # #1668: ROOTS is a copy of allcheck's lane list; a lane added to
+    # allcheck but not to ROOTS was projected as +0 CPU s.
+    cases.note()
+    found = re.search(r" (modelcheck) \|\| model_status=.*\n\t+\$\(MAKE\)[^\n]*?\" ([a-z ]+?) \|\| exit", text)
+    assert found, "allcheck's lane list is readable"
+    listed = {"allcheck-prebuild"} | set((found.group(1) + " " + found.group(2)).split())
+    assert set(ROOTS) == listed, \
+        f"lane_delta.ROOTS {sorted(ROOTS)} must equal allcheck's lanes {sorted(listed)}"
     green = {lane: 100.0 for lane in base}
     total = 100.0 * len(base)
 

@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2151 | 2026-10-12 .. 2026-12-11 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2152 | 2026-10-12 .. 2026-12-11 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -72,7 +72,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | linux_user | 16 | 1 |
 | model | 114 | 1 |
 | test | 422 | 14 |
-| tooling | 219 | 26 |
+| tooling | 220 | 27 |
 | docs | 117 | 0 |
 | hardware | 61 | 1 |
 | other | 757 | 1 |
@@ -87,7 +87,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | test | 602 | 32 |
 | qemu | 25 | 0 |
 | hardware | 34 | 5 |
-| review | 1925 | 36 |
+| review | 1926 | 37 |
 | design | 11 | 11 |
 
 ### Prevention rung
@@ -97,7 +97,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | type system | 174 | 15 |
 | compiler lint | 58 | 0 |
 | model check | 81 | 1 |
-| build check | 795 | 31 |
+| build check | 796 | 32 |
 | test | 228 | 10 |
 | none | 1289 | 32 |
 
@@ -112,7 +112,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 3 | 29 | 1 | 0 | 12 | 10 | 0 | 3 | 50 | 108 |
 | 2026-10 | 111 | 209 | 12 | 71 | 227 | 128 | 75 | 40 | 458 | 1331 |
 | 2026-11 | 43 | 368 | 2 | 30 | 90 | 41 | 22 | 6 | 162 | 764 |
-| 2026-12 | 71 | 76 | 1 | 13 | 91 | 39 | 19 | 11 | 77 | 398 |
+| 2026-12 | 71 | 76 | 1 | 13 | 91 | 40 | 19 | 11 | 77 | 399 |
 
 ### Found by
 
@@ -123,7 +123,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 0 | 2 | 0 | 21 | 11 | 9 | 64 | 1 | 108 |
 | 2026-10 | 2 | 10 | 8 | 347 | 11 | 20 | 928 | 5 | 1331 |
 | 2026-11 | 0 | 1 | 0 | 160 | 1 | 0 | 602 | 0 | 764 |
-| 2026-12 | 0 | 4 | 0 | 74 | 0 | 4 | 315 | 1 | 398 |
+| 2026-12 | 0 | 4 | 0 | 74 | 0 | 4 | 316 | 1 | 399 |
 
 ### Prevention rung
 
@@ -134,7 +134,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
 | 2026-10 | 113 | 56 | 46 | 386 | 128 | 602 | 1331 |
 | 2026-11 | 37 | 2 | 21 | 235 | 49 | 420 | 764 |
-| 2026-12 | 18 | 0 | 7 | 141 | 28 | 204 | 398 |
+| 2026-12 | 18 | 0 | 7 | 142 | 28 | 204 | 399 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -155,3 +155,4 @@ column of each total counts just the rows checked by hand (`sample` and
 | D2623 | 2026-12-11 | tooling | checkpoint_rebase left append-only SPACE_REVIEW.md conflicts and stale generated map digests to a stale rerere resolution | none | #1659 |
 | D2624 | 2026-12-11 | tooling | RPi5 Linux SWD launch selected serial10 (BCM2712 uart10), but the Debug Probe UART on this board is RP1 uart0 (serial0) that Takibi uses, so Linux booted silently | build check | #1664 |
 | D2625 | 2026-12-11 | tooling | rpi5_linux_swd.sh defaulted to 1000 kHz SWD while the Makefile validates 30000 kHz | build check | #1665 |
+| D2626 | 2026-12-11 | tooling | scripts/lane_delta.py kept its own copy (ROOTS) of the allcheck lane list, so a lane added to allcheck (riscvcheck) was projected as +0 CPU s | build check | #1668 |

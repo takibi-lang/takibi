@@ -44,7 +44,7 @@ def main() -> int:
             'effective=raw if raw not in ("", "<unset>") else os.environ["CONTROL_CPUS"]\n'
             'print("BUDGET",sys.argv[1],raw or "<empty>",effective,sys.argv[2])\n')
         child = scratch / "child.mk"
-        goals = "allcheck-prebuild modelcheck langcheck slowcheck test linuxcheck kernelcheck"
+        goals = "allcheck-prebuild modelcheck langcheck slowcheck test linuxcheck riscvcheck kernelcheck"
         child.write_text(f'.PHONY: {goals}\n{goals}:\n'
                          f'\t@python3 {probe} $@ "$(origin MODELCHECK_JOBS)"\n')
         overlay = scratch / "probe.mk"
