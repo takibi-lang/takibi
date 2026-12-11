@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-10",
+  "date": "2026-12-11",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "1bfc9c76ed80ef942b0cccda3aad42fab2008c147dd2ff081b4ccbf64ecb1c88",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto ebe59afa: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/reuse). #1650 exec chain depth: standard linked QEMU and RPi5 test kernels (kernel.elf) against 216d6065c (scripts/space_delta.py), and the deepest static call path of the four kernel objects (scripts/buildcheck_stack_depth.py).",
+  "decision": "reuse",
+  "source_sha256": "12c753be7ff7e0baa2355ca662b553222caa628a8637395223726500bb70f57a",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 59ce3226: this branch's review, rebound to the merged sources (upstream's record was 2026-12-10 incremental/measured). Issue #1158 (Linux reference reproducible from make) on top of origin/main b3e32a69f, whose #1575/#1565 review this reuses: the only production-scope change adds host-only Makefile targets (linux-reference-qemu, linux-reference-rpi5, rpi5-sdcard) that fetch or build Linux reference inputs and install the SD stub; no compiler, kernel or linker source or kernel build rule changes, so both linked kernels are the reviewed #1565 build.",
   "evidence": [
-    "docs/STACK_DEPTH_1650_SPACE.md"
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text +536 B on both kernels (QEMU 930148 -> 930684, RPi5 4325424 -> 4325960); data, BSS, read-only symbols and usable_ram_start unchanged. Deepest static path QEMU 9056 -> 7936, RPi5 8960 -> 7824 (debug 13568 -> 12064, 13472 -> 11952). Adopted.",
+  "assessment": "Reuse: no kernel byte can move (new host-only Makefile targets, scripts and docs). Text (QEMU 929892, RPi5 4325168), data, BSS and usable_ram_start as recorded by #1565. Not remeasured.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
