@@ -29639,6 +29639,17 @@ fn check() {
                   + (e as i64) + (f as i64) + ((g & 1) as i64); }" ()))
          ["aarch64-none-elf"; "riscv32-unknown-none-elf"]);
 
+  (* GitHub issue #1645: an unsupported operator in a const initializer
+     named the accepted forms instead of a bare "Syntax error". *)
+  Alcotest.test_case
+    "issue #1645: a const initializer with << names what is accepted"
+    `Quick
+    (fun () ->
+       expect_type_error "const 'A1645' initializer must be a compile-time integer constant expression"
+         "const A1645: u32 = 1 << 6; fn f1645() -> u32 { return A1645; }" ();
+       expect_type_error "write the folded literal, e.g. 64 for 1 << 6"
+         "const B1645: u32 = 0xF0 & 0x3C; fn g1645() -> u32 { return B1645; }" ());
+
   Alcotest.test_case
     "DMA cache builtins lower to real dc cvac/dc ivac range loops on \
      AArch64 (issue #146: previously only a bare dsb was emitted here, \

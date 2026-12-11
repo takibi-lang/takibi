@@ -455,6 +455,17 @@ item:
       Const_env.record_if_wrapped name $startpos(n) $endpos(n) e;
       Const_env.define_if_literal name (Some e);
       ConstDef (name, ty, e, loc) }
+  | private_flag CONST name = IDENT COLON type_expr ASSIGN array_size error
+  | private_flag CONST name = IDENT COLON type_expr ASSIGN error
+    (* GitHub issue #1645: name what a const initializer may be instead
+       of a bare "Syntax error" (e.g. `const A: u32 = 1 << 6;`). *)
+    { raise (Types.TypeError ($startpos(name),
+        Printf.sprintf
+          "const '%s' initializer must be a compile-time integer constant \
+           expression: integer literals, earlier const names, sizeof(T), \
+           and + - * / with parentheses; other operators (<< >> & | ^ ...) \
+           are not accepted here -- write the folded literal, e.g. 64 for \
+           1 << 6 (GitHub issue #1645)" name)) }
   | p = private_flag kw = IDENT LET MUT name = IDENT COLON ty = type_expr SEMI
     (* GitHub issue #203: `scratch let mut g: T;` -- per-call scratch
        storage, uninitialized at the entry of every function. *)
