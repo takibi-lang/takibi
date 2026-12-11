@@ -28,3 +28,9 @@ module root without code.
 `scripts/space_delta.py 9ed01531f`: QEMU text 930684 -> 930684, RPi5 text
 4325960 -> 4325960, data, BSS and usable_ram_start unchanged, no symbol
 changed size. The slice adds a policy flag and a module root without code.
+
+## D56 (three targets made private)
+
+`scripts/space_delta.py` against 56d89aa08: QEMU text 931356 -> 931356,
+RPi5 text 4326608 -> 4326608, data, BSS and usable_ram_start unchanged, no
+symbol changed size.
