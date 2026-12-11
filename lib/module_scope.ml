@@ -97,9 +97,11 @@ let note_const_ref name pos = const_refs := (name, pos) :: !const_refs
 
 let module_of file = Hashtbl.find_opt file_module (canonical file)
 
-let visible ?name ~decl_file (use_loc : Lexing.position) =
-  let use_file = file_of use_loc in
-  decl_file = use_file
+let rec visible ?name ~decl_file (use_loc : Lexing.position) =
+  visible_from_file ?name ~decl_file (file_of use_loc)
+
+and visible_from_file ?name ~decl_file use_file =
+  canonical decl_file = canonical use_file
   || (match module_of decl_file, module_of use_file with
       | Some a, Some b -> a = b | _ -> false)
   || (match name, module_of use_file with
