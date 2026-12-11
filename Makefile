@@ -3698,6 +3698,28 @@ fpga-hw-ci:
 	@$(WORKER_LAND_WAIT)
 	scripts/fpga_i9.sh hw-ci $(CHECKS)
 
+## riscv-tier: the RISC-V check tier of #1556 (docs/RISCV_TIERS.md). The tier
+## is scripts/riscv_tier.py's classification of origin/main...HEAD unless
+## RISCV_TIER=none|software|full is given (full for the weekly run and RTL
+## bumps). Runs every lane of the tier, then fails if any failed. In no
+## aggregate: the coordinator runs it as a separate job, never inside land.
+## The FPGA lanes write the board's flash kernel slot and need
+## FPGA_I9_FLASH_KERNEL=1 (docs/FPGA_I9.md).
+.PHONY: riscv-tier
+riscv-tier:
+	@tier="$(RISCV_TIER)"; \
+	if [ -z "$$tier" ]; then \
+	  python3 scripts/riscv_tier.py || exit 1; \
+	  tier=$$(python3 scripts/riscv_tier.py | sed -n 's/^tier: //p'); fi; \
+	lanes=$$(python3 scripts/riscv_tier.py --lanes "$$tier") || exit 1; \
+	failed=""; \
+	for lane in $$lanes; do \
+	  echo "riscv-tier $$tier: $$lane"; \
+	  $(MAKE) --no-print-directory $$lane || failed="$$failed $$lane"; \
+	done; \
+	if [ -n "$$failed" ]; then echo "FAIL riscv-tier $$tier:$$failed" >&2; exit 1; fi; \
+	echo "PASS riscv-tier $$tier"
+
 # GitHub issue #1549: hardware.lock against the shared takibi-hardware cache,
 # with planted controls. No network, about 0.1 s, so it runs in langcheck.
 .PHONY: hardware-lock-check

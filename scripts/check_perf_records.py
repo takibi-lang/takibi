@@ -74,6 +74,8 @@ def problems():
             out.append(f"planted defect accepted: {name}")
     if pr.due_notice([], NOW) is None:
         out.append("no record does not make a measurement due")
+    elif "RISCV_TIER=full" not in pr.due_notice([], NOW):
+        out.append("the due notice does not name the weekly RISC-V full set (#1556)")
     for days, due in ((6, False), (7, True), (30, True)):
         dated = {**row, "date": (NOW - datetime.timedelta(days=days)).strftime(
             "%Y-%m-%dT%H:%M:%SZ")}

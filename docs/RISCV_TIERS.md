@@ -11,7 +11,7 @@ an aggregate: placement stays with the maintainer (#908, D10, D14).
 
 `scripts/riscv_tier.py` (`--base`/`--head`, or `--paths`) classifies
 `git diff --name-only BASE...HEAD`. The highest tier among the paths wins.
-`--controls` plants twelve diffs with known tiers.
+`--controls` plants twelve diffs with known tiers and checks the lane lists.
 
 | Class | Paths | Tier |
 |---|---|---|
@@ -29,52 +29,91 @@ directory errs toward running QEMU.
 
 ## Lanes per tier and measured cost
 
+`make riscv-tier` runs the tier of `origin/main...HEAD` (or
+`RISCV_TIER=none|software|full`): every lane of the tier in the order below,
+then it fails naming each lane that failed. The lane list is
+`scripts/riscv_tier.py --lanes TIER`; its controls require every listed lane
+to be a make target and the software lanes to be a subset of the full ones.
+The FPGA lanes need `FPGA_I9_FLASH_KERNEL=1` (they write the board's flash
+kernel slot, docs/FPGA_I9.md) and refuse without it.
+
 Always, in langcheck (so cicheck and allcheck) whatever the tier:
 `riscv32-compile-check` (3.2-3.7 s wall) and `hardware-lock-check`
-(0.11 s). Costs below are #1553's and #1549's 2026-12-09 measurements
-(`docs/BUILD_CHECKS.md`).
+(0.11 s). Costs below are #1553's, #1549's and #1631's measurements
+(`docs/BUILD_CHECKS.md`, `docs/FPGA_I9.md`).
 
 | Lane | software | full | Wall cost |
 |---|---|---|---|
+| `riscv32-tools-check` | no | yes | under 1 s |
 | `riscv32-bare-qemu` | yes | yes | 0.7 s (one leased vCPU) |
 | `riscv32-bare-qemu-controls` | yes | yes | 4.0 s (3 s hang timeout) |
-| `fpga-i9-kernel-smoke` (FPGA board, docs/FPGA_I9.md) | yes | yes | not passing yet (flash write blocked, #1631) |
-| `fpga-hw-ci` (takibi-hardware make ci set) | no | yes | about 27 min, 18 checks (2026-12-10: board-sim-i9 368 s, riscv-tests 323 s, synth 250 s, netlist-sim-i9 245 s, test 142 s) |
-| `riscv32-tools-check` | no | yes | under 1 s |
-| `riscv32-bare-soc` (Verilator) | no (see open question) | yes | 25.5 s (20 s model build) |
-| `riscv32-bare-soc-controls` | no | yes | 78 s |
 | `hardware-linux-sim` (Verilator) | no | yes | about 42 min |
+| `riscv32-bare-soc` (Verilator) | no | yes | 25.5 s (20 s model build) |
+| `riscv32-bare-soc-controls` | no | yes | 78 s |
+| `fpga-i9-kernel-smoke` (FPGA board, `fpga-i9` lease) | yes | yes | see docs/FPGA_I9.md (#1631) |
+| `fpga-hw-ci` (takibi-hardware make ci set) | no | yes | about 27 min, 18 checks (2026-12-10: board-sim-i9 368 s, riscv-tests 323 s, synth 250 s, netlist-sim-i9 245 s, test 142 s) |
 
-Software tier: about 5 s. Full tier without FPGA: about 45 min, dominated
-by `hardware-linux-sim`.
+Measured 2026-12-11: `make riscv-tier RISCV_TIER=software` without the
+flash flag, 20 s wall and 62 CPU-s including the compiler build, the QEMU
+lanes passing and `fpga-i9-kernel-smoke` refused. Full tier: about 70 min,
+dominated by `hardware-linux-sim` and `fpga-hw-ci`.
 
-Open question for the maintainer: `riscv32-bare-soc` is a Verilator run,
-which the decision excludes from the software tier, but it is the only
-takibi-hardware SoC evidence until the FPGA board exists. Option: run it in
-the software tier for the riscv32-arch class only, until the FPGA lane
-replaces it.
+`riscv32-bare-soc` stays out of the software tier, as the decision says:
+the FPGA board run is the software tier's SoC evidence now that
+`fpga-i9-kernel-smoke` exists (#1631). When the board cannot run (power
+cycle needed), the lane fails and the coordinator stops and tells the
+maintainer; it does not substitute the Verilator run silently.
+
+## Weekly full set
+
+`scripts/perf_records.py due`, which land prints after a push (#1158),
+names `make riscv-tier RISCV_TIER=full FPGA_I9_FLASH_KERNEL=1` beside
+`make perf-weekly` whenever the weekly measurement is due. The coordinator
+runs both as separate jobs while no land is queued; nothing in land runs
+or waits on them. `scripts/check_perf_records.py` (langcheck) requires the
+notice to name it.
+
+## Guards
+
+- Bitstream: every load checks `top.bit.stamp` against `hardware.lock`'s
+  commit and the bitstream's sha256 and refuses a mismatch
+  (docs/FPGA_I9.md, "Bitstream guard").
+- Board lease: every `fpga-i9-*` target holds the host-wide `fpga-i9`
+  lease; a board that needs a power cycle is reported to the maintainer
+  (docs/FPGA_I9.md, "Leases", "Manual steps").
+
+## Reproducing an FPGA-only failure in Verilator
+
+1. Confirm the failing load printed `fpga-i9: loading ... (hardware
+   <commit>, ...)` with `hardware.lock`'s commit; a mismatch is refused
+   before the run, so a different commit means a stale or dirty
+   `TAKIBI_HARDWARE_DIR`.
+2. Run `make riscv32-bare-soc` on the same Takibi HEAD. It compiles the same
+   `kernel/tests/riscv32_bare/soc_i9.tkb` image the board gets through the
+   same flash kernel slot, and runs it in the pinned SoC's Verilator model
+   in lockstep with the golden model. A failure here is a Takibi or RTL bug
+   reproduced in simulation: debug it there.
+3. If simulation passes, the difference is synthesis, timing or the board:
+   run `make fpga-hw-ci CHECKS="synth netlist-sim-i9 board-sim-i9"` to
+   compare the synthesized netlist with the RTL, then `make
+   fpga-i9-mcu-smoke` to check the board, cable and UART alone.
+4. Record which step first differs on the issue; an RTL or synthesis bug
+   also gets a takibi-hardware BUGS.md entry.
+
+Known gaps (accepted on #1556): synthesis-vs-simulation differences and RTL
+bugs that software does not visibly trigger are caught only by the full
+set on an RTL bump and weekly.
 
 ## Lane cache (#1555) and lane budget (#908)
 
 No RISC-V lane is in allcheck, so the lane cache does not apply today. If
 one is placed there, it compiles its kernel with the compiler at lane time
 and must be keyed like `kernelcheck-debug-return-abi-qemu` (not cacheable,
-or with `lib/`, `bin/` and `hardware.lock` in its inventory). The classifier
-then adds nothing to allcheck: the cache key already skips an unchanged
-lane. The tiers matter for the runs outside land (soc, `hardware-linux-sim`,
-FPGA), which no cache covers.
+or with `lib/`, `bin/` and `hardware.lock` in its inventory).
 
-allcheck is over its 15000 CPU-s budget (`scripts/check_lane_budget.py`,
-D10 pending), so this slice adds nothing to it. Placement options:
-
-1. No aggregate (recommended now): the coordinator runs
-   `scripts/riscv_tier.py` on each branch before land and runs the tier's
-   lanes as a separate job. Zero land cost; relies on the coordinator.
-2. `riscv32-bare-qemu` and its controls in slowcheck: about 5 s wall and
-   one vCPU; no allcheck budget effect; catches software-tier breakage on
-   every scripts/ land.
-3. The same in allcheck: about 5 s, but needs D10 first and counts as a new
-   QEMU lane against `QEMU_LANE_LIMIT`.
-
-The soc lanes and `hardware-linux-sim` stay out of every aggregate in all
-three options: they run on RTL bumps and weekly.
+allcheck is at its 15000 CPU-s budget (`scripts/check_lane_budget.py`), so
+`make riscv-tier` is in no aggregate: the coordinator runs it on each
+branch whose tier is not `none`, before land, as a separate job (option 1
+on #1556). Moving `riscv32-bare-qemu` and its controls (about 5 s, one
+vCPU) into slowcheck or allcheck remains a maintainer placement choice
+(#908); the Verilator and FPGA lanes stay out of every aggregate.

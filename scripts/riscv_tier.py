@@ -7,8 +7,9 @@ FPGA board and QEMU; a Takibi compiler or software change runs only
 riscv32 QEMU and the FPGA board. docs/RISCV_TIERS.md maps the change
 classes to lanes, their measured cost and the lane cache and budget.
 
-This script only prints the tier. It runs no lane and is wired into no
-aggregate: placing the lanes is a maintainer decision (#908, #1556).
+This script only prints the tier and its make targets; `make riscv-tier`
+runs them. Neither is wired into an aggregate: placing the lanes is a
+maintainer decision (#908, #1556).
 
 (default) --base REV --head REV
     Classify `git diff --name-only BASE...HEAD` (defaults origin/main and
@@ -18,6 +19,9 @@ aggregate: placing the lanes is a maintainer decision (#908, #1556).
 --paths PATH...
     Classify the given repository paths instead of a git diff.
 
+--lanes TIER
+    Print only the make targets of TIER, one per line (for make riscv-tier).
+
 --controls
     Planted diffs with a known tier; each must classify to exactly it.
 
@@ -26,6 +30,8 @@ QEMU rather than skipping it.
 """
 import argparse
 import fnmatch
+import os
+import re
 import subprocess
 import sys
 
@@ -76,16 +82,18 @@ LANES = {
     "software": [
         "riscv32-bare-qemu",
         "riscv32-bare-qemu-controls",
-        "FPGA board run (not yet built; #1556 guards)",
+        "fpga-i9-kernel-smoke",
     ],
+    # hardware-linux-sim first: it builds the Verilator model the soc lanes use.
     "full": [
         "riscv32-tools-check",
         "riscv32-bare-qemu",
         "riscv32-bare-qemu-controls",
+        "hardware-linux-sim",
         "riscv32-bare-soc",
         "riscv32-bare-soc-controls",
-        "hardware-linux-sim",
-        "FPGA board run (not yet built; #1556 guards)",
+        "fpga-i9-kernel-smoke",
+        "fpga-hw-ci",
     ],
 }
 
@@ -143,6 +151,21 @@ def controls():
            ["kernel/tests/riscv32_bare/NOTES.md"], "software")
     expect("unlisted path", ["newdir/thing.c"], "software")
     expect("software and lock", ["lib/llvm_gen.ml", "hardware.lock"], "full")
+    # Every lane a tier names is a make target, so make riscv-tier cannot
+    # silently drift from the Makefile.
+    makefile = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "..", "Makefile")).read()
+    for tier, lanes in sorted(LANES.items()):
+        for lane in lanes:
+            cases.note()
+            if not re.search(r"^%s:" % re.escape(lane), makefile, re.M):
+                print("FAIL riscv-tier control: %s lane %s is not a make "
+                      "target" % (tier, lane), file=sys.stderr)
+                sys.exit(1)
+    if not set(LANES["software"]) <= set(LANES["full"]):
+        print("FAIL riscv-tier control: software lanes not all in full",
+              file=sys.stderr)
+        sys.exit(1)
     report_pass("riscv-tier-controls",
                 "planted diffs classify to their expected tiers",
                 cases=cases.ran)
@@ -155,9 +178,13 @@ def main():
     ap.add_argument("--base", default="origin/main")
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--paths", nargs="*")
+    ap.add_argument("--lanes", choices=TIERS)
     args = ap.parse_args()
     if args.controls:
         return controls()
+    if args.lanes:
+        print("\n".join(LANES[args.lanes]))
+        return 0
     if args.paths is not None:
         return report(args.paths)
     out = subprocess.run(

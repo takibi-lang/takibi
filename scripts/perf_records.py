@@ -249,20 +249,26 @@ def read_records(directory):
     return rows, problems
 
 
+# GitHub issue #1556: the weekly RISC-V full set rides on the same notice.
+RISCV_WEEKLY = ("; also run `make riscv-tier RISCV_TIER=full "
+                "FPGA_I9_FLASH_KERNEL=1` as a separate job (#1556)")
+
+
 def due_notice(rows, now):
     """The notice land prints, or None when the newest record is fresh."""
     dates = [parse_date(row["date"]) for row in rows]
     if not dates:
         return (f"land: perf measurement due: {PERF_DIR}/ has no record yet; "
                 "run `make perf-weekly` as a separate job when no land is "
-                "queued (#1158)")
+                "queued (#1158)" + RISCV_WEEKLY)
     newest = max(dates)
     age = (now - newest).days
     if age < DUE_DAYS:
         return None
     return (f"land: perf measurement due: the newest {PERF_DIR}/ record is "
             f"{age} days old ({newest.strftime('%Y-%m-%d')}); run `make "
-            "perf-weekly` as a separate job when no land is queued (#1158)")
+            "perf-weekly` as a separate job when no land is queued (#1158)"
+            + RISCV_WEEKLY)
 
 
 def main(argv):

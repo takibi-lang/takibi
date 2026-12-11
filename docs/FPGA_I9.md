@@ -89,6 +89,7 @@ commit than `hardware.lock` (or `TAKIBI_HARDWARE_DIR`'s HEAD, with
 
 `fpga-i9-kernel-smoke` is the FPGA board run of both tiers in
 `docs/RISCV_TIERS.md`; `fpga-hw-ci` (with `hardware-linux-sim`) belongs to
-the full tier (RTL change, weekly). The takibi-hardware board loads
+the full tier (RTL change, weekly). `make riscv-tier` runs a tier;
+`docs/RISCV_TIERS.md` also gives the FPGA-to-Verilator repro procedure. The takibi-hardware board loads
 (`i9-prog`, `jtag-test`) are covered by the smokes here, and its
 `soc-i9-sim` by `make hardware-linux-sim`.
