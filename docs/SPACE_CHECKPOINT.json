@@ -2,11 +2,11 @@
   "date": "2026-12-11",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "cc30a4c75ba0e61c952ca3699b39a37b4bf0154286cbc65f227a6517b0b7cf30",
-  "workload": "Issue #1553: a bare-metal riscv32 AtomicWord test program under kernel/tests/riscv32_bare and its runner; no production kernel source, layout or build flag change.",
+  "source_sha256": "6a7992f6865be0675cdba3344bc3ffe3067b482a07c60931f0e3eb197e75cf2b",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 5e97acdf: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto ebdbac7c: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/reuse). Issue #1563 slice 4: itimerval through the user ABI, inline user ABI getters. QEMU and RPi5 production kernels against origin/main aeeb621c9 with scripts/space_delta.py under LLVM 20.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "space_delta.py against ebdbac7c4: both production kernels identical in text, data, BSS, symbols and usable_ram_start. docs/SPACE_REVIEW.md '#1553 AtomicWord bare-metal riscv32 test (measured)' section.",
+  "assessment": "Text -840 B on QEMU and -824 B on RPi5; data, BSS, read-only symbols and usable_ram_start unchanged. Accepted; docs/SPACE_REVIEW.md '#1563 itimerval per user ABI, inline getters (measured)' section.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
