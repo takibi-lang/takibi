@@ -62,15 +62,19 @@ The compiler emits no llvm.lifetime.start/end. An upper-bound experiment
 marked every block-scoped `let mut` slot, with no escape filtering (so not
 sound as it stands), against 6b522ca28:
 
-| | before | lets marked |
-|---|---|---|
-| deepest path, QEMU release | 7936 | 7920 |
-| deepest path, RPi5 release | 7824 | 7808 |
-| deepest path, RPi5 debug | 11920 | 11824 |
-| sum of frames, RPi5 release | 284576 | 285136 |
-| text, RPi5 main.o | 4319622 | 4319778 |
+A second experiment marked only the call temporaries (`arg.copy`,
+`ret.slot`) around their uses inside one basic block.
 
-Only two frames shrank. The bytes on the deep path are by-value record
+| | before | lets marked | temporaries marked |
+|---|---|---|---|
+| deepest path, QEMU release | 7936 | 7920 | 7904 |
+| deepest path, RPi5 release | 7824 | 7808 | 7824 |
+| deepest path, RPi5 debug | 11920 | 11824 | 11776 |
+| sum of frames, RPi5 release | 284576 | 285136 | 283968 |
+| text, RPi5 main.o | 4319622 | 4319778 | 4319578 |
+
+Neither experiment gains 256 B (the stack-depth MARGIN) on any path, so
+neither is adopted. In the first, only two frames shrank; in the second, five. The bytes on the deep path are by-value record
 arguments, their copies and SSA aggregates, not `let mut` slots, and a
 sound version would also have to exclude every slot whose address
 escapes (`&x`, slices of local arrays).
