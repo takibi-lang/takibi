@@ -31,6 +31,10 @@ Each row records where it came from. The periods are not equally complete:
 - Backfilled rows hold classified labels, not the audits' text: class,
   cause and rung were assigned by keyword (`classified` = `auto`). Rows
   added from 2026-12-11 on are written by hand (`reviewed`).
+- The backfilled rows were produced by `scripts/defect_ledger_backfill.py`
+  (one-time, re-runnable, not in any check lane). Its input is the
+  private session audits and the GitHub issue list; it writes only
+  labels, issue titles and ids, never audit text.
 
 ### Reliability of the keyword classification
 
