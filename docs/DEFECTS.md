@@ -94,12 +94,12 @@ column of each total counts just the rows checked by hand (`sample` and
 
 | rung | all rows (indicative) | reviewed only |
 | --- | --- | --- |
-| type system | 190 | 48 |
+| type system | 192 | 50 |
 | compiler lint | 58 | 0 |
 | model check | 80 | 7 |
 | build check | 823 | 190 |
 | test | 253 | 62 |
-| none | 1222 | 159 |
+| none | 1220 | 157 |
 
 ## Trends by month (all rows, indicative only)
 
@@ -134,7 +134,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
 | 2026-10 | 113 | 56 | 46 | 386 | 128 | 602 | 1331 |
 | 2026-11 | 37 | 2 | 21 | 235 | 49 | 420 | 764 |
-| 2026-12 | 34 | 0 | 6 | 169 | 53 | 137 | 399 |
+| 2026-12 | 36 | 0 | 6 | 169 | 53 | 135 | 399 |
 
 ## Root cause (rows written from 2026-12-11)
 
