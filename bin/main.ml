@@ -113,7 +113,6 @@ let () =
   let facts_dir = ref "" in
   let kernel_caller_rules = ref "" in
   let dma_fixed_module = ref "" in
-  let report_privacy_rows = ref false in
   let dma_rx_caller_rules = ref "" in
   let check_ext2_release_log = ref false in
   let generate = ref None in
@@ -166,8 +165,6 @@ let () =
       "enforce the kernel caller policy compiled from this TSV in the repository root";
     flag "--dma-fixed-module" Policy ~arg:("<name>", "a module name") (set dma_fixed_module)
       "every dma_fixed record is declared in a member of this module, and every member declares one";
-    flag "--report-privacy-implied-rows" Policy (on report_privacy_rows)
-      "list the --kernel-allowed-callers rows whose callers all lie in the private target's file or module";
     flag "--dma-rx-allowed-callers" Policy ~arg:path (set dma_rx_caller_rules)
       "enforce the RX extent mint rows of the kernel caller policy";
     (* GitHub issue #1561: what a `use` path's reserved `@` segment names. *)
@@ -576,35 +573,6 @@ let () =
       if caller_rules <> "" then begin
         match Kernel_caller_policy.check ~required_rx_mints:rx_mints ~rx_mints_only caller_rules graph with
         | Ok (rules, callers) ->
-            (* GitHub issue #1008 s4: a migration aid, printed only on
-               request. A row whose target is `private` and whose callers
-               all lie in the target's scope adds only function
-               granularity inside that scope; D49 rule 1 makes such a row
-               privacy unless the pinning is the point of the row. *)
-            if !report_privacy_rows then
-              List.iter (fun (r : Kernel_caller_policy.rule) ->
-                match Hashtbl.find_opt Type_inf.private_functions r.target with
-                | Some decl_file
-                  when Kernel_caller_policy.Callers.for_all (fun (file, _) ->
-                         Module_scope.visible_from_file ~name:r.target ~decl_file file)
-                         r.allowed ->
-                    Printf.printf "PRIVACY-IMPLIED %s\t%s\t%s\t%d caller(s)\n"
-                      r.name r.target (Module_scope.scope_text decl_file)
-                      (Kernel_caller_policy.Callers.cardinal r.allowed)
-                | _ ->
-                    let def = List.find_map (function
-                      | Ast.FuncDef f when f.name = r.target ->
-                          Some (Ast.source_file_of_loc f.def_loc)
-                      | _ -> None) prog in
-                    (match def with
-                     | Some decl_file
-                       when Kernel_caller_policy.Callers.for_all (fun (file, _) ->
-                              Module_scope.visible_from_file ~decl_file file)
-                              r.allowed ->
-                         Printf.printf "PRIVATE-CANDIDATE %s\t%s\t%s\t%d caller(s)\n"
-                           r.name r.target (Module_scope.scope_text decl_file)
-                           (Kernel_caller_policy.Callers.cardinal r.allowed)
-                     | _ -> ())) (Kernel_caller_policy.read_rules caller_rules);
             Printf.printf "PASS allowed-callers: %d guarded functions and %d reviewed callers; per rule, planted calls, function values and missing callers are checked\n%!"
               rules callers
         | Error problems ->
