@@ -1,0 +1,107 @@
+// GitHub issues #1563 and #1663: the Linux rv32 (ilp32) syscall numbers
+// this kernel answers, each mapped to the canonical number its dispatcher
+// matches (kernel/kernel/syscall.tkb's AArch64 asm-generic numbering).
+// Decision D11: RV32 user space is the Linux rv32 ABI as is, and a number
+// the kernel does not implement on rv32 returns ENOSYS.
+//
+// The rule (#1663): an rv32 number maps to a canonical one only when it is
+// listed here; every other rv32 number is Absent and answers ENOSYS. Both
+// ABIs number from asm-generic/unistd.h, so most entries are the same
+// number; rv32 has only the time64 variants of the time syscalls (403
+// clock_gettime64 for 113, 407 clock_nanosleep_time64 for 115, 414
+// ppoll_time64 for 73), so the time32 numbers are Absent on rv32 even
+// though AArch64 serves them. 451-453 are Linux's cachestat, fchmodat2 and
+// map_shadow_stack on rv32, which this kernel does not implement: they are
+// Absent, and the Takibi-private calls AArch64 serves there (UART RX wait,
+// parent and workload progress, kernel test payloads) have no rv32 number
+// until an rv32 test needs one (local decision on #1663, 2026-12-11).
+//
+// A number is listed only when its handler reads and writes the user ABI's
+// layouts (kernel/lib/user_abi_layout.tkb) or touches no user struct whose
+// layout differs. Calls whose rv32 argument convention differs (llseek at
+// 62, mmap2 at 222, 64-bit offsets in register pairs), whose handlers still
+// assume lp64 (execve's argv array, clone's frame copy), or whose signal
+// frame is arch code (rt_sigreturn) stay Absent until that work is done.
+//
+// Current limitations (2026-12-11):
+// - No rv32 kernel calls syscall_number_rv32 yet; linux_user/syscall_rv32
+//   checks the table, and a RISC-V tree's syscall_number_canonical will
+//   call it. AArch64's is the identity (kernel/arch/arm64/kernel/
+//   syscall_number.tkb).
+// - The list is hand-maintained against asm-generic/unistd.h; the test
+//   checks that no rv32 or canonical number appears twice and that the
+//   colliding and time32 numbers are Absent, not that the list is complete.
+// - Purely arithmetic; no shared state.
+
+const SYSCALL_RV32_ENTRIES: usize = 47;
+
+// rv32 number, canonical number; one row per entry.
+let SYSCALL_RV32_TABLE: [u16; 94] = {
+    17, 17,      // getcwd
+    23, 23,      // dup
+    24, 24,      // dup3
+    29, 29,      // ioctl (termios and winsize: same layout on both ABIs)
+    34, 34,      // mkdirat
+    35, 35,      // unlinkat
+    48, 48,      // faccessat
+    49, 49,      // chdir
+    56, 56,      // openat
+    57, 57,      // close
+    59, 59,      // pipe2
+    61, 61,      // getdents64 (linux_dirent64: same layout)
+    63, 63,      // read
+    64, 64,      // write
+    65, 65,      // readv (iovec per user ABI)
+    66, 66,      // writev
+    78, 78,      // readlinkat
+    93, 93,      // exit
+    94, 94,      // exit_group
+    96, 96,      // set_tid_address
+    102, 102,    // getitimer (itimerval per user ABI)
+    103, 103,    // setitimer
+    124, 124,    // sched_yield
+    129, 129,    // kill
+    130, 130,    // tkill
+    131, 131,    // tgkill
+    132, 132,    // sigaltstack (stack_t per user ABI)
+    134, 134,    // rt_sigaction (struct sigaction per user ABI)
+    135, 135,    // rt_sigprocmask (8-byte sigset on both)
+    160, 160,    // uname
+    166, 166,    // umask
+    172, 172,    // getpid
+    173, 173,    // getppid
+    174, 174,    // getuid
+    175, 175,    // geteuid
+    176, 176,    // getgid
+    177, 177,    // getegid
+    178, 178,    // gettid
+    214, 214,    // brk
+    215, 215,    // munmap
+    226, 226,    // mprotect
+    261, 261,    // prlimit64 (rlimit64: same layout)
+    278, 278,    // getrandom
+    291, 291,    // statx
+    403, 113,    // clock_gettime64 -> clock_gettime
+    407, 115,    // clock_nanosleep_time64 -> clock_nanosleep
+    414, 73      // ppoll_time64 -> ppoll
+};
+
+must_use variant SyscallNumber { Canonical(usize); Absent; }
+
+fn syscall_rv32_entry_raw(index: {0..<SYSCALL_RV32_ENTRIES as usize}) -> usize {
+    return SYSCALL_RV32_TABLE[2 * index] as usize;
+}
+
+fn syscall_rv32_entry_canonical(index: {0..<SYSCALL_RV32_ENTRIES as usize})
+        -> usize {
+    return SYSCALL_RV32_TABLE[2 * index + 1] as usize;
+}
+
+fn syscall_number_rv32(raw: usize) -> SyscallNumber {
+    for i: usize in 0..<SYSCALL_RV32_ENTRIES {
+        if (syscall_rv32_entry_raw(i) == raw) {
+            return SyscallNumber::Canonical(syscall_rv32_entry_canonical(i));
+        }
+    }
+    return SyscallNumber::Absent;
+}

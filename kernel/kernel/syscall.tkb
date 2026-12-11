@@ -4,6 +4,7 @@ use "kernel/mm/page.tkb";
 use "kernel/mm/address_space.tkb";
 use "kernel/mm/user_memory.tkb";
 use "kernel/lib/user_abi_layout.tkb";
+use "kernel/arch/@/kernel/syscall_number.tkb";
 use "kernel/arch/@/kernel/user_entry_extern.tkb";
 use "kernel/arch/@/kernel/arch_frame.tkb";
 use "kernel/arch/@/kernel/frame_ref.tkb";
@@ -7317,12 +7318,17 @@ fn syscall_sigaltstack(
     let mut old: SignalAltStack =
         kernel_process_current_signal_altstack(current_authority);
     if (new_address != 0) {
-        match user_range_check_read(current_authority, new_address, 24) {
+        // GitHub issue #1563: stack_t as the user ABI lays it out.
+        let abi: UserAbi = user_abi_current();
+        match user_range_check_read(current_authority, new_address,
+                                    user_abi_stack_bytes(abi)) {
             UserReadRangeResult::Fault => { return LINUX_EFAULT; }
             UserReadRangeResult::Ok(range) => {
-                let (sp_ok, new_sp) = user_read_u64(range, 0);
-                let (flags_ok, new_flags) = user_read_u32(range, 8);
-                let (size_ok, new_size) = user_read_u64(range, 16);
+                let (sp_ok, new_sp) = user_read_word(range, 0);
+                let (flags_ok, new_flags) =
+                    user_read_u32(range, user_abi_stack_flags_offset(abi));
+                let (size_ok, new_size) =
+                    user_read_word(range, user_abi_stack_size_offset(abi));
                 if (sp_ok == false || flags_ok == false || size_ok == false) {
                     return LINUX_EFAULT;
                 }
@@ -7333,15 +7339,17 @@ fn syscall_sigaltstack(
         }
     }
     if (old_address != 0) {
-        match user_range_check_write(current_authority, old_address, 24) {
+        let abi: UserAbi = user_abi_current();
+        match user_range_check_write(current_authority, old_address,
+                                     user_abi_stack_bytes(abi)) {
             UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
             UserWriteRangeResult::Ok(range) => {
                 let flags: usize = signal_altstack_state(old, sp) |
                     (old.flags & LINUX_SS_AUTODISARM);
                 let mut written = user_zero_fill(current_authority, range);
-                written = user_write_join(written, user_write_u64(current_authority, range, 0, old.sp as u64));
-                written = user_write_join(written, user_write_u32(current_authority, range, 8, flags as u32));
-                written = user_write_join(written, user_write_u64(current_authority, range, 16, old.size as u64));
+                written = user_write_join(written, user_write_word(current_authority, range, 0, old.sp));
+                written = user_write_join(written, user_write_u32(current_authority, range, user_abi_stack_flags_offset(abi), flags as u32));
+                written = user_write_join(written, user_write_word(current_authority, range, user_abi_stack_size_offset(abi), old.size));
                 match written {
                     UserWriteResult::Fault => { return LINUX_EFAULT; }
                     UserWriteResult::Written => {}
@@ -7618,7 +7626,8 @@ private fn signal_deliver(current_authority: borrow ProcessCurrent[current_proce
             // frame is rewound to its SVC with its first argument back in
             // x0; otherwise the call answers EINTR, with nanosleep's
             // remaining time written first.
-            let number: usize = frame_general(here, 8);
+            let number: usize =
+                syscall_number_canonical(frame_general(here, 8));
             if ((interruption.flags & LINUX_SA_RESTART) != 0 &&
                 syscall_never_restarts(number) == false) {
                 el0_context_retry_syscall(here);
@@ -8189,9 +8198,12 @@ fn syscall_signal_suspend_under(current_authority: borrow ProcessCurrent[current
 
 // `frame_sp` is the EL0 frame this syscall entered on, for a signal frame
 // (GitHub issue #627); 0 from an in-kernel probe, which has none.
-fn kernel_syscall_dispatch(esr: usize, number: usize, x0: usize, x1: usize,
+fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
                            x2: usize, x3: usize, x4: usize, frame_sp: usize)
         -> (usize, usize) !{unsafe} {
+    // GitHub issues #1563 and #1663: the arch's number, mapped to the
+    // canonical one this file matches (the identity on AArch64).
+    let number: usize = syscall_number_canonical(raw_number);
     kernel_activity_set(KernelActivity::Syscall);
     workload_ordinary_placement_note_syscall(number);
     let mut ext2_reader: SyscallExt2Reader = { false };

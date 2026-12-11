@@ -1,0 +1,66 @@
+// GitHub issues #1563 and #1663: kernel/lib/syscall_number_rv32.tkb, the
+// rv32 syscall numbers the kernel serves and their canonical numbers.
+
+use "kernel/lib/syscall_number_rv32.tkb";
+
+fn expect(label: *u8, ok: bool) {
+    uart_puts(label);
+    if (ok) { uart_puts("PASS\n"); } else { uart_puts("FAIL\n"); }
+}
+
+fn maps_to(raw: usize, canonical: usize) -> bool {
+    match syscall_number_rv32(raw) {
+        SyscallNumber::Canonical(found) => { return found == canonical; }
+        SyscallNumber::Absent => { return false; }
+    }
+}
+
+fn absent(raw: usize) -> bool {
+    match syscall_number_rv32(raw) {
+        SyscallNumber::Canonical(found) => { return false; }
+        SyscallNumber::Absent => { return true; }
+    }
+}
+
+// Rows i < j with the same rv32 number, or with the same canonical number,
+// in a table of `entries` (rv32, canonical) pairs. `planted` replaces row
+// `planted_row`'s rv32 number, for the control.
+fn duplicates(planted_row: usize, planted: usize) -> usize {
+    let mut count: usize = 0;
+    for i: usize in 0..<SYSCALL_RV32_ENTRIES {
+        let mut raw_i: usize = syscall_rv32_entry_raw(i);
+        if (i == planted_row) { raw_i = planted; }
+        for j: usize in 0..<SYSCALL_RV32_ENTRIES {
+            if (i < j) {
+                let mut raw_j: usize = syscall_rv32_entry_raw(j);
+                if (j == planted_row) { raw_j = planted; }
+                if (raw_i == raw_j ||
+                    syscall_rv32_entry_canonical(i) ==
+                        syscall_rv32_entry_canonical(j)) {
+                    count = count + 1;
+                }
+            }
+        }
+    }
+    return count;
+}
+
+fn app_main() {
+    expect("no duplicate rv32 or canonical number: ",
+           duplicates(SYSCALL_RV32_ENTRIES, 0) == 0);
+    // Control: row 1 (dup, 23) planted with row 0's rv32 number (17).
+    expect("planted duplicate is counted: ", duplicates(1, 17) == 1);
+    expect("same-number calls: ", maps_to(63, 63) && maps_to(64, 64) &&
+           maps_to(134, 134) && maps_to(291, 291));
+    expect("time64 variants map to the canonical call: ",
+           maps_to(403, 113) && maps_to(407, 115) && maps_to(414, 73));
+    expect("time32 numbers absent on rv32: ", absent(113) && absent(115) &&
+           absent(73) && absent(101) && absent(169));
+    expect("no stat or old rlimit on rv32: ", absent(79) && absent(80) &&
+           absent(163) && absent(164));
+    expect("451-453 absent (Linux's, not Takibi's, on rv32): ",
+           absent(451) && absent(452) && absent(453));
+    expect("different argument conventions absent: ", absent(62) &&
+           absent(222));
+    expect("unknown numbers absent: ", absent(0xFFFF) && absent(1000));
+}

@@ -84,6 +84,7 @@ SOURCES = [
     "kernel/lib/user_abi.tkb",
     "kernel/lib/user_abi_layout.tkb",
     "kernel/lib/user_abi_words.tkb",
+    "kernel/lib/syscall_number_rv32.tkb",
 ]
 
 # GitHub issue #1563: a library source whose callers are not yet in any
@@ -98,8 +99,10 @@ ENTRIES = {
         "user_abi_timespec_nanoseconds_bytes",
         "user_abi_sigaction_flags_offset", "user_abi_sigaction_bytes",
         "user_abi_sigaction_has_restorer", "user_abi_sigaction_restorer_offset",
-        "user_abi_itimerval_bytes",
+        "user_abi_itimerval_bytes", "user_abi_stack_bytes",
+        "user_abi_stack_flags_offset", "user_abi_stack_size_offset",
     ],
+    "kernel/lib/syscall_number_rv32.tkb": ["syscall_number_rv32"],
     "kernel/lib/user_abi_words.tkb": [
         "user_abi_store_word", "user_abi_load_word", "user_abi_iovec_bytes",
         "user_abi_iovec_base_offset", "user_abi_iovec_length_offset",

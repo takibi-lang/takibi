@@ -71,6 +71,14 @@ fn app_main() {
            user_abi_itimerval_bytes(lp) == 32 &&
            user_abi_itimerval_bytes(ilp) == 16);
 
+    expect("stack_t layout: ",
+           user_abi_stack_flags_offset(lp) == 8 &&
+           user_abi_stack_size_offset(lp) == 16 &&
+           user_abi_stack_bytes(lp) == 24 &&
+           user_abi_stack_flags_offset(ilp) == 4 &&
+           user_abi_stack_size_offset(ilp) == 8 &&
+           user_abi_stack_bytes(ilp) == 12);
+
     // An ilp32 word is 4 little-endian bytes and touches nothing else.
     clear();
     let bytes = buffer as []u8;

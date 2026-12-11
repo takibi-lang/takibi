@@ -5,8 +5,9 @@
 // (#1563 slice 4: out of line they cost about 830 B of text per kernel).
 //
 // Current limitations (2026-12-11):
-// - timespec, struct sigaction and itimerval only; stack_t (sigaltstack)
-//   still spells lp64 offsets in kernel/kernel/syscall.tkb (#1563).
+// - timespec, struct sigaction, itimerval and stack_t; the remaining user
+//   structs either share one layout on both ABIs or belong to calls rv32
+//   does not serve yet (kernel/lib/syscall_number_rv32.tkb).
 // - Purely arithmetic; no shared state.
 use "kernel/lib/user_abi.tkb";
 
@@ -58,4 +59,18 @@ inline fn user_abi_timeval_bytes(abi: UserAbi) -> usize {
 
 inline fn user_abi_itimerval_bytes(abi: UserAbi) -> usize {
     return 2 * user_abi_timeval_bytes(abi);
+}
+
+// stack_t { void *ss_sp; int ss_flags; size_t ss_size; }: the int is
+// padded to a word on lp64, so the fields sit at word offsets 0, 1 and 2.
+inline fn user_abi_stack_flags_offset(abi: UserAbi) -> usize {
+    return user_abi_word_bytes(abi);
+}
+
+inline fn user_abi_stack_size_offset(abi: UserAbi) -> usize {
+    return 2 * user_abi_word_bytes(abi);
+}
+
+inline fn user_abi_stack_bytes(abi: UserAbi) -> usize {
+    return 3 * user_abi_word_bytes(abi);
 }

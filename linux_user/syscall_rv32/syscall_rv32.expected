@@ -1,0 +1,9 @@
+no duplicate rv32 or canonical number: PASS
+planted duplicate is counted: PASS
+same-number calls: PASS
+time64 variants map to the canonical call: PASS
+time32 numbers absent on rv32: PASS
+no stat or old rlimit on rv32: PASS
+451-453 absent (Linux's, not Takibi's, on rv32): PASS
+different argument conventions absent: PASS
+unknown numbers absent: PASS

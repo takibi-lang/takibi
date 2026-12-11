@@ -30,8 +30,9 @@
 //   getitimer/setitimer. Structs whose layout is the same on both ABIs need
 //   no descriptor: rlimit64 (prlimit64), the 8-byte kernel sigset,
 //   linux_dirent64 (getdents64) and the time64 timespec writes. struct stat
-//   (newfstatat, fstat) has no rv32 syscall at all (rv32 uses statx), and
-//   stack_t (sigaltstack) still spells lp64 offsets (#1563).
+//   (newfstatat, fstat) has no rv32 syscall at all (rv32 uses statx).
+//   stack_t (sigaltstack) follows the ABI too. Which rv32 numbers are served
+//   is kernel/lib/syscall_number_rv32.tkb's table.
 // - Under Ilp32 rt_sigaction refuses a handler (EINVAL): there is no
 //   sa_restorer and no vDSO sigreturn trampoline yet (#1563).
 // - Nothing ties user_abi_current() to the compile target: the arch tree's

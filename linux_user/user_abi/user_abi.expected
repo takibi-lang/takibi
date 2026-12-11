@@ -3,6 +3,7 @@ iovec layout: PASS
 timespec64 layout: PASS
 sigaction layout: PASS
 itimerval layout: PASS
+stack_t layout: PASS
 ilp32 store: PASS
 ilp32 load: PASS
 lp64 store: PASS

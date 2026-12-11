@@ -1,0 +1,13 @@
+// GitHub issues #1563 and #1663: the syscall number an EL0 caller passes,
+// mapped to the canonical number kernel/kernel/syscall.tkb dispatches on.
+// AArch64's numbering is the canonical one, so the map is the identity; a
+// RISC-V tree supplies the same name through syscall_number_rv32
+// (kernel/lib/syscall_number_rv32.tkb), answering SYSCALL_NUMBER_ABSENT for
+// a number the kernel does not serve on rv32.
+
+// No canonical number: the dispatcher matches nothing and answers ENOSYS.
+const SYSCALL_NUMBER_ABSENT: usize = 0xFFFFFFFF;
+
+inline fn syscall_number_canonical(raw: usize) -> usize {
+    return raw;
+}
