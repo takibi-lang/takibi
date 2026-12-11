@@ -79,6 +79,12 @@ fn kernel_syscall_persistent_shell_checkpoint_fork(pid: usize) {
 fn kernel_syscall_persistent_shell_checkpoint_selected() {
 }
 
+// kernel/kernel/task_mutex_spin_evidence.tkb: a TaskMutex take with no task
+// that found the word held (#1586, #1638). Nothing in a production image
+// reads the count.
+fn task_mutex_no_task_spin_count() {
+}
+
 fn kernel_syscall_persistent_shell_checkpoint_exec_prepare(pid: usize) {
 }
 

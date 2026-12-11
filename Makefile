@@ -510,6 +510,8 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/fd_refcount_contention_evidence.tkb \
 	kernel/kernel/fd_table_evidence.tkb \
 	kernel/kernel/tcp_evidence.tkb \
+	kernel/kernel/syscall_subset_evidence.tkb \
+	kernel/kernel/task_mutex_spin_evidence.tkb \
 	kernel/kernel/irq_counts.tkb \
 	kernel/kernel/irq_count_fixture.tkb \
 	kernel/kernel/nic_irq_affinity.tkb \

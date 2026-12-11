@@ -16,6 +16,8 @@ test	kernel/kernel/console_contention_evidence.tkb	boot contention probe
 test	kernel/kernel/fd_refcount_contention_evidence.tkb	boot contention probe: every core retaining and releasing one shared object; moved out of fd_table.tkb (#1627)
 test	kernel/kernel/fd_table_evidence.tkb	the fd table boot probes (object pool, reference ceiling, descriptor growth, absent publish); moved out of fd_table.tkb (#1638)
 test	kernel/kernel/tcp_evidence.tkb	TCP boot probes (connection pool, legacy echo exchange, current-read cost line); moved out of tcp.tkb (#1638)
+test	kernel/kernel/syscall_subset_evidence.tkb	the syscall subset boot probe and its vectored-read probes; moved out of syscall.tkb (#1638)
+test	kernel/kernel/task_mutex_spin_evidence.tkb	the test root half of the task mutex no-task spin hook and its counter (#1586, #1638)
 test	kernel/kernel/ext2_mutation_contention_evidence.tkb	boot contention probe
 test	kernel/kernel/freelist_contention_evidence.tkb	boot contention probe
 test	kernel/kernel/init_once_contention_evidence.tkb	boot contention probe
@@ -51,3 +53,4 @@ hook	kernel/kernel/process.tkb	kernel/kernel/workload_evidence.tkb	the scheduler
 hook	kernel/kernel/syscall.tkb	kernel/kernel/workload_evidence.tkb	the workload-progress syscall and the socket, mutation and wait paths call the root-supplied workload probes and notes (#1641); a production root defines its own
 hook	kernel/arch/arm64/kernel/timer.tkb	kernel/kernel/workload_evidence.tkb	the timer tick calls the root-supplied workload_busy_note_tick (#1641); a production root defines its own
 hook	kernel/init/exec.tkb	kernel/kernel/workload_evidence.tkb	the daemon handoff calls the root-supplied workload_peer_daemon_handoff (#1641); a production root defines its own
+hook	kernel/kernel/task_mutex_wait.tkb	kernel/kernel/task_mutex_spin_evidence.tkb	the no-task TaskMutex spin calls the root-supplied task_mutex_no_task_spin_count (#1638); a production root defines its own

@@ -1,0 +1,29 @@
+// Kernel-test file (scripts/trust_class.tsv): the test root's half of the
+// task mutex no-task spin hook, linked only by the test root
+// (kernel/init/test_driver.tkb).
+//
+// GitHub issue #1586 (maintainer D40 3 a): how often a caller with no task
+// (or no stack) found the word held and spun. Uncontended no-task takes are
+// not counted. Read by the task-mutex evidence; a task should never be
+// counted.
+//
+// GitHub issue #1638: the counter and its reader lived in
+// task_mutex_wait.tkb, so the production image carried the reader unused.
+// task_mutex_wait.tkb now calls task_mutex_no_task_spin_count as a
+// root-supplied hook: this file defines it for the test root, and
+// kernel/init/production.tkb defines an empty one for a production root.
+//
+// Current limitations:
+// - The count is a single atomic word for every TaskMutex; it does not say
+//   which lock spun.
+use "kernel/lib/atomic_word.tkb";
+
+private let mut task_mutex_no_task_spins: AtomicWord;
+
+fn task_mutex_no_task_spin_count() {
+    atomic_word_fetch_add(&task_mutex_no_task_spins, 1);
+}
+
+fn task_mutex_no_task_spin_total() -> usize {
+    return atomic_word_load(&task_mutex_no_task_spins);
+}

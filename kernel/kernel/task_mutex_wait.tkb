@@ -125,16 +125,10 @@ fn task_mutex_acquire(m: *TaskMutex @ id)
 
 // D40 3 a: how often a caller with no task (or no stack) found the word
 // held and spun. Uncontended no-task takes are not counted (#1586).
-// Read by the task-mutex evidence; a task should never be counted.
-private let mut task_mutex_no_task_spins: AtomicWord;
-
-private fn task_mutex_no_task_spin_count() {
-    atomic_word_fetch_add(&task_mutex_no_task_spins, 1);
-}
-
-fn task_mutex_no_task_spin_total() -> usize {
-    return atomic_word_load(&task_mutex_no_task_spins);
-}
+// GitHub issue #1638: task_mutex_no_task_spin_count is a root-supplied hook.
+// The test root's definition, with the counter the boot report reads, is in
+// kernel/kernel/task_mutex_spin_evidence.tkb; a production root's
+// (kernel/init/production.tkb) does nothing, since nothing there reads it.
 
 
 // GitHub issue #1586 (maintainer D40 4 a): a scratch slot may be held
