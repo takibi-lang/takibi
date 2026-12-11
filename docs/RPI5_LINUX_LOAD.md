@@ -120,6 +120,15 @@ and publishes the Image, DTB and cpio to the point of coherency before
 entering Linux with x0 set to the DTB and x1-x3 cleared. Peers resume in their
 original firmware state before Linux starts.
 
+Every check of a resident or staged region (the stub, the captured DTB and
+each payload) dumps the region over SWD and compares it byte for byte with
+the file in `scripts/rpi5_linux_readback.tcl`. OpenOCD's `verify_image`
+cannot be used: it needs `checksum_memory`, which the bcm2712 AArch64
+target does not implement (#1662). The readback roughly doubles the SWD
+traffic of a payload, so at the default 1000 kHz a 30 MB Image costs about
+as long again as its load; raise `RPI5_LINUX_SWD_TIMEOUT` (1800 s by
+default) if the combined load and readback approach it.
+
 First verify the serial boot, expected `6.18.60-v8-16k+` identity, PSCI and
 online CPUs `0-3`. Collect the live RP1 PCIe, xHCI and USB storage topology,
 including the active storage transport. Compare the expected USB VID:PID,
