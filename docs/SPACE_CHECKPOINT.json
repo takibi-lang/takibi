@@ -2,11 +2,11 @@
   "date": "2026-12-11",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "4f4587c7c08543b6987986d7ff1ee53b7af3a7d2492aa91d545eef2e1d66ece1",
-  "workload": "Issue #1642: the virtio-blk request completion deadline constant changes from 1 s to 20 s (VIRTIO_BLK_REQUEST_SECONDS); no new state, allocation, record or layout.",
+  "source_sha256": "3ea365532a83870cef646a025c7f55b059c8b956b1e7eddd63eb140e977c1c45",
+  "workload": "Issue #1642: the virtio-blk request completion deadline constant and the virtio-net TX deadline change from 1 s to 20 s (VIRTIO_BLK_REQUEST_SECONDS, VIRTIO_NET_TX_SECONDS); no new state, allocation, record or layout.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse of the #1638 measurement: only a u64 literal multiplier in virtio_blk_submit_owned changes; no globals, records, stack frames or page reservations move. Accepted.",
+  "assessment": "Reuse of the #1638 measurement: only u64 literal multipliers in virtio_blk_submit_owned and virtio_net_tx_wait change; no globals, records, stack frames or page reservations move. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
