@@ -3,6 +3,12 @@
 Generated from `docs/defects.tsv` by `python3 scripts/check_defect_ledger.py
 --write`; do not edit by hand. `make langcheck` refuses a stale copy.
 
+How to read individual defects: `make defects-md` writes one section per
+row, with issue and commit links, to `_build/defects.md` (not committed).
+Pass filters through `DEFECTS_ARGS`, for example
+`make defects-md DEFECTS_ARGS='--since 2026-12-01 --class kernel --reviewed-only'`;
+the others are `--found-by CHANNEL` and `--issue N`.
+
 One row per defect: when it was found, by which channel (the Found-by
 vocabulary of the github-workflow skill), its class, its root cause, why
 the tests missed it, and the strongest prevention rung taken. The

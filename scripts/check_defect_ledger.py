@@ -183,6 +183,12 @@ def render(rows):
         "Generated from `docs/defects.tsv` by `python3 scripts/check_defect_ledger.py",
         "--write`; do not edit by hand. `make langcheck` refuses a stale copy.",
         "",
+        "How to read individual defects: `make defects-md` writes one section per",
+        "row, with issue and commit links, to `_build/defects.md` (not committed).",
+        "Pass filters through `DEFECTS_ARGS`, for example",
+        "`make defects-md DEFECTS_ARGS='--since 2026-12-01 --class kernel --reviewed-only'`;",
+        "the others are `--found-by CHANNEL` and `--issue N`.",
+        "",
         "One row per defect: when it was found, by which channel (the Found-by",
         "vocabulary of the github-workflow skill), its class, its root cause, why",
         "the tests missed it, and the strongest prevention rung taken. The",
@@ -311,7 +317,80 @@ def check(root, write=False, messages=None):
     return rows, problems
 
 
+REPO_URL = "https://github.com/takibi-lang/takibi"
+
+
+def select(rows, since=None, cls=None, found_by=None, issue=None,
+           reviewed_only=False):
+    """The rows a listing shows, in ledger order."""
+    out = []
+    for r in rows:
+        if since and r["date"] < since:
+            continue
+        if cls and r["class"] != cls:
+            continue
+        if found_by and r["found_by"] != found_by:
+            continue
+        if issue is not None and f"#{issue}" not in r["issues"].split(","):
+            continue
+        if reviewed_only and r["classified"] == "auto":
+            continue
+        out.append(r)
+    return out
+
+
+def listing(rows):
+    """A human-readable Markdown listing, one section per row (never committed)."""
+    def links(value, kind):
+        if value == "-":
+            return "-"
+        if kind == "issue":
+            return ", ".join(f"[{v}]({REPO_URL}/issues/{v[1:]})" for v in value.split(","))
+        return ", ".join(f"[`{v}`]({REPO_URL}/commit/{v})" for v in value.split(","))
+    out = ["# Defects", "",
+           f"Generated from `{TABLE}`; {len(rows)} row(s). Not committed.", ""]
+    for r in rows:
+        out += [f"## {r['id']} ({r['date']}, {r['class']})", "",
+                f"- Found by: {r['found_by']}",
+                f"- Root cause: {r['root_cause']}",
+                f"- Why the tests missed it: {r['why_missed']}",
+                f"- Prevention rung: {r['rung']} -- {r['why_not_higher']}",
+                f"- Issues: {links(r['issues'], 'issue')}",
+                f"- Commits: {links(r['commits'], 'commit')}",
+                f"- Provenance: {r['provenance']}"
+                + (f" (audit {r['audit']})" if r["audit"] != "-" else ""),
+                f"- Classified: {r['classified']}"
+                + (f" (keyword answer {r['auto_label']})" if r["auto_label"] != "-" else ""),
+                ""]
+    return "\n".join(out)
+
+
+def list_main(argv):
+    import argparse
+    parser = argparse.ArgumentParser(prog="check_defect_ledger.py --list")
+    parser.add_argument("--list", required=True, type=pathlib.Path, metavar="OUT")
+    parser.add_argument("--since")
+    parser.add_argument("--class", dest="cls", choices=CLASSES)
+    parser.add_argument("--found-by", choices=FOUND_BY)
+    parser.add_argument("--issue", type=int)
+    parser.add_argument("--reviewed-only", action="store_true")
+    o = parser.parse_args(argv)
+    rows, problems = parse((ROOT / TABLE).read_text(encoding="ascii", errors="replace"))
+    for problem in problems:
+        print(f"ERROR\tdefect-ledger: {problem}")
+    if problems:
+        print("FAIL defect listing: the table is malformed")
+        return 1
+    chosen = select(rows, o.since, o.cls, o.found_by, o.issue, o.reviewed_only)
+    o.list.parent.mkdir(parents=True, exist_ok=True)
+    o.list.write_text(listing(chosen), encoding="ascii")
+    print(f"wrote {o.list}: {len(chosen)} of {len(rows)} defect(s)")
+    return 0
+
+
 def main(argv):
+    if any(a == "--list" or a.startswith("--list=") for a in argv):
+        return list_main(argv)
     rows, problems = check(ROOT, write="--write" in argv)
     for problem in problems:
         print(f"ERROR\tdefect-ledger: {problem}")

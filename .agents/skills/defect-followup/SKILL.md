@@ -96,7 +96,8 @@ commit hashes (or `-` until committed), and the audit reference
 auto_label columns). The repository is public: write a short English
 factual summary, never the audit's private text. `make langcheck` refuses a
 malformed row, a stale `DEFECTS.md`, and an issue-closing commit whose
-Found-by is not `design` while no row names the issue.
+Found-by is not `design` while no row names the issue. To read the row you added, run `make defects-md DEFECTS_ARGS='--issue N'` and
+open `_build/defects.md`.
 
 ## Prevention placement policy
 

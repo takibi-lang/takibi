@@ -66,6 +66,40 @@ def main():
     if once != ledger.render(ledger.parse(GOOD)[0]) or "| 2026-12 |" not in once:
         failures.append("render is not deterministic or lost the month row")
 
+    CASES.note()
+    all_rows = ledger.parse(GOOD)[0]
+    text = ledger.listing(ledger.select(all_rows))
+    if any(f"## {r['id']} " not in text for r in all_rows):
+        failures.append("the listing does not cover every row")
+    if "issues/1700" not in text or "commit/abc1234" not in text:
+        failures.append("the listing does not link issues and commits")
+    CASES.note()
+    picked = [r["id"] for r in ledger.select(all_rows, reviewed_only=True)]
+    if picked != ["D0001", "D0002"] or [r["id"] for r in ledger.select(
+            all_rows, issue=1701, cls="compiler", found_by="review",
+            since="2026-12-12")] != ["D0002"]:
+        failures.append(f"the listing filters chose the wrong rows: {picked!r}")
+    CASES.note()
+    real = ledger.parse((ledger.ROOT / ledger.TABLE).read_text(encoding="ascii"))[0]
+    if ledger.listing(real).count("\n## D") != len(real):
+        failures.append("the listing of the repository misses rows")
+    CASES.note()
+    with tempfile.TemporaryDirectory() as raw:
+        saved = ledger.ROOT
+        ledger.ROOT = pathlib.Path(raw)
+        try:
+            (ledger.ROOT / "docs").mkdir()
+            (ledger.ROOT / ledger.TABLE).write_text(
+                GOOD.replace("model check", "luck"), encoding="ascii")
+            out = ledger.ROOT / "out.md"
+            import contextlib, io
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                status = ledger.list_main(["--list", str(out)])
+        finally:
+            ledger.ROOT = saved
+        if status == 0 or out.exists() or "rung 'luck'" not in said.getvalue():
+            failures.append("the listing accepted a malformed row")
+
     failures += case("a stale DEFECTS.md", "is stale", doc="# old\n")
     failures += case("a missing DEFECTS.md", "is stale", write_first=False)
     failures += case("a defect-closing commit with no row", "no docs/defects.tsv row names #1702",

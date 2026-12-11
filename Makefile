@@ -300,6 +300,14 @@ CHECK_CPU_BUDGET_MS      := 2000
 # measured right after it under the same load.
 CHECK_CPU_BUDGET_REFS    := 18
 
+# GitHub issue #1655: a readable listing of docs/defects.tsv, on demand and
+# never committed. Filters: DEFECTS_ARGS='--since D --class C --found-by F
+# --issue N --reviewed-only'.
+DEFECTS_ARGS ?=
+.PHONY: defects-md
+defects-md:
+	python3 scripts/check_defect_ledger.py --list _build/defects.md $(DEFECTS_ARGS)
+
 # GitHub issue #526: the fast gate. Its members are discovered by glob --
 # every scripts/check_* -- so adding one is adding a file, and the seventh
 # author no longer copies the sixth's hand-written line. Each runs under
