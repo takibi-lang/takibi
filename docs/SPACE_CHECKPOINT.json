@@ -1,12 +1,12 @@
 {
   "date": "2026-12-11",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "42f9df9e6a1cc55bc6eb4407b91560ad8c3007c50a28495cb0119d1111fd4b9c",
-  "workload": "Issue #1669: #[expect(lint, reason)] parsing and the fd_number lint in the compiler front end; the one kernel site trades a comment marker for the attribute. No code generation, layout or build flag change.",
+  "decision": "measured",
+  "source_sha256": "cc30a4c75ba0e61c952ca3699b39a37b4bf0154286cbc65f227a6517b0b7cf30",
+  "workload": "Issue #1553: a bare-metal riscv32 AtomicWord test program under kernel/tests/riscv32_bare and its runner; no production kernel source, layout or build flag change.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No linked kernel byte or layout changes; the measurement recorded on main at the rebase base stands. docs/SPACE_REVIEW.md '#1669 #[expect] attribute and fd_number lint (reuse)' section.",
+  "assessment": "space_delta.py against ebdbac7c4: both production kernels identical in text, data, BSS, symbols and usable_ram_start. docs/SPACE_REVIEW.md '#1553 AtomicWord bare-metal riscv32 test (measured)' section.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }

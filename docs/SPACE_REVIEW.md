@@ -1737,3 +1737,12 @@ generation. The one kernel edit replaces a comment marker in
 kernel/kernel/fd_table.tkb with the attribute before the same `if`, so the
 lowered statement is identical. No production kernel byte or layout can
 move; the measurement recorded on main at the rebase base stands.
+
+## #1553 AtomicWord bare-metal riscv32 test (measured)
+
+kernel/tests/riscv32_bare/ gains atomic_test.tkb, a test program (not a
+production kernel) that virt.tkb and soc_i9.tkb print before their hello
+line, and the riscv32-bare runner checks it with a fetch-add mutant
+control. `scripts/space_delta.py origin/main` on the branch against
+ebdbac7c4: text, data, BSS, read-only and data/BSS symbols and
+`usable_ram_start` identical on QEMU and RPi5 (text 932596 and 4327848 B).
