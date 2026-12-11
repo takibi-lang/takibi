@@ -1562,3 +1562,11 @@ read-only symbols and `usable_ram_start` unchanged on both. Accepted.
 branch: QEMU text 929892 and RPi5 text 4325168 on both sides; data, BSS,
 read-only symbols and `usable_ram_start` unchanged. The compiler change only
 adds a type error; its one rejected site was in linux_user, not the kernel.
+
+## #1588 compile-phase report (reuse)
+
+`bin/main.ml` gains `--internal-report-phase`, which records the phase being
+entered in a reference and prints it at exit only under the flag; the
+Makefile's `riscv32-compile-check` recipe gains a `phase-control` step. No
+kernel source, layout, kernel recipe or code generation changes, so neither
+production kernel's bytes can move and the #1565 measurement stands.
