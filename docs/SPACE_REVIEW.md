@@ -1779,3 +1779,11 @@ data, BSS, read-only symbols and `usable_ram_start` unchanged. The
 constant-Lp64 seek argument selection and result write fold; the remaining
 bytes are the extra `result` argument of `syscall_with_position` at its six
 call sites and the Seek-mode test before its final retirement. Accepted.
+
+## #1645/#1652 const initializer message and folded-width rejection (measured)
+
+`scripts/space_delta.py origin/main` on a286ae300 against 1e12c2294: text,
+data, BSS, read-only symbols and `usable_ram_start` unchanged on QEMU
+(text 931804 B) and RPi5 (text 4327056 B). Both changes only add compile
+errors (a parser error production and a type error); no kernel site was
+rejected and code generation is untouched. Accepted.
