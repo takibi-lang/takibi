@@ -1,13 +1,17 @@
 // Wake-and-recheck completion policy for the QEMU virtio-net driver.
-// A timer or unrelated interrupt is not completion. The 1 s dead-device
-// backstop follows the current virtio-blk policy, not a virtio timing
+// A timer or unrelated interrupt is not completion. The dead-device
+// backstop follows virtio-blk's request deadline (GitHub issue #1642): QEMU
+// completes TX on a host thread that load can starve for seconds, so the
+// deadline only tells "never" from "slow"; it is not a virtio timing
 // guarantee. Expiry is observed on a later wake and never grants CPU access
 // to a descriptor or packet buffer. A final real used-index observation wins.
 must_use variant VirtioNetTxCompletion { Completed; Unconfirmed; }
 
+const VIRTIO_NET_TX_SECONDS: u64 = 20;
+
 fn virtio_net_tx_wait(seen: VirtioRingIndex) -> VirtioNetTxCompletion !{may_block} {
     let started: u64 = counter_read();
-    let deadline_ticks: u64 = counter_frequency() * 1;
+    let deadline_ticks: u64 = counter_frequency() * VIRTIO_NET_TX_SECONDS;
     while (counter_read() - started < deadline_ticks) {
         if (virtio_net_tx_used_pending(seen) == false) {
             return VirtioNetTxCompletion::Completed;

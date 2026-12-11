@@ -2333,9 +2333,9 @@ can lag the budget by one periodic wake plus interrupt/scheduling delay.
 
 ### virtio-net unconfirmed TX completion
 
-Both QEMU virtio-net TX paths wait on the device's used index with a 1 s
-elapsed-counter dead-device backstop, following the current virtio-blk
-policy. This is a failure policy, not a virtio-specified completion
+Both QEMU virtio-net TX paths wait on the device's used index with a 20 s
+elapsed-counter dead-device backstop, following virtio-blk's request
+deadline (#1642: QEMU's host thread can stall for seconds under load). This is a failure policy, not a virtio-specified completion
 bound. Timer and unrelated interrupt wakes only trigger a recheck. A final
 observed used entry wins at the deadline; expiry processing can lag until a
 later wake.
