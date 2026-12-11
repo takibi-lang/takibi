@@ -269,8 +269,15 @@ def closing_problems(messages, rows):
 
 
 def git_messages(root):
+    # A shallow clone (CI's default depth 1) or a plain copy of the tree lacks
+    # LEDGER_BASE; then every commit it does have is after the ledger began
+    # or is checked anyway, so the rule reads them all.
+    present = subprocess.run(
+        ["git", "cat-file", "-e", f"{LEDGER_BASE}^{{commit}}"],
+        cwd=root, capture_output=True, text=True).returncode == 0
+    span = f"{LEDGER_BASE}..HEAD" if present else "HEAD"
     finished = subprocess.run(
-        ["git", "log", "--format=%H%x00%B%x01", f"{LEDGER_BASE}..HEAD"],
+        ["git", "log", "--format=%H%x00%B%x01", span],
         cwd=root, capture_output=True, text=True)
     if finished.returncode != 0:
         return None, finished.stderr.strip()
