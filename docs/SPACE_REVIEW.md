@@ -1707,3 +1707,12 @@ data/BSS symbol changing size (section alignment padding); read-only
 symbols and `usable_ram_start` unchanged on both. Moving the unused layout
 functions to kernel/lib/user_abi_layout.tkb removes no linked byte (they
 were never reached). Accepted, as in the section above.
+
+## #1668 riscvcheck allcheck lane (reuse)
+
+The root Makefile gains the `riscvcheck` lane, which runs the existing
+host-only `riscv32-bare-qemu` test program (not a production kernel) or
+writes a skip receipt, and allcheck/cicheck name it. No kernel source,
+compiler source, build flag or kernel recipe changes, so neither
+production kernel's bytes nor layout can move; the measurement recorded on
+main at the rebase base stands.
