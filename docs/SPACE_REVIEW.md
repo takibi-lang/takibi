@@ -1611,3 +1611,10 @@ code generation.
 (930684 -> 930752) and +100 B on RPi5 (4325960 -> 4326060); data, BSS,
 read-only symbols and `usable_ram_start` unchanged. The same delta as on
 9ce10d5d5. Accepted.
+
+## #1560 + #1646 rebased onto db02a7c79 (incremental, measured)
+
+`scripts/space_delta.py origin/main` (db02a7c79): text +68 B on QEMU
+(930684 -> 930752) and +100 B on RPi5 (4325960 -> 4326060); data, BSS,
+read-only symbols and `usable_ram_start` unchanged, the same delta as on
+3613f3d04. Accepted.

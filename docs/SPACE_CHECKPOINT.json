@@ -1,12 +1,12 @@
 {
   "date": "2026-12-11",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "7e6826e02538a035805e954b9094a4948d269c5bf0de48110592f280058a9a6b",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 3613f3d0: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/reuse). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto ebe59afa: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/reuse). #1588 compile-phase report: bin/main.ml gains --internal-report-phase (a phase name kept in a ref and printed at exit only under the flag) and the Makefile's riscv32-compile-check recipe gains a phase-control step. No kernel source, layout, kernel recipe or code generation changes, so the #1565 measurement against 9ce10d5d5 on main stands.",
+  "decision": "measured",
+  "source_sha256": "69b568cdff4a9b17dca4eedec58ef4ada657f1c4738cdff5e9535cd868b8dcd7",
+  "workload": "Issues #1560 and #1646 stacked: u64 ticks behind counter_read/counter_frequency, arch-neutral callers on the u64 API. QEMU and RPi5 production kernels against origin/main db02a7c79 with scripts/space_delta.py under LLVM 20.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No kernel byte can move: the flag is off in every kernel build and the phase ref is never read by code generation. Reuse accepted.",
+  "assessment": "Text +68 B on QEMU and +100 B on RPi5; data, BSS, read-only symbols and usable_ram_start unchanged. Accepted; docs/SPACE_REVIEW.md '#1560 + #1646 rebased onto db02a7c79' section.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
