@@ -160,9 +160,13 @@ def reliability(rows):
     ]) + [
         "",
         f"A rung is not judged when the public facts do not show it ({len(sample) - len(judged)} rows).",
-        f"The other {counts['auto']} auto rows are uncorrected; treat their class and",
-        "rung counts as estimates at that agreement, and their cause column as a",
-        "coarse keyword category.",
+        f"**The auto class and rung are unreliable**: {100 * cls // len(sample)}% and "
+        f"{100 * rung // max(len(judged), 1)}% agreement on a sample of {len(sample)}.",
+        f"The other {counts['auto']} auto rows are uncorrected, so every total and",
+        "trend table below that includes them is indicative only, and the cause",
+        "column of an auto row is a coarse keyword category. The `reviewed only`",
+        "column of each total counts just the rows checked by hand (`sample` and",
+        "`reviewed`).",
     ]
 
 
@@ -224,10 +228,12 @@ def render(rows):
                                ("found_by", FOUND_BY, "Found by"),
                                ("rung", RUNGS, "Prevention rung")):
         count = collections.Counter(r[key] for r in rows)
+        hand = collections.Counter(r[key] for r in rows if r["classified"] != "auto")
         out += [f"### {title}", ""]
-        out += table([key, "rows"], [[v, count[v]] for v in values])
+        out += table([key, "all rows (indicative)", "reviewed only"],
+                     [[v, count[v], hand[v]] for v in values])
         out.append("")
-    out += ["## Trends by month", ""]
+    out += ["## Trends by month (all rows, indicative only)", ""]
     for key, values, title in (("class", CLASSES, "Class"),
                                ("found_by", FOUND_BY, "Found by"),
                                ("rung", RUNGS, "Prevention rung")):

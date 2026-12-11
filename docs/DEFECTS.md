@@ -48,51 +48,54 @@ against their source (the audit row or the issue) and corrected in place
 | rung | 26 | 40 | 65% |
 
 A rung is not judged when the public facts do not show it (10 rows).
-The other 2536 auto rows are uncorrected; treat their class and
-rung counts as estimates at that agreement, and their cause column as a
-coarse keyword category.
+**The auto class and rung are unreliable**: 50% and 65% agreement on a sample of 50.
+The other 2536 auto rows are uncorrected, so every total and
+trend table below that includes them is indicative only, and the cause
+column of an auto row is a coarse keyword category. The `reviewed only`
+column of each total counts just the rows checked by hand (`sample` and
+`reviewed`).
 
 ## Totals
 
 ### Class
 
-| class | rows |
-| --- | --- |
-| compiler | 233 |
-| kernel | 684 |
-| linux_user | 16 |
-| model | 114 |
-| test | 421 |
-| tooling | 211 |
-| docs | 117 |
-| hardware | 61 |
-| other | 757 |
+| class | all rows (indicative) | reviewed only |
+| --- | --- | --- |
+| compiler | 233 | 18 |
+| kernel | 684 | 25 |
+| linux_user | 16 | 1 |
+| model | 114 | 1 |
+| test | 421 | 13 |
+| tooling | 211 | 18 |
+| docs | 117 | 0 |
+| hardware | 61 | 1 |
+| other | 757 | 1 |
 
 ### Found by
 
-| found_by | rows |
-| --- | --- |
-| type-error | 3 |
-| compiler-lint | 15 |
-| runtime-check | 8 |
-| test | 599 |
-| qemu | 25 |
-| hardware | 31 |
-| review | 1922 |
-| design | 11 |
+| found_by | all rows (indicative) | reviewed only |
+| --- | --- | --- |
+| type-error | 3 | 0 |
+| compiler-lint | 15 | 3 |
+| runtime-check | 8 | 0 |
+| test | 599 | 29 |
+| qemu | 25 | 0 |
+| hardware | 31 | 2 |
+| review | 1922 | 33 |
+| design | 11 | 11 |
 
 ### Prevention rung
 
-| rung | rows |
-| --- | --- |
-| type system | 174 |
-| compiler lint | 58 |
-| model check | 81 |
-| build check | 789 |
-| test | 228 |
-| none | 1284 |
+| rung | all rows (indicative) | reviewed only |
+| --- | --- | --- |
+| type system | 174 | 15 |
+| compiler lint | 58 | 0 |
+| model check | 81 | 1 |
+| build check | 789 | 25 |
+| test | 228 | 10 |
+| none | 1284 | 27 |
 
-## Trends by month
+## Trends by month (all rows, indicative only)
 
 ### Class
 
