@@ -1,0 +1,29 @@
+/* GitHub issue #1671: riscv32 kernel image layout on QEMU virt. The boot
+ * ROM occupies RAM from 0x80000000 and mrets to 0x80200000 (D58). QEMU
+ * runs with -m 8M like the takibi-hardware SoC and puts the DTB near the
+ * top of that RAM, so the image must end well below 0x80800000. */
+ENTRY(_start)
+
+SECTIONS {
+    . = 0x80200000;
+    .text : {
+        KEEP(*(.text.boot))
+        *(.text .text.*)
+    }
+    .rodata : ALIGN(16) {
+        *(.rodata .rodata.* .srodata .srodata.*)
+    }
+    .data : ALIGN(16) {
+        *(.data .data.* .sdata .sdata.*)
+    }
+    .bss (NOLOAD) : ALIGN(16) {
+        __bss_start = .;
+        *(.bss .bss.* .sbss .sbss.* COMMON)
+        . = ALIGN(4);
+        __bss_end = .;
+    }
+    . = ALIGN(16);
+    . += 0x4000;
+    stack_top = .;
+    ASSERT(. <= 0x80700000, "kernel image too large for -m 8M")
+}

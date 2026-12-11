@@ -49,9 +49,11 @@ CLASSES = (
         "scripts/hardware_linux_sim.sh",
     )),
     ("riscv32-arch", "software", (
-        "kernel/arch/riscv32/*",
+        "kernel/arch/riscv/*",
         "kernel/tests/riscv32_bare/*",
+        "kernel/tests/riscv32_kernel/*",
         "scripts/run_riscv32_bare_qemutest.py",
+        "scripts/run_riscv32_kernel_qemutest.py",
         "scripts/qemu.sh",
         "scripts/buildcheck_riscv32_compile.py",
         "scripts/riscv32_ptr32_inventory.tsv",
@@ -82,6 +84,8 @@ LANES = {
     "software": [
         "riscv32-bare-qemu",
         "riscv32-bare-qemu-controls",
+        "riscv32-kernel-qemu",
+        "riscv32-kernel-qemu-controls",
         "fpga-i9-kernel-smoke",
     ],
     # hardware-linux-sim first: it builds the Verilator model the soc lanes use.
@@ -89,6 +93,8 @@ LANES = {
         "riscv32-tools-check",
         "riscv32-bare-qemu",
         "riscv32-bare-qemu-controls",
+        "riscv32-kernel-qemu",
+        "riscv32-kernel-qemu-controls",
         "hardware-linux-sim",
         "riscv32-bare-soc",
         "riscv32-bare-soc-controls",
@@ -146,7 +152,7 @@ def controls():
     expect("lock bump beside docs", ["docs/x.md", "hardware.lock"], "full")
     expect("compiler backend", ["lib/llvm_gen.ml"], "software")
     expect("arch-neutral kernel", ["kernel/mm/frame.tkb"], "software")
-    expect("riscv32 arch code", ["kernel/arch/riscv32/trap.tkb"], "software")
+    expect("riscv32 arch code", ["kernel/arch/riscv/kernel/trap.tkb"], "software")
     expect("riscv32 bare test markdown",
            ["kernel/tests/riscv32_bare/NOTES.md"], "software")
     expect("unlisted path", ["newdir/thing.c"], "software")

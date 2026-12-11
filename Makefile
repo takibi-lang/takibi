@@ -3730,7 +3730,7 @@ riscv-tier:
 
 ## riscvcheck: allcheck's RISC-V lane (maintainer decision D54, #1668).
 ## When scripts/riscv_tier.py classifies origin/main...HEAD as software or
-## full, it runs riscv32-bare-qemu under run_lane.sh (the full tier's RTL
+## full, it runs riscv32-bare-qemu and riscv32-kernel-qemu (#1671) under run_lane.sh (the full tier's RTL
 ## lanes and the FPGA lanes stay weekly / on request, docs/RISCV_TIERS.md).
 ## At tier none, under GitHub Actions (whose image installs no
 ## qemu-system-riscv32), or with no origin/main to classify against,
@@ -3746,9 +3746,9 @@ riscvcheck:
 	else tier="none (no origin/main)"; fi; \
 	echo "riscvcheck: RISC-V tier $$tier"; \
 	case "$$tier" in \
-	  software|full) bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory riscv32-bare-qemu ;; \
+	  software|full) bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory riscv32-bare-qemu riscv32-kernel-qemu ;; \
 	  none*) bash scripts/lane_timing.sh record $@ "$$(bash scripts/lane_timing.sh now)" 0 0 || exit 1; \
-	    echo "SKIP riscvcheck: RISC-V tier $$tier, riscv32-bare-qemu not run (skip receipt written)" ;; \
+	    echo "SKIP riscvcheck: RISC-V tier $$tier, riscv32-bare-qemu and riscv32-kernel-qemu not run (skip receipt written)" ;; \
 	  *) echo "FAIL riscvcheck: unexpected tier '$$tier'" >&2; exit 1 ;; \
 	esac
 
@@ -3783,3 +3783,16 @@ riscv32-bare-soc: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_bare_qemutest.py soc $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/soc
 riscv32-bare-soc-controls: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_bare_qemutest.py soc --controls $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/soc-controls
+
+## The riscv32 kernel-shaped harness (#1671, D58): the boot ROM (a TEMPORARY
+## stand-in until takibi-hardware#37 is pinned) drops to S-mode and
+## kernel/arch/riscv/boot/entry.S runs kernel/tests/riscv32_kernel/boot.tkb
+## on QEMU virt (aclint=on, Sstc, -m 8M). riscvcheck runs it beside
+## riscv32-bare-qemu; the -controls target plants a wrong line, a hung start
+## and a kernel entered in M-mode.
+RISCV32_KERNEL_BUILD_DIR := $(KERNEL_DIR)/build/riscv32_kernel
+.PHONY: riscv32-kernel-qemu riscv32-kernel-qemu-controls
+riscv32-kernel-qemu: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/qemu
+riscv32-kernel-qemu-controls: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --controls $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/qemu-controls

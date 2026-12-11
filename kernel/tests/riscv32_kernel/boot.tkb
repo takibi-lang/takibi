@@ -1,0 +1,46 @@
+// GitHub issue #1671 (RISC-V port, #50), first slice: the riscv32 kernel
+// harness boots on QEMU virt through the D58 boot ROM into S-mode
+// (kernel/arch/riscv/boot/entry.S has checked S-mode before main), prints
+// one line, and stops through the SiFive test finisher. Trap entry and Sv32
+// follow in later slices; this root grows into them.
+
+use "kernel/tests/riscv32_bare/hello.tkb";
+
+io struct TestFinisherRegs {
+    word: u32 at 0x00;
+}
+
+let mut finisher: IoHandle(TestFinisherRegs);
+
+let VIRT_TEST_BASE: usize = 0x100000;
+let VIRT_TEST_BYTES: usize = 0x1000;
+// Power off with status 0. Nothing but a spin may follow it
+// (kernel/tests/riscv32_bare/virt.tkb says why).
+let FINISHER_PASS: u32 = 0x5555;
+
+// The line scripts/run_riscv32_kernel_qemutest.py expects, byte for byte.
+fn boot_line() -> []const u8 {
+    return bs"takibi riscv32 kernel: S-mode entry\n";
+}
+
+fn finisher_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
+    let RegionBytes::Assumed(window) = region_bytes_assume(VIRT_TEST_BASE, VIRT_TEST_BYTES) else {};
+    match io_handle_attach(&finisher, window) {
+        IoAttach::TooSmall => { return false; }
+        IoAttach::Attached => { return true; }
+    }
+}
+
+fn main() !{unsafe} {
+    let mut phase = boot_phase_mint();
+    let attached: bool = uart_attach(phase) && finisher_attach(phase);
+    boot_phase_end(phase);
+    if (attached == false) {
+        // No console or no finisher: the runner's timeout reports it.
+        while (true) {}
+    }
+    uart_puts(boot_line());
+    uart_drain();
+    finisher.word = FINISHER_PASS;
+    while (true) {}
+}
