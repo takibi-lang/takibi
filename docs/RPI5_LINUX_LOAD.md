@@ -84,7 +84,8 @@ SWD entry and the real USB stick stay for the board.
    `["name", start, length]` using integer byte addresses and lengths.
    Select Image base, DTB, cpio and publisher addresses only after this
    review. The whole 2 MiB DTB mapping block must be ordinary RAM. Confirm
-   the live PL011 alias for the Debug Probe and retain the original DTB.
+   that the captured DTB's `serial0` alias names RP1 uart0 (see "Console")
+   and retain the original DTB.
 
 The review JSON binds this evidence to
 `observation_sha256` (the hash of `capture.sha256`) and
@@ -106,7 +107,7 @@ After the cold review, run from the same lease shell:
 ```sh
 scripts/rpi5_linux_swd.sh launch CAPTURE REVIEW_JSON NEW_STAGE \
     --capture-sha256 DTB_SHA256 --live-reservations LIVE_RANGES_JSON \
-    --image RAW_IMAGE --initrd INITRAMFS_CPIO --serial-alias DEBUG_PL011_ALIAS \
+    --image RAW_IMAGE --initrd INITRAMFS_CPIO --serial-alias serial0 \
     --image-base BASE --dtb-address DTB --initrd-address INITRD \
     --helper-address PUBLISHER
 ```
@@ -125,9 +126,36 @@ each payload) dumps the region over SWD and compares it byte for byte with
 the file in `scripts/rpi5_linux_readback.tcl`. OpenOCD's `verify_image`
 cannot be used: it needs `checksum_memory`, which the bcm2712 AArch64
 target does not implement (#1662). The readback roughly doubles the SWD
-traffic of a payload, so at the default 1000 kHz a 30 MB Image costs about
-as long again as its load; raise `RPI5_LINUX_SWD_TIMEOUT` (1800 s by
+traffic of a payload. The launch uses the Makefile's validated
+`RPI5_SWD_SPEED` of 30000 kHz unless the environment sets another (#1665);
+at 30000 kHz the 2026-12-11 launch with full readback of about 33 MB took
+about 6 minutes. At 1000 kHz, for a slower probe or cable, a 30 MB Image
+costs about as long again as its load; raise `RPI5_LINUX_SWD_TIMEOUT` (1800 s by
 default) if the combined load and readback approach it.
+
+### Console
+
+Linux's console is the UART Takibi uses: RP1 uart0 (CPU `0x1f00030000`,
+RP1 bus `0xc0_40030000`, DT alias `serial0`, Linux `ttyAMA0`). On this
+board that is the UART the Debug Probe's cable reaches
+(`kernel/platform/rpi5/uart.tkb`, #161). BCM2712's on-die uart10
+(`serial10`, `0x10_7d001000`, `ttyAMA10`) is not wired to the probe: a
+Linux routed there booted fully and printed nothing, once on the stock SD
+boot (#161) and again on the first SWD launch (#1664). The planner
+therefore refuses every `--serial-alias` but `serial0` (its default) and
+checks that `serial0` names an enabled PL011 at RP1 uart0's address. It
+sets `stdout-path = "serial0:115200n8"` and `bootargs = "console=ttyAMA0,115200
+rdinit=/init"`. The pinned Image is built with `CONFIG_CMDLINE_FROM_BOOTLOADER`
+and without `CONFIG_CMDLINE_FORCE` (its `configs.ko` from the same firmware
+commit), so these DTB bootargs replace its built-in command line.
+
+There is no `earlycon`: RP1 uart0 sits behind the PCIe link, which only
+the Linux PCIe and RP1 drivers bring up, so nothing can print before RP1
+probes. Expect the first Linux output a few seconds after entry, beginning
+with the console's registration rather than the early boot banner (the
+printk buffer is replayed once the console registers). Silence until then
+is normal; silence well beyond it is a failure to investigate.
+`scripts/check_rpi5_linux_console_controls.py` holds these refusals.
 
 First verify the serial boot, expected `6.18.60-v8-16k+` identity, PSCI and
 online CPUs `0-3`. Collect the live RP1 PCIe, xHCI and USB storage topology,

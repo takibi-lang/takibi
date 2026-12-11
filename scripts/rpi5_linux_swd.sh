@@ -42,7 +42,8 @@ uart=${RPI5_SERIAL_DEV:-$("$root/scripts/rpi5_uart_dev.sh")}
     echo "RPi5 UART device not found: $uart" >&2
     exit 1
 }
-speed=${RPI5_SWD_SPEED:-1000}
+# The Makefile's validated RPI5_SWD_SPEED (#1665); 1000 suits a slower probe.
+speed=${RPI5_SWD_SPEED:-30000}
 [[ "$speed" =~ ^[1-9][0-9]*$ ]] || usage
 
 if [ "$action" = observe ]; then
