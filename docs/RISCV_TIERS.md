@@ -5,7 +5,7 @@ set (Verilator RTL run, FPGA board, QEMU); a compiler or software change
 runs only qemu-system-riscv32 and the FPGA board; the full set also runs
 weekly beside the #1158 measurement notice, as a separate job and never
 inside land. This note maps change classes to lanes. Only riscv32-bare-qemu
-is in an aggregate: allcheck runs it as `riscvcheck` when the tier is not
+and riscv32-kernel-qemu (#1671) are in an aggregate: allcheck runs them as `riscvcheck` when the tier is not
 none (D54, #1668, "Lane cache and lane budget" below); other placement
 stays with the maintainer (#908, D10, D14).
 
@@ -18,7 +18,7 @@ stays with the maintainer (#908, D10, D14).
 | Class | Paths | Tier |
 |---|---|---|
 | RTL (takibi-hardware bump) | `hardware.lock`, `scripts/fetch_hardware.sh`, `scripts/hardware_linux_sim.sh` | full |
-| riscv32 arch code | `kernel/arch/riscv32/`, `kernel/tests/riscv32_bare/`, the riscv32 runner and compile-check scripts, `scripts/qemu.sh` | software |
+| riscv32 arch code | `kernel/arch/riscv/` (D29), `kernel/tests/riscv32_bare/`, `kernel/tests/riscv32_kernel/`, the riscv32 runners and compile-check scripts, `scripts/qemu.sh` | software |
 | compiler (incl. riscv32 backend) | `lib/`, `bin/`, `dune-project`, `takibi.opam` | software |
 | arch-neutral kernel | `kernel/` other than the rows above and below | software |
 | not RISC-V | `kernel/arch/arm64/`, `kernel/models/`, `linux_user/`, `docs/`, `*.md` | none |
@@ -49,6 +49,8 @@ Always, in langcheck (so cicheck and allcheck) whatever the tier:
 | `riscv32-tools-check` | no | yes | under 1 s |
 | `riscv32-bare-qemu` | yes | yes | 0.7 s (one leased vCPU) |
 | `riscv32-bare-qemu-controls` | yes | yes | 4.0 s (3 s hang timeout) |
+| `riscv32-kernel-qemu` (#1671, D58) | yes | yes | 0.1 s boot (one leased vCPU) |
+| `riscv32-kernel-qemu-controls` | yes | yes | 7 s (two 3 s hang timeouts) |
 | `hardware-linux-sim` (Verilator) | no | yes | about 42 min |
 | `riscv32-bare-soc` (Verilator) | no | yes | 25.5 s (20 s model build) |
 | `riscv32-bare-soc-controls` | no | yes | 78 s |

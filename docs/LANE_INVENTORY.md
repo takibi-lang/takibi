@@ -63,8 +63,8 @@ own, so it adds no QEMU lane. The riscv32 fixture rerun
 (`riscv32-fixtures-check`, #1575) runs in `make test` beside the Alcotest
 runs (maintainer decision D18 (b), 2026-12-10). The compile check's z3
 replay (`riscv32-ptr32-obligations`) stays in modelcheck. Maintainer
-decision D54 (#1668) places the one riscv32 QEMU lane, `riscv32-bare-qemu`,
-in allcheck as `riscvcheck` beside langcheck, gated by the branch's RISC-V
+decision D54 (#1668) places the riscv32 QEMU lanes, `riscv32-bare-qemu`
+and (#1671) `riscv32-kernel-qemu`, in allcheck as `riscvcheck` beside langcheck, gated by the branch's RISC-V
 tier (`docs/RISCV_TIERS.md`): it runs at tier software or full and writes a
 0 CPU-s skip receipt at tier none. It is not in `KERNELCHECK_QEMU_LANES`, so
 it does not count toward the leaf QEMU lane limit; its cost when it runs is
