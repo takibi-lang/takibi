@@ -6398,6 +6398,8 @@ Lint registry:
 | Lint | Rejects |
 | --- | --- |
 | `fd_number` | `==` or `!=` between a descriptor name -- `fd`, or a variable or field whose name ends in `_fd` -- and the literal 0, 1 or 2, in either order. The terminal is recognized by the object a descriptor names, so a dup of it behaves as it does (GitHub issues #902, #1222). |
+| `unbounded_poll` | a `while` whose condition or body names `WORKLOAD_PROGRESS_SYSCALL` (an EL0 fixture asking the kernel for a verdict or a turn) and does not count: its body has no `n = n + 1` (or `n += 1`) with `n < BOUND` or `n >= BOUND` in its condition or body, `BOUND` an UPPER_CASE name. A lost report would stall the boot with no line naming the fixture (GitHub issue #844). |
+| `silent_poll_end` | such a counted loop whose exhaustion names no failure: neither an `if (n >= BOUND)` in the body nor an `if` right after the loop calls something with a `bs"..."` argument in its then-block (GitHub issue #904). |
 
 ## Source Locations: `src_loc()` and `SrcLoc` (GitHub issue #1024)
 

@@ -24925,6 +24925,44 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
           fn f(fd: u64) -> bool { return fd == 3; }" ())
   ;
   Alcotest.test_case
+    "issue #1669: unbounded_poll and silent_poll_end reject uncounted and silent polls"
+    `Quick
+    (fun () ->
+       let prelude =
+         "const WORKLOAD_PROGRESS_SYSCALL: usize = 453;
+          const LIMIT: usize = 8;
+          fn nap() {}
+          fn x_fail(m: []const u8) {}
+          fn fail() {}
+          " in
+       let poll = "svc5(WORKLOAD_PROGRESS_SYSCALL, 7, 4, 0, 0, 0)" in
+       let fn_ body = prelude ^ "fn f() {\n" ^ body ^ "\n}" in
+       (* unbounded: no counter, or only the kernel's answer compared. *)
+       List.iter (fun body ->
+         expect_type_error "polls WORKLOAD_PROGRESS_SYSCALL with no count bound" (fn_ body) ())
+         [Printf.sprintf "let mut v: usize = 0;\n while (v == 0) { v = %s; }" poll;
+          Printf.sprintf "while (%s < 4) { nap(); }" poll;
+          (* a counter compared with a lowercase name is not a bound *)
+          Printf.sprintf "let mut polls: usize = 0; let lim: usize = 3;\n while (polls < lim && %s == 0) { polls = polls + 1; }\n if (polls >= LIMIT) { x_fail(bs\"x: lost\\n\"); }" poll];
+       (* silent: counted, but the bound names no failure. *)
+       List.iter (fun body ->
+         expect_type_error "ends silently at its bound" (fn_ body) ())
+         [Printf.sprintf "let mut polls: usize = 0;\n while (polls < LIMIT && %s == 0) { polls = polls + 1; }\n nap();" poll;
+          Printf.sprintf "let mut polls: usize = 0;\n while (%s == 0) {\n polls += 1;\n if (polls >= LIMIT) { fail(); }\n }" poll];
+       (* accepted: counted and named, after or in the body; expect forms. *)
+       List.iter (fun body -> expect_ok (fn_ body) ())
+         [Printf.sprintf "let mut polls: usize = 0;\n while (polls < LIMIT && %s == 0) { polls = polls + 1; }\n if (polls >= LIMIT) { x_fail(bs\"x: lost\\n\"); }" poll;
+          Printf.sprintf "let mut polls: usize = 0;\n while (%s == 0) {\n polls += 1;\n if (polls >= LIMIT) { x_fail(bs\"x: lost\\n\"); }\n }" poll;
+          Printf.sprintf "let mut polls: usize = 0;\n #[expect(silent_poll_end, reason = \"the parent reports\")]\n while (polls < LIMIT && %s == 0) { polls = polls + 1; }" poll;
+          Printf.sprintf "#[expect(unbounded_poll, reason = \"the kernel answers 2 within one call\")]\n while (%s != 2) { }" poll;
+          "let mut i: usize = 0;\n while (i < 3) { i = i + 1; }"];
+       (* stale: the loop no longer polls, or is now counted. *)
+       expect_type_error "#[expect(unbounded_poll)] covers no site"
+         (fn_ "let mut i: usize = 0;\n #[expect(unbounded_poll, reason = \"stale\")]\n while (i < 3) { i = i + 1; }") ();
+       expect_type_error "#[expect(silent_poll_end)] covers no site"
+         (fn_ (Printf.sprintf "let mut polls: usize = 0;\n #[expect(silent_poll_end, reason = \"stale\")]\n while (polls < LIMIT && %s == 0) { polls = polls + 1; }\n if (polls >= LIMIT) { x_fail(bs\"x: lost\\n\"); }" poll)) ())
+  ;
+  Alcotest.test_case
     "issue #613: compare-swap lowers to one cmpxchg with acquire failure"
     `Quick
     (fun () ->
