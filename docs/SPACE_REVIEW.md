@@ -1728,3 +1728,12 @@ the descriptor calls, which the compiler does not fold for the constant
 Lp64. Accepted for the RISC-V port: the same code reads the ilp32 layouts.
 Folding the dispatch when user_abi_current() is a constant would recover
 most of it (a compiler optimisation, not pursued here).
+
+## #1669 #[expect] attribute and fd_number lint (reuse)
+
+The parser accepts `#[expect(<lint>, reason = "...")]` and checks the
+`fd_number` lint on each parsed file; neither changes type checking or code
+generation. The one kernel edit replaces a comment marker in
+kernel/kernel/fd_table.tkb with the attribute before the same `if`, so the
+lowered statement is identical. No production kernel byte or layout can
+move; the measurement recorded on main at the rebase base stands.

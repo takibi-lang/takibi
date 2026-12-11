@@ -1,12 +1,12 @@
 {
   "date": "2026-12-11",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "4bc2da78d29c76ebb0bb7af3e28c53b1ab7771aac2e2c5ddfb2c59375a466f44",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto bc1e3030: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/measured). #1008 D56: three functions made private: standard linked QEMU and RPi5 kernels against origin/main 56d89aa08 (scripts/space_delta.py).",
+  "decision": "reuse",
+  "source_sha256": "42f9df9e6a1cc55bc6eb4407b91560ad8c3007c50a28495cb0119d1111fd4b9c",
+  "workload": "Issue #1669: #[expect(lint, reason)] parsing and the fd_number lint in the compiler front end; the one kernel site trades a comment marker for the attribute. No code generation, layout or build flag change.",
   "evidence": [
-    "docs/MODULE_PRIVACY_1008_SPACE.md"
+    "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both kernels byte-identical in size against 56d89aa08 (QEMU text 931356, RPi5 text 4326608; data, BSS, usable_ram_start and every symbol unchanged). Privacy is erased before codegen. Adopted.",
+  "assessment": "No linked kernel byte or layout changes; the measurement recorded on main at the rebase base stands. docs/SPACE_REVIEW.md '#1669 #[expect] attribute and fd_number lint (reuse)' section.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
