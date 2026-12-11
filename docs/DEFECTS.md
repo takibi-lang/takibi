@@ -16,7 +16,7 @@ Each row records where it came from. The periods are not equally complete:
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
 | `audit` | 2149 | 2026-10-12 .. 2026-12-11 | a row of a session audit's defect table (complete from 2026-10-11) |
-| `issue+commit` | 445 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
+| `issue+commit` | 449 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
 
@@ -62,11 +62,11 @@ column of each total counts just the rows checked by hand (`sample` and
 | class | all rows (indicative) | reviewed only |
 | --- | --- | --- |
 | compiler | 233 | 18 |
-| kernel | 685 | 26 |
+| kernel | 686 | 27 |
 | linux_user | 16 | 1 |
 | model | 114 | 1 |
 | test | 422 | 14 |
-| tooling | 213 | 20 |
+| tooling | 216 | 23 |
 | docs | 117 | 0 |
 | hardware | 61 | 1 |
 | other | 757 | 1 |
@@ -78,10 +78,10 @@ column of each total counts just the rows checked by hand (`sample` and
 | type-error | 3 | 0 |
 | compiler-lint | 17 | 5 |
 | runtime-check | 8 | 0 |
-| test | 600 | 30 |
+| test | 601 | 31 |
 | qemu | 25 | 0 |
-| hardware | 31 | 2 |
-| review | 1923 | 34 |
+| hardware | 32 | 3 |
+| review | 1925 | 36 |
 | design | 11 | 11 |
 
 ### Prevention rung
@@ -91,9 +91,9 @@ column of each total counts just the rows checked by hand (`sample` and
 | type system | 174 | 15 |
 | compiler lint | 58 | 0 |
 | model check | 81 | 1 |
-| build check | 792 | 28 |
+| build check | 793 | 29 |
 | test | 228 | 10 |
-| none | 1285 | 28 |
+| none | 1288 | 31 |
 
 ## Trends by month (all rows, indicative only)
 
@@ -106,7 +106,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 3 | 29 | 1 | 0 | 12 | 10 | 0 | 3 | 50 | 108 |
 | 2026-10 | 111 | 209 | 12 | 71 | 227 | 128 | 75 | 40 | 458 | 1331 |
 | 2026-11 | 43 | 368 | 2 | 30 | 90 | 41 | 22 | 6 | 162 | 764 |
-| 2026-12 | 71 | 75 | 1 | 13 | 91 | 33 | 19 | 11 | 77 | 391 |
+| 2026-12 | 71 | 76 | 1 | 13 | 91 | 36 | 19 | 11 | 77 | 395 |
 
 ### Found by
 
@@ -117,7 +117,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 0 | 2 | 0 | 21 | 11 | 9 | 64 | 1 | 108 |
 | 2026-10 | 2 | 10 | 8 | 347 | 11 | 20 | 928 | 5 | 1331 |
 | 2026-11 | 0 | 1 | 0 | 160 | 1 | 0 | 602 | 0 | 764 |
-| 2026-12 | 0 | 4 | 0 | 72 | 0 | 1 | 313 | 1 | 391 |
+| 2026-12 | 0 | 4 | 0 | 73 | 0 | 2 | 315 | 1 | 395 |
 
 ### Prevention rung
 
@@ -128,7 +128,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
 | 2026-10 | 113 | 56 | 46 | 386 | 128 | 602 | 1331 |
 | 2026-11 | 37 | 2 | 21 | 235 | 49 | 420 | 764 |
-| 2026-12 | 18 | 0 | 7 | 138 | 28 | 200 | 391 |
+| 2026-12 | 18 | 0 | 7 | 139 | 28 | 203 | 395 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -142,3 +142,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | D2616 | 2026-12-11 | tooling | a new in-process check read its files without source_scan.per_file | build check | #1655 |
 | D2617 | 2026-12-11 | test | a control held a literal non-ASCII character and broke a check that reads scripts as ASCII | build check | #1655 |
 | D2618 | 2026-12-11 | tooling | the closing-commit rule failed where the ledger base commit is absent (plain copy, shallow clone) | build check | #1655 |
+| D2619 | 2026-12-11 | kernel | fd_refcount_probe blocks in fd_table.tkb were not classified as kernel-test in the trusted base | none | #1627 |
+| D2620 | 2026-12-11 | tooling | rpi5_linux_swd verify_image failed on bcm2712 because OpenOCD has no checksum_memory for aarch64 | none | #1662 |
+| D2621 | 2026-12-11 | tooling | buildcheck_riscv32_compile did not report which compile phase the ptr32 step reached | none | #1588 |
+| D2622 | 2026-12-11 | tooling | modelcheck CPU grew 3990 to 4775 s between greens and put allcheck over the lane budget | build check | #1648 |
