@@ -241,7 +241,7 @@ extent and the completion and cache transition remain trusted premises.
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 41 direct edges into
+The normal QEMU and RPi5 call graphs agree on 42 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes
@@ -258,7 +258,8 @@ GitHub issue #1563: rt_sigaction's old-action copy-out moved into
 `syscall_sigaction_write`, which stores through the user-ABI word writer
 `user_write_word` (itself a `user_write_u32`/`user_write_u64` caller);
 `itimer_write_value` and `syscall_sigaltstack` store through
-`user_write_word` as well.
+`user_write_word` as well. llseek's loff_t result (ilp32) is stored by
+`syscall_seek_result` through `user_write_u64`.
 This source count excludes writers reached through helper calls, including
 delivery to a resumed wait4 caller.
 

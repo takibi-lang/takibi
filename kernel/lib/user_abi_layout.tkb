@@ -95,3 +95,32 @@ inline fn user_abi_u64_argument(abi: UserAbi, low: usize, high: usize) -> u64 {
         }
     }
 }
+
+// lseek's arguments as the ABI passes them. lp64: lseek(fd, offset, whence)
+// returns the position. ilp32 has only llseek(fd, offset_high, offset_low,
+// result, whence) at the same number: the loff_t comes high word first and
+// the position is written as a u64 through `result`. The offset is the
+// kernel's usize two's complement (syscall_seek_offset); a loff_t outside
+// the signed usize range is Invalid (EINVAL) rather than truncated.
+must_use variant UserAbiSeek { Invalid; Seek((usize, usize, usize)); }
+
+inline fn user_abi_seek_arguments(abi: UserAbi, x1: usize, x2: usize,
+        x3: usize, x4: usize) -> UserAbiSeek {
+    match abi {
+        UserAbi::Lp64 => { return UserAbiSeek::Seek((x1, x2, 0)); }
+        UserAbi::Ilp32 => {
+            let offset: u64 = user_abi_u64_argument(abi, x2, x1);
+            let half: u64 = ((~(0 as usize)) >> 1) as u64;
+            if (offset > half && offset < (~half)) { return UserAbiSeek::Invalid; }
+            return UserAbiSeek::Seek((offset as usize, x4, x3));
+        }
+    }
+}
+
+// Whether lseek's answer goes back through a result pointer (llseek).
+inline fn user_abi_seek_writes_result(abi: UserAbi) -> bool {
+    match abi {
+        UserAbi::Lp64 => { return false; }
+        UserAbi::Ilp32 => { return true; }
+    }
+}

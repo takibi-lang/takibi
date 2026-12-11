@@ -6,5 +6,6 @@ time32 numbers absent on rv32: PASS
 no stat or old rlimit on rv32: PASS
 451-453 absent (Linux's, not Takibi's, on rv32): PASS
 register-pair and mmap2 calls served: PASS
-llseek and execve absent: PASS
+llseek served at lseek's number: PASS
+execve absent: PASS
 unknown numbers absent: PASS

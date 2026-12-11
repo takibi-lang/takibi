@@ -21,8 +21,8 @@
 // layout differs. truncate64/ftruncate64 pass their length as a register
 // pair (kernel_syscall_dispatch combines it); mmap2 differs from mmap only
 // in its offset unit, which an anonymous-only mmap never reads. llseek (62)
-// writes its result through a pointer after the ext2 position path, which
-// finishes the syscall itself, and stays Absent; execve waits for the ELF32
+// shares lseek's handler, which takes its arguments and writes the result
+// per user_abi_seek_arguments; execve waits for the ELF32
 // mapper, clone and rt_sigreturn for an rv32 kernel (#1671).
 //
 // Current limitations (2026-12-11):
@@ -35,10 +35,10 @@
 //   colliding and time32 numbers are Absent, not that the list is complete.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 50;
+const SYSCALL_RV32_ENTRIES: usize = 51;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 100] = {
+let SYSCALL_RV32_TABLE: [u16; 102] = {
     17, 17,      // getcwd
     23, 23,      // dup
     24, 24,      // dup3
@@ -53,6 +53,7 @@ let SYSCALL_RV32_TABLE: [u16; 100] = {
     57, 57,      // close
     59, 59,      // pipe2
     61, 61,      // getdents64 (linux_dirent64: same layout)
+    62, 62,      // llseek: high/low offset, loff_t result by pointer
     63, 63,      // read
     64, 64,      // write
     65, 65,      // readv (iovec per user ABI)

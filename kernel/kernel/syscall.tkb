@@ -3358,50 +3358,69 @@ private inline fn syscall_seek_offset(base: usize, offset: usize) -> SyscallSeek
 // a pipe, socket or terminal is ESPIPE, as on
 // Linux. A position below 0 or past 2^63 is EINVAL. SEEK_DATA/SEEK_HOLE
 // are EINVAL.
-fn syscall_lseek(fd: usize, offset: usize, whence: usize) -> SyscallAction !{unsafe} {
+fn syscall_lseek(fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
     if (kernel_syscall_pipe_is_open(fd) || kernel_syscall_terminal_is_open(fd) ||
         syscall_fd_is_socket(fd)) {
-        return SyscallAction::Resume(LINUX_ESPIPE);
+        return LINUX_ESPIPE;
     }
     if (kernel_syscall_directory_is_open(fd)) {
         if (whence == 1 && offset == 0) {
             match unified_fd_offset(kernel_syscall_process_key(), fd) {
-                UnifiedOffsetResult::Missing => { return SyscallAction::Resume(LINUX_EBADF); }
-                UnifiedOffsetResult::Found(position) => { return SyscallAction::Resume(position); }
+                UnifiedOffsetResult::Missing => { return LINUX_EBADF; }
+                UnifiedOffsetResult::Found(position) => { return position; }
             }
         }
         if (whence == 0 && offset == 0) {
             if (kernel_syscall_file_set_offset(fd, 0) == false) {
-                return SyscallAction::Resume(LINUX_EBADF);
+                return LINUX_EBADF;
             }
-            return SyscallAction::Resume(0);
+            return 0;
         }
-        return SyscallAction::Resume(LINUX_EINVAL);
+        return LINUX_EINVAL;
     }
     if (kernel_syscall_file_is_open(fd) == false) {
-        return SyscallAction::Resume(LINUX_EBADF);
+        return LINUX_EBADF;
     }
     let mut base: usize = 0;
     if (whence == 1) {
         base = kernel_syscall_file_offset(fd);
     } else if (whence == 2) {
         let inode: usize = kernel_syscall_file_inode(fd);
-        if (procfs_inode_is_ours(inode)) { return SyscallAction::Resume(LINUX_EINVAL); }
+        if (procfs_inode_is_ours(inode)) { return LINUX_EINVAL; }
         let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
-            SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
+            SyscallFilesystemReady::Unconfigured => { return LINUX_EBADF; }
             SyscallFilesystemReady::Configured(found) => { found }
         };
         base = ext2_inode_size(&mount, inode);
     } else if (whence != 0) {
-        return SyscallAction::Resume(LINUX_EINVAL);
+        return LINUX_EINVAL;
     }
     let SyscallSeekOffset::Position(position) = syscall_seek_offset(base, offset) else {
-        SyscallSeekOffset::Invalid => { return SyscallAction::Resume(LINUX_EINVAL); }
+        SyscallSeekOffset::Invalid => { return LINUX_EINVAL; }
     };
     if (kernel_syscall_file_set_offset(fd, position) == false) {
-        return SyscallAction::Resume(LINUX_EBADF);
+        return LINUX_EBADF;
     }
-    return SyscallAction::Resume(position);
+    return position;
+}
+
+// GitHub issue #1563: llseek (ilp32) answers 0 and writes the position as a
+// loff_t through `result`; lp64's lseek answers the position itself and the
+// constant ABI folds this away. An errno answer is above every position.
+private inline fn syscall_seek_result(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        result: usize, answer: usize) -> usize !{unsafe} {
+    if (user_abi_seek_writes_result(user_abi_current()) == false) { return answer; }
+    if (answer > ((~(0 as usize)) >> 1)) { return answer; }
+    match user_range_check_write(current, result, 8) {
+        UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+        UserWriteRangeResult::Ok(range) => {
+            match user_write_u64(current, range, 0, answer as u64) {
+                UserWriteResult::Fault => { return LINUX_EFAULT; }
+                UserWriteResult::Written => { return 0; }
+            }
+        }
+    }
 }
 
 private fn syscall_pipe2_close(process: usize, fd: usize) !{unsafe} {
@@ -10022,7 +10041,8 @@ private fn syscall_write_position(
 private fn syscall_with_position(reader: &mut SyscallExt2Reader,
         entry: sink FrameRef[frame_process, ExceptionLevel::El0],
         current: sink ProcessCurrent[process, ProcessState::Running],
-        fd: usize, offset: usize, whence: usize, mode: SyscallPositionIo) -> SyscallAction !{unsafe} {
+        fd: usize, offset: usize, whence: usize, mode: SyscallPositionIo,
+        result: usize) -> SyscallAction !{unsafe} {
     let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
         SyscallFilesystemReady::Unconfigured => {
             if (mode == SyscallPositionIo::WriteVector) {
@@ -10048,7 +10068,7 @@ private fn syscall_with_position(reader: &mut SyscallExt2Reader,
                     syscall_io_action(current, syscall_read_segment(current, fd, offset, whence)), current);
             }
             return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
-                syscall_lseek(fd, offset, whence), current);
+                SyscallAction::Resume(syscall_seek_result(current, result, syscall_lseek(fd, offset, whence))), current);
         }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -10089,7 +10109,7 @@ private fn syscall_with_position(reader: &mut SyscallExt2Reader,
                     syscall_io_action(current, syscall_read_segment(current, fd, offset, whence)), current);
             }
             return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
-                syscall_lseek(fd, offset, whence), current);
+                SyscallAction::Resume(syscall_seek_result(current, result, syscall_lseek(fd, offset, whence))), current);
         }
         Ext2PositionOperationResult::Exhausted => {
             kernel_process_close_slot_end(reserved);
@@ -10180,8 +10200,12 @@ private fn syscall_with_position(reader: &mut SyscallExt2Reader,
     };
     match kernel_process_ext2_wait_complete(original) {
         ProcessRunningHere::Running(resumed) => {
+            let mut finished: usize = answer;
+            if (mode == SyscallPositionIo::Seek) {
+                finished = syscall_seek_result(resumed, result, answer);
+            }
             return syscall_finish_inode_retirement(reader, entry, resumed, reserved,
-                &storage_area, &mount, cleanup, SyscallPositionAnswer::Value(answer));
+                &storage_area, &mount, cleanup, SyscallPositionAnswer::Value(finished));
         }
         ProcessRunningHere::Idle => {
             return syscall_finish_inode_retirement_without_current(reader, reserved, &mount, cleanup);
@@ -10542,7 +10566,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             match frame {
                 MaybeFrame::Frame(entry) => {
                     return syscall_with_position(ext2_reader, entry, current_authority,
-                        x0, x1, x2, SyscallPositionIo::Write);
+                        x0, x1, x2, SyscallPositionIo::Write, 0);
                 }
                 MaybeFrame::NoFrame => {
                     return syscall_finish_write(MaybeFrame::NoFrame,
@@ -10671,7 +10695,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             match frame {
                 MaybeFrame::Frame(entry) => {
                     return syscall_with_position(ext2_reader, entry, current_authority,
-                        x0, x1, x2, SyscallPositionIo::Read);
+                        x0, x1, x2, SyscallPositionIo::Read, 0);
                 }
                 MaybeFrame::NoFrame => {
                     return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
@@ -10688,19 +10712,31 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == AARCH64_NR_LSEEK) {
+        // #1563: lp64 lseek(fd, offset, whence); ilp32 llseek(fd, high,
+        // low, result, whence) at the same number.
+        let UserAbiSeek::Seek(seek) =
+                user_abi_seek_arguments(user_abi_current(), x1, x2, x3, x4) else {
+            UserAbiSeek::Invalid => {
+                return syscall_finish_ext2_reader(ext2_reader, frame,
+                    SyscallAction::Resume(LINUX_EINVAL), current_authority);
+            }
+        };
+        let (offset, whence, result) = seek;
         if (kernel_syscall_file_is_open(x0) == false ||
                 procfs_inode_is_ours(kernel_syscall_file_inode(x0))) {
             return syscall_finish_ext2_reader(ext2_reader, frame,
-                syscall_lseek(x0, x1, x2), current_authority);
+                SyscallAction::Resume(syscall_seek_result(current_authority, result,
+                    syscall_lseek(x0, offset, whence))), current_authority);
         }
         match frame {
             MaybeFrame::NoFrame => {
                 return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
-                    syscall_lseek(x0, x1, x2), current_authority);
+                    SyscallAction::Resume(syscall_seek_result(current_authority, result,
+                        syscall_lseek(x0, offset, whence))), current_authority);
             }
             MaybeFrame::Frame(entry) => {
                 return syscall_with_position(ext2_reader, entry, current_authority,
-                    x0, x1, x2, SyscallPositionIo::Seek);
+                    x0, offset, whence, SyscallPositionIo::Seek, result);
             }
         }
     }
@@ -10975,7 +11011,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             match frame {
                 MaybeFrame::Frame(entry) => {
                     return syscall_with_position(ext2_reader, entry, current_authority,
-                        x1, x0, x3, SyscallPositionIo::Sendfile);
+                        x1, x0, x3, SyscallPositionIo::Sendfile, 0);
                 }
                 MaybeFrame::NoFrame => {
                     return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
@@ -11815,7 +11851,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                             count, SyscallConnectedIo::Read);
                     }
                     return syscall_with_position(ext2_reader, entry, current_authority,
-                        x0, x1, x2, SyscallPositionIo::ReadVector);
+                        x0, x1, x2, SyscallPositionIo::ReadVector, 0);
                 }
                 MaybeFrame::NoFrame => {
                     return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
@@ -11835,7 +11871,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                             count, SyscallConnectedIo::Write);
                     }
                     return syscall_with_position(ext2_reader, entry, current_authority,
-                        x0, x1, x2, SyscallPositionIo::WriteVector);
+                        x0, x1, x2, SyscallPositionIo::WriteVector, 0);
                 }
                 MaybeFrame::NoFrame => {
                     return syscall_finish_write(MaybeFrame::NoFrame,

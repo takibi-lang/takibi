@@ -36,6 +36,16 @@ fn missing(result: UserAbiLoad) -> bool {
     }
 }
 
+fn seek_is(seek: UserAbiSeek, offset: usize, whence: usize, result: usize) -> bool {
+    match seek {
+        UserAbiSeek::Invalid => { return false; }
+        UserAbiSeek::Seek(found) => {
+            let (o, w, r) = found;
+            return o == offset && w == whence && r == result;
+        }
+    }
+}
+
 fn app_main() {
     let lp = UserAbi::Lp64;
     let ilp = UserAbi::Ilp32;
@@ -89,6 +99,17 @@ fn app_main() {
     // Control: on ilp32 a nonzero high word is never dropped.
     expect("ilp32 high word kept: ",
            user_abi_u64_argument(ilp, 0, 1) != 0);
+    expect("lp64 lseek arguments: ",
+           seek_is(user_abi_seek_arguments(lp, 5, 1, 99, 98), 5, 1, 0) &&
+           user_abi_seek_writes_result(lp) == false);
+    // llseek(fd, high, low, result, whence): x1 high, x2 low.
+    expect("ilp32 llseek arguments: ",
+           seek_is(user_abi_seek_arguments(ilp, 0, 7, 0x1000, 2), 7, 2, 0x1000) &&
+           user_abi_seek_writes_result(ilp));
+    // Control: -1 as high/low all ones is the kernel's ~0, not a huge offset.
+    expect("ilp32 llseek negative offset: ",
+           seek_is(user_abi_seek_arguments(ilp, 0xFFFFFFFF, 0xFFFFFFFF, 8, 1),
+                   ~(0 as usize), 1, 8));
 
     // An ilp32 word is 4 little-endian bytes and touches nothing else.
     clear();

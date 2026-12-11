@@ -7,6 +7,9 @@ stack_t layout: PASS
 AT_PHENT per ABI: PASS
 64-bit argument: PASS
 ilp32 high word kept: PASS
+lp64 lseek arguments: PASS
+ilp32 llseek arguments: PASS
+ilp32 llseek negative offset: PASS
 ilp32 store: PASS
 ilp32 load: PASS
 lp64 store: PASS

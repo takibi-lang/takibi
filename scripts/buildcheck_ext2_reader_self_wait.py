@@ -85,9 +85,9 @@ def close_release_edge(rows: dict[str, dict]) -> tuple[str, str] | None:
 # statement order. Keep the reviewed release-to-call edges tied to the bodies
 # and keep inspecting every other edge.
 POSITION_RELEASE_BODIES = {
-    (POSITION, POSITION_WRITE): "3b9f6f1b7801a838bfa6950b7ae9e59c",
-    (POSITION, "syscall_write_segment"): "3b9f6f1b7801a838bfa6950b7ae9e59c",
-    (POSITION, "syscall_writev_current"): "3b9f6f1b7801a838bfa6950b7ae9e59c",
+    (POSITION, POSITION_WRITE): "01b2e2467c3e779b16375435286a8f1f",
+    (POSITION, "syscall_write_segment"): "01b2e2467c3e779b16375435286a8f1f",
+    (POSITION, "syscall_writev_current"): "01b2e2467c3e779b16375435286a8f1f",
     (INACTIVE_RETIREMENT, TAKE): "fd8123dc955fe9a02992a317f72daeda",
 }
 

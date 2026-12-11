@@ -62,6 +62,7 @@ fn app_main() {
            absent(451) && absent(452) && absent(453));
     expect("register-pair and mmap2 calls served: ", maps_to(45, 45) &&
            maps_to(46, 46) && maps_to(222, 222));
-    expect("llseek and execve absent: ", absent(62) && absent(221));
+    expect("llseek served at lseek's number: ", maps_to(62, 62));
+    expect("execve absent: ", absent(221));
     expect("unknown numbers absent: ", absent(0xFFFF) && absent(1000));
 }
