@@ -29,9 +29,9 @@ Budgets are set from these.
 
 ## Tried and not kept
 
-- `inline` on process_image_pair_probe: deeper (QEMU 9264). The compiler
-  emits no lifetime markers, so an inlined callee's allocas add to the
-  caller's frame instead of sharing it.
+- `inline` on process_image_pair_probe: deeper (QEMU 9264). An inlined
+  callee's frame adds to the caller's. Lifetime markers would not recover
+  this (see the #1656 measurements below).
 - Moving commit's post-pair install into a noinline helper: release
   unchanged, debug -32 B; not worth the code.
 - One call to kernel_process_child_exec_reserved for both image kinds in
@@ -55,3 +55,22 @@ No data, BSS or read-only symbol changed size. Text grows 536 B: two new
 function prologues and the arguments passed to them. Assessment: adopted;
 536 B of text for about 1.1 KiB (release) and 1.5 KiB (debug) less stack on
 the deepest path.
+
+## Lifetime markers (#1656): measured, not adopted
+
+The compiler emits no llvm.lifetime.start/end. An upper-bound experiment
+marked every block-scoped `let mut` slot, with no escape filtering (so not
+sound as it stands), against 6b522ca28:
+
+| | before | lets marked |
+|---|---|---|
+| deepest path, QEMU release | 7936 | 7920 |
+| deepest path, RPi5 release | 7824 | 7808 |
+| deepest path, RPi5 debug | 11920 | 11824 |
+| sum of frames, RPi5 release | 284576 | 285136 |
+| text, RPi5 main.o | 4319622 | 4319778 |
+
+Only two frames shrank. The bytes on the deep path are by-value record
+arguments, their copies and SSA aggregates, not `let mut` slots, and a
+sound version would also have to exclude every slot whose address
+escapes (`&x`, slices of local arrays).
