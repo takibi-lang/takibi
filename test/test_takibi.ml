@@ -24937,30 +24937,38 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
           " in
        let poll = "svc5(WORKLOAD_PROGRESS_SYSCALL, 7, 4, 0, 0, 0)" in
        let fn_ body = prelude ^ "fn f() {\n" ^ body ^ "\n}" in
+       (* The lints run when the parser finishes a file, so parsing is the
+          whole test and no target's lowering of svc5 is involved. *)
+       let rejects fragment src =
+         match parse src with
+         | _ -> Alcotest.failf "expected a parse-time error containing %S" fragment
+         | exception Types.TypeError (_, msg) ->
+             if not (contains_substring msg fragment)
+             then Alcotest.failf "TypeError %S does not contain %S" msg fragment in
        (* unbounded: no counter, or only the kernel's answer compared. *)
        List.iter (fun body ->
-         expect_type_error "polls WORKLOAD_PROGRESS_SYSCALL with no count bound" (fn_ body) ())
+         rejects "polls WORKLOAD_PROGRESS_SYSCALL with no count bound" (fn_ body))
          [Printf.sprintf "let mut v: usize = 0;\n while (v == 0) { v = %s; }" poll;
           Printf.sprintf "while (%s < 4) { nap(); }" poll;
           (* a counter compared with a lowercase name is not a bound *)
           Printf.sprintf "let mut polls: usize = 0; let lim: usize = 3;\n while (polls < lim && %s == 0) { polls = polls + 1; }\n if (polls >= LIMIT) { x_fail(bs\"x: lost\\n\"); }" poll];
        (* silent: counted, but the bound names no failure. *)
        List.iter (fun body ->
-         expect_type_error "ends silently at its bound" (fn_ body) ())
+         rejects "ends silently at its bound" (fn_ body))
          [Printf.sprintf "let mut polls: usize = 0;\n while (polls < LIMIT && %s == 0) { polls = polls + 1; }\n nap();" poll;
           Printf.sprintf "let mut polls: usize = 0;\n while (%s == 0) {\n polls += 1;\n if (polls >= LIMIT) { fail(); }\n }" poll];
        (* accepted: counted and named, after or in the body; expect forms. *)
-       List.iter (fun body -> expect_ok (fn_ body) ())
+       List.iter (fun body -> ignore (parse (fn_ body)))
          [Printf.sprintf "let mut polls: usize = 0;\n while (polls < LIMIT && %s == 0) { polls = polls + 1; }\n if (polls >= LIMIT) { x_fail(bs\"x: lost\\n\"); }" poll;
           Printf.sprintf "let mut polls: usize = 0;\n while (%s == 0) {\n polls += 1;\n if (polls >= LIMIT) { x_fail(bs\"x: lost\\n\"); }\n }" poll;
           Printf.sprintf "let mut polls: usize = 0;\n #[expect(silent_poll_end, reason = \"the parent reports\")]\n while (polls < LIMIT && %s == 0) { polls = polls + 1; }" poll;
           Printf.sprintf "#[expect(unbounded_poll, reason = \"the kernel answers 2 within one call\")]\n while (%s != 2) { }" poll;
           "let mut i: usize = 0;\n while (i < 3) { i = i + 1; }"];
        (* stale: the loop no longer polls, or is now counted. *)
-       expect_type_error "#[expect(unbounded_poll)] covers no site"
-         (fn_ "let mut i: usize = 0;\n #[expect(unbounded_poll, reason = \"stale\")]\n while (i < 3) { i = i + 1; }") ();
-       expect_type_error "#[expect(silent_poll_end)] covers no site"
-         (fn_ (Printf.sprintf "let mut polls: usize = 0;\n #[expect(silent_poll_end, reason = \"stale\")]\n while (polls < LIMIT && %s == 0) { polls = polls + 1; }\n if (polls >= LIMIT) { x_fail(bs\"x: lost\\n\"); }" poll)) ())
+       rejects "#[expect(unbounded_poll)] covers no site"
+         (fn_ "let mut i: usize = 0;\n #[expect(unbounded_poll, reason = \"stale\")]\n while (i < 3) { i = i + 1; }");
+       rejects "#[expect(silent_poll_end)] covers no site"
+         (fn_ (Printf.sprintf "let mut polls: usize = 0;\n #[expect(silent_poll_end, reason = \"stale\")]\n while (polls < LIMIT && %s == 0) { polls = polls + 1; }\n if (polls >= LIMIT) { x_fail(bs\"x: lost\\n\"); }" poll)))
   ;
   Alcotest.test_case
     "issue #1669: unreleased_pool rejects a pool with no release path and a stale expect"

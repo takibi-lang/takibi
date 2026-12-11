@@ -233,19 +233,33 @@ let ident_char = function 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' -> true | _
 
 (* Every T in text after one of [prefixes]: the element types a function's
    signature and body name through RegionPool types. *)
-let element_types prefixes text =
+(* The identifier at [i] in [text], or None. *)
+let ident_at text i =
   let n = String.length text in
-  let found = ref [] in
-  List.iter (fun prefix ->
-    let k = String.length prefix in
-    for i = 0 to n - k do
-      if String.sub text i k = prefix && (i = 0 || not (ident_char text.[i - 1])) then begin
-        let j = ref (i + k) in
-        while !j < n && ident_char text.[!j] do incr j done;
-        if !j > i + k then found := String.sub text (i + k) (!j - i - k) :: !found
-      end
-    done) prefixes;
-  !found
+  let j = ref i in
+  while !j < n && ident_char text.[!j] do incr j done;
+  if !j > i then Some (String.sub text i (!j - i)) else None
+
+(* Every identifier right after an occurrence of [prefix] in [text] that
+   does not continue an identifier; [after] maps an occurrence's end to
+   where the identifier starts (None skips it). *)
+let names_after ?(whole_word = true) ?(after = fun k -> Some k) prefix text =
+  let rec go i acc =
+    let k = Text_search.find_sub text i prefix in
+    if k < 0 then acc
+    else
+      let fresh = not whole_word || k = 0 || not (ident_char text.[k - 1]) in
+      let acc = match fresh, after (k + String.length prefix) with
+        | true, Some start ->
+            (match ident_at text start with Some id -> id :: acc | None -> acc)
+        | _ -> acc in
+      go (k + 1) acc in
+  go 0 []
+
+(* Every T in text after one of [prefixes]: the element types a function's
+   signature and body name through RegionPool types. *)
+let element_types prefixes text =
+  List.concat_map (fun prefix -> names_after prefix text) prefixes
 
 (* The element types named through the release types, in both spellings
    the parser produces: `RegionSlot(T)[b, k]` becomes the mangled
@@ -253,28 +267,14 @@ let element_types prefixes text =
    TypeGenericInst ("RegionPoolGuard", [TypeNamed "T"]). Read from the
    printed function so every type position (signature, let, cast) counts. *)
 let release_elements text =
+  let named = "TypeNamed \"" in
   let generic = List.concat_map (fun mangled ->
     let base = String.sub mangled 0 (String.length mangled - 2) in
     let opener = "\"" ^ base ^ "\", [" in
-    let named = "TypeNamed \"" in
-    let n = String.length text and k = String.length opener in
-    let found = ref [] in
-    for i = 0 to n - k do
-      if String.sub text i k = opener then begin
-        let window = String.sub text (i + k) (min 40 (n - i - k)) in
-        let m = String.length named in
-        let rec find j =
-          if j + m > String.length window then ()
-          else if String.sub window j m = named then begin
-            let start = j + m in
-            let e = ref start in
-            while !e < String.length window && ident_char window.[!e] do incr e done;
-            if !e > start then found := String.sub window start (!e - start) :: !found
-          end else find (j + 1) in
-        find 0
-      end
-    done;
-    !found) release_types in
+    names_after ~whole_word:false opener text ~after:(fun k ->
+      let t = Text_search.find_sub text k named in
+      if t >= 0 && t - k <= 20 then Some (t + String.length named) else None))
+    release_types in
   generic @ element_types release_types text
 
 let pool_element = function
