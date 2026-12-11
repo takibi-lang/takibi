@@ -12,6 +12,15 @@ MIB = 1 << 20
 GIB = 1 << 30
 IMAGE_HASH = "8ac089922b736ac3a076d13b85f93a677d5b8df5f8d0a225509e929de1fa8af1"
 
+# The Debug Probe UART on this board is RP1 uart0 (kernel/platform/rpi5/
+# uart.tkb, issue #161): CPU 0x1f00030000, RP1 bus address 0xc0_40030000,
+# DT alias serial0, Linux ttyAMA0. Takibi and Linux must share it (#1664).
+# BCM2712's on-die uart10 (serial10, 0x10_7d001000) is NOT on that cable:
+# Linux routed there booted fully and printed nothing, twice.
+CONSOLE_ALIAS = "serial0"
+CONSOLE_RP1_ADDRESS = 0xC0_40030000
+CONSOLE_BOOTARGS = "console=ttyAMA0,115200 rdinit=/init"
+
 
 def require(condition, message):
     if not condition:
@@ -197,6 +206,30 @@ def review_capture(args):
     return review
 
 
+def select_console(fdt, alias):
+    """Return /chosen stdout-path and bootargs for the Debug Probe UART."""
+    require(alias == CONSOLE_ALIAS,
+            f"serial alias {alias} is not this board's Debug Probe UART: use "
+            f"{CONSOLE_ALIAS} (RP1 uart0, ttyAMA0, the UART Takibi uses; "
+            "serial10 is BCM2712 uart10, not wired to the probe, #161/#1664)")
+    alias_node = fdt.path("/aliases")
+    require(alias_node >= 0, "missing DTB aliases")
+    path = fdt.get(alias_node, alias)
+    require(path and path.endswith(b"\0"), f"missing serial alias {alias}")
+    name = path[:-1].decode("ascii")
+    uart = fdt.path(name)
+    compatible = fdt.get(uart, "compatible", b"").split(b"\0") if uart >= 0 else []
+    require(uart >= 0 and fdt.active(uart) and
+            (b"arm,pl011-axi" in compatible or b"arm,pl011" in compatible),
+            f"{alias} ({name}) does not name an enabled PL011")
+    reg = fdt.get(uart, "reg", b"")
+    require("/rp1/" in name and len(reg) >= 8 and
+            int.from_bytes(reg[:8], "big") == CONSOLE_RP1_ADDRESS,
+            f"{alias} ({name}) is not RP1 uart0 at {CONSOLE_RP1_ADDRESS:#x}")
+    return (f"{alias}:115200n8\0".encode("ascii"),
+            f"{CONSOLE_BOOTARGS}\0".encode("ascii"))
+
+
 def build(args):
     review = review_capture(args)
     source = args.dtb.read_bytes()
@@ -235,17 +268,9 @@ def build(args):
     low = min(entry, args.initrd_address)
     high = max(entry + image_size, args.initrd_address + len(initrd))
     require(high <= (low // GIB) * GIB + 32 * GIB, "Image/initramfs exceed shared boot window")
-    serial = args.serial_alias
-    alias_node = fdt.path("/aliases")
-    require(alias_node >= 0, "missing DTB aliases")
-    path = fdt.get(alias_node, serial)
-    require(path and path.endswith(b"\0"), "missing selected serial alias")
-    uart = fdt.path(path[:-1].decode("ascii"))
-    require(uart >= 0 and fdt.active(uart) and
-            b"arm,pl011" in fdt.get(uart, "compatible", b"").split(b"\0"),
-            "selected serial alias does not name an enabled PL011")
-    fdt.set_chosen("stdout-path", f"{serial}:115200n8\0".encode("ascii"))
-    fdt.set_chosen("bootargs", b"earlycon rdinit=/init\0")
+    stdout_path, bootargs = select_console(fdt, args.serial_alias)
+    fdt.set_chosen("stdout-path", stdout_path)
+    fdt.set_chosen("bootargs", bootargs)
     fdt.set_chosen("linux,initrd-start", struct.pack(">Q", args.initrd_address))
     fdt.set_chosen("linux,initrd-end", struct.pack(">Q", args.initrd_address + len(initrd)))
     linux_dtb = fdt.pack()
@@ -292,7 +317,8 @@ def main():
     parser.add_argument("--observation", type=Path)
     parser.add_argument("--review", type=Path)
     parser.add_argument("--capture-sha256", required=True)
-    parser.add_argument("--serial-alias", required=True)
+    parser.add_argument("--serial-alias", default=CONSOLE_ALIAS,
+                        help=f"must be {CONSOLE_ALIAS}; any other alias is refused")
     args = parser.parse_args()
     try:
         build(args)

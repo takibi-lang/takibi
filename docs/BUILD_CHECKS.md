@@ -311,6 +311,7 @@ suffix is description; dispatch reads only the prefix.
 | `check_ci_time_budget_controls.py` | `ci_time_budget.py` reads the job's one `timeout-minutes` and fails a CI part past 75% of it, before the hard limit cancels it without a verdict (#816) |
 | `check_rpi5_set_kernel_byte_controls.py` | Controls for the live RPi5 kernel-byte writer without using the board |
 | `check_rpi5_linux_readback_controls.py` | Controls for the RPi5 Linux SWD byte-for-byte readback compare in host OpenOCD (#1662) |
+| `check_rpi5_linux_console_controls.py` | Controls for the RPi5 Linux SWD console choice: serial0 (RP1 uart0, the Debug Probe UART Takibi uses) only, and the launch's default SWD speed equals the Makefile's (#1664, #1665) |
 | `check_run_kernel_shell_console_controls.py` | Regression controls for the interactive console's UART marker detection |
 | `check_run_kernel_uart_driver_controls.py` | UART timeout diagnosis, final-report and fresh post-settings prompt gates, and exact ash echo normalization |
 | `check_slot_proof_dropped_to_index.py` | a slot liveness proof dropped to a bare index is declared with a reason, so #569's shape is a decision rather than a line |
