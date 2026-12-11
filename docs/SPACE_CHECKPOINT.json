@@ -2,11 +2,11 @@
   "date": "2026-12-11",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "35df916d37addff63d37af3d41751604f96fd90fa59ce097bd77432ca8194664",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 309eece6: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/reuse). Issue #1563 slice 3: rt_sigaction and the timespec readers through the user ABI layouts. QEMU and RPi5 production kernels against origin/main 56d89aa08 with scripts/space_delta.py under LLVM 20.",
+  "source_sha256": "4bc2da78d29c76ebb0bb7af3e28c53b1ab7771aac2e2c5ddfb2c59375a466f44",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto bc1e3030: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/measured). #1008 D56: three functions made private: standard linked QEMU and RPi5 kernels against origin/main 56d89aa08 (scripts/space_delta.py).",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/MODULE_PRIVACY_1008_SPACE.md"
   ],
-  "assessment": "Text +1240 B on QEMU and on RPi5; data, BSS, read-only symbols and usable_ram_start unchanged. Accepted; docs/SPACE_REVIEW.md '#1563 rt_sigaction and timespec per user ABI (measured)' section.",
+  "assessment": "Both kernels byte-identical in size against 56d89aa08 (QEMU text 931356, RPi5 text 4326608; data, BSS, usable_ram_start and every symbol unchanged). Privacy is erased before codegen. Adopted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
