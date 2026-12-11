@@ -1,0 +1,96 @@
+// GitHub issue #1563: the user ABI struct layouts and the word encoder of
+// kernel/lib/user_abi.tkb (the layout sources are listed there). Kept out
+// of the kernel closure until the syscall layer reads these structs per ABI
+// (#1638: no test-only functions in production files); linux_user/user_abi
+// and the riscv32 standalone compile use it.
+//
+// Current limitations (2026-12-11):
+// - No kernel caller yet: rt_sigaction and the timespec readers in
+//   kernel/kernel/syscall.tkb still spell the lp64 offsets (#1563).
+// - Purely arithmetic; no shared state.
+use "kernel/lib/user_abi.tkb";
+
+// The largest value a user word holds.
+fn user_abi_word_max(abi: UserAbi) -> u64 {
+    match abi {
+        UserAbi::Lp64 => { return 0xFFFFFFFFFFFFFFFF; }
+        UserAbi::Ilp32 => { return 0xFFFFFFFF; }
+    }
+}
+
+fn user_abi_iovec_bytes(abi: UserAbi) -> usize {
+    return 2 * user_abi_word_bytes(abi);
+}
+
+fn user_abi_iovec_base_offset(abi: UserAbi) -> usize { return 0; }
+
+fn user_abi_iovec_length_offset(abi: UserAbi) -> usize {
+    return user_abi_word_bytes(abi);
+}
+
+fn user_abi_timespec_bytes(abi: UserAbi) -> usize { return 16; }
+fn user_abi_timespec_seconds_offset(abi: UserAbi) -> usize { return 0; }
+fn user_abi_timespec_nanoseconds_offset(abi: UserAbi) -> usize { return 8; }
+// Bytes of tv_nsec the kernel reads: the whole long long on lp64, the low
+// half (little endian) on ilp32, whose libc leaves the rest as padding.
+fn user_abi_timespec_nanoseconds_bytes(abi: UserAbi) -> usize {
+    return user_abi_word_bytes(abi);
+}
+
+fn user_abi_sigaction_flags_offset(abi: UserAbi) -> usize {
+    return user_abi_word_bytes(abi);
+}
+
+fn user_abi_sigaction_mask_offset(abi: UserAbi) -> usize {
+    match abi {
+        UserAbi::Lp64 => { return 24; }
+        UserAbi::Ilp32 => { return 8; }
+    }
+}
+
+fn user_abi_sigaction_bytes(abi: UserAbi) -> usize {
+    return user_abi_sigaction_mask_offset(abi) + 8;
+}
+
+must_use variant UserAbiStore { Stored; Refused; }
+
+// Store `value` as one little-endian user word at word `index` of `bytes`.
+// Refused when the word does not fit in `bytes` or the value does not fit
+// in a word of this ABI (an ilp32 stack never truncates an address).
+fn user_abi_store_word(abi: UserAbi, bytes: borrow []u8, index: usize,
+                       value: u64) -> UserAbiStore {
+    let width: usize = user_abi_word_bytes(abi);
+    if (value > user_abi_word_max(abi)) { return UserAbiStore::Refused; }
+    if (index > bytes.len / width) { return UserAbiStore::Refused; }
+    let offset: usize = index * width;
+    if (width > bytes.len - offset) { return UserAbiStore::Refused; }
+    for i: usize in 0..<8 {
+        if (i < width) {
+            let at: usize = offset + i;
+            if (at < bytes.len) {
+                bytes[at] = (value >> ((i * 8) as u64)) as u8;
+            }
+        }
+    }
+    return UserAbiStore::Stored;
+}
+
+must_use variant UserAbiLoad { Missing; Word(u64); }
+
+fn user_abi_load_word(abi: UserAbi, bytes: borrow []u8,
+                      index: usize) -> UserAbiLoad {
+    let width: usize = user_abi_word_bytes(abi);
+    if (index > bytes.len / width) { return UserAbiLoad::Missing; }
+    let offset: usize = index * width;
+    if (width > bytes.len - offset) { return UserAbiLoad::Missing; }
+    let mut value: u64 = 0;
+    for i: usize in 0..<8 {
+        if (i < width) {
+            let at: usize = offset + i;
+            if (at < bytes.len) {
+                value = value | ((bytes[at] as u64) << ((i * 8) as u64));
+            }
+        }
+    }
+    return UserAbiLoad::Word(value);
+}

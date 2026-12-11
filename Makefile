@@ -405,10 +405,7 @@ LINUX_UNUSED_CHECK       := --external-entry main
 # - lib/task_mutex.tkb: linux_user/spinlock drives init and is_held, which
 #   the kernel's static instances never need;
 # - platform/rpi5/usb_xhci.tkb: keeps the FatFs-shaped disk_* API its
-#   comments describe;
-# - lib/user_abi.tkb: the per-arch user ABI layouts (#1563); the kernel
-#   reaches the word size only so far, and linux_user/user_abi drives every
-#   layout and both ABIs.
+#   comments describe.
 # The invariant-stop fixture has its own --check-unused-file invocation.
 # KERNEL_UNUSED_NO_FUNCTIONS holds files the flag rejects outright, because
 # they define no Takibi function (_extern.tkb files are skipped by name).
@@ -460,8 +457,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/drivers/block/block_slot.tkb \
 	kernel/lib/freelist.tkb \
 	kernel/lib/task_mutex.tkb \
-	kernel/platform/rpi5/usb_xhci.tkb \
-	kernel/lib/user_abi.tkb
+	kernel/platform/rpi5/usb_xhci.tkb
 KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/drivers/dma_fixed.tkb \
 	kernel/kernel/profile.tkb \
@@ -477,6 +473,7 @@ KERNEL_UNUSED_NO_FUNCTIONS := \
 KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/boot/cpu.tkb \
 	kernel/arch/arm64/kernel/user_abi_current.tkb \
+	kernel/lib/user_abi.tkb \
 	kernel/arch/arm64/kernel/atomic_u64.tkb \
 	kernel/arch/arm64/kernel/arch_frame.tkb \
 	kernel/arch/arm64/kernel/barrier.tkb \
@@ -711,7 +708,7 @@ LINUX_USER_OBJS          := $(foreach e,$(LINUX_USER_EXAMPLES) $(LINUX_USER_DRIV
 $(LINUX_USER_DIR)/checked_usize/checked_usize_exe.o: $(LINUX_USER_DIR)/common/checked_usize.tkb
 $(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: $(LINUX_USER_DIR)/common/elf64_validate.tkb $(LINUX_USER_DIR)/common/checked_usize.tkb kernel/fs/elf64.tkb
 $(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: kernel/fs/elf32.tkb
-$(LINUX_USER_DIR)/user_abi/user_abi_exe.o: kernel/lib/user_abi.tkb
+$(LINUX_USER_DIR)/user_abi/user_abi_exe.o: kernel/lib/user_abi.tkb kernel/lib/user_abi_layout.tkb
 $(LINUX_USER_DIR)/page_pool/page_pool_exe.o: $(LINUX_USER_DIR)/page_pool/page_pool_core.tkb
 $(LINUX_USER_DIR)/inet_checksum/inet_checksum_exe.o: $(LINUX_USER_DIR)/common/inet_checksum.tkb
 $(LINUX_USER_DIR)/gem_tx_wait/gem_tx_wait_exe.o: kernel/drivers/net/gem_tx_wait.tkb

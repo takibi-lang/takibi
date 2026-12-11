@@ -1,7 +1,7 @@
 // GitHub issue #1563: kernel/lib/user_abi.tkb, both ABIs. Layout values are
 // the Linux uapi ones (lp64: AArch64; ilp32: rv32, time64 only).
 
-use "kernel/lib/user_abi.tkb";
+use "kernel/lib/user_abi_layout.tkb";
 
 private let mut buffer: [u8; 32] align(8);
 
