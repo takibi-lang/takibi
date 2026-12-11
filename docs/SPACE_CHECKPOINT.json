@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-11",
+  "date": "2026-12-10",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "4b82b1c74ac7b71bbf62eff32649cad07864920ae0f66169b2f11d57f6cc0c34",
-  "workload": "Issue #1575 on top of 216d6065c (#1565, whose measured review this reuses): the only production-scope change moves the riscv32 fixture rerun recipe from kernelbuild-check into make test; no compiler, kernel or linker source or kernel build rule changes, so both linked kernels are the reviewed #1565 build. Earlier #1565 review: standard linked QEMU and RPi5 test kernels against origin/main 9ce10d5d5 (scripts/space_delta.py).",
+  "decision": "measured",
+  "source_sha256": "1bfc9c76ed80ef942b0cccda3aad42fab2008c147dd2ff081b4ccbf64ecb1c88",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto ebe59afa: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/reuse). #1650 exec chain depth: standard linked QEMU and RPi5 test kernels (kernel.elf) against 216d6065c (scripts/space_delta.py), and the deepest static call path of the four kernel objects (scripts/buildcheck_stack_depth.py).",
   "evidence": [
-    "docs/SPACE_REVIEW.md"
+    "docs/STACK_DEPTH_1650_SPACE.md"
   ],
-  "assessment": "Reuse: no kernel byte can move (Makefile check-recipe and docs change only). Text (QEMU 929892, RPi5 4325168), data, BSS and usable_ram_start as recorded by #1565. Not remeasured.",
+  "assessment": "Text +536 B on both kernels (QEMU 930148 -> 930684, RPi5 4325424 -> 4325960); data, BSS, read-only symbols and usable_ram_start unchanged. Deepest static path QEMU 9056 -> 7936, RPi5 8960 -> 7824 (debug 13568 -> 12064, 13472 -> 11952). Adopted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
