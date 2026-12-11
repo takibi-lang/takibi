@@ -218,7 +218,12 @@ the note was too thin -- tell the maintainer.
 ## Never
 
 - Push except through `land`; land a branch with an escalated item without
-  maintainer approval.
+  maintainer approval. takibi-hardware is published only through
+  `scripts/hardware_publish.sh <clone> [<rev>]` (#1654): it pushes a rev to
+  takibi-hardware's main after a clean `make ci` and commits the
+  `hardware.lock` bump, which then lands like any branch. Never a bare
+  `git push` to takibi-hardware; the permission settings allow only the
+  script.
 - Paraphrase an escalated audit item instead of quoting it, or hide a
   default you applied.
 - Touch `~/.takibi-sessions` beyond the audit and decisions directories,

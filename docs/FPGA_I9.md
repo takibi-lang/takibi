@@ -49,6 +49,21 @@ once. `make lease-status` shows its holder. `fpga-hw-ci` takes
 `hardware-checkout` instead: its checks build inside the shared pinned
 checkout.
 
+## Publishing a takibi-hardware commit (#1654)
+
+`scripts/hardware_publish.sh <clone> [<rev>]` is the only way agents move
+takibi-hardware's main (maintainer decision 2026-12-10; the permission
+settings allow this script, never a bare push). It refuses a clone with
+uncommitted or untracked changes, a clone with no remote at `hardware.lock`'s
+URL, and a rev (default the clone's HEAD) that does not fast-forward that
+remote's main. Then, after #1635's land wait and under the
+`hardware-checkout` lease, it runs takibi-hardware's own `make ci` in a fresh
+clone of exactly the rev (log under `_build/hardware-publish/<rev>/`),
+refuses on red, checks the fast-forward again, pushes the rev to main
+without force, and commits the `hardware.lock` bump on the current branch.
+The bump lands through the normal land. Its refusals are controlled
+against local bare repositories by `scripts/check_hardware_publish_controls.sh`.
+
 ## Bitstream guard (#1556)
 
 Each build writes `top.bit.stamp` with the hardware commit and the

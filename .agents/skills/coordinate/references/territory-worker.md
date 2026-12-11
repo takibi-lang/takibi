@@ -65,6 +65,12 @@ anything: when you need them, stop and report (see "Report").
   also gets an entry in takibi-hardware/BUGS.md in a local clone, in that
   file's format, pointing to the takibi issue; report the clone and commit
   (DECISIONS.md 2026-12-10).
+- Never `git push` to takibi-hardware. A takibi-hardware commit your issue
+  needs on its main is published with `scripts/hardware_publish.sh <clone>
+  [<rev>]` (#1654) when the coordinator asks: it refuses a dirty clone, a
+  clone without `hardware.lock`'s remote, a rev that does not fast-forward
+  main and a red `make ci`, then pushes exactly the rev and commits the
+  `hardware.lock` bump on your branch. Report the rev and the bump commit.
 - Do not delete files in bulk or rewrite history you did not create.
 
 ## Stop and report instead of guessing
