@@ -1746,3 +1746,12 @@ line, and the riscv32-bare runner checks it with a fetch-add mutant
 control. `scripts/space_delta.py origin/main` on the branch against
 ebdbac7c4: text, data, BSS, read-only and data/BSS symbols and
 `usable_ram_start` identical on QEMU and RPi5 (text 932596 and 4327848 B).
+
+## #1563 itimerval per user ABI, inline getters (measured)
+
+`scripts/space_delta.py origin/main` on d5818f74c against aeeb621c9: text
+932596 -> 931756 B (-840) on QEMU and 4327848 -> 4327024 B (-824) on RPi5;
+data, BSS, read-only symbols and `usable_ram_start` unchanged. Making the
+user ABI getters inline lets LLVM fold them for the constant Lp64 (they
+were out-of-line calls); the itimerval change itself is size-neutral.
+This recovers most of slice 3's +1240 B without #1670. Accepted.
