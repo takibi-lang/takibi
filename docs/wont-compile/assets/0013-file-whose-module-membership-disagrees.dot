@@ -1,0 +1,28 @@
+// Figure for docs/wont-compile/0013-file-whose-module-membership-disagrees.md
+digraph file_whose_module_membership_disagrees {
+  graph [bgcolor="#fffaf0", rankdir=TB, pad=0.35, nodesep=0.55, ranksep=0.9,
+         fontname="Helvetica", fontsize=15, fontcolor="#596078"];
+  node  [fontname="Helvetica", fontsize=15, shape=box, style="rounded,filled",
+         fillcolor="#ffffff", color="#17213f", fontcolor="#17213f",
+         penwidth=2, margin="0.26,0.18"];
+  edge  [fontname="Helvetica", fontsize=13, color="#17213f", penwidth=2,
+         fontcolor="#596078", arrowsize=0.9];
+
+  root [label="arch.tkb, the root\nmodule arch { \"mm/pte.tkb\" }"];
+  pte  [label="mm/pte.tkb\nmodule arch;"];
+  root -> pte [label="  lists"];
+
+  subgraph cluster_rejected {
+    label="Takibi: rejected at compile time, the root does not list it";
+    labelloc="t"; fontname="Helvetica"; fontsize=16; fontcolor="#c9360d";
+    color="#f05a24"; penwidth=2.5; style="rounded,dashed"; margin=18;
+
+    driver [label="mm/driver.tkb\nmodule arch;  (claims it)", fillcolor="#fff3df", color="#f05a24"];
+  }
+
+  board [label="On the board\l\lA file nobody reviewed as part of the\lmodule calls its raw page-table writes.\l",
+         fillcolor="#f1f2f6", color="#17213f", fontcolor="#17213f"];
+
+  driver -> board [label="  if a file could join by saying so", style=dashed,
+                   color="#c9360d", fontcolor="#c9360d", penwidth=2.5];
+}

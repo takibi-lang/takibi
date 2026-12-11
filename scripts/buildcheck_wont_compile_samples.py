@@ -56,15 +56,49 @@ def flatten(text: str) -> str:
     return WHITESPACE.sub(" ", text).strip()
 
 
+FILE_MARKER = re.compile(r"^// file: (\S+)\n", re.M)
+
+
+def sample_files(source: str) -> list[tuple[str, str]] | None:
+    """The files of a sample: one, or several split at `// file: PATH` lines.
+
+    A module (#1008) spans files, and its refusals -- a member its root does
+    not list, a file two roots list -- cannot be shown in one. A sample that
+    starts with `// file: PATH` is split there and at each later marker; the
+    paths are relative, and the files are compiled together, in that order,
+    from the directory that holds them. None when a path would leave it.
+    """
+    markers = list(FILE_MARKER.finditer(source))
+    if not markers:
+        return [("sample.tkb", source)]
+    if markers[0].start() != 0:
+        return None
+    files = []
+    for i, marker in enumerate(markers):
+        path = marker.group(1)
+        if path.startswith("/") or ".." in pathlib.PurePosixPath(path).parts:
+            return None
+        end = markers[i + 1].start() if i + 1 < len(markers) else len(source)
+        files.append((path, source[marker.end():end]))
+    return files
+
+
 def compile_sample(takibi: pathlib.Path, source: str, flags: list[str],
                    workdir: pathlib.Path, index: int) -> tuple[int, str]:
-    path = workdir / f"sample{index}.tkb"
-    path.write_text(source, encoding="utf-8")
+    files = sample_files(source)
+    if files is None:
+        return 1, ("sample error: a `// file:` marker is not the first line, "
+                   "or names a path outside the sample")
+    sample_dir = workdir / f"sample{index}"
+    for name, text in files:
+        path = sample_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
     result = subprocess.run(
-        [str(takibi), str(path), "--target", TARGET,
-         "--internal-allow-unused",
-         "-o", str(workdir / f"sample{index}.o")] + flags,
-        capture_output=True, text=True, check=False)
+        [str(takibi.resolve())] + [name for name, _ in files]
+        + ["--target", TARGET, "--internal-allow-unused",
+           "-o", str(workdir / f"sample{index}.o")] + flags,
+        capture_output=True, text=True, check=False, cwd=sample_dir)
     return result.returncode, result.stdout + result.stderr
 
 

@@ -1,0 +1,36 @@
+// Figure for docs/wont-compile/0012-private-item-reached-from-another-module.md
+digraph private_item_reached_from_another_module {
+  graph [bgcolor="#fffaf0", rankdir=TB, pad=0.35, nodesep=0.55, ranksep=0.9,
+         fontname="Helvetica", fontsize=15, fontcolor="#596078"];
+  node  [fontname="Helvetica", fontsize=15, shape=box, style="rounded,filled",
+         fillcolor="#ffffff", color="#17213f", fontcolor="#17213f",
+         penwidth=2, margin="0.26,0.18"];
+  edge  [fontname="Helvetica", fontsize=13, color="#17213f", penwidth=2,
+         fontcolor="#596078", arrowsize=0.9];
+
+  subgraph cluster_arch {
+    label="module arch: page-table code";
+    labelloc="t"; fontname="Helvetica"; fontsize=16; fontcolor="#17213f";
+    color="#17213f"; penwidth=2; style="rounded"; margin=18;
+
+    map [label="pte_map(pte)\nchecks, then writes"];
+    raw [label="private pte_write_raw(pte)\nno checks", fillcolor="#fff3df", color="#f05a24"];
+    map -> raw;
+  }
+
+  subgraph cluster_rejected {
+    label="Takibi: rejected at compile time, outside the module";
+    labelloc="t"; fontname="Helvetica"; fontsize=16; fontcolor="#c9360d";
+    color="#f05a24"; penwidth=2.5; style="rounded,dashed"; margin=18;
+
+    driver [label="net_rx(pte)\nin a driver", fillcolor="#fff3df", color="#f05a24"];
+  }
+
+  driver -> map [label="  the public entry"];
+  driver -> raw [label="  C: a global symbol", style=dashed,
+                 color="#c9360d", fontcolor="#c9360d", penwidth=2.5];
+
+  board [label="On the board\l\lA page-table entry written without the\lchecks its public entry makes: a user\lmapping of kernel memory.\l",
+         fillcolor="#f1f2f6", color="#17213f", fontcolor="#17213f"];
+  raw -> board [style=dashed, color="#c9360d", penwidth=2.5];
+}
