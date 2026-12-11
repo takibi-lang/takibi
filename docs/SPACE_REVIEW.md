@@ -1653,3 +1653,13 @@ read-only symbols and usable_ram_start are unchanged. The third slice moved
 the syscall subset probe and the no-task TaskMutex spin count out of
 production files.
 A measure-only production QEMU boot reached ash readiness at 981.9 ms.
+
+## #1638 slices rebased onto 3b7f6574 review
+
+Against origin/main 3b7f6574a, `scripts/space_delta.py` shows text +480 B on
+QEMU (930752 -> 931232) and +432 B on RPi5 (4326060 -> 4326492) test kernels
+for the whole branch (#1639, #1627 and three #1638 slices); data, BSS,
+read-only symbols and usable_ram_start are unchanged. The third slice moved
+the syscall subset probe and the no-task TaskMutex spin count out of
+production files.
+kernelcheck-qemu passed on the rebased head; the production boot was measured before this rebase (981.9 ms).
