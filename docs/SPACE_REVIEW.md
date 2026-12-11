@@ -1787,3 +1787,12 @@ data, BSS, read-only symbols and `usable_ram_start` unchanged on QEMU
 (text 931804 B) and RPi5 (text 4327056 B). Both changes only add compile
 errors (a parser error production and a type error); no kernel site was
 rejected and code generation is untouched. Accepted.
+
+## #1653 parenthesized `a op b as T` sites (measured)
+
+`scripts/space_delta.py origin/main` on cabf2a4ec against 34540b17c: text
+931804 -> 931788 B (-16) on QEMU, unchanged on RPi5 (4327056 B); data,
+BSS, read-only symbols and `usable_ram_start` unchanged. The rule only adds
+a type error; of the five kernel sites it rejected, wait_status and icmp now
+cast the operand before adding (computing in the wider type), which drops
+narrow-width masking on QEMU. The others only gained parentheses. Accepted.
