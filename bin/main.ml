@@ -91,6 +91,7 @@ let () =
   let kernel_pan_frame = ref false in
   let check_pointer_bits : int option ref = ref None in
   let no_object = ref false in
+  let report_phase = ref false in
   let target_cpu = ref "" in
   let target_features = ref "" in
   let debug_info = ref false in
@@ -242,6 +243,11 @@ let () =
        runs; only LLVM's object emission (most of the time) is skipped. *)
     flag "--internal-no-object" Development (on no_object)
       "run every check and generate the module, but write no object or IR (ptr32 lane)";
+    (* GitHub issue #1588: the riscv32 lane reports how far a failing
+       ptr32 compile got, read from the compiler rather than guessed from
+       message text. *)
+    flag "--internal-report-phase" Development (on report_phase)
+      "at exit, print the last compile phase reached to stderr as 'takibi-phase: <phase>' (riscv32 lane)";
     flag "--internal-allow-unused" Development (off reject_unused_functions)
       "accept a function nothing reachable uses (rejected by default)";
   ] in
@@ -288,6 +294,13 @@ let () =
       close_out out);
     at_exit (fun () -> Takibi.Range_obligation.write_dir (fact "rangeobl"))
   end;
+
+  (* GitHub issue #1588: the phase is set as each one starts, so at exit it
+     names the phase that failed, or "done" after the last. *)
+  let phase = ref "parse" in
+  let enter name = phase := name in
+  if !report_phase then
+    at_exit (fun () -> Printf.eprintf "takibi-phase: %s\n%!" !phase);
 
   if input_files = [] then (
     Printf.eprintf "Usage: %s %s\n" Sys.argv.(0) (Cli_flags.usage flags);
@@ -460,6 +473,7 @@ let () =
         | None, message -> Printf.eprintf "Error: %s\n" message) errors;
       if errors <> [] then exit 1
     end;
+    enter "lower";
     let prog = Publish_record.run prog in
     let prog = Dma_fixed_record.run prog in
 
@@ -476,6 +490,7 @@ let () =
     let prog = Declared_type_resolver.run prog in
 
     (* HM type inference -- catches type errors and produces resolved types *)
+    enter "type-check";
     Type_inf.set_held_guard_audit_enabled facts_on;
     let prog_types = Typechecker.infer_program prog in
 
@@ -493,6 +508,7 @@ let () =
            | _ -> ())
       | _ -> ()) prog;
 
+    enter "policy";
     if !raw_mint_files <> [] && not !confine_raw_authority then begin
       Printf.eprintf "Error: --raw-mint-file requires --confine-raw-authority\n";
       exit 1
@@ -571,6 +587,7 @@ let () =
               out graph prog_types))
     end;
 
+    enter "unused-check";
     (match Unused_functions.flag_error ~reject:!reject_unused_functions
              ~check_files:!check_unused_files with
      | Some message -> Printf.eprintf "Error: %s\n" message; exit 1
@@ -593,6 +610,7 @@ let () =
       if errors <> [] then exit 1
     end;
 
+    enter "facts";
     if facts_on then begin
       let op_name = function
         | Ast.Add -> "add" | Ast.Sub -> "sub" | Ast.Mul -> "mul"
@@ -696,6 +714,7 @@ let () =
       close_out out
     end;
 
+    enter "forbid-unsafe";
     if !forbid_unsafe then begin
       let unsafe_functions = Types.StringMap.bindings prog_types.functions
         |> List.filter_map (fun (name, info) ->
@@ -720,6 +739,7 @@ let () =
           Type_layout.register_variant name cases
       | _ -> ()) (Generic_variant.instance_defs prog
                     (Type_inf.generic_variant_site_instances ()));
+    enter "codegen";
     Llvm_gen.set_external_entries !external_entries;
     let diagnostic_event_file =
       if !diagnostic_event_file = "" then None else Some !diagnostic_event_file in
@@ -828,11 +848,13 @@ let () =
       exit 1
     end;
 
+    enter "emit";
     if !no_object then ()
     else if !output_file <> "" then
       Llvm_gen.emit_object machine !output_file
     else
-      Llvm.dump_module !Llvm_gen.the_module
+      Llvm.dump_module !Llvm_gen.the_module;
+    enter "done"
   with
   | Typechecker.TypeError (loc, msg) ->
       report_error loc msg;

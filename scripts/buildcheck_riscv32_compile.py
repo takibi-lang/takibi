@@ -42,6 +42,17 @@ ptr32-obligations-control <takibi>
     obligation with its bound planted at 2^32 must be refuted (sat), so a
     32-bit checker that accepted the store with the 64-bit bound is caught.
 
+Both ptr32 forms pass --internal-report-phase and name the compile phase
+the compiler says it reached (parse, lower, type-check, policy,
+unused-check, facts, forbid-unsafe, codegen, emit, done; GitHub issue
+#1588), so a step that advances or regresses a phase is visible in the
+pass and fail lines. A missing or repeated phase line fails.
+
+phase-control <takibi>
+    GitHub issue #1588: programs that stop at parse, type-check and
+    unused-check, and one that compiles, each report that phase; without
+    --internal-report-phase no phase line is printed.
+
 --controls
     Plant a new diagnostic and drop a pinned one; both must be refused. For
     the RPi5 form, an unpinned RPi5-only diagnostic and an ownerless row are
@@ -161,6 +172,24 @@ def parse_diagnostics(text):
                    for m in map(DIAG.match, text.splitlines()) if m)
 
 
+PHASE = re.compile(r'^takibi-phase: (\S+)$')
+PHASES = ("parse", "lower", "type-check", "policy", "unused-check", "facts",
+          "forbid-unsafe", "codegen", "emit", "done")
+
+
+def compile_phase(text):
+    """GitHub issue #1588: (phase, None) from the compiler's single
+    --internal-report-phase line, or (None, why) when it is missing,
+    repeated or names an unknown phase."""
+    found = [m.group(1) for m in map(PHASE.match, text.splitlines()) if m]
+    if len(found) != 1:
+        return None, ("expected one 'takibi-phase:' line from "
+                      "--internal-report-phase, found %d" % len(found))
+    if found[0] not in PHASES:
+        return None, "unknown compile phase %r" % found[0]
+    return found[0], None
+
+
 def compare(pinned, seen, exit_code, shared=None):
     """Return the failure lines; empty when seen matches pinned.
 
@@ -214,21 +243,29 @@ def kernel_ptr32(inventory, cmd, shared_path=None, placeholder=None):
         cwd = placeholder_tree(tmp, placeholder) if placeholder else None
         proc = subprocess.run(
             cmd + ["--internal-check-pointer-bits", "32",
-                   "--internal-no-object"],
+                   "--internal-no-object", "--internal-report-phase"],
             capture_output=True, text=True, cwd=cwd)
     output = proc.stdout + "\n" + proc.stderr
     seen = parse_diagnostics(output)
     failures = compare(pinned, seen, proc.returncode, shared)
+    phase, bad_phase = compile_phase(output)
+    if bad_phase:
+        failures.append(bad_phase)
+    elif failures:
+        print("riscv32-ptr32: %s: the compile reached phase %s (exit %d)"
+              % (inventory, phase, proc.returncode), file=sys.stderr)
     for line in failures:
         print("FAIL riscv32-ptr32: " + line, file=sys.stderr)
     if failures:
         return 1
     report_pass("riscv32-ptr32",
                 "the aarch64 kernel type-checked with 32-bit usize reports "
-                "exactly the %d pinned diagnostic(s) in %s%s"
+                "exactly the %d pinned diagnostic(s) in %s%s, stopping at "
+                "phase %s"
                 % (sum(pinned.values()), inventory,
                    " plus %d shared with %s" % (sum((seen & shared).values()),
-                                                shared_path) if owned else ""),
+                                                shared_path) if owned else "",
+                   phase),
                 compiler_output_lines=len(output.strip().splitlines()))
     return 0
 
@@ -316,9 +353,24 @@ def controls():
                 print("FAIL riscv32-ptr32-obligations known control %s" % name,
                       file=sys.stderr)
                 sys.exit(1)
+    # #1588: the phase comes from exactly one compiler line.
+    for name, out, want in [
+            ("reported", text + "takibi-phase: unused-check\n",
+             "unused-check"),
+            ("missing", text, None),
+            ("repeated", "takibi-phase: parse\ntakibi-phase: done\n", None),
+            ("unknown", "takibi-phase: linking\n", None),
+            ("message text only", 'File "a.tkb", line 1, character 1: '
+             "takibi-phase: done\n", None)]:
+        cases.note()
+        if compile_phase(out)[0] != want:
+            print("FAIL riscv32-ptr32 phase control %s" % name,
+                  file=sys.stderr)
+            sys.exit(1)
     report_pass("riscv32-ptr32-controls",
                 "planted, dropped and passing-compile inventories are "
-                "refused, and unpinned RPi5-only or ownerless rows",
+                "refused, and unpinned RPi5-only or ownerless rows, and a "
+                "missing, repeated or unknown compile phase",
                 cases=cases.ran)
     return 0
 
@@ -374,9 +426,15 @@ def ptr32_obligations(facts, inventory, cmd, known_path=None):
     os.makedirs(facts)
     proc = subprocess.run(
         cmd + ["--internal-check-pointer-bits", "32", "--facts", facts,
-               "-o", os.path.join(facts, "main.o")],
+               "-o", os.path.join(facts, "main.o"), "--internal-report-phase"],
         capture_output=True, text=True)
     failures = known_diagnostics(proc, known_path)
+    phase, bad_phase = compile_phase(proc.stdout + "\n" + proc.stderr)
+    if bad_phase:
+        failures.append(bad_phase)
+    else:
+        print("riscv32-ptr32-obligations: the compile reached phase %s "
+              "(exit %d)" % (phase, proc.returncode))
     if failures:
         print(proc.stdout + proc.stderr, file=sys.stderr)
         for line in failures:
@@ -525,9 +583,47 @@ def ptr32_obligations_control(takibi):
     return 0
 
 
+PHASE_PROGRAMS = [
+    ("parse", "fn main( -> i32 {}\n", []),
+    ("type-check", "fn main() -> i32 { return true; }\n", []),
+    ("unused-check", "fn f() -> i32 { return 1; }\n"
+     "fn main() -> i32 { return 0; }\n", ["--external-entry", "main"]),
+    ("done", "fn main() -> i32 { return 0; }\n", ["--external-entry", "main"]),
+]
+
+
+def phase_control(takibi):
+    cases = CaseCount()
+    with tempfile.TemporaryDirectory(prefix="riscv32-phase-") as tmp:
+        src = os.path.join(tmp, "p.tkb")
+        for want, text, extra in PHASE_PROGRAMS:
+            with open(src, "w") as f:
+                f.write(text)
+            for flag in (["--internal-report-phase"], []):
+                cases.note()
+                proc = subprocess.run(
+                    [takibi, src, "--internal-no-object"] + extra + flag,
+                    capture_output=True, text=True)
+                out = proc.stdout + "\n" + proc.stderr
+                got = compile_phase(out)[0]
+                expect = want if flag else None
+                if got != expect or (want == "done") != (proc.returncode == 0):
+                    print("FAIL riscv32-phase-control %s%s: phase %r exit %d"
+                          "\n%s" % (want, "" if flag else " (no flag)", got,
+                                     proc.returncode, out), file=sys.stderr)
+                    return 1
+    report_pass("riscv32-phase-control",
+                "parse, type-check and unused-check failures and a clean "
+                "compile each report their phase, and only under "
+                "--internal-report-phase", cases=cases.ran)
+    return 0
+
+
 def main(argv):
     if len(argv) >= 2 and argv[1] == "--controls":
         return controls()
+    if len(argv) == 3 and argv[1] == "phase-control":
+        return phase_control(argv[2])
     if len(argv) == 3 and argv[1] == "standalone":
         return standalone(argv[2])
     if len(argv) == 3 and argv[1] == "ptr32-obligations-control":
