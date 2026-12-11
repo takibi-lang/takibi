@@ -1618,3 +1618,11 @@ read-only symbols and `usable_ram_start` unchanged. The same delta as on
 (930684 -> 930752) and +100 B on RPi5 (4325960 -> 4326060); data, BSS,
 read-only symbols and `usable_ram_start` unchanged, the same delta as on
 3613f3d04. Accepted.
+
+## #1657 usb-root QEMU check (reuse)
+
+The Makefile gains the host-only `usb-root-qemu-check` target and a `build`
+prerequisite on `linux-reference-qemu` and `linux-reference-rpi5`; the Linux
+reference scripts gain `/linux-release`. No kernel source, layout, kernel
+recipe or code generation changes, so the latest measured review on main
+(#1560 + #1646) stands.

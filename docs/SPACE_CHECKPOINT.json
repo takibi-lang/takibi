@@ -1,12 +1,12 @@
 {
   "date": "2026-12-11",
   "event": "incremental",
-  "decision": "measured",
+  "decision": "reuse",
   "source_sha256": "69b568cdff4a9b17dca4eedec58ef4ada657f1c4738cdff5e9535cd868b8dcd7",
-  "workload": "Issues #1560 and #1646 stacked: u64 ticks behind counter_read/counter_frequency, arch-neutral callers on the u64 API. QEMU and RPi5 production kernels against origin/main db02a7c79 with scripts/space_delta.py under LLVM 20.",
+  "workload": "Issue #1657 on top of origin/main, whose #1560/#1646 measured review this reuses: the only production-scope change is host-only Makefile (usb-root-qemu-check, a build prerequisite on linux-reference-qemu/-rpi5) and Linux reference scripts; no compiler, kernel or linker source or kernel build rule changes, so both linked kernels are the reviewed build.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text +68 B on QEMU and +100 B on RPi5; data, BSS, read-only symbols and usable_ram_start unchanged. Accepted; docs/SPACE_REVIEW.md '#1560 + #1646 rebased onto db02a7c79' section.",
+  "assessment": "Reuse: no kernel byte can move (host-only Makefile targets, scripts and docs). Figures as recorded by the #1560 + #1646 review. Not remeasured.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
