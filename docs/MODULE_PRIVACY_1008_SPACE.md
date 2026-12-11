@@ -15,3 +15,10 @@ No data, BSS or read-only symbol changed size. The change adds a
 type-checking rule: `private` across a module, `private const`, and
 grants. It also adds a module root that contains no code. Privacy is
 erased before codegen, so no code or data changes.
+
+## Slice s2 (cpu_authority_mints retirement)
+
+`scripts/space_delta.py 5aba8bfd6`: QEMU text 930684 -> 930684, RPi5 text
+4325960 -> 4325960, data, BSS and usable_ram_start unchanged, no symbol
+changed size. The slice makes three inline mints private and adds a
+module root without code.
