@@ -1,0 +1,17 @@
+# Space review: privacy modules (#1008, #1649)
+
+These figures come from `python3 scripts/space_delta.py` (base origin/main
+`c30d0788d`), run against the standard linked production kernels on
+2026-12-11.
+
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+| --- | --- | --- | --- | --- |
+| text | 930684 | 930684 | 4325960 | 4325960 |
+| data | 4728 | 4728 | 5704 | 5704 |
+| bss | 1376256 | 1376256 | 1875968 | 1875968 |
+| usable_ram_start | 0x40238000 | 0x40238000 | 0x7f0000 | 0x7f0000 |
+
+No data, BSS or read-only symbol changed size. The change adds a
+type-checking rule: `private` across a module, `private const`, and
+grants. It also adds a module root that contains no code. Privacy is
+erased before codegen, so no code or data changes.
