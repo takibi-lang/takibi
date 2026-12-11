@@ -459,6 +459,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/lib/task_mutex.tkb \
 	kernel/platform/rpi5/usb_xhci.tkb
 KERNEL_UNUSED_NO_FUNCTIONS := \
+	kernel/kernel/profile.tkb \
 	kernel/arch/arm64/arch.tkb \
 	kernel/tests/ext2/httpd_elf_shapes.tkb \
 	kernel/lib/diagnostic_event_ids.tkb \
@@ -2041,7 +2042,6 @@ $(KERNEL_RPI5_MAIN_O): $(KERNEL_RPI5_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(
 	python3 scripts/buildcheck_kernel_unused_coverage.py rpi5 $@.facts/deps.d
 	python3 scripts/buildcheck_ext2_mutation_guard.py $@.facts/callgraph.tsv
 	python3 scripts/buildcheck_ext2_reader_self_wait.py $@.facts/callgraph.tsv
-	python3 scripts/buildcheck_cpu_authority_mints.py $@.facts/callgraph.tsv
 	python3 scripts/buildcheck_world_stop_rank.py $@.facts/callgraph.tsv
 	python3 scripts/buildcheck_frame_size.py $@
 	python3 scripts/buildcheck_stack_depth.py $@
@@ -2200,7 +2200,6 @@ $(KERNEL_QEMU_MAIN_O): $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(
 	python3 scripts/buildcheck_kernel_unused_coverage.py qemu $@.facts/deps.d
 	python3 scripts/buildcheck_ext2_mutation_guard.py $@.facts/callgraph.tsv
 	python3 scripts/buildcheck_ext2_reader_self_wait.py $@.facts/callgraph.tsv
-	python3 scripts/buildcheck_cpu_authority_mints.py $@.facts/callgraph.tsv
 	python3 scripts/buildcheck_world_stop_rank.py $@.facts/callgraph.tsv
 	python3 scripts/buildcheck_frame_size.py $@
 	python3 scripts/buildcheck_stack_depth.py $@

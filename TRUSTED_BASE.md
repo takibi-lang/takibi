@@ -638,9 +638,11 @@ rules globally.
   fail-stop context, not a consequence of a successful compile. The private
   index must be constructed in the authority's definition module; all uses
   are confined to exact exception_evidence callers. The compiled caller and
-  function-value checks in the compiler caller policy and
-  `scripts/buildcheck_cpu_authority_mints.py` enforce that boundary; they do
-  not grant general ordinary-code mint permission.
+  function-value checks in the compiler caller policy (the rows are
+  `direct`, #1008) and the compiler's rule that every CpuHere mint in the
+  authority file is `private` or `private(M)` (here `private(arch)`)
+  enforce that boundary. They do not grant general ordinary-code mint
+  permission.
   The PMU sample mint is separate. Its only caller passes the one MPIDR
   observation after online and bounds checks. The compiled caller rules
   also confine that handler to the platform PMU IRQ clear functions.

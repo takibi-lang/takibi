@@ -15,6 +15,9 @@ type rule = {
   allowed : Callers.t;
   issue : string;
   reason : string;
+  direct_only : bool;
+  (* GitHub issue #1008 s2: a sixth column `direct` refuses every use of
+     the target as a function value, by listed callers too. *)
 }
 
 let read_rules path =
@@ -28,6 +31,9 @@ let read_rules path =
       | Some line ->
           let bad message = raise (Rule_error (Printf.sprintf "%s:%d: %s" path number message)) in
           let fields = String.split_on_char '\t' line in
+          let fields, direct_only = match fields with
+            | [a; b; c; d; e; "direct"] -> [a; b; c; d; e], true
+            | _ -> fields, false in
           match fields with
           | [name; target; paths; issue; reason]
               when List.for_all (fun field -> String.trim field <> "") fields ->
@@ -42,8 +48,8 @@ let read_rules path =
                     Callers.add (file, fn) allowed
                 | _ -> bad ("caller " ^ caller ^ " is not file:function")
               ) Callers.empty (String.split_on_char ',' paths) in
-              read (number + 1) (Names.add name seen) ({name; target; allowed; issue; reason} :: rules)
-          | _ -> bad "expected five nonempty tab-separated fields"
+              read (number + 1) (Names.add name seen) ({name; target; allowed; issue; reason; direct_only} :: rules)
+          | _ -> bad "expected five nonempty tab-separated fields, and optionally `direct`"
     in read 1 Names.empty [])
 
 let check ?(required_rx_mints = Names.empty) ?(rx_mints_only = false) path (graph : Call_graph.graph) =
@@ -92,10 +98,17 @@ let check ?(required_rx_mints = Names.empty) ?(rx_mints_only = false) path (grap
         Callers.diff seen allowed, Callers.diff allowed seen in
       let valid direct indirect_uses =
         let unexpected, absent = differences direct indirect_uses in
-        Callers.is_empty unexpected && Callers.is_empty absent in
+        Callers.is_empty unexpected && Callers.is_empty absent
+        && not (rule.direct_only && not (Callers.is_empty indirect_uses)) in
       let unexpected, absent = differences direct indirect_uses in
       let decorate message = rule.name ^ ": " ^ message in
+      let value_errors = if not rule.direct_only then [] else
+        List.map (fun (file, fn) -> decorate (Printf.sprintf
+          "%s: %s uses %s as a function value; this row admits direct calls only (%s)"
+          file fn rule.target rule.issue))
+          (Callers.elements (Callers.inter indirect_uses allowed)) in
       let errors =
+        value_errors @
         List.map (fun (file, fn) -> decorate (Printf.sprintf "%s: %s uses %s; %s (%s)"
           file fn rule.target rule.reason rule.issue)) (Callers.elements unexpected) @
         List.map (fun (file, fn) -> decorate (Printf.sprintf "%s: %s no longer calls %s"
@@ -104,7 +117,11 @@ let check ?(required_rx_mints = Names.empty) ?(rx_mints_only = false) path (grap
         match List.find_opt (fun pair -> not (Callers.mem pair allowed)) kernel_rows with
         | None -> [decorate "no compiled kernel function for the negative controls"]
         | Some victim ->
-            if valid (Callers.add victim direct) indirect_uses ||
+            let listed_value = match Callers.min_elt_opt (Callers.inter direct allowed) with
+              | Some caller when rule.direct_only ->
+                  valid direct (Callers.add caller indirect_uses)
+              | _ -> false in
+            if listed_value || valid (Callers.add victim direct) indirect_uses ||
                valid direct (Callers.add victim indirect_uses) ||
                (not (Callers.is_empty allowed) && valid Callers.empty Callers.empty)
             then [decorate "a negative control was accepted"] else [] in

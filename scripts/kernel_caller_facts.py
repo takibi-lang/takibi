@@ -23,6 +23,9 @@ def read_list(path: pathlib.Path = LIST) -> list[dict]:
         if not line.strip() or line.startswith("#"):
             continue
         fields = line.split("\t")
+        direct_only = len(fields) == 6 and fields[5] == "direct"
+        if direct_only:
+            fields = fields[:5]
         if len(fields) != 5 or not all(f.strip() for f in fields):
             raise ListError(f"{path.name}:{number}: expected 5 non-empty "
                             "tab-separated fields")
@@ -41,7 +44,8 @@ def read_list(path: pathlib.Path = LIST) -> list[dict]:
             raise ListError(f"{path.name}:{number}: duplicate check {name}")
         names.add(name)
         rules.append({"name": name, "helper": helper, "allowed": allowed,
-                      "issue": issue, "reason": reason})
+                      "issue": issue, "reason": reason,
+                      "direct_only": direct_only})
     if not rules:
         raise ListError(f"{path.name}: no rows")
     return rules

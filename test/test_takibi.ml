@@ -35328,9 +35328,16 @@ let preempt_off_tests =
     bad "the authority cannot escape by return"
       "cannot return the CPU authority"
       "fn escape638() -> Cpu638 { preempt_off (cpu) { return cpu; } }";
+    (* GitHub issue #1008 s2: a mint in the authority file is private. *)
+    Alcotest.test_case "a public CpuHere mint in the mint file is refused" `Quick
+      (expect_type_error "returns the CPU authority and must be `private`"
+        (mint ^ "fn counterfeit638() -> Cpu638 { let mut c: Cpu638 = { 0 }; return c; }"));
+    Alcotest.test_case "a private(M) CpuHere mint in the mint file is accepted" `Quick
+      (fun () -> ignore (infer_files ["mint638.tkb",
+        mint ^ "private(prof) fn granted638() -> Cpu638 { let mut c: Cpu638 = { 0 }; return c; }"]));
     Alcotest.test_case "the authority cannot escape a block by return, even in the mint file" `Quick
       (expect_type_error "function 'escape638' cannot return the CPU authority"
-        (mint ^ "fn escape638() -> Cpu638 { preempt_off (cpu) { return cpu; } }"));
+        (mint ^ "private fn escape638() -> Cpu638 { preempt_off (cpu) { return cpu; } }"));
     Alcotest.test_case "a block lowers through the mint to per-CPU access" `Quick
       (expect_codegen_ok (mint ^ "fn good638(flag: bool) -> usize {
         preempt_off (cpu) {
@@ -38530,8 +38537,10 @@ fn arch_b(i: {0..<BIT as u64}) -> u64 { return helper() + BIT + i; }|}]);
     (module_ok ["c.tkb", "private(net) fn c() -> u64 { return 1; }";
       "net/net.tkb", {|module net { "n.tkb" }|};
       "net/n.tkb", "module net;\nfn n() -> u64 { return c(); }"]);
-  module_refused "module: a grant to an unknown module is refused" "no root"
-    ["c.tkb", "private(nowhere) fn c() -> u64 { return 1; }"];
+  module_refused "module: a grant to a module absent from the compile set opens nothing"
+    "private function"
+    ["c.tkb", "private(nowhere) fn c() -> u64 { return 1; }";
+     "d.tkb", "fn d() -> u64 { return c(); }"];
   module_refused "module: a grant to its own module is refused" "its own module"
     [module_root; "arch/mm/a.tkb", "module arch;\nprivate(arch) fn c() -> u64 { return 1; }"];
   module_refused "module: a duplicate grant is refused" "granted twice"
@@ -38566,7 +38575,62 @@ fn arch_b(i: {0..<BIT as u64}) -> u64 { return helper() + BIT + i; }|}]);
       ["a.tkb", "private fn p() -> u64 { return 1; }"; "b.tkb", "fn b() -> u64 { return p(); }"] ());
 ]
 
+(* GitHub issue #1008 s2: an allowed_callers.tsv row marked `direct`
+   refuses a function-value use of its target by a listed caller too. *)
+let caller_policy_result ~direct value_use =
+  Compilation_state.reset ();
+  ensure_inference_target ();
+  let a = "kernel/kernel/cpu_authority.tkb" and b = "kernel/kernel/profile_samples.tkb" in
+  let caller_body = if value_use
+    then "fn listed() -> u64 { let f: fn() -> u64 = guarded; return guarded() + f(); }"
+    else "fn listed() -> u64 { return guarded(); }" in
+  let prog = List.concat_map (fun (filename, src) ->
+    let lexbuf = Lexing.from_string src in
+    Lexing.set_filename lexbuf filename;
+    Parser.program Lexer.read lexbuf)
+    [a, "fn guarded() -> u64 { return 1; }\nfn other() -> u64 { return 2; }";
+     b, caller_body] in
+  let prog = Declared_type_resolver.run
+      (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog))) in
+  let types = Type_inf.infer_program prog in
+  let graph = Call_graph.collect prog types in
+  let rules = Filename.temp_file "allowed_callers_1008" ".tsv" in
+  Out_channel.with_open_text rules (fun oc ->
+    Printf.fprintf oc "guarded-callers\tguarded\t%s:listed\t#1008\ttest row%s\n"
+      b (if direct then "\tdirect" else ""));
+  (* The rule file names caller files that must exist; run in a scratch
+     tree holding the two (empty) files, whatever dune's cwd is. *)
+  let dir = Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "caller_policy_1008_%d" (Unix.getpid ())) in
+  List.iter (fun d -> if not (Sys.file_exists d) then Sys.mkdir d 0o755)
+    [dir; Filename.concat dir "kernel"; Filename.concat dir "kernel/kernel"];
+  List.iter (fun f -> close_out (open_out (Filename.concat dir f))) [a; b];
+  let cwd = Sys.getcwd () in
+  Sys.chdir dir;
+  let result = Fun.protect ~finally:(fun () -> Sys.chdir cwd)
+      (fun () -> Kernel_caller_policy.check rules graph) in
+  Sys.remove rules;
+  result
+
+let caller_policy_tests = [
+  Alcotest.test_case "allowed callers: a direct row accepts a direct call" `Quick (fun () ->
+    match caller_policy_result ~direct:true false with
+    | Ok _ -> ()
+    | Error e -> Alcotest.failf "refused: %s" (String.concat "; " e));
+  Alcotest.test_case "allowed callers: a direct row refuses a value use by its listed caller" `Quick (fun () ->
+    match caller_policy_result ~direct:true true with
+    | Ok _ -> Alcotest.fail "accepted a function value"
+    | Error e ->
+        Alcotest.(check bool) "names the direct-only rule" true
+          (List.exists (fun m -> contains_substring m "direct calls only") e));
+  Alcotest.test_case "allowed callers: a plain row admits a value use by its listed caller" `Quick (fun () ->
+    match caller_policy_result ~direct:false true with
+    | Ok _ -> ()
+    | Error e -> Alcotest.failf "refused: %s" (String.concat "; " e));
+]
+
 let named_groups_unisolated = [
+  "caller-policy", caller_policy_tests;
   "modules", module_tests;
   "llvm-major", llvm_major_tests;
   "pointer-width-fold", pointer_width_fold_tests;

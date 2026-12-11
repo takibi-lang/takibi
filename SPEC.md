@@ -2648,8 +2648,10 @@ authority, read by a one-instruction assembly helper
 that register. While
 `KERNEL_PREEMPTIBLE == 0` nothing consults the count to decide a switch, and
 the mint file asserts the constant; that dependency is trusted, not checked. The mint
-file may also publish mints that bypass a block; their callers are fixed by
-`scripts/buildcheck_cpu_authority_mints.py`. Reading another CPU's element (a debugger walking every CPU's
+file may also publish mints that bypass a block. Each such mint must be
+`private` or `private(M)` (a result borrowed from a parameter, such as
+`preempt_span_start_cpu`, mints nothing and is exempt), and its exact
+callers are `direct` rows of `scripts/allowed_callers.tsv` (#1008). Reading another CPU's element (a debugger walking every CPU's
 diagnostics) is not expressible; such diagnostic arrays stay ordinary
 arrays.
 
@@ -3194,9 +3196,10 @@ private(net) fn shared_helper() -> u64 { ... }
   six rules below take this scope (global, function, opaque, view,
   struct field, constant). A file in no module keeps file privacy.
 - `private(M, ...)` on a `fn`, `let` or `const` also opens it to the
-  named modules. It is allowed in a file with no module. Each named
-  module must have its root in the compile set; a declaration may not
-  grant to its own module or name a module twice.
+  named modules. It is allowed in a file with no module. A named module
+  whose root is not in the compile set opens nothing there (the grant
+  fails safe). A declaration may not grant to its own module or name a
+  module twice.
 - `private const` hides a compile-time constant from every other file or
   module. This covers expressions, array sizes, refined bounds and
   alignments.

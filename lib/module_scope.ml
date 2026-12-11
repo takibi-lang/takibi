@@ -9,7 +9,8 @@
    - `private` in a member is visible to every file of the module; a file
      in no module keeps file privacy.
    - `private(M, ...)` on a fn, let or const also opens it to the named
-     modules; it is allowed in a file with no module.
+     modules; it is allowed in a file with no module. A named module with
+     no root in the compile set opens nothing there.
    - `private const` hides a compile-time constant the same way.
 
    Membership is checked in both directions once the whole program is
@@ -155,8 +156,9 @@ let check ~(files : string list) ~(decl_file_of : string -> string option) =
   Hashtbl.iter (fun n (mods, pos) ->
     let own = Option.bind (decl_file_of n) module_of in
     List.iter (fun m ->
-      if not (Hashtbl.mem roots m) then
-        fail pos (Printf.sprintf "'%s' is granted to module '%s', which no root in this compile set defines" n m);
+      (* A module whose root is not in this compile set has no members
+         here, so the grant opens nothing: it fails safe, and a partial
+         compile set (a host test of one file) needs no root (#1008 s2). *)
       if own = Some m then
         fail pos (Printf.sprintf "'%s' is granted to its own module '%s'" n m)) mods) grants;
   List.iter (fun (n, pos) ->

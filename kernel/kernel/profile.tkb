@@ -1,0 +1,15 @@
+// GitHub issue #1008 s2: the root of module `prof`, the PMU sampling and
+// IRQ-off profiling files. cpu_authority.tkb grants its PMU and IRQ-off
+// CpuHere mints to this module (`private(prof)`); allowed_callers.tsv's
+// `direct` rows still pin the exact callers inside it. Paths are relative
+// to this file; adding a member is an edit to this list.
+//
+// Current limitations (2026-12-11). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - Membership widens every `private` of the two files to both of them;
+//   the exact mint callers rest on the allowed_callers.tsv rows, not on
+//   this module.
+module prof {
+    "profile_samples.tkb",
+    "profile_session.tkb"
+}

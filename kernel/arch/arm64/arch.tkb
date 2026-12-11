@@ -8,6 +8,7 @@ module arch {
     "mm/mmu.tkb",
     "mm/user_pte.tkb",
     "mm/user_fault.tkb",
+    "kernel/exception_evidence.tkb",
     "../../platform/qemu/mmu_layout.tkb",
     "../../platform/rpi5/mmu_layout.tkb"
 }

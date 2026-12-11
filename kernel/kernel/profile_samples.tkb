@@ -50,6 +50,8 @@
 use "kernel/arch/@/kernel/pmu_extern.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/kernel/profile.tkb";
+module prof;  // #1008: the profiling module, listed by kernel/kernel/profile.tkb
 
 // How many samples one core keeps. 256 * 32 bytes per core is the whole
 // cost, and the dump is ~27 KB of UART text -- about two seconds at

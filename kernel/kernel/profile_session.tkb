@@ -63,6 +63,8 @@ use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/arch/@/kernel/atomic_u64.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/atomic_word.tkb";
+use "kernel/kernel/profile.tkb";
+module prof;  // #1008: the profiling module, listed by kernel/kernel/profile.tkb
 
 // Frames kept per sample: the interrupted PC plus up to this many - 1
 // return addresses.

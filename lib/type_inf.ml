@@ -10310,6 +10310,20 @@ let validate_per_cpu (prog : Ast.toplevel list) =
              fail f.def_loc (Printf.sprintf
                "function '%s' cannot return the CPU authority: it is valid \
                 only inside the preempt_off block that minted it" f.name)
+         (* GitHub issue #1008 s2: inside the mint file every mint is
+            `private` or `private(M)`, so a new public mint is refused
+            (this replaced scripts/buildcheck_cpu_authority_mints.py). A
+            result borrowed from a parameter (`borrows(span -> span)`, as
+            preempt_span_start_cpu) derives the authority from a scoped
+            value the caller already holds; it mints nothing. *)
+         | Some ty when mentions authority_names ty && not f.is_private
+                        && (match f.borrow_contract with
+                            | Some { borrow_inputs = _ :: _; _ } -> false
+                            | _ -> true) ->
+             fail f.def_loc (Printf.sprintf
+               "function '%s' returns the CPU authority and must be \
+                `private` or `private(M)`: a public mint bypasses the \
+                reviewed callers" f.name)
          | _ -> ());
         let types = List.filter_map snd f.params @ Option.to_list f.ret_type in
         List.iter (fun ty ->

@@ -5,7 +5,6 @@
 # trust_build_checks. Columns: script, what the kernel trusts it for, successor.
 buildcheck_kernel_asm_invariants.py	properties of handwritten assembly no type sees	permanent (assembly is outside the checker)
 check_assume_init_sites.py	the empty list of assume_init sites	#945 local array tracking, or stays as a zero-ratchet
-buildcheck_cpu_authority_mints.py	approved exception, PMU and IRQ-off CPU authority constructors, exact direct callers and IRQ-off hook ordering	#641 ties exception authority to entry exclusion; #1159 audits the mint uses
 check_el0_raw_deref_audit.py	every EL0 Takibi object stays on the raw dereference gate	permanent (ledger infrastructure)
 buildcheck_frame_api.py	a mint file's public API returns capabilities	#1017 frame modules
 check_irq_eoi.py	GICC_EOIR is written only in its named paths	#1017 frame modules: the register leaves public reach

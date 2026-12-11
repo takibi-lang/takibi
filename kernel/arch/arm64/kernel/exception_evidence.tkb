@@ -5,6 +5,8 @@ use "kernel/arch/arm64/kernel/user_entry_extern.tkb";
 use "kernel/lib/occupancy.tkb";
 use "kernel/kernel/syscall_unimplemented.tkb";
 use "kernel/kernel/irq_counts.tkb";
+use "kernel/arch/@/arch.tkb";
+module arch;  // #1008: the arch privacy module, listed by kernel/arch/arm64/arch.tkb
 
 // DDB stops the runtime online prefix, including idle secondaries: they still
 // execute timer and SGI handlers and must acknowledge inspection quiescence.

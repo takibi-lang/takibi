@@ -97,6 +97,7 @@ authority.
 ## Limits of this entry
 
 The authority file is trusted, and it may publish mints that bypass a block;
-`scripts/buildcheck_cpu_authority_mints.py` fixes their callers. Many per-CPU
+the compiler requires them to be `private(M)` and the `direct` rows of
+`scripts/allowed_callers.tsv` fix their callers (#1008). Many per-CPU
 arrays are still indexed by the raw `cpu_id()` integer; they move to
 `struct per_cpu` file by file (#638).

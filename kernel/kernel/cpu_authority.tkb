@@ -61,9 +61,11 @@
 //   builtin, DECISIONS 2026-10-25), and preempt_slot_index() is its one
 //   caller (the compiler caller policy). With
 //   KERNEL_PREEMPT_ASSERTS, every region entry checks it agrees with MPIDR.
-//   The only public mint is the confined exception constructor below
-//   (scripts/buildcheck_cpu_authority_mints.py); the boot probe's any-CPU
-//   mint went with the exec argv slot (#1080).
+//   The compiler refuses a public CpuHere mint here (#1008): the
+//   exception, PMU and IRQ-off constructors below are private(arch) /
+//   private(prof), and their exact callers are `direct` rows of
+//   allowed_callers.tsv; the boot probe's any-CPU mint went with the exec
+//   argv slot (#1080).
 //
 // Current limitations (2026-11-06):
 // - KERNEL_PREEMPTIBLE is 0. The EL1 IRQ return consults the count
@@ -96,7 +98,7 @@ inline fn cpu_here_index(cpu: CpuHere) -> {0..<KERNEL_MAX_CORES as usize} borrow
 // reviewed exception_evidence.tkb entries (allowed_callers.tsv).
 // Exception entries already exclude migration and must not change a damaged
 // stack's preempt count or consult TPIDR_EL1 while reporting its failure.
-inline fn exception_cpu_here() -> CpuHere {
+private(arch) inline fn exception_cpu_here() -> CpuHere {
     let index: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
     let mut cpu: CpuHere = { index };
     return cpu;
@@ -106,14 +108,14 @@ inline fn exception_cpu_here() -> CpuHere {
 // bounds checks. The ordinary interrupt cannot migrate before its same-frame
 // return; a nested debugger stop resumes this interrupt on the same core.
 // The build confines this mint and the sampled handler to their IRQ callers.
-inline fn pmu_sample_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere !{interrupt} {
+private(prof) inline fn pmu_sample_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere !{interrupt} {
     let mut cpu: CpuHere = { index };
     return cpu;
 }
 
 // The standing IRQ-off hooks run between a reviewed mask and restore.
 // Reuse the same refined CPU sample as the profiling path.
-inline fn irqsoff_masked_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere {
+private(prof) inline fn irqsoff_masked_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere {
     let mut cpu: CpuHere = { index };
     return cpu;
 }
