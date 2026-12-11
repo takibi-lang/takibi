@@ -1,0 +1,51 @@
+// GitHub issue #1553 (RISC-V port, #50): kernel/lib/atomic_word.tkb's
+// operations on riscv32 (+a). One hart, so this checks the lowering of
+// each operation, not ordering between harts: load, store, a
+// compare-exchange that succeeds and one that fails, and fetch-add. The
+// platform file prints the line atomic_test_line returns before the hello
+// line; the runner requires the PASS line byte for byte.
+
+use "kernel/lib/atomic_word.tkb";
+
+let mut atomic_test_cell: AtomicWord;
+
+// The added amount. The controls plant a different one in a copy of this
+// file and require the specific FAIL fetch-add line instead of PASS.
+let ATOMIC_TEST_ADD: usize = 5;
+
+fn atomic_test_line() -> []const u8 {
+    if (atomic_word_load(&atomic_test_cell) != 0) {
+        return bs"FAIL atomic_word load: zero-initialised cell is not 0\n";
+    }
+    atomic_word_store(&atomic_test_cell, 0x1234);
+    if (atomic_word_load(&atomic_test_cell) != 0x1234) {
+        return bs"FAIL atomic_word store: load after store\n";
+    }
+    // A failed compare and a later load are two observations (#556), so
+    // the compare-swap form reports what the failed compare read, and
+    // fetch-add's returned value is the check that each compare left the
+    // cell as expected.
+    match atomic_word_compare_swap(&atomic_test_cell, 0x1234, 0x77) {
+        CasResult::Swapped => {}
+        CasResult::Observed(seen) => {
+            return bs"FAIL atomic_word cas success: refused a matching expected\n";
+        }
+    }
+    match atomic_word_compare_swap(&atomic_test_cell, 0x1234, 0x99) {
+        CasResult::Swapped => {
+            return bs"FAIL atomic_word cas failure: accepted a stale expected\n";
+        }
+        CasResult::Observed(seen) => {
+            if (seen != 0x77) {
+                return bs"FAIL atomic_word cas failure: observed value\n";
+            }
+        }
+    }
+    if (atomic_word_fetch_add(&atomic_test_cell, ATOMIC_TEST_ADD) != 0x77) {
+        return bs"FAIL atomic_word fetch-add: returned value\n";
+    }
+    if (atomic_word_load(&atomic_test_cell) != 0x7c) {
+        return bs"FAIL atomic_word fetch-add: cell after add\n";
+    }
+    return bs"PASS atomic_word load store cas fetch-add\n";
+}

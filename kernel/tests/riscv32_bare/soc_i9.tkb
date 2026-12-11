@@ -5,12 +5,14 @@
 // when its --until text has appeared.
 
 use "kernel/tests/riscv32_bare/hello.tkb";
+use "kernel/tests/riscv32_bare/atomic_test.tkb";
 
 fn main() !{unsafe} {
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase);
     boot_phase_end(phase);
     if (attached) {
+        uart_puts(atomic_test_line());
         uart_puts(hello_line());
         uart_drain();
     }

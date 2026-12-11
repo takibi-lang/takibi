@@ -2,8 +2,8 @@
 """Bare-metal Takibi on riscv32 (GitHub issue #1553, RISC-V #50).
 
 run_riscv32_bare_qemutest.py qemu [--controls] <takibi> <build-dir>
-    Compile kernel/tests/riscv32_bare/virt.tkb (which uses hello.tkb) for
-    riscv32 with +a, assemble start.S, link with link.ld, boot the image
+    Compile kernel/tests/riscv32_bare/virt.tkb (which uses hello.tkb and
+    atomic_test.tkb, the AtomicWord operations) for riscv32 with +a, assemble start.S, link with link.ld, boot the image
     on QEMU virt riscv32 (-M virt -bios none), and require exactly the
     expected UART transcript and a clean exit (the SiFive test finisher's
     pass command) within the timeout. The guest takes one vCPU through
@@ -18,7 +18,9 @@ run_riscv32_bare_qemutest.py soc [--controls] <takibi> <build-dir>
     it must report "[sim] OK" and print the line.
 
 --controls first runs the passing case, then plants a wrong expected line
-and a start that never reaches main (a hung program), and on QEMU a start
+a start that never reaches main (a hung program), and an atomic_test.tkb
+copy with a wrong fetch-add amount, which must print its specific FAIL
+line instead of PASS; and on QEMU a start
 that prints the right line but exits with status 1; each must be refused
 within its bound. Not the kernel: the arch split (#1561) is pending.
 """
@@ -33,8 +35,13 @@ from qemu_vcpu_lease import QEMU, lease
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "kernel", "tests", "riscv32_bare")
 TRIPLE = "riscv32-unknown-none-elf"
-EXPECTED = b"takibi riscv32 hello\n"
-WRONG = b"takibi riscv32 hellO\n"
+ATOMIC_PASS = b"PASS atomic_word load store cas fetch-add\n"
+ATOMIC_MUTANT_FAIL = b"FAIL atomic_word fetch-add: cell after add\n"
+HELLO = b"takibi riscv32 hello\n"
+EXPECTED = ATOMIC_PASS + HELLO
+WRONG = ATOMIC_PASS + b"takibi riscv32 hellO\n"
+ATOMIC_SRC = "atomic_test.tkb"
+ATOMIC_ADD = "let ATOMIC_TEST_ADD: usize = 5;"
 QEMU_TIMEOUT = 10.0
 QEMU_HANG_TIMEOUT = 3.0
 # soc_i9 cycles: the boot ROM's copy and the line at the simulated UART's
@@ -66,6 +73,7 @@ _start:
     sw t1, 0(t0)
 3:  j 3b
 line:
+    .ascii "PASS atomic_word load store cas fetch-add\\n"
     .asciz "takibi riscv32 hello\\n"
 """
 PLATFORMS = {
@@ -83,16 +91,49 @@ def run(cmd):
                          % (proc.returncode, " ".join(cmd)))
 
 
-def build(takibi, platform, out, start_src=None):
+def plant_atomic_mutant(platform, out):
+    """Copies of the platform file and atomic_test.tkb, inside the
+    checkout (use paths are checkout-relative), with fetch-add's amount
+    changed; return the planted platform file."""
+    main_src = PLATFORMS[platform][0]
+    rel = os.path.relpath(out, ROOT)
+    if rel.startswith(".."):
+        raise SystemExit("FAIL riscv32-bare: build dir %s outside %s"
+                         % (out, ROOT))
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(SRC, ATOMIC_SRC)) as f:
+        atomic = f.read()
+    if atomic.count(ATOMIC_ADD) != 1:
+        raise SystemExit("FAIL riscv32-bare: %r not once in %s"
+                         % (ATOMIC_ADD, ATOMIC_SRC))
+    with open(os.path.join(out, ATOMIC_SRC), "w") as f:
+        f.write(atomic.replace(ATOMIC_ADD, ATOMIC_ADD.replace("5", "6")))
+    use = 'use "kernel/tests/riscv32_bare/%s";' % ATOMIC_SRC
+    with open(os.path.join(SRC, main_src)) as f:
+        main = f.read()
+    if main.count(use) != 1:
+        raise SystemExit("FAIL riscv32-bare: %r not once in %s"
+                         % (use, main_src))
+    planted = os.path.join(out, main_src)
+    with open(planted, "w") as f:
+        f.write(main.replace(use, 'use "%s/%s";' % (rel, ATOMIC_SRC)))
+    return planted
+
+
+def build(takibi, platform, out, start_src=None, main_path=None):
     main_src, start, script, flat = PLATFORMS[platform]
+    if main_path is None:
+        main_path = os.path.join(SRC, main_src)
     os.makedirs(out, exist_ok=True)
     obj = os.path.join(out, platform + ".o")
     # The unused check covers this directory's files, not the kernel
     # library they use (boot_once.tkb). Absolute paths work since #1572.
-    run([takibi, os.path.join(SRC, main_src), "--target", TRIPLE,
+    run([takibi, main_path, "--target", TRIPLE,
          "--features", "+a", "--regions", "--external-entry", "main",
-         "--check-unused-file", os.path.join(SRC, main_src),
-         "--check-unused-file", os.path.join(SRC, "hello.tkb"), "-o", obj])
+         "--check-unused-file", main_path,
+         "--check-unused-file", os.path.join(SRC, "hello.tkb"),
+         "--check-unused-file", os.path.join(os.path.dirname(main_path),
+                                             ATOMIC_SRC), "-o", obj])
     start = os.path.join(SRC, start)
     if start_src is not None:
         start = os.path.join(out, "planted_start.S")
@@ -150,7 +191,7 @@ def boot_soc(image, expected, timeout):
         if not os.path.exists(need):
             return ("missing %s (run make hardware-linux-sim once)" % need,
                     b"", 0.0)
-    until = expected.decode().rstrip("\n")
+    until = expected.decode().rstrip("\n").rsplit("\n", 1)[-1]
     # The hardware toolchain's environment only inside this subshell; the
     # takibi build's dune and opam variables must not reach it.
     script = ('unset DUNE_ROOT DUNE_INVOCATION_LOCK MAKEFLAGS MFLAGS MAKELEVEL '
@@ -180,13 +221,13 @@ def boot_soc(image, expected, timeout):
                 % (proc.returncode, " | ".join(tail), log), proc.stdout, secs)
     # The simulator stops as soon as --until has appeared, before the
     # newline, and the UART text comes last on stdout after the model
-    # build's output: the line must be the whole last line.
-    line = expected.rstrip(b"\n")
-    if proc.stdout.rsplit(b"\n", 1)[-1] != line:
-        return ("last UART line %r, expected %r (log %s)"
-                % (proc.stdout.rsplit(b"\n", 1)[-1][-80:], line, log),
-                proc.stdout, secs)
-    return (None, line + b"\n", secs)
+    # build's output: the expected lines must be the whole last lines.
+    want = expected.rstrip(b"\n").split(b"\n")
+    got = proc.stdout.split(b"\n")[-len(want):]
+    if got != want:
+        return ("last UART lines %r, expected %r (log %s)"
+                % ([g[-80:] for g in got], want, log), proc.stdout, secs)
+    return (None, expected, secs)
 
 
 def main(argv):
@@ -218,8 +259,18 @@ def main(argv):
                     "in %.2fs" % (platform, secs), boots=1)
         return 0
     hang = build(takibi, platform, os.path.join(out, "hang"), HANG_START)
+    mutant_out = os.path.join(out, "atomic-mutant")
+    mutant = build(takibi, platform, mutant_out,
+                   main_path=plant_atomic_mutant(platform, mutant_out))
+    bad, text, _ = boot(mutant, ATOMIC_MUTANT_FAIL + HELLO, timeout)
+    if bad:
+        print("FAIL %s-controls: the fetch-add mutant did not print %r: %s"
+              % (lane, ATOMIC_MUTANT_FAIL, bad), file=sys.stderr)
+        return 1
+    print("mutant printed %r" % ATOMIC_MUTANT_FAIL.rstrip(b"\n"))
     cases = [("wrong expected line", image, WRONG, timeout),
-             ("hung program", hang, EXPECTED, hang_timeout)]
+             ("hung program", hang, EXPECTED, hang_timeout),
+             ("fetch-add mutant", mutant, EXPECTED, timeout)]
     if platform == "qemu":
         wrong_exit = build(takibi, platform, os.path.join(out, "fail-exit"),
                            FAIL_EXIT_START)
@@ -236,8 +287,9 @@ def main(argv):
                   file=sys.stderr)
             return 1
         print("refused %s in %.2fs: %s" % (name, secs, bad))
-    report_pass(lane + "-controls", "the passing run is accepted; a wrong "
-                "expected line, a hung program and (QEMU) a wrong exit status are "
+    report_pass(lane + "-controls", "the passing run is accepted; a fetch-add "
+                "mutant prints its FAIL line; a wrong "
+                "expected line, a hung program, the mutant and (QEMU) a wrong exit status are "
                 "refused within their "
                 "bounds", cases=len(cases) + 1)
     return 0

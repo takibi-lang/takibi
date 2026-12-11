@@ -3,6 +3,7 @@
 // so scripts/run_riscv32_bare_qemutest.py sees QEMU exit with status 0.
 
 use "kernel/tests/riscv32_bare/hello.tkb";
+use "kernel/tests/riscv32_bare/atomic_test.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
@@ -35,6 +36,7 @@ fn main() !{unsafe} {
         // No console or no finisher: the runner's timeout reports it.
         while (true) {}
     }
+    uart_puts(atomic_test_line());
     uart_puts(hello_line());
     uart_drain();
     finisher.word = FINISHER_PASS;
