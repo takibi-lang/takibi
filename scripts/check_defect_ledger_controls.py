@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 import check_defect_ledger as ledger
+from control_patch import replace_once
 from pass_line import CaseCount, report_pass
 
 HEADER = "\t".join(ledger.COLUMNS) + "\n"
@@ -82,7 +83,7 @@ def main():
     failures += case("an issue without #", "issues", text=GOOD.replace("#1701", "1701"))
     failures += case("an empty cell", "empty or padded", text=GOOD.replace("no type for it yet", ""))
     failures += case("non-ASCII text", "non-ASCII", text=GOOD.replace("width", "wédth"))
-    failures += case("a moved header", "the header", text=GOOD.replace("rung", "level", 1))
+    failures += case("a moved header", "the header", text=replace_once(GOOD, "\trung\t", "\tlevel\t"))
 
     for failure in failures:
         print(f"ERROR\tdefect-ledger-controls: {failure}")

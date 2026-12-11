@@ -11,7 +11,8 @@ CLI.md: prose and scripts use many --words that are not compiler flags (other
 tools' options, the check runners' own), so a whole-tree comparison would
 mostly report those. Add a flag here in the commit that removes it.
 
-Records keep their words: HISTORY.md, DECISIONS.md, the talks, and documents
+Records keep their words: HISTORY.md, DECISIONS.md, the defect ledger
+(docs/defects.tsv, its generated DEFECTS.md), the talks, and documents
 named with a date describe the tree as it was. Two kinds of line in current
 files may name a removed flag: the wont-compile Introduced row, which quotes a
 past commit's subject, and the unit test that the compiler refuses the flag.
@@ -32,7 +33,7 @@ REMOVED = ("--forbid-trap", "--frame-pointers", "--function-sections",
            "--reject-unused-functions")
 FLAG = re.compile(r"(?<![-\w])(" + "|".join(REMOVED) + r")(?![-\w])")
 RECORD = re.compile(
-    r"^(HISTORY\.md|DECISIONS\.md|docs/talks/|.*_\d{4}-\d{2}-\d{2}[^/]*$)")
+    r"^(HISTORY\.md|DECISIONS\.md|docs/defects\.tsv|docs/DEFECTS\.md|docs/talks/|.*_\d{4}-\d{2}-\d{2}[^/]*$)")
 SELF = ("scripts/check_removed_flag_mentions.py",
         "scripts/check_removed_flag_mentions_controls.py")
 QUOTES_A_COMMIT = "| Introduced |"
