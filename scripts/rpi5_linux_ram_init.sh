@@ -37,7 +37,7 @@ fail() {
 }
 
 [ "$#" -ge 5 ] ||
-    fail "usage: usb-root inspect|run BLOCK VID:PID SERIAL SECTORS [BACKUP_SHA256 SECONDS JOBS LOOPS PHASE...]"
+    fail "usage: usb-root inspect|restore|run BLOCK VID:PID SERIAL SECTORS [SECONDS JOBS LOOPS PHASE...]"
 action=$1
 block=$2
 usb_id=$3
@@ -45,8 +45,8 @@ serial=$4
 sectors=$5
 shift 5
 case "$action" in
-    inspect) [ "$#" -eq 0 ] || fail "unexpected inspect arguments" ;;
-    run) [ "$#" -ge 5 ] || fail "run needs a full-device backup hash and workload arguments" ;;
+    inspect|restore) [ "$#" -eq 0 ] || fail "unexpected $action arguments" ;;
+    run) [ "$#" -ge 4 ] || fail "run needs workload arguments" ;;
     *) fail "unknown action: $action" ;;
 esac
 
@@ -81,6 +81,13 @@ for entry in "$usb"/*/driver; do
     [ ! -L "$entry" ] || busybox readlink -f "$entry"
 done
 
+if [ "$action" = run ]; then
+    linux_release=$(busybox uname -r)
+    [ "$linux_release" = 6.18.60-v8-16k+ ] &&
+        [ "$(busybox cat /sys/devices/system/cpu/online)" = 0-3 ] ||
+        fail "benchmark needs the pinned Linux kernel and four online CPUs"
+fi
+
 busybox mkdir /usb-root.lock || fail "USB root session already active"
 root_mounted=false
 root_writable=false
@@ -96,7 +103,12 @@ cleanup() {
     if "$sys_mounted"; then busybox umount /usb/sys || unmounted=false; fi
     if "$proc_mounted"; then busybox umount /usb/proc || unmounted=false; fi
     if "$root_mounted"; then busybox umount /usb || unmounted=false; fi
-    busybox rm -f /usb-root.lock/fixture-prefix
+    if "$unmounted" && [ "$action" = run ] && "$root_writable"; then
+        # Recover: the run wrote only inside the 6 MiB ext2 filesystem, so
+        # writing the pristine fixture back restores what Takibi provisions.
+        write_pristine restored || status=1
+    fi
+    busybox rm -f /usb-root.lock/fixture-prefix /usb-root.lock/fixture-pristine
     if "$unmounted"; then busybox rmdir /usb-root.lock; else status=1; fi
     echo "usb-root: exit=$status"
     exit "$status"
@@ -108,6 +120,30 @@ trap 'exit 1' HUP INT TERM
 exec 3<"$node"
 device=/proc/self/fd/3
 expected=$(busybox cat /fixture.sha256)
+
+# Maintainer decision D51 (#1158): no full-device backup. The RAM init
+# carries the pristine fixture, so the identified disk's 6 MiB prefix is
+# written from it before a run and again after it, as Takibi's shell kernel
+# provisions the same prefix on every boot. Nothing beyond it is written.
+write_pristine() {
+    pristine=/usb-root.lock/fixture-pristine
+    busybox zcat /fixture.img.gz >"$pristine" || return 1
+    [ "$(busybox sha256sum "$pristine" | busybox cut -d ' ' -f 1)" = "$expected" ] ||
+        { echo "usb-root: embedded fixture differs from its hash" >&2; return 1; }
+    busybox dd if="$pristine" of="$device" bs=1048576 count=6 conv=notrunc,fsync || return 1
+    busybox sync
+    echo 3 >/proc/sys/vm/drop_caches
+    busybox dd if="$device" of="$pristine" bs=1048576 count=6 || return 1
+    written=$(busybox sha256sum "$pristine" | busybox cut -d ' ' -f 1)
+    busybox rm -f "$pristine"
+    [ "$written" = "$expected" ] ||
+        { echo "usb-root: read-back prefix differs from the pristine fixture" >&2; return 1; }
+    echo "usb-root: $1 pristine fixture sha256=$written"
+}
+if [ "$action" != inspect ]; then
+    write_pristine written || fail "could not write the pristine fixture"
+fi
+[ "$action" != restore ] || exit 0
 # Hash only a complete read; shell pipelines would hide dd failures.
 prefix=/usb-root.lock/fixture-prefix
 busybox dd if="$device" of="$prefix" bs=1048576 count=6
@@ -122,6 +158,8 @@ geometry=$(
 geometry=$(printf '%s' "$geometry" | busybox tr -d ' \n')
 [ "$geometry" = "$(busybox cat /fixture.geometry)" ] || fail "raw ext2 geometry or feature mismatch"
 busybox rm "$prefix"
+[ "$action" = inspect ] || [ "${actual%% *}" = "$expected" ] ||
+    fail "disk prefix differs from the pristine fixture just written"
 echo "usb-root: disk prefix sha256=${actual%% *} pristine-fixture-sha256=$expected"
 
 # The fixture's known feature flags exclude journal replay. Linux's ext4
@@ -131,20 +169,6 @@ root_mounted=true
 (cd /usb && busybox sha256sum -c /files.sha256)
 [ "$action" = run ] || exit 0
 
-backup=$1
-shift
-case "$backup" in
-    *[!0-9a-f]*) fail "invalid full-device backup SHA-256" ;;
-esac
-[ "${#backup}" -eq 64 ] || fail "invalid full-device backup SHA-256"
-linux_release=$(busybox uname -r)
-[ "$linux_release" = 6.18.60-v8-16k+ ] &&
-    [ "$(busybox cat /sys/devices/system/cpu/online)" = 0-3 ] ||
-    fail "benchmark needs the pinned Linux kernel and four online CPUs"
-echo "usb-root: verifying the disk against the full-device backup"
-actual=$(busybox sha256sum "$device")
-[ "${actual%% *}" = "$backup" ] || fail "full-device backup SHA-256 differs from disk"
-echo "usb-root: full-device backup matches sha256=$backup"
 # Start from the byte-verified fixture, and reject symlinks at mount points.
 for dir in proc sys dev tmp load; do
     [ ! -L "/usb/$dir" ] || fail "unexpected symlink /$dir"

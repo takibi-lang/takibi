@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Pack only the recovery tools and fixture hashes for the RPi5 Linux handoff.
+# Pack the recovery tools, the pristine fixture and its hashes for the RPi5
+# Linux handoff.
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
@@ -21,6 +22,9 @@ if [ "$extent" -ne $((6 * 1024 * 1024)) ]; then
     exit 1
 fi
 sha256sum "$fixture" | cut -d ' ' -f 1 >"$root/fixture.sha256"
+# The pristine fixture itself: usb-root writes it to the USB prefix before
+# and after a run, replacing a full-device backup (#1158, decision D51).
+gzip -9 -n -c "$fixture" >"$root/fixture.img.gz"
 for path in bin/sh bin/busybox bin/busybox.static bin/taskset bin/stress-ng \
             bin/hackbench bin/load.sh bin/load-job.sh etc/passwd etc/group; do
     debugfs -R "dump /$path $work/${path##*/}" "$fixture" >/dev/null

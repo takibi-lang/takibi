@@ -7,20 +7,37 @@ Only procfs, sysfs and devtmpfs are mounted separately for the Linux run.
 
 ## Prepare on the host
 
-Build the existing resident stub with `make rpi5-jtag-stub`. Build the RAM
-archive with `scripts/build_rpi5_linux_ram_init.sh EXT2_FIXTURE initramfs.cpio`,
-using the exact 6 MiB fixture from the paired Takibi run. Keep the raw fixture,
-the cpio, and their SHA-256 hashes. The archive includes the fixture prefix
-and benchmark file hashes, plus BusyBox itself.
+Both environments are reproducible from make, and no full-device backup is
+taken (maintainer decision D51, 2026-12-11, #1158). A damaged medium is
+restored by re-running make and the steps below.
 
-Use the raw `Image` from Raspberry Pi firmware
+- `make linux-reference-rpi5` builds the ext2-shell fixture, fetches the
+  pinned Linux `Image` and builds the RAM archive into
+  `kernel/build/user/rpi5-linux/` (`Image`, `initramfs.cpio`, `SHA256SUMS`).
+  The archive is byte-reproducible. It holds BusyBox, the fixture's geometry
+  and benchmark file hashes, and the gzip-compressed pristine fixture.
+- `make linux-reference-qemu` builds the QEMU virt reference
+  (`kernel/build/user/load-linux/`). `make load-qemu` boots it on four vCPUs
+  beside Takibi.
+- `make rpi5-jtag-stub` builds the resident stub. `make rpi5-sdcard
+  SDCARD_BOOT=/mounted/boot` installs it on the SD card. This is the card's
+  only Takibi part, and Linux never writes it.
+
+The `Image` comes from Raspberry Pi firmware
 `016253866bbd6c77fcb2a744a97d81e79ad4884f` (companion source
 `0b41724521c9adf5399409d02aece6c1df0a4432`). The vendor
 `kernel_2712.img` is gzip. Its compressed SHA-256 is
-`c64ff8202aa679edcd77e83479af356f95590c0788bc94712b17c1da0ed734f7`.
-The loader checks the decompressed image hash. Its effective memory extent
+`c64ff8202aa679edcd77e83479af356f95590c0788bc94712b17c1da0ed734f7`. The
+decompressed `Image` is
+`8ac089922b736ac3a076d13b85f93a677d5b8df5f8d0a225509e929de1fa8af1`. The
+build script checks both. Its effective memory extent
 is 30,277,632 bytes, including space beyond the on-disk bytes. The vendor
 base DTB describes a static memory bank and cannot stand in for a live DTB.
+
+The USB medium needs no preparation of its own. The Takibi shell kernel
+writes the first 6 MiB on every boot. `usb-root run` and `usb-root restore`
+write the same pristine fixture from the RAM archive. Nothing beyond the
+6 MiB prefix is written, so the prefix is the whole recovery.
 
 ## Cold observation
 
@@ -105,25 +122,22 @@ raw ext2 geometry and the feature flags of the journal-free fixture before
 mounting read-only and verifying the expected file hashes. It records the USB
 prefix hash beside the pristine fixture hash because Takibi can change
 filesystem metadata or workload files. Capture the transcript and exit
-status. Stop here for the first boot. Recover by physically power-cycling
-into the SD stub and observing it again while still holding the board lease.
+status. `inspect` writes nothing.
 
-## Back up, compare, and recover
+## Run and recover
 
-Identify and back up the entire unmounted USB drive offline before preparing
-the filesystem. Record capacity, physical identity, backup byte count and
-hash. Keep the backup off the drive, and compare its hash against an
-independent full-device read. Use the reviewed device identity for restore,
-never a remembered disk name. No partition or partition table is needed.
-
-On a subsequent verified cold Linux run, use:
+In the same Linux boot, after `inspect`, run:
 
 ```sh
-usb-root run BLOCK VID:PID SERIAL SECTORS BACKUP_SHA256 SECONDS JOBS LOOPS PHASE...
+usb-root run BLOCK VID:PID SERIAL SECTORS SECONDS JOBS LOOPS PHASE...
 ```
 
-The helper repeats the read-only check and compares the full-device backup
-hash before allowing a writable mount. It creates the missing mount-point
+The helper checks the same identity. Then it writes the pristine fixture to
+the 6 MiB prefix and drops caches. It reads the prefix back and prints
+`usb-root: written pristine fixture sha256=...`. That digest must equal the
+pristine digest of the following preflight line, or the reporter refuses
+the transcript. The helper then repeats the read-only check before allowing a
+writable mount. It creates the missing mount-point
 and workload directories and sets `/tmp` and `/load` to mode 1777. The
 workload runs through the USB `/bin/sh` and USB `/bin/load.sh` with
 `LOAD_ROOT` empty. Capture the workload's per-phase markers and final failed
@@ -164,11 +178,14 @@ reported. Use a fresh single capture if a transcript lacks this line. For an int
 omit both Linux log variables. The argument check does not identify binaries.
 The report and series section identify the Takibi shell ELF by SHA-256.
 
-The helper syncs and unmounts before exiting. Verify the unmount in the
-serial log before removing power. If Linux hangs or unmount fails, preserve
-the logs and verify the drive offline after power-off. Restore from the
-verified full-device backup only to the identified unmounted drive, then
-read back and verify its exact byte count and hash. Return to the resident
-SD stub with a physical power cycle. Keep the lease until the restored cold
-stub is confirmed. The normal Takibi loader and warm-reset command are for
-the existing Takibi path.
+The helper syncs and unmounts before exiting. It then writes the pristine
+fixture back and prints `usb-root: restored pristine fixture sha256=...`.
+Verify both lines in the serial log before removing power. If Linux hangs or
+unmount fails, preserve the logs. Then recover with any one of these:
+`usb-root restore BLOCK VID:PID SERIAL SECTORS` from a fresh Linux boot, the
+next Takibi shell boot, which provisions the same prefix, or a host `dd` of
+`kernel/build/user/ext2-shell.img` to the identified whole disk. Return to
+the resident SD stub with a physical power cycle. Keep the lease until the
+cold stub is confirmed. If the SD card is in doubt, run `make rpi5-sdcard`.
+The normal Takibi loader and warm-reset command are for the existing Takibi
+path.

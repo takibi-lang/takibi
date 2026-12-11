@@ -172,14 +172,14 @@ def main():
     extent = 6 * 1024 * 1024
     raw_digest = hashlib.sha256(bytes(extent)).hexdigest()
     disk_digest = "a" * 64
-    backup_digest = "b" * 64
     receipt = (f"usb-root: disk prefix sha256={disk_digest} "
                f"pristine-fixture-sha256={raw_digest}\n")
-    verified = f"usb-root: full-device backup matches sha256={backup_digest}\n"
+    verified = f"usb-root: written pristine fixture sha256={raw_digest}\n"
+    stale = f"usb-root: written pristine fixture sha256={disk_digest}\n"
     with tempfile.TemporaryDirectory() as tmp:
         transcript = Path(tmp) / "linux.log"
         timing = Path(tmp) / "timing.log"
-        transcript.write_text(receipt + verified + board_text, encoding="ascii")
+        transcript.write_text(verified + receipt + board_text, encoding="ascii")
         timing.write_text("10.25 load: begin fork\r\n12.75 load: end fork status=0\r\n", encoding="ascii")
         imported = argparse.Namespace(linux_transcript=transcript, linux_timing_log=timing,
                                       seconds=1, jobs=2, loops=3, phases=["fork"], platform="rpi5")
@@ -193,7 +193,8 @@ def main():
             result = run_kernel_load.matched_reference(imported, board, actual, digest)
             if not isinstance(result, str) or problem not in result:
                 sys.exit("FAIL run-kernel-load-controls: paired an unknown or different fixture")
-        for preflight in ("", receipt, verified + receipt, receipt * 2 + verified):
+        for preflight in ("", receipt, receipt + verified, verified + receipt * 2,
+                          verified * 2 + receipt, stale + receipt):
             transcript.write_text(preflight + board_text, encoding="ascii")
             result = run_kernel_load.import_reference(imported)
             if not isinstance(result, str) or "verified usb-root" not in result:
@@ -203,7 +204,7 @@ def main():
         if not isinstance(run_kernel_load.import_reference(imported), dict):
             sys.exit("FAIL run-kernel-load-controls: QEMU import required board evidence")
         imported.platform = "rpi5"
-        transcript.write_text(receipt + verified + board_text, encoding="ascii")
+        transcript.write_text(verified + receipt + board_text, encoding="ascii")
         for captured in ("", board_text.replace(args_line, ""),
                          board_text.replace("jobs=2", "jobs=9"),
                          board_text.replace("begin fork", "begin pipe")):

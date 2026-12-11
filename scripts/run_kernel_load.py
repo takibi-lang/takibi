@@ -368,11 +368,14 @@ def import_reference(args):
         receipts = list(re.finditer(
             rb"^usb-root: disk prefix sha256=[0-9a-f]{64} "
             rb"pristine-fixture-sha256=([0-9a-f]{64})$", preflight, re.M))
+        # usb-root run first writes the pristine fixture it carries and
+        # reads it back (#1158, decision D51: no full-device backup).
         verified = list(re.finditer(
-            rb"^usb-root: full-device backup matches sha256=[0-9a-f]{64}$",
+            rb"^usb-root: written pristine fixture sha256=([0-9a-f]{64})$",
             preflight, re.M))
         if (len(receipts) != 1 or len(verified) != 1 or
-                receipts[0].start() >= verified[0].start()):
+                verified[0].start() >= receipts[0].start() or
+                verified[0][1] != receipts[0][1]):
             return ("expected one verified usb-root run preflight with a pristine "
                     "fixture SHA-256; supply the complete Linux UART transcript")
         record["__fixture_sha256__"] = receipts[0][1].decode("ascii")

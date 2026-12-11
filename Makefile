@@ -3027,6 +3027,30 @@ load-qemu: kernelbuild-qemu
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE)
 	@KERNEL_QEMU_SHELL_SMP=4 python3 scripts/run_kernel_load.py --platform qemu --seconds $(LOAD_SECONDS) --jobs $(LOAD_JOBS) --loops $(LOAD_LOOPS) --record $(if $(LOAD_PHASES),--phases $(LOAD_PHASES))
 
+## linux-reference-qemu / linux-reference-rpi5 / rpi5-sdcard: the Linux
+## reference environment, reproducible from make (#1158, maintainer decision
+## D51: no full-device backup). Each builds or fetches pinned, SHA-256-checked
+## inputs around the same ext2-shell fixture the Takibi side boots. QEMU virt
+## (four vCPUs): kernel/build/user/load-linux/{Image,initramfs.cpio}, which
+## load-qemu boots beside Takibi. RPi5: kernel/build/user/rpi5-linux/{Image,
+## initramfs.cpio,SHA256SUMS}, entered from RAM over SWD
+## (docs/RPI5_LINUX_LOAD.md); its init carries the pristine fixture and
+## `usb-root` rewrites the USB prefix from it before and after a run, as the
+## Takibi shell kernel does on every boot. rpi5-sdcard SDCARD_BOOT=<mounted
+## boot partition> (re)installs the Takibi stub, the card's only Takibi part.
+## None of these touches a board; downloads are cached outside the tree.
+.PHONY: linux-reference-qemu linux-reference-rpi5 rpi5-sdcard
+linux-reference-qemu:
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE)
+	bash scripts/build_load_linux_reference.sh $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_USER_BUILD_DIR)/load-linux
+	@cd $(KERNEL_USER_BUILD_DIR)/load-linux && sha256sum Image initramfs.cpio
+linux-reference-rpi5:
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE)
+	bash scripts/build_rpi5_linux_reference.sh $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_USER_BUILD_DIR)/rpi5-linux
+rpi5-sdcard: rpi5-jtag-stub
+	@test -n "$(SDCARD_BOOT)" || { echo "usage: make rpi5-sdcard SDCARD_BOOT=/path/to/mounted/boot/partition" >&2; exit 2; }
+	bash scripts/rpi5_prepare_sdcard.sh "$(SDCARD_BOOT)"
+
 .PHONY: hwcheck-load-rpi5
 hwcheck-load-rpi5: kernelbuild-rpi5
 	@RPI5_SERIAL_DEV="$(RPI5_SERIAL_DEV)" RPI5_SWD_SPEED="$(RPI5_SWD_SPEED)" python3 scripts/run_kernel_load.py --platform rpi5 --seconds $(LOAD_SECONDS) --jobs $(LOAD_JOBS) --loops $(LOAD_LOOPS) --record $(if $(LOAD_LINUX_TRANSCRIPT),--linux-transcript "$(LOAD_LINUX_TRANSCRIPT)") $(if $(LOAD_LINUX_TIMING_LOG),--linux-timing-log "$(LOAD_LINUX_TIMING_LOG)") $(if $(LOAD_PHASES),--phases $(LOAD_PHASES))

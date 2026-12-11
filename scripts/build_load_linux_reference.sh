@@ -69,6 +69,10 @@ echo "load: linux-kernel $(busybox uname -r)"
 busybox poweroff -f
 EOF
 chmod 755 "$root/init"
-(cd "$root" && find . -print0 | cpio --null -o -H newc -R 0:0 --quiet) \
+# Byte-reproducible, like the RPi5 archive (#1158, decision D51): the
+# fixture's epoch, sorted names, and no inode or device numbers.
+find "$root" -exec touch -h -d @1700000000 {} +
+(cd "$root" && find . -print0 | sort -z |
+    cpio --null -o -H newc -R 0:0 --reproducible --quiet) \
     >"$out/initramfs.cpio.tmp"
 mv "$out/initramfs.cpio.tmp" "$out/initramfs.cpio"
