@@ -4,7 +4,9 @@
 # takibi-hardware only through this script, and the permission settings
 # allow only it, never a bare `git push` to takibi-hardware.
 #
-#   hardware_publish.sh <clone> [<rev>]      (rev defaults to the clone's HEAD)
+#   hardware_publish.sh [--no-push] <clone> [<rev>]   (rev defaults to HEAD)
+#
+# --no-push stops after a green make ci: nothing is pushed or committed.
 #
 # 1. The clone must have no uncommitted changes and a remote whose URL is
 #    hardware.lock's URL (that remote is the one pushed to). Its main is
@@ -18,15 +20,20 @@
 # 4. In this repository, hardware.lock's COMMIT becomes <rev> in a commit of
 #    its own on the current branch; it lands through the normal land.
 #
-# This repository's hardware.lock must have no uncommitted changes. Logs go
-# to _build/hardware-publish/<rev>/. scripts/check_hardware_publish_controls.sh
+# This repository's hardware.lock must have no uncommitted changes. The ci
+# clone and its log live in TAKIBI_HARDWARE_HOME/publish/<rev>/ (default
+# ~/.takibi-hardware), outside every dune project: under this repository's
+# _build, takibi-hardware's dune walked up to takibi's dune-project and
+# make ci failed (#1654's first real run). scripts/check_hardware_publish_controls.sh
 # runs every refusal against local bare repositories.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 fail() { echo "FAIL hardware-publish: $*" >&2; exit 1; }
 
-[ $# -ge 1 ] && [ $# -le 2 ] || { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+no_push=0
+[ "${1:-}" = --no-push ] && { no_push=1; shift; }
+[ $# -ge 1 ] && [ $# -le 2 ] || { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 clone=$(cd "$1" && pwd) || fail "no clone at $1"
 rev_arg=${2:-HEAD}
 lock=$root/hardware.lock
@@ -62,9 +69,16 @@ echo "hardware-publish: $rev fast-forwards $remote main ($main)" >&2
 . "$root/scripts/vcpu_lease.sh"
 resource_lease_land_wait hardware-publish || exit 1
 resource_lease_acquire hardware-checkout hardware-publish || exit 1
-out=$root/_build/hardware-publish/$rev
+out=${TAKIBI_HARDWARE_HOME:-$HOME/.takibi-hardware}/publish/$rev
 rm -rf "$out"
 mkdir -p "$out"
+out=$(cd "$out" && pwd -P)
+d=$out
+while [ "$d" != / ]; do
+  d=$(dirname "$d")
+  [ ! -e "$d/dune-project" ] && [ ! -e "$d/dune-workspace" ] ||
+    fail "the ci clone $out is inside the dune project $d; set TAKIBI_HARDWARE_HOME elsewhere"
+done
 git clone -q --no-checkout "$clone" "$out/src"
 git -C "$out/src" -c advice.detachedHead=false checkout -q --detach "$rev"
 [ "$(git -C "$out/src" rev-parse HEAD)" = "$rev" ] || fail "checkout is not at $rev"
@@ -81,6 +95,11 @@ if ! (
 fi
 [ -z "$(git -C "$out/src" status --porcelain --untracked-files=no)" ] ||
   fail "make ci changed tracked files at $rev; nothing pushed"
+
+if [ "$no_push" = 1 ]; then
+  echo "hardware-publish: make ci green at $rev; --no-push, nothing pushed (log $out/ci.log)" >&2
+  exit 0
+fi
 
 # -- 3. push exactly <rev> --------------------------------------------------
 fast_forward

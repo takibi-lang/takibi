@@ -20,6 +20,7 @@ fail() { echo "FAIL hardware-publish control: $*" >&2; exit 1; }
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export TAKIBI_SESSION_REGISTRY="$tmp/registry" TAKIBI_RESOURCE_LEASE_TIMEOUT=5
+export TAKIBI_HARDWARE_HOME="$tmp/hwhome"
 export GIT_CONFIG_NOSYSTEM=1 HOME="$tmp/home"
 mkdir -p "$HOME"
 g() { git -c user.name=c -c user.email=c@c -c commit.gpgsign=false -c init.defaultBranch=main "$@"; }
@@ -67,7 +68,7 @@ refused() {  # refused NAME PATTERN ARGS...
   claim
 }
 
-green=$(commit_in_clone true green)
+green=$(commit_in_clone "pwd >$tmp/ci.dir" green)
 
 # A dirty clone.
 echo junk >"$clone/untracked"
@@ -102,6 +103,30 @@ grep -q "hardware.lock has uncommitted changes" <<<"$out" || fail "dirty lock re
 claim
 g -C "$tree" checkout -q -- hardware.lock
 
+# The ci clone sits outside this repository and every dune project: under
+# takibi's _build, takibi-hardware's dune walked up to takibi's dune-project
+# and the first real make ci failed (#1654). --no-push runs ci only.
+out=$(publish --no-push "$clone" "$green" 2>&1) || fail "--no-push on a green rev failed: $out"
+[ "$(remote_main)" = "$base" ] && [ "$(lock_commit)" = "$base" ] ||
+  fail "--no-push pushed or bumped"
+claim
+ci_dir=$(cat "$tmp/ci.dir")
+case "$ci_dir/" in
+  "$tree"/*|"$repo_root"/*) fail "the ci clone $ci_dir is inside a takibi tree" ;;
+  "$TAKIBI_HARDWARE_HOME"/publish/*) claim ;;
+  *) fail "the ci clone $ci_dir is not under TAKIBI_HARDWARE_HOME/publish" ;;
+esac
+d=$(dirname "$ci_dir")
+while [ "$d" != / ]; do
+  [ ! -e "$d/dune-project" ] || fail "the ci clone $ci_dir is inside the dune project $d"
+  d=$(dirname "$d")
+done
+claim
+mkdir -p "$tmp/duneproj"
+: >"$tmp/duneproj/dune-project"
+TAKIBI_HARDWARE_HOME="$tmp/duneproj/hw" refused "a ci clone inside a dune project" \
+  "inside the dune project" "$clone" "$green"
+
 # A green run of an explicit rev behind the clone's HEAD pushes exactly it.
 g -C "$clone" commit -q --allow-empty -m after
 out=$(publish "$clone" "$green" 2>&1) || fail "a green fast-forward was refused: $out"
@@ -113,4 +138,4 @@ claim
   fail "the bump commit touches more than hardware.lock"
 claim
 
-echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, and a green rev is pushed exactly and bumped in its own commit"
+echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, and a green rev is pushed exactly and bumped in its own commit"
