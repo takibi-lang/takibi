@@ -1,0 +1,96 @@
+// Kernel-test file (scripts/trust_class.tsv): process.tkb's boot evidence
+// predicates, linked only by the test root (kernel/init/test_driver.tkb).
+//
+// GitHub issue #1638: these lived in process.tkb, so the production image
+// carried them unused. They read only process.tkb's public interface and
+// process_test_evidence.tkb's counters, so they moved without changing
+// any item's privacy.
+//
+// Current limitations:
+// - The predicates read counters process_test_evidence.tkb shares across
+//   every process since the last kernel_process_execution_reset(), so they
+//   rely on the test driver calling them at its own checkpoints, in order.
+// - kernel_process_schedulable_count walks the slots under the run lock but
+//   the count can be stale as soon as the lock is released.
+use "kernel/kernel/process.tkb";
+use "kernel/kernel/process_test_evidence.tkb";
+
+// GitHub issue #209: how many slots could the scheduler still choose
+// between. Exited slots are excluded: they are awaiting reap, never
+// selection.
+fn kernel_process_schedulable_count() -> usize !{unsafe} {
+    let guard = process_run_lock();
+    let mut live: usize = 0;
+    let mut cursor = scheduled_process_first_slot();
+    let mut walking: bool = true;
+    while (walking) {
+        match cursor {
+            ProcessSlotCursor::Done => { walking = false; }
+            ProcessSlotCursor::At(slot) => {
+                let state: ProcessSlotState =
+                    scheduled_process_record_state_locked(guard, slot);
+                if (state != ProcessSlotState::Free &&
+                    state != ProcessSlotState::Exited &&
+                    state != ProcessSlotState::Reaping) {
+                    live = live + 1;
+                }
+                cursor = scheduled_process_next_slot(slot);
+            }
+        }
+    }
+    process_run_unlock(guard);
+    return live;
+}
+
+// GitHub issue #245: the old execution_process == Parent conjunct asserted
+// "we ended up back in the one designated root role," which no longer has
+// a single fixed meaning once any slot can be a parent relative to its
+// own child. Dropped rather than mapped onto something new: the other
+// conditions already pin down this fixture's own completion precisely.
+//
+// GitHub issue #209: the fourth conjunct used to read the raw
+// execution_state[cpu].scheduler_enabled flag, back when a single child exit latched
+// that flag off for the rest of the boot. That flag now tracks the live
+// process population instead (see kernel_process_child_exit), so the
+// assertion is stated directly in terms of the property it always meant:
+// every process this fixture created is gone again.
+fn kernel_process_scheduler_acceptance_evidence() -> bool {
+    return process_test_evidence_timer_switches() >= 2 &&
+           process_test_evidence_deferred_requests() != 0 &&
+           process_test_evidence_exit_42_seen() &&
+           kernel_process_schedulable_count() <= 1;
+}
+
+fn kernel_process_uart_block_evidence() -> bool {
+    return process_test_evidence_uart_blocks() != 0 &&
+           process_test_evidence_uart_wakes() ==
+               process_test_evidence_uart_blocks() &&
+           process_test_evidence_uart_parent_progress() == 1;
+}
+
+// GitHub issue #245: process_test_evidence's clone_calls is a single
+// counter shared by every clone() since the last
+// kernel_process_execution_reset(), not just
+// the one this fixture cares about -- when this process itself was
+// reached via a fork+exec chain (ash forking an external command that
+// then execve()s), that outer fork already incremented it once, so
+// checking for exactly 1 undercounts. >= 1 keeps the real assertion
+// (a clone genuinely happened) without assuming how many preceded it.
+fn kernel_process_clone_evidence(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) -> bool {
+    let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => {
+            return false;
+        }
+    };
+    return process_test_evidence_clone_calls() >= 1 &&
+           process_test_evidence_exit_42_seen() &&
+           scheduled_process_record_current(current_authority)
+               .has_first_child ==
+               false &&
+           process_state_kind(
+               &scheduled_process_record_current(current_authority).state) ==
+               ProcessSlotState::Running &&
+           scheduled_process_record_current(current_authority)
+               .saved_sp !=
+               0;
+}

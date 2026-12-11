@@ -15,6 +15,7 @@ test	kernel/kernel/asid_contention_evidence.tkb	boot contention probe
 test	kernel/kernel/console_contention_evidence.tkb	boot contention probe
 test	kernel/kernel/fd_refcount_contention_evidence.tkb	boot contention probe: every core retaining and releasing one shared object; moved out of fd_table.tkb (#1627)
 test	kernel/kernel/fd_table_evidence.tkb	the fd table boot probes (object pool, reference ceiling, descriptor growth, absent publish); moved out of fd_table.tkb (#1638)
+test	kernel/kernel/process_evidence.tkb	process.tkb boot evidence predicates (scheduler acceptance, UART block, clone) and the schedulable-slot count they read; moved out of process.tkb (#1638)
 test	kernel/kernel/tcp_evidence.tkb	TCP boot probes (connection pool, legacy echo exchange, current-read cost line); moved out of tcp.tkb (#1638)
 test	kernel/kernel/syscall_subset_evidence.tkb	the syscall subset boot probe and its vectored-read probes; moved out of syscall.tkb (#1638)
 test	kernel/kernel/task_mutex_spin_evidence.tkb	the test root half of the task mutex no-task spin hook and its counter (#1586, #1638)

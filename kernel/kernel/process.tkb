@@ -7258,9 +7258,6 @@ fn kernel_process_ddb_reschedule_pending(
     return 0;
 }
 
-// GitHub issue #209: how many slots could the scheduler still choose
-// between. Exited slots are excluded: they are awaiting reap, never
-// selection.
 // GitHub issue #414: how many process records the pool is holding. The
 // boot suite compares it against a baseline at the end of the bounded
 // run, which is what says a refused allocation gave its record back --
@@ -7271,30 +7268,6 @@ fn scheduled_process_pool_live_count() -> usize !{unsafe} {
     let held: usize = region_pool_held_count(guard);
     process_pool_unlock(guard);
     return held;
-}
-
-fn kernel_process_schedulable_count() -> usize !{unsafe} {
-    let guard = process_run_lock();
-    let mut live: usize = 0;
-    let mut cursor = scheduled_process_first_slot();
-    let mut walking: bool = true;
-    while (walking) {
-        match cursor {
-            ProcessSlotCursor::Done => { walking = false; }
-            ProcessSlotCursor::At(slot) => {
-                let state: ProcessSlotState =
-                    scheduled_process_record_state_locked(guard, slot);
-                if (state != ProcessSlotState::Free &&
-                    state != ProcessSlotState::Exited &&
-                    state != ProcessSlotState::Reaping) {
-                    live = live + 1;
-                }
-                cursor = scheduled_process_next_slot(slot);
-            }
-        }
-    }
-    process_run_unlock(guard);
-    return live;
 }
 
 // Walking up parent links from anywhere reaches the root, which is what
@@ -12668,13 +12641,6 @@ fn kernel_process_uart_record_parent_progress(current_authority: borrow ProcessC
     return ProcessUartProgressResult::Recorded;
 }
 
-fn kernel_process_uart_block_evidence() -> bool {
-    return process_test_evidence_uart_blocks() != 0 &&
-           process_test_evidence_uart_wakes() ==
-               process_test_evidence_uart_blocks() &&
-           process_test_evidence_uart_parent_progress() == 1;
-}
-
 // #288's directed state-pair regression. It exercises the actual UART block
 // and IRQ wake transition, then checks the retained records rather than only
 // the final counters: child Blocked/UartRx while parent is runnable, followed
@@ -15550,25 +15516,6 @@ fn kernel_process_exec_clear_for_pid(pid: usize) !{unsafe} {
     process_run_unlock(guard);
 }
 
-// GitHub issue #245: the old execution_process == Parent conjunct asserted
-// "we ended up back in the one designated root role," which no longer has
-// a single fixed meaning once any slot can be a parent relative to its
-// own child. Dropped rather than mapped onto something new: the other
-// conditions already pin down this fixture's own completion precisely.
-//
-// GitHub issue #209: the fourth conjunct used to read the raw
-// execution_state[cpu].scheduler_enabled flag, back when a single child exit latched
-// that flag off for the rest of the boot. That flag now tracks the live
-// process population instead (see kernel_process_child_exit), so the
-// assertion is stated directly in terms of the property it always meant:
-// every process this fixture created is gone again.
-fn kernel_process_scheduler_acceptance_evidence() -> bool {
-    return process_test_evidence_timer_switches() >= 2 &&
-           process_test_evidence_deferred_requests() != 0 &&
-           process_test_evidence_exit_42_seen() &&
-           kernel_process_schedulable_count() <= 1;
-}
-
 // The pid this process most recently reaped. Only the reaper writes it.
 fn kernel_process_last_reaped_pid(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) -> usize {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
@@ -15585,33 +15532,6 @@ fn kernel_process_last_exited_child_pid() -> usize {
     preempt_off (cpu) {
         return execution_state[cpu].last_exited_child_pid;
     }
-}
-
-// GitHub issue #245: process_test_evidence's clone_calls is a single
-// counter shared by every clone() since the last
-// kernel_process_execution_reset(), not just
-// the one this fixture cares about -- when this process itself was
-// reached via a fork+exec chain (ash forking an external command that
-// then execve()s), that outer fork already incremented it once, so
-// checking for exactly 1 undercounts. >= 1 keeps the real assertion
-// (a clone genuinely happened) without assuming how many preceded it.
-fn kernel_process_clone_evidence(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) -> bool {
-    let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
-        ProcessCurrentRead::Idle => {
-            return false;
-        }
-    };
-    return process_test_evidence_clone_calls() >= 1 &&
-           process_test_evidence_exit_42_seen() &&
-           scheduled_process_record_current(current_authority)
-               .has_first_child ==
-               false &&
-           process_state_kind(
-               &scheduled_process_record_current(current_authority).state) ==
-               ProcessSlotState::Running &&
-           scheduled_process_record_current(current_authority)
-               .saved_sp !=
-               0;
 }
 
 // GitHub issues #453/#479, re-derived against the current access paths.

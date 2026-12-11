@@ -31,7 +31,7 @@ qemu	kernel/kernel/fd_table.tkb	22
 qemu	kernel/kernel/nic_irq_affinity.tkb	7
 qemu	kernel/kernel/pipe.tkb	1
 qemu	kernel/kernel/pool_lock_wait.tkb	4
-qemu	kernel/kernel/process.tkb	114
+qemu	kernel/kernel/process.tkb	110
 qemu	kernel/kernel/process_test_evidence.tkb	9
 qemu	kernel/kernel/process_wait.tkb	2
 qemu	kernel/kernel/profile_samples.tkb	5
@@ -87,7 +87,7 @@ rpi5	kernel/kernel/fd_table.tkb	22
 rpi5	kernel/kernel/nic_irq_affinity.tkb	7
 rpi5	kernel/kernel/pipe.tkb	1
 rpi5	kernel/kernel/pool_lock_wait.tkb	4
-rpi5	kernel/kernel/process.tkb	114
+rpi5	kernel/kernel/process.tkb	110
 rpi5	kernel/kernel/process_test_evidence.tkb	9
 rpi5	kernel/kernel/process_wait.tkb	2
 rpi5	kernel/kernel/profile_samples.tkb	5
