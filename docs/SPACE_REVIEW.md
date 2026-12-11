@@ -1763,3 +1763,10 @@ data, BSS, read-only symbols and `usable_ram_start` unchanged on QEMU
 (text 931756 B) and RPi5 (text 4327024 B). The AArch64 number map is an
 inline identity and the stack_t getters fold for the constant Lp64; the
 rv32 table is outside the kernel closure. Accepted.
+
+## #1563 AT_PHENT, execve argv words, register-pair lengths (measured)
+
+`scripts/space_delta.py origin/main` on a43f2eb86 against 5c852ceee: text
+931756 -> 931752 B (-4) on QEMU and 4327024 -> 4327028 B (+4) on RPi5
+(instruction selection around the folded constant-ABI branches); data,
+BSS, read-only symbols and `usable_ram_start` unchanged. Accepted.

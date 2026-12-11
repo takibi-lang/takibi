@@ -2,11 +2,11 @@
   "date": "2026-12-11",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "dbac5e3d6bfc7cf3c93dfc7b34c13b844cb1daaea25dd4427467b2faeef9286d",
-  "workload": "Issue #1563 slice 5: per-arch syscall number map (AArch64 identity), rv32 table outside the kernel, stack_t through the user ABI. QEMU and RPi5 production kernels against origin/main 8a13362ad with scripts/space_delta.py under LLVM 20.",
+  "source_sha256": "8c1c2e4088d7f50a60ef8e1c33bf4a519e7b0bcb086620a2e0634abba831a6ea",
+  "workload": "Issue #1563 slice 6: AT_PHENT, execve argv words and truncate/ftruncate register-pair lengths through the user ABI. QEMU and RPi5 production kernels against origin/main 5c852ceee with scripts/space_delta.py under LLVM 20.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text, data, BSS, read-only symbols and usable_ram_start unchanged on both kernels. Accepted; docs/SPACE_REVIEW.md '#1563 syscall number map and stack_t per user ABI (measured)' section.",
+  "assessment": "Text -4 B on QEMU and +4 B on RPi5; data, BSS, read-only symbols and usable_ram_start unchanged. Accepted; docs/SPACE_REVIEW.md '#1563 AT_PHENT, execve argv words, register-pair lengths (measured)' section.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
