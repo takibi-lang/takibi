@@ -271,6 +271,7 @@ let promote_be_field_type = function
 %token ASSIGN DOT
 %token IF ELSE WHILE FOR IN BREAK CONTINUE STATIC_ASSERT
 %token EOF
+%token HASH_LBRACKET HASH_BANG_LBRACKET
 %token AMP TILDE
 
 %token LT GT LE GE EQ NE
@@ -346,7 +347,20 @@ let promote_be_field_type = function
 %%
 
 program:
-  | items EOF { $1 }
+  | file_expects items EOF { Expect_lint.finish_file $2; $2 }
+
+(* GitHub issue #1669: `#![expect(lint, reason = "...")]` before the first
+   item covers the whole file. *)
+file_expects:
+  | /* empty */ { () }
+  | HASH_BANG_LBRACKET a = expect_body RBRACKET file_expects
+    { Expect_lint.record_file a $startpos }
+
+(* `expect(lint, reason = "text")`; the lint must be in Expect_lint's
+   closed registry and the reason must not be blank. *)
+expect_body:
+  | kw = IDENT LPAREN lint = IDENT COMMA key = IDENT ASSIGN reason = STRING RPAREN
+    { Expect_lint.attribute $symbolstartpos kw lint key reason }
 
 items:
   | entry { $1 }
@@ -355,6 +369,16 @@ items:
 (* GitHub issue #1008 (D49/D52): a module declaration or root is recorded
    in Module_scope and produces no item. *)
 entry:
+  | HASH_LBRACKET a = expect_body RBRACKET it = item
+    { (match it with
+       | Ast.FuncDef _ -> Expect_lint.record a $startpos(it) $endpos(it)
+       | _ -> raise (Types.TypeError ($startpos(it),
+           "#[expect(...)] attaches to a statement or a function; use #![...] before the first item for a whole file")));
+      (match it with Ast.UseDef _ -> () | _ -> Module_scope.note_item $startpos(it));
+      Module_scope.attach_grant (match it with
+        | Ast.FuncDef f -> Some f.Ast.name
+        | _ -> None);
+      [it] }
   | it = item
     { (match it with Ast.UseDef _ -> () | _ -> Module_scope.note_item $symbolstartpos);
       Module_scope.attach_grant (match it with
@@ -1027,7 +1051,14 @@ effect_name:
 
 stmts:
   | /* empty */ { [] }
-  | stmt stmts { $1 :: $2 }
+  | attr_stmt stmts { $1 :: $2 }
+
+(* GitHub issue #1669: `#[expect(...)]` before a statement in any statement
+   list (a block, a function body, a match arm) spans that statement. *)
+attr_stmt:
+  | stmt { $1 }
+  | HASH_LBRACKET a = expect_body RBRACKET s = attr_stmt
+    { Expect_lint.record a $startpos(s) $endpos(s); s }
 
 stmt:
   | RETURN e = expr SEMI { { desc = Return (Some e); loc = $symbolstartpos } }
@@ -1127,7 +1158,7 @@ stmt:
     { { desc = LetMatch (true, id, None, disc,
           let_else_arms $symbolstartpos variant case failures);
         loc = $symbolstartpos } }
-  | LBRACE first = stmt rest = stmts RBRACE
+  | LBRACE first = attr_stmt rest = stmts RBRACE
     (* GitHub issue #184: requires at least one statement (unlike every
        other `{ stmts }` position in this grammar, which stays 0-or-more)
        specifically to break a genuine reduce/reduce ambiguity an EMPTY
@@ -1325,7 +1356,7 @@ match_int_lit:
 arm_body:
   | /* empty */ { [] }
   | e = expr { [ { desc = Yield e; loc = $symbolstartpos } ] }
-  | s = stmt rest = arm_body { s :: rest }
+  | s = attr_stmt rest = arm_body { s :: rest }
 
 expr:
   | e1 = expr ASSIGN e2 = expr %prec ASSIGN

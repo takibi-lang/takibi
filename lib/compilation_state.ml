@@ -27,5 +27,6 @@ let reset () =
   Device_protocol_registry.reset ();
   Generic_scope.reset ();
   Ast.reset_precedence_errors ();
+  Expect_lint.reset ();
   Src_loc.reset ();
   Type_inf.reset_compilation_state ()

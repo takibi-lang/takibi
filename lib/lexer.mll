@@ -76,6 +76,10 @@ rule read = parse
   | "//" [^ '\n']* { read lexbuf }   (* Line comment: newline is processed in the next iteration *)
   | "/*"           { read_block_comment lexbuf }
 
+  (* GitHub issue #1669: `#[expect(...)]` and the file-level `#![...]`.
+     `#` appears nowhere else in Takibi, so each opener is one token. *)
+  | "#![" { HASH_BANG_LBRACKET }
+  | "#[" { HASH_LBRACKET }
   | '{' { LBRACE }
   | '}' { RBRACE }
   | '(' { LPAREN }

@@ -24805,6 +24805,103 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
             return unsafe { atomic_load_acquire(b) };
           }" ());
 
+  (* ---- GitHub issue #1669 (D57): #[expect(<lint>, reason = "...")]. ---- *)
+  Alcotest.test_case
+    "issue #1669: #[expect] parses at statement, fn and file positions"
+    `Quick
+    (fun () ->
+       expect_ok
+         "fn stmt_level(fd: u64) -> u64 {
+            #[expect(fd_number, reason = \"the test pins the lowest number\")]
+            if (fd == 0) { return 1; }
+            return 0;
+          }
+          #[expect(fd_number, reason = \"a whole function\")]
+          fn fn_level(out_fd: u64, fd: u64) -> bool {
+            if (out_fd != 1) { return false; }
+            return 2 == fd;
+          }
+          private fn after_attr() -> u64 { return 0; }
+          variant Got { Some(u64); None; }
+          fn in_arm(g: Got) -> u64 {
+            match g {
+              Got::Some(fd) => {
+                #[expect(fd_number, reason = \"inside a match arm\")]
+                if (fd != 0) { return 1; }
+              }
+              Got::None => {}
+            }
+            return 0;
+          }" ();
+       expect_ok
+         "#![expect(fd_number, reason = \"a whole file\")]
+          fn file_level(fd: u64) -> bool { return fd == 2; }" ();
+       (* Not a standard number, not a descriptor name, or not == / !=. *)
+       expect_ok
+         "fn others(fd: u64, fdx: u64, p_fd: u64) -> bool {
+            return fd == 3 || fdx == 0 || p_fd < 2 || fd != 0xFFFFFFFFFFFFFFFF;
+          }" ())
+  ;
+  Alcotest.test_case
+    "issue #1669: #[expect] rejects an unknown lint, key or attribute and a blank reason"
+    `Quick
+    (fun () ->
+       expect_type_error "unknown lint 'fd_numbr'"
+         "#![expect(fd_numbr, reason = \"x\")]
+          fn main() -> i32 { return 0; }" ();
+       expect_type_error "takes `reason"
+         "fn f(fd: u64) -> bool {
+            #[expect(fd_number, because = \"x\")]
+            return fd == 0;
+          }" ();
+       expect_type_error "unknown attribute 'allow'"
+         "fn f(fd: u64) -> bool {
+            #[allow(fd_number, reason = \"x\")]
+            return fd == 0;
+          }" ();
+       expect_type_error "needs a non-empty reason"
+         "fn f(fd: u64) -> bool {
+            #[expect(fd_number, reason = \"  \")]
+            return fd == 0;
+          }" ();
+       expect_type_error "attaches to a statement or a function"
+         "#[expect(fd_number, reason = \"x\")]
+          const K: u64 = 1;
+          fn main() -> i32 { return 0; }" ())
+  ;
+  Alcotest.test_case
+    "issue #1669: fd_number rejects an uncovered site and a stale expect"
+    `Quick
+    (fun () ->
+       expect_type_error_at 2 17 "compares a descriptor with a standard number"
+         "fn f(fd: u64) -> u64 {
+            if (fd == 0) { return 1; }
+            return 0;
+          }" ();
+       List.iter (fun cond ->
+         expect_type_error "compares a descriptor with a standard number"
+           (Printf.sprintf
+              "struct P { out_fd: u64; }
+               fn f(out_fd: u64, p: P) -> bool { return %s; }" cond) ())
+         ["out_fd != 1"; "2 == out_fd"; "p.out_fd == 0"];
+       (* The expect covers only the statement it precedes. *)
+       expect_type_error_at 4 17 "compares a descriptor"
+         "fn f(fd: u64) -> u64 {
+            #[expect(fd_number, reason = \"first only\")]
+            if (fd == 0) { return 1; }
+            if (fd == 1) { return 2; }
+            return 0;
+          }" ();
+       expect_type_error_at 2 15 "covers no site the lint would reject"
+         "fn f(fd: u64) -> u64 {
+            #[expect(fd_number, reason = \"stale\")]
+            if (fd == 3) { return 1; }
+            return 0;
+          }" ();
+       expect_type_error "covers no site"
+         "#![expect(fd_number, reason = \"stale file\")]
+          fn f(fd: u64) -> bool { return fd == 3; }" ())
+  ;
   Alcotest.test_case
     "issue #613: compare-swap lowers to one cmpxchg with acquire failure"
     `Quick

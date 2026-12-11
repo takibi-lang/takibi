@@ -6335,6 +6335,43 @@ mutable global, is an error; an existing file this compilation does not
 read is skipped. A duplicate or empty-reason entry is an error. The rule
 does not check that an assertion is correct.
 
+## Lints and `#[expect]` (GitHub issue #1669)
+
+A lint is a static rule the compiler applies to every program. A site the
+rule rejects compiles only inside the span of an `expect` attribute naming
+that lint, with a reason:
+
+```takibi
+#![expect(fd_number, reason = "applies to the whole file")]
+
+#[expect(fd_number, reason = "applies to this function's body")]
+fn f(fd: u64) -> bool { return fd == 0; }
+
+fn g(fd: u64) -> u64 {
+    #[expect(fd_number, reason = "applies to this statement")]
+    if (fd != 0) { return 1; }
+    return 0;
+}
+```
+
+- `#[expect(...)]` precedes a statement (its span is the whole statement,
+  nested blocks included) or a function definition (the whole definition).
+  Before any other top-level item it is an error.
+- `#![expect(...)]` stands before a file's first item and spans the file.
+- The attribute name is `expect`, the second argument is spelled
+  `reason = "..."`, and the reason must not be blank. The lint name must be
+  one of the closed registry below; any other name is an error.
+- An `expect` whose span contains no site its lint rejects is an error, so
+  a reason cannot outlive the code it explained.
+- The check runs on each file as parsed, before monomorphization; a
+  generic function's body is checked once, as written.
+
+Lint registry:
+
+| Lint | Rejects |
+| --- | --- |
+| `fd_number` | `==` or `!=` between a descriptor name -- `fd`, or a variable or field whose name ends in `_fd` -- and the literal 0, 1 or 2, in either order. The terminal is recognized by the object a descriptor names, so a dup of it behaves as it does (GitHub issues #902, #1222). |
+
 ## Source Locations: `src_loc()` and `SrcLoc` (GitHub issue #1024)
 
 `src_loc()` is a compiler builtin with no arguments. It evaluates to the
