@@ -8,7 +8,10 @@
 # three ways:
 #
 #   1. TLC over the whole state space: safety invariants and liveness.
-#   2. `apalache-mc typecheck`: the type annotations are consistent.
+#   2. Apalache's type checker (Snowcat): the type annotations are
+#      consistent. Every `apalache-mc check` below runs it as its first pass,
+#      so it is judged from those logs; a separate `apalache-mc typecheck`
+#      job per model repeated that pass in its own JVM (#1648).
 #   3. A shallow `apalache-mc check` of every variant: Apalache can really run
 #      the spec and agrees about the defect, which a typecheck alone does not
 #      show. Liveness is TLC's alone.
@@ -67,9 +70,6 @@ echo "$RING_TRACE_CONTROLS_LOG env MODELCHECK_JOBS=1 python3 $REPO_ROOT/scripts/
 queue_tlc() {  # model variant
     echo "$OUT/$1-$2.tlc.log bash $REPO_ROOT/scripts/run_tlc.sh -XX:+UseParallelGC -cp $TLA_JAR tlc2.TLC -workers 1 -coverage 1 -config $MDIR/$1_$2.cfg -metadir $OUT/$1-$2.states $MDIR/$1.tla" >>"$QUEUE"
 }
-queue_typecheck() {  # model
-    echo "$OUT/$1.typecheck.log $APALACHE typecheck --out-dir=$OUT/apalache/$1-typecheck $MDIR/$1.tla" >>"$QUEUE"
-}
 queue_apalache() {  # model variant cinit invariant length
     echo "$OUT/$1-$2.apalache.log $APALACHE check --out-dir=$OUT/apalache/$1-$2 --cinit=$3 --init=Init --next=Next --inv=$4 --length=$5 $MDIR/$1.tla" >>"$QUEUE"
 }
@@ -92,7 +92,6 @@ queue_apalache() {  # model variant cinit invariant length
 check_model() {
     local model="$1" invariant="$2" length="$3"
     shift 3
-    queue_typecheck "$model"
     local variant cfg cinit tlc_expect apa_expect bound
     for variant in "$@"; do
         IFS=: read -r cfg cinit tlc_expect apa_expect bound <<<"$variant"
@@ -112,9 +111,12 @@ check_model Wait4Block Safety 4 \
     pidunfixed:CInitPidUnfixed:WakeAnswersTarget:violated:8 \
     preemptible:CInitPreemptible:pass:ok
 
-check_model StackOwnership CoreInvariants 6 \
+# Apalache's "ok" runs only show that each variant runs; TLC judges them.
+# At 4 steps instead of 6 each costs about half (fixed 51 -> 28 CPU s,
+# #1648). leaveunchecked's violation is at 3 steps, wakestartunchecked's 8.
+check_model StackOwnership CoreInvariants 4 \
     fixed:CInitFixed:pass:ok \
-    other:CInitOther:pass:ok:4 \
+    other:CInitOther:pass:ok \
     exitwaits:CInitExitWaits:deadlock:ok \
     leaveunchecked:CInitLeaveUnchecked:RunningMatchesCores:violated \
     preemptreleases:CInitPreemptReleases:StackSafety:ok \
@@ -451,9 +453,14 @@ for log in "$TRACE_CONTROLS_LOG" "$RING_TRACE_CONTROLS_LOG"; do
     fi
 done
 
+# Types: every Apalache check of a model must have passed Snowcat ("Your
+# types are purrfect!") and gone on to its next pass.
 for model in $(cut -d' ' -f1 "$EXPECT" | uniq); do
-    grep -q "Type checker \[OK\]" "$OUT/$model.typecheck.log" ||
-        fail "$model: Apalache typecheck failed (see $OUT/$model.typecheck.log)"
+    for cfg in $(awk -v m="$model" '$1 == m { print $2 }' "$EXPECT"); do
+        log="$OUT/$model-$cfg.apalache.log"
+        grep -q "Your types are purrfect!" "$log" && grep -q "^PASS #2: " "$log" ||
+            fail "$model $cfg: Apalache's type checker did not pass (see $log)"
+    done
 done
 
 declare -A variants shortest longest
