@@ -1643,3 +1643,13 @@ data, BSS, read-only symbols and usable_ram_start are unchanged. The fd table
 and TCP boot probes moved to kernel-test files, so the production images no
 longer carry them. A measure-only production QEMU boot reached ash readiness
 at 947.3 ms.
+
+## #1638 third slice and rebase onto 216d6065 review
+
+Against origin/main 216d6065c, `scripts/space_delta.py` shows text +480 B on
+QEMU (930148 -> 930628) and +464 B on RPi5 (4325424 -> 4325888) test kernels
+for the whole branch (#1639, #1627 and three #1638 slices); data, BSS,
+read-only symbols and usable_ram_start are unchanged. The third slice moved
+the syscall subset probe and the no-task TaskMutex spin count out of
+production files.
+A measure-only production QEMU boot reached ash readiness at 981.9 ms.
