@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2156 | 2026-10-12 .. 2026-12-11 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2157 | 2026-10-12 .. 2026-12-11 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -71,7 +71,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | kernel | 501 | 276 |
 | linux_user | 32 | 20 |
 | model | 104 | 34 |
-| test | 471 | 239 |
+| test | 472 | 240 |
 | tooling | 435 | 308 |
 | docs | 123 | 47 |
 | hardware | 46 | 3 |
@@ -84,7 +84,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | type-error | 49 | 46 |
 | compiler-lint | 19 | 8 |
 | runtime-check | 12 | 4 |
-| test | 736 | 387 |
+| test | 737 | 388 |
 | qemu | 29 | 5 |
 | hardware | 37 | 9 |
 | review | 1737 | 751 |
@@ -98,7 +98,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | compiler lint | 61 | 5 |
 | model check | 78 | 26 |
 | build check | 795 | 393 |
-| test | 292 | 146 |
+| test | 293 | 147 |
 | none | 1144 | 497 |
 
 ## Trends by month (all rows, indicative only)
@@ -112,7 +112,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 3 | 29 | 1 | 0 | 12 | 10 | 0 | 3 | 50 | 108 |
 | 2026-10 | 111 | 209 | 12 | 71 | 227 | 128 | 75 | 40 | 458 | 1331 |
 | 2026-11 | 97 | 187 | 13 | 22 | 140 | 164 | 27 | 0 | 114 | 764 |
-| 2026-12 | 58 | 72 | 6 | 11 | 90 | 132 | 20 | 2 | 12 | 403 |
+| 2026-12 | 58 | 72 | 6 | 11 | 91 | 132 | 20 | 2 | 12 | 404 |
 
 ### Found by
 
@@ -123,7 +123,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 0 | 2 | 0 | 21 | 11 | 9 | 64 | 1 | 108 |
 | 2026-10 | 2 | 10 | 8 | 347 | 11 | 20 | 928 | 5 | 1331 |
 | 2026-11 | 40 | 3 | 4 | 269 | 2 | 0 | 446 | 0 | 764 |
-| 2026-12 | 6 | 4 | 0 | 99 | 3 | 7 | 283 | 1 | 403 |
+| 2026-12 | 6 | 4 | 0 | 100 | 3 | 7 | 283 | 1 | 404 |
 
 ### Prevention rung
 
@@ -134,7 +134,7 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
 | 2026-10 | 113 | 56 | 46 | 386 | 128 | 602 | 1331 |
 | 2026-11 | 105 | 2 | 19 | 207 | 88 | 343 | 764 |
-| 2026-12 | 36 | 3 | 6 | 169 | 53 | 136 | 403 |
+| 2026-12 | 36 | 3 | 6 | 169 | 54 | 136 | 404 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -160,3 +160,4 @@ column of each total counts just the rows checked by hand (`sample` and
 | D2628 | 2026-12-11 | compiler | a constant expression folding outside its u8..u32/i8..i32 type (200 + 100 typed u8) wrapped silently; #1565 checked only literal leaves and #1558 folds only pointer-sized types | compiler lint | #1652 |
 | D2629 | 2026-12-11 | compiler | as binds looser than + - * / % << >>, so a + b as T computed the operator in the operand type (128 + signal as usize in u8) while reading as Rust a + (b as T) | compiler lint | #1653 |
 | D2630 | 2026-12-11 | kernel | the virtio-blk request deadline was 1 s of counter time, a wall-clock assertion about the host scheduler; QEMU completes requests on a host thread that load can starve past 1 s, so a healthy boot request timed out and the ext2 fixture failed | none | #1642 |
+| D2631 | 2026-12-11 | test | the virtio-net TX deadline moved from 1 s to 20 s, but the linux_user virtio_net_tx fixture pins the boundary in fake counter ticks at a 1 MHz fake frequency, so linuxcheck failed (absent completion expires at 1 second) | test | #1642 |

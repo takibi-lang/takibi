@@ -41,7 +41,10 @@ fn workload_profile_note_network_tx(len: usize) {}
 fn kernel_boot_log(message: *u8) { timeout_logs = timeout_logs + 1; }
 fn kernel_invariant_stop() { check(false, "driver stopped on an invariant"); }
 fn counter_read() -> u64 { fake_now = fake_now + 1; return fake_now as u64; }
-fn counter_frequency() -> u64 { return 1000000; }
+// GitHub issue #1642: the TX deadline is VIRTIO_NET_TX_SECONDS (20 s). A
+// 50 kHz fake counter keeps that deadline at 1000000 fake ticks, the figure
+// the boundary cases below are written against.
+fn counter_frequency() -> u64 { return 50000; }
 
 fn check(ok: bool, label: *u8) {
     if (ok == false) {
@@ -406,7 +409,7 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
     check(waits > 1000 && fake_now < 1000001, "frequent wakes cannot exhaust the time budget");
     reset_clock(-1, 100000, seen0);
     expect_unconfirmed(seen0);
-    check(waits == 10 && fake_now >= 1000001 && fake_now < 1100000, "absent completion expires at 1 second");
+    check(waits == 10 && fake_now >= 1000001 && fake_now < 1100000, "absent completion expires at the deadline");
     reset_clock(1000001, 1000000, seen0);
     expect_completed(seen0);
     check(waits == 1, "completion at the boundary wins");
