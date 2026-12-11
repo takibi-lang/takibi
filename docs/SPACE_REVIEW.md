@@ -1796,3 +1796,15 @@ BSS, read-only symbols and `usable_ram_start` unchanged. The rule only adds
 a type error; of the five kernel sites it rejected, wait_status and icmp now
 cast the operand before adding (computing in the wider type), which drops
 narrow-width masking on QEMU. The others only gained parentheses. Accepted.
+
+## #1638 process.tkb boot evidence predicates leave production files (measured)
+
+`scripts/space_delta.py origin/main` on 65abc9704 against a8dd553c4: text
+931788 B unchanged on QEMU, 4327056 -> 4327024 B (-32) on RPi5; data, BSS,
+read-only symbols and `usable_ram_start` unchanged. Four functions
+(scheduler acceptance, UART block and clone evidence, schedulable count)
+moved to the kernel-test file kernel/kernel/process_evidence.tkb; the code
+is the same, only its file and link order changed. The production images
+(kernel-production.elf: QEMU text 698200 B, RPi5 4092664 B) already dropped
+these unused functions at link time, so the move removes them from the
+production compile closure, not from the linked bytes. Accepted.

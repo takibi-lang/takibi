@@ -2,11 +2,11 @@
   "date": "2026-12-11",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "ae33af39bb1a9fdb77bf6d51554690e052c8f0a682e8de03d2946569dc36e68e",
-  "workload": "Issue #1653: type error for `a op b as T` that changes the operand type, and the five kernel sites it rejected. QEMU and RPi5 production kernels against origin/main 34540b17c with scripts/space_delta.py under LLVM 20.",
+  "source_sha256": "88180457427fe900b601ec6ffc186d6983b3571900d237894bed624a9996445b",
+  "workload": "Issue #1638 slice: four process.tkb boot evidence functions move to the kernel-test file process_evidence.tkb. QEMU and RPi5 kernels against origin/main a8dd553c4 with scripts/space_delta.py under LLVM 20, plus llvm-size of both kernel-production.elf images.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "QEMU text -16 B, RPi5 text unchanged; data, BSS, read-only symbols and usable_ram_start unchanged on both. Accepted; docs/SPACE_REVIEW.md '#1653 parenthesized `a op b as T` sites (measured)' section.",
+  "assessment": "QEMU text unchanged, RPi5 text -32 B; data, BSS, read-only symbols and usable_ram_start unchanged. Production images already dropped the moved unused functions at link time. Accepted; docs/SPACE_REVIEW.md '#1638 process.tkb boot evidence predicates leave production files (measured)' section.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
