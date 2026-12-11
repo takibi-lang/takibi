@@ -1697,3 +1697,13 @@ store/load and the six iovec reads now go through the user ABI descriptor
 (`user_abi_current()` is Lp64 on AArch64); the cost is the ABI dispatch the
 compiler keeps. Accepted: it is what lets the same code build the ilp32
 stack and iovec layout for RV32.
+
+## #1563 user ABI descriptor, layouts split out (measured)
+
+`scripts/space_delta.py origin/main` on 86d903c10 against fbed058fb: text
+931232 -> 931356 B (+124) on QEMU and 4326492 -> 4326608 B (+116) on RPi5;
+data unchanged; BSS unchanged on QEMU and 4096 B lower on RPi5 with no
+data/BSS symbol changing size (section alignment padding); read-only
+symbols and `usable_ram_start` unchanged on both. Moving the unused layout
+functions to kernel/lib/user_abi_layout.tkb removes no linked byte (they
+were never reached). Accepted, as in the section above.
