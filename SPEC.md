@@ -3215,8 +3215,9 @@ private(net) fn shared_helper() -> u64 { ... }
 Without a module, the file is takibi's privacy and trust boundary (GitHub issue #108,
 OWNERSHIP_KERNEL.md Stage 2): a narrow, human-reviewed file can force
 everything outside it to go through its functions. `private` appears in
-five places, all checked at compile time against the referencing
-expression's own source file, with zero runtime/layout footprint:
+six places, all checked at compile time against the referencing
+expression's own source file (or module, above), with zero runtime/layout
+footprint:
 
 ```
 private let mut conn_state: ConnState = ConnState::Listen;   // global
@@ -3224,7 +3225,12 @@ private linear opaque struct PendingTcpEvent;                // opaque type
 private linear view EventPending;                            // erased view
 struct Chan { private mutex: i32; ... }                      // struct field
 private fn address_space_root_slot(root: AddressSpaceRoot) -> usize { ... } // function
+private const USER_COW_BIT: usize = 0x0080000000000000;      // constant (#1649)
 ```
+
+- **Constant** (GitHub issue #1649): every use of a `private const` --
+  expressions, array sizes, refined bounds, alignments -- must come from
+  its declaring file or module.
 
 - **Global**: every reference (read, write, index, slice, address-of) to
   a `private let` global must come from its declaring file.
