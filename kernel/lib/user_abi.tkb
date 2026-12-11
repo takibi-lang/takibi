@@ -16,19 +16,22 @@
 //   sa_restorer on RISC-V): handler, flags (unsigned long), then the
 //   8-byte sigset at 2 words; AArch64 has sa_restorer between flags and mask,
 //   so the mask is at 3 words.
-// The struct layouts and the word encoder are in
-// kernel/lib/user_abi_layout.tkb, outside the kernel closure until a
-// syscall uses them (#1638 keeps test-only functions out of production
-// files). Arch-neutral and standalone: compiles for riscv32 in
+// The timespec and sigaction layouts are in kernel/lib/user_abi_layout.tkb
+// (read by kernel/kernel/syscall.tkb); the word encoder and the iovec layout
+// are in kernel/lib/user_abi_words.tkb, outside the kernel closure (#1638
+// keeps test-only functions out of production files). Arch-neutral and
+// standalone: compiles for riscv32 in
 // scripts/buildcheck_riscv32_compile.py, tested in linux_user/user_abi.
 //
 // Current limitations (2026-12-11):
-// - The kernel consults only the word size so far: the process stack words
-//   (kernel/mm/process_image.tkb) and the iovec reads through
-//   user_read_word (kernel/mm/user_memory.tkb). rt_sigaction, the timespec
-//   readers and the other user structs in kernel/kernel/syscall.tkb still
-//   spell lp64 offsets; they are correct only while user_abi_current() is
-//   Lp64, which every built kernel is today (#1563 lists them).
+// - The kernel follows the ABI in the process stack words
+//   (kernel/mm/process_image.tkb), the iovec reads (user_read_word), the
+//   timespec reads and rt_sigaction (kernel/kernel/syscall.tkb). The other
+//   user structs there still spell lp64 offsets; they are correct only
+//   while user_abi_current() is Lp64, which every built kernel is today
+//   (#1563 lists them).
+// - Under Ilp32 rt_sigaction refuses a handler (EINVAL): there is no
+//   sa_restorer and no vDSO sigreturn trampoline yet (#1563).
 // - Nothing ties user_abi_current() to the compile target: the arch tree's
 //   choice is trusted. A RISC-V tree returning Lp64 would build.
 // - Purely arithmetic; no shared state.

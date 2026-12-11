@@ -3,6 +3,7 @@ use "kernel/lib/checked_u64.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/mm/address_space.tkb";
 use "kernel/mm/user_memory.tkb";
+use "kernel/lib/user_abi_layout.tkb";
 use "kernel/arch/@/kernel/user_entry_extern.tkb";
 use "kernel/arch/@/kernel/arch_frame.tkb";
 use "kernel/arch/@/kernel/frame_ref.tkb";
@@ -4624,6 +4625,74 @@ must_use variant SyscallDeadlineResult {
 // waiter under the run lock. Core 0 used to retry through WaitInterrupt
 // while it was alone (#840 covered peers only); #852 made it equal.
 
+// GitHub issue #1563: a time64 struct timespec as the user ABI lays it
+// out (kernel/lib/user_abi_layout.tkb). tv_nsec is a long long on lp64; on
+// ilp32 only its low word is read, the rest being libc padding.
+private fn syscall_timespec_read(range: borrow UserReadRange[process])
+        -> (bool, u64, u64) !{unsafe} {
+    let abi: UserAbi = user_abi_current();
+    let (seconds_ok, seconds) =
+        user_read_u64(range, user_abi_timespec_seconds_offset(abi));
+    let offset: usize = user_abi_timespec_nanoseconds_offset(abi);
+    if (user_abi_timespec_nanoseconds_bytes(abi) == 8) {
+        let (wide_ok, wide) = user_read_u64(range, offset);
+        return (seconds_ok && wide_ok, seconds, wide);
+    }
+    let (narrow_ok, narrow) = user_read_u32(range, offset);
+    return (seconds_ok && narrow_ok, seconds, narrow as u64);
+}
+
+// GitHub issue #1563: rt_sigaction's struct sigaction as the user ABI lays
+// it out. Without sa_restorer in the ABI (RISC-V), the restorer reads as 0.
+must_use variant SyscallSigactionRead { Fault; Read(SignalAction); }
+
+private fn syscall_sigaction_read(range: borrow UserReadRange[process])
+        -> SyscallSigactionRead !{unsafe} {
+    let abi: UserAbi = user_abi_current();
+    let (handler_ok, handler) = user_read_word(range, 0);
+    let (flags_ok, flags) =
+        user_read_word(range, user_abi_sigaction_flags_offset(abi));
+    let mut restorer_ok: bool = true;
+    let mut restorer: usize = 0;
+    if (user_abi_sigaction_has_restorer(abi)) {
+        let (read_ok, value) =
+            user_read_word(range, user_abi_sigaction_restorer_offset(abi));
+        restorer_ok = read_ok;
+        restorer = value;
+    }
+    let (mask_ok, mask) =
+        user_read_u64(range, user_abi_sigaction_mask_offset(abi));
+    let mut action: SignalAction = { handler, flags, restorer, mask as usize };
+    if (handler_ok == false || flags_ok == false || restorer_ok == false ||
+        mask_ok == false) {
+        return SyscallSigactionRead::Fault;
+    }
+    return SyscallSigactionRead::Read(action);
+}
+
+private fn syscall_sigaction_write(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        range: borrow UserWriteRange[process], action: SignalAction)
+        -> UserWriteResult !{unsafe} {
+    let abi: UserAbi = user_abi_current();
+    let mut written = user_zero_fill(current_authority, range);
+    written = user_write_join(written,
+        user_write_word(current_authority, range, 0, action.handler));
+    written = user_write_join(written,
+        user_write_word(current_authority, range,
+                        user_abi_sigaction_flags_offset(abi), action.flags));
+    if (user_abi_sigaction_has_restorer(abi)) {
+        written = user_write_join(written,
+            user_write_word(current_authority, range,
+                            user_abi_sigaction_restorer_offset(abi),
+                            action.restorer));
+    }
+    written = user_write_join(written,
+        user_write_u64(current_authority, range,
+                       user_abi_sigaction_mask_offset(abi), action.mask as u64));
+    return written;
+}
+
 // Parse one Linux arm64 timespec and either finish a zero/already-expired
 // wait or arm the current process against the architectural generic counter.
 fn syscall_deadline_wait(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], timespec_address: usize, absolute: bool)
@@ -4631,14 +4700,15 @@ fn syscall_deadline_wait(current_authority: borrow ProcessCurrent[current_proces
     if (timespec_address == 0) { return SyscallDeadlineResult::Invalid; }
     let mut seconds: u64 = 0;
     let mut nanoseconds: u64 = 0;
-    match user_range_check_read(current_authority, timespec_address, 16) {
+    match user_range_check_read(current_authority, timespec_address,
+                                user_abi_timespec_bytes(user_abi_current())) {
         UserReadRangeResult::Fault => {
             return SyscallDeadlineResult::Fault;
         }
         UserReadRangeResult::Ok(range) => {
-            let (seconds_ok, seconds_raw) = user_read_u64(range, 0);
-            let (nanoseconds_ok, nanoseconds_raw) = user_read_u64(range, 8);
-            if (seconds_ok == false || nanoseconds_ok == false) {
+            let (read_ok, seconds_raw, nanoseconds_raw) =
+                syscall_timespec_read(range);
+            if (read_ok == false) {
                 return SyscallDeadlineResult::Invalid;
             }
             seconds = seconds_raw;
@@ -4709,15 +4779,15 @@ fn syscall_signal_wait(current_authority: borrow ProcessCurrent[current_process,
     if (timeout_address != 0) {
         let mut seconds: u64 = 0;
         let mut nanoseconds: u64 = 0;
-        match user_range_check_read(current_authority, timeout_address, 16) {
+        match user_range_check_read(current_authority, timeout_address,
+                                    user_abi_timespec_bytes(user_abi_current())) {
             UserReadRangeResult::Fault => {
                 return SyscallAction::Resume(LINUX_EFAULT);
             }
             UserReadRangeResult::Ok(range) => {
-                let (seconds_ok, seconds_raw) = user_read_u64(range, 0);
-                let (nanoseconds_ok, nanoseconds_raw) =
-                    user_read_u64(range, 8);
-                if (seconds_ok == false || nanoseconds_ok == false) {
+                let (read_ok, seconds_raw, nanoseconds_raw) =
+                    syscall_timespec_read(range);
+                if (read_ok == false) {
                     return SyscallAction::Resume(LINUX_EINVAL);
                 }
                 seconds = seconds_raw;
@@ -11286,7 +11356,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
         if (oldact != 0) {
-            match user_range_check_write(current_authority, oldact, 32) {
+            match user_range_check_write(current_authority, oldact,
+                                         user_abi_sigaction_bytes(user_abi_current())) {
                 UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
                 UserWriteRangeResult::Ok(range) => {
                     let mut old: SignalAction =
@@ -11295,15 +11366,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                         kernel_process_current_sigchld_ignored(current_authority)) {
                         old.handler = 1;
                     }
-                    let mut written = user_zero_fill(current_authority, range);
-                    written = user_write_join(written,
-                        user_write_u64(current_authority, range, 0, old.handler as u64));
-                    written = user_write_join(written,
-                        user_write_u64(current_authority, range, 8, old.flags as u64));
-                    written = user_write_join(written,
-                        user_write_u64(current_authority, range, 16, old.restorer as u64));
-                    written = user_write_join(written,
-                        user_write_u64(current_authority, range, 24, old.mask as u64));
+                    let written =
+                        syscall_sigaction_write(current_authority, range, old);
                     match written {
                         UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
                         UserWriteResult::Written => {}
@@ -11312,17 +11376,28 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
         }
         if (act != 0) {
-            match user_range_check_read(current_authority, act, 32) {
+            match user_range_check_read(current_authority, act,
+                                        user_abi_sigaction_bytes(user_abi_current())) {
                 UserReadRangeResult::Fault => {
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
                 }
                 UserReadRangeResult::Ok(range) => {
-                    let (read_ok, handler) = user_read_u64(range, 0);
-                    let (flags_ok, flags) = user_read_u64(range, 8);
-                    let (restorer_ok, restorer) = user_read_u64(range, 16);
-                    let (mask_ok, mask) = user_read_u64(range, 24);
-                    if (read_ok == false || flags_ok == false ||
-                        restorer_ok == false || mask_ok == false) {
+                    let mut handler: usize = 0;
+                    let mut flags: usize = 0;
+                    let mut restorer: usize = 0;
+                    let mut mask: usize = 0;
+                    let mut read_ok: bool = false;
+                    match syscall_sigaction_read(range) {
+                        SyscallSigactionRead::Fault => {}
+                        SyscallSigactionRead::Read(requested) => {
+                            handler = requested.handler;
+                            flags = requested.flags;
+                            restorer = requested.restorer;
+                            mask = requested.mask;
+                            read_ok = true;
+                        }
+                    }
+                    if (read_ok == false) {
                         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
                     }
                     // GitHub issue #627: a handler returns through the

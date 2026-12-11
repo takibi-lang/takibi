@@ -2,6 +2,7 @@
 // the Linux uapi ones (lp64: AArch64; ilp32: rv32, time64 only).
 
 use "kernel/lib/user_abi_layout.tkb";
+use "kernel/lib/user_abi_words.tkb";
 
 private let mut buffer: [u8; 32] align(8);
 
@@ -60,7 +61,10 @@ fn app_main() {
            user_abi_sigaction_mask_offset(lp) == 24 &&
            user_abi_sigaction_mask_offset(ilp) == 8 &&
            user_abi_sigaction_bytes(lp) == 32 &&
-           user_abi_sigaction_bytes(ilp) == 16);
+           user_abi_sigaction_bytes(ilp) == 16 &&
+           user_abi_sigaction_has_restorer(lp) &&
+           user_abi_sigaction_has_restorer(ilp) == false &&
+           user_abi_sigaction_restorer_offset(lp) == 16);
 
     // An ilp32 word is 4 little-endian bytes and touches nothing else.
     clear();

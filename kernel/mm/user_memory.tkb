@@ -558,6 +558,22 @@ fn user_read_word(range: borrow UserReadRange[process], offset: usize) -> (bool,
     }
 }
 
+// GitHub issue #1563: the write counterpart of user_read_word. A value
+// wider than an ilp32 word is refused as a fault rather than truncated.
+fn user_write_word(current: borrow ProcessCurrent[process, ProcessState::Running],
+        range: borrow UserWriteRange[process], offset: usize, value: usize)
+        -> UserWriteResult !{unsafe} {
+    match user_abi_current() {
+        UserAbi::Lp64 => {
+            return user_write_u64(current, range, offset, value as u64);
+        }
+        UserAbi::Ilp32 => {
+            if ((value as u64) > 0xFFFFFFFF) { return UserWriteResult::Fault; }
+            return user_write_u32(current, range, offset, value as u32);
+        }
+    }
+}
+
 // A 2-byte write, little-endian, via two already-proven-safe byte writes
 // rather than a new *u16 helper -- ppoll's pollfd.revents field is the
 // only current caller and only ever needs small (<256) bit-flag values,

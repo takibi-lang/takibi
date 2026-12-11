@@ -1,0 +1,72 @@
+// GitHub issue #1563: user-word encoding and the iovec layout per user
+// ABI (kernel/lib/user_abi.tkb). The kernel writes the process stack with
+// process_stack_store_word and reads iovecs through user_read_word, so this
+// file is outside the kernel closure (#1638); linux_user/user_abi and the
+// riscv32 standalone compile use it.
+//
+// Current limitations (2026-12-11):
+// - No kernel caller; it states the encoding the kernel's own word
+//   accessors must agree with, checked only by linux_user/user_abi.
+// - Purely arithmetic; no shared state.
+use "kernel/lib/user_abi.tkb";
+
+// The largest value a user word holds.
+fn user_abi_word_max(abi: UserAbi) -> u64 {
+    match abi {
+        UserAbi::Lp64 => { return 0xFFFFFFFFFFFFFFFF; }
+        UserAbi::Ilp32 => { return 0xFFFFFFFF; }
+    }
+}
+
+fn user_abi_iovec_bytes(abi: UserAbi) -> usize {
+    return 2 * user_abi_word_bytes(abi);
+}
+
+fn user_abi_iovec_base_offset(abi: UserAbi) -> usize { return 0; }
+
+fn user_abi_iovec_length_offset(abi: UserAbi) -> usize {
+    return user_abi_word_bytes(abi);
+}
+
+must_use variant UserAbiStore { Stored; Refused; }
+
+// Store `value` as one little-endian user word at word `index` of `bytes`.
+// Refused when the word does not fit in `bytes` or the value does not fit
+// in a word of this ABI (an ilp32 stack never truncates an address).
+fn user_abi_store_word(abi: UserAbi, bytes: borrow []u8, index: usize,
+                       value: u64) -> UserAbiStore {
+    let width: usize = user_abi_word_bytes(abi);
+    if (value > user_abi_word_max(abi)) { return UserAbiStore::Refused; }
+    if (index > bytes.len / width) { return UserAbiStore::Refused; }
+    let offset: usize = index * width;
+    if (width > bytes.len - offset) { return UserAbiStore::Refused; }
+    for i: usize in 0..<8 {
+        if (i < width) {
+            let at: usize = offset + i;
+            if (at < bytes.len) {
+                bytes[at] = (value >> ((i * 8) as u64)) as u8;
+            }
+        }
+    }
+    return UserAbiStore::Stored;
+}
+
+must_use variant UserAbiLoad { Missing; Word(u64); }
+
+fn user_abi_load_word(abi: UserAbi, bytes: borrow []u8,
+                      index: usize) -> UserAbiLoad {
+    let width: usize = user_abi_word_bytes(abi);
+    if (index > bytes.len / width) { return UserAbiLoad::Missing; }
+    let offset: usize = index * width;
+    if (width > bytes.len - offset) { return UserAbiLoad::Missing; }
+    let mut value: u64 = 0;
+    for i: usize in 0..<8 {
+        if (i < width) {
+            let at: usize = offset + i;
+            if (at < bytes.len) {
+                value = value | ((bytes[at] as u64) << ((i * 8) as u64));
+            }
+        }
+    }
+    return UserAbiLoad::Word(value);
+}

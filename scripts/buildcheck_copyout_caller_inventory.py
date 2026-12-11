@@ -236,7 +236,11 @@ def main(argv):
         "edge on one target only":
             (text, dict(tables, rpi5=scalar_edge(tables["rpi5"]))),
         "changed scalar edge count":
-            (text.replace("agree on 39 direct", "agree on 38 direct"), tables),
+            # Derived from the stated count, so the control survives a
+            # change to it (#1563 moved it from 39).
+            (re.sub(r"agree on (\d+) direct",
+                    lambda m: "agree on %d direct" % (int(m.group(1)) - 1),
+                    text, count=1), tables),
         "new window caller":
             (text, {k: window_edge(v) for k, v in tables.items()}),
         "window caller on one entry only":

@@ -83,6 +83,7 @@ SOURCES = [
     "kernel/fs/elf32.tkb",
     "kernel/lib/user_abi.tkb",
     "kernel/lib/user_abi_layout.tkb",
+    "kernel/lib/user_abi_words.tkb",
 ]
 
 # GitHub issue #1563: a library source whose callers are not yet in any
@@ -92,12 +93,15 @@ ENTRIES = {
     "kernel/fs/elf32.tkb": ["elf32_validate_with_length"],
     "kernel/lib/user_abi.tkb": ["user_abi_word_bytes"],
     "kernel/lib/user_abi_layout.tkb": [
-        "user_abi_store_word", "user_abi_load_word", "user_abi_iovec_bytes",
-        "user_abi_iovec_base_offset", "user_abi_iovec_length_offset",
         "user_abi_timespec_bytes", "user_abi_timespec_seconds_offset",
         "user_abi_timespec_nanoseconds_offset",
         "user_abi_timespec_nanoseconds_bytes",
         "user_abi_sigaction_flags_offset", "user_abi_sigaction_bytes",
+        "user_abi_sigaction_has_restorer", "user_abi_sigaction_restorer_offset",
+    ],
+    "kernel/lib/user_abi_words.tkb": [
+        "user_abi_store_word", "user_abi_load_word", "user_abi_iovec_bytes",
+        "user_abi_iovec_base_offset", "user_abi_iovec_length_offset",
     ],
 }
 
