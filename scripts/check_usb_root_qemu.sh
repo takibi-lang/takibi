@@ -165,4 +165,10 @@ final=$(head -c 6291456 "$disk" | sha256sum | cut -d ' ' -f 1)
 [ "$final" = "$pristine" ] || fail "disk prefix after run is $final, not pristine $pristine"
 [ "$(tail -c +6291457 "$disk" | sha256sum | cut -d ' ' -f 1)" = "$tail_digest" ] ||
     fail "usb-root wrote beyond the 6 MiB prefix"
+# The restored prefix is byte-equal to the fixture; judge it anyway, as every
+# lane with a writable disk does (#1033).
+head -c 6291456 "$disk" >"$work/prefix.img"
+python3 "$script_dir/ext2_postcheck.py" --label usb-root-qemu \
+    --image "$work/prefix.img" --out "$work/postcheck" --uart-log "$log.txt" ||
+    fail "ext2 postcheck of the restored prefix"
 echo "PASS usb-root-qemu: corrupted prefix $corrupt restored to pristine $pristine; tail beyond 6 MiB unchanged"
