@@ -1,8 +1,11 @@
+use "kernel/arch/@/arch.tkb";
+module arch;  // #1008: the arch privacy module, listed by kernel/arch/arm64/arch.tkb
+
 // The architecture layer operates only on resolved physical addresses and
 // hardware ASIDs. Address-space lifetime, including the temporary slot-keyed
 // backing table, belongs to kernel/mm/address_space.tkb above this layer.
 
-const MMU_TABLE_ENTRY_COUNT: usize = 512;
+private const MMU_TABLE_ENTRY_COUNT: usize = 512;
 
 // GitHub issue #1590: the user window's walk, as arch-neutral kernel/mm sees
 // it. USER_TEXT_VA occupies one L1 slot; its fixed per-root L2 page (the
@@ -20,8 +23,8 @@ const USER_PAGE_PHYS_MASK: usize = 0x0000FFFFFFFFF000;
 // GitHub issue #231: AP[2:1]=00 on a block/page descriptor denies EL0 data
 // access but says nothing about EL0 instruction fetch. UXN/PXN remain
 // independent permission bits for the kernel identity and device mappings.
-const UXN_BIT: usize = 0x40000000000000;
-const PXN_BIT: usize = 0x20000000000000;
+private const UXN_BIT: usize = 0x40000000000000;
+private const PXN_BIT: usize = 0x20000000000000;
 
 private fn mmu_table_entry_write(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, value: usize) !{unsafe} {
     // `base` is a resolved physical page-table address.  The architecture
@@ -249,9 +252,9 @@ extern symbol kernel_identity_l3_table;
 // kernel_text_start and kernel_text_end are declared in
 // kernel/arch/arm64/kernel/exception_evidence.tkb.
 
-const KERNEL_BLOCK_RW_XN: usize = 0x0060000000000705;
-const KERNEL_PAGE_RW_XN: usize = 0x0060000000000707;
-const KERNEL_PAGE_TEXT_RX: usize = 0x0040000000000787;
+private const KERNEL_BLOCK_RW_XN: usize = 0x0060000000000705;
+private const KERNEL_PAGE_RW_XN: usize = 0x0060000000000707;
+private const KERNEL_PAGE_TEXT_RX: usize = 0x0040000000000787;
 
 // The existing identity GiB supplies physical backing on each platform.
 // Every possible page in it gets a separate 32 KiB VA slot. There is no
@@ -527,7 +530,7 @@ fn mmu_activate_root(l1_physical: usize, asid: usize) {
 
 // TTBR0_EL1.BADDR: the root table address bits of a TTBR0 value, without
 // the ASID (bits 63:48) and CnP (bit 0). Moved from user_pte.tkb (#1590).
-const TTBR0_BADDR_MASK: usize = 0x0000FFFFFFFFFFFE;
+private const TTBR0_BADDR_MASK: usize = 0x0000FFFFFFFFFFFE;
 
 // GitHub issue #1590: the root table address a root-register value names,
 // the inverse of mmu_activate_root's composition.

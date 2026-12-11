@@ -459,6 +459,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/lib/task_mutex.tkb \
 	kernel/platform/rpi5/usb_xhci.tkb
 KERNEL_UNUSED_NO_FUNCTIONS := \
+	kernel/arch/arm64/arch.tkb \
 	kernel/tests/ext2/httpd_elf_shapes.tkb \
 	kernel/lib/diagnostic_event_ids.tkb \
 	kernel/lib/atomic_word.tkb \

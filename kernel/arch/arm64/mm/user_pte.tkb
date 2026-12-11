@@ -1,3 +1,6 @@
+use "kernel/arch/@/arch.tkb";
+module arch;  // #1008: the arch privacy module, listed by kernel/arch/arm64/arch.tkb
+
 // GitHub issue #1562: AArch64 stage-1 encodings of the user page
 // protections. The root-register value moved to mmu.tkb's
 // mmu_activate_root/mmu_root_table_of (GitHub issue #1590). No raw sites,
@@ -20,22 +23,22 @@
 // Moved from kernel/mm/address_space.tkb.
 // nG is required once ASIDs distinguish roots: a global translation would
 // match regardless of the ASID and defeat same-VA isolation.
-const USER_TEXT_RX_FLAGS: usize = 0x0020000000000FC7;
-const USER_RW_XN_FLAGS: usize = 0x0060000000000F47;
-const USER_RODATA_R_FLAGS: usize = 0x0060000000000FC7;
+private const USER_TEXT_RX_FLAGS: usize = 0x0020000000000FC7;
+private const USER_RW_XN_FLAGS: usize = 0x0060000000000F47;
+private const USER_RODATA_R_FLAGS: usize = 0x0060000000000FC7;
 // Excludes USER_COW_BIT: COW pages are still readable user mappings even
 // though their software marker must make them non-writable. Excludes
 // USER_SHARED_BIT too: a shared page is an ordinary writable mapping.
-const USER_PTE_PERMISSION_MASK: usize = 0xFE60000000000FFF;
+private const USER_PTE_PERMISSION_MASK: usize = 0xFE60000000000FFF;
 // Bits 58:55 are ignored by the AArch64 stage-1 translation hardware and
 // available to software. COW is meaningful only with a read-only user PTE.
-const USER_COW_BIT: usize = 0x0080000000000000;
+private const USER_COW_BIT: usize = 0x0080000000000000;
 // GitHub issue #1147: a page of a MAP_SHARED|MAP_ANONYMOUS mapping. fork
 // maps the same physical page writable into the child instead of marking
 // both views copy-on-write, and the page's mapping reference count (one per
 // address space, page.tkb) frees it when the last mapping goes. Only a
 // writable PTE carries it; mprotect's downgrade drops it.
-const USER_SHARED_BIT: usize = 0x0100000000000000;
+private const USER_SHARED_BIT: usize = 0x0100000000000000;
 
 // vm_get_page_prot(): the descriptor attribute word for a user protection.
 inline fn user_protection_pte_flags(protection: UserProtection) -> usize {

@@ -1,3 +1,6 @@
+use "kernel/arch/@/arch.tkb";
+module arch;  // #1008: the arch privacy module, listed by kernel/arch/arm64/arch.tkb
+
 // Platform-supplied L1 block-descriptor layout for
 // kernel/arch/arm64/mm/mmu.tkb's init_root(), QEMU `virt` variant.
 //

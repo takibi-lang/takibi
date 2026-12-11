@@ -1,0 +1,13 @@
+// GitHub issue #1008 (D49/D52) and #1649: the root of module `arch`, a
+// provisional privacy module. `private` in a member is visible to every
+// member and nowhere else; the AArch64 descriptor and syndrome encodings
+// are `private const` here, so neutral code (kernel/mm, kernel/kernel)
+// cannot name them again. Each member declares `module arch;`; adding a
+// member is an edit to this list. Paths are relative to this file.
+module arch {
+    "mm/mmu.tkb",
+    "mm/user_pte.tkb",
+    "mm/user_fault.tkb",
+    "../../platform/qemu/mmu_layout.tkb",
+    "../../platform/rpi5/mmu_layout.tkb"
+}

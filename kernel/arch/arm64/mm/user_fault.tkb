@@ -1,3 +1,6 @@
+use "kernel/arch/@/arch.tkb";
+module arch;  // #1008: the arch privacy module, listed by kernel/arch/arm64/arch.tkb
+
 // GitHub issue #1644: AArch64 decoding of a user fault's syndrome into the
 // arch-neutral UserFaultKind that kernel/mm/process_image.tkb consumes, as
 // Linux's arch/arm64/mm/fault.c decodes ESR_EL1 (esr_to_fault_info,
@@ -11,14 +14,14 @@
 //   level-0..2 permission fault are Other, as the handler refused them
 //   before this move.
 
-const ESR_EC_SHIFT: usize = 26;
-const ESR_EC_MASK: usize = 0x3F;
-const ESR_EC_DATA_ABORT_LOWER_EL: usize = 0x24;
-const ESR_DFSC_MASK: usize = 0x3F;
-const ESR_DFSC_TRANSLATION_L2: usize = 0x06;
-const ESR_DFSC_TRANSLATION_L3: usize = 0x07;
-const ESR_DFSC_PERMISSION_L3: usize = 0x0F;
-const ESR_WNR_BIT: usize = 0x40;
+private const ESR_EC_SHIFT: usize = 26;
+private const ESR_EC_MASK: usize = 0x3F;
+private const ESR_EC_DATA_ABORT_LOWER_EL: usize = 0x24;
+private const ESR_DFSC_MASK: usize = 0x3F;
+private const ESR_DFSC_TRANSLATION_L2: usize = 0x06;
+private const ESR_DFSC_TRANSLATION_L3: usize = 0x07;
+private const ESR_DFSC_PERMISSION_L3: usize = 0x0F;
+private const ESR_WNR_BIT: usize = 0x40;
 
 // A level-3 translation fault is a missing PTE inside a present leaf table;
 // a level-2 one is an address whose leaf table is not yet installed. A COW
