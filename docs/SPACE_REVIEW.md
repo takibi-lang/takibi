@@ -1687,3 +1687,13 @@ runs the make targets `scripts/riscv_tier.py --lanes` lists; host scripts
 and docs change. No kernel source, compiler source, build flag or kernel
 recipe changes, so neither production kernel's bytes nor layout can move;
 the measurement recorded on main at the rebase base (5d50b0027) stands.
+
+## #1563 user ABI descriptor (measured)
+
+`scripts/space_delta.py issue-1563` on 31de88e53: text 930752 -> 930872 B
+(+120) on QEMU and 4326060 -> 4326180 B (+120) on RPi5; data, BSS,
+read-only symbols and `usable_ram_start` unchanged. The process stack word
+store/load and the six iovec reads now go through the user ABI descriptor
+(`user_abi_current()` is Lp64 on AArch64); the cost is the ABI dispatch the
+compiler keeps. Accepted: it is what lets the same code build the ilp32
+stack and iovec layout for RV32.
