@@ -1679,3 +1679,11 @@ writes a defect listing with `scripts/check_defect_ledger.py --list`. No
 kernel source, compiler source, build flag or kernel recipe changes, so
 neither production kernel's bytes nor layout can move; the measurement
 recorded on main at the rebase base stands.
+
+## #1556 RISC-V tier runner (reuse)
+
+The root Makefile gains only the non-aggregate `riscv-tier` target, which
+runs the make targets `scripts/riscv_tier.py --lanes` lists; host scripts
+and docs change. No kernel source, compiler source, build flag or kernel
+recipe changes, so neither production kernel's bytes nor layout can move;
+the measurement recorded on main at the rebase base (5d50b0027) stands.

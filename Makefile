@@ -3707,7 +3707,8 @@ fpga-hw-ci:
 ## FPGA_I9_FLASH_KERNEL=1 (docs/FPGA_I9.md).
 .PHONY: riscv-tier
 riscv-tier:
-	@tier="$(RISCV_TIER)"; \
+	@python3 scripts/riscv_tier.py --controls || exit 1; \
+	tier="$(RISCV_TIER)"; \
 	if [ -z "$$tier" ]; then \
 	  python3 scripts/riscv_tier.py || exit 1; \
 	  tier=$$(python3 scripts/riscv_tier.py | sed -n 's/^tier: //p'); fi; \
