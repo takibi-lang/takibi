@@ -8740,20 +8740,20 @@
     },
     {
       "date": "2026-12-11",
-      "head": "5aba8bfd6",
+      "head": "4c6321b82",
       "counts": {
         "raw_mint_files": 15,
-        "frame_lines": 13577,
+        "frame_lines": 13579,
         "device_semantics_files": 4,
         "raw_deref_plain": 78,
         "raw_deref_io": 8,
         "raw_deref_builtin_region": 113,
         "raw_deref_generated": 0,
         "unsafe_blocks": 179,
-        "extern_fns": 85,
+        "extern_fns": 84,
         "invariant_stop_sites": 162,
         "static_assert_premises": 11,
-        "assembly_lines": 3197,
+        "assembly_lines": 3189,
         "per_cpu_ordinary_arrays": 47,
         "per_cpu_stores": 19,
         "raw_cpu_id_calls": 124,
@@ -8766,7 +8766,7 @@
         "frame_api_ratchet": 6
       },
       "changes": {
-        "frame_lines": "#1008 exception_evidence.tkb (a raw-mint file) joins module arch: a use line and a module line",
+        "frame_lines": "#1008 mmu.tkb (a raw-mint file) joins module arch: a use line and a module line; #1008 exception_evidence.tkb (a raw-mint file) joins module arch: a use line and a module line",
         "trust_build_checks": "code removed: buildcheck_cpu_authority_mints.py deleted; its rules are the compiler's private CpuHere mint rule, private(arch)/private(prof) grants, direct allowed_callers rows and model-map stamps (#1008)"
       }
     }
