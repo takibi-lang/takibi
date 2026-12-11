@@ -1770,3 +1770,12 @@ rv32 table is outside the kernel closure. Accepted.
 931756 -> 931752 B (-4) on QEMU and 4327024 -> 4327028 B (+4) on RPi5
 (instruction selection around the folded constant-ABI branches); data,
 BSS, read-only symbols and `usable_ram_start` unchanged. Accepted.
+
+## #1563 llseek result through a pointer (measured)
+
+`scripts/space_delta.py origin/main` on a286937e4 against d10426714: text
+931752 -> 931804 B (+52) on QEMU and 4327028 -> 4327056 B (+28) on RPi5;
+data, BSS, read-only symbols and `usable_ram_start` unchanged. The
+constant-Lp64 seek argument selection and result write fold; the remaining
+bytes are the extra `result` argument of `syscall_with_position` at its six
+call sites and the Seek-mode test before its final retirement. Accepted.

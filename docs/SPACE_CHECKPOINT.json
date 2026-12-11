@@ -2,11 +2,11 @@
   "date": "2026-12-11",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "8c1c2e4088d7f50a60ef8e1c33bf4a519e7b0bcb086620a2e0634abba831a6ea",
-  "workload": "Issue #1563 slice 6: AT_PHENT, execve argv words and truncate/ftruncate register-pair lengths through the user ABI. QEMU and RPi5 production kernels against origin/main 5c852ceee with scripts/space_delta.py under LLVM 20.",
+  "source_sha256": "40e54b4cb05809709e41076848b7ff1d21e310581128f7316f8eed633d8ca5cf",
+  "workload": "Issue #1563 slice 7: llseek (rv32 62) through lseek's handler: per-ABI seek arguments and a result write after the ext2 position path. QEMU and RPi5 production kernels against origin/main d10426714 with scripts/space_delta.py under LLVM 20.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text -4 B on QEMU and +4 B on RPi5; data, BSS, read-only symbols and usable_ram_start unchanged. Accepted; docs/SPACE_REVIEW.md '#1563 AT_PHENT, execve argv words, register-pair lengths (measured)' section.",
+  "assessment": "Text +52 B on QEMU and +28 B on RPi5; data, BSS, read-only symbols and usable_ram_start unchanged. Accepted; docs/SPACE_REVIEW.md '#1563 llseek result through a pointer (measured)' section.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
