@@ -3058,7 +3058,7 @@ linux-reference-rpi5: build
 ## changing the Linux reference scripts.
 .PHONY: usb-root-qemu-check
 usb-root-qemu-check: linux-reference-rpi5 linux-reference-qemu
-	bash scripts/vcpu_lease_run.sh 4 bash scripts/check_usb_root_qemu.sh $(KERNEL_USER_BUILD_DIR)/rpi5-linux $(KERNEL_USER_BUILD_DIR)/load-linux
+	bash scripts/vcpu_lease_run.sh 4 bash scripts/run_usb_root_qemu.sh $(KERNEL_USER_BUILD_DIR)/rpi5-linux $(KERNEL_USER_BUILD_DIR)/load-linux
 rpi5-sdcard: rpi5-jtag-stub
 	@test -n "$(SDCARD_BOOT)" || { echo "usage: make rpi5-sdcard SDCARD_BOOT=/path/to/mounted/boot/partition" >&2; exit 2; }
 	bash scripts/rpi5_prepare_sdcard.sh "$(SDCARD_BOOT)"

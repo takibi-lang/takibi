@@ -24,7 +24,7 @@
 # and after power-off the host finds the pristine prefix and the tail
 # unchanged.
 #
-# Usage: scripts/check_usb_root_qemu.sh RPI5_LINUX_DIR LOAD_LINUX_DIR
+# Usage: scripts/run_usb_root_qemu.sh RPI5_LINUX_DIR LOAD_LINUX_DIR
 # Run it holding four vCPUs (scripts/vcpu_lease_run.sh), as make
 # usb-root-qemu-check does.
 set -euo pipefail
@@ -137,10 +137,10 @@ section() {
     sed -n "/^usb-root-qemu: begin $1\$/,/^usb-root-qemu: end $1 exit=/p" "$log.txt"
 }
 expect() {
-    section "$1" | grep -qxF -- "$2" || fail "$1: expected line: $2"
+    grep -xF -- "$2" <<<"$(section "$1")" >/dev/null || fail "$1: expected line: $2"
 }
 reject() {
-    ! section "$1" | grep -qF -- "$2" || fail "$1: unexpected line: $2"
+    ! grep -F -- "$2" <<<"$(section "$1")" >/dev/null || fail "$1: unexpected line: $2"
 }
 grep -qx 'usb-root-qemu: done' "$log.txt" || fail "guest did not finish"
 
