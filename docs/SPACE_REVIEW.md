@@ -1755,3 +1755,11 @@ data, BSS, read-only symbols and `usable_ram_start` unchanged. Making the
 user ABI getters inline lets LLVM fold them for the constant Lp64 (they
 were out-of-line calls); the itimerval change itself is size-neutral.
 This recovers most of slice 3's +1240 B without #1670. Accepted.
+
+## #1563 syscall number map and stack_t per user ABI (measured)
+
+`scripts/space_delta.py origin/main` on 761125e04 against 8a13362ad: text,
+data, BSS, read-only symbols and `usable_ram_start` unchanged on QEMU
+(text 931756 B) and RPi5 (text 4327024 B). The AArch64 number map is an
+inline identity and the stack_t getters fold for the constant Lp64; the
+rv32 table is outside the kernel closure. Accepted.
