@@ -22,3 +22,9 @@ erased before codegen, so no code or data changes.
 4325960 -> 4325960, data, BSS and usable_ram_start unchanged, no symbol
 changed size. The slice makes three inline mints private and adds a
 module root without code.
+
+## Slice s3 (dma_mint_files retirement)
+
+`scripts/space_delta.py 9ed01531f`: QEMU text 930684 -> 930684, RPi5 text
+4325960 -> 4325960, data, BSS and usable_ram_start unchanged, no symbol
+changed size. The slice adds a policy flag and a module root without code.
