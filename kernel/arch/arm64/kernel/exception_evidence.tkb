@@ -1373,7 +1373,7 @@ private fn ddb_render_backtrace_cpu(stopped: borrow MachineStopped[&kernel_world
         }
         DdbStoppedRootResult::Root(root) => {
             let frame: *ExceptionFrame = unsafe {
-                root.stack_floor - EXC_CONTEXT_SIZE as *ExceptionFrame
+                (root.stack_floor - EXC_CONTEXT_SIZE) as *ExceptionFrame
             };
             if ((frame.spsr_el1 & 0xF) == 0) {
                 ddb_puts("ddb: bt source=stopped cpu="); ddb_put_udec(core);

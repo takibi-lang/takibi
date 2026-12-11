@@ -87,7 +87,7 @@ def generate(rng: random.Random, family: str) -> tuple[str, list[tuple[int, int]
         body = (f"let mut a: [i32; {size}];\n"
                 f"for i: usize in 0..<{size} {{\n"
                 f"    fuzz_observe(i as i32, 0, {size});\n"
-                f"    a[i] = {bias} + i as i32;\n}}\n"
+                f"    a[i] = {bias} + (i as i32);\n}}\n"
                 f"if (x >= 0 && x < {size}) {{ return a[x as usize]; }}")
         expected = [(x, bias + x if 0 <= x < size else -1) for x in inputs]
     else:

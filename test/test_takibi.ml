@@ -29670,6 +29670,27 @@ fn check() {
          "const A1645: u32 = 1 << 6; fn f1645() -> u32 { return A1645; }" ();
        expect_type_error "write the folded literal, e.g. 64 for 1 << 6"
          "const B1645: u32 = 0xF0 & 0x3C; fn g1645() -> u32 { return B1645; }" ());
+  (* GitHub issue #1653 (D48): `a op b as T` parses as `(a op b) as T`; when
+     the cast changes the type the operator is computed in, the reader may
+     expect Rust's `a op (b as T)`, so parentheses are required. *)
+  Alcotest.test_case
+    "issue #1653: `a op b as T` that changes the operand type needs parentheses"
+    `Quick
+    (fun () ->
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         expect_type_error "parses as `(a + b) as usize`"
+           "fn a1653(s: u8) -> usize { return 10 + s as usize; }" ();
+         expect_type_error "parses as `(a * b) as u64`"
+           "fn b1653(x: u32, y: u32) -> u64 { return x * y as u64; }" ();
+         expect_type_error "parses as `(a << b) as u32`"
+           "fn c1653(x: u8) -> u32 { return x << 4 as u32; }" ();
+         expect_codegen_ok
+           "fn d1653(s: u8, x: u32, y: usize, z: i32) -> usize {
+              let p: u64 = (x * x) as u64;
+              let q: u64 = (x as u64) * (x as u64);
+              let r: usize = y + y as usize;
+              let n: i64 = -z as i64;
+              return (1000 + (s as usize)) + r + ((p + q) as usize) + (n as usize); }" ()));
 
   Alcotest.test_case
     "DMA cache builtins lower to real dc cvac/dc ivac range loops on \

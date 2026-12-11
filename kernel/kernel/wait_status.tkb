@@ -51,7 +51,7 @@ fn syscall_wait_status_word(end: ProcessEnd) -> u32 {
 fn syscall_status_shell_code(end: ProcessEnd) -> usize {
     match end {
         ProcessEnd::Exited(code) => { return code as usize; }
-        ProcessEnd::Signaled(signal) => { return 128 + signal as usize; }
+        ProcessEnd::Signaled(signal) => { return 128 + (signal as usize); }
     }
 }
 

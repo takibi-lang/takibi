@@ -1472,7 +1472,13 @@ expr:
        with the grouping-parens rule just above: that one has no comma. *)
     { { desc = TupleLit (e1 :: e2 :: es); loc = $symbolstartpos } }
   | e = expr AS t = type_expr
-    { { desc = Cast (t, e); loc = $symbolstartpos } }
+    { (match e.desc with
+       | BinOp (Sub, { desc = IntLit 0L; _ }, _) -> ()  (* unary minus *)
+       | BinOp ((Add | Sub | Mul | Div | Mod | Shl | Shr), _, _)
+         when not (Ast.is_parenthesized e) ->
+           Hashtbl.replace Ast.unparenthesized_cast_operands e.loc ()
+       | _ -> ());
+      { desc = Cast (t, e); loc = $symbolstartpos } }
   | b = expr LBRACKET idx = expr RBRACKET
     (* base[i] -- preserved as Index node; codegen emits bounds check for
        [T;N] arrays. GitHub issue #217: base is any expr syntactically

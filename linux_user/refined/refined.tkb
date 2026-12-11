@@ -55,7 +55,7 @@ fn fill_pairs() {
 // --- Approach 2: for loop (Step 3.5-for) -------------------------------
 fn fill_loop() {
     for i: usize in 0..<8 {
-        buf[i] = 'A' + i as u8;  // i: {0..<8} -> check elided
+        buf[i] = ('A' + i) as u8;  // i: {0..<8} -> check elided
     }
 }
 
@@ -68,7 +68,7 @@ fn fill_cond(v: i32, c: u8) {
 
 fn fill_by_cond() {
     for i: i32 in 0..<8 {
-        fill_cond(i, 'A' + i as u8);
+        fill_cond(i, ('A' + i) as u8);
     }
 }
 

@@ -416,8 +416,15 @@ end)
 let parenthesized_exprs : unit PhysicalExpr.t = PhysicalExpr.create 32
 let precedence_error_sites : (Lexing.position * string) list ref = ref []
 
+(* GitHub issue #1653: source positions of arithmetic BinOps written as the
+   unparenthesized operand of `as` (`a + b as T`). Keyed by position, not
+   physical identity, because later passes rebuild expression nodes. *)
+let unparenthesized_cast_operands : (Lexing.position, unit) Hashtbl.t =
+  Hashtbl.create 32
+
 let reset_precedence_errors () =
   PhysicalExpr.reset parenthesized_exprs;
+  Hashtbl.reset unparenthesized_cast_operands;
   precedence_error_sites := []
 
 let mark_parenthesized e =

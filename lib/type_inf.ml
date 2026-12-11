@@ -3558,6 +3558,10 @@ type pointer_width_check =
   | Width_literal of Ast.expr * Int64.t * ty
   | Width_folded of Ast.expr * ty
   | Width_shift of Ast.loc * ty * Ast.expr
+  (* GitHub issue #1653 (maintainer decision D48): `a op b as T` parses as
+     `(a op b) as T`; recorded when the operand is an unparenthesized
+     arithmetic BinOp, judged once literal types have resolved. *)
+  | Cast_operand of Ast.loc * Ast.binop * ty * ty
 
 let pending_pointer_width_checks : pointer_width_check list ref = ref []
 
@@ -3692,7 +3696,25 @@ let check_pointer_width_constants () =
                     "shift count %d is out of range for the %d-bit %s of this \
                      target (GitHub issue #1558)" n bits (name signed))
               | _ -> ())
-         | _ -> ()))
+         | _ -> ())
+    | Cast_operand (loc, op, src, target) ->
+        let base t = match repr t with
+          | TSingleton _ | TRefinedInt _ | TMultiple _ -> repr (canon_ty (repr t))
+          | t -> t in
+        (match base src, base target with
+         | TVar _, _ | _, TVar _ -> ()
+         | s, t when Types.to_string s = Types.to_string t -> ()
+         | s, t ->
+             let opname = match op with
+               | Ast.Add -> "+" | Ast.Sub -> "-" | Ast.Mul -> "*" | Ast.Div -> "/"
+               | Ast.Mod -> "%" | Ast.Shl -> "<<" | Ast.Shr -> ">>" | _ -> "?" in
+             err loc (Printf.sprintf
+               "`a %s b as %s` parses as `(a %s b) as %s`, so `%s` is computed \
+                in %s before the cast. Write `(a %s b) as %s` or cast the \
+                operands, e.g. `(a as %s) %s (b as %s)` (GitHub issue #1653)"
+               opname (Types.to_string t) opname (Types.to_string t) opname
+               (Types.to_string s) opname (Types.to_string t)
+               (Types.to_string t) opname (Types.to_string t))))
     (List.rev !pending_pointer_width_checks);
   pending_pointer_width_checks := [];
   negated_width_literals := [];
@@ -4884,6 +4906,13 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
             infer_field_access ~slice_source:true ~decay:true
               senv eenv tyenv fenv e.loc base_expr fname
         | _ -> infer_expr senv eenv tyenv fenv e in
+      (match e.desc with
+       | BinOp (op, _, _)
+         when Hashtbl.mem Ast.unparenthesized_cast_operands e.loc ->
+           pending_pointer_width_checks :=
+             Cast_operand (e.loc, op, src_ty, of_ast target_ty)
+             :: !pending_pointer_width_checks
+       | _ -> ());
       if contains_fixed_dma_record_ty src_ty
          || contains_fixed_dma_record_ty (of_ast target_ty) then
         raise (TypeError (e.loc,

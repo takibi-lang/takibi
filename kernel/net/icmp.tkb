@@ -137,9 +137,9 @@ fn icmp_try_build_reply(frame: borrow [u8; 1514..], len: i32) -> i32 {
             IcmpEchoParseResult::Reject => { return 0; }
             IcmpEchoParseResult::Parsed(l) => { l }
         };
-    let icmp = frame[34..<34 + icmp_length as usize];
+    let icmp = frame[34..<34 + (icmp_length as usize)];
     icmp_build_echo_reply(frame, header.ihl, icmp);
-    return 14 + header.total_length as i32;
+    return 14 + (header.total_length as i32);
 }
 
 fn kernel_icmp_reply_once(ready_in: sink NetRxCanAcquire[net])

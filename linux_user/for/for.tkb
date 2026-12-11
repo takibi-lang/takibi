@@ -28,7 +28,7 @@ let mut for_buf: [u8; 8];
 // Write 'A' to 'H' using a for loop. i: {0..<8}, so buf[i] has no bounds check.
 fn for_fill() {
     for i: usize in 0..<8 {
-        for_buf[i] = 'A' + i as u8;
+        for_buf[i] = ('A' + i) as u8;
     }
 }
 

@@ -4039,7 +4039,7 @@ fn kernel_tcp_send_user(owner: borrow TcpConnectionOwner[connection_pool, connec
         let ip_hdr: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
         ip_hdr.version_ihl = 0x45;
         ip_hdr.dscp_ecn = 0;
-        ip_hdr.total_len = (40 + length as u16) as u16be;
+        ip_hdr.total_len = ((40 + length) as u16) as u16be;
         ip_hdr.ident = 0;
         ip_hdr.flags_frag = 0x4000;
         ip_hdr.ttl = 64;

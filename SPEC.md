@@ -468,6 +468,12 @@ parameter value, or top-level declaration name.
   compile error.
 - Unary minus (`-expr`) desugars to `BinOp(Sub, IntLit 0, expr)` in the
   parser; no separate AST node.
+- `as` binds looser than `+ - * / % << >>`, so `a + b as T` is
+  `(a + b) as T` (Rust reads it as `a + (b as T)`). When the cast target's
+  base type differs from the type that unparenthesized operator is computed
+  in, the program is rejected and must write either `(a + b) as T` or
+  `a + (b as T)` (GitHub issue #1653, decision D48). A same-type cast and
+  unary minus (`-x as T`) need no parentheses.
 - `expr as T` -- explicit cast: integer widths (including `isize`/
   `usize`), `*T -> usize`, `usize -> *T`, `*T -> *U`, refined-type
   coercions (see below). A cast to a *bare* (non-refined-syntax) target
