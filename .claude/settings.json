@@ -9,6 +9,7 @@
       "Bash(scripts/land.sh)",
       "Bash(./scripts/land.sh)",
       "Bash(bash scripts/land.sh)",
+      "Bash(scripts/hardware_publish.sh:*)",
       "Bash(make:*)",
       "Bash(git status:*)",
       "Bash(git log:*)",
@@ -21,7 +22,6 @@
       "Bash(gh issue view:*)",
       "Bash(gh issue list:*)",
       "Bash(python3 scripts/:*)",
-      "Bash(bash scripts/:*)",
       "Read(~/.takibi-sessions/**)",
       "Edit(~/.takibi-sessions/audits/**)"
     ],
