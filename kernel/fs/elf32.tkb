@@ -1,0 +1,184 @@
+// GitHub issue #1563 (RISC-V port, #50): ELF32 header and program-table
+// validation for the RV32 user ABI. Maintainer decision D11 (2026-12-10):
+// Takibi's RV32 user space is Linux rv32 ilp32 as is, bootstrapped from the
+// takibi-hardware pinned BusyBox/musl, and an ELF that needs the C extension
+// or hard float is accepted (it takes SIGILL when it runs), so e_flags is
+// not judged here.
+//
+// This module only validates: no allocation, mapping or copying. It has its
+// own result type, not elf64.tkb's DistroElfLoadPlan, because that plan's
+// segments are re-decoded from 64-bit program headers by the mapper; an
+// ELF32 plan handed to it would be misread. The mapper side of ELF32 is a
+// later slice of #1563. The file is arch-neutral and compiles for riscv32
+// (scripts/buildcheck_riscv32_compile.py SOURCES), so every sum below is
+// either bounded first or written as a subtraction against a checked bound
+// at a 32-bit usize.
+
+const ELF32_ET_EXEC: u16 = 2;
+const ELF32_ET_DYN: u16 = 3;
+const ELF32_EM_RISCV: u16 = 243;
+const ELF32_PT_LOAD: u32 = 1;
+const ELF32_PT_INTERP: u32 = 3;
+const ELF32_MAX_PHDRS: usize = 16;
+// The same 256 MiB image span bound as elf64.tkb's DISTRO_ELF_SPAN_MAX
+// (#1041), restated rather than imported so this file stays standalone.
+const ELF32_SPAN_MAX: usize = 0x10000000;
+
+struct packed KernelElf32Header {
+    ident: [u8; 16];
+    object_type: u16;
+    machine: u16;
+    version: u32;
+    entry: u32;
+    program_offset: u32;
+    section_offset: u32;
+    flags: u32;
+    header_size: u16;
+    program_entry_size: u16;
+    program_count: u16;
+    section_entry_size: u16;
+    section_count: u16;
+    section_names: u16;
+}
+
+// ELF32 orders p_flags after p_memsz, unlike ELF64.
+struct packed KernelElf32ProgramHeader {
+    segment_type: u32;
+    offset: u32;
+    virtual_address: u32;
+    physical_address: u32;
+    file_size: u32;
+    memory_size: u32;
+    flags: u32;
+    alignment: u32;
+}
+
+// EI_MAG0..EI_MAG3 ("\x7FELF"), EI_CLASS(1=ELFCLASS32), EI_DATA(1=little
+// endian), EI_VERSION(1=EV_CURRENT).
+let ELF32_IDENT_MAGIC: [u8; 7] = {0x7F, 0x45, 0x4C, 0x46, 1, 1, 1};
+
+let ELF32_HEADER_SIZE: usize = sizeof(KernelElf32Header);
+let ELF32_PROGRAM_HEADER_SIZE: usize = sizeof(KernelElf32ProgramHeader);
+
+// What the validator learned about an accepted image.
+struct Elf32LoadSummary {
+    position_independent: bool;
+    entry: usize;
+    extent: usize;
+    load_segments: usize;
+    interpreter_offset: usize;
+    interpreter_length: usize;
+}
+
+must_use variant Elf32Result { Invalid; Valid(Elf32LoadSummary); }
+
+fn kernel_elf32_header_copy(bytes: borrow [u8; sizeof(KernelElf32Header)..])
+        -> KernelElf32Header {
+    let header: &KernelElf32Header = bytes as &KernelElf32Header;
+    return *header;
+}
+
+fn kernel_elf32_program_header_copy(
+        bytes: borrow [u8; sizeof(KernelElf32ProgramHeader)..])
+        -> KernelElf32ProgramHeader {
+    let header: &KernelElf32ProgramHeader = bytes as &KernelElf32ProgramHeader;
+    return *header;
+}
+
+// One PT_LOAD's rules, as elf64.tkb's distro_elf_load_accept states them:
+// R, RX or RW only; file range inside the file; filesz <= memsz; congruent
+// offset and address modulo a power-of-two alignment; end at or below the
+// span bound. Returns the segment's end address, or 0 when refused (an
+// accepted segment has memsz > 0 or ends above 0; a zero-length segment at
+// 0 is refused, which no linker emits).
+private fn elf32_load_end(item: KernelElf32ProgramHeader, length: usize) -> usize {
+    if (item.flags != 4 && item.flags != 5 && item.flags != 6) { return 0; }
+    let offset: usize = item.offset as usize;
+    let file_size: usize = item.file_size as usize;
+    let virtual_address: usize = item.virtual_address as usize;
+    let memory_size: usize = item.memory_size as usize;
+    let alignment: usize = item.alignment as usize;
+    if (file_size > memory_size || offset > length ||
+        file_size > length - offset) {
+        return 0;
+    }
+    if (virtual_address > ELF32_SPAN_MAX ||
+        memory_size > ELF32_SPAN_MAX - virtual_address) {
+        return 0;
+    }
+    if (alignment > 1) {
+        let mask: usize = alignment - 1;
+        if ((alignment & mask) != 0 ||
+            (virtual_address & mask) != (offset & mask)) {
+            return 0;
+        }
+    }
+    return virtual_address + memory_size;
+}
+
+// `image` holds at least the ELF header and program table; `logical_length`
+// is the whole file's length, which a streaming source may keep larger.
+fn elf32_validate_with_length(image: []u8, logical_length: usize) -> Elf32Result {
+    let header_end: usize = sizeof(KernelElf32Header);
+    if (header_end > image.len) { return Elf32Result::Invalid; }
+    let length: usize = logical_length;
+    let header_bytes = image[0..<header_end];
+    let mut header: KernelElf32Header = kernel_elf32_header_copy(header_bytes);
+    if (slice_eq(header_bytes[0..<7], ELF32_IDENT_MAGIC as []u8) == false) {
+        return Elf32Result::Invalid;
+    }
+    if ((header.object_type != ELF32_ET_EXEC &&
+         header.object_type != ELF32_ET_DYN) ||
+        header.machine != ELF32_EM_RISCV || header.version != 1 ||
+        header.header_size as usize != ELF32_HEADER_SIZE ||
+        header.program_entry_size as usize != ELF32_PROGRAM_HEADER_SIZE) {
+        return Elf32Result::Invalid;
+    }
+    let program_offset: usize = header.program_offset as usize;
+    let program_count: usize = header.program_count as usize;
+    if (program_count == 0 || program_count > ELF32_MAX_PHDRS ||
+        program_offset > length) {
+        return Elf32Result::Invalid;
+    }
+    let table_size: usize = program_count * ELF32_PROGRAM_HEADER_SIZE;
+    if (table_size > length - program_offset) { return Elf32Result::Invalid; }
+    if (program_offset > image.len) { return Elf32Result::Invalid; }
+
+    let mut maximum: usize = 0;
+    let mut load_count: usize = 0;
+    let mut interpreter_offset: usize = 0;
+    let mut interpreter_length: usize = 0;
+    for i: usize in 0..<program_count {
+        let item_offset: usize = program_offset + i * ELF32_PROGRAM_HEADER_SIZE;
+        if (item_offset > image.len) { return Elf32Result::Invalid; }
+        let item_tail = image[item_offset..<image.len];
+        if (item_tail.len < sizeof(KernelElf32ProgramHeader)) {
+            return Elf32Result::Invalid;
+        }
+        let mut item: KernelElf32ProgramHeader = kernel_elf32_program_header_copy(
+            item_tail[0..<sizeof(KernelElf32ProgramHeader)]);
+        if (item.segment_type == ELF32_PT_LOAD) {
+            let end: usize = elf32_load_end(item, length);
+            if (end == 0) { return Elf32Result::Invalid; }
+            if (end > maximum) { maximum = end; }
+            load_count = load_count + 1;
+        }
+        if (item.segment_type == ELF32_PT_INTERP) {
+            let offset: usize = item.offset as usize;
+            let file_size: usize = item.file_size as usize;
+            if (interpreter_length != 0 || file_size == 0 ||
+                offset > length || file_size > length - offset) {
+                return Elf32Result::Invalid;
+            }
+            interpreter_offset = offset;
+            interpreter_length = file_size;
+        }
+    }
+    let entry: usize = header.entry as usize;
+    if (load_count == 0 || entry >= maximum) { return Elf32Result::Invalid; }
+    let mut summary: Elf32LoadSummary = {
+        header.object_type == ELF32_ET_DYN, entry, maximum, load_count,
+        interpreter_offset, interpreter_length
+    };
+    return Elf32Result::Valid(summary);
+}

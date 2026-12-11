@@ -662,7 +662,7 @@ COMMON_LINUX_PRINT_BASE  := $(LINUX_USER_DIR)/common/print.tkb $(LINUX_USER_DIR)
 # native process starts in a few milliseconds, so batching buys nothing.
 # This split-not-batched shape is the template to follow when adding new
 # linux_user/ tests for a new algorithm or data structure.
-LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate bump percpu page_pool \
+LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32_validate bump percpu page_pool \
                              freelist_pool freelist_generic slotmap refcount_slotmap growable_pool \
                              intrusive_pool intrusive_pool_portable pool_container branded_cell page_run tcp_pool_shape \
                              hello print_int print_hex print_ptr mem array struct struct_refined \
@@ -694,6 +694,7 @@ LINUX_USER_OBJS          := $(foreach e,$(LINUX_USER_EXAMPLES) $(LINUX_USER_DRIV
 # outside their own directory.
 $(LINUX_USER_DIR)/checked_usize/checked_usize_exe.o: $(LINUX_USER_DIR)/common/checked_usize.tkb
 $(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: $(LINUX_USER_DIR)/common/elf64_validate.tkb $(LINUX_USER_DIR)/common/checked_usize.tkb kernel/fs/elf64.tkb
+$(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: kernel/fs/elf32.tkb
 $(LINUX_USER_DIR)/page_pool/page_pool_exe.o: $(LINUX_USER_DIR)/page_pool/page_pool_core.tkb
 $(LINUX_USER_DIR)/inet_checksum/inet_checksum_exe.o: $(LINUX_USER_DIR)/common/inet_checksum.tkb
 $(LINUX_USER_DIR)/gem_tx_wait/gem_tx_wait_exe.o: kernel/drivers/net/gem_tx_wait.tkb

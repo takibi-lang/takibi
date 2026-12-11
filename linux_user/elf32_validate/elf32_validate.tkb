@@ -1,0 +1,131 @@
+// GitHub issue #1563: malformed-ELF32 tests for kernel/fs/elf32.tkb, the
+// RV32 user-image validator (decision D11: Linux rv32 ilp32). No loading.
+
+use "kernel/fs/elf32.tkb";
+
+private let mut image: [u8; 256] align(8);
+
+fn put_u16(offset: usize, value: u16) {
+    let p: *u8 = image as *u8;
+    p[offset as isize] = value as u8;
+    p[(offset + 1) as isize] = (value >> 8) as u8;
+}
+
+fn put_u32(offset: usize, value: u32) {
+    let p: *u8 = image as *u8;
+    for i: usize in 0..<4 {
+        p[(offset + i) as isize] = (value >> ((i * 8) as u32)) as u8;
+    }
+}
+
+// ET_EXEC EM_RISCV, one R+X PT_LOAD at 0x10080 from file offset 0x80
+// (congruent modulo the 0x1000 alignment).
+fn valid_image_init() {
+    for i: usize in 0..<256 {
+        image[i] = 0;
+    }
+    image[0] = 0x7F;
+    image[1] = 0x45;
+    image[2] = 0x4C;
+    image[3] = 0x46;
+    image[4] = 1;
+    image[5] = 1;
+    image[6] = 1;
+    put_u16(16, 2);        // ET_EXEC
+    put_u16(18, 243);      // EM_RISCV
+    put_u32(20, 1);
+    put_u32(24, 0x10080);  // entry
+    put_u32(28, 52);       // e_phoff
+    put_u32(36, 5);        // e_flags: RVC | double-float ABI (D11: accepted)
+    put_u16(40, 52);       // e_ehsize
+    put_u16(42, 32);       // e_phentsize
+    put_u16(44, 1);        // e_phnum
+
+    put_u32(52, 1);        // PT_LOAD
+    put_u32(56, 0x80);     // p_offset
+    put_u32(60, 0x10080);  // p_vaddr
+    put_u32(68, 16);       // p_filesz
+    put_u32(72, 32);       // p_memsz
+    put_u32(76, 5);        // PF_R|PF_X
+    put_u32(80, 0x1000);   // p_align
+}
+
+fn check(label: *u8, expected_valid: bool, image_len: usize) {
+    uart_puts(label);
+    let bytes = image as []u8;
+    if (image_len > bytes.len) { uart_puts("FAIL\n"); return; }
+    match elf32_validate_with_length(bytes[0..<image_len], image_len) {
+        Elf32Result::Invalid => {
+            if (expected_valid == false) { uart_puts("PASS\n"); }
+            else { uart_puts("FAIL\n"); }
+        }
+        Elf32Result::Valid(summary) => {
+            if (expected_valid && summary.entry == 0x10080 &&
+                summary.extent == 0x100A0 && summary.load_segments == 1) {
+                uart_puts("PASS\n");
+            } else { uart_puts("FAIL\n"); }
+        }
+    }
+}
+
+fn app_main() {
+    valid_image_init();
+    check("valid: ", true, 256);
+    check("truncated header: ", false, 51);
+    check("truncated program header: ", false, 83);
+
+    valid_image_init();
+    image[4] = 2;
+    check("ELFCLASS64 ident: ", false, 256);
+
+    valid_image_init();
+    put_u16(18, 183);
+    check("EM_AARCH64: ", false, 256);
+
+    valid_image_init();
+    put_u16(16, 1);
+    check("ET_REL: ", false, 256);
+
+    valid_image_init();
+    put_u16(42, 56);
+    check("ELF64 phentsize: ", false, 256);
+
+    valid_image_init();
+    put_u16(44, 0);
+    check("no program headers: ", false, 256);
+
+    valid_image_init();
+    put_u16(44, 17);
+    check("17 program headers: ", false, 256);
+
+    valid_image_init();
+    put_u32(76, 7);
+    check("RWX segment: ", false, 256);
+
+    valid_image_init();
+    put_u32(68, 64);
+    check("filesz over memsz: ", false, 256);
+
+    valid_image_init();
+    put_u32(56, 0xF0);
+    check("file range past end: ", false, 256);
+
+    valid_image_init();
+    put_u32(60, 0x10084);
+    check("incongruent alignment: ", false, 256);
+
+    valid_image_init();
+    put_u32(80, 0x1800);
+    check("non-power-of-two alignment: ", false, 256);
+
+    // Near 2^32: at a 32-bit usize, vaddr + memsz would wrap.
+    valid_image_init();
+    put_u32(60, 0xFFFFFF80);
+    put_u32(24, 0xFFFFFF80);
+    check("segment past span bound: ", false, 256);
+
+    valid_image_init();
+    put_u32(24, 0x100A0);
+    check("entry at extent: ", false, 256);
+
+}

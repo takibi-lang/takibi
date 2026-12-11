@@ -80,7 +80,15 @@ SOURCES = [
     "kernel/lib/execution_model.tkb",
     "kernel/benchmarks/service_space/fd_layout.tkb",
     "kernel/tests/ext2/httpd_elf_shapes.tkb",
+    "kernel/fs/elf32.tkb",
 ]
+
+# GitHub issue #1563: a library source whose callers are not yet in any
+# riscv32 image names the functions that stand for those callers, so the
+# unused-function check still runs on the rest of it.
+ENTRIES = {
+    "kernel/fs/elf32.tkb": ["elf32_validate_with_length"],
+}
 
 DIAG = re.compile(r'^File "([^"#]+)[^"]*", line \d+, character \d+: (.*)$')
 
@@ -104,7 +112,9 @@ def standalone(takibi):
         for i, src in enumerate(SOURCES):
             out = os.path.join(tmp, "%d.o" % i)
             proc = subprocess.run(
-                [takibi, src, "--target", TRIPLE, "--regions", "-o", out],
+                [takibi, src, "--target", TRIPLE, "--regions", "-o", out]
+                + [arg for name in ENTRIES.get(src, [])
+                   for arg in ("--external-entry", name)],
                 capture_output=True, text=True)
             if proc.returncode != 0:
                 first = (proc.stderr or proc.stdout).strip().splitlines()
