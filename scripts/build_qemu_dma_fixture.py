@@ -51,6 +51,10 @@ def main():
     replace_once(driver, "    virtio_blk_regs.queue_notify = 0;",
                  "    virtio_blk_regs.queue_notify = 0;\n"
                  "    dma_fixture_notify();")
+    # The mock device never completes in the timeout modes; keep the
+    # production dead-device allowance (#1642) out of this fixture's runtime.
+    replace_once(driver, "const VIRTIO_BLK_REQUEST_SECONDS: u64 = 20;",
+                 "const VIRTIO_BLK_REQUEST_SECONDS: u64 = 1;")
     net = kernel / "drivers/net/virtio_net.tkb"
     net.write_text(net.read_text(encoding="ascii") + SHADOW_READERS, encoding="ascii")
     mint = kernel / "drivers/block/virtio_blk_dma.tkb"

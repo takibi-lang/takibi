@@ -1472,7 +1472,7 @@ back unstarted -- activation refused, or an ASID rollover's world stop Busy or
 Partial -- and the in-place retries of a stable activation), `virtio-blk
 completions` (the boot's completion count, slowest and total wait in ticks),
 and `virtio-blk timeouts` (the queue indices, STATUS and INTERRUPT_STATUS at
-the first and latest 1 s timeout). `current`, `vm`, and `fds`
+the first and latest 20 s request timeout). `current`, `vm`, and `fds`
 read only the fixed snapshot captured at DDB
 entry: process identity/state/wait reason, a lookup-only address-space view,
 and the first 16 descriptor slots. The VM lookup cannot allocate a missing
@@ -1756,7 +1756,8 @@ are deliberate, not gaps to silently close:
   There is no RP1, PCIe, or xHCI/USB Mass Storage under QEMU, so the real USB
   provisioning and hardware-specific storage checks remain RPi5-only.
   Each request carries one whole 1 KiB block and is waited for synchronously
-  by polling, bounded at 1 s of counter time; the boot prints
+  by polling, bounded at 20 s of counter time (a dead-device backstop sized to host
+  stalls under load, #1642); the boot prints
   `virtio-blk wait: completions= total_ticks= max_ticks= timeouts=` after
   `block io:`, the sum being what a loaded host turns into minutes of UART
   silence; a timed-out request is counted as a read or write but not as a

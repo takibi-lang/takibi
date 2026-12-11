@@ -20,6 +20,18 @@ const VIRTIO_BLK_T_OUT: u32 = 1;
 // guest instructions. QEMU services the queue on a host thread whose progress
 // is independent of how quickly the vCPU executes this polling loop.
 //
+// GitHub issue #1642: the counter is the right clock, but one second was a
+// wall-clock assertion about the host scheduler. QEMU completes a request on
+// its main-loop or AIO thread, which host load can keep off a CPU for longer
+// than a second while the guest is otherwise healthy (shell smoke: avail one
+// ahead of used at the deadline). No guest clock excuses that gap: with or
+// without icount the device thread runs on host time. The request deadline
+// only tells "never" (a dead device, still reported as a timeout and reset)
+// from "slow", so it is sized to the multi-second host stalls measured under
+// lane load (#1554: 7-16 s UART silences), not to a typical completion.
+const VIRTIO_BLK_REQUEST_SECONDS: u64 = 20;
+// A reset is different: QEMU performs it synchronously in the vCPU's own
+// STATUS write, so its readback needs no host-thread allowance.
 const VIRTIO_BLK_COMPLETION_SECONDS: u64 = 1;
 
 struct packed VirtioBlkDesc {
@@ -444,7 +456,7 @@ private fn virtio_blk_submit_owned(guard: borrow BlockDeviceGuard[&block_device_
 
     let completion_start: u64 = counter_read();
     let completion_ticks: u64 =
-        counter_frequency() * VIRTIO_BLK_COMPLETION_SECONDS;
+        counter_frequency() * VIRTIO_BLK_REQUEST_SECONDS;
     while (counter_read() - completion_start < completion_ticks &&
            virtio_blk_used_pending(guard)) {
     }
