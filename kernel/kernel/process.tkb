@@ -4049,7 +4049,7 @@ private fn scheduled_process_adopt_stack_run(
     }
 }
 
-fn scheduled_process_table_clear() !{unsafe} {
+private fn scheduled_process_table_clear() !{unsafe} {
     // Reset can enter while a child root is in TTBR0_EL1. Select root 0,
     // the kernel's own, before releasing any nonzero backing record.
     process_image_activate_boot_root();

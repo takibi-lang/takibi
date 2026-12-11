@@ -7600,7 +7600,7 @@ must_use variant SignalDelivery {
 // and syscall_block_interrupt) and the return-to-user hook
 // (kernel_signal_return_deliver). The restart rule is data:
 // syscall_never_restarts, SYSCALLS.md's "Interrupted system calls" table.
-fn signal_deliver(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+private fn signal_deliver(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                   here: borrow FrameRef[process, ExceptionLevel::El0],
                   entry: SignalEntry) -> SignalDelivery !{unsafe} {
     let mut value: usize = 0;

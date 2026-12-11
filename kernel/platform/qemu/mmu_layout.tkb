@@ -39,6 +39,6 @@ const KERNEL_IDENTITY_L1_INDEX: usize = 1;
 // added) -- unlike RPi5's two disjoint high-index ranges (kernel/platform/
 // rpi5/mmu_layout.tkb), QEMU's device MMIO is conveniently one contiguous
 // low region.
-fn platform_mmu_init_device_blocks(l1: usize) {
+private fn platform_mmu_init_device_blocks(l1: usize) {
     init_root_entry(l1, 0, (0 << 30) | 0x401 | UXN_BIT | PXN_BIT);
 }

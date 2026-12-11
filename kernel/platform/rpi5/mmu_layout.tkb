@@ -26,7 +26,7 @@ const KERNEL_IDENTITY_L1_INDEX: usize = 0;
 // 124-127 cover RP1's PCIe-translated
 // MMIO/BAR window (kernel/platform/rpi5/pcie.tkb, uart.tkb, usb_xhci.tkb,
 // drivers/net/rp1_gem.tkb).
-fn platform_mmu_init_device_blocks(l1: usize) {
+private fn platform_mmu_init_device_blocks(l1: usize) {
     for i: usize in 64..<66 {
         init_root_entry(l1, i, (i << 30) | 0x401 | UXN_BIT | PXN_BIT);
     }
