@@ -38631,6 +38631,8 @@ let caller_policy_tests = [
 
 (* GitHub issue #1008 s3: --dma-fixed-module. *)
 let dma_module_check files =
+  (* A fixed DMA allocation needs the target's cache contract: AArch64. *)
+  Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
   ignore (infer_files files);
   Module_scope.check_record_module ~name:"dma"
     ~record_files:(Hashtbl.fold (fun r f acc -> (r, f) :: acc)
