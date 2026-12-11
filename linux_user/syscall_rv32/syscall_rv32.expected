@@ -5,5 +5,6 @@ time64 variants map to the canonical call: PASS
 time32 numbers absent on rv32: PASS
 no stat or old rlimit on rv32: PASS
 451-453 absent (Linux's, not Takibi's, on rv32): PASS
-different argument conventions absent: PASS
+register-pair and mmap2 calls served: PASS
+llseek and execve absent: PASS
 unknown numbers absent: PASS

@@ -6,6 +6,7 @@ use "kernel/kernel/process.tkb";
 use "kernel/mm/address_space.tkb";
 use "kernel/fs/elf64.tkb";
 use "kernel/lib/user_abi.tkb";
+use "kernel/lib/user_abi_layout.tkb";
 use "kernel/arch/@/kernel/user_abi_current.tkb";
 use "kernel/fs/ext2/ext2.tkb";
 use "kernel/lib/mutex.tkb";
@@ -1998,7 +1999,8 @@ fn process_image_prepare_stack(page: borrow PageOwner[page],
                              (USER_TEXT_VA + plan.program_offset) as u64);
     process_stack_store_word(stack, auxv_start + 4, AT_PHENT as u64);
     process_stack_store_word(stack, auxv_start + 5,
-                             ELF_PROGRAM_HEADER_SIZE as u64);
+                             
+        user_abi_elf_program_header_bytes(user_abi_current()) as u64);
     process_stack_store_word(stack, auxv_start + 6, AT_PHNUM as u64);
     process_stack_store_word(stack, auxv_start + 7,
                              plan.program_count as u64);
@@ -2103,7 +2105,8 @@ fn process_dynamic_prepare_stack(page: borrow PageOwner[page],
         (USER_TEXT_VA + application.program_offset) as u64);
     process_stack_store_word(stack, auxv_start + 4, AT_PHENT as u64);
     process_stack_store_word(stack, auxv_start + 5,
-                             ELF_PROGRAM_HEADER_SIZE as u64);
+                             
+        user_abi_elf_program_header_bytes(user_abi_current()) as u64);
     process_stack_store_word(stack, auxv_start + 6, AT_PHNUM as u64);
     process_stack_store_word(stack, auxv_start + 7,
                              application.program_count as u64);

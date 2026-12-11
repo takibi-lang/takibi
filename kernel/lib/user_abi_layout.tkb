@@ -74,3 +74,24 @@ inline fn user_abi_stack_size_offset(abi: UserAbi) -> usize {
 inline fn user_abi_stack_bytes(abi: UserAbi) -> usize {
     return 3 * user_abi_word_bytes(abi);
 }
+
+// e_phentsize of the user ABI's ELF class, for AT_PHENT: Elf64_Phdr on
+// lp64, Elf32_Phdr on ilp32.
+inline fn user_abi_elf_program_header_bytes(abi: UserAbi) -> usize {
+    match abi {
+        UserAbi::Lp64 => { return 56; }
+        UserAbi::Ilp32 => { return 32; }
+    }
+}
+
+// A 64-bit syscall argument (loff_t) as the ABI passes it: one register on
+// lp64 (`high` unused), a low/high register pair on ilp32 (rv32 passes the
+// pair in consecutive registers, low word first).
+inline fn user_abi_u64_argument(abi: UserAbi, low: usize, high: usize) -> u64 {
+    match abi {
+        UserAbi::Lp64 => { return low as u64; }
+        UserAbi::Ilp32 => {
+            return ((low as u64) & 0xFFFFFFFF) | ((high as u64) << 32);
+        }
+    }
+}

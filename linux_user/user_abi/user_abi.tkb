@@ -79,6 +79,17 @@ fn app_main() {
            user_abi_stack_size_offset(ilp) == 8 &&
            user_abi_stack_bytes(ilp) == 12);
 
+    expect("AT_PHENT per ABI: ",
+           user_abi_elf_program_header_bytes(lp) == 56 &&
+           user_abi_elf_program_header_bytes(ilp) == 32);
+    expect("64-bit argument: ",
+           user_abi_u64_argument(lp, 0x123456789, 7) == 0x123456789 &&
+           user_abi_u64_argument(ilp, 0x89ABCDEF, 0x12) == 0x1289ABCDEF &&
+           user_abi_u64_argument(ilp, 5, 0) == 5);
+    // Control: on ilp32 a nonzero high word is never dropped.
+    expect("ilp32 high word kept: ",
+           user_abi_u64_argument(ilp, 0, 1) != 0);
+
     // An ilp32 word is 4 little-endian bytes and touches nothing else.
     clear();
     let bytes = buffer as []u8;

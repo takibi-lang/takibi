@@ -8196,6 +8196,20 @@ fn syscall_signal_suspend_under(current_authority: borrow ProcessCurrent[current
     return SyscallAction::Block;
 }
 
+// GitHub issue #1563: truncate and ftruncate take a 64-bit length, which
+// ilp32 passes as a low/high register pair (x1, x2). The kernel truncates
+// only to 0, so a length beyond usize becomes ~0 and is refused as any
+// nonzero length is. On lp64 this is x1 unchanged.
+private inline fn syscall_argument_one(number: usize, x1: usize, x2: usize)
+        -> usize {
+    if (number != AARCH64_NR_TRUNCATE && number != AARCH64_NR_FTRUNCATE) {
+        return x1;
+    }
+    let length: u64 = user_abi_u64_argument(user_abi_current(), x1, x2);
+    if (length > (~(0 as usize)) as u64) { return ~(0 as usize); }
+    return length as usize;
+}
+
 // `frame_sp` is the EL0 frame this syscall entered on, for a signal frame
 // (GitHub issue #627); 0 from an in-kernel probe, which has none.
 fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
@@ -8251,7 +8265,8 @@ fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
     };
     workload_profile_note_syscall(number);
     let action: SyscallAction =
-        kernel_syscall_dispatch_action(esr, number, x0, x1, x2, x3, x4,
+        kernel_syscall_dispatch_action(esr, number, x0,
+            syscall_argument_one(number, x1, x2), x2, x3, x4,
             frame, &ext2_reader);
     // GitHub issue #559: the ext2 reader registered at entry is done with
     // ext2 by the time the handler has chosen what happens next, whatever
@@ -12816,17 +12831,19 @@ private inline fn syscall_execve_current_with(slot: borrow SyscallSlot[0],
     // GitHub issue #591: fifteen arguments plus the terminating NULL,
     // which is what the process record's four-bit argc field holds.
     // Eight was one short of `taskset -c 1 /bin/httpd -f -p 8080 -h /`.
+    // GitHub issue #1563: argv is an array of user-ABI pointers.
+    let argv_word: usize = user_abi_word_bytes(user_abi_current());
     for index: usize in 0..<16 {
-        let entry_offset: usize = index * 8;
+        let entry_offset: usize = index * argv_word;
         let entry_address: usize = match checked_add_usize(
             argv_address, entry_offset) {
             CheckedUsize::Overflow => { return SyscallExecveResult::Refused(LINUX_EFAULT); }
             CheckedUsize::Value(v) => { v }
         };
-        match user_range_check_read(current_authority, entry_address, 8) {
+        match user_range_check_read(current_authority, entry_address, argv_word) {
             UserReadRangeResult::Fault => { return SyscallExecveResult::Refused(LINUX_EFAULT); }
             UserReadRangeResult::Ok(range) => {
-                let (ok, string_address) = user_read_u64(range, 0);
+                let (ok, string_address) = user_read_word(range, 0);
                 if (ok == false) { return SyscallExecveResult::Refused(LINUX_EFAULT); }
                 if (string_address == 0) {
                     vector_terminated = true;

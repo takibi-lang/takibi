@@ -101,6 +101,7 @@ ENTRIES = {
         "user_abi_sigaction_has_restorer", "user_abi_sigaction_restorer_offset",
         "user_abi_itimerval_bytes", "user_abi_stack_bytes",
         "user_abi_stack_flags_offset", "user_abi_stack_size_offset",
+        "user_abi_elf_program_header_bytes", "user_abi_u64_argument",
     ],
     "kernel/lib/syscall_number_rv32.tkb": ["syscall_number_rv32"],
     "kernel/lib/user_abi_words.tkb": [

@@ -18,10 +18,12 @@
 //
 // A number is listed only when its handler reads and writes the user ABI's
 // layouts (kernel/lib/user_abi_layout.tkb) or touches no user struct whose
-// layout differs. Calls whose rv32 argument convention differs (llseek at
-// 62, mmap2 at 222, 64-bit offsets in register pairs), whose handlers still
-// assume lp64 (execve's argv array, clone's frame copy), or whose signal
-// frame is arch code (rt_sigreturn) stay Absent until that work is done.
+// layout differs. truncate64/ftruncate64 pass their length as a register
+// pair (kernel_syscall_dispatch combines it); mmap2 differs from mmap only
+// in its offset unit, which an anonymous-only mmap never reads. llseek (62)
+// writes its result through a pointer after the ext2 position path, which
+// finishes the syscall itself, and stays Absent; execve waits for the ELF32
+// mapper, clone and rt_sigreturn for an rv32 kernel (#1671).
 //
 // Current limitations (2026-12-11):
 // - No rv32 kernel calls syscall_number_rv32 yet; linux_user/syscall_rv32
@@ -33,16 +35,18 @@
 //   colliding and time32 numbers are Absent, not that the list is complete.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 47;
+const SYSCALL_RV32_ENTRIES: usize = 50;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 94] = {
+let SYSCALL_RV32_TABLE: [u16; 100] = {
     17, 17,      // getcwd
     23, 23,      // dup
     24, 24,      // dup3
     29, 29,      // ioctl (termios and winsize: same layout on both ABIs)
     34, 34,      // mkdirat
     35, 35,      // unlinkat
+    45, 45,      // truncate64 (length as a register pair, #1563 slice 6)
+    46, 46,      // ftruncate64
     48, 48,      // faccessat
     49, 49,      // chdir
     56, 56,      // openat
@@ -77,6 +81,8 @@ let SYSCALL_RV32_TABLE: [u16; 94] = {
     178, 178,    // gettid
     214, 214,    // brk
     215, 215,    // munmap
+    222, 222,    // mmap2: only anonymous mappings, so its page-unit
+                 // offset is never read
     226, 226,    // mprotect
     261, 261,    // prlimit64 (rlimit64: same layout)
     278, 278,    // getrandom
