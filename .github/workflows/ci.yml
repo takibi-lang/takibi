@@ -242,6 +242,20 @@ jobs:
           eval $(opam env)
           make trustedbasecheck
 
+      # GitHub issue #1681: lane timing on every run, green ones too, so
+      # scripts/ci_time_budget.py's CI_CPU_FACTOR can be re-derived per lane
+      # rather than from whole-job times.
+      - name: Preserve lane timing
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lane-timing-${{ matrix.part }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            _build/lane-timing/
+            _build/ci-timing/
+
       # Keep the UART and DDB evidence together with the exact ELFs whose
       # addresses it contains. Runner-local failure archives otherwise vanish.
       # Also on cancellation (#816): a part cut off at timeout-minutes is

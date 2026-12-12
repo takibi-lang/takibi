@@ -3,7 +3,8 @@
 
 import pathlib
 
-from ci_time_budget import CI, job_limit_minutes, verdict
+from ci_time_budget import (CI, MAKEFILE, CI_CPU_FACTOR, job_limit_minutes,
+                            part_lanes, project, projection, verdict)
 from pass_line import CaseCount, report_pass
 
 
@@ -31,6 +32,26 @@ def main() -> int:
         except ValueError:
             continue
         raise AssertionError(name)
+    # #1681: the projection.
+    parts = part_lanes()
+    assert set(parts) == set(CI_CPU_FACTOR), "a CI part has no CI_CPU_FACTOR, or a factor no part"
+    cases.note()
+    makefile = "agg: leaf-a leaf-b\nleaf-a:\n\tx\n"
+    rows = projection({"qemu": ["agg", "lone"]}, {"leaf-a": 100.0, "leaf-b": 50.0},
+                      makefile, limit)
+    (part, seconds, over, missing), = rows
+    assert missing == ["lone"], "an unmeasured lane was not named"
+    assert abs(seconds - (510 + CI_CPU_FACTOR["qemu"] * 150)) < 1e-6, \
+        "an aggregate was not replaced by its prerequisites"
+    assert not over, "a small part was projected over budget"
+    cases.note()
+    big = projection({"race": ["slow"]}, {"slow": 1e6}, makefile, limit)
+    assert big[0][2], "a part far over budget was not flagged"
+    cases.note()
+    unknown = projection({"newpart": ["slow"]}, {"slow": 1.0}, makefile, limit)
+    assert unknown[0][1] is None, "a part without a factor was projected"
+    cases.note()
+    project([])
     report_pass("ci-time-budget controls",
                 f"the {limit} min limit is read from {pathlib.Path(CI)}; the budget boundary "
                 f"and {cases.ran} shapes behave", controls=cases.ran)
