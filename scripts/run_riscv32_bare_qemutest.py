@@ -17,6 +17,16 @@ run_riscv32_bare_qemutest.py soc [--controls] <takibi> <build-dir>
     SoC's boot ROM. The simulator stops at --until or after --max cycles;
     it must report "[sim] OK" and print the line.
 
+run_riscv32_bare_qemutest.py soc-fb [--controls] <takibi> <build-dir>
+    GitHub issue #1628: soc_i9_fb.tkb drives the framebuffer
+    (kernel/drivers/video/fb.tkb) on the SoC simulated with --fb, and must
+    print "fb WIDTHxHEIGHT sum CHECKSUM frames ok" with the checksum of the
+    picture it drew (fb_sum below). --controls also refuses a wrong
+    expected line, and a driver copy that expects another contract
+    version must print its attach refusal ("fb: wrong id ...") instead.
+    The nibble order itself is checked where it is defined, by
+    takibi-hardware's scanout tests: a CPU read-back cannot see it.
+
 --controls first runs the passing case, then plants a wrong expected line
 a start that never reaches main (a hung program), and an atomic_test.tkb
 copy with a wrong fetch-add amount, which must print its specific FAIL
@@ -80,7 +90,34 @@ PLATFORMS = {
     # name: (main source, start, linker script, flat binary?)
     "qemu": ("virt.tkb", "start.S", "link.ld", False),
     "soc": ("soc_i9.tkb", "start_soc_i9.S", "link_soc_i9.ld", True),
+    "soc-fb": ("soc_i9_fb.tkb", "start_soc_i9.S", "link_soc_i9.ld", True),
 }
+FB_SRC = os.path.join("kernel", "drivers", "video", "fb.tkb")
+FB_ID_CHECK = "if (id != FB_ID) {"
+# The drawing: line y in colour (y / 8) & 15, then (0,0) = 15, (1,0) = 1,
+# (639,479) = 1; lines y % 32 == 0 and the last read back in raster order
+# as sum = sum * 31 + pixel + 1.
+FB_WIDTH, FB_HEIGHT = 640, 480
+# Drawing and reading back every pixel through the bus, then two frames of
+# 420000 cycles (the raster runs at the system clock's rate in the sim).
+FB_MAX_CYCLES = 40000000
+FB_TIMEOUT = 900.0
+
+
+def fb_sum():
+    special = {(0, 0): 15, (1, 0): 1, (FB_WIDTH - 1, FB_HEIGHT - 1): 1}
+    total = 0
+    for y in range(FB_HEIGHT):
+        if y % 32 != 0 and y != FB_HEIGHT - 1:
+            continue
+        line = (y // 8) & 15
+        for x in range(FB_WIDTH):
+            total = (total * 31 + special.get((x, y), line) + 1) & 0xFFFFFFFF
+    return total
+
+
+def fb_line(total):
+    return b"fb %dx%d sum %08x frames ok\n" % (FB_WIDTH, FB_HEIGHT, total)
 
 
 def run(cmd):
@@ -128,12 +165,19 @@ def build(takibi, platform, out, start_src=None, main_path=None):
     obj = os.path.join(out, platform + ".o")
     # The unused check covers this directory's files, not the kernel
     # library they use (boot_once.tkb). Absolute paths work since #1572.
+    if platform == "soc-fb":
+        planted = os.path.join(os.path.dirname(main_path), "fb.tkb")
+        unused = [main_path, planted if os.path.exists(planted)
+                  else os.path.join(ROOT, FB_SRC)]
+    else:
+        unused = [main_path, os.path.join(SRC, "hello.tkb"),
+                  os.path.join(os.path.dirname(main_path), ATOMIC_SRC)]
     run([takibi, main_path, "--target", TRIPLE,
-         "--features", "+a", "--regions", "--external-entry", "main",
-         "--check-unused-file", main_path,
-         "--check-unused-file", os.path.join(SRC, "hello.tkb"),
-         "--check-unused-file", os.path.join(os.path.dirname(main_path),
-                                             ATOMIC_SRC), "-o", obj])
+         # soc_i9's core is RV32IMA; the framebuffer driver multiplies
+        "--features", "+m,+a" if platform == "soc-fb" else "+a",
+        "--regions", "--external-entry", "main"]
+        + [a for u in unused for a in ("--check-unused-file", u)]
+        + ["-o", obj])
     start = os.path.join(SRC, start)
     if start_src is not None:
         start = os.path.join(out, "planted_start.S")
@@ -181,7 +225,7 @@ def hardware_checkout():
                           text=True).stdout.strip()
 
 
-def boot_soc(image, expected, timeout):
+def boot_soc(image, expected, timeout, fb=False):
     """Return (refusal or None, transcript, seconds)."""
     hw = hardware_checkout()
     sim = os.path.join(hw, "_build/default/designs/soc_i9/sim/main.exe")
@@ -198,12 +242,14 @@ def boot_soc(image, expected, timeout):
               'OPAMSWITCH OPAMROOT OCAMLPATH CAML_LD_LIBRARY_PATH '
               'OCAML_TOPLEVEL_PATH; cd "$1" && eval "$(scripts/toolchain.sh env)" '
               '&& cd "$2" && exec "$3" --verilator "$4" "$5" "$6" '
-              '--until "$7" --max "$8"')
+              '--until "$7" --max "$8" ${9:+"$9"}')
     t0 = time.monotonic()
     try:
         proc = subprocess.run(
             ["bash", "-c", script, "soc", hw, os.path.dirname(image), sim,
-             rom, dtb, image, until, str(SOC_MAX_CYCLES)],
+             rom, dtb, image, until,
+             str(FB_MAX_CYCLES if fb else SOC_MAX_CYCLES)]
+            + (["--fb"] if fb else []),
             stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         return ("simulator did not finish within %.0fs" % timeout,
@@ -230,6 +276,68 @@ def boot_soc(image, expected, timeout):
     return (None, expected, secs)
 
 
+def plant_fb_mutant(out):
+    """soc_i9_fb.tkb and a copy of fb.tkb that expects the next contract
+    version, inside the checkout; return the planted main file."""
+    rel = os.path.relpath(out, ROOT)
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(ROOT, FB_SRC)) as f:
+        driver = f.read()
+    if driver.count(FB_ID_CHECK) != 1:
+        raise SystemExit("FAIL riscv32-bare: %r not once in %s" % (FB_ID_CHECK, FB_SRC))
+    with open(os.path.join(out, "fb.tkb"), "w") as f:
+        f.write(driver.replace(FB_ID_CHECK, "if (id != FB_ID + 1) {"))
+    use = 'use "%s";' % FB_SRC.replace(os.sep, "/")
+    with open(os.path.join(SRC, "soc_i9_fb.tkb")) as f:
+        main = f.read()
+    if main.count(use) != 1:
+        raise SystemExit("FAIL riscv32-bare: %r not once in soc_i9_fb.tkb" % use)
+    planted = os.path.join(out, "soc_i9_fb.tkb")
+    with open(planted, "w") as f:
+        f.write(main.replace(use, 'use "%s/fb.tkb";' % rel))
+    return planted
+
+
+def main_fb(takibi, out, controls):
+    lane = "riscv32-bare-soc-fb"
+    boot = lambda img, want: boot_soc(img, want, FB_TIMEOUT, fb=True)
+    expected = fb_line(fb_sum())
+    image = build(takibi, "soc-fb", out)
+    bad, text, secs = boot(image, expected)
+    sys.stdout.write(text.decode(errors="replace"))
+    if bad:
+        print("FAIL %s: %s" % (lane, bad), file=sys.stderr)
+        return 1
+    if not controls:
+        report_pass(lane, "the framebuffer driver drew and read back its "
+                    "picture and saw two frames in %.2fs" % secs, boots=1)
+        return 0
+    mutant_out = os.path.join(out, "id-mutant")
+    mutant = build(takibi, "soc-fb", mutant_out,
+                   main_path=plant_fb_mutant(mutant_out))
+    refusal = b"fb: wrong id 54464201\n"
+    bad, _, _ = boot(mutant, refusal)
+    if bad:
+        print("FAIL %s-controls: the id mutant did not print %r: %s"
+              % (lane, refusal, bad), file=sys.stderr)
+        return 1
+    for name, img, want in [("wrong expected line", image,
+                             fb_line(fb_sum() ^ 1)),
+                            ("driver expecting another version", mutant,
+                             expected)]:
+        bad, _, secs = boot(img, want)
+        if bad is None:
+            print("FAIL %s-controls: %s was accepted" % (lane, name),
+                  file=sys.stderr)
+            return 1
+        print("refused %s in %.2fs: %s" % (name, secs, bad))
+    report_pass(lane + "-controls", "the passing run is accepted; a wrong "
+                "expected line and a driver expecting another contract version are "
+                "refused; that driver prints its attach refusal",
+                cases=3)
+    return 0
+
+
 def main(argv):
     args = argv[1:]
     platform = args.pop(0) if args and args[0] in PLATFORMS else None
@@ -240,6 +348,8 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     takibi, out = os.path.abspath(args[0]), os.path.abspath(args[1])
+    if platform == "soc-fb":
+        return main_fb(takibi, out, controls)
     if platform == "qemu":
         lease(1)
         boot, timeout, hang_timeout = boot_qemu, QEMU_TIMEOUT, QEMU_HANG_TIMEOUT

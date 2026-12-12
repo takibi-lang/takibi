@@ -2,7 +2,7 @@
 # The framebuffer register contract (GitHub issue #1628, maintainer
 # decision D60 Q2 (b)). takibi-hardware's ip/fb/src/fb_contract.ml is the
 # single source; its ip/fb/bin/contract.exe prints the Takibi file that is
-# checked in here as kernel/tests/riscv32_bare/fb_contract.tkb.
+# checked in here as kernel/drivers/video/fb_contract.tkb.
 #
 #   fb_contract.sh check     regenerate from the checkout pinned in
 #                            hardware.lock and fail on any difference
@@ -19,7 +19,7 @@
 # uses a local clone for paired changes.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-file=$root/kernel/tests/riscv32_bare/fb_contract.tkb
+file=$root/kernel/drivers/video/fb_contract.tkb
 
 generate() {
   local hw

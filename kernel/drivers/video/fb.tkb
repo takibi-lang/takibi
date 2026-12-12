@@ -1,0 +1,187 @@
+// The takibi-hardware framebuffer (GitHub issue #1628, work item 3): an
+// indexed-colour picture in device memory, scanned out over DVI.
+//
+// Every offset, field and format code comes from fb_contract.tkb, which is
+// generated from takibi-hardware's ip/fb/src/fb_contract.ml (make
+// fb-contract-check). Nothing here depends on the resolution or on where
+// the pixels live (maintainer decision D60 Q1): fb_attach reads FORMAT,
+// WIDTH, HEIGHT, STRIDE, BASE and SIZE from the device and refuses a shape
+// this driver does not understand.
+//
+// Current limitations (2026-12-12). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - One device, one caller: the handles and the geometry are globals that
+//   fb_attach fills once during boot (the BootPhase token) and nothing
+//   serialises later callers. The only caller is the bare riscv32 test
+//   kernel/tests/riscv32_bare/soc_i9_fb.tkb; kernel integration comes with
+//   the RV32 kernel (#1628 work item 1).
+// - Only FB_FORMAT_INDEXED4_LE is drawn; any other FORMAT is refused at
+//   attach time rather than drawn wrongly.
+// - fb_wait_frames bounds its wait by a poll count, not a clock: the bare
+//   test has no timer.
+
+use "kernel/lib/boot_once.tkb";
+use "kernel/drivers/video/fb_contract.tkb";
+
+let mut fb_regs: IoHandle(FbRegs);
+let mut fb_mem: IoHandle(FbMem);
+
+// The geometry the device reported at attach time.
+let mut fb_width: u32 = 0;
+let mut fb_height: u32 = 0;
+let mut fb_stride: u32 = 0;
+let mut fb_size: u32 = 0;
+
+must_use variant FbAttach {
+    Attached;
+    // No register window of that size at FB_REGS_BASE.
+    NoRegisters;
+    // ID is not this contract's magic and version.
+    WrongId(u32);
+    // A pixel format this driver does not draw.
+    UnknownFormat(u32);
+    // WIDTH, HEIGHT, STRIDE, BASE or SIZE do not describe one
+    // INDEXED4_LE picture inside the pixel window.
+    BadGeometry;
+    NoPixelMemory;
+}
+
+// A pixel position checked against the attached geometry.
+variant FbPoint {
+    Inside(usize);
+    Outside;
+}
+
+fn fb_attach(phase: borrow BootPhase[boot]) -> FbAttach !{unsafe} {
+    let RegionBytes::Assumed(window) = region_bytes_assume(FB_REGS_BASE, FB_REGS_BYTES) else {};
+    match io_handle_attach(&fb_regs, window) {
+        IoAttach::TooSmall => { return FbAttach::NoRegisters; }
+        IoAttach::Attached => {}
+    }
+    let id: u32 = fb_regs.id;
+    if (id != FB_ID) {
+        return FbAttach::WrongId(id);
+    }
+    let format: u32 = fb_regs.format;
+    if (format != FB_FORMAT_INDEXED4_LE) {
+        return FbAttach::UnknownFormat(format);
+    }
+    let width: u32 = fb_regs.width;
+    let height: u32 = fb_regs.height;
+    let stride: u32 = fb_regs.stride;
+    let size: u32 = fb_regs.size;
+    let base: u32 = fb_regs.base;
+    // Two pixels per byte; the picture must fit the window the device
+    // names and must start at the contract's pixel memory.
+    if (width == 0 || height == 0 || width > 4096 || height > 4096
+        || stride < (width + 1) / 2 || stride > 2048
+        || size < stride * height || (size as usize) > FB_MEM_WINDOW_BYTES
+        || (base as usize) != FB_MEM_BASE) {
+        return FbAttach::BadGeometry;
+    }
+    let RegionBytes::Assumed(pixels) = region_bytes_assume(FB_MEM_BASE, FB_MEM_WINDOW_BYTES) else {};
+    match io_handle_attach(&fb_mem, pixels) {
+        IoAttach::TooSmall => { return FbAttach::NoPixelMemory; }
+        IoAttach::Attached => {}
+    }
+    fb_width = width;
+    fb_height = height;
+    fb_stride = stride;
+    fb_size = size;
+    return FbAttach::Attached;
+}
+
+fn fb_width_now() -> u32 { return fb_width; }
+fn fb_height_now() -> u32 { return fb_height; }
+
+// The byte holding (x, y) (contract: byte y * STRIDE + x / 2); fb_shift
+// gives the nibble's place in it (even x in bits 3..0).
+fn fb_point(x: u32, y: u32) -> FbPoint {
+    if (x >= fb_width || y >= fb_height) {
+        return FbPoint::Outside;
+    }
+    let offset: usize = (y as usize) * (fb_stride as usize) + ((x / 2) as usize);
+    return FbPoint::Inside(offset);
+}
+
+fn fb_shift(x: u32) -> u32 {
+    return (x & 1) * 4;
+}
+
+fn fb_set_palette(index: {0..<FB_PALETTE_ENTRIES as usize}, rgb: u32) {
+    fb_regs.palette[index] = rgb & (FB_PALETTE_RED_MASK | FB_PALETTE_GREEN_MASK | FB_PALETTE_BLUE_MASK);
+}
+
+fn fb_put_pixel(x: u32, y: u32, colour: {0..<16 as u32}) {
+    match fb_point(x, y) {
+        FbPoint::Outside => {}
+        FbPoint::Inside(offset) => {
+            let shift: u32 = fb_shift(x);
+            if (offset < FB_MEM_WINDOW_BYTES) {
+                let old: u32 = fb_mem.bytes[offset] as u32;
+                let kept: u32 = old & ~(0xF << shift);
+                fb_mem.bytes[offset] = (kept | (colour << shift)) as u8;
+            }
+        }
+    }
+}
+
+// The colour index at (x, y); 0 outside the picture.
+fn fb_get_pixel(x: u32, y: u32) -> u32 {
+    match fb_point(x, y) {
+        FbPoint::Outside => { return 0; }
+        FbPoint::Inside(offset) => {
+            let shift: u32 = fb_shift(x);
+            if (offset < FB_MEM_WINDOW_BYTES) {
+                return ((fb_mem.bytes[offset] as u32) >> shift) & 0xF;
+            }
+            return 0;
+        }
+    }
+}
+
+// Line y, every pixel, in one colour; byte writes, two pixels each.
+fn fb_fill_line(y: u32, colour: {0..<16 as u32}) {
+    if (y >= fb_height) {
+        return;
+    }
+    let both: u8 = (colour | (colour << 4)) as u8;
+    let start: usize = (y as usize) * (fb_stride as usize);
+    let bytes: usize = ((fb_width + 1) / 2) as usize;
+    for k: usize in 0..<bytes {
+        let offset: usize = start + k;
+        if (offset < FB_MEM_WINDOW_BYTES) {
+            fb_mem.bytes[offset] = both;
+        }
+    }
+}
+
+fn fb_enable(on: bool) {
+    if (on) {
+        fb_regs.ctrl = FB_CTRL_ENABLE_MASK;
+    } else {
+        fb_regs.ctrl = 0;
+    }
+}
+
+fn fb_frame() -> u32 {
+    return (fb_regs.status & FB_STATUS_FRAME_MASK) >> FB_STATUS_FRAME_SHIFT;
+}
+
+must_use variant FbWait {
+    Done;
+    TimedOut;
+}
+
+// Wake-and-recheck: returns Done once STATUS.FRAME has advanced by
+// `frames` since the call, or TimedOut after `max_polls` reads; a caller
+// that needs a time bound passes one it has derived from a clock.
+fn fb_wait_frames(frames: u32, max_polls: u32) -> FbWait {
+    let start: u32 = fb_frame();
+    for poll: u32 in 0..<max_polls {
+        if (((fb_frame() - start) & 0xFFFF) >= frames) {
+            return FbWait::Done;
+        }
+    }
+    return FbWait::TimedOut;
+}

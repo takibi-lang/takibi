@@ -1,0 +1,108 @@
+// GitHub issue #1628 (work item 3): the framebuffer driver on the
+// takibi-hardware SoC built with the framebuffer (soc_i9 sim --fb), bare
+// riscv32 like soc_i9.tkb. It attaches the device, draws one colour per
+// line, puts a few single pixels, reads lines back into a checksum,
+// turns the output on and waits for two frames, then prints one line that
+// scripts/run_riscv32_bare_qemutest.py compares byte for byte.
+
+use "kernel/tests/riscv32_bare/hello.tkb";
+use "kernel/drivers/video/fb.tkb";
+
+fn put_hex(value: u32) {
+    for k: u32 in 0..<8 {
+        let digit: u32 = (value >> (28 - 4 * k)) & 0xF;
+        if (digit < 10) {
+            uart_putc((0x30 + digit) as u8);
+        } else {
+            uart_putc((0x57 + digit) as u8);
+        }
+    }
+}
+
+fn put_dec(value: u32) {
+    let mut digits: [u8; 10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    let mut rest: u32 = value;
+    let mut count: usize = 0;
+    for k: usize in 0..<10 {
+        if (k == 0 || rest != 0) {
+            digits[k] = (0x30 + (rest % 10)) as u8;
+            rest = rest / 10;
+            count = k + 1;
+        }
+    }
+    for k: usize in 0..<10 {
+        let index: usize = 9 - k;
+        if (index < count) {
+            uart_putc(digits[index]);
+        }
+    }
+}
+
+fn draw_and_check() -> u32 {
+    fb_set_palette(0, 0x000000);
+    fb_set_palette(1, 0xFFFFFF);
+    fb_set_palette(15, 0x3366CC);
+    let height: u32 = fb_height_now();
+    let width: u32 = fb_width_now();
+    for y: u32 in 0..<height {
+        fb_fill_line(y, ((y / 8) & 0xF) as {0..<16 as u32});
+    }
+    // Neighbouring pixels share a byte: both nibbles must survive.
+    fb_put_pixel(0, 0, 15);
+    fb_put_pixel(1, 0, 1);
+    fb_put_pixel(width - 1, height - 1, 1);
+    // Read back every 32nd line and the last one (the simulated core
+    // reads device memory slowly; this covers every colour band edge
+    // pattern and the three single pixels).
+    let mut sum: u32 = 0;
+    for y: u32 in 0..<height {
+        if ((y & 31) == 0 || y == height - 1) {
+            for x: u32 in 0..<width {
+                sum = (sum * 31) + fb_get_pixel(x, y) + 1;
+            }
+        }
+    }
+    return sum;
+}
+
+// After a failure line: let it leave the UART, then wait for the runner.
+fn stop() {
+    uart_drain();
+    while (true) {
+        wfi();
+    }
+}
+
+fn main() !{unsafe} {
+    let mut phase = boot_phase_mint();
+    let attached: bool = uart_attach(phase);
+    let fb: FbAttach = fb_attach(phase);
+    boot_phase_end(phase);
+    if (attached == false) {
+        while (true) { wfi(); }
+    }
+    match fb {
+        FbAttach::Attached => {}
+        FbAttach::NoRegisters => { uart_puts(bs"fb: no registers\n"); stop(); }
+        FbAttach::WrongId(id) => { uart_puts(bs"fb: wrong id "); put_hex(id); uart_puts(bs"\n"); stop(); }
+        FbAttach::UnknownFormat(format) => { uart_puts(bs"fb: unknown format "); put_hex(format); uart_puts(bs"\n"); stop(); }
+        FbAttach::BadGeometry => { uart_puts(bs"fb: bad geometry\n"); stop(); }
+        FbAttach::NoPixelMemory => { uart_puts(bs"fb: no pixel memory\n"); stop(); }
+    }
+    let sum: u32 = draw_and_check();
+    fb_enable(true);
+    uart_puts(bs"fb ");
+    put_dec(fb_width_now());
+    uart_puts(bs"x");
+    put_dec(fb_height_now());
+    uart_puts(bs" sum ");
+    put_hex(sum);
+    match fb_wait_frames(2, 10000000) {
+        FbWait::Done => { uart_puts(bs" frames ok\n"); }
+        FbWait::TimedOut => { uart_puts(bs" frames timed out\n"); }
+    }
+    uart_drain();
+    while (true) {
+        wfi();
+    }
+}

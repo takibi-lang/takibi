@@ -129,6 +129,7 @@ TABLES = {
         "height": 0x10, "stride": 0x14, "base": 0x18, "size": 0x1C,
         "status": 0x20,
     }.items()}, "palette": (0x40, 16, "takibi-hardware-fb")},
+    "FbMem": {"bytes": (0x00, 0x1000000, "takibi-hardware-fb")},
     "VirtioMmioRegs": {**{name: (offset, None, "virtio") for name, offset in {
         "magic": 0x00, "version": 0x04, "device_id": 0x08,
         "device_features": 0x10, "device_features_sel": 0x14,
