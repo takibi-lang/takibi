@@ -1,0 +1,73 @@
+// GitHub issue #1651 (D64 stage 2, D67): a variant lent by `&v` to a
+// `borrow &V` parameter and matched through the reference with `match *p`.
+// Struct payloads bind as references into the variant's storage, scalar
+// payloads by value. The refusals are in test/test_takibi.ml.
+
+struct Image { bytes: []u8; length: usize; }
+struct Pair { primary: Image; interpreter: Image; }
+must_use variant Resolved { Missing; Single(Image); Double(Pair); Code(usize); }
+
+let mut storage: [u8; 8];
+
+fn first_byte(image: borrow &Image) -> usize {
+    let bytes = image.bytes;
+    for b in bytes { return b as usize; }
+    return 0;
+}
+
+fn describe(resolved: borrow &Resolved) -> usize {
+    match *resolved {
+        Resolved::Missing => { return 0; }
+        Resolved::Single(image) => { return first_byte(image) + image.length; }
+        Resolved::Double(pair) => {
+            return first_byte(&pair.primary) * 100 + first_byte(&pair.interpreter)
+                + pair.interpreter.length;
+        }
+        Resolved::Code(code) => { return code; }
+    }
+}
+
+// Forwarding the borrow, then matching again one level down.
+fn describe_twice(resolved: borrow &Resolved) -> usize {
+    return describe(resolved) + describe(resolved);
+}
+
+fn discharge(resolved: Resolved) {
+    match resolved {
+        Resolved::Missing => {}
+        Resolved::Single(_) => {}
+        Resolved::Double(_) => {}
+        Resolved::Code(_) => {}
+    }
+}
+
+fn app_main() {
+    storage[0] = 7;
+    storage[4] = 3;
+    let mut single_image: Image = { storage[0..<4], 10 };
+    let mut single: Resolved = Resolved::Single(single_image);
+    uart_puts("single (7 + 10): ");
+    uart_print(describe(&single));
+    uart_puts("\n");
+    discharge(single);
+
+    let mut primary: Image = { storage[0..<4], 1 };
+    let mut interpreter: Image = { storage[4..<8], 2 };
+    let mut pair: Pair = { primary, interpreter };
+    let mut double: Resolved = Resolved::Double(pair);
+    uart_puts("double (7 * 100 + 3 + 2), twice: ");
+    uart_print(describe_twice(&double));
+    uart_puts("\n");
+    discharge(double);
+
+    let mut code: Resolved = Resolved::Code(42);
+    let mut missing: Resolved = Resolved::Missing;
+    uart_puts("code, missing: ");
+    uart_print(describe(&code));
+    uart_puts(" ");
+    uart_print(describe(&missing));
+    uart_puts("\n");
+    discharge(code);
+    discharge(missing);
+    uart_puts("done\n");
+}

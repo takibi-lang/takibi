@@ -1,0 +1,4 @@
+single (7 + 10): 17
+double (7 * 100 + 3 + 2), twice: 1410
+code, missing: 42 0
+done

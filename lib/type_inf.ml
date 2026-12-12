@@ -738,6 +738,14 @@ let record_generic_variant_site loc vtype targs =
   if targs <> [] then
     Hashtbl.replace generic_variant_sites (loc_key loc) (vtype, targs)
 
+(* GitHub issue #1651 (D67): `match *p` with `p: borrow &V`, keyed by the
+   subject expression's location. Its struct payloads bind as `&Payload`
+   into the variant's storage; nothing is copied. *)
+let match_through_reference : (string, unit) Hashtbl.t = Hashtbl.create 8
+
+let is_match_through_reference (e : Ast.expr) =
+  Hashtbl.mem match_through_reference (loc_key e.loc)
+
 let generic_variant_site_instance (loc : Ast.loc)
     : (string * Ast.type_expr list) option =
   Option.map (fun (vtype, targs) ->
@@ -7980,7 +7988,10 @@ and infer_addrof_wrapped senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
          raise (TypeError (e.loc, Printf.sprintf
            "cannot take the address of erased view '%s': views have no runtime storage"
            name));
-       if is_variant_ty t then
+       (* GitHub issue #1651 (D67): `&v` as a shared reference is checked
+          again by the provenance pass, which accepts it only as a direct
+          argument to a `borrow &V` parameter. *)
+       if is_variant_ty t && wrap <> `Ref then
          raise (TypeError (e.loc, Printf.sprintf
            "cannot take the address of variant '%s': an alias would escape payload ownership tracking"
            name));
@@ -9496,7 +9507,18 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
       ) enum_variants;
       (tyenv, raw_locals')
   | Match (disc, arms) ->
-      let dt = infer_expr senv eenv tyenv fenv disc in
+      (* GitHub issue #1651 (D67): `match *p` through a `&V` reference. *)
+      let through_reference = match disc.desc with
+        | Deref ({ desc = Var _; _ } as pointer) ->
+            (match repr (infer_expr senv eenv tyenv fenv pointer) with
+             | TRef v -> (match repr v with TVariant _ -> Some v | _ -> None)
+             | _ -> None)
+        | _ -> None in
+      let dt = match through_reference with
+        | Some v ->
+            Hashtbl.replace match_through_reference (loc_key disc.loc) ();
+            v
+        | None -> infer_expr senv eenv tyenv fenv disc in
       let infer_arm_body env rl body =
         let (_, rl') = fold_stmts_with_future_writes
           (fun (env, locs) stmt ->
@@ -9639,6 +9661,16 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
                           "variant payload binding '%s' shadows an existing value; choose a fresh arm-local name"
                           name));
                       let payload_ty = open_payload schema in
+                      let payload_ty = match through_reference with
+                        | None -> payload_ty
+                        | Some _ ->
+                            if is_mutable then
+                              raise (TypeError (s.loc, Printf.sprintf
+                                "a payload matched through a reference is borrowed; \
+                                 '%s' cannot be a `mut` binding" name));
+                            (match struct_instance (repr payload_ty) with
+                             | Some _ -> TRef payload_ty
+                             | None -> payload_ty) in
                       (match struct_instance (repr payload_ty) with
                        | Some (packet, _) when Init_state.owner_prefix packet <> None ->
                            let id = Option.bind !active_local_bindings (fun bindings ->
@@ -10470,6 +10502,7 @@ let reset_compilation_state () =
   reset_table view_params;
   reset_table variant_defs;
   reset_table generic_variant_sites;
+  reset_table match_through_reference;
   Types.generic_variant_instances_seen := [];
   reset_table variant_kinds;
   reset_table variant_params;
@@ -11682,6 +11715,11 @@ let infer_program (prog : Ast.toplevel list) : program_types =
            || type_mentions_linear ret then raise (TypeError (loc,
           "scoped callbacks cannot return ownership or authority"));
         validate_nonparam_type loc ret
+    (* GitHub issue #1651 (D67): a shared borrow of a closed variant, read
+       only by `match *p` (match through a reference). *)
+    | Ast.TypeBorrow (Ast.TypeRef (Ast.TypeVariant (name, [], []) as inner))
+      when Hashtbl.mem variant_defs name ->
+        validate_complete_type loc true inner
     | Ast.TypeBorrow (Ast.TypeSingleton ((Ast.TypeRef inner | Ast.TypeRefMut inner), _))
     | Ast.TypeBorrow (Ast.TypeRef inner | Ast.TypeRefMut inner) ->
         validate_ref_referent loc inner;
@@ -14072,7 +14110,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
      Plain data, slices and non-resource pointers only: no affine, linear,
      must-use, indexed-owner or view component, so duplicating a shared view
      of it duplicates no obligation. *)
-  let shared_borrow_plain_data ty =
+  let shared_borrow_plain_data ?(top_must_use = false) ty =
     let rec visit seen ty =
       if is_tracked_type ty then false
       else match ty with
@@ -14100,7 +14138,20 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         | Ast.TypeVariant _ -> false
         | _ -> true
     in
-    visit StringSet.empty ty
+    (* A must_use variant itself may be lent (#1651, D67): its handling
+       obligation stays with the owner. Its payloads are still checked. *)
+    if top_must_use && is_must_use_type ty
+       && not (is_affine_type ty || is_linear_type ty) then
+      match ty with
+      | Ast.TypeNamed name | Ast.TypeVariant (name, [], []) ->
+          (match Hashtbl.find_opt variant_defs name with
+           | Some cases ->
+               List.for_all (fun (_, payload) ->
+                 Option.fold ~none:true ~some:(visit (StringSet.singleton name))
+                   payload) cases
+           | None -> false)
+      | _ -> false
+    else visit StringSet.empty ty
   in
   (* A provenance summary is checked against its Takibi body. Runtime
      function values cannot erase the summary because TFun has no such row. *)
@@ -15998,6 +16049,10 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                let p = pfield base_name fname in
                require_available e.loc moved p;
                if consume then mv_consume p moved else moved
+           (* #1651: in `p.a.b` the inner `p.a` is a place on the way to
+              the projected field, not a copy; the outer read is checked
+              above for what it actually copies. *)
+           | Ast.FieldGet _ -> check_expr ~as_place:true taints moved false base_expr
            | _ -> check_expr ~as_place taints moved false base_expr)
       | Ast.Call (("dma_begin_rx" | "dma_finish_owned_rx"
                   | "dma_begin_tx" | "dma_finish_owned_tx") as operation,
@@ -16387,16 +16442,26 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                              | Ast.TypeRefMut _ | Ast.TypeSlice _) -> false
                      | _ -> local_place base)
                 | _ -> false in
+              (* D67: a variant, must_use included, is lent the same way; the
+                 lend does not discharge the owner's must_use obligation. *)
+              let variant_type = function
+                | Ast.TypeVariant (name, [], []) | Ast.TypeNamed name ->
+                    Hashtbl.mem variant_defs name
+                | _ -> false in
+              let lendable ty =
+                if variant_type ty then
+                  shared_borrow_plain_data ~top_must_use:true ty
+                else shared_borrow_plain_data ty in
               match arg.desc, param with
               | Ast.AddrOf place,
                 Some (Ast.TypeBorrow (Ast.TypeRef inner)) ->
                   local_place place
                   && not (opaque_indirect_call e)
                   && StringSet.mem target checked_loan_bodies
-                  && type_contains_region_alias inner
-                  && shared_borrow_plain_data inner
+                  && (type_contains_region_alias inner || variant_type inner)
+                  && lendable inner
                   && (match expr_ast_type place with
-                      | Some ty -> shared_borrow_plain_data ty
+                      | Some ty -> lendable ty
                       | None -> false)
               | _ -> false in
             let arg_taint =
@@ -16622,7 +16687,17 @@ let infer_program (prog : Ast.toplevel list) : program_types =
             | Ast.Unsafe inner -> check_slot inner
             | _ -> require_no_taint_address e.loc taints place in
           (* #1651: a call-scoped shared borrow accepted by check_args. *)
-          if not call_borrow then check_slot a;
+          if not call_borrow then begin
+            check_slot a;
+            (match Option.map strip_borrow (expr_ast_type a) with
+             | Some (Ast.TypeVariant (name, _, _) | Ast.TypeNamed name)
+               when Hashtbl.mem variant_defs name ->
+                 raise (TypeError (e.loc, Printf.sprintf
+                   "cannot take the address of variant '%s' here: a variant \
+                    is lent only as a direct argument to a `borrow &%s` \
+                    parameter" (taint_source_name a) name))
+             | _ -> ())
+          end;
           check_expr ~as_place:true taints moved false a
       | Ast.Deref a ->
           if not as_place then
@@ -17137,7 +17212,14 @@ let infer_program (prog : Ast.toplevel list) : program_types =
            | None -> Hashtbl.remove visible_bindings name);
           (moved, declared, TaintEnv.join_branches taints body_taints)
       | Ast.Match (e, arms) ->
-          let moved = check_expr taints moved true e in
+          (* GitHub issue #1651 (D67): `match *p` reads through the
+             reference; nothing is copied, so it is a place, not a load. *)
+          let through_reference = match e.desc with
+            | Ast.Deref pointer when is_match_through_reference e -> Some pointer
+            | _ -> None in
+          let moved = match through_reference with
+            | Some _ -> check_expr ~as_place:true taints moved false e
+            | None -> check_expr taints moved true e in
           let results = List.mapi (fun arm_index arm ->
             let (binding, binding_ty, body) = match arm with
               | Ast.ArmVariant (vtype, cname, binding, b) ->
@@ -17167,6 +17249,18 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                         in
                         Option.map strip_exists schema
                   in
+                  let payload_ty = match through_reference, payload_ty with
+                    | Some _, Some ty ->
+                        if not (shared_borrow_plain_data ty) then
+                          raise (TypeError (s.loc, Printf.sprintf
+                            "payload '%s::%s' has an affine, linear, must-use, \
+                             indexed-owner or view part and cannot be matched \
+                             through a reference" vtype cname));
+                        (match ty with
+                         | Ast.TypeNamed name when StringMap.mem name senv ->
+                             Some (Ast.TypeRef ty)
+                         | _ -> Some ty)
+                    | _ -> payload_ty in
                   (binding, payload_ty, b)
               | Ast.ArmWild b | Ast.ArmMiss b -> (None, None, b)
               | Ast.ArmIntLit (_, b) | Ast.ArmByteSliceLit (_, b) -> (None, None, b)
@@ -17207,8 +17301,10 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                checked argument/owner provenance union. *)
             let arm_taints = match binding with
               | Some (Ast.PayloadBind (name, _)) ->
-                  let paths = match binding_ty with
-                    | Some ty when type_contains_region_alias ty ->
+                  let paths = match binding_ty, through_reference with
+                    | Some ty, Some pointer when type_contains_region_alias ty ->
+                        expr_taint taints pointer
+                    | Some ty, None when type_contains_region_alias ty ->
                         expr_taint taints e
                     | _ -> PathSet.empty in
                   TaintEnv.set name paths taints

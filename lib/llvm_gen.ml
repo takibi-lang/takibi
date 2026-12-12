@@ -7363,7 +7363,17 @@ let gen_func ?prog_types fdef =
               inner
           | _ -> disc
         in
-        let (disc_ty, disc_v) = gen_expr locals disc in
+        (* GitHub issue #1651 (D67): `match *p` through a `&V` reads the tag
+           and addresses the payload through p; the variant is not loaded. *)
+        let through_reference = match disc.desc with
+          | Deref pointer when Type_inf.is_match_through_reference disc ->
+              (match gen_expr locals pointer with
+               | (TypeRef vty, ptr) -> Some (vty, ptr)
+               | _ -> raise (Error "BUG: match through a non-reference"))
+          | _ -> None in
+        let (disc_ty, disc_v) = match through_reference with
+          | Some (vty, ptr) -> (vty, ptr)
+          | None -> gen_expr locals disc in
         if List.exists (function ArmByteSliceLit _ -> true | _ -> false) arms
         then begin
           let elem_ty = match disc_ty with
@@ -7423,9 +7433,13 @@ let gen_func ?prog_types fdef =
              numeric enum and looking it up in enum_variants_tbl. *)
           | _ -> arm_variant_name
         in
-        let switch_v = match variant_name with
-          | Some _ -> build_extractvalue disc_v 0 "variant.tag" builder
-          | None -> disc_v
+        let switch_v = match variant_name, through_reference with
+          | Some _, Some (vty, ptr) ->
+              let tag_ptr = build_struct_gep (ltype_of_ast vty) ptr 0
+                  "variant.tag.ptr" builder in
+              build_load (i32_type context) tag_ptr "variant.tag" builder
+          | Some _, None -> build_extractvalue disc_v 0 "variant.tag" builder
+          | None, _ -> disc_v
         in
         let switch_ll_ty = type_of switch_v in
         let merge_bb = append_block context "match_merge" f in
@@ -7513,11 +7527,21 @@ let gen_func ?prog_types fdef =
                           vtype cname))
                     in
                     let payload_ty = runtime_payload_type schema in
-                    let payload_v = match layout.variant_payload_field with
-                      | Some field ->
-                          build_extractvalue disc_v field
-                            ("variant." ^ name) builder
-                      | None -> erased_view_value ()
+                    let (payload_ty, payload_v) = match through_reference,
+                        layout.variant_payload_field with
+                      | Some (vty, ptr), Some field ->
+                          let field_ptr = build_struct_gep (ltype_of_ast vty)
+                              ptr field ("variant." ^ name ^ ".ptr") builder in
+                          (match payload_ty with
+                           | TypeNamed sname when Hashtbl.mem struct_fields sname ->
+                               (TypeRef payload_ty, field_ptr)
+                           | _ ->
+                               (payload_ty, build_load (ltype_of_ast payload_ty)
+                                  field_ptr ("variant." ^ name) builder))
+                      | _, Some field ->
+                          (payload_ty, build_extractvalue disc_v field
+                            ("variant." ^ name) builder)
+                      | _, None -> (payload_ty, erased_view_value ())
                     in
                     let old_id = Hashtbl.find_opt locals.visible name in
                     let binding_id = match Local_bindings.id_for_arm
