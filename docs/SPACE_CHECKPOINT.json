@@ -2,11 +2,11 @@
   "date": "2026-12-12",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "b10f4b8a184785bb8817cfbdcd9bac045b01742dd61b8e29a64852d33da1f471",
-  "workload": "Issue #1675 slice e: the riscv32 exception lowering keeps the hart id in tp across U (kernel_tp frame word, read_tp row) and the riscv32 harness counts timer ticks per hart; no production kernel compiles the riscv32 files.",
+  "source_sha256": "977e3400a4111a8a4d39e0b2cad80d9f19314802850725fb2190d254558cf336",
+  "workload": "Issue #1638 (D65): the #[test_only] attribute; 450 production-file functions only a test root reaches are marked, and the production roots run the unused check instead of --internal-allow-unused. The attribute changes no code generation.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against 3f45b37ef: both production kernels' text, data, BSS, read-only symbols and usable_ram_start are unchanged. Accepted.",
-  "next_trigger": "The first production kernel that runs riscv32 SMP or per-hart timers, or the next change to kernel sources, layout, allocators or compiler code generation."
+  "assessment": "Measured with scripts/space_delta.py against 1e20f3188: both production kernels' text, data, BSS, read-only symbols and usable_ram_start are unchanged (the linker already dropped the test-only functions). Accepted.",
+  "next_trigger": "#1691 (moving #[test_only] clusters into kernel-test files), or the next change to kernel sources, layout, allocators or compiler code generation."
 }
