@@ -90,6 +90,10 @@ if [ "$action" = run ]; then
         fail "benchmark needs the pinned Linux kernel and four online CPUs"
 fi
 
+# Keep kernel messages (EXT4 mount lines) off the console from here on: on
+# the 2026-12-12 RPi5 run they split usb-root's receipt lines mid-line and
+# the reporter refused the transcript (#1158, D68). dmesg keeps them.
+echo 1 >/proc/sys/kernel/printk
 busybox mkdir /usb-root.lock || fail "USB root session already active"
 root_mounted=false
 root_writable=false

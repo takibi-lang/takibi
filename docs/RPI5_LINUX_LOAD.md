@@ -214,6 +214,12 @@ the exact shell fixture when preparing the RAM init archive so these
 hashes agree. The check uses only host artifacts and the existing UART
 log, with no additional reads on the board.
 
+`usb-root` lowers the console log level to 1 before it touches the disk,
+so kernel messages such as EXT4 mount lines cannot split its receipt lines
+(they did on 2026-12-12; `dmesg` keeps them). The reporter judges only the
+run's own receipts, after the run's device identity line, so the earlier
+`inspect` and any `restore` in the same transcript are fine (#1158, D68).
+
 The Linux transcript names its release before the workload begins.
 Pass the transcript as `LOAD_LINUX_TRANSCRIPT` and its host timing log
 as `LOAD_LINUX_TIMING_LOG` to `make hwcheck-load-rpi5`. The timing log

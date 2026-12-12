@@ -1706,6 +1706,11 @@ $(KERNEL_SHELL_EXT2_IMAGE): $(KERNEL_EXT2_IMAGE) \
 	# GitHub issue #980: in /lib, which no ash listing shows.
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_HANG_CORE_ELF) $@.$(MAKE_PID).tmp:/lib/hang-core
 	debugfs -w -R 'set_inode_field /lib/hang-core mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	# GitHub issue #1158 (D68): load.sh runs stress-ng as the non-root
+	# `load` user, and mke2fs's default 5% root reserve (307 blocks) exceeds
+	# the image's free blocks, so Linux refused every unprivileged write
+	# (exec ENOSPC). Takibi has no uid model and ignored the reserve.
+	tune2fs -r 0 $@.$(MAKE_PID).tmp >/dev/null
 	python3 scripts/ext2_fixed_times.py $@.$(MAKE_PID).tmp $(KERNEL_EXT2_FAKE_TIME)
 	e2fsck -fn $@.$(MAKE_PID).tmp >/dev/null
 	mv $@.$(MAKE_PID).tmp $@

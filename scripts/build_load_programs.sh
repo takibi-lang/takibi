@@ -69,8 +69,14 @@ cxx=$cache/$toolchain/bin/aarch64-linux-g++
 # A build is reused only while the recipe that made it is unchanged: each
 # records its flags in a stamp, and a different stamp rebuilds from a clean
 # extraction.
-stress_flags="CXX=${cxx##*/} CFLAGS=-fPIE -DBUILD_STATIC LDFLAGS=-static-pie -Wl,--gc-sections"
-hackbench_flags='-static-pie -fPIE -O2 -Wno-incompatible-pointer-types -D_GNU_SOURCE -DVERSION=2.9'
+# -z max-page-size=0x4000: the RPi5 Linux reference kernel uses 16 KiB
+# pages, and the toolchain's 4 KiB default left hackbench's RW segment
+# incongruent with its file offset there; it died with SIGSEGV on the
+# 2026-12-12 board run (#1158, D68). 16 KiB, not 64 KiB: the 6 MiB
+# fixture has no room for 64 KiB padding.
+page="-Wl,-z,max-page-size=0x4000"
+stress_flags="CXX=${cxx##*/} CFLAGS=-fPIE -DBUILD_STATIC LDFLAGS=-static-pie -Wl,--gc-sections $page"
+hackbench_flags="-static-pie -fPIE -O2 -Wno-incompatible-pointer-types -D_GNU_SOURCE -DVERSION=2.9 $page"
 stress_bin=$src/$stress_ng/stress-ng
 if [ ! -x "$stress_bin" ] ||
    [ "$(cat "$src/$stress_ng.stamp" 2>/dev/null)" != "$stress_flags" ]; then
@@ -83,7 +89,7 @@ if [ ! -x "$stress_bin" ] ||
     # toolchain, so optional libraries the cross sysroot lacks (libbsd,
     # libjpeg, ...) are simply left out.
     make -C "$src/$stress_ng" CC="$cc" CXX="$cxx" \
-        CFLAGS="-fPIE -DBUILD_STATIC" LDFLAGS="-static-pie -Wl,--gc-sections" \
+        CFLAGS="-fPIE -DBUILD_STATIC" LDFLAGS="-static-pie -Wl,--gc-sections $page" \
         -j"$(nproc)" >"$src/$stress_ng.build.log" 2>&1 || {
         echo "[load-programs] stress-ng build failed; see $src/$stress_ng.build.log" >&2
         exit 1
@@ -115,4 +121,17 @@ for program in stress-ng hackbench; do
         echo "[load-programs] $program is not a static PIE" >&2
         exit 1
     fi
+    # Every PT_LOAD must map on a 16 KiB-page kernel: vaddr and file offset
+    # congruent modulo 16 KiB (see max-page-size above).
+    python3 -I - "$out/$program" <<'PY' || exit 1
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+phoff, = struct.unpack_from("<Q", data, 0x20)
+phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+for i in range(phnum):
+    kind, _, offset, vaddr = struct.unpack_from("<IIQQ", data, phoff + i * phentsize)
+    if kind == 1 and (vaddr - offset) % 0x4000:
+        sys.exit(f"[load-programs] {sys.argv[1]}: PT_LOAD at {vaddr:#x} offset {offset:#x} "
+                 "does not map on 16 KiB pages")
+PY
 done

@@ -199,6 +199,19 @@ def main():
             result = run_kernel_load.import_reference(imported)
             if not isinstance(result, str) or "verified usb-root" not in result:
                 sys.exit("FAIL run-kernel-load-controls: accepted missing or ambiguous fixture evidence")
+        # inspect, restore, inspect, then run in one boot, as on 2026-12-12.
+        ident = "usb-root: /dev/sda 0781:5597 serial=x sectors=1 topology=/sys\n"
+        session = (ident + receipt.replace(disk_digest, "b" * 64) + ident + verified +
+                   ident + receipt + ident + verified + receipt)
+        transcript.write_text(session + board_text, encoding="ascii")
+        if not isinstance(run_kernel_load.import_reference(imported), dict):
+            sys.exit("FAIL run-kernel-load-controls: refused a run preceded by inspect and restore")
+        for run_part in (ident + receipt, ident + verified + receipt * 2, ident + stale + receipt):
+            transcript.write_text(ident + verified + receipt + run_part + board_text,
+                                  encoding="ascii")
+            result = run_kernel_load.import_reference(imported)
+            if not isinstance(result, str) or "verified usb-root" not in result:
+                sys.exit("FAIL run-kernel-load-controls: an earlier command's receipt stood in for the run's")
         transcript.write_text(board_text, encoding="ascii")
         imported.platform = "qemu"
         if not isinstance(run_kernel_load.import_reference(imported), dict):

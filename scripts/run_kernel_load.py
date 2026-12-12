@@ -365,6 +365,13 @@ def import_reference(args):
     if args.platform == "rpi5":
         start = transcript.index(b"\nload: args ")
         preflight = transcript[:start]
+        # The documented session runs usb-root inspect (and possibly
+        # restore) before usb-root run in the same boot; each prints its
+        # own device identity line first. Judge only the run's own output,
+        # after the last identity line (#1158, D68).
+        identities = list(re.finditer(rb"^usb-root: /dev/sd[a-z]+ ", preflight, re.M))
+        if identities:
+            preflight = preflight[identities[-1].start():]
         receipts = list(re.finditer(
             rb"^usb-root: disk prefix sha256=[0-9a-f]{64} "
             rb"pristine-fixture-sha256=([0-9a-f]{64})$", preflight, re.M))

@@ -19,8 +19,12 @@
 #   inspect reports the corrupted prefix digest,
 #   restore writes and reads back the pristine digest,
 #   inspect then reports the pristine digest and the files verify,
-#   the guest corrupts the prefix again, and run rewrites it, runs one
-#   short load phase, and restores it,
+#   the guest corrupts the prefix again, and run rewrites it, runs all five
+#   load phases briefly (each must pass: the 2026-12-12 board run met exec
+#   ENOSPC and a hackbench crash, #1158 D68), and restores it,
+#   the reporter imports the whole session (inspect and restore before the
+#   run) as a Linux transcript; the console keeps the default loglevel, so
+#   usb-root itself must keep kernel messages out of its receipt lines,
 # and after power-off the host finds the pristine prefix and the tail
 # unchanged.
 #
@@ -102,7 +106,7 @@ step inspect-pristine usb-root inspect sda $usb_id $serial $sectors
 busybox dd if=/dev/zero of=/dev/sda bs=4096 seek=768 count=1 conv=notrunc,fsync 2>/dev/null
 busybox sync
 echo 3 >/proc/sys/vm/drop_caches
-step run usb-root run sda $usb_id $serial $sectors 1 4 1 xargs
+step run usb-root run sda $usb_id $serial $sectors 1 4 1 xargs fork exec pipe hackbench
 echo "usb-root-qemu: done"
 busybox poweroff -f
 EOF
@@ -125,7 +129,7 @@ log=$work/serial.log
 timeout 600 "$script_dir/qemu.sh" -machine virt -cpu cortex-a76 -smp 4 -m 1024 \
     -display none -monitor none -serial stdio -no-reboot \
     -kernel "$mainline/Image" -initrd "$work/initramfs.cpio" \
-    -append "console=ttyAMA0 loglevel=1 rdinit=/usb-root-qemu" \
+    -append "console=ttyAMA0 rdinit=/usb-root-qemu" \
     -device qemu-xhci \
     -drive if=none,id=usbdisk,file="$disk",format=raw \
     -device usb-storage,drive=usbdisk,serial=$serial \
@@ -157,9 +161,21 @@ expect inspect-pristine "usb-root-qemu: end inspect-pristine exit=0"
 expect run "usb-root: written pristine fixture sha256=$pristine"
 expect run "usb-root: disk prefix sha256=$pristine pristine-fixture-sha256=$pristine"
 expect run "load: linux-kernel $release"
+expect run "load: phases=5 failed=0"
 expect run "usb-root: restored pristine fixture sha256=$pristine"
 expect run "usb-root: exit=0"
 expect run "usb-root-qemu: end run exit=0"
+
+python3 -I - "$script_dir" "$log.txt" <<'PY' || fail "the reporter refused the session transcript"
+import argparse, sys
+sys.path.insert(0, sys.argv[1])
+import run_kernel_load
+result = run_kernel_load.import_reference(argparse.Namespace(
+    linux_transcript=sys.argv[2], linux_timing_log=None, seconds=1, jobs=4,
+    loops=1, phases=["xargs", "fork", "exec", "pipe", "hackbench"], platform="rpi5"))
+if isinstance(result, str):
+    sys.exit(result)
+PY
 
 final=$(head -c 6291456 "$disk" | sha256sum | cut -d ' ' -f 1)
 [ "$final" = "$pristine" ] || fail "disk prefix after run is $final, not pristine $pristine"
