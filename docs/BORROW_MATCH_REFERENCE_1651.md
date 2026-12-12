@@ -1,7 +1,8 @@
 # Matching a variant through a shared reference (#1651, D64 stage 2): design
 
-Status: design only, for a maintainer decision. Stage 1 (call-scoped
-`&x` of a tied record, docs/BORROW_TIED_RECORD_1651.md) is implemented.
+Status: implemented. D67 chose Q1 (a), Q2 yes, and Q3 exec first; see
+"Measured" at the end. Stage 1 (call-scoped `&x` of a tied record,
+docs/BORROW_TIED_RECORD_1651.md) landed earlier.
 
 ## Target
 
@@ -71,3 +72,36 @@ Expected gain (estimate, to be measured): exec_reserved and exec_commit each
 copy 200 B as an argument, plus second SSA copies (#1650 frames: reserved
 528, commit 688). That is about 400 B to 800 B more on the deepest release
 path, on top of stage 1's 544 B.
+
+## Measured (stage 2)
+
+prepare_with keeps the `ExecImageResolveResult` and lends it to
+exec_reserved, which forwards it to exec_commit; both match through the
+reference. A new kernel_process_child_exec_bound computes the reserve
+bounds the same way. The plan helpers on that path take
+`borrow &DistroElfLoadPlan`: interpreter bias, exec bounds, segment
+bounds, map_current, map_ext2_in_root and prepare_stack.
+
+| deepest static path | after stage 1 | after stage 2 | delta |
+|---|---|---|---|
+| QEMU release | 7392 | 7152 | -240 |
+| RPi5 release | 7280 | 7040 | -240 |
+| QEMU debug | 11584 | 10064 | -1520 |
+| RPi5 debug | 11488 | 9952 | -1536 |
+
+Linked kernels, `scripts/space_delta.py origin/main` (base 82c1c7509):
+
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+|---|---|---|---|---|
+| text | 930836 | 929560 | 4326040 | 4324932 |
+| data | 4728 | 4728 | 5704 | 5704 |
+| bss | 1376256 | 1376256 | 1875968 | 1875968 |
+| usable_ram_start | 0x40238000 | 0x40238000 | 0x7f0000 | 0x7f0000 |
+
+No data, BSS or read-only symbol changed size, and the kernel memory map
+check passes. The release depth fell less than the 400-800 B estimate.
+The resolved images now live once in prepare_with's frame, which stays on
+the path, so only the per-call copies in reserve and commit went away.
+Debug builds do not merge those copies, and there the depth fell by about
+1.5 KiB. Stages 1 and 2 together cut the release depth by 784 B on both
+platforms: QEMU 7936 -> 7152, RPi5 7824 -> 7040.
