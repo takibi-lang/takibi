@@ -2,7 +2,7 @@
   "date": "2026-12-12",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "8a0b9835504a2aee6c949a06c7faf3b77ca3bdb9e747ea1bf60af276f17cea61",
+  "source_sha256": "1c2ae4d49f7591c28bee02cefcd5940707640b453c13f3a83856628d2f73bed2",
   "workload": "Issue #1679: CI part lists in the Makefile (a racelong cicheck part), the workflow's apt retry and openocd install, and a host-side control; no kernel source, layout, allocator or code generation change.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
