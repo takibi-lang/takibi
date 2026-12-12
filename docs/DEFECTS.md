@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2136 | 2026-10-12 .. 2026-12-12 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2137 | 2026-10-12 .. 2026-12-12 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 311 |
+| compiler | 312 |
 | kernel | 622 |
 | linux_user | 24 |
 | model | 52 |
@@ -95,7 +95,7 @@ every total and trend below leaves them out.
 
 | found_by | counted rows |
 | --- | --- |
-| type-error | 69 |
+| type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 9 |
 | test | 708 |
@@ -108,7 +108,7 @@ every total and trend below leaves them out.
 
 | rung | counted rows |
 | --- | --- |
-| type system | 302 |
+| type system | 303 |
 | compiler lint | 14 |
 | model check | 64 |
 | build check | 717 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 58 | 73 | 6 | 9 | 89 | 133 | 20 | 4 | 9 | 0 | 0 | 401 |
+| 2026-12 | 59 | 73 | 6 | 9 | 89 | 133 | 20 | 4 | 9 | 0 | 0 | 402 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 6 | 4 | 0 | 95 | 3 | 11 | 281 | 1 | 401 |
+| 2026-12 | 7 | 4 | 0 | 95 | 3 | 11 | 281 | 1 | 402 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 36 | 3 | 7 | 167 | 57 | 131 | 401 |
+| 2026-12 | 37 | 3 | 7 | 167 | 57 | 131 | 402 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -184,3 +184,4 @@ every total and trend below leaves them out.
 | D2638 | 2026-12-12 | test | the RPi5 shell ext2 fixture kept mke2fs's 5% root reserve (307 blocks) with only 186 free, so on Linux every write by load.sh's non-root `load` user failed (stress-ng exec ENOSPC); Takibi has no uid model and ignored the reserve | test | #1158 |
 | D2639 | 2026-12-12 | tooling | the musl toolchain linked stress-ng and hackbench with 4 KiB max-page-size, leaving hackbench's RW PT_LOAD incongruent with its file offset modulo 16 KiB, so it died with SIGSEGV under the 16 KiB-page RPi5 Linux kernel (hypothesis, confirmed by the next board run) | build check | #1158 |
 | D2640 | 2026-12-12 | tooling | usb-root receipt lines were split by kernel EXT4 messages on the default-loglevel board console, and the reporter required exactly one receipt before load: args, refusing the documented inspect-then-run transcript | test | #1158 |
+| D2641 | 2026-12-12 | compiler | a nested scalar field read p.a.b through a borrow & parameter was refused as an aggregate copy: the inner projection p.a was checked as a value, not as a place | type system | #1651 |
