@@ -2,7 +2,7 @@
   "date": "2026-12-12",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "1a965b2db2fe427de0e2acb7cfe0a49e10cdd2f516d6da61ad68f4e920f1df5a",
+  "source_sha256": "4814efb315725ef31fe619cf495910cded3d849352a24d1ca8904596924c5495",
   "workload": "Issue #1628 W1/W2: kernel/tests/riscv32_kernel_soc (the riscv32 kernel harness and the framebuffer driver on the takibi-hardware SoC sim) and kernel/tests/riscv32_bare/fb_check.tkb split out of the bare framebuffer test; test programs only, linked by neither production kernel (QEMU, RPi5).",
   "evidence": [
     "docs/SPACE_REVIEW.md"
