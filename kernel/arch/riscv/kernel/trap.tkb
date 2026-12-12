@@ -11,7 +11,9 @@
 // - Handled causes: breakpoint and illegal instruction from S (counted,
 //   sepc stepped over a 4-byte instruction; the kernel is built without the
 //   C extension), the S timer interrupt (counted, timer disarmed), an ecall
-//   from U (handed to riscv_user_syscall, sepc stepped over), and a page
+//   from U (handed to riscv_user_syscall, sepc stepped over), the S
+//   software interrupt an ACLINT SSWI IPI raises (counted, sip.SSIP
+//   cleared; #1671 slice d), and a page
 //   fault from U (handed to riscv_user_fault). Any other cause, or a page
 //   fault from S, calls riscv_trap_unexpected. The three hooks are supplied
 //   by the root that uses this file (kernel/tests/riscv32_kernel/boot.tkb);
@@ -54,23 +56,29 @@ const SCAUSE_INSTRUCTION_PAGE_FAULT: usize = 12;
 const SCAUSE_LOAD_PAGE_FAULT: usize = 13;
 const SCAUSE_STORE_PAGE_FAULT: usize = 15;
 const SCAUSE_S_TIMER: usize = 0x80000005;
+const SCAUSE_S_SOFTWARE: usize = 0x80000001;
+const SIP_SSIP: usize = 0x2;
+const RISCV_WORD_ONES: usize = 0xFFFFFFFF;
 const RISCV_INSN_BYTES: usize = 4;
 const SSTATUS_SPP: usize = 0x100;
 const SSTATUS_SPIE: usize = 0x20;
 
 enum TrapCause {
-    Breakpoint; IllegalInstruction; SupervisorTimer; UserEcall; PageFault; Other;
+    Breakpoint; IllegalInstruction; SupervisorTimer; SupervisorSoftware;
+    UserEcall; PageFault; Other;
 }
 
 // What the trap path has seen, for the harness to check.
 let mut riscv_trap_breakpoints: usize;
 let mut riscv_trap_illegal_instructions: usize;
 let mut riscv_trap_timer_interrupts: usize;
+let mut riscv_trap_software_interrupts: usize;
 
 fn trap_cause_decode(scause: usize) -> TrapCause {
     if (scause == SCAUSE_BREAKPOINT) { return TrapCause::Breakpoint; }
     if (scause == SCAUSE_ILLEGAL_INSTRUCTION) { return TrapCause::IllegalInstruction; }
     if (scause == SCAUSE_S_TIMER) { return TrapCause::SupervisorTimer; }
+    if (scause == SCAUSE_S_SOFTWARE) { return TrapCause::SupervisorSoftware; }
     if (scause == SCAUSE_ECALL_FROM_U) { return TrapCause::UserEcall; }
     if (scause == SCAUSE_INSTRUCTION_PAGE_FAULT || scause == SCAUSE_LOAD_PAGE_FAULT
             || scause == SCAUSE_STORE_PAGE_FAULT) {
@@ -149,6 +157,12 @@ fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
         TrapCause::SupervisorTimer => {
             riscv_trap_timer_interrupts = riscv_trap_timer_interrupts + 1;
             riscv_timer_disarm();
+        }
+        TrapCause::SupervisorSoftware => {
+            // The SSWI write set sip.SSIP; S clears it here, or the
+            // interrupt is taken again on sret.
+            csrw_sip(csrr_sip() & (RISCV_WORD_ONES ^ SIP_SSIP));
+            riscv_trap_software_interrupts = riscv_trap_software_interrupts + 1;
         }
         TrapCause::UserEcall => {
             trap_frame_user_syscall(&frame);

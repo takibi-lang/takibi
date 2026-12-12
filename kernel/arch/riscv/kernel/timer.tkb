@@ -8,6 +8,7 @@
 //   timebase from the DTB comes with Sv32 (#1671 plan, M2).
 
 const RISCV_SIE_STIE: usize = 0x20;
+const RISCV_SIE_SSIE: usize = 0x2;
 const RISCV_SSTATUS_SIE: usize = 0x2;
 const RISCV_HALF_MAX: usize = 0xFFFFFFFF;
 
@@ -49,6 +50,11 @@ fn riscv_timer_disarm() {
 
 fn riscv_timer_interrupt_enable() {
     csrw_sie(csrr_sie() | RISCV_SIE_STIE);
+}
+
+// The S software interrupt an ACLINT SSWI IPI raises (#1671 slice d).
+fn riscv_software_interrupt_enable() {
+    csrw_sie(csrr_sie() | RISCV_SIE_SSIE);
 }
 
 fn riscv_interrupts_on() {

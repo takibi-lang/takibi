@@ -5,7 +5,10 @@
 //   1. prints its boot line and reads the timer rate from the DTB;
 //   2. takes one breakpoint, one illegal instruction and one Sstc timer
 //      interrupt through the generated sret path and prints PASS;
-//   3. turns Sv32 on with an identity map of RAM and the devices, copies a
+//   3. releases harts 1-3 and passes one ACLINT SSWI IPI around the ring
+//      0 -> 1 -> 2 -> 3 -> 0 (every hart sends one and receives one) and
+//      prints PASS (#1671 slice d);
+//   4. turns Sv32 on with an identity map of RAM and the devices, copies a
 //      small user program into a user page, and enters U through
 //      riscv_trap_resume. The program writes one line with the rv32 Linux
 //      write call and exits; exit prints the user PASS line and stops
@@ -16,6 +19,7 @@
 use "kernel/tests/riscv32_bare/hello.tkb";
 use "kernel/arch/@/kernel/trap.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/arch/@/kernel/ipi.tkb";
 use "kernel/arch/@/mm/sv32.tkb";
 use "kernel/boot/fdt.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
@@ -106,6 +110,22 @@ fn traps_fail_line() -> []const u8 {
 
 fn timebase_fail_line() -> []const u8 {
     return bs"FAIL riscv32 traps: no usable /cpus/timebase-frequency\n";
+}
+
+fn ipi_pass_line() -> []const u8 {
+    return bs"PASS riscv32 ipi: ring 0 1 2 3 0\n";
+}
+
+fn ipi_no_sswi_line() -> []const u8 {
+    return bs"FAIL riscv32 ipi: no ACLINT SSWI in the DTB\n";
+}
+
+fn ipi_hart_count_line() -> []const u8 {
+    return bs"FAIL riscv32 ipi: the DTB does not describe 4 harts\n";
+}
+
+fn ipi_ring_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 ipi: the ring did not come back in order\n";
 }
 
 fn sv32_fail_line() -> []const u8 {
@@ -235,6 +255,86 @@ fn traps_check(dtb: usize) {
     }
 }
 
+// The ring (#1671 slice d). Hart 0 releases hart 1 with the first IPI;
+// each released hart records itself in ring_trace and sends the next IPI;
+// hart 3's goes back to hart 0. A hart writes ring_trace only after its
+// IPI arrived and before it sends the next, so the writes never overlap;
+// riscv_ipi_send's fence publishes them and the receiver fences on wake.
+let mut ring_trace: [usize; 3];
+let mut ring_count: usize;
+let mut ipi_ready: bool;
+// How long hart 0 waits for the ring: 100 ms of timebase ticks.
+const RING_WAIT_PER_SECOND: usize = 10;
+
+fn ipi_attach(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
+    match fdt_find_compatible_reg(dtb, bs"riscv,aclint-sswi") {
+        FdtDeviceRegionResult::Found(region) => {
+            return riscv_sswi_attach(phase, region.base, region.size);
+        }
+        FdtDeviceRegionResult::NotFound => { return false; }
+        FdtDeviceRegionResult::Invalid => { return false; }
+    }
+}
+
+fn ring_check(dtb: usize) {
+    if (ipi_ready == false) {
+        uart_puts(ipi_no_sswi_line());
+        stop();
+    }
+    let mut harts: usize = 0;
+    match fdt_count_harts(dtb) {
+        FdtHartCountResult::Found(n) => { harts = n; }
+        FdtHartCountResult::NotFound => {}
+        FdtHartCountResult::Invalid => {}
+    }
+    if (harts != RISCV_MAX_HARTS) {
+        uart_puts(ipi_hart_count_line());
+        stop();
+    }
+    let mut ticks: usize = 0;
+    match fdt_find_timebase_frequency(dtb) {
+        FdtTimebaseResult::Found(hz) => { ticks = hz / RING_WAIT_PER_SECOND; }
+        FdtTimebaseResult::NotFound => {}
+        FdtTimebaseResult::Invalid => {}
+    }
+    let timer_before: usize = riscv_trap_timer_interrupts;
+    riscv_software_interrupt_enable();
+    riscv_timer_arm(ticks);
+    riscv_interrupts_on();
+    riscv_ipi_send(1);
+    while (riscv_trap_software_interrupts == 0 &&
+           riscv_trap_timer_interrupts == timer_before) {
+        riscv_wait_for_interrupt();
+    }
+    riscv_interrupts_off();
+    riscv_timer_disarm();
+    fence();
+    if (riscv_trap_software_interrupts == 1 && ring_count == 3 &&
+            ring_trace[0] == 1 && ring_trace[1] == 2 && ring_trace[2] == 3) {
+        uart_puts(ipi_pass_line());
+    } else {
+        uart_puts(ipi_ring_fail_line());
+        stop();
+    }
+}
+
+// entry.S calls this on harts 1-3 once hart 0's IPI has released them
+// (sip.SSIP seen and cleared there), on a per-hart stack. It records the
+// hart and passes the ring on; its return parks the hart in entry.S, as
+// nothing else runs on these harts yet.
+fn secondary_main(hartid: usize) !{unsafe} {
+    fence();
+    let index: usize = ring_count;
+    // A return parks the hart in entry.S.
+    if (hartid == 0 || hartid >= RISCV_MAX_HARTS || index >= 3) {
+        return;
+    }
+    ring_trace[index] = hartid;
+    ring_count = index + 1;
+    let next: usize = (hartid + 1) % RISCV_MAX_HARTS;
+    riscv_ipi_send(next);
+}
+
 fn sv32_mapped(result: Sv32MapResult) -> bool {
     match result {
         Sv32MapResult::Mapped => { return true; }
@@ -280,6 +380,7 @@ fn sv32_setup() -> bool !{unsafe} {
 fn main(hartid: usize, dtb: usize) !{unsafe} {
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase) && finisher_attach(phase);
+    ipi_ready = ipi_attach(phase, dtb);
     boot_phase_end(phase);
     if (attached == false) {
         // No console or no finisher: the runner's timeout reports it.
@@ -287,6 +388,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     }
     uart_puts(boot_line());
     traps_check(dtb);
+    ring_check(dtb);
     for i: usize in 0..<16 {
         user_code_page[i] = USER_PROGRAM[i];
     }

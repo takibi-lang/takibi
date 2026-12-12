@@ -55,6 +55,9 @@ SOURCES = {
                 "QEMU virt and takibi-hardware soc_map use reg-shift 0)"),
     "sifive-test": ("spec", "QEMU hw/misc/sifive_test.c: one 32-bit "
                     "finisher register at 0 of the virt test device"),
+    # GitHub issue #1671 slice d: the riscv32 IPI block.
+    "aclint-sswi": ("spec", "RISC-V ACLINT specification 1.0-rc4, 4.1 "
+                    "SSWI register map: SETSSIP for hart N at 4 * N"),
     # GitHub issue #1628: fb_contract.tkb is generated from this source and
     # make fb-contract-check regenerates it; this table is the second copy
     # the checker asks of every io struct.
@@ -123,6 +126,12 @@ TABLES = {
     },
     "TestFinisherRegs": {
         "word": (0x00, None, "sifive-test"),
+    },
+    "RiscvSswiRegs": {
+        "setssip0": (0x00, None, "aclint-sswi"),
+        "setssip1": (0x04, None, "aclint-sswi"),
+        "setssip2": (0x08, None, "aclint-sswi"),
+        "setssip3": (0x0C, None, "aclint-sswi"),
     },
     "FbRegs": {**{name: (offset, None, "takibi-hardware-fb") for name, offset in {
         "id": 0x00, "ctrl": 0x04, "format": 0x08, "width": 0x0C,

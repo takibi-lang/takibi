@@ -9021,6 +9021,37 @@
       "changes": {
         "frame_lines": "code removed: the riscv-only FDT timebase reader left kernel/boot/fdt.tkb for kernel/arch/riscv/boot/fdt_timebase.tkb, which no production kernel compiles (#1671)"
       }
+    },
+    {
+      "date": "2026-12-12",
+      "head": "e0d9ba688",
+      "counts": {
+        "raw_mint_files": 15,
+        "frame_lines": 13613,
+        "device_semantics_files": 4,
+        "raw_deref_plain": 78,
+        "raw_deref_io": 8,
+        "raw_deref_builtin_region": 113,
+        "raw_deref_generated": 0,
+        "unsafe_blocks": 181,
+        "extern_fns": 87,
+        "invariant_stop_sites": 162,
+        "static_assert_premises": 11,
+        "assembly_lines": 3348,
+        "per_cpu_ordinary_arrays": 47,
+        "per_cpu_stores": 19,
+        "raw_cpu_id_calls": 124,
+        "trust_build_checks": 23,
+        "tla_review_stamps": 251,
+        "judge_defects_range": 1,
+        "judge_defects_init": 0,
+        "judge_defects_region_overlay": 0,
+        "unprotected_globals": 4,
+        "frame_api_ratchet": 6
+      },
+      "changes": {
+        "assembly_lines": "#1671 slice d: entry.S releases harts 1-3 on the first ACLINT SSWI IPI and gives each its own stack before calling secondary_main"
+      }
     }
   ]
 }

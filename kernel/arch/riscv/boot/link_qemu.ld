@@ -25,5 +25,9 @@ SECTIONS {
     . = ALIGN(16);
     . += 0x4000;
     stack_top = .;
+    /* Harts 1-3 (#1671 slice d): 4 KiB each; hart N's top is
+     * secondary_stacks + N * 4096. */
+    . += 0x3000;
+    secondary_stacks = stack_top;
     ASSERT(. <= 0x80700000, "kernel image too large for -m 8M")
 }

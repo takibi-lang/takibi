@@ -1,0 +1,52 @@
+// GitHub issue #1671 slice d: inter-processor interrupts through ACLINT
+// SSWI (maintainer decision D58: no SBI IPI call). Each hart has one
+// 32-bit SETSSIP register at base + 4 * hartid; writing 1 raises that
+// hart's S software interrupt (sip.SSIP), which the receiving hart clears
+// itself (kernel/arch/riscv/kernel/trap.tkb, or entry.S's release wait).
+//
+// Current limitations (2026-12-12):
+// - At most RISCV_MAX_HARTS harts, the -smp 4 QEMU harness and the RPi5's
+//   core count; a hart index is a refinement in that range, so a send to a
+//   hart past it does not compile.
+// - The window is the one the DTB names ("riscv,aclint-sswi"); the caller
+//   finds it and attaches it once, before any other hart is released.
+
+const RISCV_MAX_HARTS: usize = 4;
+// The registers the harness uses: one per hart, RISCV_MAX_HARTS of them.
+const RISCV_SSWI_BYTES: usize = 16;
+const RISCV_SSWI_SET: u32 = 1;
+
+io struct RiscvSswiRegs {
+    setssip0: u32 at 0x00;
+    setssip1: u32 at 0x04;
+    setssip2: u32 at 0x08;
+    setssip3: u32 at 0x0C;
+}
+
+let mut riscv_sswi: IoHandle(RiscvSswiRegs);
+
+fn riscv_sswi_attach(phase: borrow BootPhase[boot], base: usize, size: usize)
+        -> bool !{unsafe} {
+    if (size < RISCV_SSWI_BYTES) { return false; }
+    let RegionBytes::Assumed(window) = region_bytes_assume(base, RISCV_SSWI_BYTES) else {};
+    match io_handle_attach(&riscv_sswi, window) {
+        IoAttach::TooSmall => { return false; }
+        IoAttach::Attached => { return true; }
+    }
+}
+
+// Raise `hart`'s S software interrupt. The fence orders this hart's earlier
+// memory writes before the device write, so the receiver, which fences
+// after it wakes, sees them.
+fn riscv_ipi_send(hart: {0..<RISCV_MAX_HARTS as usize}) {
+    fence();
+    if (hart == 0) {
+        riscv_sswi.setssip0 = RISCV_SSWI_SET;
+    } else if (hart == 1) {
+        riscv_sswi.setssip1 = RISCV_SSWI_SET;
+    } else if (hart == 2) {
+        riscv_sswi.setssip2 = RISCV_SSWI_SET;
+    } else {
+        riscv_sswi.setssip3 = RISCV_SSWI_SET;
+    }
+}

@@ -7,15 +7,19 @@ run_riscv32_kernel_qemutest.py [--controls] <takibi> <build-dir>
     pinned), compile kernel/tests/riscv32_kernel/boot.tkb for riscv32 with
     kernel/arch/riscv/boot/entry.S and link_qemu.ld, and boot both on
     QEMU virt as maintainer decision D58 sets it up: -machine
-    virt,aclint=on, -cpu rv32,sstc=on, -m 8M, the ROM through -bios. The
+    virt,aclint=on, -cpu rv32,sstc=on, -m 8M, -smp 4, the ROM through
+    -bios. The
     ROM mrets to the kernel in S-mode; entry.S checks S-mode before main and
     points stvec at the compiler-generated riscv_trap_entry
     (kernel/arch/riscv/kernel/trap.tkb). main reads the timer rate from the
     DTB, takes one breakpoint, one illegal instruction (probes.S) and one
-    Sstc timer interrupt through it, turns Sv32 on, and enters a user
+    Sstc timer interrupt through it, releases harts 1-3 and passes one
+    ACLINT SSWI IPI around the ring 0 -> 1 -> 2 -> 3 -> 0 (#1671 slice d),
+    turns Sv32 on, and enters a user
     program in U-mode that writes one line and exits through ecall.
-    Requires exactly the boot line, the traps PASS line, the user's line
-    and the user PASS line, and a clean finisher exit within the timeout. One vCPU through scripts/qemu.sh under the
+    Requires exactly the boot line, the traps PASS line, the ring PASS
+    line, the user's line and the user PASS line, and a clean finisher exit
+    within the timeout. Four vCPUs through scripts/qemu.sh under the
     host-wide lease (#719).
 
 --controls first runs the passing case, then must refuse within its bound:
@@ -30,7 +34,10 @@ leaving M-mode leaves it parked by entry.S's S-mode check, with no output.
 Two planted boot.tkb copies prove Sv32 enforcement: a user program whose
 write ecall is replaced by a load from address 0 (a kernel-only mapping)
 must print the load page fault line, and a user page mapped without U must
-print the instruction page fault line; both stop cleanly.
+print the instruction page fault line; both stop cleanly. The ring has
+three controls that must print their FAIL line and stop cleanly: a boot.tkb
+whose released harts do not pass the IPI on (hart 0 waits 100 ms), QEMU
+with aclint=off (no SSWI node in the DTB), and -smp 2 (not four harts).
 
 Every kernel image this script links with the real entry.S (the passing
 one and the planted probes.S and boot.tkb copies) first passes
@@ -54,17 +61,28 @@ ROM_LD = os.path.join(HARNESS, "rom", "rom.ld")
 MAIN = os.path.join(HARNESS, "boot.tkb")
 PROBES = os.path.join(HARNESS, "probes.S")
 # The Takibi symbols assembly may name (#1133, #1676): entry.S calls main
-# and points stvec at the generated trap entry.
+# (hart 0) and secondary_main (harts 1-3) and points stvec at the
+# generated trap entry.
 TRAP_ENTRY = "riscv_trap_entry"
-ASM_ENTRIES = "main " + TRAP_ENTRY
+ASM_ENTRIES = "main secondary_main " + TRAP_ENTRY
 TRIPLE = "riscv32-unknown-none-elf"
 BOOT = b"takibi riscv32 kernel: S-mode entry\n"
 EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
+            + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
             + b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n")
 TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
-LOAD_FAULT = TRAPS_PASS + b"FAIL riscv32 user: load page fault\n"
-INSN_FAULT = TRAPS_PASS + b"FAIL riscv32 user: instruction page fault\n"
+RING_PASS = TRAPS_PASS + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
+LOAD_FAULT = RING_PASS + b"FAIL riscv32 user: load page fault\n"
+INSN_FAULT = RING_PASS + b"FAIL riscv32 user: instruction page fault\n"
+RING_BROKEN = TRAPS_PASS + b"FAIL riscv32 ipi: the ring did not come back in order\n"
+RING_NO_SSWI = TRAPS_PASS + b"FAIL riscv32 ipi: no ACLINT SSWI in the DTB\n"
+RING_TWO_HARTS = TRAPS_PASS + b"FAIL riscv32 ipi: the DTB does not describe 4 harts\n"
+# boot.tkb plant: a released hart parks without passing the ring on.
+RING_SEND = "    riscv_ipi_send(next);\n"
+RING_DROP = "    // riscv_ipi_send(next);\n"
+SMP = 4
+MACHINE = "virt,aclint=on"
 # boot.tkb plants: the write ecall becomes lw t0, 0(zero); the user code
 # page loses its U bit.
 USER_WRITE_ECALL = "    0x00000073, // ecall (write)\n"
@@ -86,6 +104,7 @@ _start:
 ECALL_START = """    .section .text.boot, "ax"
     .globl _start
 _start:
+    bnez a0, 1f
     ecall
 1:  j 1b
 """
@@ -144,7 +163,8 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
             f.write(main_text)
     run([takibi, main, "--target", TRIPLE, "--features", "+m,+a", "--regions",
          "--arch-dir", "kernel/arch/riscv",
-         "--external-entry", "main", "--check-unused-file", main, "-o", obj])
+         "--external-entry", "main", "--external-entry", "secondary_main",
+         "--check-unused-file", main, "-o", obj])
     start = os.path.join(ARCH_BOOT, "entry.S")
     if start_text is not None:
         start = os.path.join(out, "planted_entry.S")
@@ -173,7 +193,8 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
     return elf
 
 
-def boot(rom, kernel, expected, timeout, parks=False):
+def boot(rom, kernel, expected, timeout, parks=False, machine=MACHINE,
+         smp=SMP):
     """Return (refusal or None, transcript, seconds). With parks, the
     guest is expected to stop without the finisher: the run must time out
     with exactly `expected` on the UART."""
@@ -181,8 +202,8 @@ def boot(rom, kernel, expected, timeout, parks=False):
     t0 = time.monotonic()
     try:
         proc = subprocess.run(
-            [QEMU, "-machine", "virt,aclint=on", "-cpu", "rv32,sstc=on",
-             "-m", "8M", "-smp", "1", "-bios", rom, "-kernel", kernel,
+            [QEMU, "-machine", machine, "-cpu", "rv32,sstc=on",
+             "-m", "8M", "-smp", str(smp), "-bios", rom, "-kernel", kernel,
              "-nographic", "-monitor", "none", "-serial", "stdio"],
             env=env, stdin=subprocess.DEVNULL, capture_output=True,
             timeout=timeout)
@@ -216,7 +237,7 @@ def main(argv):
         return 2
     takibi, out = os.path.abspath(args[0]), os.path.abspath(args[1])
     lane = "riscv32-kernel-qemu"
-    lease(1)
+    lease(SMP)
     rom = build_rom(os.path.join(out, "rom"))
     kernel = build_kernel(takibi, os.path.join(out, "kernel"))
     bad, text, secs = boot(rom, kernel, EXPECTED, TIMEOUT)
@@ -228,7 +249,8 @@ def main(argv):
     if not controls:
         report_pass(lane, "the boot ROM dropped to S-mode; a breakpoint, an "
                     "illegal instruction and a timer interrupt went through "
-                    "the generated sret path; a user program ran under Sv32 "
+                    "the generated sret path; an ACLINT SSWI IPI went round "
+                    "four harts; a user program ran under Sv32 "
                     "and exited in %.2fs" % secs, boots=1)
         return 0
     run([sys.executable, os.path.join(ROOT, "scripts",
@@ -253,7 +275,7 @@ def main(argv):
                                                          PROBE_TWICE))
     with open(MAIN) as f:
         main_text = f.read()
-    for needle in (USER_WRITE_ECALL, USER_MAPPING):
+    for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND):
         if main_text.count(needle) != 1:
             raise SystemExit("FAIL %s-controls: %r not once in %s"
                              % (lane, needle, MAIN))
@@ -263,6 +285,21 @@ def main(argv):
     no_u = build_kernel(takibi, os.path.join(out, "no-u"),
                         main_text=main_text.replace(USER_MAPPING,
                                                     USER_MAPPING_NO_U))
+    ring_drop = build_kernel(takibi, os.path.join(out, "ring-drop"),
+                             main_text=main_text.replace(RING_SEND, RING_DROP))
+    for name, k, expected, machine, smp in [
+            ("a hart that does not pass the ring on", ring_drop, RING_BROKEN,
+             MACHINE, SMP),
+            ("no ACLINT SSWI (aclint=off)", kernel, RING_NO_SSWI,
+             "virt", SMP),
+            ("two harts (-smp 2)", kernel, RING_TWO_HARTS, MACHINE, 2)]:
+        bad, _, secs = boot(rom, k, expected, TIMEOUT, machine=machine,
+                            smp=smp)
+        if bad:
+            print("FAIL %s-controls: %s: %s" % (lane, name, bad),
+                  file=sys.stderr)
+            return 1
+        print("%s in %.2fs" % (name, secs))
     for name, r, k, expected, bound, parks in [
             ("double breakpoint prints its FAIL line", rom, twice,
              TRAPS_FAIL, TIMEOUT, False),
@@ -299,10 +336,12 @@ def main(argv):
                 "breakpoint prints its FAIL line, an S-mode ecall prints "
                 "the ROM's M-mode stop, a kernel entered in M-mode parks "
                 "silently, and a user load from a kernel page and a user "
-                "page without U fault; a wrong expected line, a hung kernel "
+                "page without U fault, a hart that drops the IPI ring, "
+                "aclint=off and -smp 2 print their ring FAIL lines; a wrong "
+                "expected line, a hung kernel "
                 "start and the double breakpoint "
                 "are refused within their bounds",
-                cases=len(cases) + 6)
+                cases=len(cases) + 9)
     return 0
 
 

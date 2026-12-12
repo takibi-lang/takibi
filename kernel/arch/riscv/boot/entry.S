@@ -1,8 +1,12 @@
 /* GitHub issue #1671: the riscv32 kernel's S-mode entry on QEMU virt.
  * The boot ROM (takibi-hardware#37's, or the temporary stand-in under
  * kernel/tests/riscv32_kernel/rom/) mrets here in S-mode with a0 = hartid
- * and a1 = the DTB address (maintainer decision D58). Only hart 0 goes on;
- * the others park until SMP bring-up through ACLINT SSWI.
+ * and a1 = the DTB address (maintainer decision D58), on every hart at
+ * once. Hart 0 clears .bss and calls main. Harts 1-3 (#1671 slice d) wait
+ * with sie.SSIE set until hart 0's first ACLINT SSWI IPI sets sip.SSIP,
+ * clear it, and call secondary_main(hartid) on their own stack; they touch
+ * no memory before that, so hart 0's .bss clear cannot race them. A hartid
+ * of 4 or more parks.
  *
  * Before Takibi runs, the entry proves it is in S-mode and that the ROM
  * delegated illegal instructions: it points stvec at s_mode_ok and reads
@@ -15,7 +19,8 @@
     .section .text.boot, "ax"
     .globl _start
 _start:
-    bnez  a0, park
+    li    t0, 4
+    bgeu  a0, t0, park          /* past the harness's four harts */
     mv    s0, a0
     mv    s1, a1
     la    t0, s_mode_ok
@@ -30,18 +35,35 @@ s_mode_ok:
     li    t0, 2                 /* scause 2: illegal instruction */
     csrr  t1, scause
     bne   t0, t1, park
+    /* sscratch is 0 while in S: the trap entry swap convention. */
+    csrw  sscratch, zero
+    bnez  s0, secondary
     la    t0, __bss_start
     la    t1, __bss_end
 1:  bgeu  t0, t1, 2f
     sw    zero, 0(t0)
     addi  t0, t0, 4
     j     1b
-    /* sscratch is 0 while in S: the trap entry swap convention. */
-2:  csrw  sscratch, zero
-    la    sp, stack_top
+2:  la    sp, stack_top
     mv    a0, s0
     mv    a1, s1
     call  main
+
+    /* Hart s0 (1-3): wait for the release IPI, then its own 4 KiB stack,
+     * top at secondary_stacks + s0 * 4096, above hart 0's stack. */
+secondary:
+    csrsi sie, 2                /* SSIE: wfi wakes on sip.SSIP */
+3:  wfi
+    csrr  t0, sip
+    andi  t0, t0, 2
+    beqz  t0, 3b
+    csrci sip, 2
+    la    sp, secondary_stacks
+    slli  t0, s0, 12
+    add   sp, sp, t0
+    fence
+    mv    a0, s0
+    call  secondary_main
 
     .balign 4
 park:
