@@ -3304,17 +3304,26 @@ CICHECK_PART_MODELS := modelcheck
 ## a new lane lands in one of them without being named here, and
 ## scripts/check_ci_parts.py expands the parts and refuses a lane in none or
 ## in two.
+##
+## The race part outgrew its own budget in turn (#1679: 70-83 of 67.5
+## minutes on every push in run 48911808073, 761 alone 1425 s and 635 510 s
+## of about 66 lane minutes). The two longest race windows are a third QEMU
+## part, racelong; the rest stay in race. Named lanes, so a new race window
+## lands in race by default; move one here when race nears its budget again.
 KERNELCHECK_RACE_WINDOW_LANES := $(filter kernelcheck-race-window-%-qemu,$(KERNELCHECK_QEMU_LANES))
+KERNELCHECK_RACE_LONG_LANES := $(filter kernelcheck-race-window-761-qemu kernelcheck-race-window-635-qemu,$(KERNELCHECK_RACE_WINDOW_LANES))
 CICHECK_PART_QEMU := $(filter-out $(KERNELCHECK_RACE_WINDOW_LANES),$(KERNELCHECK_QEMU_LANES))
-CICHECK_PART_RACE := $(KERNELCHECK_RACE_WINDOW_LANES)
-CICHECK_LANES := $(CICHECK_PART_LANG) $(CICHECK_PART_MODELS) $(CICHECK_PART_QEMU) $(CICHECK_PART_RACE)
+CICHECK_PART_RACELONG := $(KERNELCHECK_RACE_LONG_LANES)
+CICHECK_PART_RACE := $(filter-out $(KERNELCHECK_RACE_LONG_LANES),$(KERNELCHECK_RACE_WINDOW_LANES))
+CICHECK_LANES := $(CICHECK_PART_LANG) $(CICHECK_PART_MODELS) $(CICHECK_PART_QEMU) $(CICHECK_PART_RACELONG) $(CICHECK_PART_RACE)
 cicheck_lanes_cicheck := $(CICHECK_LANES)
 cicheck_lanes_cicheck-lang := $(CICHECK_PART_LANG)
 cicheck_lanes_cicheck-models := $(CICHECK_PART_MODELS)
 cicheck_lanes_cicheck-qemu := $(CICHECK_PART_QEMU)
+cicheck_lanes_cicheck-racelong := $(CICHECK_PART_RACELONG)
 cicheck_lanes_cicheck-race := $(CICHECK_PART_RACE)
-.PHONY: cicheck cicheck-lang cicheck-models cicheck-qemu cicheck-race
-cicheck cicheck-lang cicheck-models cicheck-qemu cicheck-race:
+.PHONY: cicheck cicheck-lang cicheck-models cicheck-qemu cicheck-racelong cicheck-race
+cicheck cicheck-lang cicheck-models cicheck-qemu cicheck-racelong cicheck-race:
 	@status=0; . scripts/resource_lease.sh; \
 	rm -rf "$(LANE_TIMING_DIR)"; mkdir -p "$(LANE_TIMING_DIR)"; \
 	export TAKIBI_LANE_TIMING_DIR="$(LANE_TIMING_DIR)"; bash scripts/lane_timing.sh origin; \

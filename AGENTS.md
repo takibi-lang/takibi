@@ -365,9 +365,9 @@ make clean
 so the two cannot drift, and named without `allcheck`/`hwcheck`/`kernelcheck`
 in it because unlike those it touches no board. It is what
 `.github/workflows/ci.yml` runs on every push and pull request, alongside
-`make allbuild` for the cross-tree compile proof, as four parallel jobs
-`make cicheck-lang`, `cicheck-models`, `cicheck-qemu` and `cicheck-race` (the
-race-window QEMU lanes) whose union is cicheck, each setting up only the tools
+`make allbuild` for the cross-tree compile proof, as five parallel jobs
+`make cicheck-lang`, `cicheck-models`, `cicheck-qemu`, `cicheck-racelong` and
+`cicheck-race` (the race-window QEMU lanes, the two longest apart) whose union is cicheck, each setting up only the tools
 its lanes use (#816; `scripts/check_ci_parts.py`). Each job fails once it uses 75%
 of its time limit (`scripts/ci_time_budget.py`): split a part or explain the
 growth rather than raising the limit.

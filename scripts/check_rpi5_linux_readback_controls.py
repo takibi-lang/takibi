@@ -6,6 +6,13 @@ target lacks, so the cold Linux path refused on its first board run. The
 setup now dumps each region and compares it byte for byte. These cases run
 the real Tcl procs in the host's OpenOCD (no adapter, no init) with
 dump_image replaced by a copy from a "memory" file.
+
+OpenOCD is a hardware-lane tool. On a host without it (a hosted CI runner
+before #1679 added it to the apt list) the check reports a skip and passes;
+the hardware lane still needs the real tool. The tool-absent case is itself
+a control: the check reruns itself with openocd removed from PATH and
+expects that skip, so a host that has openocd still exercises it (#1679:
+land stayed green because the workstation has openocd, CI went red).
 """
 
 import os
@@ -54,9 +61,34 @@ def verify(work: Path, memory: bytes) -> tuple[bool, str]:
     return lines[0] == "RESULT OK", lines[0]
 
 
+SKIP_LINE = "SKIP rpi5-linux-readback: openocd is not installed"
+
+
+def without_openocd_path() -> str:
+    dirs = os.environ.get("PATH", "").split(os.pathsep)
+    return os.pathsep.join(d for d in dirs
+                           if d and not (Path(d) / "openocd").exists())
+
+
+def absent_tool_control() -> None:
+    CASES.note()
+    env = dict(os.environ, PATH=without_openocd_path(), TAKIBI_READBACK_ABSENT="1")
+    result = subprocess.run([sys.executable, str(Path(__file__).resolve())],
+                            env=env, capture_output=True, text=True,
+                            timeout=20, check=False)
+    if result.returncode != 0 or SKIP_LINE not in result.stdout:
+        sys.exit("FAIL rpi5-linux-readback: without openocd the check did not "
+                 f"skip cleanly (exit {result.returncode}):\n"
+                 f"{result.stdout}{result.stderr}")
+
+
 def main() -> None:
     if shutil.which("openocd") is None:
-        sys.exit("FAIL rpi5-linux-readback: openocd is not installed")
+        print(SKIP_LINE)
+        return
+    if os.environ.get("TAKIBI_READBACK_ABSENT") == "1":
+        sys.exit("FAIL rpi5-linux-readback: openocd still on PATH in the absent case")
+    absent_tool_control()
     text = SETUP.read_text(encoding="ascii")
     if "verify_image" in text:
         sys.exit("FAIL rpi5-linux-readback: rpi5_linux_swd.cfg still uses verify_image")
@@ -84,7 +116,7 @@ def main() -> None:
             sys.exit(f"FAIL rpi5-linux-readback: short readback accepted: {line}")
     report_pass("rpi5-linux-readback",
                 "readback_verify accepts identical bytes and refuses a planted "
-                "byte, a last-byte and a short readback", cases=CASES.ran)
+                "byte, a last-byte and a short readback, and skips without openocd", cases=CASES.ran)
 
 
 if __name__ == "__main__":

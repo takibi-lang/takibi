@@ -6,8 +6,9 @@ name: CI
 # uses so the two cannot drift apart.
 #
 # It runs as parallel jobs, one per part of cicheck (GitHub issue #816):
-# `make cicheck-lang`, `cicheck-models`, `cicheck-qemu` and `cicheck-race`
-# (the race-window QEMU lanes), whose union is cicheck. On one runner the serial set reached the 90-minute limit on
+# `make cicheck-lang`, `cicheck-models`, `cicheck-qemu`, `cicheck-racelong`
+# and `cicheck-race` (the race-window QEMU lanes, the two longest apart since
+# #1679), whose union is cicheck. On one runner the serial set reached the 90-minute limit on
 # 2026-10-17: the QEMU lanes take about 47 minutes on their own, and the TLA+
 # models grew from 5 to roughly 15 minutes of a four-core runner (protocol
 # trace TLC windows #606, WorldStopRetry liveness #641, litmus #645, LogRing
@@ -63,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [lang, models, qemu, race]
+        part: [lang, models, qemu, racelong, race]
     # A hosted runner allows 6 hours; this cap only catches a hung lane. It
     # was 45 until 2026-10-02, when a green run already took 38m44s and every
     # longer one on main was cut off at 45m0s with no verdict at all.
@@ -97,17 +98,24 @@ jobs:
             # GitHub issue #1359: clang-20 comes from the runner image
             # Ubuntu archive, verified by the signed apt index, not from an
             # unpinned https://apt.llvm.org/llvm.sh run as root.
-            sudo apt-get update
+            # #1679: an archive flake failed one run with exit 100; retry
+            # each apt step with backoff (30 s, 60 s) before giving up.
+            retry() { for wait in 30 60 0; do "$@" && return 0
+              [ "$wait" = 0 ] && return 1
+              echo "apt failed, retrying in ${wait}s"; sleep "$wait"; done; }
+            retry sudo apt-get update
             # ipxe-qemu carries efi-virtio.rom. It arrives as a Recommends
             # of qemu-system-arm, which --no-install-recommends drops, and
             # without it a lane using a virtio PCI device dies at
             # `failed to find romfile "efi-virtio.rom"` before the guest
             # runs at all. qemu-user carries qemu-aarch64, the host oracle
             # of scripts/ext2_eq.py and scripts/busybox_reference.sh (#1131).
-            sudo apt-get install -y --no-install-recommends \
+            # openocd runs the RPi5 readback Tcl procs without an adapter
+            # (check_rpi5_linux_readback_controls.py, #1679).
+            retry sudo apt-get install -y --no-install-recommends \
               clang-20 llvm-20 llvm-20-dev lld-20 libzstd-dev cmake \
               qemu-system-arm qemu-user ipxe-qemu gdb-multiarch \
-              mtools cpio e2fsprogs e2tools python3-serial
+              mtools cpio e2fsprogs e2tools python3-serial openocd
           '
 
       # Caches the opam switch itself, which is the expensive part: the OCaml
@@ -183,7 +191,7 @@ jobs:
       # cannot happen. The checks then find them up to date. The buildchecks
       # stay in the checks step (make kernelbuild-check's own recipe).
       - name: Kernel images on every core (QEMU parts)
-        if: matrix.part == 'qemu' || matrix.part == 'race'
+        if: matrix.part == 'qemu' || matrix.part == 'racelong' || matrix.part == 'race'
         run: |
           eval $(opam env)
           bash scripts/run_lane.sh ci-kernel-images make kernelbuild-images

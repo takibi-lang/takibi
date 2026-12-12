@@ -195,10 +195,10 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
     moved = dict(part_lanes, qemu=part_lanes["qemu"] + race[:1])
     dropped = dict(part_lanes, race=race[1:])
     failing = {
-        "part missing from matrix": (makefile, swap(ci, "[lang, models, qemu, race]",
-                                                    "[lang, models, qemu]"), part_lanes),
+        "part missing from matrix": (makefile, swap(ci, "[lang, models, qemu, racelong, race]",
+                                                    "[lang, models, qemu, racelong]"), part_lanes),
         "lane list drops a part": (swap(
-            makefile, "$(CICHECK_PART_QEMU) $(CICHECK_PART_RACE)\n", "$(CICHECK_PART_QEMU)\n"),
+            makefile, "$(CICHECK_PART_RACELONG) $(CICHECK_PART_RACE)\n", "$(CICHECK_PART_RACELONG)\n"),
             ci, part_lanes),
         "target missing": (swap(makefile, " cicheck-race:\n", ":\n"), ci, part_lanes),
         "one serial run": (makefile, swap(ci, RUN, "make cicheck"), part_lanes),
@@ -247,10 +247,10 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
             "        run: sudo apt-get update\n\n"
             "      - name: Fetch pinned rootfs fixtures"), part_lanes),
         "kernel images for models": (makefile, swap(
-            ci, "if: matrix.part == 'qemu' || matrix.part == 'race'",
+            ci, "if: matrix.part == 'qemu' || matrix.part == 'racelong' || matrix.part == 'race'",
             "if: matrix.part != 'lang'"), part_lanes),
         "unreadable condition": (makefile, swap(
-            ci, "if: matrix.part == 'qemu' || matrix.part == 'race'",
+            ci, "if: matrix.part == 'qemu' || matrix.part == 'racelong' || matrix.part == 'race'",
             "if: startsWith(matrix.part, 'q')"), part_lanes),
     }
     for name, (mk, yml, lanes) in failing.items():
