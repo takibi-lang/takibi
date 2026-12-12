@@ -180,7 +180,11 @@ fn user_write(fd: usize, buf: usize, count: usize) -> usize {
     let offset: usize = buf - USER_BASE;
     for i: usize in 0..<count {
         let byte_offset: usize = offset + i;
-        let word: u32 = user_code_page[byte_offset / 4];
+        // Already inside the page by the check above; restated for the
+        // index proof.
+        let word_index: usize = byte_offset / 4;
+        if (word_index >= 1024) { return EFAULT_RESULT; }
+        let word: u32 = user_code_page[word_index];
         uart_putc(((word >> (((byte_offset % 4) * 8) as u32)) & 0xFF) as u8);
     }
     return count;
@@ -245,22 +249,22 @@ fn sv32_setup() -> bool !{unsafe} {
     let leaf_physical: usize = (sv32_user_leaf as *usize) as usize;
     let code_physical: usize = (user_code_page as *u32) as usize;
     let stack_physical: usize = (user_stack_page as *u8) as usize;
-    if (sv32_mapped(sv32_map_megapage(sv32_root, RAM_BASE, RAM_BASE,
+    if (sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], RAM_BASE, RAM_BASE,
                                       Sv32Mapping::KernelRwx)) == false
-        || sv32_mapped(sv32_map_megapage(sv32_root, RAM_BASE + MEGAPAGE,
+        || sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], RAM_BASE + MEGAPAGE,
                                          RAM_BASE + MEGAPAGE,
                                          Sv32Mapping::KernelRwx)) == false
-        || sv32_mapped(sv32_map_megapage(sv32_root, DEVICE_LOW_BASE,
+        || sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], DEVICE_LOW_BASE,
                                          DEVICE_LOW_BASE,
                                          Sv32Mapping::KernelDevice)) == false
-        || sv32_mapped(sv32_map_megapage(sv32_root, UART_MEGAPAGE_BASE,
+        || sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], UART_MEGAPAGE_BASE,
                                          UART_MEGAPAGE_BASE,
                                          Sv32Mapping::KernelDevice)) == false
-        || sv32_mapped(sv32_map_leaf_table(sv32_root, USER_BASE,
+        || sv32_mapped(sv32_map_leaf_table(sv32_root as [usize; 1024..], USER_BASE,
                                            leaf_physical)) == false
-        || sv32_mapped(sv32_map_page(sv32_user_leaf, USER_BASE, code_physical,
+        || sv32_mapped(sv32_map_page(sv32_user_leaf as [usize; 1024..], USER_BASE, code_physical,
                                      USER_CODE_MAPPING)) == false
-        || sv32_mapped(sv32_map_page(sv32_user_leaf, USER_STACK_VA,
+        || sv32_mapped(sv32_map_page(sv32_user_leaf as [usize; 1024..], USER_STACK_VA,
                                      stack_physical,
                                      Sv32Mapping::UserData)) == false) {
         return false;
