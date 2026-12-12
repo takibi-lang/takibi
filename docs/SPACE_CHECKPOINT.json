@@ -2,11 +2,11 @@
   "date": "2026-12-12",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "1c2ae4d49f7591c28bee02cefcd5940707640b453c13f3a83856628d2f73bed2",
-  "workload": "Issue #1679: CI part lists in the Makefile (a racelong cicheck part), the workflow's apt retry and openocd install, and a host-side control; no kernel source, layout, allocator or code generation change.",
+  "source_sha256": "4b35511dfb6c77a11f1f6175d924c6ccd4f57e0a37b5ea129e07305e60801b29",
+  "workload": "Issue #1678: QEMU test recipe lines moved between lanes in the Makefile, the vCPU grant order in scripts/vcpu_lease.sh, and a lane-budget check; no kernel source, layout, allocator or code generation change.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse: only aggregate lane lists and CI setup changed, so the linked QEMU and RPi5 kernels are byte-for-byte the previous measurement's inputs. Accepted.",
+  "assessment": "Reuse: only which lane runs each existing race-window guest changed, so the linked QEMU and RPi5 kernels are byte-for-byte the previous measurement's inputs. Accepted.",
   "next_trigger": "The first riscv32 kernel feature with state (Sv32 page tables, user processes), or the next change to ARM kernel sources, layout, allocators or compiler code generation."
 }
