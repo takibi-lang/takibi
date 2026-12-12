@@ -28,15 +28,16 @@ from pass_line import report_pass
 # and again after #1650 took the httpd image check and the pair map's
 # finish off the frames live under the exec chain, and after #1651 lent the
 # ELF load plans to the pair/segment mappers by `borrow &` instead of copying,
+# and after #1651 stage 2 lent the resolved exec images to reserve/commit,
 # plus MARGIN, keyed by the
 # object's build-directory path. Lower a budget when its path shrinks: one
 # more than 2 * MARGIN above the measured depth is refused as stale.
 MARGIN = 256
 BUDGET = {
-    "qemu/main.o": 7392 + MARGIN,
-    "qemu/main.debug.o": 11584 + MARGIN,
-    "rpi5/main.o": 7280 + MARGIN,
-    "rpi5/main.debug.o": 11488 + MARGIN,
+    "qemu/main.o": 7152 + MARGIN,
+    "qemu/main.debug.o": 10064 + MARGIN,
+    "rpi5/main.o": 7040 + MARGIN,
+    "rpi5/main.debug.o": 9952 + MARGIN,
 }
 
 
