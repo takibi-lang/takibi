@@ -49,11 +49,19 @@ def validate(makefile, scripts, windows):
     armed_built = make_list(makefile, "KERNEL_QEMU_RACE_WINDOWS")
     controls = make_list(makefile, "KERNEL_QEMU_RACE_CONTROLS")
     armed_only = make_list(makefile, "KERNEL_QEMU_RACE_ARMED_ONLY")
-    if any(group is None for group in (armed_built, controls, armed_only)):
+    compile_only = make_list(makefile, "KERNEL_QEMU_RACE_COMPILE_ONLY")
+    if any(group is None for group in (armed_built, controls, armed_only, compile_only)):
         return ["Makefile: a kernel race-window build list is missing"], 0
+    # GitHub issue #1685: race-window-objects compiles every window, so each
+    # one the builder defines is in some list.
+    listed = set(armed_built) | set(controls) | set(armed_only) | set(compile_only)
+    for name in sorted(set(windows) - listed):
+        errors.append(f"Makefile: window {name} is in no race-window list, so "
+                      "race-window-objects never compiles it; add it to "
+                      "KERNEL_QEMU_RACE_COMPILE_ONLY if no lane boots it")
     built = {"armed": set(armed_built) | set(armed_only),
              "reverted": set(armed_built) | set(controls)}
-    for name in armed_built + controls + armed_only:
+    for name in armed_built + controls + armed_only + compile_only:
         if name not in windows:
             errors.append(f"Makefile builds window {name}, which "
                           "scripts/build_qemu_race_window.py does not define")
@@ -132,6 +140,10 @@ def main():
         "KERNEL_QEMU_RACE_ARMED_ONLY :=")
     if not validate(missing_armed, scripts, WINDOWS)[0]:
         errors.append("control: omitting an armed-only fixture was accepted")
+    unlisted = re.sub(r"^KERNEL_QEMU_RACE_COMPILE_ONLY[ \t]*:=.*$",
+                      "KERNEL_QEMU_RACE_COMPILE_ONLY :=", makefile, flags=re.MULTILINE)
+    if unlisted == makefile or not validate(unlisted, scripts, WINDOWS)[0]:
+        errors.append("control: a window in no race-window list was accepted (#1685)")
     reverted_use = {"control": f"kernel-race-{armed_fixture}-reverted.elf"}
     if not validate(makefile, reverted_use, WINDOWS)[0]:
         errors.append("control: a reverted boot of an armed-only fixture was accepted")
@@ -144,8 +156,8 @@ def main():
     report_pass("race-window-builds",
                 "every race-window kernel a lane or script boots is built by "
                 "kernelbuild-check; an omitted control, an armed boot of a "
-                "reverted-only control, a reverted boot of an armed-only fixture "
-                "and an unknown window are refused",
+                "reverted-only control, a reverted boot of an armed-only fixture"
+                ", an unknown window and one in no list (#1685) are refused",
                 kernels=count)
     return 0
 

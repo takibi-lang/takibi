@@ -2142,6 +2142,15 @@ KERNEL_QEMU_RACE_WINDOWS := 609 603 633 678 651 1211 1481-selected-busy 1481-sel
 # Controls only: a reverted kernel, and no armed one (the ordinary kernel is it).
 KERNEL_QEMU_RACE_CONTROLS := 635 705 705-missed-arrival 651-no-peer 651-resume-old 830-core0 761-unbounded 905-late-wake 1339-load-store 1194-el0-spsr 1194-no-pan 638-no-consult
 KERNEL_QEMU_RACE_ARMED_ONLY := 1517-admitted-drain
+# GitHub issue #1685: windows no lane boots, compiled only. With the three
+# lists above this names every window scripts/build_qemu_race_window.py
+# defines (scripts/check_race_window_builds.py), and race-window-objects
+# compiles each one armed and reverted -- the 46 objects #1669 compiled by
+# hand to find a reverted overlay an attribute change had broken -- with no
+# link and no QEMU.
+KERNEL_QEMU_RACE_COMPILE_ONLY := 638-zero-pid
+KERNEL_QEMU_RACE_ALL := $(sort $(KERNEL_QEMU_RACE_WINDOWS) $(KERNEL_QEMU_RACE_CONTROLS) $(KERNEL_QEMU_RACE_ARMED_ONLY) $(KERNEL_QEMU_RACE_COMPILE_ONLY))
+KERNEL_QEMU_RACE_OBJECTS := $(foreach w,$(KERNEL_QEMU_RACE_ALL),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-armed-main.o $(KERNEL_QEMU_BUILD_DIR)/race-$(w)-reverted-main.o)
 KERNEL_QEMU_RACE_WINDOW_ELFS := $(foreach w,$(KERNEL_QEMU_RACE_WINDOWS),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-armed.elf $(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf) $(foreach w,$(KERNEL_QEMU_RACE_CONTROLS),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf) $(foreach w,$(KERNEL_QEMU_RACE_ARMED_ONLY),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-armed.elf)
 KERNEL_QEMU_LINK_LD      := $(KERNEL_DIR)/arch/arm64/boot/link_qemu.ld
 KERNEL_QEMU_ELF          := $(KERNEL_QEMU_BUILD_DIR)/kernel.elf
@@ -2521,6 +2530,7 @@ kernelbuild: build
 .PHONY: _kernelbuild-images kernelbuild-images
 _kernelbuild-images: _kernelbuild _kernelbuild-qemu-debug _kernelbuild-rpi5-debug \
 	$(KERNEL_QEMU_NET_WAKE_CONTROL_ELF) $(KERNEL_QEMU_RACE_WINDOW_ELFS) \
+	$(KERNEL_QEMU_RACE_OBJECTS) \
 	_kernel-debug-layout-check \
 	$(KERNEL_CRASH_SNAPSHOT_LAYOUT)
 
@@ -2545,6 +2555,17 @@ _kernelbuild-check: _kernelbuild-images
 
 kernelbuild-check: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _kernelbuild-check
+
+## race-window-objects: compile every race-window overlay, armed and
+## reverted, without linking or booting QEMU (GitHub issue #1685). The cheap
+## pre-land check after a change that may break an overlay's anchor;
+## kernelbuild-check builds the same objects.
+.PHONY: race-window-objects _race-window-objects
+_race-window-objects: $(KERNEL_QEMU_RACE_OBJECTS)
+	@echo "PASS race-window-objects: $(words $(KERNEL_QEMU_RACE_OBJECTS)) overlay objects compiled ($(words $(KERNEL_QEMU_RACE_ALL)) windows, armed and reverted)"
+
+race-window-objects: build
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _race-window-objects
 
 .PHONY: kernel-debug-layout-check _kernel-debug-layout-check
 kernel-debug-layout-check: build
