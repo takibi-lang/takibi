@@ -2,7 +2,7 @@
   "date": "2026-12-11",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "9aaf24d65e8db4daf7d240be8f946483e354b4911602b54edf9a550df129a185",
+  "source_sha256": "6130e04c15f6dfb96a1c6e451479cf276fda931aebae639d883892aeee81c381",
   "workload": "Issue #1628: a generated contract file kernel/tests/riscv32_bare/fb_contract.tkb (an io struct and constants) that no production kernel uses, and Makefile targets fb-contract-check, fb-contract-update and fb-contract-compile; no kernel source, layout or code generation change.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
