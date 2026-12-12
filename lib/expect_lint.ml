@@ -27,8 +27,8 @@
      failure: neither an `if (n >= BOUND)` in the body nor an `if` right
      after the loop has, in its then-block, a call with a bs"..." literal
      argument (GitHub issue #904).
-   - unreleased_pool (whole program, under --require-pool-release, which
-     the kernel build passes): a global `let mut p: RegionPool(T);` that no
+   - unreleased_pool (whole program, checked by the driver after every
+     file is parsed, D59): a global `let mut p: RegionPool(T);` that no
      function calling region_free or region_retire names, neither as `&p`
      nor through T in RegionPoolGuard/RegionSlot/RegionPin/RegionPinned/
      RegionTake/RegionRetire/RegionReleaseSlot(T). Every record such a pool
@@ -290,7 +290,7 @@ let releases (f : func) =
     | _ -> ())) f.body;
   if !calls then Some (release_elements (show_func f), !named) else None
 
-(* Errors for --require-pool-release, over the parsed program. *)
+(* Errors for lint unreleased_pool, over the parsed program. *)
 let check_program (prog : toplevel list) : (loc * string) list =
   let user = List.filter (function
     | FuncDef f -> Ast.source_file_of_loc f.def_loc <> Ast.builtin_region_file
@@ -312,7 +312,7 @@ let check_program (prog : toplevel list) : (loc * string) list =
     if covered loc = [] then Some (loc, Printf.sprintf
       "pool '%s' (RegionPool(%s)) has no region_free or region_retire naming it or \
        its element type: every record it hands out is kept for the life of the \
-       kernel (#414); give it a release path, or state why with \
+       program (#414); give it a release path, or state why with \
        #[expect(unreleased_pool, reason = \"...\")]" name t)
     else None) sites in
   let stale = List.filter_map (fun s ->

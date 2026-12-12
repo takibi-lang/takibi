@@ -3544,7 +3544,7 @@ KERNEL_DEVICE_SEMANTICS := $(foreach f,$(KERNEL_DEVICE_SEMANTICS_FILES),--device
 # GitHub issue #1561: the architecture tree a `use "kernel/arch/@/...";`
 # names. Relative, so the compiles that run in a copied tree resolve it there.
 ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
-KERNEL_COMPILE_FLAGS := $(ARCH_DIR_FLAGS) --regions --require-pool-release --internal-kernel-pan-frame $(KERNEL_DEVICE_SEMANTICS) --dma-rx-allowed-callers $(abspath scripts/allowed_callers.tsv)
+KERNEL_COMPILE_FLAGS := $(ARCH_DIR_FLAGS) --regions --internal-kernel-pan-frame $(KERNEL_DEVICE_SEMANTICS) --dma-rx-allowed-callers $(abspath scripts/allowed_callers.tsv)
 KERNEL_QEMU_COMPILE_FLAGS := --target $(QEMU_TARGET) --cpu $(QEMU_CPU) $(KERNEL_COMPILE_FLAGS)
 KERNEL_RPI5_COMPILE_FLAGS := --target $(RPI5_TARGET) --cpu $(RPI5_CPU) $(KERNEL_COMPILE_FLAGS)
 ## rpi5-jtag-stub: the SD card's kernel_2712.img, a DTB-capturing spin stub

@@ -6392,9 +6392,9 @@ fn g(fd: u64) -> u64 {
   a reason cannot outlive the code it explained.
 - The check runs on each file as parsed, before monomorphization; a
   generic function's body is checked once, as written. `unreleased_pool`
-  needs the whole program and runs only under `--require-pool-release`,
-  which the kernel build passes; without the flag its expects are not
-  checked.
+  needs the whole program, so the compiler checks it once every file is
+  parsed; a test program that deliberately never releases may say so once
+  with `#![expect(unreleased_pool, reason = "...")]`.
 
 Lint registry:
 

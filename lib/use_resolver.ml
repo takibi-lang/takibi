@@ -66,8 +66,20 @@ exception Use_error of string
    position; duplicating that here would be redundant and could disagree
    with the real parser's own judgment about what's malformed. *)
 let prescan_uses (lexbuf : Lexing.lexbuf) : string list =
+  (* GitHub issue #1669: a file-level `#![expect(...)]` may precede the
+     `use` run; skip it to its closing bracket. *)
+  let rec skip_attribute depth =
+    match Lexer.read lexbuf with
+    | Parser.LBRACKET | Parser.HASH_LBRACKET | Parser.HASH_BANG_LBRACKET ->
+        skip_attribute (depth + 1)
+    | Parser.RBRACKET -> if depth > 1 then skip_attribute (depth - 1) else true
+    | Parser.EOF -> false
+    | _ -> skip_attribute depth
+  in
   let rec loop acc =
     match Lexer.read lexbuf with
+    | Parser.HASH_BANG_LBRACKET when acc = [] ->
+        if skip_attribute 1 then loop acc else List.rev acc
     | Parser.USE ->
         (match Lexer.read lexbuf with
          | Parser.STRING path ->

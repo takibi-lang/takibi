@@ -24971,6 +24971,16 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          (fn_ (Printf.sprintf "let mut polls: usize = 0;\n #[expect(silent_poll_end, reason = \"stale\")]\n while (polls < LIMIT && %s == 0) { polls = polls + 1; }\n if (polls >= LIMIT) { x_fail(bs\"x: lost\\n\"); }" poll)))
   ;
   Alcotest.test_case
+    "issue #1669: a file-level #![expect] before the use run does not hide the uses"
+    `Quick
+    (fun () ->
+       let uses src = Use_resolver.prescan_uses (Lexing.from_string src) in
+       Alcotest.(check (list string)) "uses after #![...]" [ "a.tkb"; "b.tkb" ]
+         (uses "#![expect(unreleased_pool, reason = \"x [y]\")]\nuse \"a.tkb\";\nuse \"b.tkb\";\nfn f() {}");
+       Alcotest.(check (list string)) "uses without one" [ "a.tkb" ]
+         (uses "use \"a.tkb\";\nfn f() {}"))
+  ;
+  Alcotest.test_case
     "issue #1669: unreleased_pool rejects a pool with no release path and a stale expect"
     `Quick
     (fun () ->

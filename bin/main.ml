@@ -115,7 +115,6 @@ let () =
   let dma_fixed_module = ref "" in
   let dma_rx_caller_rules = ref "" in
   let check_ext2_release_log = ref false in
-  let require_pool_release = ref false in
   let generate = ref None in
   let tla_omit = ref None in
   let arch_dir = ref None in
@@ -162,8 +161,6 @@ let () =
       "check resolved diagnostic event IDs declared in this file";
     flag "--check-ext2-release-log" Policy (on check_ext2_release_log)
       "check that ext2 release and create write through the undo log";
-    flag "--require-pool-release" Policy (on require_pool_release)
-      "reject a RegionPool global with no release path (lint unreleased_pool)";
     flag "--kernel-allowed-callers" Policy ~arg:path (set kernel_caller_rules)
       "enforce the kernel caller policy compiled from this TSV in the repository root";
     flag "--dma-fixed-module" Policy ~arg:("<name>", "a module name") (set dma_fixed_module)
@@ -480,12 +477,11 @@ let () =
         | None, message -> Printf.eprintf "Error: %s\n" message) errors;
       if errors <> [] then exit 1
     end;
-    (* GitHub issue #1669: lint unreleased_pool needs the whole program. *)
-    if !require_pool_release then begin
-      let errors = Expect_lint.check_program source_prog in
-      List.iter (fun (loc, message) -> report_error loc message) errors;
-      if errors <> [] then exit 1
-    end;
+    (* GitHub issue #1669 (D59): lint unreleased_pool needs the whole
+       program, so it runs here, on every compilation. *)
+    (let errors = Expect_lint.check_program source_prog in
+     List.iter (fun (loc, message) -> report_error loc message) errors;
+     if errors <> [] then exit 1);
     enter "lower";
     let prog = Publish_record.run prog in
     let prog = Dma_fixed_record.run prog in
