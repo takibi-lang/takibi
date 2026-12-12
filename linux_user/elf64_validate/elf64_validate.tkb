@@ -147,7 +147,7 @@ fn kernel_mapper_agreement_probe() {
 // access and page span, as the mapper would receive it.
 fn kernel_plan_slot_is(plan: DistroElfLoadPlan, index: usize, access: usize,
                        first: usize, last: usize) -> bool {
-    match distro_elf_plan_segment(plan, index) {
+    match distro_elf_plan_segment(&plan, index) {
         DistroElfPlanSegment::Refused => { return false; }
         DistroElfPlanSegment::NotLoad => { return false; }
         DistroElfPlanSegment::Load(segment) => {
@@ -175,9 +175,9 @@ fn kernel_plan_segments_probe() {
         DistroElfResult::Invalid => {
             uart_puts("kernel plan segments: FAIL\n");
         }
-        DistroElfResult::Valid(plan) => {
+        DistroElfResult::Valid(mut plan) => {
             let mut past_ok: bool = false;
-            match distro_elf_plan_segment(plan, 2) {
+            match distro_elf_plan_segment(&plan, 2) {
                 DistroElfPlanSegment::NotLoad => { past_ok = true; }
                 DistroElfPlanSegment::Refused => {}
                 DistroElfPlanSegment::Load(segment) => {}
@@ -186,7 +186,7 @@ fn kernel_plan_segments_probe() {
                 kernel_plan_slot_is(plan, 1, 6, 1, 2) && past_ok;
             put_u32(68, 7);
             let mut refused_ok: bool = false;
-            match distro_elf_plan_segment(plan, 0) {
+            match distro_elf_plan_segment(&plan, 0) {
                 DistroElfPlanSegment::Refused => { refused_ok = true; }
                 DistroElfPlanSegment::NotLoad => {}
                 DistroElfPlanSegment::Load(segment) => {}
