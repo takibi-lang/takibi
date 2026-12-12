@@ -72,6 +72,17 @@ the rule above in code. It:
    may skip, so anything unlisted -- all of `docs/`, contract documents such
    as `EFFECTS.md` -- takes the full route. Land such edits in their own push
    to use it; mixing them with source sends everything through allcheck;
+   and except on the lock route (#1687): when the push changes
+   `hardware.lock` and every other path is in `scripts/land_light_paths` or
+   `scripts/land_lock_paths` (the defect ledger and the RISC-V/FPGA notes,
+   each justified there), it runs `make langcheck` and then every lane that
+   reads `hardware.lock` -- `fb-contract-check` and the full RISC-V tier's
+   lanes except the FPGA ones (`scripts/land_route.sh --lanes`) -- with no
+   clean and no kernel QEMU or board lanes. A kernel or script file beside
+   the lock sends the push through the full route. The route is the log's
+   first line and a row of `.git/takibi-land/routes.tsv`; the weekly full
+   land and the next full land cover what a light or lock land skipped.
+   `scripts/land_route.sh [BASE [HEAD]]` prints the route without landing;
 4. pushes exactly the tested commit as a fast-forward of `main`, and only
    if `HEAD` did not move and `origin/main` is still its ancestor.
 

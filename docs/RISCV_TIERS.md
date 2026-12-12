@@ -123,6 +123,13 @@ that fails fails the lane. Its controls, the Verilator lanes and the FPGA
 lanes stay out of allcheck (weekly, RTL bump, or `make riscv-tier` on
 request).
 
+A push whose only changes are `hardware.lock` and record paths
+(`scripts/land_lock_paths`, #1687) skips allcheck and takes land's lock
+route instead: `make langcheck`, `fb-contract-check`, then every lane of
+the full tier except the FPGA ones (`scripts/land_route.sh --lanes`), so
+the Verilator lanes run in that land. The FPGA lanes still run only weekly
+or on request.
+
 Measured 2026-12-11 (#1668): with the compiler already built, as after
 allcheck's prebuild, the lane took 0.9 s wall and 0.9 CPU-s; the skip
 receipt 0 CPU-s. From a cold `build` the lane took 15.7 s wall and 58 CPU-s,

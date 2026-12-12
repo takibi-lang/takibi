@@ -9,7 +9,10 @@
 #
 # A push that changes only paths listed in scripts/land_light_paths runs
 # `make langcheck` instead of the clean allcheck (see that file for why the
-# list names what may skip rather than what must be checked).
+# list names what may skip rather than what must be checked). A push that
+# changes hardware.lock plus only those paths or scripts/land_lock_paths runs
+# langcheck and the lanes that read hardware.lock (#1687). Run
+# scripts/land_route.sh for the route without landing.
 #
 # Exit status:
 #   0  pushed (or nothing to push)
@@ -160,34 +163,22 @@ keep_failed_captures() {
     prune_newest "$keep_land_captures" "$log_dir"/????????????????????????????????????????
 }
 
-# Light route: every changed path is listed in scripts/land_light_paths.
-# langcheck still runs, since its checks read the listed documents too. An
-# empty diff (a merge that changes no file) or a missing list takes the full
-# route.
-light=0
-light_list=scripts/land_light_paths
-changed=$(git diff --no-renames --name-only origin/main "$tested")
-if [ -n "$changed" ] && [ -f "$light_list" ]; then
-    light=1
-    while IFS= read -r path; do
-        listed=0
-        while IFS= read -r entry; do
-            case "$entry" in ''|'#'*) continue ;; esac
-            case "$entry" in
-                */) case "$path" in "$entry"*) listed=1 ;; esac ;;
-                *) [ "$path" = "$entry" ] && listed=1 ;;
-            esac
-            [ "$listed" -eq 1 ] && break
-        done < "$light_list"
-        if [ "$listed" -eq 0 ]; then
-            echo "land: $path is not in $light_list; full check"
-            light=0
-            break
-        fi
-    done <<< "$changed"
-fi
+# The route (scripts/land_route.sh, GitHub issue #1687). light: every changed
+# path is in scripts/land_light_paths, and langcheck alone runs, since its
+# checks read the listed documents too. lock: hardware.lock changed and every
+# other path is in land_light_paths or scripts/land_lock_paths; langcheck and
+# every lane that reads hardware.lock run. Anything else, an empty diff (a
+# merge that changes no file) or a missing list takes the full route.
+# `scripts/land_route.sh` alone prints the same decision without landing.
+. scripts/land_route.sh
+route=$(git diff --no-renames --name-only origin/main "$tested" | land_route_decide)
 
 : > "$log"
+# The route is the receipt's first line, and routes.tsv keeps one row per
+# land, so the weekly full land (D43) and the next full land are known to
+# cover what a light or lock land skipped.
+echo "land: route $route for $tested" | tee -a "$log"
+printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tested" "$route" >> "$log_dir/routes.tsv"
 # GitHub issue #1145, #1635 (maintainer decision D42 (2), 2026-12-10): from
 # here until land.sh exits, land.lock is held, so new vCPU leases, model
 # checks and other heavy lanes started by other sessions wait with a one-line
@@ -200,14 +191,32 @@ if ! resource_lease_land_hold "$tested"; then
     echo "land: FAIL taking the land lock on $tested" >&2
     exit 1
 fi
-if [ "$light" -eq 1 ]; then
-    echo "land: every changed path is in $light_list; make langcheck only on $tested (log: $log)"
+if [ "$route" = light ]; then
+    echo "land: every changed path is in scripts/land_light_paths; make langcheck only on $tested (log: $log)"
     make langcheck 2>&1 | tee -a "$log"
     status=${PIPESTATUS[0]}
     if [ "$status" -ne 0 ]; then
         echo "land: FAIL light langcheck on $tested; log: $log" >&2
         exit 1
     fi
+elif [ "$route" = lock ]; then
+    # GitHub issue #1687: the kernel QEMU and board lanes never read
+    # hardware.lock. langcheck runs hardware-lock-check and
+    # fb-contract-compile; the lanes below are the rest that read it.
+    if ! lock_lanes=$(land_route_lock_lanes); then
+        echo "land: FAIL listing the lock route's lanes on $tested" >&2
+        exit 1
+    fi
+    echo "land: hardware.lock and record paths only; langcheck and the lanes that read hardware.lock on $tested (log: $log)"
+    for lane in langcheck $lock_lanes; do
+        echo "land: lock route $lane on $tested (log: $log)" | tee -a "$log"
+        make "$lane" 2>&1 | tee -a "$log"
+        status=${PIPESTATUS[0]}
+        if [ "$status" -ne 0 ]; then
+            echo "land: FAIL lock route $lane on $tested; log: $log" >&2
+            exit 1
+        fi
+    done
 else
     # GitHub issue #1569 (maintainer decision D17 (A), 2026-12-09): before
     # any lane runs, estimate the branch's allcheck lane CPU delta from the

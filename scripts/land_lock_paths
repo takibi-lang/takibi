@@ -1,0 +1,22 @@
+# Record paths a hardware.lock bump may carry and still take land's lock
+# route (GitHub issue #1687, scripts/land_route.sh). The lock route needs
+# hardware.lock in the range; every other changed path must be listed here
+# or in scripts/land_light_paths. One unlisted path means the full allcheck.
+#
+# Same format and the same fail-closed rule as scripts/land_light_paths. List
+# a path only when every check that reads it runs in langcheck (which the
+# lock route runs), so skipping the kernel lanes skips nothing that reads it.
+# docs/KNOWN_INTERMITTENTS.md is absent on purpose: a slowcheck member reads
+# it, and slowcheck runs only in the allcheck.
+#
+# The defect ledger: a bump that fixes or records a hardware defect adds a
+# row. Read by check_defect_ledger.py, check_removed_flag_mentions.py and
+# check_trust_ledger.py, all langcheck members; DEFECTS.md is generated from
+# the TSV and check_defect_ledger.py refuses a stale copy.
+docs/defects.tsv
+docs/DEFECTS.md
+# The RISC-V tier and Colorlight i9 notes, edited when a bump changes which
+# RTL lanes or board steps apply. Only comments name them; no check reads
+# them beyond langcheck's repository-wide document scans.
+docs/RISCV_TIERS.md
+docs/FPGA_I9.md
