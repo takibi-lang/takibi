@@ -8842,8 +8842,12 @@ let gen_exception_entry name frame dispatch tail before after_switch guard dispa
   | Target_info.Aarch64_frame ->
       gen_aarch64_exception_entry name frame dispatch tail before after_switch guard dispatch_stack
   | Target_info.Riscv32_frame ->
-      if tail <> None || before <> None || after_switch <> None || guard <> None
-         || dispatch_stack <> None then
+      let lowered key = Target_info.exception_frame_key_lowered Target_info.Riscv32_frame key in
+      if (tail <> None && not (lowered "tail"))
+         || (before <> None && not (lowered "before"))
+         || (after_switch <> None && not (lowered "after_switch"))
+         || (guard <> None && not (lowered "stack_guard_shift"))
+         || (dispatch_stack <> None && not (lowered "dispatch_stack")) then
         raise (Error (Printf.sprintf
           "BUG: exception_entry '%s' uses a key riscv32 has no lowering for \
            -- type_inf.ml should have already rejected this" name));
@@ -8853,7 +8857,8 @@ let gen_exception_restore name frame after_switch =
   match exception_frame_kind "exception_restore" with
   | Target_info.Aarch64_frame -> gen_aarch64_exception_restore name frame after_switch
   | Target_info.Riscv32_frame ->
-      if after_switch <> None then
+      if after_switch <> None
+         && not (Target_info.exception_frame_key_lowered Target_info.Riscv32_frame "after_switch") then
         raise (Error (Printf.sprintf
           "BUG: exception_restore '%s' after_switch on riscv32 -- \
            type_inf.ml should have already rejected this" name));

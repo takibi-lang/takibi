@@ -12511,9 +12511,9 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         (* GitHub issue #1671: the riscv32 lowering is frame + dispatch
            only; the other keys describe AArch64 mechanisms (TPIDR_EL1
            per-core stacks, DAIF ordering) that have no riscv32 form yet. *)
-        (if Target_info.configured_exception_frame_kind () = Target_info.Riscv32_frame then
+        (let kind = Target_info.configured_exception_frame_kind () in
            List.iter (fun (key, _) ->
-             if key <> "frame" && key <> "dispatch" then
+             if not (Target_info.exception_frame_key_lowered kind key) then
                raise (TypeError (loc, Printf.sprintf
                  "exception_entry '%s' key '%s' has no riscv32 lowering (riscv32 takes only frame and dispatch)"
                  name key))) fields);
@@ -12607,7 +12607,8 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         let frame_name = ref None and after_switch = ref None in
         List.iter (fun (key, value) -> match key with
           | "frame" -> frame_name := Some value
-          | "after_switch" when Target_info.configured_exception_frame_kind () = Target_info.Riscv32_frame ->
+          | "after_switch" when not (Target_info.exception_frame_key_lowered
+                                       (Target_info.configured_exception_frame_kind ()) "after_switch") ->
               raise (TypeError (loc, Printf.sprintf
                 "exception_restore '%s' key 'after_switch' has no riscv32 lowering (riscv32 takes only frame)"
                 name))

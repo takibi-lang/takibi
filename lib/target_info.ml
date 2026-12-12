@@ -106,6 +106,13 @@ let exception_frame_kind ~what triple =
        restores an AArch64 or riscv32 exception frame"
       what triple)
 
+(* Which declaration keys a frame kind lowers. The type checker refuses
+   the others; codegen asserts the same decision. *)
+let exception_frame_key_lowered kind key =
+  match kind with
+  | Aarch64_frame -> true
+  | Riscv32_frame -> key = "frame" || key = "dispatch"
+
 let exception_frame_lowering ~what triple =
   Result.map (fun _ -> ()) (exception_frame_kind ~what triple)
 
