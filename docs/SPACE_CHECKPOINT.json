@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-12",
+  "date": "2026-12-11",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "b964c89c2f955ac2a14ddb89fe3fcd76895978369f1ff9fe372c60b306432947",
-  "workload": "Issue #1628: a generated contract file kernel/tests/riscv32_bare/fb_contract.tkb (an io struct and constants) that no production kernel uses, Makefile targets fb-contract-check, fb-contract-update and fb-contract-compile, and a hardware.lock bump; no kernel source, layout or code generation change.",
+  "source_sha256": "47433c98c4d98bdfe3f7642e55938b732220eafa617ec74b2f61674cc36d26f0",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 0e3fbdc0: this branch's review, rebound to the merged sources (upstream's record was 2026-12-12 incremental/reuse). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto acace5ab: this branch's review, rebound to the merged sources (upstream's record was 2026-12-12 incremental/measured). Issue #1669 slices 3 and 4: the poll-bound and pool release-path rules become compiler lints; three kernel comment markers become #[expect] attributes and the driver checks unreleased_pool on every compilation. No code generation, layout or allocator change.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse of the #1671 measurement: neither production kernel links the new file and no compiler code changes, so linked images, data, BSS and page reservations are unchanged. Accepted.",
-  "next_trigger": "The first production kernel that uses fb_contract.tkb (the #1628 work item 3 driver), or the next change to kernel sources, layout, allocators or compiler code generation."
+  "assessment": "No linked kernel byte or layout changes; the measurement recorded on main at the rebase base stands. docs/SPACE_REVIEW.md '#1669 poll and pool lints (reuse)' section.",
+  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
