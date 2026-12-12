@@ -5219,6 +5219,44 @@ let infer_tests = [
           Alcotest.(check string) "dead function" "dead" f.Ast.name
       | _ -> Alcotest.fail "expected exactly one unused function");
 
+  (* GitHub issue #1638 (D65): #[test_only]. *)
+  Alcotest.test_case "test_only function is dropped from a production program" `Quick
+    (fun () ->
+      Alcotest.(check int) "no unused functions" 0
+        (List.length (unused_errors "#[test_only] fn probe() {} fn main() {}")));
+
+  Alcotest.test_case "test_only function reached from production main is rejected" `Quick
+    (fun () ->
+      match unused_errors "#[test_only] fn probe() {} fn main() { probe(); }" with
+      | [Unused_functions.Test_only_reached f] ->
+          Alcotest.(check string) "reached" "probe" f.Ast.name
+      | _ -> Alcotest.fail "expected exactly one Test_only_reached");
+
+  Alcotest.test_case "test program reports a dead test_only function" `Quick
+    (fun () ->
+      match unused_errors "#[test_only] fn dead() {} #[test_only] fn main() {}" with
+      | [Unused_functions.Unused f] ->
+          Alcotest.(check string) "dead" "dead" f.Ast.name
+      | _ -> Alcotest.fail "expected exactly one unused function");
+
+  Alcotest.test_case "test program may call test_only functions" `Quick
+    (fun () ->
+      Alcotest.(check int) "no errors" 0
+        (List.length (unused_errors
+          "#[test_only] fn probe() {} #[test_only] fn main() { probe(); }")));
+
+  Alcotest.test_case "test_only stacks with expect and rejects other items" `Quick
+    (fun () ->
+      Alcotest.(check int) "stacked" 0
+        (List.length (unused_errors
+          "#[test_only] #[expect(fd_number, reason = \"probe\")] fn probe(fd: u64) -> bool { return fd == 0; } fn main() {}"));
+      (match parse "#[test_only] let x: u64 = 0; fn main() {}" with
+       | _ -> Alcotest.fail "expected test_only on a let to be rejected"
+       | exception Types.TypeError _ -> ());
+      (match parse "#[testonly] fn f() {} fn main() {}" with
+       | _ -> Alcotest.fail "expected an unknown attribute to be rejected"
+       | exception Types.TypeError _ -> ()));
+
   Alcotest.test_case "unused function reachability follows direct calls" `Quick
     (fun () ->
       Alcotest.(check int) "no unused functions" 0

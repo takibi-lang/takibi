@@ -28,5 +28,6 @@ let reset () =
   Generic_scope.reset ();
   Ast.reset_precedence_errors ();
   Expect_lint.reset ();
+  Test_only.reset ();
   Src_loc.reset ();
   Type_inf.reset_compilation_state ()

@@ -368,12 +368,24 @@ items:
 
 (* GitHub issue #1008 (D49/D52): a module declaration or root is recorded
    in Module_scope and produces no item. *)
+(* GitHub issue #1638 (D65): `#[test_only]` before a function (Test_only);
+   it stacks with #[expect(...)] in either order. *)
+item_attr:
+  | HASH_LBRACKET a = expect_body RBRACKET { `Expect a }
+  | HASH_LBRACKET kw = IDENT RBRACKET
+    { if kw <> "test_only" then
+        raise (Types.TypeError ($symbolstartpos, Printf.sprintf
+          "unknown attribute '%s'; item attributes are test_only and expect(<lint>, reason = \"...\")" kw));
+      `Test_only $symbolstartpos }
+
 entry:
-  | HASH_LBRACKET a = expect_body RBRACKET it = item
-    { (match it with
-       | Ast.FuncDef _ | Ast.LetDef _ -> Expect_lint.record a $startpos(it) $endpos(it)
-       | _ -> raise (Types.TypeError ($startpos(it),
-           "#[expect(...)] attaches to a statement, a function or a global `let`; use #![...] before the first item for a whole file")));
+  | attrs = nonempty_list(item_attr) it = item
+    { List.iter (function
+       | `Expect a -> (match it with
+         | Ast.FuncDef _ | Ast.LetDef _ -> Expect_lint.record a $startpos(it) $endpos(it)
+         | _ -> raise (Types.TypeError ($startpos(it),
+             "#[expect(...)] attaches to a statement, a function or a global `let`; use #![...] before the first item for a whole file")))
+       | `Test_only at -> Test_only.record at it) attrs;
       (match it with Ast.UseDef _ -> () | _ -> Module_scope.note_item $startpos(it));
       Module_scope.attach_grant (match it with
         | Ast.FuncDef f -> Some f.Ast.name

@@ -5,6 +5,7 @@ module StringSet = Set.Make (String)
 
 type error = Unknown_entry of string | Missing_check_file of string
   | Unknown_check_file of string | Unused of func
+  | Test_only_reached of func
 
 let check ~external_entries ~check_files (prog : toplevel list) (types : program_types) =
   let definitions = List.filter_map (function FuncDef f -> Some f | _ -> None) prog in
@@ -107,8 +108,15 @@ let check ~external_entries ~check_files (prog : toplevel list) (types : program
        candidates. *)
     not (String.starts_with ~prefix:"<builtin" (Ast.source_file_of_loc f.def_loc)) &&
     (check_files = [] || StringSet.mem (def_file f) check_set) in
+  (* GitHub issue #1638 (D65): outside a test program a #[test_only]
+     function is dropped, so it is no unused candidate, and one the roots
+     reach is production code calling test machinery. *)
+  let production = not (Test_only.test_program prog) in
   entry_errors @ check_errors @ List.filter_map (fun f ->
-    if not (is_candidate f) || StringSet.mem (key_of f) reachable
+    let reached = StringSet.mem (key_of f) reachable in
+    if production && Test_only.is_test_only f then
+      (if reached then Some (Test_only_reached f) else None)
+    else if not (is_candidate f) || reached
     then None else Some (Unused f)) definitions
 
 (* GitHub issue #796: --check-unused-file under --internal-allow-unused

@@ -633,6 +633,10 @@ let () =
         | Unused_functions.Unused f ->
             report_error f.Ast.def_loc (Printf.sprintf
               "unused function '%s': no reachable caller or declared entry point"
+              f.Ast.name)
+        | Unused_functions.Test_only_reached f ->
+            report_error f.Ast.def_loc (Printf.sprintf
+              "#[test_only] function '%s' is reached from a program whose main is not #[test_only]; production code must not call test machinery (#1638)"
               f.Ast.name)) errors;
       if errors <> [] then exit 1
     end;
