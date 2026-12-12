@@ -56,7 +56,11 @@ For a `measured` decision on linked kernels, `python3 scripts/space_delta.py
 [BASE]` builds both production kernels in the working tree and at BASE
 (default `origin/main`, in a temporary worktree) and prints the llvm-size
 table, separate data/BSS and read-only symbol size changes, and `usable_ram_start`,
-which shows whether the image span and the page reservations moved.
+which shows whether the image span and the page reservations moved. That
+table reads `kernel.elf`, the test root's image; a second table reads
+`kernel-production.elf`, the production root's image, and says whether its
+loaded bytes are identical to BASE's (#1694). Quote that line when a review
+claims production is unchanged: equal sizes can still hide a reordered GOT.
 
 The checkpoint has exactly these fields:
 

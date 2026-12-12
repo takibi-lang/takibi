@@ -18,6 +18,12 @@ the image span and its page reservations moved. The report ends with the
 kernel memory map check and
 its status, so a moved layout is seen here and not first in a land; refresh
 with `scripts/buildcheck_kernel_memory_map.py --update`.
+
+The table above measures kernel.elf, the image the test root links (the
+self-test driver and every #[test_only] function). A second table measures
+kernel-production.elf, the production root's image, and says whether its
+loaded bytes (llvm-objcopy -O binary) are identical to the base's: a source
+move can keep every size and still reorder the GOT (GitHub issue #1694).
 """
 
 import argparse
@@ -29,6 +35,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TARGETS = {"qemu": "kernel/build/qemu/kernel.elf",
            "rpi5": "kernel/build/rpi5/kernel.elf"}
+PRODUCTION_TARGETS = {"qemu": "kernel/build/qemu/kernel-production.elf",
+                      "rpi5": "kernel/build/rpi5/kernel-production.elf"}
 
 
 def sh(args, cwd):
@@ -37,7 +45,26 @@ def sh(args, cwd):
 
 
 def build(tree):
-    sh(["make", "kernelbuild-qemu", "kernelbuild-rpi5"], tree)
+    sh(["make", "kernelbuild-qemu", "kernelbuild-rpi5",
+        *PRODUCTION_TARGETS.values()], tree)
+
+
+def image_bytes(elf, scratch, tag):
+    out = Path(scratch) / f"{tag}-{Path(elf).parent.name}.bin"
+    subprocess.run(["llvm-objcopy-20", "-O", "binary", str(elf), str(out)],
+                   check=True)
+    return out.read_bytes()
+
+
+def image_verdict(before, after):
+    """How two loaded images compare: identical, or where they first differ."""
+    if before == after:
+        return "identical"
+    first = next((i for i, (a, b) in enumerate(zip(before, after)) if a != b),
+                 min(len(before), len(after)))
+    changed = sum(a != b for a, b in zip(before, after))
+    return (f"differ ({len(before)} -> {len(after)} bytes, {changed} changed "
+            f"in the common span, first at offset {first:#x})")
 
 
 def sizes(elf):
@@ -127,6 +154,22 @@ def main():
                   else "no read-only data symbol changed size")
             for line in readonly_diffs:
                 print("  " + line)
+            print("production images (kernel-production.elf):")
+            print("| | " + " | ".join(f"{t} base | {t} change"
+                                      for t in PRODUCTION_TARGETS) + " |")
+            rows = {}
+            verdicts = []
+            for target, rel in PRODUCTION_TARGETS.items():
+                before, after = tree / rel, ROOT / rel
+                sb, sa = sizes(before), sizes(after)
+                for key in ("text", "data", "bss"):
+                    rows.setdefault(key, []).extend([sb[key], sa[key]])
+                verdicts.append(f"{target} production image bytes: " + image_verdict(
+                    image_bytes(before, tmp, "base"), image_bytes(after, tmp, "change")))
+            for key, values in rows.items():
+                print(f"| {key} | " + " | ".join(str(v) for v in values) + " |")
+            for line in verdicts:
+                print(line)
         finally:
             sh(["git", "worktree", "remove", "--force", str(tree)], ROOT)
     # A moved usable_ram_start moves the allocator capacities the memory map

@@ -8,7 +8,7 @@ import io
 import sys
 
 from pass_line import report_pass
-from space_delta import parse_args, symbol_deltas, symbol_sizes
+from space_delta import image_verdict, parse_args, symbol_deltas, symbol_sizes
 
 
 def exit_code(argv: list[str]) -> int | None:
@@ -57,6 +57,16 @@ def main() -> int:
         (exit_code(["--bogus"]) == 2, "an unknown option was not refused"),
     ]
     claims.extend(symbol_claims())
+    claims.extend([
+        (image_verdict(b"abcd", b"abcd") == "identical",
+         "equal production images were not called identical"),
+        (image_verdict(b"abcd", b"abXd") ==
+         "differ (4 -> 4 bytes, 1 changed in the common span, first at offset 0x2)",
+         "a same-size production image change was not located"),
+        (image_verdict(b"abcd", b"abc") ==
+         "differ (4 -> 3 bytes, 0 changed in the common span, first at offset 0x3)",
+         "a truncated production image was called identical or misplaced"),
+    ])
     bad = [why for held, why in claims if not held]
     for row in bad:
         print(f"ERROR space-delta controls: {row}", file=sys.stderr)
@@ -64,7 +74,8 @@ def main() -> int:
         return 1
     report_pass("space-delta controls",
                 "default and named bases are taken; --help and an unknown "
-                "option stop before any build, and symbol deltas separate read-only data",
+                "option stop before any build, symbol deltas separate read-only data, "
+                "and production image bytes are compared",
                 cases=len(claims))
     return 0
 
