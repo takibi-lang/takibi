@@ -339,3 +339,12 @@ echo "land: pushed $tested"
 # docs/perf/ record is seven or more days old. The measurement is a separate
 # job (make perf-weekly); nothing here measures or can fail the land.
 python3 scripts/perf_records.py due || true
+# GitHub issue #1637: the weekly full set (make fullcheck, D43) stamps
+# <git common dir>/takibi-land/fullcheck-pass when green. Only a notice, as
+# above: it is a separate job, never inside land.
+fullcheck_stamp="$(git rev-parse --git-common-dir)/takibi-land/fullcheck-pass"
+if [ ! -f "$fullcheck_stamp" ]; then
+    echo "land: fullcheck due: no green weekly full set recorded; run 'make fullcheck' as a separate job when no land is queued (#1637)"
+elif [ -n "$(find "$fullcheck_stamp" -mtime +6 2>/dev/null)" ]; then
+    echo "land: fullcheck due: the last green weekly full set is $(cut -d' ' -f2 "$fullcheck_stamp"); run 'make fullcheck' as a separate job when no land is queued (#1637)"
+fi

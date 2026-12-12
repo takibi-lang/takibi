@@ -83,6 +83,20 @@ these lanes is memory-ordering evidence; that belongs to `make litmuscheck`
 and the RPi5 lanes. Keep this table in step when a lane is added, removed or
 merged.
 
+## Weekly full set (outside allcheck)
+
+`make fullcheck` runs `FULLCHECK_LANES` (Makefile), the one weekly entry
+(#1637): the coordinator runs it every Saturday, never inside land. Its
+lanes are in no aggregate and count toward neither budget above. A green
+run stamps `<git common dir>/takibi-land/fullcheck-pass`; land.sh prints
+"fullcheck due" once the stamp is seven or more days old.
+
+| Entry | Class | What it proves |
+|---|---|---|
+| kernelcheck-production-qemu | integration | `kernel-production.elf` (no self-test driver, boot probes or ext2 fixture) boots on QEMU to ash readiness on the shell ext2 image (D43) |
+| riscv-tier-full | integration | `make riscv-tier RISCV_TIER=full` (docs/RISCV_TIERS.md) |
+| perf-weekly | measurement | the #1158 time/space record (docs/perf/) |
+
 ## Signal probe drain evidence
 
 The admitted-drain case in the existing probe-ticks lane observes actual
