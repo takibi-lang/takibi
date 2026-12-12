@@ -1,0 +1,292 @@
+// GitHub issue #1628 (W1): the riscv32 kernel harness on the
+// takibi-hardware SoC (soc_i9), one hart, in its Verilator simulation.
+// It is kernel/tests/riscv32_kernel/boot.tkb (#1671) without what the SoC
+// lacks: the SiFive test finisher (the run parks after its last line; the
+// simulator stops on its --until text) and the ACLINT SSWI IPI ring
+// (takibi-hardware#37). header.S puts kernel/arch/riscv/boot/entry.S
+// behind the RISC-V Image header the SoC's boot ROM loads; that ROM
+// keeps an M-mode SBI handler resident, a D58 form gap #37 closes (the
+// harness never calls it). No main here: soc_i9.tkb and soc_i9_fb.tkb
+// (the framebuffer, W2) call harness_start, their own step, then
+// harness_user. Together:
+//   1. prints its boot line and reads the timer rate from the DTB;
+//   2. takes one breakpoint, one illegal instruction and one Sstc timer
+//      interrupt through the generated sret path and prints PASS;
+//   3. turns Sv32 on with an identity map of RAM and the UART, copies a
+//      small user program into a user page, and enters U through
+//      riscv_trap_resume. The program writes one line with the rv32 Linux
+//      write call and exits; exit prints the user PASS line and parks.
+// A user page fault prints a FAIL line naming scause and parks.
+
+use "kernel/tests/riscv32_bare/hello.tkb";
+use "kernel/arch/@/kernel/trap.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/arch/@/mm/sv32.tkb";
+use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/fdt_timebase.tkb";
+
+// The timer fires after 1 ms: timebase-frequency / 1000 ticks.
+const TIMER_MS_PER_SECOND: usize = 1000;
+
+// The identity map: the SoC's 8 MiB of RAM (two megapages) and the UART's
+// megapage at 0x10000000.
+const RAM_BASE: usize = 0x80000000;
+const MEGAPAGE: usize = 0x400000;
+const UART_MEGAPAGE_BASE: usize = 0x10000000;
+// The user window: one leaf table at 0x40000000, code then stack.
+const USER_BASE: usize = 0x40000000;
+const USER_STACK_VA: usize = 0x40001000;
+const USER_PAGE_BYTES: usize = 4096;
+// Linux rv32 syscall numbers (D11) and the one error the harness returns.
+const SYS_WRITE: usize = 64;
+const SYS_EXIT: usize = 93;
+const ENOSYS_RESULT: usize = 0xFFFFFFDA;
+const EFAULT_RESULT: usize = 0xFFFFFFF2;
+const USER_WRITE_MAX: usize = 64;
+
+let mut sv32_root: [usize; 1024] align(4096);
+let mut sv32_user_leaf: [usize; 1024] align(4096);
+let mut user_code_page: [u32; 1024] align(4096);
+let mut user_stack_page: [u8; 4096] align(4096);
+// The kernel stack a trap from U lands on (sscratch's value while in U).
+let mut user_trap_stack: [u8; 8192] align(16);
+
+// The user program, assembled from this source with llvm-mc-20
+// (--mattr=+m,+a, no C extension) and linked at USER_BASE:
+//     li    a0, 1
+// 1:  auipc a1, %pcrel_hi(msg)
+//     addi  a1, a1, %pcrel_lo(1b)
+//     li    a2, 24
+//     li    a7, 64          ; write(1, msg, 24)
+//     ecall
+//     li    a0, 0
+//     li    a7, 93          ; exit(0)
+//     ecall
+// 2:  j     2b
+// msg: .ascii "user: hello from U-mode\n"
+let USER_PROGRAM: [u32; 16] = {
+    0x00100513, // li a0, 1
+    0x00000597, // auipc a1, 0
+    0x02458593, // addi a1, a1, 36
+    0x01800613, // li a2, 24
+    0x04000893, // li a7, 64
+    0x00000073, // ecall (write)
+    0x00000513, // li a0, 0
+    0x05d00893, // li a7, 93
+    0x00000073, // ecall (exit)
+    0x0000006f, // j .
+    0x72657375, 0x6568203a, 0x206f6c6c, 0x6d6f7266, 0x6d2d5520, 0x0a65646f
+};
+// The user page's mapping; the runner's control plants UserCodeWithoutU.
+let USER_CODE_MAPPING: Sv32Mapping = Sv32Mapping::UserCode;
+
+extern fn rv_probe_breakpoint();
+extern fn rv_probe_illegal();
+
+// The lines the SoC runner expects, byte for byte.
+fn boot_line() -> []const u8 {
+    return bs"takibi riscv32 kernel: S-mode entry\n";
+}
+
+fn traps_pass_line() -> []const u8 {
+    return bs"PASS riscv32 traps: breakpoint illegal-instruction timer\n";
+}
+
+fn traps_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 traps: a trap was not seen exactly once\n";
+}
+
+fn timebase_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 traps: no usable /cpus/timebase-frequency\n";
+}
+
+fn sv32_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 user: a page-table address is misaligned\n";
+}
+
+fn user_pass_line() -> []const u8 {
+    return bs"PASS riscv32 user: write exit\n";
+}
+
+fn user_exit_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 user: exit status not 0\n";
+}
+
+fn user_instruction_fault_line() -> []const u8 {
+    return bs"FAIL riscv32 user: instruction page fault\n";
+}
+
+fn user_load_fault_line() -> []const u8 {
+    return bs"FAIL riscv32 user: load page fault\n";
+}
+
+fn user_other_fault_line() -> []const u8 {
+    return bs"FAIL riscv32 user: store page fault\n";
+}
+
+fn unexpected_line() -> []const u8 {
+    return bs"FAIL riscv32 traps: unexpected trap\n";
+}
+
+// The SoC has no power-off device: drain and park; the simulator stops
+// once its --until text has appeared.
+fn stop() !{noreturn} {
+    uart_drain();
+    while (true) {
+        riscv_wait_for_interrupt();
+    }
+}
+
+// The trap path's fail-stop for a cause it does not handle: report and
+// park.
+fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn} {
+    uart_puts(unexpected_line());
+    uart_drain();
+    while (true) {}
+}
+
+fn riscv_user_fault(scause: usize, stval: usize) !{noreturn} {
+    if (scause == 12) {
+        uart_puts(user_instruction_fault_line());
+    } else if (scause == 13) {
+        uart_puts(user_load_fault_line());
+    } else {
+        uart_puts(user_other_fault_line());
+    }
+    stop();
+}
+
+// write(fd, buf, count): the buffer must lie in the user code page, which
+// the kernel reads through its own array rather than through the user
+// address, so no user pointer is dereferenced.
+fn user_write(fd: usize, buf: usize, count: usize) -> usize {
+    #[expect(fd_number, reason = "the harness has no descriptor table; the UART is descriptor 1 by definition")]
+    if (fd != 1 || count > USER_WRITE_MAX || buf < USER_BASE
+            || buf - USER_BASE > USER_PAGE_BYTES - count) {
+        return EFAULT_RESULT;
+    }
+    let offset: usize = buf - USER_BASE;
+    for i: usize in 0..<count {
+        let byte_offset: usize = offset + i;
+        // Already inside the page by the check above; restated for the
+        // index proof.
+        let word_index: usize = byte_offset / 4;
+        if (word_index >= 1024) { return EFAULT_RESULT; }
+        let word: u32 = user_code_page[word_index];
+        uart_putc(((word >> (((byte_offset % 4) * 8) as u32)) & 0xFF) as u8);
+    }
+    return count;
+}
+
+fn riscv_user_syscall(number: usize, a0: usize, a1: usize, a2: usize) -> usize {
+    if (number == SYS_WRITE) {
+        return user_write(a0, a1, a2);
+    }
+    if (number == SYS_EXIT) {
+        if (a0 == 0) {
+            uart_puts(user_pass_line());
+        } else {
+            uart_puts(user_exit_fail_line());
+        }
+        stop();
+    }
+    return ENOSYS_RESULT;
+}
+
+fn traps_check(dtb: usize) {
+    let mut ticks: usize = 0;
+    match fdt_find_timebase_frequency(dtb) {
+        FdtTimebaseResult::Found(hz) => { ticks = hz / TIMER_MS_PER_SECOND; }
+        FdtTimebaseResult::NotFound => {}
+        FdtTimebaseResult::Invalid => {}
+    }
+    if (ticks == 0) {
+        uart_puts(timebase_fail_line());
+        stop();
+    }
+    rv_probe_breakpoint();
+    rv_probe_illegal();
+    riscv_timer_interrupt_enable();
+    riscv_timer_arm(ticks);
+    riscv_interrupts_on();
+    while (riscv_trap_timer_interrupts == 0) {
+        riscv_wait_for_interrupt();
+    }
+    riscv_interrupts_off();
+    if (riscv_trap_breakpoints == 1 && riscv_trap_illegal_instructions == 1
+            && riscv_trap_timer_interrupts == 1) {
+        uart_puts(traps_pass_line());
+    } else {
+        uart_puts(traps_fail_line());
+        stop();
+    }
+}
+
+// entry.S calls this on harts 1-3 after an IPI; the SoC run has one hart
+// and no ACLINT SSWI (takibi-hardware#37), so it is never reached. A
+// return parks the hart in entry.S.
+fn secondary_main(hartid: usize) {
+}
+
+fn sv32_mapped(result: Sv32MapResult) -> bool {
+    match result {
+        Sv32MapResult::Mapped => { return true; }
+        Sv32MapResult::Misaligned => { return false; }
+    }
+}
+
+// Identity-map RAM and the devices, map the user window, turn Sv32 on.
+// The harness runs identity-mapped, so a table's address is its physical
+// address.
+fn sv32_setup() -> bool !{unsafe} {
+    let root_physical: usize = (sv32_root as *usize) as usize;
+    let leaf_physical: usize = (sv32_user_leaf as *usize) as usize;
+    let code_physical: usize = (user_code_page as *u32) as usize;
+    let stack_physical: usize = (user_stack_page as *u8) as usize;
+    if (sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], RAM_BASE, RAM_BASE,
+                                      Sv32Mapping::KernelRwx)) == false
+        || sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], RAM_BASE + MEGAPAGE,
+                                         RAM_BASE + MEGAPAGE,
+                                         Sv32Mapping::KernelRwx)) == false
+        || sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], UART_MEGAPAGE_BASE,
+                                         UART_MEGAPAGE_BASE,
+                                         Sv32Mapping::KernelDevice)) == false
+        || sv32_mapped(sv32_map_leaf_table(sv32_root as [usize; 1024..], USER_BASE,
+                                           leaf_physical)) == false
+        || sv32_mapped(sv32_map_page(sv32_user_leaf as [usize; 1024..], USER_BASE, code_physical,
+                                     USER_CODE_MAPPING)) == false
+        || sv32_mapped(sv32_map_page(sv32_user_leaf as [usize; 1024..], USER_STACK_VA,
+                                     stack_physical,
+                                     Sv32Mapping::UserData)) == false) {
+        return false;
+    }
+    match sv32_activate(root_physical) {
+        Sv32MapResult::Mapped => { return true; }
+        Sv32MapResult::Misaligned => { return false; }
+    }
+}
+
+// Attach the UART under the root's boot phase.
+fn harness_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
+    return uart_attach(phase);
+}
+
+// The boot line and the trap checks.
+fn harness_start(dtb: usize) {
+    uart_puts(boot_line());
+    traps_check(dtb);
+}
+
+// Sv32 and the user program; the user exit parks the hart.
+fn harness_user() !{unsafe} {
+    for i: usize in 0..<16 {
+        user_code_page[i] = USER_PROGRAM[i];
+    }
+    if (sv32_setup() == false) {
+        uart_puts(sv32_fail_line());
+        stop();
+    }
+    let kernel_top: usize = (user_trap_stack as *u8) as usize + 8192;
+    riscv_trap_resume(riscv_trap_frame_user(kernel_top, USER_BASE,
+                                            USER_STACK_VA + USER_PAGE_BYTES));
+}

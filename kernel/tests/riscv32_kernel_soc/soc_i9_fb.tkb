@@ -1,0 +1,28 @@
+// GitHub issue #1628 (W2): the riscv32 kernel harness on the
+// takibi-hardware SoC built with the framebuffer (soc_i9 sim --fb). After
+// the trap checks and before Sv32, the kernel attaches the framebuffer
+// driver (kernel/drivers/video/fb.tkb) under its boot phase, draws the
+// test pattern and prints fb_check.tkb's result line, the same line as
+// the bare test; then the user program runs as in soc_i9.tkb.
+
+use "kernel/tests/riscv32_kernel_soc/harness.tkb";
+use "kernel/drivers/video/fb.tkb";
+use "kernel/tests/riscv32_bare/fb_check.tkb";
+
+// The boot ROM's a0/a1, passed on unchanged by entry.S (D58).
+fn main(hartid: usize, dtb: usize) !{unsafe} {
+    let mut phase = boot_phase_mint();
+    let attached: bool = harness_attach(phase);
+    let fb: FbAttach = fb_attach(phase);
+    boot_phase_end(phase);
+    if (attached == false) {
+        // No console: the runner's timeout reports it.
+        while (true) {}
+    }
+    harness_start(dtb);
+    if (fb_check_attached(fb) == false) {
+        stop();
+    }
+    fb_check_run();
+    harness_user();
+}
