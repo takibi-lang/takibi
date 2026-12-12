@@ -35,19 +35,19 @@ point, one more GDB stop in affinity-gdb), not to a lane of its own.
 | kernelcheck-console-gdb-qemu | 165 | integration | crash/console layout read back with GDB |
 | kernelcheck-churn-gdb-qemu | 235 | integration | process and ASID churn, MMU state read by GDB |
 | kernelcheck-oops-qemu | 388 | integration | terminal fail-stop and read-only UART crash console; a frame ELR moved by GDB must be flagged registers-differ, and no ordinary oops may be (#1404) |
-| kernelcheck-ddb-qemu | 236 | integration | real PL011 BREAK enters DDB and `continue` resumes |
-| kernelcheck-stack-overflow-qemu | 175 | integration | exception-entry stack guard at a real IRQ entry (#377) |
+| kernelcheck-ddb-qemu | 236 | integration | real PL011 BREAK enters DDB and `continue` resumes; the #1481 D1 refused registration after a landed park, armed and reverted (moved from the 761 lane, #1678) |
+| kernelcheck-stack-overflow-qemu | 175 | integration | exception-entry stack guard at a real IRQ entry (#377); the #1481 D1 refused registration on the first try, armed and reverted (moved from the 761 lane, #1678) |
 | kernelcheck-debug-return-abi-qemu | 2 | integration | debug sidecar variant return ABI, executed (#713) |
-| kernelcheck-profile-qemu | 47 | integration | PMU sampling session end to end (#497); two writers racing for a start or a stop leave one winner (#1320, #1339); a load-then-store claim kernel must show two (#1339) |
+| kernelcheck-profile-qemu | 47 | integration | PMU sampling session end to end (#497); two writers racing for a start or a stop leave one winner (#1320, #1339); a load-then-store claim kernel must show two (#1339); the reverted #1194 EL0t-SPSR and no-PAN controls and #638 preempt-count control (moved from probe-ticks, #1678) |
 | kernelcheck-race-window-603-qemu | 388 | error-case | wait4 pending-block window, armed and reverted |
 | kernelcheck-race-window-609-qemu | 350 | error-case | peer publishes Blocked in wait4 (#609) |
 | kernelcheck-race-window-633-qemu | 425 | error-case | child exit vs parent record (#633) |
 | kernelcheck-race-window-635-qemu | 164 | error-case | race window #635 reverted; #1211 RX-resume drain lost wake, armed and reverted (#1216) |
 | kernelcheck-race-window-678-qemu | 330 | error-case | race window #678, armed and reverted |
 | kernelcheck-race-window-705-qemu | 353 | error-case | removing ToIdle must be observed as failure (#705) |
-| kernelcheck-race-window-761-qemu | 100 | error-case | connected read reporting the wrong count must fail (#761); selected EL0 fatal reap parks on a peer-held connection and is woken, armed and reverted (#1481; measured locally about 340 s more); its refused registration, first try and after a landed park, leaves SIGKILL pending and the fd attached, armed and reverted (#1481 D1) |
+| kernelcheck-race-window-761-qemu | 100 | error-case | connected read reporting the wrong count must fail (#761); selected EL0 fatal reap parks on a peer-held connection and is woken, armed and reverted (#1481; measured locally about 340 s more) (#1481 D1 pairs moved to stack-overflow and ddb, #1678) |
 | kernelcheck-race-window-830-qemu | 136 | error-case | NIC fixture pinned to core 0 must fail (#830); a tick-wake one tick late must fail peer_sleep_mask (#905) |
-| kernelcheck-probe-ticks-qemu | 499 | error-case | console contention window #651, probe refusals including admitted-peer drain, a hand-made frame with an EL0t SPSR must not reach the El1 landing, and one without PAN must be refused (#1194), an IRQ return ignoring the preempt count must be seen (#638) |
+| kernelcheck-probe-ticks-qemu | 499 | error-case | console contention window #651, probe refusals including admitted-peer drain (#1194 and #638 controls moved to the profile lane, #1678) |
 | kernelcheck-uart-wake-qemu | 405 | error-case | UART and NetRx publication windows held by GDB (#546, #547, #587) |
 | kernelcheck-affinity-gdb-qemu | 387 | error-case | migration gate (#9) and wait4 double walk (#571) under GDB |
 | kernelcheck-alloc-rollback-qemu | 270 | error-case | each process-alloc acquisition fails once and rolls back (#414) |

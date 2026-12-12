@@ -2781,6 +2781,10 @@ kernelcheck-ddb-qemu: kernelbuild-check
 _kernelcheck-ddb-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_DDB_ELF="$(KERNEL_QEMU_DEBUG_ELF)" bash scripts/run_kernel_ddb_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_DDB_ELF="$(KERNEL_QEMU_DEBUG_ELF)" KERNEL_QEMU_DDB_BREAK_SOURCE=software KERNEL_QEMU_DDB_SERIAL_PORT=18704 KERNEL_QEMU_DDB_QMP_PORT=18705 KERNEL_QEMU_DDB_GDB_PORT=18706 KERNEL_QEMU_DDB_NETDEV_LOCAL_PORT=18709 KERNEL_QEMU_DDB_NETDEV_REMOTE_PORT=18710 KERNEL_QEMU_DDB_ARTIFACT_DIR="$(TAKIBI_LANE_ARTIFACT_ROOT)/kernel-ddb-qemu-software" bash scripts/run_kernel_ddb_qemutest.sh
+	@# GitHub issue #1678: a #1481 pair moved here from the 761 lane, so no lane
+	@# runs seven guests in a row; same command, ports and signature.
+	@# The same refusal after a reserved park has landed (#1481, D1).
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-landed-refused KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: refused registration consumed the fatal signal$$' KERNEL_QEMU_SERIAL_PORT=18549 KERNEL_QEMU_QMP_PORT=18550 KERNEL_QEMU_NETDEV_LOCAL_PORT=18551 KERNEL_QEMU_NETDEV_REMOTE_PORT=18552 bash scripts/run_kernel_race_window_qemutest.sh
 
 ## Issue #377 regression: the exception-entry stack guard.  Deliberately
 ## separate from the ordinary QEMU suite for the same reason as
@@ -2793,6 +2797,12 @@ kernelcheck-stack-overflow-qemu: kernelbuild-check
 
 _kernelcheck-stack-overflow-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" bash scripts/run_kernel_stack_overflow_qemutest.sh
+	@# GitHub issue #1678: a #1481 pair moved here from the 761 lane, so no lane
+	@# runs seven guests in a row; same commands, ports and signature.
+	@# GitHub issue #1481 (D1): the same reap with its first registration
+	@# refused must leave SIGKILL pending and the fd attached and end the
+	@# child cleanly; consuming the signal instead is stopped and named.
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-selected-refused KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: refused registration consumed the fatal signal$$' KERNEL_QEMU_SERIAL_PORT=18545 KERNEL_QEMU_QMP_PORT=18546 KERNEL_QEMU_NETDEV_LOCAL_PORT=18547 KERNEL_QEMU_NETDEV_REMOTE_PORT=18548 bash scripts/run_kernel_race_window_qemutest.sh
 
 ## Issues #546/#547/#587: deterministic UART and NetRx publication windows.
 ## GDB holds the guest at each cross-core race point; the peer suite also
@@ -2849,6 +2859,14 @@ kernelcheck-profile-qemu: kernelbuild-check
 
 _kernelcheck-profile-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" bash scripts/run_kernel_profile_qemutest.sh
+	@# GitHub issue #1678: three reverted controls moved here from probe-ticks,
+	@# which ran eight guests in a row; same commands, ports and signatures.
+	@# GitHub issue #1194: a hand-made frame whose SPSR says EL0t must not reach the El1 landing.
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1194-el0-spsr KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^oops: fail-stop .* ec=0x0000000000000020 ' KERNEL_QEMU_SERIAL_PORT=18521 KERNEL_QEMU_QMP_PORT=18522 KERNEL_QEMU_NETDEV_LOCAL_PORT=18523 KERNEL_QEMU_NETDEV_REMOTE_PORT=18524 bash scripts/run_kernel_race_window_qemutest.sh
+	@# And one without PAN must be refused by the probe rather than leave user pages open.
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1194-no-pan KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^scheduler: failed' KERNEL_QEMU_SERIAL_PORT=18525 KERNEL_QEMU_QMP_PORT=18526 KERNEL_QEMU_NETDEV_LOCAL_PORT=18527 KERNEL_QEMU_NETDEV_REMOTE_PORT=18528 bash scripts/run_kernel_race_window_qemutest.sh
+	@# #638 stage 8: an IRQ return that ignores the preempt count must be seen.
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=638-no-consult KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^(protocol-trace: el1 preempt|oops:|scheduler: el1 preempt: failed)' KERNEL_QEMU_SERIAL_PORT=18529 KERNEL_QEMU_QMP_PORT=18530 KERNEL_QEMU_NETDEV_LOCAL_PORT=18531 KERNEL_QEMU_NETDEV_REMOTE_PORT=18532 bash scripts/run_kernel_race_window_qemutest.sh
 
 .PHONY: kernelcheck-probe-ticks-qemu _kernelcheck-probe-ticks-qemu
 kernelcheck-probe-ticks-qemu: kernelbuild-check
@@ -2859,12 +2877,6 @@ _kernelcheck-probe-ticks-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" bash scripts/run_kernel_probe_refusals_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_PROBE_REFUSALS_CONTROL=admitted-drain bash scripts/run_kernel_probe_refusals_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_PROBE_REFUSALS_CONTROL=old-baseline bash scripts/run_kernel_probe_refusals_qemutest.sh
-	@# GitHub issue #1194: a hand-made frame whose SPSR says EL0t must not reach the El1 landing.
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1194-el0-spsr KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^oops: fail-stop .* ec=0x0000000000000020 ' KERNEL_QEMU_SERIAL_PORT=18521 KERNEL_QEMU_QMP_PORT=18522 KERNEL_QEMU_NETDEV_LOCAL_PORT=18523 KERNEL_QEMU_NETDEV_REMOTE_PORT=18524 bash scripts/run_kernel_race_window_qemutest.sh
-	@# And one without PAN must be refused by the probe rather than leave user pages open.
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1194-no-pan KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^scheduler: failed' KERNEL_QEMU_SERIAL_PORT=18525 KERNEL_QEMU_QMP_PORT=18526 KERNEL_QEMU_NETDEV_LOCAL_PORT=18527 KERNEL_QEMU_NETDEV_REMOTE_PORT=18528 bash scripts/run_kernel_race_window_qemutest.sh
-	@# #638 stage 8: an IRQ return that ignores the preempt count must be seen.
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=638-no-consult KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^(protocol-trace: el1 preempt|oops:|scheduler: el1 preempt: failed)' KERNEL_QEMU_SERIAL_PORT=18529 KERNEL_QEMU_QMP_PORT=18530 KERNEL_QEMU_NETDEV_LOCAL_PORT=18531 KERNEL_QEMU_NETDEV_REMOTE_PORT=18532 bash scripts/run_kernel_race_window_qemutest.sh
 
 # GitHub issue #761: a functional negative control. A connected read that
 # reports the requested length instead of the copied count must fail the
@@ -2879,12 +2891,6 @@ _kernelcheck-race-window-761-qemu:
 	@# selected EL0 fatal reap takes it; without the waiter's wake publication
 	@# the killed child is never woken and the holder stops naming it.
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-selected-busy KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: no same-task wake after the release$$' KERNEL_QEMU_SERIAL_PORT=18541 KERNEL_QEMU_QMP_PORT=18542 KERNEL_QEMU_NETDEV_LOCAL_PORT=18543 KERNEL_QEMU_NETDEV_REMOTE_PORT=18544 bash scripts/run_kernel_race_window_qemutest.sh
-	@# GitHub issue #1481 (D1): the same reap with its first registration
-	@# refused must leave SIGKILL pending and the fd attached and end the
-	@# child cleanly; consuming the signal instead is stopped and named.
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-selected-refused KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: refused registration consumed the fatal signal$$' KERNEL_QEMU_SERIAL_PORT=18545 KERNEL_QEMU_QMP_PORT=18546 KERNEL_QEMU_NETDEV_LOCAL_PORT=18547 KERNEL_QEMU_NETDEV_REMOTE_PORT=18548 bash scripts/run_kernel_race_window_qemutest.sh
-	@# The same refusal after a reserved park has landed (#1481, D1).
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1481-landed-refused KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^race-window 1481: refused registration consumed the fatal signal$$' KERNEL_QEMU_SERIAL_PORT=18549 KERNEL_QEMU_QMP_PORT=18550 KERNEL_QEMU_NETDEV_LOCAL_PORT=18551 KERNEL_QEMU_NETDEV_REMOTE_PORT=18552 bash scripts/run_kernel_race_window_qemutest.sh
 
 # GitHub issue #830: a functional negative control. The NIC fixture pinned
 # to core 0 must fail the pinned-phase check.

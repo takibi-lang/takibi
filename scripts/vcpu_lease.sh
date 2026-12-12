@@ -135,14 +135,22 @@ resource_lease_vcpu_record_wait() {
 # The order is by each lane's time holding vCPUs -- its duration less its
 # lease wait, both printed by scripts/summarize_lane_timing.py -- measured on
 # the QEMU lanes 2026-10-23. A stale order costs span, never a verdict.
+# GitHub issue #1678: re-derived from the 2026-12 green receipts after the
+# 761 and probe-ticks lanes gave guests to stack-overflow, ddb and profile
+# (their new holds estimated from the moved guests). The stale order had
+# put 761, then the longest lane, 14th: it ran alone for the last 602 s.
 TAKIBI_VCPU_LANE_ORDER="${TAKIBI_VCPU_LANE_ORDER:-kernelcheck-probe-ticks-qemu
-kernelcheck-race-window-705-qemu kernelcheck-race-window-603-qemu
-kernelcheck-qemu-main kernelcheck-race-window-609-qemu
-kernelcheck-race-window-633-qemu kernelcheck-race-window-678-qemu
-kernelcheck-uart-wake-qemu kernelcheck-alloc-rollback-qemu
-kernelcheck-race-window-635-qemu kernelcheck-race-window-830-qemu
-kernelcheck-qemu-debug-main kernelcheck-affinity-gdb-qemu
-kernelcheck-oops-qemu kernelcheck-race-window-761-qemu kernelcheck-ddb-qemu}"
+kernelcheck-race-window-761-qemu kernelcheck-profile-qemu
+kernelcheck-race-window-635-qemu kernelcheck-race-window-705-qemu
+kernelcheck-ddb-qemu kernelcheck-qemu-main kernelcheck-race-window-603-qemu
+kernelcheck-race-window-609-qemu kernelcheck-stack-overflow-qemu
+kernelcheck-race-window-678-qemu kernelcheck-race-window-830-qemu
+kernelcheck-race-window-633-qemu kernelcheck-uart-wake-qemu
+kernelcheck-alloc-rollback-qemu kernelcheck-qemu-debug-main
+kernelcheck-oops-qemu kernelcheck-affinity-gdb-qemu
+kernelcheck-qemu-fdt-multibank kernelcheck-gdb-helpers-qemu
+kernelcheck-dma-qemu kernelcheck-console-gdb-qemu kernelcheck-churn-gdb-qemu
+kernelcheck-invariant-qemu kernelcheck-debug-return-abi-qemu}"
 
 # The ticket's name sorts into grant order.
 resource_lease_vcpu_ticket_key() {
