@@ -3,6 +3,8 @@
 
 import json
 import pathlib
+import subprocess
+import sys
 import tempfile
 
 from ci_time_budget import (CI, MAKEFILE, CI_CPU_FACTOR, CI_SETUP_SECONDS,
@@ -12,7 +14,7 @@ from ci_time_budget import (CI, MAKEFILE, CI_CPU_FACTOR, CI_SETUP_SECONDS,
 from pass_line import CaseCount, report_pass
 
 
-def main() -> int:
+def main(argv: list) -> int:
     cases = CaseCount()
     text = CI.read_text()
     limit = job_limit_minutes(text)
@@ -82,10 +84,18 @@ def main() -> int:
         receipts.mkdir()
         lane = parts["race"][0]
         (receipts / "x.jsonl").write_text(json.dumps({"lane": lane, "cpu": 1e7}) + "\n")
-        assert project([str(receipts)]) == (1 if PROJECTION_FAILS else 0), \
-            "an over-budget projection did not fail"
+        assert PROJECTION_FAILS, "the projection is report-only again"
+        assert project([str(receipts)]) == 1, "an over-budget projection did not fail"
         cases.note()
-    if project([]) != 0:
+        # #1695 (D2649): this script once ran the projection and dropped its
+        # status, so an over-budget part could never fail langcheck. The
+        # script itself, pointed at the planted receipts, must exit 1.
+        if not argv:
+            ran = subprocess.run([sys.executable, __file__, str(receipts)],
+                                 capture_output=True, text=True)
+            assert ran.returncode == 1, f"the gate dropped the projection's status: {ran.returncode}"
+            cases.note()
+    if project(argv[:1]) != 0:
         return 1
     report_pass("ci-time-budget controls",
                 f"the {limit} min limit is read from {pathlib.Path(CI)}; the budget boundary "
@@ -94,4 +104,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))
