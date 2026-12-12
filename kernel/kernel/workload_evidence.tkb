@@ -57,6 +57,7 @@
 //   not effort; the effort is in kernel/arch/arm64/kernel/busy_loop.tkb
 //   and is the fixture's own business.
 
+#![expect(fixed_core, reason = "boot workload fixture: its scripted phases pin named cores to measure migration and peer progress")]
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/atomic_enum.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
@@ -2453,7 +2454,7 @@ fn workload_peer_sleep_progress(step: usize, child: usize) -> usize !{unsafe} {
         if (finished) { return 1; }
         return 0;
     }
-    // core-role: the experiment masks core 0, whose tick alone woke every sleeper before #829
+    // Core role: the experiment masks core 0, whose tick alone woke every sleeper before #829
     if (step != 1 || cpu_id() != 0 || child == 0) {
         return 0;
     }

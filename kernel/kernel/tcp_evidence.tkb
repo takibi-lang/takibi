@@ -276,6 +276,7 @@ fn kernel_tcp_echo_check(ready_in: sink NetRxCanAcquire[net])
     atomic_word_store(&tcp_completed_closes, 0);
     let start: u64 = counter_read();
     let deadline_ticks: u64 = counter_frequency() * 30;
+    #[expect(wall_clock_hold, reason = "network timeout: the host peer's echo exchange must finish within 30 seconds")]
     while ((counter_read() - start) < deadline_ticks) {
                 net_rx_wait();
                 match net_rx_acquire(ready) {

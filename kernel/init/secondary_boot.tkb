@@ -45,6 +45,7 @@ fn kernel_secondary_boot_await(core: {0..<KERNEL_MAX_CORES as usize},
     }
     let start: u64 = counter_read();
     let deadline_ticks: u64 = counter_frequency();
+    #[expect(wall_clock_hold, reason = "firmware timeout: a core PSCI started must report within one second, before it has ticks of its own")]
     while ((counter_read() - start) < deadline_ticks) {
         if (kernel_secondary_boot_state_value_for(core) == 0x100 + core) {
             if (status == 0) {

@@ -7,6 +7,7 @@
 // Current limitations (2026-10-19): init runs this once; the participants are
 // the online prefix at the start of each phase. This tests exclusion, not
 // physical UART timing or an abandoned lock holder.
+#![expect(fixed_core, reason = "boot contention fixture: core 0 holds while a peer contends")]
 use "kernel/lib/peer_tick_window.tkb";
 use "kernel/lib/peer_round.tkb";
 use "kernel/lib/atomic_word.tkb";
@@ -148,6 +149,7 @@ let mut console_ddb_phase: AtomicWord;
 private let mut console_ddb_release_reason: AtomicWord;
 private let mut console_ddb_entry_held: AtomicWord;
 
+#[expect(wall_clock_hold, reason = "deliberate hold: an external UART BREAK arrives while the lock masks IRQs")]
 fn console_ddb_peer_hold() {
     atomic_word_store(&console_ddb_phase, 0);
     atomic_word_store(&console_ddb_release_reason, 0);

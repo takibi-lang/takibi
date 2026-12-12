@@ -5628,8 +5628,7 @@ private fn syscall_syslog_copy(slot: borrow SyscallSlot[0],
     // GitHub issue #612: the peer_syslog view's line, once, from the first
     // complete read on a peer. The snapshot it copied is whole records only,
     // with any overwritten while it read counted on a line of its own.
-    // core-role: peer_syslog view evidence: reported once from a read on any
-    // peer
+    #[expect(fixed_core, reason = "peer_syslog view evidence: reported once from a read on any peer")]
     if (cpu_id() != 0 && atomic_word_swap(&syscall_syslog_peer_reported, 1) == 0) {
         kernel_boot_log(
             "workload: syslog read the retained log on a peer, every record whole or counted lost\n");
@@ -10247,6 +10246,7 @@ private fn syscall_probe_ext2_position_holder(fd: usize, waiter: usize) -> usize
             }
             el1_position_probe_arm(waiter);
             let until: u64 = counter_read() + counter_frequency() * 2;
+            #[expect(wall_clock_hold, reason = "the waiter blocks on this same core, whose ticks the wait would need; two seconds of wall time bound the probe")]
             while (el1_position_probe_has_blocked() == false && counter_read() < until) {}
             let mut result: usize = LINUX_EAGAIN;
             if (el1_position_probe_has_blocked()) {

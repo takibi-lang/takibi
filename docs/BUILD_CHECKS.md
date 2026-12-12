@@ -154,7 +154,6 @@ suffix is description; dispatch reads only the prefix.
 | `check_stopped_pool_inspection.py` | the finite RegionPool diagnostic mint set borrows full-stop authority, retains IRQ exclusion, and has complete resume/start invalidation annotations; which functions may call an inspection is five rows of `scripts/allowed_callers.tsv`, read from the call-graph table (#567) |
 | `check_stopped_pool_inspection_controls.py` | missing context markers, weakened mint contracts and an unreviewed inspection mint are refused |
 | `check_world_stop_refusals.py` | no `WorldStopResult::Busy` or `Partial` arm fail-stops the kernel; a refused world stop is waited out or handed back (#632); the #641 rank rules are `buildcheck_world_stop_rank.py` |
-| `check_core_role_sites.py` | every literal fixed-core comparison in kernel `.tkb` carries a `core-role:` reason (#775) |
 | `check_irq_restore_sites.py` | no `enable_irq()` restores interrupts without consulting the state it overwrites |
 | `check_kernel_asm_invariants_controls.py` | Controls for linked instruction checks, including refusal of a stack cache hit that reaches the fresh mapper and ordered broadcast before shared process-stack reuse, and refusal of boot identity-table returns without a post-write barrier and bulk user L3 table returns that bypass the linked ASID guard, and coverage controls for the four-word crash snapshot output and the normal ext2 reader-drop decrement, barrier, and writer observation |
 | `check_kernel_byte_copy_controls.py` | Controls for the byte-copy check: a 24-byte element-wise copy into a result buffer (the ddb_stack_process shape) and a run of `sturb` at negative offsets are seen; byte fields stored every other byte, a run split across two base registers, and a run one store short are not; one above the ceiling is refused |
@@ -241,10 +240,8 @@ suffix is description; dispatch reads only the prefix.
 | `check_net_link_wait_controls.py` | Controls for the shared host-side reachability wait |
 | `check_no_conflict_markers.py` | no tracked file is left mid-merge, where a pattern-scanning check would answer about the half above the marker |
 | `check_no_conflict_markers_controls.py` | Positive and faithful negative controls for the conflict-marker check |
-| `check_probe_tick_windows.py` | Direct wall-clock waits in boot contention/occupancy probes and FD refcount helpers are refused except six documented deliberate holds; this is a source-shape check, not a progress proof |
 | `check_probe_visit_latch.py` | Every idle-loop probe arming question takes `core_id` and reads the calling core's own progress, so a peer that has done its part does not re-enter (#853, #860; two reviewed holds) (source shape). The combined production kernel build checks direct `peer_tick_window_peer()` calls in both compiler graphs and uses the source scan for calls in uncovered definitions (#756, #860) |
 | `check_probe_visit_latch_controls.py` | Arming without the visit latch, an idle-loop ask without `core_id`, stale hold/pair entries and a new fixed-pair wait reject; comments and strings pass |
-| `check_probe_tick_windows_controls.py` | Real entry/helper waits, new functions, extra holds and missing reasons reject; intentional holds, comments and strings pass |
 | `check_probe_round_restart.py` | Discover re-entered secondary probe entries and reject invocation-local `0..<ROUNDS` batches; not a proof of helper-hidden or arbitrary phase protocols |
 | `check_probe_round_restart_controls.py` | The actual previous freelist loop, iterator renaming and qualifiers reject; comments/strings and local buffer loops pass; new, absent and duplicate entry bodies are covered |
 | `check_race_churn_timing_controls.py` and `slowcheck_race_churn_timing_controls.py` | Host replay of preserved race633 phase-timeout evidence for `race_churn_timing.py`: exact failure/phase/deadline binding, no early EOF or functional/transport faults, and only the known postmortem shutdown suffix. Retained-positive mutations refuse stale/missing evidence and altered verdicts. Real shell verdict branches with guest execution stubbed retain negative signature and lifecycle-trace validation; no guest or timing budget is added. |
@@ -357,7 +354,6 @@ for several rounds it gated `allbuild` so no kernel lane ran at all.
 | `slowcheck_ddb_qemu_capture_controls.py` | Retained UART/software BREAK captures exercise live/offline DDB predicates; the actual mmap rollback verdict also accepts standalone LF and CRLF and rejects missing, echoed or suffixed markers |
 | `slowcheck_ddb_signal_names_controls.py` | Controls for the DDB signal-vocabulary check |
 | `slowcheck_fallback_counters_controls.py` | Controls for the dead-slot fallback report check |
-| `slowcheck_core_role_sites_controls.py` | Controls for the core-role site check |
 | `slowcheck_irq_restore_sites_controls.py` | Controls for the IRQ-restore site check |
 | `slowcheck_pass_line_counts_controls.py` | Controls for the PASS-line guard, in both directions |
 | `slowcheck_platform_file_parity_controls.py` | Controls for the platform-parity check, both halves of it |

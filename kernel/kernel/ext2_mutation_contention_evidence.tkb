@@ -114,6 +114,7 @@ fn ext2_mutation_contention_secondary_run(cpu: usize) !{unsafe} {
 }
 
 // GitHub issue #559: a peer reader that core 0's mutation must wait for.
+#[expect(wall_clock_hold, reason = "deliberate hold: the reader lingers to expose missing reader exclusion")]
 private fn ext2_mutation_probe_reader(cpu: usize) !{unsafe} {
     if (kernel_ext2_read_enter()) {
         peer_tally_set(&ext2_mutation_probe_inside, cpu, 1);
@@ -225,6 +226,7 @@ private fn ext2_mutation_probe_finish(sequence: usize) -> bool !{unsafe} {
 // Phases 5 and 6: core 0 reads while every peer tries to mutate. Returns 1
 // when a mutation was taken while core 0 was inside, 0 when none was, and
 // 2 when no peer tried.
+#[expect(wall_clock_hold, reason = "deliberate hold: the reader lingers to expose missing reader exclusion")]
 private fn ext2_mutation_probe_core0_reader(phase: usize) -> usize
         !{unsafe} {
     atomic_word_store(&ext2_mutation_probe_trying, 0);

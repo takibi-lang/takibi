@@ -12,6 +12,7 @@ const VIRTIO_NET_TX_SECONDS: u64 = 20;
 fn virtio_net_tx_wait(seen: VirtioRingIndex) -> VirtioNetTxCompletion !{may_block} {
     let started: u64 = counter_read();
     let deadline_ticks: u64 = counter_frequency() * VIRTIO_NET_TX_SECONDS;
+    #[expect(wall_clock_hold, reason = "device timeout: a transmit the device never returns ends after VIRTIO_NET_TX_SECONDS")]
     while (counter_read() - started < deadline_ticks) {
         if (virtio_net_tx_used_pending(seen) == false) {
             return VirtioNetTxCompletion::Completed;

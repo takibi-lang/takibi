@@ -379,8 +379,7 @@ fn kernel_tick(frame: sink FrameRef[process, level])
 // independence question about a timer already running.
 fn secondary_ticks_independent_for(
         core: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
-    // core-role: the probe asks whether a SECONDARY ticks while core 0 masks;
-    // core 0 is the asker
+    #[expect(fixed_core, reason = "the probe asks whether a SECONDARY ticks while core 0 masks; core 0 is the asker")]
     if (core == 0) { return false; }
     let armed_from: usize = secondary_tick_value_for(core);
     let armed_start: i64 = read_cntpct();
@@ -402,6 +401,7 @@ fn secondary_ticks_independent_for(
     let before: usize = secondary_tick_value_for(core);
     let start: i64 = read_cntpct();
     let mut advanced: bool = false;
+    #[expect(wall_clock_hold, reason = "measures whether a secondary's tick advances within one wall-clock second; the clock under test cannot bound its own wait")]
     while (read_cntpct() - start < deadline) {
         if (secondary_tick_value_for(core) != before) {
             advanced = true;

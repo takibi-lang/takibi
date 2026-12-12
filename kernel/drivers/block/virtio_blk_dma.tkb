@@ -257,6 +257,7 @@ fn virtio_blk_reset(guard: borrow BlockDeviceGuard[&block_device_lock])
     // stop interacting with the queue before it reports that status.
     let reset_start: u64 = counter_read();
     let reset_ticks: u64 = counter_frequency() * VIRTIO_BLK_COMPLETION_SECONDS;
+    #[expect(wall_clock_hold, reason = "device timeout: the reset readback must reach zero within VIRTIO_BLK_COMPLETION_SECONDS")]
     while (counter_read() - reset_start < reset_ticks &&
            virtio_blk_regs.status != 0) {
     }

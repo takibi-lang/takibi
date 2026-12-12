@@ -4219,6 +4219,7 @@ fn kernel_tcp_close_stream(owner: borrow TcpConnectionOwner[connection_pool, con
     let frequency: u64 = counter_frequency();
     let deadline_ticks: u64 = frequency * 5;
     let retry_ticks: u64 = frequency / 5;
+    #[expect(wall_clock_hold, reason = "network timeout: pending retransmissions get five seconds of wall time to drain")]
     while (pending_tcp_any_active(conn) &&
            (counter_read() - start) < deadline_ticks) {
         net_rx_wait();

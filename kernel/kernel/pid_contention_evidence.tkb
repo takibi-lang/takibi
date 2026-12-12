@@ -101,8 +101,7 @@ fn pid_contention_is_armed(cpu: usize) -> bool !{unsafe} {
 // Every online peer runs this from its idle loop while the probe is armed.
 fn pid_contention_secondary_run(raw_cpu: usize) !{unsafe} {
     let online: usize = atomic_word_load(&pid_probe_online);
-    // core-role: core 0 is the probe's primary and mints from the boot
-    // sequence; every other online core is a peer.
+    #[expect(fixed_core, reason = "core 0 is the probe's primary and mints from the boot sequence; every other online core is a peer.")]
     if (raw_cpu == 0 || raw_cpu >= KERNEL_MAX_CORES || raw_cpu >= online) {
         return;
     }

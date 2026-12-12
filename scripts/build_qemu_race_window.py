@@ -24,14 +24,21 @@ import sys
 from layout_text import AnchorCountError, layout_replace_once
 
 
+FIXED_REASON = "an injected race window runs on a named core"
+
+
 def spin(label: str, peer_only: bool) -> str:
     # About 31 ms (the counter frequency over 32). A window that opens on a
     # peer spins on a peer only, so core 0's boot fixtures are not slowed.
     guard = "cpu_id() != 0" if peer_only else "true"
+    expect = (f"    #[expect(fixed_core, reason = \"{FIXED_REASON}\")]\n"
+              if peer_only else "")
     return (
         f"    // race window {label} (scripts/build_qemu_race_window.py)\n"
+        + expect +
         f"    if ({guard}) {{\n"
         "        let race_window_start: u64 = counter_read();\n"
+        "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core for wall time\")]\n"
         "        while (counter_read() - race_window_start <\n"
         "               (counter_frequency() >> 5)) {}\n"
         "    }\n"
@@ -256,6 +263,7 @@ def probe_entry_delay(indent):
     return (
         f"{indent}let saved_probe_irq: usize = mutex_irq_save();\n"
         f"{indent}let delayed_probe_entry: u64 = counter_read();\n"
+        f"{indent}#[expect(wall_clock_hold, reason = \"an injected race window holds this core for wall time\")]\n"
         f"{indent}while (counter_read() - delayed_probe_entry <\n"
         f"{indent}       (counter_frequency() >> 1) + (counter_frequency() >> 2)) {{}}\n"
         f"{indent}mutex_irq_restore(saved_probe_irq);\n")
@@ -271,6 +279,7 @@ WINDOWS["651"] = {
     "check": ('lib/peer_tick_window.tkb',
  '    return kernel_tick_count_of(window.peer) - window.ticks_start.value <\n'
  '               window.tick_budget.ticks && wall_emergency_open(window.wall_start);\n',
+ '    #[expect(peer_window_bound, reason = "the revert bounds the window by wall time")]\n'
  '    return counter_read() - window.wall_start.value <\n'
  '               (counter_frequency() >> 6) * (window.tick_budget.ticks as u64);\n'),
 }
@@ -279,6 +288,7 @@ WINDOWS["651-no-peer"] = {
     "check": [
         (probe_site(name)[0],
          f"{probe_site(name)[1]}{name}_secondary_run({PROBE_ARGS.get(name, '')});\n",
+         f"{probe_site(name)[1]}#[expect(fixed_core, reason = \"{FIXED_REASON}\")]\n"
          f"{probe_site(name)[1]}if (cpu_id() == 0) {{ {name}_secondary_run({PROBE_ARGS.get(name, '')}); }}\n")
         for name in PROBE_ENTRIES
     ] + [('kernel/occupancy_drain_evidence.tkb',
@@ -353,18 +363,22 @@ WINDOWS["1517-admitted-drain"] = {
     "prepare": [
         (SIGNAL_DRAIN_FILE,
          "    let bit: usize = signal_probe_peer_bit(cpu);\n",
+         "    #[expect(fixed_core, reason = \"an injected race window runs on a named core\")]\n"
          "    if (cpu == 1) {\n"
          "        kernel_boot_log(\"signal drain fixture: peer admitted\\n\");\n"
          "    }\n"
          "    let bit: usize = signal_probe_peer_bit(cpu);\n"),
         (SIGNAL_DRAIN_FILE,
          "    signal_probe_leave(visit);\n",
+         "    #[expect(fixed_core, reason = \"an injected race window runs on a named core\")]\n"
          "    if (cpu == 1) {\n"
          "        let signal_drain_fixture_start: u64 = counter_read();\n"
+         "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core for wall time\")]\n"
          "        while ((atomic_word_load(&signal_probe_gate) & SIGNAL_PROBE_GATE_STATE) != 3 &&\n"
          "               counter_read() - signal_drain_fixture_start < counter_frequency() * 15) {}\n"
          "    }\n"
          "    signal_probe_leave(visit);\n"
+         "    #[expect(fixed_core, reason = \"an injected race window runs on a named core\")]\n"
          "    if (cpu == 1) {\n"
          "        if ((atomic_word_load(&signal_probe_gate) & SIGNAL_PROBE_GATE_STATE) == 3) {\n"
          "            kernel_boot_log(\"signal drain fixture: peer left abandoned record\\n\");\n"
@@ -480,7 +494,8 @@ WINDOWS["1211"] = {
          "    // race window 1211 (scripts/build_qemu_race_window.py)\n"
          "    if ((c == 10 || c == 13) && terminal_echo_pending()) {\n"
          "        let race_window_start: u64 = counter_read();\n"
-         "        while (counter_read() - race_window_start <\n"
+         "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core for wall time\")]\n"
+        "        while (counter_read() - race_window_start <\n"
          "               (counter_frequency() >> 4)) {}\n"
          "    }\n"),
     ],
@@ -559,6 +574,7 @@ let mut race_1481_resumed: AtomicWord;
 let mut race_1481_released: AtomicWord;
 
 fn race_1481_is_armed(cpu: usize) -> bool !{unsafe} {
+    #[expect(fixed_core, reason = "an injected race window runs on a named core")]
     return cpu != 0 && atomic_word_load(&race_1481_state) == 1;
 }
 
@@ -576,15 +592,18 @@ fn race_1481_secondary_run(cpu: usize) !{unsafe} {
         TcpConnectionTryTakeResult::Ready(owner) => {
             atomic_word_store(&race_1481_state, 3);
             let start: u64 = counter_read();
+            #[expect(wall_clock_hold, reason = "an injected race window holds this core for wall time")]
             while (atomic_word_load(&race_1481_busy) == 0 &&
                    counter_read() - start < counter_frequency()) {}
             let held: u64 = counter_read();
+            #[expect(wall_clock_hold, reason = "an injected race window holds this core for wall time")]
             while (counter_read() - held < (counter_frequency() >> 5)) {}
             atomic_word_store(&race_1481_released, 1);
             tcp_connection_put(owner);
             // A lost wake would leave the suite to its stall timeout; stop
             // within about two seconds instead, naming it.
             let released: u64 = counter_read();
+            #[expect(wall_clock_hold, reason = "an injected race window holds this core for wall time")]
             while (atomic_word_load(&race_1481_resumed) == 0 &&
                    counter_read() - released < (counter_frequency() << 1)) {}
             if (atomic_word_load(&race_1481_resumed) == 0) {
@@ -602,6 +621,7 @@ fn race_1481_hold(slot: usize, generation: usize) !{unsafe} {
     atomic_word_store(&race_1481_generation, generation);
     atomic_word_store(&race_1481_state, 1);
     let start: u64 = counter_read();
+    #[expect(wall_clock_hold, reason = "an injected race window holds this core for wall time")]
     while (atomic_word_load(&race_1481_state) < 3 &&
            counter_read() - start < counter_frequency()) {}
     if (atomic_word_load(&race_1481_state) != 3) {
@@ -711,6 +731,7 @@ let mut race_1481_process: AtomicWord;
 let mut race_1481_fd: AtomicWord;
 
 fn race_1481_is_armed(cpu: usize) -> bool !{unsafe} {
+    #[expect(fixed_core, reason = "an injected race window runs on a named core")]
     return cpu != 0 && atomic_word_load(&race_1481_state) == 1;
 }
 
@@ -728,6 +749,7 @@ fn race_1481_secondary_run(cpu: usize) !{unsafe} {
         TcpConnectionTryTakeResult::Ready(owner) => {
             atomic_word_store(&race_1481_state, 3);
             let start: u64 = counter_read();
+            #[expect(wall_clock_hold, reason = "an injected race window holds this core for wall time")]
             while (atomic_word_load(&race_1481_refused) == 0 &&
                    counter_read() - start < counter_frequency()) {}
             tcp_connection_put(owner);
@@ -741,6 +763,7 @@ fn race_1481_hold(slot: usize, generation: usize) !{unsafe} {
     atomic_word_store(&race_1481_generation, generation);
     atomic_word_store(&race_1481_state, 1);
     let start: u64 = counter_read();
+    #[expect(wall_clock_hold, reason = "an injected race window holds this core for wall time")]
     while (atomic_word_load(&race_1481_state) < 3 &&
            counter_read() - start < counter_frequency()) {}
     if (atomic_word_load(&race_1481_state) != 3) {

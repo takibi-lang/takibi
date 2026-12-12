@@ -57,7 +57,6 @@ ALLOWED = {
 }
 
 RAW_TEXT = {
-    "check_probe_tick_windows.py": "`Deliberate` is a required reason comment",
     "check_kernel_lib_limitations_header.py": "the header comment is the property",
     "check_kernel_log_expectations.py": "matches log strings",
     "check_documented_counts.py": "reads documentation",

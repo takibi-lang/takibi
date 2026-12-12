@@ -40,6 +40,7 @@ fn gem_fixture_reply(ready_in: sink NetRxCanAcquire[net], after_halt: bool)
     let mut ready = ready_in;
     let start: u64 = counter_read();
     let deadline: u64 = counter_frequency() * 10;
+    #[expect(wall_clock_hold, reason = "network timeout: the host peer's frame must arrive within 10 seconds")]
     while (counter_read() - start < deadline) {
         match net_rx_acquire(ready) {
             NetRxAcquire::None(next) => { ready = next; net_rx_wait(); }

@@ -41,7 +41,7 @@ private fn tcp_claim_probe_meet(cpu: usize, online: usize, sequence: usize)
 // claims until core 0 has published the round, and nobody re-arms until every
 // core has finished claiming.
 private fn tcp_claim_probe_run(cpu: usize, online: usize) -> bool !{unsafe} {
-    // core-role: core 0 is the probe's primary, which arms what the peers claim.
+    #[expect(fixed_core, reason = "core 0 is the probe's primary, which arms what the peers claim.")]
     if (cpu == 0) { atomic_word_store(&tcp_claim_probe_naive_word, 1); }
     if (tcp_claim_probe_meet(cpu, online, 1) == false) { return false; }
     let saw_armed: bool = atomic_word_load(&tcp_claim_probe_naive_word) != 0;
@@ -52,7 +52,7 @@ private fn tcp_claim_probe_run(cpu: usize, online: usize) -> bool !{unsafe} {
     }
     if (tcp_claim_probe_meet(cpu, online, 3) == false) { return false; }
     for round: usize in 0..<TCP_CLAIM_PROBE_ROUNDS {
-        // core-role: core 0 is the probe's primary, which arms what the peers claim.
+        #[expect(fixed_core, reason = "core 0 is the probe's primary, which arms what the peers claim.")]
         if (cpu == 0) { tcp_fixture_claims_arm(); }
         if (tcp_claim_probe_meet(cpu, online, 4 + round * 2) == false) {
             return false;

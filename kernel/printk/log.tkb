@@ -1836,14 +1836,15 @@ private let mut kernel_log_peer_probe_emitted: [AtomicWord; KERNEL_MAX_CORES];
 // ring directly (#613 slice 5).
 fn kernel_log_peer_probe_step() !{logs, unsafe} {
     let raw_cpu: usize = cpu_id();
-    if (raw_cpu == 0 || raw_cpu >= KERNEL_MAX_CORES) { return; } // core-role: the peer probe runs on secondaries only
+    #[expect(fixed_core, reason = "the peer probe runs on secondaries only")]
+    if (raw_cpu == 0 || raw_cpu >= KERNEL_MAX_CORES) { return; }
     let core: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
     let emitted: usize = atomic_word_load(&kernel_log_peer_probe_emitted[core]);
     if (emitted >= KERNEL_LOG_PEER_PROBE_LINES) {
         kernel_log_peer_console_probe_step(core);
         return;
     }
-    if (raw_cpu >= 2) { // core-role: core 1 comes first in the peers' fixed line order
+    if (raw_cpu >= 2) { // Core role: core 1 comes first in the peers' fixed line order
         let below: {0..<KERNEL_MAX_CORES as usize} = raw_cpu - 1;
         if (atomic_word_load(&kernel_log_peer_probe_emitted[below]) <
                 KERNEL_LOG_PEER_PROBE_LINES) {
@@ -2153,7 +2154,7 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
         // dmesg's format is unchanged (#775). Every line a single-core boot retains is
         // core 0's, so its dmesg is unchanged -- and a peer's line is the one
         // that could not previously be told from core 0's at all.
-        if (line_cpu != 0) { // core-role: dmesg keeps core 0's lines unprefixed, the pre-#465 format
+        if (line_cpu != 0) { // Core role: dmesg keeps core 0's lines unprefixed, the pre-#465 format
             kernel_log_snapshot_text(snapshot, bs"cpu");
             kernel_log_snapshot_push(snapshot, ((line_cpu % 10) + 48) as u8);
             kernel_log_snapshot_push(snapshot, 32);

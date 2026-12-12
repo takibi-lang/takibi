@@ -34,6 +34,21 @@
      loop. A window is bounded by ONE core's ticks; an all-peers count
      waited on one peer's clock times out for a later, still masked peer
      (GitHub issues #756, #860, #899).
+   - wall_clock_hold: a `while` whose condition reads the wall clock
+     (counter_read, counter_read_ordered, read_cntpct, wall_hold_open).
+     A rendezvous between cores waits on a PeerTickWindow, bounded by the
+     peer's own ticks; a wall-clock bound is right only for a deliberate
+     hold or a device timeout, and says so (GitHub issues #756, #848, #859).
+   - peer_window_bound: a `return` in peer_tick_window_open whose value
+     lacks `kernel_tick_count_of(window.peer) - window.ticks_start.value <
+     window.tick_budget.ticks`, the bound every PeerTickWindow wait relies
+     on. A race-window overlay that weakens it on purpose says so.
+   - fixed_core: a core identity -- `cpu_id()`, or a variable named `cpu`,
+     `core`, `raw_cpu` or `current_cpu` -- compared with `==`/`!=` to an
+     integer literal. Every core's role should be as equal as possible;
+     where one core stays special the reason is recorded, and kernel/
+     CONCURRENCY.md "Core roles" is its inventory (GitHub issue #775). The
+     identity is recognised by name (D66); a distinct type is #1682.
    - unreleased_pool (whole program, checked by the driver after every
      file is parsed, D59): a global `let mut p: RegionPool(T);` that no
      function calling region_free or region_retire names, neither as `&p`
@@ -44,7 +59,8 @@
 open Ast
 
 let registry =
-  [ "fd_number"; "unbounded_poll"; "silent_poll_end"; "peer_window_clock"; "unreleased_pool" ]
+  [ "fd_number"; "unbounded_poll"; "silent_poll_end"; "peer_window_clock";
+    "wall_clock_hold"; "peer_window_bound"; "fixed_core"; "unreleased_pool" ]
 
 (* Lints that need the whole program rather than one file; finish_file
    keeps their spans for check_program. *)
@@ -105,6 +121,29 @@ let fd_number_sites (items : toplevel list) : expr list =
     | BinOp ((Eq | Ne), a, b)
       when (is_descriptor a && is_standard b) || (is_standard a && is_descriptor b) ->
         found := e :: !found
+    | _ -> () in
+  List.iter (function
+    | FuncDef f -> List.iter (Cas_load_rule.iter_stmt visit) f.body
+    | ConstDef (_, _, e, _) -> Cas_load_rule.iter_expr visit e
+    | LetDef (_, _, Some e, _, _, _, _) -> Cas_load_rule.iter_expr visit e
+    | _ -> ()) items;
+  List.rev !found
+
+(* --- fixed_core --- *)
+
+let core_identity (e : expr) = match e.desc with
+  | Call ("cpu_id", []) -> true
+  | Var ("cpu" | "core" | "raw_cpu" | "current_cpu") -> true
+  | _ -> false
+
+let is_int_lit (e : expr) = match e.desc with IntLit _ -> true | _ -> false
+
+let fixed_core_sites (items : toplevel list) : loc list =
+  let found = ref [] in
+  let visit (e : expr) = match e.desc with
+    | BinOp ((Eq | Ne), a, b)
+      when (core_identity a && is_int_lit b) || (is_int_lit a && core_identity b) ->
+        found := e.loc :: !found
     | _ -> () in
   List.iter (function
     | FuncDef f -> List.iter (Cas_load_rule.iter_stmt visit) f.body
@@ -235,6 +274,57 @@ let window_sites (items : toplevel list) : loc list =
   List.iter (function FuncDef f -> list [] f.body | _ -> ()) items;
   List.rev !found
 
+(* --- wall_clock_hold --- *)
+
+let clock_reads = [ "counter_read"; "counter_read_ordered"; "read_cntpct"; "wall_hold_open" ]
+
+let wall_sites (items : toplevel list) : loc list =
+  let found = ref [] in
+  let rec list stmts = List.iter (fun (s : stmt) ->
+    (match s.desc with
+     | While (c, _) ->
+         let reads = ref false in
+         Cas_load_rule.iter_expr (fun (e : expr) -> match e.desc with
+           | Call (n, _) when List.mem n clock_reads -> reads := true
+           | _ -> ()) c;
+         if !reads then found := s.loc :: !found
+     | _ -> ());
+    match s.desc with
+    | Block b | UnsafeBlock b | While (_, b) | For (_, _, _, _, b) | ForEach (_, _, b) -> list b
+    | If (_, t, e) -> list t; list e
+    | Match (_, arms) | LetMatch (_, _, _, _, arms) ->
+        List.iter (fun a -> list (Cas_load_rule.arm_body a)) arms
+    | _ -> ()) stmts in
+  List.iter (function FuncDef f -> list f.body | _ -> ()) items;
+  List.rev !found
+
+(* Returns of peer_tick_window_open that lack its peer-tick bound. *)
+let window_bound_sites (items : toplevel list) : loc list =
+  let field base name (e : expr) = match e.desc with
+    | FieldGet (b, n) -> n = name && base b
+    | _ -> false in
+  let window (e : expr) = match e.desc with Var "window" -> true | _ -> false in
+  let bound (e : expr) = match e.desc with
+    | BinOp (Lt, { desc = BinOp (Sub, { desc = Call ("kernel_tick_count_of", [ peer ]); _ }, start); _ }, budget) ->
+        field window "peer" peer && field (field window "ticks_start") "value" start
+        && field (field window "tick_budget") "ticks" budget
+    | _ -> false in
+  let found = ref [] in
+  let rec list stmts = List.iter (fun (s : stmt) -> match s.desc with
+    | Return (Some e) ->
+        let has = ref false in
+        Cas_load_rule.iter_expr (fun x -> if bound x then has := true) e;
+        if not !has then found := s.loc :: !found
+    | Block b | UnsafeBlock b | While (_, b) | For (_, _, _, _, b) | ForEach (_, _, b) -> list b
+    | If (_, t, e) -> list t; list e
+    | Match (_, arms) | LetMatch (_, _, _, _, arms) ->
+        List.iter (fun a -> list (Cas_load_rule.arm_body a)) arms
+    | _ -> ()) stmts in
+  List.iter (function
+    | FuncDef f when f.name = "peer_tick_window_open" -> list f.body
+    | _ -> ()) items;
+  List.rev !found
+
 let message lint = match lint with
   | "fd_number" ->
       "compares a descriptor with a standard number (0, 1 or 2); ask what the \
@@ -256,11 +346,26 @@ let message lint = match lint with
        one core's ticks then bound a wait on every peer (#756, #899); open one \
        window per peer, wait on the peer's own word, or state why this clock \
        bounds the wait with #[expect(peer_window_clock, reason = \"...\")]"
+  | "wall_clock_hold" ->
+      "a loop waits on the wall clock: a rendezvous between cores waits on a \
+       PeerTickWindow (#756, #848); a deliberate hold or a device timeout \
+       states why with #[expect(wall_clock_hold, reason = \"...\")]"
+  | "peer_window_bound" ->
+      "peer_tick_window_open lost its peer-tick bound: it must test \
+       kernel_tick_count_of(window.peer) - window.ticks_start.value < \
+       window.tick_budget.ticks, the bound every PeerTickWindow wait relies on"
+  | "fixed_core" ->
+      "names a fixed core: make the behaviour the same on every core, or state \
+       why this core is special with #[expect(fixed_core, reason = \"...\")] \
+       and add the site to \"Core roles\" in kernel/CONCURRENCY.md (#775)"
   | _ -> assert false
 
 let sites lint items : loc list = match lint with
   | "fd_number" -> List.map (fun (e : expr) -> e.loc) (fd_number_sites items)
   | "peer_window_clock" -> window_sites items
+  | "wall_clock_hold" -> wall_sites items
+  | "fixed_core" -> fixed_core_sites items
+  | "peer_window_bound" -> window_bound_sites items
   | _ -> List.filter_map (fun (l, loc) -> if l = lint then Some loc else None) (poll_sites items)
 
 let covers span (loc : loc) =

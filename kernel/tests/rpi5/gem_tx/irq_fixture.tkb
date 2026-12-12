@@ -54,6 +54,7 @@ fn gem_probe_peer(ready_in: sink NetRxCanAcquire[net])
         -> NetRxCanAcquire[net] !{may_block} {
     let mut ready = ready_in;
     let started: u64 = counter_read();
+    #[expect(wall_clock_hold, reason = "network timeout: the host peer's frame must arrive within 10 seconds")]
     while (counter_read() - started < counter_frequency() * 10) {
         match net_rx_acquire(ready) {
             NetRxAcquire::None(next) => { ready = next; net_rx_wait(); }

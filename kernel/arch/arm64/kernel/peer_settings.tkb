@@ -1,3 +1,4 @@
+#![expect(fixed_core, reason = "EL0 fixture program: the parent stays on CPU 0 and the child is pinned to a secondary by design")]
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_termios.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";

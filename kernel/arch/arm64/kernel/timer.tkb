@@ -95,11 +95,6 @@ fn timer_irq_handler() !{interrupt, unsafe} {
     profile_session_sync();
     // GitHub issue #572: a tick on a CPU where a busy worker waits.
     workload_busy_note_tick();
-    // core-role: one elected core sends the tick's SEV (GitHub issue #932).
-    // Every interrupt_wait() caller is a wake-and-recheck loop, and some
-    // count wakes as time (usb_xhci.tkb's timeout_ms loop); a SEV from
-    // every core would wake them once per core per tick and shorten those
-    // bounds by the online core count. A waiter's own core's tick wakes it
-    // regardless. See "Core roles" in kernel/CONCURRENCY.md.
+    #[expect(fixed_core, reason = "one elected core sends the tick's SEV (GitHub issue #932). Every interrupt_wait() caller is a wake-and-recheck loop, and some count wakes as time (usb_xhci.tkb's timeout_ms loop); a SEV from every core would wake them once per core per tick and shorten those bounds by the online core count. A waiter's own core's tick wakes it regardless. See 'Core roles' in kernel/CONCURRENCY.md.")]
     if (cpu_id() == 0) { interrupt_notify(); }
 }

@@ -324,6 +324,7 @@ fn schedule_contention_duplicate_count() -> usize !{unsafe} {
     return atomic_word_load(schedule_probe_duplicates_address());
 }
 
+#[expect(wall_clock_hold, reason = "deliberate hold: a whole-phase collision retry budget")]
 fn schedule_contention_probe() -> bool !{unsafe} {
     // Put the pid counter back at the end. Unlike the other probes here
     // this one really does CREATE a process, so it really is owed the

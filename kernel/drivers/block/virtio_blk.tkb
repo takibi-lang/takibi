@@ -457,6 +457,7 @@ private fn virtio_blk_submit_owned(guard: borrow BlockDeviceGuard[&block_device_
     let completion_start: u64 = counter_read();
     let completion_ticks: u64 =
         counter_frequency() * VIRTIO_BLK_REQUEST_SECONDS;
+    #[expect(wall_clock_hold, reason = "device timeout: a request the device never completes ends after VIRTIO_BLK_REQUEST_SECONDS")]
     while (counter_read() - completion_start < completion_ticks &&
            virtio_blk_used_pending(guard)) {
     }

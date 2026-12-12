@@ -158,7 +158,7 @@ private fn freelist_probe_held_address(
 // observed admission open. The idle loop's earlier check is just a hint.
 private fn freelist_probe_register(cpu: {0..<KERNEL_MAX_CORES as usize})
         -> FreelistProbeAdmission {
-    // core-role: core 0 runs the boot fixture and owns the admission bit.
+    #[expect(fixed_core, reason = "core 0 runs the boot fixture and owns the admission bit.")]
     if (cpu == 0) { return FreelistProbeAdmission::Closed; }
     let bit: usize = 1 << cpu;
     let mut gate: usize = atomic_word_load(&freelist_probe_admission);

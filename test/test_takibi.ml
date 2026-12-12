@@ -15986,7 +15986,7 @@ linear struct Owner746b[page: usize] {
        (stopped_read_base ^ "
       fn peek1159(stopped: borrow MachineStopped[&stop1159],
                   core: {0..<4 as usize}) -> usize {
-        if (core == 0) {
+        if (core < 1) {
           let stopped: usize = 0;
           return stopped_read(stopped, words1159[core].word);
         }
@@ -25059,6 +25059,61 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
                let mut w = peer_tick_window_policy(peer, P::Arrival);\n\
                while (peer_tick_window_open(w) && atomic_word_load(&t.count[peer]) < 3) { }\n\
                peer_tick_window_end(w);"))
+  ;
+  Alcotest.test_case
+    "issue #1669: wall_clock_hold and the peer-tick window bound"
+    `Quick
+    (fun () ->
+       let rejects fragment src =
+         match parse src with
+         | _ -> Alcotest.failf "expected a parse-time error containing %S" fragment
+         | exception Types.TypeError (_, msg) ->
+             if not (contains_substring msg fragment)
+             then Alcotest.failf "TypeError %S does not contain %S" msg fragment in
+       List.iter (fun cond ->
+         rejects "a loop waits on the wall clock"
+           (Printf.sprintf "fn f(start: u64, d: u64) {\n while (%s) { }\n}" cond))
+         [ "counter_read() - start < d"; "x == 0 && read_cntpct() < d";
+           "wall_hold_open(start, d)"; "counter_read_ordered() < d" ];
+       List.iter (fun src -> ignore (parse src))
+         [ "fn f(start: u64, d: u64) {\n\
+            #[expect(wall_clock_hold, reason = \"device timeout\")]\n\
+            while (counter_read() - start < d) { }\n}";
+           "#[expect(wall_clock_hold, reason = \"deliberate hold\")]\n\
+            fn f(start: u64, d: u64) {\n while (counter_read() - start < d) { }\n}";
+           (* the clock read in the body, not the condition, is not a wall wait *)
+           "fn f(start: u64, d: u64) {\n let mut now: u64 = 0;\n\
+            while (now - start < d) { now = counter_read(); }\n}";
+           "fn peer_tick_window_open(window: u64) -> bool {\n\
+            return kernel_tick_count_of(window.peer) - window.ticks_start.value <\n\
+            window.tick_budget.ticks && wall_emergency_open(window.wall_start);\n}" ];
+       rejects "#[expect(wall_clock_hold)] covers no site"
+         "#[expect(wall_clock_hold, reason = \"stale\")]\nfn f() { }";
+       rejects "peer_tick_window_open lost its peer-tick bound"
+         "fn peer_tick_window_open(window: u64) -> bool {\n\
+          return true && wall_emergency_open(window.wall_start);\n}")
+  ;
+  Alcotest.test_case
+    "issue #1669: fixed_core rejects a literal core number without a reason"
+    `Quick
+    (fun () ->
+       let rejects fragment src =
+         match parse src with
+         | _ -> Alcotest.failf "expected a parse-time error containing %S" fragment
+         | exception Types.TypeError (_, msg) ->
+             if not (contains_substring msg fragment)
+             then Alcotest.failf "TypeError %S does not contain %S" msg fragment in
+       List.iter (fun cond ->
+         rejects "names a fixed core"
+           (Printf.sprintf "fn f(cpu: usize, core: usize, raw_cpu: usize, current_cpu: usize) -> bool {\n return %s;\n}" cond))
+         [ "cpu_id() == 0"; "cpu != 0"; "1 == core"; "raw_cpu == 2"; "current_cpu != 3" ];
+       List.iter (fun src -> ignore (parse src))
+         [ (* not a literal, not an identity name, not == / != *)
+           "fn f(cpu: usize, other: usize, s: S) -> bool {\n return cpu == other || other == 0 || cpu < 2 || s.cpu == 0;\n}";
+           "fn f(cpu: usize) -> bool {\n #[expect(fixed_core, reason = \"core 0 coordinates\")]\n return cpu == 0;\n}";
+           "#![expect(fixed_core, reason = \"a fixture whose roles name cores\")]\nfn f() -> bool { return cpu_id() == 1; }" ];
+       rejects "#[expect(fixed_core)] covers no site"
+         "fn f(cpu: usize) -> bool {\n #[expect(fixed_core, reason = \"stale\")]\n return cpu < 2;\n}")
   ;
   Alcotest.test_case
     "issue #613: compare-swap lowers to one cmpxchg with acquire failure"

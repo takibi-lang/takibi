@@ -1,3 +1,4 @@
+#![expect(fixed_core, reason = "EL0 fixture program: maps a CPU number to an affinity bit and waits for a peer CPU to be published")]
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_termios.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";

@@ -134,6 +134,7 @@ fn delay_us(us: u64) {
     let freq: u64 = counter_frequency();
     let target_ticks: u64 = (freq * us) / 1000000;
     let start: u64 = counter_read();
+    #[expect(wall_clock_hold, reason = "a microsecond delay is wall time by definition")]
     while ((counter_read() - start) < target_ticks) {
     }
 }

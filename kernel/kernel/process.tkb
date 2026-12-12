@@ -7168,7 +7168,7 @@ fn kernel_process_execution_reset() !{changes_witness_ProcessCurrent, changes_wi
 // this is CPU 0, the boot handoff has not happened (so no peer dispatches a
 // process), and the current record is the boot thread.
 fn kernel_test_driver_phase_premise() -> bool !{unsafe} {
-    // core-role: the boot fixtures run on the boot thread, which core 0 runs
+    // Core role: the boot fixtures run on the boot thread, which core 0 runs
     // (CONCURRENCY.md, Core roles: Test-driver phase).
     let mut boot_cpu: bool = false;
     preempt_off (cpu) { boot_cpu = cpu_here_index(cpu) == 0; }
@@ -7445,8 +7445,7 @@ fn kernel_process_core0_idle_was_seen(
 fn kernel_process_core0_leave_excluded(frame: borrow FrameRef[process, level])
         -> bool !{changes_witness_ProcessCurrent} {
     preempt_off (execution_cpu) {
-        // core-role: core 0's half of the leave; peers use
-        // kernel_process_migrate_current
+        #[expect(fixed_core, reason = "core 0's half of the leave; peers use kernel_process_migrate_current")]
         if (cpu_id() != 0) { return false; }
         let guard = process_run_lock();
         if (execution_state[execution_cpu].current_live == false) {
@@ -7638,7 +7637,7 @@ fn kernel_process_spread_timer_progress(pid: usize, arm: bool)
             return SpreadTimerResult::Invalid;
         }
     };
-    // core-role: spread-timer fixture: its parent runs on CPU 1 by script
+    #[expect(fixed_core, reason = "spread-timer fixture: its parent runs on CPU 1 by script")]
     if (cpu_id() != 1 ||
         kernel_process_current_has_child_pid_locked(guard, pid) == false) {
         process_run_unlock(guard);
@@ -7731,6 +7730,7 @@ private fn kernel_process_spread_timer_enter(frame: borrow FrameRef[process, lev
     if (atomic_word_load(&spread_timer_active) == 0) { return; }
     let guard = process_run_lock();
     // The run-guarded calls cannot sit inside the borrow, so ask first, then act.
+    #[expect(fixed_core, reason = "spread-timer fixture: the child starts on core 0 and is re-pinned away")]
     let changing: bool = match place_borrow(guard, spread_timer_store.record) {
         Place::Empty => { false }
         Place::Full(record) => {
@@ -7742,8 +7742,6 @@ private fn kernel_process_spread_timer_enter(frame: borrow FrameRef[process, lev
                 SpreadTimerPhase::Left => {}
                 SpreadTimerPhase::Observed => {}
             }
-            // core-role: spread-timer fixture: the child starts on core 0 and
-            // is re-pinned away
             armed && cpu_id() == 0 &&
                 scheduled_process_handle_matches(record.armed_child) &&
                 kernel_process_is_current(record.armed_child) &&
@@ -7769,6 +7767,7 @@ private fn kernel_process_spread_timer_left(
     // Every context switch comes here holding the run lock: a dormant fixture
     // must not copy its record in and out of the place (#680's contention count).
     if (atomic_word_load(&spread_timer_active) == 0) { return; }
+    #[expect(fixed_core, reason = "spread-timer fixture: the child leaves core 0")]
     let left: bool = match place_borrow(guard, spread_timer_store.record) {
         Place::Empty => { false }
         Place::Full(record) => {
@@ -7780,7 +7779,6 @@ private fn kernel_process_spread_timer_left(
                 SpreadTimerPhase::Left => {}
                 SpreadTimerPhase::Observed => {}
             }
-            // core-role: spread-timer fixture: the child leaves core 0
             changed && cpu_id() == 0 && scheduled_process_same_slot(outgoing, record.armed_child) &&
                 scheduled_process_same_generation(outgoing, record.armed_child)
         }
@@ -7839,7 +7837,7 @@ fn kernel_process_stack_owner_probe(pid: usize) -> usize !{unsafe} {
         return 0;
     }
     let mut other_cpu: usize = 0;
-    // core-role: two-CPU fixture: the other CPU of the core 0 / CPU 1 pair
+    #[expect(fixed_core, reason = "two-CPU fixture: the other CPU of the core 0 / CPU 1 pair")]
     if (cpu_id() == 0) { other_cpu = 1; }
     scheduled_process_record_live_locked(guard, handle).stack_owner_cpu = other_cpu;
     let mut refused: bool = true;
@@ -8274,9 +8272,8 @@ fn kernel_process_secondary_start() -> ProcessSecondaryStart {
     // so nothing is dispatched before main() hands off. The first start
     // after that is the boot core's: it takes PID 1 from its own idle loop,
     // and that start opens dispatch on every core.
-    // core-role: boot runs on core 0, and so does the first process it hands
-    // to; every core dispatches from then on
     let first_start: bool = atomic_word_load(&scheduled_process_peer_dispatch_enabled) == 0;
+    #[expect(fixed_core, reason = "boot runs on core 0, and so does the first process it hands to; every core dispatches from then on")]
     if (first_start && (atomic_word_load(&scheduled_process_boot_handed_off) == 0 ||
                         cpu_id() != 0)) {
         process_run_unlock(guard);
@@ -8719,6 +8716,7 @@ fn kernel_process_activate_stable_owned_root(
 fn kernel_process_rollover_backoff() !{requires_irq_unmasked} {
     let ticks: u64 = (counter_frequency() / 10000) * ((cpu_id() + 1) as u64);
     let start: u64 = counter_read();
+    #[expect(wall_clock_hold, reason = "a deliberate per-core backoff measured in wall time, not a rendezvous")]
     while (counter_read() - start < ticks) {}
 }
 

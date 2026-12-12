@@ -119,6 +119,7 @@ fn gem_fixture_rx_stage(name: *u8, desc: usize, buffer: usize) !{unsafe} {
     gem.ncr = (1 << 4) | (1 << 2);
     let start: u64 = counter_read();
     let deadline: u64 = counter_frequency() / 2;
+    #[expect(wall_clock_hold, reason = "lets the halted receiver settle for half a second of wall time")]
     while (counter_read() - start < deadline) {
     }
     gem.ncr = 1 << 4;

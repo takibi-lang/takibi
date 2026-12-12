@@ -297,10 +297,10 @@ idle loop (`kernel_timer_tick_leave`).
 Every core's role should be as equal as possible, and wherever one core
 stays special the reason is written down (GitHub issue #775). This is the
 inventory, checked against the code on 2026-10-18. In `.tkb` code a
-comparison of a core identity with a literal core number carries a
-`// core-role:` comment saying why, which `scripts/check_core_role_sites.py`
-enforces; fixture files whose scripted roles name cores on purpose are
-declared there as whole files. A fixed core reached any other way -- a
+comparison of a core identity with a literal core number is a compile
+error unless an `#[expect(fixed_core, reason = "...")]` says why (lint
+`fixed_core`, SPEC.md); fixture files whose scripted roles name cores on
+purpose say so once with a file-level `#![expect(fixed_core, ...)]`. A fixed core reached any other way -- a
 constant such as `SECONDARY_CORE_ID`, an assembly branch, an interrupt
 route -- is listed here by hand.
 
@@ -330,7 +330,7 @@ Symmetric now:
   handled interrupt, the handling core retargets the SPI to the next online
   core: one GICD_ITARGETSR byte write and a rotation counter
   (`kernel/kernel/nic_irq_affinity.tkb`), called by both platforms'
-  dispatch before the `core-role` test. This is a maintainer decision
+  dispatch before the fixed-core test. This is a maintainer decision
   (2026-10-19), and these are the reasons for it. Both handlers are
   trivial: they acknowledge the device and send SEV. The TCP work runs in
   syscall context on the consumer's core under the network capability
@@ -373,7 +373,7 @@ Symmetric now:
   ITARGETSR names every online core (GICv2 1-of-N, maintainer decision
   2026-10-23), rewritten after each handled interrupt as cores come online
   (`kernel/kernel/uart_irq_affinity.tkb`); both dispatches take it before
-  the `core-role` test. Because this handler moves data, one core at a time
+  the fixed-core test. Because this handler moves data, one core at a time
   serves it: a core that finds it busy leaves at once, and the level-held
   source raises the interrupt again for whatever the busy core left.
   A BREAK enters DDB on the core that saw it, after its EOI, and the world

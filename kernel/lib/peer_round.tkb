@@ -96,8 +96,7 @@ fn peer_tally_online(tally: &mut PeerTally) -> usize !{unsafe} {
 
 // True when `cpu` is a peer of this tally: online, and not the primary.
 fn peer_tally_is_peer(tally: &mut PeerTally, cpu: usize) -> bool !{unsafe} {
-    // core-role: core 0 is the probe's primary, which runs the boot
-    // sequence; the peers are every other online core.
+    #[expect(fixed_core, reason = "core 0 is the probe's primary, which runs the boot sequence; the peers are every other online core.")]
     return cpu != 0 && cpu < KERNEL_MAX_CORES &&
            cpu < atomic_word_load(&tally.online);
 }

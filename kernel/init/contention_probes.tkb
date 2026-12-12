@@ -262,7 +262,7 @@ fn kernel_idle_test_probes(core_id: usize) !{unsafe} {
     }
     // GitHub issue #756: each takes this core's id and returns at once on a
     // core outside the online set its primary fixed when it armed.
-    // core-role: core 0 is every probe's primary and runs it from the boot
+    // Core role: core 0 is every probe's primary and runs it from the boot
     // sequence, never from an idle loop.
     if (core_id != 0) {
         if (pid_contention_is_armed(core_id)) {

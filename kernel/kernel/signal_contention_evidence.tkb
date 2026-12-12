@@ -106,7 +106,7 @@ private fn signal_probe_peer_mask() -> usize !{unsafe} {
 }
 
 private fn signal_probe_enter(cpu: usize) -> SignalProbeAdmission {
-    // core-role: core 0 owns phase setup and close; only peers register.
+    #[expect(fixed_core, reason = "core 0 owns phase setup and close; only peers register.")]
     if (cpu == 0 || cpu >= KERNEL_MAX_CORES) { return SignalProbeAdmission::Closed; }
     let bit: usize = 1 << (cpu + 1);
     let mut gate: usize = atomic_word_load(&signal_probe_gate);
@@ -187,6 +187,7 @@ fn signal_contention_secondary_run(cpu: usize) !{unsafe} {
     signal_probe_leave(visit);
 }
 
+#[expect(wall_clock_hold, reason = "deliberate hold: a short collision hold under the IRQ-masking run lock")]
 private fn signal_probe_hold_locked(round: usize) -> bool
         !{unsafe} {
     // Deliberate hold: the run lock masks IRQs and prevents peer completion.

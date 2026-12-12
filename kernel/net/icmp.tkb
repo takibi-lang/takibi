@@ -147,6 +147,7 @@ fn kernel_icmp_reply_once(ready_in: sink NetRxCanAcquire[net])
     let mut ready = ready_in;
     let start: u64 = counter_read();
     let deadline_ticks: u64 = counter_frequency() * 15;
+    #[expect(wall_clock_hold, reason = "network timeout: the host peer's reply must arrive within 15 seconds")]
     while ((counter_read() - start) < deadline_ticks) {
         net_rx_wait();
         match net_rx_acquire(ready) {

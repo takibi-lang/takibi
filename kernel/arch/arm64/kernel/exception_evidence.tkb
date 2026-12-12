@@ -3147,8 +3147,7 @@ fn ddb_render_world_stop_holder() !{interrupt, unsafe} {
     ddb_put_udec(world_stop_reporter_word(2));
     ddb_puts(" acks=");
     for cpu: usize in 0..<KERNEL_MAX_CORES {
-        // core-role: not a role -- a separator before every CPU after the
-        // first
+        #[expect(fixed_core, reason = "not a role -- a separator before every CPU after the first")]
         if (cpu != 0) { ddb_puts(","); }
         ddb_put_udec(world_stop_reporter_ack(cpu));
     }

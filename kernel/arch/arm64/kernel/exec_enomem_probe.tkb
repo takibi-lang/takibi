@@ -1,3 +1,4 @@
+#![expect(fixed_core, reason = "EL0 fixture program driven by GDB on CPU 0 and CPU 1")]
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_fail.tkb";
 /* Real EL0 execve exhaustion and retry, driven by GDB on CPU 0 and CPU 1.

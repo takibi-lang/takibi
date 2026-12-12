@@ -68,7 +68,7 @@ def main() -> None:
         "    kernel_process_tick_wake_if_due();\n",
         # Still referenced, so the unused-function check is not what fails.
         "    if (KERNEL_STALL_PROBES == 2) { kernel_process_tick_wake_if_due(); }\n"
-        "    // core-role: the control's pre-#829 single walker\n"
+        "    #[expect(fixed_core, reason = \"the control's pre-#829 single walker\")]\n"
         "    if (cpu_id() == 0) {\n"
         "        let guard = process_run_lock();\n"
         "        for every_core: usize in 0..<KERNEL_MAX_CORES {\n"

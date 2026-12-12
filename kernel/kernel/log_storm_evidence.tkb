@@ -38,7 +38,8 @@ private let mut log_storm_last_round: [AtomicWord; KERNEL_MAX_CORES];
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
 fn log_storm_is_armed(cpu: usize) -> bool {
-    if (cpu == 0 || cpu >= KERNEL_MAX_CORES) { return false; } // core-role: core 0 coordinates the storm; secondaries join
+    #[expect(fixed_core, reason = "core 0 coordinates the storm; secondaries join")]
+    if (cpu == 0 || cpu >= KERNEL_MAX_CORES) { return false; }
     let core: {0..<KERNEL_MAX_CORES as usize} = cpu;
     let round: usize = atomic_word_load(&log_storm_round);
     return atomic_word_load(&log_storm_armed) == 1 && round != 0 &&
@@ -89,7 +90,7 @@ private fn log_storm_wait_peers(cell: *AtomicWord, value: usize) -> bool
 // that registers after core 0 counted the writers writes nothing.
 fn log_storm_secondary_run() !{unsafe} {
     let raw: usize = cpu_id();
-    if (raw == 0 || raw >= KERNEL_MAX_CORES) { return; } // core-role: core 0 coordinates the storm; secondaries join
+    if (raw == 0 || raw >= KERNEL_MAX_CORES) { return; } // Core role: core 0 coordinates the storm; secondaries join
     let core: {0..<KERNEL_MAX_CORES as usize} = raw;
     let round: usize = atomic_word_load(&log_storm_round);
     if (round == 0 || atomic_word_load(&log_storm_last_round[core]) == round) { return; }

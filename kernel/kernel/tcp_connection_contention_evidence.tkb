@@ -7,6 +7,7 @@
 // refused, and after the release each must complete exactly one transition,
 // the peers excluding one another. It tests exclusion and handoff, not
 // network-device timing.
+#![expect(fixed_core, reason = "boot contention fixture: a peer contends with core 0")]
 use "kernel/lib/peer_tick_window.tkb";
 use "kernel/lib/peer_round.tkb";
 use "kernel/lib/execution_model.tkb";
