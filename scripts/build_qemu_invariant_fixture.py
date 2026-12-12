@@ -29,7 +29,7 @@ def main():
     replace_once(init, "fn main() !{unsafe} {", "fn production_main() !{unsafe} {")
     init.write_text('use "kernel/tests/qemu/invariant_stop/fixture.tkb";\n' +
                     init.read_text(encoding="ascii") +
-                    '\nfn main() { invariant_stop_fixture_run(); }\n', encoding="ascii")
+                    '\n#[test_only]\nfn main() { invariant_stop_fixture_run(); }\n', encoding="ascii")
 
 
 if __name__ == "__main__":
