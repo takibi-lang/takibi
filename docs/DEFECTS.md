@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2130 | 2026-10-12 .. 2026-12-11 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2131 | 2026-10-12 .. 2026-12-12 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -83,7 +83,7 @@ every total and trend below leaves them out.
 | linux_user | 24 | 23 |
 | model | 52 | 52 |
 | test | 483 | 469 |
-| tooling | 503 | 492 |
+| tooling | 504 | 493 |
 | docs | 95 | 94 |
 | hardware | 11 | 8 |
 | other | 94 | 34 |
@@ -100,7 +100,7 @@ every total and trend below leaves them out.
 | test | 705 | 687 |
 | qemu | 49 | 36 |
 | hardware | 43 | 35 |
-| review | 1252 | 1174 |
+| review | 1253 | 1175 |
 | design | 11 | 11 |
 
 ### Prevention rung
@@ -110,7 +110,7 @@ every total and trend below leaves them out.
 | type system | 290 | 290 |
 | compiler lint | 12 | 12 |
 | model check | 65 | 59 |
-| build check | 723 | 691 |
+| build check | 724 | 692 |
 | test | 441 | 418 |
 | none | 627 | 568 |
 
@@ -125,7 +125,7 @@ every total and trend below leaves them out.
 | 2026-09 | 3 | 29 | 1 | 0 | 12 | 10 | 0 | 3 | 50 | 0 | 0 | 108 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 58 | 73 | 6 | 9 | 88 | 128 | 20 | 2 | 9 | 0 | 0 | 393 |
+| 2026-12 | 58 | 73 | 6 | 9 | 88 | 129 | 20 | 2 | 9 | 0 | 0 | 394 |
 
 ### Found by
 
@@ -136,7 +136,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 11 | 9 | 64 | 1 | 108 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 6 | 4 | 0 | 92 | 3 | 7 | 280 | 1 | 393 |
+| 2026-12 | 6 | 4 | 0 | 92 | 3 | 7 | 281 | 1 | 394 |
 
 ### Prevention rung
 
@@ -147,7 +147,7 @@ every total and trend below leaves them out.
 | 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 36 | 3 | 7 | 162 | 54 | 131 | 393 |
+| 2026-12 | 36 | 3 | 7 | 163 | 54 | 131 | 394 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -175,3 +175,4 @@ every total and trend below leaves them out.
 | D2630 | 2026-12-11 | kernel | the virtio-blk request deadline was 1 s of counter time, a wall-clock assertion about the host scheduler; QEMU completes requests on a host thread that load can starve past 1 s, so a healthy boot request timed out and the ext2 fixture failed | none | #1642 |
 | D2631 | 2026-12-11 | test | the virtio-net TX deadline moved from 1 s to 20 s, but the linux_user virtio_net_tx fixture pins the boundary in fake counter ticks at a 1 MHz fake frequency, so linuxcheck failed (absent completion expires at 1 second) | test | #1642 |
 | D2632 | 2026-12-11 | kernel | a poll-mode ext2 reader (openat, close, stat, exec, lseek) refused by a mutation answered WaitInterrupt, a wfe-and-rerun loop that never leaves the CPU; its refusal as last reader made the drain writer Ready, and with the writer pinned to the same CPU and no EL1 preemption the writer never ran to end the mutation | model check | #1647 |
+| D2633 | 2026-12-12 | tooling | removing two ledger rows renumbered every later D id, breaking references from commits, audits and issue comments | build check | #1658 |
