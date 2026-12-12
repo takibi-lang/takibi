@@ -288,6 +288,19 @@ def land_order_problems(text: str) -> list[str]:
     return problems
 
 
+VCPU_LEASE_SCRIPT = pathlib.Path(__file__).resolve().parent / "vcpu_lease.sh"
+
+
+def grant_order_gaps(leaves: list[str], lease_text: str) -> list[str]:
+    """GitHub issue #1678: QEMU leaf lanes missing from vcpu_lease.sh's
+    TAKIBI_VCPU_LANE_ORDER rank last for vCPUs; an unlisted long lane starts
+    late and runs alone at the end of an allcheck."""
+    found = re.search(r'TAKIBI_VCPU_LANE_ORDER="\$\{TAKIBI_VCPU_LANE_ORDER:-([^}]*)\}"',
+                      lease_text)
+    listed = set(found.group(1).split()) if found else set()
+    return [lane for lane in leaves if lane not in listed]
+
+
 def cpu_shell_gaps(text: str) -> list[str]:
     """Lanes the Makefile times with `lane_timing.sh begin` that are not in
     LANE_CPU_SHELL_LANES, whose receipts would carry no CPU."""
@@ -355,6 +368,10 @@ def main(argv: list[str] | None = None) -> int:
         seconds = None
     failures = verdict(len(leaves), seconds if judged else None)
     failures += land_order_problems(LAND_SCRIPT.read_text())
+    for lane in grant_order_gaps(leaves, VCPU_LEASE_SCRIPT.read_text()):
+        failures.append(
+            f"QEMU lane {lane} is missing from TAKIBI_VCPU_LANE_ORDER in "
+            "scripts/vcpu_lease.sh, so it ranks last for vCPUs (#1678)")
     for lane in cpu_shell_gaps(text):
         failures.append(
             f"lane {lane} is timed by lane_timing.sh begin but missing from "

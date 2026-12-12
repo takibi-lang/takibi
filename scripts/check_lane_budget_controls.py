@@ -8,6 +8,7 @@ import tempfile
 from check_lane_budget import (LAND_SCRIPT, LANE_CPU_SECONDS_LIMIT, MAKEFILE, QEMU_LANE_LIMIT,
                                land_order_problems, run_cpu_seconds,
                                cpu_shell_gaps, lane_cpu_seconds, prev_dir,
+                               VCPU_LEASE_SCRIPT, grant_order_gaps,
                                qemu_leaf_lanes, verdict)
 from check_lane_budget import main as budget_main
 from control_patch import replace_once
@@ -48,6 +49,17 @@ def main() -> int:
     assert cpu_shell_gaps(text.replace("LANE_CPU_SHELL_LANES := langcheck ",
                                        "LANE_CPU_SHELL_LANES := ")) == ["langcheck"], \
         "a begin/end lane left off the CPU shell list is named"
+    # #1678: every QEMU leaf lane has a place in the vCPU grant order.
+    lease = VCPU_LEASE_SCRIPT.read_text()
+    cases.note()
+    assert not grant_order_gaps(leaves, lease), grant_order_gaps(leaves, lease)
+    cases.note()
+    assert grant_order_gaps(leaves, replace_once(
+        lease, "kernelcheck-race-window-761-qemu ", "")) == ["kernelcheck-race-window-761-qemu"], \
+        "a QEMU lane dropped from the grant order is named"
+    cases.note()
+    assert grant_order_gaps(leaves, lease.replace("TAKIBI_VCPU_LANE_ORDER=", "X=")) == leaves, \
+        "a renamed order list leaves every lane unlisted"
     with tempfile.TemporaryDirectory() as tmp:
         directory = pathlib.Path(tmp)
         cases.note()
