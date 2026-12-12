@@ -1,0 +1,44 @@
+# Where CI gets each executable a script names by literal name (GitHub issue
+# #1680); read by scripts/check_ci_parts.py. Tab separated: EXECUTABLE SOURCE.
+#   apt:<package>  must be in .github/workflows/ci.yml's apt-get install list
+#   runner         preinstalled on the hosted ubuntu runner image
+#   setup:<step>   provided by another ci.yml step
+#   not-ci:<why>   probed only off CI; the reason says why CI never reaches it
+# Kept out of the .py so the qemu scanners do not read the names as runs.
+bash	runner
+cc	runner
+dash	runner
+debugfs	apt:e2fsprogs
+dumpe2fs	apt:e2fsprogs
+dune	setup:opam
+e2fsck	apt:e2fsprogs
+flock	runner
+gdb-multiarch	apt:gdb-multiarch
+gh	runner
+git	runner
+java	setup:setup-java
+ld.lld-20	apt:lld-20
+llc-20	apt:llvm-20
+llvm-mc-20	apt:llvm-20
+llvm-nm-20	apt:llvm-20
+llvm-objcopy-20	apt:llvm-20
+llvm-objdump-20	apt:llvm-20
+llvm-readelf-20	apt:llvm-20
+llvm-size-20	apt:llvm-20
+make	runner
+mke2fs	apt:e2fsprogs
+nm	runner
+openocd	apt:openocd
+python3	runner
+qemu-aarch64	apt:qemu-user
+qemu-aarch64-static	not-ci: a fallback name probed only when qemu-aarch64 is absent
+qemu-system-aarch64	apt:qemu-system-arm
+qemu-system-riscv32	not-ci: riscvcheck runs no riscv32 tier under GITHUB_ACTIONS
+rm	runner
+sh	runner
+sleep	runner
+ss	runner
+sudo	runner
+tar	runner
+taskset	runner
+top	runner

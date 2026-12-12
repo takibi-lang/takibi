@@ -20,7 +20,14 @@ parts seven minutes each in run 39108650565). So:
     timing) on cancellation as well as failure;
   - each tool step (Java, the model-tools cache, the herd7 cache and build,
     the kernel-image prebuild) has an `if:` that admits exactly the parts
-    whose lanes use it, derived from the expanded part lists below.
+    whose lanes use it, derived from the expanded part lists below;
+  - every executable a script under scripts/ or the Makefile probes or runs
+    by literal name (subprocess.*(["tool", shutil.which("tool"), a
+    `for exe in (...)` loop over shutil.which, `command -v tool`) has a row
+    in scripts/ci_executables.tsv saying where CI gets it, and every `apt:` row's package
+    is in ci.yml's apt-get install list (#1680: the lang part needed openocd,
+    the workstation had it, CI did not). The scan sees literal names only;
+    a tool named through a variable is outside it.
 
 Also runs its own controls. Exit code only (0 = pass, 1 = fail).
 """
@@ -55,6 +62,68 @@ UPLOAD = "      - name: Preserve failure evidence\n        if: failure() || canc
 START = 'echo "CI_JOB_START=$(date +%s)" >> "$GITHUB_ENV"'
 STEP = re.compile(r"^      - ", re.M)
 QEMU_LANE = re.compile(r"^kernelcheck-.*qemu.*$")
+
+# Where CI gets each executable the scripts name (#1680): see the header of
+# scripts/ci_executables.tsv.
+EXECUTABLES_TSV = pathlib.Path("scripts/ci_executables.tsv")
+
+
+def load_executables(path=EXECUTABLES_TSV):
+    rows = (l.split("\t") for l in path.read_text().splitlines()
+            if l and not l.startswith("#"))
+    return {name: source for name, source in rows}
+
+
+EXECUTABLES = load_executables()
+PROBES = [
+    re.compile(r"subprocess\.\w+\(\s*\[\s*[\"']([A-Za-z][\w.+-]*)[\"']"),
+    re.compile(r"shutil\.which\(\s*[\"']([A-Za-z][\w.+-]*)[\"']"),
+    re.compile(r"command -v ([A-Za-z][\w.+-]*)"),
+]
+WHICH_LOOP = re.compile(r"for (\w+) in \(([^)]*)\):\n[^\n]*shutil\.which\(\1\)")
+APT_INSTALL = re.compile(r"apt-get install[^\n]*\\\n((?:[^\n]*\\\n)*[^\n]*)")
+
+
+def probed_executables(sources):
+    """{executable: first file naming it} over {path: text}."""
+    named = {}
+    for path, text in sorted(sources.items()):
+        hits = [m.group(1) for probe in PROBES for m in probe.finditer(text)]
+        for loop in WHICH_LOOP.finditer(text):
+            hits += re.findall(r"[\"']([A-Za-z][\w.+-]*)[\"']", loop.group(2))
+        for name in hits:
+            if not name.endswith((".py", ".sh")):
+                named.setdefault(name, path)
+    return named
+
+
+def apt_packages(ci):
+    found = APT_INSTALL.search(ci)
+    words = found.group(1).replace("\\", " ").split() if found else []
+    return {w for w in words if not w.startswith("-")}
+
+
+def executable_problems(ci, sources):
+    found = []
+    packages = apt_packages(ci)
+    if not packages:
+        found.append("ci.yml: no apt-get install list found")
+    for name, path in sorted(probed_executables(sources).items()):
+        source = EXECUTABLES.get(name)
+        if source is None:
+            found.append(f"{path} names {name}, which has no EXECUTABLES row "
+                         "(say where CI gets it: apt:, runner, setup: or not-ci:)")
+        elif source.startswith("apt:") and source[4:] not in packages:
+            found.append(f"{path} names {name}, from apt package {source[4:]}, "
+                         "which ci.yml's apt-get install list does not install")
+    return found
+
+
+def script_sources():
+    paths = sorted(pathlib.Path("scripts").glob("*.py")) + \
+        sorted(pathlib.Path("scripts").glob("*.sh")) + [MAKEFILE]
+    # This file names planted tools in its own controls.
+    return {str(p): p.read_text() for p in paths if p.name != "check_ci_parts.py"}
 
 
 def uses_qemu(lanes):
@@ -260,22 +329,46 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
     return cases.ran
 
 
+def executable_controls(ci, sources):
+    cases = CaseCount()
+    assert not executable_problems(ci, sources)
+    cases.note()
+    failing = {
+        "openocd dropped from apt": (swap(ci, "python3-serial openocd", "python3-serial"),
+                                     sources),
+        "unclassified tool": (ci, dict(sources, planted='subprocess.run(["frobnicate", "-v"])')),
+        "unclassified which": (ci, dict(sources, planted='shutil.which("frobnicate")')),
+        "unclassified loop": (ci, dict(sources, planted=(
+            'for exe in ("frobnicate", "bash"):\n    if shutil.which(exe) is None:'))),
+        "unclassified shell probe": (ci, dict(sources, planted="command -v frobnicate")),
+        "apt list unreadable": (swap(ci, "apt-get install -y", "apt-get satisfy -y"), sources),
+    }
+    for name, (yml, src) in failing.items():
+        cases.note()
+        assert executable_problems(yml, src), name
+    return cases.ran
+
+
 def main():
     makefile, ci = MAKEFILE.read_text(), CI.read_text()
     parts = [p.lower() for p in PART_DEF.findall(makefile)]
     values = expand([f"CICHECK_PART_{p.upper()}" for p in parts] + ["KERNELCHECK_QEMU_LANES"])
     part_lanes = {p: values[f"CICHECK_PART_{p.upper()}"] for p in parts}
     qemu_lanes = values["KERNELCHECK_QEMU_LANES"]
-    found = problems(makefile, ci, part_lanes, qemu_lanes)
+    sources = script_sources()
+    found = problems(makefile, ci, part_lanes, qemu_lanes) + \
+        executable_problems(ci, sources)
     for problem in found:
         print(f"FAIL ci-parts: {problem}")
     if found:
         return 1
-    ran = controls(makefile, ci, part_lanes, qemu_lanes)
+    ran = controls(makefile, ci, part_lanes, qemu_lanes) + \
+        executable_controls(ci, sources)
     lanes = sum(len(v) for v in part_lanes.values())
     report_pass("ci-parts", f"{len(parts)} CI parts hold {lanes} lanes, each exactly once, "
                 f"check their time budget and set up only the {len(TOOLS)} tools their lanes "
-                f"use; {ran} drift shapes are refused",
+                f"use, and the apt list covers the {len(probed_executables(sources))} "
+                f"executables the scripts name; {ran} drift shapes are refused",
                 parts=len(parts), lanes=lanes, controls=ran)
     return 0
 
