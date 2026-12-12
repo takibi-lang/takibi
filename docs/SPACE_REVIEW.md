@@ -1856,7 +1856,7 @@ The compiler gained one instruction row (`csrw_sip`); the riscv32 harness
 gained kernel/arch/riscv/kernel/ipi.tkb, a hart counter in the riscv-only
 kernel/arch/riscv/boot/fdt_timebase.tkb and secondary-hart entry code. No
 production kernel compiles any of it. `scripts/space_delta.py` against
-origin/main 7ebcb22bb: QEMU text 931940, data 4728, bss 1376256, usable RAM
-start 0x40238000; RPi5 text 4327168, data 5704, bss 1871872, usable RAM start
+origin/main 82c1c7509: QEMU text 930836, data 4728, bss 1376256, usable RAM
+start 0x40238000; RPi5 text 4326040, data 5704, bss 1875968, usable RAM start
 0x7f0000, all unchanged, and no data, BSS or read-only symbol changed size.
 Accepted.

@@ -2,11 +2,11 @@
   "date": "2026-12-12",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "5ab23887434e687b5ae114ff736a6f47fede8b35fdab470a888d6cd3ca6c874b",
+  "source_sha256": "857c6e40776d5f77b4b3accd9e4b76247bc7f215f7a4206fd2506bb05fe75890",
   "workload": "Issue #1671 slice d: a csrw_sip instruction row, an ACLINT SSWI IPI module, an FDT hart counter and secondary-hart entry in the riscv32 harness; no production kernel compiles them.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against 7ebcb22bb: both production kernels' text, data, BSS, read-only symbols and usable_ram_start are unchanged. Accepted.",
+  "assessment": "Measured with scripts/space_delta.py against 82c1c7509: both production kernels' text, data, BSS, read-only symbols and usable_ram_start are unchanged. Accepted.",
   "next_trigger": "The first production kernel that runs riscv32 SMP, or the next change to kernel sources, layout, allocators or compiler code generation."
 }
