@@ -83,3 +83,4 @@ kernel/tests/debug_return_abi/fixture.tkb	2	2	0	present when the trusted-module 
 kernel/tests/qemu/dma/virtio_blk_fixture.tkb	4	4	0	present when the trusted-module list was added (#1622)
 kernel/arch/riscv/kernel/trap.tkb	2	2	1	riscv32 trap-frame word accessors behind RiscvTrapFrameRef, the analogue of arm64 frame_ref.tkb, and the generated riscv_trap_resume (#1671)
 kernel/tests/riscv32_kernel/boot.tkb	0	5	2	riscv32 harness probes in probes.S, and the identity-mapped addresses of its Sv32 tables, user pages and trap stack (#1671)
+kernel/tests/riscv32_kernel_soc/harness.tkb	0	5	2	the same harness on the takibi-hardware SoC: probes in probes.S and the identity-mapped addresses of its Sv32 tables, user pages and trap stack (#1628)
