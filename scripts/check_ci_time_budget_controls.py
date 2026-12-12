@@ -3,7 +3,6 @@
 
 import json
 import pathlib
-import subprocess
 import sys
 import tempfile
 
@@ -89,11 +88,11 @@ def main(argv: list) -> int:
         cases.note()
         # #1695 (D2649): this script once ran the projection and dropped its
         # status, so an over-budget part could never fail langcheck. The
-        # script itself, pointed at the planted receipts, must exit 1.
+        # gate itself (this main, in process: a fast-gate member spawns
+        # nothing), pointed at the planted receipts, must return 1.
         if not argv:
-            ran = subprocess.run([sys.executable, __file__, str(receipts)],
-                                 capture_output=True, text=True)
-            assert ran.returncode == 1, f"the gate dropped the projection's status: {ran.returncode}"
+            status = main([str(receipts)])
+            assert status == 1, f"the gate dropped the projection's status: {status}"
             cases.note()
     if project(argv[:1]) != 0:
         return 1
