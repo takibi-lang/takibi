@@ -30,27 +30,68 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import kernel_tree
+from source_scan import code_only, kernel_tree
 
 KERNEL = pathlib.Path("kernel")
 PREFIX = "process invariant: "
-EMIT_RE = re.compile(r'kernel_boot_log\("(' + re.escape(PREFIX) + r'[^"]*)"')
+# GitHub issue #1697: the line is found by its text, in any string literal
+# (kernel_boot_log("..."), kernel_boot_log_text(bs"..."), a table entry),
+# never by the call that prints it. Keyed on one call, a rename of that call
+# (#1696) left this check passing with "no line emitted" while three were.
+EMIT_RE = re.compile(r'"(' + re.escape(PREFIX) + r'(?:\\.|[^"\\])*)"')
+
+
+def emitted_in(text):
+    """(line number, literal) for each emitted invariant line in `text`, and
+    the line numbers where the prefix appears outside such a literal: text
+    this check would not see, which must fail rather than pass unread."""
+    found, unread = [], []
+    for number, line in enumerate(code_only(text).splitlines(), 1):
+        matches = list(EMIT_RE.finditer(line))
+        found.extend((number, match.group(1)) for match in matches)
+        if line.count(PREFIX) != len(matches):
+            unread.append(number)
+    return found, unread
 
 
 def emitted_lines():
-    """Return the emitted invariant lines and the files scanned for them."""
-    lines = []
+    """Return the emitted invariant lines, the unread prefix sites and the
+    number of files scanned."""
+    lines, unread = [], []
     scanned = 0
     for path in kernel_tree(KERNEL.parent, "*.tkb"):
         scanned += 1
-        for number, line in enumerate(path.read_text().splitlines(), 1):
-            for match in EMIT_RE.finditer(line):
-                lines.append((str(path), number, match.group(1)))
-    return lines, scanned
+        found, missed = emitted_in(path.read_text())
+        lines.extend((str(path), number, text) for number, text in found)
+        unread.extend(f"{path}:{number}" for number in missed)
+    return lines, unread, scanned
+
+
+def controls():
+    """Planted sources: each emit form is read, and a prefix the scanner
+    cannot read fails instead of passing as 'no line emitted'."""
+    for form in ('kernel_boot_log("process invariant: X count=");',
+                 'kernel_boot_log_text(bs"process invariant: X count=");',
+                 'print_any("process invariant: X count=");'):
+        if emitted_in(form) != ([(1, "process invariant: X count=")], []):
+            return f"the emit form {form!r} was not read"
+    if emitted_in('// process invariant: in a comment\n') != ([], []):
+        return "a comment was read as an emitted line"
+    if emitted_in('log("cpu0 process invariant: Y");\n')[1] != [1]:
+        return "a prefix outside a plain literal passed unread"
+    return None
 
 
 def main():
-    emitted, scanned = emitted_lines()
+    problem = controls()
+    if problem:
+        print(f"FAIL invariant-lines-unviewed: control: {problem}", file=sys.stderr)
+        return 1
+    emitted, unread, scanned = emitted_lines()
+    if unread:
+        print("FAIL invariant-lines-unviewed: the prefix appears where this "
+              "check cannot read the line: " + ", ".join(unread), file=sys.stderr)
+        return 1
     if not emitted:
         # Not a failure: the invariants may all have reached zero and had
         # their lines removed. Say so rather than passing silently, because
