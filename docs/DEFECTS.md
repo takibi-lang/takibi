@@ -55,7 +55,7 @@ against their source (the audit row or the issue) and corrected in place
 
 A rung is not judged when the public facts do not show it (10 rows).
 **The auto class and rung are unreliable**: 50% and 65% agreement on a sample of 50.
-The other 1100 auto rows are uncorrected, so every total and
+The other 750 auto rows are uncorrected, so every total and
 trend table below that includes them is indicative only, and the cause
 column of an auto row is a coarse keyword category. The `reviewed only`
 column of each total counts just the rows checked by hand (`sample` and
@@ -68,9 +68,9 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 118 |
-| class `not-a-defect` (the row records no defect) | 31 |
-| `duplicate_of` set (a later copy of an earlier row) | 73 |
+| class `worker-slip` (a slip in a worker's own procedure) | 157 |
+| class `not-a-defect` (the row records no defect) | 42 |
+| `duplicate_of` set (a later copy of an earlier row) | 111 |
 
 ## Totals
 
@@ -78,15 +78,15 @@ every total and trend below leaves them out.
 
 | class | counted rows (indicative) | reviewed only |
 | --- | --- | --- |
-| compiler | 288 | 205 |
-| kernel | 515 | 332 |
-| linux_user | 29 | 20 |
-| model | 87 | 34 |
-| test | 460 | 270 |
-| tooling | 441 | 352 |
-| docs | 112 | 59 |
-| hardware | 42 | 4 |
-| other | 432 | 30 |
+| compiler | 295 | 219 |
+| kernel | 555 | 430 |
+| linux_user | 29 | 23 |
+| model | 80 | 39 |
+| test | 469 | 345 |
+| tooling | 461 | 402 |
+| docs | 101 | 74 |
+| hardware | 36 | 4 |
+| other | 292 | 32 |
 | worker-slip | 0 | 0 |
 | not-a-defect | 0 | 0 |
 
@@ -94,25 +94,25 @@ every total and trend below leaves them out.
 
 | found_by | counted rows (indicative) | reviewed only |
 | --- | --- | --- |
-| type-error | 44 | 42 |
-| compiler-lint | 20 | 10 |
-| runtime-check | 10 | 2 |
-| test | 707 | 418 |
-| qemu | 33 | 13 |
-| hardware | 39 | 15 |
-| review | 1542 | 795 |
+| type-error | 49 | 47 |
+| compiler-lint | 20 | 11 |
+| runtime-check | 11 | 3 |
+| test | 728 | 524 |
+| qemu | 36 | 19 |
+| hardware | 41 | 19 |
+| review | 1422 | 934 |
 | design | 11 | 11 |
 
 ### Prevention rung
 
 | rung | counted rows (indicative) | reviewed only |
 | --- | --- | --- |
-| type system | 287 | 195 |
-| compiler lint | 54 | 8 |
-| model check | 65 | 36 |
-| build check | 743 | 436 |
-| test | 307 | 189 |
-| none | 950 | 442 |
+| type system | 279 | 224 |
+| compiler lint | 43 | 12 |
+| model check | 59 | 39 |
+| build check | 723 | 535 |
+| test | 366 | 271 |
+| none | 848 | 487 |
 
 ## Trends by month (counted rows, indicative only)
 
@@ -123,7 +123,7 @@ every total and trend below leaves them out.
 | 2026-07 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
 | 2026-08 | 3 | 4 | 0 | 0 | 2 | 1 | 1 | 1 | 10 | 0 | 0 | 22 |
 | 2026-09 | 3 | 29 | 1 | 0 | 12 | 10 | 0 | 3 | 50 | 0 | 0 | 108 |
-| 2026-10 | 133 | 244 | 12 | 58 | 231 | 164 | 65 | 36 | 343 | 0 | 0 | 1286 |
+| 2026-10 | 140 | 284 | 12 | 51 | 240 | 184 | 54 | 30 | 203 | 0 | 0 | 1198 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 58 | 73 | 6 | 9 | 88 | 128 | 20 | 2 | 9 | 0 | 0 | 393 |
 
@@ -134,7 +134,7 @@ every total and trend below leaves them out.
 | 2026-07 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2 |
 | 2026-08 | 1 | 0 | 0 | 0 | 2 | 1 | 16 | 2 | 22 |
 | 2026-09 | 0 | 2 | 0 | 21 | 11 | 9 | 64 | 1 | 108 |
-| 2026-10 | 6 | 11 | 8 | 369 | 15 | 22 | 850 | 5 | 1286 |
+| 2026-10 | 11 | 11 | 9 | 390 | 18 | 24 | 730 | 5 | 1198 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 6 | 4 | 0 | 92 | 3 | 7 | 280 | 1 | 393 |
 
@@ -145,7 +145,7 @@ every total and trend below leaves them out.
 | 2026-07 | 2 | 0 | 0 | 0 | 0 | 0 | 2 |
 | 2026-08 | 2 | 0 | 0 | 0 | 0 | 20 | 22 |
 | 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
-| 2026-10 | 156 | 49 | 33 | 375 | 148 | 525 | 1286 |
+| 2026-10 | 148 | 38 | 27 | 355 | 207 | 423 | 1198 |
 | 2026-11 | 89 | 2 | 18 | 173 | 82 | 231 | 595 |
 | 2026-12 | 36 | 3 | 7 | 162 | 54 | 131 | 393 |
 
