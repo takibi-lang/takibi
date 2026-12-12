@@ -36,7 +36,9 @@ s_mode_ok:
     sw    zero, 0(t0)
     addi  t0, t0, 4
     j     1b
-2:  la    sp, stack_top
+    /* sscratch is 0 while in S: the trap entry swap convention. */
+2:  csrw  sscratch, zero
+    la    sp, stack_top
     mv    a0, s0
     mv    a1, s1
     call  main

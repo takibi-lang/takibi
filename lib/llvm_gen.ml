@@ -8797,40 +8797,54 @@ let gen_aarch64_exception_restore name frame after_switch =
    holds the interrupted value), so writing it back keeps the mask. *)
 let riscv32_frame_csrs = ["sepc"; "sstatus"; "scause"; "stval"]
 
-let emit_riscv32_exception_restore off =
+let emit_riscv32_exception_restore name off total =
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   a "\tlw\tt0, %d(sp)\n\tcsrw\tsepc, t0\n" (off "sepc");
-  a "\tlw\tt0, %d(sp)\n\tcsrw\tsstatus, t0\n" (off "sstatus");
+  a "\tlw\tt0, %d(sp)\n" (off "sstatus");
+  (* GitHub issue #1671: returning to U (SPP = 0) leaves the kernel stack
+     top -- the address just above this frame -- in sscratch for the next
+     trap's swap; returning to S leaves sscratch 0. *)
+  a "\tandi\tt1, t0, 0x100\n\tbnez\tt1, .L%s_to_s\n" name;
+  a "\taddi\tt1, sp, %d\n\tcsrw\tsscratch, t1\n.L%s_to_s:\n" total name;
+  a "\tcsrw\tsstatus, t0\n";
   for i = 1 to 31 do
     if i <> 2 then a "\tlw\tx%d, %d(sp)\n" i (off (Printf.sprintf "x%d" i))
   done;
   a "\tlw\tx2, %d(sp)\n\tsret\n" (off "x2")
 
+(* GitHub issue #1671: sscratch holds the kernel stack top while the hart
+   runs in U and 0 while it runs in S. The first swap gives a trap from U
+   its kernel stack; a trap from S finds 0 and swaps back. After the save,
+   sscratch is read and zeroed in one csrrw: it holds the interrupted user
+   sp (from U) or 0 (from S, where the interrupted sp is the frame's top). *)
 let gen_riscv32_exception_entry name frame dispatch =
   let (off, total) = exception_frame_offsets ~word:4 "exception_entry" name frame in
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
-  a "\t.section .text, \"ax\"\n\t.balign 4\n\t.global %s\n%s:\n\taddi\tsp, sp, -%d\n"
-    name name total;
+  a "\t.section .text, \"ax\"\n\t.balign 4\n\t.global %s\n%s:\n" name name;
+  a "\tcsrrw\tsp, sscratch, sp\n\tbnez\tsp, .L%s_from_u\n" name;
+  a "\tcsrrw\tsp, sscratch, sp\n.L%s_from_u:\n\taddi\tsp, sp, -%d\n" name total;
   for i = 1 to 31 do
     if i <> 2 then a "\tsw\tx%d, %d(sp)\n" i (off (Printf.sprintf "x%d" i))
   done;
-  a "\taddi\tt0, sp, %d\n\tsw\tt0, %d(sp)\n" total (off "x2");
+  a "\tcsrrw\tt0, sscratch, zero\n\tbnez\tt0, .L%s_user_sp\n" name;
+  a "\taddi\tt0, sp, %d\n.L%s_user_sp:\n\tsw\tt0, %d(sp)\n" total name (off "x2");
   List.iter (fun csr -> a "\tcsrr\tt0, %s\n\tsw\tt0, %d(sp)\n" csr (off csr))
     riscv32_frame_csrs;
   (* Dispatch is a new call-chain root: clear the frame pointer (s0) as
      the AArch64 entry clears x29. *)
   a "\tmv\ts0, zero\n\tmv\ta0, sp\n\tcall\t%s\n\tmv\tsp, a0\n" dispatch;
-  emit_riscv32_exception_restore off
+  emit_riscv32_exception_restore name off total
 
 (* Reached by an ordinary call with the frame address in a0. SIE is masked
    before sp moves to the frame, for the same reason the AArch64 restore
-   masks DAIF.I before `mov sp, x0`. *)
+   masks DAIF.I before `mov sp, x0`. A frame resumed into U must sit at the
+   top of its kernel stack: sscratch gets the address just above it. *)
 let gen_riscv32_exception_restore name frame =
-  let (off, _) = exception_frame_offsets ~word:4 "exception_restore" name frame in
+  let (off, total) = exception_frame_offsets ~word:4 "exception_restore" name frame in
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   a "\t.section .text, \"ax\"\n\t.balign 4\n\t.global %s\n%s:\n" name name;
   a "\tcsrci\tsstatus, 2\n\tmv\tsp, a0\n";
-  emit_riscv32_exception_restore off
+  emit_riscv32_exception_restore name off total
 
 let exception_frame_kind what =
   match Target_info.exception_frame_kind ~what (target_triple !the_module) with

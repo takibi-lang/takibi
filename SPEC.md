@@ -5829,7 +5829,15 @@ moved across functions.
   `sret`. The trap already cleared `sstatus.SIE`, and the saved `sstatus`
   carries SIE = 0, so the sequence runs masked. `exception_restore` takes
   the frame address in `a0`, clears `sstatus.SIE` before moving `sp`, and
-  runs the same restore.
+  runs the same restore. Both follow the RISC-V `sscratch` convention: it
+  holds the kernel stack top while the hart runs in U and 0 while it runs
+  in S. The entry swaps `sp` with `sscratch` and swaps back if the result
+  is 0 (a trap from S); after the save it reads and zeroes `sscratch`, so
+  the `x2` field is the interrupted user `sp` (from U) or the kernel `sp`
+  above the frame (from S). A restore whose saved `sstatus.SPP` is 0 (a
+  return to U) first writes the address just above the frame into
+  `sscratch`, so a frame resumed into U must sit at the top of its kernel
+  stack. Boot code sets `sscratch` to 0 before the first trap.
 - `inline fn name(params) -> ret { ... }` marks a Takibi-defined function
   as an explicit inlining request. In normal optimized builds the backend
   emits LLVM's `alwaysinline` function attribute and runs the corresponding

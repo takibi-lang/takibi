@@ -29401,7 +29401,12 @@ fn check() {
          "addi\tsp, sp, -0x90"; "sw\tra, 0x0(sp)"; "addi\tt0, sp, 0x90";
          "sw\tt0, 0x4(sp)"; "csrr\tt0, sepc"; "sw\tt0, 0x7c(sp)";
          "csrr\tt0, stval"; "sw\tt0, 0x88(sp)"; "csrw\tsepc, t0";
-         "csrw\tsstatus, t0"; "csrci\tsstatus, 0x2"; "sret" ];
+         "csrw\tsstatus, t0"; "csrci\tsstatus, 0x2"; "sret";
+         (* The U-mode stack convention: swap in, read-and-zero after the
+            save, and the kernel stack top back in sscratch on a return
+            to U (SPP clear). *)
+         "csrrw\tsp, sscratch, sp"; "csrrw\tt0, sscratch, zero";
+         "andi\tt1, t0, 0x100"; "addi\tt1, sp, 0x90"; "csrw\tsscratch, t1" ];
        (* sp is reloaded immediately before every sret, and nothing
           writes a CSR after the sstatus write but loads. *)
        let rec scan = function
