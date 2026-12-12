@@ -225,7 +225,7 @@ def hardware_checkout():
                           text=True).stdout.strip()
 
 
-def boot_soc(image, expected, timeout, fb=False):
+def boot_soc(image, expected, timeout, fb=False, max_cycles=None):
     """Return (refusal or None, transcript, seconds)."""
     hw = hardware_checkout()
     sim = os.path.join(hw, "_build/default/designs/soc_i9/sim/main.exe")
@@ -248,7 +248,7 @@ def boot_soc(image, expected, timeout, fb=False):
         proc = subprocess.run(
             ["bash", "-c", script, "soc", hw, os.path.dirname(image), sim,
              rom, dtb, image, until,
-             str(FB_MAX_CYCLES if fb else SOC_MAX_CYCLES)]
+             str(max_cycles or (FB_MAX_CYCLES if fb else SOC_MAX_CYCLES))]
             + (["--fb"] if fb else []),
             stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:

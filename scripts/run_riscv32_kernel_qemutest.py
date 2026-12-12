@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The riscv32 kernel-shaped harness on QEMU virt (GitHub issue #1671, #50).
 
-run_riscv32_kernel_qemutest.py [--controls] <takibi> <build-dir>
+run_riscv32_kernel_qemutest.py [--controls] [--platform soc|soc-fb] <takibi> <build-dir>
+    With --platform (GitHub issue #1628), the same harness on the
+    takibi-hardware SoC's simulation instead: see SOC_PLATFORMS below.
     Assemble the boot ROM (for now the TEMPORARY stand-in
     kernel/tests/riscv32_kernel/rom/, until takibi-hardware#37's ROM is
     pinned), compile kernel/tests/riscv32_kernel/boot.tkb for riscv32 with
@@ -90,6 +92,29 @@ RING_DROP = "    // riscv_ipi_send(next);\n"
 # boot.tkb plant (#1675): released harts never arm their own timer.
 OWN_TICKS = "    own_ticks(hartid);\n"
 NO_OWN_TICKS = "    // own_ticks(hartid);\n"
+# GitHub issue #1628 (W1, W2): the same harness on the takibi-hardware SoC
+# (soc_i9) in its Verilator simulation, one hart, through the SoC's Linux
+# boot ROM: an Image header in front of entry.S, no finisher and no SSWI
+# (kernel/tests/riscv32_kernel_soc/harness.tkb). Per platform: the root,
+# whether the SoC is built with the framebuffer, the expected lines and
+# the cycle bound. The simulation runs through run_riscv32_bare_qemutest's
+# boot_soc (the hardware.lock checkout, lockstep on), whose log keeps the
+# simulator's lockstep and OK lines.
+SOC_DIR = os.path.join(ROOT, "kernel", "tests", "riscv32_kernel_soc")
+SOC_HEADER = os.path.join(SOC_DIR, "header.S")
+SOC_LINK = os.path.join(SOC_DIR, "link_soc_i9.ld")
+SOC_USER = b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n"
+SOC_FB_LINE = b"fb 640x480 sum 126ca648 frames ok\n"
+SOC_PLATFORMS = {
+    "soc": {"main": os.path.join(SOC_DIR, "soc_i9.tkb"), "fb": False,
+            "expected": TRAPS_PASS + SOC_USER, "cycles": 4000000},
+    "soc-fb": {"main": os.path.join(SOC_DIR, "soc_i9_fb.tkb"), "fb": True,
+               "expected": TRAPS_PASS + SOC_FB_LINE + SOC_USER,
+               "cycles": 30000000},
+}
+SOC_TIMEOUT = 900.0
+# A hung start's bound: past the passing run's traps line (~1M cycles).
+SOC_HANG_CYCLES = 2000000
 SMP = 4
 MACHINE = "virt,aclint=on"
 # boot.tkb plants: the write ecall becomes lw t0, 0(zero); the user code
@@ -158,10 +183,13 @@ def build_rom(out, rom_text=None):
 
 
 def build_kernel(takibi, out, start_text=None, probes_text=None,
-                 main_text=None):
+                 main_text=None, platform=None):
+    """Link the kernel; platform is a SOC_PLATFORMS entry (#1628), or None
+    for QEMU virt. A SoC kernel is returned as the flat image its boot ROM
+    copies."""
     os.makedirs(out, exist_ok=True)
     obj = os.path.join(out, "boot.o")
-    main = MAIN
+    main = platform["main"] if platform else MAIN
     if main_text is not None:
         # Inside the checkout: use paths are checkout-relative.
         if os.path.relpath(out, ROOT).startswith(".."):
@@ -188,9 +216,13 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
             f.write(probes_text)
     probes_o = os.path.join(out, "probes.o")
     assemble(probes, probes_o)
+    head_o = []
+    if platform:
+        head_o = [os.path.join(out, "header.o")]
+        assemble(SOC_HEADER, head_o[0])
+    link = SOC_LINK if platform else os.path.join(ARCH_BOOT, "link_qemu.ld")
     elf = os.path.join(out, "kernel.elf")
-    run(["ld.lld-20", "-T", os.path.join(ARCH_BOOT, "link_qemu.ld"),
-         start_o, probes_o, obj, "-o", elf])
+    run(["ld.lld-20", "-T", link] + head_o + [start_o, probes_o, obj, "-o", elf])
     # GitHub issue #1676: the sret path and assembly entries, on the image.
     # A planted entry.S (hung start, S-mode ecall) is meant not to enter
     # Takibi, so only the real entry.S is held to the declared entries.
@@ -198,7 +230,11 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
         run([sys.executable, os.path.join(ROOT, "scripts",
                                           "buildcheck_riscv32_asm_invariants.py"),
              elf, "--takibi-object", obj, "--asm-entries", ASM_ENTRIES,
-             "--trap-entry", TRAP_ENTRY, start_o, probes_o])
+             "--trap-entry", TRAP_ENTRY, start_o, probes_o] + head_o)
+    if platform:
+        image = os.path.join(out, "kernel.bin")
+        run(["llvm-objcopy-20", "-O", "binary", elf, image])
+        return image
     return elf
 
 
@@ -241,10 +277,16 @@ def main(argv):
     controls = bool(args) and args[0] == "--controls"
     if controls:
         args.pop(0)
+    platform = None
+    if len(args) == 4 and args[0] == "--platform" and args[1] in SOC_PLATFORMS:
+        platform = args[1]
+        args = args[2:]
     if len(args) != 2:
         print(__doc__, file=sys.stderr)
         return 2
     takibi, out = os.path.abspath(args[0]), os.path.abspath(args[1])
+    if platform:
+        return main_soc(takibi, out, platform, controls)
     lane = "riscv32-kernel-qemu"
     lease(SMP)
     rom = build_rom(os.path.join(out, "rom"))
@@ -357,6 +399,79 @@ def main(argv):
                 "start and the double breakpoint "
                 "are refused within their bounds",
                 cases=len(cases) + 10)
+    return 0
+
+
+def main_soc(takibi, out, name, controls):
+    from run_riscv32_bare_qemutest import boot_soc, plant_fb_mutant
+    lane = "riscv32-kernel-" + name
+    platform = SOC_PLATFORMS[name]
+    expected = platform["expected"]
+
+    def sim(image, want, cycles=platform["cycles"]):
+        return boot_soc(image, want, SOC_TIMEOUT, fb=platform["fb"],
+                        max_cycles=cycles)
+
+    kernel = build_kernel(takibi, os.path.join(out, "kernel"),
+                          platform=platform)
+    bad, text, secs = sim(kernel, expected)
+    sys.stdout.write(text.decode(errors="replace"))
+    if bad:
+        print("FAIL %s: %s" % (lane, bad), file=sys.stderr)
+        return 1
+    print("passed in %.2fs (simulator log %s.sim.log)" % (secs, kernel))
+    if not controls:
+        report_pass(lane, "the SoC's boot ROM entered the kernel in S-mode; "
+                    "a breakpoint, an illegal instruction and a timer "
+                    "interrupt went through the generated sret path; "
+                    + ("the framebuffer driver drew and read back its "
+                       "picture and saw two frames; " if platform["fb"] else "")
+                    + "a user program ran under Sv32 and exited, in "
+                    "lockstep, in %.2fs" % secs, boots=1)
+        return 0
+    hang = build_kernel(takibi, os.path.join(out, "hang"), HANG_START,
+                        platform=platform)
+    cases = [("wrong expected line", kernel,
+              expected.replace(b"entry", b"entrY"), platform["cycles"]),
+             ("hung kernel start", hang, expected, SOC_HANG_CYCLES)]
+    for what, image, want, cycles in cases:
+        bad, _, secs = sim(image, want, cycles)
+        if bad is None:
+            print("FAIL %s-controls: %s was accepted" % (lane, what),
+                  file=sys.stderr)
+            return 1
+        print("refused %s in %.2fs: %s" % (what, secs, bad))
+    shown = 0
+    if platform["fb"]:
+        # The driver built for the next contract version: the kernel must
+        # print the attach failure and stop before the user program.
+        with open(platform["main"]) as f:
+            main_text = f.read()
+        driver_use = 'use "kernel/drivers/video/fb.tkb";'
+        if main_text.count(driver_use) != 1:
+            raise SystemExit("FAIL %s-controls: %r not once in %s"
+                             % (lane, driver_use, platform["main"]))
+        mutant_dir = os.path.join(out, "id-mutant")
+        plant_fb_mutant(mutant_dir)
+        mutant_use = 'use "%s";' % os.path.relpath(
+            os.path.join(mutant_dir, "fb.tkb"), ROOT).replace(os.sep, "/")
+        mutant = build_kernel(takibi, mutant_dir,
+                              main_text=main_text.replace(driver_use, mutant_use),
+                              platform=platform)
+        bad, _, secs = sim(mutant, TRAPS_PASS + b"fb: wrong id 54464201\n",
+                           SOC_HANG_CYCLES * 4)
+        if bad:
+            print("FAIL %s-controls: a driver for the next contract version: %s"
+                  % (lane, bad), file=sys.stderr)
+            return 1
+        print("a driver for the next contract version stops at attach in %.2fs"
+              % secs)
+        shown = 1
+    report_pass(lane + "-controls", "the passing run is accepted; a wrong "
+                "expected line and a hung kernel start are refused"
+                + ("; a driver for the next contract version prints its "
+                   "attach failure" if platform["fb"] else ""),
+                cases=len(cases) + shown)
     return 0
 
 

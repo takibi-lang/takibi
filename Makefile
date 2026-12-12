@@ -3844,3 +3844,16 @@ riscv32-kernel-qemu: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/qemu
 riscv32-kernel-qemu-controls: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --controls $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/qemu-controls
+
+## The same harness on the takibi-hardware SoC's Verilator simulation, one
+## hart (#1628 W1), and with the framebuffer driver attached in the kernel
+## (W2). Minutes each; in no aggregate.
+.PHONY: riscv32-kernel-soc riscv32-kernel-soc-controls riscv32-kernel-soc-fb riscv32-kernel-soc-fb-controls
+riscv32-kernel-soc: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --platform soc $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc
+riscv32-kernel-soc-controls: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --controls --platform soc $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-controls
+riscv32-kernel-soc-fb: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --platform soc-fb $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-fb
+riscv32-kernel-soc-fb-controls: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --controls --platform soc-fb $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-fb-controls

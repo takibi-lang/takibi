@@ -43,6 +43,8 @@ const SYS_EXIT: usize = 93;
 const ENOSYS_RESULT: usize = 0xFFFFFFDA;
 const EFAULT_RESULT: usize = 0xFFFFFFF2;
 const USER_WRITE_MAX: usize = 64;
+// The user's tp: anything but hart 0's id, so a missing reload shows.
+const USER_TP: usize = 0x7E57;
 
 let mut sv32_root: [usize; 1024] align(4096);
 let mut sv32_user_leaf: [usize; 1024] align(4096);
@@ -106,6 +108,10 @@ fn sv32_fail_line() -> []const u8 {
 
 fn user_pass_line() -> []const u8 {
     return bs"PASS riscv32 user: write exit\n";
+}
+
+fn user_tp_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 user: the kernel tp was not restored after a trap from U\n";
 }
 
 fn user_exit_fail_line() -> []const u8 {
@@ -183,7 +189,10 @@ fn riscv_user_syscall(number: usize, a0: usize, a1: usize, a2: usize) -> usize {
         return user_write(a0, a1, a2);
     }
     if (number == SYS_EXIT) {
-        if (a0 == 0) {
+        // #1675: the trap from U must have given hart 0 its own tp back.
+        if (read_tp() != 0) {
+            uart_puts(user_tp_fail_line());
+        } else if (a0 == 0) {
             uart_puts(user_pass_line());
         } else {
             uart_puts(user_exit_fail_line());
@@ -209,12 +218,12 @@ fn traps_check(dtb: usize) {
     riscv_timer_interrupt_enable();
     riscv_timer_arm(ticks);
     riscv_interrupts_on();
-    while (riscv_trap_timer_interrupts == 0) {
+    while (riscv_trap_timer_count(0) == 0) {
         riscv_wait_for_interrupt();
     }
     riscv_interrupts_off();
     if (riscv_trap_breakpoints == 1 && riscv_trap_illegal_instructions == 1
-            && riscv_trap_timer_interrupts == 1) {
+            && riscv_trap_timer_count(0) == 1) {
         uart_puts(traps_pass_line());
     } else {
         uart_puts(traps_fail_line());
@@ -288,5 +297,6 @@ fn harness_user() !{unsafe} {
     }
     let kernel_top: usize = (user_trap_stack as *u8) as usize + 8192;
     riscv_trap_resume(riscv_trap_frame_user(kernel_top, USER_BASE,
-                                            USER_STACK_VA + USER_PAGE_BYTES));
+                                            USER_STACK_VA + USER_PAGE_BYTES,
+                                            USER_TP));
 }
