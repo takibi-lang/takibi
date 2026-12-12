@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 from pass_line import report_pass
-from source_scan import code_only
+from source_scan import code_only, kernel_tree
 
 ROOT = Path(__file__).resolve().parent.parent
 OWNER = ROOT / "kernel" / "kernel" / "wait_status.tkb"
@@ -42,7 +42,7 @@ SIGNAL_WORD = re.compile(r"sig|status", re.I)
 def main():
     failures = []
     calls = 0
-    for path in sorted((ROOT / "kernel").rglob("*.tkb")):
+    for path in kernel_tree(ROOT, "*.tkb"):
         if path == OWNER:
             continue
         text = code_only(path.read_text())
@@ -60,7 +60,7 @@ def main():
         failures.append(f"only {calls} process_end_exited call(s) found; the "
                         "pattern no longer matches")
     scanned = 0
-    for path in sorted((ROOT / "kernel").rglob("*.tkb")):
+    for path in kernel_tree(ROOT, "*.tkb"):
         if path == OWNER:
             continue
         scanned += 1

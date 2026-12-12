@@ -24,6 +24,7 @@ import sys
 from pathlib import Path
 
 import measure_trusted_base as inventory
+from source_scan import kernel_tree
 
 REPO_ROOT = inventory.REPO_ROOT
 TABLE = Path(__file__).resolve().parent / "trusted_modules.tsv"
@@ -33,11 +34,8 @@ CAST_RE = re.compile(r"\bas\s+\*")
 
 
 def kernel_sources(root: Path = REPO_ROOT) -> list[str]:
-    kernel = root / "kernel"
-    build = kernel / "build"
     return sorted(path.relative_to(root).as_posix()
-                  for path in kernel.rglob("*.tkb")
-                  if build not in path.parents)
+                  for path in kernel_tree(root, "*.tkb"))
 
 
 def counts(path: Path) -> tuple[int, int, int]:

@@ -5,11 +5,11 @@ from pathlib import Path
 from check_root_held_entries import CANONICAL, IMAGE, PROCESS, problems
 from control_patch import replace_once, replace_in_function
 from pass_line import report_pass
+from source_scan import kernel_tree
 
 
 def main():
-    sources = {str(path): path.read_text() for path in Path('kernel').rglob('*.tkb')
-               if 'build' not in path.parts}
+    sources = {str(path): path.read_text() for path in kernel_tree(".", '*.tkb')}
     assert not problems(sources)
     assert problems({**sources, PROCESS: replace_once(
         sources[PROCESS], 'private fn scheduled_process_running_state(',

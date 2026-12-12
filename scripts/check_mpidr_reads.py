@@ -20,7 +20,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_only
+from source_scan import code_only, kernel_tree
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "kernel"
@@ -56,7 +56,7 @@ def violations(files: dict[str, str]) -> list[str]:
 def main() -> int:
     files = {}
     for suffix in ("*.tkb", "*.S"):
-        for path in KERNEL.rglob(suffix):
+        for path in kernel_tree(KERNEL.parent, suffix):
             files[path.relative_to(KERNEL).as_posix()] = path.read_text()
     for path in ALLOWED:
         if path not in files:

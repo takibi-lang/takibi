@@ -37,7 +37,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_only
+from source_scan import code_only, kernel_tree
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 KERNEL = REPO / "kernel"
@@ -110,7 +110,7 @@ def main() -> int:
     guarded = 0
     used = set()
     declared_sites = 0
-    for path in sorted(KERNEL.rglob("*.tkb")):
+    for path in kernel_tree(KERNEL.parent, "*.tkb"):
         relative = path.relative_to(REPO).as_posix()
         for number, raw, code in significant_lines(path):
             if not CALL.search(code) or DEFINITION.search(code):

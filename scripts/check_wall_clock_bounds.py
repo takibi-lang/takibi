@@ -21,7 +21,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_only, function_header
+from source_scan import code_only, function_header, kernel_tree
 
 KERNEL = pathlib.Path("kernel")
 TABLE = pathlib.Path("scripts/wall_clock_bounds.tsv")
@@ -37,9 +37,7 @@ SITE_RE = re.compile(FREQUENCY + r"(?:\s+as\s+\w+\s*\))?\s*\*"
 
 def main(kernel: pathlib.Path = KERNEL, table: pathlib.Path = TABLE) -> int:
     found = collections.Counter()
-    for path in sorted(kernel.rglob("*.tkb")):
-        if "build" in path.parts:
-            continue
+    for path in kernel_tree(kernel.parent, "*.tkb"):
         enclosing = None
         for line in code_only(path.read_text()).splitlines():  # #818
             match = FN_RE.match(line)

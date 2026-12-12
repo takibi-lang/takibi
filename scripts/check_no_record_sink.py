@@ -26,7 +26,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_only
+from source_scan import code_only, kernel_tree
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 KERNEL = REPO / "kernel"
@@ -78,7 +78,7 @@ def violations(sources: dict[str, str], allowed=frozenset(ALLOWED)) -> list[str]
 
 def load() -> dict[str, str]:
     sources = {}
-    for path in sorted(KERNEL.rglob("*.tkb")):
+    for path in kernel_tree(KERNEL.parent, "*.tkb"):
         relative = path.relative_to(REPO).as_posix()
         if relative.startswith("kernel/tests/"):
             continue

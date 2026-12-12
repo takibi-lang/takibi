@@ -32,6 +32,7 @@ import re
 import sys
 
 from pass_line import report_pass
+from source_scan import kernel_tree
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
@@ -52,7 +53,7 @@ def kernel_strings():
     and the ext2 fixture scripts are what the shell it boots echoes.
     """
     out = []
-    for path in (REPO / "kernel").rglob("*.tkb"):
+    for path in kernel_tree(REPO, "*.tkb"):
         out.extend(re.findall(r'"((?:[^"\\]|\\.)*)"', path.read_text()))
     for path in (REPO / "kernel" / "tests" / "ext2").iterdir():
         if path.is_file():

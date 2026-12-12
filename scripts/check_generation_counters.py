@@ -15,7 +15,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_only
+from source_scan import code_only, kernel_tree
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PATTERN = re.compile(r"(?<![!=<>])=\s*[\w.()*>-]*generation\w*\s*\+\s*1\b")
@@ -38,7 +38,7 @@ def main():
         print("FAIL generation-counters: a planted increment was not refused")
         return 1
     found = []
-    files = sorted((ROOT / "kernel").rglob("*.tkb"))
+    files = kernel_tree(ROOT, "*.tkb")
     for path in files:
         found += violations(path.relative_to(ROOT).as_posix(), path.read_text())
     for item in found:

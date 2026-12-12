@@ -38,6 +38,7 @@ crash reporter).
 import re
 import sys
 from pathlib import Path
+from source_scan import kernel_tree
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TABLE = Path(__file__).resolve().parent / "trust_class.tsv"
@@ -85,10 +86,8 @@ def read_table(path: Path = TABLE) -> tuple[Table, list[str]]:
 def use_edges(root: Path = REPO_ROOT) -> set[tuple[str, str]]:
     """(importer, imported) for every `use` in kernel .tkb, `@` expanded."""
     edges = set()
-    for path in sorted((root / "kernel").rglob("*.tkb")):
+    for path in kernel_tree(root, "*.tkb"):
         importer = path.relative_to(root).as_posix()
-        if importer.startswith("kernel/build/"):
-            continue
         for target in USE_RE.findall(path.read_text(encoding="utf-8")):
             for arch in ARCHES if "/@/" in target else ("",):
                 edges.add((importer, target.replace("/@/", f"/{arch}/")))

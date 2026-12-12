@@ -36,7 +36,7 @@ from bisect import bisect_right
 from pathlib import Path
 
 from pass_line import report_pass
-from source_scan import code_only, function_header, per_file, FrozenMap
+from source_scan import FrozenMap, code_only, function_header, kernel_tree, per_file
 
 ROOT = Path(__file__).resolve().parent.parent
 TABLE = ROOT / "scripts" / "per_cpu_carried_fields.tsv"
@@ -313,9 +313,8 @@ def snapshot_controls(texts):
 def main():
     count = controls()
     texts = {}
-    for path in sorted((ROOT / "kernel").rglob("*.tkb")):
-        if "build" not in path.parts:
-            texts[str(path.relative_to(ROOT))] = path.read_text()
+    for path in kernel_tree(ROOT, "*.tkb"):
+        texts[str(path.relative_to(ROOT))] = path.read_text()
     count += snapshot_controls(texts)
     rows = read_table(TABLE)
     problems = problems_of(texts, rows)

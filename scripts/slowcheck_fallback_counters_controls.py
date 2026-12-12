@@ -19,6 +19,7 @@ import sys
 import tempfile
 
 from pass_line import CaseCount, report_pass
+from source_scan import kernel_tree
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 CHECK = "scripts/check_fallback_counters.py"
@@ -46,7 +47,7 @@ def planted(root: pathlib.Path, path: str, old: str, new: str) -> None:
 
 def rename_all(root: pathlib.Path) -> None:
     """Rename every accessor, which is how a check quietly stops looking."""
-    for path in sorted((root / "kernel").rglob("*.tkb")):
+    for path in kernel_tree(root, "*.tkb"):
         text = path.read_text(encoding="ascii")
         renamed = (text.replace("_missing_uses(", "_missing_total(")
                        .replace("_fallback_uses(", "_fallback_total("))

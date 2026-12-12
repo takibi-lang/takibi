@@ -10,7 +10,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_only, function_header, per_file
+from source_scan import code_only, function_header, kernel_tree, per_file
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MINTS = {
@@ -68,7 +68,7 @@ def file_scan(relative, source):
 
 def problems(root):
     failures, found, references = [], set(), 0
-    for path in sorted((root / 'kernel').rglob('*.tkb')):
+    for path in kernel_tree(root, '*.tkb'):
         relative = str(path.relative_to(root))
         file_references, minted = file_scan(relative, path.read_text(encoding='ascii'))
         references += file_references
@@ -99,7 +99,7 @@ def main():
     report_pass('stopped-pool-inspection',
                 'five private mints borrow full machine authority; resume and participant changes invalidate every production inspection type',
                 references=sum(len(MINT.findall(code_only(path.read_text(encoding='ascii'))))
-                               for path in (ROOT / 'kernel').rglob('*.tkb')))
+                               for path in kernel_tree(ROOT, '*.tkb')))
     return 0
 
 

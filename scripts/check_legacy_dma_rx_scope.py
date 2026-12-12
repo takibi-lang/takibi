@@ -13,7 +13,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_skeleton
+from source_scan import code_skeleton, kernel_tree
 
 CALL = re.compile(r"\bdma_(?:prepare_rx|finish_rx)\s*\(")
 GEM = Path("kernel/drivers/net/rp1_gem.tkb")
@@ -56,7 +56,7 @@ def audit(sources: dict[Path, str]) -> tuple[list[str], int]:
 
 
 def main() -> int:
-    paths = sorted(Path("kernel").rglob("*.tkb"))
+    paths = kernel_tree(".", "*.tkb")
     if not paths:
         print("FAIL legacy-dma-rx: no maintained kernel sources found", file=sys.stderr)
         return 1

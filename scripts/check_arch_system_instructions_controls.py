@@ -52,7 +52,8 @@ ACCEPTED = [
     ("kernel/arch/arm64/kernel/planted.tkb", "fn f() -> usize { isb(); return frame_elr_el1(0); }\n"),
     ("kernel/platform/qemu/planted.tkb", "fn f() { wfi(); }\n"),
     ("kernel/tests/riscv32_bare/planted.tkb", "fn f() { wfi(); }\n"),
-    # Build output, where the bare runners plant mutant copies (#1628).
+    # Build output, where the bare runners plant mutant copies (#1628);
+    # source_scan.kernel_tree leaves it out (#1686).
     ("kernel/build/riscv32_bare/soc-fb-controls/id-mutant/planted.tkb", "fn f() { wfi(); }\n"),
     ("kernel/net/planted.tkb", "// isb(); frame_elr_el1\nfn f() { log(\"spsr_el1 isb\"); }\n"),
     ("kernel/kernel/planted.tkb", "fn frame_ref_from_el0_entry() {}\nfn kernel_process_el1_probe() {}\n"),

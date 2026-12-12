@@ -38,7 +38,7 @@ import sys
 from pathlib import Path
 
 from pass_line import report_pass
-from source_scan import code_only, per_file
+from source_scan import code_only, kernel_tree, per_file
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -271,7 +271,7 @@ def problems(sources: dict[str, str], tables: dict = TABLES) -> tuple[list[str],
 
 def kernel_sources() -> dict[str, str]:
     return {str(path.relative_to(ROOT)): path.read_text()
-            for path in sorted(KERNEL.rglob("*.tkb"))}
+            for path in kernel_tree(KERNEL.parent, "*.tkb")}
 
 
 def main() -> int:

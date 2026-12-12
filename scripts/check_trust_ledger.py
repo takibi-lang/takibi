@@ -74,7 +74,7 @@ import sys
 from pathlib import Path
 
 from pass_line import report_pass
-from source_scan import code_only
+from source_scan import code_only, kernel_tree
 
 ROOT = Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "kernel"
@@ -202,8 +202,7 @@ def mint_list(path):
 
 
 def kernel_sources():
-    return [p for p in sorted(KERNEL.rglob("*.tkb"))
-            if "build" not in p.relative_to(KERNEL).parts]
+    return kernel_tree(KERNEL.parent, "*.tkb")
 
 
 def production(path):
@@ -274,7 +273,7 @@ def measure_tree():
                 if not code[max(0, m.start() - 10):m.start()].rstrip().endswith("fn"))
     counts["assembly_lines"] = handwritten_assembly_lines({
         str(p.relative_to(KERNEL)): p.read_text()
-        for p in sorted(list(KERNEL.rglob("*.S")) + list(KERNEL.rglob("*.inc")))})
+        for p in sorted(list(kernel_tree(KERNEL.parent, "*.S")) + list(kernel_tree(KERNEL.parent, "*.inc")))})
 
     sys.path.insert(0, str(ROOT / "scripts"))
     import check_per_cpu_arrays as per_cpu

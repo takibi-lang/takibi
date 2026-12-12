@@ -6,6 +6,7 @@ import sys
 
 from check_legacy_dma_rx_scope import GEM, audit
 from pass_line import CaseCount, report_pass
+from source_scan import kernel_tree
 
 CASES = CaseCount()
 
@@ -20,7 +21,7 @@ def check_case(name: str, sources: dict[Path, str], want: str) -> list[str]:
 
 def main() -> int:
     sources = {path: path.read_text(encoding="ascii")
-               for path in sorted(Path("kernel").rglob("*.tkb"))}
+               for path in kernel_tree(".", "*.tkb")}
     actual, calls = audit(sources)
     if actual or calls != 0:
         print(f"FAIL legacy-dma-rx controls: real tree: {actual!r}, calls={calls}",

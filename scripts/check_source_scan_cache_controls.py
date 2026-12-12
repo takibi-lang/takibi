@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Controls for check_source_scan_cache.py (#808), and for source_scan.per_file
-and source_scan.code_only (#815)."""
+"""Controls for check_source_scan_cache.py (#808), and for source_scan.per_file,
+source_scan.code_only (#815) and source_scan.kernel_tree (#1686)."""
 
-from check_source_scan_cache import REVIEWED, problems, tracked_modules
+import pathlib
+import tempfile
+
+from check_source_scan_cache import REVIEWED, WALKS_BUILD, problems, tracked_modules
 from pass_line import CaseCount, report_pass
 from source_scan import (FrozenMap, code_only, code_skeleton, compact,
-                         per_file, py_code_only, sh_code_only)
+                         kernel_tree, per_file, py_code_only, sh_code_only)
 
 
 def main() -> int:
@@ -13,8 +16,8 @@ def main() -> int:
     modules = tracked_modules()
     assert not problems(modules), problems(modules)
     target = "check_stopped_pool_inspection"
-    uncached = modules[target].replace("from source_scan import code_only, function_header, per_file\n",
-                                       "from source_scan import code_only, function_header\n") \
+    uncached = modules[target].replace("from source_scan import code_only, function_header, kernel_tree, per_file\n",
+                                       "from source_scan import code_only, function_header, kernel_tree\n") \
                               .replace("@per_file\n", "")
     assert uncached != modules[target]
     failing = {
@@ -41,6 +44,42 @@ def main() -> int:
     for name, change in failing.items():
         cases.note()
         assert problems({**modules, **change}), name
+    # GitHub issue #1686: a checker walking kernel/ itself, in any spelling,
+    # and a stale or misplaced WALKS_BUILD entry.
+    for name, change in {
+        "KERNEL.rglob": {"check_irq_eoi": modules["check_irq_eoi"]
+                         + "\nx = sorted(KERNEL.rglob('*.tkb'))\n"},
+        "Path('kernel').rglob": {"check_zz": "from pathlib import Path\n"
+                                 "x = Path('kernel').rglob('*.S')\n"},
+        "root / 'kernel' rglob": {"check_zz": "def f(root):\n"
+                                  "    return (root / 'kernel').rglob('*')\n"},
+    }.items():
+        cases.note()
+        assert problems({**modules, **change}), name
+    cases.note()
+    assert problems(modules, walks_build={**WALKS_BUILD, "check_irq_eoi": "x"}), \
+        "stale: no kernel rglob"
+    cases.note()
+    assert problems(modules, walks_build={**WALKS_BUILD, "check_nothing": "x"}), \
+        "stale: not a script"
+    cases.note()
+    assert not problems({**modules, "check_zz": "import pathlib\n"
+                         "x = pathlib.Path('linux_user').rglob('*.tkb')\n"}), "non-kernel rglob"
+    # kernel_tree itself: a file planted under kernel/build (the #1628
+    # mutant) is never yielded; sources beside it are, sorted.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        for relative in ("kernel/b.tkb", "kernel/a/c.tkb", "kernel/a/d.S",
+                         "kernel/build/riscv32_bare/mutant/planted.tkb",
+                         "kernel/build/qemu/main.o.facts/frame-offsets.inc"):
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_text("")
+        cases.note()
+        assert kernel_tree(root) == [root / "kernel/a/c.tkb", root / "kernel/b.tkb"]
+        cases.note()
+        assert kernel_tree(root, "*.inc") == []
+        cases.note()
+        assert all("build" not in p.parts for p in kernel_tree(root, "*"))
     cases.note()
     assert problems(modules, {**REVIEWED, "check_nothing": "x"}), "stale unimported"
     cases.note()
@@ -108,7 +147,7 @@ def main() -> int:
     cases.note()
     assert compact('a ( 1 ) ; // c\n s( " x  y " ) /* d */') == 'a(1);s(" x  y ")'
     report_pass("source-scan-cache controls",
-                f"production passes and {cases.ran} uncached, bounded, stale or "
+                f"production passes and {cases.ran} uncached, bounded, stale, kernel-walk or "
                 f"mutable shapes and comment blankings behave as specified", controls=cases.ran)
     return 0
 

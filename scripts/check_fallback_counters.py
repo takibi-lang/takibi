@@ -44,7 +44,7 @@ import sys
 
 from call_graph_table import TableError, callee_name, read
 from pass_line import report_pass
-from source_scan import code_only, function_header
+from source_scan import code_only, function_header, kernel_tree
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 KERNEL = REPO / "kernel"
@@ -57,7 +57,7 @@ ACCESSOR = function_header(r"[a-z0-9_]*(?:missing|fallback)_uses", r"\(", public
 
 
 def kernel_sources():
-    return sorted(KERNEL.rglob("*.tkb"))
+    return kernel_tree(KERNEL.parent, "*.tkb")
 
 
 def code(path: pathlib.Path) -> str:

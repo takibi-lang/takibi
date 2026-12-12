@@ -18,7 +18,7 @@ from pathlib import Path
 
 from buildcheck_frame_api import read_signatures
 from pass_line import report_pass
-from source_scan import function_header
+from source_scan import function_header, kernel_tree
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -37,10 +37,8 @@ STANDALONE = Path("kernel/tests/debug_return_abi")
 
 
 def sources(root: Path, suffix: str) -> list[Path]:
-    kernel = root / "kernel"
-    return sorted(path for path in kernel.rglob(f"*{suffix}")
-                  if kernel / "build" not in path.parents
-                  and root / STANDALONE not in path.parents)
+    return sorted(path for path in kernel_tree(root, f"*{suffix}")
+                  if root / STANDALONE not in path.parents)
 
 
 def takibi_functions(root: Path, signatures) -> set[str]:

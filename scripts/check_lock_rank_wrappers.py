@@ -49,7 +49,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_only, per_file
+from source_scan import code_only, kernel_tree, per_file
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "kernel"
@@ -202,7 +202,7 @@ def problems(sources: dict, exempt: dict = EXEMPT) -> list:
 
 def kernel_sources() -> dict:
     return {str(path.relative_to(ROOT)): path.read_text()
-            for path in sorted(KERNEL.rglob("*.tkb")) if "build" not in path.parts}
+            for path in kernel_tree(KERNEL.parent, "*.tkb")}
 
 
 def main() -> int:

@@ -25,7 +25,7 @@ def run(body, relative="kernel/kernel/probe.tkb"):
     with tempfile.TemporaryDirectory() as raw:
         root = pathlib.Path(raw)
         (root / "scripts").mkdir()
-        for name in (CHECK, "pass_line.py"):
+        for name in (CHECK, "pass_line.py", "source_scan.py"):
             shutil.copy(REPO / "scripts" / name, root / "scripts" / name)
         (root / "kernel" / "kernel").mkdir(parents=True)
         (root / "kernel" / "kernel" / "anchor.tkb").write_text(CLEAN)

@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 from pass_line import report_pass
-from source_scan import code_only
+from source_scan import code_only, kernel_tree
 
 ROOT = Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "kernel"
@@ -260,9 +260,7 @@ def controls():
 def main():
     count = controls()
     texts = {}
-    for path in sorted(KERNEL.rglob("*.tkb")):
-        if "build" in path.parts:
-            continue
+    for path in kernel_tree(KERNEL.parent, "*.tkb"):
         texts[str(path.relative_to(ROOT))] = path.read_text()
     problems = problems_of(texts, LISTED, REVIEWED_SITES)
     for relative, (n, kind, reason) in LISTED.items():

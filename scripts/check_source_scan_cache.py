@@ -18,6 +18,12 @@ Two rules, both errors:
    module it imports, or is listed in REVIEWED with why its controls do not
    re-scan the tree.
 
+3. GitHub issue #1686: no `.rglob(...)` on a kernel path in scripts/
+   outside scripts/source_scan.py, whose `kernel_tree` is the one walk of
+   the kernel tree and leaves out kernel/build (a checker once scanned a
+   mutant planted there, #1628). WALKS_BUILD lists the reviewed walks that
+   must see build outputs.
+
 Lexical (AST over scripts/*.py). It cannot tell whether a check that uses
 per_file routes its *expensive* scan through it; that stays review.
 
@@ -59,13 +65,25 @@ REVIEWED = {
 }
 
 
+# module -> why its kernel rglob must include kernel/build. Reviewed only.
+WALKS_BUILD = {
+    "overlay_jobs": "mirrors the whole kernel tree, generated files included, into an overlay",
+}
+
+
 def facts_of(tree: ast.Module) -> tuple:
-    """(functools cache lines, imported module names), in one walk of the
-    tree: the walk is this check's whole cost (#823 reopened)."""
+    """(functools cache lines, imported module names, kernel rglob lines),
+    in one walk of the tree: the walk is this check's whole cost (#823
+    reopened)."""
     names = set()
     lines = []
+    walks = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "rglob"
+                and "kernel" in ast.unparse(node.func.value).lower()):
+            walks.append(node.lineno)
+        elif isinstance(node, ast.Import):
             names.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             if node.module == "functools":
@@ -81,20 +99,30 @@ def facts_of(tree: ast.Module) -> tuple:
         elif (isinstance(node, ast.Attribute) and node.attr in ("lru_cache", "cache")
               and isinstance(node.value, ast.Name) and node.value.id == "functools"):
             lines.append(node.lineno)
-    return lines, names
+    return lines, names, walks
 
 
-def problems(modules: dict, reviewed: dict = REVIEWED) -> list:
+def problems(modules: dict, reviewed: dict = REVIEWED,
+             walks_build: dict = WALKS_BUILD) -> list:
     """`modules` maps a scripts/ module name to its source text."""
     facts = {name: module_facts(name, text) for name, text in modules.items()}
     found = []
-    for name, (lines, _) in sorted(facts.items()):
+    for name, (lines, _, walks) in sorted(facts.items()):
         if name == HELPER:
             continue
         for line in lines:
             found.append(f"scripts/{name}.py:{line}: functools cache; use "
                          f"source_scan.per_file (unbounded, refuses mutable results)")
-    imports = {name: names & facts.keys() for name, (_, names) in facts.items()}
+        if name in walks_build:
+            if not walks:
+                found.append(f"WALKS_BUILD lists {name}, which has no kernel rglob: stale")
+            continue
+        for line in walks:
+            found.append(f"scripts/{name}.py:{line}: kernel rglob; use "
+                         f"source_scan.kernel_tree, which leaves out kernel/build (#1686)")
+    for name in sorted(set(walks_build) - facts.keys()):
+        found.append(f"WALKS_BUILD lists {name}, which is not a script: stale")
+    imports = {name: names & facts.keys() for name, (_, names, _) in facts.items()}
 
     def uses_helper(name: str, seen: frozenset = frozenset()) -> bool:
         if name in seen:
@@ -126,11 +154,12 @@ def problems(modules: dict, reviewed: dict = REVIEWED) -> list:
 
 @per_file
 def module_facts(name: str, text: str):
-    """(functools cache lines, imported module names) of one script, cached
+    """(functools cache lines, imported module names, kernel rglob lines)
+    of one script, cached
     by content: the controls change one module per case."""
     tree = ast.parse(text, filename=f"scripts/{name}.py")
-    lines, names = facts_of(tree)
-    return tuple(lines), frozenset(names)
+    lines, names, walks = facts_of(tree)
+    return tuple(lines), frozenset(names), tuple(walks)
 
 
 def tracked_modules() -> dict:
@@ -147,7 +176,8 @@ def main() -> int:
         return 1
     report_pass("source-scan-cache",
                 f"no functools cache outside source_scan in {len(modules)} scripts; "
-                f"in-process checks cache per file or are reviewed ({len(REVIEWED)})",
+                f"in-process checks cache per file or are reviewed ({len(REVIEWED)}); "
+                f"kernel walks go through kernel_tree ({len(WALKS_BUILD)} reviewed)",
                 scripts=len(modules), reviewed=len(REVIEWED))
     return 0
 

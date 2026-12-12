@@ -13,7 +13,7 @@ from pathlib import Path
 
 from alloc_rollback_callers import EXPECTED_CALLERS, caller_mismatch
 from pass_line import report_pass
-from source_scan import code_only, function_header
+from source_scan import code_only, function_header, kernel_tree
 
 
 def function_bodies(sources):
@@ -48,8 +48,7 @@ def problems(bodies, gdb_text):
 
 
 def main():
-    sources = [p.read_text() for p in Path("kernel").rglob("*.tkb")
-               if "build" not in p.parts]
+    sources = [p.read_text() for p in kernel_tree(".", "*.tkb")]
     bodies = function_bodies(sources)
     gdb_text = Path("scripts/kernel_alloc_rollback.gdb").read_text()
     found = problems(bodies, gdb_text)

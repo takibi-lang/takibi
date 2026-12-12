@@ -35,7 +35,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_only, function_header
+from source_scan import code_only, function_header, kernel_tree
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 KERNEL = ROOT / "kernel"
@@ -126,7 +126,7 @@ def main() -> int:
     droppers = set()
     index_only = set()
     transfer_releases = set()
-    for path in sorted(KERNEL.rglob("*.tkb")):
+    for path in kernel_tree(KERNEL.parent, "*.tkb"):
         relative = str(path.relative_to(KERNEL))
         if relative == DEFINING:
             continue

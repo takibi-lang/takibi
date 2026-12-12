@@ -31,7 +31,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_only
+from source_scan import code_only, kernel_tree
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 ARM = re.compile(r"(?:WorldStopResult|MachineStopResult)::(Busy|Partial)\b[^=]*=>")
@@ -109,7 +109,7 @@ def main() -> int:
     total = 0
     files = 0
     problems = []
-    for path in sorted((REPO / "kernel").rglob("*.tkb")):
+    for path in kernel_tree(REPO, "*.tkb"):
         text = path.read_text()
         if not any(name + "::" in text for name in
                    ("WorldStopResult", "MachineStopResult")):

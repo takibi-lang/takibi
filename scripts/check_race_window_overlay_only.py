@@ -15,6 +15,7 @@ import pathlib
 import sys
 
 from pass_line import report_pass
+from source_scan import kernel_tree
 
 KERNEL = pathlib.Path("kernel")
 # The spin's own comment and its loop variable, as the builder writes them.
@@ -27,9 +28,7 @@ MARKERS = ("scripts/build_qemu_race_window.py)", "race_window_start", "delayed_p
 def main() -> int:
     scanned = 0
     failures = []
-    for path in sorted(KERNEL.rglob("*.tkb")):
-        if "build" in path.parts:
-            continue
+    for path in kernel_tree(KERNEL.parent, "*.tkb"):
         scanned += 1
         text = path.read_text(encoding="ascii", errors="replace")
         for number, line in enumerate(text.splitlines(), 1):

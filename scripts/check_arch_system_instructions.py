@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 from pass_line import report_pass
-from source_scan import code_skeleton, per_file
+from source_scan import code_skeleton, kernel_tree, per_file
 
 CHECKOUT = Path(__file__).resolve().parent.parent
 TABLE = Path("lib/instr_spec.ml")
@@ -43,10 +43,6 @@ ALLOWED_TREES = ("kernel/arch/", "kernel/platform/")
 # so their instructions are the point of the test. Only a directory named
 # <arch>_bare directly under kernel/tests is exempt.
 BARE_TEST_TREE = re.compile(r"^kernel/tests/[a-z0-9]+_bare/")
-# Build output: the bare runners plant mutant copies of those test programs
-# under kernel/build (#1628's soc-fb controls met this); it is generated and
-# untracked, never source.
-BUILD_TREE = "kernel/build/"
 
 # Rows built by read/write1/bare carry an Aarch64 lowering; rv_bare, csrr and
 # csrw build Riscv32-only rows and are not matched (the lookbehind and the
@@ -126,13 +122,12 @@ def check(root: Path) -> int:
     rows = frozenset(aarch64_rows(table_text))
     registers = register_pattern(
         register_stems(table_text, (root / FRAME).read_text(encoding="ascii")))
-    files = sorted((root / "kernel").rglob("*.tkb"))
+    files = kernel_tree(root, "*.tkb")
     checked = 0
     failures: list[str] = []
     for path in files:
         relative = path.relative_to(root).as_posix()
-        if (relative.startswith(ALLOWED_TREES) or relative.startswith(BUILD_TREE)
-                or BARE_TEST_TREE.match(relative)):
+        if (relative.startswith(ALLOWED_TREES) or BARE_TEST_TREE.match(relative)):
             continue
         checked += 1
         failures.extend(violations(relative, path.read_text(encoding="ascii"),

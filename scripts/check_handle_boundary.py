@@ -27,7 +27,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_only
+from source_scan import code_only, kernel_tree
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "kernel"
@@ -120,7 +120,7 @@ def violations(files: dict[str, str]) -> list[str]:
 
 def main() -> int:
     files = {p.relative_to(KERNEL).as_posix(): p.read_text()
-             for p in KERNEL.rglob("*.tkb")}
+             for p in kernel_tree(KERNEL.parent, "*.tkb")}
     for (path, _word) in ALLOWED:
         if path not in files:
             print(f"FAIL handle-boundary: allowed file kernel/{path} is gone",

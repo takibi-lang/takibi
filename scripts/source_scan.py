@@ -20,6 +20,7 @@ little to need it), and refuses a bounded lru_cache in scripts/.
 """
 
 import functools
+import pathlib
 import re
 
 
@@ -212,3 +213,16 @@ def compact(text: str) -> str:
         position = match.end()
     out.append(re.sub(r"\s+", "", text[position:]))
     return "".join(out)
+
+
+# GitHub issue #1686 (from #1628): every checker once walked kernel/ on its
+# own, and one scanned a mutant a control had planted under kernel/build. This
+# is the one recursive walk of the kernel tree, and it never yields build
+# outputs. scripts/check_source_scan_cache.py refuses a kernel rglob elsewhere.
+def kernel_tree(root=".", pattern="*.tkb") -> list:
+    """Sorted paths under `root`/kernel matching `pattern` (recursively, as
+    rglob), leaving out everything under `root`/kernel/build."""
+    kernel = pathlib.Path(root) / "kernel"
+    build = kernel / "build"
+    return sorted(path for path in kernel.rglob(pattern)
+                  if path != build and build not in path.parents)

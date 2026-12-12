@@ -13,7 +13,7 @@ import re
 
 from check_process_running_mints import functions
 from pass_line import report_pass
-from source_scan import code_skeleton, per_file
+from source_scan import code_skeleton, kernel_tree, per_file
 
 CANONICAL = 'kernel/mm/address_space.tkb'
 IMAGE = 'kernel/mm/process_image.tkb'
@@ -216,8 +216,7 @@ def problems(sources, caller_text=None):
 
 
 def main():
-    sources = {str(path): path.read_text() for path in Path('kernel').rglob('*.tkb')
-               if 'build' not in path.parts}
+    sources = {str(path): path.read_text() for path in kernel_tree(".", '*.tkb')}
     found = problems(sources)
     if found:
         for message in found:

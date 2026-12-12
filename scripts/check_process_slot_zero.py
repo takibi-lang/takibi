@@ -44,7 +44,7 @@ import re
 import sys
 
 from pass_line import report_pass
-from source_scan import code_only, function_header
+from source_scan import code_only, function_header, kernel_tree
 
 KERNEL = pathlib.Path("kernel")
 PROCESS = KERNEL / "kernel" / "process.tkb"
@@ -95,9 +95,7 @@ def problems(root: pathlib.Path):
     found = []
     files = 0
     placement_seen = set()
-    for path in sorted((root / KERNEL).rglob("*.tkb")):
-        if "build" in path.parts:
-            continue
+    for path in kernel_tree(root, "*.tkb"):
         files += 1
         relative = path.relative_to(root)
         code = code_only(path.read_text(encoding="ascii"))

@@ -45,7 +45,7 @@ import sys
 
 from pass_line import report_pass
 from function_source import masked_sources
-from source_scan import code_only, function_header
+from source_scan import code_only, function_header, kernel_tree
 
 SOURCE = Path("kernel/kernel/process.tkb")
 
@@ -224,7 +224,7 @@ def check_frames(files: dict[str, str]) -> tuple[list[str], int]:
 
 def kernel_sources() -> dict[str, str]:
     return {path.as_posix(): path.read_text(encoding="utf-8")
-            for path in sorted(Path("kernel").rglob("*.tkb"))}
+            for path in kernel_tree(".", "*.tkb")}
 
 
 def main() -> int:

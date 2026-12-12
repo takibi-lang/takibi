@@ -30,6 +30,7 @@ import re
 import sys
 
 from pass_line import report_pass
+from source_scan import kernel_tree
 
 KERNEL = pathlib.Path("kernel")
 PREFIX = "process invariant: "
@@ -40,7 +41,7 @@ def emitted_lines():
     """Return the emitted invariant lines and the files scanned for them."""
     lines = []
     scanned = 0
-    for path in sorted(KERNEL.rglob("*.tkb")):
+    for path in kernel_tree(KERNEL.parent, "*.tkb"):
         scanned += 1
         for number, line in enumerate(path.read_text().splitlines(), 1):
             for match in EMIT_RE.finditer(line):
@@ -60,7 +61,7 @@ def main():
                     files=scanned)
         return 0
 
-    filters = sorted(KERNEL.rglob("views/*.filter"))
+    filters = kernel_tree(KERNEL.parent, "views/*.filter")
     if not filters:
         print("FAIL invariant-lines-unviewed: no view filters found, which "
               "cannot be right", file=sys.stderr)

@@ -30,7 +30,7 @@ import sys
 
 from check_lock_rank_wrappers import functions
 from pass_line import report_pass
-from source_scan import code_only, function_header, per_file
+from source_scan import code_only, function_header, kernel_tree, per_file
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "kernel"
@@ -65,7 +65,7 @@ def strip_c_comments(text: str) -> str:
 
 def kernel_sources() -> dict:
     out = {}
-    for path in sorted(KERNEL.rglob("*")):
+    for path in kernel_tree(KERNEL.parent, "*"):
         if path.suffix in (".tkb", ".S", ".c") and path.is_file():
             out[str(path.relative_to(ROOT))] = path.read_text(encoding="utf-8")
     return out

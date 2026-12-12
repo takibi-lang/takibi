@@ -21,6 +21,7 @@ from pathlib import Path
 
 import trust_class
 from pass_line import report_pass
+from source_scan import kernel_tree
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 KERNEL_DIR = REPO_ROOT / "kernel"
@@ -287,7 +288,7 @@ def classify_raw_pointer_casts(paths: list[Path]) -> dict[str, int]:
 
 def classify_assembly() -> dict[str, list[Path]]:
     result = {"production handwritten": [], "generated": [], "fixture": []}
-    paths = sorted(list(KERNEL_DIR.rglob("*.S")) + list(KERNEL_DIR.rglob("*.inc")))
+    paths = sorted(list(kernel_tree(KERNEL_DIR.parent, "*.S")) + list(kernel_tree(KERNEL_DIR.parent, "*.inc")))
     for path in paths:
         relative = path.relative_to(KERNEL_DIR)
         if "test" in relative.parts or "tests" in relative.parts:
@@ -397,8 +398,7 @@ def main() -> None:
                  "the build's sources")
     paths = {c: [REPO_ROOT / n for n in by_class[c]] for c in CLASSES}
     all_paths = [p for c in CLASSES for p in paths[c]]
-    outside = sorted(set(KERNEL_DIR.rglob("*.tkb")) - set(all_paths)
-                     - set((KERNEL_DIR / "build").rglob("*.tkb")))
+    outside = sorted(set(kernel_tree(KERNEL_DIR.parent, "*.tkb")) - set(all_paths))
     stats = {c: measure(paths[c]) for c in CLASSES}
     stats["total"] = measure(all_paths)
     import trusted_modules  # it imports this module
