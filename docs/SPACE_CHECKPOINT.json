@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-11",
+  "date": "2026-12-12",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "47433c98c4d98bdfe3f7642e55938b732220eafa617ec74b2f61674cc36d26f0",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 0e3fbdc0: this branch's review, rebound to the merged sources (upstream's record was 2026-12-12 incremental/reuse). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto acace5ab: this branch's review, rebound to the merged sources (upstream's record was 2026-12-12 incremental/measured). Issue #1669 slices 3 and 4: the poll-bound and pool release-path rules become compiler lints; three kernel comment markers become #[expect] attributes and the driver checks unreleased_pool on every compilation. No code generation, layout or allocator change.",
+  "source_sha256": "8a0b9835504a2aee6c949a06c7faf3b77ca3bdb9e747ea1bf60af276f17cea61",
+  "workload": "Issue #1679: CI part lists in the Makefile (a racelong cicheck part), the workflow's apt retry and openocd install, and a host-side control; no kernel source, layout, allocator or code generation change.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No linked kernel byte or layout changes; the measurement recorded on main at the rebase base stands. docs/SPACE_REVIEW.md '#1669 poll and pool lints (reuse)' section.",
-  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
+  "assessment": "Reuse: only aggregate lane lists and CI setup changed, so the linked QEMU and RPi5 kernels are byte-for-byte the previous measurement's inputs. Accepted.",
+  "next_trigger": "The first riscv32 kernel feature with state (Sv32 page tables, user processes), or the next change to ARM kernel sources, layout, allocators or compiler code generation."
 }
