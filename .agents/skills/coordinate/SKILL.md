@@ -224,7 +224,8 @@ the note was too thin -- tell the maintainer.
   takibi-hardware's main after a clean `make ci` and commits the
   `hardware.lock` bump, which then lands like any branch. Never a bare
   `git push` to takibi-hardware; the permission settings allow only the
-  script.
+  script. The worker runs it itself; the maintainer authorized that
+  standing (2026-12-12), so do not ask per push.
 - Paraphrase an escalated audit item instead of quoting it, or hide a
   default you applied.
 - Touch `~/.takibi-sessions` beyond the audit and decisions directories,

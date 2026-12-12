@@ -71,6 +71,9 @@ anything: when you need them, stop and report (see "Report").
   clone without `hardware.lock`'s remote, a rev that does not fast-forward
   main and a red `make ci`, then pushes exactly the rev and commits the
   `hardware.lock` bump on your branch. Report the rev and the bump commit.
+  The maintainer authorized this standing (2026-12-12): the worker runs the
+  script itself whenever the coordinator asks; it is not a per-push
+  approval.
 - Do not delete files in bulk or rewrite history you did not create.
 
 ## Stop and report instead of guessing
