@@ -1,8 +1,8 @@
 {
   "date": "2026-12-12",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "bfde5cfd5827284d3d55d8605971b24ff67c12217a947f90274f4a85bc9b6523",
+  "decision": "measured",
+  "source_sha256": "e8d6db0614833aa88308097cf77a8e23c7a2a65ae7e88fac664c668b66fe7b34",
   "workload": "Issue #1671 slice b: riscv32 sscratch U-mode trap entry, Sv32 primitives and a U-mode user program in the riscv32 test harness, and an FDT timebase-frequency reader; neither production kernel calls the new code.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
