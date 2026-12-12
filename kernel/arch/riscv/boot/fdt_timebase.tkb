@@ -4,7 +4,7 @@
 // an unused reader.
 
 use "kernel/boot/fdt.tkb";
-use "kernel/arch/@/arch.tkb";
+use "kernel/arch/riscv/arch.tkb";
 module riscv_fdt;  // kernel/boot/fdt.tkb opens its blob readers to this module only
 
 // GitHub issue #1671: the timer's tick rate, /cpus/timebase-frequency (one
