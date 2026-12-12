@@ -53,6 +53,12 @@ case "$command" in
             printf 'fixture diagnostic: unattributed trust fall\n'
             exit 1
         fi
+        case "$*" in *scripts/riscv_tier.py\ --lanes\ full)
+            # GitHub issue #1687: the lock route's lanes, one FPGA lane among
+            # them that the route must drop.
+            printf 'riscv32-bare-qemu\nfpga-i9-kernel-smoke\n'
+            exit 0 ;;
+        esac
         case "$*" in scripts/lane_delta.py*)
             case "$TAKIBI_LAND_CONTROL_FAIL" in
                 lane-delta) printf 'FAIL lane-delta: fixture projection over the budget\n'; exit 1 ;;
@@ -131,7 +137,7 @@ def land_script_files(source):
     return sorted(names)
 
 
-def run_case(source, fail='', equal=False, real_model=False, diff='compiler/main.ml\n'):
+def run_case_outer(source, fail='', equal=False, real_model=False, diff='compiler/main.ml\n', route=None):
     with tempfile.TemporaryDirectory(prefix='takibi-land-precheck-') as tmp:
         root = Path(tmp)
         (root / 'scripts').mkdir()
@@ -139,6 +145,8 @@ def run_case(source, fail='', equal=False, real_model=False, diff='compiler/main
         repo = Path(__file__).resolve().parents[1]
         for name in land_script_files(source):
             (root / name).write_bytes((repo / name).read_bytes())
+        if route is not None:
+            (root / 'scripts/land_route.sh').write_text(route)
         bin_dir = root / 'bin'
         bin_dir.mkdir()
         for name in ('git', 'make', 'python3'):
@@ -178,7 +186,10 @@ def run_case(source, fail='', equal=False, real_model=False, diff='compiler/main
                 log.read_text() if log.exists() else '', kept)
 
 
-def verify(source):
+def verify(source, route=None):
+    def run_case(*args, **kwargs):
+        return run_case_outer(*args, route=route, **kwargs)
+
     lanes = ('langcheck', 'test', 'linuxcheck')
     cases = 0
     for position, lane in enumerate(lanes):
@@ -267,12 +278,34 @@ def verify(source):
         assert status == 0, (diff, output)
         assert [call[1] for call in trace if call[0] == 'make'] == [*lanes, 'clean', 'allcheck'], (diff, trace)
         cases += 1
+    # GitHub issue #1687: the lock route. hardware.lock with record paths runs
+    # langcheck and the lanes that read the lock, not the FPGA lane, and
+    # pushes; a failing lane stops it; a kernel file or script beside the
+    # lock, or a record path without it, takes the full route.
+    lock_lanes = ['langcheck', 'fb-contract-check', 'riscv32-bare-qemu']
+    status, output, trace, log, kept = run_case(source, diff='hardware.lock\ndocs/defects.tsv\ndocs/DEFECTS.md\n')
+    assert status == 0, output
+    assert [call[1] for call in trace if call[0] == 'make'] == lock_lanes, trace
+    assert log.startswith('land: route lock for ' + '1' * 40), log
+    assert ['git', 'push', 'origin', '1' * 40 + ':refs/heads/main'] in trace, trace
+    cases += 1
+    status, output, trace, log, kept = run_case(source, diff='hardware.lock\n', fail='riscv32-bare-qemu')
+    assert status == 1 and 'land: FAIL lock route riscv32-bare-qemu' in output, output
+    assert not any(call[:2] == ['git', 'push'] for call in trace), trace
+    cases += 1
+    for diff in ('hardware.lock\nkernel/new.tkb\n', 'hardware.lock\nscripts/new.sh\n', 'docs/defects.tsv\n'):
+        status, output, trace, log, kept = run_case(source, diff=diff)
+        assert status == 0, (diff, output)
+        assert [call[1] for call in trace if call[0] == 'make'] == [*lanes, 'clean', 'allcheck'], (diff, trace)
+        assert log.startswith('land: route full for '), log
+        cases += 1
     return cases
 
 
 def main():
     source = (Path(__file__).resolve().parents[1] / 'scripts/land.sh').read_text()
     cases = CaseCount()
+    route = (Path(__file__).resolve().parents[1] / 'scripts/land_route.sh').read_text()
     total = verify(source)
     # The checker must itself notice a reverted quick gate, a swallowed
     # failing make status, or a light-path match that accepts anything. Each
@@ -282,7 +315,6 @@ def main():
                # make line above it, since replace_once refuses a repeat.
                replace_once(source, 'make langcheck 2>&1 | tee -a "$log"\n    status=${PIPESTATUS[0]}',
                             'make langcheck 2>&1 | tee -a "$log"\n    status=0'),
-               replace_once(source, '[ "$path" = "$entry" ] && listed=1', 'listed=1'),
                # #875: a failed allcheck that forgets its captures.
                replace_once(source, '        keep_failed_captures\n', '\n'),
                # #1569: an estimate that stops the land, or that is dropped.
@@ -290,10 +322,14 @@ def main():
                             'is over the budget; the land continues" | tee -a "$log"\n        exit 1\n'),
                replace_once(source, 'python3 scripts/lane_delta.py --base origin/main --head "$tested"',
                             'true')]
-    for mutant in mutants:
+    # The path match moved to scripts/land_route.sh (#1687): a match that
+    # accepts anything, and a lock route that keeps no lane of the tier.
+    route_mutants = [replace_once(route, '*) [ "$path" = "$entry" ] && return 0 ;;', '*) return 0 ;;'),
+                     replace_once(route, "printf '%s\\n' \"$lanes\" | grep -v '^fpga-'", ':')]
+    for mutant, mutant_route in [(m, None) for m in mutants] + [(source, m) for m in route_mutants]:
         cases.note()
         try:
-            verify(mutant)
+            verify(mutant, mutant_route)
         except AssertionError:
             continue
         raise AssertionError('broken precheck control was accepted')
