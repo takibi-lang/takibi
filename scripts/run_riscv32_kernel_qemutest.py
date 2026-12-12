@@ -31,6 +31,12 @@ Two planted boot.tkb copies prove Sv32 enforcement: a user program whose
 write ecall is replaced by a load from address 0 (a kernel-only mapping)
 must print the load page fault line, and a user page mapped without U must
 print the instruction page fault line; both stop cleanly.
+
+Every kernel image this script links with the real entry.S (the passing
+one and the planted probes.S and boot.tkb copies) first passes
+scripts/buildcheck_riscv32_asm_invariants.py (#1676): the sret return
+interval and assembly's declared entries, checked on the disassembled
+image. --controls also runs that check's own planted shapes.
 """
 import os
 import subprocess
@@ -47,6 +53,10 @@ ROM_SRC = os.path.join(HARNESS, "rom", "qemu_virt_rom.S")
 ROM_LD = os.path.join(HARNESS, "rom", "rom.ld")
 MAIN = os.path.join(HARNESS, "boot.tkb")
 PROBES = os.path.join(HARNESS, "probes.S")
+# The Takibi symbols assembly may name (#1133, #1676): entry.S calls main
+# and points stvec at the generated trap entry.
+TRAP_ENTRY = "riscv_trap_entry"
+ASM_ENTRIES = "main " + TRAP_ENTRY
 TRIPLE = "riscv32-unknown-none-elf"
 BOOT = b"takibi riscv32 kernel: S-mode entry\n"
 EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
@@ -94,6 +104,10 @@ def run(cmd):
         sys.stderr.write(proc.stdout + proc.stderr)
         raise SystemExit("FAIL riscv32-kernel-qemu: exit %d: %s"
                          % (proc.returncode, " ".join(cmd)))
+    # The image check's own PASS line (#1676) belongs in the lane log.
+    for line in proc.stdout.splitlines():
+        if line.startswith("PASS "):
+            print(line)
 
 
 def assemble(src, out):
@@ -148,6 +162,14 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
     elf = os.path.join(out, "kernel.elf")
     run(["ld.lld-20", "-T", os.path.join(ARCH_BOOT, "link_qemu.ld"),
          start_o, probes_o, obj, "-o", elf])
+    # GitHub issue #1676: the sret path and assembly entries, on the image.
+    # A planted entry.S (hung start, S-mode ecall) is meant not to enter
+    # Takibi, so only the real entry.S is held to the declared entries.
+    if start_text is None:
+        run([sys.executable, os.path.join(ROOT, "scripts",
+                                          "buildcheck_riscv32_asm_invariants.py"),
+             elf, "--takibi-object", obj, "--asm-entries", ASM_ENTRIES,
+             "--trap-entry", TRAP_ENTRY, start_o, probes_o])
     return elf
 
 
@@ -209,6 +231,9 @@ def main(argv):
                     "the generated sret path; a user program ran under Sv32 "
                     "and exited in %.2fs" % secs, boots=1)
         return 0
+    run([sys.executable, os.path.join(ROOT, "scripts",
+                                      "buildcheck_riscv32_asm_invariants.py"),
+         "--controls"])
     with open(ROM_SRC) as f:
         rom_text = f.read()
     if rom_text.count(ROM_MRET) != 1:
