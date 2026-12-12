@@ -71,11 +71,12 @@ maintainer; it does not substitute the Verilator run silently.
 ## Weekly full set
 
 `scripts/perf_records.py due`, which land prints after a push (#1158),
-names `make riscv-tier RISCV_TIER=full FPGA_I9_FLASH_KERNEL=1` beside
-`make perf-weekly` whenever the weekly measurement is due. The coordinator
-runs both as separate jobs while no land is queued; nothing in land runs
-or waits on them. `scripts/check_perf_records.py` (langcheck) requires the
-notice to name it.
+names `make fullcheck FPGA_I9_FLASH_KERNEL=1` whenever the weekly
+measurement is due: the weekly full set (#1637), which runs
+`make riscv-tier RISCV_TIER=full` beside `make perf-weekly` and the
+production boot. The coordinator runs it as a separate job while no land is
+queued; nothing in land runs or waits on it. `scripts/check_perf_records.py`
+(langcheck) requires the notice to name it.
 
 ## Guards
 
