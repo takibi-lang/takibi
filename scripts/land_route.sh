@@ -14,6 +14,7 @@
 #   land_route.sh --paths P...    decide for the given paths
 #   land_route.sh --lanes         print the lock route's make targets
 #   land_route.sh --controls      planted ranges with a known route
+#                                 (scripts/check_land_route_controls.sh)
 # It prints `route: <light|lock|full>`; the reason for a full route goes to
 # stderr.
 
@@ -118,15 +119,16 @@ land_route_controls() {
         failed=1
     fi
     got=$(land_route_lock_lanes) || failed=1
-    if ! printf '%s\n' "$got" | grep -qx riscv32-bare-soc || ! printf '%s\n' "$got" | grep -qx fb-contract-check; then
+    if ! grep -qx riscv32-bare-soc <<< "$got" || ! grep -qx fb-contract-check <<< "$got"; then
         echo "FAIL land-route control 'lock lanes': riscv32-bare-soc or fb-contract-check missing" >&2
         failed=1
     fi
-    if printf '%s\n' "$got" | grep -q '^fpga-'; then
+    if grep -q '^fpga-' <<< "$got"; then
         echo "FAIL land-route control 'lock lanes': an FPGA lane is listed" >&2
         failed=1
     fi
-    [ "$failed" -eq 0 ] && echo "PASS land-route: $n planted ranges routed as expected, lock lanes listed"
+    # The caller prints the PASS line with this count.
+    [ "$failed" -eq 0 ] && echo "$n"
     return "$failed"
 }
 
@@ -134,7 +136,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     set -uo pipefail
     cd "$land_route_root" || exit 2
     case "${1:-}" in
-        --controls) land_route_controls; exit $? ;;
+        --controls) n=$(land_route_controls) || exit 1
+            echo "PASS land-route: $n planted ranges routed as expected, lock lanes listed"; exit 0 ;;
         --lanes) land_route_lock_lanes; exit $? ;;
         --paths) shift; route=$(printf '%s\n' "$@" | land_route_decide) ;;
         *) route=$(git diff --no-renames --name-only "${1:-origin/main}" "${2:-HEAD}" | land_route_decide) ;;
