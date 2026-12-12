@@ -1,12 +1,12 @@
 {
   "date": "2026-12-12",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "216005e59b68384d02cd44dddcc9146a41229daf6db84e749b6fc93635ef3d95",
-  "workload": "Issue #1671 slice b: riscv32 sscratch U-mode trap entry, Sv32 primitives and a U-mode user program in the riscv32 test harness, and an FDT timebase-frequency reader; neither production kernel calls the new code.",
+  "decision": "reuse",
+  "source_sha256": "85af251343d14568c3fc89e8b5287acdefb3e363b6cd9f8bfe3408e5cee90d83",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto b308931a: this branch's review, rebound to the merged sources (upstream's record was 2026-12-12 incremental/measured). Issue #1669 final slices: peer_window_clock, wall_clock_hold, peer_window_bound and fixed_core become compiler lints; kernel comment markers become #[expect] attributes. No code generation, layout or allocator change.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py: both production kernels' text, data, BSS, read-only symbols and usable_ram_start are unchanged. Accepted.",
-  "next_trigger": "The first production kernel that runs riscv32 user mode or Sv32, or the next change to kernel sources, layout, allocators or compiler code generation."
+  "assessment": "No linked kernel byte or layout changes; the measurement recorded on main at the rebase base stands. docs/SPACE_REVIEW.md '#1669 peer-window, wall-clock and fixed-core lints (reuse)' section.",
+  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
