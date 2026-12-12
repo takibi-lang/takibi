@@ -18,7 +18,7 @@
 # It prints `route: <light|lock|full>`; the reason for a full route goes to
 # stderr.
 
-land_route_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+land_route_root=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
 
 # land_route_listed PATH LIST: PATH matches an entry of LIST.
 land_route_listed() {
@@ -101,7 +101,7 @@ land_route_controls() {
     expect "lock and defect ledger" lock hardware.lock docs/defects.tsv docs/DEFECTS.md
     expect "lock and light docs" lock hardware.lock DECISIONS.md .agents/skills/land/SKILL.md
     expect "lock and a kernel file" full hardware.lock kernel/new_file.tkb
-    expect "lock and a script" full hardware.lock scripts/new_check.py
+    expect "lock and a script" full hardware.lock scripts/land_route.sh
     expect "lock and an unlisted doc" full hardware.lock docs/KNOWN_INTERMITTENTS.md
     expect "ledger without lock" full docs/defects.tsv
     expect "light only" light README.md .github/workflows/x.yml
