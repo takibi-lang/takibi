@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2130 | 2026-10-12 .. 2026-12-12 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2132 | 2026-10-12 .. 2026-12-12 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -86,7 +86,7 @@ every total and trend below leaves them out.
 | test | 489 |
 | tooling | 504 |
 | docs | 96 |
-| hardware | 10 |
+| hardware | 12 |
 | other | 34 |
 | worker-slip | 0 |
 | not-a-defect | 0 |
@@ -98,9 +98,9 @@ every total and trend below leaves them out.
 | type-error | 69 |
 | compiler-lint | 20 |
 | runtime-check | 9 |
-| test | 706 |
+| test | 707 |
 | qemu | 48 |
-| hardware | 43 |
+| hardware | 44 |
 | review | 1236 |
 | design | 11 |
 
@@ -111,8 +111,8 @@ every total and trend below leaves them out.
 | type system | 302 |
 | compiler lint | 14 |
 | model check | 64 |
-| build check | 714 |
-| test | 433 |
+| build check | 715 |
+| test | 434 |
 | none | 615 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 58 | 73 | 6 | 9 | 88 | 130 | 20 | 2 | 9 | 0 | 0 | 395 |
+| 2026-12 | 58 | 73 | 6 | 9 | 88 | 130 | 20 | 4 | 9 | 0 | 0 | 397 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 6 | 4 | 0 | 93 | 3 | 7 | 281 | 1 | 395 |
+| 2026-12 | 6 | 4 | 0 | 94 | 3 | 8 | 281 | 1 | 397 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 36 | 3 | 7 | 164 | 54 | 131 | 395 |
+| 2026-12 | 36 | 3 | 7 | 165 | 55 | 131 | 397 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -178,3 +178,5 @@ every total and trend below leaves them out.
 | D2632 | 2026-12-11 | kernel | a poll-mode ext2 reader (openat, close, stat, exec, lseek) refused by a mutation answered WaitInterrupt, a wfe-and-rerun loop that never leaves the CPU; its refusal as last reader made the drain writer Ready, and with the writer pinned to the same CPU and no EL1 preemption the writer never ran to end the mutation | model check | #1647 |
 | D2633 | 2026-12-12 | tooling | removing two ledger rows renumbered every later D id, breaking references from commits, audits and issue comments | build check | #1658 |
 | D2634 | 2026-12-12 | tooling | the RPi5 readback control required openocd, which the hosted CI runner lacks; the race CI part grew past its time budget; apt had no retry | build check | #1679 |
+| D2635 | 2026-12-12 | hardware | takibi-hardware Framebuffer passed a pixel callback reading its own signals (palette, CTRL, both clocks and clears) into Dvi_tx.hierarchical, so hierarchical elaboration gave dvi_tx clashing clock/clear inputs (hardware B-0059, fixed in takibi-hardware 041bb62) | test | #1628 |
+| D2636 | 2026-12-12 | hardware | the FB=1 framebuffer timed a 19-block BRAM output mux and the TMDS encoders in one cycle of the 125 MHz clock and the CPU read mux in one 50 MHz cycle, missing both clocks (hardware B-0060, fixed in takibi-hardware 09554a4 by a real 25 MHz pixel clock and registered block muxes) | build check | #1628 |
