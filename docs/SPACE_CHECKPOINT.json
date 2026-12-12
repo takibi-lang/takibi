@@ -2,11 +2,11 @@
   "date": "2026-12-12",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "e957eb07f165f2858caaf6203f1967cae27fb1121ef9ad8d173f88a74ca9af59",
-  "workload": "Issue #1660: --raw-mint-file and --device-semantics-file accept a module name, expanded in the compiler's policy pass; no kernel list entry changes and no code generation change.",
+  "source_sha256": "6fb0f7004b71db10c6c3e7306a6d839fdbd7c9e5f3b1f2444fe605f03561f911",
+  "workload": "Issues #1660 and #1685: policy lists accept a module name (compiler policy pass only) and race-window-objects compiles every overlay; no kernel source or code generation change.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against 02912daa4: text, data, BSS and usable_ram_start identical on both kernels; no data/BSS or read-only symbol changed size. Accepted.",
+  "assessment": "Measured with scripts/space_delta.py against d0fc97b3b on the #1660+#1673+#1685 stack (addbb2155 changed no production source): text, data and BSS unchanged on both kernels, and both kernel-production.elf images byte-identical. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
