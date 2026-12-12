@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2131 | 2026-10-12 .. 2026-12-12 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2129 | 2026-10-12 .. 2026-12-12 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -55,11 +55,9 @@ against their source (the audit row or the issue) and corrected in place
 
 A rung is not judged when the public facts do not show it (10 rows).
 **The auto class and rung are unreliable**: 50% and 65% agreement on a sample of 50.
-The other 120 auto rows are uncorrected, so every total and
-trend table below that includes them is indicative only, and the cause
-column of an auto row is a coarse keyword category. The `reviewed only`
-column of each total counts just the rows checked by hand (`sample` and
-`reviewed`).
+Every other backfilled row has since been checked by hand against its
+source and corrected (#1658, `classified` = `reviewed`), so no total
+below rests on the keyword classification.
 
 ## Excluded from counts
 
@@ -69,7 +67,7 @@ every total and trend below leaves them out.
 | reason | rows |
 | --- | --- |
 | class `worker-slip` (a slip in a worker's own procedure) | 218 |
-| class `not-a-defect` (the row records no defect) | 65 |
+| class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 163 |
 
 ## Totals
@@ -78,15 +76,15 @@ every total and trend below leaves them out.
 
 | class | counted rows (indicative) | reviewed only |
 | --- | --- | --- |
-| compiler | 302 | 299 |
-| kernel | 594 | 567 |
-| linux_user | 24 | 23 |
+| compiler | 311 | 311 |
+| kernel | 622 | 622 |
+| linux_user | 24 | 24 |
 | model | 52 | 52 |
-| test | 483 | 469 |
-| tooling | 504 | 493 |
-| docs | 95 | 94 |
-| hardware | 11 | 8 |
-| other | 94 | 34 |
+| test | 489 | 489 |
+| tooling | 503 | 503 |
+| docs | 96 | 96 |
+| hardware | 10 | 10 |
+| other | 34 | 34 |
 | worker-slip | 0 | 0 |
 | not-a-defect | 0 | 0 |
 
@@ -94,25 +92,25 @@ every total and trend below leaves them out.
 
 | found_by | counted rows (indicative) | reviewed only |
 | --- | --- | --- |
-| type-error | 69 | 68 |
-| compiler-lint | 20 | 18 |
+| type-error | 69 | 69 |
+| compiler-lint | 20 | 20 |
 | runtime-check | 9 | 9 |
-| test | 705 | 687 |
-| qemu | 49 | 36 |
-| hardware | 43 | 35 |
-| review | 1253 | 1175 |
+| test | 705 | 705 |
+| qemu | 48 | 48 |
+| hardware | 43 | 43 |
+| review | 1236 | 1236 |
 | design | 11 | 11 |
 
 ### Prevention rung
 
 | rung | counted rows (indicative) | reviewed only |
 | --- | --- | --- |
-| type system | 290 | 290 |
-| compiler lint | 12 | 12 |
-| model check | 65 | 59 |
-| build check | 724 | 692 |
-| test | 441 | 418 |
-| none | 627 | 568 |
+| type system | 302 | 302 |
+| compiler lint | 14 | 14 |
+| model check | 64 | 64 |
+| build check | 713 | 713 |
+| test | 433 | 433 |
+| none | 615 | 615 |
 
 ## Trends by month (counted rows, indicative only)
 
@@ -121,8 +119,8 @@ every total and trend below leaves them out.
 | month | compiler | kernel | linux_user | model | test | tooling | docs | hardware | other | worker-slip | not-a-defect | total |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-07 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
-| 2026-08 | 3 | 4 | 0 | 0 | 2 | 1 | 1 | 1 | 10 | 0 | 0 | 22 |
-| 2026-09 | 3 | 29 | 1 | 0 | 12 | 10 | 0 | 3 | 50 | 0 | 0 | 108 |
+| 2026-08 | 8 | 8 | 0 | 0 | 2 | 1 | 1 | 1 | 0 | 0 | 0 | 21 |
+| 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
 | 2026-12 | 58 | 73 | 6 | 9 | 88 | 129 | 20 | 2 | 9 | 0 | 0 | 394 |
@@ -132,8 +130,8 @@ every total and trend below leaves them out.
 | month | type-error | compiler-lint | runtime-check | test | qemu | hardware | review | design | total |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-07 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2 |
-| 2026-08 | 1 | 0 | 0 | 0 | 2 | 1 | 16 | 2 | 22 |
-| 2026-09 | 0 | 2 | 0 | 21 | 11 | 9 | 64 | 1 | 108 |
+| 2026-08 | 1 | 0 | 0 | 0 | 2 | 1 | 15 | 2 | 21 |
+| 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
 | 2026-12 | 6 | 4 | 0 | 92 | 3 | 7 | 281 | 1 | 394 |
@@ -143,8 +141,8 @@ every total and trend below leaves them out.
 | month | type system | compiler lint | model check | build check | test | none | total |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-07 | 2 | 0 | 0 | 0 | 0 | 0 | 2 |
-| 2026-08 | 2 | 0 | 0 | 0 | 0 | 20 | 22 |
-| 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
+| 2026-08 | 4 | 1 | 0 | 2 | 1 | 13 | 21 |
+| 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 36 | 3 | 7 | 163 | 54 | 131 | 394 |

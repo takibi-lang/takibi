@@ -186,12 +186,17 @@ def reliability(rows):
         f"A rung is not judged when the public facts do not show it ({len(sample) - len(judged)} rows).",
         f"**The auto class and rung are unreliable**: {100 * cls // len(sample)}% and "
         f"{100 * rung // max(len(judged), 1)}% agreement on a sample of {len(sample)}.",
+    ] + ([
         f"The other {counts['auto']} auto rows are uncorrected, so every total and",
         "trend table below that includes them is indicative only, and the cause",
         "column of an auto row is a coarse keyword category. The `reviewed only`",
         "column of each total counts just the rows checked by hand (`sample` and",
         "`reviewed`).",
-    ]
+    ] if counts["auto"] else [
+        "Every other backfilled row has since been checked by hand against its",
+        "source and corrected (#1658, `classified` = `reviewed`), so no total",
+        "below rests on the keyword classification.",
+    ])
 
 
 def render(rows):
