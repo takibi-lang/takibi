@@ -10574,6 +10574,14 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     @ (List.init 32 (fun i -> (Printf.sprintf "q%d" i, Ast.TypeArray (Ast.TypeU8, 16))))
     @ ["fpsr", Ast.TypeUsize; "fpcr", Ast.TypeUsize]
   in
+  (* GitHub issue #1671: the riscv32 set. x0 is hardwired zero and has no
+     field; sepc/sstatus/scause/stval are the S-mode trap CSRs. No FP
+     registers: the RV32IMA targets have none. *)
+  let riscv32_exception_frame_register_set =
+    (List.init 31 (fun i -> (Printf.sprintf "x%d" (i + 1), Ast.TypeUsize)))
+    @ ["sepc", Ast.TypeUsize; "sstatus", Ast.TypeUsize;
+       "scause", Ast.TypeUsize; "stval", Ast.TypeUsize]
+  in
   (* Shared by ExceptionEntryDef and ExceptionRestoreDef: `frame` must name a
      `struct packed` whose fields are EXACTLY
      aarch64_exception_frame_register_set, one of each. Looked up directly
@@ -10597,12 +10605,18 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         if not is_packed then
           raise (TypeError (loc, Printf.sprintf
             "%s '%s' frame '%s' must be a packed struct" decl_kind decl_name frame));
+        let (register_set, arch_name) =
+          match Target_info.configured_exception_frame_kind () with
+          | Target_info.Aarch64_frame -> (aarch64_exception_frame_register_set, "AArch64")
+          | Target_info.Riscv32_frame -> (riscv32_exception_frame_register_set, "riscv32")
+        in
         let seen = Hashtbl.create 70 in
         List.iter (fun (fname, fty) ->
-          match List.assoc_opt fname aarch64_exception_frame_register_set with
+          match List.assoc_opt fname register_set with
           | None -> raise (TypeError (loc, Printf.sprintf
-              "%s '%s' frame '%s' has field '%s', which is not an AArch64 exception-frame register name"
-              decl_kind decl_name frame fname))
+              "%s '%s' frame '%s' has field '%s', which is not %s %s exception-frame register name"
+              decl_kind decl_name frame fname
+              (if arch_name = "AArch64" then "an" else "a") arch_name))
           | Some expected_ty ->
               if fty <> expected_ty then
                 raise (TypeError (loc, Printf.sprintf
@@ -10619,7 +10633,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
             raise (TypeError (loc, Printf.sprintf
               "%s '%s' frame '%s' is missing register field '%s'"
               decl_kind decl_name frame rname))
-        ) aarch64_exception_frame_register_set
+        ) register_set
   in
   (* GitHub issue #1423: the second definition's own position. EnumDef,
      ExceptionEntry/RestoreDef and the generic struct carry none usable here
@@ -12494,6 +12508,15 @@ let infer_program (prog : Ast.toplevel list) : program_types =
               "exception_entry '%s' has unknown key '%s' (expected frame, dispatch, tail, before, after_switch, dispatch_stack, stack_guard_shift, stack_guard_stack, or stack_guard_handler)"
               name other))
         ) fields;
+        (* GitHub issue #1671: the riscv32 lowering is frame + dispatch
+           only; the other keys describe AArch64 mechanisms (TPIDR_EL1
+           per-core stacks, DAIF ordering) that have no riscv32 form yet. *)
+        (if Target_info.configured_exception_frame_kind () = Target_info.Riscv32_frame then
+           List.iter (fun (key, _) ->
+             if key <> "frame" && key <> "dispatch" then
+               raise (TypeError (loc, Printf.sprintf
+                 "exception_entry '%s' key '%s' has no riscv32 lowering (riscv32 takes only frame and dispatch)"
+                 name key))) fields);
         (match (!dispatch_name, !tail) with
          | (Some _, None) | (None, Some _) -> ()
          | _ -> raise (TypeError (loc, Printf.sprintf
@@ -12584,6 +12607,10 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         let frame_name = ref None and after_switch = ref None in
         List.iter (fun (key, value) -> match key with
           | "frame" -> frame_name := Some value
+          | "after_switch" when Target_info.configured_exception_frame_kind () = Target_info.Riscv32_frame ->
+              raise (TypeError (loc, Printf.sprintf
+                "exception_restore '%s' key 'after_switch' has no riscv32 lowering (riscv32 takes only frame)"
+                name))
           | "after_switch" -> after_switch := Some value
           | other -> raise (TypeError (loc, Printf.sprintf
               "exception_restore '%s' has unknown key '%s' (expected frame or after_switch)"

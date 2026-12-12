@@ -88,18 +88,37 @@ let interrupt_event_asm ~notify triple =
       "%s has no lowering for target '%s': interrupt event wait/notify needs \
        a retained event (ARM wfe/sev), and WFI is not a substitute"
       (if notify then "interrupt_notify" else "interrupt_wait") triple)
-(* GitHub issue #1578: exception_entry / exception_restore emit an AArch64
-   save/restore sequence (x0-x30, q0-q31, ELR/SPSR_EL1, eret), so only an
-   AArch64 triple has a lowering.  Like [interrupt_event_asm], one function
-   decides it for the type checker (which rejects the declaration on a
-   configured target without one) and for codegen. *)
-let exception_frame_lowering ~what triple =
-  if starts_with triple "aarch64" then Ok ()
+(* GitHub issue #1578: exception_entry / exception_restore emit a
+   target-specific save/restore sequence, so only a triple with a frame
+   kind has a lowering.  Like [interrupt_event_asm], one function decides
+   it for the type checker (which rejects the declaration on a configured
+   target without one) and for codegen.  GitHub issue #1671 adds riscv32:
+   x1-x31 and sepc/sstatus/scause/stval, ending in sret, with only the
+   frame and dispatch keys (Riscv32_frame). *)
+type exception_frame_kind = Aarch64_frame | Riscv32_frame
+
+let exception_frame_kind ~what triple =
+  if starts_with triple "aarch64" then Ok Aarch64_frame
+  else if starts_with triple "riscv32" then Ok Riscv32_frame
   else
     Error (Printf.sprintf
       "%s has no lowering for target '%s': its generated entry saves and \
-       restores an AArch64 exception frame"
+       restores an AArch64 or riscv32 exception frame"
       what triple)
+
+let exception_frame_lowering ~what triple =
+  Result.map (fun _ -> ()) (exception_frame_kind ~what triple)
+
+(* The type checker's view: the configured target's frame kind, AArch64
+   before [configure] (inference-only tests keep their historical
+   acceptance). *)
+let configured_exception_frame_kind () =
+  match !configured with
+  | None -> Aarch64_frame
+  | Some triple ->
+      (match exception_frame_kind ~what:"exception frame" triple with
+       | Ok kind -> kind
+       | Error _ -> Aarch64_frame)
 
 (* GitHub issue #1578: the other two surfaces the riscv32 sweep found that
    the type checker accepted and codegen refused.  Publication records

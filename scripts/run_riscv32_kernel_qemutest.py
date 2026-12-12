@@ -8,15 +8,23 @@ run_riscv32_kernel_qemutest.py [--controls] <takibi> <build-dir>
     kernel/arch/riscv/boot/entry.S and link_qemu.ld, and boot both on
     QEMU virt as maintainer decision D58 sets it up: -machine
     virt,aclint=on, -cpu rv32,sstc=on, -m 8M, the ROM through -bios. The
-    ROM mrets to the kernel in S-mode; entry.S checks S-mode before main.
-    Requires exactly the expected UART line and a clean finisher exit
-    within the timeout. One vCPU through scripts/qemu.sh under the
+    ROM mrets to the kernel in S-mode; entry.S checks S-mode before main and
+    points stvec at the compiler-generated riscv_trap_entry
+    (kernel/arch/riscv/kernel/trap.tkb). main takes one breakpoint, one
+    illegal instruction (probes.S) and one Sstc timer interrupt through it.
+    Requires exactly the boot line and the PASS line and a clean finisher
+    exit within the timeout. One vCPU through scripts/qemu.sh under the
     host-wide lease (#719).
 
 --controls first runs the passing case, then must refuse within its bound:
-a wrong expected line, a kernel start that never reaches main (hung), and
-a ROM that jumps to the kernel without leaving M-mode (entry.S's S-mode
-check must park it).
+a wrong expected line, a kernel start that never reaches main (hung), a
+ROM that jumps to the kernel without leaving M-mode (entry.S's S-mode
+check must park it), and a probes.S that breaks twice (main must print
+its FAIL line, which is refused). Two runs must instead show a specific
+transcript: the double breakpoint prints the FAIL line and stops cleanly,
+and a kernel whose first instruction is an S-mode ecall (never delegated)
+reaches the ROM's M-mode stop, which prints exactly "!M00000009" and
+parks until the timeout.
 """
 import os
 import subprocess
@@ -32,8 +40,12 @@ ARCH_BOOT = os.path.join(ROOT, "kernel", "arch", "riscv", "boot")
 ROM_SRC = os.path.join(HARNESS, "rom", "qemu_virt_rom.S")
 ROM_LD = os.path.join(HARNESS, "rom", "rom.ld")
 MAIN = os.path.join(HARNESS, "boot.tkb")
+PROBES = os.path.join(HARNESS, "probes.S")
 TRIPLE = "riscv32-unknown-none-elf"
-EXPECTED = b"takibi riscv32 kernel: S-mode entry\n"
+BOOT = b"takibi riscv32 kernel: S-mode entry\n"
+EXPECTED = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
+TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
+M_STOP = b"!M00000009\n"
 # One byte changed, built at run time rather than spelled out.
 WRONG = EXPECTED.replace(b"entry", b"entrY")
 TIMEOUT = 10.0
@@ -43,6 +55,17 @@ HANG_START = """    .section .text.boot, "ax"
 _start:
     j _start
 """
+# A kernel whose first instruction is an ecall from S-mode: not delegated,
+# so the ROM's M-mode stop must report mcause 9.
+ECALL_START = """    .section .text.boot, "ax"
+    .globl _start
+_start:
+    ecall
+1:  j 1b
+"""
+# probes.S breaking twice: the trap counts must catch it.
+PROBE_EBREAK = "    ebreak\n"
+PROBE_TWICE = "    ebreak\n    ebreak\n"
 # The stand-in ROM without its drop to S-mode: mret replaced by a plain
 # jump, so the kernel starts in M-mode.
 ROM_MRET = "    mret\n"
@@ -76,7 +99,7 @@ def build_rom(out, rom_text=None):
     return elf
 
 
-def build_kernel(takibi, out, start_text=None):
+def build_kernel(takibi, out, start_text=None, probes_text=None):
     os.makedirs(out, exist_ok=True)
     obj = os.path.join(out, "boot.o")
     run([takibi, MAIN, "--target", TRIPLE, "--features", "+a", "--regions",
@@ -88,14 +111,23 @@ def build_kernel(takibi, out, start_text=None):
             f.write(start_text)
     start_o = os.path.join(out, "entry.o")
     assemble(start, start_o)
+    probes = PROBES
+    if probes_text is not None:
+        probes = os.path.join(out, "planted_probes.S")
+        with open(probes, "w") as f:
+            f.write(probes_text)
+    probes_o = os.path.join(out, "probes.o")
+    assemble(probes, probes_o)
     elf = os.path.join(out, "kernel.elf")
     run(["ld.lld-20", "-T", os.path.join(ARCH_BOOT, "link_qemu.ld"),
-         start_o, obj, "-o", elf])
+         start_o, probes_o, obj, "-o", elf])
     return elf
 
 
-def boot(rom, kernel, expected, timeout):
-    """Return (refusal or None, transcript, seconds)."""
+def boot(rom, kernel, expected, timeout, parks=False):
+    """Return (refusal or None, transcript, seconds). With parks, the
+    guest is expected to stop without the finisher: the run must time out
+    with exactly `expected` on the UART."""
     env = dict(os.environ, TAKIBI_QEMU_ARCH="riscv32")
     t0 = time.monotonic()
     try:
@@ -106,8 +138,14 @@ def boot(rom, kernel, expected, timeout):
             env=env, stdin=subprocess.DEVNULL, capture_output=True,
             timeout=timeout)
     except subprocess.TimeoutExpired as e:
-        return ("no finisher exit within %.0fs" % timeout,
-                e.stdout or b"", time.monotonic() - t0)
+        out = e.stdout or b""
+        if parks and out == expected:
+            return (None, out, time.monotonic() - t0)
+        return ("no finisher exit within %.0fs (transcript %r)" % (timeout, out),
+                out, time.monotonic() - t0)
+    if parks:
+        return ("exited, expected to park: %r" % proc.stdout,
+                proc.stdout, time.monotonic() - t0)
     secs = time.monotonic() - t0
     if proc.returncode != 0:
         return ("qemu exit %d: %s" % (proc.returncode,
@@ -139,8 +177,9 @@ def main(argv):
         return 1
     print("passed in %.2fs" % secs)
     if not controls:
-        report_pass(lane, "the boot ROM dropped to S-mode and the kernel "
-                    "printed its line in %.2fs" % secs, boots=1)
+        report_pass(lane, "the boot ROM dropped to S-mode and a breakpoint, an "
+                    "illegal instruction and a timer interrupt went through "
+                    "the generated sret path in %.2fs" % secs, boots=1)
         return 0
     with open(ROM_SRC) as f:
         rom_text = f.read()
@@ -150,10 +189,31 @@ def main(argv):
     stay_m = build_rom(os.path.join(out, "rom-stay-m"),
                        rom_text.replace(ROM_MRET, ROM_STAY_M))
     hang = build_kernel(takibi, os.path.join(out, "hang"), HANG_START)
+    ecall = build_kernel(takibi, os.path.join(out, "ecall"), ECALL_START)
+    with open(PROBES) as f:
+        probes_text = f.read()
+    if probes_text.count(PROBE_EBREAK) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in %s"
+                         % (lane, PROBE_EBREAK, PROBES))
+    twice = build_kernel(takibi, os.path.join(out, "twice"),
+                         probes_text=probes_text.replace(PROBE_EBREAK,
+                                                         PROBE_TWICE))
+    for name, r, k, expected, bound, parks in [
+            ("double breakpoint prints its FAIL line", rom, twice,
+             TRAPS_FAIL, TIMEOUT, False),
+            ("S-mode ecall reaches the ROM's M-mode stop", rom, ecall,
+             M_STOP, HANG_TIMEOUT, True)]:
+        bad, _, secs = boot(r, k, expected, bound, parks)
+        if bad:
+            print("FAIL %s-controls: %s: %s" % (lane, name, bad),
+                  file=sys.stderr)
+            return 1
+        print("%s in %.2fs" % (name, secs))
     cases = [("wrong expected line", rom, kernel, WRONG, TIMEOUT),
              ("hung kernel start", rom, hang, EXPECTED, HANG_TIMEOUT),
              ("kernel entered in M-mode", stay_m, kernel, EXPECTED,
-              HANG_TIMEOUT)]
+              HANG_TIMEOUT),
+             ("double breakpoint", rom, twice, EXPECTED, TIMEOUT)]
     for name, r, k, expected, bound in cases:
         bad, _, secs = boot(r, k, expected, bound)
         if bad is None:
@@ -165,10 +225,12 @@ def main(argv):
                   file=sys.stderr)
             return 1
         print("refused %s in %.2fs: %s" % (name, secs, bad))
-    report_pass(lane + "-controls", "the passing run is accepted; a wrong "
-                "expected line, a hung kernel start and a kernel entered in "
-                "M-mode are refused within their bounds",
-                cases=len(cases) + 1)
+    report_pass(lane + "-controls", "the passing run is accepted; a double "
+                "breakpoint prints its FAIL line and an S-mode ecall prints "
+                "the ROM's M-mode stop; a wrong expected line, a hung kernel "
+                "start, a kernel entered in M-mode and the double breakpoint "
+                "are refused within their bounds",
+                cases=len(cases) + 3)
     return 0
 
 

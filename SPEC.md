@@ -4496,7 +4496,7 @@ configured target (RISC-V, x86) rather than silently lowering to a racy
 likewise rejected at type check on a target with no DMA cache-maintenance
 contract, which includes RISC-V; so are a device protocol's generated
 cache steps and a `dma_fixed` record's allocation. The same rule covers
-`exception_entry` / `exception_restore` declarations (AArch64 only), the
+`exception_entry` / `exception_restore` declarations (AArch64 and riscv32), the
 publication record operations `publish_begin` / `publish_commit` /
 `publish_abandon` / `publish_copy` (AArch64 and x86-64), and
 `io_readv` / `io_writev` (AArch64 or native Linux/AMD64), and
@@ -4524,7 +4524,8 @@ translation); and one CSR read `csrr_<csr>() -> usize` or write
 `csrw_<csr>(v: usize)` per CSR, never a CSR chosen by an operand:
 `csrr_sstatus`, `csrw_sstatus`, `csrr_sie`, `csrw_sie`, `csrr_sip`,
 `csrr_stvec`, `csrw_stvec`, `csrr_sscratch`, `csrw_sscratch`, `csrr_sepc`,
-`csrw_sepc`, `csrr_scause`, `csrr_stval`, `csrr_satp`, `csrw_satp`.
+`csrw_sepc`, `csrr_scause`, `csrr_stval`, `csrr_satp`, `csrw_satp`,
+`csrr_time`, `csrr_timeh`, `csrw_stimecmp`, `csrw_stimecmph` (Sstc, #1671).
 `csrw_satp` is a counted raw site like `msr_ttbr0_el1`. A RISC-V `wfi` is
 not `interrupt_wait()` either (#85).
 
@@ -5816,6 +5817,19 @@ moved across functions.
   BODY, the same relationship an `extern fn` normally has with a
   hand-written assembly body. `after_switch` is optional and has the same
   masked, post-SP-switch `fn(usize)` contract as on `exception_entry`.
+- On `riscv32*` targets (GitHub issue #1671) both declarations take only
+  `frame` and `dispatch` (`exception_restore`: only `frame`); every other
+  key is a type error naming the target. The frame struct must be `struct
+  packed` with exactly the `usize` fields `x1`..`x31` (x0 is hardwired
+  zero), `sepc`, `sstatus`, `scause`, `stval`, in any order; the
+  allocation is rounded to 16 bytes. The entry saves every field, `x2` as
+  the interrupted `sp`, clears `s0`, calls `dispatch` with the frame
+  address in `a0`, moves `sp` to the returned frame, writes `sepc` and
+  `sstatus` back, reloads the registers with `x2` last, and executes
+  `sret`. The trap already cleared `sstatus.SIE`, and the saved `sstatus`
+  carries SIE = 0, so the sequence runs masked. `exception_restore` takes
+  the frame address in `a0`, clears `sstatus.SIE` before moving `sp`, and
+  runs the same restore.
 - `inline fn name(params) -> ret { ... }` marks a Takibi-defined function
   as an explicit inlining request. In normal optimized builds the backend
   emits LLVM's `alwaysinline` function attribute and runs the corresponding

@@ -160,6 +160,10 @@ let all = [
   csrr "stval";
   csrr "satp";
   { (csrw "satp") with raw_site = true };
+  (* GitHub issue #1671: the S-mode timer (Sstc, maintainer decision D58):
+     the time counter's two halves and stimecmp's two halves on RV32. *)
+  csrr "time"; csrr "timeh";
+  csrw "stimecmp"; csrw "stimecmph";
 ]
 
 module StringMap = Map.Make (String)

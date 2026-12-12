@@ -1,10 +1,14 @@
-// GitHub issue #1671 (RISC-V port, #50), first slice: the riscv32 kernel
-// harness boots on QEMU virt through the D58 boot ROM into S-mode
-// (kernel/arch/riscv/boot/entry.S has checked S-mode before main), prints
-// one line, and stops through the SiFive test finisher. Trap entry and Sv32
-// follow in later slices; this root grows into them.
+// GitHub issue #1671 (RISC-V port, #50): the riscv32 kernel harness root.
+// The D58 boot ROM drops to S-mode; kernel/arch/riscv/boot/entry.S checks
+// S-mode, points stvec at the compiler-generated riscv_trap_entry, and
+// calls main. main prints its boot line, then takes one breakpoint, one
+// illegal instruction and one Sstc timer interrupt through the generated
+// sret path, checks that each was seen exactly once, prints PASS or a
+// specific FAIL line, and stops through the SiFive test finisher.
 
 use "kernel/tests/riscv32_bare/hello.tkb";
+use "kernel/arch/riscv/kernel/trap.tkb";
+use "kernel/arch/riscv/kernel/timer.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
@@ -17,10 +21,27 @@ let VIRT_TEST_BYTES: usize = 0x1000;
 // Power off with status 0. Nothing but a spin may follow it
 // (kernel/tests/riscv32_bare/virt.tkb says why).
 let FINISHER_PASS: u32 = 0x5555;
+// 1 ms of QEMU virt's 10 MHz timebase (a constant until the DTB is read).
+let TIMER_TICKS: usize = 10000;
 
-// The line scripts/run_riscv32_kernel_qemutest.py expects, byte for byte.
+extern fn rv_probe_breakpoint();
+extern fn rv_probe_illegal();
+
+// The lines scripts/run_riscv32_kernel_qemutest.py expects, byte for byte.
 fn boot_line() -> []const u8 {
     return bs"takibi riscv32 kernel: S-mode entry\n";
+}
+
+fn traps_pass_line() -> []const u8 {
+    return bs"PASS riscv32 traps: breakpoint illegal-instruction timer\n";
+}
+
+fn traps_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 traps: a trap was not seen exactly once\n";
+}
+
+fn unexpected_line() -> []const u8 {
+    return bs"FAIL riscv32 traps: unexpected trap\n";
 }
 
 fn finisher_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
@@ -29,6 +50,14 @@ fn finisher_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
         IoAttach::TooSmall => { return false; }
         IoAttach::Attached => { return true; }
     }
+}
+
+// The trap path's fail-stop for a cause it does not handle: report and
+// park without the finisher, so the runner sees the line and a timeout.
+fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn} {
+    uart_puts(unexpected_line());
+    uart_drain();
+    while (true) {}
 }
 
 fn main() !{unsafe} {
@@ -40,6 +69,21 @@ fn main() !{unsafe} {
         while (true) {}
     }
     uart_puts(boot_line());
+    rv_probe_breakpoint();
+    rv_probe_illegal();
+    riscv_timer_interrupt_enable();
+    riscv_timer_arm(TIMER_TICKS);
+    riscv_interrupts_on();
+    while (riscv_trap_timer_interrupts == 0) {
+        wfi();
+    }
+    riscv_interrupts_off();
+    if (riscv_trap_breakpoints == 1 && riscv_trap_illegal_instructions == 1
+            && riscv_trap_timer_interrupts == 1) {
+        uart_puts(traps_pass_line());
+    } else {
+        uart_puts(traps_fail_line());
+    }
     uart_drain();
     finisher.word = FINISHER_PASS;
     while (true) {}

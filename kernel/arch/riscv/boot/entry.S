@@ -9,8 +9,9 @@
  * mhartid. In S-mode that read is an illegal instruction taken through
  * stvec; in M-mode it succeeds, falls through, and the hart parks without
  * printing (the runner's timeout reports it). No trap frame is saved:
- * s_mode_ok never returns to the faulting instruction (frames come with
- * the riscv32 exception_entry lowering, the next #1671 slice). */
+ * s_mode_ok never returns to the faulting instruction. It then points
+ * stvec at riscv_trap_entry, which kernel/arch/riscv/kernel/trap.tkb
+ * declares and the compiler generates (exception_entry). */
     .section .text.boot, "ax"
     .globl _start
 _start:
@@ -24,7 +25,7 @@ _start:
 
     .balign 4
 s_mode_ok:
-    la    t0, park
+    la    t0, riscv_trap_entry  /* the compiler-generated trap entry */
     csrw  stvec, t0
     li    t0, 2                 /* scause 2: illegal instruction */
     csrr  t1, scause

@@ -1,0 +1,99 @@
+// GitHub issue #1671 (RISC-V port, #50): the riscv32 S-mode trap path.
+// The frame layout and the save/dispatch/restore/sret sequence are the
+// compiler's (exception_entry, SPEC.md); this file declares the frame,
+// names the entry, and decides what each cause does. kernel/arch/riscv/
+// boot/entry.S points stvec (direct mode) at riscv_trap_entry once it has
+// checked S-mode.
+//
+// Current limitations (2026-12-12):
+// - S-mode traps only: no sscratch swap, so a trap from U-mode would save
+//   its frame on the user stack. U-mode entry comes with the user-program
+//   milestone.
+// - Handled causes: breakpoint and illegal instruction (counted, sepc
+//   stepped over a 4-byte instruction; the kernel is built without the C
+//   extension) and the S timer interrupt (counted, timer disarmed). Any
+//   other cause calls riscv_trap_unexpected, which the root supplies and
+//   which must not return.
+// - The frame is reached by address, like AArch64's frame_ref.tkb; the
+//   accessors below are the only code that does so and are bounded by
+//   TrapFrame's own offsets, but they trust that the address is the frame
+//   the entry saved.
+
+struct packed TrapFrame {
+    x1: usize; x2: usize; x3: usize; x4: usize; x5: usize; x6: usize;
+    x7: usize; x8: usize; x9: usize; x10: usize; x11: usize; x12: usize;
+    x13: usize; x14: usize; x15: usize; x16: usize; x17: usize; x18: usize;
+    x19: usize; x20: usize; x21: usize; x22: usize; x23: usize; x24: usize;
+    x25: usize; x26: usize; x27: usize; x28: usize; x29: usize; x30: usize;
+    x31: usize;
+    sepc: usize; sstatus: usize; scause: usize; stval: usize;
+}
+
+exception_entry riscv_trap_entry {
+    frame: TrapFrame;
+    dispatch: riscv_trap_dispatch;
+}
+
+// scause: bit 31 set for an interrupt, the code in the low bits.
+const SCAUSE_INTERRUPT: usize = 0x80000000;
+const SCAUSE_ILLEGAL_INSTRUCTION: usize = 2;
+const SCAUSE_BREAKPOINT: usize = 3;
+const SCAUSE_S_TIMER: usize = 0x80000005;
+const RISCV_INSN_BYTES: usize = 4;
+
+enum TrapCause { Breakpoint; IllegalInstruction; SupervisorTimer; Other; }
+
+// What the trap path has seen, for the harness to check.
+let mut riscv_trap_breakpoints: usize;
+let mut riscv_trap_illegal_instructions: usize;
+let mut riscv_trap_timer_interrupts: usize;
+
+// riscv_trap_unexpected(scause, sepc, stval) !{noreturn} is supplied by
+// the root that uses this file (kernel/tests/riscv32_kernel/boot.tkb).
+
+fn trap_cause_decode(scause: usize) -> TrapCause {
+    if (scause == SCAUSE_BREAKPOINT) { return TrapCause::Breakpoint; }
+    if (scause == SCAUSE_ILLEGAL_INSTRUCTION) { return TrapCause::IllegalInstruction; }
+    if (scause == SCAUSE_S_TIMER) { return TrapCause::SupervisorTimer; }
+    return TrapCause::Other;
+}
+
+private fn trap_frame_word(frame_sp: usize, offset: usize) -> usize !{unsafe} {
+    let word: *usize = unsafe { (frame_sp + offset) as *usize };
+    return *word;
+}
+
+private fn trap_frame_word_set(frame_sp: usize, offset: usize, value: usize) !{unsafe} {
+    let word: *usize = unsafe { (frame_sp + offset) as *usize };
+    *word = value;
+}
+
+// Resume after the trapping instruction rather than re-executing it.
+private fn trap_frame_step_over(frame_sp: usize) !{unsafe} {
+    let sepc: usize = trap_frame_word(frame_sp, offsetof(TrapFrame, sepc));
+    trap_frame_word_set(frame_sp, offsetof(TrapFrame, sepc), sepc + RISCV_INSN_BYTES);
+}
+
+fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
+    let scause: usize = trap_frame_word(frame_sp, offsetof(TrapFrame, scause));
+    match trap_cause_decode(scause) {
+        TrapCause::Breakpoint => {
+            riscv_trap_breakpoints = riscv_trap_breakpoints + 1;
+            trap_frame_step_over(frame_sp);
+        }
+        TrapCause::IllegalInstruction => {
+            riscv_trap_illegal_instructions = riscv_trap_illegal_instructions + 1;
+            trap_frame_step_over(frame_sp);
+        }
+        TrapCause::SupervisorTimer => {
+            riscv_trap_timer_interrupts = riscv_trap_timer_interrupts + 1;
+            riscv_timer_disarm();
+        }
+        TrapCause::Other => {
+            riscv_trap_unexpected(scause,
+                trap_frame_word(frame_sp, offsetof(TrapFrame, sepc)),
+                trap_frame_word(frame_sp, offsetof(TrapFrame, stval)));
+        }
+    }
+    return frame_sp;
+}

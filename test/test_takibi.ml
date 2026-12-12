@@ -18243,6 +18243,28 @@ linear struct Owner746b[page: usize] {
    instead of terminating at the next list element, found the hard way as
    a "this expression has type unit Alcotest.test_case but... left-hand
    side of a sequence" error while first adding these tests. *)
+(* GitHub issue #1671: the riscv32 exception frame, in register order. *)
+let rv_frame_src =
+  "struct packed RvFrame {
+     x1: usize; x2: usize; x3: usize; x4: usize; x5: usize; x6: usize;
+     x7: usize; x8: usize; x9: usize; x10: usize; x11: usize; x12: usize;
+     x13: usize; x14: usize; x15: usize; x16: usize; x17: usize; x18: usize;
+     x19: usize; x20: usize; x21: usize; x22: usize; x23: usize; x24: usize;
+     x25: usize; x26: usize; x27: usize; x28: usize; x29: usize; x30: usize;
+     x31: usize; sepc: usize; sstatus: usize; scause: usize; stval: usize;
+   }
+   "
+
+(* The same frame with stval left out. *)
+let rv_frame_no_stval =
+  let marker = " stval: usize;" in
+  let i = Option.get (List.find_opt (fun i ->
+    String.sub rv_frame_src i (String.length marker) = marker)
+    (List.init (String.length rv_frame_src - String.length marker) Fun.id)) in
+  String.sub rv_frame_src 0 i
+  ^ String.sub rv_frame_src (i + String.length marker)
+      (String.length rv_frame_src - i - String.length marker)
+
 let exc_frame_src =
   "struct packed ExcFrame {
      x0: usize; x1: usize; x2: usize; x3: usize; x4: usize; x5: usize;
@@ -29057,6 +29079,10 @@ fn check() {
          "csrr_stval", "csrr\ta0, stval";
          "csrr_satp", "csrr\ta0, satp";
          "csrw_satp", "csrw\tsatp, a0";
+         "csrr_time", "rdtime\ta0";
+         "csrr_timeh", "rdtimeh\ta0";
+         "csrw_stimecmp", "csrw\tstimecmp, a0";
+         "csrw_stimecmph", "csrw\tstimecmph, a0";
        ] in
        let rv_rows = List.filter (fun (spec : Takibi.Instr_spec.t) ->
          List.mem_assoc Takibi.Instr_spec.Riscv32 spec.lowerings)
@@ -29206,7 +29232,12 @@ fn check() {
      found reaching a codegen error (exception_entry/exception_restore as
      an internal BUG) are refused at type check, one case per surface, and
      still compile on a target codegen lowers. *)
-  Alcotest.test_case "issue #1578: exception_entry is rejected on riscv32 at type-check time" `Quick
+  (* GitHub issue #1671 (was #1578's riscv32 refusal): riscv32 now has a
+     frame + dispatch lowering with its own register set. The AArch64
+     frame and every AArch64-only key are refused on riscv32 at type
+     check, a riscv64 triple still has no lowering, and the AArch64 form
+     still compiles there. *)
+  Alcotest.test_case "issue #1671: exception_entry on riscv32 refuses AArch64 keys and frames" `Quick
     (fun () ->
        let src = exc_frame_src ^
          "fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
@@ -29218,21 +29249,72 @@ fn check() {
           }" in
        with_codegen_target "riscv32-unknown-none-elf" (fun () ->
          expect_type_error
-           "exception_entry has no lowering for target 'riscv32-unknown-none-elf'"
+           "exception_entry 'el1_current_irq_entry' key 'before' has no riscv32 lowering"
+           src ();
+         expect_type_error
+           "frame 'ExcFrame' has field 'x0', which is not a riscv32 exception-frame register name"
+           (exc_frame_src ^
+            "fn my_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+             exception_entry e { frame: ExcFrame; dispatch: my_dispatch; }") ());
+       with_codegen_target "riscv64-unknown-none-elf" (fun () ->
+         expect_type_error
+           "exception_entry has no lowering for target 'riscv64-unknown-none-elf'"
            src ());
        with_codegen_target "aarch64-none-elf" (fun () ->
          ignore (gen_codegen src)));
 
-  Alcotest.test_case "issue #1578: exception_restore is rejected on riscv32 at type-check time" `Quick
+  Alcotest.test_case "issue #1671: exception_restore on riscv32 refuses after_switch and AArch64 frames" `Quick
     (fun () ->
-       let src = exc_frame_src ^
-         "exception_restore el0_context_resume { frame: ExcFrame; }" in
        with_codegen_target "riscv32-unknown-none-elf" (fun () ->
          expect_type_error
-           "exception_restore has no lowering for target 'riscv32-unknown-none-elf'"
-           src ());
-       with_codegen_target "aarch64-none-elf" (fun () ->
-         ignore (gen_codegen src)));
+           "frame 'ExcFrame' has field 'x0', which is not a riscv32 exception-frame register name"
+           (exc_frame_src ^ "exception_restore el0_context_resume { frame: ExcFrame; }") ();
+         expect_type_error
+           "exception_restore 'r' key 'after_switch' has no riscv32 lowering"
+           (rv_frame_src ^ "fn hook(frame_sp: usize) {}
+             exception_restore r { frame: RvFrame; after_switch: hook; }") ();
+         expect_type_error
+           "frame 'RvFrame' is missing register field 'stval'"
+           (rv_frame_no_stval ^ "exception_restore r { frame: RvFrame; }") ()));
+
+  (* GitHub issue #1671: the riscv32 lowering, assembled and disassembled.
+     Offsets follow the declared order at 4 bytes a field (35 fields, 140
+     bytes, rounded to 144); x2 is stored as sp + 144 and reloaded last,
+     right before sret; the CSRs are read into t0 and written back from
+     the frame; the standalone restore masks SIE before it moves sp. *)
+  Alcotest.test_case "issue #1671: riscv32 exception_entry/exception_restore lower to an sret frame" `Quick
+    (fun () ->
+       let text = riscv32_disassemble (rv_frame_src ^
+         "fn rv_dispatch(frame_sp: usize) -> usize { return frame_sp; }
+          exception_entry rv_trap_entry { frame: RvFrame; dispatch: rv_dispatch; }
+          exception_restore rv_trap_resume { frame: RvFrame; }") in
+       let lines = String.split_on_char '\n' text
+         |> List.map String.trim
+         |> List.filter_map (fun l ->
+              match String.index_opt l '\t' with
+              | Some i when String.length l > 0 && l.[String.length l - 1] <> ':' ->
+                  Some (String.sub l (i + 1) (String.length l - i - 1))
+              | _ -> None) in
+       let has insn =
+         if not (List.mem insn lines) then
+           Alcotest.failf "expected %S in:\n%s" insn text in
+       List.iter has [
+         "addi\tsp, sp, -0x90"; "sw\tra, 0x0(sp)"; "addi\tt0, sp, 0x90";
+         "sw\tt0, 0x4(sp)"; "csrr\tt0, sepc"; "sw\tt0, 0x7c(sp)";
+         "csrr\tt0, stval"; "sw\tt0, 0x88(sp)"; "csrw\tsepc, t0";
+         "csrw\tsstatus, t0"; "csrci\tsstatus, 0x2"; "sret" ];
+       (* sp is reloaded immediately before every sret, and nothing
+          writes a CSR after the sstatus write but loads. *)
+       let rec scan = function
+         | a :: ("sret" :: _ as rest) ->
+             if a <> "lw\tsp, 0x4(sp)" then
+               Alcotest.failf "sret preceded by %S, not the sp reload" a;
+             scan rest
+         | _ :: rest -> scan rest
+         | [] -> () in
+       scan lines;
+       Alcotest.(check int) "two sret paths" 2
+         (List.length (List.filter (( = ) "sret") lines)));
 
   Alcotest.test_case "issue #1578: publication record operations are rejected on riscv32 at type-check time" `Quick
     (fun () ->

@@ -8370,7 +8370,7 @@ let gen_vector_table entries =
    offset from the struct's own declared order (packed, sequential). `who`
    only words the BUG-message if type_inf.ml somehow let something bad
    through -- these are defensive asserts, not real user-facing checks. *)
-let exception_frame_offsets who name frame =
+let exception_frame_offsets ?(word = 8) who name frame =
   let fields = match Hashtbl.find_opt struct_fields frame with
     | Some fs -> fs
     | None -> raise (Error (Printf.sprintf
@@ -8378,7 +8378,7 @@ let exception_frame_offsets who name frame =
          type_inf.ml should have already validated this" who name frame))
   in
   let field_size = function
-    | TypeUsize -> 8
+    | TypeUsize -> word
     | TypeArray (TypeU8, 16) -> 16
     | _ -> raise (Error (Printf.sprintf
         "BUG: %s '%s' frame '%s' has an unexpected field type -- \
@@ -8610,11 +8610,7 @@ let emit_exception_restore off total =
    instruction-count increase for not depending on declaration order,
    correctness over micro-optimization for what is an interrupt/fail-stop
    path, not a hot loop). *)
-let gen_exception_entry name frame dispatch tail before after_switch guard dispatch_stack =
-  (match Target_info.exception_frame_lowering ~what:"exception_entry"
-           (target_triple !the_module) with
-   | Ok () -> ()
-   | Error message -> raise (Error message));
+let gen_aarch64_exception_entry name frame dispatch tail before after_switch guard dispatch_stack =
   let (off, total) = exception_frame_offsets "exception_entry" name frame in
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   a "\t.section .text, \"ax\"\n\t.global %s\n%s:\n\tsub\tsp, sp, #%d\n" name name total;
@@ -8768,11 +8764,7 @@ let gen_exception_entry name frame dispatch tail before after_switch guard dispa
    eret half, for a standalone resume entry point reached via an ordinary
    call with the frame's own address already in x0 (AAPCS first-argument
    register) -- exactly el0_context_resume's existing shape. *)
-let gen_exception_restore name frame after_switch =
-  (match Target_info.exception_frame_lowering ~what:"exception_restore"
-           (target_triple !the_module) with
-   | Ok () -> ()
-   | Error message -> raise (Error message));
+let gen_aarch64_exception_restore name frame after_switch =
   let (off, total) = exception_frame_offsets "exception_restore" name frame in
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   a "\t.section .text, \"ax\"\n\t.global %s\n%s:\n" name name;
@@ -8791,6 +8783,81 @@ let gen_exception_restore name frame after_switch =
   Option.iter (fun hook ->
     a "\tmov\tx0, sp\n\tbl\t%s\n" hook) after_switch;
   emit_exception_restore off total
+
+(* GitHub issue #1671: the riscv32 lowering, frame + dispatch only (the
+   type checker refuses every other key on riscv32). The trap has already
+   cleared sstatus.SIE, and nothing here sets it, so the whole sequence
+   runs masked. x2 (sp) is saved as the interrupted value (sp + total) and
+   restored last, since every other load is sp-relative; t0 (x5) is the
+   CSR shuffle scratch and is reloaded from the frame afterwards.
+
+   Restore invariant (kernel/arch/riscv/AGENTS.md): SIE is clear before
+   the csrw of sepc and sstatus, and only loads follow them before sret.
+   The saved sstatus was captured with SIE = 0 (the trap cleared it; SPIE
+   holds the interrupted value), so writing it back keeps the mask. *)
+let riscv32_frame_csrs = ["sepc"; "sstatus"; "scause"; "stval"]
+
+let emit_riscv32_exception_restore off =
+  let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  a "\tlw\tt0, %d(sp)\n\tcsrw\tsepc, t0\n" (off "sepc");
+  a "\tlw\tt0, %d(sp)\n\tcsrw\tsstatus, t0\n" (off "sstatus");
+  for i = 1 to 31 do
+    if i <> 2 then a "\tlw\tx%d, %d(sp)\n" i (off (Printf.sprintf "x%d" i))
+  done;
+  a "\tlw\tx2, %d(sp)\n\tsret\n" (off "x2")
+
+let gen_riscv32_exception_entry name frame dispatch =
+  let (off, total) = exception_frame_offsets ~word:4 "exception_entry" name frame in
+  let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  a "\t.section .text, \"ax\"\n\t.balign 4\n\t.global %s\n%s:\n\taddi\tsp, sp, -%d\n"
+    name name total;
+  for i = 1 to 31 do
+    if i <> 2 then a "\tsw\tx%d, %d(sp)\n" i (off (Printf.sprintf "x%d" i))
+  done;
+  a "\taddi\tt0, sp, %d\n\tsw\tt0, %d(sp)\n" total (off "x2");
+  List.iter (fun csr -> a "\tcsrr\tt0, %s\n\tsw\tt0, %d(sp)\n" csr (off csr))
+    riscv32_frame_csrs;
+  (* Dispatch is a new call-chain root: clear the frame pointer (s0) as
+     the AArch64 entry clears x29. *)
+  a "\tmv\ts0, zero\n\tmv\ta0, sp\n\tcall\t%s\n\tmv\tsp, a0\n" dispatch;
+  emit_riscv32_exception_restore off
+
+(* Reached by an ordinary call with the frame address in a0. SIE is masked
+   before sp moves to the frame, for the same reason the AArch64 restore
+   masks DAIF.I before `mov sp, x0`. *)
+let gen_riscv32_exception_restore name frame =
+  let (off, _) = exception_frame_offsets ~word:4 "exception_restore" name frame in
+  let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  a "\t.section .text, \"ax\"\n\t.balign 4\n\t.global %s\n%s:\n" name name;
+  a "\tcsrci\tsstatus, 2\n\tmv\tsp, a0\n";
+  emit_riscv32_exception_restore off
+
+let exception_frame_kind what =
+  match Target_info.exception_frame_kind ~what (target_triple !the_module) with
+  | Ok kind -> kind
+  | Error message -> raise (Error message)
+
+let gen_exception_entry name frame dispatch tail before after_switch guard dispatch_stack =
+  match exception_frame_kind "exception_entry" with
+  | Target_info.Aarch64_frame ->
+      gen_aarch64_exception_entry name frame dispatch tail before after_switch guard dispatch_stack
+  | Target_info.Riscv32_frame ->
+      if tail <> None || before <> None || after_switch <> None || guard <> None
+         || dispatch_stack <> None then
+        raise (Error (Printf.sprintf
+          "BUG: exception_entry '%s' uses a key riscv32 has no lowering for \
+           -- type_inf.ml should have already rejected this" name));
+      gen_riscv32_exception_entry name frame dispatch
+
+let gen_exception_restore name frame after_switch =
+  match exception_frame_kind "exception_restore" with
+  | Target_info.Aarch64_frame -> gen_aarch64_exception_restore name frame after_switch
+  | Target_info.Riscv32_frame ->
+      if after_switch <> None then
+        raise (Error (Printf.sprintf
+          "BUG: exception_restore '%s' after_switch on riscv32 -- \
+           type_inf.ml should have already rejected this" name));
+      gen_riscv32_exception_restore name frame
 
 (* Check the target-width values already produced by global initialization. *)
 let check_diagnostic_event_ids file prog =

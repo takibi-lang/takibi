@@ -1,0 +1,60 @@
+// GitHub issue #1671: the riscv32 S-mode timer through Sstc (maintainer
+// decision D58: no SBI timer call; the boot ROM sets menvcfgh.STCE). The
+// 64-bit time and stimecmp are two CSR halves each on RV32.
+//
+// Current limitations (2026-12-12):
+// - One hart, and the deadline is a tick count of the platform timebase
+//   (10 MHz on QEMU virt, 1 MHz on the takibi-hardware SoC); reading the
+//   timebase from the DTB comes with Sv32 (#1671 plan, M2).
+
+const RISCV_SIE_STIE: usize = 0x20;
+const RISCV_SSTATUS_SIE: usize = 0x2;
+const RISCV_HALF_MAX: usize = 0xFFFFFFFF;
+
+// time as (hi, lo): read hi, lo, hi again and retry if lo wrapped between.
+fn riscv_time_now_lo_hi() -> (usize, usize) {
+    while (true) {
+        let hi: usize = csrr_timeh();
+        let lo: usize = csrr_time();
+        if (csrr_timeh() == hi) {
+            return (lo, hi);
+        }
+    }
+    return (0, 0);
+}
+
+// Write a 64-bit compare value without a transient early deadline: the
+// high half goes to the maximum first, then the low half, then the real
+// high half.
+private fn riscv_stimecmp_write(lo: usize, hi: usize) {
+    csrw_stimecmph(RISCV_HALF_MAX);
+    csrw_stimecmp(lo);
+    csrw_stimecmph(hi);
+}
+
+// Fire once `ticks` timebase ticks from now.
+fn riscv_timer_arm(ticks: usize) {
+    let (lo, hi) = riscv_time_now_lo_hi();
+    let room: usize = RISCV_HALF_MAX - lo;
+    if (ticks > room) {
+        riscv_stimecmp_write(ticks - room - 1, hi + 1);
+    } else {
+        riscv_stimecmp_write(lo + ticks, hi);
+    }
+}
+
+fn riscv_timer_disarm() {
+    riscv_stimecmp_write(RISCV_HALF_MAX, RISCV_HALF_MAX);
+}
+
+fn riscv_timer_interrupt_enable() {
+    csrw_sie(csrr_sie() | RISCV_SIE_STIE);
+}
+
+fn riscv_interrupts_on() {
+    csrw_sstatus(csrr_sstatus() | RISCV_SSTATUS_SIE);
+}
+
+fn riscv_interrupts_off() {
+    csrw_sstatus(csrr_sstatus() & (RISCV_HALF_MAX ^ RISCV_SSTATUS_SIE));
+}
