@@ -102,14 +102,14 @@ were found rather than inventing findings.
 
 
 When the issue's acceptance holds and its tests pass, and before you report
-`done`, run the audit and append it, in Japanese, to the dedicated audit named in
+`done`, run the audit and append it, in English, to the dedicated audit named in
 your prompt under `~/.takibi-sessions/audits/`. Prepare the complete section
 in a private temporary file, then run
 `python3 scripts/audit_append.py <audit-file> <section-file>`.
 The helper appends the unchanged bytes under the adjacent audit-file lock
 and creates the audit if needed. Use it for every audit write, including
 addenda. Read predecessor audits as evidence and preserve their contents.
-Keep private Japanese audit copies outside the checkout, including its Git
+Keep private audit copies outside the checkout, including its Git
 metadata, in a coordinator-assigned `~/.takibi-sessions/evidence/` directory.
 The main checkout's ASCII scan also traverses its actual `.git` directory;
 a worker's `.git` file does not expose that difference during worker checks.

@@ -66,7 +66,7 @@ Ask at once only a decision that blocks a land or a queue. Hold the rest
 in the decision file and present them together at the next status check
 (decided 2026-12-10, #753).
 
-Consolidate newly needed decisions into one Japanese Markdown file for the
+Consolidate newly needed decisions into one English Markdown file for the
 away period, `~/.takibi-sessions/decisions/<YYYY-MM-DD>.md`. Reuse that file
 for the period; if the date's existing file belongs to another period or
 session, choose a unique suffix. Preserve prior contents. Record for each:
@@ -100,7 +100,7 @@ Pause workers cooperatively. At each worker sub-session boundary require the
 shared contract's audit and recurrence-prevention review, even for a partial
 slice. Let any land finish; do not write tracked files during it.
 
-On an explicit close/handoff request, write a Japanese
+On an explicit close/handoff request, write an English
 `~/.takibi-sessions/handoff.md` after reconciling the actual Git state. Include:
 
 - Timestamp, checkout, agent runtime, main and origin/main hashes.

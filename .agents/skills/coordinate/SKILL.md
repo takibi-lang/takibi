@@ -14,7 +14,8 @@ itself after checking the end-of-issue audit, and reports afterwards.
 The coordinator decides what `DECISIONS.md` "Coordinator defaults" covers
 and escalates the rest (exception-based gate, #753, 2026-10-16).
 
-Talk to the maintainer in Japanese. Everything written to Git or GitHub stays
+Talk to the maintainer in Japanese. Everything written to Git, GitHub or
+`~/.takibi-sessions/` (audits, evidence, decisions, handoff) stays
 English ASCII.
 
 ## Session lifecycle
@@ -193,7 +194,7 @@ commits, audit files and issue comments are the restart evidence.
 2. Let a running land finish rather than killing it. If one must be killed,
    kill its whole process group: a killed `scripts/land.sh` once left its
    `make allcheck` child holding the suite lease.
-3. Write a Japanese handoff note, `~/.takibi-sessions/handoff.md`: issues in
+3. Write an English handoff note, `~/.takibi-sessions/handoff.md`: issues in
    progress, worktree paths and branches, branches not yet landed, audit
    files awaiting review, decisions pending.
 4. Exit. A new coordinator reads the handoff note and audit files, checks
