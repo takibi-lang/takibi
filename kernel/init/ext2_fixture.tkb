@@ -1724,11 +1724,3 @@ fn kernel_test_platform_storage(phase: borrow TestDriverPhase[driver]) {
         }
     }
 }
-
-// GitHub issue #1691: was #[test_only] in kernel/fs/ext2/ext2.tkb (#1638);
-// the fixture is its only caller and it names no private ext2 item.
-
-// Transfer a linked file's authority to its directory entry. A later
-// pathname unlink derives the current blocks from the inode, including
-// replacements made after publication, rather than this initial owner.
-fn ext2_linked_file_keep(linked: sink Ext2LinkedFile[inode, block]) {}

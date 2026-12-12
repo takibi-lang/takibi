@@ -4337,6 +4337,12 @@ fn ext2_linked_file_new(block_owner: sink Ext2BlockOwner[block],
 // this kernel's choice.
 const EXT2_ROOT_INODE: usize = 2;
 
+// Transfer a linked file's authority to its directory entry. A later
+// pathname unlink derives the current blocks from the inode, including
+// replacements made after publication, rather than this initial owner.
+#[test_only]
+fn ext2_linked_file_keep(linked: sink Ext2LinkedFile[inode, block]) {}
+
 #[test_only]
 fn ext2_create_root_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, name: []const u8, content: []const u8)
         -> Ext2CreateResult {
