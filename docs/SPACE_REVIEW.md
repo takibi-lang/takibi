@@ -1808,3 +1808,13 @@ is the same, only its file and link order changed. The production images
 (kernel-production.elf: QEMU text 698200 B, RPi5 4092664 B) already dropped
 these unused functions at link time, so the move removes them from the
 production compile closure, not from the linked bytes. Accepted.
+
+## riscv32 trap lowering (#1671, 2026-12-12)
+
+The compiler gained a riscv32 `exception_entry` / `exception_restore`
+lowering and four Sstc CSR builtins; the AArch64 path was only renamed.
+`scripts/space_delta.py` against origin/main: both production kernels are
+unchanged (QEMU text 931940, data 4728, bss 1376256, usable RAM start
+0x40238000; RPi5 text 4327152, data 5704, bss 1871872, usable RAM start
+0x7f0000), and no data, BSS or read-only symbol changed size. The riscv32
+harness image is test-only and has no workload to measure yet.
