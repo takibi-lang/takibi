@@ -202,6 +202,7 @@ def reliability(rows):
 def render(rows):
     """docs/DEFECTS.md, a pure function of the rows."""
     by_prov = collections.Counter(r["provenance"] for r in rows)
+    any_auto = any(r["classified"] == "auto" for r in rows)
     spans = {}
     for r in rows:
         lo, hi = spans.get(r["provenance"], (r["date"], r["date"]))
@@ -244,9 +245,18 @@ def render(rows):
         "- From 2026-10-11 to 2026-12-10 rows come from the audits' defect tables",
         "  (complete as far as each audit recorded its defects). Issues closed in",
         "  that period without an audit are reconstructed rows.",
+    ] + ([
         "- Backfilled rows hold classified labels, not the audits' text: class,",
         "  cause and rung were assigned by keyword (`classified` = `auto`). Rows",
         "  added from 2026-12-11 on are written by hand (`reviewed`).",
+    ] if any_auto else [
+        "- Backfilled rows were first labelled by keyword; #1658 then checked",
+        "  every one by hand against its audit row or issue and rewrote its",
+        "  cause in a short public summary, never the audit's text",
+        "  (`classified` = `reviewed`; `sample` rows keep the keyword answer).",
+        "  Rows added from 2026-12-11 on are written by hand. Where the sources",
+        "  are silent a row says \"evidence thin\" rather than guess.",
+    ]) + [
         "- The backfilled rows were produced by `scripts/defect_ledger_backfill.py`",
         "  (one-time, re-runnable, not in any check lane). Its input is the",
         "  private session audits and the GitHub issue list; it writes only",
@@ -281,10 +291,14 @@ def render(rows):
         count = collections.Counter(r[key] for r in rows)
         hand = collections.Counter(r[key] for r in rows if r["classified"] != "auto")
         out += [f"### {title}", ""]
-        out += table([key, "counted rows (indicative)", "reviewed only"],
-                     [[v, count[v], hand[v]] for v in values])
+        if any_auto:
+            out += table([key, "counted rows (indicative)", "reviewed only"],
+                         [[v, count[v], hand[v]] for v in values])
+        else:
+            out += table([key, "counted rows"], [[v, count[v]] for v in values])
         out.append("")
-    out += ["## Trends by month (counted rows, indicative only)", ""]
+    out += ["## Trends by month (counted rows"
+            + (", indicative only)" if any_auto else ")"), ""]
     for key, values, title in (("class", CLASSES, "Class"),
                                ("found_by", FOUND_BY, "Found by"),
                                ("rung", RUNGS, "Prevention rung")):

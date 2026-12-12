@@ -34,9 +34,12 @@ Each row records where it came from. The periods are not equally complete:
 - From 2026-10-11 to 2026-12-10 rows come from the audits' defect tables
   (complete as far as each audit recorded its defects). Issues closed in
   that period without an audit are reconstructed rows.
-- Backfilled rows hold classified labels, not the audits' text: class,
-  cause and rung were assigned by keyword (`classified` = `auto`). Rows
-  added from 2026-12-11 on are written by hand (`reviewed`).
+- Backfilled rows were first labelled by keyword; #1658 then checked
+  every one by hand against its audit row or issue and rewrote its
+  cause in a short public summary, never the audit's text
+  (`classified` = `reviewed`; `sample` rows keep the keyword answer).
+  Rows added from 2026-12-11 on are written by hand. Where the sources
+  are silent a row says "evidence thin" rather than guess.
 - The backfilled rows were produced by `scripts/defect_ledger_backfill.py`
   (one-time, re-runnable, not in any check lane). Its input is the
   private session audits and the GitHub issue list; it writes only
@@ -74,45 +77,45 @@ every total and trend below leaves them out.
 
 ### Class
 
-| class | counted rows (indicative) | reviewed only |
-| --- | --- | --- |
-| compiler | 311 | 311 |
-| kernel | 622 | 622 |
-| linux_user | 24 | 24 |
-| model | 52 | 52 |
-| test | 489 | 489 |
-| tooling | 503 | 503 |
-| docs | 96 | 96 |
-| hardware | 10 | 10 |
-| other | 34 | 34 |
-| worker-slip | 0 | 0 |
-| not-a-defect | 0 | 0 |
+| class | counted rows |
+| --- | --- |
+| compiler | 311 |
+| kernel | 622 |
+| linux_user | 24 |
+| model | 52 |
+| test | 489 |
+| tooling | 503 |
+| docs | 96 |
+| hardware | 10 |
+| other | 34 |
+| worker-slip | 0 |
+| not-a-defect | 0 |
 
 ### Found by
 
-| found_by | counted rows (indicative) | reviewed only |
-| --- | --- | --- |
-| type-error | 69 | 69 |
-| compiler-lint | 20 | 20 |
-| runtime-check | 9 | 9 |
-| test | 705 | 705 |
-| qemu | 48 | 48 |
-| hardware | 43 | 43 |
-| review | 1236 | 1236 |
-| design | 11 | 11 |
+| found_by | counted rows |
+| --- | --- |
+| type-error | 69 |
+| compiler-lint | 20 |
+| runtime-check | 9 |
+| test | 705 |
+| qemu | 48 |
+| hardware | 43 |
+| review | 1236 |
+| design | 11 |
 
 ### Prevention rung
 
-| rung | counted rows (indicative) | reviewed only |
-| --- | --- | --- |
-| type system | 302 | 302 |
-| compiler lint | 14 | 14 |
-| model check | 64 | 64 |
-| build check | 713 | 713 |
-| test | 433 | 433 |
-| none | 615 | 615 |
+| rung | counted rows |
+| --- | --- |
+| type system | 302 |
+| compiler lint | 14 |
+| model check | 64 |
+| build check | 713 |
+| test | 433 |
+| none | 615 |
 
-## Trends by month (counted rows, indicative only)
+## Trends by month (counted rows)
 
 ### Class
 

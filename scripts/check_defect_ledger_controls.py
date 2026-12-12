@@ -143,8 +143,8 @@ def main():
     doc = ledger.render(rows)
     if problems or [r["id"] for r in ledger.counted(rows)] != ["D0001", "D0002"]:
         failures.append(f"excluded rows were counted: {problems!r}")
-    elif ("| kernel | 1 | 1 |" not in doc or "| worker-slip | 0 | 0 |" not in doc
-          or "| not-a-defect | 0 | 0 |" not in doc
+    elif ("| kernel | 1 |" not in doc or "| worker-slip | 0 |" not in doc
+          or "| not-a-defect | 0 |" not in doc
           or "| 2026-12 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |" not in doc):
         failures.append("DEFECTS.md totals or trends count an excluded row")
 
