@@ -1,12 +1,12 @@
 {
   "date": "2026-12-12",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "6fb0f7004b71db10c6c3e7306a6d839fdbd7c9e5f3b1f2444fe605f03561f911",
-  "workload": "Issues #1660 and #1685: policy lists accept a module name (compiler policy pass only) and race-window-objects compiles every overlay; no kernel source or code generation change.",
+  "decision": "reuse",
+  "source_sha256": "b42975aaf5927eac60f4fd28c8e5632ec660a1765910bfe88d5b9e0df5ea7bb5",
+  "workload": "Issue #1695: the Makefile's CI part lists gain a debug part split out of qemu (CICHECK_PART_* variables and the cicheck target list only); no kernel source, build rule, layout or code generation change.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against d0fc97b3b on the #1660+#1673+#1685 stack (addbb2155 changed no production source): text, data and BSS unchanged on both kernels, and both kernel-production.elf images byte-identical. Accepted.",
+  "assessment": "Reuse of the previous record: the change only regroups which CI job runs which lane, so linked images, data, BSS and page reservations are unchanged. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
