@@ -68,9 +68,9 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 0 |
-| class `not-a-defect` (the row records no defect) | 0 |
-| `duplicate_of` set (a later copy of an earlier row) | 0 |
+| class `worker-slip` (a slip in a worker's own procedure) | 89 |
+| class `not-a-defect` (the row records no defect) | 22 |
+| `duplicate_of` set (a later copy of an earlier row) | 66 |
 
 ## Totals
 
@@ -78,15 +78,15 @@ every total and trend below leaves them out.
 
 | class | counted rows (indicative) | reviewed only |
 | --- | --- | --- |
-| compiler | 274 | 167 |
-| kernel | 502 | 277 |
-| linux_user | 32 | 20 |
+| compiler | 266 | 159 |
+| kernel | 480 | 255 |
+| linux_user | 29 | 17 |
 | model | 100 | 30 |
-| test | 472 | 240 |
-| tooling | 435 | 308 |
-| docs | 123 | 47 |
+| test | 456 | 224 |
+| tooling | 405 | 278 |
+| docs | 122 | 46 |
 | hardware | 46 | 3 |
-| other | 644 | 127 |
+| other | 547 | 30 |
 | worker-slip | 0 | 0 |
 | not-a-defect | 0 | 0 |
 
@@ -94,25 +94,25 @@ every total and trend below leaves them out.
 
 | found_by | counted rows (indicative) | reviewed only |
 | --- | --- | --- |
-| type-error | 49 | 46 |
+| type-error | 40 | 37 |
 | compiler-lint | 19 | 8 |
-| runtime-check | 12 | 4 |
-| test | 734 | 385 |
+| runtime-check | 10 | 2 |
+| test | 685 | 336 |
 | qemu | 29 | 5 |
 | hardware | 37 | 9 |
-| review | 1737 | 751 |
+| review | 1620 | 634 |
 | design | 11 | 11 |
 
 ### Prevention rung
 
 | rung | counted rows (indicative) | reviewed only |
 | --- | --- | --- |
-| type system | 260 | 154 |
+| type system | 244 | 138 |
 | compiler lint | 61 | 5 |
-| model check | 79 | 27 |
-| build check | 791 | 389 |
-| test | 293 | 147 |
-| none | 1144 | 497 |
+| model check | 78 | 26 |
+| build check | 754 | 352 |
+| test | 287 | 141 |
+| none | 1027 | 380 |
 
 ## Trends by month (counted rows, indicative only)
 
@@ -124,8 +124,8 @@ every total and trend below leaves them out.
 | 2026-08 | 3 | 4 | 0 | 0 | 2 | 1 | 1 | 1 | 10 | 0 | 0 | 22 |
 | 2026-09 | 3 | 29 | 1 | 0 | 12 | 10 | 0 | 3 | 50 | 0 | 0 | 108 |
 | 2026-10 | 111 | 209 | 12 | 71 | 227 | 128 | 75 | 40 | 458 | 0 | 0 | 1331 |
-| 2026-11 | 97 | 187 | 13 | 20 | 140 | 164 | 27 | 0 | 114 | 0 | 0 | 762 |
-| 2026-12 | 58 | 73 | 6 | 9 | 91 | 132 | 20 | 2 | 12 | 0 | 0 | 403 |
+| 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
+| 2026-12 | 58 | 73 | 6 | 9 | 88 | 128 | 20 | 2 | 9 | 0 | 0 | 393 |
 
 ### Found by
 
@@ -135,8 +135,8 @@ every total and trend below leaves them out.
 | 2026-08 | 1 | 0 | 0 | 0 | 2 | 1 | 16 | 2 | 22 |
 | 2026-09 | 0 | 2 | 0 | 21 | 11 | 9 | 64 | 1 | 108 |
 | 2026-10 | 2 | 10 | 8 | 347 | 11 | 20 | 928 | 5 | 1331 |
-| 2026-11 | 40 | 3 | 4 | 267 | 2 | 0 | 446 | 0 | 762 |
-| 2026-12 | 6 | 4 | 0 | 99 | 3 | 7 | 283 | 1 | 403 |
+| 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
+| 2026-12 | 6 | 4 | 0 | 92 | 3 | 7 | 280 | 1 | 393 |
 
 ### Prevention rung
 
@@ -146,8 +146,8 @@ every total and trend below leaves them out.
 | 2026-08 | 2 | 0 | 0 | 0 | 0 | 20 | 22 |
 | 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
 | 2026-10 | 113 | 56 | 46 | 386 | 128 | 602 | 1331 |
-| 2026-11 | 105 | 2 | 19 | 205 | 88 | 343 | 762 |
-| 2026-12 | 36 | 3 | 7 | 167 | 54 | 136 | 403 |
+| 2026-11 | 89 | 2 | 18 | 173 | 82 | 231 | 595 |
+| 2026-12 | 36 | 3 | 7 | 162 | 54 | 131 | 393 |
 
 ## Root cause (rows written from 2026-12-11)
 
