@@ -180,10 +180,11 @@ for f in sorted((REPO / 'docs/wont-compile').glob('0*.md')):
 
 order = {'issue+commit': 0, 'wont-compile': 1, 'audit': 2, 'intermittent': 3}
 rows.sort(key=lambda r: (r['date'], order[r['provenance']]))
-cols = ['id', 'date', 'provenance', 'found_by', 'class', 'root_cause', 'why_missed', 'rung', 'why_not_higher', 'issues', 'commits', 'audit', 'classified', 'auto_label']
+cols = ['id', 'date', 'provenance', 'found_by', 'class', 'root_cause', 'why_missed', 'rung', 'why_not_higher', 'issues', 'commits', 'audit', 'classified', 'auto_label', 'duplicate_of']
 for r in rows:
     r['classified'] = 'auto' if r['provenance'] in ('audit', 'issue+commit') else 'reviewed'
     r['auto_label'] = '-'
+    r['duplicate_of'] = '-'
 out = ['\t'.join(cols)]
 for n, r in enumerate(rows, 1):
     r['id'] = f'D{n:04d}'

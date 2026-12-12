@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2158 | 2026-10-12 .. 2026-12-11 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2154 | 2026-10-12 .. 2026-12-11 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -61,30 +61,43 @@ column of an auto row is a coarse keyword category. The `reviewed only`
 column of each total counts just the rows checked by hand (`sample` and
 `reviewed`).
 
+## Excluded from counts
+
+Maintainer decision D62 (#1658): these rows stay in the table, but
+every total and trend below leaves them out.
+
+| reason | rows |
+| --- | --- |
+| class `worker-slip` (a slip in a worker's own procedure) | 0 |
+| class `not-a-defect` (the row records no defect) | 0 |
+| `duplicate_of` set (a later copy of an earlier row) | 0 |
+
 ## Totals
 
 ### Class
 
-| class | all rows (indicative) | reviewed only |
+| class | counted rows (indicative) | reviewed only |
 | --- | --- | --- |
 | compiler | 274 | 167 |
 | kernel | 502 | 277 |
 | linux_user | 32 | 20 |
-| model | 104 | 34 |
+| model | 100 | 30 |
 | test | 472 | 240 |
 | tooling | 435 | 308 |
 | docs | 123 | 47 |
 | hardware | 46 | 3 |
 | other | 644 | 127 |
+| worker-slip | 0 | 0 |
+| not-a-defect | 0 | 0 |
 
 ### Found by
 
-| found_by | all rows (indicative) | reviewed only |
+| found_by | counted rows (indicative) | reviewed only |
 | --- | --- | --- |
 | type-error | 49 | 46 |
 | compiler-lint | 19 | 8 |
 | runtime-check | 12 | 4 |
-| test | 738 | 389 |
+| test | 734 | 385 |
 | qemu | 29 | 5 |
 | hardware | 37 | 9 |
 | review | 1737 | 751 |
@@ -92,27 +105,27 @@ column of each total counts just the rows checked by hand (`sample` and
 
 ### Prevention rung
 
-| rung | all rows (indicative) | reviewed only |
+| rung | counted rows (indicative) | reviewed only |
 | --- | --- | --- |
 | type system | 260 | 154 |
 | compiler lint | 61 | 5 |
 | model check | 79 | 27 |
-| build check | 795 | 393 |
+| build check | 791 | 389 |
 | test | 293 | 147 |
 | none | 1144 | 497 |
 
-## Trends by month (all rows, indicative only)
+## Trends by month (counted rows, indicative only)
 
 ### Class
 
-| month | compiler | kernel | linux_user | model | test | tooling | docs | hardware | other | total |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2026-07 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
-| 2026-08 | 3 | 4 | 0 | 0 | 2 | 1 | 1 | 1 | 10 | 22 |
-| 2026-09 | 3 | 29 | 1 | 0 | 12 | 10 | 0 | 3 | 50 | 108 |
-| 2026-10 | 111 | 209 | 12 | 71 | 227 | 128 | 75 | 40 | 458 | 1331 |
-| 2026-11 | 97 | 187 | 13 | 22 | 140 | 164 | 27 | 0 | 114 | 764 |
-| 2026-12 | 58 | 73 | 6 | 11 | 91 | 132 | 20 | 2 | 12 | 405 |
+| month | compiler | kernel | linux_user | model | test | tooling | docs | hardware | other | worker-slip | not-a-defect | total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-07 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
+| 2026-08 | 3 | 4 | 0 | 0 | 2 | 1 | 1 | 1 | 10 | 0 | 0 | 22 |
+| 2026-09 | 3 | 29 | 1 | 0 | 12 | 10 | 0 | 3 | 50 | 0 | 0 | 108 |
+| 2026-10 | 111 | 209 | 12 | 71 | 227 | 128 | 75 | 40 | 458 | 0 | 0 | 1331 |
+| 2026-11 | 97 | 187 | 13 | 20 | 140 | 164 | 27 | 0 | 114 | 0 | 0 | 762 |
+| 2026-12 | 58 | 73 | 6 | 9 | 91 | 132 | 20 | 2 | 12 | 0 | 0 | 403 |
 
 ### Found by
 
@@ -122,8 +135,8 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-08 | 1 | 0 | 0 | 0 | 2 | 1 | 16 | 2 | 22 |
 | 2026-09 | 0 | 2 | 0 | 21 | 11 | 9 | 64 | 1 | 108 |
 | 2026-10 | 2 | 10 | 8 | 347 | 11 | 20 | 928 | 5 | 1331 |
-| 2026-11 | 40 | 3 | 4 | 269 | 2 | 0 | 446 | 0 | 764 |
-| 2026-12 | 6 | 4 | 0 | 101 | 3 | 7 | 283 | 1 | 405 |
+| 2026-11 | 40 | 3 | 4 | 267 | 2 | 0 | 446 | 0 | 762 |
+| 2026-12 | 6 | 4 | 0 | 99 | 3 | 7 | 283 | 1 | 403 |
 
 ### Prevention rung
 
@@ -133,8 +146,8 @@ column of each total counts just the rows checked by hand (`sample` and
 | 2026-08 | 2 | 0 | 0 | 0 | 0 | 20 | 22 |
 | 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
 | 2026-10 | 113 | 56 | 46 | 386 | 128 | 602 | 1331 |
-| 2026-11 | 105 | 2 | 19 | 207 | 88 | 343 | 764 |
-| 2026-12 | 36 | 3 | 7 | 169 | 54 | 136 | 405 |
+| 2026-11 | 105 | 2 | 19 | 205 | 88 | 343 | 762 |
+| 2026-12 | 36 | 3 | 7 | 167 | 54 | 136 | 403 |
 
 ## Root cause (rows written from 2026-12-11)
 

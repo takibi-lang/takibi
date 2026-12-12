@@ -86,14 +86,20 @@ does not complete the external evidence record.
 Append one row per fixed defect to `docs/defects.tsv` (#1655), including test
 and harness defects and red land retries, then run
 `python3 scripts/check_defect_ledger.py --write` to regenerate
-`docs/DEFECTS.md`. Columns, tab-separated: the next `D` id, today's date,
+`docs/DEFECTS.md`. Columns, tab-separated: the next `D` id (ids are stable references: a removed row leaves a gap, never renumber), today's date,
 provenance `audit`, the Found-by value, class (compiler, kernel, linux_user,
-model, test, tooling, docs, hardware, other), root cause, why the tests
-missed it, the strongest prevention rung taken (type system, compiler lint,
-model check, build check, test, none), why not higher, `#issue` list, fix
-commit hashes (or `-` until committed), and the audit reference
-`<audit file stem>:<row>`, then `reviewed` and `-` (the classified and
-auto_label columns). The repository is public: write a short English
+model, test, tooling, docs, hardware, other, worker-slip, not-a-defect),
+root cause, why the tests missed it, the strongest prevention rung taken
+(type system, compiler lint, model check, build check, test, none), why not
+higher, `#issue` list, fix commit hashes (or `-` until committed), and the
+audit reference `<audit file stem>:<row>`, then `reviewed`, `-` and `-` (the
+classified, auto_label and duplicate_of columns). Maintainer decision D62
+(#1658): use class `worker-slip` for a slip in your own procedure (a wrong
+flag, a guessed path, a stale artifact) and `not-a-defect` for a row that
+records no defect; when the defect is already in the ledger, put the first
+row's id in duplicate_of. All three stay in the table but are left out of
+the totals and trends. A model-map restamp after an intended change is not a
+defect and gets no row. The repository is public: write a short English
 factual summary, never the audit's private text. `make langcheck` refuses a
 malformed row, a stale `DEFECTS.md`, and an issue-closing commit whose
 Found-by is not `design` while no row names the issue. To read the row you added, run `make defects-md DEFECTS_ARGS='--issue N'` and

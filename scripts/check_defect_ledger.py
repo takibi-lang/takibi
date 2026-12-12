@@ -34,7 +34,7 @@ LEDGER_BASE = "216d6065c"
 
 COLUMNS = ["id", "date", "provenance", "found_by", "class", "root_cause",
            "why_missed", "rung", "why_not_higher", "issues", "commits", "audit",
-           "classified", "auto_label"]
+           "classified", "auto_label", "duplicate_of"]
 # auto: class and rung assigned by keyword in the one-time backfill.
 # sample: an auto row in the seeded 50-row hand review; auto_label keeps the
 # keyword answer ("class/rung", "?" for a rung not judgeable from public
@@ -51,7 +51,14 @@ PROVENANCE = {
 FOUND_BY = ["type-error", "compiler-lint", "runtime-check", "test", "qemu",
             "hardware", "review", "design"]
 CLASSES = ["compiler", "kernel", "linux_user", "model", "test", "tooling",
-           "docs", "hardware", "other"]
+           "docs", "hardware", "other", "worker-slip", "not-a-defect"]
+# Maintainer decision D62 (#1658): every audit row is kept, but a slip in a
+# worker's own procedure (a wrong flag, a guessed path, a stale artifact), a
+# row that records no defect, and a later copy of a defect already in the
+# ledger (duplicate_of names the first row) are left out of every total and
+# trend table.
+EXCLUDED_CLASSES = ["worker-slip", "not-a-defect"]
+DUPLICATE_OF = re.compile(r"^(-|D\d{4})$")
 # Strongest first, as AGENTS.md's prevention order prefers.
 RUNGS = ["type system", "compiler lint", "model check", "build check", "test",
          "none"]
@@ -86,9 +93,14 @@ def parse(text):
         for name, value in row.items():
             if value != value.strip() or not value:
                 problems.append(f"{where}: empty or padded {name}")
-        want = f"D{len(rows) + 1:04d}"
-        if row["id"] != want:
-            problems.append(f"{where}: id {row['id']!r}, want {want!r}")
+        # Ids are stable references (commit messages, audits, issue comments
+        # cite them), so a removed row leaves a gap and nothing is renumbered
+        # (#1658); ids only have to increase.
+        last_id = rows[-1]["id"] if rows else "D0000"
+        if not re.match(r"^D\d{4}$", row["id"]) or row["id"] <= last_id:
+            problems.append(f"{where}: id {row['id']!r} is not a D id after "
+                            f"{last_id!r}")
+            continue
         try:
             datetime.date.fromisoformat(row["date"])
         except ValueError:
@@ -121,8 +133,20 @@ def parse(text):
             problems.append(f"{where}: a {row['provenance']} row names an audit")
         if row["found_by"] == "design" and row["provenance"] != "wont-compile":
             problems.append(f"{where}: found_by design is not a defect")
+        dup = row["duplicate_of"]
+        if not DUPLICATE_OF.match(dup):
+            problems.append(f"{where}: duplicate_of {dup!r} is not - or a D id")
+        elif dup != "-" and dup not in {r["id"] for r in rows}:
+            problems.append(f"{where}: duplicate_of {dup} does not name an "
+                            f"earlier row")
         rows.append(row)
     return rows, problems
+
+
+def counted(rows):
+    """The rows totals and trends count (D62): not excluded, not a copy."""
+    return [r for r in rows if r["class"] not in EXCLUDED_CLASSES
+            and r["duplicate_of"] == "-"]
 
 
 def table(header, body):
@@ -227,19 +251,35 @@ def render(rows):
         "",
     ] + reliability(rows) + [
         "",
+        "## Excluded from counts",
+        "",
+        "Maintainer decision D62 (#1658): these rows stay in the table, but",
+        "every total and trend below leaves them out.",
+        "",
+    ] + table(["reason", "rows"], [
+        ["class `worker-slip` (a slip in a worker's own procedure)",
+         sum(r["class"] == "worker-slip" for r in rows)],
+        ["class `not-a-defect` (the row records no defect)",
+         sum(r["class"] == "not-a-defect" for r in rows)],
+        ["`duplicate_of` set (a later copy of an earlier row)",
+         sum(r["duplicate_of"] != "-" and r["class"] not in EXCLUDED_CLASSES
+             for r in rows)],
+    ]) + [
+        "",
         "## Totals",
         "",
     ]
+    all_rows, rows = rows, counted(rows)
     for key, values, title in (("class", CLASSES, "Class"),
                                ("found_by", FOUND_BY, "Found by"),
                                ("rung", RUNGS, "Prevention rung")):
         count = collections.Counter(r[key] for r in rows)
         hand = collections.Counter(r[key] for r in rows if r["classified"] != "auto")
         out += [f"### {title}", ""]
-        out += table([key, "all rows (indicative)", "reviewed only"],
+        out += table([key, "counted rows (indicative)", "reviewed only"],
                      [[v, count[v], hand[v]] for v in values])
         out.append("")
-    out += ["## Trends by month (all rows, indicative only)", ""]
+    out += ["## Trends by month (counted rows, indicative only)", ""]
     for key, values, title in (("class", CLASSES, "Class"),
                                ("found_by", FOUND_BY, "Found by"),
                                ("rung", RUNGS, "Prevention rung")):
@@ -247,7 +287,7 @@ def render(rows):
         out += crosstab(rows, key, values)
         out.append("")
     out += ["## Root cause (rows written from 2026-12-11)", ""]
-    recent = [r for r in rows if r["date"] >= "2026-12-11"]
+    recent = [r for r in all_rows if r["date"] >= "2026-12-11"]
     if recent:
         out += table(["id", "date", "class", "root cause", "rung", "issues"],
                      [[r["id"], r["date"], r["class"], r["root_cause"],
@@ -361,6 +401,7 @@ def listing(rows):
                 + (f" (audit {r['audit']})" if r["audit"] != "-" else ""),
                 f"- Classified: {r['classified']}"
                 + (f" (keyword answer {r['auto_label']})" if r["auto_label"] != "-" else ""),
+                f"- Duplicate of: {r['duplicate_of']}",
                 ""]
     return "\n".join(out)
 
