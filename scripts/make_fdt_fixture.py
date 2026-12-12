@@ -163,6 +163,21 @@ def main():
             b.prop("status", b"disabled\0")
         b.end()
 
+    # GitHub issue #1671: /cpus/timebase-frequency, the riscv32 timer rate
+    # (QEMU virt's 10 MHz). Malformed (two cells) in --invalid-device;
+    # absent in --missing-interrupt.
+    b.begin("cpus")
+    b.prop("#address-cells", b.cells(1))
+    b.prop("#size-cells", b.cells(0))
+    if mode == "--invalid-device":
+        b.prop("timebase-frequency", b.cells(0, 10000000))
+    elif mode != "--missing-interrupt":
+        b.prop("timebase-frequency", b.cells(10000000))
+    b.begin("cpu@0")
+    b.prop("reg", b.cells(0))
+    b.end()
+    b.end()
+
     # QEMU virt's actual console shape: a root child, a compatible list, and
     # a 64-bit root reg tuple. A disabled malformed match comes first to prove
     # completed-node status, rather than property order, controls validity.
