@@ -17,14 +17,14 @@ run_riscv32_kernel_qemutest.py [--controls] <takibi> <build-dir>
     host-wide lease (#719).
 
 --controls first runs the passing case, then must refuse within its bound:
-a wrong expected line, a kernel start that never reaches main (hung), a
-ROM that jumps to the kernel without leaving M-mode (entry.S's S-mode
-check must park it), and a probes.S that breaks twice (main must print
-its FAIL line, which is refused). Two runs must instead show a specific
-transcript: the double breakpoint prints the FAIL line and stops cleanly,
-and a kernel whose first instruction is an S-mode ecall (never delegated)
+a wrong expected line, a kernel start that never reaches main (hung), and
+a probes.S that breaks twice (main must print
+its FAIL line, which is refused). Three runs must instead show a specific
+transcript: the double breakpoint prints the FAIL line and stops cleanly;
+a kernel whose first instruction is an S-mode ecall (never delegated)
 reaches the ROM's M-mode stop, which prints exactly "!M00000009" and
-parks until the timeout.
+parks until the timeout; and a ROM that jumps to the kernel without
+leaving M-mode leaves it parked by entry.S's S-mode check, with no output.
 """
 import os
 import subprocess
@@ -67,9 +67,9 @@ _start:
 PROBE_EBREAK = "    ebreak\n"
 PROBE_TWICE = "    ebreak\n    ebreak\n"
 # The stand-in ROM without its drop to S-mode: mret replaced by a plain
-# jump, so the kernel starts in M-mode.
+# jump to mepc, so the kernel starts in M-mode.
 ROM_MRET = "    mret\n"
-ROM_STAY_M = "    jr    t0\n"
+ROM_STAY_M = "    csrr  t0, mepc\n    jr    t0\n"
 
 
 def run(cmd):
@@ -202,7 +202,10 @@ def main(argv):
             ("double breakpoint prints its FAIL line", rom, twice,
              TRAPS_FAIL, TIMEOUT, False),
             ("S-mode ecall reaches the ROM's M-mode stop", rom, ecall,
-             M_STOP, HANG_TIMEOUT, True)]:
+             M_STOP, HANG_TIMEOUT, True),
+            # entry.S's own check parks it silently: no fault, no line.
+            ("kernel entered in M-mode parks in entry.S", stay_m, kernel,
+             b"", HANG_TIMEOUT, True)]:
         bad, _, secs = boot(r, k, expected, bound, parks)
         if bad:
             print("FAIL %s-controls: %s: %s" % (lane, name, bad),
@@ -211,8 +214,6 @@ def main(argv):
         print("%s in %.2fs" % (name, secs))
     cases = [("wrong expected line", rom, kernel, WRONG, TIMEOUT),
              ("hung kernel start", rom, hang, EXPECTED, HANG_TIMEOUT),
-             ("kernel entered in M-mode", stay_m, kernel, EXPECTED,
-              HANG_TIMEOUT),
              ("double breakpoint", rom, twice, EXPECTED, TIMEOUT)]
     for name, r, k, expected, bound in cases:
         bad, _, secs = boot(r, k, expected, bound)
@@ -226,11 +227,12 @@ def main(argv):
             return 1
         print("refused %s in %.2fs: %s" % (name, secs, bad))
     report_pass(lane + "-controls", "the passing run is accepted; a double "
-                "breakpoint prints its FAIL line and an S-mode ecall prints "
-                "the ROM's M-mode stop; a wrong expected line, a hung kernel "
-                "start, a kernel entered in M-mode and the double breakpoint "
+                "breakpoint prints its FAIL line, an S-mode ecall prints "
+                "the ROM's M-mode stop and a kernel entered in M-mode parks "
+                "silently; a wrong expected line, a hung kernel "
+                "start and the double breakpoint "
                 "are refused within their bounds",
-                cases=len(cases) + 3)
+                cases=len(cases) + 4)
     return 0
 
 
