@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2138 | 2026-10-12 .. 2026-12-12 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2139 | 2026-10-12 .. 2026-12-12 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 218 |
+| class `worker-slip` (a slip in a worker's own procedure) | 219 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 163 |
 
@@ -186,3 +186,4 @@ every total and trend below leaves them out.
 | D2640 | 2026-12-12 | tooling | usb-root receipt lines were split by kernel EXT4 messages on the default-loglevel board console, and the reporter required exactly one receipt before load: args, refusing the documented inspect-then-run transcript | test | #1158 |
 | D2641 | 2026-12-12 | compiler | a nested scalar field read p.a.b through a borrow & parameter was refused as an aggregate copy: the inner projection p.a was checked as a value, not as a place | type system | #1651 |
 | D2642 | 2026-12-12 | tooling | each source checker walked kernel/ with its own rglob and its own (or no) build filter, so any of them could scan a generated or planted file under kernel/build as source, as check_arch_system_instructions did with the #1628 soc-fb mutant | build check | #1686 |
+| D2643 | 2026-12-12 | worker-slip | the first #1680 tool table held qemu executable names as string literals in a .py, which the qemu lease and core-limit scanners read as direct guest runs | build check | #1680 |
