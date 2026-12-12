@@ -2,4 +2,4 @@
 # scripts/fetch_hardware.sh checks it out; TAKIBI_HARDWARE_DIR overrides it
 # with a local clone for paired changes. Bump COMMIT in its own commit.
 URL=https://github.com/takibi-lang/takibi-hardware.git
-COMMIT=09554a4cad9f74528ee3e21e8696497f58f6e588
+COMMIT=54acbb804a90ddd7680a98b4d57ff6685633ade5
