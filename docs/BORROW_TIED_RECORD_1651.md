@@ -154,3 +154,17 @@ exec_commit (2 x 200 B argument copies plus their second copies), which stay
 by value until stage 2. 544 B is about two stack-depth MARGINs. The frame
 sum fell by about the estimated amount (1.0 to 1.3 KiB), but spread over
 frames that are not all on the deepest path.
+
+Linked kernels, `scripts/space_delta.py origin/main` (base c15dfd71e):
+
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+|---|---|---|---|---|
+| text | 931940 | 930836 | 4327152 | 4326024 |
+| data | 4728 | 4728 | 5704 | 5704 |
+| bss | 1376256 | 1376256 | 1871872 | 1875968 |
+| usable_ram_start | 0x40238000 | 0x40238000 | 0x7f0000 | 0x7f0000 |
+
+No data, BSS or read-only symbol changed size. The RPi5 bss figure moves by
+one page with no symbol change and no usable_ram_start change: section
+alignment after the text shrink, not new state. The kernel memory map check
+passes.
