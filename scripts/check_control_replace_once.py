@@ -12,11 +12,11 @@ target are listed in EXEMPT with the reason.
 """
 
 import ast
-import functools
 from pathlib import Path
 import sys
 
 from pass_line import report_pass
+from source_scan import per_file
 
 ROOT = Path(__file__).resolve().parent.parent
 EXTRA = ()
@@ -32,13 +32,13 @@ EXEMPT = {
 }
 
 
-@functools.lru_cache(maxsize=None)
+@per_file
 def parsed(source: str):
     """One parse per source: three rules walk the same controls."""
     return ast.parse(source)
 
 
-@functools.lru_cache(maxsize=None)
+@per_file
 def nodes(source: str) -> tuple:
     """Every node of the source, walked once and shared by the rules."""
     return tuple(ast.walk(parsed(source)))
@@ -107,7 +107,7 @@ def gate_lookup(modules: dict[str, str]):
     """is_gate(module, function): the function is top level in `modules`
     (or else scripts/<module>.py) and returns a literal failure status.
     Lazy and cached: only the callees of bare calls are ever examined."""
-    @functools.lru_cache(maxsize=None)
+    @per_file
     def is_gate(module: str, function: str) -> bool:
         source = modules.get(module + ".py")
         path = ROOT / "scripts" / (module + ".py")
