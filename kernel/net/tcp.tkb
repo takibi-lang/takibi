@@ -374,12 +374,6 @@ must_use variant TcpConnectionTryTakeResult {
     Ready(exists pool: addr. exists connection: usize. TcpConnectionOwner[pool, connection]);
 }
 
-must_use variant TcpConnectionProbeStep {
-    Missing;
-    Busy;
-    Advanced;
-}
-
 // GitHub issue #257: THE PARKING LOT IS GONE.
 //
 // `tcp_connection_store` was a [TcpConnectionStore; TCP_CONNECTION_MAX] of
@@ -1331,12 +1325,6 @@ fn tcp_connection_has_pending_read(address: usize, generation: usize) -> bool !{
     }
 }
 
-// GitHub issue #492 counted lookups that named a pool slot with a previous
-// occupant's generation. A pin is refused for those (Stale) and nothing is
-// read through them, so there is nothing left to count here.
-#[test_only]
-fn tcp_recycled_handle_count() -> usize { return 0; }
-
 #[test_only]
 fn tcp_any_connection_open() -> bool !{unsafe} {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
@@ -1666,24 +1654,6 @@ fn tcp_connection_try_take(slot_value: usize, generation: usize)
         }
         TcpConnectionPinnedTry::Ready(owner) => {
             return TcpConnectionTryTakeResult::Ready(owner);
-        }
-    }
-}
-
-// Test-only nonblocking entry through the same pin and connection lock as
-// tcp_connection_try_take. The increment is a deliberately multi-statement
-// read-modify-write of real connection state.
-#[test_only]
-fn tcp_connection_probe_step(slot_value: usize, generation: usize)
-        -> TcpConnectionProbeStep !{unsafe} {
-    match tcp_connection_try_take(slot_value, generation) {
-        TcpConnectionTryTakeResult::Missing => { return TcpConnectionProbeStep::Missing; }
-        TcpConnectionTryTakeResult::Busy => { return TcpConnectionProbeStep::Busy; }
-        TcpConnectionTryTakeResult::Ready(owner) => {
-            let previous: u32 = tcp_connection_of(owner).snd_nxt;
-            tcp_connection_of(owner).snd_nxt = previous + 1;
-            tcp_connection_put(owner);
-            return TcpConnectionProbeStep::Advanced;
         }
     }
 }
@@ -2020,15 +1990,6 @@ fn kernel_tcp_clear_injection_markers() !{unsafe} {
     tcp_connection_pool_unlock(guard);
 }
 
-#[test_only]
-fn kernel_tcp_inject_drop_data_segment(index: usize) !{unsafe} {
-    atomic_word_store(&tcp_drop_data_segment_index, index + 1);
-    atomic_word_store(&tcp_drop_data_segment_rearm, 0);
-    kernel_tcp_clear_injection_markers();
-    atomic_word_store(&tcp_injected_data_retransmitted, 0);
-    atomic_word_store(&tcp_injected_data_recovery_observed, 0);
-}
-
 // Takes the armed drop if it names this segment, so two cores sending their
 // connections' segment `index` at once drop only one of them.
 private fn tcp_drop_data_segment_claim(index: usize) -> bool {
@@ -2058,43 +2019,9 @@ fn tcp_fixture_data_claim() -> bool {
     return tcp_drop_data_segment_claim(TCP_FIXTURE_PROBE_SEGMENT);
 }
 
-#[test_only]
-fn tcp_fixture_claims_arm() {
-    atomic_word_store(&tcp_drop_data_segment_index, TCP_FIXTURE_PROBE_SEGMENT + 1);
-    atomic_word_store(&tcp_drop_next_fin, 1);
-    atomic_word_store(&tcp_drop_next_syn_ack, 1);
-}
-
-#[test_only]
-fn tcp_fixture_claims_disarm() {
-    atomic_word_store(&tcp_drop_data_segment_index, 0);
-    atomic_word_store(&tcp_drop_next_fin, 0);
-    atomic_word_store(&tcp_drop_next_syn_ack, 0);
-}
-
-// GitHub issue #846: after the armed drop fires, drop data segment `index`
-// of whichever connection sends one next.
-#[test_only]
-fn kernel_tcp_inject_drop_data_segment_again(index: usize) {
-    atomic_word_store(&tcp_drop_data_segment_rearm, index + 1);
-}
-
-// GitHub issue #846: hold the stack-wide pass off until the armed drop's
-// recovery has been observed (see tcp_retx_pass_hold_until_recovered).
-#[test_only]
-fn kernel_tcp_hold_retransmit_pass_until_recovered() {
-    atomic_word_store(&tcp_retx_pass_hold_until_recovered, 1);
-}
-
 fn tcp_retx_pass_held() -> bool {
     return atomic_word_load(&tcp_retx_pass_hold_until_recovered) != 0 &&
            atomic_word_load(&tcp_injected_data_recovery_observed) == 0;
-}
-
-#[test_only]
-fn kernel_tcp_inject_drop_next_fin() !{unsafe} {
-    atomic_word_store(&tcp_drop_next_fin, 1);
-    kernel_tcp_clear_injection_markers();
 }
 
 fn retx_lock(m: *TaskMutex @ address) -> RetxGuard[address]

@@ -402,3 +402,73 @@ fn kernel_tcp_echo_check(ready_in: sink NetRxCanAcquire[net])
     tcp_connection_free(ready, echo_owner);
     return KernelTcpResult::TimedOut(ready);
 }
+
+// GitHub issue #1691: the fixture drop injections, the contention probe's
+// claim arming and connection step, and the recycled-handle count were
+// #[test_only] in tcp.tkb (#1638). They read only tcp.tkb's public globals
+// and functions, so they moved here with no visibility change.
+
+must_use variant TcpConnectionProbeStep {
+    Missing;
+    Busy;
+    Advanced;
+}
+
+// GitHub issue #492 counted lookups that named a pool slot with a previous
+// occupant's generation. A pin is refused for those (Stale) and nothing is
+// read through them, so there is nothing left to count here.
+fn tcp_recycled_handle_count() -> usize { return 0; }
+
+// Test-only nonblocking entry through the same pin and connection lock as
+// tcp_connection_try_take. The increment is a deliberately multi-statement
+// read-modify-write of real connection state.
+fn tcp_connection_probe_step(slot_value: usize, generation: usize)
+        -> TcpConnectionProbeStep !{unsafe} {
+    match tcp_connection_try_take(slot_value, generation) {
+        TcpConnectionTryTakeResult::Missing => { return TcpConnectionProbeStep::Missing; }
+        TcpConnectionTryTakeResult::Busy => { return TcpConnectionProbeStep::Busy; }
+        TcpConnectionTryTakeResult::Ready(owner) => {
+            let previous: u32 = tcp_connection_of(owner).snd_nxt;
+            tcp_connection_of(owner).snd_nxt = previous + 1;
+            tcp_connection_put(owner);
+            return TcpConnectionProbeStep::Advanced;
+        }
+    }
+}
+
+fn kernel_tcp_inject_drop_data_segment(index: usize) !{unsafe} {
+    atomic_word_store(&tcp_drop_data_segment_index, index + 1);
+    atomic_word_store(&tcp_drop_data_segment_rearm, 0);
+    kernel_tcp_clear_injection_markers();
+    atomic_word_store(&tcp_injected_data_retransmitted, 0);
+    atomic_word_store(&tcp_injected_data_recovery_observed, 0);
+}
+
+fn tcp_fixture_claims_arm() {
+    atomic_word_store(&tcp_drop_data_segment_index, TCP_FIXTURE_PROBE_SEGMENT + 1);
+    atomic_word_store(&tcp_drop_next_fin, 1);
+    atomic_word_store(&tcp_drop_next_syn_ack, 1);
+}
+
+fn tcp_fixture_claims_disarm() {
+    atomic_word_store(&tcp_drop_data_segment_index, 0);
+    atomic_word_store(&tcp_drop_next_fin, 0);
+    atomic_word_store(&tcp_drop_next_syn_ack, 0);
+}
+
+// GitHub issue #846: after the armed drop fires, drop data segment `index`
+// of whichever connection sends one next.
+fn kernel_tcp_inject_drop_data_segment_again(index: usize) {
+    atomic_word_store(&tcp_drop_data_segment_rearm, index + 1);
+}
+
+// GitHub issue #846: hold the stack-wide pass off until the armed drop's
+// recovery has been observed (see tcp_retx_pass_hold_until_recovered).
+fn kernel_tcp_hold_retransmit_pass_until_recovered() {
+    atomic_word_store(&tcp_retx_pass_hold_until_recovered, 1);
+}
+
+fn kernel_tcp_inject_drop_next_fin() !{unsafe} {
+    atomic_word_store(&tcp_drop_next_fin, 1);
+    kernel_tcp_clear_injection_markers();
+}
