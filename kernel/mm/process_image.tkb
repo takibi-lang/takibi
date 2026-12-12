@@ -2920,7 +2920,7 @@ private inline fn process_image_map_current_ordinary(slot: borrow ProcessImageSl
                              argc: usize) -> ProcessImageMapResult borrows(plan) {
     let reservation = page_allocation_ordinary();
     let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] = address_space_leaf_table_slots_ordinary();
-    let result = process_image_map_current(slot, target, plan, argv, argc, reservation, leaf_table_slots);
+    let result = process_image_map_current(slot, target, &plan, argv, argc, reservation, leaf_table_slots);
     address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
     page_allocation_ordinary_end(reservation);
     return result;
@@ -2928,10 +2928,10 @@ private inline fn process_image_map_current_ordinary(slot: borrow ProcessImageSl
 
 private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
                              target: AddressSpaceRoot,
-                             plan: DistroElfLoadPlan,
+                             plan: borrow &DistroElfLoadPlan,
                              argv: borrow []const u8,
                              argc: usize, reservation: borrow PageReservation[mode],
-        leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult borrows(plan) {
+        leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult {
     // GitHub issue #516: the same refusal, through this function's own
     // "cannot map" case.
     let root: usize = match process_image_root_checked(target) {
@@ -2956,7 +2956,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
         return ProcessImageMapResult::OutOfMemory;
     }
     let mut mapped: usize = 0;
-    match process_image_map_segments(slot, target, &plan, 0, 0, reservation, leaf_table_slots) {
+    match process_image_map_segments(slot, target, plan, 0, 0, reservation, leaf_table_slots) {
         ProcessImageSegmentsResult::Invalid => {
             return ProcessImageMapResult::InvalidImage;
         }
@@ -3063,14 +3063,14 @@ fn process_image_map_ext2(plan: DistroElfLoadPlan,
     return result;
 }
 
-fn process_image_map_ext2_in_root(plan: DistroElfLoadPlan,
+fn process_image_map_ext2_in_root(plan: borrow &DistroElfLoadPlan,
                                   mount: borrow &Ext2Mount,
                                   inode: usize,
                                   file_length: usize,
                                   argv: borrow []const u8,
                                   argc: usize,
                                   target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
-        leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult borrows(plan) {
+        leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult {
     let root: usize = root_slot_word(address_space_root_slot(target));
     if (address_space_root_key_valid(root) == false ||
         address_space_is_live(target) == false) {
@@ -3099,8 +3099,8 @@ private fn process_image_span_bound(first: usize, last: usize) -> (usize, usize)
     return ((last - first) + tables, tables);
 }
 
-private fn process_image_segments_bound(plan: DistroElfLoadPlan,
-                                        load_bias: usize) -> (usize, usize) borrows(plan) {
+private fn process_image_segments_bound(plan: borrow &DistroElfLoadPlan,
+                                        load_bias: usize) -> (usize, usize) {
     let mut pages: usize = 0;
     let mut tables: usize = 0;
     if (load_bias % PAGE_SIZE != 0 || load_bias > USER_SPACE_BYTES) {
@@ -3108,7 +3108,7 @@ private fn process_image_segments_bound(plan: DistroElfLoadPlan,
     }
     let bias_pages: usize = load_bias / PAGE_SIZE;
     for segment_index: usize in 0..<16 {
-        match distro_elf_plan_segment(&plan, segment_index) {
+        match distro_elf_plan_segment(plan, segment_index) {
             DistroElfPlanSegment::Refused => {}
             DistroElfPlanSegment::NotLoad => {}
             DistroElfPlanSegment::Load(header) => {
@@ -3133,7 +3133,7 @@ private fn process_image_heap_bound(extent: usize) -> (usize, usize) {
         heap_first_page + PROCESS_HEAP_PAGES_DEFAULT);
 }
 
-fn process_image_exec_bound_static(plan: DistroElfLoadPlan) -> (usize, usize) borrows(plan) {
+fn process_image_exec_bound_static(plan: borrow &DistroElfLoadPlan) -> (usize, usize) {
     let (segment_pages, segment_tables) = process_image_segments_bound(plan, 0);
     let (heap_pages, heap_tables) = process_image_heap_bound(plan.extent);
     let (stack_pages, stack_tables) = process_image_span_bound(
@@ -3142,9 +3142,9 @@ fn process_image_exec_bound_static(plan: DistroElfLoadPlan) -> (usize, usize) bo
             segment_tables + heap_tables + stack_tables);
 }
 
-fn process_image_exec_bound_pair(primary: DistroElfLoadPlan,
-                                 interpreter: DistroElfLoadPlan,
-                                 interpreter_bias: usize) -> (usize, usize) borrows(primary, interpreter) {
+fn process_image_exec_bound_pair(primary: borrow &DistroElfLoadPlan,
+                                 interpreter: borrow &DistroElfLoadPlan,
+                                 interpreter_bias: usize) -> (usize, usize) {
     if (interpreter_bias > USER_SPACE_BYTES ||
         interpreter.extent > USER_SPACE_BYTES - interpreter_bias) {
         return (0, 0);

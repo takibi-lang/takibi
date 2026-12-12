@@ -959,7 +959,7 @@ private noinline fn kernel_test_httpd_images_probe() {
                         let ordinary_reservation = page_allocation_ordinary();
                         let stack_probe = process_stack_boot_probe(
                                 images.primary.plan,
-                                kernel_exec_interpreter_bias(images.primary.plan),
+                                kernel_exec_interpreter_bias(&images.primary.plan),
                                 ordinary_reservation);
                         let stack_ok: bool = match stack_probe {
                             ProcessStackBootProbeResult::OutOfMemory => {
@@ -987,7 +987,7 @@ private noinline fn kernel_test_httpd_images_probe() {
                                 &mount,
                                 images.interpreter.inode,
                                 images.interpreter.file_length,
-                                kernel_exec_interpreter_bias(images.primary.plan),
+                                kernel_exec_interpreter_bias(&images.primary.plan),
                                 bs"check\0", 1, address_space_boot_root(), ordinary_reservation, leaf_table_slots);
                         address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
                         page_allocation_ordinary_end(ordinary_reservation);
@@ -1001,7 +1001,7 @@ private noinline fn kernel_test_httpd_images_probe() {
                                 if (stack_ok &&
                                     process_image_page_count(dynamic_pages) == 331 &&
                                     kernel_exec_interpreter_bias(
-                                        images.primary.plan) == 0x40000) {
+                                        &images.primary.plan) == 0x40000) {
                                     kernel_boot_log("httpd map: combined pages=331 musl-bias=0x40000 auxv ready clean\n");
                                 } else if (stack_ok) {
                                     kernel_boot_log("httpd map: combined layout changed\n");

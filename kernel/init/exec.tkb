@@ -330,7 +330,7 @@ fn kernel_exec_primary_is_busybox_extras(inode: usize) -> bool !{unsafe} {
 // Where the interpreter goes: past the primary's extent, on the 64 KiB
 // boundary both images' PT_LOAD alignment asks for. busybox-extras'
 // extent 0x304b8 gives the 0x40000 the boot check measures.
-fn kernel_exec_interpreter_bias(primary: DistroElfLoadPlan) -> usize borrows(primary) {
+fn kernel_exec_interpreter_bias(primary: borrow &DistroElfLoadPlan) -> usize {
     return (primary.extent + 0xFFFF) & ~0xFFFF;
 }
 
@@ -458,55 +458,64 @@ private fn kernel_process_child_exec_prepare_with(current_authority: borrow Proc
     // image is resolved and its pages reserved BEFORE the old image is torn
     // down, so a shortage is ENOMEM to a caller that still exists. The
     // resolve reads only the exec metadata windows, never the old image.
-    match kernel_exec_resolve_ext2_exec(&mount, windows) {
-        // From the pathname's inode only (#1065).
+    // GitHub issue #1651 (D67): the resolved images stay in this frame and
+    // are lent to the reserve and commit steps, which match through the
+    // reference instead of copying 200 B at each call.
+    let mut resolved: ExecImageResolveResult =
+        kernel_exec_resolve_ext2_exec(&mount, windows);
+    let result: KernelChildExecPrepareResult =
+        kernel_process_child_exec_reserved(current_authority, argv, &mount,
+            &resolved);
+    match resolved {
+        ExecImageResolveResult::NoInode => {}
+        ExecImageResolveResult::Invalid => {}
+        ExecImageResolveResult::Static(_) => {}
+        ExecImageResolveResult::Dynamic(_) => {}
+    }
+    return result;
+}
+
+// The page and leaf-table bounds of the resolved images; (0, 0) when nothing
+// was resolved (the caller has already returned for those cases).
+private fn kernel_process_child_exec_bound(resolved: borrow &ExecImageResolveResult)
+        -> (usize, usize) {
+    match *resolved {
+        ExecImageResolveResult::NoInode => { return (0, 0); }
+        ExecImageResolveResult::Invalid => { return (0, 0); }
+        ExecImageResolveResult::Static(image) => {
+            return process_image_exec_bound_static(&image.plan);
+        }
+        ExecImageResolveResult::Dynamic(images) => {
+            return process_image_exec_bound_pair(
+                &images.primary.plan, &images.interpreter.plan,
+                kernel_exec_interpreter_bias(&images.primary.plan));
+        }
+    }
+}
+
+private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
+        mount: borrow &Ext2Mount, resolved: borrow &ExecImageResolveResult)
+        -> KernelChildExecPrepareResult {
+    // From the pathname's inode only (#1065).
+    match *resolved {
         ExecImageResolveResult::NoInode => {
             return KernelChildExecPrepareResult::NoImageResolved;
         }
         ExecImageResolveResult::Invalid => {
             return KernelChildExecPrepareResult::DynamicResolveInvalid;
         }
-        ExecImageResolveResult::Static(image) => {
-            let (bound, leaf_table_bound) = process_image_exec_bound_static(image.plan);
-            return kernel_process_child_exec_reserved(current_authority,
-                argv, &mount, bound, leaf_table_bound,
-                ExecImageResolveResult::Static(image));
-        }
-        ExecImageResolveResult::Dynamic(images) => {
-            let (bound, leaf_table_bound) = process_image_exec_bound_pair(
-                images.primary.plan, images.interpreter.plan,
-                kernel_exec_interpreter_bias(images.primary.plan));
-            return kernel_process_child_exec_reserved(current_authority,
-                argv, &mount, bound, leaf_table_bound,
-                ExecImageResolveResult::Dynamic(images));
-        }
+        ExecImageResolveResult::Static(_) => {}
+        ExecImageResolveResult::Dynamic(_) => {}
     }
-}
-
-private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
-        mount: borrow &Ext2Mount, bound: usize, leaf_table_bound: usize,
-        resolved: ExecImageResolveResult)
-        -> KernelChildExecPrepareResult borrows(resolved) {
+    let (bound, leaf_table_bound) = kernel_process_child_exec_bound(resolved);
     match page_reserve(bound) {
         PageReserveResult::Refused => {
-            match resolved {
-                ExecImageResolveResult::NoInode => {}
-                ExecImageResolveResult::Invalid => {}
-                ExecImageResolveResult::Static(_) => {}
-                ExecImageResolveResult::Dynamic(_) => {}
-            }
             return KernelChildExecPrepareResult::ReserveOutOfMemory;
         }
         PageReserveResult::Reserved(reservation) => {
             let mut slots: AddressSpaceLeafTableExecSlots[current_process] =
                 match address_space_leaf_table_exec_reserve(current_authority, leaf_table_bound) {
                 AddressSpaceLeafTableExecReserve::Refused => {
-                    match resolved {
-                        ExecImageResolveResult::NoInode => {}
-                        ExecImageResolveResult::Invalid => {}
-                        ExecImageResolveResult::Static(_) => {}
-                        ExecImageResolveResult::Dynamic(_) => {}
-                    }
                     let unused: usize = page_reservation_release(reservation);
                     return KernelChildExecPrepareResult::ReserveOutOfMemory;
                 }
@@ -537,25 +546,19 @@ fn kernel_exec_reserve_undercount_value() -> usize {
 // Past the reservation: the point of no return is the teardown below, and
 // every failure after it ends the process (kernel_syscall_child_exec_return).
 private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
-        mount: borrow &Ext2Mount, resolved: ExecImageResolveResult,
+        mount: borrow &Ext2Mount, resolved: borrow &ExecImageResolveResult,
         reservation: borrow PageReservation[0],
         leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[current_process])
-        -> KernelChildExecPrepareResult borrows(resolved) {
+        -> KernelChildExecPrepareResult {
     let mut child_space: AddressSpaceRoot =
         match process_image_exec_clear_current(current_authority, reservation) {
             ProcessImageExecClearResult::CloneMissing => {
-                match resolved {
-                    ExecImageResolveResult::NoInode => {}
-                    ExecImageResolveResult::Invalid => {}
-                    ExecImageResolveResult::Static(_) => {}
-                    ExecImageResolveResult::Dynamic(_) => {}
-                }
                 return KernelChildExecPrepareResult::CloneVmMissing;
             }
             ProcessImageExecClearResult::Cleared(root) => { root }
         };
 
-    match resolved {
+    match *resolved {
         ExecImageResolveResult::NoInode => {
             return KernelChildExecPrepareResult::NoImageResolved;
         }
@@ -565,10 +568,10 @@ private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCur
         ExecImageResolveResult::Static(image) => {
             return kernel_process_child_exec_map_result(current_authority,
                 process_image_map_ext2_in_root(
-                    image.plan, mount, image.inode, image.file_length, argv,
+                    &image.plan, mount, image.inode, image.file_length, argv,
                     kernel_syscall_exec_argc(), child_space, reservation, leaf_table_slots), child_space, reservation);
         }
-        ExecImageResolveResult::Dynamic(mut images) => {
+        ExecImageResolveResult::Dynamic(images) => {
             match process_image_pair_map_ext2_in_root(
                     &images.primary.plan,
                     mount,
@@ -578,7 +581,7 @@ private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCur
                     mount,
                     images.interpreter.inode,
                     images.interpreter.file_length,
-                    kernel_exec_interpreter_bias(images.primary.plan),
+                    kernel_exec_interpreter_bias(&images.primary.plan),
                     argv,
                     kernel_syscall_exec_argc(),
                     child_space, reservation, leaf_table_slots) {
@@ -691,7 +694,7 @@ fn kernel_init_process_start(mount: borrow &Ext2Mount)
     let metadata: [u8; EXEC_METADATA_SIZE..] =
         exec_windows[window.index].bytes[EXEC_WINDOW_PRIMARY..<EXEC_WINDOW_PRIMARY + EXEC_METADATA_SIZE];
     zero_fill(metadata);
-    let image = match kernel_exec_resolve_ext2_name_at(
+    let mut image = match kernel_exec_resolve_ext2_name_at(
             mount, bs"bin/busybox.static", metadata) {
         ExecResolveResult::NotFound => {
             exec_window_slot_release(window);
@@ -710,7 +713,7 @@ fn kernel_init_process_start(mount: borrow &Ext2Mount)
     let ordinary_reservation = page_allocation_ordinary();
     let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] = address_space_leaf_table_slots_ordinary();
     let mapped = process_image_map_ext2_in_root(
-            image.plan, mount, image.inode, image.file_length,
+            &image.plan, mount, image.inode, image.file_length,
             bs"bin/busybox.static\0init\0", 2,
             scheduled_process_address_space_root_lookup(init_slot), ordinary_reservation, leaf_table_slots);
     exec_window_slot_release(window);
