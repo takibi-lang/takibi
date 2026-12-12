@@ -3773,7 +3773,7 @@ fb-contract-check:
 fb-contract-update:
 	@bash scripts/fb_contract.sh update
 fb-contract-compile: build
-	@bash scripts/fb_contract.sh compile $(TAKIBI) $(KERNEL_DIR)/build/fb_contract
+	@$(NICE_HEAVY) bash scripts/fb_contract.sh compile $(TAKIBI) $(KERNEL_DIR)/build/fb_contract
 
 ## The riscv32 tools bare-metal RISC-V work (#1553) needs: qemu-system-riscv32,
 ## llc-20 with riscv32, ld.lld-20 and the hardware toolchain's gcc. Not in any

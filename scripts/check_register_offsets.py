@@ -55,6 +55,11 @@ SOURCES = {
                 "QEMU virt and takibi-hardware soc_map use reg-shift 0)"),
     "sifive-test": ("spec", "QEMU hw/misc/sifive_test.c: one 32-bit "
                     "finisher register at 0 of the virt test device"),
+    # GitHub issue #1628: fb_contract.tkb is generated from this source and
+    # make fb-contract-check regenerates it; this table is the second copy
+    # the checker asks of every io struct.
+    "takibi-hardware-fb": ("spec", "takibi-hardware ip/fb/src/fb_contract.ml "
+                           "(contract version 1), pinned by hardware.lock"),
     "virtio": ("spec", "Virtual I/O Device (VIRTIO) 1.x, 4.2.2 MMIO Device "
                "Register Layout"),
     "bcm2835-timer": ("spec", "BCM2835 ARM Peripherals, 12 System Timer "
@@ -119,6 +124,11 @@ TABLES = {
     "TestFinisherRegs": {
         "word": (0x00, None, "sifive-test"),
     },
+    "FbRegs": {**{name: (offset, None, "takibi-hardware-fb") for name, offset in {
+        "id": 0x00, "ctrl": 0x04, "format": 0x08, "width": 0x0C,
+        "height": 0x10, "stride": 0x14, "base": 0x18, "size": 0x1C,
+        "status": 0x20,
+    }.items()}, "palette": (0x40, 16, "takibi-hardware-fb")},
     "VirtioMmioRegs": {**{name: (offset, None, "virtio") for name, offset in {
         "magic": 0x00, "version": 0x04, "device_id": 0x08,
         "device_features": 0x10, "device_features_sel": 0x14,

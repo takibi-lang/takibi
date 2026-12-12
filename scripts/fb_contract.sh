@@ -28,6 +28,7 @@ generate() {
     cd "$hw"
     unset DUNE_ROOT DUNE_INVOCATION_LOCK MAKEFLAGS MFLAGS MAKELEVEL
     unset OPAMSWITCH OPAMROOT OCAMLPATH CAML_LD_LIBRARY_PATH OCAML_TOPLEVEL_PATH
+    export DUNE_ROOT="$PWD"
     eval "$(scripts/toolchain.sh env)"
     if [ ! -f ip/fb/bin/contract.ml ]; then
       echo "FAIL fb-contract: $hw has no ip/fb/bin/contract.ml (hardware.lock predates #1628)" >&2
