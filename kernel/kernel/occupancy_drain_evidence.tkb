@@ -230,7 +230,6 @@ private fn world_stop_probe_inspect(stopped: borrow WorldStopped[id]) {
 // online peer; the negative-control entry suppresses that notification so
 // the same online peers deliberately do not acknowledge and must produce
 // Partial. GitHub issue #848: every online core, not core 0 and core 1 only.
-#[expect(wall_clock_hold, reason = "deliberate hold: a stopped peer must take no ticks during a real interval")]
 fn world_stop_probe() -> bool !{unsafe} {
     atomic_word_store(&world_stop_probe_inspections, 0);
     let online: usize = kernel_online_core_count();
@@ -252,6 +251,7 @@ fn world_stop_probe() -> bool !{unsafe} {
             // Deliberate hold: no stopped peer may take a tick throughout.
             let mut hold_start: WallTickStamp = wall_tick_stamp();
             let mut hold_window: WallHoldBudget = wall_stopped_hold_budget();
+            #[expect(wall_clock_hold, reason = "deliberate hold: a stopped peer must take no ticks during a real interval")]
             while (wall_hold_open(hold_start, hold_window)) { }
             full = online >= 2;
             for cpu: usize in 1..<KERNEL_MAX_CORES {
