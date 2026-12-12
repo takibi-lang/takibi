@@ -1840,3 +1840,12 @@ production kernels are unchanged (QEMU text 931940, data 4728, bss 1376256,
 usable RAM start 0x40238000; RPi5 text 4327152, data 5704, bss 1871872,
 usable RAM start 0x7f0000), and no data, BSS or read-only symbol changed
 size. kernel/boot/fdt.tkb only lost an unused reader and widened five helpers to private(riscv_fdt); production-unused rows (qemu 6, rpi5 3) hold. Accepted.
+
+## #1669 peer-window, wall-clock and fixed-core lints (reuse)
+
+The last #1669 slices move peer_window_clock, wall_clock_hold (with
+peer_window_bound) and fixed_core into the compiler front end. The kernel
+edits add #[expect] attributes before existing statements and functions and
+replace core-role and peer-window-ok comments; no statement, type or code
+generation changes, so neither production kernel's bytes nor layout can
+move. The measurement recorded on main at the rebase base stands.
