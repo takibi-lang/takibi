@@ -25024,6 +25024,43 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
           fn main() -> i32 { return 0; }")
   ;
   Alcotest.test_case
+    "issue #1669: peer_window_clock rejects one peer's clock over an all-peers count"
+    `Quick
+    (fun () ->
+       let rejects fragment src =
+         match parse src with
+         | _ -> Alcotest.failf "expected a parse-time error containing %S" fragment
+         | exception Types.TypeError (_, msg) ->
+             if not (contains_substring msg fragment)
+             then Alcotest.failf "TypeError %S does not contain %S" msg fragment in
+       let fn_ body = "fn f(peer: usize, online: usize) {\n" ^ body ^ "\n}" in
+       let bad =
+         "let mut w = peer_tick_window_policy(1, P::Arrival);\n\
+          while (peer_tick_window_open(w) && atomic_word_load(&count) < online) { }\n\
+          peer_tick_window_end(w);" in
+       rejects "waits on an atomic word that is not its peer's" (fn_ bad);
+       List.iter (fun body -> ignore (parse (fn_ body)))
+         [ (* one window per peer *)
+           "for cpu: usize in 1..<KERNEL_MAX_CORES {\n\
+            let mut w = peer_tick_window_policy(cpu, P::Arrival);\n\
+            while (peer_tick_window_open(w) && atomic_word_load(&count) < online) { }\n\
+            peer_tick_window_end(w);\n}";
+           (* the peer's own word *)
+           "let mut w = peer_tick_window_policy(peer, P::Arrival);\n\
+            while (peer_tick_window_open(w) && atomic_word_load(&t.count[peer]) < 3) { }\n\
+            peer_tick_window_end(w);";
+           (* a stop flag is not the awaited count *)
+           "let mut w = peer_tick_window_policy(1, P::Arrival);\n\
+            while (peer_tick_window_open(w) && atomic_word_load(&armed) != 0) { }\n\
+            peer_tick_window_end(w);";
+           "#[expect(peer_window_clock, reason = \"core 0 alone stores go\")]\n" ^ bad ];
+       rejects "#[expect(peer_window_clock)] covers no site"
+         (fn_ "#[expect(peer_window_clock, reason = \"stale\")]\n\
+               let mut w = peer_tick_window_policy(peer, P::Arrival);\n\
+               while (peer_tick_window_open(w) && atomic_word_load(&t.count[peer]) < 3) { }\n\
+               peer_tick_window_end(w);"))
+  ;
+  Alcotest.test_case
     "issue #613: compare-swap lowers to one cmpxchg with acquire failure"
     `Quick
     (fun () ->

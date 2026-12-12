@@ -27,6 +27,13 @@
      failure: neither an `if (n >= BOUND)` in the body nor an `if` right
      after the loop has, in its then-block, a call with a bs"..." literal
      argument (GitHub issue #904).
+   - peer_window_clock: `let mut w = peer_tick_window_policy(peer, ...)`
+     whose statements up to `peer_tick_window_end(w)` load an atomic word
+     (atomic_word_load, other than an `armed` stop flag) that is not that
+     peer's own (`x[peer]`), outside a `for peer: usize in N..<KERNEL_MAX_CORES`
+     loop. A window is bounded by ONE core's ticks; an all-peers count
+     waited on one peer's clock times out for a later, still masked peer
+     (GitHub issues #756, #860, #899).
    - unreleased_pool (whole program, checked by the driver after every
      file is parsed, D59): a global `let mut p: RegionPool(T);` that no
      function calling region_free or region_retire names, neither as `&p`
@@ -36,7 +43,8 @@
 
 open Ast
 
-let registry = [ "fd_number"; "unbounded_poll"; "silent_poll_end"; "unreleased_pool" ]
+let registry =
+  [ "fd_number"; "unbounded_poll"; "silent_poll_end"; "peer_window_clock"; "unreleased_pool" ]
 
 (* Lints that need the whole program rather than one file; finish_file
    keeps their spans for check_program. *)
@@ -181,6 +189,52 @@ let poll_sites (items : toplevel list) =
   List.iter (function FuncDef f -> list f.body | _ -> ()) items;
   List.rev !found
 
+(* --- peer_window_clock --- *)
+
+let window_sites (items : toplevel list) : loc list =
+  let found = ref [] in
+  let shown (e : expr) = show_expr e in
+  let calls_end w (s : stmt) =
+    List.exists (fun (e : expr) -> match e.desc with
+      | Call ("peer_tick_window_end", [ { desc = Var v; _ } ]) -> v = w
+      | _ -> false) (exprs_of_stmts [ s ]) in
+  let indexes_by peer (e : expr) =
+    let key = shown peer in
+    let hit = ref false in
+    Cas_load_rule.iter_expr (fun (x : expr) -> match x.desc with
+      | Index (_, i) when shown i = key -> hit := true
+      | _ -> ()) e;
+    !hit in
+  let check_window peers peer w (rest : stmt list) =
+    let rec upto acc = function
+      | [] -> None
+      | s :: tl -> if calls_end w s then Some (List.rev (s :: acc)) else upto (s :: acc) tl in
+    match upto [] rest with
+    | None -> true
+    | Some region ->
+        let loads = List.filter_map (fun (e : expr) -> match e.desc with
+          | Call ("atomic_word_load", [ arg ]) when not (Text_search.contains (shown arg) "armed") -> Some arg
+          | _ -> None) (exprs_of_stmts region) in
+        loads = [] || List.for_all (indexes_by peer) loads
+        || (match peer.desc with Var v -> List.mem v peers | _ -> false) in
+  let rec list peers stmts = match stmts with
+    | [] -> ()
+    | (s : stmt) :: rest ->
+        (match s.desc with
+         | Let (true, w, _, Some { desc = Call ("peer_tick_window_policy", peer :: _); _ }, _) ->
+             if not (check_window peers peer w rest) then found := s.loc :: !found
+         | _ -> ());
+        inner peers s; list peers rest
+  and inner peers (s : stmt) = match s.desc with
+    | For (v, _, _, { desc = Var "KERNEL_MAX_CORES"; _ }, b) -> list (v :: peers) b
+    | Block b | UnsafeBlock b | While (_, b) | For (_, _, _, _, b) | ForEach (_, _, b) -> list peers b
+    | If (_, t, e) -> list peers t; list peers e
+    | Match (_, arms) | LetMatch (_, _, _, _, arms) ->
+        List.iter (fun a -> list peers (Cas_load_rule.arm_body a)) arms
+    | _ -> () in
+  List.iter (function FuncDef f -> list [] f.body | _ -> ()) items;
+  List.rev !found
+
 let message lint = match lint with
   | "fd_number" ->
       "compares a descriptor with a standard number (0, 1 or 2); ask what the \
@@ -196,10 +250,17 @@ let message lint = match lint with
        name the failure with a bs\"...\" call in an `if (n >= BOUND)` branch \
        or in an `if` right after the loop (#904), or state why a quiet end is \
        right with #[expect(silent_poll_end, reason = \"...\")]"
+  | "peer_window_clock" ->
+      "this peer tick window waits on an atomic word that is not its peer's \
+       own, outside a per-peer `for peer: usize in N..<KERNEL_MAX_CORES` loop: \
+       one core's ticks then bound a wait on every peer (#756, #899); open one \
+       window per peer, wait on the peer's own word, or state why this clock \
+       bounds the wait with #[expect(peer_window_clock, reason = \"...\")]"
   | _ -> assert false
 
 let sites lint items : loc list = match lint with
   | "fd_number" -> List.map (fun (e : expr) -> e.loc) (fd_number_sites items)
+  | "peer_window_clock" -> window_sites items
   | _ -> List.filter_map (fun (l, loc) -> if l = lint then Some loc else None) (poll_sites items)
 
 let covers span (loc : loc) =
