@@ -1818,3 +1818,13 @@ unchanged (QEMU text 931940, data 4728, bss 1376256, usable RAM start
 0x40238000; RPi5 text 4327152, data 5704, bss 1871872, usable RAM start
 0x7f0000), and no data, BSS or read-only symbol changed size. The riscv32
 harness image is test-only and has no workload to measure yet.
+
+## #1669 poll and pool lints (reuse)
+
+Two more #1669 slices move the fixture poll-bound rules (unbounded_poll,
+silent_poll_end) and the pool release-path rule (unreleased_pool, on every compilation per
+D59) into the compiler front end. The
+three kernel edits replace `// poll-bound:` comments with attributes on the
+same loops; no statement, type or code generation changes, so neither
+production kernel's bytes nor layout can move. The measurement recorded on
+main at the rebase base stands.
