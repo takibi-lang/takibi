@@ -152,7 +152,8 @@ let all = [
      msr_ttbr0_el1. *)
   csrr "sstatus"; csrw "sstatus";
   csrr "sie"; csrw "sie";
-  csrr "sip";
+  (* GitHub issue #1671: clearing sip.SSIP after an ACLINT SSWI IPI. *)
+  csrr "sip"; csrw "sip";
   csrr "stvec"; csrw "stvec";
   csrr "sscratch"; csrw "sscratch";
   csrr "sepc"; csrw "sepc";

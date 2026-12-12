@@ -29415,6 +29415,7 @@ fn check() {
          "csrr_sie", "csrr\ta0, sie";
          "csrw_sie", "csrw\tsie, a0";
          "csrr_sip", "csrr\ta0, sip";
+         "csrw_sip", "csrw\tsip, a0";
          "csrr_stvec", "csrr\ta0, stvec";
          "csrw_stvec", "csrw\tstvec, a0";
          "csrr_sscratch", "csrr\ta0, sscratch";

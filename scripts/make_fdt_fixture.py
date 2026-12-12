@@ -173,8 +173,14 @@ def main():
         b.prop("timebase-frequency", b.cells(0, 10000000))
     elif mode != "--missing-interrupt":
         b.prop("timebase-frequency", b.cells(10000000))
-    b.begin("cpu@0")
-    b.prop("reg", b.cells(0))
+    # Slice d: two harts (cpu@0, cpu@1) plus QEMU's cpu-map child, which
+    # must not count; --missing-interrupt has no cpu@ node at all.
+    if mode != "--missing-interrupt":
+        for hart in (0, 1):
+            b.begin("cpu@%d" % hart)
+            b.prop("reg", b.cells(hart))
+            b.end()
+    b.begin("cpu-map")
     b.end()
     b.end()
 

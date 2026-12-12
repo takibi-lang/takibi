@@ -44,6 +44,9 @@ psci missing not found
 timebase default 0x00000000 0x00989680
 timebase two cells invalid
 timebase missing not found
+harts default 0x00000000 0x00000002
+harts two cells timebase invalid
+harts missing not found
 missing virtio interrupt invalid
 invalid virtio 1 invalid
 qemu gic distributor 0x00000000 0x08000000 cpu 0x00000000 0x08010000
