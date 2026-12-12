@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2154 | 2026-10-12 .. 2026-12-11 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2130 | 2026-10-12 .. 2026-12-11 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 | reason | rows |
 | --- | --- |
 | class `worker-slip` (a slip in a worker's own procedure) | 218 |
-| class `not-a-defect` (the row records no defect) | 89 |
+| class `not-a-defect` (the row records no defect) | 65 |
 | `duplicate_of` set (a later copy of an earlier row) | 163 |
 
 ## Totals
@@ -107,12 +107,12 @@ every total and trend below leaves them out.
 
 | rung | counted rows (indicative) | reviewed only |
 | --- | --- | --- |
-| type system | 288 | 288 |
+| type system | 290 | 290 |
 | compiler lint | 12 | 12 |
 | model check | 65 | 59 |
 | build check | 723 | 691 |
-| test | 439 | 416 |
-| none | 631 | 572 |
+| test | 441 | 418 |
+| none | 627 | 568 |
 
 ## Trends by month (counted rows, indicative only)
 
@@ -146,7 +146,7 @@ every total and trend below leaves them out.
 | 2026-08 | 2 | 0 | 0 | 0 | 0 | 20 | 22 |
 | 2026-09 | 2 | 0 | 7 | 33 | 23 | 43 | 108 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
-| 2026-11 | 89 | 2 | 18 | 173 | 82 | 231 | 595 |
+| 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
 | 2026-12 | 36 | 3 | 7 | 162 | 54 | 131 | 393 |
 
 ## Root cause (rows written from 2026-12-11)
