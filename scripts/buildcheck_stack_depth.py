@@ -26,16 +26,17 @@ from pass_line import report_pass
 # Deepest static path measured 2026-12-09 (#1571), re-measured 2026-12-10
 # after #1594 moved the cow-read probe's render buffer off the exec path,
 # and again after #1650 took the httpd image check and the pair map's
-# finish off the frames live under the exec chain,
+# finish off the frames live under the exec chain, and after #1651 lent the
+# ELF load plans to the pair/segment mappers by `borrow &` instead of copying,
 # plus MARGIN, keyed by the
 # object's build-directory path. Lower a budget when its path shrinks: one
 # more than 2 * MARGIN above the measured depth is refused as stale.
 MARGIN = 256
 BUDGET = {
-    "qemu/main.o": 7936 + MARGIN,
-    "qemu/main.debug.o": 12064 + MARGIN,
-    "rpi5/main.o": 7824 + MARGIN,
-    "rpi5/main.debug.o": 11952 + MARGIN,
+    "qemu/main.o": 7392 + MARGIN,
+    "qemu/main.debug.o": 11584 + MARGIN,
+    "rpi5/main.o": 7280 + MARGIN,
+    "rpi5/main.debug.o": 11488 + MARGIN,
 }
 
 

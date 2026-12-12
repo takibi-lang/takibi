@@ -177,8 +177,8 @@ private fn distro_elf_load_accept(item: KernelElf64ProgramHeader,
 // GitHub issue #1081: program-header slot `index` of a plan, decoded and
 // judged by distro_elf_load_accept. Slots at or past program_count are
 // NotLoad.
-fn distro_elf_plan_segment(plan: DistroElfLoadPlan,
-                           index: usize) -> DistroElfPlanSegment borrows(plan) {
+fn distro_elf_plan_segment(plan: borrow &DistroElfLoadPlan,
+                           index: usize) -> DistroElfPlanSegment {
     if (index >= plan.program_count || index >= 16) {
         return DistroElfPlanSegment::NotLoad;
     }
@@ -210,14 +210,14 @@ fn distro_elf_plan_segment(plan: DistroElfLoadPlan,
 // distro_elf_plan_segment yields, the same ones the mapper maps.
 private fn distro_elf_load_pages_disjoint(plan: DistroElfLoadPlan) -> bool borrows(plan) {
     for i: usize in 0..<16 {
-        match distro_elf_plan_segment(plan, i) {
+        match distro_elf_plan_segment(&plan, i) {
             DistroElfPlanSegment::Refused => { return false; }
             DistroElfPlanSegment::NotLoad => {}
             DistroElfPlanSegment::Load(i_segment) => {
                 let (i_first, i_last) = distro_elf_segment_pages(i_segment);
                 for j: usize in 0..<16 {
                     if (j < i) {
-                        match distro_elf_plan_segment(plan, j) {
+                        match distro_elf_plan_segment(&plan, j) {
                             DistroElfPlanSegment::Refused => { return false; }
                             DistroElfPlanSegment::NotLoad => {}
                             DistroElfPlanSegment::Load(j_segment) => {

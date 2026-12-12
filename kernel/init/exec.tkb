@@ -566,13 +566,13 @@ private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCur
                     image.plan, mount, image.inode, image.file_length, argv,
                     kernel_syscall_exec_argc(), child_space, reservation, leaf_table_slots), child_space, reservation);
         }
-        ExecImageResolveResult::Dynamic(images) => {
+        ExecImageResolveResult::Dynamic(mut images) => {
             match process_image_pair_map_ext2_in_root(
-                    images.primary.plan,
+                    &images.primary.plan,
                     mount,
                     images.primary.inode,
                     images.primary.file_length,
-                    images.interpreter.plan,
+                    &images.interpreter.plan,
                     mount,
                     images.interpreter.inode,
                     images.interpreter.file_length,

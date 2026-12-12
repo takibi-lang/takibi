@@ -1,9 +1,8 @@
 # Shared borrow of a tied record (#1651): design proposal
 
-Status: design only, for a maintainer decision (D50 deferred the issue;
-#1650 and #1656 since showed that the remaining exec-chain stack is the
-by-value record copies this issue would remove). Nothing here is
-implemented.
+Status: D64 stage 1 implemented (option A); see "Measured" at the end.
+D50 had deferred the issue; #1650 and #1656 showed that the remaining
+exec-chain stack is the by-value record copies this issue removes.
 
 ## Today's rule
 
@@ -119,3 +118,39 @@ no other lever reaches even one MARGIN on this path. Options: reopen now
 under A, or keep deferred with this design recorded. Recommendation: reopen
 under A if RV32 (smaller kernel stacks) is on the near roadmap; otherwise
 record and defer.
+
+D64 answered: A now, Q2 (ii) with stage 2, start now.
+
+## Measured (stage 1, D64)
+
+Implemented as option A (lib/type_inf.ml, `shared_record_borrow` in the
+call-argument check). Switched to `borrow &DistroElfLoadPlan`:
+process_image_pair_map_ext2_in_root, process_image_pair_probe,
+process_image_map_segments, and the callees they forward the plan to
+(process_image_pair_finish, process_image_load_page(_ext2),
+process_dynamic_prepare_stack, distro_elf_plan_segment). exec_reserved and
+exec_commit wait for stage 2 (match through a reference).
+
+Rule 3 (no resource part) is also enforced earlier by existing type rules:
+`&T` wraps only a plain struct, and a struct field cannot hold a linear,
+affine, must-use or indexed value. The checker's own predicate is kept as
+a second line.
+
+| | before | after | delta |
+|---|---|---|---|
+| deepest path, QEMU release | 7936 | 7392 | -544 |
+| deepest path, RPi5 release | 7824 | 7280 | -544 |
+| deepest path, RPi5 debug | 11920 | 11488 | -432 |
+| deepest path, QEMU debug (old budget base) | 12064 | 11584 | -480 |
+| sum of frames, QEMU release | 276496 | 275424 | -1072 |
+| sum of frames, RPi5 release | 284576 | 283520 | -1056 |
+| sum of frames, RPi5 debug | 599088 | 597760 | -1328 |
+| text, QEMU main.o | 934860 | 933716 | -1144 |
+| text, RPi5 main.o | 4319630 | 4318502 | -1128 |
+
+Against the 1.0 to 1.4 KiB estimate: the release deepest path fell by
+544 B, about half the low end. The estimate also counted exec_reserved and
+exec_commit (2 x 200 B argument copies plus their second copies), which stay
+by value until stage 2. 544 B is about two stack-depth MARGINs. The frame
+sum fell by about the estimated amount (1.0 to 1.3 KiB), but spread over
+frames that are not all on the deepest path.

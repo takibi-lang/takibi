@@ -941,7 +941,7 @@ private noinline fn kernel_test_httpd_images_probe() {
                 DynamicExecResolveResult::Invalid => {
                     kernel_boot_log("httpd images: invalid ext2 pair\n");
                 }
-                DynamicExecResolveResult::Resolved(images) => {
+                DynamicExecResolveResult::Resolved(mut images) => {
                     if (images.primary.plan.entry == HTTPD_BUSYBOX_ENTRY &&
                         images.primary.plan.load_segments == HTTPD_BUSYBOX_LOADS &&
                         images.primary.plan.extent == HTTPD_BUSYBOX_EXTENT &&
@@ -979,11 +979,11 @@ private noinline fn kernel_test_httpd_images_probe() {
                         let mut leaf_table_slots: AddressSpaceLeafTableExecSlots[0] =
                             address_space_leaf_table_slots_ordinary();
                         let mapped = process_image_pair_map_ext2_in_root(
-                                images.primary.plan,
+                                &images.primary.plan,
                                 &mount,
                                 images.primary.inode,
                                 images.primary.file_length,
-                                images.interpreter.plan,
+                                &images.interpreter.plan,
                                 &mount,
                                 images.interpreter.inode,
                                 images.interpreter.file_length,
