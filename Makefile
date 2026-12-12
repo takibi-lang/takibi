@@ -3348,6 +3348,14 @@ CICHECK_PART_MODELS := modelcheck
 ## put its lanes at 5137 local CPU seconds). The debugger-driven lanes (gdb,
 ## DDB, the profiler and the probe ticks, 2720 CPU seconds) are a fifth part,
 ## debug; the rest stay in qemu, so a new QEMU lane lands there by default.
+## #1695 stage 2 (D51): the projection's per-part setup and CPU factor are
+## fitted by a command. `make ci-refit` downloads the lane timing of the last
+## green main CI runs (gh, into _build/ci-refit/) and prints the constants for
+## scripts/ci_time_budget.py with the projection each gives; refit after
+## moving a lane between parts or when CI wall times drift.
+.PHONY: ci-refit
+ci-refit:
+	python3 scripts/ci_time_budget.py --refit $(CI_REFIT_RUNS)
 CICHECK_PART_DEBUG := $(filter kernelcheck-qemu-debug kernelcheck-ddb-qemu kernelcheck-affinity-gdb-qemu kernelcheck-debug-return-abi-qemu kernelcheck-probe-ticks-qemu kernelcheck-console-gdb-qemu kernelcheck-churn-gdb-qemu kernelcheck-profile-qemu,$(KERNELCHECK_QEMU_LANES))
 KERNELCHECK_RACE_WINDOW_LANES := $(filter kernelcheck-race-window-%-qemu,$(KERNELCHECK_QEMU_LANES))
 KERNELCHECK_RACE_LONG_LANES := $(filter kernelcheck-race-window-761-qemu kernelcheck-race-window-635-qemu,$(KERNELCHECK_RACE_WINDOW_LANES))
