@@ -1,0 +1,129 @@
+// GitHub issue #1671 (RISC-V port, #50): Sv32 page-table primitives.
+//
+// Sv32 is two levels of 1024 four-byte entries: a root whose entries are
+// 4 MiB megapages or pointers to leaf tables, and leaf tables of 4 KiB
+// pages. VPN[1] is va >> 22, VPN[0] is (va >> 12) & 0x3ff, and an entry
+// holds the physical page number shifted left by 10 above its flag bits.
+//
+// The encodings are written once, here. Callers name a mapping kind
+// (Sv32Mapping), never the bits. A and D are set in every leaf this file
+// writes, so the hardware never has to fault to update them.
+//
+// Current limitations (2026-12-12):
+// - Used only by the riscv32 harness root (kernel/tests/riscv32_kernel/).
+//   The neutral kernel/mm code runs through the arch mmu API
+//   (kernel/arch/@/mm/mmu.tkb), which a later kernel/arch/riscv/mm/mmu.tkb
+//   will implement on top of these primitives; the root page count as an
+//   arch constant (#1610) comes with it.
+// - Tables are caller-owned 4 KiB-aligned arrays whose physical address
+//   equals their virtual address (the identity-mapped harness); there is
+//   no frame allocator yet.
+// - One address space, ASID 0, one hart: activation flushes every
+//   translation with sfence.vma.
+
+const SV32_ENTRIES: usize = 1024;
+const SV32_PTE_V: usize = 0x1;
+const SV32_PTE_R: usize = 0x2;
+const SV32_PTE_W: usize = 0x4;
+const SV32_PTE_X: usize = 0x8;
+const SV32_PTE_U: usize = 0x10;
+const SV32_PTE_G: usize = 0x20;
+const SV32_PTE_A: usize = 0x40;
+const SV32_PTE_D: usize = 0x80;
+const SV32_PAGE_SHIFT: usize = 12;
+const SV32_PPN_SHIFT: usize = 10;
+const SV32_MEGAPAGE_MASK: usize = 0x3FFFFF;
+const SV32_PAGE_MASK: usize = 0xFFF;
+const SV32_SATP_MODE: usize = 0x80000000;
+
+enum Sv32Mapping {
+    // Kernel memory: read, write, execute, global, supervisor only.
+    KernelRwx;
+    // Device registers: read and write, global, supervisor only.
+    KernelDevice;
+    // User code: read and execute from U-mode.
+    UserCode;
+    // User data and stack: read and write from U-mode.
+    UserData;
+    // A user page whose U bit is left clear: U-mode access faults. For the
+    // harness control that proves Sv32 enforces U.
+    UserCodeWithoutU;
+}
+
+private fn sv32_mapping_flags(mapping: Sv32Mapping) -> usize {
+    let leaf: usize = SV32_PTE_V | SV32_PTE_A | SV32_PTE_D;
+    match mapping {
+        Sv32Mapping::KernelRwx => {
+            return leaf | SV32_PTE_R | SV32_PTE_W | SV32_PTE_X | SV32_PTE_G;
+        }
+        Sv32Mapping::KernelDevice => {
+            return leaf | SV32_PTE_R | SV32_PTE_W | SV32_PTE_G;
+        }
+        Sv32Mapping::UserCode => {
+            return leaf | SV32_PTE_R | SV32_PTE_X | SV32_PTE_U;
+        }
+        Sv32Mapping::UserData => {
+            return leaf | SV32_PTE_R | SV32_PTE_W | SV32_PTE_U;
+        }
+        Sv32Mapping::UserCodeWithoutU => {
+            return leaf | SV32_PTE_R | SV32_PTE_X;
+        }
+    }
+}
+
+must_use variant Sv32MapResult {
+    Mapped;
+    // An address that is not aligned to the mapping's size.
+    Misaligned;
+}
+
+fn sv32_vpn1(va: usize) -> {0..<1024 as usize} {
+    return (va >> 22) & 0x3FF;
+}
+
+fn sv32_vpn0(va: usize) -> {0..<1024 as usize} {
+    return (va >> SV32_PAGE_SHIFT) & 0x3FF;
+}
+
+// A 4 MiB megapage in the root.
+fn sv32_map_megapage(root: borrow [usize; 1024..], va: usize, pa: usize,
+                     mapping: Sv32Mapping) -> Sv32MapResult {
+    if ((va & SV32_MEGAPAGE_MASK) != 0 || (pa & SV32_MEGAPAGE_MASK) != 0) {
+        return Sv32MapResult::Misaligned;
+    }
+    root[sv32_vpn1(va)] = ((pa >> SV32_PAGE_SHIFT) << SV32_PPN_SHIFT)
+        | sv32_mapping_flags(mapping);
+    return Sv32MapResult::Mapped;
+}
+
+// A root entry pointing at a leaf table (V only: a pointer, not a leaf).
+fn sv32_map_leaf_table(root: borrow [usize; 1024..], va: usize,
+                       leaf_physical: usize) -> Sv32MapResult {
+    if ((va & SV32_MEGAPAGE_MASK) != 0 || (leaf_physical & SV32_PAGE_MASK) != 0) {
+        return Sv32MapResult::Misaligned;
+    }
+    root[sv32_vpn1(va)] = ((leaf_physical >> SV32_PAGE_SHIFT) << SV32_PPN_SHIFT)
+        | SV32_PTE_V;
+    return Sv32MapResult::Mapped;
+}
+
+// A 4 KiB page in a leaf table.
+fn sv32_map_page(leaf: borrow [usize; 1024..], va: usize, pa: usize,
+                 mapping: Sv32Mapping) -> Sv32MapResult {
+    if ((va & SV32_PAGE_MASK) != 0 || (pa & SV32_PAGE_MASK) != 0) {
+        return Sv32MapResult::Misaligned;
+    }
+    leaf[sv32_vpn0(va)] = ((pa >> SV32_PAGE_SHIFT) << SV32_PPN_SHIFT)
+        | sv32_mapping_flags(mapping);
+    return Sv32MapResult::Mapped;
+}
+
+// Turn translation on with this root (ASID 0), then flush.
+fn sv32_activate(root_physical: usize) -> Sv32MapResult {
+    if ((root_physical & SV32_PAGE_MASK) != 0) {
+        return Sv32MapResult::Misaligned;
+    }
+    csrw_satp(SV32_SATP_MODE | (root_physical >> SV32_PAGE_SHIFT));
+    sfence_vma();
+    return Sv32MapResult::Mapped;
+}

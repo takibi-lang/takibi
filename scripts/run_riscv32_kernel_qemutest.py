@@ -43,7 +43,8 @@ MAIN = os.path.join(HARNESS, "boot.tkb")
 PROBES = os.path.join(HARNESS, "probes.S")
 TRIPLE = "riscv32-unknown-none-elf"
 BOOT = b"takibi riscv32 kernel: S-mode entry\n"
-EXPECTED = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
+EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
+            + b"user: hello from U-mode\nPASS riscv32 user: write exit\n")
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
 M_STOP = b"!M00000009\n"
 # One byte changed, built at run time rather than spelled out.

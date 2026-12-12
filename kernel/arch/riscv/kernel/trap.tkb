@@ -1,23 +1,26 @@
 // GitHub issue #1671 (RISC-V port, #50): the riscv32 S-mode trap path.
 // The frame layout and the save/dispatch/restore/sret sequence are the
-// compiler's (exception_entry, SPEC.md); this file declares the frame,
-// names the entry, and decides what each cause does. kernel/arch/riscv/
-// boot/entry.S points stvec (direct mode) at riscv_trap_entry once it has
-// checked S-mode.
+// compiler's (exception_entry / exception_restore, SPEC.md), including the
+// sscratch convention: sscratch holds the kernel stack top while the hart
+// runs in U and 0 while it runs in S. This file declares the frame, names
+// the entry and the resume, and decides what each cause does.
+// kernel/arch/riscv/boot/entry.S points stvec (direct mode) at
+// riscv_trap_entry once it has checked S-mode, with sscratch 0.
 //
 // Current limitations (2026-12-12):
-// - S-mode traps only: no sscratch swap, so a trap from U-mode would save
-//   its frame on the user stack. U-mode entry comes with the user-program
-//   milestone.
-// - Handled causes: breakpoint and illegal instruction (counted, sepc
-//   stepped over a 4-byte instruction; the kernel is built without the C
-//   extension) and the S timer interrupt (counted, timer disarmed). Any
-//   other cause calls riscv_trap_unexpected, which the root supplies and
-//   which must not return.
+// - Handled causes: breakpoint and illegal instruction from S (counted,
+//   sepc stepped over a 4-byte instruction; the kernel is built without the
+//   C extension), the S timer interrupt (counted, timer disarmed), an ecall
+//   from U (handed to riscv_user_syscall, sepc stepped over), and a page
+//   fault from U (handed to riscv_user_fault). Any other cause, or a page
+//   fault from S, calls riscv_trap_unexpected. The three hooks are supplied
+//   by the root that uses this file (kernel/tests/riscv32_kernel/boot.tkb);
+//   riscv_user_fault and riscv_trap_unexpected must not return.
+// - One user context at a time: the frame built by riscv_trap_frame_user
+//   is the only way into U, and nothing switches between user contexts.
 // - The frame is reached by address, like AArch64's frame_ref.tkb; the
 //   accessors below are the only code that does so and are bounded by
-//   TrapFrame's own offsets, but they trust that the address is the frame
-//   the entry saved.
+//   TrapFrame's own offsets, but they trust that the address is a frame.
 
 struct packed TrapFrame {
     x1: usize; x2: usize; x3: usize; x4: usize; x5: usize; x6: usize;
@@ -34,33 +37,51 @@ exception_entry riscv_trap_entry {
     dispatch: riscv_trap_dispatch;
 }
 
+// The resume half: a frame address in a0, restored and sret'd.
+exception_restore riscv_trap_resume {
+    frame: TrapFrame;
+}
+extern fn riscv_trap_resume(frame_sp: usize) !{noreturn};
+
+// The generated entry's frame, rounded to the 16-byte stack alignment.
+const RISCV_TRAP_FRAME_BYTES: usize = 144;
+
 // scause: bit 31 set for an interrupt, the code in the low bits.
-const SCAUSE_INTERRUPT: usize = 0x80000000;
 const SCAUSE_ILLEGAL_INSTRUCTION: usize = 2;
 const SCAUSE_BREAKPOINT: usize = 3;
+const SCAUSE_ECALL_FROM_U: usize = 8;
+const SCAUSE_INSTRUCTION_PAGE_FAULT: usize = 12;
+const SCAUSE_LOAD_PAGE_FAULT: usize = 13;
+const SCAUSE_STORE_PAGE_FAULT: usize = 15;
 const SCAUSE_S_TIMER: usize = 0x80000005;
 const RISCV_INSN_BYTES: usize = 4;
+const SSTATUS_SPP: usize = 0x100;
+const SSTATUS_SPIE: usize = 0x20;
 
-enum TrapCause { Breakpoint; IllegalInstruction; SupervisorTimer; Other; }
+enum TrapCause {
+    Breakpoint; IllegalInstruction; SupervisorTimer; UserEcall; PageFault; Other;
+}
 
 // What the trap path has seen, for the harness to check.
 let mut riscv_trap_breakpoints: usize;
 let mut riscv_trap_illegal_instructions: usize;
 let mut riscv_trap_timer_interrupts: usize;
 
-// riscv_trap_unexpected(scause, sepc, stval) !{noreturn} is supplied by
-// the root that uses this file (kernel/tests/riscv32_kernel/boot.tkb).
-
 fn trap_cause_decode(scause: usize) -> TrapCause {
     if (scause == SCAUSE_BREAKPOINT) { return TrapCause::Breakpoint; }
     if (scause == SCAUSE_ILLEGAL_INSTRUCTION) { return TrapCause::IllegalInstruction; }
     if (scause == SCAUSE_S_TIMER) { return TrapCause::SupervisorTimer; }
+    if (scause == SCAUSE_ECALL_FROM_U) { return TrapCause::UserEcall; }
+    if (scause == SCAUSE_INSTRUCTION_PAGE_FAULT || scause == SCAUSE_LOAD_PAGE_FAULT
+            || scause == SCAUSE_STORE_PAGE_FAULT) {
+        return TrapCause::PageFault;
+    }
     return TrapCause::Other;
 }
 
-// A saved frame by address. Only riscv_trap_dispatch makes one, from the
-// address the generated entry hands over; the accessors below are the only
-// code that reads or writes its words.
+// A saved frame by address. Only riscv_trap_dispatch and
+// riscv_trap_frame_user make one; the accessors below are the only code
+// that reads or writes its words.
 struct no_copy RiscvTrapFrameRef { private sp: usize; }
 
 private fn trap_frame_word(frame: &RiscvTrapFrameRef, offset: usize) -> usize !{unsafe} {
@@ -79,11 +100,43 @@ private fn trap_frame_step_over(frame: &RiscvTrapFrameRef) !{unsafe} {
     trap_frame_word_set(frame, offsetof(TrapFrame, sepc), sepc + RISCV_INSN_BYTES);
 }
 
+// The Linux rv32 syscall convention (D11): number in a7, arguments in
+// a0..a2, result in a0.
+private fn trap_frame_user_syscall(frame: &RiscvTrapFrameRef) !{unsafe} {
+    let result: usize = riscv_user_syscall(
+        trap_frame_word(frame, offsetof(TrapFrame, x17)),
+        trap_frame_word(frame, offsetof(TrapFrame, x10)),
+        trap_frame_word(frame, offsetof(TrapFrame, x11)),
+        trap_frame_word(frame, offsetof(TrapFrame, x12)));
+    trap_frame_word_set(frame, offsetof(TrapFrame, x10), result);
+    trap_frame_step_over(frame);
+}
+
+// The first entry to U: a frame at the top of `stack_top`'s kernel stack
+// (where the resume's sscratch convention needs it) that resumes at `entry`
+// in U with interrupts enabled after sret and `user_sp` as sp, every other
+// register zero. Returns the frame's address for riscv_trap_resume.
+fn riscv_trap_frame_user(stack_top: usize, entry: usize, user_sp: usize) -> usize !{unsafe} {
+    let frame_sp: usize = stack_top - RISCV_TRAP_FRAME_BYTES;
+    let mut frame: RiscvTrapFrameRef = { frame_sp };
+    let mut offset: usize = 0;
+    while (offset < RISCV_TRAP_FRAME_BYTES) {
+        trap_frame_word_set(&frame, offset, 0);
+        offset = offset + 4;
+    }
+    trap_frame_word_set(&frame, offsetof(TrapFrame, sepc), entry);
+    trap_frame_word_set(&frame, offsetof(TrapFrame, sstatus), SSTATUS_SPIE);
+    trap_frame_word_set(&frame, offsetof(TrapFrame, x2), user_sp);
+    return frame_sp;
+}
+
 // The assembly ABI seam: the generated entry passes the frame address in
 // a0 and resumes from the address returned.
 fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
     let mut frame: RiscvTrapFrameRef = { frame_sp };
     let scause: usize = trap_frame_word(&frame, offsetof(TrapFrame, scause));
+    let from_user: bool =
+        (trap_frame_word(&frame, offsetof(TrapFrame, sstatus)) & SSTATUS_SPP) == 0;
     match trap_cause_decode(scause) {
         TrapCause::Breakpoint => {
             riscv_trap_breakpoints = riscv_trap_breakpoints + 1;
@@ -96,6 +149,18 @@ fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
         TrapCause::SupervisorTimer => {
             riscv_trap_timer_interrupts = riscv_trap_timer_interrupts + 1;
             riscv_timer_disarm();
+        }
+        TrapCause::UserEcall => {
+            trap_frame_user_syscall(&frame);
+        }
+        TrapCause::PageFault => {
+            if (from_user) {
+                riscv_user_fault(scause,
+                    trap_frame_word(&frame, offsetof(TrapFrame, stval)));
+            }
+            riscv_trap_unexpected(scause,
+                trap_frame_word(&frame, offsetof(TrapFrame, sepc)),
+                trap_frame_word(&frame, offsetof(TrapFrame, stval)));
         }
         TrapCause::Other => {
             riscv_trap_unexpected(scause,
