@@ -316,3 +316,65 @@ physical RPi5 comparison uses the final milestone kernel.
 | ops/s real | - | - |
 | ops/s usr+sys | - | - |
 | reported s | 13.050 | 0.488 |
+## 2026-12-12 rpi5
+
+Takibi commit ca43cabcf; sample clean.
+Linux: no column (the board has not run this load under Raspberry Pi OS; pass its output with --linux-transcript).
+Arguments: seconds=10 jobs=64 loops=200.
+Takibi ELF: kernel/build/rpi5/kernel-shell.elf sha256:c866bae7884dbb84f982c42ea3e848fd5e4ee1ba3ce7d9f9612e96fda21541c3.
+
+### BusyBox xargs -P 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 14.81 | not run |
+| bogo-ops | - | not run |
+| ops/s real | - | not run |
+| ops/s usr+sys | - | not run |
+| reported s | - | not run |
+
+### stress-ng --fork 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 10.47 | not run |
+| bogo-ops | 1184 | not run |
+| ops/s real | 118.40 | not run |
+| ops/s usr+sys | 664.70 | not run |
+| reported s | - | not run |
+
+### stress-ng --exec 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 10.67 | not run |
+| bogo-ops | 184 | not run |
+| ops/s real | 18.19 | not run |
+| ops/s usr+sys | 9.77 | not run |
+| reported s | - | not run |
+
+### stress-ng --pipe 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 10.35 | not run |
+| bogo-ops | 125119 | not run |
+| ops/s real | 12516.03 | not run |
+| ops/s usr+sys | 3162.57 | not run |
+| reported s | - | not run |
+
+### hackbench -P -p -g 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 21.50 | not run |
+| bogo-ops | - | not run |
+| ops/s real | - | not run |
+| ops/s usr+sys | - | not run |
+| reported s | 21.067 | not run |
+
