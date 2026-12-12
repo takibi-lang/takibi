@@ -6,12 +6,16 @@
 # pinned commit and refused if it has local changes.
 #
 # TAKIBI_HARDWARE_DIR=<clone> uses that clone as is, for paired changes.
+# TAKIBI_HARDWARE_REV=<hash> checks out that commit instead of the pinned one.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 lock=$root/hardware.lock
 url=$(sed -n 's/^URL=//p' "$lock")
 commit=$(sed -n 's/^COMMIT=//p' "$lock")
-[[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "hardware.lock: COMMIT is not a full hash" >&2; exit 1; }
+# TAKIBI_HARDWARE_REV=<full hash> checks out another published commit of the
+# same URL instead (#1689: the SoC lanes take the candidate rev this way).
+commit=${TAKIBI_HARDWARE_REV:-$commit}
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "fetch_hardware: $commit (hardware.lock COMMIT or TAKIBI_HARDWARE_REV) is not a full hash" >&2; exit 1; }
 
 if [ -n "${TAKIBI_HARDWARE_DIR:-}" ]; then
   echo "fetch_hardware: using TAKIBI_HARDWARE_DIR=$TAKIBI_HARDWARE_DIR" >&2

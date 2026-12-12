@@ -3749,6 +3749,7 @@ riscv-tier:
 	  echo "riscv-tier $$tier: $$lane"; \
 	  $(MAKE) --no-print-directory $$lane || failed="$$failed $$lane"; \
 	done; \
+	if [ "$$tier" = full ]; then scripts/fpga_smoke_owed.sh report; fi; \
 	if [ -n "$$failed" ]; then echo "FAIL riscv-tier $$tier:$$failed" >&2; exit 1; fi; \
 	echo "PASS riscv-tier $$tier"
 

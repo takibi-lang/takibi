@@ -143,6 +143,10 @@ case "$cmd" in
       python3 "$root/scripts/fpga_i9_uart.py" "$(uart_tty)" \
         'takibi riscv32 hello' "${FPGA_I9_TIMEOUT:-60}" \
         "$root/_build/fpga-i9/kernel-smoke.uart.log" -- bash -c flash_and_load
+      # #1689: a pass on the RTL hardware.lock pins pays every owed smoke.
+      if [ "$commit" = "$(sed -n 's/^COMMIT=//p' "$root/hardware.lock")" ]; then
+        "$root/scripts/fpga_smoke_owed.sh" clear
+      fi
     fi
     ;;
   mcu-smoke)

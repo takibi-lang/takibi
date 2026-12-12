@@ -4,9 +4,12 @@
 # takibi-hardware only through this script, and the permission settings
 # allow only it, never a bare `git push` to takibi-hardware.
 #
-#   hardware_publish.sh [--no-push] <clone> [<rev>]   (rev defaults to HEAD)
+#   hardware_publish.sh [--no-push] [--issue N] <clone> [<rev>]
+#                                         (rev defaults to HEAD)
 #
-# --no-push stops after a green make ci: nothing is pushed or committed.
+# --no-push stops after the checks below: nothing is pushed or committed.
+# --issue N names the takibi-hardware issue the change belongs to; a core
+# change needs it (step 2c).
 #
 # 1. The clone must have no uncommitted changes and a remote whose URL is
 #    hardware.lock's URL (that remote is the one pushed to). Its main is
@@ -15,16 +18,31 @@
 #    (scripts/resource_lease.sh, as `fpga_i9.sh hw-ci`), takibi-hardware's own
 #    `make ci` runs in a fresh clone of exactly <rev>, with the hardware
 #    toolchain's environment. Red refuses.
+# 2b. Tiers (#1689, maintainer decision 2026-12-12): scripts/riscv_tier.py
+#    --rtl classifies main..<rev> by scripts/rtl_tiers.tsv as core or
+#    peripheral (an unlisted path is core). Every tier: Takibi's SoC-sim
+#    lanes ($soc_lanes) run on <rev>'s ci clone (TAKIBI_HARDWARE_DIR), and
+#    each lane's log must show a nonzero lockstep comparison against the
+#    reference ISS; and every clock's final nextpnr fmax must keep the rule
+#    rtl_tiers.tsv sets against main's (cached per rev under
+#    TAKIBI_HARDWARE_HOME/fmax, synthesized on a miss).
+# 2c. Core tier only: hardware-linux-sim boots Linux on <rev>, and issue N
+#    on takibi-hardware must carry a second reader's review, a comment with
+#    the line "RTL-REVIEW rev=<rev> reviewer=<name>". Without it nothing is
+#    pushed.
 # 3. main is fetched again (it may have moved during ci) and exactly <rev> is
 #    pushed to it, as a plain fast-forward push.
 # 4. In this repository, hardware.lock's COMMIT becomes <rev> in a commit of
 #    its own on the current branch; it lands through the normal land.
+# 5. fpga-i9-kernel-smoke runs on the new lock when the fpga-i9 board lease
+#    is free; otherwise the rev is recorded as owed in
+#    scripts/fpga_smoke_owed.tsv, in the bump commit (#1689, #1687).
 #
 # This repository's hardware.lock must have no uncommitted changes. The ci
 # clone and its log live in TAKIBI_HARDWARE_HOME/publish/<rev>/ (default
 # ~/.takibi-hardware), outside every dune project: under this repository's
 # _build, takibi-hardware's dune walked up to takibi's dune-project and
-# make ci failed (#1654's first real run). scripts/check_hardware_publish_controls.sh
+# make ci failed (#1654's first real run). scripts/slowcheck_hardware_publish_controls.sh
 # runs every refusal against local bare repositories.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -32,7 +50,18 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 fail() { echo "FAIL hardware-publish: $*" >&2; exit 1; }
 
 no_push=0
-[ "${1:-}" = --no-push ] && { no_push=1; shift; }
+issue=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --no-push) no_push=1; shift ;;
+    --issue) [ $# -ge 2 ] || fail "--issue needs a number"; issue=$2; shift 2 ;;
+    *) break ;;
+  esac
+done
+[ -z "$issue" ] || [[ $issue =~ ^[0-9]+$ ]] || fail "--issue $issue is not a number"
+# The SoC-sim lanes every RTL publish runs (#1689); riscv32-kernel-soc joins
+# when #1628 W1 lands.
+soc_lanes=${TAKIBI_PUBLISH_SOC_LANES:-riscv32-bare-soc}
 [ $# -ge 1 ] && [ $# -le 2 ] || { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 clone=$(cd "$1" && pwd) || fail "no clone at $1"
 rev_arg=${2:-HEAD}
@@ -69,7 +98,8 @@ echo "hardware-publish: $rev fast-forwards $remote main ($main)" >&2
 . "$root/scripts/vcpu_lease.sh"
 resource_lease_land_wait hardware-publish || exit 1
 resource_lease_acquire hardware-checkout hardware-publish || exit 1
-out=${TAKIBI_HARDWARE_HOME:-$HOME/.takibi-hardware}/publish/$rev
+hwhome=${TAKIBI_HARDWARE_HOME:-$HOME/.takibi-hardware}
+out=$hwhome/publish/$rev
 rm -rf "$out"
 mkdir -p "$out"
 out=$(cd "$out" && pwd -P)
@@ -96,8 +126,100 @@ fi
 [ -z "$(git -C "$out/src" status --porcelain --untracked-files=no)" ] ||
   fail "make ci changed tracked files at $rev; nothing pushed"
 
+echo "hardware-publish: make ci green at $rev" >&2
+
+# -- 2b. tiers: SoC-sim lanes with lockstep, the fmax margin ----------------
+python3 "$root/scripts/riscv_tier.py" --rtl "$clone" "$main" "$rev" >"$out/tier.log" ||
+  fail "cannot classify $main..$rev (log $out/tier.log)"
+tier=$(sed -n 's/^rtl-tier: //p' "$out/tier.log")
+case $tier in core|peripheral) ;; *) fail "no RTL tier for $main..$rev (log $out/tier.log)" ;; esac
+echo "hardware-publish: RTL tier $tier ($out/tier.log)" >&2
+if [ "$tier" = core ] && [ -z "$issue" ]; then
+  fail "a core change needs --issue N (the takibi-hardware issue that carries its review)"
+fi
+
+in_hw() {  # in_hw CMD...: run in the ci clone with the hardware toolchain
+  ( unset DUNE_ROOT DUNE_INVOCATION_LOCK MAKEFLAGS MFLAGS MAKELEVEL
+    unset OPAMSWITCH OPAMROOT OCAMLPATH CAML_LD_LIBRARY_PATH OCAML_TOPLEVEL_PATH
+    cd "$out/src"
+    export DUNE_ROOT="$PWD"
+    eval "$(scripts/toolchain.sh env)"; "$@" )
+}
+in_takibi() {  # in_takibi LOG TARGET: a Takibi make target on <rev>
+  ( unset MAKEFLAGS MFLAGS MAKELEVEL
+    TAKIBI_HARDWARE_DIR=$out/src make --no-print-directory -C "$root" "$2" ) >"$1" 2>&1
+}
+
+if [ "$tier" = core ]; then
+  # hardware-linux-sim also builds the simulator the SoC lanes use.
+  echo "hardware-publish: hardware-linux-sim on $rev (log $out/hardware-linux-sim.log)" >&2
+  in_takibi "$out/hardware-linux-sim.log" hardware-linux-sim ||
+    fail "hardware-linux-sim failed on $rev; nothing pushed (log $out/hardware-linux-sim.log)"
+else
+  in_hw make --no-print-directory soc-i9-images >"$out/soc-build.log" 2>&1 &&
+    in_hw dune build ./designs/soc_i9/sim/main.exe ./sw/linux/boot/boot.bin \
+      >>"$out/soc-build.log" 2>&1 ||
+    fail "cannot build the SoC simulator at $rev (log $out/soc-build.log)"
+fi
+for lane in $soc_lanes; do
+  echo "hardware-publish: $lane on $rev (log $out/$lane.log)" >&2
+  in_takibi "$out/$lane.log" "$lane" ||
+    fail "$lane failed on $rev; nothing pushed (log $out/$lane.log)"
+  grep -Eq '^\[sim\] [0-9]+ cycles .*, [1-9][0-9]* instructions in lockstep' "$out/$lane.log" ||
+    fail "$lane ran without a lockstep comparison against the reference ISS; nothing pushed (log $out/$lane.log)"
+done
+
+# fmax tables "LOG CLOCK ACHIEVED TARGET": the last report per clock is the
+# routed design's.
+fmax_table() {  # fmax_table SRC OUT
+  local log
+  find "$1" -name nextpnr.log -not -path '*/_build/*' | sort | while read -r log; do
+    grep -E "Max frequency for clock +'[^']*': +[0-9.]+ MHz \((PASS|FAIL) at [0-9.]+ MHz\)" "$log" |
+      sed -E "s/.*clock +'([^']*)': +([0-9.]+) MHz \((PASS|FAIL) at ([0-9.]+) MHz\).*/\1 \2 \4/" |
+      awk -v f="${log#"$1/"}" '{ got[$1] = $2; want[$1] = $3 }
+        END { for (c in got) print f, c, got[c], want[c] }'
+  done >"$2"
+}
+fmax_table "$out/src" "$out/fmax.txt"
+[ -s "$out/fmax.txt" ] || fail "no Max frequency line in any nextpnr.log under $out/src"
+# The base rev's table is cached per published rev; synthesize only on a miss.
+base_fmax=$hwhome/fmax/$main.txt
+if [ ! -s "$base_fmax" ]; then
+  echo "hardware-publish: no cached fmax for base $main; synthesizing it" >&2
+  base_src=$hwhome/publish/$main-base
+  rm -rf "$base_src"
+  git clone -q --no-hardlinks "$clone" "$base_src" &&
+    git -C "$base_src" checkout -q --detach "$main" &&
+    ( unset DUNE_ROOT DUNE_INVOCATION_LOCK MAKEFLAGS MFLAGS MAKELEVEL
+      unset OPAMSWITCH OPAMROOT OCAMLPATH CAML_LD_LIBRARY_PATH OCAML_TOPLEVEL_PATH
+      cd "$base_src"; eval "$(scripts/toolchain.sh env)"
+      make "${TAKIBI_PUBLISH_SYNTH_TARGET:-synth}" ) >"$out/base-synth.log" 2>&1 ||
+    fail "cannot synthesize base $main for its fmax (log $out/base-synth.log)"
+  mkdir -p "$hwhome/fmax"
+  fmax_table "$base_src" "$base_fmax"
+fi
+python3 "$root/scripts/riscv_tier.py" --fmax-check "$base_fmax" "$out/fmax.txt" \
+    >"$out/fmax.log" 2>&1 ||
+  fail "fmax rule broken (nextpnr's estimates are optimistic): $(grep REFUSED "$out/fmax.log" | tr '\n' ' ')nothing pushed (log $out/fmax.log)"
+echo "hardware-publish: fmax rule holds against $main ($out/fmax.log)" >&2
+# This rev's table is the base for the next publish.
+mkdir -p "$hwhome/fmax"
+cp "$out/fmax.txt" "$hwhome/fmax/$rev.txt"
+
+# -- 2c. core tier: the second reader's review on the issue -----------------
+if [ "$tier" = core ]; then
+  slug=$(sed -E 's#^https://github.com/##; s#\.git$##' <<<"$url")
+  marker="RTL-REVIEW rev=$rev reviewer="
+  ${TAKIBI_PUBLISH_GH:-gh} issue view "$issue" -R "$slug" --json comments \
+      -q '.comments[].body' >"$out/review.txt" 2>"$out/review.err" ||
+    fail "cannot read takibi-hardware issue $issue's comments (log $out/review.err)"
+  grep -Eq "^RTL-REVIEW rev=$rev reviewer=[^ ]+" "$out/review.txt" ||
+    fail "core change without a second reader's review: issue $issue has no '$marker<name>' line; nothing pushed"
+  echo "hardware-publish: review recorded on takibi-hardware issue $issue" >&2
+fi
+
 if [ "$no_push" = 1 ]; then
-  echo "hardware-publish: make ci green at $rev; --no-push, nothing pushed (log $out/ci.log)" >&2
+  echo "hardware-publish: checks green at $rev ($tier tier); --no-push, nothing pushed (log $out)" >&2
   exit 0
 fi
 
@@ -114,8 +236,33 @@ if [ "$old" = "$rev" ]; then
   exit 0
 fi
 sed -i "s/^COMMIT=.*/COMMIT=$rev/" "$lock"
+
+# -- 5. the board smoke, or the owed row (#1689, #1687) ----------------------
+owed_file=scripts/fpga_smoke_owed.tsv
+smoke=owed
+# Probe the board lease without holding it: the smoke takes it itself.
+lease_free() {
+  local lockf
+  lockf=$(resource_lease_dir)/fpga-i9.lock
+  mkdir -p "${lockf%/*}"
+  ( exec 9>"$lockf"; flock -n 9 )
+}
+if [ "${TAKIBI_PUBLISH_SMOKE:-1}" = 1 ] && lease_free; then
+  if (unset MAKEFLAGS MFLAGS MAKELEVEL
+      FPGA_I9_FLASH_KERNEL=1 make --no-print-directory -C "$root" fpga-i9-kernel-smoke) \
+      >"$out/fpga-i9-kernel-smoke.log" 2>&1; then
+    smoke=passed
+  else
+    "$root/scripts/fpga_smoke_owed.sh" add "$rev" "fpga-i9-kernel-smoke failed after publish (log $out/fpga-i9-kernel-smoke.log)"
+    smoke=failed
+  fi
+else
+  "$root/scripts/fpga_smoke_owed.sh" add "$rev" "fpga-i9 lease busy at publish"
+fi
 git -C "$root" commit -q -m "hardware.lock: takibi-hardware ${rev:0:9}
 
-Published by scripts/hardware_publish.sh after a clean make ci at $rev
-(was ${old:0:9})." -- hardware.lock
-echo "hardware-publish: hardware.lock bumped to $rev in $(git -C "$root" rev-parse --short HEAD)" >&2
+Published by scripts/hardware_publish.sh after a clean make ci, the
+$tier tier's checks and fpga-i9-kernel-smoke: $smoke at $rev
+(was ${old:0:9})." -- hardware.lock "$owed_file"
+echo "hardware-publish: hardware.lock bumped to $rev in $(git -C "$root" rev-parse --short HEAD); fpga-i9-kernel-smoke $smoke" >&2
+[ "$smoke" != failed ] || fail "fpga-i9-kernel-smoke failed on the published $rev; it is recorded as owed (log $out/fpga-i9-kernel-smoke.log)"

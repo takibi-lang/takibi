@@ -20,3 +20,7 @@ docs/DEFECTS.md
 # them beyond langcheck's repository-wide document scans.
 docs/RISCV_TIERS.md
 docs/FPGA_I9.md
+# The owed fpga-i9-kernel-smoke rows (#1689): hardware_publish.sh adds one
+# in the bump commit when the board lease is busy. Only
+# scripts/fpga_smoke_owed.sh reads it; no check does.
+scripts/fpga_smoke_owed.tsv

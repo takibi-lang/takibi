@@ -1,0 +1,243 @@
+#!/usr/bin/env bash
+# Controls for scripts/hardware_publish.sh (GitHub issue #1654), against local
+# bare repositories only: never the real takibi-hardware remote. A planted
+# takibi tree holds a copy of the script and the lease helpers, so step 4's
+# hardware.lock commit lands there; a planted hardware repo's `make ci` is
+# `true` or `false` and its toolchain.sh prints nothing.
+#
+# Refusals: a dirty clone, a clone without hardware.lock's remote, a rev that
+# does not fast-forward main, a red make ci, a dirty hardware.lock. Then a
+# green run pushes exactly the rev and commits the bump.
+#
+# The tiers (#1689): the planted takibi tree's Makefile has stand-in SoC
+# lanes that print the hardware clone's `lockstep` file, and a stand-in
+# hardware-linux-sim and fpga-i9-kernel-smoke; the planted ci writes a
+# nextpnr.log from the clone's `fmax` file; `gh` and `dune` are stubs on
+# PATH. Refusals: a core diff without its review marker, a lane log without
+# a lockstep count, an fmax that falls past the seed slack. A peripheral-only
+# diff runs the light tier (no hardware-linux-sim, no review), and a busy
+# board lease leaves an owed row in the bump commit.
+set -euo pipefail
+unset TAKIBI_LAND_ALLCHECK TAKIBI_LANE_TIMING_DIR TAKIBI_AWAIT_TIMING_LANE TAKIBI_RESOURCE_LEASE_HELD
+unset TAKIBI_LANE_CACHE_TESTED TAKIBI_LANE_CACHE_DIR TAKIBI_LAND_FULL
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cases=0
+claim() { cases=$((cases + 1)); }
+fail() { echo "FAIL hardware-publish control: $*" >&2; exit 1; }
+
+tmp="$(mktemp -d)"
+trap '[ -n "${KEEP:-}" ] || rm -rf "$tmp"' EXIT
+export TAKIBI_SESSION_REGISTRY="$tmp/registry" TAKIBI_RESOURCE_LEASE_TIMEOUT=5
+export TAKIBI_HARDWARE_HOME="$tmp/hwhome"
+export GIT_CONFIG_NOSYSTEM=1 HOME="$tmp/home"
+mkdir -p "$HOME"
+g() { git -c user.name=c -c user.email=c@c -c commit.gpgsign=false -c init.defaultBranch=main "$@"; }
+
+# The remote (bare) and an agent's clone of it.
+g init -q --bare "$tmp/remote.git"
+g clone -q "$tmp/remote.git" "$tmp/seed" 2>/dev/null
+mkdir -p "$tmp/seed/scripts"
+printf '#!/bin/sh\n' >"$tmp/seed/scripts/toolchain.sh"
+chmod +x "$tmp/seed/scripts/toolchain.sh"
+hw_makefile() {  # hw_makefile CI_RESULT
+  printf 'ci:\n\t%s\n\tmkdir -p designs/soc/build\n' "$1"
+  printf "\techo \"Info: Max frequency for clock 'clk': \$\$(cat fmax) MHz (PASS at 50.00 MHz)\" >designs/soc/build/nextpnr.log\n"
+  printf 'soc-i9-images:\n\ttrue\n'
+}
+hw_makefile true >"$tmp/seed/Makefile"
+printf 'designs/soc/build/\n' >"$tmp/seed/.gitignore"
+echo 55.00 >"$tmp/seed/fmax"
+echo '[sim] 9 cycles (x), 7 instructions in lockstep, 0 interrupts' >"$tmp/seed/lockstep"
+g -C "$tmp/seed" add -A
+g -C "$tmp/seed" commit -qm base
+g -C "$tmp/seed" push -q origin main
+base=$(git -C "$tmp/seed" rev-parse HEAD)
+g clone -q "$tmp/remote.git" "$tmp/clone"
+clone=$tmp/clone
+
+# The planted takibi tree.
+tree=$tmp/takibi
+mkdir -p "$tree/scripts"
+cp "$repo_root/scripts/hardware_publish.sh" "$repo_root/scripts/vcpu_lease.sh" \
+   "$repo_root/scripts/resource_lease.sh" "$repo_root/scripts/riscv_tier.py" \
+   "$repo_root/scripts/rtl_tiers.tsv" "$repo_root/scripts/pass_line.py" \
+   "$repo_root/scripts/fpga_smoke_owed.sh" "$tree/scripts/"
+printf '# owed\n' >"$tree/scripts/fpga_smoke_owed.tsv"
+printf '%s:\n\t%s\n' \
+  riscv32-bare-soc "@cat \$(TAKIBI_HARDWARE_DIR)/lockstep; echo '[sim] OK'" \
+  hardware-linux-sim "@echo ran >>$tmp/hls.ran" \
+  fpga-i9-kernel-smoke "@echo ran >>$tmp/smoke.ran" >"$tree/Makefile"
+# Stubs: dune builds nothing; gh prints $tmp/comments as the issue's bodies.
+mkdir -p "$tmp/bin"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/dune"
+printf '#!/bin/sh\ncat %s/comments 2>/dev/null\n' "$tmp" >"$tmp/bin/gh"
+chmod +x "$tmp/bin/dune" "$tmp/bin/gh"
+export PATH="$tmp/bin:$PATH"
+: >"$tmp/comments"
+review() { echo "RTL-REVIEW rev=$1 reviewer=second" >>"$tmp/comments"; }
+# The base rev's cached fmax: +10% on the one clock.
+mkdir -p "$TAKIBI_HARDWARE_HOME/fmax"
+echo "designs/soc/build/nextpnr.log clk 55.00 50.00" >"$TAKIBI_HARDWARE_HOME/fmax/$base.txt"
+printf 'URL=%s\nCOMMIT=%s\n' "$tmp/remote.git" "$base" >"$tree/hardware.lock"
+printf '_build/\n__pycache__/\n' >"$tree/.gitignore"
+g init -q "$tree"
+g -C "$tree" add -A
+g -C "$tree" commit -qm tree
+export GIT_AUTHOR_NAME=c GIT_AUTHOR_EMAIL=c@c GIT_COMMITTER_NAME=c GIT_COMMITTER_EMAIL=c@c
+publish() { TAKIBI_PUBLISH_SMOKE=${SMOKE:-0} "$tree/scripts/hardware_publish.sh" --issue 1 "$@"; }
+commit_in_clone() {  # commit_in_clone CI_RESULT MESSAGE
+  hw_makefile "$1" >"$clone/Makefile"
+  g -C "$clone" commit -q --allow-empty -am "$2" >/dev/null
+  git -C "$clone" rev-parse HEAD
+}
+commit_file() {  # commit_file PATH CONTENT MESSAGE
+  mkdir -p "$(dirname "$clone/$1")"
+  echo "$2" >"$clone/$1"
+  g -C "$clone" add -A
+  g -C "$clone" commit -q -m "$3" >/dev/null
+  git -C "$clone" rev-parse HEAD
+}
+remote_main() { git -C "$tmp/remote.git" rev-parse main; }
+lock_commit() { sed -n 's/^COMMIT=//p' "$tree/hardware.lock"; }
+refused() {  # refused NAME PATTERN ARGS...
+  local name=$1 pattern=$2 out
+  shift 2
+  if out=$(publish "$@" 2>&1); then fail "$name was published: $out"; fi
+  grep -q "$pattern" <<<"$out" || fail "$name refusal did not say '$pattern': $out"
+  [ "$(remote_main)" = "$base" ] || fail "$name moved the remote's main"
+  [ "$(lock_commit)" = "$base" ] || fail "$name changed hardware.lock"
+  claim
+}
+
+green=$(commit_in_clone "pwd >$tmp/ci.dir" green)
+review "$green"
+
+# A dirty clone.
+echo junk >"$clone/untracked"
+refused "a dirty clone" "uncommitted or untracked" "$clone"
+rm "$clone/untracked"
+
+# A clone whose remotes do not include hardware.lock's URL.
+g -C "$clone" remote set-url origin "$tmp/other.git"
+refused "a clone of another remote" "no remote with hardware.lock's URL" "$clone"
+g -C "$clone" remote set-url origin "$tmp/remote.git"
+
+# A rev that does not fast-forward main: main moved on in the remote.
+g -C "$tmp/seed" commit -q --allow-empty -m elsewhere
+g -C "$tmp/seed" push -q origin main
+moved=$(git -C "$tmp/seed" rev-parse HEAD)
+if out=$(publish "$clone" 2>&1); then fail "a non-fast-forward rev was published: $out"; fi
+grep -q "does not fast-forward" <<<"$out" || fail "non-fast-forward refusal: $out"
+[ "$(remote_main)" = "$moved" ] || fail "a non-fast-forward rev moved the remote's main"
+claim
+g -C "$tmp/seed" push -q -f origin "$base:main"
+
+# A red make ci.
+red=$(commit_in_clone false red)
+refused "a red make ci" "make ci is red" "$clone" "$red"
+g -C "$clone" reset -q --hard "$green"
+
+# This repository's hardware.lock with uncommitted changes.
+echo "# edit" >>"$tree/hardware.lock"
+if out=$(publish "$clone" 2>&1); then fail "a dirty hardware.lock was published: $out"; fi
+grep -q "hardware.lock has uncommitted changes" <<<"$out" || fail "dirty lock refusal: $out"
+[ "$(remote_main)" = "$base" ] || fail "a dirty hardware.lock moved the remote's main"
+claim
+g -C "$tree" checkout -q -- hardware.lock
+
+# The ci clone sits outside this repository and every dune project: under
+# takibi's _build, takibi-hardware's dune walked up to takibi's dune-project
+# and the first real make ci failed (#1654). --no-push runs ci only.
+out=$(publish --no-push "$clone" "$green" 2>&1) || fail "--no-push on a green rev failed: $out"
+[ "$(remote_main)" = "$base" ] && [ "$(lock_commit)" = "$base" ] ||
+  fail "--no-push pushed or bumped"
+claim
+ci_dir=$(cat "$tmp/ci.dir")
+case "$ci_dir/" in
+  "$tree"/*|"$repo_root"/*) fail "the ci clone $ci_dir is inside a takibi tree" ;;
+  "$TAKIBI_HARDWARE_HOME"/publish/*) claim ;;
+  *) fail "the ci clone $ci_dir is not under TAKIBI_HARDWARE_HOME/publish" ;;
+esac
+d=$(dirname "$ci_dir")
+while [ "$d" != / ]; do
+  [ ! -e "$d/dune-project" ] || fail "the ci clone $ci_dir is inside the dune project $d"
+  d=$(dirname "$d")
+done
+claim
+mkdir -p "$tmp/duneproj"
+: >"$tmp/duneproj/dune-project"
+TAKIBI_HARDWARE_HOME="$tmp/duneproj/hw" refused "a ci clone inside a dune project" \
+  "inside the dune project" "$clone" "$green"
+
+# -- #1689 tiers. The Makefile diff is unlisted, so core.
+grep -q '^rtl-tier: core' "$TAKIBI_HARDWARE_HOME/publish/$green/tier.log" ||
+  fail "an unlisted path did not take the core tier"
+claim
+[ -s "$tmp/hls.ran" ] || fail "the core tier did not run hardware-linux-sim"
+claim
+: >"$tmp/hls.ran"
+
+# A core diff without its review marker.
+core=$(commit_file ip/rv32/src/pipe.ml core core)
+refused "a core diff without review" "without a second reader's review" "$clone" "$core"
+grep -q '^rtl-tier: core' "$TAKIBI_HARDWARE_HOME/publish/$core/tier.log" ||
+  fail "a CPU core diff did not take the core tier"
+claim
+review "$core"
+out=$(publish --no-push "$clone" "$core" 2>&1) || fail "a reviewed core diff was refused: $out"
+claim
+
+# A lane log without a lockstep count.
+nolock=$(commit_file lockstep '[sim] 9 cycles (x), 0 instructions in lockstep' nolock)
+review "$nolock"
+refused "a lane without lockstep" "without a lockstep comparison" "$clone" "$nolock"
+
+# An fmax that falls past the seed slack (+10% to +4%), and one within it.
+g -C "$clone" reset -q --hard "$core"
+slow=$(commit_file fmax 52.00 slow)
+review "$slow"
+refused "an fmax fall past the slack" "fmax rule broken" "$clone" "$slow"
+seed=$(commit_file fmax 54.50 seed)
+review "$seed"
+out=$(publish --no-push "$clone" "$seed" 2>&1) || fail "a seed-sized fmax fall was refused: $out"
+claim
+
+# A cache miss: the base rev is synthesized (its planted ci writes the
+# nextpnr report, +10%) and its table cached.
+mv "$TAKIBI_HARDWARE_HOME/fmax/$base.txt" "$tmp/base.fmax"
+out=$(TAKIBI_PUBLISH_SYNTH_TARGET=ci publish --no-push "$clone" "$seed" 2>&1) ||
+  fail "a base cache miss was refused: $out"
+grep -q "no cached fmax for base" <<<"$out" || fail "a cache miss did not synthesize the base: $out"
+cmp -s "$TAKIBI_HARDWARE_HOME/fmax/$base.txt" "$tmp/base.fmax" ||
+  fail "the synthesized base table differs: $(cat "$TAKIBI_HARDWARE_HOME/fmax/$base.txt")"
+claim
+
+# A peripheral-only diff: the light tier, no review, no hardware-linux-sim.
+g -C "$clone" reset -q --hard "$base"
+: >"$tmp/hls.ran"
+light=$(commit_file ip/fb/src/fb.ml fb light)
+out=$(publish --no-push "$clone" "$light" 2>&1) || fail "a peripheral diff was refused: $out"
+grep -q '^rtl-tier: peripheral' "$TAKIBI_HARDWARE_HOME/publish/$light/tier.log" ||
+  fail "a peripheral-only diff did not take the light tier"
+[ ! -s "$tmp/hls.ran" ] || fail "the light tier ran hardware-linux-sim"
+claim
+g -C "$clone" reset -q --hard "$green"
+
+# A green run of an explicit rev behind the clone's HEAD pushes exactly it;
+# the board lease is busy, so the rev is owed in the bump commit.
+g -C "$clone" commit -q --allow-empty -m after
+out=$(publish "$clone" "$green" 2>&1) || fail "a green fast-forward was refused: $out"
+[ "$(remote_main)" = "$green" ] || fail "the remote's main is not the published rev"
+claim
+[ "$(lock_commit)" = "$green" ] || fail "hardware.lock was not bumped to $green"
+[ -z "$(git -C "$tree" status --porcelain)" ] || fail "the bump left the tree dirty"
+[ "$(git -C "$tree" diff --name-only HEAD~1 HEAD | tr '\n' ' ')" = "hardware.lock scripts/fpga_smoke_owed.tsv " ] ||
+  fail "the bump commit is not hardware.lock and the owed row"
+grep -q "^$green	.*lease busy" "$tree/scripts/fpga_smoke_owed.tsv" ||
+  fail "a busy board lease left no owed row"
+claim
+[ ! -s "$tmp/smoke.ran" ] || fail "the smoke ran while owed"
+claim
+
+echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, a green rev is pushed exactly and bumped in its own commit; and (#1689) an unlisted or core diff takes the core tier with hardware-linux-sim, a core diff without its review marker, a lane without lockstep and an fmax fall past the seed slack are refused, a peripheral-only diff takes the light tier, a busy board lease leaves an owed row in the bump commit, and a base fmax cache miss synthesizes the base and caches its table"

@@ -15,7 +15,10 @@ run_riscv32_bare_qemutest.py soc [--controls] <takibi> <build-dir>
     in a subshell with the hardware toolchain's environment, never on this
     repository's PATH). The image carries a RISC-V Image header for the
     SoC's boot ROM. The simulator stops at --until or after --max cycles;
-    it must report "[sim] OK" and print the line.
+    it must report "[sim] OK" and print the line, and its lockstep line
+    ("[sim] ... M instructions in lockstep") must show M > 0: every SoC
+    lane compares the RTL against the reference ISS (#1689). The lane
+    prints that line, which scripts/hardware_publish.sh requires.
 
 run_riscv32_bare_qemutest.py soc-fb [--controls] <takibi> <build-dir>
     GitHub issue #1628: soc_i9_fb.tkb drives the framebuffer
@@ -35,6 +38,7 @@ that prints the right line but exits with status 1; each must be refused
 within its bound. Not the kernel: the arch split (#1561) is pending.
 """
 import os
+import re
 import subprocess
 import sys
 import time
@@ -225,6 +229,19 @@ def hardware_checkout():
                           text=True).stdout.strip()
 
 
+LOCKSTEP = re.compile(rb"^\[sim\] \d+ cycles .*?, (\d+) instructions in lockstep",
+                      re.M)
+
+
+def lockstep_line(stderr):
+    """The simulator's lockstep line when it compared at least one
+    instruction against the reference ISS, else None (#1689)."""
+    m = LOCKSTEP.search(stderr)
+    if m is None or int(m.group(1)) == 0:
+        return None
+    return m.group(0).decode(errors="replace")
+
+
 def boot_soc(image, expected, timeout, fb=False, max_cycles=None):
     """Return (refusal or None, transcript, seconds)."""
     hw = hardware_checkout()
@@ -265,6 +282,11 @@ def boot_soc(image, expected, timeout, fb=False, max_cycles=None):
         tail = proc.stderr.decode(errors="replace").strip().splitlines()[-3:]
         return ("simulator exit %d: %s (log %s)"
                 % (proc.returncode, " | ".join(tail), log), proc.stdout, secs)
+    lockstep = lockstep_line(proc.stderr)
+    if lockstep is None:
+        return ("no lockstep comparison against the reference ISS (log %s)"
+                % log, proc.stdout, secs)
+    print(lockstep)
     # The simulator stops as soon as --until has appeared, before the
     # newline, and the UART text comes last on stdout after the model
     # build's output: the expected lines must be the whole last lines.
@@ -348,6 +370,19 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     takibi, out = os.path.abspath(args[0]), os.path.abspath(args[1])
+    if controls and platform != "qemu":
+        # #1689: a simulator log without a nonzero lockstep count is no
+        # SoC lane evidence.
+        for name, text in [
+                ("no lockstep line", b"[sim] OK\n"),
+                ("a lockstep count of 0",
+                 b"[sim] 9 cycles (x), 0 instructions in lockstep, 0 interrupts\n"
+                 b"[sim] OK\n")]:
+            if lockstep_line(text) is not None:
+                print("FAIL riscv32-bare-%s-controls: %s was accepted"
+                      % (platform, name), file=sys.stderr)
+                return 1
+            print("refused %s" % name)
     if platform == "soc-fb":
         return main_fb(takibi, out, controls)
     if platform == "qemu":

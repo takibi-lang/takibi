@@ -22,6 +22,19 @@ maintainer decision (#908, #1556).
 --lanes TIER
     Print only the make targets of TIER, one per line (for make riscv-tier).
 
+--rtl CLONE BASE REV
+    GitHub issue #1689: classify a takibi-hardware diff (`git -C CLONE diff
+    --name-only BASE REV`) by scripts/rtl_tiers.tsv into `rtl-tier: core`
+    or `rtl-tier: peripheral`, one line per path first. The longest
+    matching pattern wins and an unlisted path is core.
+    scripts/hardware_publish.sh runs its tiers from this line.
+
+--fmax-check BASE_TABLE NEW_TABLE
+    GitHub issue #1689: apply rtl_tiers.tsv's fmax rule. Each table has one
+    line per design log and clock, "LOG CLOCK ACHIEVED_MHZ TARGET_MHZ"
+    (hardware_publish.sh writes them from nextpnr.log). Prints every clock's
+    margin and exits 1 when one breaks the rule.
+
 --controls
     Planted diffs with a known tier; each must classify to exactly it.
 
@@ -104,6 +117,120 @@ LANES = {
 }
 
 
+RTL_TIERS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "rtl_tiers.tsv")
+
+
+FMAX_KEYS = ("@fmax_goal_percent", "@fmax_seed_slack_percent",
+             "@fmax_floor_percent")
+
+
+def rtl_table(path=RTL_TIERS):
+    """(patterns [(pattern, class, reason)], {fmax key: percent})."""
+    rows, fmax = [], {}
+    with open(path) as f:
+        for line in f:
+            if not line.strip() or line.startswith("#"):
+                continue
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) != 3 or not parts[2]:
+                raise SystemExit("rtl_tiers.tsv: not PATTERN CLASS REASON: %r"
+                                 % line)
+            if parts[0] in FMAX_KEYS:
+                fmax[parts[0]] = float(parts[1])
+            elif parts[1] in ("core", "peripheral"):
+                rows.append(tuple(parts))
+            else:
+                raise SystemExit("rtl_tiers.tsv: class %r is not core or "
+                                 "peripheral" % parts[1])
+    missing = [k for k in FMAX_KEYS if k not in fmax]
+    if missing:
+        raise SystemExit("rtl_tiers.tsv: no %s row" % ", ".join(missing))
+    return rows, fmax
+
+
+def fmax_read(path):
+    """{(log, clock): margin percent} from a LOG CLOCK GOT WANT table."""
+    table = {}
+    with open(path) as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) != 4:
+                continue
+            got, want = float(parts[2]), float(parts[3])
+            table[(parts[0], parts[1])] = (got / want - 1) * 100
+    return table
+
+
+def fmax_problems(base, new, fmax):
+    """Clocks of `new` that break the rule against `base`."""
+    goal = fmax["@fmax_goal_percent"]
+    slack = fmax["@fmax_seed_slack_percent"]
+    floor = fmax["@fmax_floor_percent"]
+    problems = []
+    for key, margin in sorted(new.items()):
+        name = "%s %s %+.1f%%" % (key[0], key[1], margin)
+        if margin < floor:
+            problems.append("%s is below the %g%% floor" % (name, floor))
+        elif key not in base:
+            if margin < goal:
+                problems.append("%s is a new clock under the %g%% goal"
+                                % (name, goal))
+        elif margin < base[key] - slack:
+            problems.append("%s fell more than %g%% below the base's %+.1f%%"
+                            % (name, slack, base[key]))
+    return problems
+
+
+def fmax_check(base_path, new_path):
+    _, fmax = rtl_table()
+    base, new = fmax_read(base_path), fmax_read(new_path)
+    if not new:
+        print("fmax: no clock in %s" % new_path)
+        return 1
+    for key, margin in sorted(new.items()):
+        was = base.get(key)
+        print("fmax: %s %s %+.1f%% (base %s)" % (key[0], key[1], margin,
+              "new" if was is None else "%+.1f%%" % was))
+    problems = fmax_problems(base, new, fmax)
+    for p in problems:
+        print("fmax: REFUSED %s" % p)
+    return 1 if problems else 0
+
+
+def rtl_classify(path, rows):
+    """(class, pattern or None): the longest matching pattern's class;
+    core when none matches."""
+    best = None
+    for pattern, cls, _ in rows:
+        if fnmatch.fnmatchcase(path, pattern) and (
+                best is None or len(pattern) > len(best[0])):
+            best = (pattern, cls)
+    if best is None:
+        return "core", None
+    return best[1], best[0]
+
+
+def rtl_tier(paths, rows):
+    """core when any path is core or the diff is empty of known paths."""
+    if not paths:
+        return "core"
+    return ("core" if any(rtl_classify(p, rows)[0] == "core" for p in paths)
+            else "peripheral")
+
+
+def rtl_report(clone, base, rev):
+    rows, _ = rtl_table()
+    out = subprocess.run(["git", "-C", clone, "diff", "--name-only", base, rev],
+                         check=True, capture_output=True, text=True).stdout
+    paths = [p for p in out.splitlines() if p]
+    for p in paths:
+        cls, pattern = rtl_classify(p, rows)
+        print("%s: %s (%s)" % (cls, p, pattern or "unlisted"))
+    print("rtl-tier: %s" % rtl_tier(paths, rows))
+    return 0
+
+
 def classify(path):
     for name, tier, patterns in CLASSES:
         if any(fnmatch.fnmatchcase(path, p) for p in patterns):
@@ -157,6 +284,43 @@ def controls():
            ["kernel/tests/riscv32_bare/NOTES.md"], "software")
     expect("unlisted path", ["newdir/thing.c"], "software")
     expect("software and lock", ["lib/llvm_gen.ml", "hardware.lock"], "full")
+    # GitHub issue #1689: the RTL publish tiers.
+    rows, fmax = rtl_table()
+
+    def expect_rtl(name, paths, want):
+        cases.note()
+        got = rtl_tier(paths, rows)
+        if got != want:
+            print("FAIL riscv-tier control %s: rtl tier %s, expected %s"
+                  % (name, got, want), file=sys.stderr)
+            sys.exit(1)
+
+    expect_rtl("a CPU core diff", ["ip/rv32/src/pipeline.ml"], "core")
+    expect_rtl("an unlisted path", ["newblock/src/x.ml"], "core")
+    expect_rtl("a peripheral-only diff",
+               ["ip/fb/src/fb.ml", "ip/uart/src/tx.ml", "docs/WORKFLOW.md"],
+               "peripheral")
+    expect_rtl("peripheral beside core", ["ip/fb/src/fb.ml",
+                                          "ip/soc/src/cache.ml"], "core")
+    expect_rtl("the UART inside ip/soc", ["ip/soc/src/uart16550.ml"],
+               "peripheral")
+    expect_rtl("a README in the core", ["ip/rv32/README.md"], "core")
+    expect_rtl("an empty diff", [], "core")
+    # The fmax rule: goal 10, slack 2, floor 0 as rtl_tiers.tsv sets them.
+    base = {("soc", "clk"): 8.6, ("fb", "clk"): 0.8}
+    for name, new, refused in [
+            ("an unchanged margin", {("soc", "clk"): 8.6}, False),
+            ("a seed-sized fall", {("soc", "clk"): 7.0}, False),
+            ("a fall past the slack", {("soc", "clk"): 6.0}, True),
+            ("an existing thin clock that holds", {("fb", "clk"): 0.5}, False),
+            ("a clock below its target", {("fb", "clk"): -0.5}, True),
+            ("a new clock under the goal", {("new", "clk"): 9.0}, True),
+            ("a new clock at the goal", {("new", "clk"): 10.5}, False)]:
+        cases.note()
+        if bool(fmax_problems(base, new, fmax)) != refused:
+            print("FAIL riscv-tier control: fmax %s was %s" % (
+                name, "accepted" if refused else "refused"), file=sys.stderr)
+            sys.exit(1)
     # Every lane a tier names is a make target, so make riscv-tier cannot
     # silently drift from the Makefile.
     makefile = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -173,7 +337,12 @@ def controls():
               file=sys.stderr)
         sys.exit(1)
     report_pass("riscv-tier-controls",
-                "planted diffs classify to their expected tiers",
+                "planted diffs classify to their expected tiers, and "
+                "planted takibi-hardware diffs to their RTL publish tiers "
+                "(a core diff, an unlisted path and an empty diff are core; "
+                "peripheral-only is light), and the fmax rule holds a "
+                "seed-sized fall, refuses a larger one, a clock below its "
+                "target and a new clock under the goal",
                 cases=cases.ran)
     return 0
 
@@ -185,9 +354,15 @@ def main():
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--paths", nargs="*")
     ap.add_argument("--lanes", choices=TIERS)
+    ap.add_argument("--rtl", nargs=3, metavar=("CLONE", "BASE", "REV"))
+    ap.add_argument("--fmax-check", nargs=2, metavar=("BASE_TABLE", "NEW_TABLE"))
     args = ap.parse_args()
     if args.controls:
         return controls()
+    if args.rtl:
+        return rtl_report(*args.rtl)
+    if args.fmax_check:
+        return fmax_check(*args.fmax_check)
     if args.lanes:
         print("\n".join(LANES[args.lanes]))
         return 0

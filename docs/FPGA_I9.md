@@ -66,7 +66,12 @@ refuses on red, checks the fast-forward again, pushes the rev to main
 without force, and commits the `hardware.lock` bump on the current branch.
 The bump lands through the normal land. `--no-push` stops after a green
 `make ci`, pushing and committing nothing. Its refusals are controlled
-against local bare repositories by `scripts/check_hardware_publish_controls.sh`.
+against local bare repositories by `scripts/slowcheck_hardware_publish_controls.sh`.
+
+Between `make ci` and the push it runs the tier checks of #1689
+(docs/RISCV_TIERS.md, "RTL publish tiers"), and after the push it runs
+`fpga-i9-kernel-smoke` or records the rev as owed. A core change needs
+`--issue N` and a review marker on that takibi-hardware issue.
 
 ## Bitstream guard (#1556)
 

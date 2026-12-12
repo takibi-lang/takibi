@@ -1,0 +1,47 @@
+# takibi-hardware path classes for hardware_publish.sh's tiers (GitHub issue
+# #1689, maintainer decision 2026-12-12). Tab separated:
+#   PATTERN  CLASS  REASON
+# PATTERN is an fnmatch pattern on a path in the takibi-hardware diff; the
+# LONGEST matching pattern wins. CLASS is core or peripheral. A path no
+# pattern matches is core. scripts/riscv_tier.py --rtl reads this file.
+#
+# core: the CPU and what it depends on -- pipeline, traps, MMU, caches,
+# interrupts, bus, memory, clocks, the SoC top and the reference models
+# the lockstep lanes compare against. A core diff also runs
+# hardware-linux-sim and needs a second reader's review on its issue.
+# peripheral: a device the CPU only reaches through its registers, and
+# files that build no RTL.
+ip/rv32/*	core	the CPU core: pipeline, traps, MMU, caches
+ip/soc/*	core	the SoC fabric: bus arbiter, regbus, cache, CLINT, PLIC
+ip/soc/src/uart16550.ml	peripheral	the UART behind the regbus
+ip/soc/test/*	peripheral	tests only; the RTL they test is classed by its own path
+ip/rv32/test/*	core	CPU tests encode the core's contract
+ip/sdram/*	core	main memory: every instruction fetch and load goes through it
+ip/ecp5/*	core	clock, PLL and FPGA primitives under every design
+ip/mcu/*	core	a CPU of its own
+ip/fb/*	peripheral	the framebuffer: registers and a DMA read port
+ip/dvi/*	peripheral	the DVI encoder behind the framebuffer
+ip/uart/*	peripheral	the UART
+ip/spi_flash/*	peripheral	the SPI flash reader
+designs/soc_i9/*	core	the SoC top: wiring, clocks, memory map
+designs/mcu/*	core	an MCU top
+designs/mcu_i9/*	core	an MCU top
+designs/blink/*	peripheral	an LED demo with no CPU
+designs/hello/*	peripheral	a UART demo design
+designs/dvi_i9/*	peripheral	a DVI demo design
+designs/jtag_i9/*	peripheral	a JTAG demo design
+models/*	core	the reference ISS and SoC model the lockstep lanes compare against
+bench/*	peripheral	test benches and reference cores; no shipped RTL
+formal/*	peripheral	formal properties; no shipped RTL
+testlib/*	peripheral	test helpers; no shipped RTL
+sw/*	peripheral	software built for the SoC, not RTL
+docs/*	peripheral	documentation
+img/*	peripheral	images
+*.md	peripheral	documentation
+# The fmax rule (maintainer decision 2026-12-12), in percent of each clock's
+# target, on the final nextpnr report per design and clock: never below the
+# floor; a clock the base rev did not have needs the goal; a clock the base
+# had may fall at most the seed slack below the base rev's margin.
+@fmax_goal_percent	10	nextpnr's estimates are optimistic; soc_i9 with the framebuffer was at +0.8% when this was set (#1692)
+@fmax_seed_slack_percent	2	nextpnr's fmax moves with the placement seed
+@fmax_floor_percent	0	never publish a clock below its target

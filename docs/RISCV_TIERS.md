@@ -108,6 +108,44 @@ Known gaps (accepted on #1556): synthesis-vs-simulation differences and RTL
 bugs that software does not visibly trigger are caught only by the full
 set on an RTL bump and weekly.
 
+## RTL publish tiers (#1689)
+
+`scripts/hardware_publish.sh` checks every takibi-hardware rev before it
+pushes it (maintainer decision 2026-12-12). `scripts/riscv_tier.py --rtl`
+classifies the diff from main by `scripts/rtl_tiers.tsv`: each pattern has
+a class, core or peripheral, and a reason. The longest matching pattern
+wins, and a path that no pattern matches is core.
+
+Every tier:
+- `make ci` runs in a fresh clone of the rev.
+- The SoC-sim lanes (`riscv32-bare-soc`; `riscv32-kernel-soc` joins with
+  #1628) run on that clone through `TAKIBI_HARDWARE_DIR`. Each lane's log
+  must contain a `[sim] ... M instructions in lockstep` line with M > 0.
+  `run_riscv32_bare_qemutest.py` requires that line too, and prints it.
+- The fmax rule applies to every clock's final nextpnr report, compared
+  with main's report. Main's numbers are cached per published rev under
+  `TAKIBI_HARDWARE_HOME/fmax/`, and main is synthesized only on a cache
+  miss. The limits, in percent of the clock's target, are set in
+  `rtl_tiers.tsv`:
+  - A clock may never be below its target (floor 0).
+  - A new clock needs a 10% margin (the goal), because nextpnr's estimates
+    are optimistic.
+  - An existing clock may fall at most 2% below main's margin, because
+    fmax moves with the placement seed. soc_i9 with the framebuffer was
+    at +0.8% when this rule was set (#1692).
+
+The core tier also requires:
+- `hardware-linux-sim` passes on the rev.
+- The change's takibi-hardware issue (`--issue N`) has a comment with the
+  line `RTL-REVIEW rev=<rev> reviewer=<name>`, the second reader's review.
+
+After the push, `fpga-i9-kernel-smoke` runs if the fpga-i9 lease is free.
+If the lease is busy, or the smoke fails, `scripts/fpga_smoke_owed.sh`
+adds the rev to `scripts/fpga_smoke_owed.tsv`. That row goes in the
+`hardware.lock` bump commit, which the lock route still accepts. A
+passing smoke on the pinned rev clears every row. `make riscv-tier
+RISCV_TIER=full` (the weekly run) prints the rows that are still open.
+
 ## Lane cache (#1555) and lane budget (#908)
 
 Maintainer decision D54 (#1668, option 3 on #908 / #1556): allcheck runs
