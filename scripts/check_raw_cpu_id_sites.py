@@ -257,12 +257,141 @@ def controls():
     return len(cases) + 3 + len(reviewed_cases)
 
 
+# GitHub issue #1626: the flip's second inventory. Every naming of
+# KERNEL_PREEMPTIBLE in a kernel .tkb or a kernel/models .tla file is
+# counted per file, split into code (the definition and static_asserts) and
+# comment notes, against a kind and a reason:
+#
+# - DEFINE: the constant itself (kernel/lib/execution_model.tkb);
+# - ASSERT: a static_assert the flip must retire, by moving its site into a
+#   preempt_off region, an IRQ-masked hold, or a written argument;
+# - PREMISE: a comment or model assumption that holds only while the
+#   constant is 0; the flip must revisit it;
+# - INDEPENDENT: a comment saying the site no longer (or never did) rest on
+#   the constant, usually where an assert was retired.
+#
+# A new, removed or recounted naming, or a file with no entry, is refused.
+# Like the cpu_id() inventory, it cannot find a site that depends on the
+# constant without naming it; it keeps the named worklist from drifting.
+DEFINE = "define"
+ASSERT = "assert"
+PREMISE = "premise"
+INDEPENDENT = "independent"
+PREEMPTIBLE = re.compile(r"\bKERNEL_PREEMPTIBLE\b")
+PREEMPTIBLE_ASSERT = re.compile(r"\bstatic_assert\s*\(\s*KERNEL_PREEMPTIBLE\b")
+
+# file -> (code namings, comment namings, kind, reason)
+PREEMPTIBLE_SITES = {
+    "kernel/lib/execution_model.tkb": (2, 0, DEFINE, "the constant and its own static_assert; the flip sets it to 1 (#1626 S7)"),
+    "kernel/fs/ext2/mutation_lock.tkb": (1, 1, ASSERT, "a mutator waiting on its own CPU's reader cannot happen while a reader runs to completion"),
+    "kernel/kernel/el1_preempt_scenario.tkb": (1, 2, ASSERT, "the stage 8 EL1 window is the one place a tick at EL1 switches; elsewhere a handler runs to completion"),
+    "kernel/kernel/pipe.tkb": (1, 1, ASSERT, "#638 stage 9 left this file's assert for the flip"),
+    "kernel/net/tcp.tkb": (1, 0, ASSERT, "#638 stage 9 left this file's assert for the flip"),
+    "kernel/arch/arm64/kernel/secondary.tkb": (0, 1, PREMISE, "the IRQ-return consult only requests a reschedule at EL1; this is the line the flip changes"),
+    "kernel/kernel/cpu_authority.tkb": (0, 1, PREMISE, "the EL1 IRQ return consults the preempt count only inside the stage 8 window"),
+    "kernel/fs/ext2/ext2.tkb": (0, 1, PREMISE, "the per-core pool bound assumes one live user per CPU"),
+    "kernel/drivers/block/block_slot.tkb": (0, 1, PREMISE, "the slot hint keeps a CPU's operations on one slot"),
+    "kernel/drivers/block/memory.tkb": (0, 3, PREMISE, "slot number equals core number and a CPU keeps its cache slot; one retired assert is noted beside them"),
+    "kernel/kernel/syscall.tkb": (0, 1, PREMISE, "at most one scratch section per CPU is live, so the acquire never waits (stale since #1586 lets a handler sleep; revisit at the flip)"),
+    "kernel/kernel/task_mutex_wait.tkb": (0, 1, PREMISE, "a sleeping waiter's holder is off every CPU only because holders are not preempted"),
+    "kernel/kernel/workload_evidence.tkb": (0, 1, PREMISE, "the measured wait bound counts a competitor switched out at its syscall return"),
+    "kernel/models/Wait4Block.tla": (0, 1, PREMISE, "the model assumes no preemption inside the wait4 block path"),
+    "kernel/models/StackOwnership.tla": (0, 1, PREMISE, "trace events are produced outside the stage 8 window"),
+    "kernel/kernel/test_driver_phase.tkb": (0, 1, INDEPENDENT, "the test-driver phase token replaced the assert stand-in (#1462)"),
+    "kernel/mm/page.tkb": (0, 2, INDEPENDENT, "the assert was retired: the IRQ-masking pool Mutex covers the hold"),
+    "kernel/mm/process_image.tkb": (0, 1, INDEPENDENT, "the assert was retired after review"),
+    "kernel/lib/boot_once.tkb": (0, 1, INDEPENDENT, "the boot phase, not the constant, bounds the once"),
+    "kernel/lib/slot_pool_wait.tkb": (0, 1, INDEPENDENT, "since #1586 holders may outnumber cores even at 0"),
+    "kernel/kernel/fd_table.tkb": (0, 1, INDEPENDENT, "the ownership argument does not depend on the constant"),
+    "kernel/kernel/process.tkb": (0, 2, INDEPENDENT, "the assert was retired by the #638 stage 9 review"),
+    "kernel/printk/log.tkb": (0, 2, INDEPENDENT, "the storm line runs in one preempt_off region; the assert was retired"),
+    "kernel/drivers/serial/terminal.tkb": (0, 1, INDEPENDENT, "the IRQ mask, not the constant, keeps the holder on its CPU"),
+    "kernel/drivers/serial/terminal_echo.tkb": (0, 1, INDEPENDENT, "the IRQ-return consult refuses a masked shadow"),
+    "kernel/drivers/serial/terminal_echo_ring.tkb": (0, 1, INDEPENDENT, "the guard masks IRQs, so the holder cannot be preempted"),
+    "kernel/drivers/serial/terminal_state.tkb": (0, 1, INDEPENDENT, "the IRQ mask, not the constant, keeps the holder on its CPU"),
+}
+
+
+def preemptible_counts(relative, text):
+    """(code namings, comment namings, static_asserts) of one file."""
+    total = len(PREEMPTIBLE.findall(text))
+    if not relative.endswith(".tkb"):
+        return 0, total, 0
+    code = code_only(text)
+    n = len(PREEMPTIBLE.findall(code))
+    return n, total - n, len(PREEMPTIBLE_ASSERT.findall(code))
+
+
+def preemptible_problems(texts, sites):
+    problems = []
+    seen = set()
+    for relative, text in sorted(texts.items()):
+        code, notes, asserts = preemptible_counts(relative, text)
+        if not code and not notes:
+            continue
+        seen.add(relative)
+        entry = sites.get(relative)
+        if entry is None:
+            problems.append(
+                f"{relative}: names KERNEL_PREEMPTIBLE ({code} in code, "
+                f"{notes} in comments) and has no entry: list it with its "
+                "kind and reason (#1626)")
+            continue
+        if (code, notes) != entry[:2]:
+            problems.append(
+                f"{relative}: names KERNEL_PREEMPTIBLE {code} time(s) in code "
+                f"and {notes} in comments, listed as {entry[0]} and "
+                f"{entry[1]}: review the change and update the entry (#1626)")
+        if asserts and entry[2] not in (ASSERT, DEFINE):
+            problems.append(
+                f"{relative}: has a static_assert of KERNEL_PREEMPTIBLE but "
+                f"is listed as {entry[2]} (#1626)")
+        if entry[2] == ASSERT and not asserts:
+            problems.append(
+                f"{relative}: listed as an assert site but has no "
+                "static_assert of KERNEL_PREEMPTIBLE (#1626)")
+    for relative in sorted(sites):
+        if relative not in seen:
+            problems.append(f"{relative}: listed but no longer names "
+                            "KERNEL_PREEMPTIBLE; remove its stale entry")
+    for relative, entry in sites.items():
+        if (len(entry) != 4 or entry[2] not in (DEFINE, ASSERT, PREMISE, INDEPENDENT)
+                or not entry[3].strip()):
+            problems.append(f"{relative}: entry {entry!r} is malformed")
+    return problems
+
+
+def preemptible_controls():
+    """The inventory must refuse the shapes it exists to catch."""
+    good_text = "fn f() { static_assert(KERNEL_PREEMPTIBLE == 0, \"x\"); }\n// KERNEL_PREEMPTIBLE\n"
+    good = {"k/a.tkb": (1, 1, ASSERT, "x")}
+    if preemptible_problems({"k/a.tkb": good_text}, good):
+        sys.exit("ERROR raw-cpu-id-sites: control: a listed assert site was refused")
+    cases = {
+        "unlisted assert": ({"k/a.tkb": good_text}, {}),
+        "new assert in a listed file": ({"k/a.tkb": good_text + "fn g() { static_assert(KERNEL_PREEMPTIBLE == 0, \"y\"); }\n"}, good),
+        "new premise comment": ({"k/a.tkb": good_text + "// while KERNEL_PREEMPTIBLE is 0\n"}, good),
+        "stale entry": ({}, good),
+        "assert under a premise label": ({"k/a.tkb": good_text}, {"k/a.tkb": (1, 1, PREMISE, "x")}),
+        "unlisted model assumption": ({"k/m.tla": "\\* KERNEL_PREEMPTIBLE = 0\n"}, {}),
+    }
+    for label, (texts, sites) in cases.items():
+        if not preemptible_problems(texts, sites):
+            sys.exit(f"ERROR raw-cpu-id-sites: control '{label}' was not refused")
+    return len(cases) + 1
+
+
 def main():
     count = controls()
+    preemptible_count = preemptible_controls()
     texts = {}
     for path in kernel_tree(KERNEL.parent, "*.tkb"):
         texts[str(path.relative_to(ROOT))] = path.read_text()
     problems = problems_of(texts, LISTED, REVIEWED_SITES)
+    named = dict(texts)
+    for path in kernel_tree(KERNEL.parent, "*.tla"):
+        named[str(path.relative_to(ROOT))] = path.read_text()
+    problems += preemptible_problems(named, PREEMPTIBLE_SITES)
     for relative, (n, kind, reason) in LISTED.items():
         if kind not in (MINT, FLIP) or not reason.strip() or n < 1:
             problems.append(f"{relative}: entry ({n}, {kind!r}, {reason!r}) is malformed")
@@ -274,11 +403,17 @@ def main():
             print(f"ERROR raw-cpu-id-sites: {problem}")
         sys.exit(1)
     flip = sum(n for n, kind, _ in LISTED.values() if kind == FLIP)
+
+    def kinds(kind):
+        return sum(1 for entry in PREEMPTIBLE_SITES.values() if entry[2] == kind)
     reviewed = sum(n for n, _ in REVIEWED_SITES.values())
     report_pass("raw-cpu-id-sites",
                 f"{sum(n for n, _, _ in LISTED.values()) + reviewed} raw cpu_id() "
                 f"calls, {flip} on the #638 flip worklist, {reviewed} reviewed in "
-                f"{len(REVIEWED_SITES)} functions; {count} controls",
+                f"{len(REVIEWED_SITES)} functions; KERNEL_PREEMPTIBLE named in "
+                f"{len(PREEMPTIBLE_SITES)} files: {kinds(ASSERT)} assert sites, "
+                f"{kinds(PREMISE)} premises, {kinds(INDEPENDENT)} independent "
+                f"(#1626); {count + preemptible_count} controls",
                 files=len(texts))
 
 
