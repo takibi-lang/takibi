@@ -2,11 +2,11 @@
   "date": "2026-12-12",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "7b074c2b89971dcb2faac9911b63ae28492280a09968bb6563b2491e0ad9a0ae",
+  "source_sha256": "4407081f96fdf1479f1b208ac6744fa5013f5991d61ef7676382893070e92135",
   "workload": "Issue #1691: 10 #[test_only] functions and one test-only variant that name no private item move from tcp.tkb, fd_table.tkb and address_space.tkb into kernel-test files only the test roots link.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against dc8b59b7b: data, BSS, read-only symbols and usable_ram_start unchanged on both kernels; QEMU text unchanged, RPi5 text +32 bytes of alignment padding (no text symbol changed size; the moved functions link later). The kernel-production.elf images keep identical .text and .rodata sizes and instruction streams apart from GOT-relative load offsets: the GOT order changed on both, and QEMU .eh_frame grew 4 bytes, moving its GOT by 8. Accepted.",
+  "assessment": "Measured with scripts/space_delta.py against 12ce9442e: data, BSS, read-only symbols and usable_ram_start unchanged on both kernels; QEMU text unchanged, RPi5 text +32 bytes of alignment padding (no text symbol changed size; the moved functions link later). The kernel-production.elf images keep identical .text and .rodata sizes and instruction streams apart from GOT-relative load offsets: the GOT order changed on both, and QEMU .eh_frame grew 4 bytes, moving its GOT by 8. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
