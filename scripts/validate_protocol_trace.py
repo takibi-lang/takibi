@@ -78,6 +78,8 @@ BEGIN_RE = re.compile(
 STATES = {1: "Ready", 2: "Running", 3: "Blocked", 4: "Exited",
           5: "Constructing"}
 WAIT_CHILD_EXIT = 2
+# ProcessWaitReason::TaskMutex (kernel_process_task_mutex_park, #1586).
+WAIT_TASK_MUTEX = 15
 
 # StackOwnership's Next, by the names StackOwnershipTrace.tla labels.
 ACTIONS = ("CloneBegin", "CloneFinish", "SwitchComplete", "Reserve", "Commit",
@@ -112,6 +114,12 @@ REQUIRED = (("CloneBegin",), ("CloneFinish",), ("SwitchComplete",),
             ("Reserve",), ("Commit",), ("ChildExit", "ChildExitStart"),
             ("IdleEnter",), ("Wait4Reap",), ("LeaveBegin",),
             ("LeaveComplete",))
+# GitHub issue #1626 (from #1586): the frame-free TaskMutex park is a Nap the
+# window must show. The probe's holder keeps a TaskMutex across an EL1 tick
+# (workload tag 30), so its waiter on the same CPU parks with wait reason 15.
+# It is required as its own step: a Nap the model accepted, and a hold in
+# which a process is napping with that reason.
+NAP_TASK_MUTEX = "Nap(TaskMutex)"
 # PreemptEL1 is not required: a syscall return's switch is the same step to the
 # model, so TLC's label cannot witness a real EL1 switch. The kernel's own count
 # does (process_lifecycle's "scheduler: el1 preempt" line, #638 stage 8).
@@ -474,10 +482,21 @@ def check(cores, holds, without=None, model=None):
     raise TraceError("TLC gave no verdict:\n" + output[-4000:])
 
 
+def task_mutex_napped(holds, counts):
+    """Whether the accepted trace has a Nap with wait reason 15 (#1626)."""
+    return counts.get("Nap", 0) > 0 and any(
+        hold.processes[pid][0] == "Napping"
+        and hold.reasons.get(pid) == WAIT_TASK_MUTEX
+        for hold in holds for pid in hold.processes)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("uart_log")
     parser.add_argument("--without", choices=ACTIONS)
+    # Windows recorded before #1626 (the controls' debug-lane and RPi5
+    # captures) predate the TaskMutex fixture; only they waive it.
+    parser.add_argument("--recorded-before-1626", action="store_true")
     parser.add_argument("--model", action="append", default=[],
                         metavar="NAME=BOOL")
     args = parser.parse_args()
@@ -506,6 +525,9 @@ def main() -> int:
     unseen = [" or ".join(step) for step in REQUIRED
               if args.without not in step
               and not any(counts[name] for name in step)]
+    if args.without != "Nap" and not args.recorded_before_1626 \
+            and not task_mutex_napped(holds, counts):
+        unseen.append(NAP_TASK_MUTEX)
     if unseen:
         print("FAIL protocol-trace: the window never exercised "
               f"{', '.join(unseen)}, so a PASS would say nothing about it")

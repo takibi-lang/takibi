@@ -49,6 +49,9 @@ private let mut el1_preempt_switches: AtomicWord;
 private let mut el1_preempt_window_real: AtomicWord;
 // el1_preempt_switches when the real window opened.
 private let mut el1_preempt_real_base: AtomicWord;
+// Switches every closed real window took (#1626 S2: the TaskMutex phase opens
+// one inside the protocol-trace window, beside the spin window's two).
+private let mut el1_preempt_real_total: AtomicWord;
 // El1 resumes inside the real window on a CPU that did not switch the frame.
 private let mut el1_preempt_real_cross: AtomicWord;
 // EL1 ticks inside the window that the count refused.
@@ -114,7 +117,14 @@ fn el1_preempt_real_open(pid: usize) {
 fn el1_preempt_real_close() -> usize {
     atomic_word_store(&el1_preempt_window_pid, 0);
     atomic_word_store(&el1_preempt_window_real, 0);
-    return atomic_word_load(&el1_preempt_switches) - atomic_word_load(&el1_preempt_real_base);
+    let taken: usize = atomic_word_load(&el1_preempt_switches) - atomic_word_load(&el1_preempt_real_base);
+    atomic_word_fetch_add(&el1_preempt_real_total, taken);
+    return taken;
+}
+
+// Switches the spin window took: every switch, less the closed real windows'.
+fn el1_preempt_spin_switches_read() -> usize {
+    return atomic_word_load(&el1_preempt_switches) - atomic_word_load(&el1_preempt_real_total);
 }
 
 // The window of `pid`, with this PC inside the spin. Nothing else about the

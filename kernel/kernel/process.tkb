@@ -2087,7 +2087,7 @@ fn kernel_process_protocol_trace_close() -> ProtocolTraceCloseResult {
     protocol_trace_report(header);
     // #638 stage 8: the switches themselves, which the trace's labels cannot
     // tell from a syscall return's (the replay accepts either as PreemptEL1).
-    if (el1_preempt_switches_read() == 2 && el1_preempt_irq_return_resumes_read() >= 1) {
+    if (el1_preempt_spin_switches_read() == 2 && el1_preempt_irq_return_resumes_read() >= 1) {
         kernel_boot_log("scheduler: el1 preempt: 2 real switches, resumed through the el0 irq return and taken on another cpu\n");
     } else {
         kernel_boot_log("scheduler: el1 preempt: failed\n");
@@ -16529,7 +16529,10 @@ private fn kernel_process_ext2_limited_park(
     };
     let span = preempt_span_begin();
     let guard = process_run_lock();
-    let watched = reason == ProcessWaitReason::Ext2KeyedWrite &&
+    // The EL1 fixtures' waiter: the ext2 position one (tag 29) and, for
+    // #1626's protocol-trace Nap with wait reason 15, the TaskMutex one (30).
+    let ext2_watched = reason == ProcessWaitReason::Ext2KeyedWrite;
+    let watched = (ext2_watched || reason == ProcessWaitReason::TaskMutex) &&
         el1_position_probe_matches(scheduled_process_pid_of_handle(current_task));
     let parked: bool = kernel_process_block_to_idle(
         guard, current_task, frame, reason, trace_aux);
@@ -16542,7 +16545,9 @@ private fn kernel_process_ext2_limited_park(
     if (watched) {
         preempt_off (cpu) {
             if (cpu_here_index(cpu) == 1) {
-                kernel_boot_log("same-core ext2: waiter published Blocked on CPU 1\n");
+                if (ext2_watched) {
+                    kernel_boot_log("same-core ext2: waiter published Blocked on CPU 1\n");
+                }
                 el1_position_probe_note_blocked();
             }
         }
@@ -16554,7 +16559,7 @@ private fn kernel_process_ext2_limited_park(
     kernel_process_ext2_drain_land(frame, from_irq);
     if (watched) {
         preempt_off (cpu) {
-            if (cpu_here_index(cpu) == 1) {
+            if (cpu_here_index(cpu) == 1 && ext2_watched) {
                 kernel_boot_log("same-core ext2: waiter resumed on CPU 1\n");
             }
         }

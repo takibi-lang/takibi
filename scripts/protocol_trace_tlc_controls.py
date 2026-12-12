@@ -51,6 +51,10 @@ NAP_WINDOW = (ROOT / "kernel" / "tests" / "qemu-debug" /
 # before the child has made its first physical stack handoff.
 CLONE_WINDOW = (ROOT / "kernel" / "tests" / "rpi5" /
                 "protocol_trace_clone_reschedule.window")
+# GitHub issue #1626 S2: a QEMU window with the TaskMutex fixture inside it,
+# whose waiter (pid 377) napped with wait reason 15 at sequences 1577-1578.
+TASK_MUTEX_WINDOW = (ROOT / "kernel" / "tests" / "qemu" /
+                     "protocol_trace_task_mutex.window")
 
 CASES = CaseCount()
 
@@ -207,18 +211,19 @@ def cases():
     interrupted = INTERRUPT_WINDOW.read_text(encoding="utf-8")
     napped = NAP_WINDOW.read_text(encoding="utf-8")
     cloned = CLONE_WINDOW.read_text(encoding="utf-8")
+    parked = TASK_MUTEX_WINDOW.read_text(encoding="utf-8")
     refused = "FAIL protocol-trace: the kernel made a step"
     return [
-        expect("the recorded QEMU window", recorded, (), True,
+        expect("the recorded QEMU window", recorded, ("--recorded-before-1626",), True,
                ["PASS protocol-trace: TLC matched", "ChildExitStart=1"]),
         expect("the recorded window without ChildExitStart", recorded,
-               ("--without", "ChildExitStart"), False,
+               ("--recorded-before-1626", "--without", "ChildExitStart"), False,
                ["sequence 69 (cpu 0): no behaviour of StackOwnership.tla "
                 "without ChildExitStart takes this locked hold", refused]),
-        expect("the recorded RPi5 clone-return reschedule", cloned, (), True,
+        expect("the recorded RPi5 clone-return reschedule", cloned, ("--recorded-before-1626",), True,
                ["CloneReschedule=1"]),
         expect("that window without CloneReschedule", cloned,
-               ("--without", "CloneReschedule"), False,
+               ("--recorded-before-1626", "--without", "CloneReschedule"), False,
                ["sequence 339 (cpu 0): no behaviour", "339 0 l c 0 2 86",
                 # The hidden state TLC chose before the refused hold: c0
                 # reserved the successor 2 while the child 87 is current.
@@ -226,20 +231,30 @@ def cases():
                 'stands = [c0 |-> "p86"']),
         expect("clone reschedule cannot give the child an owned stack",
                cloned.replace("339 0 l p 87 1 - 0 86", "339 0 l p 87 1 1 0 86"),
-               (), False, ["sequence 339 (cpu 0): no behaviour", refused]),
+               ("--recorded-before-1626",), False, ["sequence 339 (cpu 0): no behaviour", refused]),
         expect("clone reschedule must use the reserved successor",
                cloned.replace("339 0 l c 0 2 86", "339 0 l c 0 1 86"),
-               (), False, ["sequence 339 (cpu 0): no behaviour", refused]),
+               ("--recorded-before-1626",), False, ["sequence 339 (cpu 0): no behaviour", refused]),
         expect("clone reschedule cannot relabel the retained parent",
                cloned.replace("339 0 l p 87 1 - 0 86", "339 0 l p 87 1 - 0 1"),
-               (), False, ["87's parent changes from 86 to 1"]),
+               ("--recorded-before-1626",), False, ["87's parent changes from 86 to 1"]),
         expect("the recorded window whose child napped with no successor",
-               napped, (), True,
+               napped, ("--recorded-before-1626",), True,
                ["SwitchAway=0, CloneReschedule=0, Wait4Block=2, Nap=1"]),
+        expect("the recorded window with a TaskMutex park", parked, (), True,
+               ["PASS protocol-trace: TLC matched"]),
+        # The same park reported under another wait reason: TLC still takes
+        # it as a Nap, so only the requirement can refuse it.
+        expect("that park under another wait reason",
+               parked.replace("1577 1 l p 377 3 1 15 373", "1577 1 l p 377 3 1 7 373")
+                     .replace("1578 1 l p 377 3 - 15 373", "1578 1 l p 377 3 - 7 373"),
+               (), False, ["never exercised Nap(TaskMutex)"], absent="ERROR"),
+        expect("that window without Nap", parked, ("--without", "Nap"), False,
+               ["no behaviour of StackOwnership.tla without Nap", refused]),
         expect("the recorded window with an interrupt from EL0", interrupted,
-               (), True, ["InterruptDepart=1"]),
+               ("--recorded-before-1626",), True, ["InterruptDepart=1"]),
         expect("that window without InterruptDepart", interrupted,
-               ("--without", "InterruptDepart"), False,
+               ("--recorded-before-1626", "--without", "InterruptDepart"), False,
                ["no behaviour of StackOwnership.tla without InterruptDepart",
                 refused]),
         expect("an allocation landing inside another CPU's hold",
@@ -321,10 +336,12 @@ def main() -> int:
         return 1
     report_pass(
         "protocol-trace TLC controls",
-        "TLC accepts the four recorded windows (QEMU, two debug-lane, RPi5 "
+        "TLC accepts the five recorded windows (two QEMU, two debug-lane, RPi5 "
         "clone reschedule) as StackOwnership.tla behaviours and refuses each "
         "without the action it needs (ChildExitStart, InterruptDepart, "
-        "CloneReschedule), reporting the hidden reservation; it refuses "
+        "CloneReschedule, Nap), reporting the hidden reservation; it requires "
+        "a Nap with wait reason 15 (TaskMutex, #1626) and refuses that park "
+        "reported under another reason; it refuses "
         "#609's shared-stack start and 765a27af's leave on the parent's stack, "
         "which the model without the guard takes and then breaks "
         "StartsOnFreeStack / RunningMatchesCores; #803's reserve before the "
