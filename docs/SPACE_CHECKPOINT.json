@@ -1,13 +1,12 @@
 {
   "date": "2026-12-12",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "a5b36bddf9ebe5ec67613b73c43ef3a3a21cb7c240cb35ac239e8a750730f042",
-  "workload": "Issue #1651 D64 stage 1: ELF load plans lent by borrow & (no copy) to process_image_pair_map_ext2_in_root, process_image_pair_probe, process_image_map_segments and the callees they forward to; the compiler accepts the call-scoped shared borrow. No storage, allocator or layout change.",
+  "decision": "reuse",
+  "source_sha256": "ccaad095172b03a18f4a656c927375112f4fa284df44efa1089ffc55d6259f32",
+  "workload": "Issue #1628 work item 3: kernel/drivers/video/fb.tkb and fb_contract.tkb, used only by the bare riscv32 test kernel/tests/riscv32_bare/soc_i9_fb.tkb, plus Makefile targets riscv32-bare-soc-fb(-controls); neither production kernel (QEMU, RPi5) links them.",
   "evidence": [
-    "docs/BORROW_TIED_RECORD_1651.md",
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against origin/main: text -1104 B (QEMU) and -1128 B (RPi5); data and every symbol size unchanged; usable_ram_start unchanged; RPi5 bss section +1 page from alignment with no symbol change; memory map check passes. Deepest static stack path: QEMU release -544 B, RPi5 release -544 B, RPi5 debug -432 B, QEMU debug -480 B; budgets lowered. Re-recorded after rebase onto 7ebcb22bb; the measured delta is this branch's own change. Accepted.",
-  "next_trigger": "D64 stage 2 (exec_reserved/exec_commit by reference), or the next change to kernel sources, layout, allocators or compiler code generation."
+  "assessment": "Reuse of the previous record: no production kernel source, layout, allocator or code generation changes, so linked images, data, BSS and page reservations are unchanged. Accepted.",
+  "next_trigger": "The first production kernel that links kernel/drivers/video (the #1628 RV32 kernel integration), or the next change to kernel sources, layout, allocators or compiler code generation."
 }
