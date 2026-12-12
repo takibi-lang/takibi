@@ -118,8 +118,8 @@ wins, and a path that no pattern matches is core.
 
 Every tier:
 - `make ci` runs in a fresh clone of the rev.
-- The SoC-sim lanes (`riscv32-bare-soc`; `riscv32-kernel-soc` joins with
-  #1628) run on that clone through `TAKIBI_HARDWARE_DIR`. Each lane's log
+- The SoC-sim lanes (`riscv32-bare-soc`, `riscv32-kernel-soc` and
+  `riscv32-kernel-soc-fb`) run on that clone through `TAKIBI_HARDWARE_DIR`. Each lane's log
   must contain a `[sim] ... M instructions in lockstep` line with M > 0.
   `run_riscv32_bare_qemutest.py` requires that line too, and prints it.
 - The fmax rule applies to every clock's final nextpnr report, compared

@@ -30,6 +30,9 @@ tmp="$(mktemp -d)"
 trap '[ -n "${KEEP:-}" ] || rm -rf "$tmp"' EXIT
 export TAKIBI_SESSION_REGISTRY="$tmp/registry" TAKIBI_RESOURCE_LEASE_TIMEOUT=5
 export TAKIBI_HARDWARE_HOME="$tmp/hwhome"
+# One stand-in SoC lane: the planted Makefile has only riscv32-bare-soc, and
+# the default lane list (with the kernel lanes) would run real targets.
+export TAKIBI_PUBLISH_SOC_LANES=riscv32-bare-soc
 export GIT_CONFIG_NOSYSTEM=1 HOME="$tmp/home"
 mkdir -p "$HOME"
 g() { git -c user.name=c -c user.email=c@c -c commit.gpgsign=false -c init.defaultBranch=main "$@"; }

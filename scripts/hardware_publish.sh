@@ -59,9 +59,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -z "$issue" ] || [[ $issue =~ ^[0-9]+$ ]] || fail "--issue $issue is not a number"
-# The SoC-sim lanes every RTL publish runs (#1689); riscv32-kernel-soc joins
-# when #1628 W1 lands.
-soc_lanes=${TAKIBI_PUBLISH_SOC_LANES:-riscv32-bare-soc}
+# The SoC-sim lanes every RTL publish runs (#1689). Each prints the
+# simulator's lockstep line (boot_soc in run_riscv32_bare_qemutest.py).
+soc_lanes=${TAKIBI_PUBLISH_SOC_LANES:-riscv32-bare-soc riscv32-kernel-soc riscv32-kernel-soc-fb}
 [ $# -ge 1 ] && [ $# -le 2 ] || { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 clone=$(cd "$1" && pwd) || fail "no clone at $1"
 rev_arg=${2:-HEAD}
