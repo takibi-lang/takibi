@@ -9083,6 +9083,37 @@
       "changes": {
         "assembly_lines": "#1675: entry.S puts the hart id in tp before the first trap"
       }
+    },
+    {
+      "date": "2026-12-12",
+      "head": "ac5432cd0",
+      "counts": {
+        "raw_mint_files": 15,
+        "frame_lines": 13649,
+        "device_semantics_files": 4,
+        "raw_deref_plain": 78,
+        "raw_deref_io": 8,
+        "raw_deref_builtin_region": 113,
+        "raw_deref_generated": 0,
+        "unsafe_blocks": 181,
+        "extern_fns": 87,
+        "invariant_stop_sites": 162,
+        "static_assert_premises": 11,
+        "assembly_lines": 3351,
+        "per_cpu_ordinary_arrays": 47,
+        "per_cpu_stores": 19,
+        "raw_cpu_id_calls": 124,
+        "trust_build_checks": 23,
+        "tla_review_stamps": 251,
+        "judge_defects_range": 1,
+        "judge_defects_init": 0,
+        "judge_defects_region_overlay": 0,
+        "unprotected_globals": 4,
+        "frame_api_ratchet": 6
+      },
+      "changes": {
+        "frame_lines": "#1638 one #[test_only] line before each test-only function in the raw-mint files"
+      }
     }
   ]
 }
