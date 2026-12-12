@@ -122,17 +122,25 @@ Every tier:
   `riscv32-kernel-soc-fb`) run on that clone through `TAKIBI_HARDWARE_DIR`. Each lane's log
   must contain a `[sim] ... M instructions in lockstep` line with M > 0.
   `run_riscv32_bare_qemutest.py` requires that line too, and prints it.
-- The fmax rule applies to every clock's final nextpnr report, compared
-  with main's report. Main's numbers are cached per published rev under
-  `TAKIBI_HARDWARE_HOME/fmax/`, and main is synthesized only on a cache
-  miss. The limits, in percent of the clock's target, are set in
-  `rtl_tiers.tsv`:
-  - A clock may never be below its target (floor 0).
-  - A new clock needs a 10% margin (the goal), because nextpnr's estimates
-    are optimistic.
-  - An existing clock may fall at most 2% below main's margin, because
-    fmax moves with the placement seed. soc_i9 with the framebuffer was
-    at +0.8% when this rule was set (#1692).
+- The fmax rule applies to the median over 5 nextpnr seeds (#1692). On
+  one soc_i9 netlist, a single seed's fmax moved by up to 10%, so one
+  seed is not a measurement. After `make ci`, takibi-hardware's
+  `make fmax-seeds` places and routes every synthesized design again with
+  each seed. Its `synth` target includes soc_i9 with the framebuffer
+  (`FB=1`, build-fb). A clock is keyed by its design and its target,
+  because nextpnr's clock net names change with the netlist. Main's
+  per-seed figures are cached per published rev under
+  `TAKIBI_HARDWARE_HOME/fmax/`, and main is synthesized and seeded only
+  on a cache miss. The limits, in percent of the clock's target, are set
+  in `rtl_tiers.tsv`:
+  - A clock's median may never be below its target (floor 0).
+  - A new clock needs a 10% median margin (the goal), because nextpnr's
+    estimates are optimistic.
+  - An existing clock whose median is under the goal may have fallen at
+    most 2% below main's median. A clock that keeps the goal may fall
+    freely.
+    soc_i9 with the framebuffer was at +0.8% (one seed) when this rule
+    was set (#1692).
 
 The core tier also requires:
 - `hardware-linux-sim` passes on the rev.

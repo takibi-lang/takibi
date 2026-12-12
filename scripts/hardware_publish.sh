@@ -169,11 +169,25 @@ for lane in $soc_lanes; do
     fail "$lane ran without a lockstep comparison against the reference ISS; nothing pushed (log $out/$lane.log)"
 done
 
-# fmax tables "LOG CLOCK ACHIEVED TARGET": the last report per clock is the
-# routed design's.
+# fmax (#1692): one nextpnr seed's fmax moves by up to 10% on the same
+# netlist, so takibi-hardware's `make fmax-seeds` places and routes every
+# synthesized design again with each of SEEDS; riscv_tier.py compares the
+# median per design and target clock. Tables are "LOG CLOCK ACHIEVED
+# TARGET", one line per seed log and clock (the last report per clock is
+# the routed design's).
+seeds=$(python3 "$root/scripts/riscv_tier.py" --fmax-seeds) || fail "no fmax seed count"
+fmax_seeds() {  # fmax_seeds SRC: make fmax-seeds there with the hardware toolchain
+  ( unset DUNE_ROOT DUNE_INVOCATION_LOCK MAKEFLAGS MFLAGS MAKELEVEL
+    unset OPAMSWITCH OPAMROOT OCAMLPATH CAML_LD_LIBRARY_PATH OCAML_TOPLEVEL_PATH
+    cd "$1"
+    eval "$(scripts/toolchain.sh env)"
+    make --no-print-directory fmax-seeds SEEDS="$(seq -s ' ' 1 "$seeds")" )
+}
+fmax_seeds "$out/src" >"$out/fmax-seeds.log" 2>&1 ||
+  fail "make fmax-seeds failed at $rev (log $out/fmax-seeds.log)"
 fmax_table() {  # fmax_table SRC OUT
   local log
-  find "$1" -name nextpnr.log -not -path '*/_build/*' | sort | while read -r log; do
+  find "$1" -path '*/seed[0-9]*/nextpnr.log' -not -path '*/_build/*' | sort | while read -r log; do
     grep -E "Max frequency for clock +'[^']*': +[0-9.]+ MHz \((PASS|FAIL) at [0-9.]+ MHz\)" "$log" |
       sed -E "s/.*clock +'([^']*)': +([0-9.]+) MHz \((PASS|FAIL) at ([0-9.]+) MHz\).*/\1 \2 \4/" |
       awk -v f="${log#"$1/"}" '{ got[$1] = $2; want[$1] = $3 }
@@ -181,7 +195,7 @@ fmax_table() {  # fmax_table SRC OUT
   done >"$2"
 }
 fmax_table "$out/src" "$out/fmax.txt"
-[ -s "$out/fmax.txt" ] || fail "no Max frequency line in any nextpnr.log under $out/src"
+[ -s "$out/fmax.txt" ] || fail "no Max frequency line in any seed nextpnr.log under $out/src"
 # The base rev's table is cached per published rev; synthesize only on a miss.
 base_fmax=$hwhome/fmax/$main.txt
 if [ ! -s "$base_fmax" ]; then
@@ -193,8 +207,9 @@ if [ ! -s "$base_fmax" ]; then
     ( unset DUNE_ROOT DUNE_INVOCATION_LOCK MAKEFLAGS MFLAGS MAKELEVEL
       unset OPAMSWITCH OPAMROOT OCAMLPATH CAML_LD_LIBRARY_PATH OCAML_TOPLEVEL_PATH
       cd "$base_src"; eval "$(scripts/toolchain.sh env)"
-      make "${TAKIBI_PUBLISH_SYNTH_TARGET:-synth}" ) >"$out/base-synth.log" 2>&1 ||
-    fail "cannot synthesize base $main for its fmax (log $out/base-synth.log)"
+      make "${TAKIBI_PUBLISH_SYNTH_TARGET:-synth}" ) >"$out/base-synth.log" 2>&1 &&
+    fmax_seeds "$base_src" >>"$out/base-synth.log" 2>&1 ||
+    fail "cannot synthesize base $main and its fmax seeds (log $out/base-synth.log)"
   mkdir -p "$hwhome/fmax"
   fmax_table "$base_src" "$base_fmax"
 fi

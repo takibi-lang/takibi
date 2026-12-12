@@ -47,6 +47,9 @@ hw_makefile() {  # hw_makefile CI_RESULT
   printf 'ci:\n\t%s\n\tmkdir -p designs/soc/build\n' "$1"
   printf "\techo \"Info: Max frequency for clock 'clk': \$\$(cat fmax) MHz (PASS at 50.00 MHz)\" >designs/soc/build/nextpnr.log\n"
   printf 'soc-i9-images:\n\ttrue\n'
+  # make fmax-seeds: one seed log per seed, each at the clone's `fmax`.
+  printf 'fmax-seeds:\n\tfor s in $(SEEDS); do mkdir -p designs/soc/build/seed$$s; '
+  printf "echo \"Info: Max frequency for clock 'clk': \$\$(cat fmax) MHz (PASS at 50.00 MHz)\" >designs/soc/build/seed\$\$s/nextpnr.log; done\n"
 }
 hw_makefile true >"$tmp/seed/Makefile"
 printf 'designs/soc/build/\n' >"$tmp/seed/.gitignore"
@@ -81,7 +84,9 @@ export PATH="$tmp/bin:$PATH"
 review() { echo "RTL-REVIEW rev=$1 reviewer=second" >>"$tmp/comments"; }
 # The base rev's cached fmax: +10% on the one clock.
 mkdir -p "$TAKIBI_HARDWARE_HOME/fmax"
-echo "designs/soc/build/nextpnr.log clk 55.00 50.00" >"$TAKIBI_HARDWARE_HOME/fmax/$base.txt"
+for s in 1 2 3 4 5; do
+  echo "designs/soc/build/seed$s/nextpnr.log clk 55.00 50.00"
+done >"$TAKIBI_HARDWARE_HOME/fmax/$base.txt"
 printf 'URL=%s\nCOMMIT=%s\n' "$tmp/remote.git" "$base" >"$tree/hardware.lock"
 printf '_build/\n__pycache__/\n' >"$tree/.gitignore"
 g init -q "$tree"

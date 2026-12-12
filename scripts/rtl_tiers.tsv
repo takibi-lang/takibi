@@ -39,9 +39,12 @@ docs/*	peripheral	documentation
 img/*	peripheral	images
 *.md	peripheral	documentation
 # The fmax rule (maintainer decision 2026-12-12), in percent of each clock's
-# target, on the final nextpnr report per design and clock: never below the
-# floor; a clock the base rev did not have needs the goal; a clock the base
-# had may fall at most the seed slack below the base rev's margin.
+# target, on the median over @fmax_seeds nextpnr seeds (#1692) of the final
+# report per design and clock: never below the floor; a clock the base rev
+# did not have needs the goal; a clock the base had and whose median is now
+# under the goal may fall at most the seed slack below the base's median
+# (a clock that keeps the goal may fall freely).
 @fmax_goal_percent	10	nextpnr's estimates are optimistic; soc_i9 with the framebuffer was at +0.8% when this was set (#1692)
 @fmax_seed_slack_percent	2	nextpnr's fmax moves with the placement seed
 @fmax_floor_percent	0	never publish a clock below its target
+@fmax_seeds	5	one seed's fmax moved up to 10% on one netlist (soc_i9, #1692)

@@ -31,9 +31,17 @@ maintainer decision (#908, #1556).
 
 --fmax-check BASE_TABLE NEW_TABLE
     GitHub issue #1689: apply rtl_tiers.tsv's fmax rule. Each table has one
-    line per design log and clock, "LOG CLOCK ACHIEVED_MHZ TARGET_MHZ"
-    (hardware_publish.sh writes them from nextpnr.log). Prints every clock's
-    margin and exits 1 when one breaks the rule.
+    line per seed log and clock, "LOG CLOCK ACHIEVED_MHZ TARGET_MHZ"
+    (hardware_publish.sh writes them from takibi-hardware's `make
+    fmax-seeds`). A clock is keyed by its design log with the seed<n>
+    directory removed and its target, since nextpnr's clock net names
+    change with the netlist; two clocks of one design at one target count
+    as their slower one. The rule applies to the median over seeds (#1692);
+    a new table with fewer seeds than @fmax_seeds is refused. Prints every
+    clock's median margin and exits 1 when one breaks the rule.
+
+--fmax-seeds
+    Print the seed count rtl_tiers.tsv sets.
 
 --controls
     Planted diffs with a known tier; each must classify to exactly it.
@@ -45,6 +53,7 @@ import argparse
 import fnmatch
 import os
 import re
+import statistics
 import subprocess
 import sys
 
@@ -122,7 +131,7 @@ RTL_TIERS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 
 FMAX_KEYS = ("@fmax_goal_percent", "@fmax_seed_slack_percent",
-             "@fmax_floor_percent")
+             "@fmax_floor_percent", "@fmax_seeds")
 
 
 def rtl_table(path=RTL_TIERS):
@@ -149,17 +158,29 @@ def rtl_table(path=RTL_TIERS):
     return rows, fmax
 
 
+SEED_DIR = re.compile(r"/seed(\d+)/")
+
+
 def fmax_read(path):
-    """{(log, clock): margin percent} from a LOG CLOCK GOT WANT table."""
-    table = {}
+    """({(design log, "<target>MHz"): median margin percent}, fewest seeds
+    behind any key) from a LOG CLOCK GOT WANT table of seed logs."""
+    per_seed = {}
     with open(path) as f:
         for line in f:
-            parts = line.split()
+            parts = [] if line.startswith("#") else line.split()
             if len(parts) != 4:
                 continue
+            m = SEED_DIR.search(parts[0])
+            log = SEED_DIR.sub("/", parts[0]) if m else parts[0]
+            seed = m.group(1) if m else ""
             got, want = float(parts[2]), float(parts[3])
-            table[(parts[0], parts[1])] = (got / want - 1) * 100
-    return table
+            key = (log, "%gMHz" % want)
+            margin = (got / want - 1) * 100
+            seeds = per_seed.setdefault(key, {})
+            seeds[seed] = min(margin, seeds.get(seed, margin))
+    table = {k: statistics.median(v.values()) for k, v in per_seed.items()}
+    fewest = min((len(v) for v in per_seed.values()), default=0)
+    return table, fewest
 
 
 def fmax_problems(base, new, fmax):
@@ -176,7 +197,7 @@ def fmax_problems(base, new, fmax):
             if margin < goal:
                 problems.append("%s is a new clock under the %g%% goal"
                                 % (name, goal))
-        elif margin < base[key] - slack:
+        elif margin < goal and margin < base[key] - slack:
             problems.append("%s fell more than %g%% below the base's %+.1f%%"
                             % (name, slack, base[key]))
     return problems
@@ -184,9 +205,14 @@ def fmax_problems(base, new, fmax):
 
 def fmax_check(base_path, new_path):
     _, fmax = rtl_table()
-    base, new = fmax_read(base_path), fmax_read(new_path)
+    base, _ = fmax_read(base_path)
+    new, fewest = fmax_read(new_path)
     if not new:
         print("fmax: no clock in %s" % new_path)
+        return 1
+    if fewest < fmax["@fmax_seeds"]:
+        print("fmax: REFUSED a clock in %s has %d seed(s), fewer than %d"
+              % (new_path, fewest, fmax["@fmax_seeds"]))
         return 1
     for key, margin in sorted(new.items()):
         was = base.get(key)
@@ -307,12 +333,13 @@ def controls():
     expect_rtl("a README in the core", ["ip/rv32/README.md"], "core")
     expect_rtl("an empty diff", [], "core")
     # The fmax rule: goal 10, slack 2, floor 0 as rtl_tiers.tsv sets them.
-    base = {("soc", "clk"): 8.6, ("fb", "clk"): 0.8}
+    base = {("soc", "clk"): 8.6, ("fb", "clk"): 0.8, ("wide", "clk"): 299.0}
     for name, new, refused in [
             ("an unchanged margin", {("soc", "clk"): 8.6}, False),
             ("a seed-sized fall", {("soc", "clk"): 7.0}, False),
             ("a fall past the slack", {("soc", "clk"): 6.0}, True),
             ("an existing thin clock that holds", {("fb", "clk"): 0.5}, False),
+            ("a fall that stays above the goal", {("wide", "clk"): 280.0}, False),
             ("a clock below its target", {("fb", "clk"): -0.5}, True),
             ("a new clock under the goal", {("new", "clk"): 9.0}, True),
             ("a new clock at the goal", {("new", "clk"): 10.5}, False)]:
@@ -321,6 +348,23 @@ def controls():
             print("FAIL riscv-tier control: fmax %s was %s" % (
                 name, "accepted" if refused else "refused"), file=sys.stderr)
             sys.exit(1)
+    # #1692: seed logs fold into one key per design and target, renamed
+    # clock nets still match, and the value is the median over seeds.
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as t:
+        for seed, got in [(1, 51.0), (2, 60.0), (3, 50.5)]:
+            t.write("d/build/seed%d/nextpnr.log $glbnet$_%d %s 50.00\n"
+                    % (seed, seed, got))
+        t.write("d/build/seed1/nextpnr.log other 40.0 50.00\n")
+    table, fewest = fmax_read(t.name)
+    os.unlink(t.name)
+    cases.note()
+    want = {("d/build/nextpnr.log", "50MHz"): 1.0}
+    if fewest != 3 or {k: round(v, 3) for k, v in table.items()} != want:
+        print("FAIL riscv-tier control: fmax seed table read as %r, %d seeds; "
+              "expected the median of 2%%, 20%%, 1%% with seed 1 at its "
+              "slower clock (-20%%), so 1%%" % (table, fewest), file=sys.stderr)
+        sys.exit(1)
     # Every lane a tier names is a make target, so make riscv-tier cannot
     # silently drift from the Makefile.
     makefile = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -356,6 +400,7 @@ def main():
     ap.add_argument("--lanes", choices=TIERS)
     ap.add_argument("--rtl", nargs=3, metavar=("CLONE", "BASE", "REV"))
     ap.add_argument("--fmax-check", nargs=2, metavar=("BASE_TABLE", "NEW_TABLE"))
+    ap.add_argument("--fmax-seeds", action="store_true")
     args = ap.parse_args()
     if args.controls:
         return controls()
@@ -363,6 +408,9 @@ def main():
         return rtl_report(*args.rtl)
     if args.fmax_check:
         return fmax_check(*args.fmax_check)
+    if args.fmax_seeds:
+        print(int(rtl_table()[1]["@fmax_seeds"]))
+        return 0
     if args.lanes:
         print("\n".join(LANES[args.lanes]))
         return 0
