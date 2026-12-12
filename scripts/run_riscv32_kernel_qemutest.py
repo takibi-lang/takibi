@@ -81,7 +81,7 @@ def run(cmd):
 
 
 def assemble(src, out):
-    run(["llvm-mc-20", "--triple=" + TRIPLE, "--mattr=+a", "--filetype=obj",
+    run(["llvm-mc-20", "--triple=" + TRIPLE, "--mattr=+m,+a", "--filetype=obj",
          src, "-o", out])
 
 
@@ -102,7 +102,7 @@ def build_rom(out, rom_text=None):
 def build_kernel(takibi, out, start_text=None, probes_text=None):
     os.makedirs(out, exist_ok=True)
     obj = os.path.join(out, "boot.o")
-    run([takibi, MAIN, "--target", TRIPLE, "--features", "+a", "--regions",
+    run([takibi, MAIN, "--target", TRIPLE, "--features", "+m,+a", "--regions",
          "--arch-dir", "kernel/arch/riscv",
          "--external-entry", "main", "--check-unused-file", MAIN, "-o", obj])
     start = os.path.join(ARCH_BOOT, "entry.S")

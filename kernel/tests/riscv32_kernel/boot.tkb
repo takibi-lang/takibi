@@ -9,6 +9,7 @@
 use "kernel/tests/riscv32_bare/hello.tkb";
 use "kernel/arch/@/kernel/trap.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/boot/fdt.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
@@ -21,8 +22,8 @@ let VIRT_TEST_BYTES: usize = 0x1000;
 // Power off with status 0. Nothing but a spin may follow it
 // (kernel/tests/riscv32_bare/virt.tkb says why).
 let FINISHER_PASS: u32 = 0x5555;
-// 1 ms of QEMU virt's 10 MHz timebase (a constant until the DTB is read).
-let TIMER_TICKS: usize = 10000;
+// The timer fires after 1 ms: timebase-frequency / 1000 ticks.
+const TIMER_MS_PER_SECOND: usize = 1000;
 
 extern fn rv_probe_breakpoint();
 extern fn rv_probe_illegal();
@@ -38,6 +39,10 @@ fn traps_pass_line() -> []const u8 {
 
 fn traps_fail_line() -> []const u8 {
     return bs"FAIL riscv32 traps: a trap was not seen exactly once\n";
+}
+
+fn timebase_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 traps: no usable /cpus/timebase-frequency\n";
 }
 
 fn unexpected_line() -> []const u8 {
@@ -60,7 +65,8 @@ fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn} {
     while (true) {}
 }
 
-fn main() !{unsafe} {
+// The boot ROM's a0/a1, passed on unchanged by entry.S (D58).
+fn main(hartid: usize, dtb: usize) !{unsafe} {
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase) && finisher_attach(phase);
     boot_phase_end(phase);
@@ -69,10 +75,22 @@ fn main() !{unsafe} {
         while (true) {}
     }
     uart_puts(boot_line());
+    let mut ticks: usize = 0;
+    match fdt_find_timebase_frequency(dtb) {
+        FdtTimebaseResult::Found(hz) => { ticks = hz / TIMER_MS_PER_SECOND; }
+        FdtTimebaseResult::NotFound => {}
+        FdtTimebaseResult::Invalid => {}
+    }
+    if (ticks == 0) {
+        uart_puts(timebase_fail_line());
+        uart_drain();
+        finisher.word = FINISHER_PASS;
+        while (true) {}
+    }
     rv_probe_breakpoint();
     rv_probe_illegal();
     riscv_timer_interrupt_enable();
-    riscv_timer_arm(TIMER_TICKS);
+    riscv_timer_arm(ticks);
     riscv_interrupts_on();
     while (riscv_trap_timer_interrupts == 0) {
         riscv_wait_for_interrupt();
