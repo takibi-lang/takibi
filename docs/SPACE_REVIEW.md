@@ -1839,4 +1839,4 @@ riscv32 test harness. `scripts/space_delta.py` against origin/main: both
 production kernels are unchanged (QEMU text 931940, data 4728, bss 1376256,
 usable RAM start 0x40238000; RPi5 text 4327152, data 5704, bss 1871872,
 usable RAM start 0x7f0000), and no data, BSS or read-only symbol changed
-size. Accepted.
+size. kernel/boot/fdt.tkb only lost an unused reader and widened five helpers to private(riscv_fdt); production-unused rows (qemu 6, rpi5 3) hold. Accepted.
