@@ -4539,7 +4539,7 @@ RV32.
 translation); and one CSR read `csrr_<csr>() -> usize` or write
 `csrw_<csr>(v: usize)` per CSR, never a CSR chosen by an operand:
 `csrr_sstatus`, `csrw_sstatus`, `csrr_sie`, `csrw_sie`, `csrr_sip`, `csrw_sip`,
-`csrr_stvec`, `csrw_stvec`, `csrr_sscratch`, `csrw_sscratch`, `csrr_sepc`,
+`read_tp` (#1675: the hart id in `tp`), `csrr_stvec`, `csrw_stvec`, `csrr_sscratch`, `csrw_sscratch`, `csrr_sepc`,
 `csrw_sepc`, `csrr_scause`, `csrr_stval`, `csrr_satp`, `csrw_satp`,
 `csrr_time`, `csrr_timeh`, `csrw_stimecmp`, `csrw_stimecmph` (Sstc, #1671).
 `csrw_satp` is a counted raw site like `msr_ttbr0_el1`. A RISC-V `wfi` is
@@ -5837,7 +5837,7 @@ moved across functions.
   `frame` and `dispatch` (`exception_restore`: only `frame`); every other
   key is a type error naming the target. The frame struct must be `struct
   packed` with exactly the `usize` fields `x1`..`x31` (x0 is hardwired
-  zero), `sepc`, `sstatus`, `scause`, `stval`, in any order; the
+  zero), `sepc`, `sstatus`, `scause`, `stval`, `kernel_tp`, in any order; the
   allocation is rounded to 16 bytes. The entry saves every field, `x2` as
   the interrupted `sp`, clears `s0`, calls `dispatch` with the frame
   address in `a0`, moves `sp` to the returned frame, writes `sepc` and
@@ -5853,7 +5853,12 @@ moved across functions.
   above the frame (from S). A restore whose saved `sstatus.SPP` is 0 (a
   return to U) first writes the address just above the frame into
   `sscratch`, so a frame resumed into U must sit at the top of its kernel
-  stack. Boot code sets `sscratch` to 0 before the first trap.
+  stack. Boot code sets `sscratch` to 0 before the first trap. `tp` is the
+  hart's kernel value (its hart id, `read_tp()`) while it runs in S (#1675):
+  a return to U first stores `tp` into the frame's `kernel_tp` word, before
+  the return interval, and an entry from U reloads `tp` from the new
+  frame's `kernel_tp`, which is the same word because both frames sit at
+  the top of the kernel stack. Boot code sets `tp` before the first trap.
 - `inline fn name(params) -> ret { ... }` marks a Takibi-defined function
   as an explicit inlining request. In normal optimized builds the backend
   emits LLVM's `alwaysinline` function attribute and runs the corresponding

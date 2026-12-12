@@ -8797,8 +8797,16 @@ let gen_aarch64_exception_restore name frame after_switch =
    holds the interrupted value), so writing it back keeps the mask. *)
 let riscv32_frame_csrs = ["sepc"; "sstatus"; "scause"; "stval"]
 
+(* GitHub issue #1675: tp is the hart's kernel tp (its hart id) while the
+   hart runs in S. A return to U leaves it in the frame's kernel_tp word --
+   the frame at the top of the kernel stack, where the next trap from U
+   builds its frame -- and that trap reloads tp from there. The store comes
+   before the return interval, which stays loads-only. *)
 let emit_riscv32_exception_restore name off total =
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  a "\tlw\tt0, %d(sp)\n\tandi\tt0, t0, 0x100\n\tbnez\tt0, .L%s_keep_tp\n"
+    (off "sstatus") name;
+  a "\tsw\ttp, %d(sp)\n.L%s_keep_tp:\n" (off "kernel_tp") name;
   a "\tlw\tt0, %d(sp)\n\tcsrw\tsepc, t0\n" (off "sepc");
   a "\tlw\tt0, %d(sp)\n" (off "sstatus");
   (* GitHub issue #1671: returning to U (SPP = 0) leaves the kernel stack
@@ -8826,8 +8834,12 @@ let gen_riscv32_exception_entry name frame dispatch =
   for i = 1 to 31 do
     if i <> 2 then a "\tsw\tx%d, %d(sp)\n" i (off (Printf.sprintf "x%d" i))
   done;
-  a "\tcsrrw\tt0, sscratch, zero\n\tbnez\tt0, .L%s_user_sp\n" name;
-  a "\taddi\tt0, sp, %d\n.L%s_user_sp:\n\tsw\tt0, %d(sp)\n" total name (off "x2");
+  (* From U (t0 is the user sp): reload the kernel tp the return to U left
+     in kernel_tp (#1675). From S, tp already is the kernel's. *)
+  a "\tcsrrw\tt0, sscratch, zero\n\tbeqz\tt0, .L%s_from_s\n" name;
+  a "\tlw\ttp, %d(sp)\n\tj\t.L%s_sp_saved\n" (off "kernel_tp") name;
+  a ".L%s_from_s:\n\taddi\tt0, sp, %d\n.L%s_sp_saved:\n\tsw\tt0, %d(sp)\n"
+    name total name (off "x2");
   List.iter (fun csr -> a "\tcsrr\tt0, %s\n\tsw\tt0, %d(sp)\n" csr (off csr))
     riscv32_frame_csrs;
   (* Dispatch is a new call-chain root: clear the frame pointer (s0) as

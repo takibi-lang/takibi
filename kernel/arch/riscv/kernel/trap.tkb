@@ -32,6 +32,9 @@ struct packed TrapFrame {
     x25: usize; x26: usize; x27: usize; x28: usize; x29: usize; x30: usize;
     x31: usize;
     sepc: usize; sstatus: usize; scause: usize; stval: usize;
+    // The hart's kernel tp while it runs in U (#1675): the generated return
+    // to U stores it, the generated entry from U reloads it.
+    kernel_tp: usize;
 }
 
 exception_entry riscv_trap_entry {
@@ -46,7 +49,7 @@ exception_restore riscv_trap_resume {
 extern fn riscv_trap_resume(frame_sp: usize) !{noreturn};
 
 // The generated entry's frame, rounded to the 16-byte stack alignment.
-const RISCV_TRAP_FRAME_BYTES: usize = 144;
+const RISCV_TRAP_FRAME_BYTES: usize = (sizeof(TrapFrame) + 15) / 16 * 16;
 
 // scause: bit 31 set for an interrupt, the code in the low bits.
 const SCAUSE_ILLEGAL_INSTRUCTION: usize = 2;
@@ -123,8 +126,10 @@ private fn trap_frame_user_syscall(frame: &RiscvTrapFrameRef) !{unsafe} {
 // The first entry to U: a frame at the top of `stack_top`'s kernel stack
 // (where the resume's sscratch convention needs it) that resumes at `entry`
 // in U with interrupts enabled after sret and `user_sp` as sp, every other
-// register zero. Returns the frame's address for riscv_trap_resume.
-fn riscv_trap_frame_user(stack_top: usize, entry: usize, user_sp: usize) -> usize !{unsafe} {
+// register zero but tp, which is `user_tp` (#1675: the kernel's own tp is
+// kept in kernel_tp). Returns the frame's address for riscv_trap_resume.
+fn riscv_trap_frame_user(stack_top: usize, entry: usize, user_sp: usize,
+                         user_tp: usize) -> usize !{unsafe} {
     let frame_sp: usize = stack_top - RISCV_TRAP_FRAME_BYTES;
     let mut frame: RiscvTrapFrameRef = { frame_sp };
     let mut offset: usize = 0;
@@ -135,6 +140,7 @@ fn riscv_trap_frame_user(stack_top: usize, entry: usize, user_sp: usize) -> usiz
     trap_frame_word_set(&frame, offsetof(TrapFrame, sepc), entry);
     trap_frame_word_set(&frame, offsetof(TrapFrame, sstatus), SSTATUS_SPIE);
     trap_frame_word_set(&frame, offsetof(TrapFrame, x2), user_sp);
+    trap_frame_word_set(&frame, offsetof(TrapFrame, x4), user_tp);
     return frame_sp;
 }
 

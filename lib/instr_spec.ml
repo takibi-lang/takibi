@@ -77,6 +77,8 @@ let also arch asm spec = { spec with lowerings = spec.lowerings @ [arch, asm] }
    instructions the port needs first. A CSR is named by the builtin, never
    by an operand (#226): one row per CSR and direction. *)
 let rv_bare name asm = { (bare name asm) with lowerings = [Riscv32, asm] }
+let rv_bare_read name asm =
+  { (read name "") with lowerings = [Riscv32, asm] }
 let csrr csr =
   { (read ("csrr_" ^ csr) csr) with lowerings = [Riscv32, "csrr $0, " ^ csr] }
 let csrw csr =
@@ -152,6 +154,10 @@ let all = [
      msr_ttbr0_el1. *)
   csrr "sstatus"; csrw "sstatus";
   csrr "sie"; csrw "sie";
+  (* GitHub issue #1675: the running hart's id, which entry.S puts in tp
+     and the generated trap entry restores on a trap from U. LLVM never
+     allocates tp, so it survives compiled code. *)
+  rv_bare_read "read_tp" "mv $0, tp";
   (* GitHub issue #1671: clearing sip.SSIP after an ACLINT SSWI IPI. *)
   csrr "sip"; csrw "sip";
   csrr "stvec"; csrw "stvec";

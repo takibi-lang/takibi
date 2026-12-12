@@ -10576,11 +10576,14 @@ let infer_program (prog : Ast.toplevel list) : program_types =
   in
   (* GitHub issue #1671: the riscv32 set. x0 is hardwired zero and has no
      field; sepc/sstatus/scause/stval are the S-mode trap CSRs. No FP
-     registers: the RV32IMA targets have none. *)
+     registers: the RV32IMA targets have none. kernel_tp (#1675) is the
+     hart's kernel tp, kept in the frame at the top of its kernel stack while
+     the hart runs in U and reloaded by a trap from U. *)
   let riscv32_exception_frame_register_set =
     (List.init 31 (fun i -> (Printf.sprintf "x%d" (i + 1), Ast.TypeUsize)))
     @ ["sepc", Ast.TypeUsize; "sstatus", Ast.TypeUsize;
-       "scause", Ast.TypeUsize; "stval", Ast.TypeUsize]
+       "scause", Ast.TypeUsize; "stval", Ast.TypeUsize;
+       "kernel_tp", Ast.TypeUsize]
   in
   (* Shared by ExceptionEntryDef and ExceptionRestoreDef: `frame` must name a
      `struct packed` whose fields are EXACTLY

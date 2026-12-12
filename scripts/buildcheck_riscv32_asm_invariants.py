@@ -22,6 +22,12 @@ booting (riscv32-kernel-qemu): for every sret,
      calls reach writes sstatus (no csrs/csrsi/csrw sstatus, no indirect
      call the check cannot follow).
 
+The hart's kernel tp (#1675): the trap entry reloads tp with exactly one
+`lw tp, K(sp)` before it calls dispatch (a trap from U arrives with the
+user's tp), and every sret symbol stores it with `sw tp, K(sp)` after its
+dispatch call (if any) and before its return interval, with the same K: the frame's compiler-generated
+kernel_tp offset.
+
 Assembly is a leaf (#1133): each assembly object enters Takibi only at a
 declared entry, as for arm64 (asm_takibi_entry_problems is shared).
 """
@@ -213,16 +219,67 @@ def sret_problems(insns, trap_entry):
                     break
     if srets == 0:
         problems.append("no sret in the image")
+    problems += tp_problems(insns, trap_entry)
     return problems, srets
+
+
+def tp_offset(ops_text):
+    m = re.match(r"tp,\s*(-?(?:0x)?[0-9a-f]+)\(sp\)$", ops_text.strip())
+    return int(m.group(1), 0) if m else None
+
+
+def tp_problems(insns, trap_entry):
+    """The kernel tp reload in the trap entry and its store before every
+    return interval, at one offset."""
+    problems = []
+    reloads = []
+    for _, mn, ops_text, sym in insns:
+        if sym != trap_entry:
+            continue
+        if mn in CALLS and TARGET_RE.search(ops_text) and \
+                TARGET_RE.search(ops_text).group(1) != sym:
+            break
+        if mn == "lw" and tp_offset(ops_text) is not None:
+            reloads.append(tp_offset(ops_text))
+    if len(reloads) != 1:
+        problems.append("%s reloads tp %d times before dispatch, not once "
+                        "(the kernel tp after a trap from U)"
+                        % (trap_entry, len(reloads)))
+        return problems
+    offset = reloads[0]
+    for i, (addr, mn, _, sym) in enumerate(insns):
+        if mn != "sret":
+            continue
+        body = [j for j in range(i) if insns[j][3] == sym]
+        sepc = [j for j in body if insns[j][1] == "csrw"
+                and operands(insns[j][2])[:1] == ["sepc"]]
+        if not sepc:
+            continue
+        # After the dispatch call, if the symbol makes one: the entry's own
+        # save of x4 (the interrupted tp) comes before it.
+        calls = [j for j in body if insns[j][1] in CALLS
+                 and TARGET_RE.search(insns[j][2])
+                 and TARGET_RE.search(insns[j][2]).group(1) != sym]
+        start = calls[-1] if calls else -1
+        stores = [tp_offset(insns[j][2]) for j in body
+                  if start < j < sepc[-1] and insns[j][1] == "sw"
+                  and tp_offset(insns[j][2]) is not None]
+        if stores != [offset]:
+            problems.append("sret at %#x in %s: tp stored at %s before the "
+                            "return interval, not once at the entry's "
+                            "reload offset %#x" % (addr, sym, stores, offset))
+    return problems
 
 
 GOOD = """\
 80000000 <trap_entry>:
 80000000:	csrrw	sp, sscratch, sp
 80000004:	sw	t0, 0x10(sp)
+80000006:	lw	tp, 0x90(sp)
 80000008:	jal	0x80000100 <dispatch>
 8000000c:	mv	sp, a0
 80000010:	lw	t0, 0x7c(sp)
+80000012:	sw	tp, 0x90(sp)
 80000014:	csrw	sepc, t0
 80000018:	lw	t0, 0x80(sp)
 8000001c:	andi	t1, t0, 0x100
@@ -236,6 +293,7 @@ GOOD = """\
 80000040 <resume>:
 80000040:	csrci	sstatus, 0x2
 80000044:	mv	sp, a0
+80000046:	sw	tp, 0x90(sp)
 80000048:	lw	t0, 0x7c(sp)
 8000004c:	csrw	sepc, t0
 80000050:	lw	t0, 0x80(sp)
@@ -271,6 +329,10 @@ PLANTS = [
     ("a branch out of the return interval",
      ("80000020:	bnez	t1, 0x8000002c <trap_entry+0x2c>\n",
       "80000020:	bnez	t1, 0x80000000 <trap_entry>\n")),
+    ("no tp reload in the trap entry",
+     ("80000006:	lw	tp, 0x90(sp)\n", "80000006:	nop\n")),
+    ("the resume stores tp at another offset",
+     ("80000046:	sw	tp, 0x90(sp)\n", "80000046:	sw	tp, 0x8c(sp)\n")),
     ("sp written twice",
      ("80000050:	lw	t0, 0x80(sp)\n", "80000050:	lw	sp, 0x80(sp)\n")),
 ]
@@ -308,7 +370,8 @@ def controls():
                 "early, a store after csrw sstatus, a resume without csrci, "
                 "SIE set again, a dispatch reaching a SIE writer or an "
                 "indirect call, a foreign csrw, a branch out of the interval, "
-                "sp written twice and an undeclared assembly entry are refused",
+                "sp written twice, a missing tp reload, a tp store at "
+                "another offset and an undeclared assembly entry are refused",
                 cases=len(PLANTS) + 3)
     return 0
 

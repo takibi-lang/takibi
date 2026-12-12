@@ -16,6 +16,14 @@ the compiler from `exception_entry` / `exception_restore` (SPEC.md); do not
 hand-write a trap frame or its offsets in assembly. `scripts/buildcheck_riscv32_asm_invariants.py` (#1676)
 checks it on the linked image inside riscv32-kernel-qemu.
 
+## Which hart: tp
+
+`tp` holds the hart id while a hart runs in S (#1675; the riscv cpu_id
+shape #1610 builds on). entry.S sets it from the ROM's a0; `read_tp()`
+reads it; the generated trap entry reloads it from the frame's `kernel_tp`
+on a trap from U, and the generated return to U stores it there. Do not
+use `tp` for anything else in kernel code.
+
 ## Assembly is a leaf
 
 As on arm64: assembly called from Takibi returns to its caller, and a path

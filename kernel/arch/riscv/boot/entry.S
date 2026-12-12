@@ -22,6 +22,9 @@ _start:
     li    t0, 4
     bgeu  a0, t0, park          /* past the harness's four harts */
     mv    s0, a0
+    /* tp is the hart id in S (#1675): read_tp() and the trap entry's
+     * reload from kernel_tp depend on it. */
+    mv    tp, a0
     mv    s1, a1
     la    t0, s_mode_ok
     csrw  stvec, t0

@@ -18407,6 +18407,7 @@ let rv_frame_src =
      x19: usize; x20: usize; x21: usize; x22: usize; x23: usize; x24: usize;
      x25: usize; x26: usize; x27: usize; x28: usize; x29: usize; x30: usize;
      x31: usize; sepc: usize; sstatus: usize; scause: usize; stval: usize;
+     kernel_tp: usize;
    }
    "
 
@@ -29416,6 +29417,7 @@ fn check() {
          "csrw_sie", "csrw\tsie, a0";
          "csrr_sip", "csrr\ta0, sip";
          "csrw_sip", "csrw\tsip, a0";
+         "read_tp", "mv\ta0, tp";
          "csrr_stvec", "csrr\ta0, stvec";
          "csrw_stvec", "csrw\tstvec, a0";
          "csrr_sscratch", "csrr\ta0, sscratch";
@@ -29654,7 +29656,10 @@ fn check() {
             save, and the kernel stack top back in sscratch on a return
             to U (SPP clear). *)
          "csrrw\tsp, sscratch, sp"; "csrrw\tt0, sscratch, zero";
-         "andi\tt1, t0, 0x100"; "addi\tt1, sp, 0x90"; "csrw\tsscratch, t1" ];
+         "andi\tt1, t0, 0x100"; "addi\tt1, sp, 0x90"; "csrw\tsscratch, t1";
+         (* #1675: the kernel tp is reloaded from kernel_tp on a trap from
+            U and stored there on a return to U. *)
+         "lw\ttp, 0x8c(sp)"; "sw\ttp, 0x8c(sp)" ];
        (* sp is reloaded immediately before every sret, and nothing
           writes a CSR after the sstatus write but loads. *)
        let rec scan = function
