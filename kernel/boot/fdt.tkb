@@ -203,12 +203,12 @@ variant FdtInterruptControllerScanResult {
     Found(FdtInterruptControllerScan);
 }
 
-private fn fdt_range_valid(total: usize, offset: usize, length: usize)
+private(riscv_fdt) fn fdt_range_valid(total: usize, offset: usize, length: usize)
         -> bool {
     return offset <= total && length <= total - offset;
 }
 
-private fn fdt_read_u8(base: usize, total: usize, offset: usize) -> usize
+private(riscv_fdt) fn fdt_read_u8(base: usize, total: usize, offset: usize) -> usize
         !{unsafe} {
     if (fdt_range_valid(total, offset, 1) == false ||
         base > ~(0 as usize) - offset) { return 0; }
@@ -216,7 +216,7 @@ private fn fdt_read_u8(base: usize, total: usize, offset: usize) -> usize
     return *p as usize;
 }
 
-private fn fdt_read_be32(base: usize, total: usize, offset: usize) -> usize
+private(riscv_fdt) fn fdt_read_be32(base: usize, total: usize, offset: usize) -> usize
         !{unsafe} {
     if (fdt_range_valid(total, offset, 4) == false) { return 0; }
     return (fdt_read_u8(base, total, offset) << 24) |
@@ -267,12 +267,12 @@ private fn fdt_scan_reservations(base: usize, total: usize, wanted: usize)
     return FdtReservationScanResult::Invalid;
 }
 
-private fn fdt_align4(value: usize) -> usize {
+private(riscv_fdt) fn fdt_align4(value: usize) -> usize {
     if (value > ~(3 as usize)) { return 0; }
     return (value + 3) & ~(0x3 as usize);
 }
 
-private fn fdt_string_is(base: usize, total: usize, offset: usize,
+private(riscv_fdt) fn fdt_string_is(base: usize, total: usize, offset: usize,
                          expected: []const u8) -> bool !{unsafe} {
     if (offset > total || expected.len >= total - offset) { return false; }
     for i: usize in 0..<expected.len {
@@ -1898,110 +1898,6 @@ fn fdt_find_psci_method(base: usize) -> FdtPsciMethodResult !{unsafe} {
             return FdtPsciMethodResult::Invalid;
         }
     }
-}
-
-// GitHub issue #1671: the timer's tick rate, /cpus/timebase-frequency (one
-// cell). RISC-V describes it there (QEMU virt: 10 MHz; the takibi-hardware
-// SoC: 1 MHz); a value of 0, a property that is not one cell, or a second
-// /cpus node is Invalid, and a /cpus without the property is NotFound.
-must_use variant FdtTimebaseResult {
-    Invalid;
-    NotFound;
-    Found(usize);
-}
-
-fn fdt_find_timebase_frequency(base: usize) -> FdtTimebaseResult !{unsafe} {
-    let header_total: usize = FDT_HEADER_SIZE;
-    if (fdt_read_be32(base, header_total, 0) != FDT_MAGIC) {
-        return FdtTimebaseResult::Invalid;
-    }
-    let total: usize = fdt_read_be32(base, header_total, 4);
-    if (total < FDT_HEADER_SIZE || total > FDT_MAX_SIZE) {
-        return FdtTimebaseResult::Invalid;
-    }
-    let struct_offset: usize = fdt_read_be32(base, total, 8);
-    let strings_offset: usize = fdt_read_be32(base, total, 12);
-    let strings_size: usize = fdt_read_be32(base, total, 32);
-    let struct_size: usize = fdt_read_be32(base, total, 36);
-    let version: usize = fdt_read_be32(base, total, 20);
-    let last_compatible_version: usize = fdt_read_be32(base, total, 24);
-    if (fdt_range_valid(total, struct_offset, struct_size) == false ||
-        fdt_range_valid(total, strings_offset, strings_size) == false ||
-        (struct_offset & 3) != 0 || version < 17 ||
-        last_compatible_version > 17) {
-        return FdtTimebaseResult::Invalid;
-    }
-    let struct_end: usize = struct_offset + struct_size;
-    let strings_end: usize = strings_offset + strings_size;
-    let mut cursor: usize = struct_offset;
-    let mut depth: usize = 0;
-    let mut in_cpus: bool = false;
-    let mut cpus_seen: bool = false;
-    let mut found: bool = false;
-    let mut frequency: usize = 0;
-    while (cursor < struct_end) {
-        if (fdt_range_valid(struct_end, cursor, 4) == false) {
-            return FdtTimebaseResult::Invalid;
-        }
-        let token: usize = fdt_read_be32(base, total, cursor);
-        cursor = cursor + 4;
-        if (token == FDT_BEGIN_NODE) {
-            let name_offset: usize = cursor;
-            let mut name_end: usize = cursor;
-            while (name_end < struct_end &&
-                   fdt_read_u8(base, total, name_end) != 0) {
-                name_end = name_end + 1;
-            }
-            if (name_end >= struct_end) { return FdtTimebaseResult::Invalid; }
-            depth = depth + 1;
-            if (depth == 2 && fdt_string_is(base, name_end + 1, name_offset, bs"cpus")) {
-                if (cpus_seen) { return FdtTimebaseResult::Invalid; }
-                cpus_seen = true;
-                in_cpus = true;
-            }
-            cursor = fdt_align4(name_end + 1);
-            if (cursor == 0 || cursor > struct_end) {
-                return FdtTimebaseResult::Invalid;
-            }
-        } else if (token == FDT_END_NODE) {
-            if (depth == 0) { return FdtTimebaseResult::Invalid; }
-            if (depth == 2) { in_cpus = false; }
-            depth = depth - 1;
-        } else if (token == FDT_PROP) {
-            if (fdt_range_valid(struct_end, cursor, 8) == false) {
-                return FdtTimebaseResult::Invalid;
-            }
-            let length: usize = fdt_read_be32(base, total, cursor);
-            let name_relative: usize = fdt_read_be32(base, total, cursor + 4);
-            cursor = cursor + 8;
-            if (name_relative >= strings_size ||
-                fdt_range_valid(struct_end, cursor, length) == false) {
-                return FdtTimebaseResult::Invalid;
-            }
-            let prop_name: usize = strings_offset + name_relative;
-            if (in_cpus && depth == 2 &&
-                fdt_string_is(base, strings_end, prop_name,
-                              bs"timebase-frequency")) {
-                if (length != 4) { return FdtTimebaseResult::Invalid; }
-                frequency = fdt_read_be32(base, total, cursor);
-                if (frequency == 0) { return FdtTimebaseResult::Invalid; }
-                found = true;
-            }
-            let next: usize = fdt_align4(cursor + length);
-            if (next == 0 || next > struct_end) {
-                return FdtTimebaseResult::Invalid;
-            }
-            cursor = next;
-        } else if (token == FDT_NOP) {
-        } else if (token == FDT_END) {
-            if (depth != 0) { return FdtTimebaseResult::Invalid; }
-            if (found) { return FdtTimebaseResult::Found(frequency); }
-            return FdtTimebaseResult::NotFound;
-        } else {
-            return FdtTimebaseResult::Invalid;
-        }
-    }
-    return FdtTimebaseResult::Invalid;
 }
 
 fn fdt_detect_memory(base: usize) -> FdtMemoryResult !{unsafe} {

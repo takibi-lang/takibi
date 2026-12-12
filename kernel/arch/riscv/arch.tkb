@@ -1,0 +1,7 @@
+// GitHub issue #1671: the RISC-V device-tree privacy module root. Its one
+// member reads /cpus/timebase-frequency with kernel/boot/fdt.tkb's blob
+// readers, which fdt.tkb opens with private(riscv_fdt). AArch64 builds do not
+// compile this root, so the grant opens nothing there.
+module riscv_fdt {
+    "boot/fdt_timebase.tkb"
+}

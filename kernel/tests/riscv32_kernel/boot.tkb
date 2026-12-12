@@ -18,6 +18,7 @@ use "kernel/arch/@/kernel/trap.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/arch/@/mm/sv32.tkb";
 use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/fdt_timebase.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
