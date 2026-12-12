@@ -8,7 +8,9 @@
 //   3. releases harts 1-3 and passes one ACLINT SSWI IPI around the ring
 //      0 -> 1 -> 2 -> 3 -> 0 (every hart sends one and receives one) and
 //      prints PASS (#1671 slice d);
-//   4. turns Sv32 on with an identity map of RAM and the devices, copies a
+//   4. lets every hart take TICKS_PER_HART interrupts from its own Sstc
+//      timer, with no tick sent between harts, and prints PASS (#1675);
+//   5. turns Sv32 on with an identity map of RAM and the devices, copies a
 //      small user program into a user page, and enters U through
 //      riscv_trap_resume. The program writes one line with the rv32 Linux
 //      write call and exits; exit prints the user PASS line and stops
@@ -130,6 +132,14 @@ fn ipi_ring_fail_line() -> []const u8 {
     return bs"FAIL riscv32 ipi: the ring did not come back in order\n";
 }
 
+fn timers_pass_line() -> []const u8 {
+    return bs"PASS riscv32 timers: every hart ticked on its own timer\n";
+}
+
+fn timers_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 timers: a hart did not tick on its own timer\n";
+}
+
 fn sv32_fail_line() -> []const u8 {
     return bs"FAIL riscv32 user: a page-table address is misaligned\n";
 }
@@ -243,6 +253,7 @@ fn traps_check(dtb: usize) {
         FdtTimebaseResult::NotFound => {}
         FdtTimebaseResult::Invalid => {}
     }
+    tick_interval = ticks;
     if (ticks == 0) {
         uart_puts(timebase_fail_line());
         stop();
@@ -252,12 +263,12 @@ fn traps_check(dtb: usize) {
     riscv_timer_interrupt_enable();
     riscv_timer_arm(ticks);
     riscv_interrupts_on();
-    while (riscv_trap_timer_interrupts == 0) {
+    while (riscv_trap_timer_count(0) == 0) {
         riscv_wait_for_interrupt();
     }
     riscv_interrupts_off();
     if (riscv_trap_breakpoints == 1 && riscv_trap_illegal_instructions == 1
-            && riscv_trap_timer_interrupts == 1) {
+            && riscv_trap_timer_count(0) == 1) {
         uart_puts(traps_pass_line());
     } else {
         uart_puts(traps_fail_line());
@@ -275,6 +286,55 @@ let mut ring_count: usize;
 let mut ipi_ready: bool;
 // How long hart 0 waits for the ring: 100 ms of timebase ticks.
 const RING_WAIT_PER_SECOND: usize = 10;
+// Per-hart timers (#1675): each hart takes this many 1 ms ticks from its
+// own stimecmp; hart 0 waits at most TICKS_WAIT_LIMIT of its own ticks for
+// the others. tick_interval is set by hart 0 before it releases anyone.
+const TICKS_PER_HART: usize = 3;
+const TICKS_WAIT_LIMIT: usize = 100;
+let mut tick_interval: usize;
+
+// Take TICKS_PER_HART interrupts from this hart's own timer.
+fn own_ticks(hart: {0..<RISCV_MAX_HARTS as usize}) {
+    riscv_timer_interrupt_enable();
+    riscv_interrupts_on();
+    while (riscv_trap_timer_count(hart) < TICKS_PER_HART) {
+        let before: usize = riscv_trap_timer_count(hart);
+        riscv_timer_arm(tick_interval);
+        while (riscv_trap_timer_count(hart) == before) {
+            riscv_wait_for_interrupt();
+        }
+    }
+    riscv_interrupts_off();
+    fence();
+}
+
+// Hart 0's own ticks, then up to TICKS_WAIT_LIMIT more while it waits for
+// harts 1-3 to report theirs.
+fn timers_check() {
+    own_ticks(0);
+    riscv_timer_interrupt_enable();
+    riscv_interrupts_on();
+    let mut waited: usize = 0;
+    while (waited < TICKS_WAIT_LIMIT) {
+        fence();
+        if (riscv_trap_timer_count(1) >= TICKS_PER_HART &&
+                riscv_trap_timer_count(2) >= TICKS_PER_HART &&
+                riscv_trap_timer_count(3) >= TICKS_PER_HART) {
+            riscv_interrupts_off();
+            uart_puts(timers_pass_line());
+            return;
+        }
+        let before: usize = riscv_trap_timer_count(0);
+        riscv_timer_arm(tick_interval);
+        while (riscv_trap_timer_count(0) == before) {
+            riscv_wait_for_interrupt();
+        }
+        waited = waited + 1;
+    }
+    riscv_interrupts_off();
+    uart_puts(timers_fail_line());
+    stop();
+}
 
 fn ipi_attach(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
     match fdt_find_compatible_reg(dtb, bs"riscv,aclint-sswi") {
@@ -307,13 +367,13 @@ fn ring_check(dtb: usize) {
         FdtTimebaseResult::NotFound => {}
         FdtTimebaseResult::Invalid => {}
     }
-    let timer_before: usize = riscv_trap_timer_interrupts;
+    let timer_before: usize = riscv_trap_timer_count(0);
     riscv_software_interrupt_enable();
     riscv_timer_arm(ticks);
     riscv_interrupts_on();
     riscv_ipi_send(1);
     while (riscv_trap_software_interrupts == 0 &&
-           riscv_trap_timer_interrupts == timer_before) {
+           riscv_trap_timer_count(0) == timer_before) {
         riscv_wait_for_interrupt();
     }
     riscv_interrupts_off();
@@ -343,6 +403,8 @@ fn secondary_main(hartid: usize) !{unsafe} {
     ring_count = index + 1;
     let next: usize = (hartid + 1) % RISCV_MAX_HARTS;
     riscv_ipi_send(next);
+    // #1675: this hart's own timer, armed here, never by another hart.
+    own_ticks(hartid);
 }
 
 fn sv32_mapped(result: Sv32MapResult) -> bool {
@@ -399,6 +461,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     uart_puts(boot_line());
     traps_check(dtb);
     ring_check(dtb);
+    timers_check();
     for i: usize in 0..<16 {
         user_code_page[i] = USER_PROGRAM[i];
     }

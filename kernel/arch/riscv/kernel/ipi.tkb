@@ -5,13 +5,12 @@
 // itself (kernel/arch/riscv/kernel/trap.tkb, or entry.S's release wait).
 //
 // Current limitations (2026-12-12):
-// - At most RISCV_MAX_HARTS harts, the -smp 4 QEMU harness and the RPi5's
+// - At most RISCV_MAX_HARTS harts (kernel/arch/riscv/kernel/trap.tkb), the -smp 4 QEMU harness and the RPi5's
 //   core count; a hart index is a refinement in that range, so a send to a
 //   hart past it does not compile.
 // - The window is the one the DTB names ("riscv,aclint-sswi"); the caller
 //   finds it and attaches it once, before any other hart is released.
 
-const RISCV_MAX_HARTS: usize = 4;
 // The registers the harness uses: one per hart, RISCV_MAX_HARTS of them.
 const RISCV_SSWI_BYTES: usize = 16;
 const RISCV_SSWI_SET: u32 = 1;

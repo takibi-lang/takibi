@@ -74,8 +74,16 @@ enum TrapCause {
 // What the trap path has seen, for the harness to check.
 let mut riscv_trap_breakpoints: usize;
 let mut riscv_trap_illegal_instructions: usize;
-let mut riscv_trap_timer_interrupts: usize;
+// Per hart (#1675): each hart takes its own Sstc timer, and the handler
+// counts it on the hart read_tp() names.
+const RISCV_MAX_HARTS: usize = 4;
+let mut riscv_trap_timer_ticks: [usize; 4];
 let mut riscv_trap_software_interrupts: usize;
+
+// How many timer interrupts `hart` has taken on its own timer.
+fn riscv_trap_timer_count(hart: {0..<RISCV_MAX_HARTS as usize}) -> usize {
+    return riscv_trap_timer_ticks[hart];
+}
 
 fn trap_cause_decode(scause: usize) -> TrapCause {
     if (scause == SCAUSE_BREAKPOINT) { return TrapCause::Breakpoint; }
@@ -161,7 +169,10 @@ fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
             trap_frame_step_over(&frame);
         }
         TrapCause::SupervisorTimer => {
-            riscv_trap_timer_interrupts = riscv_trap_timer_interrupts + 1;
+            let hart: usize = read_tp();
+            if (hart < RISCV_MAX_HARTS) {
+                riscv_trap_timer_ticks[hart] = riscv_trap_timer_ticks[hart] + 1;
+            }
             riscv_timer_disarm();
         }
         TrapCause::SupervisorSoftware => {

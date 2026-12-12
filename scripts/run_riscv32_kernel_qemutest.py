@@ -15,10 +15,11 @@ run_riscv32_kernel_qemutest.py [--controls] <takibi> <build-dir>
     DTB, takes one breakpoint, one illegal instruction (probes.S) and one
     Sstc timer interrupt through it, releases harts 1-3 and passes one
     ACLINT SSWI IPI around the ring 0 -> 1 -> 2 -> 3 -> 0 (#1671 slice d),
+    lets every hart take three ticks from its own Sstc timer (#1675),
     turns Sv32 on, and enters a user
     program in U-mode that writes one line and exits through ecall.
     Requires exactly the boot line, the traps PASS line, the ring PASS
-    line, the user's line and the user PASS line, and a clean finisher exit
+    line, the timers PASS line, the user's line and the user PASS line, and a clean finisher exit
     within the timeout. Four vCPUs through scripts/qemu.sh under the
     host-wide lease (#719).
 
@@ -38,6 +39,8 @@ print the instruction page fault line; both stop cleanly. The ring has
 three controls that must print their FAIL line and stop cleanly: a boot.tkb
 whose released harts do not pass the IPI on (hart 0 waits 100 ms), QEMU
 with aclint=off (no SSWI node in the DTB), and -smp 2 (not four harts).
+A boot.tkb whose released harts never arm their own timer must print the
+timers FAIL line (hart 0 waits 100 of its own ticks).
 
 Every kernel image this script links with the real entry.S (the passing
 one and the planted probes.S and boot.tkb copies) first passes
@@ -69,18 +72,24 @@ TRIPLE = "riscv32-unknown-none-elf"
 BOOT = b"takibi riscv32 kernel: S-mode entry\n"
 EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
+            + b"PASS riscv32 timers: every hart ticked on its own timer\n"
             + b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n")
 TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
 RING_PASS = TRAPS_PASS + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
-LOAD_FAULT = RING_PASS + b"FAIL riscv32 user: load page fault\n"
-INSN_FAULT = RING_PASS + b"FAIL riscv32 user: instruction page fault\n"
+TIMERS_PASS = RING_PASS + b"PASS riscv32 timers: every hart ticked on its own timer\n"
+TIMERS_FAIL = RING_PASS + b"FAIL riscv32 timers: a hart did not tick on its own timer\n"
+LOAD_FAULT = TIMERS_PASS + b"FAIL riscv32 user: load page fault\n"
+INSN_FAULT = TIMERS_PASS + b"FAIL riscv32 user: instruction page fault\n"
 RING_BROKEN = TRAPS_PASS + b"FAIL riscv32 ipi: the ring did not come back in order\n"
 RING_NO_SSWI = TRAPS_PASS + b"FAIL riscv32 ipi: no ACLINT SSWI in the DTB\n"
 RING_TWO_HARTS = TRAPS_PASS + b"FAIL riscv32 ipi: the DTB does not describe 4 harts\n"
 # boot.tkb plant: a released hart parks without passing the ring on.
 RING_SEND = "    riscv_ipi_send(next);\n"
 RING_DROP = "    // riscv_ipi_send(next);\n"
+# boot.tkb plant (#1675): released harts never arm their own timer.
+OWN_TICKS = "    own_ticks(hartid);\n"
+NO_OWN_TICKS = "    // own_ticks(hartid);\n"
 SMP = 4
 MACHINE = "virt,aclint=on"
 # boot.tkb plants: the write ecall becomes lw t0, 0(zero); the user code
@@ -275,7 +284,7 @@ def main(argv):
                                                          PROBE_TWICE))
     with open(MAIN) as f:
         main_text = f.read()
-    for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND):
+    for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND, OWN_TICKS):
         if main_text.count(needle) != 1:
             raise SystemExit("FAIL %s-controls: %r not once in %s"
                              % (lane, needle, MAIN))
@@ -287,9 +296,14 @@ def main(argv):
                                                     USER_MAPPING_NO_U))
     ring_drop = build_kernel(takibi, os.path.join(out, "ring-drop"),
                              main_text=main_text.replace(RING_SEND, RING_DROP))
+    no_ticks = build_kernel(takibi, os.path.join(out, "no-own-ticks"),
+                            main_text=main_text.replace(OWN_TICKS,
+                                                        NO_OWN_TICKS))
     for name, k, expected, machine, smp in [
             ("a hart that does not pass the ring on", ring_drop, RING_BROKEN,
              MACHINE, SMP),
+            ("harts 1-3 that never arm their own timer", no_ticks,
+             TIMERS_FAIL, MACHINE, SMP),
             ("no ACLINT SSWI (aclint=off)", kernel, RING_NO_SSWI,
              "virt", SMP),
             ("two harts (-smp 2)", kernel, RING_TWO_HARTS, MACHINE, 2)]:
@@ -337,11 +351,12 @@ def main(argv):
                 "the ROM's M-mode stop, a kernel entered in M-mode parks "
                 "silently, and a user load from a kernel page and a user "
                 "page without U fault, a hart that drops the IPI ring, "
+                "harts that never arm their own timer, "
                 "aclint=off and -smp 2 print their ring FAIL lines; a wrong "
                 "expected line, a hung kernel "
                 "start and the double breakpoint "
                 "are refused within their bounds",
-                cases=len(cases) + 9)
+                cases=len(cases) + 10)
     return 0
 
 
