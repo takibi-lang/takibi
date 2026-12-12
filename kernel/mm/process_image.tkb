@@ -1936,10 +1936,10 @@ fn process_image_exec_resume_root() {
 // ownership transfer per element. `argc` names exactly how many strings the
 // blob contains.
 fn process_image_prepare_stack(page: borrow PageOwner[page],
-                               plan: DistroElfLoadPlan,
+                               plan: borrow &DistroElfLoadPlan,
                                argv: borrow []const u8,
                                argc: usize)
-        -> ProcessImageStackResult !{unsafe} borrows(plan) {
+        -> ProcessImageStackResult !{unsafe} {
     static_assert((PROCESS_EXEC_ARGC_MAX + PROCESS_STACK_HEAD_WORDS +
                    PROCESS_STACK_AUXV_WORDS_STATIC) * 8 +
                   PROCESS_STACK_RANDOM_BYTES + PROCESS_EXEC_ARGV_BYTES <=
@@ -2206,7 +2206,7 @@ fn process_stack_boot_probe(application: DistroElfLoadPlan,
                 return ProcessStackBootProbeResult::DynamicInvalid;
             }
             let static_ok: bool = match process_image_prepare_stack(
-                    page, application, bs"check\0", 1) {
+                    page, &application, bs"check\0", 1) {
                 ProcessImageStackResult::Invalid => { false }
                 ProcessImageStackResult::Ready => {
                     let bytes = page_bytes(page);
