@@ -191,6 +191,10 @@ if ! resource_lease_land_hold "$tested"; then
     echo "land: FAIL taking the land lock on $tested" >&2
     exit 1
 fi
+# GitHub issue #1683: a run already going in another checkout when the lock
+# was taken runs on. Wait it out up to TAKIBI_LAND_OVERLAP_WAIT_SECONDS, then
+# proceed; the overlap, if any, is named in this log. Never a refusal.
+resource_lease_aggregates_wait 2>&1 | tee -a "$log"
 if [ "$route" = light ]; then
     echo "land: every changed path is in scripts/land_light_paths; make langcheck only on $tested (log: $log)"
     make langcheck 2>&1 | tee -a "$log"

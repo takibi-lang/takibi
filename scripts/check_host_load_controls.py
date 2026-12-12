@@ -8,7 +8,7 @@ planted process table, and the receipt writer must still call it.
 import pathlib
 import tempfile
 
-from host_load import snapshot
+from host_load import other_checkouts, snapshot
 from pass_line import CaseCount, report_pass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -38,6 +38,16 @@ def main() -> int:
         cases.note()
         assert "loadavg" not in snapshot(mine, table=[], loadavg="garbled"), \
             "an unreadable load is left out, not invented"
+        # GitHub issue #1683: the list land.sh waits on and a failed lane's
+        # MANIFEST prints names the same checkouts the count counts.
+        cases.note()
+        assert other_checkouts(mine, table) == sorted([str(other), str(third)]), \
+            "the other checkouts running make are named, sorted, once each"
+    # A failed QEMU lane's MANIFEST names them (#1683).
+    cases.note()
+    archiver = (ROOT / "scripts/archive_kernel_failure.sh").read_text()
+    assert "host_load.py\" --others" in archiver and "concurrent make:" in archiver, \
+        "archive_kernel_failure.sh records the concurrent make checkouts"
     # The receipt writer must call the snapshot, or the receipts lose it.
     cases.note()
     writer = (ROOT / "scripts/lane_timing.sh").read_text()

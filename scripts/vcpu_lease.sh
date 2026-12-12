@@ -275,6 +275,61 @@ resource_lease_land_hold() {
     export TAKIBI_LAND_ALLCHECK=1
 }
 
+# GitHub issue #1683: land.lock stops new heavy runs, but one already running
+# in another checkout ran on beside the land's allcheck (a worker's slowcheck
+# on 2026-12-12; another allcheck in #1651), and the QEMU lanes stalled under
+# that load. After taking land.lock, land.sh calls this: it returns once no
+# other checkout has a `make` running, printing which ones it waits for. It
+# never refuses the land: after TAKIBI_LAND_OVERLAP_WAIT_SECONDS (default
+# 600) it proceeds and prints the overlap, which land.sh keeps in its log,
+# and each failed lane's MANIFEST names the concurrent make checkouts again
+# (scripts/archive_kernel_failure.sh). RESOURCE_LEASE_OTHERS_CMD replaces the
+# lister for the controls (scripts/slowcheck_resource_lease.sh).
+RESOURCE_LEASE_POLL_SECONDS="${RESOURCE_LEASE_POLL_SECONDS:-10}"
+resource_lease_others() {
+    local listed top marker waiting
+    if [ -n "${RESOURCE_LEASE_OTHERS_CMD:-}" ]; then
+        listed="$(eval "$RESOURCE_LEASE_OTHERS_CMD")"
+    else
+        listed="$(python3 "$(dirname "${BASH_SOURCE[0]}")/host_load.py" --others)"
+    fi
+    # A checkout whose make is itself queued on land.lock (a live marker
+    # from resource_lease_land_wait) is not running beside the land:
+    # waiting for it would wait for ourselves.
+    for top in $listed; do
+        waiting=""
+        for marker in "$(resource_lease_dir)"/land-waiting/*; do
+            [ -f "$marker" ] || continue
+            if kill -0 "${marker##*/}" 2>/dev/null; then
+                [ "$(cat "$marker")" = "$top" ] && waiting=1
+            else
+                rm -f "$marker"
+            fi
+        done
+        [ -n "$waiting" ] || printf '%s\n' "$top"
+    done
+}
+
+resource_lease_aggregates_wait() {
+    local others deadline said="" bound="${TAKIBI_LAND_OVERLAP_WAIT_SECONDS:-600}"
+    deadline=$((SECONDS + bound))
+    while others="$(resource_lease_others)"; [ -n "$others" ]; do
+        if [ "$others" != "$said" ]; then
+            echo "[lease] waiting for make in other checkouts to finish before the land's allcheck:" \
+                 $others
+            said="$others"
+        fi
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            echo "[lease] overlap: proceeding after ${bound}s beside make in other checkouts:" \
+                 $others
+            return 0
+        fi
+        sleep "$RESOURCE_LEASE_POLL_SECONDS"
+    done
+    [ -n "$said" ] && echo "[lease] other checkouts finished"
+    return 0
+}
+
 # Return once no land's allcheck runs; nonzero after the lease timeout.
 resource_lease_land_wait() {
     local fd lock target="${1:-QEMU}"
@@ -285,12 +340,20 @@ resource_lease_land_wait() {
     if ! flock -n -s "$fd"; then
         echo "[lease] waiting for a land's allcheck to finish before starting $target:" \
              "$(resource_lease_holder_line "$(resource_lease_dir)/land.holder")" >&2
+        # GitHub issue #1683: name this checkout as queued, not running, for
+        # the land's resource_lease_aggregates_wait.
+        local marker
+        marker="$(resource_lease_dir)/land-waiting/$$"
+        mkdir -p "${marker%/*}"
+        git rev-parse --show-toplevel 2>/dev/null >"$marker" || pwd >"$marker"
         if ! flock -s -w "$RESOURCE_LEASE_TIMEOUT_SECONDS" "$fd"; then
             echo "FAIL resource-lease: a land's allcheck still ran after" \
                  "${RESOURCE_LEASE_TIMEOUT_SECONDS}s" >&2
+            rm -f "$marker"
             exec {fd}>&-
             return 1
         fi
+        rm -f "$marker"
         echo "[lease] the land's allcheck finished" >&2
     fi
     exec {fd}>&-

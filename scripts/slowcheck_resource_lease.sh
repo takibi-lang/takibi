@@ -457,6 +457,46 @@ if command -v dash >/dev/null; then
     dash -n "$helper" && claim || fail "resource_lease.sh no longer parses under dash"
 fi
 
+# GitHub issue #1683: after land.lock, a land waits out make runs already
+# going in other checkouts up to TAKIBI_LAND_OVERLAP_WAIT_SECONDS, then
+# proceeds and names the overlap (never a refusal), and does not wait for a
+# checkout whose make is itself queued on land.lock.
+overlap() {
+    # overlap LISTER BOUND -- the wait's output; fails the control if it fails.
+    vcpu land 5 "RESOURCE_LEASE_POLL_SECONDS=0 TAKIBI_LAND_OVERLAP_WAIT_SECONDS=$2 RESOURCE_LEASE_OTHERS_CMD=\"$1\" resource_lease_aggregates_wait" 2>&1 \
+        || fail "the overlap wait failed instead of proceeding (lister: $1)"
+}
+out=$(overlap : 0)
+[ -z "$out" ] && claim || fail "a land with no other checkout running make printed: $out"
+out=$(overlap 'echo /w/one' 0)
+case "$out" in
+    *"[lease] overlap: proceeding after 0s beside make in other checkouts: /w/one"*) claim ;;
+    *) fail "a land beside a running make did not proceed naming it: $out" ;;
+esac
+# The bound is a wait, not a poll count: one that finishes in time clears it.
+rm -f "$tmp_dir/overlap.runs"
+out=$(overlap "if [ -e '$tmp_dir/overlap.runs' ]; then :; else : > '$tmp_dir/overlap.runs'; echo /w/brief; fi" 5)
+case "$out" in
+    *"waiting for make in other checkouts"*/w/brief*"[lease] other checkouts finished"*) claim ;;
+    *) fail "a land did not wait out a make that finished in time: $out" ;;
+esac
+mkdir -p "$registry/leases/land-waiting"
+sleep 30 &
+queued=$!
+printf '/w/queued\n' > "$registry/leases/land-waiting/$queued"
+out=$(overlap 'echo /w/queued' 0)
+[ -z "$out" ] && claim || fail "a land waited for a checkout queued on land.lock: $out"
+kill "$queued" 2>/dev/null || true
+wait "$queued" 2>/dev/null || true
+out=$(overlap 'echo /w/queued' 0)
+case "$out" in
+    *overlap*/w/queued*) claim ;;
+    *) fail "a dead queued marker still excused its checkout: $out" ;;
+esac
+aggregates_line=$(grep -n '^resource_lease_aggregates_wait 2>&1 | tee -a "$log"$' "$repo_root/scripts/land.sh" | head -n 1 | cut -d: -f1)
+[ -n "$aggregates_line" ] && [ "$land_hold" -lt "$aggregates_line" ] && [ "$aggregates_line" -lt "$first_make" ] \
+    && claim || fail "land.sh does not wait for other checkouts, into its log, between land.lock and its first make"
+
 # Status is readable by a person deciding whether to wait.
 status="$(env -u TAKIBI_RESOURCE_LEASE_HELD \
     TAKIBI_SESSION_REGISTRY="$registry" TAKIBI_SESSION=agent-a bash -c \
@@ -469,4 +509,5 @@ esac
 echo "PASS resource-lease: $cases claims -- boards are exclusive across clones, released by a" \
      "dying holder, kept by one that outlives its runner, reused when nested;" \
      "suite children do not inherit; board failures remain reported;" \
-     "QEMU guests wait for vCPUs within the host budget; QEMU and heavy worker checks wait for a land's allcheck"
+     "QEMU guests wait for vCPUs within the host budget; QEMU and heavy worker checks wait for a land's allcheck;" \
+     "a land waits out make in other checkouts, then proceeds naming them (#1683)"

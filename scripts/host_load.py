@@ -15,6 +15,11 @@ receipt therefore carries a snapshot of the host it ran on:
                    running in them: the concurrent worker runs
 
     host_load.py [ROOT]     print the snapshot as one JSON object
+    host_load.py --others [ROOT]
+                            print each other checkout with a `make`
+                            running, one per line (GitHub issue #1683:
+                            land.sh waits for them, and a failed QEMU
+                            lane's MANIFEST names them)
 
 ROOT is this checkout's top directory (default: this script's parent's
 parent). The snapshot is evidence only; no gate reads it. It never fails:
@@ -67,6 +72,13 @@ def snapshot(root: pathlib.Path, table=None, loadavg: str | None = None) -> dict
         return result
     result["qemu"] = sum(1 for comm, _ in rows if comm.startswith("qemu-system"))
     result["java"] = sum(1 for comm, _ in rows if comm == "java")
+    result["other_checkouts"] = len(other_checkouts(root, rows))
+    return result
+
+
+def other_checkouts(root: pathlib.Path, table=None) -> list[str]:
+    """Sorted checkouts other than root with a `make` running in them."""
+    rows = table if table is not None else process_table()
     mine = str(root.resolve())
     others = set()
     for comm, cwd in rows:
@@ -74,12 +86,21 @@ def snapshot(root: pathlib.Path, table=None, loadavg: str | None = None) -> dict
             top = checkout_of(cwd)
             if top is not None and top != mine:
                 others.add(top)
-    result["other_checkouts"] = len(others)
-    return result
+    return sorted(others)
 
 
 def main(argv: list[str]) -> int:
+    others = argv[:1] == ["--others"]
+    if others:
+        argv = argv[1:]
     root = pathlib.Path(argv[0]) if argv else pathlib.Path(__file__).resolve().parent.parent
+    if others:
+        try:
+            for top in other_checkouts(root):
+                print(top)
+        except OSError:
+            pass
+        return 0
     try:
         print(json.dumps(snapshot(root), separators=(",", ":")))
     except Exception:  # evidence only: a receipt must never be lost to it

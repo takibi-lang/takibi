@@ -72,6 +72,11 @@ cp -pr "$artifact_dir"/. "$archive/" 2>/dev/null || true
     # busiest processes this container can see, from top's second sample so
     # %CPU is current rather than lifetime.
     echo "running: $(cut -d' ' -f4 /proc/loadavg 2>/dev/null || echo unknown)"
+    # GitHub issue #1683: the other checkouts running make beside this lane
+    # (another aggregate, a worker's slowcheck), which the load line cannot
+    # name. "none" when there were none.
+    concurrent="$(python3 "$(dirname "$0")/host_load.py" --others 2>/dev/null | tr '\n' ' ')"
+    echo "concurrent make: ${concurrent:-none}"
     if command -v top >/dev/null 2>&1; then
         top -b -n 2 -d 0.5 -o %CPU -w 200 2>/dev/null |
             awk '/^top -/ { frame++ } frame == 2' |
