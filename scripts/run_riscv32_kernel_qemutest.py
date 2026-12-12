@@ -50,7 +50,7 @@ PROBES = os.path.join(HARNESS, "probes.S")
 TRIPLE = "riscv32-unknown-none-elf"
 BOOT = b"takibi riscv32 kernel: S-mode entry\n"
 EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
-            + b"user: hello from U-mode\nPASS riscv32 user: write exit\n")
+            + b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n")
 TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
 LOAD_FAULT = TRAPS_PASS + b"FAIL riscv32 user: load page fault\n"
