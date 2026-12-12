@@ -212,12 +212,6 @@ private fn address_space_backing_missing_note() {
     atomic_word_fetch_add(&address_space_backing_missing_count, 1);
 }
 
-// GitHub issue #492 counted lookups that named a backing slot with the
-// previous occupant's generation. A pin is refused for those and nothing is
-// read through them, so there is nothing left to count.
-#[test_only]
-fn address_space_backing_recycled_handle_count() -> usize { return 0; }
-
 // The built-in pool starts empty from .bss and needs no construction. Kept
 // for its callers' ordering before secondary startup.
 fn address_space_backing_pool_init_before_secondary() {}

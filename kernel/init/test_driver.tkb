@@ -1281,3 +1281,11 @@ fn kernel_test_main() !{unsafe} {
     platform_shutdown();
     while (true) { }
 }
+
+// GitHub issue #1691: was #[test_only] in kernel/mm/address_space.tkb
+// (#1638); the recycled-handle report above is its only reader.
+
+// GitHub issue #492 counted lookups that named a backing slot with the
+// previous occupant's generation. A pin is refused for those and nothing is
+// read through them, so there is nothing left to count.
+fn address_space_backing_recycled_handle_count() -> usize { return 0; }
