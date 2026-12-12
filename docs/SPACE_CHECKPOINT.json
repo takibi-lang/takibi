@@ -2,11 +2,11 @@
   "date": "2026-12-12",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "f4b2ce4c46c82f1cd41d33a1ccc35050d68f0cfcc066b0119542c7018e6543eb",
-  "workload": "Issue #1158 (D68): the shell ext2 fixture drops its root block reserve (tune2fs -r 0) and the static stress-ng and hackbench are linked with max-page-size=0x4000, so the embedded RPi5 USB provision image changes; no kernel source, layout or code generation change.",
+  "source_sha256": "b10f4b8a184785bb8817cfbdcd9bac045b01742dd61b8e29a64852d33da1f471",
+  "workload": "Issue #1675 slice e: the riscv32 exception lowering keeps the hart id in tp across U (kernel_tp frame word, read_tp row) and the riscv32 harness counts timer ticks per hart; no production kernel compiles the riscv32 files.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against c912c0eb2: QEMU text, data, BSS and usable_ram_start unchanged; RPi5 text 4326040 -> 4325976 (-64), data, BSS and usable_ram_start 0x7f0000 unchanged; the only symbol change is rpi5 usb_provision_container 3334777 -> 3334728 (the recompressed fixture). Kernel memory map check passes. Accepted.",
-  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or to the embedded fixture."
+  "assessment": "Measured with scripts/space_delta.py against 3f45b37ef: both production kernels' text, data, BSS, read-only symbols and usable_ram_start are unchanged. Accepted.",
+  "next_trigger": "The first production kernel that runs riscv32 SMP or per-hart timers, or the next change to kernel sources, layout, allocators or compiler code generation."
 }

@@ -1860,3 +1860,14 @@ origin/main 82c1c7509: QEMU text 930836, data 4728, bss 1376256, usable RAM
 start 0x40238000; RPi5 text 4326040, data 5704, bss 1875968, usable RAM start
 0x7f0000, all unchanged, and no data, BSS or read-only symbol changed size.
 Accepted.
+
+## riscv32 tp hart id and per-hart timers (#1675 slice e, 2026-12-12)
+
+The riscv32 exception lowering gained the tp reload/store through the
+frame's kernel_tp word and one instruction row (`read_tp`); the riscv32
+harness counts timer ticks per hart. The AArch64 lowering is untouched and
+no production kernel compiles the riscv32 files. `scripts/space_delta.py`
+against origin/main 3f45b37ef: QEMU text 930836, data 4728, bss 1376256,
+usable RAM start 0x40238000; RPi5 text 4325976, data 5704, bss 1875968,
+usable RAM start 0x7f0000, all unchanged, and no data, BSS or read-only
+symbol changed size. Accepted.
