@@ -10,10 +10,12 @@ run_riscv32_kernel_qemutest.py [--controls] <takibi> <build-dir>
     virt,aclint=on, -cpu rv32,sstc=on, -m 8M, the ROM through -bios. The
     ROM mrets to the kernel in S-mode; entry.S checks S-mode before main and
     points stvec at the compiler-generated riscv_trap_entry
-    (kernel/arch/riscv/kernel/trap.tkb). main takes one breakpoint, one
-    illegal instruction (probes.S) and one Sstc timer interrupt through it.
-    Requires exactly the boot line and the PASS line and a clean finisher
-    exit within the timeout. One vCPU through scripts/qemu.sh under the
+    (kernel/arch/riscv/kernel/trap.tkb). main reads the timer rate from the
+    DTB, takes one breakpoint, one illegal instruction (probes.S) and one
+    Sstc timer interrupt through it, turns Sv32 on, and enters a user
+    program in U-mode that writes one line and exits through ecall.
+    Requires exactly the boot line, the traps PASS line, the user's line
+    and the user PASS line, and a clean finisher exit within the timeout. One vCPU through scripts/qemu.sh under the
     host-wide lease (#719).
 
 --controls first runs the passing case, then must refuse within its bound:
@@ -25,6 +27,10 @@ a kernel whose first instruction is an S-mode ecall (never delegated)
 reaches the ROM's M-mode stop, which prints exactly "!M00000009" and
 parks until the timeout; and a ROM that jumps to the kernel without
 leaving M-mode leaves it parked by entry.S's S-mode check, with no output.
+Two planted boot.tkb copies prove Sv32 enforcement: a user program whose
+write ecall is replaced by a load from address 0 (a kernel-only mapping)
+must print the load page fault line, and a user page mapped without U must
+print the instruction page fault line; both stop cleanly.
 """
 import os
 import subprocess
@@ -45,7 +51,16 @@ TRIPLE = "riscv32-unknown-none-elf"
 BOOT = b"takibi riscv32 kernel: S-mode entry\n"
 EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"user: hello from U-mode\nPASS riscv32 user: write exit\n")
+TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
+LOAD_FAULT = TRAPS_PASS + b"FAIL riscv32 user: load page fault\n"
+INSN_FAULT = TRAPS_PASS + b"FAIL riscv32 user: instruction page fault\n"
+# boot.tkb plants: the write ecall becomes lw t0, 0(zero); the user code
+# page loses its U bit.
+USER_WRITE_ECALL = "    0x00000073, // ecall (write)\n"
+USER_LOAD_ZERO = "    0x00002283, // lw t0, 0(zero)\n"
+USER_MAPPING = "Sv32Mapping::UserCode;"
+USER_MAPPING_NO_U = "Sv32Mapping::UserCodeWithoutU;"
 M_STOP = b"!M00000009\n"
 # One byte changed, built at run time rather than spelled out.
 WRONG = EXPECTED.replace(b"entry", b"entrY")
@@ -100,12 +115,22 @@ def build_rom(out, rom_text=None):
     return elf
 
 
-def build_kernel(takibi, out, start_text=None, probes_text=None):
+def build_kernel(takibi, out, start_text=None, probes_text=None,
+                 main_text=None):
     os.makedirs(out, exist_ok=True)
     obj = os.path.join(out, "boot.o")
-    run([takibi, MAIN, "--target", TRIPLE, "--features", "+m,+a", "--regions",
+    main = MAIN
+    if main_text is not None:
+        # Inside the checkout: use paths are checkout-relative.
+        if os.path.relpath(out, ROOT).startswith(".."):
+            raise SystemExit("FAIL riscv32-kernel-qemu: build dir %s outside %s"
+                             % (out, ROOT))
+        main = os.path.join(out, "planted_boot.tkb")
+        with open(main, "w") as f:
+            f.write(main_text)
+    run([takibi, main, "--target", TRIPLE, "--features", "+m,+a", "--regions",
          "--arch-dir", "kernel/arch/riscv",
-         "--external-entry", "main", "--check-unused-file", MAIN, "-o", obj])
+         "--external-entry", "main", "--check-unused-file", main, "-o", obj])
     start = os.path.join(ARCH_BOOT, "entry.S")
     if start_text is not None:
         start = os.path.join(out, "planted_entry.S")
@@ -179,9 +204,10 @@ def main(argv):
         return 1
     print("passed in %.2fs" % secs)
     if not controls:
-        report_pass(lane, "the boot ROM dropped to S-mode and a breakpoint, an "
+        report_pass(lane, "the boot ROM dropped to S-mode; a breakpoint, an "
                     "illegal instruction and a timer interrupt went through "
-                    "the generated sret path in %.2fs" % secs, boots=1)
+                    "the generated sret path; a user program ran under Sv32 "
+                    "and exited in %.2fs" % secs, boots=1)
         return 0
     with open(ROM_SRC) as f:
         rom_text = f.read()
@@ -200,6 +226,18 @@ def main(argv):
     twice = build_kernel(takibi, os.path.join(out, "twice"),
                          probes_text=probes_text.replace(PROBE_EBREAK,
                                                          PROBE_TWICE))
+    with open(MAIN) as f:
+        main_text = f.read()
+    for needle in (USER_WRITE_ECALL, USER_MAPPING):
+        if main_text.count(needle) != 1:
+            raise SystemExit("FAIL %s-controls: %r not once in %s"
+                             % (lane, needle, MAIN))
+    load_zero = build_kernel(takibi, os.path.join(out, "load-zero"),
+                             main_text=main_text.replace(USER_WRITE_ECALL,
+                                                         USER_LOAD_ZERO))
+    no_u = build_kernel(takibi, os.path.join(out, "no-u"),
+                        main_text=main_text.replace(USER_MAPPING,
+                                                    USER_MAPPING_NO_U))
     for name, r, k, expected, bound, parks in [
             ("double breakpoint prints its FAIL line", rom, twice,
              TRAPS_FAIL, TIMEOUT, False),
@@ -207,7 +245,11 @@ def main(argv):
              M_STOP, HANG_TIMEOUT, True),
             # entry.S's own check parks it silently: no fault, no line.
             ("kernel entered in M-mode parks in entry.S", stay_m, kernel,
-             b"", HANG_TIMEOUT, True)]:
+             b"", HANG_TIMEOUT, True),
+            ("user load from a kernel page faults", rom, load_zero,
+             LOAD_FAULT, TIMEOUT, False),
+            ("user page without U faults on fetch", rom, no_u,
+             INSN_FAULT, TIMEOUT, False)]:
         bad, _, secs = boot(r, k, expected, bound, parks)
         if bad:
             print("FAIL %s-controls: %s: %s" % (lane, name, bad),
@@ -230,11 +272,12 @@ def main(argv):
         print("refused %s in %.2fs: %s" % (name, secs, bad))
     report_pass(lane + "-controls", "the passing run is accepted; a double "
                 "breakpoint prints its FAIL line, an S-mode ecall prints "
-                "the ROM's M-mode stop and a kernel entered in M-mode parks "
-                "silently; a wrong expected line, a hung kernel "
+                "the ROM's M-mode stop, a kernel entered in M-mode parks "
+                "silently, and a user load from a kernel page and a user "
+                "page without U fault; a wrong expected line, a hung kernel "
                 "start and the double breakpoint "
                 "are refused within their bounds",
-                cases=len(cases) + 4)
+                cases=len(cases) + 6)
     return 0
 
 
