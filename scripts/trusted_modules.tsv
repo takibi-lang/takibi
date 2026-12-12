@@ -81,3 +81,5 @@ kernel/platform/rpi5/usb_xhci_bus.tkb	1	1	0	present when the trusted-module list
 kernel/printk/log.tkb	0	10	0	present when the trusted-module list was added (#1622)
 kernel/tests/debug_return_abi/fixture.tkb	2	2	0	present when the trusted-module list was added (#1622)
 kernel/tests/qemu/dma/virtio_blk_fixture.tkb	4	4	0	present when the trusted-module list was added (#1622)
+kernel/arch/riscv/kernel/trap.tkb	2	2	0	riscv32 trap-frame word accessors behind RiscvTrapFrameRef, the analogue of arm64 frame_ref.tkb (#1671)
+kernel/tests/riscv32_kernel/boot.tkb	0	0	2	riscv32 harness probes rv_probe_breakpoint and rv_probe_illegal in probes.S (#1671)
