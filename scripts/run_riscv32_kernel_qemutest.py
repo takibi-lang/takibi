@@ -103,6 +103,7 @@ def build_kernel(takibi, out, start_text=None, probes_text=None):
     os.makedirs(out, exist_ok=True)
     obj = os.path.join(out, "boot.o")
     run([takibi, MAIN, "--target", TRIPLE, "--features", "+a", "--regions",
+         "--arch-dir", "kernel/arch/riscv",
          "--external-entry", "main", "--check-unused-file", MAIN, "-o", obj])
     start = os.path.join(ARCH_BOOT, "entry.S")
     if start_text is not None:

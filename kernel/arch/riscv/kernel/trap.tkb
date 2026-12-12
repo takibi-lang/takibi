@@ -58,32 +58,40 @@ fn trap_cause_decode(scause: usize) -> TrapCause {
     return TrapCause::Other;
 }
 
-private fn trap_frame_word(frame_sp: usize, offset: usize) -> usize !{unsafe} {
-    let word: *usize = unsafe { (frame_sp + offset) as *usize };
+// A saved frame by address. Only riscv_trap_dispatch makes one, from the
+// address the generated entry hands over; the accessors below are the only
+// code that reads or writes its words.
+struct no_copy RiscvTrapFrameRef { private sp: usize; }
+
+private fn trap_frame_word(frame: &RiscvTrapFrameRef, offset: usize) -> usize !{unsafe} {
+    let word: *usize = unsafe { (frame.sp + offset) as *usize };
     return *word;
 }
 
-private fn trap_frame_word_set(frame_sp: usize, offset: usize, value: usize) !{unsafe} {
-    let word: *usize = unsafe { (frame_sp + offset) as *usize };
+private fn trap_frame_word_set(frame: &RiscvTrapFrameRef, offset: usize, value: usize) !{unsafe} {
+    let word: *usize = unsafe { (frame.sp + offset) as *usize };
     *word = value;
 }
 
 // Resume after the trapping instruction rather than re-executing it.
-private fn trap_frame_step_over(frame_sp: usize) !{unsafe} {
-    let sepc: usize = trap_frame_word(frame_sp, offsetof(TrapFrame, sepc));
-    trap_frame_word_set(frame_sp, offsetof(TrapFrame, sepc), sepc + RISCV_INSN_BYTES);
+private fn trap_frame_step_over(frame: &RiscvTrapFrameRef) !{unsafe} {
+    let sepc: usize = trap_frame_word(frame, offsetof(TrapFrame, sepc));
+    trap_frame_word_set(frame, offsetof(TrapFrame, sepc), sepc + RISCV_INSN_BYTES);
 }
 
+// The assembly ABI seam: the generated entry passes the frame address in
+// a0 and resumes from the address returned.
 fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
-    let scause: usize = trap_frame_word(frame_sp, offsetof(TrapFrame, scause));
+    let mut frame: RiscvTrapFrameRef = { frame_sp };
+    let scause: usize = trap_frame_word(&frame, offsetof(TrapFrame, scause));
     match trap_cause_decode(scause) {
         TrapCause::Breakpoint => {
             riscv_trap_breakpoints = riscv_trap_breakpoints + 1;
-            trap_frame_step_over(frame_sp);
+            trap_frame_step_over(&frame);
         }
         TrapCause::IllegalInstruction => {
             riscv_trap_illegal_instructions = riscv_trap_illegal_instructions + 1;
-            trap_frame_step_over(frame_sp);
+            trap_frame_step_over(&frame);
         }
         TrapCause::SupervisorTimer => {
             riscv_trap_timer_interrupts = riscv_trap_timer_interrupts + 1;
@@ -91,8 +99,8 @@ fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
         }
         TrapCause::Other => {
             riscv_trap_unexpected(scause,
-                trap_frame_word(frame_sp, offsetof(TrapFrame, sepc)),
-                trap_frame_word(frame_sp, offsetof(TrapFrame, stval)));
+                trap_frame_word(&frame, offsetof(TrapFrame, sepc)),
+                trap_frame_word(&frame, offsetof(TrapFrame, stval)));
         }
     }
     return frame_sp;

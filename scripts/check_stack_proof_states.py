@@ -106,6 +106,9 @@ FRAME_USIZE_SEAMS = {
     "kernel_invariant_evidence",
     "kernel_process_crash_frame_usable", "ddb_stopped_root_check",
     "ddb_bt_test_stopped_check", "kernel_ddb_enter_stopped",
+    # riscv32 (#1671): the generated trap entry's dispatch, which wraps the
+    # address in a RiscvTrapFrameRef before any access.
+    "riscv_trap_dispatch",
 }
 
 

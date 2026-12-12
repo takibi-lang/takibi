@@ -58,3 +58,8 @@ fn riscv_interrupts_on() {
 fn riscv_interrupts_off() {
     csrw_sstatus(csrr_sstatus() & (RISCV_HALF_MAX ^ RISCV_SSTATUS_SIE));
 }
+
+// Wait for an interrupt (a hint: it may return early, so callers loop).
+fn riscv_wait_for_interrupt() {
+    wfi();
+}

@@ -7,8 +7,8 @@
 // specific FAIL line, and stops through the SiFive test finisher.
 
 use "kernel/tests/riscv32_bare/hello.tkb";
-use "kernel/arch/riscv/kernel/trap.tkb";
-use "kernel/arch/riscv/kernel/timer.tkb";
+use "kernel/arch/@/kernel/trap.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
@@ -75,7 +75,7 @@ fn main() !{unsafe} {
     riscv_timer_arm(TIMER_TICKS);
     riscv_interrupts_on();
     while (riscv_trap_timer_interrupts == 0) {
-        wfi();
+        riscv_wait_for_interrupt();
     }
     riscv_interrupts_off();
     if (riscv_trap_breakpoints == 1 && riscv_trap_illegal_instructions == 1

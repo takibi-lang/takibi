@@ -184,6 +184,10 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | `csrr_stval` | instruction |
 | `csrr_satp` | instruction |
 | `csrw_satp` | instruction |
+| `csrr_time` | instruction |
+| `csrr_timeh` | instruction |
+| `csrw_stimecmp` | instruction |
+| `csrw_stimecmph` | instruction |
 | `atomic_load_acquire` | atomic (atomic_spec.ml) |
 | `atomic_store_release` | atomic (atomic_spec.ml) |
 | `atomic_swap_acquire` | atomic (atomic_spec.ml) |
