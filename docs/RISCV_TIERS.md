@@ -49,8 +49,8 @@ Always, in langcheck (so cicheck and allcheck) whatever the tier:
 | `riscv32-tools-check` | no | yes | under 1 s |
 | `riscv32-bare-qemu` | yes | yes | 0.7 s (one leased vCPU) |
 | `riscv32-bare-qemu-controls` | yes | yes | 4.0 s (3 s hang timeout) |
-| `riscv32-kernel-qemu` (#1671, D58) | yes | yes | 0.1 s boot (one leased vCPU) |
-| `riscv32-kernel-qemu-controls` | yes | yes | 7 s (two 3 s hang timeouts) |
+| `riscv32-kernel-qemu` (#1671, D58) | yes | yes | 0.11 s boot (one leased vCPU) |
+| `riscv32-kernel-qemu-controls` | yes | yes | 9.3 s (three 3 s timeouts) |
 | `hardware-linux-sim` (Verilator) | no | yes | about 42 min |
 | `riscv32-bare-soc` (Verilator) | no | yes | 25.5 s (20 s model build) |
 | `riscv32-bare-soc-controls` | no | yes | 78 s |
