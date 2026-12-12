@@ -2,12 +2,11 @@
   "date": "2026-12-12",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "5f94568c12381b6a468e957e5b08e73a3f1ce195373bb73eba082eb43def957a",
-  "workload": "Issue #1651 D64 stage 2 (D67): match through a shared reference; exec_reserved and exec_commit borrow the resolved exec images instead of copying them, and the plan helpers on that path take borrow &DistroElfLoadPlan. No storage, allocator or layout change.",
+  "source_sha256": "7b074c2b89971dcb2faac9911b63ae28492280a09968bb6563b2491e0ad9a0ae",
+  "workload": "Issue #1691: 10 #[test_only] functions and one test-only variant that name no private item move from tcp.tkb, fd_table.tkb and address_space.tkb into kernel-test files only the test roots link.",
   "evidence": [
-    "docs/BORROW_MATCH_REFERENCE_1651.md",
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against origin/main 82c1c7509: text -1276 B (QEMU) and -1108 B (RPi5); data, bss and every symbol size unchanged; usable_ram_start unchanged; memory map check passes. Deepest static stack path: QEMU release -240 B, RPi5 release -240 B, QEMU debug -1520 B, RPi5 debug -1536 B; budgets lowered. Re-recorded after rebase onto dc8b59b7b. Accepted.",
-  "next_trigger": "D64 stage 2b (block-scoped let borrows) or stage 3, or the next change to kernel sources, layout, allocators or compiler code generation."
+  "assessment": "Measured with scripts/space_delta.py against dc8b59b7b: data, BSS, read-only symbols and usable_ram_start unchanged on both kernels; QEMU text unchanged, RPi5 text +32 bytes of alignment padding (no text symbol changed size; the moved functions link later). The kernel-production.elf images keep identical .text and .rodata sizes and instruction streams apart from GOT-relative load offsets: the GOT order changed on both, and QEMU .eh_frame grew 4 bytes, moving its GOT by 8. Accepted.",
+  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
