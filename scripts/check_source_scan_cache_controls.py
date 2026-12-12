@@ -8,7 +8,8 @@ import tempfile
 from check_source_scan_cache import REVIEWED, WALKS_BUILD, problems, tracked_modules
 from pass_line import CaseCount, report_pass
 from source_scan import (FrozenMap, code_only, code_skeleton, compact,
-                         kernel_tree, per_file, py_code_only, sh_code_only)
+                         kernel_tree, per_file, policy_list, py_code_only,
+                         sh_code_only)
 
 
 def main() -> int:
@@ -80,6 +81,28 @@ def main() -> int:
         assert kernel_tree(root, "*.inc") == []
         cases.note()
         assert all("build" not in p.parts for p in kernel_tree(root, "*"))
+    # policy_list (#1660): a module-name entry is its root and listed
+    # members, a member joined through the root is covered, a non-member is
+    # not, and an unknown module is refused.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        (root / "kernel/m/sub").mkdir(parents=True)
+        (root / "kernel/m/root.tkb").write_text(
+            '// module x { "decoy.tkb" }\nmodule m {\n    "a.tkb",\n    "sub/b.tkb",\n    "../c.tkb"\n}\n')
+        (root / "kernel/LIST").write_text("# header\nkernel/other.tkb\nm\n")
+        cases.note()
+        assert policy_list(root / "kernel/LIST", root) == [
+            "kernel/other.tkb", "kernel/m/root.tkb", "kernel/m/a.tkb",
+            "kernel/m/sub/b.tkb", "kernel/c.tkb"]
+        cases.note()
+        assert "kernel/m/d.tkb" not in policy_list(root / "kernel/LIST", root)
+        (root / "kernel/LIST").write_text("x\n")
+        cases.note()
+        try:
+            policy_list(root / "kernel/LIST", root)
+            raise AssertionError("a commented-out module root was read")
+        except ValueError:
+            pass
     cases.note()
     assert problems(modules, {**REVIEWED, "check_nothing": "x"}), "stale unimported"
     cases.note()

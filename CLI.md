@@ -30,14 +30,14 @@
 | `--allow-trap` | - | accept compiler-inserted trap sites (rejected by default; bring-up only) |
 | `--forbid-unsafe` | - | reject a reachable unsafe effect |
 | `--confine-raw-authority` | - | only the --raw-mint-file files may mint raw authority |
-| `--raw-mint-file` | `<path>` | a file allowed to mint raw authority (repeatable) |
+| `--raw-mint-file` | `<path>` | a file, or a module name (its root and every listed member), allowed to mint raw authority (repeatable) |
 | `--require-execution-model` | `<path>` | check the execution-model declarations in this file |
 | `--check-diagnostic-event-ids` | `<path>` | check resolved diagnostic event IDs declared in this file |
 | `--check-ext2-release-log` | - | check that ext2 release and create write through the undo log |
 | `--kernel-allowed-callers` | `<path>` | enforce the kernel caller policy compiled from this TSV in the repository root |
 | `--dma-fixed-module` | `<name>` | every dma_fixed record is declared in a member of this module, and every member declares one |
 | `--dma-rx-allowed-callers` | `<path>` | enforce the RX extent mint rows of the kernel caller policy |
-| `--device-semantics-file` | `<path>` | a file allowed to declare device semantics (repeatable) |
+| `--device-semantics-file` | `<path>` | a file, or a module name (its root and every listed member), allowed to declare device semantics (repeatable) |
 | `--regions` | - | enable the region built-ins |
 | `--external-entry` | `<function>` | a function called from outside Takibi (repeatable) |
 | `--check-unused-file` | `<path>` | restrict the unused-function check to this file (repeatable) |

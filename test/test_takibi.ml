@@ -31551,6 +31551,59 @@ let depfile_tests =
       Alcotest.(check bool) "names the raw-mint file" true
         (contains_substring second mint));
 
+    Alcotest.test_case "issue #1660: a policy list entry may name a module; \
+                         its members are covered, a non-member is not" `Quick (fun () ->
+      let dir = Filename.temp_dir "takibi-policy-module-" "" in
+      let write name text =
+        let oc = open_out (Filename.concat dir name) in
+        output_string oc text; close_out oc in
+      write "root.tkb" "module m { \"member.tkb\" }\nuse \"member.tkb\";\n";
+      let member_with_mint =
+        "module m;\nstruct Inner { value: usize; }\nstruct Outer { inner: Inner; }\n\
+         fn read(raw: *Outer) -> usize { let c: &Inner = &raw.inner; return c.value; }\n\
+         fn probe() -> usize { return read(4096 as *Outer); }\n" in
+      write "member.tkb" member_with_mint;
+      write "other.tkb" "fn other() {}\n";
+      write "main.tkb" "use \"root.tkb\";\nuse \"member.tkb\";\nuse \"other.tkb\";\n\
+                        fn main() -> i32 { probe(); return 0; }\n";
+      let compiler = takibi_cli_path () in
+      let run flags =
+        let args = Array.of_list ([compiler; "main.tkb"; "--internal-allow-unused";
+                                   "-o"; "main.o"] @ flags) in
+        let cwd = Sys.getcwd () in
+        Sys.chdir dir;
+        let (o, i, e) = Unix.open_process_args_full compiler args (Unix.environment ()) in
+        Sys.chdir cwd;
+        close_out_noerr i;
+        let _ = read_all o in
+        let err = read_all e in
+        let status = Unix.close_process_full (o, i, e) in
+        (status = Unix.WEXITED 0, err) in
+      let ok, err = run ["--confine-raw-authority"; "--raw-mint-file"; "m"] in
+      Alcotest.(check bool) ("a member's mint is covered by the module: " ^ err) true ok;
+      let ok, err = run ["--confine-raw-authority"; "--raw-mint-file"; "other.tkb"] in
+      Alcotest.(check bool) "a non-member's entry does not cover the member" false ok;
+      Alcotest.(check bool) "the member's mint is refused" true
+        (contains_substring err "outside a declared mint file");
+      let ok, err = run ["--confine-raw-authority"; "--raw-mint-file"; "nosuch"] in
+      Alcotest.(check bool) "an unknown module is refused" false ok;
+      Alcotest.(check bool) "named as no module" true
+        (contains_substring err "names no module");
+      let ok, err = run ["--device-semantics-file"; "m"] in
+      Alcotest.(check bool) "a module granting nothing is stale" false ok;
+      Alcotest.(check bool) "stale module named" true
+        (contains_substring err "module 'm': no member declares a device protocol");
+      (* A file that joins the module through its root is covered with no
+         list edit. *)
+      write "member.tkb" "module m;\nfn helper() {}\n";
+      write "joined.tkb" ("module m;\n" ^ String.concat "\n"
+        (List.tl (String.split_on_char '\n' member_with_mint)));
+      write "root.tkb" "module m { \"member.tkb\", \"joined.tkb\" }\nuse \"member.tkb\";\nuse \"joined.tkb\";\n";
+      write "main.tkb" "use \"root.tkb\";\nuse \"joined.tkb\";\nuse \"other.tkb\";\n\
+                        fn main() -> i32 { probe(); return 0; }\n";
+      let ok, err = run ["--confine-raw-authority"; "--raw-mint-file"; "m"] in
+      Alcotest.(check bool) ("a newly joined member is covered: " ^ err) true ok);
+
     Alcotest.test_case "depfile_contents: no deps still names the output" `Quick (fun () ->
       Alcotest.(check string) "line"
         "main.o:\n" (Use_resolver.depfile_contents "main.o" []));

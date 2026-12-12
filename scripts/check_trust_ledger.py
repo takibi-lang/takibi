@@ -74,7 +74,7 @@ import sys
 from pathlib import Path
 
 from pass_line import report_pass
-from source_scan import code_only, kernel_tree
+from source_scan import code_only, kernel_tree, policy_list
 
 ROOT = Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "kernel"
@@ -197,8 +197,8 @@ def named_check_problems(document, rows):
 
 
 def mint_list(path):
-    return [line.strip() for line in path.read_text().splitlines()
-            if line.strip() and not line.lstrip().startswith("#")]
+    # A module-name entry stands for its root and members (#1660).
+    return policy_list(path, KERNEL.parent)
 
 
 def kernel_sources():

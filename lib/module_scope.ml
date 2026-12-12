@@ -145,6 +145,47 @@ let check_record_module ~name ~(record_files : (string * string) list) =
               "'%s' is a member of module '%s' but declares no fixed DMA \
                record; remove it from the module" file name)) file_module
 
+(* GitHub issue #1660: a policy file list (--raw-mint-file,
+   --device-semantics-file; kernel/RAW_MINT_FILES, DEVICE_SEMANTICS_FILES)
+   may name a module instead of a file, granting its root and every member
+   the root lists. Joining the module through its root is then the one
+   reviewed change, and a member cannot drift out of the list. An entry is
+   a module name when it has no '/' and no ".tkb" suffix. *)
+exception Policy_entry of string
+
+let is_module_entry entry =
+  not (String.contains entry '/') && not (Filename.check_suffix entry ".tkb")
+
+(* The files a list entry grants, spelled as in [compiled_files] where the
+   compile set reads them (so later path comparisons agree), canonical
+   otherwise. A module with no root in this compile set is an error: the
+   entry would grant nothing and could not be checked for staleness. *)
+let expand_policy_entries ~list_name ~compiled_files entries =
+  let spelled = Hashtbl.create 64 in
+  List.iter (fun f -> Hashtbl.replace spelled (canonical f) f) compiled_files;
+  List.concat_map (fun entry ->
+    if not (is_module_entry entry) then [ entry ]
+    else match Hashtbl.find_opt roots entry with
+      | None -> raise (Policy_entry (Printf.sprintf
+          "%s entry '%s' names no module whose root is in this compile set"
+          list_name entry))
+      | Some r ->
+          List.map (fun f -> Option.value (Hashtbl.find_opt spelled f) ~default:f)
+            (canonical r.r_file :: r.r_members)) entries
+
+(* A module entry is stale when none of its files is granted anything. *)
+let stale_module_entries ~list_name ~no_grant ~granted_files entries =
+  let granted = List.map canonical granted_files in
+  List.sort_uniq compare (List.filter is_module_entry entries)
+  |> List.filter_map (fun name ->
+    match Hashtbl.find_opt roots name with
+    | None -> None
+    | Some r ->
+        if List.exists (fun f -> List.mem f granted) (canonical r.r_file :: r.r_members)
+        then None
+        else Some (Printf.sprintf "%s entry module '%s': no member %s; remove it \
+                                    from the %s" list_name name no_grant list_name))
+
 (* After parsing: check membership both ways, fill [file_module], check
    grants and the constant references the parser resolved. [files] are
    the source files of the compile set. [decl_file_of] maps a granted name

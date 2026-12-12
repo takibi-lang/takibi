@@ -3,6 +3,9 @@
 # a file is added only by a reviewed decision on #637. Categories from the
 # 2026-10-10 review; the goal is region axioms, compiler built-ins and the
 # handwritten assembly as the whole trusted base.
+# An entry with no '/' and no .tkb suffix names a module: its root and every
+# member the root lists (GitHub issue #1660); it is stale when no member
+# holds a raw site.
 
 # K: mint to keep for now; shrinks with #637 steps C, A, B
 # Audited output-only address exports to user_entry.S (10-word resume probe,

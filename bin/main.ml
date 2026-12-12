@@ -153,7 +153,7 @@ let () =
     flag "--confine-raw-authority" Policy (on confine_raw_authority)
       "only the --raw-mint-file files may mint raw authority";
     flag "--raw-mint-file" Policy ~arg:path (add raw_mint_files)
-      "a file allowed to mint raw authority (repeatable)";
+      "a file, or a module name (its root and every listed member), allowed to mint raw authority (repeatable)";
     flag "--require-execution-model" Policy ~arg:path (set execution_model_file)
       "check the execution-model declarations in this file";
     flag "--check-diagnostic-event-ids" Policy ~arg:path (set diagnostic_event_file)
@@ -170,7 +170,7 @@ let () =
     flag "--arch-dir" Target_output ~arg:dir (Arg (fun v -> arch_dir := Some v))
       "the architecture directory a `use` path's `@` segment names (e.g. kernel/arch/arm64)";
     flag "--device-semantics-file" Policy ~arg:path (add device_semantics_files)
-      "a file allowed to declare device semantics (repeatable)";
+      "a file, or a module name (its root and every listed member), allowed to declare device semantics (repeatable)";
     flag "--regions" Policy (on regions) "enable the region built-ins";
     flag "--external-entry" Policy ~arg:("<function>", "a function name") (add external_entries)
       "a function called from outside Takibi (repeatable)";
@@ -364,8 +364,9 @@ let () =
     if facts_on then
       Use_resolver.write_depfile
         ~policy:(Use_resolver.policy_inputs ~closure:(List.map fst resolved)
-                   ~policy_files:(List.rev !device_semantics_files
-                                  @ List.rev !raw_mint_files
+                   ~policy_files:(List.filter (fun e -> not (Module_scope.is_module_entry e))
+                                    (List.rev !device_semantics_files
+                                     @ List.rev !raw_mint_files)
                                   @ (if !kernel_caller_rules <> "" then [!kernel_caller_rules]
                                      else if !dma_rx_caller_rules <> "" then [!dma_rx_caller_rules]
                                      else [])
@@ -405,13 +406,25 @@ let () =
      | _ -> ());
     (* Otherwise each protocol becomes its generated sealed types and
        wrappers, after its actions' lowerings are checked. *)
-    Protocol_decl.device_semantics_files := !device_semantics_files;
+    (* GitHub issue #1660: a list entry may name a module (its root and
+       every listed member); a file entry is kept as written. *)
+    let expand list_name entries =
+      try Module_scope.expand_policy_entries ~list_name ~compiled_files entries
+      with Module_scope.Policy_entry message ->
+        Printf.eprintf "Error: %s\n" message; exit 1 in
+    let file_entries = List.filter (fun e -> not (Module_scope.is_module_entry e)) in
+    Protocol_decl.device_semantics_files :=
+      expand "device-semantics list" !device_semantics_files;
     let prog = Protocol_decl.lower prog in
     (* GitHub issue #796: the device-semantics list is a ratchet too. *)
     let stale = Raw_authority_policy.stale_list_entries
         ~entry_kind:"device semantics: file" ~list_name:"device-semantics list"
         ~no_grant:"declares no device protocol" ~compiled_files
-        ~granted_files:!Protocol_decl.declared_device_files !device_semantics_files in
+        ~granted_files:!Protocol_decl.declared_device_files
+        (file_entries !device_semantics_files)
+      @ List.map (fun m -> ("", m)) (Module_scope.stale_module_entries
+          ~list_name:"device-semantics list" ~no_grant:"declares a device protocol"
+          ~granted_files:!Protocol_decl.declared_device_files !device_semantics_files) in
     List.iter (fun (_, message) -> Printf.eprintf "Error: %s\n" message) stale;
     if stale <> [] then exit 1;
     (* GitHub issue #672: under --regions, the built-in definitions are
@@ -526,12 +539,18 @@ let () =
       exit 1
     end;
     if !confine_raw_authority then begin
-      let errors = Raw_authority_policy.check ~source_program:source_prog ~mint_files:!raw_mint_files () in
+      let errors = Raw_authority_policy.check ~source_program:source_prog
+          ~mint_files:(expand "mint list" !raw_mint_files) () in
       List.iter (fun (loc, message) -> report_error loc message) errors;
       (* GitHub issue #739: the mint list is a ratchet; an entry that no
          longer exists or holds no raw site is rejected. *)
       let stale = Raw_authority_policy.stale_entries ~source_program:source_prog
-          ~compiled_files ~mint_files:!raw_mint_files () in
+          ~compiled_files ~mint_files:(file_entries !raw_mint_files) ()
+        @ List.map (fun m -> ("", m)) (Module_scope.stale_module_entries
+            ~list_name:"mint list" ~no_grant:"holds a raw site"
+            ~granted_files:(List.map fst (Raw_authority_policy.site_counts
+                                            ~source_program:source_prog ()))
+            !raw_mint_files) in
       List.iter (fun (_, message) -> Printf.eprintf "Error: %s\n" message) stale;
       if errors <> [] || stale <> [] then exit 1
     end;

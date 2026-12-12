@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from pass_line import report_pass
+from source_scan import policy_list
 
 ROOT = Path(__file__).resolve().parent.parent
 MINT_LIST = ROOT / "kernel" / "RAW_MINT_FILES"
@@ -98,8 +99,7 @@ def controls():
 def main(argv):
     if len(argv) != 2:
         raise ValueError("usage: buildcheck_frame_api.py QEMU_SIGNATURES RPI5_SIGNATURES")
-    files = {line.strip() for line in MINT_LIST.read_text(encoding="utf-8").splitlines()
-             if line.strip() and not line.strip().startswith("#")}
+    files = set(policy_list(MINT_LIST, ROOT))  # module entries expanded (#1660)
     signatures = set(row for table in argv for row in read_signatures(table))
     failures = problems(sorted(signatures), files, RATCHET)
     for failure in failures:

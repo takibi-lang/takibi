@@ -20,6 +20,7 @@ little to need it), and refuses a bounded lru_cache in scripts/.
 """
 
 import functools
+import os
 import pathlib
 import re
 
@@ -226,3 +227,43 @@ def kernel_tree(root=".", pattern="*.tkb") -> list:
     build = kernel / "build"
     return sorted(path for path in kernel.rglob(pattern)
                   if path != build and build not in path.parents)
+
+
+# GitHub issue #1660: a module root, `module NAME { "a.tkb", "b.tkb" }`,
+# its member paths relative to the root file (lib/module_scope.ml).
+_MODULE_ROOT = re.compile(r'^\s*module\s+(\w+)\s*\{([^}]*)\}', re.M)
+
+
+def module_files(root=".") -> dict:
+    """module name -> [its root file, then each listed member], as paths
+    relative to `root` (the checkout), for every module root in kernel/."""
+    root = pathlib.Path(root).resolve()
+    found = {}
+    for path in kernel_tree(root):
+        for match in _MODULE_ROOT.finditer(code_only(path.read_text())):
+            found[match.group(1)] = [path.relative_to(root).as_posix()] + [
+                pathlib.Path(os.path.normpath(path.parent / member)).relative_to(root).as_posix()
+                for member in re.findall(r'"([^"]+)"', match.group(2))]
+    return found
+
+
+def policy_list(path, root=".") -> list:
+    """The files a kernel policy list (kernel/RAW_MINT_FILES,
+    kernel/DEVICE_SEMANTICS_FILES) grants, in order: a file entry as
+    written, and a module-name entry (no '/', no .tkb suffix) as its root
+    and listed members, as the compiler expands it (#1660)."""
+    modules = None
+    files = []
+    for line in pathlib.Path(path).read_text().splitlines():
+        entry = line.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        if "/" in entry or entry.endswith(".tkb"):
+            files.append(entry)
+            continue
+        if modules is None:
+            modules = module_files(root)
+        if entry not in modules:
+            raise ValueError(f"{path}: '{entry}' names no module root in kernel/")
+        files.extend(modules[entry])
+    return files

@@ -5,7 +5,9 @@
 # the device wrote. Those claims are trusted (TRUSTED_BASE.md), so the files
 # that make them are named here and passed to the compiler as
 # --device-semantics-file. A file is added by a reviewed change that says
-# which observations it trusts, in its header.
+# which observations it trusts, in its header. An entry with no '/' and no
+# .tkb suffix names a module: its root and every member the root lists
+# (GitHub issue #1660); it is stale when no member declares a protocol.
 
 # The xHCI producer rings: completion events and the confirmed halt/reset.
 kernel/platform/rpi5/usb_xhci_rings.tkb
