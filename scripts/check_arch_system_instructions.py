@@ -43,6 +43,10 @@ ALLOWED_TREES = ("kernel/arch/", "kernel/platform/")
 # so their instructions are the point of the test. Only a directory named
 # <arch>_bare directly under kernel/tests is exempt.
 BARE_TEST_TREE = re.compile(r"^kernel/tests/[a-z0-9]+_bare/")
+# Build output: the bare runners plant mutant copies of those test programs
+# under kernel/build (#1628's soc-fb controls met this); it is generated and
+# untracked, never source.
+BUILD_TREE = "kernel/build/"
 
 # Rows built by read/write1/bare carry an Aarch64 lowering; rv_bare, csrr and
 # csrw build Riscv32-only rows and are not matched (the lookbehind and the
@@ -127,7 +131,8 @@ def check(root: Path) -> int:
     failures: list[str] = []
     for path in files:
         relative = path.relative_to(root).as_posix()
-        if relative.startswith(ALLOWED_TREES) or BARE_TEST_TREE.match(relative):
+        if (relative.startswith(ALLOWED_TREES) or relative.startswith(BUILD_TREE)
+                or BARE_TEST_TREE.match(relative)):
             continue
         checked += 1
         failures.extend(violations(relative, path.read_text(encoding="ascii"),

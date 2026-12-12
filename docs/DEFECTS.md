@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2132 | 2026-10-12 .. 2026-12-12 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2133 | 2026-10-12 .. 2026-12-12 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 52 |
 | test | 489 |
-| tooling | 504 |
+| tooling | 505 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 69 |
 | compiler-lint | 20 |
 | runtime-check | 9 |
-| test | 707 |
+| test | 708 |
 | qemu | 48 |
 | hardware | 44 |
 | review | 1236 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 302 |
 | compiler lint | 14 |
 | model check | 64 |
-| build check | 715 |
+| build check | 716 |
 | test | 434 |
 | none | 615 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 58 | 73 | 6 | 9 | 88 | 130 | 20 | 4 | 9 | 0 | 0 | 397 |
+| 2026-12 | 58 | 73 | 6 | 9 | 88 | 131 | 20 | 4 | 9 | 0 | 0 | 398 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 6 | 4 | 0 | 94 | 3 | 8 | 281 | 1 | 397 |
+| 2026-12 | 6 | 4 | 0 | 95 | 3 | 8 | 281 | 1 | 398 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 36 | 3 | 7 | 165 | 55 | 131 | 397 |
+| 2026-12 | 36 | 3 | 7 | 166 | 55 | 131 | 398 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -180,3 +180,4 @@ every total and trend below leaves them out.
 | D2634 | 2026-12-12 | tooling | the RPi5 readback control required openocd, which the hosted CI runner lacks; the race CI part grew past its time budget; apt had no retry | build check | #1679 |
 | D2635 | 2026-12-12 | hardware | takibi-hardware Framebuffer passed a pixel callback reading its own signals (palette, CTRL, both clocks and clears) into Dvi_tx.hierarchical, so hierarchical elaboration gave dvi_tx clashing clock/clear inputs (hardware B-0059, fixed in takibi-hardware 041bb62) | test | #1628 |
 | D2636 | 2026-12-12 | hardware | the FB=1 framebuffer timed a 19-block BRAM output mux and the TMDS encoders in one cycle of the 125 MHz clock and the CPU read mux in one 50 MHz cycle, missing both clocks (hardware B-0060, fixed in takibi-hardware 09554a4 by a real 25 MHz pixel clock and registered block muxes) | build check | #1628 |
+| D2637 | 2026-12-12 | tooling | check_arch_system_instructions.py walked kernel/build too, so the soc-fb controls' planted copy of a riscv32 bare test (generated under kernel/build) failed langcheck as arch-neutral kernel source | build check | #1628 |
