@@ -1169,16 +1169,6 @@ fn unified_object_refs_of(handle: UnifiedObjectHandle) -> usize
     { let __held_object_result: usize = held; object_unpin(held_object_pin); return __held_object_result; }
 }
 
-// GitHub issue #492: lookups that named one of this file's pool slots with
-// the previous occupant's generation. Three pools here, added up, because a
-// caller of the summary wants "did any descriptor-side lookup name a
-// recycled slot", not which of the three.
-#[test_only]
-fn unified_fd_recycled_handle_count() -> usize !{unsafe} {
-    let mut total: usize = 0;
-    return total;
-}
-
 #[test_only]
 fn unified_object_double_release_count() -> usize {
     return atomic_word_load(&object_double_release_count);

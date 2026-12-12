@@ -317,3 +317,15 @@ fn unified_fd_table_growth_probe() -> bool !{unsafe} {
     unified_fd_table_init();
     return ok;
 }
+
+// GitHub issue #1691: was #[test_only] in fd_table.tkb (#1638); only the
+// test driver's recycled-handle report reads it.
+
+// GitHub issue #492: lookups that named one of this file's pool slots with
+// the previous occupant's generation. Three pools here, added up, because a
+// caller of the summary wants "did any descriptor-side lookup name a
+// recycled slot", not which of the three.
+fn unified_fd_recycled_handle_count() -> usize !{unsafe} {
+    let mut total: usize = 0;
+    return total;
+}
