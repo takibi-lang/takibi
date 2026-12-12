@@ -333,6 +333,56 @@ def closing_problems(messages, rows):
     return problems
 
 
+# GitHub issue #1673: the backfill (#1655) named a space-checkpoint or
+# ledger-only commit as a row's fix. A commits entry must change something
+# beyond these files, unless the row is listed with why.
+LEDGER_ONLY_FILES = {"docs/SPACE_CHECKPOINT.json", "docs/SPACE_REVIEW.md",
+                     TABLE, DOC}
+# row id -> why its commits column names a ledger/checkpoint-only commit.
+LEDGER_ONLY_REVIEWED = {}
+
+
+def ledger_only_problems(rows, files, reviewed=LEDGER_ONLY_REVIEWED):
+    """`files` maps a named commit to the paths it changes; a commit it
+    lacks (a shallow clone) is not judged."""
+    problems = []
+    for r in rows:
+        for commit in r["commits"].split(","):
+            changed = files.get(commit)
+            if changed and changed <= LEDGER_ONLY_FILES and r["id"] not in reviewed:
+                problems.append(
+                    f"{r['id']}: commit {commit} changes only the ledger or space "
+                    f"checkpoint, so it is not the defect's fix; name the fix "
+                    f"commit, or - when it is unknown (#1673)")
+    for row_id in sorted(set(reviewed) - {r["id"] for r in rows}):
+        problems.append(f"LEDGER_ONLY_REVIEWED lists {row_id}, which is not a row: stale")
+    return problems
+
+
+def git_commit_files(root, commits):
+    """commit (as the ledger spells it) -> the paths it changes, for each
+    named commit present in this clone."""
+    wanted = sorted(commits)
+    found = subprocess.run(["git", "cat-file", "--batch-check"], cwd=root,
+                           input="".join(f"{c}^{{commit}}\n" for c in wanted),
+                           capture_output=True, text=True)
+    full = {}
+    for commit, line in zip(wanted, found.stdout.splitlines()):
+        if not line.endswith("missing"):
+            full[line.split()[0]] = commit
+    if not full:
+        return {}
+    shown = subprocess.run(
+        ["git", "show", "--format=%x01%H", "--name-only", *full],
+        cwd=root, capture_output=True, text=True)
+    out = {}
+    for chunk in shown.stdout.split("\x01")[1:]:
+        lines = [line for line in chunk.splitlines() if line]
+        if lines and lines[0] in full:
+            out[full[lines[0]]] = frozenset(lines[1:])
+    return out
+
+
 def git_messages(root):
     # A shallow clone (CI's default depth 1) or a plain copy of the tree lacks
     # LEDGER_BASE; then every commit it does have is after the ledger began
@@ -355,7 +405,7 @@ def git_messages(root):
     return out, ""
 
 
-def check(root, write=False, messages=None):
+def check(root, write=False, messages=None, commit_files=None):
     root = pathlib.Path(root)
     rows, problems = parse((root / TABLE).read_text(encoding="ascii",
                                                     errors="replace"))
@@ -373,6 +423,10 @@ def check(root, write=False, messages=None):
             problems.append(f"cannot read commits after {LEDGER_BASE}: {error}")
             messages = []
     problems += closing_problems(messages, rows)
+    if commit_files is None:
+        commit_files = git_commit_files(
+            root, {c for r in rows for c in r["commits"].split(",") if c != "-"})
+    problems += ledger_only_problems(rows, commit_files)
     return rows, problems
 
 

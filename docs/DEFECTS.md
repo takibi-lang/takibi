@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2139 | 2026-10-12 .. 2026-12-12 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2140 | 2026-10-12 .. 2026-12-12 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 52 |
 | test | 490 |
-| tooling | 508 |
+| tooling | 509 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 709 |
 | qemu | 48 |
 | hardware | 47 |
-| review | 1236 |
+| review | 1237 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 303 |
 | compiler lint | 14 |
 | model check | 64 |
-| build check | 718 |
+| build check | 719 |
 | test | 436 |
 | none | 615 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 59 | 73 | 6 | 9 | 89 | 134 | 20 | 4 | 9 | 0 | 0 | 403 |
+| 2026-12 | 59 | 73 | 6 | 9 | 89 | 135 | 20 | 4 | 9 | 0 | 0 | 404 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 96 | 3 | 11 | 281 | 1 | 403 |
+| 2026-12 | 7 | 4 | 0 | 96 | 3 | 11 | 282 | 1 | 404 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 37 | 3 | 7 | 168 | 57 | 131 | 403 |
+| 2026-12 | 37 | 3 | 7 | 169 | 57 | 131 | 404 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -187,3 +187,4 @@ every total and trend below leaves them out.
 | D2641 | 2026-12-12 | compiler | a nested scalar field read p.a.b through a borrow & parameter was refused as an aggregate copy: the inner projection p.a was checked as a value, not as a place | type system | #1651 |
 | D2642 | 2026-12-12 | tooling | each source checker walked kernel/ with its own rglob and its own (or no) build filter, so any of them could scan a generated or planted file under kernel/build as source, as check_arch_system_instructions did with the #1628 soc-fb mutant | build check | #1686 |
 | D2643 | 2026-12-12 | worker-slip | the first #1680 tool table held qemu executable names as string literals in a .py, which the qemu lease and core-limit scanners read as direct guest runs | build check | #1680 |
+| D2644 | 2026-12-12 | tooling | the #1655 backfill filled the commits column of audit and issue+commit rows with the closing commit of the primary issue, which for 95 rows was a space-checkpoint or ledger-only commit unrelated to the defect | build check | #1673 |

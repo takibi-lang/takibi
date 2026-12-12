@@ -33,16 +33,17 @@ EXCLUDED = (
 CASES = CaseCount()
 
 
-def run(text, doc=None, messages=(), write_first=True):
+def run(text, doc=None, messages=(), write_first=True, commit_files=None):
     with tempfile.TemporaryDirectory() as raw:
         root = pathlib.Path(raw)
         (root / "docs").mkdir()
         (root / ledger.TABLE).write_text(text, encoding="utf-8")
         if write_first:
-            ledger.check(root, write=True, messages=[])
+            ledger.check(root, write=True, messages=[], commit_files={})
         if doc is not None:
             (root / ledger.DOC).write_text(doc, encoding="ascii")
-        return ledger.check(root, messages=list(messages))
+        return ledger.check(root, messages=list(messages),
+                            commit_files=commit_files or {})
 
 
 def case(name, want, text=GOOD, **kw):
@@ -137,6 +138,34 @@ def main():
                      text=GOOD + replace_once(EXCLUDED, "\tD0001\n", "\tfirst\n"))
     failures += case("a duplicate_of naming no earlier row", "earlier row",
                      text=GOOD + replace_once(EXCLUDED, "\tD0001\n", "\tD0009\n"))
+    # GitHub issue #1673: a commits entry that changes only the ledger or
+    # the space checkpoint is not a fix.
+    checkpoint_only = {"abc1234": frozenset({"docs/SPACE_CHECKPOINT.json"})}
+    failures += case("a checkpoint-only commit as the fix", "changes only the ledger",
+                     commit_files=checkpoint_only)
+    failures += case("a ledger-only commit as the fix", "changes only the ledger",
+                     commit_files={"abc1234": frozenset({ledger.TABLE, ledger.DOC})})
+    CASES.note()
+    if run(GOOD, commit_files={"abc1234": frozenset({"kernel/a.tkb",
+                                                     "docs/SPACE_CHECKPOINT.json"})})[1]:
+        failures.append("a fix that also re-records the checkpoint was refused")
+    rows = ledger.parse(GOOD)[0]
+    CASES.note()
+    if ledger.ledger_only_problems(rows, checkpoint_only, {"D0001": "why"}):
+        failures.append("a reviewed checkpoint-only row was refused")
+    CASES.note()
+    if not ledger.ledger_only_problems(rows, {}, {"D0009": "why"}):
+        failures.append("a stale LEDGER_ONLY_REVIEWED entry passed")
+    # The git path: the #1655 backfill's 96e3db02d (a checkpoint refresh)
+    # is read from this clone and refused, when the clone has it.
+    CASES.note()
+    real = ledger.git_commit_files(ledger.ROOT, {"96e3db02d", "283ba5622"})
+    if "96e3db02d" in real and not ledger.ledger_only_problems(
+            ledger.parse(GOOD.replace("abc1234", "96e3db02d"))[0], real):
+        failures.append("the checkpoint refresh 96e3db02d was accepted as a fix")
+    if "283ba5622" in real and ledger.ledger_only_problems(
+            ledger.parse(GOOD.replace("abc1234", "283ba5622"))[0], real):
+        failures.append("the #1644 fix 283ba5622 was refused")
 
     CASES.note()
     rows, problems = ledger.parse(GOOD + EXCLUDED)
