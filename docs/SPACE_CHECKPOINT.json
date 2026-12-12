@@ -2,11 +2,11 @@
   "date": "2026-12-11",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "f0583961baead6aa8a3fd064e450cee8a171703fb3100358862dd21f768b50cf",
-  "workload": "Issue #1671 slice: a riscv32-only harness (kernel/arch/riscv/boot/entry.S and link_qemu.ld, kernel/tests/riscv32_kernel/boot.tkb, a temporary QEMU stand-in boot ROM) built only by scripts/run_riscv32_kernel_qemutest.py; neither production ARM kernel compiles or links any of it.",
+  "source_sha256": "0176e40099f48e07be6675b65d33d36a9b85983cbc3c5261682575b25b32883c",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto ad99ebf6: this branch's review, rebound to the merged sources (upstream's record was 2026-12-11 incremental/reuse). Issue #1647: a refused poll-mode ext2 reader returns SyscallAction::Block with ProcessWaitReason::Ext2ReaderAdmission instead of WaitInterrupt; one new wrapper kernel_process_block_ext2_poll_reader and one branch in kernel_syscall_block_choose. No new state, allocation, record or layout.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse of the previous measurement: the QEMU and RPi5 production kernels' sources, layout, allocators and code generation are unchanged, so no image, global, record, stack frame or page reservation moves. The riscv32 harness image is test-only with no workload yet. Accepted.",
-  "next_trigger": "The first riscv32 kernel feature with state (trap frames, Sv32 page tables), or the next change to ARM kernel sources, layout, allocators or compiler code generation."
+  "assessment": "Reuse of the #1638 measurement: a few dozen bytes of text in two existing functions plus one small wrapper; no globals, records, stack frames or page reservations move. Accepted.",
+  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
