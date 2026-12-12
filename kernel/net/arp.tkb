@@ -71,6 +71,7 @@ fn arp_prepare_reply(frame: borrow [u8; 42..]) -> bool {
 // Own the RX readiness capability until one valid request is replied to.
 // The bounded wait keeps a missing host-side integration peer from hanging
 // the remainder of the one-boot kernel test indefinitely.
+#[test_only]
 fn kernel_arp_reply_once(ready_in: sink NetRxCanAcquire[net])
         -> KernelArpResult[net] !{may_block} {
     let mut ready = ready_in;

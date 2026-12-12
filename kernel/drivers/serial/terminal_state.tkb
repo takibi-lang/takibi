@@ -80,6 +80,7 @@ fn terminal_rx_pending(guard: borrow ProcessRunGuard[&scheduled_process_run_lock
     return answer;
 }
 
+#[test_only]
 fn terminal_rx_queued(guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> usize {
     let mut record: TerminalStateRecord[0] = terminal_state_take(guard);
     let answer: usize = kernel_uart_rx_queued(&record.rx);
@@ -87,6 +88,7 @@ fn terminal_rx_queued(guard: borrow ProcessRunGuard[&scheduled_process_run_lock]
     return answer;
 }
 
+#[test_only]
 fn terminal_rx_reset(guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) {
     let mut record: TerminalStateRecord[0] = terminal_state_take(guard);
     kernel_uart_rx_ring_reset(&record.rx);

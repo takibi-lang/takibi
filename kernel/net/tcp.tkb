@@ -479,6 +479,7 @@ fn kernel_tcp_ddb_connection_pending() -> NetPendingState !{unsafe} {
 // task that moves between cores cannot either (#1012).
 private let mut tcp_absent_fallback_count: AtomicWord;
 
+#[test_only]
 fn tcp_absent_fallback_uses() -> usize {
     return atomic_word_load(&tcp_absent_fallback_count);
 }
@@ -737,6 +738,7 @@ private fn tcp_frame_pool_unlock(guard: sink RegionPoolGuard(NetFrame)[frames]) 
     preempt_lock_lower();
 }
 
+#[test_only]
 fn tcp_frame_live_count() -> usize !{unsafe} {
     let guard = tcp_frame_pool_lock(&tcp_frame_pool);
     let live: usize = region_pool_live_count(guard);
@@ -1332,8 +1334,10 @@ fn tcp_connection_has_pending_read(address: usize, generation: usize) -> bool !{
 // GitHub issue #492 counted lookups that named a pool slot with a previous
 // occupant's generation. A pin is refused for those (Stale) and nothing is
 // read through them, so there is nothing left to count here.
+#[test_only]
 fn tcp_recycled_handle_count() -> usize { return 0; }
 
+#[test_only]
 fn tcp_any_connection_open() -> bool !{unsafe} {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     let mut cursor: RegionHandle(TcpConnection) = region_handle_from(guard, 0, 0);
@@ -1669,6 +1673,7 @@ fn tcp_connection_try_take(slot_value: usize, generation: usize)
 // Test-only nonblocking entry through the same pin and connection lock as
 // tcp_connection_try_take. The increment is a deliberately multi-statement
 // read-modify-write of real connection state.
+#[test_only]
 fn tcp_connection_probe_step(slot_value: usize, generation: usize)
         -> TcpConnectionProbeStep !{unsafe} {
     match tcp_connection_try_take(slot_value, generation) {
@@ -1688,12 +1693,14 @@ fn tcp_connection_probe_step(slot_value: usize, generation: usize)
 // This includes handle validation, not just the two compare-exchanges.
 must_use variant TcpPinCostResult { Stale; Measured(i64); }
 
+#[test_only]
 fn tcp_pin_cost_clock() -> i64 {
     return counter_read_ordered() as i64;
 }
 
 // GitHub issue #953: the production wrapper without its contention count,
 // only so the cost line below can compare the two.
+#[test_only]
 private fn tcp_connection_pool_lock_uncounted(
         pool: *RegionPool(TcpConnection) @ conns)
         -> RegionPoolGuard(TcpConnection)[conns] !{unsafe, acquires_lock_40_tcp_connection_pool, single_instance_lock,
@@ -1707,6 +1714,7 @@ private fn tcp_connection_pool_lock_uncounted(
 // production wrapper; scripts/validate_parked_triggers.py fails the RPi5
 // lane when the difference passes 1 ns per pair. Run by core 0 with the
 // peers idle, so the lock is uncontended.
+#[test_only]
 fn tcp_pool_lock_wait_cost_log() !{unsafe, acquires_lock_40_tcp_connection_pool, single_instance_lock} {
     let mut plain: i64 = 0;
     let mut counted: i64 = 0;
@@ -1735,6 +1743,7 @@ fn tcp_pool_lock_wait_cost_log() !{unsafe, acquires_lock_40_tcp_connection_pool,
 }
 
 // Empty critical-section cost, separate from handle and object-lock work.
+#[test_only]
 fn tcp_connection_pool_lock_cost() -> i64 !{unsafe} {
     let start: i64 = tcp_pin_cost_clock();
     for round: usize in 0..<4096 {
@@ -1744,6 +1753,7 @@ fn tcp_connection_pool_lock_cost() -> i64 !{unsafe} {
     return tcp_pin_cost_clock() - start;
 }
 
+#[test_only]
 fn tcp_connection_pin_cost(owner: borrow TcpConnectionOwner[p, connection])
         -> TcpPinCostResult !{unsafe} {
     let address: usize = tcp_connection_slot(owner);
@@ -1789,6 +1799,7 @@ private let mut pin_sharing_handles: SetOnce(PinSharingHandles);
 must_use variant PinSharingSetupResult { NoMemory; InvalidLayout; Ready; }
 must_use variant PinSharingCleanupResult { Busy; InvalidChunk; Released; }
 
+#[test_only]
 private fn pin_sharing_lock() -> RegionPoolGuard(PinSharingCell)[&pin_sharing_pool]
         !{unsafe, acquires_lock_39_pin_sharing_pool, single_instance_lock, no_handler_lock,
           lock_guard_39_pin_sharing_pool} {
@@ -1796,11 +1807,13 @@ private fn pin_sharing_lock() -> RegionPoolGuard(PinSharingCell)[&pin_sharing_po
     return region_pool_lock(&pin_sharing_pool);
 }
 
+#[test_only]
 private fn pin_sharing_unlock(guard: sink RegionPoolGuard(PinSharingCell)[&pin_sharing_pool]) {
     region_pool_unlock(guard);
     preempt_lock_lower();
 }
 
+#[test_only]
 fn pin_sharing_setup() -> PinSharingSetupResult !{unsafe} {
     static_assert(sizeof(PinSharingCell) == 8, "pin sharing cell must be one word");
     static_assert(PAGE_SIZE == 4096, "pin sharing layout uses one 4 KiB chunk");
@@ -1857,6 +1870,7 @@ fn pin_sharing_setup() -> PinSharingSetupResult !{unsafe} {
     return PinSharingSetupResult::Ready;
 }
 
+#[test_only]
 fn pin_sharing_cycles(cpu: {0..<KERNEL_MAX_CORES as usize}, separate: bool)
         -> TcpPinCostResult !{unsafe} {
     static_assert(KERNEL_MAX_CORES == 4, "pin sharing layout covers four reserved CPUs");
@@ -1893,6 +1907,7 @@ fn pin_sharing_cycles(cpu: {0..<KERNEL_MAX_CORES as usize}, separate: bool)
     return TcpPinCostResult::Measured(tcp_pin_cost_clock() - start);
 }
 
+#[test_only]
 fn pin_sharing_cleanup() -> PinSharingCleanupResult !{unsafe} {
     let guard = pin_sharing_lock();
     for index: usize in 0..<PIN_SHARING_HANDLES {
@@ -1951,6 +1966,7 @@ fn tcp_connection_free(ready: borrow NetRxCanAcquire[net], owner: sink TcpConnec
     }
 }
 
+#[test_only]
 fn tcp_connection_live_count() -> usize !{unsafe} {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     let live: usize = region_pool_live_count(guard);
@@ -1973,6 +1989,7 @@ fn tcp_connection_live_count() -> usize !{unsafe} {
 // GitHub issue #257: "clear the marker on every connection" was a loop
 // over TCP_CONNECTION_MAX array slots. With a pool it is a scan, and it
 // visits only connections that actually exist.
+#[test_only]
 fn kernel_tcp_clear_injection_markers() !{unsafe} {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     let mut cursor: RegionHandle(TcpConnection) = region_handle_from(guard, 0, 0);
@@ -2003,6 +2020,7 @@ fn kernel_tcp_clear_injection_markers() !{unsafe} {
     tcp_connection_pool_unlock(guard);
 }
 
+#[test_only]
 fn kernel_tcp_inject_drop_data_segment(index: usize) !{unsafe} {
     atomic_word_store(&tcp_drop_data_segment_index, index + 1);
     atomic_word_store(&tcp_drop_data_segment_rearm, 0);
@@ -2035,16 +2053,19 @@ fn tcp_fixture_syn_ack_claim() -> bool {
 // index stays one below the 32-bit all-ones (GitHub issue #1559, D13).
 const TCP_FIXTURE_PROBE_SEGMENT: usize = 0xFFFFFFFE;
 
+#[test_only]
 fn tcp_fixture_data_claim() -> bool {
     return tcp_drop_data_segment_claim(TCP_FIXTURE_PROBE_SEGMENT);
 }
 
+#[test_only]
 fn tcp_fixture_claims_arm() {
     atomic_word_store(&tcp_drop_data_segment_index, TCP_FIXTURE_PROBE_SEGMENT + 1);
     atomic_word_store(&tcp_drop_next_fin, 1);
     atomic_word_store(&tcp_drop_next_syn_ack, 1);
 }
 
+#[test_only]
 fn tcp_fixture_claims_disarm() {
     atomic_word_store(&tcp_drop_data_segment_index, 0);
     atomic_word_store(&tcp_drop_next_fin, 0);
@@ -2053,12 +2074,14 @@ fn tcp_fixture_claims_disarm() {
 
 // GitHub issue #846: after the armed drop fires, drop data segment `index`
 // of whichever connection sends one next.
+#[test_only]
 fn kernel_tcp_inject_drop_data_segment_again(index: usize) {
     atomic_word_store(&tcp_drop_data_segment_rearm, index + 1);
 }
 
 // GitHub issue #846: hold the stack-wide pass off until the armed drop's
 // recovery has been observed (see tcp_retx_pass_hold_until_recovered).
+#[test_only]
 fn kernel_tcp_hold_retransmit_pass_until_recovered() {
     atomic_word_store(&tcp_retx_pass_hold_until_recovered, 1);
 }
@@ -2068,6 +2091,7 @@ fn tcp_retx_pass_held() -> bool {
            atomic_word_load(&tcp_injected_data_recovery_observed) == 0;
 }
 
+#[test_only]
 fn kernel_tcp_inject_drop_next_fin() !{unsafe} {
     atomic_word_store(&tcp_drop_next_fin, 1);
     kernel_tcp_clear_injection_markers();
@@ -2227,6 +2251,7 @@ private fn tcp_retx_pool_unlock(guard: sink RegionPoolGuard(RetxEntry)[entries])
     preempt_lock_lower();
 }
 
+#[test_only]
 fn tcp_retx_live_count() -> usize !{unsafe} {
     let guard = tcp_retx_pool_lock(&tcp_retx_pool);
     let live: usize = region_pool_live_count(guard);
@@ -2476,6 +2501,7 @@ fn pending_tcp_record(ready: borrow NetRxCanAcquire[net], connection_owner: borr
 // copy, and gives them back on every exit. A separate body keeps that
 // cleanup shared across all eight failure returns in the body.
 // The frame ownership stays with the connection.
+#[test_only]
 fn pending_tcp_chain_probe(ready: borrow NetRxCanAcquire[net]) -> bool !{unsafe} {
     let owner_a: exists a_pool: addr. exists a: usize. TcpConnectionOwner[a_pool, a] =
             match tcp_connection_alloc() {
@@ -2498,6 +2524,7 @@ fn pending_tcp_chain_probe(ready: borrow NetRxCanAcquire[net]) -> bool !{unsafe}
            tcp_retx_live_count() == 0;
 }
 
+#[test_only]
 fn pending_tcp_chain_probe_body(ready: borrow NetRxCanAcquire[net], owner_a: borrow TcpConnectionOwner[first_pool, first],
                                  owner_b: borrow TcpConnectionOwner[second_pool, second])
         -> bool !{unsafe} {
@@ -4258,6 +4285,7 @@ fn tcp_execution_model_assumption() {
 }
 
 // Samples allocator metadata while holding only this pool allocation guard.
+#[test_only]
 fn tcp_connection_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     let sample = region_pool_space_stats(guard);
@@ -4266,6 +4294,7 @@ fn tcp_connection_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 }
 
 // Samples allocator metadata while holding only this pool allocation guard.
+#[test_only]
 fn tcp_retx_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     let guard = tcp_retx_pool_lock(&tcp_retx_pool);
     let sample = region_pool_space_stats(guard);
@@ -4274,6 +4303,7 @@ fn tcp_retx_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 }
 
 // Samples allocator metadata while holding only this pool allocation guard.
+#[test_only]
 fn tcp_frame_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     let guard = tcp_frame_pool_lock(&tcp_frame_pool);
     let sample = region_pool_space_stats(guard);

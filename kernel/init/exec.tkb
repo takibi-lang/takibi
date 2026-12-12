@@ -241,6 +241,7 @@ fn kernel_exec_resolve_musl_pair(primary: Ext2ExecImage, mount: borrow &Ext2Moun
 }
 
 // The boot-time loader check: the resident HTTPd's pair, by name.
+#[test_only]
 fn kernel_exec_resolve_dynamic_ext2_images(mount: borrow &Ext2Mount,
                                            windows: [u8; EXEC_WINDOWS_SIZE..])
         -> DynamicExecResolveResult !{unsafe} borrows(windows -> windows) {
@@ -528,6 +529,7 @@ private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessC
 // report's exec reserve line prints it.
 private let mut kernel_exec_reserve_undercount: AtomicWord;
 
+#[test_only]
 fn kernel_exec_reserve_undercount_value() -> usize {
     return atomic_word_load(&kernel_exec_reserve_undercount);
 }

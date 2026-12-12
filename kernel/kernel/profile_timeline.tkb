@@ -67,6 +67,7 @@ private fn profile_timeline_pid_relevant(pid: usize) -> bool {
             pid == stop_cell_get(&profile_timeline_pid_b));
 }
 
+#[test_only]
 private fn profile_timeline_core_reset(
         stopped: borrow MachineStopped[&kernel_world_stop],
         cpu: {0..<KERNEL_MAX_CORES as usize}) {
@@ -118,6 +119,7 @@ private fn profile_timeline_note_here(cpu: CpuHere, kind: ProfileTimelineKind,
     profile_timeline_cores[cpu].stored = stored + 1;
 }
 
+#[test_only]
 fn profile_timeline_start(stopped: borrow MachineStopped[&kernel_world_stop],
                           pid_a: usize, pid_b: usize) {
     for cpu: usize in 0..<KERNEL_MAX_CORES {
@@ -132,6 +134,7 @@ fn profile_timeline_start(stopped: borrow MachineStopped[&kernel_world_stop],
 // a process remains on its CPU for the whole interval. These writers require
 // a complete world stop, so they can name a stopped CPU directly rather than
 // pretending cpu_id() observed an event there.
+#[test_only]
 fn profile_timeline_interval_start_cpu(
         stopped: borrow MachineStopped[&kernel_world_stop],
         cpu: {0..<KERNEL_MAX_CORES as usize}, pid: usize, timestamp: u64) {
@@ -150,6 +153,7 @@ fn profile_timeline_interval_start_cpu(
     stopped_store(stopped, profile_timeline_cores[cpu].stored, slot + 1);
 }
 
+#[test_only]
 fn profile_timeline_interval_finish_cpu(
         stopped: borrow MachineStopped[&kernel_world_stop],
         cpu: {0..<KERNEL_MAX_CORES as usize}, pid: usize, timestamp: u64) {
@@ -175,6 +179,7 @@ fn profile_timeline_interval_finish_cpu(
     stopped_store(stopped, profile_timeline_cores[cpu].stored, slot + 1);
 }
 
+#[test_only]
 fn profile_timeline_finish(stopped: borrow MachineStopped[&kernel_world_stop]) {
     stop_cell_set(&profile_timeline_active, stopped, false);
 }
@@ -228,6 +233,7 @@ fn profile_timeline_irq_exit(pid: usize) {
     profile_timeline_note(ProfileTimelineKind::IrqExit, pid, 0, 0);
 }
 
+#[test_only]
 private fn profile_timeline_put_kind(kind: ProfileTimelineKind) {
     match kind {
         ProfileTimelineKind::ScheduleOut => {
@@ -256,6 +262,7 @@ private fn profile_timeline_put_kind(kind: ProfileTimelineKind) {
     }
 }
 
+#[test_only]
 fn profile_timeline_report(stopped: borrow MachineStopped[&kernel_world_stop],
                            start: u64, finish: u64) {
     let online: usize = kernel_online_core_count();

@@ -381,6 +381,7 @@ fn mmu_process_stack_release(run: sink StackBacking[run_id]) !{unsafe} {
 }
 
 // A sole cached slot retains its L3 page as well as its backing pages.
+#[test_only]
 fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize {
     let va: usize = mmu_process_stack_va(run);
     if (va == 0) { return 0; }
@@ -395,6 +396,7 @@ fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize {
     return KERNEL_STACK_BACKING_PAGES + 1;
 }
 
+#[test_only]
 fn mmu_process_stack_layout_ok(run: borrow StackBacking[run_id]) -> bool {
     let va: usize = mmu_process_stack_va(run);
     if (va == 0) { return false; }

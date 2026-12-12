@@ -79,6 +79,7 @@ fn stall_probe_refused(pid: usize) {
 }
 
 // Watch a pid: index 0 is peer-settings' parent, 1 its reader.
+#[test_only]
 fn stall_probe_watch_pid(index: usize, pid: usize) {
     if (KERNEL_STALL_PROBES == 0) { return; }
     if (index < 2) { atomic_word_store(&stall_probe_watch[index], pid); }

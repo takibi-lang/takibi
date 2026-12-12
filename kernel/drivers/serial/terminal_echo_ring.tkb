@@ -21,6 +21,7 @@ private let mut terminal_echo_count: AtomicWord;
 private let mut terminal_echo_dropped: AtomicWord;
 
 fn terminal_echo_pending() -> bool { return atomic_word_load(&terminal_echo_count) != 0; }
+#[test_only]
 fn terminal_echo_drop_count() -> usize { return atomic_word_load(&terminal_echo_dropped); }
 
 fn terminal_echo_state_reset(state: borrow &mut TerminalEchoState) {

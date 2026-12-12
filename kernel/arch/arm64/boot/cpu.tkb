@@ -217,6 +217,7 @@ inline fn irq_cpu_mask() {
 }
 
 // The pre-#920 save: what DAIF.I was (1 masked), then masked.
+#[test_only]
 inline fn irq_cpu_mask_save() -> usize {
     let flags: usize = (mrs_daif() >> 7) & 1;
     msr_daifset_irq();
@@ -224,6 +225,7 @@ inline fn irq_cpu_mask_save() -> usize {
 }
 
 // Clears DAIF.I.
+#[test_only]
 inline fn irq_cpu_unmask() {
     msr_daifclr_irq();
 }

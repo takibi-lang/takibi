@@ -259,6 +259,7 @@ fn frame_initial_user(frame: borrow FrameRef[process, ExceptionLevel::El0], entr
 // (the rule above), so this is the one write that moves a frame between levels,
 // and scripts/allowed_callers.tsv holds its caller to that probe. Takes the
 // address rather than a frame so that no El1 FrameRef is minted here.
+#[test_only]
 fn frame_handmade_kernel(sp: usize, generation: usize @ process, entry: usize, spsr: usize,
                       x0: usize, x30: usize, vector31_low: usize, stack_el0: usize)
         !{unsafe} {

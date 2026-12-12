@@ -266,6 +266,7 @@ private fn world_stop_claim(stop: *WorldStop @ id)
     return world_stop_claim_as(stop, WORLD_STOP_CLAIM_STOP);
 }
 
+#[test_only]
 private fn world_stop_begin_config(stop: *WorldStop @ id, cores: usize,
                                    spins: usize, notify: bool,
                                    stale_ack_probe: bool)
@@ -348,6 +349,7 @@ private fn world_stop_begin_claimed(stop: *WorldStop @ id, mask: usize,
     return WorldStopResult::Partial(partial);
 }
 
+#[test_only]
 fn world_stop_begin(stop: *WorldStop @ id, cores: usize, spins: usize)
         -> WorldStopResult[id] !{unsafe} {
     return world_stop_begin_config(stop, cores, spins, true, false);
@@ -580,6 +582,7 @@ must_use variant WorldStopClaimProbeResult {
 // Unlike another full begin, this cannot mint a second authority or publish
 // a request that would revoke the borrowed stop. UnexpectedUnclaimed reports
 // a broken claim invariant; it never authorizes another inspection.
+#[test_only]
 fn world_stop_busy_claim_probe(stopped: borrow WorldStopped[id],
                                stop: *WorldStop @ id)
         -> WorldStopClaimProbeResult !{unsafe} {
@@ -593,6 +596,7 @@ fn world_stop_busy_claim_probe(stopped: borrow WorldStopped[id],
 // Test-only negative control: production callers cannot suppress the SGI.
 // With a real peer online this deterministically yields Partial, proving that
 // absence of an acknowledgement is not silently promoted to a full token.
+#[test_only]
 fn world_stop_begin_nonack_probe(
         stop: *WorldStop @ id, cores: usize, spins: usize)
         -> WorldStopResult[id] !{unsafe} {
@@ -601,6 +605,7 @@ fn world_stop_begin_nonack_probe(
 
 // A private controller with no live handler is required: this negative control
 // deliberately impersonates a late peer write rather than sending an SGI.
+#[test_only]
 fn world_stop_begin_stale_ack_probe(
         stop: *WorldStop @ id, cores: usize, spins: usize)
         -> WorldStopResult[id] !{unsafe} {
@@ -627,6 +632,7 @@ private fn world_stop_resume(stop: *WorldStop @ id)
 private inline fn world_stopped_end(stopped: sink WorldStopped[id]) {}
 private inline fn world_stop_partial_end(partial: sink WorldStopPartial[id]) {}
 
+#[test_only]
 fn world_stop_release(stopped: sink WorldStopped[id],
                       stop: *WorldStop @ id) !{unsafe} {
     world_stopped_end(stopped);
@@ -639,6 +645,7 @@ linear struct WorldResumeTick[stop: addr, peer: usize] {
     private core: {0..<KERNEL_MAX_CORES as usize} @ peer;
     private baseline: PeerTickStamp[peer];
 }
+#[test_only]
 fn world_stop_release_for_tick(stopped: sink WorldStopped[id],
                                stop: *WorldStop @ id,
                                peer: {0..<KERNEL_MAX_CORES as usize} @ p)
@@ -649,11 +656,13 @@ fn world_stop_release_for_tick(stopped: sink WorldStopped[id],
     return ticket;
 }
 // Wake-and-recheck: false requires another observation or explicit cancellation.
+#[test_only]
 fn world_resume_tick_observed(ticket: borrow WorldResumeTick[id, p]) -> bool !{unsafe} {
     let mut now: PeerTickStamp[p] = peer_tick_stamp(ticket.core);
     return peer_tick_stamp_changed(ticket.baseline, now);
 }
 // Ends local bookkeeping only; it does not certify that the peer resumed.
+#[test_only]
 fn world_resume_tick_cancel(ticket: sink WorldResumeTick[id, p]) {}
 
 fn world_stop_partial_release(partial: sink WorldStopPartial[id],
@@ -696,6 +705,7 @@ fn world_stop_partial_mask(partial: borrow WorldStopPartial[id]) -> usize {
 // non-owner core in the requested mask acknowledged, exactly the set the SGI
 // targeted and the set release resumes.
 
+#[test_only]
 private fn occupancy_cpu() -> {0..<KERNEL_MAX_CORES as usize} {
     let raw: usize = cpu_id();
     if (raw >= KERNEL_MAX_CORES) { return 0; }
@@ -706,6 +716,7 @@ private fn occupancy_cpu() -> {0..<KERNEL_MAX_CORES as usize} {
 // caller did before is visible to a core that later observes the word --
 // and, more to the point here, so a drain that sees 0 is seeing a core
 // that has really finished.
+#[test_only]
 fn occupancy_enter(region: *Occupancy @ id) -> Occupying[id] !{unsafe} {
     let cpu: {0..<KERNEL_MAX_CORES as usize} = occupancy_cpu();
     atomic_word_store(&(*region).inside[cpu], 1);
@@ -713,6 +724,7 @@ fn occupancy_enter(region: *Occupancy @ id) -> Occupying[id] !{unsafe} {
     return visit;
 }
 
+#[test_only]
 fn occupancy_leave(visit: sink Occupying[id], region: *Occupancy @ id)
         !{unsafe} {
     let cpu: usize = visit.cpu;
@@ -727,6 +739,7 @@ fn occupancy_leave(visit: sink Occupying[id], region: *Occupancy @ id)
 // The bound is in iterations because this file has no clock. A caller with
 // a deadline converts it; a caller without one picks a number and lives
 // with `Busy`.
+#[test_only]
 fn occupancy_drain(region: *Occupancy @ id, spins: usize)
         -> OccupancyDrainResult[id] !{unsafe} {
     let mut remaining: usize = spins;
@@ -749,5 +762,6 @@ fn occupancy_drain(region: *Occupancy @ id, spins: usize)
 // Give the proof back. It carries no runtime resource -- what it carries
 // is the obligation to have been obtained, and being linear is what makes
 // that obligation real.
+#[test_only]
 fn quiesced_release(proof: sink Quiesced[id]) {}
 

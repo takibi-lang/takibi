@@ -52,6 +52,7 @@ fn syscall_unimplemented_first_pid_of(number: {0..<SYSCALL_UNIMPLEMENTED_MAX as 
 // The boot's verdict, printed once near its end (the lanes compare it as a
 // view, so a number reached that a lane has not declared fails the lane).
 // One line per reached number, or the single clean line when none was.
+#[test_only]
 fn syscall_unimplemented_report() !{unsafe} {
     let mut reached: usize = 0;
     for number: usize in 0..<SYSCALL_UNIMPLEMENTED_MAX {

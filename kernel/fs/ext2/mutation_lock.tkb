@@ -210,6 +210,7 @@ fn ext2_mutation_abort_drain(guard: sink Ext2DrainGuard[&ext2_mutation_lock]) {
 // For kernel/kernel/ext2_mutation_contention_evidence.tkb's control phase
 // only: the lock without the wait, which is what ext2_mutation_take was
 // before #559. `unsafe` so any other use is visible in the trusted base.
+#[test_only]
 fn ext2_mutation_take_without_readers_unchecked()
         -> Ext2MutationGuard[&ext2_mutation_lock]
         !{acquires_lock_20_ext2_mutation, lock_guard_20_ext2_mutation,

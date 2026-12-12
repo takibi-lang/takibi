@@ -2647,6 +2647,7 @@ private fn kernel_syscall_clone_files_reap_reserved(
 }
 
 // Exercise the actual entry refusal before boot publishes a root filesystem.
+#[test_only]
 fn kernel_syscall_filesystem_unconfigured_probe() -> bool !{unsafe} {
     match syscall_filesystem_lookup() {
         SyscallFilesystemReady::Unconfigured => {}
@@ -2666,6 +2667,7 @@ fn kernel_syscall_filesystem_unconfigured_probe() -> bool !{unsafe} {
 
 // Read the published descriptor through its closed result, including a real
 // directory lookup, rather than only checking the stored tag.
+#[test_only]
 fn kernel_syscall_filesystem_configured_probe() -> bool !{unsafe} {
     let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
         SyscallFilesystemReady::Unconfigured => { return false; }
@@ -2697,6 +2699,7 @@ fn kernel_syscall_ext2_configure(mount: Ext2Mount) {
 // 1 by hand -- a test that enumerated the capacity, which was defensible
 // only while the capacity was 2. What it was actually checking is that no
 // connection is left open, which is now one question rather than a list.
+#[test_only]
 fn kernel_syscall_socket_evidence() -> bool !{unsafe} {
     // GitHub issue #270: socket() is no longer exactly-once for the whole
     // boot. BusyBox init logs through syslog, so every message(L_LOG) it
@@ -6152,6 +6155,7 @@ private fn kernel_syscall_child_exec_lost(frame: borrow FrameRef[process, Except
 private let mut kernel_syscall_exec_refused_count: AtomicWord;
 private let mut kernel_syscall_exec_lost_count: AtomicWord;
 
+#[test_only]
 fn kernel_syscall_exec_reserve_evidence() -> (usize, usize) {
     return (atomic_word_load(&kernel_syscall_exec_refused_count),
             atomic_word_load(&kernel_syscall_exec_lost_count));
@@ -12005,6 +12009,7 @@ variant SyscallCowReadReport { Failed; Delivered; RefusedThenDelivered; }
 // it has that many. noinline: the render buffer is on this frame so that it
 // is gone before the probe's read enters the dispatcher, whose call paths
 // are the deepest in the kernel.
+#[test_only]
 private noinline fn kernel_syscall_cow_read_expected(
         inode: usize, prefix: borrow [u8; 8..]) -> usize !{unsafe} {
     let mut text: [u8; 1024];
@@ -12023,6 +12028,7 @@ private noinline fn kernel_syscall_cow_read_expected(
 // page genuinely shared, so address_space_resolve_cow takes its
 // allocating path; the QEMU cow-read lane forces that allocation to fail
 // once from the debugger, and every other boot sees it succeed.
+#[test_only]
 fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
     let probe_index: usize = match user_va_find_free_run(1) {
         UserVaRunResult::None => { return SyscallCowReadReport::Failed; }

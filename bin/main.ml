@@ -58,7 +58,6 @@ let fact_files = [
   ("frame-offsets.inc", "each exception frame's offsets as GAS .equ constants");
   ("debug-metadata.json", "debugger metadata: discriminant names and variant layout");
   ("srcloc.tsv", "the file index -> path table a SrcLoc names (#1024; scripts/decode_srcloc.py)");
-  ("unused.tsv", "functions the unused check would reject, as file and name; filled only under --internal-allow-unused (#1638)");
   ("allocwords", "the OCaml words this compile allocated, written at exit (#923)");
 ]
 
@@ -605,20 +604,6 @@ let () =
              ~check_files:!check_unused_files with
      | Some message -> Printf.eprintf "Error: %s\n" message; exit 1
      | None -> ());
-    (* GitHub issue #1638: a root compiled with --internal-allow-unused
-       still lists what the check would reject, so a build check can hold
-       that list to a ratchet. *)
-    if facts_on then
-      Out_channel.with_open_bin (fact "unused.tsv") (fun out ->
-        if not !reject_unused_functions then
-          List.iter (function
-            | Unused_functions.Unused f ->
-                Printf.fprintf out "%s\t%s\n"
-                  (Ast.source_file_of_loc f.Ast.def_loc) f.Ast.name
-            | _ -> ())
-            (Unused_functions.check
-               ~external_entries:(List.rev !external_entries)
-               ~check_files:[] prog prog_types));
     if !reject_unused_functions then begin
       let errors = Unused_functions.check
         ~external_entries:(List.rev !external_entries)

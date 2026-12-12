@@ -37,6 +37,7 @@ must_use variant KernelIcmpResult[net: addr] {
     Replied(NetRxCanAcquire[net]);
 }
 
+#[test_only]
 fn icmp_build_echo_reply(ethernet: borrow [u8; 42..],
                          ihl: {20..<21 as u16},
                          icmp: borrow [u8; 8..]) {
@@ -74,6 +75,7 @@ must_use variant Ipv4ParseResult {
     Parsed(Ipv4Header);
 }
 
+#[test_only]
 fn icmp_parse_ipv4(frame: borrow [u8; 1514..], len: i32) -> Ipv4ParseResult {
     if (len >= 42 && len <= 1514) {
         let eth: &mut EthHdr = frame as &mut EthHdr;
@@ -106,6 +108,7 @@ must_use variant IcmpEchoParseResult {
     Parsed({8..<1481 as u16});
 }
 
+#[test_only]
 fn icmp_parse_echo_request(frame: borrow [u8; 1514..],
                             icmp_length: u16) -> IcmpEchoParseResult {
     if (icmp_length >= 8 && icmp_length <= 1480) {
@@ -127,6 +130,7 @@ fn icmp_parse_echo_request(frame: borrow [u8; 1514..],
 // icmp_length, stays valid for the rest of this function -- unlike
 // plain `if` narrowing, which dies at the branch) or returns 0
 // ("not a request we reply to") on the Reject arm.
+#[test_only]
 fn icmp_try_build_reply(frame: borrow [u8; 1514..], len: i32) -> i32 {
     let mut header: Ipv4Header = match icmp_parse_ipv4(frame, len) {
         Ipv4ParseResult::Reject => { return 0; }
@@ -142,6 +146,7 @@ fn icmp_try_build_reply(frame: borrow [u8; 1514..], len: i32) -> i32 {
     return 14 + (header.total_length as i32);
 }
 
+#[test_only]
 fn kernel_icmp_reply_once(ready_in: sink NetRxCanAcquire[net])
         -> KernelIcmpResult[net] !{may_block} {
     let mut ready = ready_in;

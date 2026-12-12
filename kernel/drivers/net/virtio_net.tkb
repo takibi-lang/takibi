@@ -237,7 +237,9 @@ private let mut virtio_net_rx_used_published: AtomicWord;
 private let mut virtio_net_tx_submissions: AtomicWord;
 private let mut virtio_net_tx_timeouts: AtomicWord;
 
+#[test_only]
 fn net_tx_submission_count() -> usize { return atomic_word_load(&virtio_net_tx_submissions); }
+#[test_only]
 fn net_tx_timeout_count() -> usize { return atomic_word_load(&virtio_net_tx_timeouts); }
 
 fn virtio_net_find() -> bool !{unsafe} {

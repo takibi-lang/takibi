@@ -297,6 +297,7 @@ fn process_state_settle(cell: borrow &mut ProcessStateCell) {
 // Boot probe only: a Ready process given a wait4 continuation without
 // having blocked, the state a child's exit leaves on a CPU that cannot run
 // its parent. Anything but plain Ready is refused.
+#[test_only]
 fn process_state_probe_ready_wait4(cell: &mut ProcessStateCell, child: usize)
         -> ProcessWaitKeep {
     match (*cell).value {
@@ -310,6 +311,7 @@ fn process_state_probe_ready_wait4(cell: &mut ProcessStateCell, child: usize)
 
 // Boot probe only: the negative control that republishes a Constructing
 // record as Ready, and puts it back.
+#[test_only]
 fn process_state_probe_set(cell: &mut ProcessStateCell, kind: ProcessSlotState) {
     match kind {
         ProcessSlotState::Ready => { (*cell).value = ProcessRecordState::Ready; }

@@ -81,11 +81,13 @@ linear struct IrqMaskGuard[unit: usize] {
     private flags: usize;
 }
 
+#[test_only]
 fn irq_mask_take() -> IrqMaskGuard[0] !{irq_masking_guard} {
     let mut guard: IrqMaskGuard[0] = { mutex_irq_save() };
     return guard;
 }
 
+#[test_only]
 fn irq_mask_give(guard: sink IrqMaskGuard[0]) {
     mutex_irq_restore(guard.flags);
 }
@@ -98,6 +100,7 @@ fn irq_mask_give(guard: sink IrqMaskGuard[0]) {
 // dropping it from the signature -- a stand-in whose shape differs from
 // the real thing stops catching drift. `lock` is the address of that
 // pool's own lock word, which is the half a tag cannot supply.
+#[test_only]
 fn pool_lock_acquire(tag: usize, lock: *Mutex @ id) -> usize
         !{locks, unsafe, acquires_lock_40_pool} {
     return mutex_acquire(lock);
@@ -107,6 +110,7 @@ fn pool_lock_acquire(tag: usize, lock: *Mutex @ id) -> usize
 // Enables ONLY if this acquire is the one that masked -- never
 // unconditionally, which is the whole difference between this and a bare
 // enable_irq().
+#[test_only]
 fn pool_lock_release(tag: usize, lock: *Mutex @ id, flags: usize) !{locks, unsafe} {
     mutex_release(lock, flags);
 }

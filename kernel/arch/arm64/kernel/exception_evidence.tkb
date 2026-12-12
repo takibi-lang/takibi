@@ -1280,6 +1280,7 @@ private fn ddb_claimed_pid(stopped: borrow MachineStopped[&kernel_world_stop], c
 
 // Exercise settled/retired publication on consecutive real stop requests.
 // A retired odd sequence must not make the next completed stop look unheld.
+#[test_only]
 fn kernel_ddb_stopped_roots_probe() -> bool !{unsafe} {
     let mut valid: bool = true;
     for round: usize in 0..<3 {

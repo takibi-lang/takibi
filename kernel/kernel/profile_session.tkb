@@ -181,6 +181,7 @@ fn profile_session_sampling() -> bool {
 }
 
 // Any session, even one still building: the sampled interval keeps off the PMU.
+#[test_only]
 fn profile_session_exists() -> bool {
     return atomic_word_load(&profile_session_mode) != PROFILE_MODE_IDLE;
 }
@@ -776,6 +777,7 @@ private fn irqsoff_standing_record(cpu: CpuHere) {
 // The cost probe's switch (tcp_connection_contention_evidence.tkb): its
 // `pmr` and `daif` pairs run paused, its `sampled` pair with the sampler
 // on. A paused close does nothing, and the next open overwrites the stamp.
+#[test_only]
 fn irqsoff_standing_pause(paused: bool) {
     if (paused) { atomic_word_store(&irqsoff_standing_paused, 1); }
     else { atomic_word_store(&irqsoff_standing_paused, 0); }
@@ -790,6 +792,7 @@ const IRQSOFF_REPORT_STOP_SPINS: usize = 10000000;
 
 struct IrqsoffStandingSnapshot { records: [IrqsoffStandingReport; KERNEL_MAX_CORES]; }
 
+#[test_only]
 private inline fn irqsoff_standing_copy(
         stopped: borrow MachineStopped[&kernel_world_stop],
         snapshot: borrow &mut IrqsoffStandingSnapshot) {
@@ -808,6 +811,7 @@ private inline fn irqsoff_standing_copy(
 
 // The ordinary stop acknowledges only after a peer has finished its
 // IRQ-masked writer. Never read or format the table on a partial stop.
+#[test_only]
 fn irqsoff_standing_log() !{unsafe, acquires_lock_10_world_stop} {
     atomic_word_store(&irqsoff_standing_stopped, 1);
     let mut empty_class: IrqsoffClass = { 0, { 0, 0, 0 } };

@@ -228,6 +228,7 @@ private let mut unified_fd_record_missing_count: AtomicWord;
 
 // Printed by the boot summary when nonzero, like its two siblings in
 // kernel/mm/. Zero is the whole claim.
+#[test_only]
 fn unified_fd_record_missing_uses() -> usize {
     return atomic_word_load(&unified_fd_record_missing_count);
 }
@@ -1061,6 +1062,7 @@ fn unified_object_retain(handle: UnifiedObjectHandle)
 
 // Boundary probes deliberately ask whether a chosen historical limit is
 // enforced. Production retains use the current guarded descriptor count above.
+#[test_only]
 fn unified_object_retain_at_limit(
         handle: UnifiedObjectHandle, limit: usize)
         -> UnifiedObjectRetainResult !{unsafe} {
@@ -1139,6 +1141,7 @@ private fn object_refcount_give(guard: sink GuardedFieldGuard[&object_refcount_l
 // the shared-object and descriptor-block pools are read through
 // intrusive_pool_live_count where they are needed, and neither is part of
 // the acquisition chain that baseline is about.
+#[test_only]
 fn unified_fd_context_live_count() -> usize !{unsafe} {
     let guard = fd_context_pool_lock(&fd_context_pool);
     let live: usize = region_pool_live_count(guard);
@@ -1150,6 +1153,7 @@ fn unified_fd_context_live_count() -> usize !{unsafe} {
 // count is not a basis for deciding anything -- the answer can be stale
 // before the caller acts on it -- which is why this is only used by the
 // probe, after both cores have stopped.
+#[test_only]
 fn unified_object_refs_of(handle: UnifiedObjectHandle) -> usize
         !{unsafe} {
     if (unified_object_matches(handle) == false) { return 0; }
@@ -1169,15 +1173,18 @@ fn unified_object_refs_of(handle: UnifiedObjectHandle) -> usize
 // the previous occupant's generation. Three pools here, added up, because a
 // caller of the summary wants "did any descriptor-side lookup name a
 // recycled slot", not which of the three.
+#[test_only]
 fn unified_fd_recycled_handle_count() -> usize !{unsafe} {
     let mut total: usize = 0;
     return total;
 }
 
+#[test_only]
 fn unified_object_double_release_count() -> usize {
     return atomic_word_load(&object_double_release_count);
 }
 
+#[test_only]
 fn unified_object_release(handle: UnifiedObjectHandle)
         -> UnifiedObjectReleaseResult !{unsafe, invalidates_UnifiedObjectHandle} {
     let mut cleanup = ext2_inode_cleanup_begin(0);
@@ -1375,10 +1382,12 @@ fn unified_object_handle_new(slot: usize, generation: usize)
 // (kernel/kernel/fd_refcount_contention_evidence.tkb), which keeps its
 // object's lookup key outside this file. Reading them grants nothing; every
 // use of a key checks the pool's current slot and generation.
+#[test_only]
 fn unified_object_handle_slot(handle: UnifiedObjectHandle) -> usize {
     return handle.slot;
 }
 
+#[test_only]
 fn unified_object_handle_generation(handle: UnifiedObjectHandle) -> usize {
     return handle.generation;
 }
@@ -1597,6 +1606,7 @@ fn unified_process_heap_limit(process: usize) -> UnifiedOffsetResult {
 
 must_use variant UnifiedExt2OpenResult { Invalid; NoMemory; Full; Ok; }
 
+#[test_only]
 fn unified_file_open(process: usize, fd: usize, inode: usize,
                      readable: bool, writable: bool) -> UnifiedOpenResult {
     let mut access: u32 = 0;
@@ -2817,6 +2827,7 @@ fn unified_object_ref_bound() -> usize {
 // one-line change once it has run long enough to be trusted.
 private let mut unified_object_ref_bound_breaks: AtomicWord;
 
+#[test_only]
 fn unified_object_ref_bound_breaks_count() -> usize {
     return atomic_word_load(&unified_object_ref_bound_breaks);
 }
@@ -3021,6 +3032,7 @@ private fn unified_fd_clone_failed(
     return UnifiedFdCloneRunResult::Failed(undo);
 }
 
+#[test_only]
 fn unified_fd_clone_undo_installs(undo: borrow UnifiedFdCloneUndo[child]) -> usize {
     return undo.installs;
 }
@@ -3240,6 +3252,7 @@ fn unified_fd_clone(parent: usize, child: usize) -> UnifiedFdCloneResult !{unsaf
     }
 }
 
+#[test_only]
 private fn unified_fd_clone_test_fail_after(
         parent: usize, child: usize, successful_installs: usize)
         -> UnifiedFdCloneRunResult !{unsafe} {
@@ -3376,6 +3389,7 @@ fn unified_fd_destroy_in(cleanup: borrow mut Ext2InodeCleanup[scope], process: u
 }
 
 
+#[test_only]
 fn unified_fd_probe_install(fd: usize, result: UnifiedObjectResult) -> bool {
     // GitHub issue #831: the process the probe stands on, the boot
     // thread, rather than slot 0.
@@ -3394,6 +3408,7 @@ fn unified_fd_probe_install(fd: usize, result: UnifiedObjectResult) -> bool {
     }
 }
 
+#[test_only]
 private fn unified_fd_probe_object_references(process: usize, fd: usize)
         -> usize !{unsafe} {
     let ctx_address: usize = fd_context_address(process);
@@ -3418,6 +3433,7 @@ private fn unified_fd_probe_object_references(process: usize, fd: usize)
     { let __ctx_result: usize = unified_object_references(handle); fd_context_unpin(ctx_pin); { let __entries_result: usize = __ctx_result; fd_block_unpin(entries_pin); return __entries_result; } }
 }
 
+#[test_only]
 fn unified_fd_table_probe() -> bool !{unsafe} {
     // GitHub issue #831: the process the probe stands on, the boot
     // thread, rather than slot 0.
@@ -3686,6 +3702,7 @@ fn kernel_fd_table_stopped_entry(
 }
 
 // The real initiating CPU retains its metadata guard across the query.
+#[test_only]
 private fn fd_context_stopped_pool_busy_probe() -> bool !{unsafe} {
     let guard = fd_context_pool_lock(&fd_context_pool);
     let mut refused: bool = false;
@@ -3707,6 +3724,7 @@ private fn fd_context_stopped_pool_busy_probe() -> bool !{unsafe} {
 }
 
 // The real initiating CPU retains its metadata guard across the query.
+#[test_only]
 private fn fd_block_stopped_pool_busy_probe() -> bool !{unsafe} {
     let guard = fd_block_pool_lock(&fd_block_pool);
     let mut refused: bool = false;
@@ -3726,6 +3744,7 @@ private fn fd_block_stopped_pool_busy_probe() -> bool !{unsafe} {
     return refused;
 }
 
+#[test_only]
 fn kernel_fd_table_stopped_pool_busy_probe() -> bool {
     return fd_context_stopped_pool_busy_probe() && fd_block_stopped_pool_busy_probe();
 }
@@ -3736,6 +3755,7 @@ fn kernel_fd_table_stopped_pool_busy_probe() -> bool {
 // This ownership argument does not depend on KERNEL_ACTIVE_CORES or
 // KERNEL_PREEMPTIBLE; it does not authorize a shared per-thread fd table.
 // Samples allocator metadata while holding only this pool allocation guard.
+#[test_only]
 fn fd_context_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     let guard = fd_context_pool_lock(&fd_context_pool);
     let sample = region_pool_space_stats(guard);
@@ -3744,6 +3764,7 @@ fn fd_context_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 }
 
 // Samples allocator metadata while holding only this pool allocation guard.
+#[test_only]
 fn fd_block_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     let guard = fd_block_pool_lock(&fd_block_pool);
     let sample = region_pool_space_stats(guard);
@@ -3752,6 +3773,7 @@ fn fd_block_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 }
 
 // Samples allocator metadata while holding only this pool allocation guard.
+#[test_only]
 fn object_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     let guard = object_pool_lock(&object_pool);
     let sample = region_pool_space_stats(guard);

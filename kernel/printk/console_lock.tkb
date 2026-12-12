@@ -94,6 +94,7 @@ fn console_try_unlock(guard: sink ConsoleGuard[&console_tx_lock]) !{unsafe} {
 }
 
 // Observation for the contention detector; this does not acquire the lock.
+#[test_only]
 fn console_lock_is_held() -> bool { return mutex_is_held(&console_tx_lock); }
 
 // All measurement state is protected by console_tx_lock, and the type says so:
@@ -167,6 +168,7 @@ private fn console_measure_note_release(
     }
 }
 
+#[test_only]
 fn console_measure_begin() {
     let mut guard = console_lock();
     match place_take(guard, console_measure_store.record) {
@@ -177,6 +179,7 @@ fn console_measure_begin() {
     let Place::Empty = place_put(guard, console_measure_store.record, empty);
     console_unlock(guard);
 }
+#[test_only]
 fn console_measure_end() -> ConsoleLockMeasurement {
     let mut guard = console_lock();
     let mut result: ConsoleLockMeasurement = { 0, 0, 0, 0, 0, 0, 0 };

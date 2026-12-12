@@ -104,6 +104,7 @@ private let mut profile_sample_end_pending: StopCell(usize);
 private let mut profile_sample_end_state: StopCell(usize);
 private let mut profile_sample_end_gic: StopCell(usize);
 
+#[test_only]
 private fn profile_sample_core_reset(
         stopped: borrow MachineStopped[&kernel_world_stop],
         cpu: {0..<KERNEL_MAX_CORES as usize}) {
@@ -133,6 +134,7 @@ private fn profile_sample_store(cpu: CpuHere,
 // Begin sampling on the calling core. Called from the same IRQ-masked
 // critical section that opens the measured interval, so the first sample
 // and the interval's own start timestamp cannot straddle a tick.
+#[test_only]
 fn profile_sample_start(stopped: borrow MachineStopped[&kernel_world_stop]) {
     // GitHub issue #497: a DDB profile session owns the PMU while it exists.
     if (profile_session_exists()) { return; }
@@ -158,6 +160,7 @@ fn profile_sample_interval_active() -> bool {
 
 // End sampling. Runs on the interval's own end boundary, before anything is
 // reported, so no sample can land after the summary that counts it.
+#[test_only]
 fn profile_sample_finish(stopped: borrow MachineStopped[&kernel_world_stop]) {
     if (stop_cell_get(&profile_sample_active) == false) { return; }
     stop_cell_set(&profile_sample_active, stopped, false);
@@ -199,6 +202,7 @@ fn profile_sample_irq(frame: borrow FrameRef[process, level]) !{interrupt, unsaf
     pmu_sample_rearm(PROFILE_SAMPLE_PERIOD_CYCLES);
 }
 
+#[test_only]
 private fn profile_sample_put_level(level: ProfileSampleLevel) {
     match level {
         ProfileSampleLevel::El0 => { kernel_boot_log("el0"); }
@@ -211,6 +215,7 @@ private fn profile_sample_put_level(level: ProfileSampleLevel) {
 // exactly one named workload interval, and it is the same one
 // workload_evidence.tkb names on its own `profile: begin`/`profile: end`
 // lines -- a second interval would make the name a parameter of both.
+#[test_only]
 fn profile_sample_report(stopped: borrow MachineStopped[&kernel_world_stop]) {
     let online: usize = kernel_online_core_count();
     // The stable half of this dump, and the one a view asserts: whether the

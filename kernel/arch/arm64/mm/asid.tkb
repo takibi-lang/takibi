@@ -153,6 +153,7 @@ fn asid_current_generation() -> usize {
     return generation;
 }
 
+#[test_only]
 fn asid_rollover_count_value() -> usize {
     let guard = locked_cell_take(&asid_cell);
     let mut state: AsidState = locked_cell_load(guard, &asid_cell);
@@ -165,6 +166,7 @@ fn asid_rollover_count_value() -> usize {
 // successful assign advances asid_next by exactly one, so a delta smaller
 // than the number of calls IS a lost race -- two cores that read the same
 // value both write value+1, and one number gets handed out twice.
+#[test_only]
 fn asid_next_value() -> usize {
     let guard = locked_cell_take(&asid_cell);
     let mut state: AsidState = locked_cell_load(guard, &asid_cell);

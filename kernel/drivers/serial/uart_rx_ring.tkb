@@ -274,6 +274,7 @@ fn kernel_uart_rx_unfinished_byte(buf: borrow [u8; KERNEL_UART_RX_CAPACITY..],
     return UartRxReadResult::EndFile;
 }
 
+#[test_only]
 fn kernel_uart_rx_dropped_count() -> usize {
     return atomic_word_load(&kernel_uart_rx_dropped);
 }

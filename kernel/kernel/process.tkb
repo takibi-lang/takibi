@@ -247,6 +247,7 @@ private inline fn process_slot_none() -> ProcessSlot {
     return none;
 }
 
+#[test_only]
 inline fn process_slot_is_none(slot: ProcessSlot) -> bool {
     return slot.word == 0;
 }
@@ -267,6 +268,7 @@ inline fn scheduled_process_slot_of_root(root: RootSlot) -> RootOwner {
 
 // page.tkb's probe holds a root as a bare word because it is parsed before
 // either slot type exists (#406); it gives the word back here.
+#[test_only]
 inline fn scheduled_process_probe_slot_of_word(word: usize) -> RootOwner {
     if (word == 0) { return RootOwner::Kernel; }
     return RootOwner::Process(process_slot_from_pool(word));
@@ -993,10 +995,12 @@ private fn scheduled_process_pid_in_use_locked(
 // So: this is for a probe that only wants the pool to EXIST (minting a
 // pid, reading a count). A probe that allocates a record wants
 // scheduled_process_table_init().
+#[test_only]
 fn scheduled_process_pool_init_for_probe() {
     scheduled_process_pool_init();
 }
 
+#[test_only]
 fn scheduled_process_mint_pid_for_probe() -> usize {
     return scheduled_process_mint_pid();
 }
@@ -1013,12 +1017,14 @@ must_use variant ScheduledPidProbeBeginResult {
     Pending(exists pending: usize. ScheduledPidProbePending[pending]);
 }
 
+#[test_only]
 private fn scheduled_pid_probe_pending_new(pid: usize @ pending)
         -> ScheduledPidProbePending[pending] {
     let mut value: ScheduledPidProbePending[pending] = { pid };
     return value;
 }
 
+#[test_only]
 fn scheduled_process_mint_pid_probe_begin()
         -> ScheduledPidProbeBeginResult !{unsafe} {
     let minted: usize = locked_cell_load_boot(&scheduled_process_pid_cell);
@@ -1026,12 +1032,14 @@ fn scheduled_process_mint_pid_probe_begin()
         scheduled_pid_probe_pending_new(minted + 1));
 }
 
+#[test_only]
 fn scheduled_process_mint_pid_probe_commit(
         pending: sink ScheduledPidProbePending[pending]) -> usize !{unsafe} {
     locked_cell_store_boot(&scheduled_process_pid_cell, pending.pid);
     return pending.pid;
 }
 
+#[test_only]
 fn scheduled_process_mint_pid_probe_cancel(
         pending: sink ScheduledPidProbePending[pending]) {}
 
@@ -1039,6 +1047,7 @@ fn scheduled_process_mint_pid_probe_cancel(
 // with the count inside a LockedCell an unlocked read is not expressible.
 // The probe reads this WHILE the other core is minting, which is exactly
 // the shape that made the first ASID detector report an impossible number.
+#[test_only]
 fn scheduled_process_pid_counter() -> usize {
     let guard = locked_cell_take(&scheduled_process_pid_cell);
     let count: usize = locked_cell_load(guard, &scheduled_process_pid_cell);
@@ -1071,10 +1080,12 @@ private let mut kernel_process_reap_unlinked_count: AtomicWord;
 // for itself, and read once at the end of the boot suite.
 private let mut kernel_process_cpus_that_ran: AtomicWord;
 
+#[test_only]
 fn kernel_process_cpus_that_ran_value() -> usize {
     return atomic_word_load(&kernel_process_cpus_that_ran);
 }
 
+#[test_only]
 fn kernel_process_reap_unlinked_count_value() -> usize {
     return atomic_word_load(&kernel_process_reap_unlinked_count);
 }
@@ -1383,22 +1394,27 @@ fn scheduled_process_record_current(running: borrow ProcessCurrent[process, phas
     }
 }
 
+#[test_only]
 fn scheduled_process_stale_handle_reads_value() -> usize {
     return atomic_word_load(&scheduled_process_stale_handle_reads);
 }
 
+#[test_only]
 fn scheduled_process_stale_first_slot_value() -> usize {
     return atomic_word_load(&scheduled_process_stale_first_slot);
 }
 
+#[test_only]
 fn scheduled_process_stale_first_generation_value() -> usize {
     return atomic_word_load(&scheduled_process_stale_first_generation);
 }
 
+#[test_only]
 fn scheduled_process_reaped_current_count_value() -> usize {
     return atomic_word_load(&scheduled_process_reaped_current_count);
 }
 
+#[test_only]
 fn scheduled_process_record_missing_uses() -> usize {
     return atomic_word_load(&scheduled_process_record_missing_count);
 }
@@ -1406,6 +1422,7 @@ fn scheduled_process_record_missing_uses() -> usize {
 // GitHub issue #492: lookups that named this pool's slot with the previous
 // occupant's generation. The pool counts it; this only publishes it, so the
 // boot summary can add the pools up.
+#[test_only]
 fn scheduled_process_recycled_handle_count() -> usize !{unsafe} {
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return 0; }
     return atomic_word_load(&scheduled_process_recycled_reads);
@@ -1623,6 +1640,7 @@ fn kernel_activity_name_for_code(code: usize) -> *u8 {
     return "unknown" as *u8;
 }
 
+#[test_only]
 fn scheduled_process_missing_site_value() -> KernelActivity {
     return atomic_enum_load(&scheduled_process_missing_site);
 }
@@ -1635,34 +1653,42 @@ private let mut scheduled_process_freed_first_slot: AtomicWord;
 private let mut scheduled_process_freed_cpu: AtomicWord;
 private let mut scheduled_process_freed_site: Atomic(KernelActivity);
 
+#[test_only]
 fn scheduled_process_freed_slot_count_value() -> usize {
     return atomic_word_load(&scheduled_process_freed_slot_count);
 }
 
+#[test_only]
 fn scheduled_process_freed_first_slot_value() -> usize {
     return atomic_word_load(&scheduled_process_freed_first_slot);
 }
 
+#[test_only]
 fn scheduled_process_freed_cpu_value() -> usize {
     return atomic_word_load(&scheduled_process_freed_cpu);
 }
 
+#[test_only]
 fn scheduled_process_freed_site_value() -> KernelActivity {
     return atomic_enum_load(&scheduled_process_freed_site);
 }
 
+#[test_only]
 fn scheduled_process_missing_first_slot_value() -> usize {
     return atomic_word_load(&scheduled_process_missing_first_slot);
 }
 
+#[test_only]
 fn scheduled_process_missing_reason_value() -> usize {
     return atomic_word_load(&scheduled_process_missing_reason);
 }
 
+#[test_only]
 fn scheduled_process_missing_cpu_value() -> usize {
     return atomic_word_load(&scheduled_process_missing_cpu);
 }
 
+#[test_only]
 fn scheduled_process_missing_current_value() -> usize {
     return atomic_word_load(&scheduled_process_missing_current);
 }
@@ -2416,6 +2442,7 @@ must_use variant ProcessPinResult {
 }
 
 // Pin the running process to `cpu` until it is reaped.
+#[test_only]
 fn kernel_process_pin_current_locked(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         current: borrow ProcessCurrent[process, ProcessState::Running],
@@ -3337,6 +3364,7 @@ fn scheduled_process_address_space_root_locked(
 // root slot read back from TTBR0's record or a clone's source can be it.
 // GitHub issue #858: that case is answered here, by type, and the process
 // lookup below takes only a process slot.
+#[test_only]
 fn scheduled_process_address_space_root_of(root: RootSlot) -> AddressSpaceRoot !{unsafe} {
     match scheduled_process_slot_of_root(root) {
         RootOwner::Kernel => { return address_space_boot_root(); }
@@ -3378,6 +3406,7 @@ fn scheduled_process_set_address_space_backing_owned(
     return root;
 }
 
+#[test_only]
 fn scheduled_process_set_address_space_backing(
         slot: ProcessSlot, backing: ProcessPoolHandleWords)
         -> ProcessHandleStore !{unsafe} {
@@ -3727,6 +3756,7 @@ fn scheduled_process_release(
     scheduled_process_owner_drop(owner);
 }
 
+#[test_only]
 fn scheduled_process_table_init() !{unsafe} {
     scheduled_process_pool_init();
     // AArch64 requires SP to be 16-byte aligned, and
@@ -3964,6 +3994,7 @@ private fn scheduled_process_park_stack_run(
 // The boot suite discounts the cached run and any leaf-table page it alone
 // retains. PID 1 takes the run the boot probes parked, and a child can
 // leave another when it is reaped.
+#[test_only]
 fn kernel_process_spare_stack_run_pages() -> usize {
     let guard = scheduled_process_spare_lock(
         &scheduled_process_spare.mutex);
@@ -4072,6 +4103,7 @@ private fn scheduled_process_table_clear() !{unsafe} {
 // produce by accident, and having the record carry it is what lets the
 // default placement change without a probe's private process becoming
 // something a peer will try to resume.
+#[test_only]
 fn scheduled_process_alloc() -> ScheduledPooledProcessAllocResult !{unsafe} {
     match scheduled_process_alloc_pending() {
         ScheduledPooledProcessAllocResult::Full => {
@@ -4492,6 +4524,7 @@ fn process_run_unlock(guard: sink ProcessRunGuard[&scheduled_process_run_lock]) 
 //
 // `unsafe`, so it is counted in the trusted base and any use outside that
 // probe is visible in the inventory rather than only in review.
+#[test_only]
 fn process_run_guard_forge_unlocked()
         -> ProcessRunGuard[process_run] !{unsafe} {
     let mut guard: ProcessRunGuard[process_run] = { 0 };
@@ -4501,6 +4534,7 @@ fn process_run_guard_forge_unlocked()
 // Consumes a forged guard. It holds nothing, so there is nothing to
 // release -- but it is linear, so it still has to be given somewhere, and
 // the probe cannot simply drop it.
+#[test_only]
 fn process_run_guard_discard_unlocked(
         guard: sink ProcessRunGuard[process_run]) !{unsafe} {}
 
@@ -4820,6 +4854,7 @@ private inline fn scheduled_process_start_observed(
 
 // Boot fixtures already hold the run lock. Use the same CPU witness as
 // ordinary starts while exercising the fixture's state transitions.
+#[test_only]
 fn scheduled_process_probe_start(
         guard: borrow ProcessRunGuard[lock],
         owner: borrow ScheduledProcessOwner[process],
@@ -5086,6 +5121,7 @@ private fn scheduled_process_reap_remove_record(
 // kernel_process_affinity_set could not be used to write it: it intersects
 // with the online mask and refuses an empty result, which is exactly right
 // for a syscall and exactly wrong here.
+#[test_only]
 private fn scheduled_process_probe_publish_ready(handle: ProcessHandle)
         !{unsafe} {
     if (scheduled_process_handle_matches(handle) == false) { return; }
@@ -5103,6 +5139,7 @@ private fn scheduled_process_probe_publish_ready(handle: ProcessHandle)
 // The other half of the same statement, asked rather than asserted by the
 // probe reaching into a slot: may THIS cpu take this record? The probe wants
 // "no" from every cpu while the record sits Ready with no frame.
+#[test_only]
 fn scheduled_process_probe_cpu_allows(cpu: usize, handle: ProcessHandle)
         -> bool {
     if (scheduled_process_handle_matches(handle) == false) { return false; }
@@ -5114,6 +5151,7 @@ fn scheduled_process_probe_cpu_allows(cpu: usize, handle: ProcessHandle)
     return allowed;
 }
 
+#[test_only]
 fn scheduled_process_probe_slot_acquire() -> ProcessSlot !{unsafe} {
     let mut slot: ProcessSlot = process_slot_none();
     match scheduled_process_alloc() {
@@ -5131,6 +5169,7 @@ fn scheduled_process_probe_slot_acquire() -> ProcessSlot !{unsafe} {
 // These synthetic roots run before ordinary dispatch opens, like the slot
 // probes below. Retain the actual owner and a Running reservation instead of
 // keeping only a reusable slot word. No current/CPU witness is fabricated.
+#[test_only]
 fn scheduled_process_probe_root_acquire() -> ScheduledProcessRunningTakeResult {
     let handle = match scheduled_process_alloc() {
         ScheduledPooledProcessAllocResult::Full => {
@@ -5156,9 +5195,11 @@ fn scheduled_process_probe_root_acquire() -> ScheduledProcessRunningTakeResult {
     }
 }
 
+#[test_only]
 fn scheduled_process_probe_root_slot(owner: borrow ScheduledProcessOwner[source])
         -> ProcessSlot { return process_slot_of(owner.pool_index); }
 
+#[test_only]
 fn scheduled_process_probe_root_release(
         owner: sink ScheduledProcessOwner[source],
         running: sink ScheduledProcessState[source, ProcessState::Running])
@@ -5171,6 +5212,7 @@ fn scheduled_process_probe_root_release(
     scheduled_process_probe_slot_release(slot);
 }
 
+#[test_only]
 fn scheduled_process_probe_slot_release(slot: ProcessSlot) !{unsafe} {
     scheduled_process_release_slot_resources(slot);
     let removal_guard = process_run_lock();
@@ -5179,6 +5221,7 @@ fn scheduled_process_probe_slot_release(slot: ProcessSlot) !{unsafe} {
     process_run_unlock(removal_guard);
 }
 
+#[test_only]
 fn scheduled_process_stack_top(handle: ProcessHandle) -> usize !{unsafe} {
     let guard = process_run_lock();
     let mut top: usize = 0;
@@ -5201,6 +5244,7 @@ fn scheduled_process_same_generation(
 // GitHub issue #479 Group B: one critical section for the whole cycle, so
 // the probe exercises the transitions the same way the scheduler does
 // rather than a looser way of its own.
+#[test_only]
 fn scheduled_process_probe_cycle(handle: ProcessHandle) -> bool !{unsafe} {
     let guard = process_run_lock();
     if (scheduled_process_probe_cycle_locked(guard, handle) == false) {
@@ -5234,14 +5278,17 @@ fn scheduled_process_probe_cycle(handle: ProcessHandle) -> bool !{unsafe} {
 private let mut scheduled_process_second_reaper_refused: AtomicWord;
 private let mut scheduled_process_second_reaper_minted: AtomicWord;
 
+#[test_only]
 fn scheduled_process_second_reaper_refused_value() -> usize {
     return atomic_word_load(&scheduled_process_second_reaper_refused);
 }
 
+#[test_only]
 fn scheduled_process_second_reaper_minted_value() -> usize {
     return atomic_word_load(&scheduled_process_second_reaper_minted);
 }
 
+#[test_only]
 private fn scheduled_process_probe_second_reaper(handle: ProcessHandle)
         !{unsafe} {
     let mut slot: RegionHeld(ProcessRecord) = handle.pool_index;
@@ -5263,6 +5310,7 @@ private fn scheduled_process_probe_second_reaper(handle: ProcessHandle)
     process_run_unlock(guard);
 }
 
+#[test_only]
 private fn scheduled_process_probe_cycle_locked(
         guard: borrow ProcessRunGuard[lock],
         handle: ProcessHandle) -> bool {
@@ -5308,6 +5356,7 @@ const PROCESS_TABLE_PROBE_COUNT: usize = 24;
 // candidate a live process holds is skipped. Both probe records are given
 // back by scheduled_process_table_init. The counter is put back, as the
 // contention probe does, so no later pid moves.
+#[test_only]
 fn scheduled_process_pid_wrap_probe() -> bool !{unsafe} {
     scheduled_process_table_init();
     let saved: usize = scheduled_process_pid_counter();
@@ -5339,6 +5388,7 @@ fn scheduled_process_pid_wrap_probe() -> bool !{unsafe} {
 
 // Keep a physical page between two returned pages while taking a normal
 // stack. The boot fixture checks the real alias PTEs of that backing.
+#[test_only]
 private fn process_stack_fragmented_pair(held: sink PageOwner[held_id],
         left: sink PageOwner[left_id], right: sink PageOwner[right_id]) -> bool !{unsafe} {
     let low: usize = page_physical_address(left);
@@ -5375,6 +5425,7 @@ private fn process_stack_fragmented_pair(held: sink PageOwner[held_id],
     return valid;
 }
 
+#[test_only]
 private fn process_stack_fragmentation_probe() -> bool !{unsafe} {
     let a = match page_alloc(PageOwnerTag::BootFixture) {
         PageAllocResult::OutOfMemory => { return false; }
@@ -5400,6 +5451,7 @@ private fn process_stack_fragmentation_probe() -> bool !{unsafe} {
     return process_stack_fragmented_pair(c, a, b);
 }
 
+#[test_only]
 fn scheduled_process_table_probe() -> bool !{unsafe} {
     let pages_before: usize = page_allocator_live_count();
     if (process_stack_fragmentation_probe() == false ||
@@ -5987,6 +6039,7 @@ fn kernel_process_selected_el0_stack_switch_complete(frame_sp: usize) !{unsafe, 
 // GitHub issue #1322: an activity parked at a handoff comes back with its task,
 // whatever ran on the CPU in between. Its own function: the scheduler probe's
 // frame is at its budget.
+#[test_only]
 private fn kernel_activity_handoff_probe(root: ProcessHandle) -> bool {
     let guard = process_run_lock();
     let before: KernelActivity = kernel_activity_enter(KernelActivity::Syscall);
@@ -6285,6 +6338,7 @@ private let mut kernel_process_trace_probe_child_frame:
 // stand-ins above (SPSR 0, EL0t; the two probes run one after the other at
 // boot, and the El1 SPSR this probe writes is put back to 0).
 
+#[test_only]
 private fn kernel_process_scheduler_probe_frame_a() -> usize {
     return (kernel_process_trace_probe_parent_frame as *usize) as usize;
 }
@@ -6292,10 +6346,12 @@ private fn kernel_process_scheduler_probe_frame_a() -> usize {
 // FRAME_KERNEL_TICK_STATE (frame_ref.tkb) is what a frame saved by a tick in
 // the kernel holds; frame_ref.tkb checks that FRAME_SAVED_STATE_WORD is the
 // ExceptionFrame word that state is saved in.
+#[test_only]
 private fn kernel_process_scheduler_probe_frame_a_spsr(spsr: usize) {
     kernel_process_trace_probe_parent_frame[FRAME_SAVED_STATE_WORD] = spsr;
 }
 
+#[test_only]
 private fn kernel_process_scheduler_probe_frame_b() -> usize {
     return (kernel_process_trace_probe_child_frame as *usize) as usize;
 }
@@ -6303,6 +6359,7 @@ private fn kernel_process_scheduler_probe_frame_b() -> usize {
 // GitHub issue #1194: a frame on the current process's own kernel stack, at
 // the top, where a process's first frame sits. Its stack is otherwise unused:
 // this runs for the probe's child, which never executes. 0 when it has no stack.
+#[test_only]
 private fn kernel_process_el1_resume_probe_frame() -> usize {
     let bottom: usize = kernel_stack_bottom(process_slot_of(
         kernel_process_current_required().pool_index));
@@ -6315,6 +6372,7 @@ const KERNEL_PROCESS_EL1_RESUME_X30: usize = 0x1194000000000030;
 const KERNEL_PROCESS_EL1_RESUME_V31: usize = 0x1194000000000031;
 const KERNEL_PROCESS_EL1_RESUME_USER_SP: usize = 0x1194000000000e10;
 
+#[test_only]
 private fn kernel_process_el1_resume_probe_fill(frame: usize) {
     frame_handmade_kernel(frame, kernel_process_entry_generation(),
                        el1_resume_probe_landing_address(), FRAME_KERNEL_TICK_STATE,
@@ -6328,6 +6386,7 @@ private fn kernel_process_el1_resume_probe_fill(frame: usize) {
 // reaching the landing at all is the PC. CurrentEL is 1 in bits 3:2, SPSel 1
 // is EL1h, DAIF is the frame's mask, the stack is the frame's top, and PAN
 // is what the caller ran with.
+#[test_only]
 private fn kernel_process_el1_resume_probe_run(frame: usize) -> bool !{unsafe} {
     let mut results: [usize; 10];
     // GitHub issue #638 stage 9, option F (maintainer, 2026-11-07): no mask of
@@ -6691,6 +6750,7 @@ fn kernel_process_trace_enable() { atomic_word_store(&kernel_process_trace_enabl
 // hands it back to the boot's setting, not to off. Switching it off here
 // ended a debugger-enabled trace at the first probe, so a boot traced from
 // the start lost everything after the scheduler probe.
+#[test_only]
 fn kernel_process_trace_disable() {
     atomic_word_store(&kernel_process_trace_enabled,
                       atomic_word_load(&kernel_process_trace_boot_enabled));
@@ -7229,12 +7289,14 @@ fn kernel_process_request_reschedule() {
     }
 }
 
+#[test_only]
 fn kernel_process_scheduler_enable() {
     preempt_off (cpu) {
         execution_state[cpu].scheduler_enabled = true;
     }
 }
 
+#[test_only]
 fn kernel_process_scheduler_disable() {
     preempt_off (cpu) {
         execution_state[cpu].scheduler_enabled = false;
@@ -7432,6 +7494,7 @@ fn kernel_process_current_cpu_allows(
 // middle of whatever the console is showing.
 private let mut kernel_process_core0_idle_seen: AtomicWord;
 
+#[test_only]
 fn kernel_process_core0_idle_was_seen(
         guard: borrow ProcessRunGuard[process_run]) -> bool {
     return atomic_word_load(&kernel_process_core0_idle_seen) != 0;
@@ -8653,6 +8716,7 @@ fn kernel_process_activate_stable_root(
 
 // The synthetic-image consumer has a real reserved owner, not a current
 // witness. Keep the same stopped-ASID retry protocol and IRQ-open back-off.
+#[test_only]
 fn kernel_process_activate_stable_owned_root(
         owner: borrow ScheduledProcessOwner[source],
         running: borrow ScheduledProcessState[source, ProcessState::Running]) {
@@ -8750,6 +8814,7 @@ fn kernel_process_current_has_live_child(guard: borrow ProcessRunGuard[lock])
 //
 // Child exit wakes its direct parent, so this asks about that exact edge
 // rather than treating every blocked process as a reason to yield.
+#[test_only]
 fn kernel_process_current_exit_has_waiter(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) -> bool {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
@@ -9005,6 +9070,7 @@ extern symbol irq_stack_top;
 // stack of some other size or alignment answers that test wrongly on
 // every path that is not standing on a process's stack, which is most of
 // them.
+#[test_only]
 fn kernel_linker_stacks_well_shaped() -> bool {
     if ((boot_stack_top + KERNEL_STACK_TOP_RESERVE) % KERNEL_STACK_RUN_BYTES != 0 ||
         boot_stack_top - boot_stack_bottom != KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE ||
@@ -9244,12 +9310,14 @@ private fn kernel_boot_stack_witness_disturbed() -> bool !{unsafe} {
 // longer poison, measured from the top. Shared by the boot stack and the
 // IRQ stack, which are measured the same way and differ only in which
 // pair of linker symbols bound them.
+#[test_only]
 private fn kernel_linker_stack_used_bytes(bottom: usize, top: usize)
         -> usize !{unsafe} {
     if (top <= bottom) { return 0; }
     return stack_poison_depth(bottom, top - bottom, KERNEL_STACK_POISON);
 }
 
+#[test_only]
 fn kernel_boot_stack_used_bytes() -> usize !{unsafe} {
     return kernel_linker_stack_used_bytes(boot_stack_bottom, boot_stack_top);
 }
@@ -9268,10 +9336,12 @@ fn kernel_irq_stack_arm() !{unsafe} {
                            irq_stack_top);
 }
 
+#[test_only]
 fn kernel_irq_stack_used_bytes() -> usize !{unsafe} {
     return kernel_linker_stack_used_bytes(irq_stack_bottom, irq_stack_top);
 }
 
+#[test_only]
 fn kernel_irq_stack_overflow_bytes() -> usize !{unsafe} {
     let used: usize = kernel_linker_stack_used_bytes(
         irq_stack_run_bottom + KERNEL_STACK_GUARD_BYTES, irq_stack_bottom);
@@ -9315,6 +9385,7 @@ fn kernel_stack_overflow_bytes(slot: ProcessSlot)
 
 // The deepest any slot has been, which is the number that decides how big
 // a kernel stack has to be (issues #376/#377).
+#[test_only]
 fn kernel_stack_deepest_bytes() -> usize !{unsafe} {
     let mut deepest: usize = atomic_word_load(&scheduled_process_stack_deepest_reaped);
     let mut cursor = scheduled_process_first_slot();
@@ -9341,6 +9412,7 @@ fn kernel_stack_deepest_bytes() -> usize !{unsafe} {
 // guard body). 54 MHz counter on RPi5.
 const STACK_GUARD_TIMING_ROUNDS: usize = 4096;
 
+#[test_only]
 private fn kernel_stack_guard_timing_report() !{unsafe} {
     let mut cursor = scheduled_process_first_slot();
     let mut chosen: ProcessSlot = process_slot_none();
@@ -9406,6 +9478,7 @@ private fn kernel_stack_guard_timing_report() !{unsafe} {
 
 // One byte of a slot's lowest witness, written through the run's permission
 // in its record under the process pool's lock (#672).
+#[test_only]
 private fn kernel_stack_witness_fill(slot: ProcessSlot, value: u8) !{unsafe} {
     if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return; }
     let pool_guard = process_pool_lock();
@@ -9435,6 +9508,7 @@ private fn kernel_stack_witness_fill(slot: ProcessSlot, value: u8) !{unsafe} {
 // to read the bootstrap's static record, whose run nothing stood on; since
 // #831 every record is pooled, so the probe takes a private one of its own,
 // which no CPU may run and so no tick's guard reads while the byte is wrong.
+#[test_only]
 private fn kernel_stack_guard_probe() !{unsafe} {
     let mut slot: ProcessSlot = scheduled_process_probe_slot_acquire();
     if (process_slot_is_none(slot)) {
@@ -9462,6 +9536,7 @@ private fn kernel_stack_guard_probe() !{unsafe} {
 // point every scenario this kernel exercises has already run. Per slot as
 // well as the maximum: one slot being near the limit while the rest are
 // shallow says something different from all of them being near it.
+#[test_only]
 fn kernel_stack_watermark_report() !{unsafe} {
     kernel_stack_guard_timing_report();
     kernel_stack_guard_probe();
@@ -11506,6 +11581,7 @@ fn kernel_process_terminal_settings_wake(
 // GitHub issue #635: is this pid asleep in a terminal read? Read from the
 // process record under the run lock, which is what a fixture asking "is the
 // reader blocked yet" needs instead of a guess from elapsed time.
+#[test_only]
 fn kernel_process_pid_blocked_in_uart_read(
         guard: borrow ProcessRunGuard[process_run],
         pid: usize) -> bool {
@@ -11535,6 +11611,7 @@ fn kernel_process_pid_blocked_in_uart_read(
 // deadline, so nothing but a signal can make it run. BusyBox init sleeps one
 // second after every child it reaps and only then returns to such a wait; a
 // fixture that needs init parked asks this rather than for any Blocked state.
+#[test_only]
 fn kernel_process_pid_parked_on_signal(
         guard: borrow ProcessRunGuard[process_run],
         pid: usize) -> bool {
@@ -11567,6 +11644,7 @@ fn kernel_process_pid_parked_on_signal(
 // followed by another sleep. Codes are the DDB `ps` ones: state 0 free, 1 ready,
 // 2 running, 3 blocked; wait 1 uart-rx, 2 child-exit. delivery is 1 for a read
 // that retries, 0 for a scalar wait.
+#[test_only]
 fn kernel_process_pid_log_wait(
         guard: borrow ProcessRunGuard[process_run],
         pid: usize) {
@@ -11769,6 +11847,7 @@ private fn tick_wake_head_set(guard: borrow ProcessRunGuard[&scheduled_process_r
 }
 
 // Start watching pid (0 stops), forgetting any earlier record.
+#[test_only]
 fn kernel_process_tick_wake_watch(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], pid: usize) {
     tick_wake_lists_install(guard);
     match place_take(guard, tick_wake_store.lists) {
@@ -11784,6 +11863,7 @@ fn kernel_process_tick_wake_watch(guard: borrow ProcessRunGuard[&scheduled_proce
 }
 
 // The watched pid's tick wake: 0 while none, else the waking core plus one.
+#[test_only]
 fn kernel_process_tick_wake_watched_core_locked(guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> usize {
     let core: usize = match place_borrow(guard, tick_wake_store.lists) {
         Place::Empty => { 0 }
@@ -11793,6 +11873,7 @@ fn kernel_process_tick_wake_watched_core_locked(guard: borrow ProcessRunGuard[&s
 }
 
 // Whether the recorded wake came on its core's first tick past the deadline.
+#[test_only]
 fn kernel_process_tick_wake_watched_first_locked(guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> bool {
     let first: bool = match place_borrow(guard, tick_wake_store.lists) {
         Place::Empty => { false }
@@ -12656,6 +12737,7 @@ fn kernel_process_uart_record_parent_progress(current_authority: borrow ProcessC
 // progress line locally; this is a structural probe, not a boot milestone.
 // The two probes below stand in frames that are not real ones, so they mint
 // FrameRefs from bare addresses; these three helpers are where they do.
+#[test_only]
 private fn kernel_process_probe_installed(child_authority: ProcessCurrent[child_generation, ProcessState::Constructing],
         parent: borrow FrameRef[parent_process, ExceptionLevel::El0],
         child: borrow FrameRef[child_process, ExceptionLevel::El0]) -> bool {
@@ -12666,6 +12748,7 @@ private fn kernel_process_probe_installed(child_authority: ProcessCurrent[child_
     return installed;
 }
 
+#[test_only]
 private fn kernel_process_probe_blocks_to(
         child: borrow FrameRef[child_process, level],
         parent: borrow FrameRef[parent_process, level]) -> bool {
@@ -12689,6 +12772,7 @@ private fn kernel_process_probe_blocks_to(
 
 // GitHub issue #638 stage 4: the tick path runs masked, so the probe
 // drives it from task context under an IRQ-masking guard.
+#[test_only]
 private fn kernel_process_probe_tick_masked(sp: usize) -> usize {
     let mask: IrqMaskGuard[0] = irq_mask_take();
     let address: usize = kernel_process_probe_tick_address(sp);
@@ -12716,6 +12800,7 @@ private fn kernel_process_probe_tick_address(sp: usize) -> usize
 // A deferred switch's frame address, the frame itself when none. The probe
 // does not resume it, so the span ends here. Out of line: the tuple would
 // otherwise sit in the probe's frame.
+#[test_only]
 private noinline fn kernel_process_probe_deferred_address(
         frame: borrow FrameRef[process, level]) -> usize {
     match kernel_process_syscall_return_schedule(frame, FrameScheduleAdmission::Generic) {
@@ -12734,6 +12819,7 @@ private noinline fn kernel_process_probe_deferred_address(
     }
 }
 
+#[test_only]
 fn kernel_process_trace_block_wake_probe() -> bool !{unsafe} {
     kernel_process_execution_reset();
     kernel_process_trace_enable();
@@ -12839,6 +12925,7 @@ fn kernel_process_trace_block_wake_probe() -> bool !{unsafe} {
 // because the guard is linear and the match arm it lived in returns early
 // -- a local acquire around that match does not compile, which is the
 // mechanism doing its job rather than an inconvenience.
+#[test_only]
 private fn kernel_process_probe_run_to_exit(handle: ProcessHandle) -> bool {
     let guard = process_run_lock();
     let ok: bool = kernel_process_probe_run_to_exit_locked(guard, handle);
@@ -12846,6 +12933,7 @@ private fn kernel_process_probe_run_to_exit(handle: ProcessHandle) -> bool {
     return ok;
 }
 
+#[test_only]
 private fn kernel_process_probe_run_to_exit_locked(
         guard: borrow ProcessRunGuard[lock],
         handle: ProcessHandle) -> bool {
@@ -12863,6 +12951,7 @@ private fn kernel_process_probe_run_to_exit_locked(
     return true;
 }
 
+#[test_only]
 fn kernel_process_fanout_probe() -> bool !{changes_witness_ProcessCurrent, unsafe} {
     kernel_process_execution_reset();
     let parent_pid: usize = kernel_process_current_pid();
@@ -13033,6 +13122,7 @@ fn kernel_process_fanout_probe() -> bool !{changes_witness_ProcessCurrent, unsaf
 // process is the child created by scheduler_probe; put its parent in the
 // exact Blocked/ChildExit state observed by DDB, assert that the dependency
 // is visible, then restore the parent before the scheduler exercise continues.
+#[test_only]
 private fn kernel_process_exit_waiter_probe(parent: ProcessHandle) -> bool {
     let guard = process_run_lock();
     let mut arranged: bool = false;
@@ -13091,6 +13181,7 @@ private fn kernel_process_exit_waiter_probe(parent: ProcessHandle) -> bool {
 // through generated exception code. Mirror only the physical stack boundary
 // that those entry/return sequences provide; all logical selection still uses
 // the production scheduler below.
+#[test_only]
 private fn kernel_process_scheduler_probe_stack_depart() -> bool {
     preempt_off (execution_cpu) {
         let core: usize = cpu_id();
@@ -13114,6 +13205,7 @@ private fn kernel_process_scheduler_probe_stack_depart() -> bool {
 // Negative control for the physical half of publication: clone installation
 // has made the parent logically Ready, but generated restore code has not yet
 // left its stack. The ordinary Ready take must still refuse it.
+#[test_only]
 private fn kernel_process_owned_ready_unselectable_probe(
         handle: ProcessHandle) -> bool {
     let guard = process_run_lock();
@@ -13130,6 +13222,7 @@ private fn kernel_process_owned_ready_unselectable_probe(
     return refused;
 }
 
+#[test_only]
 private fn kernel_process_scheduler_probe_stack_arrive() -> bool {
     let guard = process_run_lock();
     let mut arrived: bool = false;
@@ -13157,6 +13250,7 @@ private fn kernel_process_scheduler_probe_stack_arrive() -> bool {
 // The boot thread is PID 0, distinct from an absent current. Exercise the
 // same publication and reader as the cross-CPU protocol observer, under the
 // run guard, before the fixture creates user tasks or opens peer dispatch.
+#[test_only]
 private fn kernel_process_execution_observation_probe_held(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cpu: CpuHere) -> bool !{changes_witness_ProcessCurrent} {
@@ -13186,6 +13280,7 @@ private fn kernel_process_execution_observation_probe_held(
 // Measure the actual always-on publishers, including their live pooled PID
 // lookups, beside the same run-lock/CPU-region envelope without publication.
 // One hold per pair keeps the timing loop out of a long IRQ-masked span.
+#[test_only]
 private fn execution_publication_cost_sample(with_publication: bool) -> i64 {
     let start: i64 = tcp_pin_cost_clock();
     for round: usize in 0..<4096 {
@@ -13201,6 +13296,7 @@ private fn execution_publication_cost_sample(with_publication: bool) -> i64 {
     return tcp_pin_cost_clock() - start;
 }
 
+#[test_only]
 private fn execution_publication_cost_log() -> bool {
     if (protocol_trace_is_active()) { return false; }
     let mut plain: i64 = 0;
@@ -13235,6 +13331,7 @@ private fn execution_publication_cost_log() -> bool {
 // Keep fixture-local guard/authority slots out of the large scheduler
 // scenario's frame. These helpers still take the real run hold and publish
 // through the same typed setters; no budget or observation is relaxed.
+#[test_only]
 private fn kernel_process_execution_observation_probe() -> bool
         !{changes_witness_ProcessCurrent} {
     let guard = process_run_lock();
@@ -13246,6 +13343,7 @@ private fn kernel_process_execution_observation_probe() -> bool
     return ok && execution_publication_cost_log();
 }
 
+#[test_only]
 private fn execution_current_set_live_here(live: bool)
         !{changes_witness_ProcessCurrent} {
     let guard = process_run_lock();
@@ -13253,6 +13351,7 @@ private fn execution_current_set_live_here(live: bool)
     process_run_unlock(guard);
 }
 
+#[test_only]
 fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
     kernel_process_execution_reset();
     kernel_process_trace_enable();
@@ -13435,6 +13534,7 @@ fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
 // handoff's ordinary-successor path. After it collects the zombie, a later
 // Ready take must still succeed. The fixture never restores its synthetic
 // frame, just like the timer and block scheduler probes above.
+#[test_only]
 private fn kernel_process_exit_continuation_probe(parent: ProcessHandle) -> bool !{changes_witness_ProcessCurrent} {
     // GitHub issue #693 step 6: the parent's links are read under the run
     // guard, released before the stack-depart probe, which takes it itself.
@@ -13554,6 +13654,7 @@ must_use variant ProcessCloneUnselectable[process: usize] {
     Protected(ProcessCurrent[process, ProcessState::Constructing]);
 }
 
+#[test_only]
 private fn kernel_process_clone_unselectable_probe(
         current: ProcessCurrent[process, ProcessState::Constructing],
         parent: ProcessHandle)
@@ -13578,6 +13679,7 @@ private fn kernel_process_clone_unselectable_probe(
     return ProcessCloneUnselectable::Refused(restored);
 }
 
+#[test_only]
 private fn kernel_process_clone_unselectable_locked(
         guard: borrow ProcessRunGuard[lock], parent: ProcessHandle) -> bool {
     let mut excluded: bool = true;
@@ -13599,6 +13701,7 @@ private fn kernel_process_clone_unselectable_locked(
 // Regression for the diagnostic ring itself. This runs only in the boot
 // self-test, then resets the process model again, so no artificial event can
 // appear in a later production fail-stop trace.
+#[test_only]
 fn kernel_process_crash_trace_ring_probe() -> bool {
     kernel_process_execution_reset();
     kernel_process_trace_enable();
@@ -14103,6 +14206,7 @@ fn kernel_process_session_create() -> ProcessSessionResult {
 
 // The caller holds ProcessRunGuard when it uses this snapshot to make a
 // cross-core placement decision or publish placement evidence.
+#[test_only]
 fn kernel_process_current_affinity_mask(
         guard: borrow ProcessRunGuard[process_run]) -> usize {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
@@ -15275,6 +15379,7 @@ fn kernel_process_child_waitable_pid(guard: borrow ProcessRunGuard[lock], pid: u
 }
 
 // The two questions above for a probe that holds no run lock.
+#[test_only]
 private fn kernel_process_child_waitable_pid_probe(pid: usize) -> bool {
     let probe_guard = process_run_lock();
     let waitable: bool = kernel_process_child_waitable_pid(probe_guard, pid);
@@ -15282,6 +15387,7 @@ private fn kernel_process_child_waitable_pid_probe(pid: usize) -> bool {
     return waitable;
 }
 
+#[test_only]
 private fn kernel_process_child_waitable_probe() -> bool {
     let probe_guard = process_run_lock();
     let waitable: bool = kernel_process_child_waitable(probe_guard);
@@ -15592,6 +15698,7 @@ fn kernel_process_last_exited_child_pid() -> usize {
 // asserts 0 on every QEMU and RPi5 boot. So this sweep is belt and braces,
 // not the thing standing between that record and a leak, and a recurrence
 // fails a view instead of being collected quietly.
+#[test_only]
 fn kernel_process_reap_own_zombies() !{unsafe} {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
@@ -15690,6 +15797,7 @@ fn kernel_process_reap_own_zombies() !{unsafe} {
 // collect it either way rather than leave a record nobody can name.
 // Answering "itself" makes the unlink in kernel_process_reap_zombie a
 // no-op, which is what a record outside every list needs.
+#[test_only]
 private fn kernel_process_owner_slot_of(guard: borrow ProcessRunGuard[lock],
                                        slot: ProcessSlot) -> ProcessSlot {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
@@ -15753,6 +15861,7 @@ private fn scheduled_process_blocked_take_slot(guard: borrow ProcessRunGuard[loc
 }
 
 // Coherent allocator metadata, independent of the process run-lock snapshot.
+#[test_only]
 fn scheduled_process_pool_space_stats()
         -> (usize, usize, usize, usize, usize, usize) !{unsafe} {
     let guard = process_pool_lock();
@@ -15764,6 +15873,7 @@ fn scheduled_process_pool_space_stats()
             PROCESS_POOL_CHUNK_PAGES * PAGE_SIZE);
 }
 
+#[test_only]
 fn kernel_process_parent_is_root_locked(guard: borrow ProcessRunGuard[lock]) -> bool {
     let mut slot: ProcessSlot = kernel_process_current_slot();
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {

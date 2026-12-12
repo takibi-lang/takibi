@@ -88,6 +88,9 @@ fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
 
 }
 
+// #[test_only] main makes this a test program: #[test_only] functions in
+// production files are ordinary here, and a dead one is reported (#1638).
+#[test_only]
 fn main() !{unsafe} {
     kernel_test_main();
 }

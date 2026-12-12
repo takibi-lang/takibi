@@ -51,6 +51,7 @@ fn slot_pool_wait_note(pool: SlotPoolWaitPool) {
     atomic_word_fetch_add(&slot_pool_waits[slot_pool_wait_index(pool)], 1);
 }
 
+#[test_only]
 fn slot_pool_wait_count(pool: SlotPoolWaitPool) -> usize {
     return atomic_word_load(&slot_pool_waits[slot_pool_wait_index(pool)]);
 }

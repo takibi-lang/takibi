@@ -82,18 +82,21 @@ fn nic_irq_handled(intid: u32) !{unsafe} {
     nic_irq_route(intid);
 }
 
+#[test_only]
 private fn nic_irq_phase_mark() !{unsafe} {
     for core: usize in 0..<KERNEL_MAX_CORES {
         atomic_word_store(&nic_irq_phase_start[core], atomic_word_load(&nic_irq_taken[core]));
     }
 }
 
+#[test_only]
 private fn nic_irq_phase_taken(core: {0..<KERNEL_MAX_CORES as usize}) -> usize !{unsafe} {
     return atomic_word_load(&nic_irq_taken[core]) - atomic_word_load(&nic_irq_phase_start[core]);
 }
 
 // The boot fixture's first phase: every NIC interrupt goes to one non-zero
 // core, so the view can name it. Called before net_init enables the SPI.
+#[test_only]
 fn nic_irq_evidence_pin_begin(intid: u32) !{unsafe} {
     if (kernel_online_core_count() <= SECONDARY_CORE_ID) { return; }
     atomic_word_store(&nic_irq_evidence_intid, intid as usize);
@@ -104,6 +107,7 @@ fn nic_irq_evidence_pin_begin(intid: u32) !{unsafe} {
 
 // Back to rotation without a report: the boot exchange stopped early (no
 // fixture peer), so there is no phase to judge.
+#[test_only]
 fn nic_irq_evidence_unpin() !{unsafe} {
     if (atomic_word_load(&nic_irq_pin) == 0) { return; }
     atomic_word_store(&nic_irq_pin, 0);
@@ -114,6 +118,7 @@ fn nic_irq_evidence_unpin() !{unsafe} {
 // 830-core0 control rewrites this line to core 0.
 const NIC_IRQ_EVIDENCE_CORE: usize = SECONDARY_CORE_ID;
 
+#[test_only]
 private fn nic_irq_log_counts() !{logs, unsafe} {
     kernel_boot_log(" taken=");
     let mut separator: bool = false;
@@ -128,6 +133,7 @@ private fn nic_irq_log_counts() !{logs, unsafe} {
 }
 
 // End of the pinned phase: report, then rotate from here on.
+#[test_only]
 fn nic_irq_evidence_pin_end() !{logs, unsafe} {
     if (atomic_word_load(&nic_irq_pin) == 0) { return; }
     let pinned: usize = atomic_word_load(&nic_irq_pin) - 1;
@@ -153,6 +159,7 @@ fn nic_irq_evidence_pin_end() !{logs, unsafe} {
 }
 
 // End of the rotating phase: at least two cores took NIC interrupts.
+#[test_only]
 fn nic_irq_evidence_rotation_report() !{logs, unsafe} {
     if (kernel_online_core_count() <= SECONDARY_CORE_ID) { return; }
     let mut cores: usize = 0;

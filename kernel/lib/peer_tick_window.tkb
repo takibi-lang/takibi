@@ -36,37 +36,46 @@ linear struct PeerTickWindow[p: usize] {
     private wall_start: WallTickStamp;
 }
 
+#[test_only]
 fn peer_tick_window_peer() -> {0..<KERNEL_MAX_CORES as usize} !{unsafe} {
     #[expect(fixed_core, reason = "two-core probe: the peer is the other member of the core 0 / CPU 1 pair")]
     if (cpu_id() == 0) { return 1; }
     return 0;
 }
+#[test_only]
 fn peer_tick_stamp(peer: {0..<KERNEL_MAX_CORES as usize} @ p)
         -> PeerTickStamp[p] !{unsafe} {
     let mut stamp: PeerTickStamp[p] = { kernel_tick_count_of(peer) };
     return stamp;
 }
+#[test_only]
 fn peer_tick_budget(peer: {0..<KERNEL_MAX_CORES as usize} @ p,
                     policy: PeerTickPolicy) -> PeerTickBudget[p] {
     let mut budget: PeerTickBudget[p] = { policy as usize };
     return budget;
 }
+#[test_only]
 fn wall_tick_stamp() -> WallTickStamp !{unsafe} {
     let mut stamp: WallTickStamp = { counter_read() }; return stamp;
 }
+#[test_only]
 fn wall_stopped_hold_budget() -> WallHoldBudget !{unsafe} {
     let mut budget: WallHoldBudget = { counter_frequency() >> 4 }; return budget;
 }
+#[test_only]
 private fn wall_emergency_budget() -> WallBackstopBudget !{unsafe} {
     let mut budget: WallBackstopBudget = { counter_frequency() * 10 }; return budget;
 }
+#[test_only]
 fn wall_hold_open(start: WallTickStamp, budget: WallHoldBudget) -> bool !{unsafe} {
     return counter_read() - start.value < budget.cycles;
 }
+#[test_only]
 private fn wall_emergency_open(start: WallTickStamp) -> bool !{unsafe} {
     let mut budget: WallBackstopBudget = wall_emergency_budget();
     return counter_read() - start.value < budget.cycles;
 }
+#[test_only]
 fn peer_tick_window_start(peer: {0..<KERNEL_MAX_CORES as usize} @ p,
                           budget: PeerTickBudget[p]) -> PeerTickWindow[p] !{unsafe} {
     let mut window: PeerTickWindow[p] = {
@@ -74,19 +83,23 @@ fn peer_tick_window_start(peer: {0..<KERNEL_MAX_CORES as usize} @ p,
     };
     return window;
 }
+#[test_only]
 fn peer_tick_window_policy(peer: {0..<KERNEL_MAX_CORES as usize} @ p,
                            policy: PeerTickPolicy) -> PeerTickWindow[p] !{unsafe} {
     let mut budget: PeerTickBudget[p] = peer_tick_budget(peer, policy);
     return peer_tick_window_start(peer, budget);
 }
 // Wake-and-recheck: the caller still checks its own atomic arrival predicate.
+#[test_only]
 fn peer_tick_window_open(window: borrow PeerTickWindow[p]) -> bool !{unsafe} {
     return kernel_tick_count_of(window.peer) - window.ticks_start.value <
                window.tick_budget.ticks && wall_emergency_open(window.wall_start);
 }
+#[test_only]
 fn peer_tick_stamp_changed(before: PeerTickStamp[p], now: PeerTickStamp[p]) -> bool {
     return now.value - before.value != 0;
 }
 
 // End the local wait obligation, regardless of whether its predicate succeeded.
+#[test_only]
 fn peer_tick_window_end(window: sink PeerTickWindow[p]) {}

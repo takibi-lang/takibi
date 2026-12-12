@@ -270,6 +270,7 @@ fn block_cache_epoch_now() -> usize {
     return block_cache_write_epoch();
 }
 
+#[test_only]
 fn block_cache_hit_total() -> usize {
     let mut total: usize = 0;
     for core: usize in 0..<KERNEL_MAX_CORES {

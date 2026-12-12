@@ -173,7 +173,9 @@ private let mut gem_tx_down: AtomicWord;
 private let mut gem_tx_submissions: AtomicWord;
 private let mut gem_tx_timeouts: AtomicWord;
 
+#[test_only]
 fn net_tx_submission_count() -> usize { return atomic_word_load(&gem_tx_submissions); }
+#[test_only]
 fn net_tx_timeout_count() -> usize { return atomic_word_load(&gem_tx_timeouts); }
 let mut rp1_gem_base: BootOnce(usize);
 let mut rp1_clocks_base: BootOnce(usize);

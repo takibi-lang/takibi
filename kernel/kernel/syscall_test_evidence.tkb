@@ -55,6 +55,7 @@ fn syscall_test_evidence_reset_socket_counters() {
     atomic_word_store(&syscall_test_evidence.connected_write_calls, 0);
 }
 
+#[test_only]
 fn syscall_test_evidence_finish_socket_fixture() {
     atomic_word_store(&syscall_test_evidence.socket_fixture_active, 0);
 }
@@ -90,6 +91,7 @@ fn syscall_test_evidence_record_socket() {
     process_run_unlock(guard);
 }
 
+#[test_only]
 fn syscall_test_evidence_socket_calls() -> usize {
     let guard = process_run_lock();
     let value: usize = atomic_word_load(&syscall_test_evidence.socket_calls);
@@ -104,6 +106,7 @@ fn syscall_test_evidence_record_bind() {
     process_run_unlock(guard);
 }
 
+#[test_only]
 fn syscall_test_evidence_bind_calls() -> usize {
     let guard = process_run_lock();
     let value: usize = atomic_word_load(&syscall_test_evidence.bind_calls);
@@ -118,6 +121,7 @@ fn syscall_test_evidence_record_listen() {
     process_run_unlock(guard);
 }
 
+#[test_only]
 fn syscall_test_evidence_listen_calls() -> usize {
     let guard = process_run_lock();
     let value: usize = atomic_word_load(&syscall_test_evidence.listen_calls);
@@ -140,6 +144,7 @@ fn syscall_test_evidence_record_socket_close(state: UnifiedListenerState) {
     process_run_unlock(guard);
 }
 
+#[test_only]
 fn syscall_test_evidence_socket_close_calls() -> usize {
     let guard = process_run_lock();
     let value: usize = atomic_word_load(&syscall_test_evidence.socket_close_calls);
@@ -154,6 +159,7 @@ fn syscall_test_evidence_record_accept() {
     process_run_unlock(guard);
 }
 
+#[test_only]
 fn syscall_test_evidence_accept_calls() -> usize {
     let guard = process_run_lock();
     let value: usize = atomic_word_load(&syscall_test_evidence.accept_calls);
@@ -168,6 +174,7 @@ fn syscall_test_evidence_record_accept_capability_roundtrip() {
     process_run_unlock(guard);
 }
 
+#[test_only]
 fn syscall_test_evidence_accept_capability_roundtrips() -> usize {
     let guard = process_run_lock();
     let value: usize = atomic_word_load(&syscall_test_evidence.accept_capability_roundtrips);
@@ -182,6 +189,7 @@ fn syscall_test_evidence_record_connected_close() {
     process_run_unlock(guard);
 }
 
+#[test_only]
 fn syscall_test_evidence_connected_close_calls() -> usize {
     let guard = process_run_lock();
     let value: usize = atomic_word_load(&syscall_test_evidence.connected_close_calls);
@@ -196,6 +204,7 @@ fn syscall_test_evidence_record_connected_read() {
     process_run_unlock(guard);
 }
 
+#[test_only]
 fn syscall_test_evidence_connected_read_calls() -> usize {
     let guard = process_run_lock();
     let value: usize = atomic_word_load(&syscall_test_evidence.connected_read_calls);
@@ -210,6 +219,7 @@ fn syscall_test_evidence_record_connected_write() {
     process_run_unlock(guard);
 }
 
+#[test_only]
 fn syscall_test_evidence_connected_write_calls() -> usize {
     let guard = process_run_lock();
     let value: usize = atomic_word_load(&syscall_test_evidence.connected_write_calls);

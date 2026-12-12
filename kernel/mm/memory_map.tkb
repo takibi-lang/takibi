@@ -82,6 +82,7 @@ fn memory_map_copy_managed_page(
 
 // page_run_probe only: every page of a run it was just given is payload to
 // its last bytes. Writes a pattern at the end of each page and reads it back.
+#[test_only]
 fn memory_map_run_tail_probe(base: usize, count: usize) -> bool !{unsafe} {
     let mut payload_only: bool = true;
     for k: usize in 0..<count {

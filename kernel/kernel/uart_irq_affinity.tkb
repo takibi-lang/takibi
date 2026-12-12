@@ -83,6 +83,7 @@ fn uart_irq_after_eoi(intid: u32) !{unsafe} {
 }
 
 // At the end of the boot: at least two cores took UART interrupts.
+#[test_only]
 fn uart_irq_evidence_report() !{logs, unsafe} {
     if (kernel_online_core_count() <= 1) { return; }
     let mut cores: usize = 0;

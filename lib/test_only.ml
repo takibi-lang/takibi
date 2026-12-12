@@ -8,8 +8,8 @@
    other program a test_only function is never reported unused, and one the
    program's roots reach is an error: production code must not call test
    machinery. The attribute is a claim the compiler checks both ways, so it
-   cannot mark a production function, and it replaces the per-file unused
-   counts scripts/production_unused.tsv used to hold. *)
+   cannot mark a production function. It replaced the per-file ratchet
+   scripts/production_unused.tsv. *)
 
 module Locs = Set.Make (struct
   type t = string * int

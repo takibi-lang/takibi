@@ -111,6 +111,7 @@ fn spin_unlock(lock: borrow *AtomicWord) {
 // Whether the word is currently held, for a probe or a diagnostic. Never a
 // basis for deciding to enter a critical section: the answer can be stale
 // before the caller acts on it, which is what spin_trylock is for.
+#[test_only]
 fn spin_lock_is_held(lock: borrow *AtomicWord) -> bool {
     return atomic_word_load(lock) != SPIN_LOCK_FREE;
 }

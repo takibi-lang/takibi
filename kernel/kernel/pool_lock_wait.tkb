@@ -87,6 +87,7 @@ fn pool_lock_wait_contended(tag: PoolLockWaitPool) !{unsafe} {
 
 // GitHub issue #993: one RECORDED line, per slot pool, the acquires that found
 // every slot held.
+#[test_only]
 fn slot_pool_wait_log() !{unsafe} {
     kernel_boot_log("RECORDED slot pool wait: ext2=");
     uart_put_udec(slot_pool_wait_count(SlotPoolWaitPool::Ext2));
@@ -101,6 +102,7 @@ fn slot_pool_wait_log() !{unsafe} {
     kernel_boot_log("\n");
 }
 
+#[test_only]
 fn pool_lock_wait_pause(paused: bool) {
     if (paused) {
         atomic_word_store(&pool_lock_wait_paused, 1);
@@ -111,6 +113,7 @@ fn pool_lock_wait_pause(paused: bool) {
 
 // One RECORDED line: per pool, the contended acquires. A cost, not a verdict
 // here; the verdict is scripts/check_parked_triggers.py's.
+#[test_only]
 fn pool_lock_wait_log() !{unsafe} {
     kernel_boot_log("RECORDED pool lock wait:");
     pool_lock_wait_log_one(" process=", PoolLockWaitPool::Process);
@@ -127,6 +130,7 @@ fn pool_lock_wait_log() !{unsafe} {
     kernel_boot_log("\n");
 }
 
+#[test_only]
 private fn pool_lock_wait_log_one(label: *u8, tag: PoolLockWaitPool) {
     let at: {0..<POOL_LOCK_WAIT_POOLS as usize} = pool_lock_wait_index(tag);
     let mut contended: usize = 0;

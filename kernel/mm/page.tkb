@@ -798,6 +798,7 @@ fn page_run_physical_address(owner: borrow PageRunOwner[run]) -> usize {
     return owner.physical;
 }
 
+#[test_only]
 fn page_run_count(owner: borrow PageRunOwner[run]) -> usize {
     return owner.count;
 }
@@ -2049,6 +2050,7 @@ private fn page_discontiguous_extent_probe_locked(pool: borrow &mut BootPagePool
 // raw-address metadata it replaced.
 const PAGE_TIMING_PAIRS: usize = 1024;
 
+#[test_only]
 fn page_allocator_timing_probe() !{unsafe} {
     let start: u64 = counter_read();
     let mut done: usize = 0;
@@ -2071,6 +2073,7 @@ fn page_allocator_timing_probe() !{unsafe} {
     kernel_boot_log("\n");
 }
 
+#[test_only]
 fn page_run_probe() -> bool !{unsafe} {
     let pages_before: usize = page_allocator_live_count();
     let doubles_before: usize = page_allocator_double_free_count();
@@ -2378,6 +2381,7 @@ private fn page_alloc_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, f
 // the pool lock across the whole test, moving the two runtime counters to
 // their last value and putting them back, so nothing else can see that state
 // or be handed a generation the counters will issue again.
+#[test_only]
 private fn page_generation_exhaustion_locked(
         frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool,
         metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en])
@@ -2435,6 +2439,7 @@ private fn page_generation_exhaustion_locked(
     return ok;
 }
 
+#[test_only]
 fn page_generation_exhaustion_probe() -> bool !{allocates, requires_mmu, unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
@@ -2771,6 +2776,7 @@ must_use variant PageMappingRetainResult[frame: usize] {
 // trusted.
 private let mut page_mapping_ref_bound_breaks_cell: LockedCell(usize);
 
+#[test_only]
 fn page_mapping_ref_bound_breaks_count() -> usize {
     let guard = locked_cell_take(&page_mapping_ref_bound_breaks_cell);
     let result: usize = locked_cell_load(guard,
@@ -2873,6 +2879,7 @@ inline fn page_mapping_cancel_retained(physical: usize @ frame,
 // Still writes the metadata directly: the point is the boundary itself,
 // and placing a count just below it is the only way to reach a boundary
 // without performing every mapping that would legitimately get there.
+#[test_only]
 fn page_mapping_ref_ceiling_probe() -> bool !{unsafe} {
     // GitHub issue #414: this probe needs at least TWO address spaces to
     // have a below-the-ceiling case at all. With one, `bound - 1` is 0,
@@ -2960,6 +2967,7 @@ fn page_mapping_ref_ceiling_probe() -> bool !{unsafe} {
     }
 }
 
+#[test_only]
 private fn page_mapping_refcount_set_probe(index: usize, value: usize)
         !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
@@ -3126,6 +3134,7 @@ fn page_transferred_release_physical(physical: usize) !{unsafe, changes_witness_
 // holding a faulting address or a stack pointer, and requiring it to round
 // first would put the arithmetic at the call site, where getting it wrong
 // is a wrong answer rather than a compile error.
+#[test_only]
 private fn page_owner_tag_at(address: usize) -> PageOwnerTag !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
@@ -3352,6 +3361,7 @@ fn page_run_stats_reporter() -> (usize, usize, usize, usize) !{unsafe} {
 }
 
 // Candidate runs examined so far, under the lock (page_run_probe).
+#[test_only]
 fn page_run_visits() -> usize {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
@@ -3365,6 +3375,7 @@ fn page_run_visits() -> usize {
 // exactly as many nodes as free pages. Bounded by the page count, so a
 // cycle reads as inconsistent rather than hanging. true before the
 // runtime tables exist (the bootstrap list is FreelistCore's).
+#[test_only]
 fn page_free_list_consistent() -> bool !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
@@ -3382,6 +3393,7 @@ fn page_free_list_consistent() -> bool !{unsafe} {
     return result;
 }
 
+#[test_only]
 private fn page_free_list_consistent_locked(pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en])
         -> bool {
     if (pool.runtime_applied == false) { return true; }
@@ -3413,6 +3425,7 @@ private fn page_free_list_consistent_locked(pool: borrow &mut BootPagePool, meta
 }
 
 // The same counters as one RECORDED boot line: a cost, not a verdict.
+#[test_only]
 fn page_run_stats_log() !{unsafe} {
     let (calls, visits, ticks, longest) = page_run_stats_reporter();
     kernel_boot_log("RECORDED page run allocator: calls=");
@@ -3432,6 +3445,7 @@ fn page_run_stats_log() !{unsafe} {
 // GitHub issue #900: the recorded total against a fresh walk (without the
 // lock: Unavailable marks never change after boot), and what the one boot
 // walk cost -- the IRQ-masked hold each call paid before the record.
+#[test_only]
 private fn page_allocator_total_count_log() !{unsafe} {
     let recorded: usize = page_allocator_total_count();
     let (live, walked) = page_allocator_counts_reporter();
@@ -3459,6 +3473,7 @@ fn page_allocator_page_bytes() -> usize {
     return PAGE_SIZE;
 }
 
+#[test_only]
 fn page_allocator_live_count() -> usize !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
@@ -3494,6 +3509,7 @@ private fn page_allocator_live_count_locked(pool: borrow &mut BootPagePool, meta
 // idempotent, so this was the first place kernel/ could observe one at
 // all (see kernel/lib/freelist.tkb's own header for why a free list is
 // not idempotent the way that scan was).
+#[test_only]
 fn page_allocator_double_free_count() -> usize {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);

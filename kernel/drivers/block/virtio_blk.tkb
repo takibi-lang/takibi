@@ -215,6 +215,7 @@ fn virtio_blk_timeout_last_snapshot() -> VirtioBlkTimeoutSnapshot {
 // Keep the 16-bit ring-counter boundary independently testable: a normal
 // BusyBox rootfs boot crosses it through real block I/O, while this small
 // probe makes that coverage explicit even if a future fixture becomes smaller.
+#[test_only]
 fn virtio_blk_index_wrap_probe() -> bool {
     let mut index: VirtioRingIndex = virtio_ring_index_zero();
     for step: usize in 0..<65536 {
@@ -231,6 +232,7 @@ private inline fn virtio_blk_used_length_covers_response(write: bool, written: u
     return written >= (VIRTIO_BLK_TRANSFER_BYTES as u32) + 1;
 }
 
+#[test_only]
 fn virtio_blk_used_length_probe() -> bool {
     return virtio_blk_used_length_covers_response(true, 0) == false &&
            virtio_blk_used_length_covers_response(true, 1) &&

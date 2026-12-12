@@ -225,6 +225,7 @@ private fn process_image_record_missing_note() {
     atomic_word_fetch_add(&process_image_record_missing_count, 1);
 }
 
+#[test_only]
 fn process_image_record_missing_uses() -> usize {
     return atomic_word_load(&process_image_record_missing_count);
 }
@@ -245,6 +246,7 @@ private fn process_image_pool_unlock(
 
 // The initiator retains the allocator guard across a complete stop. The
 // diagnostic path must refuse it without waiting for this same CPU.
+#[test_only]
 fn process_image_stopped_pool_busy_probe() -> bool !{unsafe} {
     let guard = process_image_pool_lock(&process_image_pool);
     let mut refused: bool = false;
@@ -269,6 +271,7 @@ fn process_image_stopped_pool_busy_probe() -> bool !{unsafe} {
 // create-and-reap cycle must give every one of them back, and
 // scheduled_process_table_probe asserts exactly that -- the detector for
 // this release path, built in with it rather than after the first leak.
+#[test_only]
 fn process_image_record_live_count() -> usize !{unsafe} {
     let guard = process_image_pool_lock(&process_image_pool);
     let live: usize = region_pool_live_count(guard);
@@ -708,6 +711,7 @@ fn process_image_record_ensure_with_reservation(root: usize @ identity, reservat
 // What ensure does once the root was valid and had no record. The root's
 // process can be gone by the time the record is published, so the answer
 // here is still Missing or Ready, never assumed.
+#[test_only]
 private inline fn process_image_record_allocate(root: usize @ identity)
         -> ProcessImageRecordReady[identity] !{unsafe} {
     let reservation = page_allocation_ordinary();
@@ -797,6 +801,7 @@ private fn process_image_record_discard(
 // #1312: a publish for a process that is gone answers Missing and keeps no
 // record. `absent` names a freed process slot, which ensure itself refuses
 // before it reaches the window this enters directly.
+#[test_only]
 fn process_image_record_absent_publish_probe(absent: usize) -> bool !{unsafe} {
     let images: usize = process_image_record_live_count();
     match process_image_record_allocate(absent) {
@@ -899,6 +904,7 @@ private let mut process_image_root_stale_count: AtomicWord;
 
 // A target that was chosen and whose root has since stopped naming a live
 // process. This one is gated on zero, and it is the one issue #270 hit.
+#[test_only]
 fn process_image_root_stale_fallback_uses() -> usize {
     return atomic_word_load(&process_image_root_stale_count);
 }
@@ -906,6 +912,7 @@ fn process_image_root_stale_fallback_uses() -> usize {
 // GitHub issue #492 counted lookups that named an image slot with the
 // previous occupant's generation. A pin is refused for those and nothing is
 // read through them, so there is nothing left to count.
+#[test_only]
 fn process_image_recycled_handle_count() -> usize { return 0; }
 
 // A live process-image root is a domain value, not an arbitrary usize. A
@@ -1382,6 +1389,7 @@ fn process_image_activate_root(
     kernel_process_activate_stable_root(current);
 }
 
+#[test_only]
 fn process_image_activate_owned_root(
         owner: borrow ScheduledProcessOwner[source],
         running: borrow ScheduledProcessState[source, ProcessState::Running]) {
@@ -1545,6 +1553,7 @@ private fn process_image_clone_vm_reap_with_reservation(dest_space: AddressSpace
 // whole address space smaller than one growth-region page (never meant to
 // support stack growth at all), and the pinned Alpine BusyBox binary's
 // recursion depth is not something this test controls.
+#[test_only]
 fn process_image_clone_growth_probe() -> bool !{unsafe} {
     let evidence = match process_image_record_ensure(0) {
         ProcessImageRecordReady::Missing => { return false; }
@@ -1832,6 +1841,7 @@ fn process_image_root_window_is_clear(
     return address_space_user_window_is_clear(root);
 }
 
+#[test_only]
 fn process_image_exec_reap_evidence() -> (usize, usize, usize) {
     return (atomic_word_load(&process_image_exec_reap_count),
             atomic_word_load(&process_image_exec_reap_clean_count),
@@ -2164,6 +2174,7 @@ must_use variant ProcessStackBootProbeResult {
 }
 
 // Both stack builders clear the same owned scratch page before writing it.
+#[test_only]
 fn process_stack_boot_probe(application: DistroElfLoadPlan,
         interpreter_bias: usize, reservation: borrow PageReservation[mode])
         -> ProcessStackBootProbeResult borrows(application) {
@@ -2554,6 +2565,7 @@ private fn process_image_unmap_pages(target: AddressSpaceRoot, count: usize, res
     }
 }
 
+#[test_only]
 inline fn process_image_unmap_ordinary(pages: sink ProcessImagePages[image]) {
     let reservation = page_allocation_ordinary();
     process_image_unmap(pages, reservation);
@@ -2900,6 +2912,7 @@ fn process_image_pair_map_ext2_in_root(
     return result;
 }
 
+#[test_only]
 private inline fn process_image_map_current_ordinary(slot: borrow ProcessImageSlot[0],
                              target: AddressSpaceRoot,
                              plan: DistroElfLoadPlan,
@@ -3035,6 +3048,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
 // point at a metadata window containing the ELF header and program table;
 // PT_LOAD contents are fetched through ext2_read_file_chunk() while pages
 // are being built.
+#[test_only]
 fn process_image_map_ext2(plan: DistroElfLoadPlan,
                           mount: borrow &Ext2Mount,
                           inode: usize,
@@ -3221,6 +3235,7 @@ fn process_image_gap_is_unmapped(pages: borrow ProcessImagePages[image]) -> bool
 // - process_image_root0_record: SetOnce.
 
 // Samples allocator metadata while holding only this pool allocation guard.
+#[test_only]
 fn process_image_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     let guard = process_image_pool_lock(&process_image_pool);
     let sample = region_pool_space_stats(guard);
@@ -3695,6 +3710,7 @@ private fn mmap_region_populate(target: AddressSpaceRoot, address: usize,
     return complete;
 }
 
+#[test_only]
 fn mmap_region_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     let guard = mmap_region_pool_lock(&mmap_region_pool);
     let sample = region_pool_space_stats(guard);
@@ -3719,6 +3735,7 @@ inline fn mmap_region_populate_current(
 
 // GitHub issue #1151: the boot suite's end-of-run page accounting. The
 // region pages and the leaf tables that map them.
+#[test_only]
 fn mmap_region_resident_pages(
         current: borrow ProcessCurrent[process, ProcessState::Running]) -> usize !{unsafe} {
     let mut target: AddressSpaceRoot = kernel_process_current_root(current);
@@ -3740,6 +3757,7 @@ fn mmap_region_resident_pages(
 
 // Only while at most one bitmap is live (PID 1's): a second one at the end
 // of the run is a leaked bitmap, and its chunk then counts as leaked too.
+#[test_only]
 fn mmap_region_pool_pages() -> usize !{unsafe} {
     let (chunks, capacity, live, bytes) = mmap_region_pool_space_stats();
     if (live > 1) { return 0; }

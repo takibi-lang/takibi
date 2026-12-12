@@ -215,6 +215,7 @@ must_use variant LogRingTracePosition {
 
 // Closed-window lookup: explicit reader order, not an inference from stamps.
 // Reporting is bounded by 1024 x 4 x 256 tag loads, outside the hot path.
+#[test_only]
 private fn log_ring_trace_reader_position(order: usize) -> LogRingTracePosition {
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         let count: usize = atomic_word_load(&log_ring_trace_cpus[cpu].claimed);
@@ -235,6 +236,7 @@ must_use variant LogRingTraceOrderProbe { Passed; Failed; }
 // Before arming any writers. Exercise the production store and report lookup
 // with one reader placed on CPU 1, then 0, then 1. No scheduling assumption
 // or timestamp is used. The real window resets this scratch afterwards.
+#[test_only]
 fn log_ring_trace_order_probe() -> LogRingTraceOrderProbe {
     static_assert(KERNEL_MAX_CORES >= 2);
     for cpu: usize in 0..<KERNEL_MAX_CORES {
@@ -280,6 +282,7 @@ fn log_ring_trace_order_probe() -> LogRingTraceOrderProbe {
 
 // Core 0, with no other CPU writing a buffer: forget the last window and
 // open the next at `head`, the head this caller just read.
+#[test_only]
 fn log_ring_trace_open(head: usize) {
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         atomic_word_store(&log_ring_trace_cpus[cpu].claimed, 0);
@@ -288,15 +291,18 @@ fn log_ring_trace_open(head: usize) {
     atomic_word_store(&log_ring_trace_active, 1);
 }
 
+#[test_only]
 fn log_ring_trace_close() {
     atomic_word_store(&log_ring_trace_active, 0);
 }
 
+#[test_only]
 private fn log_ring_trace_put(value: usize) {
     kernel_boot_log(" ");
     uart_put_udec(value);
 }
 
+#[test_only]
 private fn log_ring_trace_out(kind: usize, out: usize) {
     if (out == LOG_RING_TRACE_OUT_LOST) { kernel_boot_log(" lost"); return; }
     if (out == LOG_RING_TRACE_OUT_OTHER) {
@@ -312,6 +318,7 @@ private fn log_ring_trace_out(kind: usize, out: usize) {
     }
 }
 
+#[test_only]
 private fn log_ring_trace_line(cpu: {0..<KERNEL_MAX_CORES as usize},
                                slot: {0..<LOG_RING_TRACE_EVENTS as usize}) {
     let tag: usize = atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].tag);
@@ -370,6 +377,7 @@ private fn log_ring_trace_line(cpu: {0..<KERNEL_MAX_CORES as usize},
 // After log_ring_trace_close, from a context that may print. Writers retain
 // CPU buffer order; reader events follow their explicit logical ordinal.
 // scripts/validate_log_ring_trace.py is the only reader.
+#[test_only]
 fn log_ring_trace_report() {
     let mut stored: usize = 0;
     let mut lost: usize = 0;
@@ -400,6 +408,7 @@ fn log_ring_trace_report() {
 // The actual report traversal, also exercised without printing before the
 // window. Its reader-order digest is a fixture observation, not a protocol
 // proof or a substitute for the unchanged external trace validator.
+#[test_only]
 private fn log_ring_trace_report_events(print: bool) -> usize {
     let mut digest: usize = 0;
     for cpu: usize in 0..<KERNEL_MAX_CORES {

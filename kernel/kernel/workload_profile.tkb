@@ -56,6 +56,7 @@ let mut workload_profile_cores: [WorkloadProfileCore; KERNEL_MAX_CORES];
 // the interval's MachineStopped (StopCell), read freely by the hooks.
 private let mut workload_profile_active: StopCell(bool);
 
+#[test_only]
 private fn workload_profile_core_reset(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     let mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[cpu].mode;
     let irq_resume_mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[cpu].irq_resume_mode;
@@ -201,6 +202,7 @@ fn workload_profile_selected_pid(
 // switch being recorded after the busy-pair PIDs are known. Its first progress
 // syscall is the direct witness for that CPU; retain it so a later world-stop
 // profile boundary does not attribute the whole interval to nobody.
+#[test_only]
 fn workload_profile_capture_current_pid(pid: usize) {
     if (stop_cell_get(&workload_profile_active)) { return; }
     let raw_cpu: usize = cpu_id();
@@ -323,6 +325,7 @@ fn workload_profile_note_network_tx(bytes: usize) {
 
 // Whether an interval is open: the workload probe's own tick and selection
 // accounting follows the same window.
+#[test_only]
 fn workload_profile_is_active() -> bool {
     return stop_cell_get(&workload_profile_active);
 }
@@ -332,6 +335,7 @@ fn workload_profile_is_active() -> bool {
 // the core opening it is in EL1 running `pid`, and the hooks start counting.
 // The caller restores what each other core had selected from the values
 // read before the reset (see the comment inside).
+#[test_only]
 fn workload_profile_interval_open(
         stopped: borrow MachineStopped[&kernel_world_stop],
         guard: borrow ProcessRunGuard[lock], now: u64, pid: usize) {
@@ -377,6 +381,7 @@ fn workload_profile_interval_open(
 
 // The production half of the closing boundary: charge every online core up
 // to `now` and close its timeline interval against the pid it runs.
+#[test_only]
 fn workload_profile_interval_charge(
         stopped: borrow MachineStopped[&kernel_world_stop],
         guard: borrow ProcessRunGuard[lock], now: u64) {
@@ -391,11 +396,13 @@ fn workload_profile_interval_charge(
 }
 
 // The hooks stop counting; the counters keep their values for the report.
+#[test_only]
 fn workload_profile_interval_close(
         stopped: borrow MachineStopped[&kernel_world_stop]) {
     stop_cell_set(&workload_profile_active, stopped, false);
 }
 
+#[test_only]
 fn workload_profile_note_selected(pid: usize) {
     // Reached only through workload_busy_note_selected_locked, under the
     // IRQ-masking ProcessRunGuard. Keep that mask across the update.

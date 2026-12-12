@@ -12,7 +12,9 @@ must_use variant DiskIoResult {
 }
 
 // GitHub issue #1440: no USB disk, so no commands and no timeouts.
+#[test_only]
 fn disk_command_count() -> usize { return 0; }
+#[test_only]
 fn disk_timeout_count() -> usize { return 0; }
 
 fn disk_status() -> DiskIoResult {

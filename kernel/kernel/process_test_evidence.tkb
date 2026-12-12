@@ -69,6 +69,7 @@ fn process_test_evidence_release_clone() {
     }
 }
 
+#[test_only]
 fn process_test_evidence_clone_calls() -> usize {
     return atomic_word_load(&process_test_evidence.clone_calls);
 }
@@ -82,6 +83,7 @@ fn process_test_evidence_record_child_exit(status: ProcessEnd) {
     }
 }
 
+#[test_only]
 fn process_test_evidence_exit_42_seen() -> bool {
     return atomic_word_load(&process_test_evidence.exit_42_seen) != 0;
 }
@@ -106,12 +108,14 @@ fn process_test_evidence_record_uart_block(claim_marker: bool) -> bool {
         atomic_word_compare_exchange(&process_test_evidence.uart_block_logged, 0, 1);
 }
 
+#[test_only]
 fn process_test_evidence_set_uart_block_logged(value: bool) {
     let mut word: usize = 0;
     if (value) { word = 1; }
     atomic_word_store(&process_test_evidence.uart_block_logged, word);
 }
 
+#[test_only]
 fn process_test_evidence_uart_blocks() -> usize {
     return atomic_word_load(&process_test_evidence.uart_blocks);
 }
@@ -120,6 +124,7 @@ fn process_test_evidence_record_uart_wake() {
     atomic_word_fetch_add(&process_test_evidence.uart_wakes, 1);
 }
 
+#[test_only]
 fn process_test_evidence_uart_wakes() -> usize {
     return atomic_word_load(&process_test_evidence.uart_wakes);
 }
@@ -128,6 +133,7 @@ fn process_test_evidence_record_uart_parent_progress() {
     atomic_word_fetch_add(&process_test_evidence.uart_parent_progress, 1);
 }
 
+#[test_only]
 fn process_test_evidence_uart_parent_progress() -> usize {
     return atomic_word_load(&process_test_evidence.uart_parent_progress);
 }
@@ -136,6 +142,7 @@ fn process_test_evidence_record_timer_switch() {
     atomic_word_fetch_add(&process_test_evidence.timer_switches, 1);
 }
 
+#[test_only]
 fn process_test_evidence_timer_switches() -> usize {
     return atomic_word_load(&process_test_evidence.timer_switches);
 }
@@ -144,6 +151,7 @@ fn process_test_evidence_record_deferred_switch() {
     atomic_word_fetch_add(&process_test_evidence.deferred_switches, 1);
 }
 
+#[test_only]
 fn process_test_evidence_deferred_switches() -> usize {
     return atomic_word_load(&process_test_evidence.deferred_switches);
 }
@@ -152,6 +160,7 @@ fn process_test_evidence_record_deferred_request() {
     atomic_word_fetch_add(&process_test_evidence.deferred_requests, 1);
 }
 
+#[test_only]
 fn process_test_evidence_deferred_requests() -> usize {
     return atomic_word_load(&process_test_evidence.deferred_requests);
 }

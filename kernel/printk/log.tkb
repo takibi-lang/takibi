@@ -728,14 +728,17 @@ fn kernel_log_note_tx_spin(ticks: u64) {
     }
 }
 
+#[test_only]
 fn kernel_log_tx_spin_ticks_total() -> usize {
     return atomic_word_load(&kernel_log_tx_spin_ticks);
 }
 
+#[test_only]
 fn kernel_log_tx_byte_total() -> usize {
     return atomic_word_load(&kernel_log_tx_bytes);
 }
 
+#[test_only]
 fn kernel_log_tx_spun_total() -> usize {
     return atomic_word_load(&kernel_log_tx_spun);
 }
@@ -1595,6 +1598,7 @@ fn kernel_log_tx_writer_room() -> bool {
 // one given up, and how many commits found their slot taken (zero unless the
 // protocol is broken). Every CPU writes the ring, so these are the losses of
 // all of them, by sequence.
+#[test_only]
 fn kernel_log_ring_report() !{logs, unsafe} {
     kernel_boot_log("kernel log: records=");
     uart_put_udec(kernel_log_head_low());
@@ -1667,6 +1671,7 @@ fn uart_user_write_note_wait() {
     atomic_word_fetch_add(&uart_user_write_waits, 1);
 }
 
+#[test_only]
 fn uart_user_write_wait_total() -> usize {
     return atomic_word_load(&uart_user_write_waits);
 }
@@ -1675,6 +1680,7 @@ fn uart_user_write_note_sleep() {
     atomic_word_fetch_add(&uart_user_write_sleeps, 1);
 }
 
+#[test_only]
 fn uart_user_write_sleep_total() -> usize {
     return atomic_word_load(&uart_user_write_sleeps);
 }
@@ -1880,11 +1886,13 @@ private let mut kernel_log_peer_console_probe_sent: [AtomicWord; KERNEL_MAX_CORE
 private let mut kernel_log_peer_console_probe_turn: AtomicWord;
 
 // Core 0: give the turn to `cpu`, or take it back with 0.
+#[test_only]
 fn kernel_log_peer_console_probe_arm(cpu: usize) !{unsafe} {
     atomic_word_store(&kernel_log_peer_console_probe_turn, cpu);
 }
 
 // Core 0: whether `cpu` has had all four records admitted whole.
+#[test_only]
 fn kernel_log_peer_console_probe_done(cpu: {0..<KERNEL_MAX_CORES as usize})
         -> bool !{unsafe} {
     return atomic_word_load(&kernel_log_peer_console_probe_sent[cpu]) >=
@@ -3007,10 +3015,12 @@ fn kernel_log_bounds_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
 // 115200-baud console would measure the console, not the ring.
 const KERNEL_LOG_STORM_PER_WRITER: usize = 4;
 
+#[test_only]
 fn kernel_log_storm_per_writer() -> usize {
     return KERNEL_LOG_STORM_PER_WRITER;
 }
 
+#[test_only]
 private fn kernel_log_storm_digits(value: usize, width: usize) !{unsafe} {
     let mut place_values: [usize; 6] = { 100000, 10000, 1000, 100, 10, 1 };
     for position: usize in 0..<6 {
@@ -3028,6 +3038,7 @@ private fn kernel_log_storm_digits(value: usize, width: usize) !{unsafe} {
 // chosen at the top is the one every byte lands in (#638 stage 9: this was the
 // file's KERNEL_PREEMPTIBLE assert). The fixture reports refusal if the
 // CPU has no authority.
+#[test_only]
 fn kernel_log_storm_write(round: usize, index: usize) -> bool !{unsafe} {
     preempt_off (cpu) {
         return kernel_log_storm_write_here(cpu, round, index);
@@ -3036,6 +3047,7 @@ fn kernel_log_storm_write(round: usize, index: usize) -> bool !{unsafe} {
     }
 }
 
+#[test_only]
 private fn kernel_log_storm_write_here(cpu: CpuHere, round: usize, index: usize) -> bool !{unsafe} {
     let core: {0..<KERNEL_MAX_CORES as usize} = cpu_here_index(cpu);
     if ((atomic_word_load(&kernel_log_emergency[core]) != 0) || kernel_log_core_state[cpu].active) {
@@ -3060,10 +3072,12 @@ private fn kernel_log_storm_write_here(cpu: CpuHere, round: usize, index: usize)
 // GitHub issue #1159: AtomicWords, read by the report.
 private let mut kernel_log_storm_found: [AtomicWord; KERNEL_MAX_CORES];
 
+#[test_only]
 fn kernel_log_storm_found_mask(cpu: {0..<KERNEL_MAX_CORES as usize}) -> usize {
     return atomic_word_load(&kernel_log_storm_found[cpu]);
 }
 
+#[test_only]
 private fn kernel_log_storm_number(seq: usize, from: usize, width: usize) -> usize !{unsafe} {
     let mut value: usize = 0;
     for position: usize in 0..<6 {
@@ -3082,6 +3096,7 @@ private fn kernel_log_storm_number(seq: usize, from: usize, width: usize) -> usi
 // The storm record that begins at `seq`, read once: every writer of this
 // round has finished, so it is not changing under the read. 0: well formed
 // and new; 1: not a storm record; 2: a storm record that is wrong.
+#[test_only]
 private fn kernel_log_storm_check(seq: usize, cpu: usize, length: usize,
                                   round: usize) -> usize !{unsafe} {
     let prefix = bs"storm c";
@@ -3108,6 +3123,7 @@ private fn kernel_log_storm_check(seq: usize, cpu: usize, length: usize,
 // written meanwhile; sequences not committed -- in flight, discarded or
 // overwritten; the first of those plus one, 0 when none; storm records with a
 // wrong round, core, index or length, or repeated).
+#[test_only]
 fn kernel_log_storm_verify(start: usize, end: usize, round: usize)
         -> (usize, usize, usize, usize, usize) !{unsafe} {
     let mut records: usize = 0;
@@ -3279,6 +3295,7 @@ fn uart_terminal_write_chunk(bytes: borrow []const u8, convert: bool) -> usize {
 }
 
 // Snapshot first, then print: reporters must not recursively acquire console.
+#[test_only]
 fn kernel_console_measure_report() !{logs} {
     let mut sample: ConsoleLockMeasurement = console_measure_end();
     if (sample.acquisitions > 0 && sample.contended <= sample.acquisitions &&

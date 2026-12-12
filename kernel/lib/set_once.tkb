@@ -72,6 +72,7 @@ struct PinSharingHandles {
 
 must_use variant PinSharingHandleRead { Unpublished; Ready(RegionHandle(PinSharingCell)); }
 
+#[test_only]
 fn set_once_pin_sharing_handle(cell: &mut SetOnce(PinSharingHandles),
                               index: {0..<PIN_SHARING_HANDLES as usize}) -> PinSharingHandleRead {
     if (set_once_is_set(cell) == false) { return PinSharingHandleRead::Unpublished; }

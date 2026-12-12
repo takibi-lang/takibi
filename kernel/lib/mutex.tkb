@@ -104,6 +104,7 @@ fn mutex_release(m: *Mutex @ id, flags: usize) !{locks, unsafe} borrows(m) {
     mutex_irq_restore(flags);
 }
 
+#[test_only]
 fn mutex_is_held(m: *Mutex @ id) -> bool !{unsafe} borrows(m) {
     return spin_lock_is_held(&m.word);
 }

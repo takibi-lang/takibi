@@ -9,6 +9,7 @@
 test	kernel/init/test_driver.tkb	the boot self-test driver; its exec, reap, PID 1 start and UART RX support is kernel/init/exec.tkb (#1630)
 test	kernel/platform/qemu/init.tkb	the QEMU test root: the boot with the self-test driver, the boot probes and the ext2 fixture; kernel/platform/qemu/production.tkb is the production root (#1630)
 test	kernel/platform/rpi5/init.tkb	the RPi5 test root: the boot with the self-test driver, the boot probes and the ext2 fixture; kernel/platform/rpi5/production.tkb is the production root (#1630)
+test	kernel/init/pool_space.tkb	read-only pool snapshots of the bounded boot workload; only the test root reports them (#1638)
 test	kernel/init/contention_probes.tkb	the two-core contention probes' driver
 test	kernel/init/ext2_fixture.tkb	the ext2 fixture and the probes that mutate it
 test	kernel/kernel/asid_contention_evidence.tkb	boot contention probe

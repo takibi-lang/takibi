@@ -42,6 +42,7 @@ must_use variant UserVaRunResult { None; Found(usize); }
 
 // Lowest run of `count` consecutive unmapped pages in the user window, or
 // None. This runs only from boot probes, never on a hot path.
+#[test_only]
 fn user_va_find_free_run(count: usize) -> UserVaRunResult {
     if (count == 0 || count > USER_SPACE_PAGE_COUNT) {
         return UserVaRunResult::None;
@@ -279,11 +280,13 @@ fn user_range_check_write(
 // one. A probe runs on the boot root with no process Running, and a range
 // is the permission to dereference, which a probe of another root must not
 // hold.
+#[test_only]
 private fn user_range_probe_read(root: AddressSpaceRoot, address: usize, length: usize)
         -> bool {
     return user_range_span_ok(root, address, length, UserAccessMode::Read);
 }
 
+#[test_only]
 private fn user_range_probe_write(root: AddressSpaceRoot, address: usize, length: usize)
         -> bool {
     return user_range_span_ok(root, address, length, UserAccessMode::Write);
@@ -291,6 +294,7 @@ private fn user_range_probe_write(root: AddressSpaceRoot, address: usize, length
 
 // The boot root's bytes at `address`, compared with `expected`. Boot probes
 // only: the boot root is the active TTBR0 while they run.
+#[test_only]
 fn user_probe_boot_read_matches(address: usize, expected: borrow [const u8; 8..])
         -> bool !{unsafe} {
     let mut root: AddressSpaceRoot = address_space_boot_root();
@@ -317,6 +321,7 @@ fn user_probe_boot_read_matches(address: usize, expected: borrow [const u8; 8..]
 // function, like user_probe_boot_read_matches' own. A refused validation
 // is reported as Fault / (false, 0) and nothing is dereferenced, so a
 // probe can expect a fault as a refusal rather than as an EL1 abort.
+#[test_only]
 fn user_probe_root_write_byte(
         owner: borrow ScheduledProcessOwner[source],
         running: borrow ScheduledProcessState[source, ProcessState::Running],
@@ -351,6 +356,7 @@ fn user_probe_root_write_byte(
     }
 }
 
+#[test_only]
 fn user_probe_root_read_byte(
         owner: borrow ScheduledProcessOwner[source],
         running: borrow ScheduledProcessState[source, ProcessState::Running],
@@ -639,6 +645,7 @@ inline fn user_current_range_reprotect(
 // is or isn't loaded elsewhere in the boot sequence, and now genuinely so
 // rather than by hand-picked constant. Both pages are freed before
 // returning.
+#[test_only]
 fn user_memory_boundary_probe() -> bool {
     let base: usize = match user_va_find_free_run(3) {
         UserVaRunResult::None => { return false; }
@@ -662,6 +669,7 @@ fn user_memory_boundary_probe() -> bool {
     }
 }
 
+#[test_only]
 fn user_memory_boundary_probe_run(base: usize,
                                   data_page: sink PageOwner[data],
                                   text_page: sink PageOwner[text]) -> bool {
@@ -742,6 +750,7 @@ fn user_memory_boundary_probe_run(base: usize,
 // given, both checks below observe root 0's empty PTE instead of their
 // own root's real mapping and fail identically, regardless of the two
 // roots' genuinely different content.
+#[test_only]
 fn user_memory_root_isolation_probe() -> bool !{unsafe} {
     let index: usize = match user_va_find_free_run(1) {
         UserVaRunResult::None => { return false; }
@@ -827,6 +836,7 @@ fn user_memory_root_isolation_probe() -> bool !{unsafe} {
     }
 }
 
+#[test_only]
 fn user_memory_root_isolation_probe_run(root_a: AddressSpaceRoot, root_b: AddressSpaceRoot,
                                         index: usize, va: usize,
                                         page_a: sink PageOwner[a],
