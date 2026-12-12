@@ -55,7 +55,9 @@ JOB = "hardware-free"
 MAKEFILE = pathlib.Path("Makefile")
 PROJECTION_FAILS = False
 CI_SETUP_SECONDS = 510
-CI_CPU_FACTOR = {"lang": 1.01, "models": 0.35, "qemu": 0.85,
+# debug (#1695) is qemu's lanes split in two; it takes qemu's factor until
+# its own CI runs re-derive both from the per-lane artifacts.
+CI_CPU_FACTOR = {"lang": 1.01, "models": 0.35, "qemu": 0.85, "debug": 0.85,
                  "racelong": 1.46, "race": 1.39}
 PART_DEF = re.compile(r"^CICHECK_PART_([A-Z]+) := ", re.M)
 

@@ -3342,20 +3342,28 @@ CICHECK_PART_MODELS := modelcheck
 ## of about 66 lane minutes). The two longest race windows are a third QEMU
 ## part, racelong; the rest stay in race. Named lanes, so a new race window
 ## lands in race by default; move one here when race nears its budget again.
+##
+## The qemu part outgrew its budget too (#1695: 71 and 79.1 of 67.5 minutes
+## in runs 48977086484 and 48985378068; scripts/ci_time_budget.py --project
+## put its lanes at 5137 local CPU seconds). The debugger-driven lanes (gdb,
+## DDB, the profiler and the probe ticks, 2720 CPU seconds) are a fifth part,
+## debug; the rest stay in qemu, so a new QEMU lane lands there by default.
+CICHECK_PART_DEBUG := $(filter kernelcheck-qemu-debug kernelcheck-ddb-qemu kernelcheck-affinity-gdb-qemu kernelcheck-debug-return-abi-qemu kernelcheck-probe-ticks-qemu kernelcheck-console-gdb-qemu kernelcheck-churn-gdb-qemu kernelcheck-profile-qemu,$(KERNELCHECK_QEMU_LANES))
 KERNELCHECK_RACE_WINDOW_LANES := $(filter kernelcheck-race-window-%-qemu,$(KERNELCHECK_QEMU_LANES))
 KERNELCHECK_RACE_LONG_LANES := $(filter kernelcheck-race-window-761-qemu kernelcheck-race-window-635-qemu,$(KERNELCHECK_RACE_WINDOW_LANES))
-CICHECK_PART_QEMU := $(filter-out $(KERNELCHECK_RACE_WINDOW_LANES),$(KERNELCHECK_QEMU_LANES))
+CICHECK_PART_QEMU := $(filter-out $(KERNELCHECK_RACE_WINDOW_LANES) $(CICHECK_PART_DEBUG),$(KERNELCHECK_QEMU_LANES))
 CICHECK_PART_RACELONG := $(KERNELCHECK_RACE_LONG_LANES)
 CICHECK_PART_RACE := $(filter-out $(KERNELCHECK_RACE_LONG_LANES),$(KERNELCHECK_RACE_WINDOW_LANES))
-CICHECK_LANES := $(CICHECK_PART_LANG) $(CICHECK_PART_MODELS) $(CICHECK_PART_QEMU) $(CICHECK_PART_RACELONG) $(CICHECK_PART_RACE)
+CICHECK_LANES := $(CICHECK_PART_LANG) $(CICHECK_PART_MODELS) $(CICHECK_PART_DEBUG) $(CICHECK_PART_QEMU) $(CICHECK_PART_RACELONG) $(CICHECK_PART_RACE)
 cicheck_lanes_cicheck := $(CICHECK_LANES)
 cicheck_lanes_cicheck-lang := $(CICHECK_PART_LANG)
 cicheck_lanes_cicheck-models := $(CICHECK_PART_MODELS)
 cicheck_lanes_cicheck-qemu := $(CICHECK_PART_QEMU)
+cicheck_lanes_cicheck-debug := $(CICHECK_PART_DEBUG)
 cicheck_lanes_cicheck-racelong := $(CICHECK_PART_RACELONG)
 cicheck_lanes_cicheck-race := $(CICHECK_PART_RACE)
-.PHONY: cicheck cicheck-lang cicheck-models cicheck-qemu cicheck-racelong cicheck-race
-cicheck cicheck-lang cicheck-models cicheck-qemu cicheck-racelong cicheck-race:
+.PHONY: cicheck cicheck-lang cicheck-models cicheck-qemu cicheck-debug cicheck-racelong cicheck-race
+cicheck cicheck-lang cicheck-models cicheck-qemu cicheck-debug cicheck-racelong cicheck-race:
 	@status=0; . scripts/resource_lease.sh; \
 	rm -rf "$(LANE_TIMING_DIR)"; mkdir -p "$(LANE_TIMING_DIR)"; \
 	export TAKIBI_LANE_TIMING_DIR="$(LANE_TIMING_DIR)"; bash scripts/lane_timing.sh origin; \

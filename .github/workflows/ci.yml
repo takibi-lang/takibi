@@ -64,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [lang, models, qemu, racelong, race]
+        part: [lang, models, debug, qemu, racelong, race]
     # A hosted runner allows 6 hours; this cap only catches a hung lane. It
     # was 45 until 2026-10-02, when a green run already took 38m44s and every
     # longer one on main was cut off at 45m0s with no verdict at all.
@@ -191,7 +191,7 @@ jobs:
       # cannot happen. The checks then find them up to date. The buildchecks
       # stay in the checks step (make kernelbuild-check's own recipe).
       - name: Kernel images on every core (QEMU parts)
-        if: matrix.part == 'qemu' || matrix.part == 'racelong' || matrix.part == 'race'
+        if: matrix.part == 'qemu' || matrix.part == 'debug' || matrix.part == 'racelong' || matrix.part == 'race'
         run: |
           eval $(opam env)
           bash scripts/run_lane.sh ci-kernel-images make kernelbuild-images
