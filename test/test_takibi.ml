@@ -3564,6 +3564,41 @@ let shared_plan_fixture =
    fn reg_end(o: sink RegOwn[d]) -> u8 { return 0; }
    "
 
+(* GitHub issue #1651 (D67): a must_use variant whose payloads carry the
+   tied plan, lent and matched through a reference. *)
+let shared_variant_fixture =
+  shared_plan_fixture ^
+  "must_use variant Lent { Missing; One(Plan); Code(usize); }
+   fn lent_peek(r: borrow &Lent) -> u8 {
+     match *r {
+       Lent::Missing => { return 0; }
+       Lent::One(plan) => { return plan_peek(plan) + (plan.n as u8); }
+       Lent::Code(code) => { return code as u8; }
+     }
+   }
+   fn lent_end(r: Lent) borrows(r) {
+     match r { Lent::Missing => {} Lent::One(_) => {} Lent::Code(_) => {} }
+   }
+   "
+
+let shared_variant_case use =
+  shared_variant_fixture ^
+  "fn lent_case() -> u8 {
+     let idx: {0..<4 as usize} = 0;
+     let o = reg_make(idx);
+     let f = reg_frame(o);
+     let mut r: u8 = 0;
+     match plan_make(f) {
+       PlanResult::Invalid => {}
+       PlanResult::Valid(plan) => {
+         let mut lent: Lent = Lent::One(plan);
+         " ^ use ^ "
+       }
+     }
+     reg_release(o);
+     return r;
+   }"
+
 (* The caller body around one use of the tied local `plan`. *)
 let shared_plan_case use =
   shared_plan_fixture ^
@@ -9131,6 +9166,105 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     (expect_type_error "owner-derived slice '<value>' cannot be returned from this function (it is tied to owner 'p')"
       (shared_plan_fixture ^
         "fn plan_leak(p: borrow &Plan) -> []u8 { return p.image; }"));
+
+  Alcotest.test_case
+    "match through reference: a lent must_use variant is read in place (#1651)"
+    `Quick
+    (fun () -> ignore (infer (shared_variant_case
+      "r = lent_peek(&lent); lent_end(lent);")));
+
+  Alcotest.test_case
+    "match through reference: lending does not discharge must_use (#1651)"
+    `Quick
+    (expect_type_error "must-use value 'lent' is never handled"
+      (shared_variant_case "r = lent_peek(&lent);"));
+
+  Alcotest.test_case
+    "match through reference: a variant address is only a call argument (#1651)"
+    `Quick
+    (expect_type_error "&/&mut may only wrap a plain struct type"
+      (shared_variant_case
+        "let q: &Lent = &lent; r = lent_peek(q); lent_end(lent);"));
+
+  Alcotest.test_case
+    "match through reference: the payload binder cannot be mut (#1651)"
+    `Quick
+    (expect_type_error "cannot be a `mut` binding"
+      (shared_variant_fixture ^
+        "fn lent_mut(r: borrow &Lent) -> u8 {
+           match *r {
+             Lent::Missing => { return 0; }
+             Lent::One(mut plan) => { return plan.n as u8; }
+             Lent::Code(code) => { return code as u8; }
+           }
+         }"));
+
+  Alcotest.test_case
+    "match through reference: the borrowed payload cannot be returned (#1651)"
+    `Quick
+    (expect_type_error "owner-derived slice '<value>' cannot be returned from this function (it is tied to owner 'r')"
+      (shared_variant_fixture ^
+        "fn lent_leak(r: borrow &Lent) -> []u8 {
+           match *r {
+             Lent::Missing => { return reg_bufs[0..<1]; }
+             Lent::One(plan) => { return plan.image; }
+             Lent::Code(_) => { return reg_bufs[0..<1]; }
+           }
+         }"));
+
+  Alcotest.test_case
+    "match through reference: a resource payload is refused (#1651)"
+    `Quick
+    (expect_type_error "cannot be matched through a reference"
+      (region_fixture ^
+        "linear view HeldPermit;
+         variant Held { Empty; Own(HeldPermit); }
+         fn held_peek(h: borrow &Held) -> u8 {
+           match *h {
+             Held::Empty => { return 0; }
+             Held::Own(o) => { return 1; }
+           }
+         }"));
+
+  Alcotest.test_case
+    "match through reference: a sibling cannot end the lent variant's authority (#1651)"
+    `Quick
+    (expect_type_error "cannot consume a provenance loan owner during argument evaluation"
+      (shared_variant_fixture ^
+        "fn lent_two(r: borrow &Lent, x: u8) -> u8 { return lent_peek(r) + x; }
+         fn lent_case() -> u8 {
+           let idx: {0..<4 as usize} = 0;
+           let o = reg_make(idx);
+           let f = reg_frame(o);
+           match plan_make(f) {
+             PlanResult::Invalid => { reg_release(o); return 0; }
+             PlanResult::Valid(plan) => {
+               let mut lent: Lent = Lent::One(plan);
+               let r: u8 = lent_two(&lent, reg_end(o));
+               lent_end(lent);
+               return r;
+             }
+           }
+         }"));
+
+  Alcotest.test_case
+    "match through reference: a nested scalar field reads through a borrow (#1651)"
+    `Quick
+    (fun () -> ignore (infer (shared_plan_fixture ^
+      "struct Outer { inner: Plan; k: usize; }
+       fn outer_n(q: borrow &Outer) -> usize { return q.inner.n; }")));
+
+  Alcotest.test_case
+    "match through reference: a nested aggregate copy stays refused (#1651)"
+    `Quick
+    (expect_type_error "an aggregate containing a pointer or slice cannot be copied"
+      (shared_plan_fixture ^
+        "struct Outer { inner: Plan; k: usize; }
+         struct Wrap { outer: Outer; }
+         fn wrap_copy(w: borrow &Wrap) -> usize {
+           let mut copy: Plan = w.outer.inner;
+           return copy.n;
+         }"));
 
   Alcotest.test_case
     "region call: a tied slice cannot enter a retaining parameter" `Quick

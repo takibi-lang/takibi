@@ -3918,8 +3918,21 @@ back to DMA.
   callee, the parameter, or `&p.f` of it, may be forwarded to another
   `borrow &U` parameter. A `let` binding of the address, a return, a store,
   an aggregate, a retaining `&T` parameter and a `borrow &mut T` parameter
-  stay refused. Block-scoped borrows and matching through a reference are
-  later stages of D64.
+  stay refused. Block-scoped `let` borrows are a later stage of D64.
+- **Matching a variant through a reference** (GitHub issue #1651, D67):
+  a closed variant `V` without static or type arguments may be a
+  `borrow &V` parameter, and `&v` of a local variant, `must_use` included,
+  is accepted under the call-argument rule above. Lending a `must_use`
+  variant does not handle it: its owner must still match or move it.
+  `match *p` with `p: borrow &V` reads the case through the reference
+  without copying the variant. A struct payload binds as `&Payload`, a
+  pointer into the variant's storage that carries `p`'s tie; other payloads
+  bind by value. The binder cannot be `mut`. A payload with an affine,
+  linear, must-use, indexed-owner or view part cannot be matched through a
+  reference. Anywhere else, `&v` of a variant is refused. In a projection
+  chain `p.a.b`, the inner `p.a` is a place, so a scalar or slice field
+  may be read through a borrowed record. Copying an aggregate field that
+  holds a slice out of it is still refused.
 - **Callee retention boundary**: an authority-derived pointer or slice may be
   passed to a named Takibi function only when the corresponding parameter is
   declared `borrow &T`, `borrow &mut T`, `borrow *T`,
