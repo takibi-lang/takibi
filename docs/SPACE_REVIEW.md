@@ -1828,3 +1828,15 @@ three kernel edits replace `// poll-bound:` comments with attributes on the
 same loops; no statement, type or code generation changes, so neither
 production kernel's bytes nor layout can move. The measurement recorded on
 main at the rebase base stands.
+
+## riscv32 U-mode entry and Sv32 harness (#1671 slice b, 2026-12-12)
+
+The riscv32 trap lowering gained the sscratch user-entry convention, and
+kernel/arch/riscv/boot/fdt_timebase.tkb reads the FDT timebase
+(compiled only for riscv32 and linux_user/fdt). Sv32 primitives
+(kernel/arch/riscv/mm/sv32.tkb) and the user program are linked only into the
+riscv32 test harness. `scripts/space_delta.py` against origin/main: both
+production kernels are unchanged (QEMU text 931940, data 4728, bss 1376256,
+usable RAM start 0x40238000; RPi5 text 4327152, data 5704, bss 1871872,
+usable RAM start 0x7f0000), and no data, BSS or read-only symbol changed
+size. Accepted.
