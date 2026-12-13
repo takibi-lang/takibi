@@ -1875,3 +1875,22 @@ against origin/main 3f45b37ef: QEMU text 930836, data 4728, bss 1376256,
 usable RAM start 0x40238000; RPi5 text 4325976, data 5704, bss 1875968,
 usable RAM start 0x7f0000, all unchanged, and no data, BSS or read-only
 symbol changed size. Accepted.
+
+## #1666 fan and thermal (measured on 3eaf9b045)
+
+`scripts/space_delta.py` against 3eaf9b045, standard linked kernels. QEMU
+gains /proc/takibi fan and thermal entries that render "none"; RPi5 also gains
+the GPIO45 fan control and the AVS monitor read.
+
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+| --- | --- | --- | --- | --- |
+| production text | 697380 | 698644 | 4092100 | 4094220 |
+| production data | 3152 | 3152 | 4128 | 4144 |
+| production bss | 1343488 | 1343488 | 1814528 | 1810432 |
+| usable_ram_start | 0x40238000 | 0x40238000 | 0x7f0000 | 0x7f0000 |
+
+Production text grows by 1264 bytes (QEMU) and 2120 bytes (RPi5). The new
+data is the AVS monitor handle (8 bytes) and its BootOnce (16), both RPi5 only.
+RPi5 BSS is 4096 bytes smaller. That is page alignment from the moved layout,
+not a saving. The usable RAM start and page reservations are unchanged, and
+there is no allocation and no new lifetime. Accepted as is.
