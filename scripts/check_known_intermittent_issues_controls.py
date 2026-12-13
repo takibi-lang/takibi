@@ -13,12 +13,23 @@ a `check_` member on purpose: it waits on nothing.
 
 import importlib.util
 import io
+import os
 import pathlib
 import sys
 import tempfile
 from contextlib import redirect_stdout
 
 from pass_line import CaseCount, report_pass
+
+# GitHub issue #1389: run inside a land, these come from the outer land.sh;
+# a case that wants one sets it on that one call.
+os.environ.pop('TAKIBI_LAND_ALLCHECK', None)
+os.environ.pop('TAKIBI_LANE_TIMING_DIR', None)
+os.environ.pop('TAKIBI_AWAIT_TIMING_LANE', None)
+os.environ.pop('TAKIBI_RESOURCE_LEASE_HELD', None)
+os.environ.pop('TAKIBI_LANE_CACHE_TESTED', None)
+os.environ.pop('TAKIBI_LANE_CACHE_DIR', None)
+os.environ.pop('TAKIBI_LAND_FULL', None)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GATE = ROOT / "scripts" / "slowcheck_known_intermittent_issues.py"
