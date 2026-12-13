@@ -185,10 +185,32 @@ with tempfile.TemporaryDirectory() as temporary:
     finally:
         inventory.REPO_ROOT, inventory.RAW_DEREF_BUDGET = old_root, old_budget
 
+# GitHub issue #1696: the production string-cast floor. A cast is found on
+# its line; a comment, a bs literal, an EL0 `as *u8 as usize`, and a literal
+# that merely holds the text are not casts.
+CASES.note()
+found = inventory.string_casts(
+    'fn f() -> *u8 {\n    return "x" as *u8;\n}\n'
+    'fn g() { log("a\\n"); write(bs"\\"as *u8"); svc("p" as *u8 as usize); }\n'
+    '// "y" as *u8 in a comment\n'
+    'fn h() { log("b"  as  *u8); }\n')
+if found != [2, 6]:
+    raise SystemExit(f"string-cast control: expected lines [2, 6], got {found}")
+with tempfile.TemporaryDirectory() as tmp:
+    CASES.note()
+    depfile = Path(tmp) / "empty.d"
+    depfile.write_text("x.o:\n", encoding="ascii")
+    with redirect_stdout(io.StringIO()) as output:
+        status = inventory.check_string_casts_main(["qemu", str(depfile)])
+    if status != 1 or "nothing was examined" not in output.getvalue():
+        raise SystemExit("string-cast control: an empty depfile reported PASS")
+
 report_pass(
     "trusted-base lexical controls",
     "verified; the raw-deref ratchet refuses a file with no row, over, under, "
     "gone or zero, is not held to another target's files, and --lower "
     "lowers, never raises and drops a zero row; a compiled zero-site "
-    "payload passes but an empty depfile cannot report PASS",
+    "payload passes but an empty depfile cannot report PASS; the production "
+    "string-cast floor finds a literal cast to *u8 and nothing else, and "
+    "cannot pass on an empty depfile",
     cases=CASES.ran)

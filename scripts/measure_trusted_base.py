@@ -379,9 +379,54 @@ def measure(paths: list[Path]) -> dict:
     }
 
 
+# GitHub issue #1696, maintainer D73 (c): a string literal is already *u8,
+# NUL-terminated by the compiler, so a cast `"..." as *u8` only hides where a
+# string leaves the checked forms. The production images reached zero; a
+# name that is not a literal travels as []const u8 (log.tkb's uart_write).
+# `as *u8 as T` (an EL0 syscall argument) is not this cast.
+STRING_CAST_RE = re.compile(r'"(?:\\.|[^"\\])*"\s*as\s*\*u8\b(?!\s*as\b)')
+
+
+def string_casts(text: str) -> list[int]:
+    """Line numbers of each string-literal cast to *u8 outside comments."""
+    from source_scan import code_only
+    code = code_only(text)
+    return [code.count("\n", 0, match.start()) + 1
+            for match in STRING_CAST_RE.finditer(code)]
+
+
+def check_string_casts_main(args: list[str]) -> int:
+    if len(args) != 2 or args[0] not in ("qemu", "rpi5"):
+        sys.exit("usage: measure_trusted_base.py --check-string-casts qemu|rpi5 "
+                 "PRODUCTION_DEPFILE")
+    target, depfile = args[0], Path(args[1])
+    compiled = sorted(
+        Path(name).relative_to(REPO_ROOT).as_posix()
+        if Path(name).is_absolute() else name
+        for name in read_depfile_sources(depfile))
+    if not compiled:
+        print(f"FAIL string-casts: {depfile} names no source; nothing was examined")
+        return 1
+    found = [f"{name}:{line}" for name in compiled
+             for line in string_casts((REPO_ROOT / name).read_text())]
+    for site in found:
+        print(f"ERROR string-casts: {site}: a string literal cast to *u8; a "
+              "literal already is one (drop the cast), and a name that is not "
+              "a literal is []const u8 (#1696)")
+    if found:
+        print(f"FAIL string-casts: {len(found)} in the {target} production image")
+        return 1
+    report_pass("string-casts",
+                f"{target} production: no string literal cast to *u8 in "
+                f"{len(compiled)} compiled source(s)", files=len(compiled))
+    return 0
+
+
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "--check-raw-deref":
         sys.exit(check_raw_deref_main(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "--check-string-casts":
+        sys.exit(check_string_casts_main(sys.argv[2:]))
     parser = argparse.ArgumentParser()
     parser.add_argument("--verbose", action="store_true",
                         help="list each class's sources and unsafe-site classifications")
