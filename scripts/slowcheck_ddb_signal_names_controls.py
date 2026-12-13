@@ -89,22 +89,22 @@ def main() -> int:
     # the view prints it as a hex remainder.
     failures += case(
         "a signal accepted and not named",
-        edit(DEBUGGER, '        10 => { return "sigusr1" as *u8; }\n', ""),
+        edit(DEBUGGER, '        10 => { return bs"sigusr1"; }\n', ""),
         "has no arm for it")
 
     # A word beside the wrong number reads as a correct view.
     failures += case(
         "a word that does not spell its number",
-        edit(DEBUGGER, '15 => { return "sigterm" as *u8; }',
-             '15 => { return "sigkill" as *u8; }'),
+        edit(DEBUGGER, '15 => { return bs"sigterm"; }',
+             '15 => { return bs"sigkill"; }'),
         "rather than `sigterm`")
 
     # A word for a number the renderer never walks.
     failures += case(
         "a word outside the walked signals",
-        edit(DEBUGGER, '        _ => { return "sig?" as *u8; }',
-             '        32 => { return "sigrtmin" as *u8; }\n'
-             '        _ => { return "sig?" as *u8; }'),
+        edit(DEBUGGER, '        _ => { return bs"sig?"; }',
+             '        32 => { return bs"sigrtmin"; }\n'
+             '        _ => { return bs"sig?"; }'),
         "outside the 31 standard signals")
 
     # The GDB view spells the constants: one beside the wrong number, or one
@@ -164,8 +164,8 @@ def main() -> int:
     # And a signal's arm only in a comment is not an arm.
     failures += case(
         "a signal arm only in a comment",
-        edit(DEBUGGER, '        10 => { return "sigusr1" as *u8; }\n',
-             '        // 10 => { return "sigusr1" as *u8; }\n'),
+        edit(DEBUGGER, '        10 => { return bs"sigusr1"; }\n',
+             '        // 10 => { return bs"sigusr1"; }\n'),
         "has no arm for it")
 
     failures += case(
