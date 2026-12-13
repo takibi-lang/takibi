@@ -343,6 +343,25 @@ def main():
     for output in (text_report, board_series):
         if identity not in output or "6.18.60-v8-16k+" not in output:
             sys.exit("FAIL run-kernel-load-controls: missing board kernel identity")
+    # GitHub issue #1666: the fan and thermal probe reads its last two lines,
+    # and an rpi5 sample says its conditions, even when nothing was recorded.
+    parse = run_kernel_load.parse_conditions
+    if (parse(["cat ...", "on", "52350"]) != ("on", 52350) or
+            parse(["off", "-1200"]) != ("off", -1200) or
+            parse(["none", "none"]) != ("none", None) or
+            parse(["on", "invalid"]) != ("on", None) or
+            parse(["on"]) is not None or parse(["sh: cat: EIO", "52350"]) is not None or
+            parse(["on", "52.3"]) is not None):
+        sys.exit("FAIL run-kernel-load-controls: fan and thermal probe misread")
+    measured = {"fan": "on", "start_millidegrees": 41250, "end_millidegrees": 60000}
+    controlled = series_section("2026-10-31", "rpi5", "abc", args, takibi, board, None,
+                                identity, None, measured)
+    if ("Takibi conditions: fan on, temperature start 41.2 C, end 60.0 C." not in controlled
+            or "Linux conditions: fan and temperature unrecorded." not in controlled
+            or "Takibi conditions: fan and temperature unrecorded." not in board_series):
+        sys.exit("FAIL run-kernel-load-controls: rpi5 run conditions went unsaid")
+    if "conditions" in text:
+        sys.exit("FAIL run-kernel-load-controls: a QEMU table claims run conditions")
     report_pass("run-kernel-load-controls", "skips, Linux transcripts and series tables read as meant",
                 tables=text.count("### "))
 

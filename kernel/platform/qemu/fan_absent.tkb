@@ -1,0 +1,18 @@
+// QEMU virt has no fan and no temperature sensor (GitHub issue #1666).
+// kernel/fs/procfs.tkb names these for /proc/takibi/fan and
+// /proc/takibi/thermal; here they answer that the devices are absent.
+//
+// Current limitations:
+// - None beyond absence: nothing is read or written.
+
+fn platform_thermal_read() -> PlatformThermalResult {
+    return PlatformThermalResult::NoSensor;
+}
+
+fn platform_fan_state() -> PlatformFanResult {
+    return PlatformFanResult::NoFan;
+}
+
+fn platform_fan_set(on: bool) -> PlatformFanResult {
+    return PlatformFanResult::NoFan;
+}

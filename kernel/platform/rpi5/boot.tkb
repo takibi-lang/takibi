@@ -253,6 +253,14 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
         }
     }
 
+    // GitHub issue #1666: the temperature sensor for benchmark records.
+    // Silent and not fatal: without it /proc/takibi/thermal reads "none".
+    match rpi5_avs_verify_boot_dtb(phase) {
+        Rpi5AvsDtbResult::Invalid => {}
+        Rpi5AvsDtbResult::Missing => {}
+        Rpi5AvsDtbResult::Verified(base) => {}
+    }
+
     match rpi5_psci_apply_boot_dtb(phase) {
         Rpi5PsciDtbResult::Invalid => {
             kernel_boot_log("psci: invalid boot DTB method; halting\n");

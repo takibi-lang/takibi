@@ -195,5 +195,11 @@ dev_mounted=true
 # Keep Linux's virtual devices usable within chroot; the root's nodev flag
 # does not apply to the separately mounted devtmpfs.
 echo "load: linux-kernel $linux_release"
+# GitHub issue #1666: the temperature when the workload starts and ends,
+# beside Takibi's /proc/takibi/thermal readings.
+echo "usb-root: thermal start millidegrees=$(busybox cat /sys/class/thermal/thermal_zone0/temp)"
+load_status=0
 busybox env -i PATH=/bin HOME=/ TERM=vt100 LOAD_ROOT= \
-    busybox chroot /usb /bin/sh /bin/load.sh "$@" </dev/null
+    busybox chroot /usb /bin/sh /bin/load.sh "$@" </dev/null || load_status=$?
+echo "usb-root: thermal end millidegrees=$(busybox cat /sys/class/thermal/thermal_zone0/temp)"
+(exit "$load_status")

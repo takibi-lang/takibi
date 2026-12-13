@@ -603,6 +603,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/printk/number.tkb
 KERNEL_UNUSED_CHECKED_QEMU := \
 	kernel/platform/qemu/usb_disk_absent.tkb \
+	kernel/platform/qemu/fan_absent.tkb \
 	kernel/drivers/block/virtio_blk.tkb \
 	kernel/drivers/block/virtio_blk_dma.tkb \
 	kernel/drivers/net/virtio_net.tkb \
@@ -643,6 +644,7 @@ KERNEL_UNUSED_CHECKED_RPI5 := \
 	kernel/platform/rpi5/rp1_dtb.tkb \
 	kernel/platform/rpi5/rp1_gem_dtb.tkb \
 	kernel/platform/rpi5/system_timer_dtb.tkb \
+	kernel/platform/rpi5/fan.tkb \
 	kernel/platform/rpi5/timer_irq.tkb \
 	kernel/platform/rpi5/device_map.tkb \
 	kernel/platform/rpi5/uart.tkb \

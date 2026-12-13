@@ -61,16 +61,26 @@ let mut gem: IoHandle(Rp1GemRegs);
 io struct Rp1ClocksEthRegs {
     clk_eth_ctrl: u32 at 0x64;
 }
+// GPIO45 (bank 2 bit 11) is the fan line (kernel/platform/rpi5/fan.tkb,
+// GitHub issue #1666); the boot DTB check covers 0xC000 bytes of each block.
 io struct Rp1GpioCtrlRegs {
     gpio32_ctrl: u32 at 0x4024;
+    gpio45_ctrl: u32 at 0x805C;
 }
 io struct Rp1GpioRioRegs {
     bank1_out_set: u32 at 0x6000;
     bank1_oe_set: u32 at 0x6004;
     bank1_out_clr: u32 at 0x7000;
+    bank2_out: u32 at 0x8000;
+    bank2_oe: u32 at 0x8004;
+    bank2_out_set: u32 at 0xA000;
+    bank2_oe_set: u32 at 0xA004;
+    bank2_out_clr: u32 at 0xB000;
+    bank2_oe_clr: u32 at 0xB004;
 }
 io struct Rp1GpioPadsRegs {
     gpio32: u32 at 0x4014;
+    gpio45: u32 at 0x8030;
 }
 let mut rp1_clocks: IoHandle(Rp1ClocksEthRegs);
 let mut rp1_gpio_ctrl: IoHandle(Rp1GpioCtrlRegs);

@@ -20,7 +20,12 @@ private fn procfs_clock_ticks(ticks: usize) -> usize {
 // one writable node. /proc/takibi/security lists every security property
 // this boot took degraded through security_floor (GitHub issue #1245).
 
-enum ProcfsNodeKind: u8 { Root; ProcessDirectory; Stat; Cmdline; TakibiDirectory; TakibiProfile; TakibiSecurity; }
+enum ProcfsNodeKind: u8 { Root; ProcessDirectory; Stat; Cmdline; TakibiDirectory; TakibiProfile; TakibiSecurity; TakibiFan; TakibiThermal; }
+
+// GitHub issue #1666: the platform's fan and temperature sensor, answered by
+// kernel/platform/rpi5/fan.tkb or kernel/platform/qemu/fan_absent.tkb.
+must_use variant PlatformFanResult { On; Off; NoFan; }
+must_use variant PlatformThermalResult { NoSensor; Invalid; Millidegrees(i64); }
 
 struct ProcfsNode {
     kind: ProcfsNodeKind;
@@ -35,6 +40,8 @@ const PROCFS_ROOT_INODE: usize = 0xF0000000;
 const PROCFS_TAKIBI_INODE: usize = 0xF0000001;
 const PROCFS_TAKIBI_PROFILE_INODE: usize = 0xF0000002;
 const PROCFS_TAKIBI_SECURITY_INODE: usize = 0xF0000003;
+const PROCFS_TAKIBI_FAN_INODE: usize = 0xF0000004;
+const PROCFS_TAKIBI_THERMAL_INODE: usize = 0xF0000005;
 // The /proc root's getdents offset after "takibi" and before any pid; a
 // pid offset carries this bit too, so 0 still means "nothing yet". Bit 31
 // exists at both usize widths and sits above PID_MAX (32768) (GitHub issue
@@ -109,6 +116,18 @@ fn procfs_lookup(path: borrow []const u8) -> ProcfsLookupResult !{unsafe} {
             };
             return ProcfsLookupResult::Found(security);
         }
+        bs"takibi/fan" => {
+            let mut fan: ProcfsNode = {
+                ProcfsNodeKind::TakibiFan, 0, PROCFS_TAKIBI_FAN_INODE
+            };
+            return ProcfsLookupResult::Found(fan);
+        }
+        bs"takibi/thermal" => {
+            let mut thermal: ProcfsNode = {
+                ProcfsNodeKind::TakibiThermal, 0, PROCFS_TAKIBI_THERMAL_INODE
+            };
+            return ProcfsLookupResult::Found(thermal);
+        }
         _ => {}
     }
     let mut leaf: []const u8 = bs"";
@@ -161,12 +180,16 @@ fn procfs_inode_is_ours(inode: usize) -> bool {
     return inode == PROCFS_ROOT_INODE || inode == PROCFS_TAKIBI_INODE ||
            inode == PROCFS_TAKIBI_PROFILE_INODE ||
            inode == PROCFS_TAKIBI_SECURITY_INODE ||
+           inode == PROCFS_TAKIBI_FAN_INODE ||
+           inode == PROCFS_TAKIBI_THERMAL_INODE ||
            inode >= PROCFS_PID_INODE_BASE;
 }
 
-// The one node a process may open for writing.
+// The nodes a process may open for writing: the profiler's control and
+// (GitHub issue #1666) the fan's.
 fn procfs_node_is_writable(node: ProcfsNode) -> bool {
-    return node.kind == ProcfsNodeKind::TakibiProfile;
+    return node.kind == ProcfsNodeKind::TakibiProfile ||
+           node.kind == ProcfsNodeKind::TakibiFan;
 }
 
 fn procfs_inode_kind(inode: usize) -> ProcfsNodeKind {
@@ -174,6 +197,8 @@ fn procfs_inode_kind(inode: usize) -> ProcfsNodeKind {
     if (inode == PROCFS_TAKIBI_INODE) { return ProcfsNodeKind::TakibiDirectory; }
     if (inode == PROCFS_TAKIBI_PROFILE_INODE) { return ProcfsNodeKind::TakibiProfile; }
     if (inode == PROCFS_TAKIBI_SECURITY_INODE) { return ProcfsNodeKind::TakibiSecurity; }
+    if (inode == PROCFS_TAKIBI_FAN_INODE) { return ProcfsNodeKind::TakibiFan; }
+    if (inode == PROCFS_TAKIBI_THERMAL_INODE) { return ProcfsNodeKind::TakibiThermal; }
     let suffix: usize = (inode - PROCFS_PID_INODE_BASE) % 4;
     if (suffix == 0) { return ProcfsNodeKind::ProcessDirectory; }
     if (suffix == 1) { return ProcfsNodeKind::Stat; }
@@ -358,6 +383,37 @@ private fn procfs_render_security(output: borrow uninit [u8; 1024..]) -> usize
     return offset;
 }
 
+// /proc/takibi/fan: "on", "off" or "none" (no fan on this platform).
+private fn procfs_render_fan(output: borrow uninit [u8; 1024..]) -> usize
+        ensures init(output[0..<result]) {
+    match platform_fan_state() {
+        PlatformFanResult::On => { return procfs_put_text(output, 0, bs"on\n"); }
+        PlatformFanResult::Off => { return procfs_put_text(output, 0, bs"off\n"); }
+        PlatformFanResult::NoFan => { return procfs_put_text(output, 0, bs"none\n"); }
+    }
+}
+
+// /proc/takibi/thermal: millidegrees Celsius, as Linux's
+// thermal_zone0/temp prints them, or "none" / "invalid".
+private fn procfs_render_thermal(output: borrow uninit [u8; 1024..]) -> usize
+        ensures init(output[0..<result]) {
+    match platform_thermal_read() {
+        PlatformThermalResult::NoSensor => { return procfs_put_text(output, 0, bs"none\n"); }
+        PlatformThermalResult::Invalid => { return procfs_put_text(output, 0, bs"invalid\n"); }
+        PlatformThermalResult::Millidegrees(value) => {
+            let mut offset: usize = 0;
+            let mut magnitude: i64 = value;
+            if (value < 0) {
+                offset = procfs_put_byte(output, 0, 0x2D);
+                magnitude = 0 - value;
+            }
+            offset = procfs_put_usize(output, offset, magnitude as usize);
+            offset = procfs_put_byte(output, offset, 0x0A);
+            return offset;
+        }
+    }
+}
+
 // Renders a procfs file's text into output and answers its length. The
 // bytes before that length are initialized (GitHub issue #977); the rest
 // are left as they were.
@@ -369,6 +425,12 @@ fn procfs_render_file(inode: usize, output: borrow uninit [u8; 1024..])
     }
     if (inode == PROCFS_TAKIBI_SECURITY_INODE) {
         return procfs_render_security(output);
+    }
+    if (inode == PROCFS_TAKIBI_FAN_INODE) {
+        return procfs_render_fan(output);
+    }
+    if (inode == PROCFS_TAKIBI_THERMAL_INODE) {
+        return procfs_render_thermal(output);
     }
     let pid: usize = procfs_inode_pid(inode);
     let snapshot: ProcessDiagnosticSnapshot =
@@ -455,6 +517,7 @@ fn procfs_pid_name(pid: usize, output: borrow uninit [u8; 20..]) -> usize
 // session sampling is refused, so of two racing stops the loser can tell (#1339).
 fn procfs_write(inode: usize, bytes: []const u8) -> usize
         !{allocates, requires_mmu, unsafe} {
+    if (inode == PROCFS_TAKIBI_FAN_INODE) { return procfs_write_fan(bytes); }
     if (inode != PROCFS_TAKIBI_PROFILE_INODE) { return LINUX_EBADF; }
     match profile_session_control(bytes) {
         ProfileControlResult::Started => { return 0; }
@@ -464,6 +527,24 @@ fn procfs_write(inode: usize, bytes: []const u8) -> usize
         ProfileControlResult::NoPmu => { return LINUX_ENODEV; }
         ProfileControlResult::OutOfMemory => { return LINUX_ENOMEM; }
         ProfileControlResult::Invalid => { return LINUX_EINVAL; }
+    }
+}
+
+// GitHub issue #1666: the fan's only commands are "on" and "off", with an
+// optional newline, so a write cannot reach any other register.
+private fn procfs_write_fan(bytes: []const u8) -> usize {
+    let mut on: bool = false;
+    match bytes {
+        bs"on" => { on = true; }
+        bs"on\n" => { on = true; }
+        bs"off" => {}
+        bs"off\n" => {}
+        _ => { return LINUX_EINVAL; }
+    }
+    match platform_fan_set(on) {
+        PlatformFanResult::NoFan => { return LINUX_ENODEV; }
+        PlatformFanResult::On => { if (on) { return 0; } return LINUX_EIO; }
+        PlatformFanResult::Off => { if (on) { return LINUX_EIO; } return 0; }
     }
 }
 

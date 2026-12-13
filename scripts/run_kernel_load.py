@@ -100,6 +100,58 @@ def ddb_read_unimpl(session):
             for m in UNIMPL.finditer(text, start)]
 
 
+# GitHub issue #1666 (maintainer decision D55): an RPi5 benchmark runs with
+# the fan full on and records the temperature when it starts and ends. The
+# probe is typed into the same shell before and after load.sh; its end
+# marker is computed by ash ($((1+1))), so the echoed command line cannot
+# satisfy the wait. No pipe and no command substitution, as in load.sh.
+FAN_ON_COMMAND = "echo on > /proc/takibi/fan"
+CONDITION_PROBE = "cat /proc/takibi/fan /proc/takibi/thermal; echo load-probe-$((40+2))"
+CONDITION_END = b"\nload-probe-42\n"
+CONDITION_SECONDS = 30
+
+
+def probe_conditions(session, fan_on):
+    """(fan state, millidegrees or None) read through the shell, or None."""
+    if churn.shell_resync(session) is False:
+        return None
+    start = len(session.normalized())
+    command = (FAN_ON_COMMAND + "; " if fan_on else "") + CONDITION_PROBE
+    session.send(command.encode("ascii") + b"\n")
+    answer = session.wait_for(lambda n: CONDITION_END in n[start:] or None,
+                              CONDITION_SECONDS, watch_from=start,
+                              await_name="fan and thermal probe")
+    if answer is not True:
+        return None
+    text = session.normalized()[start:]
+    body = text[:text.index(CONDITION_END)].decode("ascii", "replace")
+    lines = [line.strip() for line in body.split("\n") if line.strip()]
+    return parse_conditions(lines)
+
+
+def parse_conditions(lines):
+    """The fan and thermal lines just before the probe's end marker."""
+    if len(lines) < 2 or lines[-2] not in ("on", "off", "none"):
+        return None
+    temperature = lines[-1]
+    if re.fullmatch(r"-?[0-9]+", temperature):
+        return lines[-2], int(temperature)
+    if temperature in ("none", "invalid"):
+        return lines[-2], None
+    return None
+
+
+def conditions_text(conditions):
+    """One line for reports and series sections; unrecorded when absent."""
+    if not conditions:
+        return "fan and temperature unrecorded"
+    def degrees(value):
+        return "unknown" if value is None else f"{value / 1000:.1f} C"
+    return (f"fan {conditions.get('fan', 'unrecorded')}, temperature start "
+            f"{degrees(conditions.get('start_millidegrees'))}, end "
+            f"{degrees(conditions.get('end_millidegrees'))}")
+
+
 def run_load(session, seconds, jobs, loops, phases, stall_seconds):
     """Type one load.sh and follow it. (failure or None, per-phase record)."""
     if churn.shell_resync(session) is False:
@@ -386,6 +438,16 @@ def import_reference(args):
             return ("expected one verified usb-root run preflight with a pristine "
                     "fixture SHA-256; supply the complete Linux UART transcript")
         record["__fixture_sha256__"] = receipts[0][1].decode("ascii")
+        # GitHub issue #1666: usb-root prints thermal_zone0 when the workload
+        # starts and ends. Linux runs the fan uncontrolled at full speed here
+        # (pwm-fan is not bound in the RAM init boot, #1664).
+        temperatures = re.findall(rb"^usb-root: thermal (start|end) millidegrees=(-?[0-9]+)$",
+                                  transcript, re.M)
+        found = {which.decode(): int(value) for which, value in temperatures}
+        record["__conditions__"] = {
+            "fan": "full (pwm-fan unbound, #1664)",
+            "start_millidegrees": found.get("start"),
+            "end_millidegrees": found.get("end")} if found else None
     if args.linux_timing_log:
         try:
             with open(args.linux_timing_log, "rb") as handle:
@@ -509,7 +571,7 @@ def series_cell(entry, key, form):
 
 
 def series_section(date, platform, head, args, record, reference, failure,
-                   kernel_identity=None, fixture_digest=None):
+                   kernel_identity=None, fixture_digest=None, conditions=None):
     """One sample as one table per program, Takibi beside Linux (#1158)."""
     linux = reference if isinstance(reference, dict) else {}
     lines = [f"## {date} {platform}", "",
@@ -521,6 +583,10 @@ def series_section(date, platform, head, args, record, reference, failure,
         lines.append(linux["__problem__"] + ".")
     if kernel_identity is not None:
         lines.append(f"Takibi ELF: {kernel_identity}.")
+    if platform == "rpi5":
+        lines.append(f"Takibi conditions: {conditions_text(conditions)}.")
+        if linux:
+            lines.append(f"Linux conditions: {conditions_text(linux.get('__conditions__'))}.")
     if fixture_digest is not None:
         lines.append(f"Takibi launch fixture SHA-256: {fixture_digest}.")
     lines.append("")
@@ -582,11 +648,13 @@ def environment_lines(transcript_path, limit=12):
 
 
 def write_sample_json(path, args, record, reference, failure, kernel_identity,
-                      kernel_elf_path, revision, fixture_digest, unimpl, transcript_path=None):
+                      kernel_elf_path, revision, fixture_digest, unimpl, transcript_path=None,
+                      conditions=None):
     """One sample, machine-readable, for scripts/perf_weekly.py (#1158)."""
     if isinstance(reference, dict):
         linux = {"kernel": reference.get("__kernel__"),
                  "problem": reference.get("__problem__"),
+                 "conditions": reference.get("__conditions__"),
                  "phases": {name: entry for name, entry in reference.items()
                             if not name.startswith("__")}}
     else:
@@ -597,6 +665,7 @@ def write_sample_json(path, args, record, reference, failure, kernel_identity,
               "kernel_identity": kernel_identity,
               "kernel_elf": kernel_elf_path, "revision": revision,
               "fixture_sha256": fixture_digest,
+              "conditions": conditions,
               "unimpl": None if unimpl is None else [list(pair) for pair in unimpl],
               "environment_lines": environment_lines(transcript_path)}
     with open(path, "w", encoding="ascii") as handle:
@@ -605,7 +674,7 @@ def write_sample_json(path, args, record, reference, failure, kernel_identity,
 
 
 def report_lines(label, args, record, unimpl, reference, kernel_identity, revision,
-                 fixture_digest=None):
+                 fixture_digest=None, conditions=None):
     if args.platform == "qemu":
         smp = shell_vcpus()
         verdict = "times RECORDED, not judged"
@@ -619,6 +688,8 @@ def report_lines(label, args, record, unimpl, reference, kernel_identity, revisi
     lines.append(f"{label} kernel revision={revision}")
     if fixture_digest is not None:
         lines.append(f"{label} launch fixture sha256={fixture_digest}")
+    if args.platform == "rpi5":
+        lines.append(f"{label} conditions: {conditions_text(conditions)}")
     if isinstance(reference, str):
         lines.append(f"{label} linux reference: none ({reference})")
     elif reference is not None:
@@ -753,6 +824,7 @@ def main():
     unimpl = None
     ready = None
     workload_capture = b""
+    conditions = None
     capture_invocation = not args.no_reference and (
         reference is not None or args.platform == "qemu")
     try:
@@ -765,8 +837,21 @@ def main():
                        "the shell never became ready")
         if failure is None:
             workload_start = len(session.normalized()) if capture_invocation else None
+            if args.platform == "rpi5":
+                probed = probe_conditions(session, fan_on=True)
+                if probed is None or probed[0] != "on":
+                    failure = ("the fan did not report on before the load: "
+                               f"{probed!r} (#1666)")
+                else:
+                    conditions = {"fan": probed[0], "start_millidegrees": probed[1]}
+        if failure is None:
             failure, record = run_load(session, args.seconds, args.jobs,
                                        args.loops, args.phases, stall_seconds)
+            if args.platform == "rpi5" and failure is None:
+                probed = probe_conditions(session, fan_on=False)
+                if probed is not None:
+                    conditions["fan_end"] = probed[0]
+                    conditions["end_millidegrees"] = probed[1]
             if workload_start is not None:
                 workload_capture = session.normalized()[workload_start:]
         # The inventory is read after a failed phase too: a missing syscall
@@ -827,18 +912,18 @@ def main():
             failure = f"Linux reference: {problem}"
     boot_dir.cleanup()
     lines = report_lines(label, args, record, unimpl, reference, kernel_identity, revision,
-                         fixture_digest)
+                         fixture_digest, conditions)
     if args.record:
         section = series_section(
             datetime.date.today().isoformat(), args.platform, revision, args,
-            record, reference, failure, kernel_identity, fixture_digest)
+            record, reference, failure, kernel_identity, fixture_digest, conditions)
         with open(os.path.join(REPO_ROOT, SERIES_NAME), "a", encoding="ascii") as handle:
             handle.write(section)
         lines.append(f"{label} recorded in {SERIES_NAME}")
     if args.json:
         write_sample_json(args.json, args, record, reference, failure,
                           kernel_identity, kernel_elf_path, revision,
-                          fixture_digest, unimpl, transcript_path)
+                          fixture_digest, unimpl, transcript_path, conditions)
     with open(report_path, "w", encoding="ascii") as handle:
         handle.write("\n".join(lines) + "\n")
     for line in lines:

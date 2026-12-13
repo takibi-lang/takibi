@@ -1,0 +1,124 @@
+// The RPi5 fan and the BCM2712 temperature sensor, for benchmark runs only
+// (GitHub issue #1666, maintainer decision D55): the fan is either off (the
+// boot state, so ordinary board tests and overnight lands stay quiet) or
+// full on, and the sensor is read when a benchmark starts and ends. No PWM
+// duty and no temperature curve.
+//
+// The board DTB's /cooling_fan drives RP1 pwm1 channel 3 with inverted
+// polarity on RP1 GPIO45 (function pwm1, pull-down). Under Linux without
+// the pwm-fan driver bound, that line sits low and the fan runs at full
+// speed (#1664). Takibi reaches the same state without the PWM block: it
+// makes GPIO45 a plain RP1 RIO output and drives it low. "Off" returns the
+// pin to the NULL function with its output disabled, which is how this
+// kernel left it before #1666.
+//
+// The sensor is the AVS monitor's read-only temperature status, as Linux's
+// bcm2711_thermal reads it; the conversion uses the board DTB's
+// cpu-thermal coefficients.
+//
+// Current limitations:
+// - The DTB check covers the AVS monitor's address only. The pin (GPIO45),
+//   its polarity and the cpu-thermal coefficients (-550, 450000) are this
+//   board's constants, read from its DTB by hand (#1666), not parsed.
+// - The fan's tachometer (pwm1 + 0x3c) is not read: whether the fan turns
+//   is observed, not measured.
+// - Callers serialize nothing: two concurrent writers each leave the pin
+//   in one of the two states, and the state read back is the hardware's.
+
+const RPI5_AVS_MONITOR_BASE: usize = 0x107d542000;
+const RPI5_AVS_TEMP_STATUS_OFFSET: usize = 0x200;
+// Linux bcm2711_thermal: AVS_RO_TEMP_STATUS_VALID_MSK and _DATA_MSK.
+const RPI5_AVS_TEMP_VALID_MASK: u32 = 0x10400;
+const RPI5_AVS_TEMP_DATA_MASK: u32 = 0x3FF;
+// The board DTB's /thermal-zones/cpu-thermal coefficients (slope, offset),
+// in millidegrees Celsius per raw unit and millidegrees.
+const RPI5_THERMAL_SLOPE: i64 = 0 - 550;
+const RPI5_THERMAL_OFFSET: i64 = 450000;
+
+// GPIO45 is RP1 bank 2 bit 11 (bank 2 starts at GPIO34).
+const RPI5_FAN_GPIO_BIT: u32 = 0x800;
+// RP1 GPIO CTRL FUNCSEL: 5 is RIO (software), 0x1F is NULL.
+const RP1_GPIO_FUNCSEL_MASK: u32 = 0x1F;
+const RP1_GPIO_FUNCSEL_RIO: u32 = 5;
+const RP1_GPIO_FUNCSEL_NULL: u32 = 0x1F;
+// RP1 pad bits: input enable and output disable.
+const RP1_PAD_INPUT_ENABLE: u32 = 0x40;
+const RP1_PAD_OUTPUT_DISABLE: u32 = 0x80;
+
+io struct Rpi5AvsMonitorRegs {
+    temp_status: u32 at 0x200;
+}
+
+let mut rpi5_avs_monitor: IoHandle(Rpi5AvsMonitorRegs);
+// 1 once the DTB check attached the AVS monitor; 0 until then or if it
+// refused, in which case the sensor reads as absent.
+let mut rpi5_avs_attached: BootOnce(usize);
+
+must_use variant Rpi5AvsDtbResult {
+    Invalid;
+    Missing;
+    Verified(usize);
+}
+
+// Compares the boot DTB's AVS monitor with the board's address and attaches
+// its window. A refusal is not fatal: the kernel only loses the sensor.
+fn rpi5_avs_verify_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5AvsDtbResult !{unsafe} {
+    let dtb: usize = boot_dtb_address_read();
+    match fdt_find_compatible_reg(dtb, bs"brcm,bcm2711-avs-monitor") {
+        FdtDeviceRegionResult::Invalid => { return Rpi5AvsDtbResult::Invalid; }
+        FdtDeviceRegionResult::NotFound => { return Rpi5AvsDtbResult::Missing; }
+        FdtDeviceRegionResult::Found(region) => {
+            if (region.base != RPI5_AVS_MONITOR_BASE ||
+                region.size < RPI5_AVS_TEMP_STATUS_OFFSET + 4) {
+                return Rpi5AvsDtbResult::Invalid;
+            }
+            match rpi5_avs_attach(region.base) {
+                Rpi5Attach::Refused => { return Rpi5AvsDtbResult::Invalid; }
+                Rpi5Attach::Attached => {}
+            }
+            boot_once_set(&rpi5_avs_attached, phase, 1);
+            return Rpi5AvsDtbResult::Verified(region.base);
+        }
+    }
+}
+
+fn platform_thermal_read() -> PlatformThermalResult {
+    if (boot_once_get(&rpi5_avs_attached) != 1) {
+        return PlatformThermalResult::NoSensor;
+    }
+    let status: u32 = rpi5_avs_monitor.temp_status;
+    if ((status & RPI5_AVS_TEMP_VALID_MASK) == 0) {
+        return PlatformThermalResult::Invalid;
+    }
+    let raw: i64 = (status & RPI5_AVS_TEMP_DATA_MASK) as i64;
+    return PlatformThermalResult::Millidegrees(RPI5_THERMAL_SLOPE * raw + RPI5_THERMAL_OFFSET);
+}
+
+fn platform_fan_state() -> PlatformFanResult {
+    let funcsel: u32 = rp1_gpio_ctrl.gpio45_ctrl & RP1_GPIO_FUNCSEL_MASK;
+    let enabled: bool = (rp1_gpio_rio.bank2_oe & RPI5_FAN_GPIO_BIT) != 0;
+    let high: bool = (rp1_gpio_rio.bank2_out & RPI5_FAN_GPIO_BIT) != 0;
+    if (funcsel == RP1_GPIO_FUNCSEL_RIO && enabled && high == false) {
+        return PlatformFanResult::On;
+    }
+    return PlatformFanResult::Off;
+}
+
+// Full on: GPIO45 a RIO output driven low. Off: NULL function, output
+// disabled, the pad back to output-disabled.
+fn platform_fan_set(on: bool) -> PlatformFanResult {
+    if (on) {
+        rp1_gpio_rio.bank2_out_clr = RPI5_FAN_GPIO_BIT;
+        rp1_gpio_rio.bank2_oe_set = RPI5_FAN_GPIO_BIT;
+        rp1_gpio_pads.gpio45 =
+            (rp1_gpio_pads.gpio45 | RP1_PAD_INPUT_ENABLE) & (0xFFFFFFFF ^ RP1_PAD_OUTPUT_DISABLE);
+        rp1_gpio_ctrl.gpio45_ctrl =
+            (rp1_gpio_ctrl.gpio45_ctrl & (0xFFFFFFFF ^ RP1_GPIO_FUNCSEL_MASK)) | RP1_GPIO_FUNCSEL_RIO;
+    } else {
+        rp1_gpio_ctrl.gpio45_ctrl =
+            (rp1_gpio_ctrl.gpio45_ctrl & (0xFFFFFFFF ^ RP1_GPIO_FUNCSEL_MASK)) | RP1_GPIO_FUNCSEL_NULL;
+        rp1_gpio_rio.bank2_oe_clr = RPI5_FAN_GPIO_BIT;
+        rp1_gpio_pads.gpio45 = rp1_gpio_pads.gpio45 | RP1_PAD_OUTPUT_DISABLE;
+    }
+    return platform_fan_state();
+}

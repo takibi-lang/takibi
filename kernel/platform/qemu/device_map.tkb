@@ -6,6 +6,7 @@
 
 use "kernel/drivers/serial/pl011.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
+use "kernel/platform/qemu/fan_absent.tkb";
 
 // QEMU `virt` puts its PL011 here; the bootstrap console uses it until the
 // DTB has been read. 0x1000 is the PL011's 4 KiB register window.

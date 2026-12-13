@@ -6,6 +6,7 @@
 
 use "kernel/drivers/serial/pl011.tkb";
 use "kernel/drivers/net/rp1_gem.tkb";
+use "kernel/platform/rpi5/fan.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
 
 // RP1's UART0 behind the outbound window pcie2_rp1_endpoint_setup programs.
@@ -112,6 +113,17 @@ fn rpi5_pcie_windows_attach(phase: borrow BootPhase[boot]) !{unsafe} {
     match io_handle_attach(&bcm_reset, reset) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { kernel_invariant_stop(); }
+    }
+}
+
+// The AVS monitor's temperature status (GitHub issue #1666), at the DTB reg
+// base its reader has already compared with the board's address.
+fn rpi5_avs_attach(base: usize) -> Rpi5Attach !{unsafe} {
+    let RegionBytes::Assumed(window) =
+        region_bytes_assume(base, sizeof(Rpi5AvsMonitorRegs)) else {};
+    match io_handle_attach(&rpi5_avs_monitor, window) {
+        IoAttach::TooSmall => { return Rpi5Attach::Refused; }
+        IoAttach::Attached => { return Rpi5Attach::Attached; }
     }
 }
 
