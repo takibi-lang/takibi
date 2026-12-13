@@ -9847,12 +9847,77 @@ private fn syscall_finish_inode_retirement_without_current(reader: &mut SyscallE
     match ext2_inode_cleanup_finish(cleanup) {
         Ext2InodeCleanupFinish::Done => {}
         Ext2InodeCleanupFinish::Outstanding(pending) => {
-            let guard = ext2_mutation_take();
-            ext2_inode_cleanup_drain(guard, mount, pending);
-            kernel_ext2_mutation_give(guard);
+            let deferred: bool = kernel_ext2_reclaim_without_task(mount, pending);
         }
     }
     return SyscallAction::Unreachable;
+}
+
+// GitHub issue #1626: an outstanding cleanup batch with no task to sleep
+// for it -- no sleep and no spin. One checked try: drained now when the
+// lock is free and no reader is inside, else the batch joins the retry
+// queue for the next drain or idle pass. True when it was deferred. The
+// test root's deferred-reclaim fixture enters here too.
+fn kernel_ext2_reclaim_without_task(mount: borrow &Ext2Mount,
+        pending: sink Ext2InodeCleanup[scope]) -> bool !{unsafe} {
+    match syscall_reclaim_try_take() {
+        SyscallReclaimTake::Taken(guard) => {
+            ext2_inode_cleanup_drain(guard, mount, pending);
+            kernel_ext2_mutation_give(guard);
+            return false;
+        }
+        SyscallReclaimTake::Later => {
+            ext2_inode_cleanup_defer(pending);
+            return true;
+        }
+    }
+}
+
+must_use variant SyscallReclaimTake {
+    Later;
+    Taken(Ext2MutationGuard[&ext2_mutation_lock]);
+}
+
+// GitHub issue #1626: the mutation guard for a caller with no task, or
+// Later. A drain that finds a reader inside gives the lock back at once.
+private fn syscall_reclaim_try_take() -> SyscallReclaimTake !{unsafe} {
+    match ext2_mutation_try_take() {
+        Ext2DrainAcquire::Busy => { return SyscallReclaimTake::Later; }
+        Ext2DrainAcquire::Held(drain) => {
+            match ext2_mutation_check_drain(drain) {
+                Ext2DrainCheck::Drained(guard) => {
+                    return SyscallReclaimTake::Taken(guard);
+                }
+                Ext2DrainCheck::ActiveReaders(waiting) => {
+                    kernel_ext2_mutation_abort_drain(waiting);
+                    return SyscallReclaimTake::Later;
+                }
+            }
+        }
+    }
+}
+
+// GitHub issue #1626: what makes a deferred batch's reclaim come. Every
+// idle pass on every CPU, while the retry queue holds an entry, makes one
+// checked try and drains a batch; an idle CPU passes here after each tick,
+// so a queue left by the last task is still emptied. Nothing queued costs
+// one pool-lock round trip.
+fn kernel_ext2_reclaim_idle_pass() !{unsafe} {
+    if (ext2_inode_retry_pending() == false) { return; }
+    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+        SyscallFilesystemReady::Unconfigured => { return; }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    match syscall_reclaim_try_take() {
+        SyscallReclaimTake::Later => {}
+        SyscallReclaimTake::Taken(guard) => {
+            ext2_inode_reclaim_retry_batch(guard, &mount);
+            kernel_ext2_mutation_give(guard);
+            // The root-supplied note: the test root's deferred-reclaim
+            // fixture records the CPU; a production root's does nothing.
+            kernel_ext2_reclaim_drained_note();
+        }
+    }
 }
 
 enum SyscallPositionIo { Seek; Read; ReadVector; Write; WriteVector; Sendfile; }
@@ -10412,6 +10477,15 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         if (x0 == 30) {
             return syscall_finish_current(frame,
                 SyscallAction::Resume(kernel_syscall_task_mutex_trace_probe(x1, x2)),
+                current_authority);
+        }
+        // #1626 (ii): /bin/protocol-trace's deferred inode reclaim, the
+        // root-supplied kernel_syscall_ext2_deferred_reclaim_probe (kernel/
+        // kernel/ext2_deferred_reclaim_evidence.tkb); a production root's
+        // refuses.
+        if (x0 == 31) {
+            return syscall_finish_current(frame,
+                SyscallAction::Resume(kernel_syscall_ext2_deferred_reclaim_probe(x1, x2)),
                 current_authority);
         }
         if (x0 == 29) {

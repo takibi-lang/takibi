@@ -233,6 +233,13 @@ check_model Ext2PollReader Safety 6 \
     preemptible:CInitPreemptible:pass:ok \
     spinpreemptible:CInitSpinPreemptible:pass:ok
 
+# GitHub issue #1626: inode retirement with no task tries the ext2 mutation
+# once and otherwise defers its batch to the retry queue; the idle pass
+# reclaims it. noidlepass, with nothing to drain the queue, loses Reclaimed.
+check_model Ext2DeferredReclaim Safety 8 \
+    fixed:CInitFixed:pass:ok \
+    noidlepass:CInitNoIdlePass:temporal:ok
+
 # GitHub issue #667: a canonical-to-raw settings change racing a UART
 # reader's Blocked publication.
 check_model TerminalSettingsWake Safety 5 \

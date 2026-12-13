@@ -459,6 +459,15 @@ WINDOWS["1194-no-pan"] = {
               "const FRAME_KERNEL_TICK_STATE: usize = 0x3C5;"),
 }
 
+# #1626 (ii)'s negative control: the idle pass never drains the inode retry
+# queue, so the deferred reclaim /bin/protocol-trace waits for never comes.
+WINDOWS["1626-no-idle-reclaim"] = {
+    "spin": None,
+    "check": ("kernel/syscall.tkb",
+              "    if (ext2_inode_retry_pending() == false) { return; }\n",
+              "    if (ext2_inode_retry_pending() == false || true) { return; }\n"),
+}
+
 # #638 stage 8's negative control: the IRQ return ignores the preempt count, so
 # a tick switches away from a span. The count must stop that being silent.
 WINDOWS["638-no-consult"] = {

@@ -35,6 +35,11 @@ struct Ext2InodeRetryQueue {
 }
 
 private let mut ext2_inode_retry_queue: Ext2InodeRetryQueue;
+// GitHub issue #1626: entries on the retry queue, changed only under the
+// pool guard with the queue itself, and loaded without it by the idle pass:
+// a pass that finds it zero costs one load. A stale nonzero costs one guard
+// round trip; a stale zero, one more tick before the entry is retried.
+private let mut ext2_inode_retry_queued: AtomicWord;
 
 private fn ext2_inode_retry_end(ends: borrow [RegionHeld(Ext2InodeLifetime); 2..],
         index: {0..<2 as usize}) -> RegionHeld(Ext2InodeLifetime) {
@@ -908,21 +913,35 @@ private fn ext2_inode_reclaim_retry_enqueue(
     record.cleanup_queued = true;
     record.reclaiming = false;
     region_held_view_drop(held_record);
+    atomic_word_fetch_add(&ext2_inode_retry_queued, 1);
     ext2_inode_pool_unlock(guard);
 }
 
-private fn ext2_inode_reclaim_retry_one(
+// GitHub issue #1626: entries a drain retries from the queue's head. A
+// deferred batch (ext2_inode_cleanup_defer) joins the same queue, so every
+// drain and every idle pass takes up to this many; an entry that fails
+// again goes to the tail, behind the others.
+const EXT2_INODE_RETRY_BATCH: usize = 8;
+
+// True when the queue holds an entry: the idle pass's whole cost when not.
+fn ext2_inode_retry_pending() -> bool !{unsafe} {
+    return atomic_word_load(&ext2_inode_retry_queued) != 0;
+}
+
+fn ext2_inode_reclaim_retry_batch(
         mutation: borrow Ext2MutationGuard[&ext2_mutation_lock],
         mount: borrow &Ext2Mount) !{unsafe} {
-    let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
-    let claim = ext2_inode_reclaim_retry_claim(guard);
-    ext2_inode_pool_unlock(guard);
-    match claim {
-        Ext2InodeReclaimClaim::Unavailable => {}
-        Ext2InodeReclaimClaim::Claimed(held) => {
-            match ext2_inode_reclaim_try(mutation, mount, held) {
-                Ext2InodeReclaimOutcome::Released => {}
-                Ext2InodeReclaimOutcome::Retained => {}
+    for attempt: usize in 0..<EXT2_INODE_RETRY_BATCH {
+        let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
+        let claim = ext2_inode_reclaim_retry_claim(guard);
+        ext2_inode_pool_unlock(guard);
+        match claim {
+            Ext2InodeReclaimClaim::Unavailable => { return; }
+            Ext2InodeReclaimClaim::Claimed(held) => {
+                match ext2_inode_reclaim_try(mutation, mount, held) {
+                    Ext2InodeReclaimOutcome::Released => {}
+                    Ext2InodeReclaimOutcome::Retained => {}
+                }
             }
         }
     }
@@ -950,6 +969,8 @@ private fn ext2_inode_reclaim_retry_claim(
             }
             record.cleanup_next = region_held_none__Ext2InodeLifetime();
             record.cleanup_queued = false;
+            atomic_word_store(&ext2_inode_retry_queued,
+                              atomic_word_load(&ext2_inode_retry_queued) - 1);
             return ext2_inode_reclaim_claim_with(guard, held_record);
         }
     }
@@ -1019,6 +1040,73 @@ fn ext2_inode_cleanup_expect_empty(cleanup: sink Ext2InodeCleanup[scope]) {
 
 private fn ext2_inode_cleanup_end_empty(cleanup: sink Ext2InodeCleanup[scope]) {}
 
+// GitHub issue #1626: a taker with no task that cannot drain now. Its
+// entries are queued (cleanup_queued, not reclaiming), the state a failed
+// retry also leaves, so the retry queue's claim takes them unchanged: the
+// whole list joins the queue's tail. The next drain or idle pass
+// (kernel_ext2_reclaim_idle_pass) reclaims them.
+fn ext2_inode_cleanup_defer(initial: sink Ext2InodeCleanup[scope]) !{unsafe} {
+    let mut cleanup: Ext2InodeCleanup[scope] = initial;
+    let mut head: RegionHeld(Ext2InodeLifetime) = cleanup.head;
+    if (region_held_address(head) == 0) {
+        ext2_inode_cleanup_end_empty(cleanup);
+        return;
+    }
+    let guard = ext2_inode_pool_lock(&ext2_inode_lifetime_pool);
+    let mut tail: RegionHeld(Ext2InodeLifetime) = head;
+    let mut entries: usize = 1;
+    let mut walking: bool = true;
+    while (walking) {
+        match region_probe_held(guard, tail) {
+            RegionHeldProbe(Ext2InodeLifetime)::Stale => {
+                ext2_inode_pool_unlock(guard);
+                kernel_invariant_stop();
+                ext2_inode_cleanup_end_empty(cleanup);
+                return;
+            }
+            RegionHeldProbe(Ext2InodeLifetime)::Held(held_record) => {
+                let mut next: RegionHeld(Ext2InodeLifetime) =
+                    region_held_record(held_record).cleanup_next;
+                region_held_view_drop(held_record);
+                if (region_held_address(next) == 0) {
+                    walking = false;
+                } else {
+                    tail = next;
+                    entries = entries + 1;
+                }
+            }
+        }
+    }
+    let mut old_tail: RegionHeld(Ext2InodeLifetime) = ext2_inode_retry_end(
+        guarded_ref(guard, ext2_inode_retry_queue.ends) as []RegionHeld(Ext2InodeLifetime),
+        1);
+    if (region_held_address(old_tail) == 0) {
+        ext2_inode_retry_set_end(
+            guarded_ref(guard, ext2_inode_retry_queue.ends) as []RegionHeld(Ext2InodeLifetime),
+            0, head);
+    } else {
+        match region_probe_held(guard, old_tail) {
+            RegionHeldProbe(Ext2InodeLifetime)::Stale => {
+                ext2_inode_pool_unlock(guard);
+                kernel_invariant_stop();
+                ext2_inode_cleanup_end_empty(cleanup);
+                return;
+            }
+            RegionHeldProbe(Ext2InodeLifetime)::Held(last) => {
+                region_held_record(last).cleanup_next = head;
+                region_held_view_drop(last);
+            }
+        }
+    }
+    ext2_inode_retry_set_end(
+        guarded_ref(guard, ext2_inode_retry_queue.ends) as []RegionHeld(Ext2InodeLifetime),
+        1, tail);
+    atomic_word_fetch_add(&ext2_inode_retry_queued, entries);
+    ext2_inode_pool_unlock(guard);
+    cleanup.head = region_held_none__Ext2InodeLifetime();
+    ext2_inode_cleanup_end_empty(cleanup);
+}
+
 private fn ext2_inode_cleanup_enqueue(
         guard: borrow RegionPoolGuard(Ext2InodeLifetime)[&ext2_inode_lifetime_pool],
         cleanup: borrow mut Ext2InodeCleanup[scope],
@@ -1038,9 +1126,10 @@ private fn ext2_inode_cleanup_enqueue(
 fn ext2_inode_cleanup_drain(
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
         initial: sink Ext2InodeCleanup[scope]) !{unsafe} {
-    // Retry at most one previous failure under the existing mutation guard.
+    // Retry up to a batch of queued entries -- earlier failures and batches
+    // deferred by a taker with no task -- under the existing mutation guard.
     // A failure in this batch stays queued for a later admission.
-    ext2_inode_reclaim_retry_one(guard, mount);
+    ext2_inode_reclaim_retry_batch(guard, mount);
     let mut cleanup: Ext2InodeCleanup[scope] = initial;
     while (region_held_address(cleanup.head) != 0) {
         match ext2_inode_cleanup_next(cleanup) {

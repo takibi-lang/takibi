@@ -9,3 +9,4 @@
 ^process invariant: RECYCLED HANDLE READS
 ^process invariant: STALE HANDLE READS
 ^same-core ext2:
+^ext2 deferred reclaim: (deferred|reclaimed)=

@@ -237,6 +237,9 @@ fn kernel_idle_loop(clean: sink IdleStackClean[0]) !{unsafe} {
             // reading or closing a connection would; nothing due costs a
             // load and a branch.
             kernel_net_retransmit_pass();
+            // GitHub issue #1626: inode reclaim deferred by a retirement
+            // that ran with no task; nothing queued costs one pool lock.
+            kernel_ext2_reclaim_idle_pass();
             kernel_activity_set(KernelActivity::IdleLoop);
             if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_WFI); }
             wfi();

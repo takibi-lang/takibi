@@ -41,6 +41,13 @@ const PROTOCOL_TRACE_EL1_REAL_CROSS_CLOSE_TAG: usize = 28;
 const PROTOCOL_TRACE_EXT2_POSITION_HOLD_TAG: usize = 29;
 const PROTOCOL_TRACE_EXT2_POSITION: usize = 0x1481;
 const PROTOCOL_TRACE_TASK_MUTEX_TAG: usize = 30;
+const PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG: usize = 31;
+const UNLINKAT_SYSCALL: usize = 35;
+// O_RDWR | O_CREAT | O_TRUNC, and mode 0644.
+const PROTOCOL_TRACE_CREATE_FLAGS: usize = 0x242;
+const PROTOCOL_TRACE_CREATE_MODE: usize = 0x1A4;
+// 10 ms naps, up to 10 s in all, for an idle pass to drain the queue.
+const PROTOCOL_TRACE_RECLAIM_POLLS: usize = 1000;
 const LSEEK_SYSCALL: usize = 62;
 const SEEK_CUR: usize = 1;
 const OPENAT_SYSCALL: usize = 56;
@@ -396,6 +403,43 @@ private fn protocol_trace_task_mutex() {
     }
 }
 
+// GitHub issue #1626 (ii): inode reclaim deferred by a retirement with no
+// task, then completed by an idle pass. The kernel's fixture (workload tag
+// 31) takes an unlinked file's last descriptor and position operation the
+// way a retirement with no current does, with a reader held, so the batch
+// is deferred; this process then naps while idle CPUs drain the retry
+// queue, and asks until it is empty. Without the idle pass nothing drains
+// it, and this fails (race window 1626-no-idle-reclaim).
+private fn protocol_trace_deferred_reclaim() !{unsafe} {
+    let path = bs"/reclaim-probe\0";
+    let fd = svc5(OPENAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize,
+                  PROTOCOL_TRACE_CREATE_FLAGS, PROTOCOL_TRACE_CREATE_MODE, 0);
+    if (fd >= PROTOCOL_TRACE_ERROR_FLOOR) {
+        protocol_trace_fail(bs"protocol-trace: deferred reclaim: create failed\n");
+    }
+    if (svc5(UNLINKAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize, 0, 0, 0) != 0) {
+        protocol_trace_fail(bs"protocol-trace: deferred reclaim: unlink failed\n");
+    }
+    if (svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG, 1, fd, 0, 0) != 1) {
+        protocol_trace_fail(bs"protocol-trace: deferred reclaim: the batch was not deferred\n");
+    }
+    let mut reclaimed = false;
+    for poll: usize in 0..<PROTOCOL_TRACE_RECLAIM_POLLS {
+        if (reclaimed == false) {
+            reclaimed = svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG,
+                             2, 0, 0, 0) == 1;
+            if (reclaimed) { break; }
+            let mut nap: [usize; 2];
+            nap[0] = 0;
+            nap[1] = 10000000;
+            svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0);
+        }
+    }
+    if (reclaimed == false) {
+        protocol_trace_fail(bs"protocol-trace: deferred reclaim never completed\n");
+    }
+}
+
 fn protocol_trace_probe() {
     let mut opened: bool = false;
     // GitHub issue #665: yield once whether or not the window is deferred.
@@ -449,5 +493,6 @@ fn protocol_trace_probe() {
         protocol_trace_fail(bs"protocol-trace: the log-ring window did not run\n");
     }
     protocol_trace_ext2_position();
+    protocol_trace_deferred_reclaim();
     svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }

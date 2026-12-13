@@ -88,7 +88,8 @@ POSITION_RELEASE_BODIES = {
     (POSITION, POSITION_WRITE): "01b2e2467c3e779b16375435286a8f1f",
     (POSITION, "syscall_write_segment"): "01b2e2467c3e779b16375435286a8f1f",
     (POSITION, "syscall_writev_current"): "01b2e2467c3e779b16375435286a8f1f",
-    (INACTIVE_RETIREMENT, TAKE): "fd8123dc955fe9a02992a317f72daeda",
+    # #1626: the inactive retirement leaves its reader before one checked try.
+    (INACTIVE_RETIREMENT, "kernel_ext2_reclaim_without_task"): "6077260521709d6474ac91319afa060c",
 }
 
 
@@ -116,6 +117,9 @@ MUTATING_ARMS = {
     "syscall_write_segment": "write (64) and sendto with no address (206) "
                              "to an ext2 file, through syscall_ext2_write_locked",
     "syscall_truncate_parked": "truncate (45) to a retained inode",
+    "kernel_syscall_ext2_deferred_reclaim_probe": "the test root's deferred-reclaim "
+                                                  "fixture, workload progress (453) "
+                                                  "tag 31 (#1626); its try never waits",
     "syscall_writev_current": "writev (66) to an ext2 file, through "
                               "syscall_ext2_write_locked",
 }

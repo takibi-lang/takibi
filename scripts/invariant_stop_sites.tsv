@@ -53,6 +53,7 @@ kernel/kernel/cpu_authority.tkb	preempt_off_exit	ladder	1	-	#638	a decrement whe
 kernel/kernel/cpu_authority.tkb	preempt_span_begin_for_start	unmodelled	1	-	#638	MPIDR must name an active CPU when the lifecycle span captures the index for task start
 kernel/kernel/cpu_authority.tkb	preempt_span_adopt	unmodelled	1	-	#1323	the assembly hop arrives with exactly the clone span open: the token crossed assembly as a count, which no type states
 kernel/kernel/cpu_authority.tkb	preempt_assert_blockable	ladder	1	-	#638	blocking inside a preempt_off region: the may_block effect inside a preempt_off block could be refused by the compiler
+kernel/kernel/ext2_inode_cache.tkb	ext2_inode_cleanup_defer	ladder	2	-	#1626	every entry of a cleanup list, and the retry queue's tail, stays live while the pool guard is held
 kernel/kernel/ext2_inode_cache.tkb	ext2_inode_cleanup_drain	ladder	1	-	#1481	a nonempty cleanup list must yield a reclaim claim under the mutation guard
 kernel/kernel/ext2_inode_cache.tkb	ext2_inode_cleanup_expect_empty	ladder	1	-	#1481	a rollback before descriptor publication cannot own a pending unlink
 kernel/kernel/ext2_inode_cache.tkb	ext2_inode_cleanup_next_with	ladder	1	-	#1481	the cleanup head remains live until its owning batch removes it

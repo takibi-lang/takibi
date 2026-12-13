@@ -1,0 +1,84 @@
+// Kernel-test file (scripts/trust_class.tsv): the test root's half of the
+// deferred inode reclaim hook, linked only by the test root
+// (kernel/init/test_driver.tkb).
+//
+// GitHub issue #1626 (ii): inode retirement that ends with no task makes one
+// checked try of the ext2 mutation and otherwise defers its cleanup batch to
+// the inode retry queue, which the idle pass drains
+// (kernel/models/Ext2DeferredReclaim.tla). That retirement runs only after a
+// position-guard wait whose waiter is gone, which no ordinary run arranges.
+// This fixture builds the same outstanding batch from an unlinked file's
+// last descriptor and position operation, holds a reader so the try must
+// fail, and hands the batch to kernel_ext2_reclaim_without_task -- the
+// function the no-task retirement calls. /bin/protocol-trace (workload tag
+// 31) then polls until an idle pass has drained the queue.
+//
+// kernel/init/production.tkb defines a hook that refuses, so a production
+// image carries no fixture.
+//
+// Current limitations (2026-12-13):
+// - The entry into the no-task branch is synthetic: the batch is built here,
+//   not by a waiter that went away. How the kernel reaches that branch in
+//   practice is GitHub issue #1707, a prerequisite of the #1626 flip.
+// - The reader is this fixture's own count on its CPU, released before the
+//   syscall returns; a peer reader would only change who releases it.
+
+use "kernel/lib/atomic_word.tkb";
+
+// The CPU whose idle pass last drained a batch, plus one; 0 before any.
+private let mut ext2_deferred_reclaim_cpu: AtomicWord;
+
+// Called by kernel_ext2_reclaim_idle_pass after it drained a batch.
+fn kernel_ext2_reclaim_drained_note() !{unsafe} {
+    atomic_word_store(&ext2_deferred_reclaim_cpu, cpu_id() + 1);
+}
+
+// mode 1: defer the cleanup of descriptor `fd`, which must name an
+// unlinked ext2 file this process holds alone; 1 when the batch was
+// deferred. mode 2: 1 once the retry queue is empty after an idle pass
+// drained it, else 0. Integers are the EL0 wire encoding.
+fn kernel_syscall_ext2_deferred_reclaim_probe(mode: usize, fd: usize) -> usize !{unsafe} {
+    if (mode == 2) {
+        if (ext2_inode_retry_pending()) { return 0; }
+        let drained_by: usize = atomic_word_load(&ext2_deferred_reclaim_cpu);
+        if (drained_by == 0) { return 0; }
+        kernel_boot_log("ext2 deferred reclaim: drained by an idle pass on cpu ");
+        uart_put_udec(drained_by - 1);
+        kernel_boot_log("\n");
+        kernel_boot_log("ext2 deferred reclaim: reclaimed=yes\n");
+        return 1;
+    }
+    if (mode != 1) { return LINUX_EINVAL; }
+    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+        SyscallFilesystemReady::Unconfigured => { return LINUX_EINVAL; }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    let process_key = kernel_syscall_process_key();
+    let Ext2PositionOperationResult::Held(operation) =
+            unified_ext2_position_hold(process_key, fd) else {
+        Ext2PositionOperationResult::Missing => { return LINUX_EBADF; }
+        Ext2PositionOperationResult::Exhausted => { return LINUX_ENFILE; }
+    };
+    let mut cleanup = ext2_inode_cleanup_begin(process_key);
+    // The descriptor goes first, then the position operation: the last of
+    // the two queues the unlinked inode in this batch.
+    match unified_fd_close_in(cleanup, process_key, fd) {
+        UnifiedFdResult::Invalid => {
+            ext2_position_operation_end_in(cleanup, operation);
+            ext2_inode_cleanup_expect_empty(cleanup);
+            return LINUX_EBADF;
+        }
+        UnifiedFdResult::Ok => {}
+    }
+    if (kernel_ext2_read_enter() == false) {
+        ext2_position_operation_end_in(cleanup, operation);
+        let ignored: bool = kernel_ext2_reclaim_without_task(&mount, cleanup);
+        return LINUX_EAGAIN;
+    }
+    ext2_position_operation_end_in(cleanup, operation);
+    let deferred: bool = kernel_ext2_reclaim_without_task(&mount, cleanup);
+    kernel_ext2_read_leave();
+    if (deferred == false) { return 0; }
+    kernel_boot_log("ext2 deferred reclaim: deferred=yes\n");
+    return 1;
+}

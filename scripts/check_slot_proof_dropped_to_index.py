@@ -55,6 +55,9 @@ FUNCTION_RE = function_header()
 # Functions that drop the proof and keep only a slot address, and why that is
 # the right answer there. Each entry is a claim that can stop being true.
 INDEX_ONLY_ALLOWED = {
+    "ext2_inode_cleanup_defer":
+        "walks the cleanup list to its tail under the inode pool guard; what "
+        "it keeps is each record's RegionHeld link, generation included (#1626)",
     "ext2_file_position_close_in":
         "releases the view before freeing through the incoming RegionHeld "
         "under the position pool guard; any inode reference retained is typed",

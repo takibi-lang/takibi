@@ -63,6 +63,16 @@ fn kernel_syscall_task_mutex_trace_probe(mode: usize, waiter: usize) -> usize {
     return LINUX_EINVAL;
 }
 
+// kernel/kernel/ext2_deferred_reclaim_evidence.tkb: /bin/protocol-trace's
+// deferred inode reclaim (#1626); no fixture here, so every mode is EINVAL.
+fn kernel_syscall_ext2_deferred_reclaim_probe(mode: usize, fd: usize) -> usize {
+    return LINUX_EINVAL;
+}
+
+// The idle pass's note that it drained a batch: nothing records it here.
+fn kernel_ext2_reclaim_drained_note() {
+}
+
 // kernel/kernel/syscall_test_lifecycle.tkb: no persistent-shell fixture runs,
 // so no checkpoint fires, and every listener is a persistent server's.
 fn syscall_test_lifecycle_persistent_shell_clear() {
