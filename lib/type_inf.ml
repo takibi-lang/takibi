@@ -3147,6 +3147,11 @@ let reject_no_copy_value senv loc ty =
    declaring-file-only (this is what makes smart constructors real). *)
 let private_struct_lit : (string, string) Hashtbl.t = Hashtbl.create 8
 
+(* GitHub issue #1693, maintainer D70 (b): type name -> declaring file, for
+   every struct, owned struct, opaque handle, view and variant, so a `sink`
+   that would end a linear value can ask where its type lives. *)
+let type_decl_files : (string, string) Hashtbl.t = Hashtbl.create 64
+
 (* private erased view name -> declaring file. Naming remains public; only
    the explicit `view Name` mint expression is restricted. *)
 let private_views : (string, string) Hashtbl.t = Hashtbl.create 8
@@ -11011,6 +11016,17 @@ let infer_program (prog : Ast.toplevel list) : program_types =
   Hashtbl.reset private_struct_fields;
   Hashtbl.reset private_struct_lit;
   Hashtbl.reset private_views;
+  Hashtbl.reset type_decl_files;
+  List.iter (fun item ->
+    let note name loc = Hashtbl.replace type_decl_files name (Ast.source_file_of_loc loc) in
+    match item with
+    | Ast.StructDef (name, _, _, _, _, loc)
+    | Ast.OwnedStructDef (name, _, _, _, _, _, _, _, loc)
+    | Ast.OpaqueStructDef (name, _, _, loc)
+    | Ast.ViewDef (name, _, _, _, loc)
+    | Ast.VariantDef (name, _, _, _, loc)
+    | Ast.GenericVariantDef (name, _, _, _, _, loc) -> note name loc
+    | _ -> ()) prog;
   List.iter (function
     | Ast.OpaqueStructDef (name, _, true, loc) ->
         Hashtbl.replace private_opaque_types name (Ast.source_file_of_loc loc)
@@ -13953,20 +13969,21 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeExists (_, _, body) -> is_linear_type body
     | _ -> false
   in
-  (* GitHub issue #1693, maintainer D70 (a): `sink` exempts a callee from
-     forwarding a linear value, which ends it. A linear type with private
-     fields (or a private opaque handle or view) may be ended only in its
-     declaring file, as only that file may make one; elsewhere a `sink`
-     parameter of it keeps the all-path obligation. Some (type, file) when
-     `ty` is such a type declared in a file `loc` cannot see into. *)
-  let rec private_linear_elsewhere (loc : Ast.loc) ty =
+  (* GitHub issue #1693, maintainer D70 (a) then (b): `sink` exempts a
+     callee from forwarding a linear value, which ends it. A linear value
+     may be ended only in its type's declaring file, the file that owns
+     its protocol; elsewhere a `sink` parameter of it keeps the all-path
+     obligation and must pass it on. (a) covered only types with private
+     fields; (b) is every linear type. Some (type, file) when `ty` is a
+     linear type declared in a file other than `loc`'s. *)
+  let rec linear_elsewhere (loc : Ast.loc) ty =
     match strip_borrow ty with
-    | Ast.TypeExists (_, _, body) -> private_linear_elsewhere loc body
+    | Ast.TypeExists (_, _, body) -> linear_elsewhere loc body
+    | Ast.TypeTuple ts -> List.find_map (linear_elsewhere loc) ts
     | Ast.TypeIndexed (name, _) | Ast.TypeNamed name | Ast.TypeView (name, _)
+    | Ast.TypeVariant (name, _, _)
       when is_linear_type ty ->
-        let declared = List.find_map (fun table -> Hashtbl.find_opt table name)
-            [ private_struct_lit; private_opaque_types; private_views ] in
-        (match declared with
+        (match Hashtbl.find_opt type_decl_files name with
          | Some file when not (Module_scope.visible ~decl_file:file loc) ->
              Some (name, file)
          | _ -> None)
@@ -17481,7 +17498,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
       let owned_kind = match ty_opt with
         | Some (Ast.TypeSink _) when builtin_forget -> None
         | Some (Ast.TypeSink ty) when holds_stored_owner ty -> Some Ast.KindLinear
-        | Some (Ast.TypeSink ty) when private_linear_elsewhere fdef.def_loc ty <> None ->
+        | Some (Ast.TypeSink ty) when linear_elsewhere fdef.def_loc ty <> None ->
             Some Ast.KindLinear
         | Some (Ast.TypeBorrow _) | Some (Ast.TypeBorrowMut _)
         | Some (Ast.TypeSink _) -> None
@@ -17502,15 +17519,15 @@ let infer_program (prog : Ast.toplevel list) : program_types =
              on every path, even as `sink`" name
           else if (match ty_opt with
                    | Some (Ast.TypeSink ty) ->
-                       private_linear_elsewhere fdef.def_loc ty <> None
+                       linear_elsewhere fdef.def_loc ty <> None
                    | _ -> false) then
             let (tname, file) = match ty_opt with
               | Some (Ast.TypeSink ty) ->
-                  Option.get (private_linear_elsewhere fdef.def_loc ty)
+                  Option.get (linear_elsewhere fdef.def_loc ty)
               | _ -> assert false in
             Printf.sprintf
               "`sink` parameter '%s' would end a linear '%s' outside '%s': \
-               it has private fields, so only its declaring file may end \
+               only the file declaring a linear type may end \
                one; pass it on to a function of that file on every path \
                (GitHub issue #1693)" name tname file
           else Printf.sprintf

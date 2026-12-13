@@ -9720,6 +9720,30 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
            Alcotest.(check bool) "sink diagnostic" true
              (contains_substring msg "would end a linear 'Token' outside 'owner.tkb'")));
 
+  (* D70 (b): the same holds for a linear type whose fields are public. *)
+  Alcotest.test_case "#1693: a sink cannot end a public-field linear value cross-file" `Quick
+    (fun () ->
+      match infer_files [
+        ("owner.tkb",
+         "linear struct Ticket[n: usize] { id: usize @ n; }
+          fn ticket_end(t: sink Ticket[n]) {}");
+        ("main.tkb",
+         "fn drop_ticket(t: sink Ticket[n]) {}
+          fn main() -> i32 { let t: Ticket[1] = { 1 }; drop_ticket(t); return 0; }") ] with
+      | _ -> Alcotest.fail "expected the cross-file sink to be refused"
+      | exception Types.TypeError (_, msg) ->
+          Alcotest.(check bool) "sink diagnostic" true
+            (contains_substring msg "would end a linear 'Ticket' outside 'owner.tkb'"));
+
+  Alcotest.test_case "#1693: a sink in the declaring file may end its own linear type" `Quick
+    (fun () ->
+      ignore (infer_files [
+        ("owner.tkb",
+         "linear struct Ticket[n: usize] { id: usize @ n; }
+          fn ticket_end(t: sink Ticket[n]) {}");
+        ("main.tkb",
+         "fn main() -> i32 { let t: Ticket[1] = { 1 }; ticket_end(t); return 0; }") ]));
+
   Alcotest.test_case "#1693: a cross-file sink may forward to the declaring file's end" `Quick
     (fun () ->
       ignore (infer_files [

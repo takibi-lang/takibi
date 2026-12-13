@@ -1576,6 +1576,12 @@ result is a view must explicitly return on every path. A producing call cannot
 be used as a discarded expression. An `affine view` may be weakened but may
 not be used after it has been moved.
 
+A `sink` parameter ends a linear value only in the file that declares the
+value's type (struct, owned struct, opaque handle, view or variant). In any
+other file a `sink` parameter of a linear type keeps the all-path obligation:
+the function must pass the value on, so it reaches an end the declaring file
+wrote (GitHub issue #1693, maintainer D70 (b)).
+
 The representation rule is strict:
 
 - a view has no fields, size, alignment, address, null value, or integer/pointer
