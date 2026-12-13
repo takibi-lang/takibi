@@ -336,13 +336,13 @@ private fn freelist_probe_cycle(cpu: usize, sequence: usize)
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn freelist_contention_is_armed(cpu: usize) -> bool !{unsafe} {
+fn freelist_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
     return atomic_word_load(freelist_probe_armed_address()) == 1 &&
            peer_tally_count(&freelist_probe_tally, cpu) < FREELIST_CONTENTION_ROUNDS;
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn freelist_contention_secondary_run(cpu: usize) !{unsafe} {
+fn freelist_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     if (cpu >= KERNEL_MAX_CORES) { return; }
     let peer: {0..<KERNEL_MAX_CORES as usize} = cpu;
     let FreelistProbeAdmission::Registered(visit) = freelist_probe_register(peer) else {

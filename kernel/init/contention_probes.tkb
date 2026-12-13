@@ -253,7 +253,7 @@ private fn contention_probes_run() !{unsafe} {
 // out of kernel/arch/arm64/kernel/secondary.tkb so that only a test root
 // links them; a production root supplies a kernel_idle_test_probes that does
 // nothing. The probes' order here does not matter: core 0 arms one at a time.
-fn kernel_idle_test_probes(core_id: usize) !{unsafe} {
+fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     tcp_pool_cost_secondary_poll(core_id);
     // GitHub issue #613 slice 5: every online secondary, not core 1
     // alone -- the point is all CPUs writing the log ring at once.
@@ -264,6 +264,7 @@ fn kernel_idle_test_probes(core_id: usize) !{unsafe} {
     // core outside the online set its primary fixed when it armed.
     // Core role: core 0 is every probe's primary and runs it from the boot
     // sequence, never from an idle loop.
+    #[expect(fixed_core, reason = "core 0 is every contention probe's primary and runs it from the boot sequence, never from an idle loop (Core roles: Contention probe primary)")]
     if (core_id != 0) {
         if (pid_contention_is_armed(core_id)) {
             pid_contention_secondary_run(core_id);

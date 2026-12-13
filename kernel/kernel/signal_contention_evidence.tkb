@@ -84,13 +84,13 @@ private let mut signal_probe_done: PeerTally;
 
 // Armed for `cpu` while it is a peer: the run function holds it until
 // disarmed, so it cannot re-enter an armed probe (GitHub issue #860).
-fn signal_contention_is_armed(cpu: usize) -> bool !{unsafe} {
+fn signal_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
     return (atomic_word_load(&signal_probe_gate) & SIGNAL_PROBE_GATE_STATE) == SIGNAL_PROBE_OPEN &&
            peer_tally_is_peer(&signal_probe_done, cpu);
 }
 
 // A peer's own bit: bit `cpu`, so core 0's SIGNAL_PRIMARY_BIT is bit 0.
-private fn signal_probe_peer_bit(cpu: usize) -> usize {
+private fn signal_probe_peer_bit(cpu: {0..<KERNEL_MAX_CORES as usize}) -> usize {
     if (cpu >= 1 && cpu < KERNEL_MAX_CORES) { return 1 << cpu; }
     return 0;
 }
@@ -105,7 +105,7 @@ private fn signal_probe_peer_mask() -> usize !{unsafe} {
     return mask;
 }
 
-private fn signal_probe_enter(cpu: usize) -> SignalProbeAdmission {
+private fn signal_probe_enter(cpu: {0..<KERNEL_MAX_CORES as usize}) -> SignalProbeAdmission {
     #[expect(fixed_core, reason = "core 0 owns phase setup and close; only peers register.")]
     if (cpu == 0 || cpu >= KERNEL_MAX_CORES) { return SignalProbeAdmission::Closed; }
     let bit: usize = 1 << (cpu + 1);
@@ -163,7 +163,7 @@ private fn signal_probe_reset(drained: sink SignalProbeDrained[&signal_probe_gat
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn signal_contention_secondary_run(cpu: usize) !{unsafe} {
+fn signal_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     if (peer_tally_is_peer(&signal_probe_done, cpu) == false) { return; }
     let SignalProbeAdmission::Entered(visit) = signal_probe_enter(cpu) else {
         SignalProbeAdmission::Closed => { return; }

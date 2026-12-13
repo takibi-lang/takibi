@@ -37,7 +37,7 @@ private let mut log_storm_done: AtomicWord;
 private let mut log_storm_last_round: [AtomicWord; KERNEL_MAX_CORES];
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn log_storm_is_armed(cpu: usize) -> bool {
+fn log_storm_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool {
     #[expect(fixed_core, reason = "core 0 coordinates the storm; secondaries join")]
     if (cpu == 0 || cpu >= KERNEL_MAX_CORES) { return false; }
     let core: {0..<KERNEL_MAX_CORES as usize} = cpu;

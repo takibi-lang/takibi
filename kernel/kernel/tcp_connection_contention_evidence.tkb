@@ -27,13 +27,13 @@ private let mut tcp_owner_probe_seen: PeerTally;
 private let mut tcp_owner_probe_done: PeerTally;
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn tcp_connection_contention_is_armed(cpu: usize) -> bool !{unsafe} {
+fn tcp_connection_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
     return atomic_word_load(&tcp_owner_probe_armed) == 1 &&
            peer_tally_count(&tcp_owner_probe_done, cpu) != atomic_word_load(&tcp_owner_probe_sequence);
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn tcp_connection_contention_secondary_run(cpu: usize) !{unsafe} {
+fn tcp_connection_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     if (peer_tally_is_peer(&tcp_owner_probe_done, cpu) == false) { return; }
     let sequence: usize = atomic_word_load(&tcp_owner_probe_sequence);
     if (peer_tally_count(&tcp_owner_probe_done, cpu) == sequence) { return; }
@@ -354,7 +354,7 @@ private fn tcp_pool_cost_work(cpu: {0..<KERNEL_MAX_CORES as usize}, mode: usize)
     atomic_word_store(&tcp_pool_cost_mailboxes[cpu].completed, completed);
 }
 
-fn tcp_pool_cost_secondary_poll(raw_cpu: usize) !{unsafe} {
+fn tcp_pool_cost_secondary_poll(raw_cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     if (raw_cpu >= KERNEL_MAX_CORES || raw_cpu == 0) { return; }
     let cpu: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
     let round: usize = atomic_word_load(&tcp_pool_cost_round);

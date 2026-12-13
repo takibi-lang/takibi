@@ -117,12 +117,12 @@ private fn fd_refcount_probe_cycle(key: FdRefcountProbeKey) !{unsafe} {
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn fd_refcount_contention_is_armed(cpu: usize) -> bool !{unsafe} {
+fn fd_refcount_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
     return atomic_word_load(fd_refcount_probe_armed_address()) == 1 &&
            peer_tally_count(&fd_refcount_probe_tally, cpu) < FD_REFCOUNT_CONTENTION_ROUNDS;
 }
 
-fn fd_refcount_contention_secondary_run(cpu: usize) !{unsafe} {
+fn fd_refcount_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     if (peer_tally_is_peer(&fd_refcount_probe_tally, cpu) == false) {
         return;
     }

@@ -186,7 +186,7 @@ private fn schedule_probe_cycle(handle: ProcessHandle) !{unsafe} {
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn schedule_contention_is_armed(cpu: usize) -> bool !{unsafe} {
+fn schedule_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
     return atomic_word_load(schedule_probe_armed_address()) == 1 &&
            peer_tally_count(&schedule_probe_tally, cpu) < SCHEDULE_CONTENTION_ROUNDS;
 }
@@ -220,7 +220,7 @@ const SCHEDULE_CONTENTION_ATTEMPT_SECONDS: u64 = 5;
 private let mut schedule_probe_attempts: AtomicWord;
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn schedule_contention_secondary_run(cpu: usize) !{unsafe} {
+fn schedule_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     if (peer_tally_is_peer(&schedule_probe_tally, cpu) == false) { return; }
     // Linear, so leaving is checked on every path out of this function --
     // which is the half of the protocol a bare flag was worst at, and the

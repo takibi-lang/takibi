@@ -127,13 +127,13 @@ private fn ext2_mutation_probe_take() -> Ext2ProbeTake !{unsafe} {
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn ext2_mutation_contention_is_armed(cpu: usize) -> bool !{unsafe} {
+fn ext2_mutation_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
     return atomic_word_load(&ext2_mutation_probe_armed) == 1 &&
            peer_tally_count(&ext2_mutation_probe_done, cpu) != atomic_word_load(&ext2_mutation_probe_sequence);
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn ext2_mutation_contention_secondary_run(cpu: usize) !{unsafe} {
+fn ext2_mutation_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     if (peer_tally_is_peer(&ext2_mutation_probe_done, cpu) == false) { return; }
     let sequence: usize = atomic_word_load(&ext2_mutation_probe_sequence);
     if (peer_tally_count(&ext2_mutation_probe_done, cpu) == sequence) { return; }

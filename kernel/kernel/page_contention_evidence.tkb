@@ -56,13 +56,13 @@ private fn page_probe_cycle() -> bool !{allocates, unsafe} {
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn page_contention_is_armed(cpu: usize) -> bool !{unsafe} {
+fn page_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
     return atomic_word_load(&page_probe_armed) == 1 &&
            peer_tally_count(&page_probe_tally, cpu) < PAGE_CONTENTION_ROUNDS;
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn page_contention_secondary_run(cpu: usize) !{allocates, unsafe} {
+fn page_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{allocates, unsafe} {
     if (peer_tally_is_peer(&page_probe_tally, cpu) == false) { return; }
     peer_tally_enter(&page_probe_tally, cpu);
     // Complete one cycle, then WAIT for the primary to have started.

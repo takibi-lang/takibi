@@ -31,7 +31,7 @@ private let mut init_once_probe_served: PeerTally;
 private let mut init_once_probe_naive_complete: AtomicWord;
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn init_once_contention_is_armed(cpu: usize) -> bool !{unsafe} {
+fn init_once_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
     return atomic_word_load(&init_once_probe_armed) == 1 &&
            peer_tally_count(&init_once_probe_served, cpu) != atomic_word_load(&init_once_probe_sequence);
 }
@@ -53,7 +53,7 @@ private fn init_once_probe_locked_attempt() -> usize {
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn init_once_contention_secondary_run(cpu: usize) !{unsafe} {
+fn init_once_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     if (peer_tally_is_peer(&init_once_probe_won, cpu) == false) { return; }
     let sequence: usize = atomic_word_load(&init_once_probe_sequence);
     if (peer_tally_count(&init_once_probe_served, cpu) == sequence) { return; }

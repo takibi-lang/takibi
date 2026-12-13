@@ -25,7 +25,7 @@ private let mut tcp_claim_probe_fin_wins: AtomicWord;
 private let mut tcp_claim_probe_syn_ack_wins: AtomicWord;
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn tcp_fixture_claim_contention_is_armed(cpu: usize) -> bool !{unsafe} {
+fn tcp_fixture_claim_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
     return atomic_word_load(&tcp_claim_probe_armed) == 1 &&
            peer_tally_count(&tcp_claim_probe_served, cpu) !=
                atomic_word_load(&tcp_claim_probe_sequence);
@@ -40,7 +40,7 @@ private fn tcp_claim_probe_meet(cpu: usize, online: usize, sequence: usize)
 // The run every online core makes, core 0 arming before it arrives: nobody
 // claims until core 0 has published the round, and nobody re-arms until every
 // core has finished claiming.
-private fn tcp_claim_probe_run(cpu: usize, online: usize) -> bool !{unsafe} {
+private fn tcp_claim_probe_run(cpu: {0..<KERNEL_MAX_CORES as usize}, online: usize) -> bool !{unsafe} {
     #[expect(fixed_core, reason = "core 0 is the probe's primary, which arms what the peers claim.")]
     if (cpu == 0) { atomic_word_store(&tcp_claim_probe_naive_word, 1); }
     if (tcp_claim_probe_meet(cpu, online, 1) == false) { return false; }
@@ -74,7 +74,7 @@ private fn tcp_claim_probe_run(cpu: usize, online: usize) -> bool !{unsafe} {
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn tcp_fixture_claim_contention_secondary_run(cpu: usize) !{unsafe} {
+fn tcp_fixture_claim_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     if (peer_tally_is_peer(&tcp_claim_probe_served, cpu) == false) { return; }
     let sequence: usize = atomic_word_load(&tcp_claim_probe_sequence);
     if (peer_tally_count(&tcp_claim_probe_served, cpu) == sequence) { return; }

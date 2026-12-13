@@ -161,7 +161,7 @@ fn kernel_tick_note() !{unsafe} {
 // every tick -- the whole point is that this core wakes for its own
 // interrupt and nothing else.
 fn kernel_secondary_main(context: usize) !{unsafe} {
-    let core_id: usize = cpu_id();
+    let core_id: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
     // Every core the build reserves storage for comes up and idles here;
     // whether it may run processes is kernel_process_secondary_start's
     // question, answered against KERNEL_ACTIVE_CORES. The two used to be
@@ -204,7 +204,7 @@ fn kernel_secondary_main(context: usize) !{unsafe} {
 // run is Ready: every IRQ still arrives here, and each wake re-asks.
 fn kernel_idle_loop(clean: sink IdleStackClean[0]) !{unsafe} {
     idle_stack_clean_enter(clean);
-    let core_id: usize = cpu_id();
+    let core_id: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
     enable_irq();
     while (true) {
             // GitHub issue #1630: the boot contention probes, the log storm

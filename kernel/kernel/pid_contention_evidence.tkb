@@ -91,7 +91,7 @@ private fn pid_probe_cycle(cpu: usize, online: usize, sequence: usize)
 }
 
 // Armed for `cpu` only while it still has work (GitHub issue #860).
-fn pid_contention_is_armed(cpu: usize) -> bool !{unsafe} {
+fn pid_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
     if (cpu >= KERNEL_MAX_CORES) { return false; }
     let own: {0..<KERNEL_MAX_CORES as usize} = cpu;
     return atomic_word_load(&pid_probe_armed) == 1 &&
@@ -99,7 +99,7 @@ fn pid_contention_is_armed(cpu: usize) -> bool !{unsafe} {
 }
 
 // Every online peer runs this from its idle loop while the probe is armed.
-fn pid_contention_secondary_run(raw_cpu: usize) !{unsafe} {
+fn pid_contention_secondary_run(raw_cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     let online: usize = atomic_word_load(&pid_probe_online);
     #[expect(fixed_core, reason = "core 0 is the probe's primary and mints from the boot sequence; every other online core is a peer.")]
     if (raw_cpu == 0 || raw_cpu >= KERNEL_MAX_CORES || raw_cpu >= online) {

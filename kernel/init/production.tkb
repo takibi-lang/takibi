@@ -25,7 +25,7 @@ use "kernel/init/production_workload.tkb";
 // kernel/init/contention_probes.tkb (kernel_idle_test_probes) and
 // kernel/init/test_driver.tkb (the boot fixture's reap latch and report);
 // a production image has no fixture to run, so each does nothing.
-fn kernel_idle_test_probes(core_id: usize) {
+fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) {
 }
 
 fn kernel_init_boot_fixture_reaped(reaper_pid: usize, status: ProcessEnd) {
