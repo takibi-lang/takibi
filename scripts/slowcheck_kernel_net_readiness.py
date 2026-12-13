@@ -44,7 +44,7 @@ PEER = ROOT / "scripts" / "kernel_net_test.py"
 # GitHub issue #620: the outer kill is the ceiling now; the no-progress
 # budget is each wait's own.
 # GitHub issue #1554: an outer budget of 0, the default, is no time ceiling.
-OUTER_BUDGETS = ((90.0, 0.0), (240.0, 720.0))
+OUTER_BUDGETS = ((90.0, 0.0), (240.0, 0.0))
 
 
 def load(budgets):

@@ -116,7 +116,7 @@ def guard_httpd_peer(seconds: float) -> None:
 # and `${KERNEL_QEMU_CEILING:-0}`: when a variable is unset the shell uses
 # its default and this uses this one, and a disagreement would put the
 # deadline back on the wrong side of the kill. `make cicheck-as-ci` sets 240
-# and 720, so both sides move together there.
+# and 0, so both sides move together there.
 STARTED_AT = time.monotonic()
 PHASE_BUDGET_SECONDS = float(os.environ.get("KERNEL_QEMU_TIMEOUT", "90"))
 OUTER_BUDGET_SECONDS = float(os.environ.get("KERNEL_QEMU_CEILING", "0"))

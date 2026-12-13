@@ -66,7 +66,10 @@ def httpd_reap_count(normalized):
 ARTIFACT_DIR = os.path.join(REPO_ROOT, "_build", "kernelcheck-shell-qemu")
 TRANSCRIPT_PATH = os.path.join(ARTIFACT_DIR, "uart-transcript.log")
 START_TIMEOUT_SECONDS = 45
-START_CEILING_SECONDS = float(os.environ.get("KERNEL_QEMU_CEILING", "270"))
+# GitHub issue #1554: 0, the default, is no time ceiling; the byte cap below
+# bounds a guest that keeps emitting without ever reaching its markers.
+START_CEILING_SECONDS = float(os.environ.get("KERNEL_QEMU_CEILING", "0"))
+MAX_TRANSCRIPT_BYTES = int(os.environ.get("KERNEL_QEMU_MAX_BYTES", "4194304"))
 EXIT_TIMEOUT_SECONDS = 15
 # GitHub issue #862: the fourth boot sends PID 1 SIGQUIT. BusyBox init then
 # exec's inittab.shell's ::restart: image (/etc/restart.sh) in place of
@@ -226,9 +229,14 @@ def run_one(command, http_offset):
     reap_check_done = False
     http_checked = False
     started = time.monotonic()
-    startup = ProgressTimeout(START_TIMEOUT_SECONDS, START_CEILING_SECONDS, started)
+    # ProgressTimeout reads a ceiling as seconds from start; 0 means none.
+    start_ceiling = (START_CEILING_SECONDS if START_CEILING_SECONDS > 0
+                     else float("inf"))
+    startup = ProgressTimeout(START_TIMEOUT_SECONDS, start_ceiling, started)
     startup_timing = AwaitTiming(
-        startup_path, started, START_CEILING_SECONDS, [], [],
+        startup_path, started,
+        START_CEILING_SECONDS if START_CEILING_SECONDS > 0 else START_TIMEOUT_SECONDS,
+        [], [],
         label=f"kernel/pty {command}",
         origin=f"startup ceiling (UART inactivity limit {START_TIMEOUT_SECONDS:g}s)",
         milestones=("shell ready", "command response", "all cores parked"))
@@ -241,7 +249,7 @@ def run_one(command, http_offset):
                 # The runner is still waiting for its vCPUs (#719): QEMU has
                 # not started, so neither has the boot this times.
                 startup = ProgressTimeout(START_TIMEOUT_SECONDS,
-                                          START_CEILING_SECONDS, time.monotonic())
+                                          start_ceiling, time.monotonic())
             if readable:
                 try:
                     data = os.read(terminal, 4096)
@@ -251,6 +259,9 @@ def run_one(command, http_offset):
                     arrived_at = time.monotonic()
                     startup.observe(arrived_at)
                     transcript.extend(data)
+                    if len(transcript) > MAX_TRANSCRIPT_BYTES:
+                        fail(pid, transcript, f"runaway guest: {len(transcript)} "
+                             f"transcript bytes passed the {MAX_TRANSCRIPT_BYTES} cap")
                     normalized = bytes(transcript).replace(b"\r", b"")
                     url_match = HTTP_URL_PATTERN.search(normalized)
                     if not http_checked and url_match is not None:

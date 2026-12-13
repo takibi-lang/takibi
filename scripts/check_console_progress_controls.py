@@ -146,7 +146,7 @@ def pty_case(events, want_pass, ceiling=28.0, exit_delay=0.0):
                     or 'timed out waiting for Ctrl-] cleanup' in str(error)), error
         rows = [json.loads(line) for line in
                 (Path(directory) / 'await-halt.jsonl').read_text().splitlines()]
-        assert len(rows) == 3 and all(row['timeout_seconds'] == ceiling for row in rows)
+        assert len(rows) == 3 and all(row['timeout_seconds'] == (ceiling or driver.START_TIMEOUT_SECONDS) for row in rows)
         assert all(row['budget_origin'] == 'startup ceiling (UART inactivity limit 8s)' for row in rows)
         if done:
             assert all(row['status'] == 'arrived' for row in rows)
@@ -440,6 +440,10 @@ def main():
     assert pty_case([], False) == 8.0
     assert pty_case([(4.0, b"boot\n")], False) == 12.0
     assert pty_case([(at, b"boot\n") for at in range(4, 40, 4)], False) == 28.0
+    # GitHub issue #1554: with no time ceiling (0) the same slow boot, still
+    # emitting every 4 s, reaches its shell past the planted 28 s ceiling above.
+    slow = [(at, b"boot\n") for at in range(4, 40, 4)] + [(44.0, ready)]
+    assert pty_case(slow, True, ceiling=0.0) > 40
     shell = b"interactive shell: uart blocked\n"
     payload = b"concurrency: parent progressed while child uart-blocked\n"
     beginning = [(4.0, b"boot\n"), (10.0, shell), (16.0, payload)]
