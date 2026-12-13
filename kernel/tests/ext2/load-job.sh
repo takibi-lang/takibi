@@ -10,6 +10,11 @@ root=${LOAD_ROOT:-}
 busybox sha256sum "$root/bin/busybox.static" "$root/bin/taskset" \
     >"$root/load/$1.sum" || { echo "load-job: job $1 sha256sum failed status=$?"; exit 1; }
 [ "$1" = 0 ] && exit 0
+# On a mismatch print both digest files: the board's usb-root restore erases
+# /load, so the transcript is the only record of what differed (#1704).
 busybox cmp -s "$root/load/0.sum" "$root/load/$1.sum" ||
-    { echo "load-job: job $1 cmp failed status=$?"; exit 1; }
+    { echo "load-job: job $1 cmp failed status=$?"
+      echo "load-job: job 0 digests:"; busybox cat "$root/load/0.sum"
+      echo "load-job: job $1 digests:"; busybox cat "$root/load/$1.sum"
+      exit 1; }
 busybox rm "$root/load/$1.sum" || { echo "load-job: job $1 rm failed status=$?"; exit 1; }
