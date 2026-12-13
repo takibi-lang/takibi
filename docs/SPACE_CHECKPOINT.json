@@ -2,11 +2,11 @@
   "date": "2026-12-13",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "3e84be830997b147eac124b36c481626c0394d6d993744e7f253d38edd0cf05b",
-  "workload": "Issue #1626 S1+S2: a host check (no kernel effect) and the protocol-trace TaskMutex fixture. The fixture's lock and code live in the kernel-test file kernel/kernel/task_mutex_trace_evidence.tkb behind the root-supplied kernel_syscall_task_mutex_trace_probe; production keeps the tag 30 dispatch arm, a refusing stub, the closed-real-window switch total and the stage 8 verdict that reads it. Linked size of both kernels' test and production images.",
+  "source_sha256": "1b67f535d46517cb897f3662d10ef77cca6ff49840caa3d5bf71be6705f593cb",
+  "workload": "Issue #1696 (maintainer D73 (c)): kernel string-literal casts to *u8 dropped (identities: same disassembly with and without, checked on a compiled repro), and the names picked from tables (security property, DDB signal/state/wait reason, kernel activity) returned as []const u8 and printed through new slice printers uart_write, kernel_boot_log_text and ddb_write.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with llvm-size against 629f85241, each tree's targets built one at a time (scripts/space_delta.py's single make races on main.o, #1698); main since then (to 887c1583e) changed no build rule or kernel source. kernel-production.elf: qemu text +216 B, data +8 B; rpi5 text +168 B, data +8 B; BSS unchanged, so page reservations do not move. Before the fixture moved to the test root it was +552/+488 B text and +16 B data. The remainder is accepted by the coordinator; #1699 owns moving it (with tag 29 and the other protocol-trace EL1 bookkeeping) out of production. kernel.elf: qemu text +472 B, rpi5 +424 B, data +16 B each. Accepted.",
-  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
+  "assessment": "Measured with scripts/space_delta.py against origin/main 887c1583e: production text +896 bytes on both qemu (696256 -> 697152) and rpi5 (4090736 -> 4091632); test-image text +896 (qemu) and +928 (rpi5); data, BSS and every read-only data symbol unchanged. The growth is the slice printers and the length each table name now returns; literal call sites keep one register each (the batch that converted them cost about 3.5-4 KB and was set aside by D73; #1700 proposes a length-carrying literal). Accepted.",
+  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
 }
