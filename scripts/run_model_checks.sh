@@ -229,7 +229,9 @@ check_model Ext2ReaderAdmission Safety 6 \
 # writer is pinned to. spin is the WaitInterrupt answer that starves it.
 check_model Ext2PollReader Safety 6 \
     fixed:CInitFixed:pass:ok \
-    spin:CInitSpin:temporal:ok
+    spin:CInitSpin:temporal:ok \
+    preemptible:CInitPreemptible:pass:ok \
+    spinpreemptible:CInitSpinPreemptible:pass:ok
 
 # GitHub issue #667: a canonical-to-raw settings change racing a UART
 # reader's Blocked publication.

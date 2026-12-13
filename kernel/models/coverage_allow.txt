@@ -83,3 +83,6 @@ TaskMutexAdaptive nested2 Next: the fallback-spin stutter disjunct needs a faile
 # The fixed poll reader blocks instead of waiting for an interrupt; only the
 # pre-#1647 variant spin takes the wfe-and-rerun loop.
 Ext2PollReader fixed WaitInterrupt: only variant spin answers WaitInterrupt
+Ext2PollReader fixed Preempt: only the preemptible variants (the #1626 flip) take a tick at EL1
+Ext2PollReader preemptible WaitInterrupt: only the spin variants answer WaitInterrupt
+Ext2PollReader spinpreemptible PublishBlocked: the spin variants never publish Blocked; the tick moves the reader off the CPU instead
