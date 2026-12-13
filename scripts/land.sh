@@ -90,6 +90,14 @@ if ! python3 scripts/space_checkpoint.py --base origin/main --head "$tested"; th
     exit 2
 fi
 
+# GitHub issue #1708: a range that closes an issue must also retire that
+# issue's known-intermittent row. The open-issue gate cannot see this until
+# the push has closed the issue, so the next land would fail instead.
+if ! python3 scripts/find_stale_issue_workarounds.py --closing-range origin/main "$tested"; then
+    echo "land: retire or re-attribute the closed issue's row in docs/KNOWN_INTERMITTENTS.md" >&2
+    exit 2
+fi
+
 # Retire source trust counts with a reviewed ledger entry before either route.
 if ! python3 scripts/check_trust_ledger.py --require-attributed-falls; then
     echo "land: current trust ledger required; see TRUSTED_BASE.md" >&2

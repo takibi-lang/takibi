@@ -61,7 +61,18 @@ The table's other guard, that a row's symptom still exists in the tree, is a
 tracked-file fact and lives in scripts/check_known_intermittents.py, which
 `make langcheck` runs.
 
+## A closing range must retire its rows (GitHub issue #1708)
+
+The open-issue gate above sees only issue state, so a commit that says
+`Closes #N` and leaves #N's row in the table passes its own land: #N is
+still open while that land runs allcheck. The next land fails instead.
+`--closing-range BASE HEAD` asks the question on the land candidate,
+offline: it refuses a range whose commit messages close an issue that a row
+of the table at HEAD still names. scripts/land.sh runs it before allcheck.
+A range that only says `Refs #N` is not affected.
+
 Usage: find_stale_issue_workarounds.py [--json]
+       find_stale_issue_workarounds.py --closing-range BASE HEAD
 Exit 0 when nothing needs review, 1 when something does, 2 when the issue
 states could not be fetched.
 """
@@ -157,6 +168,47 @@ def intermittent_rows():
         yield symptom, int(issue)
 
 
+# GitHub's closing keywords, as it reads them in commit messages.
+CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b",
+                     re.I)
+
+
+def closing_intermittent_problems(messages, table_text):
+    """One problem per table row naming an issue the messages close (#1708)."""
+    closed = {int(number) for message in messages
+              for number in CLOSING.findall(message)}
+    return [f"#{issue} is closed by this range and still owns the row for "
+            f"`{symptom}`: remove the row in the same range, or re-attribute "
+            f"it to the issue that owns the symptom now"
+            for symptom, issue in ((s, int(i)) for s, i in
+                                   INTERMITTENT_ROW.findall(table_text))
+            if issue in closed]
+
+
+def closing_range(base, head) -> int:
+    """The land-candidate gate: --closing-range BASE HEAD (#1708)."""
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=ROOT, check=True, text=True,
+                              stdout=subprocess.PIPE).stdout
+    messages = git("log", "--format=%B%x00", f"{base}..{head}").split("\0")
+    table = str(INTERMITTENTS.relative_to(ROOT))
+    try:
+        text = git("show", f"{head}:{table}")
+    except subprocess.CalledProcessError:
+        text = ""
+    problems = closing_intermittent_problems(messages, text)
+    for problem in problems:
+        print(f"ERROR\tclosing-intermittents: {problem}")
+    if problems:
+        print(f"FAIL closing-intermittents: {len(problems)} row(s) of {table} "
+              f"name an issue closed in {base}..{head}")
+        return 1
+    report_pass("closing-intermittents",
+                f"no issue closed in {base}..{head} still owns a row of {table}",
+                claims=len([m for m in messages if m.strip()]) + 1)
+    return 0
+
+
 class IssueStatesUnavailable(Exception):
     """GitHub could not be asked, so nothing about issue state is known.
 
@@ -227,7 +279,12 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", action="store_true",
                         help="emit the worklist as JSON instead of prose")
+    parser.add_argument("--closing-range", nargs=2, metavar=("BASE", "HEAD"),
+                        help="refuse a range that closes an issue a "
+                             "known-intermittent row still names (#1708)")
     args = parser.parse_args()
+    if args.closing_range:
+        return closing_range(*args.closing_range)
 
     candidates = list(findings(TREES))
     rows = list(intermittent_rows())

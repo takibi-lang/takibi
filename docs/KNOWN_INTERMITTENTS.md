@@ -22,7 +22,10 @@ honest answer; a borrowed rate is not.
 refuses a row whose issue has closed, so closing an issue forces its row to be
 removed or re-attributed. It asks GitHub, which is why it is in `slowcheck`
 rather than `langcheck`, and why `make cicheck` needs `gh` authenticated --
-an empty table asks nothing at all.
+an empty table asks nothing at all. That gate passes the closing land itself,
+because the issue is still open while it runs, so `scripts/land.sh` also runs
+`find_stale_issue_workarounds.py --closing-range` on the candidate. It refuses a
+range whose commit messages close an issue that a row still names (#1708).
 
 **Last seen** is what lets a quiet row be retired on evidence rather than on
 hope. Nothing enforces it; it is the column a person reads when deciding

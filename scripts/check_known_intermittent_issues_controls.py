@@ -164,6 +164,41 @@ def unreadable_answers(finder):
     return failures
 
 
+def closing_range_failures(finder):
+    """GitHub issue #1708: the land-candidate verdict, from planted text."""
+    check = finder.closing_intermittent_problems
+    table = HEADER + ROW % 123
+    failures = []
+    for name, messages, text, want in [
+        ("closing range keeps the row", ["Fix it\n\nCloses #123"], table, 1),
+        ("closing range removes the row", ["Fix it\n\nCloses #123"], HEADER, 0),
+        ("Refs only", ["Narrow it (Refs #123)"], table, 0),
+        ("a different issue closes", ["Closes #12"], table, 0),
+        ("a longer number closes", ["Closes #1234"], table, 0),
+        ("keyword case and colon", ["fixed: #123"], table, 1),
+        ("several closed, every row named",
+         ["Resolves #123", "closes #7"],
+         table + ROW.replace("process table", "other") % 7, 2),
+    ] + [(f"keyword {word}", [f"{word} #123"], table, 1) for word in
+         ("close", "closes", "closed", "fix", "fixes", "fixed",
+          "resolve", "resolves", "resolved", "CLOSES")]:
+        CASES.note()
+        got = check(messages, text)
+        if len(got) != want:
+            failures.append(f"{name}: {len(got)} problem(s), expected {want}: {got}")
+    # The gate only helps if land.sh runs it on the candidate before allcheck.
+    CASES.note()
+    land = (ROOT / "scripts" / "land.sh").read_text()
+    hook = ('python3 scripts/find_stale_issue_workarounds.py --closing-range '
+            'origin/main "$tested"')
+    if (hook not in land or "make clean >" not in land
+            or land.index(hook) > land.index("make clean >")
+            or "exit 2" not in land[land.index(hook):land.index("log_dir=")]):
+        failures.append("scripts/land.sh does not refuse a closing range "
+                        "before its clean allcheck")
+    return failures
+
+
 def main() -> int:
     pair = load()
     failures = []
@@ -213,6 +248,8 @@ def main() -> int:
                 pair[0].IssueStatesUnavailable("gh: not authenticated")),
         0, "no issue state was asked for", False)
 
+    failures += closing_range_failures(pair[1])
+
     for failure in failures:
         print(f"ERROR\tknown-intermittent-issues-controls: {failure}")
     if failures:
@@ -227,7 +264,9 @@ def main() -> int:
         "an empty table passes without asking at all; a `gh` that exits 0 "
         "without answering -- empty output, HTML, or JSON that is not a "
         "list -- is an outage rather than an answer, and the call asks for "
-        "plain output so forced colour never reaches the parser",
+        "plain output so forced colour never reaches the parser; a range "
+        "that closes an issue whose row stays is refused, one that removes "
+        "the row or only refers to the issue passes (#1708)",
         cases=CASES.ran)
     return 0
 
