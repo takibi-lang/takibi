@@ -12,6 +12,7 @@ kernel/drivers/net/rp1_gem.tkb	integer literal 0x1f000d0000 does not fit the 32-
 kernel/drivers/net/rp1_gem.tkb	integer literal 0x1f000e0000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
 kernel/drivers/net/rp1_gem.tkb	integer literal 0x1f000f0000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
 kernel/drivers/net/rp1_gem.tkb	integer literal 0x1f00100000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
+kernel/platform/rpi5/fan.tkb	integer literal 0x107d542000 does not fit the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712 AVS monitor of the RPi5 image, never built for riscv32
 kernel/drivers/net/rp1_gem.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
 kernel/drivers/net/rp1_gem.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32
 kernel/drivers/net/rp1_gem.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)	arm64-only: BCM2712/RP1 device code of the RPi5 image, never built for riscv32

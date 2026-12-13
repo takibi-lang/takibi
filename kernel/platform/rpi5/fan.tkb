@@ -72,7 +72,7 @@ fn rpi5_avs_verify_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5AvsDtbResult !
                 region.size < RPI5_AVS_TEMP_STATUS_OFFSET + 4) {
                 return Rpi5AvsDtbResult::Invalid;
             }
-            match rpi5_avs_attach(region.base) {
+            match rpi5_avs_attach(phase, region.base) {
                 Rpi5Attach::Refused => { return Rpi5AvsDtbResult::Invalid; }
                 Rpi5Attach::Attached => {}
             }

@@ -94,7 +94,11 @@ SOURCES = {
                  + " (IO_BANK1 at 0x4000, 8 bytes per GPIO, CTRL at +4; "
                  "RIO bank 1 at 0x4000, OUT +0, OE +4, SET alias +0x2000, "
                  "CLR alias +0x3000; PADS bank 1 at 0x4000, GPIO n at "
-                 "4 + 4n); RP1 Peripherals RP-008370-DS, 3.1"),
+                 "4 + 4n; bank 2 at 0x8000 in each block, so GPIO45 "
+                 "(bank 2 index 11) CTRL at 0x805C and PADS at 0x8030); "
+                 "RP1 Peripherals RP-008370-DS, 3.1"),
+    "bcm2711-avs": ("linux", "drivers/thermal/broadcom/bcm2711_thermal.c at "
+                    + LINUX + " (AVS_RO_TEMP_STATUS 0x200)"),
 }
 
 # struct -> {field: (offset, element count or None for a scalar, source)}
@@ -192,12 +196,18 @@ TABLES = {
     "Rp1MsixTable": {"words": (0x0, 61 * 4, "pci-msix")},
     "Rp1MsixCfgSet": {"cfg": (0x0, 64, "rp1-msix-cfg")},
     "Rp1ClocksEthRegs": {"clk_eth_ctrl": (0x64, None, "rp1-clocks")},
-    "Rp1GpioCtrlRegs": {"gpio32_ctrl": (0x4024, None, "rp1-gpio")},
+    "Rp1GpioCtrlRegs": {"gpio32_ctrl": (0x4024, None, "rp1-gpio"),
+                        "gpio45_ctrl": (0x805C, None, "rp1-gpio")},
     "Rp1GpioRioRegs": {name: (offset, None, "rp1-gpio") for name, offset in {
         "bank1_out_set": 0x6000, "bank1_oe_set": 0x6004,
         "bank1_out_clr": 0x7000,
+        "bank2_out": 0x8000, "bank2_oe": 0x8004,
+        "bank2_out_set": 0xA000, "bank2_oe_set": 0xA004,
+        "bank2_out_clr": 0xB000, "bank2_oe_clr": 0xB004,
     }.items()},
-    "Rp1GpioPadsRegs": {"gpio32": (0x4014, None, "rp1-gpio")},
+    "Rpi5AvsMonitorRegs": {"temp_status": (0x200, None, "bcm2711-avs")},
+    "Rp1GpioPadsRegs": {"gpio32": (0x4014, None, "rp1-gpio"),
+                        "gpio45": (0x8030, None, "rp1-gpio")},
 }
 
 # Checked against the xHCI specification by check_xhci_register_offsets.py.
