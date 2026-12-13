@@ -2,11 +2,11 @@
   "date": "2026-12-13",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "0ee4eb4e970785c2eb1641e69411b7ea177286dc82d3e39a336ffff77e42d072",
-  "workload": "Issue #1696 (maintainer D73 (c)): kernel string-literal casts to *u8 dropped (identities: same disassembly with and without, checked on a compiled repro), and the names picked from tables (security property, DDB signal/state/wait reason, kernel activity) returned as []const u8 and printed through new slice printers uart_write, kernel_boot_log_text and ddb_write.",
+  "source_sha256": "fe82501e2098c98fb83e28a68b3df68692da43cb1b7fb5dd7103180c08136a53",
+  "workload": "Issue #1626 S5 (tcp, pipe): two compile-time static_asserts retired after the preemption review, with comments and kernel/EXECUTION_MODEL exemptions in their place; no executable code change. Linked size of both kernels' test and production images against 8237ee892.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against origin/main 7799003db: production text +896 bytes on both qemu (696472 -> 697368) and rpi5 (4090904 -> 4091800); test-image text +896 (qemu) and +928 (rpi5); data, BSS and every read-only data symbol unchanged. The growth is the slice printers and the length each table name now returns; literal call sites keep one register each (the batch that converted them cost about 3.5-4 KB and was set aside by D73; #1700 proposes a length-carrying literal). Accepted.",
-  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
+  "assessment": "Measured with llvm-size and an llvm-objcopy byte comparison against 8237ee892, each tree's targets built one at a time (#1698): text, data and BSS unchanged on kernel.elf and kernel-production.elf for both qemu and rpi5, and both kernel-production.elf images byte-identical. Accepted.",
+  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
