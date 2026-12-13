@@ -82,7 +82,7 @@ ELSEWHERE_RE = re.compile(r"^modelled elsewhere: `(?:(\w+)\.)?(\w+)`$")
 GUARDED_RE = re.compile(r"^guarded: `(\w+)` fail-stops with `([a-z0-9-]+)`$")
 IRRELEVANT_RE = re.compile(r"^irrelevant to `(\w+)`: \S.*$")
 ACTIVITY_RE = re.compile(
-    r'KernelActivity::(\w+)=>\{return"([a-z0-9-]+)"')
+    r'KernelActivity::(\w+)=>\{return(?:bs)?"([a-z0-9-]+)"')
 ACTIVITY_SET = "kernel_activity_set"
 ACTIVITY_NAME = "kernel_activity_name"
 
