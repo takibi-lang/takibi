@@ -582,7 +582,7 @@ let mut race_1481_busy: AtomicWord;
 let mut race_1481_resumed: AtomicWord;
 let mut race_1481_released: AtomicWord;
 
-fn race_1481_is_armed(cpu: usize) -> bool !{unsafe} {
+fn race_1481_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
     #[expect(fixed_core, reason = "an injected race window runs on a named core")]
     return cpu != 0 && atomic_word_load(&race_1481_state) == 1;
 }
@@ -739,7 +739,7 @@ let mut race_1481_refused: AtomicWord;
 let mut race_1481_process: AtomicWord;
 let mut race_1481_fd: AtomicWord;
 
-fn race_1481_is_armed(cpu: usize) -> bool !{unsafe} {
+fn race_1481_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
     #[expect(fixed_core, reason = "an injected race window runs on a named core")]
     return cpu != 0 && atomic_word_load(&race_1481_state) == 1;
 }
