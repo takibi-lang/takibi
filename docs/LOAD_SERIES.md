@@ -378,3 +378,66 @@ Takibi ELF: kernel/build/rpi5/kernel-shell.elf sha256:c866bae7884dbb84f982c42ea3
 | ops/s usr+sys | - | not run |
 | reported s | 21.067 | not run |
 
+## 2026-12-13 rpi5
+
+Takibi commit 3f45b37ef; sample clean.
+Linux: 6.18.60-v8-16k+.
+Arguments: seconds=10 jobs=64 loops=200.
+Takibi ELF: kernel/build/rpi5/kernel-shell.elf sha256:f17b952541f90f693907739dea96f77de626bc2921984acaae59f769d243ae15.
+Takibi launch fixture SHA-256: 20c4608e17525b7bf378e1a3ca73c1b60c0685611eb86e42114a46e6b2c6b7c6.
+
+### BusyBox xargs -P 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 123 |
+| wall s (host clock) | 14.24 | 0.10 |
+| bogo-ops | - | - |
+| ops/s real | - | - |
+| ops/s usr+sys | - | - |
+| reported s | - | - |
+
+### stress-ng --fork 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 0 |
+| wall s (host clock) | 10.49 | 10.40 |
+| bogo-ops | 1186 | 75103 |
+| ops/s real | 118.40 | 7510.03 |
+| ops/s usr+sys | 696.37 | 1976.36 |
+| reported s | - | - |
+
+### stress-ng --exec 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 0 |
+| wall s (host clock) | 10.70 | 10.02 |
+| bogo-ops | 188 | 25425 |
+| ops/s real | 18.62 | 2542.09 |
+| ops/s usr+sys | 8.52 | 678.82 |
+| reported s | - | - |
+
+### stress-ng --pipe 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 0 |
+| wall s (host clock) | 10.34 | 9.68 |
+| bogo-ops | 126792 | 26073626 |
+| ops/s real | 12693.33 | 2607348.25 |
+| ops/s usr+sys | 3221.39 | 651932.57 |
+| reported s | - | - |
+
+### hackbench -P -p -g 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | 0 |
+| wall s (host clock) | 21.89 | 0.05 |
+| bogo-ops | - | - |
+| ops/s real | - | - |
+| ops/s usr+sys | - | - |
+| reported s | 21.454 | 0.078 |
+
