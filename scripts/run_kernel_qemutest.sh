@@ -80,7 +80,13 @@ QMP_PORT="${KERNEL_QEMU_QMP_PORT:-18674}"
 # resort for a host that hangs outright. A single 90 s budget for the whole
 # run failed guests that were only slow under a loaded host.
 TIMEOUT_SECS="${KERNEL_QEMU_TIMEOUT:-90}"
-CEILING_SECS="${KERNEL_QEMU_CEILING:-270}"
+# GitHub issue #1554: 0, the default, is no time ceiling (`timeout 0` sets no
+# limit, and the peer and UART driver read 0 the same way). A guest slowed by
+# host load is then bounded by its progress alone; MAX_BYTES bounds a runaway
+# guest that keeps emitting without its stop marker, by output volume, which
+# load does not change. Normal captures are 130-170 KB.
+CEILING_SECS="${KERNEL_QEMU_CEILING:-0}"
+MAX_BYTES="${KERNEL_QEMU_MAX_BYTES:-4194304}"
 export KERNEL_QEMU_TIMEOUT="$TIMEOUT_SECS" KERNEL_QEMU_CEILING="$CEILING_SECS"
 # Keep the maintained kernel lane away from the historical examples' QEMU
 # datagram ports. A stale or concurrent legacy runner on 17771/17772 can
@@ -272,7 +278,7 @@ python3 "$REPO_ROOT/scripts/run_kernel_uart_driver.py" \
     --qmp-port "$QMP_PORT" \
     --console-elf "$ELF" --console-log "$ARTIFACT_DIR/console-state.log" \
     --stdin "$ASH_DIR/ash.stdin" --expected "$ASH_DIR/ash.expected" \
-    --timeout "$TIMEOUT_SECS" --ceiling "$CEILING_SECS" \
+    --timeout "$TIMEOUT_SECS" --ceiling "$CEILING_SECS" --max-bytes "$MAX_BYTES" \
     --stop-marker 'peer user console: record=17/17 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' \
     --interactive-httpd-listener-file "$INTERACTIVE_HTTPD_LISTENER" \
     --foreground-httpd-listener-file "$FOREGROUND_HTTPD_LISTENER" \

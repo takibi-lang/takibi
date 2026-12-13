@@ -43,7 +43,8 @@ PEER = ROOT / "scripts" / "kernel_net_test.py"
 # variable is set, and the pair `make cicheck-as-ci` sets for a slower runner.
 # GitHub issue #620: the outer kill is the ceiling now; the no-progress
 # budget is each wait's own.
-OUTER_BUDGETS = ((90.0, 270.0), (240.0, 720.0))
+# GitHub issue #1554: an outer budget of 0, the default, is no time ceiling.
+OUTER_BUDGETS = ((90.0, 0.0), (240.0, 720.0))
 
 
 def load(budgets):
@@ -221,14 +222,14 @@ def main() -> int:
             print(f"FAIL net-readiness control: the peer read the outer "
                   f"budget as {info['outer']}, not {outer}")
             return 1
-        if info["budget"] >= outer:
+        if outer > 0 and info["budget"] >= outer:
             print(f"FAIL net-readiness control: with a {outer:.0f}s outer "
                   f"budget the marker wait runs {info['budget']:.0f}s, so "
                   f"`timeout` kills it before it can say what was missing. "
                   f"This is the defect the interactive wait had.")
             return 1
 
-    # 2. The default must match the shells' own `${KERNEL_QEMU_CEILING:-270}`
+    # 2. The default must match the shells' own `${KERNEL_QEMU_CEILING:-0}`
     # in every runner that kills the peer with it. A disagreement puts the
     # deadline back on the wrong side of the kill for exactly the runs nobody
     # set the variable for.

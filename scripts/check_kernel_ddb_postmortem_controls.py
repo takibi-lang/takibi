@@ -204,7 +204,7 @@ def drive(driver, uart, workdir, *, timeout, qmp_port=None,
           break_reaches_guest=True, break_failure="", peer_settings=False,
           break_delay=0.0, ash_only=True, console_snapshots=None, console_failure=False,
           serial_break=False, request_reason=None, swd_snapshots=None,
-          interactive=False, virtio_timeout_postmortem=False):
+          interactive=False, virtio_timeout_postmortem=False, extra_args=()):
     """Run the driver's own main() against a scripted endpoint.
 
     Returns what the lane would have reported, plus how far the clock moved,
@@ -254,6 +254,7 @@ def drive(driver, uart, workdir, *, timeout, qmp_port=None,
         ]
     if virtio_timeout_postmortem:
         argv += ["--virtio-timeout-postmortem"]
+    argv += list(extra_args)
     if peer_settings:
         argv += ["--peer-settings"]
     if qmp_port is not None:
@@ -938,7 +939,56 @@ def rpi5_swd_parse(driver):
     return [] if lines == wanted else [f"parsed {lines!r}"]
 
 
+def check_progress_ceiling(driver) -> list[str]:
+    """GitHub issue #1554: load slows a guest, so the capture is bounded by
+    progress and output volume, not by a fixed time ceiling.
+
+    A guest that keeps talking ran past the old 270 s ceiling under allcheck
+    load and was killed while still answering. With --ceiling 0 it must keep
+    the capture open past 270 s and end only at the --max-bytes cap; a guest
+    that goes silent must still end at the no-progress budget. The same
+    talking guest under the old --ceiling 270 must end at 270 s, which is what
+    shows the first case is not vacuous."""
+    failures = []
+
+    class SecondUart(FakeUart):
+        # One read per second rather than per 0.1 s: the cases span several
+        # minutes of the fake clock, and the member's CPU budget counts loops.
+        READ_TIMEOUT = 1.0
+
+    def run(uart, extra):
+        with tempfile.TemporaryDirectory() as raw:
+            return drive(driver, uart, pathlib.Path(raw), timeout=90.0,
+                         extra_args=extra)
+
+    talking = SecondUart(BOOT_FIRST, None, never_quiet=True)
+    slow = run(talking, ["--ceiling", "0", "--max-bytes", "8000"])
+    if slow.elapsed <= 270.0:
+        failures.append(f"a talking guest was ended at {slow.elapsed:.1f}s, "
+                        "inside the old fixed ceiling")
+    if "runaway guest" not in slow.verdict:
+        failures.append("an endless talker was not ended by the byte cap: "
+                        f"{slow.verdict!r}")
+
+    old = run(SecondUart(BOOT_FIRST, None, never_quiet=True),
+              ["--ceiling", "270", "--max-bytes", "8000"])
+    if not 269.0 <= old.elapsed <= 272.0 or "ceiling 270s reached" not in old.verdict:
+        failures.append("the planted fixed ceiling did not end the talking "
+                        f"guest at 270s ({old.elapsed:.1f}s, {old.verdict!r}); "
+                        "the case above would prove nothing")
+
+    silent = run(SecondUart(BOOT_FIRST + BOOT_LAST, None),
+                 ["--ceiling", "0", "--max-bytes", "8000"])
+    if not 89.0 <= silent.elapsed <= 92.0:
+        failures.append("a silent guest was not ended at its no-progress "
+                        f"budget ({silent.elapsed:.1f}s)")
+    if "runaway" in silent.verdict or not silent.verdict:
+        failures.append(f"a silent guest got the wrong verdict: {silent.verdict!r}")
+    return failures
+
+
 CHECKS += (
+    ("progress-ceiling", check_progress_ceiling),
     ("rpi5-swd-parse", rpi5_swd_parse),
     ("interactive-completion-at-ceiling", check_interactive_completion_at_ceiling),
 )

@@ -148,7 +148,13 @@ QMP_PORT="${KERNEL_QEMU_ALLOC_ROLLBACK_QMP_PORT:-18699}"
 TIMEOUT_SECS="${KERNEL_QEMU_ALLOC_ROLLBACK_TIMEOUT:-${KERNEL_QEMU_TIMEOUT:-90}}"
 # GitHub issue #620: no-progress budget above, last-resort ceiling here, as
 # in run_kernel_qemutest.sh.
-CEILING_SECS="${KERNEL_QEMU_CEILING:-270}"
+# GitHub issue #1554: 0, the default, is no time ceiling (`timeout 0` sets no
+# limit, and the peer and UART driver read 0 the same way). A guest slowed by
+# host load is then bounded by its progress alone; MAX_BYTES bounds a runaway
+# guest that keeps emitting without its stop marker, by output volume, which
+# load does not change. Normal captures are 130-170 KB.
+CEILING_SECS="${KERNEL_QEMU_CEILING:-0}"
+MAX_BYTES="${KERNEL_QEMU_MAX_BYTES:-4194304}"
 export KERNEL_QEMU_TIMEOUT="$TIMEOUT_SECS" KERNEL_QEMU_CEILING="$CEILING_SECS"
 NETDEV_LOCAL_PORT="${KERNEL_QEMU_ALLOC_ROLLBACK_NETDEV_LOCAL_PORT:-18691}"
 NETDEV_REMOTE_PORT="${KERNEL_QEMU_ALLOC_ROLLBACK_NETDEV_REMOTE_PORT:-18692}"
@@ -270,7 +276,7 @@ python3 "$REPO_ROOT/scripts/run_kernel_uart_driver.py" \
     --port "socket://127.0.0.1:$SERIAL_PORT" --log "$UART_LOG" \
     --postmortem-log "$ARTIFACT_POINT_DIR/ddb-postmortem.log" \
     --stdin "$ASH_STDIN" --expected "$ASH_DIR/ash.expected" \
-    --timeout "$TIMEOUT_SECS" --ceiling "$CEILING_SECS" \
+    --timeout "$TIMEOUT_SECS" --ceiling "$CEILING_SECS" --max-bytes "$MAX_BYTES" \
     --stop-marker 'resources: pages=0' \
     --interactive-httpd-listener-file "$INTERACTIVE_HTTPD_LISTENER" \
     --foreground-httpd-listener-file "$FOREGROUND_HTTPD_LISTENER" \
@@ -321,7 +327,7 @@ fi
 gdb_log="$ARTIFACT_POINT_DIR/arm-gdb.log"
 armed=false
 for _ in $(seq 1 50); do
-    timeout "$CEILING_SECS" gdb-multiarch -q -batch "$ELF" \
+    timeout "$TIMEOUT_SECS" gdb-multiarch -q -batch "$ELF" \
         -ex "target remote :$GDB_PORT" \
         -ex "source $REPO_ROOT/scripts/kernel_debug_metadata.gdb" \
         -ex "source $REPO_ROOT/scripts/alloc_rollback_callers.py" \

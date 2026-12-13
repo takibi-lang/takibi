@@ -473,6 +473,13 @@ def capture_virtio_timeout(connection, request_break, budget: float,
         print(f"[kernel/uart] virtio DDB snapshot unavailable: {detail}", flush=True)
 
 
+def capture_cap(started, ceiling):
+    """The latest a progress renewal may move the capture deadline (#1554).
+
+    A ceiling of 0 sets none: progress alone bounds the capture."""
+    return started + ceiling if ceiling > 0 else float("inf")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", required=True,
@@ -486,8 +493,13 @@ def main() -> int:
     # rather than from the start, so a guest slowed by a loaded host is not
     # failed for being slow. --ceiling is the last resort against a host that
     # hangs outright; the default is three no-progress budgets.
+    # GitHub issue #1554: --ceiling 0 drops the time ceiling, so a guest slowed
+    # by host load is bounded by its own progress alone; --max-bytes then
+    # bounds a runaway guest that keeps emitting without the stop marker, by
+    # output volume, which host load does not change.
     parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--ceiling", type=float, default=None)
+    parser.add_argument("--max-bytes", type=int, default=0)
     parser.add_argument("--stop-marker", default="resources: pages=0")
     # GitHub issue #448: the CPU-bound pair /etc/inittab starts runs
     # concurrently with this ash session and reports its verdict when both
@@ -716,11 +728,13 @@ def main() -> int:
                       else args.stop_marker.encode("ascii"))
     capture_await = "capture marker: " + capture_marker.decode("ascii")
     capture_timing = AwaitTiming(
-        args.log + ".await-timing.jsonl", capture_started, args.ceiling,
+        args.log + ".await-timing.jsonl", capture_started,
+        args.ceiling if args.ceiling > 0 else args.timeout,
         [], [], label="kernel/uart",
         origin=f"capture ceiling (UART inactivity limit {args.timeout:g}s)",
         milestones=(capture_await,))
     last_chunk_at = capture_started
+    runaway_bytes = None
     peer_guard_until = capture_started
     diagnostic_started_at = None
     timing_pending = bytearray()
@@ -739,12 +753,17 @@ def main() -> int:
                     if not break_asked and postmortem_at is None:
                         deadline = max(deadline, min(
                             last_chunk_at + args.timeout,
-                            capture_started + args.ceiling))
+                            capture_cap(capture_started, args.ceiling)))
                     output.extend(chunk)
+                    if args.max_bytes and len(output) > args.max_bytes:
+                        runaway_bytes = len(output)
                     if capture_marker in output:
                         capture_timing.record(capture_await, True, last_chunk_at)
                     capture.write(chunk)
                     capture.flush()
+                    if runaway_bytes is not None:
+                        deadline = last_chunk_at
+                        break
                     if timing_capture is not None:
                         timing_pending.extend(chunk)
                         while b"\n" in timing_pending:
@@ -1101,13 +1120,16 @@ def main() -> int:
     silence = ""
     now = diagnostic_started_at if diagnostic_started_at is not None else time.monotonic()
     if now >= deadline:
-        ceiling_reached = (not break_asked and
+        ceiling_reached = (not break_asked and args.ceiling > 0 and
                            now >= capture_started + args.ceiling)
         diagnostic_budget = args.ceiling if ceiling_reached else args.timeout
         silence = silence_note(
             now - last_chunk_at, diagnostic_budget, bytes(output))
         if ceiling_reached:
             silence = f"; outer capture ceiling {args.ceiling:g}s reached" + silence
+    if runaway_bytes is not None:
+        silence = (f"; runaway guest: {runaway_bytes} captured bytes passed "
+                   f"the --max-bytes cap {args.max_bytes}") + silence
     # A BREAK that produced no prompt is a finding, not a failed attempt --
     # see this file's QMP_CHARDEV comment. Say which of the two it was, since
     # they call for opposite next steps: a kernel stopped in a loop is read

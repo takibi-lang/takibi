@@ -106,14 +106,20 @@ def guard_httpd_peer(seconds: float) -> None:
 # with the kernel answering every request. A wait still gives up short of the
 # ceiling by MARKER_SAFETY_SECONDS, whatever its own budget says.
 #
+# GitHub issue #1554: the fixed 270 s ceiling killed peers whose guest was
+# still answering under allcheck load (a 2x slowdown put the listener at
+# 253 s). A ceiling of 0, now the default, means none: every wait is bounded
+# by guest progress, and the UART driver's --max-bytes cap bounds a runaway
+# guest by output volume.
+#
 # The defaults must stay equal to the shells' own `${KERNEL_QEMU_TIMEOUT:-90}`
-# and `${KERNEL_QEMU_CEILING:-270}`: when a variable is unset the shell uses
+# and `${KERNEL_QEMU_CEILING:-0}`: when a variable is unset the shell uses
 # its default and this uses this one, and a disagreement would put the
 # deadline back on the wrong side of the kill. `make cicheck-as-ci` sets 240
 # and 720, so both sides move together there.
 STARTED_AT = time.monotonic()
 PHASE_BUDGET_SECONDS = float(os.environ.get("KERNEL_QEMU_TIMEOUT", "90"))
-OUTER_BUDGET_SECONDS = float(os.environ.get("KERNEL_QEMU_CEILING", "270"))
+OUTER_BUDGET_SECONDS = float(os.environ.get("KERNEL_QEMU_CEILING", "0"))
 MARKER_SAFETY_SECONDS = 10.0
 MARKER_BUDGET_SECONDS = max(5.0, PHASE_BUDGET_SECONDS - MARKER_SAFETY_SECONDS)
 
@@ -128,7 +134,8 @@ def phase_note(name: str, state: str) -> None:
     print("  peer phase: name=%s state=%s monotonic=%.6f elapsed=%.3f "
           "remaining=%.3f origin=peer-start" %
           (name, state, now, now - STARTED_AT,
-           STARTED_AT + OUTER_BUDGET_SECONDS - now), flush=True)
+           (STARTED_AT + OUTER_BUDGET_SECONDS - now
+            if OUTER_BUDGET_SECONDS > 0 else float("inf"))), flush=True)
 
 
 def uart_progress_stamp():
@@ -152,7 +159,8 @@ def wait_for_marker(marker, label):
     last_progress = began
     stamp = uart_progress_stamp()
     guarded_deadline = None
-    ceiling = STARTED_AT + OUTER_BUDGET_SECONDS - MARKER_SAFETY_SECONDS
+    ceiling = (STARTED_AT + OUTER_BUDGET_SECONDS - MARKER_SAFETY_SECONDS
+               if OUTER_BUDGET_SECONDS > 0 else float("inf"))
     while not marker.exists():
         now = time.monotonic()
         updated = uart_progress_stamp()
