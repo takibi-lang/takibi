@@ -2,11 +2,11 @@
   "date": "2026-12-13",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "fe82501e2098c98fb83e28a68b3df68692da43cb1b7fb5dd7103180c08136a53",
-  "workload": "Issue #1626 S5 (tcp, pipe): two compile-time static_asserts retired after the preemption review, with comments and kernel/EXECUTION_MODEL exemptions in their place; no executable code change. Linked size of both kernels' test and production images against 8237ee892.",
+  "source_sha256": "db5c8923f88a92e359384598f766b148c4d51419c788fe20711d5fd0ff216366",
+  "workload": "Issue #1693 (D70 a+b): ext2_inode_retirement_publish ends the last-name-removed proof through a new empty ext2_last_name_removed_end in ext2.tkb; the compiler rule itself emits no code. Linked size of both kernels test and production images against f159977aa.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with llvm-size and an llvm-objcopy byte comparison against 8237ee892, each tree's targets built one at a time (#1698): text, data and BSS unchanged on kernel.elf and kernel-production.elf for both qemu and rpi5, and both kernel-production.elf images byte-identical. Accepted.",
+  "assessment": "Measured with scripts/space_delta.py against origin/main f159977aa, each target built one at a time (#1698): production text +48 bytes on qemu (697368 -> 697416) and +32 on rpi5 (4091800 -> 4091832); test-image text +40 (qemu) and +24 (rpi5); data, BSS and every read-only data symbol unchanged. The growth is the end function and its call. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
