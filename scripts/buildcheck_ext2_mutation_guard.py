@@ -78,6 +78,7 @@ MUTATOR_FILE = "kernel/fs/ext2/ext2.tkb"
 LOCK_FILE = "kernel/fs/ext2/mutation_lock.tkb"
 TAKES = {"ext2_mutation_take": LOCK_FILE,
          "ext2_mutation_try_take": LOCK_FILE,
+         "ext2_mutation_take_before_handoff": LOCK_FILE,
          "ext2_mkdir_mutation_take": "kernel/kernel/syscall.tkb"}
 HELD = "borrow Ext2MutationGuard[&ext2_mutation_lock]"
 

@@ -88,6 +88,7 @@
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/task_mutex.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/kernel/test_driver_phase.tkb";
 
 // No initialisation: a global's .bss zero is already SPIN_LOCK_FREE, and
 // task_mutex_init FORCE-FREES, which on two cores releases a lock the other
@@ -125,11 +126,27 @@ fn ext2_mutation_take() -> Ext2MutationGuard[&ext2_mutation_lock]
         !{acquires_lock_20_ext2_mutation, lock_guard_20_ext2_mutation,
           unsafe} {
     static_assert(KERNEL_PREEMPTIBLE == 0,
-                  "a mutator with no task (boot fixture, evidence probes) still spins for ext2 readers; a task sleeps since #1586. With preemption the spin lasts until a tick switches in a reader preempted on its CPU (live: the take is may_block, so no span holds it). Lifted at the flip (#1626)");
+                  "a mutator with no task (inode retirement on the idle path) still spins for ext2 readers; the boot fixture and evidence probes left this take in #1626; a task sleeps since #1586. With preemption the spin lasts until a tick switches in a reader preempted on its CPU (live: the take is may_block, so no span holds it). Lifted at the flip (#1626)");
     task_mutex_acquire(&ext2_mutation_lock);
     memory_barrier_full();
     let mut admission: Ext2DrainGuard[&ext2_mutation_lock] = { ext2_mutation_guard_mint_cpu() };
     return ext2_mutation_drain_readers(admission);
+}
+
+// GitHub issue #1626: the boot fixture's take. The phase proof says core 0
+// runs alone before the handoff: no task exists that a tick could preempt
+// inside ext2, so a reader counted here is one that will leave on its own
+// core and the spin ends without any switch. Hence no preemption
+// premise, unlike ext2_mutation_take's no-task spin.
+#[test_only]
+fn ext2_mutation_take_before_handoff(phase: borrow TestDriverPhase[driver])
+        -> Ext2MutationGuard[&ext2_mutation_lock]
+        !{acquires_lock_20_ext2_mutation, lock_guard_20_ext2_mutation,
+          unsafe} {
+    task_mutex_acquire(&ext2_mutation_lock);
+    memory_barrier_full();
+    let mut admission: Ext2DrainGuard[&ext2_mutation_lock] = { ext2_mutation_guard_mint_cpu() };
+    return ext2_mutation_spin_drained(admission);
 }
 
 // D40 (9 a), #1586: wait for the readers counted before the lock was

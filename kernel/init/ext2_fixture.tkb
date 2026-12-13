@@ -1524,8 +1524,9 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
     // as every mutating syscall does; the undo log and the fence's pending
     // blocks are reached only with its guard. Taken after the readable-root
     // probe above, which a held lock would refuse at the read gate, and given
-    // back before EL0 runs. Core 0 runs alone here, so it never waits.
-    let guard = ext2_mutation_take();
+    // back before EL0 runs. Core 0 runs alone here, so it never waits;
+    // the phase proof is what says so (#1626).
+    let guard = ext2_mutation_take_before_handoff(phase);
     match ext2_bitmap_roundtrip_check(guard, mount) {
         Ext2BitmapProbeResult::Verified => {
             kernel_boot_log("ext2 bitmap: block+inode counts ok\n");
