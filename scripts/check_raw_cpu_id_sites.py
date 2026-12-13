@@ -285,8 +285,6 @@ PREEMPTIBLE_SITES = {
     "kernel/lib/execution_model.tkb": (2, 0, DEFINE, "the constant and its own static_assert; the flip sets it to 1 (#1626 S7)"),
     "kernel/fs/ext2/mutation_lock.tkb": (1, 1, ASSERT, "a mutator waiting on its own CPU's reader cannot happen while a reader runs to completion"),
     "kernel/kernel/el1_preempt_scenario.tkb": (1, 2, ASSERT, "the stage 8 EL1 window is the one place a tick at EL1 switches; elsewhere a handler runs to completion"),
-    "kernel/kernel/pipe.tkb": (1, 1, ASSERT, "#638 stage 9 left this file's assert for the flip"),
-    "kernel/net/tcp.tkb": (1, 0, ASSERT, "#638 stage 9 left this file's assert for the flip"),
     "kernel/arch/arm64/kernel/secondary.tkb": (0, 1, PREMISE, "the IRQ-return consult only requests a reschedule at EL1; this is the line the flip changes"),
     "kernel/kernel/cpu_authority.tkb": (0, 1, PREMISE, "the EL1 IRQ return consults the preempt count only inside the stage 8 window"),
     "kernel/fs/ext2/ext2.tkb": (0, 1, PREMISE, "the per-core pool bound assumes one live user per CPU"),

@@ -4201,15 +4201,23 @@ fn kernel_tcp_close_stream(owner: borrow TcpConnectionOwner[connection_pool, con
 // rises; issue #482 separately covers observers that intentionally do not
 // take an owner.
 //
-// GitHub issue #638 stage 9 (lock-holder review, 2026-11-08) asserted the
-// cost of a TaskMutex waiter spinning a tick for a preempted holder. Since
-// #1586 such a waiter sleeps in place instead, so that cost is gone; the
-// assertion stays because this file's globals were reviewed only with
-// preemption off, and the flip (#1626) is where that review is redone.
-fn tcp_execution_model_assumption() {
-    static_assert(KERNEL_PREEMPTIBLE == 0,
-                  "this file's globals were reviewed with preemption off; a TaskMutex waiter for a preempted holder sleeps since #1586, the rest is redone at the flip (GitHub issue #1626)");
-}
+// GitHub issue #1626 S5 (2026-12-13): the preemption review the #638 stage 9
+// assert here deferred, redone; the assert is retired and kernel/EXECUTION_MODEL
+// exempts the file. Every top-level global is protected by its type, which
+// scripts/buildcheck_global_protection.py checks on every kernel build:
+// - our_mac, pin_sharing_handles: BootOnce/SetOnce, published once.
+// - the counters and fault-injection words, pin_sharing_page and
+//   tcp_retx_due_at: AtomicWord/AtomicU64.
+// - tcp_connection_pool: an IRQ-masking pool lock (mutex_irq_save), so no
+//   tick lands inside a hold.
+// - tcp_frame_pool, tcp_retx_pool, pin_sharing_pool: pool locks that raise
+//   the preempt count for the hold (preempt_lock_raise), so the consult
+//   refuses a switch inside it.
+// - tcp_retx_chain and each connection: TaskMutexes; a holder may be
+//   preempted, and since #1586 a waiter for it sleeps instead of spinning.
+// Nothing here reads cpu_id() or indexes per-CPU state. The boot-only
+// pin-sharing probe's "core 0 alone" is the boot thread before handoff, which
+// no tick switches. No region was added, so no latency is added.
 
 // Samples allocator metadata while holding only this pool allocation guard.
 #[test_only]

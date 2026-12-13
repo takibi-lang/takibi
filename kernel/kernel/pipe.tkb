@@ -20,8 +20,8 @@
 //   pipe_end_close. The lock is held across the user copy (that is why it is
 //   a TaskMutex, kernel/lib/task_mutex.tkb), so no interrupt handler may
 //   take it, and nothing here is reached from one. A preempted holder and a
-//   same-core waiter both make progress under preemption, slowly; see the
-//   KERNEL_PREEMPTIBLE assertion at the end (#638 stage 9).
+//   same-core waiter both make progress under preemption: since #1586 the
+//   waiter sleeps instead of spinning (the review at the end, #1626 S5).
 // - A WRITE LARGER THAN THE ROOM IS SHORT. A write of more than
 //   PIPE_BUFFER_BYTES writes what fits and returns that count, where Linux
 //   blocks until the whole of it is written; musl's stdio, BusyBox's
@@ -519,12 +519,11 @@ fn pipe_write_amount(pipe: borrow &mut Pipe, requested: usize) -> usize {
     return room;
 }
 
-// GitHub issue #638 stage 9 (lock-holder review, 2026-11-08) asserted the
-// cost of a TaskMutex waiter spinning a tick for a preempted holder. Since
-// #1586 such a waiter sleeps in place instead, so that cost is gone; the
-// assertion stays because this file's globals were reviewed only with
-// preemption off, and the flip (#1626) is where that review is redone.
-fn pipe_execution_model_assumption() {
-    static_assert(KERNEL_PREEMPTIBLE == 0,
-                  "this file's globals were reviewed with preemption off; a TaskMutex waiter for a preempted holder sleeps since #1586, the rest is redone at the flip (GitHub issue #1626)");
-}
+// GitHub issue #1626 S5 (2026-12-13): the preemption review the #638 stage 9
+// assert here deferred, redone; the assert is retired and kernel/EXECUTION_MODEL
+// exempts the file. Its one global, pipe_pool, is taken under an IRQ-masking
+// pool lock (mutex_irq_save), so no tick lands inside a hold; every pipe's
+// fields are under the pipe's own TaskMutex through PipeOwner, whose holder
+// may be preempted and whose waiter sleeps since #1586. Nothing here reads
+// cpu_id() or indexes per-CPU state. No region was added, so no latency is
+// added. scripts/buildcheck_global_protection.py checks the protection.

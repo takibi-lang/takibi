@@ -99,6 +99,8 @@ exempt kernel/kernel/uart_irq_affinity.tkb  GitHub issue #830: the serial-servic
 exempt kernel/kernel/pool_lock_wait.tkb  GitHub issue #953: each CPU writes only its own row of counters; the pause word is an AtomicWord written by core 0
 exempt kernel/kernel/task_mutex_wait.tkb  GitHub issue #638 R2: each CPU stores only its own AtomicWord owner tag; waiters only load them, and a stale tag costs a spin or a parked wake, never entry
 exempt kernel/kernel/task_mutex_spin_evidence.tkb  the no-task spin count is one AtomicWord, only fetch_add and load (#1586, #1638)
+exempt kernel/net/tcp.tkb  every global is a once-cell, an atomic, an IRQ-masked or preempt-raising pool lock, or a TaskMutex; no per-CPU state (#1626 S5 review, net/tcp.tkb)
+exempt kernel/kernel/pipe.tkb  pipe_pool is under an IRQ-masking pool lock and each pipe under its own TaskMutex; no per-CPU state (#1626 S5 review)
 exempt kernel/kernel/task_mutex_trace_evidence.tkb  the fixture TaskMutex is its own protection: every access is task_mutex_acquire/release (#1626)
 exempt kernel/lib/slot_pool_wait.tkb  GitHub issue #993: one AtomicWord per pool, added to by any CPU; no number in it depends on the core count or on preemption
 exempt kernel/kernel/nic_irq_affinity.tkb  GitHub issue #830: the rotation counter, the pin and the per-CPU counts are AtomicWords any core may update; the fixture's phase snapshot and pinned INTID are written only by the boot core's network fixture
