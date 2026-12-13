@@ -9729,7 +9729,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
           fn ticket_end(t: sink Ticket[n]) {}");
         ("main.tkb",
          "fn drop_ticket(t: sink Ticket[n]) {}
-          fn main() -> i32 { let t: Ticket[1] = { 1 }; drop_ticket(t); return 0; }") ] with
+          fn main() -> i32 { let mut t: Ticket[1] = { 1 }; drop_ticket(t); return 0; }") ] with
       | _ -> Alcotest.fail "expected the cross-file sink to be refused"
       | exception Types.TypeError (_, msg) ->
           Alcotest.(check bool) "sink diagnostic" true
@@ -9742,7 +9742,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
          "linear struct Ticket[n: usize] { id: usize @ n; }
           fn ticket_end(t: sink Ticket[n]) {}");
         ("main.tkb",
-         "fn main() -> i32 { let t: Ticket[1] = { 1 }; ticket_end(t); return 0; }") ]));
+         "fn main() -> i32 { let mut t: Ticket[1] = { 1 }; ticket_end(t); return 0; }") ]));
 
   Alcotest.test_case "#1693: a cross-file sink may forward to the declaring file's end" `Quick
     (fun () ->
