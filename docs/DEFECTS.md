@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2147 | 2026-10-12 .. 2026-12-13 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2148 | 2026-10-12 .. 2026-12-13 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -83,7 +83,7 @@ every total and trend below leaves them out.
 | kernel | 622 |
 | linux_user | 24 |
 | model | 52 |
-| test | 490 |
+| test | 491 |
 | tooling | 515 |
 | docs | 96 |
 | hardware | 12 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 712 |
 | qemu | 48 |
 | hardware | 47 |
-| review | 1241 |
+| review | 1242 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 14 |
 | model check | 64 |
 | build check | 724 |
-| test | 437 |
+| test | 438 |
 | none | 615 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 60 | 73 | 6 | 9 | 89 | 141 | 20 | 4 | 9 | 0 | 0 | 411 |
+| 2026-12 | 60 | 73 | 6 | 9 | 90 | 141 | 20 | 4 | 9 | 0 | 0 | 412 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 99 | 3 | 11 | 286 | 1 | 411 |
+| 2026-12 | 7 | 4 | 0 | 99 | 3 | 11 | 287 | 1 | 412 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 38 | 3 | 7 | 174 | 58 | 131 | 411 |
+| 2026-12 | 38 | 3 | 7 | 174 | 59 | 131 | 412 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -195,3 +195,4 @@ every total and trend below leaves them out.
 | D2649 | 2026-12-12 | tooling | check_ci_time_budget_controls.py ran the CI time projection and discarded its status, so setting PROJECTION_FAILS could never fail langcheck | test | #1695 |
 | D2650 | 2026-12-13 | tooling | only land.sh ran check_trust_ledger.py with --require-attributed-falls; langcheck ran it bare, which allowed an unattributed trust fall, so #1626 S5 passed every worker gate and was refused at the land | build check | #1702,#1626 |
 | D2651 | 2026-12-13 | compiler | an empty-body `sink` parameter ended a linear value in a file other than its type's declaring file, so ext2's last-name-removed proof could be dropped outside ext2 | type system | #1693 |
+| D2652 | 2026-12-13 | test | the QEMU main and debug lanes killed the net peer at a fixed 270 s KERNEL_QEMU_CEILING while the guest was still answering, because host load (allcheck, about 2x) moved the HTTPd listener past the room the ceiling left | test | #1554 |
