@@ -80,7 +80,11 @@ jobs:
       - name: Job start
         run: echo "CI_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
 
+      # GitHub issue #1710: the full history, so check_defect_ledger.py can
+      # check that every cited commit is in it (about 70 MiB packed).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # The phase summary's pre-lane line counts from the job's start, not
       # from its first recorded phase (GitHub issue #820). Written after

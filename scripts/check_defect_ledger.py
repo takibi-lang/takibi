@@ -21,6 +21,7 @@ import collections
 import datetime
 import pathlib
 import re
+import os
 import subprocess
 import sys
 
@@ -383,6 +384,47 @@ def git_commit_files(root, commits):
     return out
 
 
+# GitHub issue #1710: a row's commits must be the commits that landed. A
+# rebase at land time rewrites hashes, so a row written before the land can
+# cite commits main never got (D2652 did, and passed). The check needs the
+# history; a clone without it fails unless the job that made it says why in
+# this variable. CI fetches the full history instead.
+NO_HISTORY_ENV = "TAKIBI_DEFECT_LEDGER_NO_HISTORY"
+
+
+def git_reachable(root, commits):
+    """(cited spellings that are HEAD or its ancestors, None), or (None, why
+    the history cannot answer)."""
+    def git(*args, **kwargs):
+        return subprocess.run(["git", *args], cwd=root, capture_output=True,
+                              text=True, **kwargs)
+    shallow = git("rev-parse", "--is-shallow-repository")
+    if shallow.returncode != 0:
+        return None, f"not a git checkout: {shallow.stderr.strip()}"
+    if shallow.stdout.strip() == "true":
+        return None, "a shallow clone"
+    if git("merge-base", "--is-ancestor", LEDGER_BASE, "HEAD").returncode != 0:
+        return None, f"a clone whose history lacks {LEDGER_BASE}, where the ledger began"
+    wanted = sorted(commits)
+    found = git("cat-file", "--batch-check",
+                input="".join(f"{c}^{{commit}}\n" for c in wanted))
+    ancestors = set(git("rev-list", "HEAD").stdout.split())
+    reachable = set()
+    for commit, line in zip(wanted, found.stdout.splitlines()):
+        if not line.endswith("missing") and line.split()[0] in ancestors:
+            reachable.add(commit)
+    return reachable, None
+
+
+def cited_problems(rows, reachable):
+    """A cited commit that is not HEAD or its ancestor (#1710)."""
+    return [f"{r['id']}: commit {commit} is not in this branch's history (a "
+            f"hash from before a rebase?); cite the commit that landed, or - "
+            f"when it is unknown (#1710)"
+            for r in rows for commit in r["commits"].split(",")
+            if commit != "-" and commit not in reachable]
+
+
 def git_messages(root):
     # A shallow clone (CI's default depth 1) or a plain copy of the tree lacks
     # LEDGER_BASE; then every commit it does have is after the ledger began
@@ -405,7 +447,8 @@ def git_messages(root):
     return out, ""
 
 
-def check(root, write=False, messages=None, commit_files=None):
+def check(root, write=False, messages=None, commit_files=None, reachable=None,
+          notes=None):
     root = pathlib.Path(root)
     rows, problems = parse((root / TABLE).read_text(encoding="ascii",
                                                     errors="replace"))
@@ -427,6 +470,21 @@ def check(root, write=False, messages=None, commit_files=None):
         commit_files = git_commit_files(
             root, {c for r in rows for c in r["commits"].split(",") if c != "-"})
     problems += ledger_only_problems(rows, commit_files)
+    cited = {c for r in rows for c in r["commits"].split(",") if c != "-"}
+    if reachable is None:
+        reachable, why = git_reachable(root, cited)
+        if reachable is None:
+            excuse = os.environ.get(NO_HISTORY_ENV, "").strip()
+            if not excuse:
+                problems.append(
+                    f"cannot verify the cited commits: this is {why}. Fetch the "
+                    f"full history, or have the job that made this clone set "
+                    f"{NO_HISTORY_ENV} to the reason (#1710)")
+            elif notes is not None:
+                notes.append(f"cited commits NOT verified ({why}; "
+                             f"{NO_HISTORY_ENV}={excuse})")
+            reachable = cited
+    problems += cited_problems(rows, reachable)
     return rows, problems
 
 
@@ -505,7 +563,8 @@ def list_main(argv):
 def main(argv):
     if any(a == "--list" or a.startswith("--list=") for a in argv):
         return list_main(argv)
-    rows, problems = check(ROOT, write="--write" in argv)
+    notes = []
+    rows, problems = check(ROOT, write="--write" in argv, notes=notes)
     for problem in problems:
         print(f"ERROR\tdefect-ledger: {problem}")
     if problems:
@@ -513,7 +572,9 @@ def main(argv):
         return 1
     report_pass("defect ledger",
                 f"{len(rows)} rows are well formed, {DOC} is current, and every "
-                f"defect-closing commit after {LEDGER_BASE} has a row",
+                f"defect-closing commit after {LEDGER_BASE} has a row"
+                + ("; " + "; ".join(notes) if notes else
+                   ", and every cited commit is in this branch's history"),
                 rows=len(rows))
     return 0
 

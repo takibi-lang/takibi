@@ -75,11 +75,18 @@ def copy_tree(destination: pathlib.Path, relay: bool):
         "commit", "-q", "-m", "copy")
 
 
+# GitHub issue #1710: the copies are one-commit repositories, so the defect
+# ledger cannot check its cited commits there; this harness says why.
+COPY_ENV = {**os.environ, "TAKIBI_DEFECT_LEDGER_NO_HISTORY":
+            "relayout-fragility copy: one commit, no history"}
+
+
 def run(tree: pathlib.Path, member: str):
     runner = "bash" if member.endswith(".sh") else "python3"
     try:
         done = subprocess.run((runner, f"scripts/{member}"), cwd=tree, text=True, errors="replace",
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
+                              env=COPY_ENV)
     except subprocess.TimeoutExpired:
         return False, "timeout"
     return done.returncode == 0, done.stdout

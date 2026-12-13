@@ -7,7 +7,9 @@ in rather than read from git, so the closing-commit rule is tested without
 a repository.
 """
 
+import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 
@@ -33,17 +35,23 @@ EXCLUDED = (
 CASES = CaseCount()
 
 
-def run(text, doc=None, messages=(), write_first=True, commit_files=None):
+# Every commit the synthetic rows cite, as the history would answer (#1710).
+CITED = frozenset({"abc1234"})
+
+
+def run(text, doc=None, messages=(), write_first=True, commit_files=None,
+        reachable=CITED):
     with tempfile.TemporaryDirectory() as raw:
         root = pathlib.Path(raw)
         (root / "docs").mkdir()
         (root / ledger.TABLE).write_text(text, encoding="utf-8")
         if write_first:
-            ledger.check(root, write=True, messages=[], commit_files={})
+            ledger.check(root, write=True, messages=[], commit_files={},
+                         reachable=CITED)
         if doc is not None:
             (root / ledger.DOC).write_text(doc, encoding="ascii")
         return ledger.check(root, messages=list(messages),
-                            commit_files=commit_files or {})
+                            commit_files=commit_files or {}, reachable=reachable)
 
 
 def case(name, want, text=GOOD, **kw):
@@ -54,6 +62,59 @@ def case(name, want, text=GOOD, **kw):
     if not any(want in p for p in problems):
         return [f"{name}: reported {problems!r}, which does not name {want!r}"]
     return []
+
+
+def cited_commit_failures():
+    """GitHub issue #1710: a cited commit must be in the branch's history,
+    and a clone that cannot say so fails unless its job names why."""
+    failures = []
+    failures += case("a cited commit outside the history",
+                     "abc1234 is not in this branch's history", reachable=frozenset())
+    CASES.note()
+    if run(GOOD)[1]:
+        failures.append("a cited commit in the history was refused")
+    CASES.note()
+    if run(HEADER + ROW2, reachable=frozenset())[1]:
+        failures.append("a row citing - was refused")
+    # The real history: this branch's own ledger base is an ancestor, and
+    # #1554's pre-land hash 85e9257a2 (D2652 cited it) is not.
+    CASES.note()
+    real, why = ledger.git_reachable(ledger.ROOT, {ledger.LEDGER_BASE, "85e9257a2"})
+    if real is None:
+        if not os.environ.get(ledger.NO_HISTORY_ENV):
+            failures.append(f"this clone cannot verify ({why}) and nothing said why")
+    elif real != {ledger.LEDGER_BASE}:
+        failures.append(f"history judged {sorted(real)} reachable, expected the base only")
+    # A history-less clone (one commit, as relayout-fragility makes) fails,
+    # unless the job sets the named reason; then the PASS line says so.
+    with tempfile.TemporaryDirectory() as raw:
+        root = pathlib.Path(raw)
+        env = {k: v for k, v in os.environ.items() if k != ledger.NO_HISTORY_ENV}
+        for args in (["init", "-q"], ["-c", "user.name=c", "-c", "user.email=c@x.invalid",
+                                      "commit", "-q", "--allow-empty", "-m", "copy"]):
+            subprocess.run(["git", *args], cwd=root, env=env, check=True,
+                           capture_output=True)
+        (root / "docs").mkdir()
+        (root / ledger.TABLE).write_text(GOOD, encoding="utf-8")
+        saved = os.environ.pop(ledger.NO_HISTORY_ENV, None)
+        try:
+            ledger.check(root, write=True, messages=[], commit_files={}, reachable=CITED)
+            CASES.note()
+            _, problems = ledger.check(root, messages=[], commit_files={})
+            if not any("cannot verify the cited commits" in p for p in problems):
+                failures.append(f"a history-less clone passed silently: {problems!r}")
+            CASES.note()
+            os.environ[ledger.NO_HISTORY_ENV] = "control"
+            notes = []
+            _, problems = ledger.check(root, messages=[], commit_files={}, notes=notes)
+            if problems or not any("NOT verified" in n for n in notes):
+                failures.append(f"the named opt-out was not honoured or not reported: "
+                                f"{problems!r} {notes!r}")
+        finally:
+            os.environ.pop(ledger.NO_HISTORY_ENV, None)
+            if saved is not None:
+                os.environ[ledger.NO_HISTORY_ENV] = saved
+    return failures
 
 
 def main():
@@ -167,6 +228,8 @@ def main():
             ledger.parse(GOOD.replace("abc1234", "283ba5622"))[0], real):
         failures.append("the #1644 fix 283ba5622 was refused")
 
+    failures += cited_commit_failures()
+
     CASES.note()
     rows, problems = ledger.parse(GOOD + EXCLUDED)
     doc = ledger.render(rows)
@@ -185,7 +248,9 @@ def main():
     report_pass("defect-ledger controls",
                 "the repository and a well-formed tree pass, rendering is "
                 "deterministic, and a stale or missing DEFECTS.md, an unrecorded "
-                "defect-closing commit and each malformed-row shape are refused",
+                "defect-closing commit and each malformed-row shape are refused; "
+                "a cited commit outside the history is refused, and a clone "
+                "without history fails unless its job names why (#1710)",
                 cases=CASES.ran)
     return 0
 
