@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-12",
+  "date": "2026-12-13",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "419d1661c9909751ae3cc5412d7b40ba4f6c09b54b277cd85d982a72a9afe1b3",
-  "workload": "Issue #1695 stage 2: the Makefile gains the ci-refit target, which runs scripts/ci_time_budget.py --refit; no kernel source, image build rule, layout or code generation change.",
+  "decision": "measured",
+  "source_sha256": "3e84be830997b147eac124b36c481626c0394d6d993744e7f253d38edd0cf05b",
+  "workload": "Issue #1626 S1+S2: a host check (no kernel effect) and the protocol-trace TaskMutex fixture. The fixture's lock and code live in the kernel-test file kernel/kernel/task_mutex_trace_evidence.tkb behind the root-supplied kernel_syscall_task_mutex_trace_probe; production keeps the tag 30 dispatch arm, a refusing stub, the closed-real-window switch total and the stage 8 verdict that reads it. Linked size of both kernels' test and production images.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse of the previous record: the target only fits CI timing constants, so linked images, data, BSS and page reservations are unchanged. Accepted.",
-  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation."
+  "assessment": "Measured with llvm-size against 629f85241, each tree's targets built one at a time (scripts/space_delta.py's single make races on main.o, #1698); main since then (to 887c1583e) changed no build rule or kernel source. kernel-production.elf: qemu text +216 B, data +8 B; rpi5 text +168 B, data +8 B; BSS unchanged, so page reservations do not move. Before the fixture moved to the test root it was +552/+488 B text and +16 B data. The remainder is accepted by the coordinator; #1699 owns moving it (with tag 29 and the other protocol-trace EL1 bookkeeping) out of production. kernel.elf: qemu text +472 B, rpi5 +424 B, data +16 B each. Accepted.",
+  "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
