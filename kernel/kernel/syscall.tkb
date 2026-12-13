@@ -8256,9 +8256,9 @@ fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
     let frame: MaybeFrame = match frame_sp {
         0 => {
             if (exception_class == 0x15) {
-                preempt_off (cpu) {
-                    if (cpu_here_index(cpu) == 0) { kernel_process_reschedule_if_excluded_here(); }
-                }
+                // An excluded core reschedules, whichever core it is: the core-0
+                // special case outlived the peers' Migrate action (#1682).
+                kernel_process_reschedule_if_excluded_here();
             }
             maybe_frame_from_entry(0, kernel_process_entry_generation())
         }
@@ -10243,22 +10243,14 @@ private fn syscall_probe_ext2_position_holder(fd: usize, waiter: usize) -> usize
             LINUX_EAGAIN
         }
         Ext2PositionAcquire::Acquired(position) => {
-            preempt_off (cpu) {
-                if (cpu_here_index(cpu) == 1) {
-                    kernel_boot_log("same-core ext2: holder entered position guard on CPU 1\n");
-                }
-            }
             el1_position_probe_arm(waiter);
+            kernel_boot_log("same-core ext2: holder entered position guard\n");
             let until: u64 = counter_read() + counter_frequency() * 2;
             #[expect(wall_clock_hold, reason = "the waiter blocks on this same core, whose ticks the wait would need; two seconds of wall time bound the probe")]
             while (el1_position_probe_has_blocked() == false && counter_read() < until) {}
             let mut result: usize = LINUX_EAGAIN;
             if (el1_position_probe_has_blocked()) {
-                preempt_off (cpu) {
-                    if (cpu_here_index(cpu) == 1) {
-                        kernel_boot_log("same-core ext2: holder resumed under position guard on CPU 1\n");
-                    }
-                }
+                kernel_boot_log("same-core ext2: holder resumed under position guard\n");
                 ext2_position_set(position, 0x1481);
                 result = 0x1481;
             } else {

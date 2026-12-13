@@ -62,14 +62,23 @@ private let mut el1_preempt_irq_return_resumes: AtomicWord;
 // The existing EL1 fixture names one waiter after taking the position lock.
 private let mut el1_position_probe_waiter: AtomicWord;
 private let mut el1_position_probe_blocked: AtomicWord;
+// The core the holder armed the probe on: "same core" means this core,
+// whichever it is, not a fixed one (#1682, cores treated alike).
+private let mut el1_position_probe_core: AtomicWord;
 
-fn el1_position_probe_arm(pid: usize) {
+fn el1_position_probe_arm(pid: usize) !{unsafe} {
+    preempt_off (cpu) { atomic_word_store(&el1_position_probe_core, cpu_here_index(cpu)); }
     atomic_word_store(&el1_position_probe_blocked, 0);
     atomic_word_store(&el1_position_probe_waiter, pid);
 }
 
 fn el1_position_probe_matches(pid: usize) -> bool {
     return pid != 0 && atomic_word_load(&el1_position_probe_waiter) == pid;
+}
+
+// Whether [here] is the core the holder armed the probe on.
+fn el1_position_probe_on_holder_core(here: usize) -> bool {
+    return atomic_word_load(&el1_position_probe_core) == here;
 }
 
 fn el1_position_probe_note_blocked() {

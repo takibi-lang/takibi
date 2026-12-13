@@ -16544,9 +16544,9 @@ private fn kernel_process_ext2_limited_park(
     let mut destination: ProcessOrdinaryDestination[process] = { address };
     if (watched) {
         preempt_off (cpu) {
-            if (cpu_here_index(cpu) == 1) {
+            if (el1_position_probe_on_holder_core(cpu_here_index(cpu))) {
                 if (ext2_watched) {
-                    kernel_boot_log("same-core ext2: waiter published Blocked on CPU 1\n");
+                    kernel_boot_log("same-core ext2: waiter published Blocked on the holder's core\n");
                 }
                 el1_position_probe_note_blocked();
             }
@@ -16559,8 +16559,8 @@ private fn kernel_process_ext2_limited_park(
     kernel_process_ext2_drain_land(frame, from_irq);
     if (watched) {
         preempt_off (cpu) {
-            if (cpu_here_index(cpu) == 1 && ext2_watched) {
-                kernel_boot_log("same-core ext2: waiter resumed on CPU 1\n");
+            if (el1_position_probe_on_holder_core(cpu_here_index(cpu)) && ext2_watched) {
+                kernel_boot_log("same-core ext2: waiter resumed on the holder's core\n");
             }
         }
         el1_position_probe_disarm();
