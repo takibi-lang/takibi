@@ -2,8 +2,8 @@
   "date": "2026-12-13",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "a73b325722deeb5d6eef8129ad5622dcb3e73a48e2cec66dcadc0d7d45f63425",
-  "workload": "Issue #1666 on 3eaf9b045: scripts/space_delta.py linked-kernel comparison (QEMU and RPi5, test and production images). Adds /proc/takibi/fan and /proc/takibi/thermal; RPi5 adds GPIO45 fan control and an AVS monitor IoHandle. No allocation or new lifetime.",
+  "source_sha256": "5e4eaa3f2be0e092709b2926cf3dfdb54c82be13056431d1a38b5b50e5411106",
+  "workload": "Issue #1666 on 3eaf9b045: scripts/space_delta.py linked-kernel comparison (QEMU and RPi5, test and production images). Adds /proc/takibi/fan and /proc/takibi/thermal; RPi5 adds GPIO45 fan control and an AVS monitor IoHandle. No allocation or new lifetime. Re-measured after the gate fixes (4c01fb0e7): identical sizes.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
