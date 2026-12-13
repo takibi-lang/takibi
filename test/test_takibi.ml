@@ -25492,14 +25492,13 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        let accepts src = match errors src with
          | [] -> ()
          | (_, msg) :: _ -> Alcotest.failf "unexpected lint error %S" msg in
-       List.iter (fun cond ->
-         rejects "names a fixed core"
-           (Printf.sprintf "fn f(cpu: usize, core: usize, raw_cpu: usize, current_cpu: usize) -> bool {\n return %s;\n}" cond))
-         [ "cpu_id() == 0"; "cpu != 0"; "1 == core"; "raw_cpu == 2"; "current_cpu != 3" ];
+       rejects "names a fixed core" "fn f() -> bool {\n return cpu_id() == 0;\n}";
        List.iter accepts
-         [ (* not a literal, not an identity name, not == / != *)
-           "fn f(cpu: usize, other: usize, s: S) -> bool {\n return cpu == other || other == 0 || cpu < 2 || s.cpu == 0;\n}";
-           "fn f(cpu: usize) -> bool {\n #[expect(fixed_core, reason = \"core 0 coordinates\")]\n return cpu == 0;\n}";
+         [ (* #1682: a name alone is no core identity any more *)
+           "fn f(cpu: usize, core: usize, raw_cpu: usize, current_cpu: usize) -> bool {\n return cpu != 0 || 1 == core || raw_cpu == 2 || current_cpu != 3;\n}";
+           (* not a literal, not == / != *)
+           "fn f(other: usize, s: S) -> bool {\n return cpu_id() == other || cpu_id() < 2 || s.cpu == 0;\n}";
+           "fn f() -> bool {\n #[expect(fixed_core, reason = \"core 0 coordinates\")]\n return cpu_id() == 0;\n}";
            "#![expect(fixed_core, reason = \"a fixture whose roles name cores\")]\nfn f() -> bool { return cpu_id() == 1; }";
            (* #1682: a bound equal to the core count but not named for it is no core *)
            "const KERNEL_MAX_CORES: usize = 4;\nconst LANES: usize = 4;\n\
@@ -25516,7 +25515,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
            "fn f(o: Owner) -> bool { return o.home == 0; }";
            "fn f(x: usize) -> bool { return (x as {0..<KERNEL_MAX_CORES as usize}) == 0; }" ];
        rejects "#[expect(fixed_core)] covers no site"
-         "fn f(cpu: usize) -> bool {\n #[expect(fixed_core, reason = \"stale\")]\n return cpu < 2;\n}")
+         "fn f(cpu: usize) -> bool {\n #[expect(fixed_core, reason = \"stale\")]\n return cpu == 0;\n}")
   ;
   Alcotest.test_case
     "issue #613: compare-swap lowers to one cmpxchg with acquire failure"

@@ -44,8 +44,7 @@
      window.tick_budget.ticks`, the bound every PeerTickWindow wait relies
      on. A race-window overlay that weakens it on purpose says so.
    - fixed_core (whole program): a core identity -- a value of a
-     KERNEL_MAX_CORES-bounded refinement type, or during the transition a
-     variable named `cpu`, `core`, `raw_cpu` or `current_cpu` -- compared with `==`/`!=` to an
+     KERNEL_MAX_CORES-bounded refinement type -- compared with `==`/`!=` to an
      integer literal. Every core's role should be as equal as possible;
      where one core stays special the reason is recorded, and kernel/
      CONCURRENCY.md "Core roles" is its inventory (GitHub issue #775). The
@@ -136,16 +135,15 @@ let fd_number_sites (items : toplevel list) : expr list =
    refinement bounded by the KERNEL_MAX_CORES constant -- `{0..<
    KERNEL_MAX_CORES as usize}`, the type cpu_id() returns. The parser keeps
    the bound's constant name (TypeRefined's fourth field), so an integer
-   that merely equals the core count today is not a core. The names D66
-   matched (cpu, core, raw_cpu, current_cpu) still count during the
-   transition, so no site loses its expect while annotations catch up. *)
+   that merely equals the core count today is not a core. D66 matched names
+   (cpu, core, raw_cpu, current_cpu) until every core id carried the type;
+   the names are retired, so a variable is a core by its type alone. *)
 let core_bound = "KERNEL_MAX_CORES"
 
 let is_core_type (t : type_expr) = match strip_singleton t with
   | TypeRefined (_, _, _, Some n) -> n = core_bound
   | _ -> false
 
-let core_name = function "cpu" | "core" | "raw_cpu" | "current_cpu" -> true | _ -> false
 
 (* What the whole program says about core identities: the functions
    returning one and the struct fields holding one. Fields are matched by
@@ -165,7 +163,7 @@ let core_env (items : toplevel list) =
 (* [locals] are the function's variables of a core type. *)
 let core_identity env locals (e : expr) = match e.desc with
   | Call (f, _) -> List.mem f env.core_fns
-  | Var v -> core_name v || List.mem v locals
+  | Var v -> List.mem v locals
   | FieldGet (_, f) -> List.mem f env.core_fields
   | Cast (t, _) -> is_core_type t
   | _ -> false
@@ -197,9 +195,8 @@ let core_locals env (f : func) =
 
 let is_int_lit (e : expr) = match e.desc with IntLit _ -> true | _ -> false
 
-(* [~by_type:false] keeps only D66's names: the transition count. *)
-let fixed_core_sites ?(by_type = true) (items : toplevel list) : loc list =
-  let env = if by_type then core_env items else { core_fns = [ "cpu_id" ]; core_fields = [] } in
+let fixed_core_sites (items : toplevel list) : loc list =
+  let env = core_env items in
   let found = ref [] in
   let visit locals (e : expr) = match e.desc with
     | BinOp ((Eq | Ne), a, b)
@@ -209,7 +206,7 @@ let fixed_core_sites ?(by_type = true) (items : toplevel list) : loc list =
     | _ -> () in
   List.iter (function
     | FuncDef f ->
-        let locals = if by_type then core_locals env f else [] in
+        let locals = core_locals env f in
         List.iter (Cas_load_rule.iter_stmt (visit locals)) f.body
     | ConstDef (_, _, e, _) -> Cas_load_rule.iter_expr (visit []) e
     | LetDef (_, _, Some e, _, _, _, _) -> Cas_load_rule.iter_expr (visit []) e
