@@ -2,11 +2,11 @@
   "date": "2026-12-13",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "db5c8923f88a92e359384598f766b148c4d51419c788fe20711d5fd0ff216366",
-  "workload": "Issue #1693 (D70 a+b): ext2_inode_retirement_publish ends the last-name-removed proof through a new empty ext2_last_name_removed_end in ext2.tkb; the compiler rule itself emits no code. Linked size of both kernels test and production images against f159977aa.",
+  "source_sha256": "7010fe3ccaacd817a37630ed0630c3124abde109156bfa17b54d7347a55d2b34",
+  "workload": "Issue #1682 (D72): the ext2 same-core probe records the holder core in a new word; the frameless SVC path reschedules an excluded core on every core; fixed_core by type is checker-only. Linked size of both kernels test and production images against 692cc4a93.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against origin/main f159977aa, each target built one at a time (#1698): production text +48 bytes on qemu (697368 -> 697416) and +32 on rpi5 (4091800 -> 4091832); test-image text +40 (qemu) and +24 (rpi5); data, BSS and every read-only data symbol unchanged. The growth is the end function and its call. Accepted.",
+  "assessment": "Measured with scripts/space_delta.py against origin/main 692cc4a93, alone in the worktree, each target built one at a time (#1698): production text -40 bytes on qemu (697416 -> 697376) and -56 on rpi5 (4091992 -> 4091936); test-image text -16 (qemu) and 0 (rpi5); data +8 on every image (el1_position_probe_core); BSS and every read-only data symbol unchanged. The text shrinks with the removed core-1 tests and their log calls. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
