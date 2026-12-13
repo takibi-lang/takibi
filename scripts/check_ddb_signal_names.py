@@ -75,7 +75,7 @@ def vocabulary(text: str) -> tuple[int, int, dict[int, str], str]:
     """(DDB_STANDARD_SIGNALS, its bits constant, number -> word, renderer)."""
     standard = re.search(r"const DDB_STANDARD_SIGNALS: usize = (\d+);", text)
     bits = re.search(r"const DDB_STANDARD_SIGNAL_BITS: usize = (0x[0-9A-Fa-f]+|\d+);", text)
-    names = re.search(r"fn ddb_signal_name\(signum: usize\) -> \*u8 \{(.*?)\n\}",
+    names = re.search(r"fn ddb_signal_name\(signum: usize\) -> \[\]const u8 \{(.*?)\n\}",
                       text, re.DOTALL)
     body = re.search(rf"fn {RENDERER}\(set: usize\)[^{{]*\{{(.*?)\n\}}",
                      text, re.DOTALL)
@@ -85,7 +85,7 @@ def vocabulary(text: str) -> tuple[int, int, dict[int, str], str]:
     if body is None:
         raise ValueError(f"{RENDERER}(set: usize) is missing or reshaped")
     words = {int(n): w for n, w in re.findall(
-        r"^\s*(\d+) => \{ return \"sig([a-z0-9]+)\" as \*u8; \}",
+        r"^\s*(\d+) => \{ return bs\"sig([a-z0-9]+)\"; \}",
         names.group(1), re.M)}
     return int(standard.group(1)), int(bits.group(1), 0), words, body.group(1)
 

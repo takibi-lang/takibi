@@ -282,9 +282,9 @@ fn busy_loop_run(tag: usize) {
                 done = 0;
             } else if (answer == WORKLOAD_ANSWER_PEER_READ ||
                 answer == WORKLOAD_ANSWER_CORE_READ) {
-                let mut path: *u8 = "/bin/peer-read" as *u8;
+                let mut path: *u8 = "/bin/peer-read";
                 if (answer == WORKLOAD_ANSWER_CORE_READ) {
-                    path = "/bin/core-read" as *u8;
+                    path = "/bin/core-read";
                 }
                 let mut argv: [usize; 2];
                 argv[0] = path as usize;

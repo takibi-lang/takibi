@@ -110,15 +110,15 @@ def main() -> int:
     # The word left behind after the enum case it stood for was renamed.
     failures += case(
         "a name that no longer spells its case",
-        edit(DEBUGGER, '3 => { return "net-rx"; }', '3 => { return "netrx"; }'),
+        edit(DEBUGGER, '3 => { return bs"net-rx"; }', '3 => { return bs"netrx"; }'),
         "rather than `net-rx`")
 
     # A word for a code nothing encodes: an inventory entry that outlives its
     # subject, the same failure kernel/tests' own view declarations refuse.
     failures += case(
         "a name for a state that cannot occur",
-        edit(DEBUGGER, '6 => { return "uart-tx"; }',
-             '6 => { return "uart-tx"; }\n        255 => { return "disk-io"; }'),
+        edit(DEBUGGER, '6 => { return bs"uart-tx"; }',
+             '6 => { return bs"uart-tx"; }\n        255 => { return bs"disk-io"; }'),
         "a word for a state that cannot occur")
 
     # The check reads process.tkb's own snapshot encoding. If that moves, the
@@ -140,9 +140,9 @@ def main() -> int:
     # And if the namer itself is gone or reshaped.
     failures += case(
         "the namer reshaped",
-        edit(DEBUGGER, "private fn ddb_wait_reason_name(reason: usize) -> *u8 {",
+        edit(DEBUGGER, "private fn ddb_wait_reason_name(reason: usize) -> []const u8 {",
              "private fn ddb_wait_reason_name(reason: usize) -> usize {"),
-        "no longer returns *u8")
+        "no longer returns []const u8")
 
     for failure in failures:
         print(f"ERROR\tddb-wait-reason-names-controls: {failure}")

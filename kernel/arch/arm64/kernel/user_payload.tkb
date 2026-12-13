@@ -158,7 +158,7 @@ fn initial_user_payload() !{unsafe} {
      * write never reaches a length check at all; this is not a candidate
      * for the []u8/.len migration GitHub issue #318 did elsewhere in this
      * file. */
-    let user_message: *u8 = "hello from userspace\n" as *u8;
+    let user_message: *u8 = "hello from userspace\n";
     fail_if(src_loc(), svc5(64, 9, user_message as usize, 1, 0, 0) != EBADF_RC);
 
     /* write(1, null, 1) must return -EFAULT. */
@@ -168,7 +168,7 @@ fn initial_user_payload() !{unsafe} {
      * openat/write/read ABI. The first open truncates (O_TRUNC|O_WRONLY:
      * since #1019 a write only overwrites, as on Linux) and shrinks it,
      * the second grows it, and readback proves no old suffix survived. */
-    let mutable_path: *u8 = "/mutable.txt" as *u8;
+    let mutable_path: *u8 = "/mutable.txt";
     let short_content: []const u8 = bs"tiny\n";
     let fd3: usize = svc5(56, 0, mutable_path as usize, 0x201, 0, 0);
     fail_if(src_loc(), fd3 != 3);
@@ -745,7 +745,7 @@ fn initial_user_payload() !{unsafe} {
          * match the literal's real length, so this is not a candidate for
          * the []u8/.len migration GitHub issue #318 did elsewhere in this
          * file. */
-        let user_message2: *u8 = "hello from userspace\n" as *u8;
+        let user_message2: *u8 = "hello from userspace\n";
         fail_if(src_loc(), svc5(64, 1, user_message2 as usize, 21, 0, 0) != 21);
 
         /* The final process-image scenario: sequential write(2) calls cross

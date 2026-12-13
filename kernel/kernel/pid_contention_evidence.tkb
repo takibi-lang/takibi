@@ -209,7 +209,7 @@ private fn pid_contention_phase(locked: bool) -> bool !{unsafe} {
                                                  PeerTickPolicy::Entry);
     if (entered == false) {
         atomic_word_store(&pid_probe_armed, 0);
-        pid_contention_report("secondary-never-entered" as *u8, online, 0, 0);
+        pid_contention_report("secondary-never-entered", online, 0, 0);
         return false;
     }
 
@@ -243,14 +243,14 @@ private fn pid_contention_phase(locked: bool) -> bool !{unsafe} {
     let advanced: usize = scheduled_process_pid_counter() - next_before;
     let calls: usize = pid_probe_calls(online);
     if (quiesced == false) {
-        pid_contention_report("secondary-never-quiesced" as *u8, online,
+        pid_contention_report("secondary-never-quiesced", online,
                               advanced, calls);
         return false;
     }
     if (finished == false) {
-        let mut stage: *u8 = "secondary-never-finished" as *u8;
+        let mut stage: *u8 = "secondary-never-finished";
         if (rendezvous_failed) {
-            stage = "rendezvous-timeout" as *u8;
+            stage = "rendezvous-timeout";
         }
         scheduled_process_pid_counter_restore(next_before);
         pid_contention_report(stage, online, advanced, calls);
@@ -260,10 +260,10 @@ private fn pid_contention_phase(locked: bool) -> bool !{unsafe} {
     // not also leave the counter moved.
     scheduled_process_pid_counter_restore(next_before);
     if (locked) {
-        pid_contention_report("locked" as *u8, online, advanced, calls);
+        pid_contention_report("locked", online, advanced, calls);
         return calls == PID_CONTENTION_ROUNDS * online && advanced == calls;
     }
-    pid_contention_report("unlocked" as *u8, online, advanced, calls);
+    pid_contention_report("unlocked", online, advanced, calls);
     return calls == PID_CONTENTION_ROUNDS * online &&
            advanced == PID_CONTENTION_ROUNDS;
 }

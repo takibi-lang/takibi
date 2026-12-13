@@ -179,7 +179,7 @@ fn occupancy_drain_probe() -> bool !{unsafe} {
         // Empty because nothing was ever inside is a HARNESS fault and
         // reads identically to a working give-up unless the probe says so
         // -- this is the arm that says so, before any drain has run.
-        occupancy_drain_report("secondary-never-entered" as *u8, 0, 0);
+        occupancy_drain_report("secondary-never-entered", 0, 0);
         return false;
     }
 
@@ -200,7 +200,7 @@ fn occupancy_drain_probe() -> bool !{unsafe} {
             if (peer_tally_peer_reached(&occupancy_probe_tally, cpu, 2,
                                         PeerTickPolicy::Entry) == false) {
                 atomic_word_store(occupancy_probe_armed_address(), 0);
-                occupancy_drain_report("secondary-never-left" as *u8,
+                occupancy_drain_report("secondary-never-left",
                                        busy_seen, empty_seen);
                 return false;
             }
@@ -212,7 +212,7 @@ fn occupancy_drain_probe() -> bool !{unsafe} {
     else { busy_seen = busy_seen + 1; }
     atomic_word_store(occupancy_probe_armed_address(), 0);
 
-    occupancy_drain_report("complete" as *u8, busy_seen, empty_seen);
+    occupancy_drain_report("complete", busy_seen, empty_seen);
     // One Busy per peer still holding, then one Empty, and exactly one
     // teardown -- the Busy arm had no proof to spend, which is the
     // property the token exists for.
@@ -440,15 +440,15 @@ fn world_stop_peer_probe() -> bool !{unsafe} {
         }
     }
     atomic_word_store(&world_stop_peer_probe_turn, 0);
-    kernel_boot_log("world stop from a peer counts: complete=" as *u8);
+    kernel_boot_log("world stop from a peer counts: complete=");
     if (complete == peers) {
-        kernel_boot_log("every-peer" as *u8);
+        kernel_boot_log("every-peer");
     } else {
         uart_put_udec(complete);
-        kernel_boot_log(" of " as *u8);
+        kernel_boot_log(" of ");
         uart_put_udec(peers);
     }
-    kernel_boot_log("\n" as *u8);
+    kernel_boot_log("\n");
     if (finished == false) {
         kernel_boot_log("world stop from a peer stage: secondary-never-finished\n");
     }

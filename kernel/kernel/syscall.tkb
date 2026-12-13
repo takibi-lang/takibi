@@ -1840,7 +1840,7 @@ fn kernel_syscall_process_configure(slot: ProcessSlot, heap_start: usize,
         ProcessFdContextReady::Ready(evidence) => {}
         ProcessFdContextReady::Missing => {
             kernel_boot_log_resource_exhausted(
-                "physical page allocator" as *u8, page_allocator_total_count());
+                "physical page allocator", page_allocator_total_count());
         }
     }
     let image_root: usize = root_slot_word(address_space_root_slot(
@@ -1849,14 +1849,14 @@ fn kernel_syscall_process_configure(slot: ProcessSlot, heap_start: usize,
         ProcessImageRecordReady::Ready(evidence) => {}
         ProcessImageRecordReady::Missing => {
             kernel_boot_log_resource_exhausted(
-                "physical page allocator" as *u8, page_allocator_total_count());
+                "physical page allocator", page_allocator_total_count());
         }
     }
     match unified_terminal_stdio_open(process) {
         UnifiedOpenResult::Invalid => {}
         UnifiedOpenResult::Full => {
             kernel_boot_log_resource_exhausted(
-                "shared object pool" as *u8, unified_object_max_files());
+                "shared object pool", unified_object_max_files());
         }
         UnifiedOpenResult::Ok => {}
     }
@@ -3267,7 +3267,7 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
         UnifiedFdAllocResult::Full => {
             pipe_end_close(pipe_address, pipe_generation, true);
             pipe_end_close(pipe_address, pipe_generation, false);
-            kernel_boot_log_resource_exhausted("process fd table" as *u8,
+            kernel_boot_log_resource_exhausted("process fd table",
                                                kernel_syscall_fd_limit_soft());
             return SyscallAction::Resume(LINUX_EMFILE);
         }
@@ -3282,7 +3282,7 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
         UnifiedOpenResult::Full => {
             pipe_end_close(pipe_address, pipe_generation, true);
             pipe_end_close(pipe_address, pipe_generation, false);
-            kernel_boot_log_resource_exhausted("shared object pool" as *u8,
+            kernel_boot_log_resource_exhausted("shared object pool",
                                                unified_object_max_files());
             return SyscallAction::Resume(LINUX_ENFILE);
         }
@@ -3293,7 +3293,7 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
         UnifiedFdAllocResult::Full => {
             syscall_pipe2_close(process, read_fd);
             pipe_end_close(pipe_address, pipe_generation, false);
-            kernel_boot_log_resource_exhausted("process fd table" as *u8,
+            kernel_boot_log_resource_exhausted("process fd table",
                                                kernel_syscall_fd_limit_soft());
             return SyscallAction::Resume(LINUX_EMFILE);
         }
@@ -3308,7 +3308,7 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
         UnifiedOpenResult::Full => {
             syscall_pipe2_close(process, read_fd);
             pipe_end_close(pipe_address, pipe_generation, false);
-            kernel_boot_log_resource_exhausted("shared object pool" as *u8,
+            kernel_boot_log_resource_exhausted("shared object pool",
                                                unified_object_max_files());
             return SyscallAction::Resume(LINUX_ENFILE);
         }
@@ -6274,7 +6274,7 @@ private fn syscall_ext2_write_locked(current_authority: borrow ProcessCurrent[cu
     syscall_slot_release(slot);
     kernel_ext2_mutation_give(guard);
     if (answer == LINUX_ENOSPC) {
-        kernel_boot_log_resource_exhausted("ext2 blocks" as *u8,
+        kernel_boot_log_resource_exhausted("ext2 blocks",
                                           ext2_block_capacity(&mount));
     }
     return answer;
@@ -6884,7 +6884,7 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
             NetworkCapabilityPutResult::Conflict => {}
         }
         kernel_boot_log_resource_exhausted(
-            "TCP connection pool" as *u8, 0);
+            "TCP connection pool", 0);
         return SyscallAction::Resume(LINUX_EAGAIN);
       }
       KernelTcpAcceptOwnerResult::Busy => {
@@ -6984,7 +6984,7 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
                                 match kernel_socket_fd_alloc(5) {
                                     KernelSocketFdAllocResult::Full => {
                                         kernel_boot_log_resource_exhausted(
-                                            "process fd table" as *u8,
+                                            "process fd table",
                                             kernel_syscall_fd_limit_soft());
                                         // #838: the capability went back above.
                                         kernel_connection_free_capped(owner);
@@ -7013,7 +7013,7 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
                                 }
                                 UnifiedOpenResult::Full => {
                                     kernel_boot_log_resource_exhausted(
-                                        "shared object pool" as *u8,
+                                        "shared object pool",
                                         unified_object_max_files());
                                     return SyscallAction::Resume(LINUX_EAGAIN);
                                 }
@@ -8458,21 +8458,21 @@ private fn syscall_system_stop_stopped(marker: *u8) -> usize
             // GitHub issue #933: name the initiating core, so a test that
             // pins the caller to a peer can tell a local stop from a rerun
             // on core 0. Printed before the marker drivers wait for.
-            ddb_puts("\n" as *u8);
-            ddb_puts("system stop: initiator cpu=" as *u8);
+            ddb_puts("\n");
+            ddb_puts("system stop: initiator cpu=");
             ddb_put_udec(cpu_id());
-            ddb_puts("\n" as *u8);
+            ddb_puts("\n");
             // GitHub issue #980: the cores the stop holds, and the one the
             // hung-core lane made spin with IRQs masked (none outside it).
-            ddb_puts("system stop: mask=" as *u8);
+            ddb_puts("system stop: mask=");
             ddb_put_hex(mask);
             let spinning: usize = uart_irq_hang_active_cpu();
             if (spinning == 0) {
-                ddb_puts(" masked-spin=none\n" as *u8);
+                ddb_puts(" masked-spin=none\n");
             } else {
-                ddb_puts(" masked-spin=cpu" as *u8);
+                ddb_puts(" masked-spin=cpu");
                 ddb_put_udec(spinning - 1);
-                ddb_puts("\n" as *u8);
+                ddb_puts("\n");
             }
             ddb_puts(marker);
             platform_shutdown();
@@ -8489,13 +8489,13 @@ fn syscall_reboot(magic1: usize, magic2: usize, command: usize)
         SyscallRebootRequest::Invalid => { return SyscallAction::Resume(LINUX_EINVAL); }
         SyscallRebootRequest::Cad => { return SyscallAction::Resume(0); }
         SyscallRebootRequest::Halt => {
-            return syscall_system_stop("system stop: halt (all cores parked)\n" as *u8);
+            return syscall_system_stop("system stop: halt (all cores parked)\n");
         }
         SyscallRebootRequest::Restart => {
-            return syscall_system_stop("system stop: restart (all cores parked)\n" as *u8);
+            return syscall_system_stop("system stop: restart (all cores parked)\n");
         }
         SyscallRebootRequest::PowerOff => {
-            return syscall_system_stop("system stop: poweroff (all cores parked)\n" as *u8);
+            return syscall_system_stop("system stop: poweroff (all cores parked)\n");
         }
     }
 }
@@ -8526,7 +8526,7 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
     match unified_fd_alloc(kernel_syscall_process_key(), 0) {
         UnifiedFdAllocResult::Full => {
             kernel_boot_log_resource_exhausted(
-                "process fd table" as *u8,
+                "process fd table",
                 kernel_syscall_fd_limit_soft());
             return SyscallAction::Resume(LINUX_EMFILE);
         }
@@ -8542,7 +8542,7 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
                     }
                     UnifiedOpenResult::Full => {
                         kernel_boot_log_resource_exhausted(
-                            "shared object pool" as *u8,
+                            "shared object pool",
                             unified_object_max_files());
                         return SyscallAction::Resume(LINUX_ENFILE);
                     }
@@ -8558,7 +8558,7 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
                     UnifiedExt2OpenResult::NoMemory => { return SyscallAction::Resume(LINUX_ENOMEM); }
                     UnifiedExt2OpenResult::Full => {
                         kernel_boot_log_resource_exhausted(
-                            "shared object pool" as *u8, unified_object_max_files());
+                            "shared object pool", unified_object_max_files());
                         return SyscallAction::Resume(LINUX_ENFILE);
                     }
                     UnifiedExt2OpenResult::Ok => { return SyscallAction::Resume(fd); }
@@ -8572,7 +8572,7 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
                 }
                 UnifiedOpenResult::Full => {
                     kernel_boot_log_resource_exhausted(
-                        "shared object pool" as *u8,
+                        "shared object pool",
                         unified_object_max_files());
                     return SyscallAction::Resume(LINUX_ENFILE);
                 }
@@ -9914,7 +9914,7 @@ private fn syscall_write_position_chunk(
     }
     kernel_ext2_mutation_give(mutation);
     if (answer == LINUX_ENOSPC) {
-        kernel_boot_log_resource_exhausted("ext2 blocks" as *u8, ext2_block_capacity(mount));
+        kernel_boot_log_resource_exhausted("ext2 blocks", ext2_block_capacity(mount));
     }
     return answer;
 }
@@ -10814,7 +10814,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     if (x2 >= limit) {
                         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
                     }
-                    kernel_boot_log_resource_exhausted("process fd table" as *u8, limit);
+                    kernel_boot_log_resource_exhausted("process fd table", limit);
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EMFILE), current_authority);
                 }
                 UnifiedFdAllocResult::Allocated(new_fd) => {
@@ -10835,7 +10835,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                         }
                         UnifiedFdInstallResult::NoMemory => {
                             kernel_boot_log_resource_exhausted(
-                                "descriptor block (out of pages)" as *u8, 0);
+                                "descriptor block (out of pages)", 0);
                             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOMEM), current_authority);
                         }
                         UnifiedFdInstallResult::Ok => {
@@ -10967,7 +10967,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         match kernel_socket_fd_alloc(4) {
           KernelSocketFdAllocResult::Full => {
             kernel_boot_log_resource_exhausted(
-                "process fd table" as *u8, kernel_syscall_fd_limit_soft());
+                "process fd table", kernel_syscall_fd_limit_soft());
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
           }
           KernelSocketFdAllocResult::Allocated(created_socket_fd) => {
@@ -10976,7 +10976,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 UnifiedOpenResult::Invalid => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EAGAIN), current_authority); }
                 UnifiedOpenResult::Full => {
                     kernel_boot_log_resource_exhausted(
-                        "shared object pool" as *u8, unified_object_max_files());
+                        "shared object pool", unified_object_max_files());
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
                 }
                 UnifiedOpenResult::Ok => { return syscall_finish_current(frame, SyscallAction::Resume(created_socket_fd), current_authority); }

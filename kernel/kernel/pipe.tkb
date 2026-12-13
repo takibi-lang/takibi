@@ -208,7 +208,7 @@ fn pipe_alloc() -> PipeAllocResult !{unsafe} {
         }
     }
     pipe_pool_unlock(guard);
-    kernel_boot_log_resource_exhausted("pipe pool (out of pages)" as *u8, 0);
+    kernel_boot_log_resource_exhausted("pipe pool (out of pages)", 0);
     return PipeAllocResult::Full;
 }
 

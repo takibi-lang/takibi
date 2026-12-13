@@ -245,7 +245,7 @@ private fn peer_console_refused(first: usize) !{unsafe} {
         number[index] = digits[digit];
     }
     svc5(WRITE_SYSCALL, 1, number as *u8 as usize, 8, 0, 0);
-    svc5(WRITE_SYSCALL, 1, (unsafe { bs"\n" as *u8 }) as usize, 1, 0, 0);
+    svc5(WRITE_SYSCALL, 1, (unsafe { bs"\n" }) as usize, 1, 0, 0);
     svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 

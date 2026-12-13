@@ -1173,7 +1173,7 @@ private fn page_run_claim(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso,
                 // corrupt free chain (issue #352): quarantine the storage,
                 // count the event, never reuse it.
                 kernel_boot_log_resource_exhausted(
-                    "page run (free list disagreed with occupancy; run quarantined)" as *u8,
+                    "page run (free list disagreed with occupancy; run quarantined)",
                     count);
                 region_release(run_frames);
                 return PageRunAllocResult::OutOfMemory;
@@ -2310,7 +2310,7 @@ private fn page_alloc_with(owner: PageOwnerTag, debit: PageDebit) -> PageAllocRe
     locked_cell_give(&boot_page_pool_cell, guard);
     if (unlogged != 0) {
         kernel_boot_log_resource_exhausted(
-            "page (free list chose a page whose place is out; quarantined)" as *u8,
+            "page (free list chose a page whose place is out; quarantined)",
             unlogged);
     }
     return result;
@@ -3176,10 +3176,10 @@ fn page_owner_description(address: usize) -> *u8 !{unsafe} {
     let guard = locked_cell_take(&boot_page_pool_cell);
     let pool = memory_map_pool_record(guard);
     let result: *u8 = match place_borrow(guard, page_meta_store.metas) {
-        Place::Empty => { "page allocator not initialized" as *u8 }
+        Place::Empty => { "page allocator not initialized" }
         Place::Full(metas) => {
             let inner: *u8 = match place_borrow(guard, page_meta_store.extents) {
-                Place::Empty => { "page allocator not initialized" as *u8 }
+                Place::Empty => { "page allocator not initialized" }
                 Place::Full(extents) => { page_owner_description_locked(pool, metas, extents, address) }
             };
             inner
@@ -3212,10 +3212,10 @@ fn page_owner_description_reporter(address: usize) -> *u8 !{unsafe} {
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
     let pool = memory_map_pool_record(unlocked);
     let text: *u8 = match place_borrow(unlocked, page_meta_store.metas) {
-        Place::Empty => { "page allocator not initialized" as *u8 }
+        Place::Empty => { "page allocator not initialized" }
         Place::Full(metas) => {
             let inner: *u8 = match place_borrow(unlocked, page_meta_store.extents) {
-                Place::Empty => { "page allocator not initialized" as *u8 }
+                Place::Empty => { "page allocator not initialized" }
                 Place::Full(extents) => { page_owner_description_locked(pool, metas, extents, address) }
             };
             inner
@@ -3232,49 +3232,49 @@ private fn page_owner_description_locked(pool: borrow &mut BootPagePool, metas: 
     // it is what an exception class with no faulting address reports, and
     // it is also what a null dereference reports, and those two readings
     // are the reader's next question.
-    if (address == 0) { return "address zero" as *u8; }
+    if (address == 0) { return "address zero"; }
     // Below the pool is the statically laid-out kernel: image sections and
     // the three linker-provided stacks. Saying so beats "not one of ours",
     // because the reader's next question ("then what IS it") has an answer
     // this file already holds half of. kernel/MEMORY_MAP.md has the other
     // half, down to which stack and which half of its run.
     if (address < base) {
-        return "in the kernel image or a linker-provided stack, below usable_ram_start" as *u8;
+        return "in the kernel image or a linker-provided stack, below usable_ram_start";
     }
     let mut index: usize = 0;
     match page_index_for_physical(pool, metas, extents, address) {
         PageIndexResult::NotManaged => {
-            return "outside this allocator's pages entirely" as *u8;
+            return "outside this allocator's pages entirely";
         }
         PageIndexResult::Found(found) => { index = found; }
     }
     let meta: &mut PageMeta = page_meta_at(metas, index);
     if (meta.owner == PageOwnerTag::Unavailable) {
-        return "outside the usable DTB memory map" as *u8;
+        return "outside the usable DTB memory map";
     }
-    if (meta.occupied == false) { return "a free page" as *u8; }
+    if (meta.occupied == false) { return "a free page"; }
     let owner: PageOwnerTag = meta.owner;
-    if (owner == PageOwnerTag::PageTable) { return "a page table" as *u8; }
+    if (owner == PageOwnerTag::PageTable) { return "a page table"; }
     if (owner == PageOwnerTag::UserPage) {
-        return "mapped into a process address space" as *u8;
+        return "mapped into a process address space";
     }
-    if (owner == PageOwnerTag::PoolChunk) { return "a pool chunk" as *u8; }
+    if (owner == PageOwnerTag::PoolChunk) { return "a pool chunk"; }
     if (owner == PageOwnerTag::KernelStack) {
-        return "part of a kernel stack run" as *u8;
+        return "part of a kernel stack run";
     }
     if (owner == PageOwnerTag::AllocatorMetadata) {
-        return "physical page allocator metadata" as *u8;
+        return "physical page allocator metadata";
     }
     if (owner == PageOwnerTag::ExecArgs) {
-        return "an exec's argv copy" as *u8;
+        return "an exec's argv copy";
     }
     if (owner == PageOwnerTag::ProfileBuffer) {
-        return "a sampling profile buffer" as *u8;
+        return "a sampling profile buffer";
     }
     if (owner == PageOwnerTag::BootFixture) {
-        return "a boot fixture's scratch page" as *u8;
+        return "a boot fixture's scratch page";
     }
-    return "occupied but UNTAGGED (invariant break)" as *u8;
+    return "occupied but UNTAGGED (invariant break)";
 }
 
 // GitHub issue #391: the totals this allocator was built over, as

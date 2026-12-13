@@ -1502,25 +1502,25 @@ enum KernelActivity: u8 {
     WitnessRecordStale;
 }
 
-fn kernel_activity_name(activity: KernelActivity) -> *u8 {
+fn kernel_activity_name(activity: KernelActivity) -> []const u8 {
     match activity {
-        KernelActivity::None => { return "none" as *u8; }
-        KernelActivity::SecondaryStart => { return "secondary-start" as *u8; }
-        KernelActivity::NextReady => { return "next-ready" as *u8; }
-        KernelActivity::ReapOwnZombies => { return "reap-own-zombies" as *u8; }
+        KernelActivity::None => { return bs"none"; }
+        KernelActivity::SecondaryStart => { return bs"secondary-start"; }
+        KernelActivity::NextReady => { return bs"next-ready"; }
+        KernelActivity::ReapOwnZombies => { return bs"reap-own-zombies"; }
         KernelActivity::ReleaseEveryProcess => {
-            return "release-every-process" as *u8;
+            return bs"release-every-process";
         }
-        KernelActivity::Syscall => { return "syscall" as *u8; }
-        KernelActivity::IdleLoop => { return "idle-loop" as *u8; }
+        KernelActivity::Syscall => { return bs"syscall"; }
+        KernelActivity::IdleLoop => { return bs"idle-loop"; }
         KernelActivity::StartOnOwnedStack => {
-            return "start-on-owned-stack" as *u8;
+            return bs"start-on-owned-stack";
         }
         KernelActivity::ReapOnOwnedStack => {
-            return "reap-on-owned-stack" as *u8;
+            return bs"reap-on-owned-stack";
         }
         KernelActivity::WitnessRecordStale => {
-            return "witness-record-stale" as *u8;
+            return bs"witness-record-stale";
         }
     }
 }
@@ -1623,7 +1623,7 @@ fn kernel_activity_code_here() -> usize {
     return kernel_activity_here() as usize;
 }
 
-fn kernel_activity_name_for_code(code: usize) -> *u8 {
+fn kernel_activity_name_for_code(code: usize) -> []const u8 {
     match code as KernelActivity {
         KernelActivity::None => { return kernel_activity_name(KernelActivity::None); }
         KernelActivity::SecondaryStart => { return kernel_activity_name(KernelActivity::SecondaryStart); }
@@ -1635,9 +1635,9 @@ fn kernel_activity_name_for_code(code: usize) -> *u8 {
         KernelActivity::StartOnOwnedStack => { return kernel_activity_name(KernelActivity::StartOnOwnedStack); }
         KernelActivity::ReapOnOwnedStack => { return kernel_activity_name(KernelActivity::ReapOnOwnedStack); }
         KernelActivity::WitnessRecordStale => { return kernel_activity_name(KernelActivity::WitnessRecordStale); }
-        miss => { return "unknown" as *u8; }
+        miss => { return bs"unknown"; }
     }
-    return "unknown" as *u8;
+    return bs"unknown";
 }
 
 #[test_only]
@@ -4135,7 +4135,7 @@ private fn scheduled_process_alloc_pending()
     match process_pool_alloc_held() {
         ProcessPoolAlloc::OutOfMemory => {
             kernel_boot_log_resource_exhausted(
-                "physical page allocator" as *u8,
+                "physical page allocator",
                 page_allocator_total_count());
             return ScheduledPooledProcessAllocResult::Full;
         }
@@ -4177,7 +4177,7 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult
     match process_pool_alloc_held() {
         ProcessPoolAlloc::OutOfMemory => {
             kernel_boot_log_resource_exhausted(
-                "physical page allocator" as *u8,
+                "physical page allocator",
                 page_allocator_total_count());
             return ScheduledPooledProcessAllocResult::Full;
         }
@@ -4190,7 +4190,7 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult
                 ProcessFdContextReady::Ready(evidence) => {}
                 ProcessFdContextReady::Missing => {
                     kernel_boot_log_resource_exhausted(
-                        "physical page allocator" as *u8,
+                        "physical page allocator",
                         page_allocator_total_count());
                     let rollback_guard = process_run_lock();
                     scheduled_process_slot_remove(rollback_guard, slot);
@@ -4246,7 +4246,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
             match page_stack_backing_alloc() {
                 StackBackingAlloc::OutOfMemory => {
                     kernel_boot_log_resource_exhausted(
-                        "physical page allocator" as *u8,
+                        "physical page allocator",
                         page_allocator_total_count());
                     let rollback_guard = process_run_lock();
                     scheduled_process_slot_remove(rollback_guard, slot);
@@ -4264,7 +4264,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
                         ProcessStackMapResult::Unavailable => {
                             page_stack_backing_free(run);
                             kernel_boot_log_resource_exhausted(
-                                "process kernel stack mapping" as *u8, page_allocator_total_count());
+                                "process kernel stack mapping", page_allocator_total_count());
                             let rollback_guard = process_run_lock();
                             scheduled_process_slot_remove(rollback_guard, slot);
                             process_run_unlock(rollback_guard);
@@ -4288,7 +4288,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
         }
         AddressSpaceEnsureResult::OutOfMemory => {
             kernel_boot_log_resource_exhausted(
-                "physical page allocator" as *u8,
+                "physical page allocator",
                 page_allocator_total_count());
             // GitHub issue #414: a backing RECORD exists by now even
             // though the root does not -- address_space_ensure_root asks
@@ -4315,7 +4315,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
         ProcessImageRecordReady::Ready(evidence) => {}
         ProcessImageRecordReady::Missing => {
             kernel_boot_log_resource_exhausted(
-                "physical page allocator" as *u8,
+                "physical page allocator",
                 page_allocator_total_count());
             address_space_release_allocating_root(creating);
             let rollback_guard = process_run_lock();
@@ -4328,7 +4328,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
         ProcessFdContextReady::Ready(evidence) => {}
         ProcessFdContextReady::Missing => {
             kernel_boot_log_resource_exhausted(
-                "physical page allocator" as *u8,
+                "physical page allocator",
                 page_allocator_total_count());
             process_image_record_release(process_slot_address(slot));
             address_space_release_allocating_root(creating);
@@ -7115,7 +7115,7 @@ fn kernel_process_trace_report() {
     let mut trace: [usize; KERNEL_CRASH_TRACE_WORDS];
     let count: usize = kernel_process_crash_trace_copy(trace as []usize);
     kernel_process_trace_render(
-        trace as []usize, count, "process trace:" as *u8);
+        trace as []usize, count, "process trace:");
 }
 
 must_use variant ProcessUartProgressResult { Invalid; Recorded; }
@@ -8613,9 +8613,9 @@ fn kernel_process_activate_current_root(current_authority: borrow ProcessCurrent
             let committed: AddressSpaceActivationCommitResult = process_image_commit_current_activation(current_authority, prepared);
             process_run_unlock(guard);
             if (injected_busy != 0) {
-                kernel_boot_log("asid rollover: clone activation retried " as *u8);
+                kernel_boot_log("asid rollover: clone activation retried ");
                 uart_put_udec(injected_busy);
-                kernel_boot_log(" busy world stops, then rolled over\n" as *u8);
+                kernel_boot_log(" busy world stops, then rolled over\n");
             }
             match committed {
                 AddressSpaceActivationCommitResult::Activated(_) => { return CurrentRootActivationResult::Activated; }
@@ -8705,9 +8705,9 @@ fn kernel_process_activate_stable_root(
                 }
                 activating = false;
                 if (injected_busy != 0) {
-                    kernel_boot_log("asid rollover: activation retried " as *u8);
+                    kernel_boot_log("asid rollover: activation retried ");
                     uart_put_udec(injected_busy);
-                    kernel_boot_log(" busy world stops, then rolled over\n" as *u8);
+                    kernel_boot_log(" busy world stops, then rolled over\n");
                 }
             }
         }
@@ -8761,9 +8761,9 @@ fn kernel_process_activate_stable_owned_root(
                 }
                 activating = false;
                 if (injected_busy != 0) {
-                    kernel_boot_log("asid rollover: activation retried " as *u8);
+                    kernel_boot_log("asid rollover: activation retried ");
                     uart_put_udec(injected_busy);
-                    kernel_boot_log(" busy world stops, then rolled over\n" as *u8);
+                    kernel_boot_log(" busy world stops, then rolled over\n");
                 }
             }
         }
@@ -8974,7 +8974,7 @@ private fn kernel_stack_guard_inspect()
     // never see it.
     if (kernel_boot_stack_witness_disturbed()) {
         return KernelStackGuardResult::Failed(
-            ("boot stack wrote past its end" as *u8,
+            ("boot stack wrote past its end",
              0, false, boot_stack_bottom));
     }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
@@ -9001,13 +9001,13 @@ private fn kernel_stack_guard_inspect()
             KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_WITNESS_BYTES,
             KERNEL_STACK_WITNESS_BYTES) != 0) {
         return KernelStackGuardResult::Failed(
-            ("stack wrote past its end, into the run below it" as *u8,
+            ("stack wrote past its end, into the run below it",
              slot.word, true, bottom));
     }
     if (kernel_stack_run_depth(slot, KERNEL_PROCESS_STACK_SIZE,
                                KERNEL_STACK_WITNESS_BYTES) != 0) {
         return KernelStackGuardResult::Failed(
-            ("stack reached its own bottom" as *u8, slot.word, true, bottom));
+            ("stack reached its own bottom", slot.word, true, bottom));
     }
     return KernelStackGuardResult::Intact;
 }
@@ -9120,18 +9120,18 @@ fn kernel_stack_overflow_fail_stop(sp: usize) !{unsafe} {
     uart_put_udec(sp);
     kernel_boot_log(" ");
     let name: *u8 = match kernel_stack_owner_name(sp) {
-        StaticStackName::Boot => { "below the boot stack" as *u8 }
-        StaticStackName::Secondary1 => { "below the CPU 1 secondary-core stack" as *u8 }
-        StaticStackName::Secondary2 => { "below the CPU 2 secondary-core stack" as *u8 }
-        StaticStackName::Secondary3 => { "below the CPU 3 secondary-core stack" as *u8 }
-        StaticStackName::Overflow0 => { "below the overflow stack itself" as *u8 }
-        StaticStackName::Irq0 => { "below the IRQ stack" as *u8 }
-        StaticStackName::Overflow1 => { "below the CPU 1 overflow stack" as *u8 }
-        StaticStackName::Irq1 => { "below the CPU 1 IRQ stack" as *u8 }
-        StaticStackName::Overflow2 => { "below the CPU 2 overflow stack" as *u8 }
-        StaticStackName::Irq2 => { "below the CPU 2 IRQ stack" as *u8 }
-        StaticStackName::Overflow3 => { "below the CPU 3 overflow stack" as *u8 }
-        StaticStackName::Irq3 => { "below the CPU 3 IRQ stack" as *u8 }
+        StaticStackName::Boot => { "below the boot stack" }
+        StaticStackName::Secondary1 => { "below the CPU 1 secondary-core stack" }
+        StaticStackName::Secondary2 => { "below the CPU 2 secondary-core stack" }
+        StaticStackName::Secondary3 => { "below the CPU 3 secondary-core stack" }
+        StaticStackName::Overflow0 => { "below the overflow stack itself" }
+        StaticStackName::Irq0 => { "below the IRQ stack" }
+        StaticStackName::Overflow1 => { "below the CPU 1 overflow stack" }
+        StaticStackName::Irq1 => { "below the CPU 1 IRQ stack" }
+        StaticStackName::Overflow2 => { "below the CPU 2 overflow stack" }
+        StaticStackName::Irq2 => { "below the CPU 2 IRQ stack" }
+        StaticStackName::Overflow3 => { "below the CPU 3 overflow stack" }
+        StaticStackName::Irq3 => { "below the CPU 3 IRQ stack" }
         StaticStackName::Other => { kernel_dynamic_stack_owner_name(sp) }
     };
     kernel_boot_log(name);
@@ -9210,7 +9210,7 @@ private fn kernel_dynamic_stack_owner_name(sp: usize) -> *u8 {
                 };
                 if (base != 0 && sp >= base &&
                     sp < base + KERNEL_STACK_RUN_BYTES) {
-                    return "below a process kernel stack" as *u8;
+                    return "below a process kernel stack";
                 }
                 cursor = scheduled_process_next_slot(slot);
             }
@@ -9233,7 +9233,7 @@ private fn kernel_dynamic_stack_owner_name(sp: usize) -> *u8 {
             scheduled_process_spare_unlock(
                 spare_guard, &scheduled_process_spare.mutex);
             if (sp >= spare && sp < spare + KERNEL_STACK_RUN_BYTES) {
-                return "below a reaped process kernel stack" as *u8;
+                return "below a reaped process kernel stack";
             }
             return page_owner_description_reporter(sp);
         }

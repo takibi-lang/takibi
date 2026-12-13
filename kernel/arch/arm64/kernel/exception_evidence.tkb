@@ -381,6 +381,13 @@ fn kernel_ddb_breakpoint_test_checkpoint() {
 }
 
 
+// GitHub issue #1696 (D73 (c)): a table-picked name, as []const u8.
+fn ddb_write(text: []const u8) {
+    for index: usize in 0..<text.len {
+        uart_debug_putc(text[index]);
+    }
+}
+
 fn ddb_puts(text: *u8) !{unsafe} {
     while (*text != 0) {
         uart_debug_putc(*text);
@@ -1883,7 +1890,7 @@ private fn ddb_render_current(stopped: borrow MachineStopped[&kernel_world_stop]
             let core: {0..<KERNEL_MAX_CORES as usize} = raw;
             ddb_puts("ddb: activity cpu="); ddb_put_udec(raw);
             ddb_puts(" ");
-            ddb_puts(kernel_activity_name(kernel_activity_of(stopped, core)));
+            ddb_write(kernel_activity_name(kernel_activity_of(stopped, core)));
             // GitHub issue #609: and whose stack it stands on, which is not
             // always the process it runs.
             ddb_puts(" current="); ddb_put_udec(kernel_process_cpu_current_pid(stopped, core));
@@ -2103,40 +2110,40 @@ const DDB_SIGNAL_SIGSYS: usize = 31;
 const DDB_STANDARD_SIGNALS: usize = 31;
 const DDB_STANDARD_SIGNAL_BITS: usize = 0x7FFFFFFF;
 
-private fn ddb_signal_name(signum: usize) -> *u8 {
+private fn ddb_signal_name(signum: usize) -> []const u8 {
     match signum {
-        1 => { return "sighup" as *u8; }
-        2 => { return "sigint" as *u8; }
-        3 => { return "sigquit" as *u8; }
-        4 => { return "sigill" as *u8; }
-        5 => { return "sigtrap" as *u8; }
-        6 => { return "sigabrt" as *u8; }
-        7 => { return "sigbus" as *u8; }
-        8 => { return "sigfpe" as *u8; }
-        9 => { return "sigkill" as *u8; }
-        10 => { return "sigusr1" as *u8; }
-        11 => { return "sigsegv" as *u8; }
-        12 => { return "sigusr2" as *u8; }
-        13 => { return "sigpipe" as *u8; }
-        14 => { return "sigalrm" as *u8; }
-        15 => { return "sigterm" as *u8; }
-        16 => { return "sigstkflt" as *u8; }
-        17 => { return "sigchld" as *u8; }
-        18 => { return "sigcont" as *u8; }
-        19 => { return "sigstop" as *u8; }
-        20 => { return "sigtstp" as *u8; }
-        21 => { return "sigttin" as *u8; }
-        22 => { return "sigttou" as *u8; }
-        23 => { return "sigurg" as *u8; }
-        24 => { return "sigxcpu" as *u8; }
-        25 => { return "sigxfsz" as *u8; }
-        26 => { return "sigvtalrm" as *u8; }
-        27 => { return "sigprof" as *u8; }
-        28 => { return "sigwinch" as *u8; }
-        29 => { return "sigio" as *u8; }
-        30 => { return "sigpwr" as *u8; }
-        31 => { return "sigsys" as *u8; }
-        _ => { return "sig?" as *u8; }
+        1 => { return bs"sighup"; }
+        2 => { return bs"sigint"; }
+        3 => { return bs"sigquit"; }
+        4 => { return bs"sigill"; }
+        5 => { return bs"sigtrap"; }
+        6 => { return bs"sigabrt"; }
+        7 => { return bs"sigbus"; }
+        8 => { return bs"sigfpe"; }
+        9 => { return bs"sigkill"; }
+        10 => { return bs"sigusr1"; }
+        11 => { return bs"sigsegv"; }
+        12 => { return bs"sigusr2"; }
+        13 => { return bs"sigpipe"; }
+        14 => { return bs"sigalrm"; }
+        15 => { return bs"sigterm"; }
+        16 => { return bs"sigstkflt"; }
+        17 => { return bs"sigchld"; }
+        18 => { return bs"sigcont"; }
+        19 => { return bs"sigstop"; }
+        20 => { return bs"sigtstp"; }
+        21 => { return bs"sigttin"; }
+        22 => { return bs"sigttou"; }
+        23 => { return bs"sigurg"; }
+        24 => { return bs"sigxcpu"; }
+        25 => { return bs"sigxfsz"; }
+        26 => { return bs"sigvtalrm"; }
+        27 => { return bs"sigprof"; }
+        28 => { return bs"sigwinch"; }
+        29 => { return bs"sigio"; }
+        30 => { return bs"sigpwr"; }
+        31 => { return bs"sigsys"; }
+        _ => { return bs"sig?"; }
     }
 }
 
@@ -2157,7 +2164,7 @@ private fn ddb_put_signal_set(set: usize) !{unsafe} {
     for index: usize in 0..<DDB_STANDARD_SIGNALS {
         if ((set & (1 << index)) != 0) {
             if (printed != 0) { ddb_puts(","); }
-            ddb_puts(ddb_signal_name(index + 1));
+            ddb_write(ddb_signal_name(index + 1));
             printed = printed + 1;
         }
     }
@@ -2249,7 +2256,7 @@ private fn ddb_render_process(
     ddb_puts(" state="); ddb_put_udec(record.state);
     ddb_puts(" wait="); ddb_put_udec(record.wait_reason);
     if (record.wait_reason != 0) {
-        ddb_puts(" waker="); ddb_puts(ddb_wait_reason_name(record.wait_reason));
+        ddb_puts(" waker="); ddb_write(ddb_wait_reason_name(record.wait_reason));
         ddb_render_waker_detail(record.wait_reason, uart_rx_queued,
             uart_tx_queued, uart_tx_low_water, uart_tx_state, net_rx_frame,
             net_rx_connection);
@@ -2516,38 +2523,38 @@ private fn ddb_render_stacks(stopped: borrow MachineStopped[&kernel_world_stop])
 // enums kernel/kernel/process.tkb encodes them from: a reason added there
 // and not named here would print as a number again, which is the thing this
 // view exists to stop.
-private fn ddb_state_name(state: usize) -> *u8 {
+private fn ddb_state_name(state: usize) -> []const u8 {
     match state {
-        0 => { return "free"; }
-        1 => { return "ready"; }
-        2 => { return "running"; }
-        3 => { return "blocked"; }
-        4 => { return "exited"; }
-        5 => { return "constructing"; }
-        6 => { return "reaping"; }
-        _ => { return "unknown"; }
+        0 => { return bs"free"; }
+        1 => { return bs"ready"; }
+        2 => { return bs"running"; }
+        3 => { return bs"blocked"; }
+        4 => { return bs"exited"; }
+        5 => { return bs"constructing"; }
+        6 => { return bs"reaping"; }
+        _ => { return bs"unknown"; }
     }
 }
 
-private fn ddb_wait_reason_name(reason: usize) -> *u8 {
+private fn ddb_wait_reason_name(reason: usize) -> []const u8 {
     match reason {
-        0 => { return "none"; }
-        1 => { return "uart-rx"; }
-        2 => { return "child-exit"; }
-        3 => { return "net-rx"; }
-        4 => { return "deadline"; }
-        5 => { return "signal"; }
-        6 => { return "uart-tx"; }
-        7 => { return "pipe"; }
-        8 => { return "ext2-mutation"; }
-        9 => { return "ext2-reader-drain"; }
-        10 => { return "ext2-reader-admission"; }
-        11 => { return "ext2-keyed-write"; }
-        12 => { return "ext2-keyed-read"; }
-        13 => { return "ext2-guarded-mutation"; }
-        14 => { return "ext2-guarded-reader-admission"; }
-        15 => { return "task-mutex"; }
-        _ => { return "unknown"; }
+        0 => { return bs"none"; }
+        1 => { return bs"uart-rx"; }
+        2 => { return bs"child-exit"; }
+        3 => { return bs"net-rx"; }
+        4 => { return bs"deadline"; }
+        5 => { return bs"signal"; }
+        6 => { return bs"uart-tx"; }
+        7 => { return bs"pipe"; }
+        8 => { return bs"ext2-mutation"; }
+        9 => { return bs"ext2-reader-drain"; }
+        10 => { return bs"ext2-reader-admission"; }
+        11 => { return bs"ext2-keyed-write"; }
+        12 => { return bs"ext2-keyed-read"; }
+        13 => { return bs"ext2-guarded-mutation"; }
+        14 => { return bs"ext2-guarded-reader-admission"; }
+        15 => { return bs"task-mutex"; }
+        _ => { return bs"unknown"; }
     }
 }
 
@@ -2610,8 +2617,8 @@ private fn ddb_render_wait_from(
         }
     }
     ddb_puts("ddb: wait current="); ddb_put_udec(current_pid);
-    ddb_puts(" state="); ddb_puts(ddb_state_name(current_state));
-    ddb_puts(" reason="); ddb_puts(ddb_wait_reason_name(current_reason));
+    ddb_puts(" state="); ddb_write(ddb_state_name(current_state));
+    ddb_puts(" reason="); ddb_write(ddb_wait_reason_name(current_reason));
     if (current_reason != 0) {
         ddb_render_waker_detail(current_reason, uart_rx_queued,
             uart_tx_queued, uart_tx_low_water, uart_tx_state, net_rx_frame,
@@ -2636,11 +2643,11 @@ private fn ddb_render_wait_from(
                         if (child < count && records[child].ppid == pid &&
                                 records[child].pid != 0) {
                             ddb_puts("ddb: wait pid="); ddb_put_udec(pid);
-                            ddb_puts(" state="); ddb_puts(ddb_state_name(state));
+                            ddb_puts(" state="); ddb_write(ddb_state_name(state));
                             ddb_puts(" waits-for child pid=");
                             ddb_put_udec(records[child].pid);
                             ddb_puts(" state=");
-                            ddb_puts(ddb_state_name(records[child].state));
+                            ddb_write(ddb_state_name(records[child].state));
                             ddb_puts("\n");
                             children = children + 1;
                             edges = edges + 1;
@@ -2648,7 +2655,7 @@ private fn ddb_render_wait_from(
                     }
                     if (children == 0) {
                         ddb_puts("ddb: wait pid="); ddb_put_udec(pid);
-                        ddb_puts(" state="); ddb_puts(ddb_state_name(state));
+                        ddb_puts(" state="); ddb_write(ddb_state_name(state));
                         ddb_puts(" waits-for child unknown\n");
                         unknown = unknown + 1;
                     }
@@ -2658,14 +2665,14 @@ private fn ddb_render_wait_from(
                     // finding, and leaving it out of the listing would leave
                     // the trailer's `blocked` count unexplained.
                     ddb_puts("ddb: wait pid="); ddb_put_udec(pid);
-                    ddb_puts(" state="); ddb_puts(ddb_state_name(state));
+                    ddb_puts(" state="); ddb_write(ddb_state_name(state));
                     ddb_puts(" waits-for unknown\n");
                     unknown = unknown + 1;
                 } else {
                     ddb_puts("ddb: wait pid="); ddb_put_udec(pid);
-                    ddb_puts(" state="); ddb_puts(ddb_state_name(state));
+                    ddb_puts(" state="); ddb_write(ddb_state_name(state));
                     ddb_puts(" waits-for event=");
-                    ddb_puts(ddb_wait_reason_name(reason));
+                    ddb_write(ddb_wait_reason_name(reason));
                     ddb_render_waker_detail(reason, uart_rx_queued,
                         uart_tx_queued, uart_tx_low_water, uart_tx_state,
                         net_rx_frame, net_rx_connection);
@@ -3414,7 +3421,7 @@ private fn crash_snapshot_render_from(record: borrow &CrashSnapshot,
     else if (record.image_kind == 2) { ddb_puts("unavailable\n"); }
     else { ddb_puts("bootstrap\n"); }
     ddb_puts("oops: activity=");
-    ddb_puts(kernel_activity_name_for_code(record.activity));
+    ddb_write(kernel_activity_name_for_code(record.activity));
     ddb_puts("\n");
     // A SEPARATE line, not fields appended above: the oops lane matches that
     // one with `image=bootstrap$` anchored at the end, and no view filter
@@ -3466,7 +3473,7 @@ private fn crash_snapshot_render_from(record: borrow &CrashSnapshot,
     } else {
         ddb_puts("oops: saved-frame=unavailable\n");
     }
-    crash_snapshot_trace_render(record, "oops: trace" as *u8);
+    crash_snapshot_trace_render(record, "oops: trace");
 }
 
 
@@ -3594,7 +3601,7 @@ private fn crash_console_dispatch_cached(cpu: CpuHere,
     if (crash_console_command_is(line, length, bs"trace")) {
         kernel_process_trace_render(
             crash_snapshot_per_core[cpu].capture.trace as []usize, crash_snapshot_per_core[cpu].capture.trace_count,
-            "trace" as *u8);
+            "trace");
         return true;
     }
     if (crash_console_command_is(line, length, bs"help")) {

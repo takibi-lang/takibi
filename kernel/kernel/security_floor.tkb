@@ -51,16 +51,16 @@ fn security_property_name(property: SecurityProperty) -> []const u8 {
 }
 
 // The same name for the boot log, which takes a terminated string.
-private fn security_property_log_name(property: SecurityProperty) -> *u8 {
+private fn security_property_log_name(property: SecurityProperty) -> []const u8 {
     match property {
-        SecurityProperty::TcpIsnKey => { return "tcp-isn-key" as *u8; }
+        SecurityProperty::TcpIsnKey => { return bs"tcp-isn-key"; }
     }
 }
 
-private fn security_property_meaning(property: SecurityProperty) -> *u8 {
+private fn security_property_meaning(property: SecurityProperty) -> []const u8 {
     match property {
         SecurityProperty::TcpIsnKey => {
-            return "no /chosen rng-seed or kaslr-seed in the boot DTB; TCP initial sequence numbers are keyed from counter-timing jitter" as *u8;
+            return bs"no /chosen rng-seed or kaslr-seed in the boot DTB; TCP initial sequence numbers are keyed from counter-timing jitter";
         }
     }
 }
@@ -70,7 +70,7 @@ private fn security_property_meaning(property: SecurityProperty) -> *u8 {
 fn security_floor_degrade(property: SecurityProperty) -> SecurityFloor {
     if (SECURITY_FLOOR_STRICT != 0) {
         kernel_boot_log("security floor: refused ");
-        kernel_boot_log(security_property_log_name(property));
+        kernel_boot_log_text(security_property_log_name(property));
         kernel_boot_log("\n");
         return SecurityFloor::Refused;
     }
@@ -80,9 +80,9 @@ fn security_floor_degrade(property: SecurityProperty) -> SecurityFloor {
         old = atomic_word_load(security_floor_word());
     }
     kernel_boot_log("WARNING security floor: degraded ");
-    kernel_boot_log(security_property_log_name(property));
+    kernel_boot_log_text(security_property_log_name(property));
     kernel_boot_log(": ");
-    kernel_boot_log(security_property_meaning(property));
+    kernel_boot_log_text(security_property_meaning(property));
     kernel_boot_log("\n");
     return SecurityFloor::Degraded;
 }

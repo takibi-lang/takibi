@@ -349,7 +349,7 @@ fn ext2_mutation_contention_probe() -> bool !{unsafe} {
     let clear_phase: bool = ext2_mutation_probe_run_phase(1);
     let clear: usize = peer_tally_peers_sum(&ext2_mutation_probe_seen);
     if (clear_phase == false) {
-        ext2_mutation_probe_report("peer-never-asked-unheld" as *u8, clear, 0);
+        ext2_mutation_probe_report("peer-never-asked-unheld", clear, 0);
         return false;
     }
 
@@ -362,7 +362,7 @@ fn ext2_mutation_contention_probe() -> bool !{unsafe} {
     kernel_ext2_mutation_give(guard);
     let held: usize = peer_tally_peers_sum(&ext2_mutation_probe_seen);
     if (held_phase == false) {
-        ext2_mutation_probe_report("peer-never-asked-held" as *u8, clear, held);
+        ext2_mutation_probe_report("peer-never-asked-held", clear, held);
         return false;
     }
 
@@ -377,14 +377,14 @@ fn ext2_mutation_contention_probe() -> bool !{unsafe} {
     uart_put_udec(waited);
     kernel_boot_log("\n");
     if (control != peers || waited != 0) {
-        ext2_mutation_probe_report("reader-wait-not-shown" as *u8, clear, held);
+        ext2_mutation_probe_report("reader-wait-not-shown", clear, held);
         return false;
     }
 
     // GitHub issue #597: the mirror, with core 0 as the reader and every
     // peer a mutator. Control first again.
     if (ext2_slot_pool_probe() == false) {
-        ext2_mutation_probe_report("slot-pool-wait-not-shown" as *u8, clear, held);
+        ext2_mutation_probe_report("slot-pool-wait-not-shown", clear, held);
         return false;
     }
     let core0_control: usize = ext2_mutation_probe_core0_reader(5);
@@ -395,12 +395,12 @@ fn ext2_mutation_contention_probe() -> bool !{unsafe} {
     uart_put_udec(core0_waited);
     kernel_boot_log("\n");
     if (core0_control != 1 || core0_waited != 0) {
-        ext2_mutation_probe_report("core0-reader-wait-not-shown" as *u8, clear,
+        ext2_mutation_probe_report("core0-reader-wait-not-shown", clear,
                                    held);
         return false;
     }
 
-    ext2_mutation_probe_report("complete" as *u8, clear, held);
+    ext2_mutation_probe_report("complete", clear, held);
     // asked == 2 per peer is the term that is FALSE when the probe did no
     // work: one ask per phase, counted by each peer. The observations are
     // what it found, and a probe that never looked must not report what it

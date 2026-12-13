@@ -53,12 +53,12 @@ def encoded(text: str, enum: str, field: str) -> dict[int, str]:
 
 def named(text: str, function: str) -> dict[int, str]:
     """The word each integer is printed as."""
-    body = re.search(rf"fn {function}\(.*?\)\s*->\s*\*u8\s*\{{(.*?)\n\}}",
+    body = re.search(rf"fn {function}\(.*?\)\s*->\s*\[\]const u8\s*\{{(.*?)\n\}}",
                      text, re.DOTALL)
     if body is None:
-        raise ValueError(f"{function} is missing or no longer returns *u8")
+        raise ValueError(f"{function} is missing or no longer returns []const u8")
     return {int(code): word for code, word in
-            re.findall(r"(\d+)\s*=>\s*\{\s*return\s+\"([a-z0-9-]+)\";\s*\}",
+            re.findall(r"(\d+)\s*=>\s*\{\s*return\s+bs\"([a-z0-9-]+)\";\s*\}",
                        body.group(1))}
 
 

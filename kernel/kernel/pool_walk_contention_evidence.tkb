@@ -289,25 +289,25 @@ must_use variant PoolWalkRound { Met; Failed(*u8); }
 private fn pool_walk_round(round: usize) -> PoolWalkRound !{unsafe} {
     let mut held: RegionHeld(PoolWalkItem) = pool_walk_hold();
     if (region_held_address(held) == 0) {
-        return PoolWalkRound::Failed("pool-full" as *u8);
+        return PoolWalkRound::Failed("pool-full");
     }
     atomic_word_store(pool_walk_target_address(), region_held_address(held));
     atomic_word_store(pool_walk_seq_address(), round);
     // The walker has to hold the reference BEFORE the record goes.
     let walker_held: bool = pool_walk_await(&pool_walk_held_seq, round);
     let freed: bool = pool_walk_release(held);
-    if (freed == false) { return PoolWalkRound::Failed("record-not-freed" as *u8); }
-    if (walker_held == false) { return PoolWalkRound::Failed("walk-never-held-it" as *u8); }
+    if (freed == false) { return PoolWalkRound::Failed("record-not-freed"); }
+    if (walker_held == false) { return PoolWalkRound::Failed("walk-never-held-it"); }
     atomic_word_store(pool_walk_released_seq_address(), round);
     if (pool_walk_await(&pool_walk_probed_seq, round) == false) {
-        return PoolWalkRound::Failed("walk-never-probed-it" as *u8);
+        return PoolWalkRound::Failed("walk-never-probed-it");
     }
     return PoolWalkRound::Met;
 }
 
 fn pool_walk_contention_probe() -> bool !{allocates, unsafe} {
     if (pool_walk_init() == false) {
-        pool_walk_report("floor-not-taken" as *u8);
+        pool_walk_report("floor-not-taken");
         return false;
     }
     let online: usize = kernel_online_core_count();
@@ -320,12 +320,12 @@ fn pool_walk_contention_probe() -> bool !{allocates, unsafe} {
         &pool_walk_held_seq, PeerTickPolicy::Entry);
     if (entered == false) {
         atomic_word_store(pool_walk_armed_address(), 0);
-        pool_walk_report("secondary-never-entered" as *u8);
+        pool_walk_report("secondary-never-entered");
         return false;
     }
 
     let mut rounds_ok: bool = true;
-    let mut round_stage: *u8 = "rounds-not-run" as *u8;
+    let mut round_stage: *u8 = "rounds-not-run";
     for round: usize in 0..<POOL_WALK_ROUNDS {
         if (rounds_ok) {
             match pool_walk_round(round + 1) {
@@ -345,10 +345,10 @@ fn pool_walk_contention_probe() -> bool !{allocates, unsafe} {
         return false;
     }
     if (settled == false) {
-        pool_walk_report("secondary-never-left" as *u8);
+        pool_walk_report("secondary-never-left");
         return false;
     }
-    pool_walk_report("complete" as *u8);
+    pool_walk_report("complete");
     let met: usize = atomic_word_load(pool_walk_rounds_met_address());
     let refused: usize = atomic_word_load(pool_walk_refused_address());
     let admitted: usize = atomic_word_load(pool_walk_admitted_address());

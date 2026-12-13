@@ -3192,33 +3192,50 @@ fn kernel_boot_log(message: *u8) {
     kernel_log_end_fragment();
 }
 
+// GitHub issue #1696, maintainer D73 (c): a string that is not a literal --
+// a name a function picks from a table -- travels as []const u8, which
+// carries its length, so the printer indexes within it instead of walking to
+// a NUL. A literal at a call site stays on the *u8 form above: the compiler
+// NUL-terminates it, and one register per call is smaller (#1700).
+fn uart_write(text: []const u8) {
+    for index: usize in 0..<text.len {
+        uart_putc(text[index]);
+    }
+}
+
+fn kernel_boot_log_text(message: []const u8) {
+    kernel_log_begin_fragment();
+    uart_write(message);
+    kernel_log_end_fragment();
+}
+
 fn kernel_boot_log_syscall_unreachable(number: usize) {
-    kernel_boot_log("syscall dispatch: unreachable action, syscall=" as *u8);
+    kernel_boot_log("syscall dispatch: unreachable action, syscall=");
     uart_put_udec(number);
-    kernel_boot_log("\n" as *u8);
+    kernel_boot_log("\n");
 }
 
 // GitHub issue #1373: a user process ended by a fault the kernel did not
 // resolve, as Linux's show_unhandled_signals line does.
 fn kernel_boot_log_el0_fault(pid: usize, signal: usize, esr: usize,
                              fault_address: usize) {
-    kernel_boot_log("el0 fault: pid=" as *u8);
+    kernel_boot_log("el0 fault: pid=");
     uart_put_udec(pid);
-    kernel_boot_log(" signal=" as *u8);
+    kernel_boot_log(" signal=");
     uart_put_udec(signal);
-    kernel_boot_log(" esr=" as *u8);
+    kernel_boot_log(" esr=");
     uart_put_hex(esr);
-    kernel_boot_log(" far=" as *u8);
+    kernel_boot_log(" far=");
     uart_put_hex(fault_address);
-    kernel_boot_log("\n" as *u8);
+    kernel_boot_log("\n");
 }
 
 fn kernel_boot_log_resource_exhausted(resource: *u8, capacity: usize) {
-    kernel_boot_log("resource exhausted: " as *u8);
+    kernel_boot_log("resource exhausted: ");
     uart_puts(resource);
-    kernel_boot_log(" capacity=" as *u8);
+    kernel_boot_log(" capacity=");
     uart_put_udec(capacity);
-    kernel_boot_log("\n" as *u8);
+    kernel_boot_log("\n");
 }
 
 // Each CPU builds a kernel_boot_log logical line in its own

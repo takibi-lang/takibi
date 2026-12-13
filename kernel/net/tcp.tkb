@@ -848,7 +848,7 @@ fn tcp_frame_take() -> (Place(exists p: addr. exists k: usize. RegionSlot(NetFra
     }
     tcp_frame_pool_unlock(guard);
     kernel_boot_log_resource_exhausted(
-        "TCP frame pool (out of pages)" as *u8, 0);
+        "TCP frame pool (out of pages)", 0);
     return (Place::Empty, false);
 }
 
@@ -1420,7 +1420,7 @@ fn tcp_connection_alloc() -> TcpConnectionAllocResult !{unsafe} {
     }
     tcp_connection_pool_unlock(guard);
     kernel_boot_log_resource_exhausted(
-        "TCP connection pool (out of pages)" as *u8, 0);
+        "TCP connection pool (out of pages)", 0);
     return TcpConnectionAllocResult::Full;
 }
 
@@ -2352,7 +2352,7 @@ fn pending_tcp_record(ready: borrow NetRxCanAcquire[net], connection_owner: borr
             // resource, which is what an operator reading a boot log
             // needs.
             kernel_boot_log_resource_exhausted(
-                "TCP retransmit queue (out of pages)" as *u8, 0);
+                "TCP retransmit queue (out of pages)", 0);
             retx_kept_free(kept_slot);
             return 0;
         }

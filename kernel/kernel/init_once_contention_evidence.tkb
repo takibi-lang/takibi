@@ -121,7 +121,7 @@ fn init_once_contention_probe() -> bool !{unsafe} {
     init_once_probe_prepare(1, online);
     let primary_saw_free: bool = atomic_word_load(&init_once_probe_naive_complete) == 0;
     if (online < 2 || init_once_probe_wait_arrived(online) == false) {
-        init_once_probe_abandon("secondary-never-arrived" as *u8);
+        init_once_probe_abandon("secondary-never-arrived");
         return false;
     }
     atomic_word_store(&init_once_probe_release, 1);
@@ -131,7 +131,7 @@ fn init_once_contention_probe() -> bool !{unsafe} {
     }
     if (peer_tally_peers_left(&init_once_probe_won,
                               PeerTickPolicy::Arrival) == false) {
-        init_once_probe_abandon("secondary-never-left" as *u8);
+        init_once_probe_abandon("secondary-never-left");
         return false;
     }
     atomic_word_store(&init_once_probe_armed, 0);
@@ -139,14 +139,14 @@ fn init_once_contention_probe() -> bool !{unsafe} {
 
     init_once_probe_prepare(2, online);
     if (init_once_probe_wait_arrived(online) == false) {
-        init_once_probe_abandon("secondary-never-arrived" as *u8);
+        init_once_probe_abandon("secondary-never-arrived");
         return false;
     }
     atomic_word_store(&init_once_probe_release, 1);
     peer_tally_set(&init_once_probe_won, 0, init_once_probe_locked_attempt());
     if (peer_tally_peers_left(&init_once_probe_won,
                               PeerTickPolicy::Arrival) == false) {
-        init_once_probe_abandon("secondary-never-left" as *u8);
+        init_once_probe_abandon("secondary-never-left");
         return false;
     }
     atomic_word_store(&init_once_probe_armed, 0);

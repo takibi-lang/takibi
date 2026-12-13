@@ -292,7 +292,7 @@ private fn schedule_contention_run_phase(locked: usize, handle: ProcessHandle)
         &schedule_probe_tally, 1, PeerTickPolicy::Entry);
     if (entered == false) {
         atomic_word_store(schedule_probe_armed_address(), 0);
-        schedule_contention_report("secondary-never-completed-a-round" as *u8);
+        schedule_contention_report("secondary-never-completed-a-round");
         return false;
     }
 
@@ -314,7 +314,7 @@ private fn schedule_contention_run_phase(locked: usize, handle: ProcessHandle)
     // that could not set itself up looked identical to one whose counter
     // raced.
     if (finished == false) {
-        schedule_contention_report("secondary-never-finished" as *u8);
+        schedule_contention_report("secondary-never-finished");
         return false;
     }
     return true;
@@ -346,7 +346,7 @@ fn schedule_contention_probe() -> bool !{unsafe} {
         scheduled_process_table_init();
         match scheduled_process_alloc() {
             ScheduledPooledProcessAllocResult::Full => {
-                schedule_contention_report("no-process-to-race-for" as *u8);
+                schedule_contention_report("no-process-to-race-for");
                 return false;
             }
             ScheduledPooledProcessAllocResult::Allocated(pooled) => {
@@ -417,13 +417,13 @@ fn schedule_contention_probe() -> bool !{unsafe} {
     if (unlocked_ran == false) {
         return false;
     }
-    schedule_contention_report("unlocked" as *u8);
+    schedule_contention_report("unlocked");
 
     // Phase 2: the real lock. Nothing may claim twice.
     if (schedule_contention_run_phase(1, handle) == false) {
         return false;
     }
-    schedule_contention_report("locked" as *u8);
+    schedule_contention_report("locked");
     let excluded: usize = schedule_contention_duplicate_count();
     // How much of the locked phase the second core was actually present
     // for. Asserted, because "no duplicates" from a phase the second core
@@ -451,7 +451,7 @@ fn schedule_contention_probe() -> bool !{unsafe} {
     match occupancy_drain(&schedule_probe_occupancy,
                           SCHEDULE_CONTENTION_DRAIN_SPINS) {
         OccupancyDrainResult::Busy => {
-            schedule_contention_report("secondary-never-left" as *u8);
+            schedule_contention_report("secondary-never-left");
             return false;
         }
         OccupancyDrainResult::Empty(proof) => {
