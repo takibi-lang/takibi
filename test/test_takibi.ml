@@ -9701,6 +9701,38 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
           Alcotest.(check bool) "private constructor diagnostic" true
             (contains_substring msg "cannot construct struct 'InfPrivate'"));
 
+  (* GitHub issue #1693, maintainer D70 (a): only a private-field linear
+     type's declaring file may end one; an empty `sink` elsewhere did. *)
+  (let owner = ("owner.tkb",
+     "linear struct Token[n: usize] { private id: usize @ n; }
+      fn token_new(id: usize @ n) -> Token[n] {
+        let mut value: Token[n] = { id }; return value;
+      }
+      fn token_end(t: sink Token[n]) {}") in
+   Alcotest.test_case "#1693: a sink cannot end a private-field linear value cross-file" `Quick
+     (fun () ->
+       match infer_files [ owner;
+         ("main.tkb",
+          "fn drop_token(t: sink Token[n]) {}
+           fn main() -> i32 { let t = token_new(1); drop_token(t); return 0; }") ] with
+       | _ -> Alcotest.fail "expected the cross-file sink to be refused"
+       | exception Types.TypeError (_, msg) ->
+           Alcotest.(check bool) "sink diagnostic" true
+             (contains_substring msg "would end a linear 'Token' outside 'owner.tkb'")));
+
+  Alcotest.test_case "#1693: a cross-file sink may forward to the declaring file's end" `Quick
+    (fun () ->
+      ignore (infer_files [
+        ("owner.tkb",
+         "linear struct Token[n: usize] { private id: usize @ n; }
+          fn token_new(id: usize @ n) -> Token[n] {
+            let mut value: Token[n] = { id }; return value;
+          }
+          fn token_end(t: sink Token[n]) {}");
+        ("main.tkb",
+         "fn pass_token(t: sink Token[n]) { token_end(t); }
+          fn main() -> i32 { let t = token_new(1); pass_token(t); return 0; }") ]));
+
 
   (* -- Success cases ----------------------------------------------- *)
 

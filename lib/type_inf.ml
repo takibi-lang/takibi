@@ -13953,6 +13953,25 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeExists (_, _, body) -> is_linear_type body
     | _ -> false
   in
+  (* GitHub issue #1693, maintainer D70 (a): `sink` exempts a callee from
+     forwarding a linear value, which ends it. A linear type with private
+     fields (or a private opaque handle or view) may be ended only in its
+     declaring file, as only that file may make one; elsewhere a `sink`
+     parameter of it keeps the all-path obligation. Some (type, file) when
+     `ty` is such a type declared in a file `loc` cannot see into. *)
+  let rec private_linear_elsewhere (loc : Ast.loc) ty =
+    match strip_borrow ty with
+    | Ast.TypeExists (_, _, body) -> private_linear_elsewhere loc body
+    | Ast.TypeIndexed (name, _) | Ast.TypeNamed name | Ast.TypeView (name, _)
+      when is_linear_type ty ->
+        let declared = List.find_map (fun table -> Hashtbl.find_opt table name)
+            [ private_struct_lit; private_opaque_types; private_views ] in
+        (match declared with
+         | Some file when not (Module_scope.visible ~decl_file:file loc) ->
+             Some (name, file)
+         | _ -> None)
+    | _ -> None
+  in
   let rec is_must_use_type ty = match strip_borrow ty with
     | Ast.TypeVariant (name, _, _) ->
         Hashtbl.mem must_use_variants name
@@ -17462,6 +17481,8 @@ let infer_program (prog : Ast.toplevel list) : program_types =
       let owned_kind = match ty_opt with
         | Some (Ast.TypeSink _) when builtin_forget -> None
         | Some (Ast.TypeSink ty) when holds_stored_owner ty -> Some Ast.KindLinear
+        | Some (Ast.TypeSink ty) when private_linear_elsewhere fdef.def_loc ty <> None ->
+            Some Ast.KindLinear
         | Some (Ast.TypeBorrow _) | Some (Ast.TypeBorrowMut _)
         | Some (Ast.TypeSink _) -> None
         | Some ty when is_linear_type ty || is_must_use_type ty ->
@@ -17479,6 +17500,19 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                    | _ -> false) then Printf.sprintf
             "parameter '%s' holds a stored owner: move its owner field out \
              on every path, even as `sink`" name
+          else if (match ty_opt with
+                   | Some (Ast.TypeSink ty) ->
+                       private_linear_elsewhere fdef.def_loc ty <> None
+                   | _ -> false) then
+            let (tname, file) = match ty_opt with
+              | Some (Ast.TypeSink ty) ->
+                  Option.get (private_linear_elsewhere fdef.def_loc ty)
+              | _ -> assert false in
+            Printf.sprintf
+              "`sink` parameter '%s' would end a linear '%s' outside '%s': \
+               it has private fields, so only its declaring file may end \
+               one; pass it on to a function of that file on every path \
+               (GitHub issue #1693)" name tname file
           else Printf.sprintf
             "linear parameter '%s' is not consumed on every path of this \
              function (forward it on every path, or take it as `sink` if \
