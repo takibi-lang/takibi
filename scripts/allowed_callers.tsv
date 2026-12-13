@@ -195,6 +195,7 @@ ext2-retirement-commit-consume	ext2_retirement_complete	kernel/kernel/ext2_inode
 ext2-retirement-install	ext2_inode_retirement_install	kernel/kernel/ext2_inode_cache.tkb:ext2_inode_retirement_reserve	#1481	Only admission may stage an inode retirement before namespace mutation
 ext2-retirement-stage	ext2_retirement_stage	kernel/kernel/ext2_inode_cache.tkb:ext2_inode_retirement_install	#1481	Only admission may mint the staged obligation
 ext2-retirement-cancel-stage	ext2_retirement_cancel_stage	kernel/kernel/ext2_inode_cache.tkb:ext2_inode_retirement_cancel	#1481	Only cancellation before publication consumes a staged obligation
+ext2-last-name-removed-end	ext2_last_name_removed_end	kernel/kernel/ext2_inode_cache.tkb:ext2_inode_retirement_publish	#1693	Only publishing the inode's retirement ends the proof its last name is gone
 ext2-unlink-slot-take	ext2_name_slot_take	kernel/kernel/syscall.tkb:syscall_ext2_unlink_retaining,kernel/kernel/syscall.tkb:syscall_ext2_rename_retaining	#1481	Only name preflight checks out namespace-bound scratch
 ext2-unlink-slot-give	ext2_name_slot_give	kernel/kernel/syscall.tkb:syscall_ext2_unlink_retaining,kernel/kernel/syscall.tkb:syscall_ext2_rename_retaining	#1481	Release the prepared scratch before registry cleanup
 ext2-unlink-preflight	ext2_unlink_preflight	kernel/kernel/syscall.tkb:syscall_ext2_unlink_retaining	#1481	Only the namespace syscall path reads a prepared unlink target

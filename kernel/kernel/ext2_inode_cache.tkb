@@ -705,6 +705,7 @@ private fn ext2_inode_retirement_publish(
     ext2_inode_pool_unlock(guard);
     let mut operation: Ext2InodeOperation[&ext2_inode_lifetime_pool, key] = { held_record };
     ext2_inode_operation_end_in(cleanup, operation);
+    ext2_last_name_removed_end(removed);
 }
 
 must_use variant TrialExt2RetainedUnlink[inode: usize] {

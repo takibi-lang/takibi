@@ -2419,6 +2419,12 @@ must_use variant Ext2RetirementAttempt[inode: usize, generation: usize] {
 
 private linear view Ext2LastNameRemoved[inode: usize];
 
+// Issue #1693 (D70 (a)): only this file, which mints the proof that an
+// inode's last name is gone, may end it. The inode cache ends it when it
+// publishes that inode's retirement; scripts/allowed_callers.tsv names that
+// one caller.
+fn ext2_last_name_removed_end(removed: sink Ext2LastNameRemoved[inode]) {}
+
 fn ext2_retirement_stage(inode_number: usize @ inode) -> Ext2Retirement[inode] {
     let mut retirement: Ext2Retirement[inode] = { inode_number };
     return retirement;
