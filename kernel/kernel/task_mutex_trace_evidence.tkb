@@ -1,0 +1,65 @@
+// Kernel-test file (scripts/trust_class.tsv): the test root's half of the
+// protocol-trace TaskMutex hook, linked only by the test root
+// (kernel/init/test_driver.tkb).
+//
+// GitHub issue #1626 S2 (from #1586): /bin/protocol-trace needs a TaskMutex
+// park inside its window. A waiter parks only when the owner is off CPU, so
+// the holder keeps this fixture's TaskMutex inside the real EL1 window until
+// a tick switches it out and its waiter, on the same CPU, has published
+// Blocked (wait reason 15). scripts/validate_protocol_trace.py requires that
+// park as Nap(TaskMutex).
+//
+// The protocol-trace syscall (workload tag 30) calls the root-supplied
+// kernel_syscall_task_mutex_trace_probe; kernel/init/production.tkb defines
+// one that refuses, so a production image carries neither the lock nor the
+// fixture.
+//
+// Current limitations (2026-12-12):
+// - One holder and one waiter at a time, named through the EL1 fixtures'
+//   shared waiter slot (el1_position_probe_*); the ext2 position fixture
+//   (tag 29) uses the same slot, and the probe runs the two phases apart.
+// - The holder's wait is bounded by two seconds of wall time
+//   (scripts/wall_clock_bounds.tsv); a waiter that never parks makes the
+//   probe fail, never pass.
+use "kernel/lib/task_mutex.tkb";
+use "kernel/kernel/task_mutex_wait.tkb";
+use "kernel/kernel/el1_preempt_scenario.tkb";
+
+
+private let mut task_mutex_trace_lock: TaskMutex;
+
+// The holder: it alone has the real EL1 window. It names its waiter, then
+// keeps the lock until that waiter has published Blocked on this CPU or two
+// seconds pass. 1 when the waiter parked.
+private fn task_mutex_trace_hold(waiter: usize) -> usize !{unsafe} {
+    if (el1_preempt_window_admits(kernel_process_current_pid(), 0) == false) {
+        return LINUX_EINVAL;
+    }
+    task_mutex_acquire(&task_mutex_trace_lock);
+    el1_position_probe_arm(waiter);
+    let until: u64 = counter_read() + counter_frequency() * 2;
+    #[expect(wall_clock_hold, reason = "the waiter parks on this same core, whose ticks the wait would need; two seconds of wall time bound the probe")]
+    while (el1_position_probe_has_blocked() == false && counter_read() < until) {}
+    let mut result: usize = LINUX_EAGAIN;
+    if (el1_position_probe_has_blocked()) { result = 1; }
+    el1_position_probe_disarm();
+    task_mutex_release(&task_mutex_trace_lock);
+    return result;
+}
+
+// mode 0 polls whether the caller is the named waiter, 1 takes the lock as
+// that waiter (parking while the holder is off CPU), 2 holds it naming
+// waiter `waiter`. Integers are the EL0 wire encoding.
+fn kernel_syscall_task_mutex_trace_probe(mode: usize, waiter: usize) -> usize !{unsafe} {
+    if (mode == 0) {
+        if (el1_position_probe_matches(kernel_process_current_pid())) { return 1; }
+        return 0;
+    }
+    if (mode == 1) {
+        task_mutex_acquire(&task_mutex_trace_lock);
+        task_mutex_release(&task_mutex_trace_lock);
+        return 1;
+    }
+    if (mode == 2) { return task_mutex_trace_hold(waiter); }
+    return LINUX_EINVAL;
+}

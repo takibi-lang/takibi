@@ -57,6 +57,12 @@ fn kernel_syscall_log_storm_trace_probe() -> bool {
     return false;
 }
 
+// kernel/kernel/task_mutex_trace_evidence.tkb: /bin/protocol-trace's
+// TaskMutex park (#1626); no fixture lock here, so every mode is EINVAL.
+fn kernel_syscall_task_mutex_trace_probe(mode: usize, waiter: usize) -> usize {
+    return LINUX_EINVAL;
+}
+
 // kernel/kernel/syscall_test_lifecycle.tkb: no persistent-shell fixture runs,
 // so no checkpoint fires, and every listener is a persistent server's.
 fn syscall_test_lifecycle_persistent_shell_clear() {
