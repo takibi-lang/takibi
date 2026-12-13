@@ -191,7 +191,7 @@ with tempfile.TemporaryDirectory() as temporary:
 CASES.note()
 found = inventory.string_casts(
     'fn f() -> *u8 {\n    return "x" as *u8;\n}\n'
-    'fn g() { log("a\\n"); write(bs"\\"as *u8"); svc("p" as *u8 as usize); }\n'
+    'fn g() { log("a\\n"); write(bs"\\"as *u8"); svc("p" as *u8 as usize); raw(bs"q" as *u8); }\n'
     '// "y" as *u8 in a comment\n'
     'fn h() { log("b"  as  *u8); }\n')
 if found != [2, 6]:

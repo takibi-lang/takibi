@@ -384,7 +384,7 @@ def measure(paths: list[Path]) -> dict:
 # string leaves the checked forms. The production images reached zero; a
 # name that is not a literal travels as []const u8 (log.tkb's uart_write).
 # `as *u8 as T` (an EL0 syscall argument) is not this cast.
-STRING_CAST_RE = re.compile(r'"(?:\\.|[^"\\])*"\s*as\s*\*u8\b(?!\s*as\b)')
+STRING_CAST_RE = re.compile(r'(?<![A-Za-z0-9_])"(?:\\.|[^"\\])*"\s*as\s*\*u8\b(?!\s*as\b)')
 
 
 def string_casts(text: str) -> list[int]:
