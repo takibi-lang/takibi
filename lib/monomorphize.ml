@@ -126,7 +126,7 @@ let rec transform ~(subst : string -> type_expr option)
   | TypeAlignedPtr (n, t) -> TypeAlignedPtr (n, go t)
   | TypeSingleton (t, arg) -> TypeSingleton (go t, arg)
   | TypeExists (n, sort, body) -> TypeExists (n, sort, go body)
-  | TypeRefined (lo, hi, base) -> TypeRefined (lo, hi, go base)
+  | TypeRefined (lo, hi, base, bn) -> TypeRefined (lo, hi, go base, bn)
   | TypeMultiple (n, base) -> TypeMultiple (n, go base)
   (* TypeIndexed's arguments are static_arg (erased values), not types --
      nothing under it can ever be a type parameter or a generic
@@ -693,7 +693,7 @@ let discover_value_generic_params
     | TypeTuple ts -> List.iter scan_ty ts
     | TypeSingleton (t, _) -> scan_ty t
     | TypeExists (_, _, body) -> scan_ty body
-    | TypeRefined (_, _, base) | TypeMultiple (_, base) -> scan_ty base
+    | TypeRefined (_, _, base, _) | TypeMultiple (_, base) -> scan_ty base
     | TypeNamed _ | TypeIndexed _ | TypeBool | TypeIntLit _
     | TypeI8 | TypeI16 | TypeI32 | TypeI64
     | TypeU8 | TypeU16 | TypeU32 | TypeU64 | TypeU16Be | TypeU32Be | TypeSrcLoc
@@ -1451,7 +1451,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
       | TypePtr t | TypeIo t | TypeArray (t, _) | TypeSlice (t, _, _)
       | TypeBorrow t | TypeBorrowMut t | TypeSink t | TypeRef t | TypeRefMut t
       | TypeAlignedPtr (_, t) | TypeSingleton (t, _)
-      | TypeRefined (_, _, t) | TypeMultiple (_, t) ->
+      | TypeRefined (_, _, t, _) | TypeMultiple (_, t) ->
           type_needs_layout t
       | TypeFn (ps, r, _) ->
           List.exists type_needs_layout ps || type_needs_layout r

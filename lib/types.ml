@@ -1000,7 +1000,7 @@ let rec of_ast_in_scope scope = function
       TIndexedStruct (s, List.map (static_of_ast scope) args)
   | Ast.TypeSingleton (base, n) ->
       TSingleton (of_ast_in_scope scope base, static_of_ast scope n)
-  | Ast.TypeRefined (lo, hi, base) ->
+  | Ast.TypeRefined (lo, hi, base, _) ->
       TRefinedInt (lo, hi, of_ast_in_scope scope base)
   | Ast.TypeMultiple (n, base) ->
       TMultiple (n, of_ast_in_scope scope base)
@@ -1118,7 +1118,7 @@ let rec to_ast t =
   | TIndexedStruct (s, args) ->
       Ast.TypeIndexed (s, List.map static_to_ast args)
   | TSingleton (base, n) -> Ast.TypeSingleton (to_ast base, static_to_ast n)
-  | TRefinedInt (lo, hi, base) -> Ast.TypeRefined (lo, hi, to_ast base)
+  | TRefinedInt (lo, hi, base) -> Ast.TypeRefined (lo, hi, to_ast base, None)
   | TMultiple (n, base) -> Ast.TypeMultiple (n, to_ast base)
   | TSlice (t, n, a) -> Ast.TypeSlice (to_ast t, n, a)
   | TAlignedPtr (n, t) -> Ast.TypeAlignedPtr (n, to_ast t)

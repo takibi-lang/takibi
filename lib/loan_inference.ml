@@ -42,7 +42,7 @@ let infer ~key ~target ~info ~field_type ~call_type ~alias_type ~explicit ~legac
     let retain origins = retained := Bits.union !retained origins in
     let rec peel = function
       | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
-      | Ast.TypeRefined (_, _, t) | Ast.TypeSingleton (t, _) -> peel t
+      | Ast.TypeRefined (_, _, t, _) | Ast.TypeSingleton (t, _) -> peel t
       | t -> t in
     let rec ty (e : Ast.expr) = match e.desc with
       | Ast.Var _ -> Option.bind (Local_bindings.id_for_expr bindings e)

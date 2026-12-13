@@ -179,7 +179,7 @@ let readonly_dma_forward info (f : Ast.func) =
    transition. The extent input belongs to the device observation boundary. *)
 let readonly_dma_mint info (f : Ast.func) ~fields ~buffer ~extent =
   let report_bound = match info.Types.param_types with
-    | (_, Ast.TypeRefined (lo, hi, (Ast.TypeI32 | Ast.TypeI64))) :: _
+    | (_, Ast.TypeRefined (lo, hi, (Ast.TypeI32 | Ast.TypeI64), _)) :: _
       when lo >= 0 -> Some hi
     | _ -> None in
   let zero_origin (value : Ast.expr) =

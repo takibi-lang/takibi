@@ -70,7 +70,7 @@ let rec mentions_type_param (t : Ast.type_expr) : bool =
   | Ast.TypeSlice (t, _, _) | Ast.TypeBorrow t | Ast.TypeBorrowMut t
   | Ast.TypeSink t | Ast.TypeRef t | Ast.TypeRefMut t
   | Ast.TypeAlignedPtr (_, t) | Ast.TypeSingleton (t, _)
-  | Ast.TypeExists (_, _, t) | Ast.TypeRefined (_, _, t)
+  | Ast.TypeExists (_, _, t) | Ast.TypeRefined (_, _, t, _)
   | Ast.TypeArraySym (t, _) | Ast.TypeSliceSym (t, _) ->
       mentions_type_param t
   | Ast.TypeTuple ts -> List.exists mentions_type_param ts

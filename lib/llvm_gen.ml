@@ -155,8 +155,8 @@ let rec resolve_special_type = function
   | TypeFn (args, ret, effects) ->
       TypeFn (List.map resolve_special_type args,
               resolve_special_type ret, effects)
-  | TypeRefined (lo, hi, base) ->
-      TypeRefined (lo, hi, resolve_special_type base)
+  | TypeRefined (lo, hi, base, bn) ->
+      TypeRefined (lo, hi, resolve_special_type base, bn)
   | TypeMultiple (n, base) ->
       TypeMultiple (n, resolve_special_type base)
   | TypeSlice (t, n, a) -> TypeSlice (resolve_special_type t, n, a)
@@ -436,7 +436,7 @@ let rec ty_str = function
   | TypeSingleton (t, arg) ->
       let n = static_arg_str arg in
       Printf.sprintf "%s @ %s" (ty_str t) n
-  | TypeRefined (lo, hi, _) -> Printf.sprintf "{%d..<%d}" lo hi
+  | TypeRefined (lo, hi, _, _) -> Printf.sprintf "{%d..<%d}" lo hi
   | TypeMultiple (n, base) ->
       Printf.sprintf "multiple(%d) %s" n (ty_str base)
   | TypeSlice (t, 0, _) -> Printf.sprintf "[]%s" (ty_str t)
@@ -773,7 +773,7 @@ let collect_bounds_cond (locals : local_env)
         (match e.desc with
          | Var m ->
              let refined = function
-               | TypeRefined (a, b, _) -> Some (a, b)
+               | TypeRefined (a, b, _, _) -> Some (a, b)
                | _ -> None
              in
              (match Hashtbl.find_opt narrowing_ctx m with
@@ -849,7 +849,7 @@ let apply_narrowing (locals : local_env)
       if List.mem name killed then saved
       else match local_find_opt locals name with
       | Some (Imm (TypeSlice _, _)) -> saved  (* handled below *)
-      | Some (Imm (TypeRefined (elo, ehi, base), v) as old) ->
+      | Some (Imm (TypeRefined (elo, ehi, base, _), v) as old) ->
           (* Already refined (sync rule with type_inf.ml's
              narrow_from_cond): INTERSECT, don't just overwrite --
              needed so an if-condition that's true but WIDER than an
@@ -859,9 +859,9 @@ let apply_narrowing (locals : local_env)
              (lo_opt = None) still narrows, falling back to the
              already-proven `elo`. *)
           (match lo_opt, hi_opt with
-           | Some lo, Some hi -> local_replace locals name (Imm (TypeRefined (max lo elo, min hi ehi, base), v)); (name, old) :: saved
-           | None, Some hi    -> local_replace locals name (Imm (TypeRefined (elo, min hi ehi, base), v)); (name, old) :: saved
-           | Some lo, None    -> local_replace locals name (Imm (TypeRefined (max lo elo, ehi, base), v)); (name, old) :: saved
+           | Some lo, Some hi -> local_replace locals name (Imm (TypeRefined (max lo elo, min hi ehi, base, None), v)); (name, old) :: saved
+           | None, Some hi    -> local_replace locals name (Imm (TypeRefined (elo, min hi ehi, base, None), v)); (name, old) :: saved
+           | Some lo, None    -> local_replace locals name (Imm (TypeRefined (max lo elo, ehi, base, None), v)); (name, old) :: saved
            | None, None       -> saved)
       | Some (Imm (((TypeI8|TypeI16|TypeI32|TypeI64|TypeIsize
                     |TypeU8|TypeU16|TypeU32|TypeU64|TypeUsize) as base), v) as old) ->
@@ -876,7 +876,7 @@ let apply_narrowing (locals : local_env)
           in
           (match lo_opt, hi_opt with
            | Some lo, Some hi ->
-               local_replace locals name (Imm (TypeRefined (lo, hi, base), v));
+               local_replace locals name (Imm (TypeRefined (lo, hi, base, None), v));
                (name, old) :: saved
            | _ -> saved)
       | _ -> saved
@@ -935,21 +935,21 @@ let apply_narrowing_mut (locals : local_env)
           (match lo_opt, hi_opt with
            | Some lo, Some hi ->
                let (nlo, nhi) = match old with
-                 | Some (TypeRefined (elo, ehi, _)) -> (max lo elo, min hi ehi)
+                 | Some (TypeRefined (elo, ehi, _, _)) -> (max lo elo, min hi ehi)
                  | _ -> (lo, hi)
                in
-               Hashtbl.replace narrowing_ctx name (TypeRefined (nlo, nhi, base));
+               Hashtbl.replace narrowing_ctx name (TypeRefined (nlo, nhi, base, None));
                (name, old) :: saved
            | None, Some hi ->
                (match old with
-                | Some (TypeRefined (elo, ehi, _)) ->
-                    Hashtbl.replace narrowing_ctx name (TypeRefined (elo, min hi ehi, base));
+                | Some (TypeRefined (elo, ehi, _, _)) ->
+                    Hashtbl.replace narrowing_ctx name (TypeRefined (elo, min hi ehi, base, None));
                     (name, old) :: saved
                 | _ -> saved)
            | Some lo, None ->
                (match old with
-                | Some (TypeRefined (elo, ehi, _)) ->
-                    Hashtbl.replace narrowing_ctx name (TypeRefined (max lo elo, ehi, base));
+                | Some (TypeRefined (elo, ehi, _, _)) ->
+                    Hashtbl.replace narrowing_ctx name (TypeRefined (max lo elo, ehi, base, None));
                     (name, old) :: saved
                 | _ -> saved)
            | None, None -> saved)
@@ -1520,7 +1520,7 @@ let rec ltype_of_ast_with_query_loc query_loc = function
       ltype_of_ast_with_query_loc query_loc t
   | TypeArray (t, n) -> array_type (ltype_of_ast_with_query_loc query_loc t) n
   | TypeFn _        -> pointer_type context   (* function pointers are also opaque ptr *)
-  | TypeRefined (_, _, base) -> ltype_of_ast_with_query_loc query_loc base
+  | TypeRefined (_, _, base, _) -> ltype_of_ast_with_query_loc query_loc base
   | TypeMultiple (_, base) -> ltype_of_ast_with_query_loc query_loc base
     (* Representation follows the refined range's own base (see
        types.ml's TRefinedInt comment) -- was unconditionally i32_type
@@ -1636,7 +1636,7 @@ let di_struct_placeholder dib file sname =
 
 let rec di_is_unsigned = function
   | TypeU8 | TypeU16 | TypeU32 | TypeU64 | TypeUsize | TypeU16Be | TypeU32Be -> true
-  | TypeRefined (_, _, base) | TypeMultiple (_, base) -> di_is_unsigned base
+  | TypeRefined (_, _, base, _) | TypeMultiple (_, base) -> di_is_unsigned base
   | _ -> false
 
 (* DIType for a variable's declared type (parameters / `let mut` locals /
@@ -1672,7 +1672,7 @@ let rec ditype_of_ast (dib : Llvm_debuginfo.lldibuilder) (file : llmetadata) (ty
   | TypeIsize -> basic_int "isize" (integer_bitwidth (isize_lltype ())) dw_ate_signed
   | TypeUsize -> basic_int "usize" (integer_bitwidth (usize_lltype ())) dw_ate_unsigned
   | TypeVoid  -> Llvm_debuginfo.llmetadata_null ()
-  | TypeRefined (_, _, base) -> ditype_of_ast dib file base  (* same LLVM-level representation as its base; see ltype_of_ast *)
+  | TypeRefined (_, _, base, _) -> ditype_of_ast dib file base  (* same LLVM-level representation as its base; see ltype_of_ast *)
   | TypeTuple _ -> Llvm_debuginfo.llmetadata_null ()
     (* v1: no DWARF type for tuples (function-local values; -g builds work,
        tuple-typed variables just carry no type info in gdb) *)
@@ -1844,7 +1844,7 @@ let rec ditype_of_ast (dib : Llvm_debuginfo.lldibuilder) (file : llmetadata) (ty
 let rec ditype_for_local dib file = function
   | TypeView _ | TypeVariant _ | TypeTuple _ | TypeVoid -> None
   | TypeExists (_, _, body) -> ditype_for_local dib file body
-  | TypeSingleton (base, _) | TypeRefined (_, _, base)
+  | TypeSingleton (base, _) | TypeRefined (_, _, base, _)
   | TypeMultiple (_, base)
   | TypeBorrow base | TypeSink base | TypeIo base ->
       ditype_for_local dib file base
@@ -1865,7 +1865,7 @@ let rec ditype_for_local dib file = function
    produced a refined value with the sign bit set. *)
 let rec is_unsigned = function
   | TypeU8 | TypeU16 | TypeU32 | TypeU64 | TypeUsize -> true
-  | TypeRefined (_, _, base) | TypeMultiple (_, base) -> is_unsigned base
+  | TypeRefined (_, _, base, _) | TypeMultiple (_, base) -> is_unsigned base
   | TypeSingleton (base, _) -> is_unsigned base
   | _ -> false
 
@@ -1883,7 +1883,7 @@ let rec erase_singleton_type = function
    llvalue just computed. *)
 let rec canon_ty = function
   | TypeSingleton (base, _) -> canon_ty base
-  | TypeRefined (_, _, base) | TypeMultiple (_, base) -> base
+  | TypeRefined (_, _, base, _) | TypeMultiple (_, base) -> base
   | t -> t
 
 (* A singleton adds an equality fact without discarding the range carried by
@@ -1891,7 +1891,7 @@ let rec canon_ty = function
    wrapper; otherwise `{0..<N} @ n` spuriously regains a runtime trap. *)
 let rec refinement_range = function
   | TypeSingleton (base, _) -> refinement_range base
-  | TypeRefined (lo, hi, _) -> Some (lo, hi)
+  | TypeRefined (lo, hi, _, _) -> Some (lo, hi)
   | _ -> None
 
 (* GitHub issues #807 and #935, sync rule with type_inf.ml's
@@ -1909,12 +1909,12 @@ let refined_or_base ?ob base lo hi =
        | Some ob when !Range_obligation.enabled ->
            ignore (Type_inf.refined_or_base ~ob (Types.of_ast base) (Some lo) (Some hi))
        | _ -> ());
-      TypeRefined (lo, hi, base)
+      TypeRefined (lo, hi, base, None)
   | None -> base
 
 let rec obligation_operand = function
   | TypeSingleton (base, _) -> obligation_operand base
-  | TypeRefined (lo, hi, _) -> Range_obligation.Range (lo, hi)
+  | TypeRefined (lo, hi, _, _) -> Range_obligation.Range (lo, hi)
   | _ -> Range_obligation.Any
 
 
@@ -1940,7 +1940,7 @@ let rec obligation_operand = function
 let rec widen_load (ast_ty : Ast.type_expr) v =
   match ast_ty with
   | TypeSingleton (base, _) -> widen_load base v
-  | TypeRefined (_, _, base) | TypeMultiple (_, base) -> widen_load base v
+  | TypeRefined (_, _, base, _) | TypeMultiple (_, base) -> widen_load base v
   | TypeI64 | TypeU64 | TypeIsize | TypeUsize -> v
   | TypeBool -> v
   | TypeI8 | TypeI16 | TypeI32 ->
@@ -2002,7 +2002,7 @@ let rec variant_name_of_ast = function
       if Hashtbl.mem variant_cases_tbl name then Some name else None
   | TypeNamed name | TypeIndexed (name, _) ->
       if Hashtbl.mem variant_cases_tbl name then Some name else None
-  | TypeExists (_, _, t) | TypeRefined (_, _, t) | TypeMultiple (_, t)
+  | TypeExists (_, _, t) | TypeRefined (_, _, t, _) | TypeMultiple (_, t)
   | TypeSingleton (t, _) | TypeBorrow t | TypeSink t | TypeIo t ->
       variant_name_of_ast t
   | _ -> None
@@ -2762,7 +2762,7 @@ let rec coerce v (dst : Ast.type_expr) =
       else v
   | TypeIndexed _ -> v
   | TypeSingleton (base, _) -> coerce v base
-  | TypeRefined (_, _, base) | TypeMultiple (_, base) -> coerce v base
+  | TypeRefined (_, _, base, _) | TypeMultiple (_, base) -> coerce v base
   | TypeSlice _ -> v   (* fat values are never numerically coerced *)
   | TypeBorrow t | TypeSink t -> coerce v t
   | TypeBorrowMut _ -> v
@@ -3072,7 +3072,7 @@ let resolve_local_ast (pt : Types.program_types option) fname name ty_opt =
                         the two immutable proof-strengthening cases preserved
                         by type_inf: refined integers and longer slices. *)
                      (match ty_opt, inferred with
-                      | Some declared, TypeRefined (_, _, base)
+                      | Some declared, TypeRefined (_, _, base, _)
                         when declared = base -> inferred
                       | Some (TypeSlice (decl_el, decl_min, _)),
                         TypeSlice (infer_el, infer_min, _)
@@ -3466,7 +3466,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
               target type's width with no warning). *)
            if i >= 0L && i <= 2147483647L then
              let i32v = Int64.to_int i in
-             (TypeRefined (i32v, i32v + 1, TypeI32), const_int (i32_type context) i32v)
+             (TypeRefined (i32v, i32v + 1, TypeI32, None), const_int (i32_type context) i32v)
            else
              (TypeU64, const_of_int64 (i64_type context) i true))
 
@@ -3766,8 +3766,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         let wire_be_width = function
           | TypeU16Be -> Some 16
           | TypeU32Be -> Some 32
-          | TypeRefined (_, _, TypeU16Be) -> Some 16
-          | TypeRefined (_, _, TypeU32Be) -> Some 32
+          | TypeRefined (_, _, TypeU16Be, _) -> Some 16
+          | TypeRefined (_, _, TypeU32Be, _) -> Some 32
           | _ -> None
         in
         let swap16 k = ((k land 0xFF) lsl 8) lor ((k lsr 8) land 0xFF) in
@@ -3868,18 +3868,18 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                         {a..<b}+{c..<d} -> {a+c..<b+d-1}; {a..<b}+k -> shift *)
                      let sum = build_add v1 v2 "addtmp" builder in
                      let ret_ty = match ty1, ty2 with
-                       | TypeRefined (a, b, base), TypeRefined (c, d, _) ->
+                       | TypeRefined (a, b, base, _), TypeRefined (c, d, _, _) ->
                            refined_or_base base (Type_inf.checked_add a c)
                              ~ob:(e.loc, Range_obligation.Add, Range_obligation.Range (a, b), Some (Range_obligation.Range (c, d)))
                              (Option.bind (Type_inf.checked_add b d)
                                 (fun s -> Type_inf.checked_add s (-1)))
                        | _ ->
                            (match ty1, fold_at_ty ty1 e2 with
-                            | TypeRefined (a, b, base), Some k ->
+                            | TypeRefined (a, b, base, _), Some k ->
                                 refined_or_base base (Type_inf.checked_add a k) (Type_inf.checked_add b k)
                                   ~ob:(e.loc, Range_obligation.Add, Range_obligation.Range (a, b), Some (Range_obligation.Const e2))
                             | _ -> (match ty2, fold_at_ty ty2 e1 with
-                                    | TypeRefined (c, d, base), Some k ->
+                                    | TypeRefined (c, d, base, _), Some k ->
                                         refined_or_base base (Type_inf.checked_add c k) (Type_inf.checked_add d k)
                                           ~ob:(e.loc, Range_obligation.Add, Range_obligation.Const e1, Some (Range_obligation.Range (c, d)))
                                     | _ -> canon_ty ty1))
@@ -3899,13 +3899,13 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                    {a..<b}-{c..<d} -> {a-d+1..<b-c}; {a..<b}-k -> shift *)
                 let diff = build_sub v1 v2 "subtmp" builder in
                 let ret_ty = match ty1, ty2 with
-                  | TypeRefined (a, b, base), TypeRefined (c, d, _) ->
+                  | TypeRefined (a, b, base, _), TypeRefined (c, d, _, _) ->
                       refined_or_base base (Type_inf.checked_sub a (d - 1))
                         ~ob:(e.loc, Range_obligation.Sub, Range_obligation.Range (a, b), Some (Range_obligation.Range (c, d)))
                         (Type_inf.checked_sub b c)
                   | _ ->
                       (match ty1, fold_at_ty ty1 e2 with
-                       | TypeRefined (a, b, base), Some k ->
+                       | TypeRefined (a, b, base, _), Some k ->
                            refined_or_base base (Type_inf.checked_sub a k)
                              ~ob:(e.loc, Range_obligation.Sub, Range_obligation.Range (a, b), Some (Range_obligation.Const e2))
                              (Type_inf.checked_sub b k)
@@ -3918,17 +3918,17 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
               -> {a*k..<(b-1)*k+1} *)
            let k2 = fold_at_ty ty1 e2 and k1 = fold_at_ty ty2 e1 in
            let ret_ty = match ty1, k2, ty2, k1 with
-             | TypeRefined (a, b, base), Some k, _, _ when k > 0 ->
+             | TypeRefined (a, b, base, _), Some k, _, _ when k > 0 ->
                  refined_or_base base (Type_inf.checked_mul a k)
                    ~ob:(e.loc, Range_obligation.Mul, Range_obligation.Range (a, b), Some (Range_obligation.Const e2))
                    (Option.bind (Type_inf.checked_mul (b - 1) k)
                       (fun t -> Type_inf.checked_add t 1))
-             | _, _, TypeRefined (a, b, base), Some k when k > 0 ->
+             | _, _, TypeRefined (a, b, base, _), Some k when k > 0 ->
                  refined_or_base base (Type_inf.checked_mul a k)
                    ~ob:(e.loc, Range_obligation.Mul, Range_obligation.Const e1, Some (Range_obligation.Range (a, b)))
                    (Option.bind (Type_inf.checked_mul (b - 1) k)
                       (fun t -> Type_inf.checked_add t 1))
-             | TypeRefined (a, b, base), _, TypeRefined (c, d, _), _ ->
+             | TypeRefined (a, b, base, _), _, TypeRefined (c, d, _, _), _ ->
                  (* GitHub issue #807, sync rule with type_inf.ml's Mul:
                     the same refined_product_range decides. *)
                  let (lo, hi) = Type_inf.refined_product_range a b c d in
@@ -4019,7 +4019,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            let ret_ty = match fold_at_ty ty1 e2 with
              | Some m when m > 0 ->
                  (match ty1 with
-                  | TypeRefined (lo, _, base) when lo >= 0 ->
+                  | TypeRefined (lo, _, base, _) when lo >= 0 ->
                       refined_or_base base (Some 0) (Some m)
                         ~ob:(e.loc, Range_obligation.Mod, obligation_operand ty1, Some (Range_obligation.Const e2))
                   | _ when is_unsigned ty1 ->
@@ -4102,7 +4102,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
             raise (Error (Printf.sprintf
               "BUG: sizeof(%s) OCaml-computed value %d disagrees with DataLayout value %d"
               (Ast.show_type_expr ty) v sz))
-        | Some v -> TypeRefined (v, v + 1, TypeUsize)
+        | Some v -> TypeRefined (v, v + 1, TypeUsize, None)
         | None -> TypeUsize
       in
       let emitted = const_int (ltype_of_ast TypeUsize) sz in
@@ -4178,7 +4178,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
             raise (Error (Printf.sprintf
               "BUG: offsetof(%s, %s) OCaml-computed value %d disagrees with DataLayout value %d"
               name field v offset_int))
-        | Some v -> TypeRefined (v, v + 1, TypeUsize)
+        | Some v -> TypeRefined (v, v + 1, TypeUsize, None)
         | None -> TypeUsize
       in
       let emitted = const_of_int64 (ltype_of_ast TypeUsize) offset false in
@@ -4242,7 +4242,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         match target_ty, src_ty with
         | (TypeI8|TypeI16|TypeI32|TypeI64|TypeU8|TypeU16|TypeU32|TypeU64
           |TypeIsize|TypeUsize),
-          TypeRefined (lo, hi, src_base) ->
+          TypeRefined (lo, hi, src_base, _) ->
             (* GitHub issue #935: the same base check as the arithmetic
                rules. The range survives only when every value in it is
                representable in the target, so the cast cannot truncate
@@ -4265,7 +4265,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          follows (which would otherwise route a TypeRefined target into its
          own branch and never see this pair at all). *)
       let strip_refined_base = function
-        | TypeRefined (_, _, b) -> b
+        | TypeRefined (_, _, b, _) -> b
         | t -> t
       in
       let src_base = strip_refined_base src_ty in
@@ -4299,7 +4299,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                 (lo >= hi) is vacuously proven: the value cannot exist. *)
              let variants = Hashtbl.find enum_variants_tbl ename in
              match src_ty with
-             | TypeRefined (a, b, _) ->
+             | TypeRefined (a, b, _, _) ->
                  let rec all_in v =
                    v >= b
                    || (List.exists (fun (_, dv) -> dv = v) variants
@@ -4342,7 +4342,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              emit_recorded_trap_block e.loc what ~bad_bb ~ok_bb;
              (TypeNamed ename, v_coerced)
            end
-       | TypeRefined (lo, hi, _) ->
+       | TypeRefined (lo, hi, _, _) ->
            (* Checked refined cast. When the source's static range already
               proves the target range, this is a plain subtype coercion and
               no check is emitted (so it stays legal under the trap-site rejection).
@@ -4516,7 +4516,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          net for the case (not expected in practice) where type_inf.ml
          never populated an entry for this location. *)
       let idx_ty = match Type_inf.fold_at_base Types.TUsize idx with
-        | Some k -> TypeRefined (k, k + 1, TypeUsize)  (* idx_v is already forced to usize width via to_index_width above *)
+        | Some k -> TypeRefined (k, k + 1, TypeUsize, None)  (* idx_v is already forced to usize width via to_index_width above *)
         | None ->
             (match Hashtbl.find_opt Type_inf.index_resolved_ty idx.loc with
              | Some t -> t
@@ -4685,7 +4685,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                                         | None -> None))
                             in
                             (match wty with
-                             | Some (TypeRefined (wlo, _, _)) when wlo >= 0 -> Some wlo
+                             | Some (TypeRefined (wlo, _, _, _)) when wlo >= 0 -> Some wlo
                              | _ -> None)
                         | _ -> None))
         | _ -> None
@@ -5657,7 +5657,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
   | Call ("i32_min", []) ->
       let value = -2147483648L in
       (TypeRefined
-         (Int64.to_int value, Int64.to_int value + 1, TypeI32),
+         (Int64.to_int value, Int64.to_int value + 1, TypeI32, None),
        const_of_int64 (i32_type context) value true)
 
   | Call ("wrapping_mul_u32", [left_e; right_e]) ->
@@ -5819,7 +5819,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          explicit padding members are zero too. *)
       let (dt, dv) = gen_expr locals d_e in
       let rec strip = function
-        | TypeSingleton (t, _) | TypeRefined (_, _, t) -> strip t
+        | TypeSingleton (t, _) | TypeRefined (_, _, t, _) -> strip t
         | t -> t in
       (match strip dt with
        | TypeSlice (elem_ty, min_len, access) ->
@@ -6143,7 +6143,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            (* GitHub issue #311: same priority as the read-Index case above
               -- see that one's own comment for the full rationale. *)
            let idx_ty = match Type_inf.fold_at_base Types.TUsize idx with
-             | Some k -> TypeRefined (k, k + 1, TypeUsize)
+             | Some k -> TypeRefined (k, k + 1, TypeUsize, None)
              | None ->
                  (match Hashtbl.find_opt Type_inf.index_resolved_ty idx.loc with
                   | Some t -> t
@@ -6246,7 +6246,7 @@ and gen_operand_pair ?hint locals (e1 : Ast.expr) (e2 : Ast.expr) =
     | None, ((TypeI32 | TypeI64 | TypeU32 | TypeU64
              | TypeIsize | TypeUsize) as t)
     | None, TypeRefined (_, _, ((TypeI32 | TypeI64 | TypeU32 | TypeU64
-                                | TypeIsize | TypeUsize) as t)) -> Some t
+                                | TypeIsize | TypeUsize) as t), _) -> Some t
     | None, _ -> None in
   if hint = None && untyped_literal e1 && not (untyped_literal e2) then
     let (ty2, v2) = gen_expr locals e2 in
@@ -6398,7 +6398,7 @@ and gen_index_place locals (base : Ast.expr) (idx : Ast.expr) loc
   let (idx_ty_raw, idx_raw) = gen_expr locals idx in
   let idx_v = to_index_width ~is_signed:(not (is_unsigned idx_ty_raw)) idx_raw in
   let idx_ty = match Type_inf.fold_at_base Types.TUsize idx with
-    | Some k -> TypeRefined (k, k + 1, TypeUsize)
+    | Some k -> TypeRefined (k, k + 1, TypeUsize, None)
     | None ->
         (match Hashtbl.find_opt Type_inf.index_resolved_ty idx.loc with
          | Some t -> t
@@ -6739,7 +6739,7 @@ let gen_func ?prog_types fdef =
     | TypeNamed sname -> not (Hashtbl.mem enum_underlying sname)
     | TypeIndexed _ -> true
     | TypeExists (_, _, body) -> is_debug_aggregate_ty body
-  | TypeRefined (_, _, base)
+  | TypeRefined (_, _, base, _)
     | TypeMultiple (_, base)
     | TypeSingleton (base, _)
     | TypeBorrow base
@@ -7249,20 +7249,20 @@ let gen_func ?prog_types fdef =
                Type_inf.bound_at_base ~bound:true base hi_expr)
         in
         let loop_ty = match loop_bounds with
-          | Some lo_k, Some hi_k -> TypeRefined (lo_k, hi_k, counter_base)
+          | Some lo_k, Some hi_k -> TypeRefined (lo_k, hi_k, counter_base, None)
           | lo_c, _ ->
               (match hi_ty0 with
-               | TypeRefined (_, hi_hi, hi_base) when hi_base = counter_base ->
+               | TypeRefined (_, hi_hi, hi_base, _) when hi_base = counter_base ->
                    let lo = match lo_c with
                      | Some lo_k -> Some lo_k
                      | None ->
                          (match lo_ty0 with
-                          | TypeRefined (lo_lo, _, lo_base) when lo_base = counter_base ->
+                          | TypeRefined (lo_lo, _, lo_base, _) when lo_base = counter_base ->
                               Some lo_lo
                           | _ -> None)
                    in
                    (match lo with
-                    | Some lo_v -> TypeRefined (lo_v, hi_hi, counter_base)
+                    | Some lo_v -> TypeRefined (lo_v, hi_hi, counter_base, None)
                     | None -> counter_base)
                | _ -> counter_base)
         in
@@ -7751,7 +7751,7 @@ let rec int_bits_of_ast (ty : Ast.type_expr) =
   | TypeIsize          -> usize_bitwidth ()
   | TypeUsize          -> usize_bitwidth ()
   | TypeBool           -> 1
-  | TypeRefined (_, _, base) -> int_bits_of_ast base
+  | TypeRefined (_, _, base, _) -> int_bits_of_ast base
     (* Refined constants use their selected/inferred base width. Source
        annotations select it with `{lo..<hi as base}`; propagated
        refinements preserve the operand's primitive integer base. *)
@@ -9304,7 +9304,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
     | TypeNamed n | TypeIndexed (n, _) -> n :: acc
     | TypeVariant (n, _, targs) -> Generic_variant.instance_name n targs :: acc
     | TypePtr _ | TypeFn _ | TypeSlice _ | TypeAlignedPtr _ -> acc
-    | TypeIo t | TypeArray (t, _) | TypeRefined (_, _, t)
+    | TypeIo t | TypeArray (t, _) | TypeRefined (_, _, t, _)
     | TypeMultiple (_, t) | TypeSingleton (t, _) | TypeExists (_, _, t) ->
         held_by_value acc t
     | TypeTuple ts -> List.fold_left held_by_value acc ts

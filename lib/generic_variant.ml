@@ -27,7 +27,7 @@ let rec erased_key (t : type_expr) : string =
   | TypeRef t -> "ref_" ^ erased_key t
   | TypeRefMut t -> "refmut_" ^ erased_key t
   | TypeExists (_, _, body) -> erased_key body
-  | TypeSingleton (base, _) | TypeRefined (_, _, base) | TypeMultiple (_, base) ->
+  | TypeSingleton (base, _) | TypeRefined (_, _, base, _) | TypeMultiple (_, base) ->
       erased_key base
   | TypeBorrow t | TypeBorrowMut t | TypeSink t -> erased_key t
   | TypeSlice (t, _, SliceWritable) -> "slice_" ^ erased_key t

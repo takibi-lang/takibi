@@ -76,7 +76,7 @@ type place = { root : string; path : string list; inside : bool }
    field reached through a pointer leaf), not a whole leaf or more. *)
 
 let rec strip (t : Ast.type_expr) = match t with
-  | Ast.TypeRefined (_, _, b) | Ast.TypeMultiple (_, b)
+  | Ast.TypeRefined (_, _, b, _) | Ast.TypeMultiple (_, b)
   | Ast.TypeSingleton (b, _) | Ast.TypeExists (_, _, b) -> strip b
   | t -> t
 
@@ -852,7 +852,7 @@ let check
     else { st with facts = { st.facts with Init_pred.ge = t :: st.facts.Init_pred.ge } } in
   let add_declared_bounds st id atom =
     match id_type id with
-    | Some (Ast.TypeRefined (lo, hi, base)) when unsigned_ty base
+    | Some (Ast.TypeRefined (lo, hi, base, _)) when unsigned_ty base
         && lo >= 0 && hi > lo && hi <= Init_pred.limit ->
         add_fact (add_fact st (Init_pred.sub atom (Init_pred.const lo)))
           (Init_pred.sub (Init_pred.const (hi - 1)) atom)

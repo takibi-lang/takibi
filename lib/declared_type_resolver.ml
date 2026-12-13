@@ -64,8 +64,8 @@ let rec resolve_type names = function
   | TypeFn (args, ret, effects) ->
       TypeFn
         (List.map (resolve_type names) args, resolve_type names ret, effects)
-  | TypeRefined (lo, hi, base) ->
-      TypeRefined (lo, hi, resolve_type names base)
+  | TypeRefined (lo, hi, base, bn) ->
+      TypeRefined (lo, hi, resolve_type names base, bn)
   | TypeMultiple (n, base) ->
       TypeMultiple (n, resolve_type names base)
   | TypeBorrow t -> TypeBorrow (resolve_type names t)
@@ -301,7 +301,7 @@ let validate prog =
         noncanonical "variant" name "TypeIndexed"
     | TypePtr t | TypeIo t | TypeArray (t, _) | TypeSlice (t, _, _)
     | TypeBorrow t | TypeBorrowMut t | TypeSink t | TypeRef t | TypeRefMut t
-    | TypeRefined (_, _, t) | TypeMultiple (_, t)
+    | TypeRefined (_, _, t, _) | TypeMultiple (_, t)
     | TypeAlignedPtr (_, t) | TypeSingleton (t, _) ->
         check_type t
     | TypeFn (args, ret, _) -> List.iter check_type args; check_type ret

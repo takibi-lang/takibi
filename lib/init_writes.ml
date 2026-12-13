@@ -21,7 +21,7 @@ let rec collect f = function
       | Unknown -> Unknown
       | known -> union known (collect f xs)
 let rec strip = function
-  | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t)
+  | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t)
   | Ast.TypeSingleton (t, _) | Ast.TypeBorrow t | Ast.TypeBorrowMut t -> strip t
   | t -> t
 let scalar ty = match strip ty with

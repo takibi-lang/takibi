@@ -71,7 +71,7 @@ let rec type_contains_slot record = function
       name = slot_type record
   | Ast.TypeArray (ty, _) | Ast.TypeArraySym (ty, _)
   | Ast.TypeIo ty | Ast.TypeSingleton (ty, _)
-  | Ast.TypeRefined (_, _, ty) | Ast.TypeMultiple (_, ty) ->
+  | Ast.TypeRefined (_, _, ty, _) | Ast.TypeMultiple (_, ty) ->
       type_contains_slot record ty
   | _ -> false
 
@@ -83,7 +83,7 @@ let rec type_mentions_token = function
   | Ast.TypePtr ty | Ast.TypeAlignedPtr (_, ty) | Ast.TypeIo ty
   | Ast.TypeArray (ty, _) | Ast.TypeSlice (ty, _, _)
   | Ast.TypeBorrow ty | Ast.TypeBorrowMut ty | Ast.TypeSink ty
-  | Ast.TypeSingleton (ty, _) | Ast.TypeRefined (_, _, ty)
+  | Ast.TypeSingleton (ty, _) | Ast.TypeRefined (_, _, ty, _)
   | Ast.TypeMultiple (_, ty) | Ast.TypeExists (_, _, ty)
   | Ast.TypeArraySym (ty, _) | Ast.TypeSliceSym (ty, _) ->
       type_mentions_token ty

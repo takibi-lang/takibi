@@ -1445,7 +1445,7 @@ let rec show_type = function
         | (Ast.StaticAdd _ | Ast.StaticSub _ | Ast.StaticMul _) as a -> Llvm_gen.static_arg_str a
       in
       Printf.sprintf "%s @ %s" (show_type t) n
-  | Ast.TypeRefined (lo, hi, _) -> Printf.sprintf "{%d..<%d}" lo hi
+  | Ast.TypeRefined (lo, hi, _, _) -> Printf.sprintf "{%d..<%d}" lo hi
   | Ast.TypeMultiple (n, base) ->
       Printf.sprintf "multiple(%d) %s" n (show_type base)
   | Ast.TypeSlice (t, 0, Ast.SliceWritable) -> Printf.sprintf "[]%s" (show_type t)
@@ -1693,7 +1693,7 @@ let parser_tests = [
     | [Ast.OwnedStructDef
          ("PLease", Ast.KindLinear, [("n", Ast.TypeUsize)],
           [("idx", Ast.TypeSingleton
-             (Ast.TypeRefined (0, 4, Ast.TypeUsize), Ast.StaticName "n"))],
+             (Ast.TypeRefined (0, 4, Ast.TypeUsize, None), Ast.StaticName "n"))],
           false, None, ["idx"], true, _);
        Ast.FuncDef
          { params = [("x", Some (Ast.TypeBorrow
@@ -2207,7 +2207,7 @@ let parser_tests = [
     `Quick (fun () ->
     match parse "fn f(x: {0 - 1..<1 as i8}) i8 { return x; }" with
     | [Ast.FuncDef {
-        params = [(_, Some (Ast.TypeRefined (-1, 1, Ast.TypeI8)))]; _
+        params = [(_, Some (Ast.TypeRefined (-1, 1, Ast.TypeI8, None)))]; _
       }] -> ()
     | _ -> Alcotest.fail "expected a {-1..<1 as i8} refined parameter"
   );
@@ -2220,14 +2220,14 @@ let parser_tests = [
     Alcotest.(check bool) "parses"
       true
       (match parse "fn f(x: {0..<20 as u8}) u8 { return x; }" with
-       | [Ast.FuncDef { params = [(_, Some (Ast.TypeRefined (0, 20, Ast.TypeU8)))]; _ }] -> true
+       | [Ast.FuncDef { params = [(_, Some (Ast.TypeRefined (0, 20, Ast.TypeU8, _)))]; _ }] -> true
        | _ -> false)
   );
 
   Alcotest.test_case "{lo..<CONST as usize} resolves a const bound" `Quick (fun () ->
     match parse "const N: usize = 4; fn f(x: {0..<N as usize}) usize { return x; }" with
     | [Ast.ConstDef _;
-       Ast.FuncDef { params = [(_, Some (Ast.TypeRefined (0, 4, Ast.TypeUsize)))]; _ }] -> ()
+       Ast.FuncDef { params = [(_, Some (Ast.TypeRefined (0, 4, Ast.TypeUsize, Some "N")))]; _ }] -> ()
     | _ -> Alcotest.fail "expected const-refined bound to resolve to 4"
   );
 
@@ -2242,7 +2242,7 @@ let parser_tests = [
   Alcotest.test_case "{lo..<hi as base} accepts every primitive integer base" `Quick (fun () ->
     List.iter (fun (base_name, expect) ->
       match parse (Printf.sprintf "fn f(x: {0..<8 as %s}) i32 { return 0; }" base_name) with
-      | [Ast.FuncDef { params = [(_, Some (Ast.TypeRefined (0, 8, actual)))]; _ }] ->
+      | [Ast.FuncDef { params = [(_, Some (Ast.TypeRefined (0, 8, actual, _)))]; _ }] ->
           Alcotest.(check bool) (base_name ^ " base") true (actual = expect)
       | _ -> Alcotest.fail (base_name ^ ": expected single FuncDef with a refined param"))
       [ ("i8", Ast.TypeI8); ("i16", Ast.TypeI16); ("i32", Ast.TypeI32); ("i64", Ast.TypeI64);
@@ -3201,7 +3201,7 @@ let parser_tests = [
         "struct packed be WireHdr { len: {20..<1501 as u16}; }"
       with
       | [Ast.StructDef ("WireHdr",
-          [("len", Ast.TypeRefined (20, 1501, Ast.TypeU16Be))],
+          [("len", Ast.TypeRefined (20, 1501, Ast.TypeU16Be, None))],
           true, None, _, _)] -> ()
       | _ -> Alcotest.fail "expected len: {20..<1501 as u16be}");
 
@@ -11480,14 +11480,14 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
     let pt = infer "fn f(i: {0..<8 as i32}) i32 { return i; }" in
     let fi = Types.StringMap.find "f" pt.Types.functions in
     Alcotest.check type_t "i has type {0..<8 as i32}"
-      (Ast.TypeRefined (0, 8, Ast.TypeI32))
+      (Ast.TypeRefined (0, 8, Ast.TypeI32, None))
       (snd (List.hd fi.Types.param_types)));
 
   Alcotest.test_case "TypeRefined after -> parses as return type" `Quick (fun () ->
     let pt = infer "fn f() -> {0..<8 as i32} { return 0; }" in
     let fi = Types.StringMap.find "f" pt.Types.functions in
     Alcotest.check type_t "return type is {0..<8 as i32}"
-      (Ast.TypeRefined (0, 8, Ast.TypeI32))
+      (Ast.TypeRefined (0, 8, Ast.TypeI32, None))
       fi.Types.ret_type);
 
   Alcotest.test_case "TypeRefined in let annotation type-checks" `Quick
@@ -11505,21 +11505,21 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
     let pt = infer "fn f(i: {0..<7 as i32}) -> {1..<8 as i32} { return i + 1; }" in
     let fi = Types.StringMap.find "f" pt.Types.functions in
     Alcotest.check type_t "return type is {1..<8 as i32}"
-      (Ast.TypeRefined (1, 8, Ast.TypeI32))
+      (Ast.TypeRefined (1, 8, Ast.TypeI32, None))
       fi.Types.ret_type);
 
   Alcotest.test_case "Sub propagates TRefinedInt: {1..<8 as i32}-1 is {0..<7 as i32}" `Quick (fun () ->
     let pt = infer "fn f(i: {1..<8 as i32}) -> {0..<7 as i32} { return i - 1; }" in
     let fi = Types.StringMap.find "f" pt.Types.functions in
     Alcotest.check type_t "return type is {0..<7 as i32}"
-      (Ast.TypeRefined (0, 7, Ast.TypeI32))
+      (Ast.TypeRefined (0, 7, Ast.TypeI32, None))
       fi.Types.ret_type);
 
   Alcotest.test_case "Add propagation: k+{c..<d} commutative" `Quick (fun () ->
     let pt = infer "fn f(i: {0..<4 as i32}) -> {3..<7 as i32} { return 3 + i; }" in
     let fi = Types.StringMap.find "f" pt.Types.functions in
     Alcotest.check type_t "return type is {3..<7 as i32}"
-      (Ast.TypeRefined (3, 7, Ast.TypeI32))
+      (Ast.TypeRefined (3, 7, Ast.TypeI32, None))
       fi.Types.ret_type);
 
   Alcotest.test_case "range propagation folds a const quotient used as an array stride" `Quick
@@ -11557,7 +11557,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
          return i * ctx; }" in
     let fi = Types.StringMap.find "f" pt.Types.functions in
     Alcotest.check type_t "return type is {32..<513 as usize}"
-      (Ast.TypeRefined (32, 513, Ast.TypeUsize)) fi.Types.ret_type);
+      (Ast.TypeRefined (32, 513, Ast.TypeUsize, None)) fi.Types.ret_type);
 
   Alcotest.test_case "#807 a product of two ranges proves an index (usb_xhci shape)" `Quick
     (expect_trap_sites 0
@@ -11987,7 +11987,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
       let pt = infer "fn f() { for i: u8 in 0..<4 {} }" in
       let fi = Types.StringMap.find "f" pt.Types.functions in
       Alcotest.check type_t "i is {0..<4 as u8}"
-        (Ast.TypeRefined (0, 4, Ast.TypeU8))
+        (Ast.TypeRefined (0, 4, Ast.TypeU8, None))
         (Types.StringMap.find "__for_i" fi.Types.local_types));
 
   Alcotest.test_case "for i: usize in lo..<hi parses (all 9 int_base_type_expr bases accepted)" `Quick
@@ -12548,7 +12548,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
     let pt = infer "fn f() { let n: usize = sizeof(i32); }" in
     let fi = Types.StringMap.find "f" pt.Types.functions in
     Alcotest.check type_t "n has type {4..<5} (usize-based)"
-      (Ast.TypeRefined (4, 5, Ast.TypeUsize))
+      (Ast.TypeRefined (4, 5, Ast.TypeUsize, None))
       (Types.StringMap.find "n" fi.Types.local_types)
   );
 
@@ -12570,7 +12570,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
                     fn f() { let n: usize = sizeof(Hdr); }" in
     let fi = Types.StringMap.find "f" pt.Types.functions in
     Alcotest.check type_t "n has type {4..<5} (usize-based)"
-      (Ast.TypeRefined (4, 5, Ast.TypeUsize))
+      (Ast.TypeRefined (4, 5, Ast.TypeUsize, None))
       (Types.StringMap.find "n" fi.Types.local_types)
   );
 
@@ -12591,7 +12591,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
                     fn f() { let n: usize = offsetof(Hdr, value); }" in
     let fi = Types.StringMap.find "f" pt.Types.functions in
     Alcotest.check type_t "n has type {1..<2} (usize-based)"
-      (Ast.TypeRefined (1, 2, Ast.TypeUsize))
+      (Ast.TypeRefined (1, 2, Ast.TypeUsize, None))
       (Types.StringMap.find "n" fi.Types.local_types)
   );
 
@@ -25481,21 +25481,40 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
     "issue #1669: fixed_core rejects a literal core number without a reason"
     `Quick
     (fun () ->
+       (* GitHub issue #1682: the lint runs over the whole program. *)
+       let errors src = Expect_lint.reset (); Expect_lint.check_program (parse src) in
        let rejects fragment src =
-         match parse src with
-         | _ -> Alcotest.failf "expected a parse-time error containing %S" fragment
-         | exception Types.TypeError (_, msg) ->
+         match errors src with
+         | [] -> Alcotest.failf "expected a lint error containing %S" fragment
+         | (_, msg) :: _ ->
              if not (contains_substring msg fragment)
-             then Alcotest.failf "TypeError %S does not contain %S" msg fragment in
+             then Alcotest.failf "lint error %S does not contain %S" msg fragment in
+       let accepts src = match errors src with
+         | [] -> ()
+         | (_, msg) :: _ -> Alcotest.failf "unexpected lint error %S" msg in
        List.iter (fun cond ->
          rejects "names a fixed core"
            (Printf.sprintf "fn f(cpu: usize, core: usize, raw_cpu: usize, current_cpu: usize) -> bool {\n return %s;\n}" cond))
          [ "cpu_id() == 0"; "cpu != 0"; "1 == core"; "raw_cpu == 2"; "current_cpu != 3" ];
-       List.iter (fun src -> ignore (parse src))
+       List.iter accepts
          [ (* not a literal, not an identity name, not == / != *)
            "fn f(cpu: usize, other: usize, s: S) -> bool {\n return cpu == other || other == 0 || cpu < 2 || s.cpu == 0;\n}";
            "fn f(cpu: usize) -> bool {\n #[expect(fixed_core, reason = \"core 0 coordinates\")]\n return cpu == 0;\n}";
-           "#![expect(fixed_core, reason = \"a fixture whose roles name cores\")]\nfn f() -> bool { return cpu_id() == 1; }" ];
+           "#![expect(fixed_core, reason = \"a fixture whose roles name cores\")]\nfn f() -> bool { return cpu_id() == 1; }";
+           (* #1682: a bound equal to the core count but not named for it is no core *)
+           "const KERNEL_MAX_CORES: usize = 4;\nconst LANES: usize = 4;\n\
+            fn f(lane: {0..<LANES as usize}, n: {0..<4 as usize}) -> bool {\n return lane == 0 || n == 1;\n}" ];
+       (* #1682: a core identity by its type, whatever its name *)
+       let core = "const KERNEL_MAX_CORES: usize = 4;\n\
+                   fn here() -> {0..<KERNEL_MAX_CORES as usize} { return 0; }\n\
+                   struct Owner { home: {0..<KERNEL_MAX_CORES as usize}; }\n" in
+       List.iter (fun body -> rejects "names a fixed core" (core ^ body))
+         [ "fn f() -> bool { return here() == 1; }";
+           "fn f(p: {0..<KERNEL_MAX_CORES as usize}) -> bool { return p != 0; }";
+           "fn f() -> bool {\n let a: {0..<KERNEL_MAX_CORES as usize} = here();\n return a == 0;\n}";
+           "fn f() -> bool {\n let a = here();\n let b = a;\n return 2 == b;\n}";
+           "fn f(o: Owner) -> bool { return o.home == 0; }";
+           "fn f(x: usize) -> bool { return (x as {0..<KERNEL_MAX_CORES as usize}) == 0; }" ];
        rejects "#[expect(fixed_core)] covers no site"
          "fn f(cpu: usize) -> bool {\n #[expect(fixed_core, reason = \"stale\")]\n return cpu < 2;\n}")
   ;
@@ -27038,7 +27057,7 @@ fn check() {
             return a - b; }" in
        let fi = Types.StringMap.find "f" pt.Types.functions in
        Alcotest.check type_t "return type keeps the signed range"
-         (Ast.TypeRefined (-60, 80, Ast.TypeI32)) fi.Types.ret_type);
+         (Ast.TypeRefined (-60, 80, Ast.TypeI32, None)) fi.Types.ret_type);
 
   (* GitHub issue #952, found by the z3 range obligations on the kernel:
      Const_env folds 0xFFFFFFFFFFFFFFFF as -1, so the Div rule derived
@@ -29503,7 +29522,7 @@ fn check() {
          }" in
       let fi = Types.StringMap.find "f312" pt.Types.functions in
       Alcotest.check type_t "undo inherits {0..<8}"
-        (Ast.TypeRefined (0, 8, Ast.TypeUsize))
+        (Ast.TypeRefined (0, 8, Ast.TypeUsize, None))
         (Types.StringMap.find "__for_undo" fi.Types.local_types));
 
   Alcotest.test_case
@@ -29517,7 +29536,7 @@ fn check() {
       let fi = Types.StringMap.find "f" pt.Types.functions in
       Alcotest.check type_t
         "i is {0..<4 as u8}"
-        (Ast.TypeRefined (0, 4, Ast.TypeU8))
+        (Ast.TypeRefined (0, 4, Ast.TypeU8, None))
         (Types.StringMap.find "__for_i" fi.Types.local_types));
 
   Alcotest.test_case

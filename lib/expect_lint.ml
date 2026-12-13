@@ -43,12 +43,13 @@
      lacks `kernel_tick_count_of(window.peer) - window.ticks_start.value <
      window.tick_budget.ticks`, the bound every PeerTickWindow wait relies
      on. A race-window overlay that weakens it on purpose says so.
-   - fixed_core: a core identity -- `cpu_id()`, or a variable named `cpu`,
-     `core`, `raw_cpu` or `current_cpu` -- compared with `==`/`!=` to an
+   - fixed_core (whole program): a core identity -- a value of a
+     KERNEL_MAX_CORES-bounded refinement type, or during the transition a
+     variable named `cpu`, `core`, `raw_cpu` or `current_cpu` -- compared with `==`/`!=` to an
      integer literal. Every core's role should be as equal as possible;
      where one core stays special the reason is recorded, and kernel/
      CONCURRENCY.md "Core roles" is its inventory (GitHub issue #775). The
-     identity is recognised by name (D66); a distinct type is #1682.
+     identity is recognised by type (#1682, D72).
    - unreleased_pool (whole program, checked by the driver after every
      file is parsed, D59): a global `let mut p: RegionPool(T);` that no
      function calling region_free or region_retire names, neither as `&p`
@@ -64,7 +65,7 @@ let registry =
 
 (* Lints that need the whole program rather than one file; finish_file
    keeps their spans for check_program. *)
-let program_lints = [ "unreleased_pool" ]
+let program_lints = [ "unreleased_pool"; "fixed_core" ]
 
 type attribute = { lint : string; reason : string; at : loc }
 
@@ -131,24 +132,87 @@ let fd_number_sites (items : toplevel list) : expr list =
 
 (* --- fixed_core --- *)
 
-let core_identity (e : expr) = match e.desc with
-  | Call ("cpu_id", []) -> true
-  | Var ("cpu" | "core" | "raw_cpu" | "current_cpu") -> true
+(* GitHub issue #1682 (D72): a core identity is a value whose type is a
+   refinement bounded by the KERNEL_MAX_CORES constant -- `{0..<
+   KERNEL_MAX_CORES as usize}`, the type cpu_id() returns. The parser keeps
+   the bound's constant name (TypeRefined's fourth field), so an integer
+   that merely equals the core count today is not a core. The names D66
+   matched (cpu, core, raw_cpu, current_cpu) still count during the
+   transition, so no site loses its expect while annotations catch up. *)
+let core_bound = "KERNEL_MAX_CORES"
+
+let is_core_type (t : type_expr) = match strip_singleton t with
+  | TypeRefined (_, _, _, Some n) -> n = core_bound
   | _ -> false
+
+let core_name = function "cpu" | "core" | "raw_cpu" | "current_cpu" -> true | _ -> false
+
+(* What the whole program says about core identities: the functions
+   returning one and the struct fields holding one. Fields are matched by
+   name, as the lint sees no receiver types. *)
+type core_env = { core_fns : string list; core_fields : string list }
+
+let core_env (items : toplevel list) =
+  List.fold_left (fun env -> function
+    | FuncDef f when Option.fold ~none:false ~some:is_core_type f.ret_type ->
+        { env with core_fns = f.name :: env.core_fns }
+    | StructDef (_, fields, _, _, _, _) ->
+        { env with core_fields =
+            List.filter_map (fun (n, t) -> if is_core_type t then Some n else None) fields
+            @ env.core_fields }
+    | _ -> env) { core_fns = [ "cpu_id" ]; core_fields = [] } items
+
+(* [locals] are the function's variables of a core type. *)
+let core_identity env locals (e : expr) = match e.desc with
+  | Call (f, _) -> List.mem f env.core_fns
+  | Var v -> core_name v || List.mem v locals
+  | FieldGet (_, f) -> List.mem f env.core_fields
+  | Cast (t, _) -> is_core_type t
+  | _ -> false
+
+(* The variables of [f] holding a core identity: parameters and lets
+   annotated with a core type, and un-annotated lets initialised from a
+   core identity, to a fixed point. *)
+let core_locals env (f : func) =
+  let lets = ref [] in
+  let rec stmt (s : stmt) = match s.desc with
+    | Let (_, n, t, init, _) -> lets := (n, t, init) :: !lets
+    | Block b | UnsafeBlock b | While (_, b) | For (_, _, _, _, b) | ForEach (_, _, b) ->
+        List.iter stmt b
+    | If (_, t, el) -> List.iter stmt t; List.iter stmt el
+    | Match (_, arms) | LetMatch (_, _, _, _, arms) ->
+        List.iter (fun a -> List.iter stmt (Cas_load_rule.arm_body a)) arms
+    | _ -> () in
+  List.iter stmt f.body;
+  let typed = List.filter_map (fun (n, t) ->
+    match t with Some t when is_core_type t -> Some n | _ -> None) f.params
+    @ List.filter_map (fun (n, t, _) ->
+        match t with Some t when is_core_type t -> Some n | _ -> None) !lets in
+  let rec grow locals =
+    let more = List.filter_map (fun (n, t, init) -> match t, init with
+      | None, Some e when not (List.mem n locals) && core_identity env locals e -> Some n
+      | _ -> None) !lets in
+    if more = [] then locals else grow (more @ locals) in
+  grow typed
 
 let is_int_lit (e : expr) = match e.desc with IntLit _ -> true | _ -> false
 
-let fixed_core_sites (items : toplevel list) : loc list =
+(* [~by_type:false] keeps only D66's names: the transition count. *)
+let fixed_core_sites ?(by_type = true) (items : toplevel list) : loc list =
+  let env = if by_type then core_env items else { core_fns = [ "cpu_id" ]; core_fields = [] } in
   let found = ref [] in
-  let visit (e : expr) = match e.desc with
+  let visit locals (e : expr) = match e.desc with
     | BinOp ((Eq | Ne), a, b)
-      when (core_identity a && is_int_lit b) || (is_int_lit a && core_identity b) ->
+      when (core_identity env locals a && is_int_lit b)
+        || (is_int_lit a && core_identity env locals b) ->
         found := e.loc :: !found
     | _ -> () in
   List.iter (function
-    | FuncDef f -> List.iter (Cas_load_rule.iter_stmt visit) f.body
-    | ConstDef (_, _, e, _) -> Cas_load_rule.iter_expr visit e
-    | LetDef (_, _, Some e, _, _, _, _) -> Cas_load_rule.iter_expr visit e
+    | FuncDef f ->
+        let locals = if by_type then core_locals env f else [] in
+        List.iter (Cas_load_rule.iter_stmt (visit locals)) f.body
+    | ConstDef (_, _, e, _) -> Cas_load_rule.iter_expr (visit []) e
+    | LetDef (_, _, Some e, _, _, _, _) -> Cas_load_rule.iter_expr (visit []) e
     | _ -> ()) items;
   List.rev !found
 
@@ -364,7 +428,6 @@ let sites lint items : loc list = match lint with
   | "fd_number" -> List.map (fun (e : expr) -> e.loc) (fd_number_sites items)
   | "peer_window_clock" -> window_sites items
   | "wall_clock_hold" -> wall_sites items
-  | "fixed_core" -> fixed_core_sites items
   | "peer_window_bound" -> window_bound_sites items
   | _ -> List.filter_map (fun (l, loc) -> if l = lint then Some loc else None) (poll_sites items)
 
@@ -456,7 +519,24 @@ let releases (f : func) =
     | _ -> ())) f.body;
   if !calls then Some (release_elements (show_func f), !named) else None
 
-(* Errors for lint unreleased_pool, over the parsed program. *)
+(* Errors for lint fixed_core, over the parsed program: a core identity's
+   type can come from another file (cpu_id is declared in a platform
+   boot.tkb), so the lint runs once every file is parsed (#1682). *)
+let check_fixed_core (prog : toplevel list) : (loc * string) list =
+  let spans = List.filter (fun s -> s.attr.lint = "fixed_core") !program_spans in
+  let in_span s loc = s.file = Ast.source_file_of_loc loc && covers s loc in
+  let sites = fixed_core_sites prog in
+  let uncovered = List.filter_map (fun loc ->
+    if List.exists (fun s -> in_span s loc) spans then None
+    else Some (loc, message "fixed_core")) sites in
+  let stale = List.filter_map (fun s ->
+    if List.exists (in_span s) sites then None
+    else Some (s.attr.at, Printf.sprintf
+      "#[expect(fixed_core)] covers no site the lint would reject; delete it (reason was: %s)"
+      s.attr.reason)) spans in
+  uncovered @ stale
+
+(* Errors for lints unreleased_pool and fixed_core, over the parsed program. *)
 let check_program (prog : toplevel list) : (loc * string) list =
   let user = List.filter (function
     | FuncDef f -> Ast.source_file_of_loc f.def_loc <> Ast.builtin_region_file
@@ -487,4 +567,4 @@ let check_program (prog : toplevel list) : (loc * string) list =
     else Some (s.attr.at, Printf.sprintf
       "#[expect(unreleased_pool)] covers no pool without a release path; delete it (reason was: %s)"
       s.attr.reason)) spans in
-  uncovered @ stale
+  uncovered @ stale @ check_fixed_core prog

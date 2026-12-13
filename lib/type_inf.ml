@@ -1213,7 +1213,7 @@ let rec raw_claim_reason (senv : senv) eenv (seen : string list) (ty : Ast.type_
 let rec zero_invalid_reason (senv : senv) eenv (seen : string list) (ty : Ast.type_expr)
     : string option =
   match ty with
-  | Ast.TypeRefined (lo, hi, _) ->
+  | Ast.TypeRefined (lo, hi, _, _) ->
       if lo <= 0 && 0 < hi then None
       else Some (Printf.sprintf "a refined integer {%d..<%d} excludes 0" lo hi)
   | Ast.TypeSingleton (base, Ast.StaticInt 0) -> zero_invalid_reason senv eenv seen base
@@ -1281,7 +1281,7 @@ let rec type_size_proven_nonzero senv eenv ty =
   | Ast.TypeArray (elem, count) ->
       count > 0 && type_size_proven_nonzero senv eenv elem
   | Ast.TypeIo inner | Ast.TypeSingleton (inner, _)
-  | Ast.TypeRefined (_, _, inner) | Ast.TypeMultiple (_, inner) | Ast.TypeBorrow inner
+  | Ast.TypeRefined (_, _, inner, _) | Ast.TypeMultiple (_, inner) | Ast.TypeBorrow inner
   | Ast.TypeBorrowMut inner | Ast.TypeSink inner ->
       type_size_proven_nonzero senv eenv inner
   | Ast.TypeTuple items ->
@@ -2619,7 +2619,7 @@ let publish_begin_record : (Ast.loc, string) Hashtbl.t = Hashtbl.create 16
 let publish_required_fields record =
   let rec is_array = function
     | Ast.TypeArray _ -> true
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) -> is_array t
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) -> is_array t
     | _ -> false
   in
   List.filter_map (fun (fname, fty) ->
@@ -2790,7 +2790,7 @@ let type_has_explicit_function_effect senv ty =
         Option.is_some effects
         || List.exists (visit seen) args || visit seen ret
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
-    | Ast.TypeSink t | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
+    | Ast.TypeSink t | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
     | Ast.TypeAlignedPtr (_, t) | Ast.TypeArray (t, _)
     | Ast.TypeSlice (t, _, _) -> visit seen t
     | Ast.TypeTuple ts -> List.exists (visit seen) ts
@@ -3001,7 +3001,7 @@ let rec type_contains_stable_owner (ty : Ast.type_expr) : bool =
       Hashtbl.mem stable_owner_structs name
   | Ast.TypeIo t | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _)
   | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
-  | Ast.TypeSingleton (t, _) | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t)
+  | Ast.TypeSingleton (t, _) | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t)
   | Ast.TypeExists (_, _, t) | Ast.TypeArraySym (t, _)
   | Ast.TypeSliceSym (t, _) -> type_contains_stable_owner t
   | Ast.TypeTuple ts -> List.exists type_contains_stable_owner ts
@@ -3038,7 +3038,7 @@ let rec type_contains_publish (senv : senv) (t : Ast.type_expr) = match t with
           | Some (fields, _, _) ->
               List.exists (fun (_, ft) -> type_contains_publish senv ft) fields
           | None -> false)
-  | Ast.TypeArray (t, _) | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeIo t
+  | Ast.TypeArray (t, _) | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeIo t
   | Ast.TypeSingleton (t, _) -> type_contains_publish senv t
   | _ -> false
 
@@ -3070,7 +3070,7 @@ let rec no_copy_in_ast_type (senv : senv) (t : Ast.type_expr) = match t with
                 Option.bind payload (no_copy_in_ast_type senv)) cases
             | None -> None))
   | Ast.TypeVariant (name, _, _) -> no_copy_in_ast_type senv (Ast.TypeNamed name)
-  | Ast.TypeArray (t, _) | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeIo t
+  | Ast.TypeArray (t, _) | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeIo t
   | Ast.TypeSingleton (t, _) | Ast.TypeExists (_, _, t) ->
       no_copy_in_ast_type senv t
   | Ast.TypeTuple ts -> List.find_map (no_copy_in_ast_type senv) ts
@@ -3102,7 +3102,7 @@ let rec guarded_storage_in_ast senv seen = function
            List.find_map (fun (_, payload) ->
              Option.bind payload (guarded_storage_in_ast senv seen)) cases))
   | Ast.TypeArray (t, _) | Ast.TypeIo t | Ast.TypeSingleton (t, _)
-  | Ast.TypeExists (_, _, t) | Ast.TypeRefined (_, _, t)
+  | Ast.TypeExists (_, _, t) | Ast.TypeRefined (_, _, t, _)
   | Ast.TypeMultiple (_, t) -> guarded_storage_in_ast senv seen t
   | Ast.TypeTuple ts -> List.find_map (guarded_storage_in_ast senv seen) ts
   | _ -> None
@@ -3300,7 +3300,7 @@ let check_private_type_construction (loc : Ast.loc) (target : Ast.type_expr) =
          | _ -> ())
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeAlignedPtr (_, t)
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeAlignedPtr (_, t)
     | Ast.TypeSingleton (t, _)
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) -> walk t
     | Ast.TypeIndexed (n, _) when
@@ -4999,7 +4999,7 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
              else raise (TypeError (e.loc,
                "casting to a branded container pointer requires unsafe; a cast cannot prove its pool identity")));
       (match target_ty with
-       | Ast.TypeRefined (lo, hi, base) ->
+       | Ast.TypeRefined (lo, hi, base, _) ->
            record_refined_cast_proof lo hi src_ty (of_ast base) e e.loc
        | Ast.TypeMultiple (_, _) ->
            ignore (check_expr senv eenv tyenv fenv e tgt_ty)
@@ -10317,7 +10317,7 @@ let validate_per_cpu (prog : Ast.toplevel list) =
     | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t) | Ast.TypeIo t | Ast.TypeRef t
     | Ast.TypeRefMut t | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) | Ast.TypeExists (_, _, t)
-    | Ast.TypeSingleton (t, _) | Ast.TypeRefined (_, _, t)
+    | Ast.TypeSingleton (t, _) | Ast.TypeRefined (_, _, t, _)
     | Ast.TypeMultiple (_, t) | Ast.TypeArraySym (t, _)
     | Ast.TypeSliceSym (t, _) -> mentions names t
     | Ast.TypeTuple ts | Ast.TypeGenericInst (_, ts) | Ast.TypeVariant (_, _, ts) ->
@@ -10335,7 +10335,7 @@ let validate_per_cpu (prog : Ast.toplevel list) =
               private_fields
           | _ -> acc) [] prog in
         (match fields with
-         | [(field, Ast.TypeRefined (0, n, Ast.TypeUsize))]
+         | [(field, Ast.TypeRefined (0, n, Ast.TypeUsize, _))]
            when List.mem field private_fields -> Some n
          | _ -> fail Lexing.dummy_pos (Printf.sprintf
              "cpu_authority struct '%s' must have exactly one private field \
@@ -10812,7 +10812,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t) | Ast.TypeIo t
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _)
     | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
-    | Ast.TypeSingleton (t, _) | Ast.TypeRefined (_, _, t)
+    | Ast.TypeSingleton (t, _) | Ast.TypeRefined (_, _, t, _)
     | Ast.TypeMultiple (_, t) | Ast.TypeExists (_, _, t)
     | Ast.TypeArraySym (t, _) | Ast.TypeSliceSym (t, _) ->
         type_contains_authority ~fields_by_name ~matches seen t
@@ -10896,7 +10896,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         else if StringSet.mem name affine_names then Ast.KindAffine
         else Ast.KindPlain
     | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t | Ast.TypeIo t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
     | Ast.TypeAlignedPtr (_, t) | Ast.TypePtr t
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) -> payload_kind t
     | Ast.TypeTuple ts ->
@@ -11107,7 +11107,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         Hashtbl.mem stable_owner_structs name
     | Ast.TypeIo t | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _)
     | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
-    | Ast.TypeSingleton (t, _) | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t)
+    | Ast.TypeSingleton (t, _) | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t)
     | Ast.TypeExists (_, _, t) -> ast_contains_stable_owner_value t
     | Ast.TypeTuple ts -> List.exists ast_contains_stable_owner_value ts
     | Ast.TypeFn (args, ret, _) ->
@@ -11142,7 +11142,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         (Types.to_string (Types.of_ast sort))))
   in
   let static_sort_of_value loc = function
-    | Ast.TypeRefined (_, _, base) | Ast.TypeMultiple (_, base) -> base
+    | Ast.TypeRefined (_, _, base, _) | Ast.TypeMultiple (_, base) -> base
     | (Ast.TypeI8 | Ast.TypeI16 | Ast.TypeI32 | Ast.TypeI64
       | Ast.TypeU8 | Ast.TypeU16 | Ast.TypeU32 | Ast.TypeU64
       | Ast.TypeIsize | Ast.TypeUsize) as t -> t
@@ -11346,7 +11346,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
            align; write *%s" name name name))
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeAlignedPtr (_, t)
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeAlignedPtr (_, t)
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) -> validate_static_type loc t
     | Ast.TypeFn (args, ret, effects) ->
         Option.iter
@@ -11371,7 +11371,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeFn (args, ret, _) ->
         List.iter (validate_complete_type loc false) args;
         validate_complete_type loc false ret
-    | Ast.TypeRefined (_, _, base) | Ast.TypeMultiple (_, base) -> validate_complete_type loc false base
+    | Ast.TypeRefined (_, _, base, _) | Ast.TypeMultiple (_, base) -> validate_complete_type loc false base
     | Ast.TypeBorrow inner | Ast.TypeBorrowMut inner | Ast.TypeSink inner
     | Ast.TypeSingleton (inner, _) -> validate_complete_type loc behind_ptr inner
     | Ast.TypeRef inner | Ast.TypeRefMut inner -> validate_complete_type loc true inner
@@ -11386,7 +11386,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) -> contains_borrow t
     | Ast.TypeFn (args, ret, _) ->
         List.exists contains_borrow args || contains_borrow ret
-    | Ast.TypeRefined (_, _, base) | Ast.TypeMultiple (_, base) | Ast.TypeSingleton (base, _) -> contains_borrow base
+    | Ast.TypeRefined (_, _, base, _) | Ast.TypeMultiple (_, base) | Ast.TypeSingleton (base, _) -> contains_borrow base
     | Ast.TypeExists (_, _, body) -> contains_borrow body
     | _ -> false
   in
@@ -11403,7 +11403,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) -> contains_ref t
     | Ast.TypeFn (args, ret, _) ->
         List.exists contains_ref args || contains_ref ret
-    | Ast.TypeRefined (_, _, base) | Ast.TypeMultiple (_, base) | Ast.TypeSingleton (base, _) -> contains_ref base
+    | Ast.TypeRefined (_, _, base, _) | Ast.TypeMultiple (_, base) | Ast.TypeSingleton (base, _) -> contains_ref base
     | Ast.TypeExists (_, _, body) -> contains_ref body
     | _ -> false
   in
@@ -11430,7 +11430,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeIndexed (n, _) -> StringSet.mem n linear_names
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
     | Ast.TypeAlignedPtr (_, t)
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) -> type_mentions_linear t
     | Ast.TypeTuple ts -> List.exists type_mentions_linear ts
@@ -11445,7 +11445,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeView _ -> true
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
     | Ast.TypeAlignedPtr (_, t) | Ast.TypeArray (t, _)
     | Ast.TypeSlice (t, _, _) -> type_mentions_view t
     | Ast.TypeTuple ts -> List.exists type_mentions_view ts
@@ -11462,7 +11462,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeVariant _ -> true
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t)
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t)
     | Ast.TypeAlignedPtr (_, t) | Ast.TypeArray (t, _)
     | Ast.TypeSlice (t, _, _) -> type_mentions_variant t
     | Ast.TypeTuple ts -> List.exists type_mentions_variant ts
@@ -11477,7 +11477,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         || List.exists type_mentions_kinded_variant targs
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t)
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t)
     | Ast.TypeAlignedPtr (_, t) | Ast.TypeArray (t, _)
     | Ast.TypeSlice (t, _, _) -> type_mentions_kinded_variant t
     | Ast.TypeTuple ts -> List.exists type_mentions_kinded_variant ts
@@ -11503,7 +11503,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeExists _ -> true
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
     | Ast.TypeAlignedPtr (_, t) | Ast.TypeArray (t, _)
     | Ast.TypeSlice (t, _, _) -> type_mentions_exists t
     | Ast.TypeTuple ts -> List.exists type_mentions_exists ts
@@ -11518,7 +11518,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
          | _ -> false)
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
     | Ast.TypeAlignedPtr (_, t) | Ast.TypeArray (t, _)
     | Ast.TypeSlice (t, _, _) -> type_mentions_indexed_owner t
     | Ast.TypeTuple ts -> List.exists type_mentions_indexed_owner ts
@@ -11531,7 +11531,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeSingleton _ -> true
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeAlignedPtr (_, t)
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeAlignedPtr (_, t)
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) -> type_mentions_singleton t
     | Ast.TypeTuple ts -> List.exists type_mentions_singleton ts
     | Ast.TypeFn (args, ret, _) ->
@@ -11583,7 +11583,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) ->
         singleton_under_storage true t
     | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) ->
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) ->
         singleton_under_storage inside t
     | Ast.TypeTuple ts -> List.exists (singleton_under_storage inside) ts
     | Ast.TypeFn (args, ret, _) ->
@@ -11603,7 +11603,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         List.exists (indexed_owner_under_indirection true) args
         || indexed_owner_under_indirection true ret
     | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t)
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t)
     | Ast.TypeSingleton (t, _) -> indexed_owner_under_indirection inside t
     | Ast.TypeTuple ts -> List.exists (indexed_owner_under_indirection inside) ts
     | _ -> false
@@ -11619,7 +11619,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) ->
         tuple_under_indirection true t
     | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) ->
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) ->
         tuple_under_indirection inside t
     | Ast.TypeSingleton (t, _) -> tuple_under_indirection inside t
     | _ -> false
@@ -11628,7 +11628,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeTuple _ -> true
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeAlignedPtr (_, t)
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeAlignedPtr (_, t)
     | Ast.TypeSingleton (t, _)
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) -> type_mentions_tuple t
     | Ast.TypeExists (_, _, body) -> type_mentions_tuple body
@@ -11691,7 +11691,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _) -> type_mentions_linear t
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeAlignedPtr (_, t) ->
+    | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeAlignedPtr (_, t) ->
         linear_inside_container t
     | Ast.TypeSingleton (t, _) -> linear_inside_container t
     | Ast.TypeTuple ts -> List.exists linear_inside_container ts
@@ -12266,7 +12266,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
            | _ -> raise (TypeError (prefix.loc,
                "an owner prefix field must hold an indexed linear owner")));
           (match List.assoc_opt prefix.extent fields with
-           | Some Ast.TypeUsize | Some (Ast.TypeRefined (_, _, Ast.TypeUsize)) -> ()
+           | Some Ast.TypeUsize | Some (Ast.TypeRefined (_, _, Ast.TypeUsize, _)) -> ()
            | _ -> raise (TypeError (prefix.loc,
                "an owner prefix extent field must have type usize"))))
           (Init_state.owner_prefix sname);
@@ -12792,8 +12792,8 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         Ast.TypeFn
           (List.map erase_static_for_abi args, erase_static_for_abi ret, effects)
     | Ast.TypeTuple ts -> Ast.TypeTuple (List.map erase_static_for_abi ts)
-    | Ast.TypeRefined (lo, hi, base) ->
-        Ast.TypeRefined (lo, hi, erase_static_for_abi base)
+    | Ast.TypeRefined (lo, hi, base, bn) ->
+        Ast.TypeRefined (lo, hi, erase_static_for_abi base, bn)
     | Ast.TypeExists (_, _, body) -> erase_static_for_abi body
     | t -> t
   in
@@ -14109,7 +14109,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
       | Ast.TypePtr _ | Ast.TypeAlignedPtr _ | Ast.TypeRef _
       | Ast.TypeRefMut _ | Ast.TypeSlice _ -> true
       | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
-      | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
+      | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeSingleton (t, _)
       | Ast.TypeIo t | Ast.TypeArray (t, _) -> visit seen t
       | Ast.TypeTuple ts -> List.exists (visit seen) ts
       | Ast.TypeExists (_, sort, body) -> visit seen sort || visit seen body
@@ -14152,7 +14152,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
       else match ty with
         | Ast.TypeIndexed _ | Ast.TypeView _ | Ast.TypeExists _
         | Ast.TypeSink _ | Ast.TypeBorrow _ | Ast.TypeBorrowMut _ -> false
-        | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t)
+        | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t)
         | Ast.TypeSingleton (t, _) | Ast.TypeArray (t, _) | Ast.TypeIo t
         | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t) | Ast.TypeRef t
         | Ast.TypeRefMut t | Ast.TypeSlice (t, _, _) -> visit seen t
@@ -14926,7 +14926,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     | Ast.TypeVariant (n, _, args) | Ast.TypeGenericInst (n, args) ->
         StringSet.mem n names || List.exists again args
     | Ast.TypeTuple ts -> List.exists again ts
-    | Ast.TypeSingleton (t, _) | Ast.TypeRefined (_, _, t)
+    | Ast.TypeSingleton (t, _) | Ast.TypeRefined (_, _, t, _)
     | Ast.TypeExists (_, _, t) | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _)
     | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t | Ast.TypeRef t
     | Ast.TypeRefMut t | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t) -> again t
@@ -17993,7 +17993,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         let rec mentions (t : Ast.type_expr) = match t with
           | Ast.TypeNamed n -> n = authority
           | Ast.TypeArray (t, _) | Ast.TypeSingleton (t, _)
-          | Ast.TypeRefined (_, _, t) | Ast.TypeExists (_, _, t) -> mentions t
+          | Ast.TypeRefined (_, _, t, _) | Ast.TypeExists (_, _, t) -> mentions t
           | Ast.TypeTuple ts -> List.exists mentions ts
           | _ -> false
         in

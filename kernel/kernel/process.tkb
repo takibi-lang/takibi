@@ -7231,6 +7231,7 @@ fn kernel_test_driver_phase_premise() -> bool !{unsafe} {
     // Core role: the boot fixtures run on the boot thread, which core 0 runs
     // (CONCURRENCY.md, Core roles: Test-driver phase).
     let mut boot_cpu: bool = false;
+    #[expect(fixed_core, reason = "the fixtures run on the boot thread, which only the firmware-started boot core 0 runs before the boot handoff (Core roles: Test-driver phase)")]
     preempt_off (cpu) { boot_cpu = cpu_here_index(cpu) == 0; }
     if (boot_cpu == false ||
         atomic_word_load(&scheduled_process_boot_handed_off) != 0) {

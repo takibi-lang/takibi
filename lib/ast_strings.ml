@@ -44,7 +44,7 @@ let item (top : Ast.toplevel) : item =
     | Ast.TypeU32Be | Ast.TypeSrcLoc | Ast.TypeIsize | Ast.TypeUsize | Ast.TypeVoid
     | Ast.TypeKind | Ast.TypeIntLit _ -> ()
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeArray (t, _)
-    | Ast.TypeRefined (_, _, t) | Ast.TypeMultiple (_, t)
+    | Ast.TypeMultiple (_, t)
     | Ast.TypeSlice (t, _, _) | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t | Ast.TypeRef t | Ast.TypeRefMut t
     | Ast.TypeAlignedPtr (_, t) -> ty t
@@ -55,6 +55,7 @@ let item (top : Ast.toplevel) : item =
     | Ast.TypeVariant (s, args, ts) ->
         comma s; list static_arg args; list ty ts
     | Ast.TypeExists (id, a, b) -> comma id; ty a; ty b
+    | Ast.TypeRefined (_, _, t, bound) -> ty t; opt plain bound
     | Ast.TypeGenericInst (s, ts) -> comma s; list ty ts
     | Ast.TypeSingleton (t, a) -> ty t; static_arg a
     | Ast.TypeTuple ts -> list ty ts

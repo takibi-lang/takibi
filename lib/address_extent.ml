@@ -31,7 +31,7 @@ let run ~functions ~key_of ~struct_fields ~global_type prog =
             Option.bind (struct_fields n) (List.assoc_opt field))
       | _ -> None in
     let number_of_type e = match ty e with
-      | Some (Ast.TypeRefined (lo, hi, Ast.TypeUsize)) when lo >= 0 && hi > lo ->
+      | Some (Ast.TypeRefined (lo, hi, Ast.TypeUsize, _)) when lo >= 0 && hi > lo ->
           Number (Int64.of_int lo, Int64.of_int (hi - 1))
       | _ -> Unknown in
     let rec value (e : Ast.expr) = match e.desc with

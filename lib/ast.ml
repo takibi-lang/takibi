@@ -148,7 +148,7 @@ type type_expr =
        same LLVM representation as T. Shape-oriented Ast.type_expr code
        must use strip_singleton below rather than open-coding a match, so
        the transparency rule has one implementation. *)
-  | TypeRefined of int * int * type_expr
+  | TypeRefined of int * int * type_expr * string option
     (* {lo..<hi} -- refined int: lo <= x < hi. Third field is the
        underlying primitive type (mirrors Types.ty's TRefinedInt -- see
        its comment). Source annotations require `{lo..<hi as base}` with
@@ -1077,7 +1077,7 @@ let rec type_mentions_static name = function
       List.exists (type_mentions_static name) ts
   | TypeExists (_, sort, t) ->
       type_mentions_static name sort || type_mentions_static name t
-  | TypePtr t | TypeIo t | TypeArray (t, _) | TypeRefined (_, _, t)
+  | TypePtr t | TypeIo t | TypeArray (t, _) | TypeRefined (_, _, t, _)
   | TypeMultiple (_, t) | TypeSlice (t, _, _) | TypeBorrow t
   | TypeBorrowMut t | TypeSink t | TypeRef t | TypeRefMut t
   | TypeAlignedPtr (_, t) -> type_mentions_static name t

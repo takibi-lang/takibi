@@ -58,7 +58,7 @@ let rec spell = function
   | TypeVariant (n, _, _) -> n
   | TypeGenericInst (n, args) ->
       n ^ "(" ^ String.concat "," (List.map spell args) ^ ")"
-  | TypeRefined (lo, hi, t) -> Printf.sprintf "{%d..<%d as %s}" lo hi (spell t)
+  | TypeRefined (lo, hi, t, _) -> Printf.sprintf "{%d..<%d as %s}" lo hi (spell t)
   | TypeMultiple (_, t) | TypeSingleton (t, _) -> spell t
   | TypeExists (_, _, t) -> "exists." ^ spell t
   | TypeTuple ts -> "(" ^ String.concat "," (List.map spell ts) ^ ")"
@@ -195,7 +195,7 @@ let write_uses (out : out_channel) (prog : toplevel list) =
     | OwnedStructDef (name, _, _, fs, _, _, _, _, _) -> Some (name, fs)
     | _ -> None) prog in
   let rec strip = function
-    | TypeRefined (_, _, t) | TypeMultiple (_, t) | TypeSingleton (t, _) -> strip t
+    | TypeRefined (_, _, t, _) | TypeMultiple (_, t) | TypeSingleton (t, _) -> strip t
     | t -> t in
   let rec path_type (e : expr) = match e.desc with
     | Var n -> List.assoc_opt n global_types

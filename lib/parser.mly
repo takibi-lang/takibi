@@ -120,6 +120,16 @@ let power_of_two_alignment pos n =
   else raise (Types.TypeError (pos, Printf.sprintf
     "align(%d): an alignment must be a power of two (1, 2, 4, 8, ...)" n))
 
+let refined_const_bound pos name : int =
+  match Const_env.find name with
+  | Some n -> Module_scope.note_const_ref name pos; n
+  | None ->
+      raise (Types.TypeError (pos,
+        Printf.sprintf
+          "refined type bound '%s' is not a known compile-time integer constant \
+           (declare it earlier as `const %s: T = N;`)"
+          name name))
+
 let narrow_refined_bound pos (n : Int64.t) : int =
   (* INT tokens are digit strings and therefore never denote a negative
      source value. The lexer preserves their raw 64-bit pattern, so a
@@ -252,8 +262,8 @@ let check_const_type pos = function
 let promote_be_field_type = function
   | TypeU16 -> TypeU16Be
   | TypeU32 -> TypeU32Be
-  | TypeRefined (lo, hi, TypeU16) -> TypeRefined (lo, hi, TypeU16Be)
-  | TypeRefined (lo, hi, TypeU32) -> TypeRefined (lo, hi, TypeU32Be)
+  | TypeRefined (lo, hi, TypeU16, _) -> TypeRefined (lo, hi, TypeU16Be, None)
+  | TypeRefined (lo, hi, TypeU32, _) -> TypeRefined (lo, hi, TypeU32Be, None)
   | ty -> ty
 %}
 
@@ -1774,7 +1784,7 @@ type_expr:
           "refined type {%d..<%d} requires an explicit base; write \
            {%d..<%d as i32} (or another integer base)"
           lo hi lo hi)) }
-  | LBRACE lo = refined_bound DOTDOTLT hi = refined_bound AS base = int_base_type_expr RBRACE %prec TYPE_BASE
+  | LBRACE lo = refined_bound DOTDOTLT hi_n = refined_bound_named AS base = int_base_type_expr RBRACE %prec TYPE_BASE
     { (* Explicit-base {lo..<hi as base} surface syntax: lets a programmer
          write a refined type whose LLVM representation genuinely is
          `base` (i8/i16/i32/i64/u8/u16/u32/u64/isize/usize), rather than only
@@ -1790,27 +1800,33 @@ type_expr:
          stay i32 too, even when every one of those values was naturally
          narrower on the wire (see CLAUDE.md's protocol examples for the
          concrete case this unblocks). *)
+      let (hi, hi_name) = hi_n in
       let lo64 = Int64.of_int lo and hi64 = Int64.of_int hi in
       check_refined_base_range $symbolstartpos lo64 hi64 base;
-      TypeRefined (lo, hi, base) }
-  | LBRACE lo = refined_bound DOTDOTLT hi = refined_bound AS base = int_base_type_expr RBRACE
+      TypeRefined (lo, hi, base, hi_name) }
+  | LBRACE lo = refined_bound DOTDOTLT hi_n = refined_bound_named AS base = int_base_type_expr RBRACE
       AT n = static_arg
-    { let lo64 = Int64.of_int lo and hi64 = Int64.of_int hi in
+    { let (hi, hi_name) = hi_n in
+      let lo64 = Int64.of_int lo and hi64 = Int64.of_int hi in
       check_refined_base_range $symbolstartpos lo64 hi64 base;
       TypeSingleton
-        (TypeRefined (lo, hi, base), n) }
+        (TypeRefined (lo, hi, base, hi_name), n) }
+
+(* GitHub issue #1682: an upper bound written as a bare constant name keeps
+   that name in the AST (TypeRefined's fourth field), so a lint can ask
+   whether a value is bounded by, say, KERNEL_MAX_CORES rather than by an
+   integer that merely equals it today. Any other bound shape records None. *)
+refined_bound_named:
+  | name = IDENT
+    { (refined_const_bound $symbolstartpos name, Some name) }
+  | n = refined_bound_nonname { (n, None) }
 
 refined_bound:
+  | name = IDENT { refined_const_bound $symbolstartpos name }
+  | n = refined_bound_nonname { n }
+
+refined_bound_nonname:
   | n = INT { narrow_refined_bound $symbolstartpos n }
-  | name = IDENT
-    { match Const_env.find name with
-      | Some n -> Module_scope.note_const_ref name $symbolstartpos; n
-      | None ->
-          raise (Types.TypeError ($symbolstartpos,
-            Printf.sprintf
-              "refined type bound '%s' is not a known compile-time integer constant \
-               (declare it earlier as `const %s: T = N;`)"
-              name name)) }
   | SIZEOF LPAREN t = type_expr RPAREN
     { Type_layout.fold_parser_sizeof $symbolstartpos t }
   | LPAREN n = refined_bound RPAREN { n }

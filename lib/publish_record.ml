@@ -62,7 +62,7 @@ let scalar_payload_ok ty =
 
 let rec payload_field_ok ty =
   match ty with
-  | TypeRefined (_, _, base) -> payload_field_ok base
+  | TypeRefined (_, _, base, _) -> payload_field_ok base
   | TypeArray (elem, n) -> n > 0 && scalar_payload_ok elem
   | _ -> scalar_payload_ok ty
 
