@@ -43,11 +43,14 @@ The allcheck prebuild separately checks for growth in measured raw-site
 categories from the two normal kernel objects.
 
 Modes:
-  check_trust_ledger.py                 check the series and the tree
+  check_trust_ledger.py                 check the series and the tree, and
+                                        refuse unattributed trust falls in the
+                                        tree: langcheck's run, so a fall fails
+                                        before land.sh does (#1702)
   check_trust_ledger.py --require-attributed-falls
-                                        also refuse trust falls in the tree;
-                                        land's precheck and the worker receipt
-                                        must both use it (checked, #1643)
+                                        the same; land's precheck and the
+                                        worker receipt name the flag
+                                        (checked, #1643)
   check_trust_ledger.py --check-raw-sites DIR
                                         check growth after building both kernels
   check_trust_ledger.py --report [--build-dir DIR]
@@ -472,6 +475,12 @@ def strict_flag(argv):
     return argv == ["--require-attributed-falls"]
 
 
+def falls_required(argv):
+    """Whether a check run with `argv` refuses an unattributed trust fall:
+    the flag's, and the bare run langcheck makes (#1702)."""
+    return strict_flag(argv) or not argv
+
+
 def receipt_problems(sources):
     """Each source must name the tree check only in its strict form."""
     problems = []
@@ -614,11 +623,14 @@ def controls():
     if not tree_problems(base, planted, require_attributed_falls=strict_flag(
             RECEIPT_COMMAND.search(receipt).group(1).split())):
         sys.exit("ERROR trust-ledger: control: the receipt passed a planted fall")
+    # #1702: langcheck runs the check bare; a fall must fail there too.
+    if not tree_problems(base, planted, require_attributed_falls=falls_required([])):
+        sys.exit("ERROR trust-ledger: control: the bare run passed a planted fall")
     if receipt_problems({"land.sh": receipt}):
         sys.exit("ERROR trust-ledger: control: the strict receipt was refused")
     if not receipt_problems({"worker.md": "python3 scripts/check_trust_ledger.py\n"}):
         sys.exit("ERROR trust-ledger: control: a permissive receipt was accepted")
-    return len(cases) + 17
+    return len(cases) + 18
 
 
 def append(args):
@@ -675,8 +687,10 @@ def main(argv):
                     "both normal kernels fit the recorded raw-site budgets",
                     categories=len(counts))
         return
-    require_attributed_falls = strict_flag(argv)
-    if argv and not require_attributed_falls:
+    # GitHub issue #1702: the bare run is langcheck's, and is as strict as
+    # land.sh's, so a worker's own gate sees an unattributed fall.
+    require_attributed_falls = falls_required(argv)
+    if argv and not strict_flag(argv):
         sys.exit(f"usage: {sys.argv[0]} [--require-attributed-falls] "
                  "[--check-raw-sites DIR] [--report [--build-dir DIR]] "
                  "[--append [--reason CAT=TEXT] "
