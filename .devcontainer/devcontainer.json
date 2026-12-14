@@ -23,6 +23,7 @@
     "source=${localEnv:HOME}/github/dot.copilot,target=/home/vscode/.copilot,type=bind",
     "source=${localEnv:HOME}/github/dot.config-gh,target=/home/vscode/.config/gh,type=bind",
     "source=${localEnv:HOME}/takibi-sessions,target=/home/vscode/.takibi-sessions,type=bind",
+    "source=${localEnv:HOME}/takibi-docs,target=/home/vscode/.takibi-docs,type=bind",
     "source=${localEnv:HOME}/takibi-hardware,target=/home/vscode/.takibi-hardware,type=bind"
   ],
   "runArgs": [
