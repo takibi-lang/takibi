@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-13",
+  "date": "2026-12-16",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "38eaa1d57f785834a8b409f0a89b4b83834c5828a2bcc55d555055969fad8c98",
-  "workload": "Issue #1682 names slice: fixed_core recognises a core identity by type alone; idle-loop probes and the race 1481 overlay take {0..<KERNEL_MAX_CORES as usize}; four name-only expects retired. Linked size of both kernels' test and production images against c48a705f9.",
+  "source_sha256": "ef016597a1804c1282608506cca0e3b6c0e7e94e9e540510bbe0f319502adce8",
+  "workload": "Issue #1777: the ownership pass walks the bare guarded_ref store (compiler-only; it rejects programs and changes no generated code). Linked size of both kernels' test and production images against cfda06f65.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with llvm-size against c48a705f9, each tree's targets built one at a time (#1698): text, data and BSS unchanged on all four images (qemu production 699812/3160, rpi5 production 4096668/4152, qemu test 934696/4776, rpi5 test 4332428/5768). The qemu production image is byte-identical. The rpi5 production image differs only inside the embedded usb_provision_container (rodata) and two bytes of its immediates in the provisioning text, a per-build image, not code this change touches. Accepted.",
+  "assessment": "Measured with llvm-size against cfda06f65, each tree's targets built one at a time (#1698): text, data and BSS unchanged on all four images (qemu production 699812/3160, rpi5 production 4096668/4152, qemu test 934696/4776, rpi5 test 4332428/5768); both production images are byte-identical. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
