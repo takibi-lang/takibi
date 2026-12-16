@@ -4789,6 +4789,24 @@ let guarded_ref_base = "
   private let mut st1159: State1159;
 "
 
+let guarded_store_base_1777 = "
+  struct L1777 { private word: usize; }
+  let mut m1777: L1777;
+  linear struct G1777[lock: addr] { private cpu: usize; }
+  struct S1777 {
+    private buf: []u8 guarded_by(m1777);
+    private count: usize guarded_by(m1777);
+  }
+  private let mut st1777: S1777;
+  fn take1777() -> G1777[&m1777] !{acquires_lock_40_demo, lock_guard_40_demo} {
+    let mut g: G1777[&m1777] = { 0 }; return g;
+  }
+  fn plain1777() -> G1777[&m1777] { let mut g: G1777[&m1777] = { 0 }; return g; }
+  fn give1777(g: sink G1777[&m1777]) {}
+  fn give_ret1777(g: sink G1777[&m1777]) -> usize { return 0; }
+  fn middle1777() -> usize !{acquires_lock_35_middle} { return 0; }
+"
+
 let no_copy_bulk_base = "
   struct no_copy Lock1510 { private word: usize; }
   struct Payload1510 { value: usize; }
@@ -16005,6 +16023,60 @@ linear struct Owner746b[page: usize] {
        (guarded_ref_base ^ "
       fn bad1159(g: borrow G1159[&other1159]) {
         guarded_ref(g, st1159.count) = 0;
+      }"));
+  (* GitHub issue #1777: the bare store `guarded_ref(g, r.f) = v;` must be
+     walked by the ownership pass like the indexed store: the guard's
+     liveness, linear values consumed in v, the stack-slice store rule, and
+     the lock-order and function-pointer rules for calls in v. *)
+  Alcotest.test_case "guarded_ref store: a stack slice cannot be stored" `Quick
+    (expect_type_error "stack-derived slice 'local'"
+       (guarded_store_base_1777 ^ "
+      fn bad1777() {
+        let g = take1777();
+        let mut local: [u8; 4] = {1, 2, 3, 4};
+        guarded_ref(g, st1777.buf) = local as []u8;
+        give1777(g);
+      }"));
+  Alcotest.test_case "guarded_ref store: a released guard is rejected" `Quick
+    (expect_type_error "linear value 'g' was already consumed"
+       (guarded_store_base_1777 ^ "
+      fn bad1777() {
+        let g = take1777();
+        give1777(g);
+        guarded_ref(g, st1777.count) = 1;
+      }"));
+  Alcotest.test_case "guarded_ref store: the stored value consumes a linear" `Quick
+    (expect_type_error "linear value 'g' was already consumed"
+       (guarded_store_base_1777 ^ "
+      fn bad1777() {
+        let g = plain1777();
+        let h = plain1777();
+        guarded_ref(h, st1777.count) = give_ret1777(g);
+        give1777(g);
+        give1777(h);
+      }"));
+  Alcotest.test_case "guarded_ref store: the value cannot release the store's own guard" `Quick
+    (expect_type_error "linear value 'g' was already consumed"
+       (guarded_store_base_1777 ^ "
+      fn bad1777() {
+        let g = plain1777();
+        guarded_ref(g, st1777.count) = give_ret1777(g);
+      }"));
+  Alcotest.test_case "guarded_ref store: a call in the value keeps lock order" `Quick
+    (expect_type_error "cannot acquire 'middle' (rank 35) while holding 'demo' (rank 40)"
+       (guarded_store_base_1777 ^ "
+      fn bad1777() {
+        let g = take1777();
+        guarded_ref(g, st1777.count) = middle1777();
+        give1777(g);
+      }"));
+  Alcotest.test_case "guarded_ref store: a pointer call in the value is refused" `Quick
+    (expect_type_error "a call through a function pointer while 'g' holds lock 'demo'"
+       (guarded_store_base_1777 ^ "
+      fn bad1777(cb: fn() -> usize) {
+        let g = take1777();
+        guarded_ref(g, st1777.count) = cb();
+        give1777(g);
       }"));
   Alcotest.test_case "guarded_ref's place cannot escape as a reference" `Quick
     (expect_type_error "its address would outlive the guard"

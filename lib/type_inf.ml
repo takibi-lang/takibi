@@ -16829,7 +16829,16 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                check_expr taints (check_expr taints moved false base_expr) false rhs
            | Ast.Index (base, i) ->
                check_index_store taints moved base i rhs
-           | _ -> moved (* not an lvalue; infer_expr already rejected it *))
+           | Ast.Call ("guarded_ref", _) ->
+               (* GitHub issue #1777, as check_stmt's guarded store. *)
+               require_no_taint_escape e.loc taints `Store rhs;
+               guarded_store_check taints moved lhs rhs
+           | _ ->
+               raise (TypeError (e.loc,
+                 "internal error: the ownership pass has no rule for this assignment target")))
+    and guarded_store_check taints moved place rhs =
+      let moved = check_expr taints moved false rhs in
+      check_expr ~as_place:true taints moved false place
     and check_index_store taints moved base index rhs =
       (* Match LLVM evaluation order: index, RHS, then the destination
          storage. Finding a place evaluates its selectors without moving
@@ -17046,12 +17055,19 @@ let infer_program (prog : Ast.toplevel list) : program_types =
            | Ast.Index (base, i) ->
                require_no_taint_escape loc taints `Store rhs;
                (check_index_store taints moved base i rhs, declared, taints)
+           | Ast.Call ("guarded_ref", _) ->
+               (* GitHub issue #1777: the bare guarded store. The stored
+                  value is walked under the store rule, then the place,
+                  in the order the store runs: the guard must still be live
+                  when the field is written, so a value that releases it
+                  (`guarded_ref(g, r.f) = give(g);`) is rejected. *)
+               require_no_taint_escape loc taints `Store rhs;
+               (guarded_store_check taints moved lhs rhs, declared, taints)
            | _ ->
-               (* Not an lvalue shape infer_expr's own Assign case would
-                  have already rejected during type inference -- this
-                  branch is unreachable in a program that passed type
-                  checking, kept only so this match stays exhaustive. *)
-               (moved, declared, taints))
+               (* Type inference accepts no other assignment target; a new
+                  one must be walked here rather than pass unchecked. *)
+               raise (TypeError (loc,
+                 "internal error: the ownership pass has no rule for this assignment target")))
       | Ast.Expr ({ desc = Ast.Call ("place_put",
                      ([guard; _; field; _] | [guard; field; _])); _ } as e)
         when Generic_variant.is_proven_empty_put e ->
