@@ -82,6 +82,7 @@ case "$command" in
                 fi
                 ;;
             'status --porcelain --untracked-files=no') : ;;
+            'ls-files --others --exclude-standard') printf '%b' "$TAKIBI_LAND_CONTROL_UNTRACKED" ;;
             'log -1 --format=%an'|'log -1 --format=%ae') printf 'Fixture\n' ;;
             "diff --no-renames --name-only origin/main 1111111111111111111111111111111111111111")
                 printf '%b' "$TAKIBI_LAND_CONTROL_DIFF" ;;
@@ -137,7 +138,8 @@ def land_script_files(source):
     return sorted(names)
 
 
-def run_case_outer(source, fail='', equal=False, real_model=False, diff='compiler/main.ml\n', route=None):
+def run_case_outer(source, fail='', equal=False, real_model=False, diff='compiler/main.ml\n', route=None,
+                   untracked=''):
     with tempfile.TemporaryDirectory(prefix='takibi-land-precheck-') as tmp:
         root = Path(tmp)
         (root / 'scripts').mkdir()
@@ -172,7 +174,7 @@ def run_case_outer(source, fail='', equal=False, real_model=False, diff='compile
         env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ['PATH'],
                    TAKIBI_LAND_CONTROL_ROOT=str(root), TAKIBI_LAND_CONTROL_FAIL=fail,
                    TAKIBI_LAND_CONTROL_EQUAL='1' if equal else '',
-                   TAKIBI_LAND_CONTROL_DIFF=diff,
+                   TAKIBI_LAND_CONTROL_DIFF=diff, TAKIBI_LAND_CONTROL_UNTRACKED=untracked,
                    TAKIBI_SESSION_REGISTRY=str(root / 'registry'),
                    TAKIBI_LAND_CONTROL_MODEL=model_runner, TAKIBI_LAND_CONTROL_PYTHON=sys.executable)
         result = subprocess.run(['bash', str(root / 'scripts/land.sh')],
@@ -227,6 +229,14 @@ def verify(source, route=None):
         assert [call[1] for call in trace if call[0] == 'make'] == [*lanes, 'clean', 'allcheck'], trace
         assert ['git', 'push', 'origin', '1' * 40 + ':refs/heads/main'] in trace, trace
         cases += 1
+    # GitHub issue #1771: an untracked, not-ignored file is refused by name
+    # before any gate, rebase or push; ignored outputs are never listed.
+    status, output, trace, log, kept = run_case(source, untracked='new.src\n')
+    assert status == 2 and 'land: untracked file: new.src' in output, output
+    assert not any(call[0] == 'make' for call in trace), trace
+    assert not any(call[:2] in (['git', 'push'], ['python3', 'scripts/checkpoint_rebase.py'])
+                   for call in trace), trace
+    cases += 1
     status, output, trace, log, kept = run_case(source, fail='clean')
     assert status == 1 and 'land: FAIL clean' in output, output
     assert [call[1] for call in trace if call[0] == 'make'] == [*lanes, 'clean'], trace
@@ -321,7 +331,10 @@ def main():
                replace_once(source, 'is over the budget; the land continues" | tee -a "$log"\n',
                             'is over the budget; the land continues" | tee -a "$log"\n        exit 1\n'),
                replace_once(source, 'python3 scripts/lane_delta.py --base origin/main --head "$tested"',
-                            'true')]
+                            'true'),
+               # #1771: the untracked-file refusal dropped.
+               replace_once(source, 'untracked=$(git ls-files --others --exclude-standard)',
+                            'untracked=')]
     # The path match moved to scripts/land_route.sh (#1687): a match that
     # accepts anything, and a lock route that keeps no lane of the tier.
     route_mutants = [replace_once(route, '*) [ "$path" = "$entry" ] && return 0 ;;', '*) return 0 ;;'),

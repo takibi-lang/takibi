@@ -14,6 +14,11 @@ prints PASS or FAIL with its elapsed time. With --record, each member that
 passed gets its row in scripts/timing_controls_hogged.tsv rewritten with
 today's date and the sha256 of the file it ran, which
 check_timing_controls_hogged.py compares with the file as it is now.
+
+Re-recording an edited member that runs every check_* (relayout-fragility):
+delete its old row from scripts/timing_controls_hogged.tsv first. During the
+run TAKIBI_HOG_MEMBER makes check_timing_controls_hogged.py skip the member,
+so a leftover row reads as a row for a gone member and the run fails.
 """
 import argparse
 import datetime

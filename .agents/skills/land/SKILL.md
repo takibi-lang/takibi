@@ -32,7 +32,8 @@ Run `scripts/land.sh`. It is the only way an agent pushes: a direct
 `git push` stays denied in the permission settings, and the script enforces
 the rule above in code. It:
 
-1. refuses a dirty tree, a detached HEAD, or a branch other than `main`;
+1. refuses a dirty tree (uncommitted tracked changes, or an untracked file
+   that is not ignored, #1771), a detached HEAD, or a branch other than `main`;
 2. fetches and rebases onto `origin/main` through
    `scripts/checkpoint_rebase.py` (#832): a stop whose only conflict is
    `docs/SPACE_CHECKPOINT.json` takes origin/main's side, and the branch's

@@ -46,6 +46,15 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     echo "land: uncommitted changes to tracked files; commit them first (never stashed here)" >&2
     exit 2
 fi
+# GitHub issue #1771: the gates build the working tree, so an untracked file
+# a tracked one names (a forgotten `git add`) would pass every gate and be
+# missing from the pushed commit. Ignored build outputs are not listed.
+untracked=$(git ls-files --others --exclude-standard)
+if [ -n "$untracked" ]; then
+    printf '%s\n' "$untracked" | sed 's/^/land: untracked file: /' >&2
+    echo "land: untracked files the gates would build with; add or ignore them (never cleaned here)" >&2
+    exit 2
+fi
 
 # A rebase writes commits, and git refuses to when no identity is configured
 # (a fresh container has none). Every commit being replayed keeps its own
@@ -325,6 +334,9 @@ fi
 # The check built from the working tree, not from the commit: a tracked file
 # edited while it ran means the green result was for a tree nobody will
 # push (2026-10-04, an edit made for the next change during a land).
+# Untracked files are not refused here: the precondition refused any before
+# the gates (#1771), so one that appeared during them is a build leak, which
+# scripts/untracked_leaks.py reports, not a source the commit forgot.
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     echo "land: tracked files changed during the check; refusing to push a commit the check did not build" >&2
     exit 2
