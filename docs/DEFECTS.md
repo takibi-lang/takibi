@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2150 | 2026-10-12 .. 2026-12-13 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2151 | 2026-10-12 .. 2026-12-16 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 52 |
 | test | 491 |
-| tooling | 517 |
+| tooling | 518 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 712 |
 | qemu | 48 |
 | hardware | 47 |
-| review | 1244 |
+| review | 1245 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 304 |
 | compiler lint | 14 |
 | model check | 64 |
-| build check | 726 |
+| build check | 727 |
 | test | 438 |
 | none | 615 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 60 | 73 | 6 | 9 | 90 | 143 | 20 | 4 | 9 | 0 | 0 | 414 |
+| 2026-12 | 60 | 73 | 6 | 9 | 90 | 144 | 20 | 4 | 9 | 0 | 0 | 415 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 99 | 3 | 11 | 289 | 1 | 414 |
+| 2026-12 | 7 | 4 | 0 | 99 | 3 | 11 | 290 | 1 | 415 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 38 | 3 | 7 | 176 | 59 | 131 | 414 |
+| 2026-12 | 38 | 3 | 7 | 177 | 59 | 131 | 415 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -198,3 +198,4 @@ every total and trend below leaves them out.
 | D2652 | 2026-12-13 | test | the QEMU main and debug lanes killed the net peer at a fixed 270 s KERNEL_QEMU_CEILING while the guest was still answering, because host load (allcheck, about 2x) moved the HTTPd listener past the room the ceiling left | test | #1554 |
 | D2653 | 2026-12-13 | tooling | #1554's closing commit left its docs/KNOWN_INTERMITTENTS.md row; the open-issue gate passed that land because the issue was still open during allcheck, and the next land (land-CK) was refused | build check | #1708,#1554 |
 | D2654 | 2026-12-13 | tooling | docs/defects.tsv rows cited pre-land commit hashes (D2652 and eight more) because a land rebases the branch after the row is written, and check_defect_ledger accepted any well-formed hash | build check | #1710,#1708 |
+| D2655 | 2026-12-16 | tooling | land.sh's dirty-tree guards used --untracked-files=no and the gates build the working tree, so a source file never git-added could pass every gate and be missing from the pushed commit | build check | #1771 |
