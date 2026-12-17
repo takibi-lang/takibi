@@ -147,3 +147,22 @@ its signature.
 About 640 of the roughly 1,650 reverted guest seconds come after the
 signature (678 excluded). The eight armed runs above take about 980 guest seconds
 and cannot end early: each must pass the whole suite.
+
+## Slice 1: reverted runs stop at their signature (decision A, 2026-12-17)
+
+`scripts/uart_signature_stop.py` ends a reverted race-window run as soon as
+its signature line is complete; the run still fails. 678 keeps its full run
+(its post-check reads the suite's counts), and 633 uses the churn runner,
+which this does not touch. Measured in this worktree, guest seconds of the
+reverted run (before: land 279b9092; after: issue-1802):
+
+| Window | before | after |
+|---|---:|---:|
+| 830-core0 | 113 | 6 |
+| 905-late-wake | 113 | 83 |
+| 705 | 168 | 84 |
+| 705-missed-arrival | 143 | 69 |
+| 609 | 46 | 40 |
+
+Land CPU seconds before and after come from the lane-timing-green records of
+the land before this slice and the land that carries it.
