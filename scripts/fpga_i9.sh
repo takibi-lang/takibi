@@ -107,9 +107,11 @@ kernel_image() {
 fb_kernel_image() {
   local out=$root/kernel/build/riscv32_kernel/fpga-i9-fb
   make --no-print-directory -C "$root" build >&2
+  # build_kernel's tools print to stdout: only the image path may reach it.
   ( cd "$root" && PYTHONPATH=$root/scripts python3 -c \
-    'import sys, run_riscv32_kernel_qemutest as r; print(r.build_kernel(sys.argv[1], sys.argv[2], platform=r.SOC_PLATFORMS["soc-fb"]))' \
-    "$root/_build/default/bin/main.exe" "$out" )
+    'import sys, run_riscv32_kernel_qemutest as r; r.build_kernel(sys.argv[1], sys.argv[2], platform=r.SOC_PLATFORMS["soc-fb"])' \
+    "$root/_build/default/bin/main.exe" "$out" ) >&2
+  echo "$out/kernel.bin"
 }
 
 flash_refusal() {
