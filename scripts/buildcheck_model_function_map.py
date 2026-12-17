@@ -99,6 +99,13 @@ ACTIVITY_RE = re.compile(
     r'KernelActivity::(\w+)=>\{return(?:bs)?"([a-z0-9-]+)"')
 ACTIVITY_SET = "kernel_activity_set"
 RESERVING = ("kernel_process_exit_reserved",)
+# Callers of a RESERVING function that no README row maps, each with why
+# it is not a modelled kernel path (#1834). Any other unmapped caller fails.
+UNMAPPED_CALLERS = {
+    "kernel_process_exit_continuation_probe":
+        "test-only probe of the exit continuation, run by the process tests; "
+        "never reached from a syscall, exception or idle path",
+}
 SITE_MARK_RE = re.compile(r"^\s*// model action: `(\w+)\.(\w+)`\s*$")
 ACTIVITY_NAME = "kernel_activity_name"
 
@@ -286,6 +293,17 @@ def reservation_errors(readme_rows: list[tuple[str, list[str]]],
                           "neither compiled kernel; update RESERVING")
             continue
         call = re.compile(rf"\b{reserving}\(")
+        for caller in sorted(program.defs):
+            if caller == reserving or caller in in_rows:
+                continue
+            if any(call_graph_table.callee_name(c) == reserving
+                   for row in program.defs[caller] for c in row["callees"]):
+                if caller not in UNMAPPED_CALLERS:
+                    errors.append(f"{caller} calls {reserving} but no "
+                                  "kernel/models/README.md row maps it; map "
+                                  "it to the action covering its reservation, "
+                                  "or list a test-only probe in "
+                                  "UNMAPPED_CALLERS with why (#1834)")
         for name in sorted(in_rows):
             if name == reserving:
                 continue
@@ -500,6 +518,13 @@ def controls_fail(tla_defs: dict[str, set[str]], rows: list[dict],
         "reservation marked with an absent action":
             good.replace("ChildExitStart`", "ControlAbsent`"),
     }
+    unmapped_rows = [r for r in planted(good).defs[reserving]] + [
+        dict(planted(good).defs["model_map_control_exit"][0],
+             name="model_map_control_unmapped")]
+    if not reservation_errors(ctl_rows, tla_defs, Program(
+            unmapped_rows + planted(good).defs["model_map_control_exit"],
+            read={"kernel/c.tkb": good, "kernel/r.tkb": ""}.__getitem__)):
+        failed.append("an unmapped new caller of the reserving function")
     for label, text in plants.items():
         if not reservation_errors(ctl_rows, tla_defs, planted(text)):
             failed.append(label)
@@ -580,7 +605,7 @@ def main() -> int:
         "path(s) are each justified, every row's review stamp matches the "
         "compiler's body hashes, and an unjustified row, a moved digest per "
         "row, a guard without its activity call and an unmapped same-hold "
-        "reservation path (#1834) are refused",
+        "reservation path or caller (#1834) are refused",
         action_rows=len(readme_rows),
         dropped_paths=drops,
         models=len({model for model, _ in readme_rows}))

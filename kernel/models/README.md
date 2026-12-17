@@ -852,7 +852,7 @@ of a reserving function (`RESERVING` in the script, today
 `kernel_process_exit_reserved`) inside a function a row maps to sit right
 under a `` // model action: `Model.Action` `` comment, and that action's row
 to map the enclosing function (#1834). A new reservation path is refused
-until someone names the action it is read against, or adds one.
+until someone names the action it is read against, or adds one. A caller no row maps is refused too, unless it is a test-only probe listed in the script's `UNMAPPED_CALLERS` with why.
 
 ## FixedDmaOwnership.tla -- a fixed allocation across RX and TX DMA (#596, #707)
 
