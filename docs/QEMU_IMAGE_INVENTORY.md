@@ -185,3 +185,26 @@ production image. The land compiles 44 race-window overlay objects in place of
 No change. `run_kernel_probe_refusals_qemutest.sh` already stops QEMU at its
 completion marker, so 651-no-peer, 651-resume-old and 1517-admitted-drain
 have no suite tail to cut.
+
+## Slice 4: one shared armed race kernel (decision C, 2026-12-17)
+
+`build_qemu_race_window.py --shared` builds `kernel-race-shared-armed.elf`,
+one overlay carrying the spins and prepared holds of 603, 609, 633, 678,
+651, 1211 and 1517-admitted-drain. Each insertion sits inside
+`race_window_selected(K)`, and the lane writes K into `test_race_window` in a
+copy of the ELF (`patch_reverted_control.py race:WINDOW`).
+`check_race_window_shared.py` proves every insertion is gated by its own
+window. The three #1481 windows rewrite the same anchors three ways, so they
+keep their own armed overlays. Their reverted kernels and every other
+reverted control are unchanged. Production and kernel.elf are not touched;
+no kernel source changed.
+
+Counts per land (QEMU race-window overlays): 44 compiled and 30 linked
+before, 37 compiled and 24 linked after. Guest time is unchanged.
+
+Evidence: every armed lane crossed its own window when selected (603, 609,
+633 churn, 678, 651, 1211 and the 1517 admitted-drain probe-refusals run all
+PASS, each with its reverted control failing on its signature). The shared
+kernel with no window selected passed the whole ordinary suite in 110 guest
+seconds, about the time of the ordinary kernel, with no fixture marker on
+its UART.
