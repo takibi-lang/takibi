@@ -1,11 +1,12 @@
 // The production root's definitions of the workload probe hooks (GitHub
 // issue #1641). A test root links kernel/kernel/workload_evidence.tkb, the
 // busy pair and the peer workloads /etc/inittab's fixtures report to, and
-// the scheduler, the timer tick, exec and the workload-progress syscall call
-// its functions by name. A production image runs no such fixture, so each
-// hook here is what those paths do with nothing to report to: notes do
-// nothing, the scheduler skips no pick, and every workload-progress answer
-// refuses with EINVAL, as an unknown tag would.
+// the scheduler, the timer tick and exec call its functions by name. A
+// production image runs no such fixture, so each hook here is what those
+// paths do with nothing to report to: notes do nothing and the scheduler
+// skips no pick. The workload-progress syscall's answers are not here: the
+// production root's kernel_syscall_test_control (kernel/init/production.tkb)
+// refuses every tag without them (GitHub issues #1743, #1769).
 //
 // Current limitations (2026-12-10):
 // - The signatures are kept equal to workload_evidence.tkb's by the
@@ -80,66 +81,4 @@ fn workload_exec_commit_note() {
 }
 
 fn workload_clone_note(parent: usize) {
-}
-
-// The workload-progress syscall's answers.
-fn workload_peer_read_progress(bytes: usize, checksum: usize) -> usize {
-    return LINUX_EINVAL;
-}
-
-fn workload_peer_core_read_ready() -> usize {
-    return LINUX_EINVAL;
-}
-
-fn workload_peer_read_peer_ready() -> usize {
-    return LINUX_EINVAL;
-}
-
-fn workload_peer_net_wake_progress(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], step: usize)
-        -> WorkloadPeerNetWakeResult !{unsafe} {
-    return WorkloadPeerNetWakeResult::Refused;
-}
-
-fn workload_peer_console_progress(first: usize, total: usize) -> usize {
-    return LINUX_EINVAL;
-}
-
-fn workload_peer_tty_progress(count: usize, checksum: usize) -> usize {
-    return LINUX_EINVAL;
-}
-
-fn workload_settings_wake_progress(operation: usize, count: usize,
-                                   checksum: usize) -> usize !{unsafe} {
-    return LINUX_EINVAL;
-}
-
-fn workload_peer_wait_report() -> usize {
-    return LINUX_EINVAL;
-}
-
-fn workload_peer_exec_report() -> usize {
-    return LINUX_EINVAL;
-}
-
-fn workload_peer_fork_report() -> usize {
-    return LINUX_EINVAL;
-}
-
-fn workload_peer_mutation_report() -> usize {
-    return LINUX_EINVAL;
-}
-
-fn workload_move_cost_progress(phase: usize, round: usize, cold: usize)
-        -> usize !{unsafe} {
-    return LINUX_EINVAL;
-}
-
-fn workload_busy_record_progress(
-        current: borrow ProcessCurrent[process, ProcessState::Running],
-        tag: usize, checksum: usize, input_steps: usize) -> usize !{unsafe} {
-    return LINUX_EINVAL;
-}
-
-fn workload_peer_sleep_progress(step: usize, child: usize) -> usize !{unsafe} {
-    return LINUX_EINVAL;
 }

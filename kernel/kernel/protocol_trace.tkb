@@ -141,6 +141,7 @@ private fn protocol_trace_record(
 
 // Opening: forget every earlier window. The caller then observes every
 // process and core, which records them all, as sequence 0.
+#[test_only]
 fn protocol_trace_prepare_open(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) {
     atomic_word_store(&protocol_trace_sequence, 0);
@@ -160,6 +161,7 @@ must_use variant ProtocolTraceOpenResult { Opened; ReservationPending; Invalid; 
 // The wire format has no explicit per-CPU reservation. A snapshot may start
 // only when every Running process is visible as current or stood-on. Later
 // Ready -> Running holds let the replay infer reservations normally.
+#[test_only]
 fn protocol_trace_commit_open(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> ProtocolTraceOpenResult {
     let count: usize = atomic_word_load(&protocol_trace_process_count);
@@ -181,6 +183,7 @@ fn protocol_trace_commit_open(
 // Deterministic regression for the real failed snapshot: Running pid 2 is
 // reserved off-core while CPU 1 holds pid 85. Publishing that candidate must
 // be refused, and a later candidate with CPU 0 holding pid 2 must open.
+#[test_only]
 fn protocol_trace_open_probe(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> bool {
     protocol_trace_prepare_open(guard);
@@ -206,13 +209,16 @@ fn protocol_trace_open_probe(
     }
 }
 
+#[test_only]
 private fn protocol_trace_stop() { atomic_word_store(&protocol_trace_active, 0); }
 
+#[test_only]
 fn protocol_trace_reporting(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> bool {
     return guarded_ref(guard, protocol_trace_events.reporting);
 }
 
+#[test_only]
 fn protocol_trace_begin_report(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> ProtocolTraceReportStart {
     if (protocol_trace_reporting(guard)) {
@@ -228,6 +234,7 @@ fn protocol_trace_begin_report(
     return ProtocolTraceReportStart::Started(header);
 }
 
+#[test_only]
 fn protocol_trace_end_report(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) {
     guarded_ref(guard, protocol_trace_events.reporting) = false;
@@ -336,6 +343,7 @@ fn protocol_trace_pass_end(
     }
 }
 
+#[test_only]
 private fn protocol_trace_put(value: usize) {
     if (value == PROTOCOL_TRACE_NONE) {
         kernel_boot_log(" -");
@@ -345,6 +353,7 @@ private fn protocol_trace_put(value: usize) {
     }
 }
 
+#[test_only]
 private fn protocol_trace_copy_row(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         slot: {0..<PROTOCOL_TRACE_EVENTS as usize}) -> ProtocolTraceEvent {
@@ -364,6 +373,7 @@ private fn protocol_trace_copy_row(
 
 // Exercise the same guarded admission and row-copy helpers before the real
 // opening resets this synthetic snapshot. No UART output or new lane.
+#[test_only]
 private fn protocol_trace_report_probe(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> bool {
     let ProtocolTraceReportStart::Started(header) = protocol_trace_begin_report(guard) else {
@@ -384,6 +394,7 @@ private fn protocol_trace_report_probe(
 
 // The caller owns the Reporting window. Take one short hold per copied row
 // and leave the guard before formatting any part of the wire report.
+#[test_only]
 fn protocol_trace_report(header: ProtocolTraceReportHeader) {
     kernel_boot_log("protocol-trace: begin cores=");
     uart_put_udec(kernel_online_core_count());
@@ -405,6 +416,7 @@ fn protocol_trace_report(header: ProtocolTraceReportHeader) {
     kernel_boot_log("protocol-trace: end\n");
 }
 
+#[test_only]
 private fn protocol_trace_print_row(row: ProtocolTraceEvent) {
     kernel_boot_log("protocol-trace: ");
     uart_put_udec(row.sequence);

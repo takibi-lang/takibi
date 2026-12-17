@@ -66,6 +66,7 @@ private let mut el1_position_probe_blocked: AtomicWord;
 // whichever it is, not a fixed one (#1682, cores treated alike).
 private let mut el1_position_probe_core: AtomicWord;
 
+#[test_only]
 fn el1_position_probe_arm(pid: usize) !{unsafe} {
     preempt_off (cpu) { atomic_word_store(&el1_position_probe_core, cpu_here_index(cpu)); }
     atomic_word_store(&el1_position_probe_blocked, 0);
@@ -85,6 +86,7 @@ fn el1_position_probe_note_blocked() {
     atomic_word_store(&el1_position_probe_blocked, 1);
 }
 
+#[test_only]
 fn el1_position_probe_has_blocked() -> bool {
     return atomic_word_load(&el1_position_probe_blocked) != 0;
 }
@@ -104,6 +106,7 @@ struct per_cpu El1SwitchPending {
 }
 private let mut el1_switch_pending: [El1SwitchPending; KERNEL_MAX_CORES];
 
+#[test_only]
 fn el1_preempt_window_open(pid: usize) {
     atomic_word_store(&el1_preempt_window_pid, pid);
 }
@@ -115,6 +118,7 @@ fn el1_preempt_window_close() {
 // The real window (#638 stage 9 (c)): every tick of `pid`'s syscalls is a
 // candidate, still only at count zero (the caller's consult). It stays open
 // across its switches until el1_preempt_real_close.
+#[test_only]
 fn el1_preempt_real_open(pid: usize) {
     atomic_word_store(&el1_preempt_real_base, atomic_word_load(&el1_preempt_switches));
     atomic_word_store(&el1_preempt_real_cross, 0);
@@ -123,6 +127,7 @@ fn el1_preempt_real_open(pid: usize) {
 }
 
 // Close it; the switches taken while it was open.
+#[test_only]
 fn el1_preempt_real_close() -> usize {
     atomic_word_store(&el1_preempt_window_pid, 0);
     atomic_word_store(&el1_preempt_window_real, 0);
@@ -132,6 +137,7 @@ fn el1_preempt_real_close() -> usize {
 }
 
 // Switches the spin window took: every switch, less the closed real windows'.
+#[test_only]
 fn el1_preempt_spin_switches_read() -> usize {
     return atomic_word_load(&el1_preempt_switches) - atomic_word_load(&el1_preempt_real_total);
 }
@@ -151,10 +157,12 @@ fn el1_preempt_count_refused() {
     atomic_word_fetch_add(&el1_preempt_count_refusals, 1);
 }
 
+#[test_only]
 fn el1_preempt_count_refusals_read() -> usize {
     return atomic_word_load(&el1_preempt_count_refusals);
 }
 
+#[test_only]
 fn el1_preempt_switches_read() -> usize {
     return atomic_word_load(&el1_preempt_switches);
 }
@@ -163,6 +171,7 @@ fn el1_preempt_irq_return_resume_note() {
     atomic_word_fetch_add(&el1_preempt_irq_return_resumes, 1);
 }
 
+#[test_only]
 fn el1_preempt_irq_return_resumes_read() -> usize {
     return atomic_word_load(&el1_preempt_irq_return_resumes);
 }
@@ -195,6 +204,7 @@ fn el1_preempt_real_resume_note() {
     } else { }
 }
 
+#[test_only]
 fn el1_preempt_real_cross_read() -> usize {
     return atomic_word_load(&el1_preempt_real_cross);
 }

@@ -50,6 +50,8 @@ use "kernel/kernel/task_mutex_spin_evidence.tkb";
 // GitHub issue #1626 S2: the protocol-trace TaskMutex hook.
 use "kernel/kernel/task_mutex_trace_evidence.tkb";
 use "kernel/kernel/ext2_deferred_reclaim_evidence.tkb";
+// GitHub issues #1743, #1769: the workload-progress syscall's hooks.
+use "kernel/kernel/test_control_evidence.tkb";
 
 // GitHub issue #270: the boot-resource baselines were locals of
 // kernel_test_driver_run() while the end-of-fixture report ran inside it.

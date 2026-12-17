@@ -16,8 +16,17 @@ The check is the depfile's, not a boot: no lane runs a production image on
 every land (D43). It does not decide that the image works, only that the
 test machinery left it.
 
-Usage: buildcheck_production_image.py DEPFILE
+GitHub issues #1743 and #1769: with --elf, the linked image is read too.
+The workload-progress syscall's hooks are root-supplied, and a production
+root refuses every tag, so after --gc-sections the kernel functions only
+those hooks reach are absent. TEST_CONTROL_ONLY lists them; finding one in
+the image means a production path reaches it again (the hang-core spin and
+the real EL1 preemption window were open to every process before).
+
+Usage: buildcheck_production_image.py DEPFILE [--elf ELF]
 """
+
+import subprocess
 
 import sys
 from pathlib import Path
@@ -45,6 +54,34 @@ def compiled(depfile: Path) -> set[str]:
     return result
 
 
+# Kernel functions reached only from the test root's workload-progress
+# hooks (kernel/kernel/test_control_evidence.tkb).
+TEST_CONTROL_ONLY = (
+    "uart_irq_hang_arm",
+    "kernel_process_el1_preempt_scenario",
+    "kernel_process_el1_preempt_real_open",
+    "kernel_process_el1_preempt_real_close",
+    "kernel_process_el1_preempt_real_close_cross",
+    "kernel_process_protocol_trace_open",
+    "kernel_process_protocol_trace_close",
+    "kernel_process_spread_timer_progress",
+    "kernel_process_stack_owner_probe",
+    "syscall_probe_ext2_position_holder",
+)
+
+
+def linked_symbols(elf: Path) -> set[str]:
+    out = subprocess.run(["llvm-nm-20", "--defined-only", str(elf)],
+                         check=True, capture_output=True, text=True).stdout
+    return {line.split()[-1] for line in out.splitlines() if line.split()}
+
+
+def image_problems(symbols: set[str]) -> list[str]:
+    return [f"{name}: a test-control hook's callee is linked into a production "
+            "image; reach it only from kernel/kernel/test_control_evidence.tkb"
+            for name in TEST_CONTROL_ONLY if name in symbols]
+
+
 def problems(sources: set[str], table: trust_class.Table) -> list[str]:
     found = []
     for name in sorted(sources):
@@ -57,16 +94,22 @@ def problems(sources: set[str], table: trust_class.Table) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
+    if len(argv) not in (2, 4) or (len(argv) == 4 and argv[2] != "--elf"):
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 2
     depfile = Path(argv[1])
+    elf = Path(argv[3]) if len(argv) == 4 else None
     if not depfile.exists():
         print(f"FAIL production-image: {depfile} does not exist", file=sys.stderr)
         return 1
     table, table_errors = trust_class.read_table()
     sources = compiled(depfile)
     errors = table_errors + problems(sources, table)
+    if elf is not None:
+        if not elf.exists():
+            errors.append(f"{elf} does not exist")
+        else:
+            errors += image_problems(linked_symbols(elf))
     if not sources:
         errors.append(f"{depfile}: names no kernel source")
     for error in errors:
@@ -75,7 +118,8 @@ def main(argv: list[str]) -> int:
         print(f"FAIL production-image: {len(errors)} problem(s)")
         return 1
     report_pass("production-image",
-                "the production image links no kernel-test file",
+                "the production image links no kernel-test file"
+                + (" and no test-control callee" if elf is not None else ""),
                 sources=len(sources))
     return 0
 

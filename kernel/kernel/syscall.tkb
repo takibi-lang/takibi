@@ -6769,6 +6769,14 @@ enum ListenerReadyLabel: u8 { ConnectedFixture; Persistent; }
 // The answer of the root-supplied workload_peer_net_wake_progress (GitHub
 // issue #1641): /bin/peer-net-wake's step, mapped to the syscall result
 // at its one call site below.
+// The answer of the root-supplied kernel_syscall_test_control (GitHub
+// issues #1743, #1769): a value for the caller, or /bin/peer-net-wake's
+// block until a frame arrives.
+must_use variant TestControlAnswer {
+    Resume(usize);
+    BlockNetRx;
+}
+
 must_use variant WorkloadPeerNetWakeResult {
     Cpu(usize);
     Block;
@@ -10291,7 +10299,8 @@ private fn syscall_with_position(reader: &mut SyscallExt2Reader,
 }
 
 // Scratch fixture entry: the holder alone has the real EL1 window.
-private fn syscall_probe_ext2_position_holder(fd: usize, waiter: usize) -> usize !{unsafe} {
+#[test_only]
+fn syscall_probe_ext2_position_holder(fd: usize, waiter: usize) -> usize !{unsafe} {
     if (el1_preempt_window_admits(kernel_process_current_pid(), 0) == false) {
         return LINUX_EINVAL;
     }
@@ -10465,179 +10474,21 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_current(frame, SyscallAction::Block, current_authority);
     }
 
-    // The busy pair /etc/inittab starts reports a finished round here.
-    // x0 names which of the two entries is speaking; the caller's identity
-    // and the fairness arithmetic are kernel/kernel/workload_evidence.tkb's,
-    // and the non-zero answer is that file telling the caller the
-    // measurement is over.
+    // GitHub issues #1743, #1769: the workload-progress syscall serves only
+    // the test image's EL0 fixtures. The root supplies its whole answer: a
+    // test root's runs the hooks (kernel/kernel/test_control_evidence.tkb),
+    // a production root's refuses every tag.
     if (number == AARCH64_NR_TAKIBI_WORKLOAD_PROGRESS) {
-        // #1626 S2: /bin/protocol-trace's TaskMutex park, the root-supplied
-        // kernel_syscall_task_mutex_trace_probe (kernel/kernel/
-        // task_mutex_trace_evidence.tkb); a production root's refuses.
-        if (x0 == 30) {
-            return syscall_finish_current(frame,
-                SyscallAction::Resume(kernel_syscall_task_mutex_trace_probe(x1, x2)),
-                current_authority);
-        }
-        // #1626 (ii): /bin/protocol-trace's deferred inode reclaim, the
-        // root-supplied kernel_syscall_ext2_deferred_reclaim_probe (kernel/
-        // kernel/ext2_deferred_reclaim_evidence.tkb); a production root's
-        // refuses.
-        if (x0 == 31) {
-            return syscall_finish_current(frame,
-                SyscallAction::Resume(kernel_syscall_ext2_deferred_reclaim_probe(x1, x2)),
-                current_authority);
-        }
-        if (x0 == 29) {
-            let mut result: usize = 0;
-            if (x2 == 0) {
-                if (el1_position_probe_matches(kernel_process_current_pid())) { result = 1; }
-            } else {
-                result = syscall_probe_ext2_position_holder(x1, x2);
+        match kernel_syscall_test_control(current_authority, x0, x1, x2, x3) {
+            TestControlAnswer::Resume(value) => {
+                return syscall_finish_current(frame, SyscallAction::Resume(value), current_authority);
             }
-            return syscall_finish_current(frame, SyscallAction::Resume(result), current_authority);
-        }
-        // /bin/spread: x1 names the child, x2 selects arm (1) or poll (0).
-        // Integers here are the EL0 wire encoding of the closed result.
-        if (x0 == 21) {
-            if (x2 > 1) { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority); }
-            match kernel_process_spread_timer_progress(x1, x2 == 1) {
-                SpreadTimerResult::Invalid => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority); }
-                SpreadTimerResult::Armed => { return syscall_finish_current(frame, SyscallAction::Resume(1), current_authority); }
-                SpreadTimerResult::Pending => { return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority); }
-                SpreadTimerResult::Observed => { return syscall_finish_current(frame, SyscallAction::Resume(2), current_authority); }
+            TestControlAnswer::BlockNetRx => {
+                kernel_process_current_set_pending_block(current_authority,
+                    ProcessWaitReason::NetRx, 0);
+                return syscall_finish_current(frame, SyscallAction::Block, current_authority);
             }
         }
-        if (x0 == 3) {
-            return syscall_finish_current(frame, SyscallAction::Resume(workload_peer_read_progress(x1, x2)), current_authority);
-        }
-        if (x0 == 4) {
-            return syscall_finish_current(frame, SyscallAction::Resume(
-                workload_peer_console_progress(x1, x2)), current_authority);
-        }
-        if (x0 == 5) {
-            return syscall_finish_current(frame, SyscallAction::Resume(workload_peer_tty_progress(x1, x2)), current_authority);
-        }
-        // /bin/peer-settings (GitHub issue #635).
-        if (x0 == 20) {
-            return syscall_finish_current(frame, SyscallAction::Resume(
-                workload_settings_wake_progress(x1, x2, x3)), current_authority);
-        }
-        if (x0 == 6) {
-            match workload_peer_net_wake_progress(current_authority, x1) {
-                WorkloadPeerNetWakeResult::Cpu(cpu) => {
-                    return syscall_finish_current(frame, SyscallAction::Resume(cpu), current_authority);
-                }
-                WorkloadPeerNetWakeResult::Block => {
-                    kernel_process_current_set_pending_block(current_authority,
-                        ProcessWaitReason::NetRx, 0);
-                    return syscall_finish_current(frame, SyscallAction::Block, current_authority);
-                }
-                WorkloadPeerNetWakeResult::Resumed => {
-                    return syscall_finish_current(frame, SyscallAction::Resume(1), current_authority);
-                }
-                WorkloadPeerNetWakeResult::Refused => {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
-                }
-            }
-        }
-        if (x0 == 10) {
-            return syscall_finish_current(frame, SyscallAction::Resume(
-                workload_peer_core_read_ready()), current_authority);
-        }
-        if (x0 == 11) {
-            return syscall_finish_current(frame, SyscallAction::Resume(
-                workload_peer_read_peer_ready()), current_authority);
-        }
-        // /lib/hang-core (GitHub issue #980): step 0 arms core x2's masked
-        // spin, step 1 reads which core spins (1 + core, or 0).
-        if (x0 == 24) {
-            if (x1 == 0) {
-                return syscall_finish_current(frame, SyscallAction::Resume(
-                    uart_irq_hang_arm(x2)), current_authority);
-            }
-            return syscall_finish_current(frame, SyscallAction::Resume(
-                uart_irq_hang_active_cpu()), current_authority);
-        }
-        // /bin/peer-sleep (GitHub issue #829).
-        if (x0 == 23) {
-            return syscall_finish_current(frame, SyscallAction::Resume(
-                workload_peer_sleep_progress(x1, x2)), current_authority);
-        }
-        // /bin/peer-fork (GitHub issue #611).
-        if (x0 == 19) {
-            return syscall_finish_current(frame, SyscallAction::Resume(workload_peer_fork_report()), current_authority);
-        }
-        // /bin/peer-exec-image (GitHub issue #610).
-        if (x0 == 18) {
-            return syscall_finish_current(frame, SyscallAction::Resume(workload_peer_exec_report()), current_authority);
-        }
-        // /bin/protocol-trace's window (GitHub issue #606).
-        if (x0 == 16) {
-            match kernel_process_protocol_trace_open() {
-                ProtocolTraceOpenResult::Opened => { return syscall_finish_current(frame, SyscallAction::Resume(1), current_authority); }
-                ProtocolTraceOpenResult::ReservationPending => { return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority); }
-                ProtocolTraceOpenResult::Busy => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBUSY), current_authority); }
-                ProtocolTraceOpenResult::Invalid => { return syscall_finish_current(frame, SyscallAction::Resume(~(0 as usize)), current_authority); }
-            }
-        }
-        if (x0 == 17) {
-            match kernel_process_protocol_trace_close() {
-                ProtocolTraceCloseResult::Reported => { return syscall_finish_current(frame, SyscallAction::Resume(1), current_authority); }
-                ProtocolTraceCloseResult::Busy => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBUSY), current_authority); }
-            }
-        }
-        // /bin/protocol-trace's real EL1 preemption (#638 stage 8): x1 is the
-        // CPU the last phase must be taken on.
-        if (x0 == 25) {
-            return syscall_finish_current(frame, SyscallAction::Resume(
-                kernel_process_el1_preempt_scenario(x1)), current_authority);
-        }
-        // /bin/protocol-trace's real EL1 preemption window (#638 stage 9 (c)):
-        // 26 opens it for the caller; 27 closes it, x1 = 1 when every read the
-        // caller checked was intact, and answers the switches taken.
-        if (x0 == 26) {
-            return syscall_finish_current(frame, SyscallAction::Resume(
-                kernel_process_el1_preempt_real_open()), current_authority);
-        }
-        if (x0 == 27) {
-            return syscall_finish_current(frame, SyscallAction::Resume(
-                kernel_process_el1_preempt_real_close(x1)), current_authority);
-        }
-        // 28 closes the cross-CPU phase's window (#638 stage 9), x1 as for
-        // 27, and answers the El1 resumes taken on another CPU.
-        if (x0 == 28) {
-            return syscall_finish_current(frame, SyscallAction::Resume(
-                kernel_process_el1_preempt_real_close_cross(x1)), current_authority);
-        }
-        // /bin/protocol-trace's log-ring window (GitHub issue #656).
-        if (x0 == 22) {
-            // Root-supplied (GitHub issue #1629): a test root's runs the
-            // log-storm probe (kernel/kernel/log_storm_evidence.tkb); a
-            // production root's answers false.
-            if (kernel_syscall_log_storm_trace_probe()) {
-                return syscall_finish_current(frame, SyscallAction::Resume(1), current_authority);
-            }
-            return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
-        }
-        // /bin/peer-mutate's wait4 half (GitHub issue #609).
-        if (x0 == 15) {
-            return syscall_finish_current(frame, SyscallAction::Resume(workload_peer_wait_report()), current_authority);
-        }
-        // /bin/peer-mutate (GitHub issue #597).
-        if (x0 == 14) {
-            return syscall_finish_current(frame, SyscallAction::Resume(workload_peer_mutation_report()), current_authority);
-        }
-        // /bin/movecost (GitHub issue #503): x1 is the phase.
-        if (x0 == 13) {
-            return syscall_finish_current(frame, SyscallAction::Resume(
-                workload_move_cost_progress(x1, x2, x3)), current_authority);
-        }
-        // /bin/spread (GitHub issue #582): x1 is its Ready child.
-        if (x0 == 12) {
-            return syscall_finish_current(frame, SyscallAction::Resume(kernel_process_stack_owner_probe(x1)), current_authority);
-        }
-        return syscall_finish_current(frame, SyscallAction::Resume(workload_busy_record_progress(current_authority, x0, x1, x2)), current_authority);
     }
 
     if (number == AARCH64_NR_TAKIBI_PARENT_PROGRESS) {

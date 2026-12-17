@@ -1,0 +1,126 @@
+// Kernel-test file (scripts/trust_class.tsv): the test root's half of the
+// workload-progress syscall, linked only by the test root
+// (kernel/init/test_driver.tkb).
+//
+// GitHub issues #1743 and #1769: every tag of this syscall is a hook for an
+// EL0 fixture on the test image -- the busy pair, the peer workloads,
+// /bin/spread, /bin/movecost, /lib/hang-core and /bin/protocol-trace. Some
+// of them arm kernel behaviour no production process may ask for: tag 24
+// makes a core spin with interrupts masked, tag 26 opens EL1 preemption to
+// the caller. syscall.tkb calls the root-supplied
+// kernel_syscall_test_control for the whole syscall; kernel/init/
+// production.tkb defines one that refuses every tag, so a production image
+// links none of the hooks below and answers EINVAL to any caller.
+//
+// A later test-only arming call (GitHub issue #1802) is one more arm here
+// and changes no production file.
+//
+// Current limitations (2026-12-17):
+// - Integers are the EL0 wire encoding the fixtures read; the fixtures'
+//   sources name each tag's meaning.
+// - The syscall number is still Linux's map_shadow_stack (GitHub issue
+//   #1726); syscall.tkb names it only through
+//   AARCH64_NR_TAKIBI_WORKLOAD_PROGRESS.
+use "kernel/kernel/el1_preempt_scenario.tkb";
+
+fn kernel_syscall_test_control(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        x0: usize, x1: usize, x2: usize, x3: usize) -> TestControlAnswer !{unsafe} {
+    // #1626 S2: /bin/protocol-trace's TaskMutex park
+    // (kernel/kernel/task_mutex_trace_evidence.tkb).
+    if (x0 == 30) {
+        return TestControlAnswer::Resume(kernel_syscall_task_mutex_trace_probe(x1, x2));
+    }
+    // #1626 (ii): /bin/protocol-trace's deferred inode reclaim
+    // (kernel/kernel/ext2_deferred_reclaim_evidence.tkb).
+    if (x0 == 31) {
+        return TestControlAnswer::Resume(kernel_syscall_ext2_deferred_reclaim_probe(x1, x2));
+    }
+    if (x0 == 29) {
+        let mut result: usize = 0;
+        if (x2 == 0) {
+            if (el1_position_probe_matches(kernel_process_current_pid())) { result = 1; }
+        } else {
+            result = syscall_probe_ext2_position_holder(x1, x2);
+        }
+        return TestControlAnswer::Resume(result);
+    }
+    // /bin/spread: x1 names the child, x2 selects arm (1) or poll (0).
+    if (x0 == 21) {
+        if (x2 > 1) { return TestControlAnswer::Resume(LINUX_EINVAL); }
+        match kernel_process_spread_timer_progress(x1, x2 == 1) {
+            SpreadTimerResult::Invalid => { return TestControlAnswer::Resume(LINUX_EINVAL); }
+            SpreadTimerResult::Armed => { return TestControlAnswer::Resume(1); }
+            SpreadTimerResult::Pending => { return TestControlAnswer::Resume(0); }
+            SpreadTimerResult::Observed => { return TestControlAnswer::Resume(2); }
+        }
+    }
+    if (x0 == 3) { return TestControlAnswer::Resume(workload_peer_read_progress(x1, x2)); }
+    if (x0 == 4) { return TestControlAnswer::Resume(workload_peer_console_progress(x1, x2)); }
+    if (x0 == 5) { return TestControlAnswer::Resume(workload_peer_tty_progress(x1, x2)); }
+    // /bin/peer-settings (GitHub issue #635).
+    if (x0 == 20) { return TestControlAnswer::Resume(workload_settings_wake_progress(x1, x2, x3)); }
+    if (x0 == 6) {
+        match workload_peer_net_wake_progress(current_authority, x1) {
+            WorkloadPeerNetWakeResult::Cpu(cpu) => { return TestControlAnswer::Resume(cpu); }
+            WorkloadPeerNetWakeResult::Block => { return TestControlAnswer::BlockNetRx; }
+            WorkloadPeerNetWakeResult::Resumed => { return TestControlAnswer::Resume(1); }
+            WorkloadPeerNetWakeResult::Refused => { return TestControlAnswer::Resume(LINUX_EINVAL); }
+        }
+    }
+    if (x0 == 10) { return TestControlAnswer::Resume(workload_peer_core_read_ready()); }
+    if (x0 == 11) { return TestControlAnswer::Resume(workload_peer_read_peer_ready()); }
+    // /lib/hang-core (GitHub issue #980): step 0 arms core x2's masked
+    // spin, step 1 reads which core spins (1 + core, or 0).
+    if (x0 == 24) {
+        if (x1 == 0) { return TestControlAnswer::Resume(uart_irq_hang_arm(x2)); }
+        return TestControlAnswer::Resume(uart_irq_hang_active_cpu());
+    }
+    // /bin/peer-sleep (GitHub issue #829).
+    if (x0 == 23) { return TestControlAnswer::Resume(workload_peer_sleep_progress(x1, x2)); }
+    // /bin/peer-fork (GitHub issue #611).
+    if (x0 == 19) { return TestControlAnswer::Resume(workload_peer_fork_report()); }
+    // /bin/peer-exec-image (GitHub issue #610).
+    if (x0 == 18) { return TestControlAnswer::Resume(workload_peer_exec_report()); }
+    // /bin/protocol-trace's window (GitHub issue #606).
+    if (x0 == 16) {
+        match kernel_process_protocol_trace_open() {
+            ProtocolTraceOpenResult::Opened => { return TestControlAnswer::Resume(1); }
+            ProtocolTraceOpenResult::ReservationPending => { return TestControlAnswer::Resume(0); }
+            ProtocolTraceOpenResult::Busy => { return TestControlAnswer::Resume(LINUX_EBUSY); }
+            ProtocolTraceOpenResult::Invalid => { return TestControlAnswer::Resume(~(0 as usize)); }
+        }
+    }
+    if (x0 == 17) {
+        match kernel_process_protocol_trace_close() {
+            ProtocolTraceCloseResult::Reported => { return TestControlAnswer::Resume(1); }
+            ProtocolTraceCloseResult::Busy => { return TestControlAnswer::Resume(LINUX_EBUSY); }
+        }
+    }
+    // /bin/protocol-trace's real EL1 preemption (#638 stage 8): x1 is the
+    // CPU the last phase must be taken on.
+    if (x0 == 25) { return TestControlAnswer::Resume(kernel_process_el1_preempt_scenario(x1)); }
+    // The real EL1 preemption window (#638 stage 9 (c)): 26 opens it for
+    // the caller; 27 closes it, x1 = 1 when every read the caller checked
+    // was intact, and answers the switches taken; 28 closes the cross-CPU
+    // phase's window, x1 as for 27, and answers the El1 resumes taken on
+    // another CPU.
+    if (x0 == 26) { return TestControlAnswer::Resume(kernel_process_el1_preempt_real_open()); }
+    if (x0 == 27) { return TestControlAnswer::Resume(kernel_process_el1_preempt_real_close(x1)); }
+    if (x0 == 28) { return TestControlAnswer::Resume(kernel_process_el1_preempt_real_close_cross(x1)); }
+    // /bin/protocol-trace's log-ring window (GitHub issue #656).
+    if (x0 == 22) {
+        if (kernel_syscall_log_storm_trace_probe()) { return TestControlAnswer::Resume(1); }
+        return TestControlAnswer::Resume(0);
+    }
+    // /bin/peer-mutate's wait4 half (GitHub issue #609) and its report (#597).
+    if (x0 == 15) { return TestControlAnswer::Resume(workload_peer_wait_report()); }
+    if (x0 == 14) { return TestControlAnswer::Resume(workload_peer_mutation_report()); }
+    // /bin/movecost (GitHub issue #503): x1 is the phase.
+    if (x0 == 13) { return TestControlAnswer::Resume(workload_move_cost_progress(x1, x2, x3)); }
+    // /bin/spread (GitHub issue #582): x1 is its Ready child.
+    if (x0 == 12) { return TestControlAnswer::Resume(kernel_process_stack_owner_probe(x1)); }
+    // The busy pair /etc/inittab starts reports a finished round; x0 names
+    // which entry is speaking (kernel/kernel/workload_evidence.tkb).
+    return TestControlAnswer::Resume(workload_busy_record_progress(current_authority, x0, x1, x2));
+}

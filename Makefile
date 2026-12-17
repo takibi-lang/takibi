@@ -530,6 +530,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/task_mutex_spin_evidence.tkb \
 	kernel/kernel/task_mutex_trace_evidence.tkb \
 	kernel/kernel/ext2_deferred_reclaim_evidence.tkb \
+	kernel/kernel/test_control_evidence.tkb \
 	kernel/kernel/irq_counts.tkb \
 	kernel/kernel/irq_count_fixture.tkb \
 	kernel/kernel/nic_irq_affinity.tkb \
@@ -3697,10 +3698,12 @@ $(KERNEL_RPI5_PRODUCTION_O): $(KERNEL_RPI5_PRODUCTION_TKB) $(KERNEL_EXT2_TKZ) $(
 	python3 scripts/buildcheck_production_image.py $@.facts/deps.d
 	python3 scripts/measure_trusted_base.py --check-string-casts rpi5 $@.facts/deps.d
 -include $(KERNEL_RPI5_PRODUCTION_O).facts/deps.d
-$(KERNEL_QEMU_PRODUCTION_ELF): $(KERNEL_QEMU_PRODUCTION_O) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_LINK_LD)
+$(KERNEL_QEMU_PRODUCTION_ELF): $(KERNEL_QEMU_PRODUCTION_O) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_LINK_LD) scripts/buildcheck_production_image.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_QEMU_LINK_LD) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $< -o $@
-$(KERNEL_RPI5_PRODUCTION_ELF): $(KERNEL_RPI5_PRODUCTION_O) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $(KERNEL_RPI5_LINK_LD)
+	python3 scripts/buildcheck_production_image.py $(KERNEL_QEMU_PRODUCTION_O).facts/deps.d --elf $@
+$(KERNEL_RPI5_PRODUCTION_ELF): $(KERNEL_RPI5_PRODUCTION_O) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $(KERNEL_RPI5_LINK_LD) scripts/buildcheck_production_image.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_RPI5_LINK_LD) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $< -o $@
+	python3 scripts/buildcheck_production_image.py $(KERNEL_RPI5_PRODUCTION_O).facts/deps.d --elf $@
 .PHONY: _kernelbuild-production kernelbuild-production
 _kernelbuild-production: $(KERNEL_QEMU_PRODUCTION_ELF) $(KERNEL_RPI5_PRODUCTION_ELF)
 kernelbuild-production: build

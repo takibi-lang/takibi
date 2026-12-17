@@ -2056,6 +2056,7 @@ private fn kernel_process_protocol_observe(guard: borrow ProcessRunGuard[&schedu
 // opening pass records the whole protocol state as sequence 0; the closing
 // hold is the window's last step, and the report is printed after it,
 // outside the lock.
+#[test_only]
 fn kernel_process_protocol_trace_open() -> ProtocolTraceOpenResult {
     let guard = process_run_lock();
     if (protocol_trace_reporting(guard)) {
@@ -2077,6 +2078,7 @@ fn kernel_process_protocol_trace_open() -> ProtocolTraceOpenResult {
 
 must_use variant ProtocolTraceCloseResult { Reported; Busy; }
 
+#[test_only]
 fn kernel_process_protocol_trace_close() -> ProtocolTraceCloseResult {
     let guard = process_run_lock();
     let start = protocol_trace_begin_report(guard);
@@ -4498,6 +4500,7 @@ fn process_run_lock() -> ProcessRunGuard[&scheduled_process_run_lock]
 }
 
 // Release an opening hold whose snapshot was already observed once.
+#[test_only]
 private fn process_run_unlock_observed(guard: sink ProcessRunGuard[&scheduled_process_run_lock]) {
     mutex_release(&scheduled_process_run_lock, guard.flags);
 }
@@ -7673,6 +7676,7 @@ struct SpreadTimerStore {
 }
 private let mut spread_timer_store: SpreadTimerStore;
 
+#[test_only]
 private fn spread_timer_record_retire(record: sink SpreadTimerRecord[0]) {}
 
 private fn spread_timer_phase_set(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
@@ -7692,6 +7696,7 @@ private let mut spread_timer_active: AtomicWord;
 
 must_use variant SpreadTimerResult { Invalid; Armed; Pending; Observed; }
 
+#[test_only]
 fn kernel_process_spread_timer_progress(pid: usize, arm: bool)
         -> SpreadTimerResult !{unsafe} {
     let guard = process_run_lock();
@@ -7878,6 +7883,7 @@ private fn kernel_process_affinity_slot(guard: borrow ProcessRunGuard[lock],
 // The caller arranges that `pid` is Ready with an unowned stack.
 // Answers: 1 refused then accepted; 0 the process was not in that state;
 // 2 taken while another CPU owned its stack; 3 refused with none owning it.
+#[test_only]
 fn kernel_process_stack_owner_probe(pid: usize) -> usize !{unsafe} {
     let guard = process_run_lock();
     let mut slot: ProcessSlot = match scheduled_process_slot_for_pid_locked(guard, pid) {
@@ -9741,6 +9747,7 @@ fn kernel_process_el1_preempt_consult(
 // #638 stage 9 (c): /bin/protocol-trace's real window, opened for the
 // calling process and closed by the same, which then reports whether a tick
 // switched it inside one of its own syscalls.
+#[test_only]
 fn kernel_process_el1_preempt_real_open() -> usize {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return ~(0 as usize); }
@@ -9749,6 +9756,7 @@ fn kernel_process_el1_preempt_real_open() -> usize {
     return 1;
 }
 
+#[test_only]
 fn kernel_process_el1_preempt_real_close(answers_ok: usize) -> usize {
     let switches: usize = el1_preempt_real_close();
     if (switches != 0 && answers_ok == 1) {
@@ -9759,6 +9767,7 @@ fn kernel_process_el1_preempt_real_close(answers_ok: usize) -> usize {
 
 // #638 stage 9: the cross-CPU phase's close. answers_ok as above; answers the
 // El1 resumes on a CPU other than the switching one, after closing.
+#[test_only]
 fn kernel_process_el1_preempt_real_close_cross(answers_ok: usize) -> usize {
     let cross: usize = el1_preempt_real_cross_read();
     let switches: usize = el1_preempt_real_close();
@@ -9772,6 +9781,7 @@ const EL1_PREEMPT_SPIN_ROUNDS: usize = 100000;
 
 // Spin in the window until a switch has come and gone, or four seconds pass.
 // False when a register did not survive, or nothing happened in time.
+#[test_only]
 private fn el1_preempt_spin_until_switch(from: usize) -> bool !{unsafe} {
     let start: u64 = counter_read();
     let deadline: u64 = counter_frequency() * 4;
@@ -9782,6 +9792,7 @@ private fn el1_preempt_spin_until_switch(from: usize) -> bool !{unsafe} {
     return true;
 }
 
+#[test_only]
 private fn el1_preempt_spin_until_refused(from: usize) -> bool !{unsafe} {
     let start: u64 = counter_read();
     let deadline: u64 = counter_frequency() * 4;
@@ -9800,6 +9811,7 @@ private fn el1_preempt_spin_until_refused(from: usize) -> bool !{unsafe} {
 //    here on this CPU with its registers;
 // 4. a second one, with the mask now naming only `target`, is taken there,
 //    with this CPU's ordinary IRQs open.
+#[test_only]
 fn kernel_process_el1_preempt_scenario(target: usize) -> usize !{unsafe} {
     if (protocol_trace_is_active() == false || target >= KERNEL_MAX_CORES) {
         return ~(0 as usize);
