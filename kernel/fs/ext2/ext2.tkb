@@ -4387,16 +4387,6 @@ private inline fn ext2_unlink_root_file_with(guard: borrow Ext2MutationGuard[&ex
 }
 
 #[test_only]
-fn ext2_create_file_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, directory_inode: usize,
-                       name: []const u8, content: []const u8) -> Ext2CreateResult {
-    let slot: Ext2Slot[0] = ext2_slot_acquire();
-    let result: Ext2CreateResult = ext2_create_file_in_with(guard, slot, mount,
-            directory_inode, name, content);
-    ext2_slot_release(slot);
-    return result;
-}
-
-#[test_only]
 private fn ext2_create_file_in_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         directory_inode: usize,
                        name: []const u8, content: []const u8) -> Ext2CreateResult {
@@ -4522,17 +4512,6 @@ private fn ext2_create_empty_file_in_with(guard: borrow Ext2MutationGuard[&ext2_
             return Ext2CreateEmptyResult::Created(inode_number);
         }
     }
-}
-
-#[test_only]
-fn ext2_unlink_file_in(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, directory_inode: usize,
-                       linked: sink Ext2LinkedFile[inode, block],
-                       name: []const u8) -> Ext2UnlinkResult {
-    let slot: Ext2Slot[0] = ext2_slot_acquire();
-    let result: Ext2UnlinkResult = ext2_unlink_file_in_with(guard, slot, mount,
-            directory_inode, linked, name);
-    ext2_slot_release(slot);
-    return result;
 }
 
 #[test_only]

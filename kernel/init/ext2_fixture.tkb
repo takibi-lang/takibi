@@ -611,104 +611,6 @@ private fn ext2_write_indirect_check(guard: borrow Ext2MutationGuard[&ext2_mutat
         ext2_write_fixture_sectors_match(mount, inode_number, 2);
 }
 
-// The ext2 mutation helpers. They were reachable only from the QEMU fixture
-// until this file existed; both platforms run them now, and `ext2_mutation`
-// is a common view.
-fn ext2_create_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
-    match ext2_create_root_file(guard, mount, bs"created.txt", bs"created on ext2\n") {
-        Ext2CreateResult::Invalid => { return false; }
-        Ext2CreateResult::NoSpace => { return false; }
-        Ext2CreateResult::Created(linked) => {
-            let mut content_ok: bool = false;
-            match ext2_lookup_root(mount, bs"created.txt") {
-                Ext2LookupResult::Found(inode_number) => {
-                    match ext2_read_small_file(
-                            mount, inode_number, guarded_ref(guard, ext2_fixture_state.read) as []u8) {
-                        Ext2ReadResult::Read(length) => {
-                            content_ok = length == 16 &&
-                                slice_eq(guarded_ref(guard, ext2_fixture_state.read)[0..<16],
-                                         bs"created on ext2\n");
-                        }
-                        Ext2ReadResult::Invalid => { }
-                    }
-                }
-                Ext2LookupResult::Invalid => { }
-                Ext2LookupResult::NotFound => { }
-            }
-            match ext2_unlink_root_file(guard, mount, linked, bs"created.txt") {
-                Ext2UnlinkResult::Invalid => { return false; }
-                Ext2UnlinkResult::Unlinked => { }
-            }
-            match ext2_lookup_root(mount, bs"created.txt") {
-                Ext2LookupResult::NotFound => { return content_ok; }
-                Ext2LookupResult::Invalid => { return false; }
-                Ext2LookupResult::Found(existing) => { return false; }
-            }
-        }
-    }
-}
-
-// GitHub issue #537: the same round trip, in a directory that is not the
-// root. Before this, the kernel could find `/etc/init.sh` and could not
-// create a file beside it -- the mutation paths read inode 2 by name while
-// lookup next door already walked any directory.
-//
-// `/etc` is used because the fixture already builds it and BusyBox already
-// reads from it, so this asserts against a directory the rest of the boot
-// depends on rather than one invented for the test.
-fn ext2_create_in_directory_check(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount) -> bool {
-    let mut directory: usize = 0;
-    match ext2_lookup_root(mount, bs"etc") {
-        Ext2LookupResult::Found(inode_number) => { directory = inode_number; }
-        Ext2LookupResult::Invalid => { return false; }
-        Ext2LookupResult::NotFound => { return false; }
-    }
-    if (directory == 2) { return false; }
-    match ext2_create_file_in(guard, mount, directory, bs"nested.txt",
-                              bs"created in /etc\n") {
-        Ext2CreateResult::Invalid => { return false; }
-        Ext2CreateResult::NoSpace => { return false; }
-        Ext2CreateResult::Created(linked) => {
-            let mut content_ok: bool = false;
-            match ext2_lookup_directory(mount, directory, bs"nested.txt") {
-                Ext2LookupResult::Found(inode_number) => {
-                    match ext2_read_small_file(
-                            mount, inode_number, guarded_ref(guard, ext2_fixture_state.read) as []u8) {
-                        Ext2ReadResult::Read(length) => {
-                            content_ok = length == 16 &&
-                                slice_eq(guarded_ref(guard, ext2_fixture_state.read)[0..<16],
-                                         bs"created in /etc\n");
-                        }
-                        Ext2ReadResult::Invalid => { }
-                    }
-                }
-                Ext2LookupResult::Invalid => { }
-                Ext2LookupResult::NotFound => { }
-            }
-            // The root must not have gained it: a mutation that ignored its
-            // directory argument would still pass every check above.
-            let mut root_clean: bool = false;
-            match ext2_lookup_root(mount, bs"nested.txt") {
-                Ext2LookupResult::NotFound => { root_clean = true; }
-                Ext2LookupResult::Invalid => { }
-                Ext2LookupResult::Found(existing) => { }
-            }
-            match ext2_unlink_file_in(guard, mount, directory, linked,
-                                      bs"nested.txt") {
-                Ext2UnlinkResult::Invalid => { return false; }
-                Ext2UnlinkResult::Unlinked => { }
-            }
-            match ext2_lookup_directory(mount, directory, bs"nested.txt") {
-                Ext2LookupResult::NotFound => {
-                    return content_ok && root_clean;
-                }
-                Ext2LookupResult::Invalid => { return false; }
-                Ext2LookupResult::Found(existing) => { return false; }
-            }
-        }
-    }
-}
-
 // GitHub issue #595: one failed block read or write at every point of a
 // regular-file mutation, and a device that keeps failing.
 //
@@ -1551,16 +1453,9 @@ fn kernel_ext2_fixture_run(mount: borrow &Ext2Mount, phase: borrow TestDriverPha
             kernel_boot_log("ext2 write rollback: failed\n");
         }
     }
-    if (ext2_create_check(guard, mount)) {
-        kernel_boot_log("ext2 create: create+lookup+unlink ok\n");
-    } else {
-        kernel_boot_log("ext2 create: failed\n");
-    }
-    if (ext2_create_in_directory_check(guard, mount)) {
-        kernel_boot_log("ext2 nested: create+lookup+unlink in /etc ok\n");
-    } else {
-        kernel_boot_log("ext2 nested: failed\n");
-    }
+    // GitHub issue #1801 S3: the create and create-in-directory round trips
+    // run at EL0 now (kernel/tests/ext2/fixtures.sh, the fixtures view), on
+    // the production syscall path and on both kernels.
     match ext2_lookup_root(mount, bs"latest") {
         Ext2LookupResult::Invalid => {
             kernel_boot_log("ext2 symlink: invalid lookup\n");

@@ -30,6 +30,110 @@ fixture_ext2_roundtrip() {
 fixture_ext2_roundtrip
 report ext2-roundtrip $?
 
+# Free blocks and free inodes of the root filesystem, through statfs(2).
+free_counts_once() {
+    /bin/busybox stat -f -c '%f %d' /
+}
+
+# The same, once two reads a second apart agree. Blocks of an unlinked file
+# whose last reference an earlier step dropped come back in the idle pass's
+# deferred reclaim (#1626, #1721), so a single read can be taken while a
+# batch is still pending and differ from a later one by that batch.
+free_counts() {
+    tries=0
+    previous=$(free_counts_once) || return 1
+    while [ "$tries" -lt 10 ]; do
+        sleep 1
+        current=$(free_counts_once) || return 1
+        if [ "$current" = "$previous" ]; then
+            echo "$current"
+            return 0
+        fi
+        previous=$current
+        tries=$((tries + 1))
+    done
+    return 1
+}
+
+# GitHub issue #1801 S3 (moved from the in-kernel ext2 create probes): a file
+# with content created in the root, read back, unlinked, and gone, with the
+# free counts back where they were.
+fixture_ext2_create_root() {
+    before=$(free_counts) || return 1
+    echo "created on ext2" > /created.txt || return 1
+    [ "$(cat /created.txt)" = "created on ext2" ] || return 1
+    [ "$(free_counts_once)" != "$before" ] || return 1
+    rm /created.txt || return 1
+    [ ! -e /created.txt ] || return 1
+    [ "$(free_counts)" = "$before" ]
+}
+fixture_ext2_create_root
+report ext2-create-root $?
+
+# The same in /etc, a directory that is not the root; the root must not gain
+# the name (a mutation that ignored its directory would pass the rest).
+fixture_ext2_create_in_directory() {
+    before=$(free_counts) || return 1
+    echo "created in /etc" > /etc/nested.txt || return 1
+    [ "$(cat /etc/nested.txt)" = "created in /etc" ] || return 1
+    [ ! -e /nested.txt ] || return 1
+    rm /etc/nested.txt || return 1
+    [ ! -e /etc/nested.txt ] || return 1
+    [ "$(free_counts)" = "$before" ]
+}
+fixture_ext2_create_in_directory
+report ext2-create-in-directory $?
+
+# Write until the disk is full: the write that does not fit fails with
+# ENOSPC, fewer free blocks are left than that write asked for, and
+# unlinking the file gives every block back.
+fixture_ext2_enospc() {
+    before=$(free_counts) || return 1
+    # One writer, not one process per chunk: an exec per write loaded the
+    # busybox image hundreds of times and took minutes. The error text is
+    # kept in the shell, not in a file: a full disk has no block for it.
+    # No 2>/dev/null: on the test disk /dev/null is a regular ext2 file,
+    # and truncating it would free a block and skew the counts.
+    err=$(/bin/busybox yes 0123456789abcdef |
+          /bin/busybox dd of=/fill bs=4096 2>&1)
+    status=$?
+    full=$(free_counts_once)
+    rm /fill
+    removed=$?
+    after=$(free_counts)
+    # A failing run says which part failed; the fixtures view does not
+    # select these lines.
+    echo "fixture-detail ext2-enospc: before=[$before] full=[$full] after=[$after] dd=$status rm=$removed"
+    [ "$status" -ne 0 ] || return 1
+    case "$err" in
+        *"No space left on device"*) ;;
+        *) return 1 ;;
+    esac
+    # The write that failed asked for at most one 4096-byte chunk (four
+    # blocks, five with an indirect block), so fewer than that are left.
+    set -- $full
+    [ "$1" -lt 5 ] || return 1
+    [ "$removed" -eq 0 ] || return 1
+    [ "$after" = "$before" ]
+}
+fixture_ext2_enospc
+report ext2-enospc $?
+
+# GitHub issue #1801 S3 (ii): the EL0-visible half of the process fan-out
+# probe. Three siblings of this shell, the middle one collected first by
+# pid, each with its own status.
+fixture_process_fanout() {
+    sh -c 'exit 11' & first=$!
+    sh -c 'exit 12' & middle=$!
+    sh -c 'exit 13' & last=$!
+    [ "$first" != "$middle" ] && [ "$middle" != "$last" ] || return 1
+    wait "$middle"; [ "$?" -eq 12 ] || return 1
+    wait "$first"; [ "$?" -eq 11 ] || return 1
+    wait "$last"; [ "$?" -eq 13 ]
+}
+fixture_process_fanout
+report process-fanout $?
+
 # A planted failure for the lane's own control (never set on a land).
 if [ -e /etc/fixture-fail ]; then
     false

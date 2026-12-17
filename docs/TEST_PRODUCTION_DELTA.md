@@ -71,3 +71,21 @@ the `fixtures` view (`kernel/tests/common/views/fixtures.*`), so QEMU and
 RPi5 test kernels compare them byte for byte, and the end-of-run leak and
 fallback accounting covers the fixtures as well. The production image runs
 the same file from the fixture disk (S1).
+
+## S3: ext2 create probes moved; EL0 complements (decisions on #1801)
+
+The in-kernel `ext2 create` and `ext2 nested` round trips moved to the runner
+as `ext2-create-root` and `ext2-create-in-directory` (option (iii) for G2a):
+they now go through the production syscall path, and statfs(2) free counts
+before and after stand in for the kernel's own count reads. The
+`ext2_mutation` filter still selects `create:` and `nested:`, so a stray
+in-kernel line fails the view. Two `#[test_only]` helpers lost their last
+caller and were deleted (`ext2_create_file_in`, `ext2_unlink_file_in`).
+`ext2-enospc` writes until ENOSPC and checks every block comes back.
+
+Full-disk refusal, the indirect write and exhaustion stay in the kernel
+(class (b)): they read bitmaps and counts between the steps of one kernel
+mutation, which EL0 cannot see. G1a, G1b and G4 stay in the kernel too
+(option (ii)); `process-fanout` is the EL0-visible half of the fan-out probe
+(three siblings, the middle collected first by pid, each status its own).
+The ceilings were lowered to the S3 measurement.

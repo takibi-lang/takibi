@@ -3,5 +3,5 @@
 # Lower a row when a test moves to the test disk; raise one only with a reason
 # naming the issue whose in-kernel probe needs it (class (b), #1801).
 platform	symbols	bytes	reason
-qemu	936	170776	#1801 S0 baseline: 928 symbols, 168728 bytes at a0e3e6ad9
-rpi5	935	170084	#1801 S0 baseline: 927 symbols, 168036 bytes at a0e3e6ad9
+qemu	932	169584	#1801 S3: 924 symbols, 167536 bytes after the ext2 create probes moved to EL0
+rpi5	931	168864	#1801 S3: 923 symbols, 166816 bytes after the ext2 create probes moved to EL0
