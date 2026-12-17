@@ -2,11 +2,11 @@
   "date": "2026-12-17",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "fca129578047511e8a76fe18a46b02cd777c0e67a2dafbd7c90584da7a71e362",
-  "workload": "Issue #1726: Takibi's private syscalls move from 451-453 to 0x0100_0000..0x0100_0002, all three root-supplied (a production root refuses them), and 451-453 answer ENOSYS. Linked size of both kernels' test and production images against origin/main a2408d08b.",
+  "source_sha256": "1fb4164c9955710da4ec99b5b5ea51ab42837fac922d6f794e8ec55054d4e9fd",
+  "workload": "Issue #1802 slice 2 on 82df7d99e: the 830-core0 and 1194-no-pan reverted controls become a test-root data word (kernel/kernel/reverted_control.tkb) read by two test_only selectors; production roots gain two stub functions that are not linked.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against a2408d08b. Production text -520 bytes on qemu (691248 -> 690728): the UART-RX wait and parent-progress arms leave the production dispatch with the other private calls. rpi5 production text +14624 (4087992 -> 4102616) is entirely the read-only usb_provision_container (3336258 -> 3351398, +15140), the embedded compressed user image, whose guest binaries changed with the new numbers; kernel code itself shrank as on qemu. rpi5 BSS -16384 on both images with no BSS symbol changed: .bss starts later after the larger read-only data while .stack stays fixed, so the span between them shortens. Test images: qemu text +132 (934688 -> 934820, the private-range test before the arch map), rpi5 text +15228 (same container). Data unchanged; usable_ram_start unchanged. The container growth is not a kernel-code cost; accepted.",
+  "assessment": "Measured with scripts/space_delta.py against 82df7d99e. Production images byte-identical on QEMU and RPi5. Test images: text +284 qemu, +308 rpi5; data +16 each (test_reverted_control 8 bytes plus alignment); BSS and usable_ram_start unchanged. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
