@@ -2,11 +2,11 @@
   "date": "2026-12-17",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "37110022b26556f3560ff78b04265d3aacd1823c0d24478adfaa5f1550991044",
-  "workload": "Issue #1838: one host stamp-control script in the Makefile's hardware-lock-check recipe and board-lane shell in scripts/fpga_i9*.sh; no kernel or compiler source.",
+  "source_sha256": "7bf9afa545392b85163339018c452f181596a631afdb3f7f2fb0b258cd0dcb2b",
+  "workload": "Issue #1801 S0 on df92b3cc1: the root Makefile gains the _kernelbuild-test-production-delta check target, which only reads the already linked kernel.elf and kernel-production.elf with nm; no kernel source, compiler or link command changes.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse: only a host-check recipe and board shell scripts change; production kernel bytes and layout cannot move, so the #1802 slice 2 measurement on main stands (docs/SPACE_REVIEW.md, #1838 section).",
+  "assessment": "Reuse of the standing measurement: the change adds a read-only build check and alters no compile or link recipe, so storage and allocation behavior are unchanged. The check itself records the test-only text baseline (qemu 928 symbols / 168728 bytes, rpi5 927 / 168036) in docs/TEST_PRODUCTION_DELTA.md.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
