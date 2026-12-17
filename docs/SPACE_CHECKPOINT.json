@@ -1,12 +1,12 @@
 {
   "date": "2026-12-17",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "09ea5b44f470a7005d2d50696fe63e8514f818acce05327ca501124138ee3b1c",
-  "workload": "Issues #1723 and #1724: execve judges the PT_INTERP name by one shared rule with the exec prepare and validates the musl loader file at syscall time (ELIBBAD/EIO instead of a post-commit fail-stop). Linked size of both kernels' test and production images against origin/main a0e3e6ad9.",
+  "decision": "reuse",
+  "source_sha256": "fd628ba7d22a9e82a45a0f157563d2a7aab94f0e4c86b7662fd37676cf9a0924",
+  "workload": "Issue #1801 S1 on f7eef42fa: the Makefile builds a fixture ext2 disk, kernelcheck-dma-qemu's production boot boots kernel-production.elf on it, and the production boots' artifact root becomes KERNEL_PRODUCTION_ARTIFACT_ROOT; kernel/init/production.tkb changes only a comment. No kernel code, compiler or link recipe changes.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against a0e3e6ad9.py against b9fb98e46. Production text +304 bytes on qemu (690728 -> 691032) and +328 on rpi5 (4102616 -> 4102944): the syscall-time loader check (one more bounded read and validator call) and the last-byte NUL test, less the removed duplicate interpreter predicate. Test images text +304 qemu (935104 -> 935408), +328 rpi5. Data, BSS, read-only symbols and usable_ram_start unchanged; no new allocation (the loader is read into the existing per-slot ELF window). Accepted: the cost is code for a check that removes a kernel-wide fail-stop. Reused on 55c363571: the upstream production changes after a0e3e6ad9 are Makefile lane wiring (#1838, #1836, #1801 S0) and three model-action comments in kernel/kernel/process.tkb, which change no generated code. Reused for #1671's close: the stval check and its control change only the riscv32 harness root (kernel/tests/riscv32_kernel/boot.tkb) and its runner, which neither AArch64 kernel links.",
+  "assessment": "Reuse of the standing measurement on this base: a comment-only kernel change and a new test disk outside the kernel images leave storage and allocation behavior of both kernels unchanged.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
