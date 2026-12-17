@@ -176,6 +176,7 @@
    "scripts/check_probe_entry_gates.py",
    "scripts/check_process_record_bare_uses.py",
    "scripts/check_process_running_mints.py",
+   "scripts/check_race_window_shared.py",
    "scripts/check_slot_pool_entries.py",
    "scripts/check_workflow_shell.py",
    "scripts/churn_gdb.py",

@@ -40,7 +40,7 @@ WORKLOAD="${KERNEL_QEMU_RACE_WINDOW_WORKLOAD:-suite}"
 # lane's armed boot arms together (it must include WINDOW). The other
 # windows' lanes then set KERNEL_QEMU_RACE_WINDOW_ARMED=combined.
 ARMED_WITH="${KERNEL_QEMU_RACE_WINDOW_ARMED_WITH:-}"
-if [ -n "$ARMED_WITH" ] && ! printf ',%s,' "$ARMED_WITH" | grep -q ",$WINDOW,"; then
+if [ -n "$ARMED_WITH" ] && [[ ",$ARMED_WITH," != *",$WINDOW,"* ]]; then
     echo "FAIL kernel/qemu race-window $WINDOW: KERNEL_QEMU_RACE_WINDOW_ARMED_WITH=$ARMED_WITH omits the window itself" >&2
     exit 1
 fi
