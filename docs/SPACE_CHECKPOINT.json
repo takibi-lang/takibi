@@ -2,8 +2,8 @@
   "date": "2026-12-17",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "fd1feeaab1f512b883a93873a44391269023173b4056ba91e8862bb5e509d810",
-  "workload": "Issue #1675 AArch64 half on origin/main 945fbe0f4: timer_irq_handler without the core-0 SEV, usb_await_event bounded by counter time; scripts/space_delta.py on both kernels (test and production roots).",
+  "source_sha256": "ce301ee1481e4cd3f453dc53c41b37658dbc9617b97ff546793f7bf756d72852",
+  "workload": "Issue #1675 AArch64 half on origin/main 945fbe0f4: timer_irq_handler without the core-0 SEV, usb_await_event bounded by counter time; scripts/space_delta.py on both kernels (test and production roots). Re-recorded after rebase onto f17cf6e8f, whose new kernel changes (ext2 cleanup deferral, #1801 fixtures) do not touch the tick or xHCI code measured here.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
