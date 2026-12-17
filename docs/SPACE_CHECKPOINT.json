@@ -2,8 +2,8 @@
   "date": "2026-12-17",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "8dd3f772fb054622992859d1dead2f22f4647890fb3f852b41d91dfdceeae4e7",
-  "workload": "Issue #1841 slice 1 on f5cc9c72d: riscv32 arch files (user_access_extern, user_abi_current, user_access.S) and the riscv_fdt root move, compiled only by riscv32-compile-check; Use_resolver turns an unreadable use path into a diagnostic; Makefile wires the check.",
+  "source_sha256": "9eb64c278f066e6e6974fd50f6197151165784ab065983fa145beab2f46eb646",
+  "workload": "Issue #1841 slices 1-2: riscv32 arch files (user access, user ABI, boot/cpu.tkb IRQ mask on sie, cpu_stop helpers, barrier) and the riscv_fdt root move, compiled only by riscv32-compile-check; Use_resolver turns an unreadable use path into a diagnostic; Makefile wires the check.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
