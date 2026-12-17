@@ -11214,6 +11214,12 @@ private fn process_signal_ignored(record: borrow &mut ProcessRecord,
 // cannot be), has no handler, and its default terminates.
 private fn process_signal_terminates(record: borrow &mut ProcessRecord,
                                      index: {0..<PROCESS_SIGNAL_ACTIONS as usize}) -> bool {
+    // GitHub issue #1732: PID 1 is not ended by a signal it has no handler
+    // for, SIGKILL included, as Linux drops them for init. Delivery then
+    // discards such a signal, and neither the syscall-entry take nor the
+    // ext2 reader-fatal wake acts on one. A synchronous fault in PID 1 does
+    // not come here: kernel_el0_fault_dispatch fail-stops with its evidence.
+    if (record.pid == 1) { return false; }
     let bit: usize = 1 << index;
     if (bit != PROCESS_SIGKILL_BIT && (record.signal_mask & bit) != 0) {
         return false;

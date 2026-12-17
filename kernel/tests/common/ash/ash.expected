@@ -255,5 +255,6 @@ clone-outlived-reaped-parent-ok
 / # two-jobs-ok
 printf: ok 1067
 printf-exit-ok
+init-survives-sigkill
 repl-ok
 busybox interactive shell exit: 0

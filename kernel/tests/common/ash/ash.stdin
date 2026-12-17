@@ -124,5 +124,7 @@ placement_guard_pid=$!
 wait "$placement_guard_pid"
 echo two-jobs-ok
 /bin/busybox printf 'printf: %s %d\n' ok 1067 && echo printf-exit-ok
+# GitHub issue #1732: SIGKILL to PID 1 is dropped, as Linux drops it for init.
+kill -9 1; kill -0 1 && echo init-survives-sigkill
 echo repl-ok
 exit
