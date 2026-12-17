@@ -223,6 +223,7 @@
    "scripts/lease_wait.py",
    "scripts/measure_kernel_pool_space.py",
    "scripts/patch_reverted_control.py",
+   "scripts/production_fixtures_verdict.py",
    "scripts/profile_kernel_samples.py",
    "scripts/profile_kernel_session.py",
    "scripts/profile_kernel_workload.py",

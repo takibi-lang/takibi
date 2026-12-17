@@ -68,7 +68,7 @@ edits the reverted kernel makes.
 |---|---:|---|---|
 | kernelcheck-qemu-main | 457 | kernel.elf (suite + shell smoke) | ordinary suite |
 | kernelcheck-qemu-fdt-multibank | 27 | kernel.elf | multi-bank FDT boot |
-| kernelcheck-dma-qemu | 12 | dma-fixture-positive, kernel-production | DMA fixture; production boots to ash |
+| kernelcheck-dma-qemu | 12 | dma-fixture-positive, kernel-production | DMA fixture; production boots to ash, then boots the fixture disk and runs the EL0 fixture runner (#1801) |
 | kernelcheck-invariant-qemu | 5 | invariant-fixture | stop call sites against the ELF |
 | kernelcheck-qemu-debug-main | 229 | kernel-debug | the suite on the debug kernel, trace from boot |
 | kernelcheck-gdb-helpers-qemu | 47 | kernel-debug | gdb helpers |

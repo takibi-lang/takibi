@@ -48,3 +48,17 @@ therefore not part of the test-only difference, and an RPi5 counterpart of
 #1801 S1 (production booting the test disk) needs no new image, only the
 production root's init to run the fixture runner. No RPi5 lane change is in
 S0.
+
+## The production fixture disk (S1)
+
+`kernel/build/user/ext2-fixtures.img` is the shell image with
+`kernel/tests/ext2/inittab.fixtures`: BusyBox init runs
+`kernel/tests/ext2/fixtures.sh` as its sysinit step, to completion, before
+the shell starts. `kernelcheck-dma-qemu`'s production boot boots
+`kernel-production.elf` on it after the shell-disk boot and stops at the ash
+prompt; `scripts/production_fixtures_verdict.py` then requires every fixture
+the runner names to report ok and the end line's count to match. The first
+fixture, `ext2-roundtrip`, creates, reads back and unlinks a file. Fixtures
+moved out of the kernel (S2-S4) are added to this runner. A planted
+`/etc/fixture-fail` on the disk makes the runner report a failure, which is
+how the lane's red path was shown.

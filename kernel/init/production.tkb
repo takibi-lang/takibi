@@ -13,9 +13,9 @@
 // thread's phase before the handoff, which this boot has too, so the file is
 // a production row of scripts/trust_class.tsv (GitHub issue #1629).
 //
-// Current limitations (2026-12-10):
-// - No lane boots this image on every land (D43): the land builds it and
-//   scripts/buildcheck_production_image.py checks what it links.
+// Every land boots this image inside kernelcheck-dma-qemu (#1800): to ash
+// on the shell disk, then on the fixture disk, whose EL0 fixture runner
+// (kernel/tests/ext2/fixtures.sh) must report every fixture ok (#1801).
 use "kernel/init/exec.tkb";
 use "kernel/kernel/test_driver_phase.tkb";
 // GitHub issue #1641: the workload probe hooks.

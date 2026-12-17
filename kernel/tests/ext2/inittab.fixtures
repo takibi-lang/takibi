@@ -1,0 +1,4 @@
+# GitHub issue #1801: the production fixture disk. The fixture runner runs
+# once to completion before the shell starts; the lane stops at the shell.
+::sysinit:/bin/fixtures.sh
+::respawn:/bin/sh -i

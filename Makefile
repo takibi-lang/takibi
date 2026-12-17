@@ -1728,6 +1728,25 @@ $(KERNEL_SHELL_EXT2_IMAGE): $(KERNEL_EXT2_IMAGE) \
 	e2fsck -fn $@.$(MAKE_PID).tmp >/dev/null
 	mv $@.$(MAKE_PID).tmp $@
 
+# GitHub issue #1801 (S1): the production fixture disk. The shell image with
+# an inittab whose sysinit step runs the EL0 fixture runner to completion
+# before the shell starts. kernelcheck-dma-qemu's production boot boots
+# kernel-production.elf on it; scripts/production_fixtures_verdict.py reads
+# the runner's lines from the transcript.
+KERNEL_FIXTURES_EXT2_IMAGE := $(KERNEL_USER_BUILD_DIR)/ext2-fixtures.img
+$(KERNEL_FIXTURES_EXT2_IMAGE): $(KERNEL_SHELL_EXT2_IMAGE) \
+	$(KERNEL_EXT2_FIXTURE_DIR)/inittab.fixtures $(KERNEL_EXT2_FIXTURE_DIR)/fixtures.sh
+	cp $(KERNEL_SHELL_EXT2_IMAGE) $@.$(MAKE_PID).tmp
+	debugfs -w -R 'rm /etc/inittab' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	E2FSPROGS_FAKE_TIME=1700000000 \
+		e2cp $(KERNEL_EXT2_FIXTURE_DIR)/inittab.fixtures $@.$(MAKE_PID).tmp:/etc/inittab
+	E2FSPROGS_FAKE_TIME=1700000000 \
+		e2cp $(KERNEL_EXT2_FIXTURE_DIR)/fixtures.sh $@.$(MAKE_PID).tmp:/bin/fixtures.sh
+	debugfs -w -R 'set_inode_field /bin/fixtures.sh mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
+	python3 scripts/ext2_fixed_times.py $@.$(MAKE_PID).tmp $(KERNEL_EXT2_FAKE_TIME)
+	e2fsck -fn $@.$(MAKE_PID).tmp >/dev/null
+	mv $@.$(MAKE_PID).tmp $@
+
 $(KERNEL_LOAD_PROGRAMS)/stress-ng $(KERNEL_LOAD_PROGRAMS)/hackbench &: scripts/build_load_programs.sh
 	bash scripts/build_load_programs.sh $(KERNEL_LOAD_PROGRAMS)
 
@@ -3693,7 +3712,7 @@ kernelbuild-dma-qemu: build
 # QEMU lane count is at its limit, #1802 merges lanes), after the DMA guest
 # exits, so it adds no wall time to the critical path.
 kernelcheck-dma-qemu: kernelbuild-dma-qemu kernelbuild-production
-	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE)
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_FIXTURES_EXT2_IMAGE)
 	@bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory _kernelcheck-dma-qemu
 
 .PHONY: _kernelcheck-dma-qemu _kernelcheck-production-qemu
@@ -3806,13 +3825,21 @@ riscv-tier-full:
 # On demand, the production boot alone; every land runs it inside
 # kernelcheck-dma-qemu (#1800).
 kernelcheck-production-qemu: kernelbuild-production
-	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE)
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_FIXTURES_EXT2_IMAGE)
 	@bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory _kernelcheck-production-qemu
 _kernelcheck-production-qemu:
 	@timeout --foreground $(KERNEL_PRODUCTION_BOOT_TIMEOUT) \
 		env KERNEL_QEMU_SHELL_MEASURE_ONLY=1 KERNEL_QEMU_SHELL_ELF=$(KERNEL_QEMU_PRODUCTION_ELF) \
 		KERNEL_QEMU_SHELL_ARTIFACT_DIR=$(CURDIR)/_build/kernel-production-qemu \
 		bash $(KERNEL_PRODUCTION_BOOT_RUNNER)
+	@# GitHub issue #1801 (S1): the same image boots the fixture disk; the
+	@# runner's sysinit step finishes before the prompt the boot stops at.
+	@timeout --foreground $(KERNEL_PRODUCTION_BOOT_TIMEOUT) \
+		env KERNEL_QEMU_SHELL_MEASURE_ONLY=1 KERNEL_QEMU_SHELL_ELF=$(KERNEL_QEMU_PRODUCTION_ELF) \
+		KERNEL_SHELL_EXT2_IMAGE=$(KERNEL_FIXTURES_EXT2_IMAGE) KERNEL_QEMU_SHELL_SKIP_NETWORK=1 \
+		KERNEL_QEMU_SHELL_ARTIFACT_DIR=$(CURDIR)/_build/kernel-production-fixtures-qemu \
+		bash $(KERNEL_PRODUCTION_BOOT_RUNNER)
+	@python3 scripts/production_fixtures_verdict.py $(CURDIR)/_build/kernel-production-fixtures-qemu/uart-transcript.log
 
 # Physical GEM failure-branch fixtures preserve the production ownership and
 # halt bodies, hiding only completion/quiescence observations. These images
