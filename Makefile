@@ -3806,6 +3806,9 @@ _kernelbuild: _kernelbuild-test-production-delta
 ##       its FPGA lanes need FPGA_I9_FLASH_KERNEL=1 from the caller).
 ##   perf-weekly  the #1158 time/space record (docs/perf/).
 KERNEL_PRODUCTION_BOOT_TIMEOUT ?= 120
+# The production boots' artifact root; slowcheck_kernel_net_readiness.py points
+# it at a temporary directory so its planted runners leave _build alone (#1801).
+KERNEL_PRODUCTION_ARTIFACT_ROOT ?= $(CURDIR)/_build
 # The runner is a variable so slowcheck_kernel_net_readiness.py can plant one
 # that never reaches the prompt and see the recipe fail (#1800, D51).
 KERNEL_PRODUCTION_BOOT_RUNNER ?= scripts/run_kernel_shell_qemu.sh
@@ -3830,16 +3833,16 @@ kernelcheck-production-qemu: kernelbuild-production
 _kernelcheck-production-qemu:
 	@timeout --foreground $(KERNEL_PRODUCTION_BOOT_TIMEOUT) \
 		env KERNEL_QEMU_SHELL_MEASURE_ONLY=1 KERNEL_QEMU_SHELL_ELF=$(KERNEL_QEMU_PRODUCTION_ELF) \
-		KERNEL_QEMU_SHELL_ARTIFACT_DIR=$(CURDIR)/_build/kernel-production-qemu \
+		KERNEL_QEMU_SHELL_ARTIFACT_DIR=$(KERNEL_PRODUCTION_ARTIFACT_ROOT)/kernel-production-qemu \
 		bash $(KERNEL_PRODUCTION_BOOT_RUNNER)
 	@# GitHub issue #1801 (S1): the same image boots the fixture disk; the
 	@# runner's sysinit step finishes before the prompt the boot stops at.
 	@timeout --foreground $(KERNEL_PRODUCTION_BOOT_TIMEOUT) \
 		env KERNEL_QEMU_SHELL_MEASURE_ONLY=1 KERNEL_QEMU_SHELL_ELF=$(KERNEL_QEMU_PRODUCTION_ELF) \
 		KERNEL_SHELL_EXT2_IMAGE=$(KERNEL_FIXTURES_EXT2_IMAGE) KERNEL_QEMU_SHELL_SKIP_NETWORK=1 \
-		KERNEL_QEMU_SHELL_ARTIFACT_DIR=$(CURDIR)/_build/kernel-production-fixtures-qemu \
+		KERNEL_QEMU_SHELL_ARTIFACT_DIR=$(KERNEL_PRODUCTION_ARTIFACT_ROOT)/kernel-production-fixtures-qemu \
 		bash $(KERNEL_PRODUCTION_BOOT_RUNNER)
-	@python3 scripts/production_fixtures_verdict.py $(CURDIR)/_build/kernel-production-fixtures-qemu/uart-transcript.log
+	@python3 scripts/production_fixtures_verdict.py $(KERNEL_PRODUCTION_ARTIFACT_ROOT)/kernel-production-fixtures-qemu/uart-transcript.log
 
 # Physical GEM failure-branch fixtures preserve the production ownership and
 # halt bodies, hiding only completion/quiescence observations. These images

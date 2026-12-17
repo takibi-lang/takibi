@@ -27,6 +27,7 @@ import contextlib
 import io
 import os
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,7 @@ import time
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import production_fixtures_verdict
 from pass_line import CaseCount
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -315,14 +317,33 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as raw:
         hang = Path(raw) / "never_ready.sh"
         hang.write_text("exec sleep 30\n", encoding="ascii")
+        # GitHub issue #1801 (S1): the recipe's second boot runs the EL0
+        # fixture runner, and its verdict reads the transcript the runner
+        # leaves in the artifact directory. The ready runner writes one with
+        # every fixture ok; the silent one writes none and must fail. The
+        # artifact root is the temporary directory, never _build (a stale
+        # real transcript there once let this control pass in a worktree
+        # and fail in the land's clean tree).
+        names = production_fixtures_verdict.expected(
+            production_fixtures_verdict.RUNNER.read_text(encoding="ascii"))
+        lines = "".join(f"fixture {name}: ok\\n" for name in names)
+        lines += f"fixtures: end {len(names)} ok\\n"
         ready = Path(raw) / "ready.sh"
-        ready.write_text("echo '[kernel/qemu] ash readiness: 1.0 ms'\n", encoding="ascii")
+        ready.write_text("echo '[kernel/qemu] ash readiness: 1.0 ms'\n"
+                         "mkdir -p \"$KERNEL_QEMU_SHELL_ARTIFACT_DIR\"\n"
+                         f"printf '{lines}' > \"$KERNEL_QEMU_SHELL_ARTIFACT_DIR/uart-transcript.log\"\n",
+                         encoding="ascii")
+        silent = Path(raw) / "silent.sh"
+        silent.write_text("echo '[kernel/qemu] ash readiness: 1.0 ms'\n", encoding="ascii")
+        artifacts = Path(raw) / "artifacts"
         def boot(runner):
             CASES.note()
+            shutil.rmtree(artifacts, ignore_errors=True)
             started = time.monotonic()
             done = subprocess.run(
                 ["make", "--no-print-directory", "-s", "_kernelcheck-production-qemu",
-                 "KERNEL_PRODUCTION_BOOT_TIMEOUT=2", f"KERNEL_PRODUCTION_BOOT_RUNNER={runner}"],
+                 "KERNEL_PRODUCTION_BOOT_TIMEOUT=2", f"KERNEL_PRODUCTION_BOOT_RUNNER={runner}",
+                 f"KERNEL_PRODUCTION_ARTIFACT_ROOT={artifacts}"],
                 cwd=ROOT, capture_output=True, text=True, timeout=60)
             return done.returncode, time.monotonic() - started
         status, elapsed = boot(hang)
@@ -334,6 +355,11 @@ def main() -> int:
         if status != 0:
             print(f"FAIL net-readiness control: a production boot that reached "
                   f"the prompt gave status {status}")
+            return 1
+        status, _ = boot(silent)
+        if status == 0:
+            print("FAIL net-readiness control: a production boot whose fixture "
+                  "runner printed nothing passed (#1801)")
             return 1
     CASES.note()
     dry = subprocess.run(["make", "-n", "--no-print-directory", "_kernelcheck-dma-qemu"],
