@@ -1,0 +1,111 @@
+# QEMU kernel image inventory (#1802 step 1)
+
+GitHub issue #1802 asks that the kernels QEMU lanes boot in one land be as
+close to identical as possible, and that lanes be merged where they can be.
+This page is step 1 (inventory) and the draft of step 2 (classification).
+It was taken on origin/main 2fe6f1043 (2026-12-17). CPU seconds are the
+lane's own CPU time in the last green land
+(`.git/takibi-land/lane-timing-green`, one run, so read them as rough).
+Wall seconds in that run are dominated by host contention and are not quoted.
+
+## Images a land builds for QEMU
+
+`_kernelbuild-images` plus `kernelcheck-dma-qemu` and
+`kernelcheck-invariant-qemu` link 38 distinct QEMU kernel ELFs and compile
+54 QEMU kernel objects (16 of them, race-window objects nothing links, exist
+only so an anchor break shows at build time, #1685).
+
+| Image | Built from | Differs from kernel.elf by |
+|---|---|---|
+| kernel.elf | `platform/qemu/init.tkb` test root | (reference) |
+| kernel-debug.elf | same sources, `-g` | DWARF; codegen difference not yet measured |
+| kernel-production.elf | production root | no test driver, probes, ext2 fixture or embedded EL0 payloads (#1800, #1801) |
+| kernel-dma-fixture-positive.elf | overlay `_build/qemu-dma-fixture-positive` | replaces `platform/qemu/init.tkb`, `virtio_blk.tkb`, `virtio_blk_dma.tkb`, `virtio_net.tkb`; fixture root `kernel/tests/qemu/dma/virtio_blk_fixture.tkb` |
+| kernel-invariant-fixture.elf | overlay `_build/qemu-invariant-fixture` | replaces the QEMU main body with `kernel/tests/qemu/invariant_stop/fixture.tkb` |
+| kernel-net-wake-control.elf | overlay `_build/qemu-net-wake-control-overlay` | `secondary.tkb`, `timer.tkb` edited: NetRx scan before its run lock (#587/#829 reverted control) |
+| kernel-race-W-armed.elf (10) | `build_qemu_race_window.py W` | `KERNEL_STALL_PROBES = 1` plus a spin or prepared hold at the window |
+| kernel-race-W-reverted.elf (22) | `build_qemu_race_window.py W --revert` | the armed edits plus the check under test removed (mutation) |
+
+Every race-window image, armed or reverted, sets `KERNEL_STALL_PROBES = 1`,
+which no other image has.
+
+## Race-window entries
+
+`spin` is a ~31 ms counter spin on all cores or on peers only. `prepare` is
+extra test-only scaffolding (holds, notes). `revert` is the number of source
+edits the reverted kernel makes.
+
+| Window | Booted | spin | prepare | revert | Files |
+|---|---|---|---:|---:|---|
+| 603 | armed+reverted | all | 0 | 3 | process, process_wait, syscall |
+| 609 | armed+reverted | peer | 0 | 1 | process |
+| 633 | armed+reverted | all | 0 | 2 | process, syscall |
+| 678 | armed+reverted | all | 0 | 2 | freelist_contention_evidence |
+| 651 | armed+reverted | - | 16 | 1 | contention_probes, peer_tick_window |
+| 1211 | armed+reverted | - | 1 | 1 | init/exec, printk/log |
+| 1481-selected-busy | armed+reverted | - | 6 | 1 | contention_probes, process, syscall, tcp |
+| 1481-selected-refused | armed+reverted | - | 5 | 1 | contention_probes, syscall, tcp |
+| 1481-landed-refused | armed+reverted | - | 7 | 1 | contention_probes, process, syscall, tcp |
+| 1517-admitted-drain | armed only | - | 4 | 0 | signal_contention_evidence |
+| 635 | reverted | - | 0 | 1 | syscall |
+| 705 | reverted | - | 0 | 1 | process |
+| 705-missed-arrival | reverted | - | 0 | 1 | process |
+| 651-no-peer | reverted | - | 0 | 23 | probes, occupancy, peer_tick_window |
+| 651-resume-old | reverted | - | 0 | 25 | probes, occupancy, peer_tick_window |
+| 830-core0 | reverted | - | 0 | 1 | nic_irq_affinity (a constant) |
+| 761-unbounded | reverted | - | 0 | 1 | syscall |
+| 905-late-wake | reverted | - | 0 | 1 | process |
+| 1339-load-store | reverted | - | 0 | 2 | profile_session |
+| 1194-el0-spsr | reverted | - | 0 | 1 | process |
+| 1194-no-pan | reverted | - | 0 | 1 | arch_frame (a constant) |
+| 638-no-consult | reverted | - | 0 | 1 | process |
+| 1626-no-idle-reclaim | reverted | - | 0 | 1 | syscall |
+| 638-zero-pid | compile only | - | 0 | 2 | process |
+
+## Lanes and the images they boot
+
+| Lane | CPU s | Images booted (guests) | What it checks |
+|---|---:|---|---|
+| kernelcheck-qemu-main | 457 | kernel.elf (suite + shell smoke) | ordinary suite |
+| kernelcheck-qemu-fdt-multibank | 27 | kernel.elf | multi-bank FDT boot |
+| kernelcheck-dma-qemu | 12 | dma-fixture-positive, kernel-production | DMA fixture; production boots to ash |
+| kernelcheck-invariant-qemu | 5 | invariant-fixture | stop call sites against the ELF |
+| kernelcheck-qemu-debug-main | 229 | kernel-debug | the suite on the debug kernel, trace from boot |
+| kernelcheck-gdb-helpers-qemu | 47 | kernel-debug | gdb helpers |
+| kernelcheck-console-gdb-qemu | 10 | kernel-debug | crash console layout by GDB |
+| kernelcheck-churn-gdb-qemu | 9 | kernel-debug | ASID churn by GDB |
+| kernelcheck-oops-qemu | 228 | kernel-debug (about 15 modes) | fail-stop paths, GDB-injected faults |
+| kernelcheck-ddb-qemu | 819 | kernel-debug x2, race-1481-landed-refused | DDB entry; #1481 refusal |
+| kernelcheck-stack-overflow-qemu | 649 | kernel.elf, race-1481-selected-refused | stack guard; #1481 refusal |
+| kernelcheck-debug-return-abi-qemu | 8 | 5 small fixture ELFs (not kernels) | debug sidecar return ABI |
+| kernelcheck-profile-qemu | 1166 | kernel.elf, race-1339, race-1194 x2, race-638-no-consult | PMU sessions; reverted controls |
+| kernelcheck-race-window-603-qemu | 227 | race-603 armed+reverted | #603 |
+| kernelcheck-race-window-609-qemu | 575 | race-609 armed+reverted | #609 |
+| kernelcheck-race-window-633-qemu | 171 | race-633 armed+reverted | #633 |
+| kernelcheck-race-window-635-qemu | 668 | race-635, race-1626, race-1211 armed+reverted | reverted controls, #1211 |
+| kernelcheck-race-window-678-qemu | 302 | race-678 armed+reverted | #678 |
+| kernelcheck-race-window-705-qemu | 369 | race-705, race-705-missed-arrival | reverted controls |
+| kernelcheck-race-window-761-qemu | 820 | race-761, race-1481-selected-busy armed+reverted | reverted control, #1481 |
+| kernelcheck-race-window-830-qemu | 302 | race-830-core0, race-905 | reverted controls |
+| kernelcheck-probe-ticks-qemu | 517 | race-651 armed+reverted, race-651-no-peer, race-1517 armed, race-651-resume-old | console contention; probe refusals |
+| kernelcheck-uart-wake-qemu | 274 | kernel.elf, net-wake-control | GDB-held wake windows; reverted control |
+| kernelcheck-affinity-gdb-qemu | 196 | kernel.elf / kernel-debug (5 modes) | migration gate under GDB |
+| kernelcheck-alloc-rollback-qemu | 606 | kernel-debug (7 points) | alloc failure rollback by GDB |
+
+## Draft classification (step 2)
+
+- (a) run-time selection in one test image: the DMA and invariant fixture
+  roots (a boot-selected fixture main, or an EL0 program per #1801); the two
+  constant-only controls 830-core0 and 1194-no-pan could become boot
+  parameters.
+- (b) one shared race-window image armed at run time by test-only calls the
+  production root refuses (the #1743/#1769 root-supplied mechanism): the ten
+  armed windows (spins and prepared holds) and `KERNEL_STALL_PROBES`.
+- Open: the 22 reverted kernels are mutation controls. Each removes the check
+  under test from the source. Folding them into (b) means the shared test
+  image carries a run-time switch that disables each check; keeping them as
+  (c) keeps 22 images. This is the decision #1802 needs before step 2 is
+  implemented.
+- kernel-debug.elf vs kernel.elf: whether the ordinary lanes can boot the
+  debug image (one image, two lanes merged) depends on whether `-g` changes
+  code; not measured yet.
