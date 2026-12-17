@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2162 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2163 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 219 |
+| class `worker-slip` (a slip in a worker's own procedure) | 220 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 163 |
 
@@ -210,3 +210,4 @@ every total and trend below leaves them out.
 | D2664 | 2026-12-17 | test | the new slowcheck_uart_signature_stop.py and uart_signature_stop.py were added without a lane-scripts key entry, a counted PASS line or a hog record | build check | #1802 |
 | D2665 | 2026-12-17 | model | StackOwnership.tla had no action for a child exit that takes another Ready process (here its Ready parent, not in wait4) as its successor in the same run-lock hold, which kernel_process_child_exit does on purpose, so the protocol-trace replay refused a correct kernel step (race-window 651 under a loaded land) | model check | #1831,#1834 |
 | D2666 | 2026-12-17 | tooling | fpga_i9.sh hdmi-fb captured the image path from stdout of a python call to build_kernel, whose tool runs also print to stdout, so openFPGALoader was handed a PASS line as the file name and refused before writing the flash | none | #1835 |
+| D2667 | 2026-12-17 | worker-slip | slowcheck_resource_lease.sh gained two Makefile targets in its land-wait list but its hog record was not refreshed, so check_timing_controls_hogged.py failed langcheck | none | #1835 |
