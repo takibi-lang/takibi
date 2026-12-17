@@ -37,7 +37,10 @@ leaving M-mode leaves it parked by entry.S's S-mode check, with no output.
 Two planted boot.tkb copies prove Sv32 enforcement: a user program whose
 write ecall is replaced by a load from address 0 (a kernel-only mapping)
 must print the load page fault line, and a user page mapped without U must
-print the instruction page fault line; both stop cleanly. The ring has
+print the instruction page fault line; both stop cleanly. The kernel
+also checks stval (0 for the load, the user page's base for the fetch):
+a load from address 4 instead must print the unexpected-stval line, and
+is refused against the load page fault transcript. The ring has
 three controls that must print their FAIL line and stop cleanly: a boot.tkb
 whose released harts do not pass the IPI on (hart 0 waits 100 ms), QEMU
 with aclint=off (no SSWI node in the DTB), and -smp 2 (not four harts).
@@ -82,6 +85,7 @@ RING_PASS = TRAPS_PASS + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
 TIMERS_PASS = RING_PASS + b"PASS riscv32 timers: every hart ticked on its own timer\n"
 TIMERS_FAIL = RING_PASS + b"FAIL riscv32 timers: a hart did not tick on its own timer\n"
 LOAD_FAULT = TIMERS_PASS + b"FAIL riscv32 user: load page fault\n"
+STVAL_FAULT = TIMERS_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
 INSN_FAULT = TIMERS_PASS + b"FAIL riscv32 user: instruction page fault\n"
 RING_BROKEN = TRAPS_PASS + b"FAIL riscv32 ipi: the ring did not come back in order\n"
 RING_NO_SSWI = TRAPS_PASS + b"FAIL riscv32 ipi: no ACLINT SSWI in the DTB\n"
@@ -121,6 +125,9 @@ MACHINE = "virt,aclint=on"
 # page loses its U bit.
 USER_WRITE_ECALL = "    0x00000073, // ecall (write)\n"
 USER_LOAD_ZERO = "    0x00002283, // lw t0, 0(zero)\n"
+# The same load at address 4: still a kernel page, but not the stval the
+# kernel expects.
+USER_LOAD_FOUR = "    0x00402283, // lw t0, 4(zero)\n"
 USER_MAPPING = "Sv32Mapping::UserCode;"
 USER_MAPPING_NO_U = "Sv32Mapping::UserCodeWithoutU;"
 M_STOP = b"!M00000009\n"
@@ -333,6 +340,9 @@ def main(argv):
     load_zero = build_kernel(takibi, os.path.join(out, "load-zero"),
                              main_text=main_text.replace(USER_WRITE_ECALL,
                                                          USER_LOAD_ZERO))
+    load_four = build_kernel(takibi, os.path.join(out, "load-four"),
+                             main_text=main_text.replace(USER_WRITE_ECALL,
+                                                         USER_LOAD_FOUR))
     no_u = build_kernel(takibi, os.path.join(out, "no-u"),
                         main_text=main_text.replace(USER_MAPPING,
                                                     USER_MAPPING_NO_U))
@@ -367,7 +377,9 @@ def main(argv):
             ("user load from a kernel page faults", rom, load_zero,
              LOAD_FAULT, TIMEOUT, False),
             ("user page without U faults on fetch", rom, no_u,
-             INSN_FAULT, TIMEOUT, False)]:
+             INSN_FAULT, TIMEOUT, False),
+            ("user load fault at a wrong stval is named", rom, load_four,
+             STVAL_FAULT, TIMEOUT, False)]:
         bad, _, secs = boot(r, k, expected, bound, parks)
         if bad:
             print("FAIL %s-controls: %s: %s" % (lane, name, bad),
@@ -376,7 +388,9 @@ def main(argv):
         print("%s in %.2fs" % (name, secs))
     cases = [("wrong expected line", rom, kernel, WRONG, TIMEOUT),
              ("hung kernel start", rom, hang, EXPECTED, HANG_TIMEOUT),
-             ("double breakpoint", rom, twice, EXPECTED, TIMEOUT)]
+             ("double breakpoint", rom, twice, EXPECTED, TIMEOUT),
+             ("user load fault at a wrong stval", rom, load_four,
+              LOAD_FAULT, TIMEOUT)]
     for name, r, k, expected, bound in cases:
         bad, _, secs = boot(r, k, expected, bound)
         if bad is None:
@@ -392,7 +406,9 @@ def main(argv):
                 "breakpoint prints its FAIL line, an S-mode ecall prints "
                 "the ROM's M-mode stop, a kernel entered in M-mode parks "
                 "silently, and a user load from a kernel page and a user "
-                "page without U fault, a hart that drops the IPI ring, "
+                "page without U fault at the expected stval, a load at a "
+                "wrong stval prints its FAIL line and is refused as a load "
+                "fault, a hart that drops the IPI ring, "
                 "harts that never arm their own timer, "
                 "aclint=off and -smp 2 print their ring FAIL lines; a wrong "
                 "expected line, a hung kernel "

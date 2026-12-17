@@ -1935,3 +1935,12 @@ The root Makefile's `hardware-lock-check` recipe gains one host script
 compiler source, build flag or kernel recipe changes, so neither production
 kernel's bytes nor layout can move; the #1802 slice 2 measurement on main
 stands.
+
+## #1671 riscv32 Sv32 fault stval check (reuse)
+
+`riscv_user_fault` in the riscv32 harness root
+(kernel/tests/riscv32_kernel/boot.tkb) now compares stval and prints one
+more FAIL line; `scripts/run_riscv32_kernel_qemutest.py` gains one control.
+Neither QEMU nor RPi5 AArch64 kernel links that root, so neither production
+kernel's bytes nor layout can move; the #1802 slice 2 measurement on main
+stands.

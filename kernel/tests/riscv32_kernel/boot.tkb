@@ -51,6 +51,10 @@ const UART_MEGAPAGE_BASE: usize = 0x10000000;
 const USER_BASE: usize = 0x40000000;
 const USER_STACK_VA: usize = 0x40001000;
 const USER_PAGE_BYTES: usize = 4096;
+// The faulting addresses the runner's Sv32 controls expect in stval: the
+// planted `lw t0, 0(zero)` reads address 0, and a user page without U
+// faults on its first fetch, at USER_BASE.
+const USER_LOAD_FAULT_STVAL: usize = 0;
 // Linux rv32 syscall numbers (D11) and the one error the harness returns.
 const SYS_WRITE: usize = 64;
 const SYS_EXIT: usize = 93;
@@ -164,6 +168,10 @@ fn user_load_fault_line() -> []const u8 {
     return bs"FAIL riscv32 user: load page fault\n";
 }
 
+fn user_fault_stval_line() -> []const u8 {
+    return bs"FAIL riscv32 user: page fault with an unexpected stval\n";
+}
+
 fn user_other_fault_line() -> []const u8 {
     return bs"FAIL riscv32 user: store page fault\n";
 }
@@ -195,7 +203,10 @@ fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn} {
 }
 
 fn riscv_user_fault(scause: usize, stval: usize) !{noreturn} {
-    if (scause == 12) {
+    if ((scause == 12 && stval != USER_BASE)
+            || (scause == 13 && stval != USER_LOAD_FAULT_STVAL)) {
+        uart_puts(user_fault_stval_line());
+    } else if (scause == 12) {
         uart_puts(user_instruction_fault_line());
     } else if (scause == 13) {
         uart_puts(user_load_fault_line());
