@@ -310,7 +310,11 @@ Symmetric now:
   any process whose affinity allows the core. Every core's tick takes the one
   entry `kernel_tick` -> `timer_irq_handler` (#932): rearm, the per-core
   tick count, the tick-wake, the profiler sync and the busy-worker note are
-  each this core's own.
+  each this core's own. No tick tells another core anything (#1675): the
+  core-0 tick SEV is gone, a waiter in `interrupt_wait()` wakes on its own
+  core's tick, and `usb_xhci.tkb`'s `usb_await_event` bounds its wait by
+  elapsed counter time (`timeout_ms` tick periods) rather than by counting
+  wakes. RISC-V harts arm their own Sstc `stimecmp` the same way.
 - Deadline and NetRx wakes (#829): a process blocked on a deadline or a
   NetRx retry is queued on the tick-wake list of the core it blocked on,
   and that core's own tick wakes it (`kernel_process_tick_wake_if_due`
@@ -461,7 +465,6 @@ Special, with the reason it stays so today:
 | Boot | `boot/entry.S` parks every MPIDR but 0; core 0 runs `main()`, the GIC distributor, device bring-up and the boot fixtures (on the boot thread, pinned there by its mask), and its idle loop takes the first process after `main()` hands off (`kernel_process_secondary_start`) | the firmware hands off one core, and machine-wide state is initialized once; PID 1's first entry is then deterministic, which the oops lane's fault injection relies on | no: one core has to come first |
 | Test-driver phase | `kernel_test_driver_phase_premise` (`kernel/kernel/process.tkb`), the begin of the TestDriverPhase the ext2 and gem_tx fixtures borrow (#1462) | the fixtures run on the boot thread, which only core 0 runs before the boot handoff; the begin stops on any other core | no: it names the boot core's phase |
 | PSCI start authority | `cpu_start_reserve` (`lib/occupancy.tkb`) | starting cores is a boot phase; no hotplug exists | only with CPU hotplug, which nothing needs |
-| Tick SEV | `timer_irq_handler` sends `interrupt_notify()` only on core 0 | every `interrupt_wait()` caller is wake-and-recheck, and some count wakes as time (`usb_xhci.tkb`'s `timeout_ms` loop); a SEV from every core would multiply wakes, and shorten those bounds, by the online core count. A waiter's own tick wakes it regardless | yes, once no wait counts wakes as time; until then one elected core keeps today's rate (#932) |
 | dmesg's cpu column | `kernel_log_snapshot_line` prints `cpuN ` for every core but 0 (#465) | only so that core 0's lines keep the format every view and the single-core boot already read; the old reason, "the console owner", stopped holding with #830 | yes, by printing the column on every line; that changes the dmesg format every view parses, a maintainer choice recorded on #775 |
 | Two-core probes and fixtures | the spread-timer and busy-pair fixtures | each is an experiment written for core 0 against CPU 1 | no: the fixed pair is the experiment |
 | Contention probe primary | every `*_contention_probe` and its siblings in `kernel/init/contention_probes.tkb` | the boot sequence runs on core 0, so it arms the probe and counts as participant 0; the peers are symmetric among themselves (#756) | only if probes ran outside the boot sequence |

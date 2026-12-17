@@ -27,10 +27,11 @@ The properties callers depend on:
   syscall).
 - C3 Interrupts are enabled while waiting, so the publishing ISR runs on
   the waiting core (`user_entry.S` clears DAIF.I on syscall entry, #187).
-- C4 Notify is broadcast. Core 0's tick sends `SEV` (#932), so a waiter
-  wakes at least once per tick even on a core whose own tick is masked or
-  slow; some callers count wakes as time (`usb_xhci.tkb` `timeout_ms`;
-  kernel/CONCURRENCY.md "Core roles").
+- C4 Notify is broadcast, but no tick notifies (#1675). A waiter wakes at
+  least once per tick of its own core (C3), and no caller counts wakes as
+  time: `usb_xhci.tkb`'s `usb_await_event` measures `timeout_ms` tick
+  periods on the counter, as `gem_tx_wait` and `virtio_net_tx_wait`
+  measure their deadlines.
 
 The scheduler's own lost-wakeup safety does not depend on the
 instruction: `kernel_process_block_current` (kernel/kernel/process.tkb,
@@ -90,10 +91,9 @@ with full fences, so either the waiter sees the event or the notifier
 sees the sleeper and its IPI stays latched in `sip.SSIP`. Spurious
 returns (C2) remain allowed; a no-op `wfi` degrades to polling.
 
-C4 on RISC-V: a broadcast IPI per tick is expensive. Each hart's own
-timer interrupt already ends its `wfi` (C3), so the core-0 tick notify can
-become a no-op on RISC-V once the `timeout_ms` caller stops counting wakes
-as time (already tracked under #932).
+C4 on RISC-V: no tick sends an IPI. Each hart's own Sstc timer interrupt
+ends its `wfi` (C3), and since #1675 no caller counts wakes as time, on
+either architecture.
 
 ### 2.3 With Zawrs
 
@@ -133,7 +133,6 @@ of 2.2, not a replacement: harts without it use 2.2 unchanged.
 | Use | arm64 today | RISC-V / AMD64 |
 |---|---|---|
 | `user_entry.S` `.Lsyscall_wait_interrupt` | hand-written `wfe` | the 2.2 sequence in that arch's entry asm |
-| `timer.tkb` core-0 tick `interrupt_notify()` | `SEV` broadcast | drop (own tick wakes) once #932's wake-as-time caller is gone; until then a broadcast IPI |
 | `virtio_net.tkb` `net_rx_wait()` check-then-wait | relies on C1 | correct under 2.2 unchanged |
 | `usb_xhci.tkb`, `rp1_gem`, `gem_tx_wait.tkb` | RPi5 only | not ported (platform-specific) |
 | `test_driver.tkb` notifies | `SEV` | 2.2 notify |

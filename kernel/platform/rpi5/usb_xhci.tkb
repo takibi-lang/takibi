@@ -374,17 +374,20 @@ fn usb_await_event(guard: borrow BlockDeviceGuard[&block_device_lock], want: Xhc
         let mut dw3: u32 = 0;
         // GitHub issue #187: waits via interrupt_wait() (race-free wfe/sev,
         // woken by xhci_irq_handler's interrupt_notify()) instead of
-        // polling with delay_us(). The generic timer now wakes this loop
-        // periodically, so timeout_ms remains a bounded iteration count
-        // rather than literal milliseconds but a permanently wedged device
-        // eventually returns 0 instead of sleeping forever.
+        // polling with delay_us(). The waiting core's own tick wakes this
+        // loop periodically. GitHub issue #1675: the bound is elapsed
+        // counter time, timeout_ms tick periods (the bound the old count
+        // of tick wakes gave, which the core-0 tick SEV used to set), so a
+        // wedged device still returns 0 however often the core wakes.
         // The event ring is an XhciEvents owner (usb_xhci_rings.tkb): each
         // poll copies the entry at the dequeue index after invalidating its
         // lines, and a consumed entry advances the index and ERDP -- with
         // EHB written 1 to clear it (GitHub issue #187: otherwise the xHC
         // never asserts another interrupt after the first one).
         let mut dw2: u32 = 0;
-        for i: usize in 0..<timeout_ms {
+        let started: u64 = counter_read();
+        let deadline_ticks: u64 = (timeout_ms as u64) * timer_tick_period();
+        while (true) {
             match xhci_event_next() {
                 XhciEventPoll::Event(trb) => {
                     seen = true;
@@ -396,6 +399,7 @@ fn usb_await_event(guard: borrow BlockDeviceGuard[&block_device_lock], want: Xhc
                 }
                 XhciEventPoll::NoEvent => {}
             }
+            if (counter_read() - started >= deadline_ticks) { break; }
             workload_profile_interrupt_wait();
         }
         if (seen == false) {

@@ -719,6 +719,32 @@ def check_tlb_invalidate_all_is_broadcast(insns):
     return failures
 
 
+def timer_tick_sev_problems(body):
+    if not body:
+        return ["timer_irq_handler is not in this image: every core's tick "
+                "enters it (#932), so the tick-SEV check cannot see the tick"]
+    if any(text.split()[0] == "sev" for text in body):
+        return ["timer_irq_handler emits `sev`: a tick told the other cores "
+                "(#1675 removed the core-0 tick broadcast; each core's own "
+                "tick wakes its own waiters)"]
+    return []
+
+
+def check_timer_tick_sends_no_sev(insns):
+    """GitHub issue #1675: no core's tick notifies another core."""
+    failures = []
+    nominal = ["bl 0x0 <timer_tick_rearm>", "ret"]
+    if timer_tick_sev_problems(nominal):
+        failures.append("timer tick SEV control: a tick without sev refused")
+    if not timer_tick_sev_problems(nominal[:1] + ["sev"] + nominal[1:]):
+        failures.append("timer tick SEV control: a planted sev accepted")
+    if not timer_tick_sev_problems([]):
+        failures.append("timer tick SEV control: a missing handler accepted")
+    body = [text.split("//", 1)[0].strip()
+            for _, text, fn in insns if fn == "timer_irq_handler"]
+    return failures + timer_tick_sev_problems(body)
+
+
 def check_process_stack_cache_dispatch(insns):
     """Check direct calls up to root admission; cycles do not prove progress."""
     name = "scheduled_process_alloc_finish"
@@ -2826,6 +2852,7 @@ def main():
         + esr_read_masked_controls()
         + check_esr_read_masked(insns)
         + check_tlb_invalidate_all_is_broadcast(insns)
+        + check_timer_tick_sends_no_sev(insns)
         + check_process_stack_cache_dispatch(insns)
         + check_process_stack_retirement(insns)
         + check_crash_snapshot_output(insns)
@@ -2858,7 +2885,7 @@ def main():
           "masking, SCTLR_EL1.A clear, WXN set and SPAN clear, PSTATE.PAN written only by the user-access leaves, the spinlock's "
           "target-selected compare-exchange, mutex_acquire masking "
           "before it takes, the whole-TLB invalidate broadcasting "
-          "while MMU activation stays local, mapped stack retirement "
+          "while MMU activation stays local, no timer tick sending SEV (#1675), mapped stack retirement "
           "ordering before backing or table return, bulk L3 return behind its ASID guard, "
           "the exact crash snapshot output extent, and every exception entry "
           "switching to a stack of its own core, with every EL0 process "
