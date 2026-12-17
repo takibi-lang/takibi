@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-18",
+  "date": "2026-12-17",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "f24b5585978361e79d8e8c57408f0e90ca55f644fece535c6620ecc1fca33df8",
-  "workload": "CI trust-class repair on 94a2e43e5: two hook rows in scripts/trust_class.tsv and one classification command in the Makefile's allcheck prebuild; no kernel source, layout or compiler change.",
+  "decision": "measured",
+  "source_sha256": "42630d5c0480f31bea83c66ead1c6b4cd1d8046f172d340dec0be3c9a8a2f209",
+  "workload": "Issue #1841 slice 3: the riscv32 module arch root, Sv32 user PTE encodings and fault decoding (compiled only by riscv32-compile-check and a linux_user test), and the move of the UserProtection/UserPteProtection/UserFaultKind enums into kernel/mm/user_protection.tkb and user_fault_kind.tkb, which both aarch64 kernels compile. Linked size of both kernels' test and production images against issue-1841-s2 (94a2e43e5).",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse of main's standing measurement (#1675 on 945fbe0f4): the trust-class table and a check-only Makefile line feed no compile, so both aarch64 images are unchanged.",
+  "assessment": "Measured with scripts/space_delta.py against 94a2e43e5: text, data, BSS and usable_ram_start unchanged on qemu and rpi5 for the test images, no data or read-only symbol changed size, and both production images byte-identical. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
