@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2170 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2171 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -83,7 +83,7 @@ every total and trend below leaves them out.
 | kernel | 629 |
 | linux_user | 24 |
 | model | 53 |
-| test | 493 |
+| test | 494 |
 | tooling | 523 |
 | docs | 96 |
 | hardware | 12 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 9 |
-| test | 715 |
+| test | 716 |
 | qemu | 49 |
 | hardware | 49 |
 | review | 1255 |
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 15 |
 | model check | 65 |
 | build check | 732 |
-| test | 444 |
+| test | 445 |
 | none | 618 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 61 | 80 | 6 | 10 | 92 | 149 | 20 | 4 | 9 | 0 | 0 | 431 |
+| 2026-12 | 61 | 80 | 6 | 10 | 93 | 149 | 20 | 4 | 9 | 0 | 0 | 432 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 102 | 4 | 13 | 300 | 1 | 431 |
+| 2026-12 | 7 | 4 | 0 | 103 | 4 | 13 | 300 | 1 | 432 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 38 | 4 | 8 | 182 | 65 | 134 | 431 |
+| 2026-12 | 38 | 4 | 8 | 182 | 66 | 134 | 432 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -218,3 +218,4 @@ every total and trend below leaves them out.
 | D2672 | 2026-12-17 | kernel | execve read the PT_INTERP name up to its first NUL while the exec prepare required a segment of exactly 26 bytes; a 27-byte segment passed execve and fail-stopped the kernel after the exec committed | test | #1723 |
 | D2673 | 2026-12-17 | kernel | execve checked only that the musl loader name resolved while the exec prepare validated the loader file; a loader that is no valid ELF fail-stopped the kernel on any dynamic execve | test | #1724 |
 | D2674 | 2026-12-17 | tooling | hardware_publish.sh built its fmax table from seed*/nextpnr.log only, so a seed that takibi-hardware #59 records as non-converged (result "timeout <s>", log renamed nextpnr.timeout.log) vanished without a word and surfaced only as a bare seed-count refusal | test | #1839 |
+| D2675 | 2026-12-17 | test | slowcheck_kernel_net_readiness.py drove _kernelcheck-production-qemu with a planted ready runner, and #1801 S1 added a fixture verdict to that recipe that read a transcript under _build; the planted runner wrote none, so the land's clean tree failed while the worker's tree passed on a stale real transcript | test | #1801 |
