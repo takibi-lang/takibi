@@ -1944,3 +1944,14 @@ more FAIL line; `scripts/run_riscv32_kernel_qemutest.py` gains one control.
 Neither QEMU nor RPi5 AArch64 kernel links that root, so neither production
 kernel's bytes nor layout can move; the #1802 slice 2 measurement on main
 stands.
+
+## AArch64 tick without core-0 SEV (#1675, 2026-12-17)
+
+timer_irq_handler drops its cpu_id() test and SEV; usb_await_event bounds
+its wait by counter time (timer_tick_period()) instead of an iteration
+count. `scripts/space_delta.py` against origin/main 945fbe0f4: test images QEMU
+text 935408 -> 935388 (-20), RPi5 4350388 -> 4350360 (-28); production
+images QEMU text 691032 -> 691012 (-20), RPi5 4105072 -> 4105076 (+4);
+data, BSS and usable RAM start unchanged on both, and no data, BSS or
+read-only symbol changed size. Production image bytes differ (code
+shift after the removed instructions). Accepted.
