@@ -1,0 +1,50 @@
+# Test-only kernel text (GitHub issue #1801)
+
+The test kernel (`kernel.elf`) links in-kernel probes, fixtures and evidence
+readers that the production image (`kernel-production.elf`) leaves out.
+`scripts/buildcheck_test_production_delta.py` measures that difference as the
+sized text symbols (nm type `t`/`T`) defined in the test image and absent
+from the production image. `kernelbuild` runs it for each platform against
+the ceilings in `scripts/test_production_delta.tsv`.
+
+- A measurement above a ceiling fails. Either move the test to an EL0 program
+  on the test disk (#1801 class (a)), or raise the ceiling in the same commit
+  with a reason naming the issue whose in-kernel probe needs it (class (b)).
+- A measurement more than 16 symbols or 4096 bytes below a ceiling fails too,
+  asking for the ceiling to be lowered, so freed room is not spent silently.
+- `--report` (printed on any failure) lists the test-only bytes per source
+  file, attributed through `main.o.facts/callgraph.tsv`. Monomorphized
+  `_TK_` instances are listed as `(unmapped)`.
+
+`scripts/check_test_production_delta_controls.py` plants the failing shapes.
+
+## Baseline (a0e3e6ad9, S0)
+
+| Platform | Test-only symbols | Test-only text bytes | `.text` test / production |
+|---|---|---|---|
+| qemu | 928 | 168728 | 733560 / 552264 |
+| rpi5 | 927 | 168036 | 780888 / 598440 |
+
+Section sizes include unsized and alignment bytes, so the `.text` difference
+(about 182 KB) is larger than the sized-symbol sum.
+
+## RPi5 test root inventory
+
+The RPi5 test root is `kernel/platform/rpi5/init.tkb`. It links the same
+shared test machinery as QEMU (`kernel/init/test_driver.tkb`,
+`kernel/init/ext2_fixture.tkb`, `kernel/init/contention_probes.tkb` and the
+`*_evidence` files they reach), so the per-file owners match QEMU's within a
+few hundred bytes, and the #1801 classes of the QEMU plan (G1-G8) apply
+unchanged. The RPi5-specific parts are small:
+
+| Part | Test-only bytes | Class | Reason |
+|---|---|---|---|
+| `kernel/platform/rpi5/init.tkb` `kernel_test_platform_network`: GEM ARP, ICMP and TCP echo/reconnect against the host peers, NIC IRQ pinning and rotation evidence | 316 | (a) for the echo paths, (b) for the IRQ pinning and rotation evidence | The same split as QEMU's G4. The echo paths need the host peer the RPi5 lanes already provide; the NIC IRQ evidence reads GIC routing |
+| `kernel/drivers/net/rp1_gem.tkb`, `kernel/platform/rpi5/usb_xhci.tkb` test-only helpers | 56 + 56 | (b) | Driver internals the probes read |
+
+The RPi5 ext2 disk is not on a block device: both RPi5 images embed the same
+LZ4-compressed image (`ext2.tkz`, about 3.3 MB of `.rodata` in each). It is
+therefore not part of the test-only difference, and an RPi5 counterpart of
+#1801 S1 (production booting the test disk) needs no new image, only the
+production root's init to run the fixture runner. No RPi5 lane change is in
+S0.

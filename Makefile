@@ -3760,6 +3760,13 @@ _kernelbuild-production: $(KERNEL_QEMU_PRODUCTION_ELF) $(KERNEL_RPI5_PRODUCTION_
 kernelbuild-production: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _kernelbuild-production
 _kernelbuild: _kernelbuild-production
+# GitHub issue #1801: the test kernel's test-only text (symbols it links that
+# the production image does not) stays under scripts/test_production_delta.tsv.
+.PHONY: _kernelbuild-test-production-delta
+_kernelbuild-test-production-delta: $(KERNEL_QEMU_ELF) $(KERNEL_QEMU_PRODUCTION_ELF) $(KERNEL_RPI5_ELF) $(KERNEL_RPI5_PRODUCTION_ELF) scripts/buildcheck_test_production_delta.py scripts/test_production_delta.tsv
+	python3 scripts/buildcheck_test_production_delta.py qemu $(KERNEL_QEMU_ELF) $(KERNEL_QEMU_PRODUCTION_ELF) --callgraph $(KERNEL_QEMU_BUILD_DIR)/main.o.facts/callgraph.tsv
+	python3 scripts/buildcheck_test_production_delta.py rpi5 $(KERNEL_RPI5_ELF) $(KERNEL_RPI5_PRODUCTION_ELF) --callgraph $(KERNEL_BUILD_DIR)/main.o.facts/callgraph.tsv
+_kernelbuild: _kernelbuild-test-production-delta
 
 ## fullcheck: the weekly full set (maintainer decision D43 (C), GitHub issue
 ## #1637), the one weekly entry: the coordinator runs it every Saturday
