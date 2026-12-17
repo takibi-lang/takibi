@@ -28,7 +28,7 @@ point, one more GDB stop in affinity-gdb), not to a lane of its own.
 |---|---:|---|---|
 | kernelcheck-qemu-main | 335 | integration | boot, init, the ordinary QEMU suite end to end; its linux_file view carries the host-compared signal behavior and expected-fail rows (#999). Kernel fixtures check the reserved signal-frame bytes on ordinary and alternate stacks |
 | kernelcheck-qemu-fdt-multibank | 102 | integration | boot with a multi-bank FDT memory map |
-| kernelcheck-dma-qemu | 4 | integration | virtio-blk DMA fixture against the device model |
+| kernelcheck-dma-qemu | 5 | integration | virtio-blk DMA fixture against the device model; then `kernel-production.elf` (no self-test driver, boot probes or ext2 fixture) boots on QEMU to ash readiness on the shell ext2 image, every land (#1800, D43 revised 2026-12-16; measured below) |
 | kernelcheck-invariant-qemu | 1 | integration | kernel stop call sites resolved against the exact ELF |
 | kernelcheck-qemu-debug-main | 97 | integration | the same suite on the DWARF debug kernel, lifecycle trace on from main (#965; 2026-10-24 back-to-back runs on 87 and 105 s, off 85, 92 and 136 s: inside host noise) |
 | kernelcheck-gdb-helpers-qemu | 5 | integration | documented gdb helpers against a live debug kernel (#744) |
@@ -93,7 +93,6 @@ run stamps `<git common dir>/takibi-land/fullcheck-pass`; land.sh prints
 
 | Entry | Class | What it proves |
 |---|---|---|
-| kernelcheck-production-qemu | integration | `kernel-production.elf` (no self-test driver, boot probes or ext2 fixture) boots on QEMU to ash readiness on the shell ext2 image (D43) |
 | riscv-tier-full | integration | `make riscv-tier RISCV_TIER=full` (docs/RISCV_TIERS.md) |
 | perf-weekly | measurement | the #1158 time/space record (docs/perf/) |
 
@@ -159,7 +158,8 @@ verdict records its component hashes, but reuse still needs the whole key to
 match. Each inventory is hashed once per land run and once more before
 recording. If its key moved during the run (a build at lane time), none of
 its lanes is recorded. A lane with a
-narrow entry of its own (`kernelcheck-dma-qemu`) uses that entry instead.
+narrow entry of its own uses that entry instead (`kernelcheck-dma-qemu` had one
+until #1800 added the production boot; it now uses the coarse key).
 
 No land traces a lane. On 2026-12-09, `strace -f --seccomp-bpf` turned two
 traced kernelcheck-qemu-main runs red: the HTTPd listener ceiling margin fell

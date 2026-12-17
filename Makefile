@@ -3644,8 +3644,20 @@ $(KERNEL_QEMU_BUILD_DIR)/kernel-dma-fixture-%.elf: $(KERNEL_QEMU_BUILD_DIR)/dma-
 _kernelbuild-dma-qemu: $(KERNEL_DMA_ELF)
 kernelbuild-dma-qemu: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _kernelbuild-dma-qemu
-kernelcheck-dma-qemu: kernelbuild-dma-qemu
-	@bash scripts/run_lane.sh $@ python3 scripts/run_kernel_dma_qemutest.py $(KERNEL_DMA_ELF)
+# GitHub issue #1800 (D43 revised 2026-12-16): every land also boots
+# kernel-production.elf, the production root without the self-test driver,
+# the boot probes or the ext2 fixture, on the shell ext2 image to ash
+# readiness. It rides this short lane rather than a leaf of its own (the
+# QEMU lane count is at its limit, #1802 merges lanes), after the DMA guest
+# exits, so it adds no wall time to the critical path.
+kernelcheck-dma-qemu: kernelbuild-dma-qemu kernelbuild-production
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE)
+	@bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory _kernelcheck-dma-qemu
+
+.PHONY: _kernelcheck-dma-qemu _kernelcheck-production-qemu
+_kernelcheck-dma-qemu:
+	@python3 scripts/run_kernel_dma_qemutest.py $(KERNEL_DMA_ELF)
+	@$(MAKE) --no-print-directory _kernelcheck-production-qemu
 
 # An isolated ordinary call validates explicit provenance without a frame.
 KERNEL_INVARIANT_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-invariant-fixture.elf
@@ -3719,19 +3731,17 @@ _kernelbuild: _kernelbuild-production
 ## earlier one failed; the run fails naming every failure. A green run
 ## stamps FULLCHECK_RECEIPT, and land.sh prints "fullcheck due" once that
 ## stamp is seven or more days old.
-##   kernelcheck-production-qemu  boots kernel-production.elf, the production
-##       root without the self-test driver, the boot probes or the ext2
-##       fixture, on the shell ext2 image to ash readiness (#1630 measured
-##       964.7 ms by hand). Every land builds the image (_kernelbuild-production)
-##       but none boots it. The shell runner's measure-only mode exits 0 at the
-##       first ash prompt; timeout bounds a boot that never gets there.
+##   (kernelcheck-production-qemu left this set for every land, #1800: it
+##       runs inside kernelcheck-dma-qemu. The shell runner's measure-only
+##       mode exits 0 at the first ash prompt; KERNEL_PRODUCTION_BOOT_TIMEOUT
+##       bounds a boot that never gets there.)
 ##   riscv-tier-full  `make riscv-tier RISCV_TIER=full` (docs/RISCV_TIERS.md;
 ##       its FPGA lanes need FPGA_I9_FLASH_KERNEL=1 from the caller).
 ##   perf-weekly  the #1158 time/space record (docs/perf/).
 KERNEL_PRODUCTION_BOOT_TIMEOUT ?= 120
-FULLCHECK_LANES := kernelcheck-production-qemu riscv-tier-full perf-weekly
+FULLCHECK_LANES := riscv-tier-full perf-weekly
 FULLCHECK_RECEIPT = $(shell git rev-parse --git-common-dir 2>/dev/null)/takibi-land/fullcheck-pass
-.PHONY: fullcheck kernelcheck-production-qemu riscv-tier-full
+.PHONY: fullcheck kernelcheck-production-qemu _kernelcheck-production-qemu riscv-tier-full
 fullcheck:
 	@failed=""; for lane in $(FULLCHECK_LANES); do \
 	  echo "fullcheck: $$lane"; \
@@ -3742,9 +3752,13 @@ fullcheck:
 	echo "PASS fullcheck: $(FULLCHECK_LANES)"
 riscv-tier-full:
 	@$(MAKE) --no-print-directory riscv-tier RISCV_TIER=full
+# On demand, the production boot alone; every land runs it inside
+# kernelcheck-dma-qemu (#1800).
 kernelcheck-production-qemu: kernelbuild-production
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE)
-	@bash scripts/run_lane.sh $@ timeout --foreground $(KERNEL_PRODUCTION_BOOT_TIMEOUT) \
+	@bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory _kernelcheck-production-qemu
+_kernelcheck-production-qemu:
+	@timeout --foreground $(KERNEL_PRODUCTION_BOOT_TIMEOUT) \
 		env KERNEL_QEMU_SHELL_MEASURE_ONLY=1 KERNEL_QEMU_SHELL_ELF=$(KERNEL_QEMU_PRODUCTION_ELF) \
 		KERNEL_QEMU_SHELL_ARTIFACT_DIR=$(CURDIR)/_build/kernel-production-qemu \
 		bash scripts/run_kernel_shell_qemu.sh

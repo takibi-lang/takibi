@@ -243,6 +243,7 @@
    "scripts/run_kernel_crash_console.py",
    "scripts/run_kernel_ddb_driver.py",
    "scripts/run_kernel_ddb_qemutest.sh",
+   "scripts/run_kernel_dma_qemutest.py",
    "scripts/run_kernel_gdb_helpers_qemu.sh",
    "scripts/run_kernel_invariant_qemutest.py",
    "scripts/run_kernel_oops_qemutest.sh",
@@ -311,20 +312,5 @@
    "reason": "same: setup_clone.sh's git config read"
   }
  ],
- "lanes": {
-  "kernelcheck-dma-qemu": {
-   "prereqs": [
-    "kernelbuild-dma-qemu"
-   ],
-   "inputs": [
-    "kernel/build/qemu/kernel-dma-fixture-positive.elf",
-    "scripts/run_kernel_dma_qemutest.py",
-    ".git"
-   ],
-   "tools": [
-    "git"
-   ],
-   "witness": "2026-12-09 traced green run at d5a5e9871: 222 reads, lane_inputs.py check PASS; an added undeclared import was named"
-  }
- }
+ "lanes": {}
 }
