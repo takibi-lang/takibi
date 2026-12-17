@@ -1917,3 +1917,12 @@ The root Makefile gains only the non-aggregate `fpga-i9-hdmi-dvi` and
 source, compiler source, build flag or kernel recipe changes, so neither
 production kernel's bytes nor layout can move; the #1802 slice 2 measurement on
 main stands.
+
+## #1834 model-action comment reuse
+
+Issue #1834 adds three `// model action:` comments in
+`kernel_process_child_exit` (kernel/kernel/process.tkb), above its calls of
+`kernel_process_exit_reserved`. Comments only: the compiler's body hash of
+the function is unchanged (the model-function-map stamps still match), so no
+code, layout or code generation changes, and #1802 slice 2's measurement
+(5d6577cc1) is reused.
