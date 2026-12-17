@@ -18,7 +18,7 @@ only so an anchor break shows at build time, #1685).
 | Image | Built from | Differs from kernel.elf by |
 |---|---|---|
 | kernel.elf | `platform/qemu/init.tkb` test root | (reference) |
-| kernel-debug.elf | same sources, `-g` | DWARF; codegen difference not yet measured |
+| kernel-debug.elf | same sources, `-g` | different code: see below |
 | kernel-production.elf | production root | no test driver, probes, ext2 fixture or embedded EL0 payloads (#1800, #1801) |
 | kernel-dma-fixture-positive.elf | overlay `_build/qemu-dma-fixture-positive` | replaces `platform/qemu/init.tkb`, `virtio_blk.tkb`, `virtio_blk_dma.tkb`, `virtio_net.tkb`; fixture root `kernel/tests/qemu/dma/virtio_blk_fixture.tkb` |
 | kernel-invariant-fixture.elf | overlay `_build/qemu-invariant-fixture` | replaces the QEMU main body with `kernel/tests/qemu/invariant_stop/fixture.tkb` |
@@ -106,6 +106,13 @@ edits the reverted kernel makes.
   image carries a run-time switch that disables each check; keeping them as
   (c) keeps 22 images. This is the decision #1802 needs before step 2 is
   implemented.
-- kernel-debug.elf vs kernel.elf: whether the ordinary lanes can boot the
-  debug image (one image, two lanes merged) depends on whether `-g` changes
-  code; not measured yet.
+- kernel-debug.elf vs kernel.elf: measured on 2fe6f1043. They are
+  different code, not the same code with DWARF. `.text` is 0xcc6a8 against
+  0xb3068 (+104 KB, +11 %). 3327 of the 4431 shared text symbols differ in
+  size (+76 KB), and 277 functions exist only in the debug image (+26 KB,
+  outlined rather than inlined, for example
+  `syscall_getdents64_current_with`). The debug compile also omits flags the
+  release compile passes (`KERNEL_RAW_CONFINE`, `KERNEL_EXECUTION_MODEL`,
+  `--kernel-allowed-callers`, `--check-ext2-release-log`). Merging the two
+  images is therefore a choice between two different binaries, not a free
+  dedup. The lanes that boot kernel-debug test code no other lane boots.
