@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2156 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2157 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -83,7 +83,7 @@ every total and trend below leaves them out.
 | kernel | 626 |
 | linux_user | 24 |
 | model | 52 |
-| test | 491 |
+| test | 492 |
 | tooling | 518 |
 | docs | 96 |
 | hardware | 12 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 9 |
-| test | 712 |
+| test | 713 |
 | qemu | 48 |
 | hardware | 48 |
 | review | 1249 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 304 |
 | compiler lint | 15 |
 | model check | 64 |
-| build check | 728 |
+| build check | 729 |
 | test | 440 |
 | none | 616 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 61 | 77 | 6 | 9 | 90 | 144 | 20 | 4 | 9 | 0 | 0 | 420 |
+| 2026-12 | 61 | 77 | 6 | 9 | 91 | 144 | 20 | 4 | 9 | 0 | 0 | 421 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 99 | 3 | 12 | 294 | 1 | 420 |
+| 2026-12 | 7 | 4 | 0 | 100 | 3 | 12 | 294 | 1 | 421 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 38 | 4 | 7 | 178 | 61 | 132 | 420 |
+| 2026-12 | 38 | 4 | 7 | 179 | 61 | 132 | 421 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -204,3 +204,4 @@ every total and trend below leaves them out.
 | D2658 | 2026-12-17 | kernel | syscall 453 answered every fixture tag in every image with no caller check: tag 24 armed the hang-core masked spin and other tags reached fixture code in a production kernel; the production root stubbed only the hooks that lived in test files | compiler lint | #1743 |
 | D2659 | 2026-12-17 | kernel | the SVC entry re-read the per-CPU ESR_EL1 after unmasking IRQs, and the wfe retry re-read it with IRQs open; inside a real EL1 preemption window another task's data abort could overwrite it, so the resumed syscall dispatched a foreign syndrome and fail-stopped | build check | #1769 |
 | D2661 | 2026-12-17 | kernel | RPi5 fan "off" released GPIO45 (NULL function, output disabled) instead of driving it; the released line kept the inverted-polarity fan at full speed while /proc/takibi/fan read "off" | none | #1666 |
+| D2662 | 2026-12-17 | test | the new slowcheck_kernel_load_invocation.py control runs make -n under a subprocess timeout, which made it timing-sensitive, and it had no record of a run beside a CPU hog | build check | #1799 |
