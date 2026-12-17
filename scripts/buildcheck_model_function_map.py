@@ -58,6 +58,20 @@ reviewed, and a stale row names every function whose digest differs from it,
 old and new. A row whose stamp matches must agree with that file too, so the
 file cannot fall behind the stamps it explains.
 
+GitHub issue #1834: a function a row maps may reach a same-hold
+reservation (RESERVING, today `kernel_process_exit_reserved`) on several
+paths, and one action per function cannot tell them apart: #1831's handoff
+to a Ready successor had no action while kernel_process_child_exit's row
+for ChildExitStart passed. Every call of a RESERVING function inside a
+mapped function must sit right under a comment
+
+    // model action: `Model.Action`
+
+and that model's README row for Action must map the enclosing function. A
+new reservation path with no marker, or one naming an action that does not
+cover the function, is refused. The marker is a comment, so the stamp does
+not move with it; it says which action a reviewer read the path against.
+
 Exit code only (0 = pass, 1 = fail, 2 = usage).
 """
 
@@ -68,7 +82,7 @@ import sys
 
 import call_graph_table
 from pass_line import report_pass
-from source_scan import compact
+from source_scan import code_only, compact
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MODELS = ROOT / "kernel" / "models"
@@ -84,6 +98,8 @@ IRRELEVANT_RE = re.compile(r"^irrelevant to `(\w+)`: \S.*$")
 ACTIVITY_RE = re.compile(
     r'KernelActivity::(\w+)=>\{return(?:bs)?"([a-z0-9-]+)"')
 ACTIVITY_SET = "kernel_activity_set"
+RESERVING = ("kernel_process_exit_reserved",)
+SITE_MARK_RE = re.compile(r"^\s*// model action: `(\w+)\.(\w+)`\s*$")
 ACTIVITY_NAME = "kernel_activity_name"
 
 
@@ -252,6 +268,68 @@ def row_errors(model: str, cells: list[str], tla_defs: dict[str, set[str]],
     return errors
 
 
+def reservation_errors(readme_rows: list[tuple[str, list[str]]],
+                       tla_defs: dict[str, set[str]], program: Program) -> list[str]:
+    """#1834: every same-hold reservation call in a mapped function names the
+    action that covers it, and that action's row maps the function."""
+    mapped = {}
+    for model, cells in readme_rows:
+        if len(cells) == 5:
+            for action in ACTION_RE.findall(cells[0]):
+                mapped.setdefault((model, action), set()).update(
+                    NAME_RE.findall(cells[1]))
+    in_rows = set().union(*mapped.values()) if mapped else set()
+    errors = []
+    for reserving in RESERVING:
+        if not program.defined(reserving):
+            errors.append(f"reserving function {reserving} is defined by "
+                          "neither compiled kernel; update RESERVING")
+            continue
+        call = re.compile(rf"\b{reserving}\(")
+        for name in sorted(in_rows):
+            if name == reserving:
+                continue
+            for row, code in program.code(name):
+                if not any(call_graph_table.callee_name(c) == reserving
+                           for c in row["callees"]):
+                    continue
+                lines = program.read(row["file"]).splitlines()
+                first = int(row["line"]) - 1
+                span = lines[first:int(row["end_line"])]
+                code_lines = code_only("\n".join(span)).splitlines()
+                sites = 0
+                for index, line in enumerate(code_lines):
+                    if not call.search(line):
+                        continue
+                    sites += 1
+                    where = f"{row['file']}:{first + index + 1}"
+                    above = next((l for l in reversed(span[:index]) if l.strip()), "")
+                    mark = SITE_MARK_RE.match(above)
+                    if mark is None:
+                        errors.append(f"{name} calls {reserving} at {where} with "
+                                      "no '// model action: `Model.Action`' "
+                                      "line above it; map the path to the "
+                                      "action that covers it (#1834)")
+                    elif name not in mapped.get(mark.groups(), set()):
+                        errors.append(f"{name}'s reservation at {where} names "
+                                      f"{mark.group(1)}.{mark.group(2)}, whose "
+                                      "README row does not map "
+                                      f"{name} (or does not exist)")
+                    elif mark.group(2) not in tla_defs.get(mark.group(1), set()):
+                        errors.append(f"{name}'s reservation at {where} names "
+                                      f"{mark.group(1)}.{mark.group(2)}, which "
+                                      f"kernel/models/{mark.group(1)}.tla "
+                                      "does not define")
+                # compact() joins `return` to the name, so count the bare
+                # spelling there: a call the line scan missed is refused.
+                calls = code.count(f"{reserving}(")
+                if sites != calls:
+                    errors.append(f"{name} calls {reserving} "
+                                  f"{calls} time(s) but only "
+                                  f"{sites} call line(s) were found to check")
+    return errors
+
+
 def read_digests(text: str) -> dict[str, str]:
     """name -> digest as last reviewed, from function_map_digests.tsv."""
     out = {}
@@ -392,6 +470,62 @@ def controls_fail(tla_defs: dict[str, set[str]], rows: list[dict],
                and f"{helper}: {reviewed[helper]} -> " in error
                for error in errors):
         failed.append("body edit to a listed non-first helper keeps its stamp")
+    # #1834: a reservation path with no marker, or with a marker for an
+    # action whose row does not map the function, is refused; the real
+    # function with one marker removed is refused too.
+    reserving = RESERVING[0]
+    def planted(text, callers=("model_map_control_exit",)):
+        rows_ = [{"name": reserving, "file": "kernel/r.tkb", "line": "1",
+                  "end_line": "1", "body_hash": "f" * 32, "callees": []},
+                 {"name": "model_map_control_exit", "file": "kernel/c.tkb",
+                  "line": "1", "end_line": str(len(text.splitlines())),
+                  "body_hash": "a" * 32,
+                  "callees": [f"{reserving}@kernel/r.tkb:1"]}]
+        files = {"kernel/c.tkb": text, "kernel/r.tkb": "fn r() {}"}
+        return Program(rows_, read=files.__getitem__)
+    ctl_rows = [("StackOwnership", ["`ChildExitStart`",
+                 "`model_map_control_exit`", "x", "nothing", ""])]
+    good = (f"fn model_map_control_exit() {{\n"
+            f"    // model action: `StackOwnership.ChildExitStart`\n"
+            f"    return {reserving}(a);\n}}\n")
+    if reservation_errors(ctl_rows, tla_defs, planted(good)):
+        failed.append("a marked reservation path refused")
+    plants = {
+        "unmarked reservation path":
+            good.replace("    // model action: `StackOwnership.ChildExitStart`\n", ""),
+        "second unmarked reservation path":
+            good.replace("}\n", f"    return {reserving}(b);\n}}\n"),
+        "reservation marked with an action not mapping it":
+            good.replace("ChildExitStart`", "Commit`"),
+        "reservation marked with an absent action":
+            good.replace("ChildExitStart`", "ControlAbsent`"),
+    }
+    for label, text in plants.items():
+        if not reservation_errors(ctl_rows, tla_defs, planted(text)):
+            failed.append(label)
+    real = next((name for name in sorted(program.defs)
+                 for row, _ in program.code(name)
+                 if name != reserving and any(
+                     call_graph_table.callee_name(c) == reserving
+                     for c in row["callees"])
+                 and any(name in NAME_RE.findall(cells[1])
+                         for _, cells in readme_rows if len(cells) == 5)), None)
+    if real is None:
+        failed.append(f"no mapped caller of {reserving} to unmark")
+    else:
+        row = program.defs[real][0]
+        text = program.read(row["file"])
+        lines = text.splitlines()
+        span = range(int(row["line"]) - 1, int(row["end_line"]))
+        mark = next((i for i in span if SITE_MARK_RE.match(lines[i])), None)
+        if mark is None:
+            failed.append(f"{real} has no reservation marker to remove")
+        else:
+            cut = "\n".join(lines[:mark] + [""] + lines[mark + 1:])
+            unmarked = Program(rows, read=lambda path: cut if path == row["file"]
+                               else program.read(path))
+            if not reservation_errors(readme_rows, tla_defs, unmarked):
+                failed.append(f"{real} with a reservation marker removed")
     return failed
 
 
@@ -424,6 +558,9 @@ def main() -> int:
             print(f"ERROR model-function-map: kernel/models/README.md "
                   f"{model}: {error}")
             failed = True
+    for error in reservation_errors(readme_rows, tla_defs, program):
+        print(f"ERROR model-function-map: {error}")
+        failed = True
     if failed:
         print("FAIL model-function-map: an action row points at nothing, "
               "drops a path without saying why that is safe, or maps code "
@@ -442,7 +579,8 @@ def main() -> int:
         f"functions in {len(tables)} call-graph table(s), {drops} dropped "
         "path(s) are each justified, every row's review stamp matches the "
         "compiler's body hashes, and an unjustified row, a moved digest per "
-        "row and a guard without its activity call are refused",
+        "row, a guard without its activity call and an unmapped same-hold "
+        "reservation path (#1834) are refused",
         action_rows=len(readme_rows),
         dropped_paths=drops,
         models=len({model for model, _ in readme_rows}))

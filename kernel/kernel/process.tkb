@@ -14820,6 +14820,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                                             exit_guard, parent_owner, startable,
                                             preempt_span_start_cpu(span));
                                     process_run_unlock(exit_guard);
+                                    // model action: `StackOwnership.ChildExitStart`
                                     { let mut __running_result: ExitSwitch = kernel_process_exit_reserved(
                                         child, parent, parent_owner,
                                         parent_running, true, false, preempt_span_for_resume(span)); return __running_result; }
@@ -14853,6 +14854,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                                     exit_guard, parent_owner, parent_ready,
                                     preempt_span_start_cpu(span));
                             process_run_unlock(exit_guard);
+                            // model action: `StackOwnership.ChildExitHandoff`
                             { let mut __running_result: ExitSwitch = kernel_process_exit_reserved(
                                 child, parent, parent_owner, parent_running, false,
                                 auto_reap, preempt_span_for_resume(span)); return __running_result; }
@@ -14878,6 +14880,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                                         exit_guard, successor_owner, successor_ready,
                                         preempt_span_start_cpu(span));
                                     process_run_unlock(exit_guard);
+                                    // model action: `StackOwnership.ChildExitHandoff`
                                     { let mut __running_result: ExitSwitch = kernel_process_exit_reserved(
                                         child, parent, successor_owner,
                                         successor_running, false, auto_reap, preempt_span_for_resume(span)); return __running_result; }

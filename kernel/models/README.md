@@ -844,6 +844,16 @@ action named in these tables no longer exists, or when a dropped entry has
 none of the three forms or names something that does not exist. A rename or
 removal forces the table, and a look at the model, to be updated.
 
+One function can reach a same-hold reservation on several paths, and a
+row per function cannot tell them apart: `kernel_process_child_exit`
+reserved a Ready successor that no action covered while its
+`ChildExitStart` row passed (#1831). So the same check requires every call
+of a reserving function (`RESERVING` in the script, today
+`kernel_process_exit_reserved`) inside a function a row maps to sit right
+under a `` // model action: `Model.Action` `` comment, and that action's row
+to map the enclosing function (#1834). A new reservation path is refused
+until someone names the action it is read against, or adds one.
+
 ## FixedDmaOwnership.tla -- a fixed allocation across RX and TX DMA (#596, #707)
 
 One allocation and one explicit linear authority. A guarded stable-slot
