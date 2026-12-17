@@ -166,3 +166,22 @@ reverted run (before: land 279b9092; after: issue-1802):
 
 Land CPU seconds before and after come from the lane-timing-green records of
 the land before this slice and the land that carries it.
+
+## Slice 2: 830-core0 and 1194-no-pan select a data word (coordinator, option iii)
+
+Both controls now boot a copy of kernel.elf in which
+`scripts/patch_reverted_control.py` sets `test_reverted_control`
+(kernel/kernel/reverted_control.tkb, linked only by the test root) to 1
+(830-core0) or 2 (1194-no-pan). Only `#[test_only]` readers consult it
+(`nic_irq_evidence_core`, `kernel_process_probe_tick_state`); the production
+root's stubs return false and are not linked. Production `.text` was
+byte-identical before and after on QEMU and RPi5 when this was built, and
+`buildcheck_production_image.py` refuses the word and both readers in the
+production image. The land compiles 44 race-window overlay objects in place of
+48 and links 30 race-window kernels in place of 32.
+
+## Slice 3: probe-refusals runner
+
+No change. `run_kernel_probe_refusals_qemutest.sh` already stops QEMU at its
+completion marker, so 651-no-peer, 651-resume-old and 1517-admitted-drain
+have no suite tail to cut.
