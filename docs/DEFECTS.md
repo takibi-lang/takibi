@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2175 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2176 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 314 |
+| compiler | 315 |
 | kernel | 633 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 716 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1259 |
+| review | 1260 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 304 |
 | compiler lint | 15 |
 | model check | 65 |
-| build check | 736 |
+| build check | 737 |
 | test | 445 |
 | none | 618 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 61 | 84 | 6 | 10 | 93 | 149 | 20 | 4 | 9 | 0 | 0 | 436 |
+| 2026-12 | 62 | 84 | 6 | 10 | 93 | 149 | 20 | 4 | 9 | 0 | 0 | 437 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 103 | 4 | 13 | 304 | 1 | 436 |
+| 2026-12 | 7 | 4 | 0 | 103 | 4 | 13 | 305 | 1 | 437 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 38 | 4 | 8 | 186 | 66 | 134 | 436 |
+| 2026-12 | 38 | 4 | 8 | 187 | 66 | 134 | 437 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -223,3 +223,4 @@ every total and trend below leaves them out.
 | D2677 | 2026-12-17 | kernel | truncate(path) registers an inode operation and gives the ext2 mutation guard back; an unlink on another core in that gap staged the retirement, and the operation's end, which asserted an empty cleanup batch, then owned the inode and fail-stopped the kernel | build check | #1722 |
 | D2678 | 2026-12-17 | kernel | openat without O_CREAT takes its ext2 inode reference (ext2_inode_ofd_get) holding no mutation guard, and its rollback after a failed position allocation or descriptor install dropped that reference through wrappers (ext2_inode_ofd_put, ext2_file_position_close, unified_object_free) that asserted an empty cleanup batch; an unlink in the gap made the drop the inode's last, so the kernel fail-stopped | build check | #1842 |
 | D2679 | 2026-12-17 | kernel | a failed clone's undo (unified_fd_clone_undo_finish) dropped references to objects the parent shares through a wrapper that asserted an empty cleanup batch; if another parent thread closed and unlinked the file meanwhile, the undo's drop was the last and the kernel fail-stopped | build check | #1842 |
+| D2680 | 2026-12-17 | compiler | a use path that cannot be read (an @ arch file the selected --arch-dir lacks) escaped Use_resolver as an uncaught Sys_error from the file reader instead of a diagnostic naming the file that wrote the use | build check | #1841 |
