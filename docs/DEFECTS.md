@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2158 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2159 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 52 |
 | test | 492 |
-| tooling | 518 |
+| tooling | 519 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -99,7 +99,7 @@ every total and trend below leaves them out.
 | compiler-lint | 20 |
 | runtime-check | 9 |
 | test | 713 |
-| qemu | 48 |
+| qemu | 49 |
 | hardware | 48 |
 | review | 1250 |
 | design | 11 |
@@ -113,7 +113,7 @@ every total and trend below leaves them out.
 | model check | 64 |
 | build check | 730 |
 | test | 440 |
-| none | 616 |
+| none | 617 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 61 | 78 | 6 | 9 | 91 | 144 | 20 | 4 | 9 | 0 | 0 | 422 |
+| 2026-12 | 61 | 78 | 6 | 9 | 91 | 145 | 20 | 4 | 9 | 0 | 0 | 423 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 100 | 3 | 12 | 295 | 1 | 422 |
+| 2026-12 | 7 | 4 | 0 | 100 | 4 | 12 | 295 | 1 | 423 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 38 | 4 | 7 | 180 | 61 | 132 | 422 |
+| 2026-12 | 38 | 4 | 7 | 180 | 61 | 133 | 423 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -206,3 +206,4 @@ every total and trend below leaves them out.
 | D2660 | 2026-12-17 | kernel | the kernel served its private calls on 451-453, which are Linux's cachestat, fchmodat2 and map_shadow_stack, because AArch64's number map is the identity and had no table; a Linux caller reached a Takibi hook instead of ENOSYS | build check | #1726 |
 | D2661 | 2026-12-17 | kernel | RPi5 fan "off" released GPIO45 (NULL function, output disabled) instead of driving it; the released line kept the inverted-polarity fan at full speed while /proc/takibi/fan read "off" | none | #1666 |
 | D2662 | 2026-12-17 | test | the new slowcheck_kernel_load_invocation.py control runs make -n under a subprocess timeout, which made it timing-sensitive, and it had no record of a run beside a CPU hog | build check | #1799 |
+| D2663 | 2026-12-17 | tooling | scripts/kernel_elf_freshness.sh refuses a QEMU lane when any kernel .tkb is newer than kernel.elf, but make rebuilds the image only from its prerequisites, so a newer mtime on kernel/lib/syscall_number_rv32.tkb (not an AArch64 input, content unchanged) refused kernelcheck-qemu-main even after make kernelbuild-check | none | #1828,#1726 |
