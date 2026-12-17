@@ -1,0 +1,7 @@
+// GitHub issue #1841 slice 1: the riscv32 user ABI is Linux ilp32 (decision
+// D11), the counterpart of kernel/arch/arm64/kernel/user_abi_current.tkb.
+use "kernel/lib/user_abi.tkb";
+
+inline fn user_abi_current() -> UserAbi {
+    return UserAbi::Ilp32;
+}

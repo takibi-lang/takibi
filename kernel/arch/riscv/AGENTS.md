@@ -36,3 +36,12 @@ Until takibi-hardware#37's ROM is pinned in `hardware.lock`, QEMU runs the
 TEMPORARY stand-in in `kernel/tests/riscv32_kernel/rom/`. Any trap that
 reaches M-mode after the drop to S-mode is a bug: the ROM prints `!M` and
 the mcause and stops. Do not add SBI calls; the SoC's ROM answers none.
+
+## The arm64 interface names (#1841)
+
+Neutral code names arch files as `kernel/arch/@/...`. A riscv file under
+an arm64 interface name declares the same functions and types, and its
+slice appends a root to `ARCH_ROOTS` in
+`scripts/buildcheck_riscv32_compile.py` (`arch-riscv`, inside
+riscv32-compile-check). `arch.tkb` is reserved for the `module arch` root;
+the device-tree module root is `boot/fdt_module.tkb`.

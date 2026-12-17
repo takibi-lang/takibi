@@ -31631,6 +31631,24 @@ let use_resolver_tests =
          | exception Use_resolver.Use_error msg ->
              Alcotest.(check bool) "names the prefix" true (contains_substring msg "under lib"));
 
+    (* GitHub issue #1841: an @ file the arch dir lacks is a Use_error
+       naming the user, not an uncaught Sys_error. *)
+    Alcotest.test_case "resolve: an unreadable used file is a Use_error naming its user"
+      `Quick (fun () ->
+         let (parse_file, prescan) = make_fs [
+           "a.tkb", "use \"kernel/arch/@/t.tkb\";\nfn a() {}";
+         ] in
+         let prescan path =
+           if path = "kernel/arch/riscv/t.tkb" then
+             raise (Sys_error (path ^ ": No such file or directory"))
+           else prescan path in
+         match Use_resolver.resolve ~arch_dir:"kernel/arch/riscv" ~parse_file ~prescan ["a.tkb"] with
+         | _ -> Alcotest.fail "expected Use_resolver.Use_error"
+         | exception Use_resolver.Use_error msg ->
+             Alcotest.(check bool) "names the user" true (contains_substring msg "a.tkb:");
+             Alcotest.(check bool) "names the missing file" true
+               (contains_substring msg "kernel/arch/riscv/t.tkb"));
+
     Alcotest.test_case "resolve: @ twice in one path is an error" `Quick (fun () ->
       Alcotest.(check bool) "refused" true
         (match Use_resolver.rewrite_arch_path ~arch_dir:(Some "kernel/arch/arm64")

@@ -3578,6 +3578,7 @@ range-obligation-compile-control: build
 # reach it), not in langcheck. No QEMU, no board; the target stays for a
 # direct run.
 RISCV32_COMPILE_CHECK = python3 scripts/buildcheck_riscv32_compile.py standalone $(TAKIBI) \
+	&& python3 scripts/buildcheck_riscv32_compile.py arch-riscv $(TAKIBI) \
 	&& python3 scripts/buildcheck_riscv32_compile.py --controls \
 	&& python3 scripts/buildcheck_riscv32_compile.py phase-control $(TAKIBI) \
 	&& python3 scripts/buildcheck_riscv32_compile.py kernel-ptr32 scripts/riscv32_ptr32_inventory.tsv -- \

@@ -1,0 +1,10 @@
+// GitHub issue #1841 slice 1: extern fn declarations for the user-access
+// window's riscv32 leaves in kernel/arch/riscv/kernel/user_access.S, the
+// same names as kernel/arch/arm64/kernel/user_access_extern.tkb. The
+// window is sstatus.SUM: clear, an S-mode load or store to a U page
+// faults; user_access_open sets it and user_access_close clears it.
+// user_access_open/close are called only from kernel/mm/user_access.tkb
+// (scripts/allowed_callers.tsv).
+extern fn user_access_pan_enable() -> usize;
+extern fn user_access_open();
+extern fn user_access_close();

@@ -48,6 +48,15 @@ unused-check, facts, forbid-unsafe, codegen, emit, done; GitHub issue
 #1588), so a step that advances or regresses a phase is visible in the
 pass and fail lines. A missing or repeated phase line fails.
 
+arch-riscv <takibi>
+    GitHub issue #1841 (decision D1): each root in ARCH_ROOTS compiles with
+    --arch-dir kernel/arch/riscv, so its `kernel/arch/@/` closure comes from
+    the riscv tree, and must reach phase done (no object is emitted). Each
+    #1841 slice appends the root its arch files make compile; every .S file
+    in ARCH_ASM assembles with llvm-mc. Control: in a symlink tree that
+    lacks one arch file of the newest root, the compile must fail with a
+    diagnostic naming that file (not an uncaught exception).
+
 phase-control <takibi>
     GitHub issue #1588: programs that stop at parse, type-check and
     unused-check, and one that compiles, each report that phase; without
@@ -623,6 +632,89 @@ PHASE_PROGRAMS = [
 ]
 
 
+ARCH_DIR = "kernel/arch/riscv"
+
+# (root, external entries, the riscv arch file the slice added that the
+# control removes). In #1841 slice order; append, do not reorder.
+ARCH_ROOTS = [
+    ("kernel/mm/user_access.tkb",
+     ["user_access_window_open", "user_access_window_close"],
+     "kernel/arch/riscv/kernel/user_access_extern.tkb"),
+    ("kernel/arch/riscv/kernel/user_abi_current.tkb",
+     ["user_abi_current", "user_abi_word_bytes"],
+     "kernel/arch/riscv/kernel/user_abi_current.tkb"),
+]
+ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S"]
+
+
+def arch_compile(takibi, root, entries, cwd=None):
+    proc = subprocess.run(
+        [takibi, root, "--target", TRIPLE, "--arch-dir", ARCH_DIR,
+         "--internal-no-object", "--internal-report-phase"]
+        + [arg for name in entries for arg in ("--external-entry", name)],
+        capture_output=True, text=True, cwd=cwd)
+    return proc, proc.stdout + "\n" + proc.stderr
+
+
+def arch_tree_without(tmp, gone):
+    """Symlink this checkout's tracked top level into tmp, except that the
+    directories on the way to `gone` are real and `gone` is left out."""
+    parts = gone.split("/")
+    src_dir, dst_dir = ".", tmp
+    for depth, name in enumerate(parts):
+        for entry in os.listdir(src_dir):
+            if entry == name or entry in ("_build", ".git"):
+                continue
+            os.symlink(os.path.abspath(os.path.join(src_dir, entry)),
+                       os.path.join(dst_dir, entry))
+        if depth == len(parts) - 1:
+            break
+        src_dir = os.path.join(src_dir, name)
+        dst_dir = os.path.join(dst_dir, name)
+        os.mkdir(dst_dir)
+
+
+def arch_riscv(takibi):
+    takibi = os.path.abspath(takibi)
+    failures = []
+    for root, entries, _ in ARCH_ROOTS:
+        proc, out = arch_compile(takibi, root, entries)
+        phase, why = compile_phase(out)
+        if proc.returncode != 0 or phase != "done":
+            failures.append("%s: exit %d, phase %s\n%s" % (
+                root, proc.returncode, phase or why, out.strip()))
+    for src in ARCH_ASM:
+        proc = subprocess.run(
+            ["llvm-mc-20", "--triple=" + TRIPLE, "--mattr=+m,+a",
+             "--filetype=obj", src, "-o", os.devnull],
+            capture_output=True, text=True)
+        if proc.returncode != 0:
+            failures.append("%s: llvm-mc exit %d\n%s" % (
+                src, proc.returncode, proc.stderr.strip()))
+    for line in failures:
+        print("FAIL riscv32-arch-riscv: " + line, file=sys.stderr)
+    if failures:
+        return 1
+    # Control: each root without the arch file its slice added.
+    for root, entries, gone in ARCH_ROOTS:
+        with tempfile.TemporaryDirectory(prefix="riscv32-arch-") as tmp:
+            arch_tree_without(tmp, gone)
+            proc, out = arch_compile(takibi, root, entries, cwd=tmp)
+            if (proc.returncode == 0 or gone not in out
+                    or "exception" in out.lower()):
+                print("FAIL riscv32-arch-riscv-control: %s without %s: "
+                      "exit %d, want a diagnostic naming the file\n%s"
+                      % (root, gone, proc.returncode, out.strip()),
+                      file=sys.stderr)
+                return 1
+    report_pass("riscv32-arch-riscv",
+                "%d root(s) compile with --arch-dir %s, %d .S "
+                "assemble; without an arch file the compile reports it"
+                % (len(ARCH_ROOTS), ARCH_DIR, len(ARCH_ASM)),
+                roots=len(ARCH_ROOTS))
+    return 0
+
+
 def phase_control(takibi):
     cases = CaseCount()
     with tempfile.TemporaryDirectory(prefix="riscv32-phase-") as tmp:
@@ -655,6 +747,8 @@ def main(argv):
         return controls()
     if len(argv) == 3 and argv[1] == "phase-control":
         return phase_control(argv[2])
+    if len(argv) == 3 and argv[1] == "arch-riscv":
+        return arch_riscv(argv[2])
     if len(argv) == 3 and argv[1] == "standalone":
         return standalone(argv[2])
     if len(argv) == 3 and argv[1] == "ptr32-obligations-control":

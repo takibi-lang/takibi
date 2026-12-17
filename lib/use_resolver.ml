@@ -180,7 +180,7 @@ let resolve
   let visited = Hashtbl.create 16 in
   let in_progress = Hashtbl.create 16 in
   let order = ref [] in
-  let rec visit path =
+  let rec visit ?user path =
     let source_loc = { Lexing.dummy_pos with Lexing.pos_fname = path } in
     if Ast.source_file_of_loc source_loc = Ast.builtin_region_file then
       raise (Types.TypeError (source_loc,
@@ -188,8 +188,19 @@ let resolve
     if Hashtbl.mem visited path || Hashtbl.mem in_progress path then ()
     else begin
       Hashtbl.add in_progress path ();
-      List.iter visit
-        (List.map (rewrite_arch_path ~arch_dir ~user:path) (prescan path));
+      (* GitHub issue #1841: a path that cannot be read (most often an
+         `@` file the selected --arch-dir does not provide yet) is a
+         Use_error naming the file that wrote the `use`, not an uncaught
+         Sys_error from the reader. *)
+      let uses =
+        try prescan path with Sys_error msg ->
+          raise (Use_error (match user with
+            | Some u -> Printf.sprintf "%s: `use` names %s, which cannot be read: %s"
+                          u path msg
+            | None -> Printf.sprintf "cannot read %s: %s" path msg))
+      in
+      List.iter (visit ~user:path)
+        (List.map (rewrite_arch_path ~arch_dir ~user:path) uses);
       let items = parse_file path in
       check_uses_are_leading path items;
       Hashtbl.remove in_progress path;
@@ -197,7 +208,7 @@ let resolve
       order := (path, items) :: !order
     end
   in
-  List.iter visit entry_paths;
+  List.iter (fun p -> visit p) entry_paths;
   List.rev !order
 
 (* GitHub issue #306: `resolve` above already computes the exact, ordered
