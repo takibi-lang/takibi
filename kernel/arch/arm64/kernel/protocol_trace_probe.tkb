@@ -441,6 +441,48 @@ private fn protocol_trace_deferred_reclaim() !{unsafe} {
     }
 }
 
+// GitHub issue #1842: openat without O_CREAT holds no ext2 mutation guard
+// between taking its inode reference and a failed install's rollback. The
+// kernel's fixture (tag 31, modes 3 to 5) builds openat's object on this
+// file and stops before the install; this process then closes its own
+// descriptor and unlinks the file, as another thread could in that gap,
+// and the fixture rolls the object back the way openat does. That drop is
+// the inode's last; the rollback used to assert an empty cleanup batch and
+// stopped the kernel. It is deferred now, and an idle pass reclaims it.
+private fn protocol_trace_open_rollback() !{unsafe} {
+    let path = bs"/open-rollback\0";
+    let fd = svc5(OPENAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize,
+                  PROTOCOL_TRACE_CREATE_FLAGS, PROTOCOL_TRACE_CREATE_MODE, 0);
+    if (fd >= PROTOCOL_TRACE_ERROR_FLOOR) {
+        protocol_trace_fail(bs"protocol-trace: open rollback: create failed\n");
+    }
+    if (svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG, 3, fd, 0, 0) != 1) {
+        protocol_trace_fail(bs"protocol-trace: open rollback: the object was not built\n");
+    }
+    svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
+    if (svc5(UNLINKAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize, 0, 0, 0) != 0) {
+        protocol_trace_fail(bs"protocol-trace: open rollback: unlink failed\n");
+    }
+    if (svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG, 4, 0, 0, 0) != 1) {
+        protocol_trace_fail(bs"protocol-trace: open rollback: the rollback did not return\n");
+    }
+    let mut reclaimed = false;
+    for poll: usize in 0..<PROTOCOL_TRACE_RECLAIM_POLLS {
+        if (reclaimed == false) {
+            reclaimed = svc5(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG,
+                             5, 0, 0, 0) == 1;
+            if (reclaimed) { break; }
+            let mut nap: [usize; 2];
+            nap[0] = 0;
+            nap[1] = 10000000;
+            svc5(NANOSLEEP_SYSCALL, nap as *usize as usize, 0, 0, 0, 0);
+        }
+    }
+    if (reclaimed == false) {
+        protocol_trace_fail(bs"protocol-trace: open rollback: reclaim never completed\n");
+    }
+}
+
 fn protocol_trace_probe() {
     let mut opened: bool = false;
     // GitHub issue #665: yield once whether or not the window is deferred.
@@ -495,5 +537,6 @@ fn protocol_trace_probe() {
     }
     protocol_trace_ext2_position();
     protocol_trace_deferred_reclaim();
+    protocol_trace_open_rollback();
     svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
 }

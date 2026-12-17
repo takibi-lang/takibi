@@ -14,6 +14,7 @@ same-core ext2: holder resumed under position guard
 same-core ext2: waiter resumed on the holder's core
 ext2 deferred reclaim: deferred=yes
 ext2 deferred reclaim: reclaimed=yes
+ext2 deferred reclaim: open rollback deferred=yes
 resources: every pooled record resolved to the slot its handle named
 resources: page mappings within the address spaces that exist
 resources: shared-object refs within the descriptor slots that exist

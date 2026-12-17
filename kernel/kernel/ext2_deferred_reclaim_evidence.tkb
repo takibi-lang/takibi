@@ -33,6 +33,43 @@ fn kernel_ext2_reclaim_drained_note() !{unsafe} {
     atomic_word_store(&ext2_deferred_reclaim_cpu, cpu_id() + 1);
 }
 
+// GitHub issue #1842: the object openat built, held between modes 3 and 4
+// as its handle's two words, plus one (0: none).
+private let mut ext2_open_rollback_slot: AtomicWord;
+private let mut ext2_open_rollback_generation: AtomicWord;
+
+// mode 3: build openat's object on the inode of descriptor `fd` and stop
+// before the install, as openat does between ext2_inode_ofd_get and a
+// failed unified_fd_install; 1 when built. The process then closes `fd`
+// and unlinks the file, which openat (no O_CREAT) does not exclude.
+private fn ext2_open_rollback_prepare(fd: usize) -> usize !{unsafe} {
+    if (atomic_word_load(&ext2_open_rollback_slot) != 0) { return LINUX_EBUSY; }
+    match unified_ext2_open_rollback_prepare(kernel_syscall_process_key(), fd) {
+        UnifiedObjectResult::Invalid => { return LINUX_EBADF; }
+        UnifiedObjectResult::Full => { return LINUX_ENFILE; }
+        UnifiedObjectResult::Allocated(handle) => {
+            atomic_word_store(&ext2_open_rollback_generation,
+                unified_object_handle_generation(handle));
+            atomic_word_store(&ext2_open_rollback_slot,
+                unified_object_handle_slot(handle) + 1);
+            return 1;
+        }
+    }
+}
+
+// mode 4: roll the object back the way openat does. Its reference is the
+// unlinked inode's last, so the batch holds it; the wrapper used to assert
+// it empty and fail-stopped. 1 once it returned; mode 5 then answers 1
+// when an idle pass has emptied the retry queue, else 0.
+private fn ext2_open_rollback_finish() -> usize !{unsafe} {
+    let stored: usize = atomic_word_load(&ext2_open_rollback_slot);
+    if (stored == 0) { return LINUX_EINVAL; }
+    atomic_word_store(&ext2_open_rollback_slot, 0);
+    unified_object_free(stored - 1, atomic_word_load(&ext2_open_rollback_generation));
+    kernel_boot_log("ext2 deferred reclaim: open rollback deferred=yes\n");
+    return 1;
+}
+
 // mode 1: defer the cleanup of descriptor `fd`, which must name an
 // unlinked ext2 file this process holds alone; 1 when the batch was
 // deferred. mode 2: 1 once the retry queue is empty after an idle pass
@@ -46,6 +83,12 @@ fn kernel_syscall_ext2_deferred_reclaim_probe(mode: usize, fd: usize) -> usize !
         uart_put_udec(drained_by - 1);
         kernel_boot_log("\n");
         kernel_boot_log("ext2 deferred reclaim: reclaimed=yes\n");
+        return 1;
+    }
+    if (mode == 3) { return ext2_open_rollback_prepare(fd); }
+    if (mode == 4) { return ext2_open_rollback_finish(); }
+    if (mode == 5) {
+        if (ext2_inode_retry_pending()) { return 0; }
         return 1;
     }
     if (mode != 1) { return LINUX_EINVAL; }

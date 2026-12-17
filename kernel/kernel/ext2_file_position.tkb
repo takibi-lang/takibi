@@ -138,7 +138,11 @@ private fn ext2_position_open_with(
 fn ext2_file_position_close(position: RegionHeld(Ext2FilePosition)) !{unsafe} {
     let mut cleanup = ext2_inode_cleanup_begin(0);
     ext2_file_position_close_in(cleanup, position);
-    ext2_inode_cleanup_expect_empty(cleanup);
+    // GitHub issue #1842: openat without O_CREAT holds no ext2 mutation
+    // guard between ext2_inode_ofd_get and this rollback, so an unlink in
+    // that gap stages the retirement and this drop queues the inode. Defer
+    // it as in #1721.
+    ext2_inode_cleanup_defer(cleanup);
 }
 
 fn ext2_file_position_close_in(cleanup: borrow mut Ext2InodeCleanup[scope],

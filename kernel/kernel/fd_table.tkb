@@ -1016,7 +1016,11 @@ private fn unified_object_kind(handle: UnifiedObjectHandle) -> UnifiedFdKind !{u
 fn unified_object_free(slot: usize, generation: usize) !{unsafe} {
     let mut cleanup = ext2_inode_cleanup_begin(0);
     unified_object_free_in(cleanup, slot, generation);
-    ext2_inode_cleanup_expect_empty(cleanup);
+    // GitHub issue #1842: openat without O_CREAT holds no ext2 mutation
+    // guard between ext2_inode_ofd_get and this rollback, so an unlink in
+    // that gap stages the retirement and this drop queues the inode. Defer
+    // it as in #1721.
+    ext2_inode_cleanup_defer(cleanup);
 }
 
 private fn unified_object_free_in(cleanup: borrow mut Ext2InodeCleanup[scope],
@@ -1687,6 +1691,62 @@ private fn unified_file_open_with_position(process: usize, fd: usize, inode: usi
                 }
                 UnifiedFdInstallResult::Ok => { let __object_result: UnifiedExt2OpenResult = UnifiedExt2OpenResult::Ok; object_unpin(object_pin); return __object_result; }
             }
+        }
+    }
+}
+
+// GitHub issue #1842: openat's object for an ext2 file as
+// unified_file_open_with_position builds it, its position opened on the
+// inode of descriptor `fd`, stopped before unified_fd_install. The fixture
+// (kernel/kernel/ext2_deferred_reclaim_evidence.tkb) lets the process
+// unlink the file and then rolls the object back with unified_object_free,
+// as a failed install does.
+#[test_only]
+fn unified_ext2_open_rollback_prepare(process: usize, fd: usize)
+        -> UnifiedObjectResult !{unsafe} {
+    let UnifiedFileResult::Found(source) = unified_file_lookup(process, fd) else {
+        UnifiedFileResult::Missing => { return UnifiedObjectResult::Invalid; }
+    };
+    let RegionPinned(SharedObject)::Pinned(source_pin) =
+            object_pin_handle(&object_pool, source) else {
+        RegionPinned(SharedObject)::Stale => { return UnifiedObjectResult::Invalid; }
+    };
+    let inode: usize = region_pin_record(source_pin).inode;
+    object_unpin(source_pin);
+    match unified_object_alloc_with_status(UnifiedFdKind::OpenFile,
+            FD_STATUS_LARGEFILE | FD_STATUS_RDWR) {
+        UnifiedObjectResult::Invalid => { return UnifiedObjectResult::Invalid; }
+        UnifiedObjectResult::Full => { return UnifiedObjectResult::Full; }
+        UnifiedObjectResult::Allocated(handle) => {
+            let Ext2PositionOpen::Opened(position) =
+                    ext2_file_position_open(inode, true, true) else {
+                Ext2PositionOpen::Invalid => {
+                    unified_object_free(handle.slot, handle.generation);
+                    return UnifiedObjectResult::Invalid;
+                }
+                Ext2PositionOpen::NoMemory => {
+                    unified_object_free(handle.slot, handle.generation);
+                    return UnifiedObjectResult::Full;
+                }
+                Ext2PositionOpen::GenerationExhausted => {
+                    unified_object_free(handle.slot, handle.generation);
+                    return UnifiedObjectResult::Full;
+                }
+            };
+            let RegionPinned(SharedObject)::Pinned(object_pin) =
+                    object_pin_handle(&object_pool, handle) else {
+                RegionPinned(SharedObject)::Stale => {
+                    ext2_file_position_close(position);
+                    return UnifiedObjectResult::Full;
+                }
+            };
+            let object: &mut SharedObject = region_pin_record(object_pin);
+            object.inode = inode;
+            object.ext2_position = position;
+            object.readable = true;
+            object.writable = true;
+            object_unpin(object_pin);
+            return UnifiedObjectResult::Allocated(handle);
         }
     }
 }
@@ -3040,7 +3100,10 @@ fn unified_fd_clone_undo_installs(undo: borrow UnifiedFdCloneUndo[child]) -> usi
 fn unified_fd_clone_undo_finish(undo: sink UnifiedFdCloneUndo[child]) !{unsafe} {
     let mut cleanup = ext2_inode_cleanup_begin(0);
     unified_fd_clone_undo_finish_in(cleanup, undo);
-    ext2_inode_cleanup_expect_empty(cleanup);
+    // GitHub issue #1842: the undone references share their objects with
+    // the parent, whose other threads may close and unlink meanwhile, so
+    // one of them may be the last. Defer the batch as in #1721.
+    ext2_inode_cleanup_defer(cleanup);
 }
 
 fn unified_fd_clone_undo_finish_in(cleanup: borrow mut Ext2InodeCleanup[scope],

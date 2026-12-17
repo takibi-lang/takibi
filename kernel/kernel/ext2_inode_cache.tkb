@@ -363,7 +363,11 @@ private fn ext2_inode_ofd_get_prepared(key: Ext2InodeKey, kind: Ext2InodeReferen
 fn ext2_inode_ofd_put(reference: RegionHeld(Ext2InodeLifetime)) !{unsafe} {
     let mut cleanup = ext2_inode_cleanup_begin(0);
     ext2_inode_ofd_put_in(cleanup, reference);
-    ext2_inode_cleanup_expect_empty(cleanup);
+    // GitHub issue #1842: openat without O_CREAT holds no ext2 mutation
+    // guard between ext2_inode_ofd_get and this rollback, so an unlink in
+    // that gap stages the retirement and this drop queues the inode. Defer
+    // it as in #1721.
+    ext2_inode_cleanup_defer(cleanup);
 }
 
 fn ext2_inode_ofd_put_in(cleanup: borrow mut Ext2InodeCleanup[scope],
@@ -1034,10 +1038,13 @@ fn ext2_inode_cleanup_finish(cleanup: sink Ext2InodeCleanup[scope])
     return Ext2InodeCleanupFinish::Done;
 }
 
-// Used only by paths whose published reference never held a pending
-// unlink, such as rollback before the new FD is visible. A path that drops
-// a user-reachable reference (exit, execve, dup3, an operation's end) may
-// own one and defers instead (#1721, #1722).
+// Used only by fixtures whose descriptor stays open across the call. Every
+// production drop defers instead: a reference dropped by exit, execve,
+// dup3 or an operation's end (#1721, #1722), and also openat's rollback,
+// which holds no mutation guard after ext2_inode_ofd_get, and a failed
+// clone's undo, whose objects the parent shares (#1842). The production
+// image has no caller, so the build refuses one there (#[test_only]).
+#[test_only]
 fn ext2_inode_cleanup_expect_empty(cleanup: sink Ext2InodeCleanup[scope]) {
     if (region_held_address(cleanup.head) != 0) { kernel_invariant_stop(); }
     ext2_inode_cleanup_end_empty(cleanup);
