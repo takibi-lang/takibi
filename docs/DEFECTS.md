@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2161 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2162 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 493 |
-| tooling | 519 |
+| tooling | 520 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -100,7 +100,7 @@ every total and trend below leaves them out.
 | runtime-check | 9 |
 | test | 715 |
 | qemu | 49 |
-| hardware | 48 |
+| hardware | 49 |
 | review | 1250 |
 | design | 11 |
 
@@ -113,7 +113,7 @@ every total and trend below leaves them out.
 | model check | 65 |
 | build check | 731 |
 | test | 440 |
-| none | 617 |
+| none | 618 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 61 | 78 | 6 | 10 | 92 | 145 | 20 | 4 | 9 | 0 | 0 | 425 |
+| 2026-12 | 61 | 78 | 6 | 10 | 92 | 146 | 20 | 4 | 9 | 0 | 0 | 426 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 102 | 4 | 12 | 295 | 1 | 425 |
+| 2026-12 | 7 | 4 | 0 | 102 | 4 | 13 | 295 | 1 | 426 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 38 | 4 | 8 | 181 | 61 | 133 | 425 |
+| 2026-12 | 38 | 4 | 8 | 181 | 61 | 134 | 426 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -209,3 +209,4 @@ every total and trend below leaves them out.
 | D2663 | 2026-12-17 | tooling | scripts/kernel_elf_freshness.sh refuses a QEMU lane when any kernel .tkb is newer than kernel.elf, but make rebuilds the image only from its prerequisites, so a newer mtime on kernel/lib/syscall_number_rv32.tkb (not an AArch64 input, content unchanged) refused kernelcheck-qemu-main even after make kernelbuild-check | none | #1828,#1726 |
 | D2664 | 2026-12-17 | test | the new slowcheck_uart_signature_stop.py and uart_signature_stop.py were added without a lane-scripts key entry, a counted PASS line or a hog record | build check | #1802 |
 | D2665 | 2026-12-17 | model | StackOwnership.tla had no action for a child exit that takes another Ready process (here its Ready parent, not in wait4) as its successor in the same run-lock hold, which kernel_process_child_exit does on purpose, so the protocol-trace replay refused a correct kernel step (race-window 651 under a loaded land) | model check | #1831,#1834 |
+| D2666 | 2026-12-17 | tooling | fpga_i9.sh hdmi-fb captured the image path from stdout of a python call to build_kernel, whose tool runs also print to stdout, so openFPGALoader was handed a PASS line as the file name and refused before writing the flash | none | #1835 |
