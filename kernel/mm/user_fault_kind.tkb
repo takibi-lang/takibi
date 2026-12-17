@@ -1,0 +1,9 @@
+// GitHub issue #1644: the arch-neutral kind of a user fault. The arch
+// decodes its syndrome (kernel/arch/@/mm/user_fault.tkb), as Linux's
+// arch fault handlers hand handle_mm_fault only FAULT_FLAG_* bits.
+// MissingLeaf: no PTE inside a present leaf table. MissingBranch: the leaf
+// table itself is not installed. WriteProtect: a write to a present,
+// read-only leaf (COW). Other: anything this handler refuses. A file of its
+// own (#1841) so each arch's user_fault.tkb names the enum it decodes to
+// without the whole of kernel/mm/process_image.tkb.
+enum UserFaultKind { MissingLeaf; MissingBranch; WriteProtect; Other; }

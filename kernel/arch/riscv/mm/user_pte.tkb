@@ -1,0 +1,61 @@
+use "kernel/arch/@/arch.tkb";
+use "kernel/mm/user_protection.tkb";
+module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arch.tkb
+
+// GitHub issue #1841 slice 3: Sv32 encodings of the user page protections,
+// the same functions as kernel/arch/arm64/mm/user_pte.tkb (#1562, #1595).
+//
+// - Every user leaf is V and U, and never G: ASIDs distinguish roots
+//   (#1841 slice 4), and a global translation would match whatever the ASID.
+// - A and D are set when the PTE is made, so an implementation that faults
+//   on a clear A or D (the privileged spec allows either behaviour) never
+//   does for a user page; D only on a writable leaf.
+// - COW and SHARED are the two RSW bits (9:8), which the hardware ignores.
+//
+// Current limitations (2026-12-17):
+// - Nothing checks that these words agree with mm/sv32.tkb's SV32_PTE_*
+//   bits; they are reviewed together. mm/mmu.tkb (slice 5) will name both.
+
+private const SV32_USER_RX_FLAGS: usize = 0x5B;     // V R X U A
+private const SV32_USER_R_FLAGS: usize = 0x53;      // V R U A
+private const SV32_USER_RW_FLAGS: usize = 0xD7;     // V R W U A D
+// V R W X U G A D: the bits a protection is read back from. Excludes the
+// RSW bits and the PPN.
+private const SV32_USER_PERMISSION_MASK: usize = 0xFF;
+private const SV32_PTE_PPN_MASK: usize = 0xFFFFFC00;
+private const SV32_USER_COW_BIT: usize = 0x100;
+private const SV32_USER_SHARED_BIT: usize = 0x200;
+
+inline fn user_protection_pte_flags(protection: UserProtection) -> usize {
+    match protection {
+        UserProtection::Rx => { return SV32_USER_RX_FLAGS; }
+        UserProtection::R => { return SV32_USER_R_FLAGS; }
+        UserProtection::RwXn => { return SV32_USER_RW_FLAGS; }
+    }
+}
+
+inline fn user_pte_protection(pte: usize) -> UserPteProtection {
+    if (pte == 0) { return UserPteProtection::Invalid; }
+    let masked: usize = pte & SV32_USER_PERMISSION_MASK;
+    if (masked == SV32_USER_RW_FLAGS) { return UserPteProtection::RwXn; }
+    if (masked == SV32_USER_RX_FLAGS) { return UserPteProtection::Rx; }
+    if (masked == SV32_USER_R_FLAGS) { return UserPteProtection::R; }
+    return UserPteProtection::Invalid;
+}
+
+inline fn user_pte_is_cow(pte: usize) -> bool {
+    return (pte & SV32_USER_COW_BIT) != 0;
+}
+
+// The read-only COW view of a writable leaf: same frame, R plus COW.
+inline fn user_pte_make_cow(pte: usize) -> usize {
+    return (pte & SV32_PTE_PPN_MASK) | SV32_USER_R_FLAGS | SV32_USER_COW_BIT;
+}
+
+inline fn user_pte_is_shared(pte: usize) -> bool {
+    return (pte & SV32_USER_SHARED_BIT) != 0;
+}
+
+inline fn user_pte_make_shared(pte: usize) -> usize {
+    return pte | SV32_USER_SHARED_BIT;
+}

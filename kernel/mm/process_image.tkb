@@ -2413,13 +2413,8 @@ private fn process_image_cleanup_root(target: AddressSpaceRoot, reservation: bor
 }
 
 
-// GitHub issue #1644: the arch-neutral kind of a user fault. The arch
-// decodes its syndrome (kernel/arch/@/mm/user_fault.tkb), as Linux's
-// arch fault handlers hand handle_mm_fault only FAULT_FLAG_* bits.
-// MissingLeaf: no PTE inside a present leaf table. MissingBranch: the leaf
-// table itself is not installed. WriteProtect: a write to a present,
-// read-only leaf (COW). Other: anything this handler refuses.
-enum UserFaultKind { MissingLeaf; MissingBranch; WriteProtect; Other; }
+// GitHub issue #1644: UserFaultKind is in kernel/mm/user_fault_kind.tkb,
+// which the arch's user_fault.tkb uses.
 
 // A COW write is handled before translation faults for mmap or the
 // downward-growing stack.

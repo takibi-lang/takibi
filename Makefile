@@ -695,7 +695,7 @@ LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32
                              sizeof_offsetof int64 bitops indexed_view tcp_conn_view \
                              affine_escape_via_index align_ptr_proof linear_obligation tuple_pair region_proto region_inspection pool_space_replay \
                              field_lease match_int_lit record_loans io_span \
-                             callstack ringbuf crc8 djb2 siphash checked_u64 slice slice_from_field logical_eval foreach for loop fizzbuzz fibonacci \
+                             callstack ringbuf crc8 djb2 siphash checked_u64 riscv_user_pte slice slice_from_field logical_eval foreach for loop fizzbuzz fibonacci \
                              bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg struct_array_result preempt_region src_loc borrow_match_ref
 # GitHub issue #1035: linux_user/ext2_host is a driver program, not a
 # stdout-against-.expected test: scripts/ext2_host.py runs it (image on fd 3,
@@ -811,6 +811,12 @@ $(LINUX_USER_DIR)/fdt/fdt_exe.o: LINUX_USER_EXTRA_SRCS := kernel/boot/fdt.tkb ke
 # GitHub issue #1560: the checked u64 arithmetic of tick deadlines.
 $(LINUX_USER_DIR)/checked_u64/checked_u64_exe.o: kernel/lib/checked_u64.tkb
 $(LINUX_USER_DIR)/checked_u64/checked_u64_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/checked_u64.tkb
+
+# GitHub issue #1841 slice 3: the riscv32 Sv32 user PTE encodings and fault
+# decoding (no riscv instruction in either file), with the riscv arch dir.
+$(LINUX_USER_DIR)/riscv_user_pte/riscv_user_pte_exe.o: kernel/arch/riscv/arch.tkb kernel/arch/riscv/mm/user_pte.tkb kernel/arch/riscv/mm/user_fault.tkb kernel/mm/user_protection.tkb kernel/mm/user_fault_kind.tkb
+$(LINUX_USER_DIR)/riscv_user_pte/riscv_user_pte_exe.o: LINUX_USER_EXTRA_SRCS := kernel/arch/riscv/mm/user_pte.tkb kernel/arch/riscv/mm/user_fault.tkb
+$(LINUX_USER_DIR)/riscv_user_pte/riscv_user_pte_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/riscv
 
 # GitHub issue #1227: SipHash-2-4 against the reference vector.
 $(LINUX_USER_DIR)/siphash/siphash_exe.o: kernel/lib/siphash.tkb

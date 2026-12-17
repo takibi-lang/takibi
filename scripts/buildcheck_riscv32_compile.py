@@ -652,6 +652,8 @@ ARCH_ROOTS = [
      "kernel/arch/riscv/kernel/user_abi_current.tkb"),
     (["kernel/kernel/cpu_authority.tkb", "kernel/arch/riscv/boot/cpu.tkb"],
      "kernel/arch/riscv/kernel/cpu_stop_extern.tkb"),
+    (["kernel/arch/riscv/mm/user_pte.tkb", "kernel/arch/riscv/mm/user_fault.tkb"],
+     "kernel/arch/riscv/arch.tkb"),
 ]
 ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
             "kernel/arch/riscv/kernel/cpu_stop.S"]

@@ -1,4 +1,5 @@
 use "kernel/arch/@/arch.tkb";
+use "kernel/mm/user_fault_kind.tkb";
 module arch;  // #1008: the arch privacy module, listed by kernel/arch/arm64/arch.tkb
 
 // GitHub issue #1644: AArch64 decoding of a user fault's syndrome into the

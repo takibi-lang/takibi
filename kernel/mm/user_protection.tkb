@@ -1,0 +1,8 @@
+// GitHub issue #1595: the arch-neutral user page protections. Neutral code
+// names a protection as UserProtection and reads one back as
+// UserPteProtection, as Linux's vm_flags/pgprot_t split; the encodings are
+// architecture formats in kernel/arch/@/mm/user_pte.tkb (#1562). A file of
+// its own (#1841) so each arch's user_pte.tkb names the enums it encodes
+// without the whole of kernel/mm/address_space.tkb.
+enum UserProtection { Rx; R; RwXn; }
+enum UserPteProtection { Rx; R; RwXn; Invalid; }

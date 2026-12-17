@@ -1,4 +1,5 @@
 use "kernel/arch/@/arch.tkb";
+use "kernel/mm/user_protection.tkb";
 module arch;  // #1008: the arch privacy module, listed by kernel/arch/arm64/arch.tkb
 
 // GitHub issue #1562: AArch64 stage-1 encodings of the user page

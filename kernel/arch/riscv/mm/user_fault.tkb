@@ -1,0 +1,56 @@
+use "kernel/arch/@/arch.tkb";
+use "kernel/mm/user_fault_kind.tkb";
+module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arch.tkb
+
+// GitHub issue #1841 slice 3: the riscv32 decoding of a user fault into the
+// arch-neutral UserFaultKind, the same function as
+// kernel/arch/arm64/mm/user_fault.tkb (#1644).
+//
+// scause alone does not say what arm64's DFSC does: a store page fault
+// (15) is the same cause for a missing PTE, a missing leaf table and a
+// write to a read-only leaf. So the riscv "syndrome" is a word the riscv
+// trap path builds (a module arch member, with the walk of mm/mmu.tkb): the
+// exception code in the low bits, and two walk results above it. The
+// neutral handler keeps its one-word interface. Linux's riscv do_page_fault
+// passes only the cause to handle_mm_fault, which walks itself; Takibi's
+// neutral handler does not walk, so the arch does it first.
+//
+// Current limitations (2026-12-17):
+// - Nothing builds the word yet: the riscv trap root (plan slice 8) does,
+//   with mm/mmu.tkb's walk (slice 5).
+// - Only a load or store page fault (13, 15) decodes to a handled kind. An
+//   instruction page fault (12) is Other, as arm64's instruction abort is.
+
+private const RISCV_CAUSE_MASK: usize = 0x3F;
+private const RISCV_CAUSE_LOAD_PAGE_FAULT: usize = 13;
+private const RISCV_CAUSE_STORE_PAGE_FAULT: usize = 15;
+// The walk results the trap path adds to the cause.
+private const RISCV_FAULT_LEAF_TABLE_PRESENT: usize = 0x40000000;
+private const RISCV_FAULT_PTE_VALID: usize = 0x20000000;
+
+// The word the riscv trap path passes as the syndrome.
+inline fn riscv_user_fault_syndrome(scause: usize, leaf_table_present: bool,
+                                    pte_valid: bool) -> usize {
+    let mut word: usize = scause & RISCV_CAUSE_MASK;
+    if (leaf_table_present) { word = word | RISCV_FAULT_LEAF_TABLE_PRESENT; }
+    if (pte_valid) { word = word | RISCV_FAULT_PTE_VALID; }
+    return word;
+}
+
+inline fn user_fault_kind_of_syndrome(syndrome: usize) -> UserFaultKind {
+    let cause: usize = syndrome & RISCV_CAUSE_MASK;
+    if (cause != RISCV_CAUSE_LOAD_PAGE_FAULT &&
+        cause != RISCV_CAUSE_STORE_PAGE_FAULT) {
+        return UserFaultKind::Other;
+    }
+    if ((syndrome & RISCV_FAULT_LEAF_TABLE_PRESENT) == 0) {
+        return UserFaultKind::MissingBranch;
+    }
+    if ((syndrome & RISCV_FAULT_PTE_VALID) == 0) {
+        return UserFaultKind::MissingLeaf;
+    }
+    if (cause == RISCV_CAUSE_STORE_PAGE_FAULT) {
+        return UserFaultKind::WriteProtect;
+    }
+    return UserFaultKind::Other;
+}

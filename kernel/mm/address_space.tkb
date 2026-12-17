@@ -19,11 +19,8 @@ use "kernel/arch/@/mm/user_pte.tkb";
 
 
 // The user page descriptor encodings are architecture formats and live in
-// kernel/arch/@/mm/user_pte.tkb (GitHub issue #1562). Neutral code names a
-// protection as UserProtection and reads one back as UserPteProtection
-// (GitHub issue #1595), as Linux's vm_flags/pgprot_t split.
-enum UserProtection { Rx; R; RwXn; }
-enum UserPteProtection { Rx; R; RwXn; Invalid; }
+// kernel/arch/@/mm/user_pte.tkb (GitHub issue #1562); the protection enums
+// are in kernel/mm/user_protection.tkb, which that file uses.
 
 // PTE mutation is serialized by process ownership today: a process is never
 // scheduled on two cores at once, and clone/exec/reap mutate only roots which

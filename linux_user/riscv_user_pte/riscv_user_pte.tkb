@@ -1,0 +1,63 @@
+// GitHub issue #1841 slice 3: kernel/arch/riscv/mm/user_pte.tkb's Sv32 user
+// PTE encodings and kernel/arch/riscv/mm/user_fault.tkb's fault decoding,
+// run on the host: neither file uses a riscv instruction, and every value is
+// below 2^32, so the results are the same as on RV32.
+//
+// Expected output (linux_user/riscv_user_pte/riscv_user_pte.expected): one
+// line per case.
+
+fn show_protection(protection: UserPteProtection) {
+    match protection {
+        UserPteProtection::Rx => { uart_puts("Rx"); }
+        UserPteProtection::R => { uart_puts("R"); }
+        UserPteProtection::RwXn => { uart_puts("RwXn"); }
+        UserPteProtection::Invalid => { uart_puts("Invalid"); }
+    }
+    uart_puts("\n");
+}
+
+fn show_kind(kind: UserFaultKind) {
+    match kind {
+        UserFaultKind::MissingLeaf => { uart_puts("MissingLeaf"); }
+        UserFaultKind::MissingBranch => { uart_puts("MissingBranch"); }
+        UserFaultKind::WriteProtect => { uart_puts("WriteProtect"); }
+        UserFaultKind::Other => { uart_puts("Other"); }
+    }
+    uart_puts("\n");
+}
+
+fn show_bool(value: bool) {
+    if (value) { uart_puts("true\n"); } else { uart_puts("false\n"); }
+}
+
+fn app_main() {
+    // A frame at physical 0x80123000: PPN 0x80123 at bit 10.
+    let frame: usize = 0x80123000 >> 2;
+    let rw: usize = frame | user_protection_pte_flags(UserProtection::RwXn);
+    let rx: usize = frame | user_protection_pte_flags(UserProtection::Rx);
+    let r: usize = frame | user_protection_pte_flags(UserProtection::R);
+    show_protection(user_pte_protection(rw));
+    show_protection(user_pte_protection(rx));
+    show_protection(user_pte_protection(r));
+    show_protection(user_pte_protection(0));
+    // A global leaf is foreign to a user window.
+    show_protection(user_pte_protection(rw | 0x20));
+    let cow: usize = user_pte_make_cow(rw);
+    show_protection(user_pte_protection(cow));
+    show_bool(user_pte_is_cow(cow));
+    show_bool(user_pte_is_cow(rw));
+    show_bool((cow >> 10) == (rw >> 10));
+    let shared: usize = user_pte_make_shared(rw);
+    show_protection(user_pte_protection(shared));
+    show_bool(user_pte_is_shared(shared));
+    show_bool(user_pte_is_shared(cow));
+    // Faults: instruction (12), load (13), store (15), and a non-fault cause.
+    show_kind(user_fault_kind_of_syndrome(riscv_user_fault_syndrome(12, true, false)));
+    show_kind(user_fault_kind_of_syndrome(riscv_user_fault_syndrome(13, false, false)));
+    show_kind(user_fault_kind_of_syndrome(riscv_user_fault_syndrome(13, true, false)));
+    show_kind(user_fault_kind_of_syndrome(riscv_user_fault_syndrome(13, true, true)));
+    show_kind(user_fault_kind_of_syndrome(riscv_user_fault_syndrome(15, false, false)));
+    show_kind(user_fault_kind_of_syndrome(riscv_user_fault_syndrome(15, true, false)));
+    show_kind(user_fault_kind_of_syndrome(riscv_user_fault_syndrome(15, true, true)));
+    show_kind(user_fault_kind_of_syndrome(riscv_user_fault_syndrome(8, true, true)));
+}

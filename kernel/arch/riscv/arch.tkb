@@ -1,0 +1,9 @@
+// GitHub issue #1841 (D2): the root of module `arch` on riscv32, the same
+// provisional privacy module as kernel/arch/arm64/arch.tkb (#1008). The
+// Sv32 encodings are `private const` in its members, so neutral code
+// cannot name them. Each member declares `module arch;`; adding a member is
+// an edit to this list. Paths are relative to this file.
+module arch {
+    "mm/user_pte.tkb",
+    "mm/user_fault.tkb"
+}
