@@ -2,11 +2,11 @@
   "date": "2026-12-17",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "174d1f94c7bd66cd09549d5e1d5034904ee266a4f174721dd9b7ed926dc8dc17",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto cadfffd7: this branch's review, rebound to the merged sources (upstream's record was 2026-12-17 incremental/reuse). Issue #1835: non-aggregate Makefile targets fpga-i9-hdmi-dvi and fpga-i9-hdmi-fb calling scripts/fpga_i9.sh; no kernel or compiler source.",
+  "source_sha256": "58b51b617282d0e95fea85542e949e2eb88329053a76214ab00810c6ffcf5343",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto e7836dd3: this branch's review, rebound to the merged sources (upstream's record was 2026-12-17 incremental/reuse). Issue #1834 on origin/main a0e3e6ad9: three '// model action:' comments above kernel_process_exit_reserved calls in kernel_process_child_exit; no token change.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse: only Makefile targets outside every kernel recipe change; production kernel bytes and layout cannot move, so the #1802 slice 2 measurement on main stands (docs/SPACE_REVIEW.md, #1835 section).",
+  "assessment": "Comment-only production change: kernel_process_child_exit's compiler body hash is unchanged (model-function-map stamps match), so code and layout are identical to main's; #1802 slice 2's measured review (5d6577cc1) is reused.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
