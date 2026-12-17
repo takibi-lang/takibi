@@ -1,12 +1,12 @@
 {
   "date": "2026-12-17",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "5160629215a39ab496507c62f18ecd87342e356e9cc430a43636c0c904cfa557",
-  "workload": "Issue #1801 S2 on 945fbe0f4: the Makefile copies the EL0 fixture runner onto the test ext2 disk; no kernel source, compiler or link recipe changes.",
+  "decision": "measured",
+  "source_sha256": "49388670fa88da14657b6e0628256c59a34b76ea357561f9e5aa0d29d42b0fd9",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto ad1273f3: this branch's review, rebound to the merged sources (upstream's record was 2026-12-17 incremental/reuse). Issue #1842: openat's rollback wrappers (ext2_inode_ofd_put, ext2_file_position_close, unified_object_free) and a failed clone's undo defer an ext2 cleanup batch to the existing #1626 retry queue instead of asserting it empty; ext2_inode_cleanup_expect_empty becomes test_only; the deferred-reclaim fixture and /bin/protocol-trace gain an open-rollback phase. Linked size of both kernels' test and production images against origin/main 945fbe0f4.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse of the #1721/#1722 measurement on this base: only the test disk image gains one script, so neither kernel image changes.",
+  "assessment": "Measured with scripts/space_delta.py against 945fbe0f4. qemu test text +832 (935408 -> 936240), data +16 (the fixture's two 8-byte words); production text -96 (691032 -> 690936): the asserting ending leaves the production image. rpi5 test text +1912 (4350388 -> 4352300) of which usb_provision_container +1100 (the larger /bin/protocol-trace in the embedded ext2 image), data +16, BSS -4096 from page alignment after that blob; rpi5 production text +1008 (4105072 -> 4106080), the same embedded image plus the deferral call. Production data and BSS unchanged, usable_ram_start unchanged on both targets; no new allocation: deferred batches link through existing inode-registry fields. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
