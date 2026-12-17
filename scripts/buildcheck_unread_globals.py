@@ -81,10 +81,12 @@ def writes(use: tuple[str, int, str], kind: str) -> bool:
 
 
 def sets_by_debugger(script: str, name: str) -> bool:
-    """`set *(char *)&g = 1` in gdb, or the `g 1` and "g", "1" of a JTAG poke."""
+    """`set *(char *)&g = 1` in gdb, the `g 1` and "g", "1" of a JTAG poke, or
+    the `SYMBOL = b"g"` of an ELF data-word patch (#1802)."""
     word = re.escape(name)
-    return re.search(rf"&{word}\s*=\s*\d|\b{word}\s+\d\b|\"{word}\",\s*\"\d\"",
-                     script) is not None
+    return re.search(rf"&{word}\s*=\s*\d|\b{word}\s+\d\b|\"{word}\",\s*\"\d\"|"
+                     rf"^SYMBOL = b\"{word}\"$",
+                     script, re.MULTILINE) is not None
 
 
 def declared_debugger_set(globs: dict, uses: dict, root: pathlib.Path) -> tuple[set, list]:
