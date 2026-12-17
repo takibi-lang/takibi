@@ -385,6 +385,33 @@ ChildExitStart(c) ==
            /\ reapPending' = [reapPending EXCEPT ![parent] = child]
     /\ UNCHANGED <<current, stands, owner, interrupted, idleRaised, irqRaised>>
 
+\* The same exit, handing this core to another takeable Ready process in the
+\* same hold (kernel_process_child_exit's ready take of the parent, or of
+\* kernel_process_next_ready's successor, #1831): the successor is reserved
+\* at once, and a later Commit makes it current, as after ChildExitStart.
+\* A parent this exit wakes is not a candidate: it was Blocked, and a
+\* woken parent carries the child's still owned stack (Takeable). Nothing
+\* waits on the zombie's stack, so EXIT_IDLES's deadlock is not this.
+\* @type: (Str, Str) => Bool;
+ChildExitHandoff(c, p) ==
+    /\ current[c] # None
+    /\ Settled(c, current[c])
+    /\ ParentOf[current[c]] # None
+    /\ reserved[c] = None
+    /\ p # current[c]
+    /\ Takeable(p)
+    /\ LET child == current[c]
+           parent == ParentOf[current[c]]
+           wakes == state[parent] = "Blocked"
+       IN  /\ state' = [state EXCEPT
+                          ![child] = "Exited",
+                          ![parent] = IF wakes THEN "Ready" ELSE @,
+                          ![p] = "Running"]
+           /\ reapPending' = IF wakes THEN [reapPending EXCEPT ![parent] = child]
+                                      ELSE reapPending
+    /\ reserved' = [reserved EXCEPT ![c] = p]
+    /\ UNCHANGED <<current, stands, owner, interrupted, idleRaised, irqRaised>>
+
 \* A core with no current process moves to its idle stack and releases the
 \* stack it stood on: an exited process's (kernel_process_stack_idle_complete),
 \* or a blocked, napping or already woken one's
@@ -515,6 +542,7 @@ Next ==
         \/ Nap(c)
         \/ ChildExit(c)
         \/ ChildExitStart(c)
+        \/ \E p \in Procs : ChildExitHandoff(c, p)
         \/ IdleEnter(c)
         \/ \E q \in Procs : Wait4Reap(c, q)
         \/ LeaveBegin(c)
@@ -549,7 +577,8 @@ Fairness ==
         /\ SF_vars(\E how \in {"Ready", "Napping", "Blocked"} : SwitchAway(c, how))
         /\ SF_vars(\E q \in Procs : CloneBegin(c, q))
         /\ SF_vars(Wait4Block(c))
-        /\ SF_vars(ChildExit(c) \/ ChildExitStart(c))
+        /\ SF_vars(ChildExit(c) \/ ChildExitStart(c)
+                        \/ \E p \in Procs : ChildExitHandoff(c, p))
         /\ SF_vars(\E q \in Procs : Wait4Reap(c, q))
     /\ \A p \in Procs : SF_vars(\E c \in Cores : Reserve(c, p))
 

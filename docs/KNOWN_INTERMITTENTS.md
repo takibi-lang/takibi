@@ -45,7 +45,6 @@ whether a row has gone quiet or has merely stopped being looked for.
 | `network init contention: failed` | 1 of 2 local allcheck aggregates on 563cb5f0, in `pool_contention`, with no counts line; 0 of 3 standalone | #654 | 2026-09-30 |
 | `the shell did not answer an empty line before the phase` | 1 of 2 local allcheck aggregates on 563cb5f0, in race-window 633's churn; 0 of 3 standalone; again on 655f9c49, the console lock's first stage; 2 of 4 land.sh aggregates on 2026-10-02, 0 of 3 standalone each time; 1 land.sh aggregate on 65848844; recorded again in race-window 633 armed on bd067a38 under the QEMU timing policy | #655 | 2026-10-05 |
 | `peer exit boundary was not reached within` | 1 land.sh allcheck on a1c020f8 (4085 ticks, QUIET: every vCPU ticked); 0 of 2 standalone on the same stack; 0 of 1 on origin/main 98c997a9 beside 16 host CPU burners | #1544 | 2026-12-06 |
-| `StackOwnership.tla does not allow` | 1 land.sh allcheck on 1a5242ac (race-window 651 armed, boot 245 s, a locked hold at sequence 1658); 0 of 1 standalone | #1831 | 2026-12-17 |
 | `GDB never armed the injected allocation failure` | 1 land.sh allcheck on 1a5242ac (alloc-rollback process-record, GDB: target is running); 0 of 1 standalone | #1832 | 2026-12-17 |
 | `race had two winners, so` | 1 land.sh allcheck on 1a5242ac (profile #1339 control); 0 of 2 standalone | #1833 | 2026-12-17 |
 

@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2160 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2161 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -82,7 +82,7 @@ every total and trend below leaves them out.
 | compiler | 314 |
 | kernel | 627 |
 | linux_user | 24 |
-| model | 52 |
+| model | 53 |
 | test | 493 |
 | tooling | 519 |
 | docs | 96 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 9 |
-| test | 714 |
+| test | 715 |
 | qemu | 49 |
 | hardware | 48 |
 | review | 1250 |
@@ -110,7 +110,7 @@ every total and trend below leaves them out.
 | --- | --- |
 | type system | 304 |
 | compiler lint | 15 |
-| model check | 64 |
+| model check | 65 |
 | build check | 731 |
 | test | 440 |
 | none | 617 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 61 | 78 | 6 | 9 | 92 | 145 | 20 | 4 | 9 | 0 | 0 | 424 |
+| 2026-12 | 61 | 78 | 6 | 10 | 92 | 145 | 20 | 4 | 9 | 0 | 0 | 425 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 101 | 4 | 12 | 295 | 1 | 424 |
+| 2026-12 | 7 | 4 | 0 | 102 | 4 | 12 | 295 | 1 | 425 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 38 | 4 | 7 | 181 | 61 | 133 | 424 |
+| 2026-12 | 38 | 4 | 8 | 181 | 61 | 133 | 425 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -208,3 +208,4 @@ every total and trend below leaves them out.
 | D2662 | 2026-12-17 | test | the new slowcheck_kernel_load_invocation.py control runs make -n under a subprocess timeout, which made it timing-sensitive, and it had no record of a run beside a CPU hog | build check | #1799 |
 | D2663 | 2026-12-17 | tooling | scripts/kernel_elf_freshness.sh refuses a QEMU lane when any kernel .tkb is newer than kernel.elf, but make rebuilds the image only from its prerequisites, so a newer mtime on kernel/lib/syscall_number_rv32.tkb (not an AArch64 input, content unchanged) refused kernelcheck-qemu-main even after make kernelbuild-check | none | #1828,#1726 |
 | D2664 | 2026-12-17 | test | the new slowcheck_uart_signature_stop.py and uart_signature_stop.py were added without a lane-scripts key entry, a counted PASS line or a hog record | build check | #1802 |
+| D2665 | 2026-12-17 | model | StackOwnership.tla had no action for a child exit that takes another Ready process (here its Ready parent, not in wait4) as its successor in the same run-lock hold, which kernel_process_child_exit does on purpose, so the protocol-trace replay refused a correct kernel step (race-window 651 under a loaded land) | model check | #1831,#1834 |

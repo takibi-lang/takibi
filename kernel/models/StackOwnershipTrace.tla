@@ -124,6 +124,8 @@ ModelStep(o) ==
         \/ Allowed("ChildExit") /\ act' = "ChildExit" /\ Step!ChildExit(c)
         \/ Allowed("ChildExitStart") /\ act' = "ChildExitStart"
            /\ Step!ChildExitStart(c)
+        \/ Allowed("ChildExitHandoff") /\ act' = "ChildExitHandoff"
+           /\ \E p \in TraceProcs : Step!ChildExitHandoff(c, p)
         \/ Allowed("IdleEnter") /\ act' = "IdleEnter" /\ Step!IdleEnter(c)
         \/ Allowed("Wait4Reap") /\ act' = "Wait4Reap"
            /\ \E q \in TraceProcs : Step!Wait4Reap(c, q)

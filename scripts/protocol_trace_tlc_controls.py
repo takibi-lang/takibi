@@ -55,6 +55,11 @@ CLONE_WINDOW = (ROOT / "kernel" / "tests" / "rpi5" /
 # whose waiter (pid 377) napped with wait reason 15 at sequences 1577-1578.
 TASK_MUTEX_WINDOW = (ROOT / "kernel" / "tests" / "qemu" /
                      "protocol_trace_task_mutex.window")
+# GitHub issue #1831: the land's race-window 651 window in which a child
+# exited while its parent (pid 140) was Ready, not in wait4, and the exit
+# took that parent as its successor in the same hold (sequence 1658).
+EXIT_HANDOFF_WINDOW = (ROOT / "kernel" / "tests" / "qemu" /
+                       "protocol_trace_exit_handoff.window")
 
 CASES = CaseCount()
 
@@ -212,6 +217,7 @@ def cases():
     napped = NAP_WINDOW.read_text(encoding="utf-8")
     cloned = CLONE_WINDOW.read_text(encoding="utf-8")
     parked = TASK_MUTEX_WINDOW.read_text(encoding="utf-8")
+    handed = EXIT_HANDOFF_WINDOW.read_text(encoding="utf-8")
     refused = "FAIL protocol-trace: the kernel made a step"
     return [
         expect("the recorded QEMU window", recorded, ("--recorded-before-1626",), True,
@@ -241,6 +247,12 @@ def cases():
         expect("the recorded window whose child napped with no successor",
                napped, ("--recorded-before-1626",), True,
                ["SwitchAway=0, CloneReschedule=0, Wait4Block=2, Nap=1"]),
+        expect("the recorded exit handing off to a Ready parent", handed, (),
+               True, ["PASS protocol-trace: TLC matched", "ChildExitHandoff=1"]),
+        expect("that window without ChildExitHandoff", handed,
+               ("--without", "ChildExitHandoff"), False,
+               ["sequence 1658 (cpu 1): no behaviour of StackOwnership.tla "
+                "without ChildExitHandoff takes this locked hold", refused]),
         expect("the recorded window with a TaskMutex park", parked, (), True,
                ["PASS protocol-trace: TLC matched"]),
         # The same park reported under another wait reason: TLC still takes
@@ -336,9 +348,9 @@ def main() -> int:
         return 1
     report_pass(
         "protocol-trace TLC controls",
-        "TLC accepts the five recorded windows (two QEMU, two debug-lane, RPi5 "
+        "TLC accepts the six recorded windows (three QEMU, two debug-lane, RPi5 "
         "clone reschedule) as StackOwnership.tla behaviours and refuses each "
-        "without the action it needs (ChildExitStart, InterruptDepart, "
+        "without the action it needs (ChildExitStart, ChildExitHandoff, InterruptDepart, "
         "CloneReschedule, Nap), reporting the hidden reservation; it requires "
         "a Nap with wait reason 15 (TaskMutex, #1626) and refuses that park "
         "reported under another reason; it refuses "

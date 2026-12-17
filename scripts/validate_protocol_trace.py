@@ -84,7 +84,7 @@ WAIT_TASK_MUTEX = 15
 # StackOwnership's Next, by the names StackOwnershipTrace.tla labels.
 ACTIONS = ("CloneBegin", "CloneFinish", "SwitchComplete", "Reserve", "Commit",
            "SwitchAway", "CloneReschedule", "Wait4Block", "Nap", "Wake",
-           "ChildExit", "ChildExitStart", "IdleEnter", "Wait4Reap",
+           "ChildExit", "ChildExitStart", "ChildExitHandoff", "IdleEnter", "Wait4Reap",
            "LeaveBegin", "LeaveComplete", "InterruptDepart", "TickLeave",
            "PreemptEL1")
 MODEL_CONSTANTS = ("EXIT_IDLES", "LEAVE_CHECKS_STACK",
@@ -111,7 +111,7 @@ MODEL_CONSTANTS = ("EXIT_IDLES", "LEAVE_CHECKS_STACK",
 # CPU 0, which hands it away at that syscall's own return. A leave from a
 # peer could instead be a timer's InterruptDepart and TickLeave.
 REQUIRED = (("CloneBegin",), ("CloneFinish",), ("SwitchComplete",),
-            ("Reserve",), ("Commit",), ("ChildExit", "ChildExitStart"),
+            ("Reserve",), ("Commit",), ("ChildExit", "ChildExitStart", "ChildExitHandoff"),
             ("IdleEnter",), ("Wait4Reap",), ("LeaveBegin",),
             ("LeaveComplete",))
 # GitHub issue #1626 (from #1586): the frame-free TaskMutex park is a Nap the
