@@ -54,6 +54,19 @@ expected_archive() {
 run_variant() {
     local variant="$1"
     local elf="$REPO_ROOT/kernel/build/qemu/kernel-race-$WINDOW-$variant.elf"
+    # GitHub issue #1802: these two reverted controls are the ordinary test
+    # kernel with one data word selected (kernel/kernel/reverted_control.tkb),
+    # not overlay images of their own.
+    case "$WINDOW-$variant" in
+        830-core0-reverted|1194-no-pan-reverted)
+            local base="$REPO_ROOT/kernel/build/qemu/kernel.elf"
+            . "$REPO_ROOT/scripts/kernel_elf_freshness.sh"
+            kernel_elf_refuse_stale "$base" || return 1
+            elf="$ROOT/kernel-$WINDOW-reverted.elf"
+            python3 "$REPO_ROOT/scripts/patch_reverted_control.py" \
+                "$base" "$elf" "$WINDOW" || return 1
+            ;;
+    esac
     if [ "$WORKLOAD" = churn ]; then
         env KERNEL_QEMU_SHELL_ELF="$elf" \
             TAKIBI_ARCHIVE_EXPECTED="$(expected_archive "$variant")" \

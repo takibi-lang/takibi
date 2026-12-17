@@ -1,0 +1,39 @@
+// Kernel-test file (scripts/trust_class.tsv): the run-time selector for two
+// reverted race-window controls (GitHub issue #1802), linked only by the
+// test root (kernel/init/test_driver.tkb). A production image has neither
+// this word nor any reader of it.
+//
+// The word is REVERTED_CONTROL_NONE in every built image: not 0, so it is
+// file-backed (.data, not .bss) and a host patch can reach it. scripts/patch_reverted_control.py
+// writes 1 or 2 into a copy of kernel.elf before a lane boots it:
+//   1  830-core0: the NIC boot fixture pins its SPI to core 0, and the
+//      pinned-phase check must refuse it.
+//   2  1194-no-pan: the scheduler probe's hand-made EL1 frames leave PAN
+//      clear, and the probe must refuse the boot.
+//
+// Current limitations:
+// - The word is read with a plain load at boot, before any peer starts; a
+//   host patch is the only writer.
+
+use "kernel/lib/execution_model.tkb";
+
+// No core writes the word; the host writes it before the guest starts, so
+// every core reads one value whatever the core count.
+fn reverted_control_premise() {
+    static_assert(KERNEL_ACTIVE_CORES >= 1,
+                  "the word is written by the host before boot and only read here");
+}
+
+const REVERTED_CONTROL_NONE: usize = 0x18020000;
+const REVERTED_CONTROL_830_CORE0: usize = 1;
+const REVERTED_CONTROL_1194_NO_PAN: usize = 2;
+
+let mut test_reverted_control: usize = REVERTED_CONTROL_NONE;
+
+fn reverted_control_830_core0() -> bool {
+    return test_reverted_control == REVERTED_CONTROL_830_CORE0;
+}
+
+fn reverted_control_1194_no_pan() -> bool {
+    return test_reverted_control == REVERTED_CONTROL_1194_NO_PAN;
+}

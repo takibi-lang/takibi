@@ -82,3 +82,14 @@ fn workload_exec_commit_note() {
 
 fn workload_clone_note(parent: usize) {
 }
+
+// GitHub issue #1802: the test root's reverted-control selector
+// (kernel/kernel/reverted_control.tkb). Only test_only code asks, and a
+// production image selects no control.
+fn reverted_control_830_core0() -> bool {
+    return false;
+}
+
+fn reverted_control_1194_no_pan() -> bool {
+    return false;
+}

@@ -95,15 +95,6 @@ WINDOWS = {
                    "    workload_peer_socket_served(false);\n"
                    "    return SyscallIoResult::Transferred(requested);\n")],
     },
-    # GitHub issue #830's negative control: the boot fixture pins the NIC SPI
-    # to core 0 instead of a peer, which is where every device interrupt
-    # went before. The pinned-phase check must refuse it.
-    "830-core0": {
-        "spin": None,
-        "check": [("kernel/nic_irq_affinity.tkb",
-                   "const NIC_IRQ_EVIDENCE_CORE: usize = SECONDARY_CORE_ID;\n",
-                   "const NIC_IRQ_EVIDENCE_CORE: usize = 0;\n")],
-    },
     # Deliberately never open CPU 0. The finite child may finish on CPU 1,
     # but its parent must refuse wait4 without a timer leave observation.
     "705-missed-arrival": {
@@ -446,17 +437,8 @@ def replace_once(path: Path, before: str, after: str) -> None:
 WINDOWS["1194-el0-spsr"] = {
     "spin": None,
     "check": ("kernel/process.tkb",
-              "el1_resume_probe_landing_address(), FRAME_KERNEL_TICK_STATE,",
+              "el1_resume_probe_landing_address(), kernel_process_probe_tick_state(),",
               "el1_resume_probe_landing_address(), 0,"),
-}
-
-# The defect the first land of #1194 met: a frame without PAN leaves the kernel
-# running with user pages open after the eret. The probe must say so itself.
-WINDOWS["1194-no-pan"] = {
-    "spin": None,
-    "check": ("arch/arm64/kernel/arch_frame.tkb",
-              "const FRAME_KERNEL_TICK_STATE: usize = 0x4003C5;",
-              "const FRAME_KERNEL_TICK_STATE: usize = 0x3C5;"),
 }
 
 # #1626 (ii)'s negative control: the idle pass never drains the inode retry

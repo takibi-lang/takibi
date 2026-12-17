@@ -536,6 +536,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/test_control_evidence.tkb \
 	kernel/kernel/irq_counts.tkb \
 	kernel/kernel/irq_count_fixture.tkb \
+	kernel/kernel/reverted_control.tkb \
 	kernel/kernel/nic_irq_affinity.tkb \
 	kernel/kernel/uart_irq_affinity.tkb \
 	kernel/kernel/log_storm_evidence.tkb \
@@ -2160,7 +2161,7 @@ KERNEL_QEMU_NET_WAKE_CONTROL_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-net-wake-con
 # check it exercises reverted. scripts/build_qemu_race_window.py names them.
 KERNEL_QEMU_RACE_WINDOWS := 609 603 633 678 651 1211 1481-selected-busy 1481-selected-refused 1481-landed-refused
 # Controls only: a reverted kernel, and no armed one (the ordinary kernel is it).
-KERNEL_QEMU_RACE_CONTROLS := 635 705 705-missed-arrival 651-no-peer 651-resume-old 830-core0 761-unbounded 905-late-wake 1339-load-store 1194-el0-spsr 1194-no-pan 638-no-consult 1626-no-idle-reclaim
+KERNEL_QEMU_RACE_CONTROLS := 635 705 705-missed-arrival 651-no-peer 651-resume-old 761-unbounded 905-late-wake 1339-load-store 1194-el0-spsr 638-no-consult 1626-no-idle-reclaim
 KERNEL_QEMU_RACE_ARMED_ONLY := 1517-admitted-drain
 # GitHub issue #1685: windows no lane boots, compiled only. With the three
 # lists above this names every window scripts/build_qemu_race_window.py

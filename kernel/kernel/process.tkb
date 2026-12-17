@@ -6349,6 +6349,19 @@ private fn kernel_process_scheduler_probe_frame_a() -> usize {
 // FRAME_KERNEL_TICK_STATE (frame_ref.tkb) is what a frame saved by a tick in
 // the kernel holds; frame_ref.tkb checks that FRAME_SAVED_STATE_WORD is the
 // ExceptionFrame word that state is saved in.
+// The state the probes' hand-made EL1 frames carry. The 1194-no-pan control
+// (#1194, #1802) clears PAN in it at run time
+// (kernel/kernel/reverted_control.tkb), and the probe must refuse the boot.
+const KERNEL_PROCESS_PROBE_PAN_BIT: usize = 0x400000;
+
+#[test_only]
+private fn kernel_process_probe_tick_state() -> usize {
+    if (reverted_control_1194_no_pan()) {
+        return FRAME_KERNEL_TICK_STATE & ~KERNEL_PROCESS_PROBE_PAN_BIT;
+    }
+    return FRAME_KERNEL_TICK_STATE;
+}
+
 #[test_only]
 private fn kernel_process_scheduler_probe_frame_a_spsr(spsr: usize) {
     kernel_process_trace_probe_parent_frame[FRAME_SAVED_STATE_WORD] = spsr;
@@ -6378,7 +6391,7 @@ const KERNEL_PROCESS_EL1_RESUME_USER_SP: usize = 0x1194000000000e10;
 #[test_only]
 private fn kernel_process_el1_resume_probe_fill(frame: usize) {
     frame_handmade_kernel(frame, kernel_process_entry_generation(),
-                       el1_resume_probe_landing_address(), FRAME_KERNEL_TICK_STATE,
+                       el1_resume_probe_landing_address(), kernel_process_probe_tick_state(),
                        KERNEL_PROCESS_EL1_RESUME_X0, KERNEL_PROCESS_EL1_RESUME_X30,
                        KERNEL_PROCESS_EL1_RESUME_V31, KERNEL_PROCESS_EL1_RESUME_USER_SP);
 }
@@ -13497,7 +13510,7 @@ fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
     // successor path must read its level and resume it as El1 -- and no
     // delivery may be aimed at it (scheduled_process_parked_frame would
     // fail-stop the boot here).
-    kernel_process_scheduler_probe_frame_a_spsr(FRAME_KERNEL_TICK_STATE);
+    kernel_process_scheduler_probe_frame_a_spsr(kernel_process_probe_tick_state());
     let parent_sp: usize = kernel_process_probe_tick_masked(el1_frame);
     kernel_process_scheduler_probe_frame_a_spsr(0);
     if (kernel_process_scheduler_probe_stack_arrive() == false ||

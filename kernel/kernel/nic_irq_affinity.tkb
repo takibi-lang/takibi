@@ -100,7 +100,7 @@ private fn nic_irq_phase_taken(core: {0..<KERNEL_MAX_CORES as usize}) -> usize !
 fn nic_irq_evidence_pin_begin(intid: u32) !{unsafe} {
     if (kernel_online_core_count() <= SECONDARY_CORE_ID) { return; }
     atomic_word_store(&nic_irq_evidence_intid, intid as usize);
-    atomic_word_store(&nic_irq_pin, NIC_IRQ_EVIDENCE_CORE + 1);
+    atomic_word_store(&nic_irq_pin, nic_irq_evidence_core() + 1);
     nic_irq_route(intid);
     nic_irq_phase_mark();
 }
@@ -114,9 +114,15 @@ fn nic_irq_evidence_unpin() !{unsafe} {
     nic_irq_route(atomic_word_load(&nic_irq_evidence_intid) as u32);
 }
 
-// The core the pinned phase targets. scripts/build_qemu_race_window.py's
-// 830-core0 control rewrites this line to core 0.
+// The core the pinned phase targets. The 830-core0 control (#830, #1802)
+// selects core 0 at run time instead (kernel/kernel/reverted_control.tkb).
 const NIC_IRQ_EVIDENCE_CORE: usize = SECONDARY_CORE_ID;
+
+#[test_only]
+private fn nic_irq_evidence_core() -> usize {
+    if (reverted_control_830_core0()) { return 0; }
+    return NIC_IRQ_EVIDENCE_CORE;
+}
 
 #[test_only]
 private fn nic_irq_log_counts() !{logs, unsafe} {

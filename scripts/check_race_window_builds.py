@@ -19,6 +19,7 @@ import sys
 
 from build_qemu_race_window import WINDOWS
 from pass_line import report_pass
+from patch_reverted_control import CONTROLS as SELECTED_CONTROLS
 
 
 CONTROLS_LINE = re.compile(r"^KERNEL_QEMU_RACE_CONTROLS\s*:=.*$", re.MULTILINE)
@@ -68,6 +69,15 @@ def validate(makefile, scripts, windows):
     texts = {"Makefile": makefile, **scripts}
     used = uses(texts)
     for source, name, variant in used:
+        # GitHub issue #1802: a selected control boots kernel.elf with one
+        # data word patched (scripts/patch_reverted_control.py); it has no
+        # overlay and no armed kernel.
+        if name in SELECTED_CONTROLS and name not in windows:
+            if variant == "armed":
+                errors.append(f"{source}: boots {name} armed, but a selected "
+                              "control has no armed kernel; pass "
+                              "KERNEL_QEMU_RACE_WINDOW_ARMED=skip")
+            continue
         if name not in windows:
             errors.append(f"{source}: boots window {name}, which "
                           "scripts/build_qemu_race_window.py does not define")

@@ -68,6 +68,10 @@ TEST_CONTROL_ONLY = (
     "kernel_process_stack_owner_probe",
     "syscall_probe_ext2_position_holder",
     "kernel_process_uart_record_parent_progress",
+    # GitHub issue #1802: the reverted-control selector word and its readers.
+    "test_reverted_control",
+    "nic_irq_evidence_core",
+    "kernel_process_probe_tick_state",
 )
 
 
