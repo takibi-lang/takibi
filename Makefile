@@ -3739,6 +3739,9 @@ _kernelbuild: _kernelbuild-production
 ##       its FPGA lanes need FPGA_I9_FLASH_KERNEL=1 from the caller).
 ##   perf-weekly  the #1158 time/space record (docs/perf/).
 KERNEL_PRODUCTION_BOOT_TIMEOUT ?= 120
+# The runner is a variable so slowcheck_kernel_net_readiness.py can plant one
+# that never reaches the prompt and see the recipe fail (#1800, D51).
+KERNEL_PRODUCTION_BOOT_RUNNER ?= scripts/run_kernel_shell_qemu.sh
 FULLCHECK_LANES := riscv-tier-full perf-weekly
 FULLCHECK_RECEIPT = $(shell git rev-parse --git-common-dir 2>/dev/null)/takibi-land/fullcheck-pass
 .PHONY: fullcheck kernelcheck-production-qemu _kernelcheck-production-qemu riscv-tier-full
@@ -3761,7 +3764,7 @@ _kernelcheck-production-qemu:
 	@timeout --foreground $(KERNEL_PRODUCTION_BOOT_TIMEOUT) \
 		env KERNEL_QEMU_SHELL_MEASURE_ONLY=1 KERNEL_QEMU_SHELL_ELF=$(KERNEL_QEMU_PRODUCTION_ELF) \
 		KERNEL_QEMU_SHELL_ARTIFACT_DIR=$(CURDIR)/_build/kernel-production-qemu \
-		bash scripts/run_kernel_shell_qemu.sh
+		bash $(KERNEL_PRODUCTION_BOOT_RUNNER)
 
 # Physical GEM failure-branch fixtures preserve the production ownership and
 # halt bodies, hiding only completion/quiescence observations. These images

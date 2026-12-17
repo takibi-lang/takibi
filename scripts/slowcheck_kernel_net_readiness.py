@@ -307,6 +307,42 @@ def main() -> int:
               f"ran to {elapsed:.1f}s against a 30s ceiling\n{output}")
         return 1
 
+    # 7. GitHub issue #1800 (D51): every land's production boot (inside
+    # kernelcheck-dma-qemu) fails when kernel-production.elf never reaches the
+    # ash prompt. A planted runner that waits forever must be killed by
+    # KERNEL_PRODUCTION_BOOT_TIMEOUT and fail the recipe; one that reaches
+    # readiness at once must pass; and the dma lane must run the step.
+    with tempfile.TemporaryDirectory() as raw:
+        hang = Path(raw) / "never_ready.sh"
+        hang.write_text("exec sleep 30\n", encoding="ascii")
+        ready = Path(raw) / "ready.sh"
+        ready.write_text("echo '[kernel/qemu] ash readiness: 1.0 ms'\n", encoding="ascii")
+        def boot(runner):
+            CASES.note()
+            started = time.monotonic()
+            done = subprocess.run(
+                ["make", "--no-print-directory", "-s", "_kernelcheck-production-qemu",
+                 "KERNEL_PRODUCTION_BOOT_TIMEOUT=2", f"KERNEL_PRODUCTION_BOOT_RUNNER={runner}"],
+                cwd=ROOT, capture_output=True, text=True, timeout=60)
+            return done.returncode, time.monotonic() - started
+        status, elapsed = boot(hang)
+        if status == 0 or elapsed >= 20.0:
+            print(f"FAIL net-readiness control: a production boot that never "
+                  f"reached the prompt gave status {status} after {elapsed:.1f}s")
+            return 1
+        status, _ = boot(ready)
+        if status != 0:
+            print(f"FAIL net-readiness control: a production boot that reached "
+                  f"the prompt gave status {status}")
+            return 1
+    CASES.note()
+    dry = subprocess.run(["make", "-n", "--no-print-directory", "_kernelcheck-dma-qemu"],
+                         cwd=ROOT, capture_output=True, text=True, timeout=60).stdout
+    if "_kernelcheck-production-qemu" not in dry:
+        print("FAIL net-readiness control: kernelcheck-dma-qemu no longer runs "
+              "the production boot (#1800)")
+        return 1
+
     from pass_line import report_pass
     report_pass("net-readiness controls",
                 "network probes and the init exchange wait for their own "
@@ -314,7 +350,9 @@ def main() -> int:
                 "give up inside every outer budget the lanes "
                 "use, agrees with the shells' own default, returns at once "
                 "for a marker that is there, names the one that never "
-                "arrives, and counts its budget from its own start (#620)",
+                "arrives, and counts its budget from its own start (#620); "
+                "every land's production boot fails when the prompt never "
+                "comes and the dma lane runs it (#1800)",
                 outer_budgets=len(OUTER_BUDGETS), waits_exercised=CASES.ran)
     return 0
 
