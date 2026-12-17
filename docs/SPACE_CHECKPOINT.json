@@ -1,12 +1,12 @@
 {
   "date": "2026-12-17",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "7bf9afa545392b85163339018c452f181596a631afdb3f7f2fb0b258cd0dcb2b",
-  "workload": "Issue #1801 S0 on df92b3cc1: the root Makefile gains the _kernelbuild-test-production-delta check target, which only reads the already linked kernel.elf and kernel-production.elf with nm; no kernel source, compiler or link command changes.",
+  "decision": "measured",
+  "source_sha256": "6f305f221c369d9feb80416ecae967cfd2bdf86779728d79e6549869584fde13",
+  "workload": "Issues #1723 and #1724: execve judges the PT_INTERP name by one shared rule with the exec prepare and validates the musl loader file at syscall time (ELIBBAD/EIO instead of a post-commit fail-stop). Linked size of both kernels' test and production images against origin/main a0e3e6ad9.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse of the standing measurement: the change adds a read-only build check and alters no compile or link recipe, so storage and allocation behavior are unchanged. The check itself records the test-only text baseline (qemu 928 symbols / 168728 bytes, rpi5 927 / 168036) in docs/TEST_PRODUCTION_DELTA.md.",
+  "assessment": "Measured with scripts/space_delta.py against a0e3e6ad9.py against b9fb98e46. Production text +304 bytes on qemu (690728 -> 691032) and +328 on rpi5 (4102616 -> 4102944): the syscall-time loader check (one more bounded read and validator call) and the last-byte NUL test, less the removed duplicate interpreter predicate. Test images text +304 qemu (935104 -> 935408), +328 rpi5. Data, BSS, read-only symbols and usable_ram_start unchanged; no new allocation (the loader is read into the existing per-slot ELF window). Accepted: the cost is code for a check that removes a kernel-wide fail-stop. Reused on 55c363571: the upstream production changes after a0e3e6ad9 are Makefile lane wiring (#1838, #1836, #1801 S0) and three model-action comments in kernel/kernel/process.tkb, which change no generated code.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
