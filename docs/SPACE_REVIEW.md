@@ -1894,3 +1894,10 @@ data is the AVS monitor handle (8 bytes) and its BootOnce (16), both RPi5 only.
 RPi5 BSS is 4096 bytes smaller. That is page alignment from the moved layout,
 not a saving. The usable RAM start and page reservations are unchanged, and
 there is no allocation and no new lifetime. Accepted as is.
+
+## #1732 PID 1 signal exemption (measured on fc5aece73)
+
+`scripts/space_delta.py` against fc5aece73. One comparison in
+`process_signal_terminates`. Production text grows by 16 bytes (QEMU) and
+32 bytes (RPi5). Data, BSS, the read-only symbols and usable_ram_start are
+unchanged, and there is no allocation or lifetime change. Accepted.

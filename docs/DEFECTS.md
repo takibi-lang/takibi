@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2152 | 2026-10-12 .. 2026-12-16 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2153 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 314 |
-| kernel | 622 |
+| kernel | 623 |
 | linux_user | 24 |
 | model | 52 |
 | test | 491 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 712 |
 | qemu | 48 |
 | hardware | 47 |
-| review | 1246 |
+| review | 1247 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 14 |
 | model check | 64 |
 | build check | 727 |
-| test | 439 |
+| test | 440 |
 | none | 615 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 61 | 73 | 6 | 9 | 90 | 144 | 20 | 4 | 9 | 0 | 0 | 416 |
+| 2026-12 | 61 | 74 | 6 | 9 | 90 | 144 | 20 | 4 | 9 | 0 | 0 | 417 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 99 | 3 | 11 | 291 | 1 | 416 |
+| 2026-12 | 7 | 4 | 0 | 99 | 3 | 11 | 292 | 1 | 417 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 38 | 3 | 7 | 177 | 60 | 131 | 416 |
+| 2026-12 | 38 | 3 | 7 | 177 | 61 | 131 | 417 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -200,3 +200,4 @@ every total and trend below leaves them out.
 | D2654 | 2026-12-13 | tooling | docs/defects.tsv rows cited pre-land commit hashes (D2652 and eight more) because a land rebases the branch after the row is written, and check_defect_ledger accepted any well-formed hash | build check | #1710,#1708 |
 | D2655 | 2026-12-16 | tooling | land.sh's dirty-tree guards used --untracked-files=no and the gates build the working tree, so a source file never git-added could pass every gate and be missing from the pushed commit | build check | #1771 |
 | D2656 | 2026-12-16 | compiler | the ownership pass dispatched an assignment on its target shape and had no arm for a bare guarded_ref(g, r.f) target; the fallback arm, believed unreachable, returned the state unchanged, so the guard, the stored value and calls in it went unchecked | test | #1777 |
+| D2657 | 2026-12-17 | kernel | kill(2) had no PID 1 exception and process_signal_terminates none either, so kill -9 1 from any process ended init; the terminal path alone skipped pid 1 | test | #1732 |

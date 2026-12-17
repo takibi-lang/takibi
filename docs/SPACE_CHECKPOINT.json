@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-16",
+  "date": "2026-12-17",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "ef016597a1804c1282608506cca0e3b6c0e7e94e9e540510bbe0f319502adce8",
-  "workload": "Issue #1777: the ownership pass walks the bare guarded_ref store (compiler-only; it rejects programs and changes no generated code). Linked size of both kernels' test and production images against cfda06f65.",
+  "source_sha256": "19a686e15b8ddb250c125aa71219da4305cdf3640ff1a536f9b471f36bb702b0",
+  "workload": "Issue #1732 on fc5aece73: scripts/space_delta.py linked-kernel comparison, QEMU and RPi5, test and production images; one PID 1 comparison in process_signal_terminates.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with llvm-size against cfda06f65, each tree's targets built one at a time (#1698): text, data and BSS unchanged on all four images (qemu production 699812/3160, rpi5 production 4096668/4152, qemu test 934696/4776, rpi5 test 4332428/5768); both production images are byte-identical. Accepted.",
+  "assessment": "Production text +16 (QEMU) / +32 (RPi5); data, BSS, read-only symbols and usable_ram_start unchanged. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
