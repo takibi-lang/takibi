@@ -36,7 +36,9 @@
 #    its own on the current branch; it lands through the normal land.
 # 5. fpga-i9-kernel-smoke runs on the new lock when the fpga-i9 board lease
 #    is free; otherwise the rev is recorded as owed in
-#    scripts/fpga_smoke_owed.tsv, in the bump commit (#1689, #1687).
+#    scripts/fpga_smoke_owed.tsv, in the bump commit (#1689, #1687). A smoke
+#    that gave up waiting for a lease is owed as a lease timeout, not as a
+#    smoke failure, and does not fail the publish (#1836).
 #
 # This repository's hardware.lock must have no uncommitted changes. The ci
 # clone and its log live in TAKIBI_HARDWARE_HOME/publish/<rev>/ (default
@@ -267,6 +269,12 @@ if [ "${TAKIBI_PUBLISH_SMOKE:-1}" = 1 ] && lease_free; then
       FPGA_I9_FLASH_KERNEL=1 make --no-print-directory -C "$root" fpga-i9-kernel-smoke) \
       >"$out/fpga-i9-kernel-smoke.log" 2>&1; then
     smoke=passed
+  elif timeout_line=$(grep -m1 '^FAIL resource-lease: ' "$out/fpga-i9-kernel-smoke.log"); then
+    # The smoke never reached the board: a lease it takes (fpga-i9, or a
+    # land's allcheck hold) outlived resource_lease.sh's wait. That is owed
+    # like a busy lease, not a smoke failure (#1836, takibi-hardware #47).
+    "$root/scripts/fpga_smoke_owed.sh" add "$rev" "fpga-i9-kernel-smoke lease timeout, board not reached: ${timeout_line#FAIL resource-lease: } (log $out/fpga-i9-kernel-smoke.log)"
+    smoke=lease-timeout
   else
     "$root/scripts/fpga_smoke_owed.sh" add "$rev" "fpga-i9-kernel-smoke failed after publish (log $out/fpga-i9-kernel-smoke.log)"
     smoke=failed

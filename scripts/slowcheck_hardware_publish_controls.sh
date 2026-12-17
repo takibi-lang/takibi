@@ -73,7 +73,8 @@ printf '# owed\n' >"$tree/scripts/fpga_smoke_owed.tsv"
 printf '%s:\n\t%s\n' \
   riscv32-bare-soc "@cat \$(TAKIBI_HARDWARE_DIR)/lockstep; echo '[sim] OK'" \
   hardware-linux-sim "@echo ran >>$tmp/hls.ran" \
-  fpga-i9-kernel-smoke "@echo ran >>$tmp/smoke.ran" >"$tree/Makefile"
+  fpga-i9-kernel-smoke "@echo ran >>$tmp/smoke.ran; sh $tmp/smoke.sh" >"$tree/Makefile"
+echo 'exit 0' >"$tmp/smoke.sh"
 # Stubs: dune builds nothing; gh prints $tmp/comments as the issue's bodies.
 mkdir -p "$tmp/bin"
 printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/dune"
@@ -248,4 +249,32 @@ claim
 [ ! -s "$tmp/smoke.ran" ] || fail "the smoke ran while owed"
 claim
 
-echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, a green rev is pushed exactly and bumped in its own commit; and (#1689) an unlisted or core diff takes the core tier with hardware-linux-sim, a core diff without its review marker, a lane without lockstep and an fmax fall past the seed slack are refused, a peripheral-only diff takes the light tier, a busy board lease leaves an owed row in the bump commit, and a base fmax cache miss synthesizes the base and caches its table"
+# #1836: the board lease is free, but the smoke gives up waiting for another
+# lease (takibi-hardware #47: a land's allcheck hold outlived 2700 s). The rev
+# is owed as a lease timeout, not as a smoke failure, and the publish passes.
+# The plain failure after it keeps its own reason and fails the publish.
+smoke_owed_case() {  # smoke_owed_case NAME SMOKE_SCRIPT EXPECT_OK REASON NOT_REASON
+  local rev out rc=0
+  printf '%s\n' "$2" >"$tmp/smoke.sh"
+  : >"$tmp/smoke.ran"
+  rev=$(commit_in_clone true "$1")
+  review "$rev"
+  out=$(SMOKE=1 publish "$clone" 2>&1) || rc=$?
+  if [ "$3" = 1 ]; then [ "$rc" = 0 ] || fail "$1 failed the publish: $out"
+  else [ "$rc" != 0 ] || fail "$1 passed the publish: $out"; fi
+  [ -s "$tmp/smoke.ran" ] || fail "$1: the smoke did not run on a free board lease"
+  [ "$(lock_commit)" = "$rev" ] || fail "$1: hardware.lock was not bumped to $rev"
+  grep -q "^$rev	.*$4" "$tree/scripts/fpga_smoke_owed.tsv" ||
+    fail "$1: the owed row does not say '$4': $(grep "^$rev" "$tree/scripts/fpga_smoke_owed.tsv")"
+  ! grep -q "^$rev	.*$5" "$tree/scripts/fpga_smoke_owed.tsv" ||
+    fail "$1: the owed row says '$5'"
+  claim
+}
+smoke_owed_case "a smoke lease timeout" \
+  "echo 'FAIL resource-lease: rpi5 was still held after 2700s by land' >&2; exit 1" \
+  1 "lease timeout, board not reached: rpi5 was still held after 2700s" "failed after publish"
+smoke_owed_case "a failed smoke" "echo 'no hello on uart' >&2; exit 1" \
+  0 "failed after publish" "lease timeout"
+echo 'exit 0' >"$tmp/smoke.sh"
+
+echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, a green rev is pushed exactly and bumped in its own commit; and (#1689) an unlisted or core diff takes the core tier with hardware-linux-sim, a core diff without its review marker, a lane without lockstep and an fmax fall past the seed slack are refused, a peripheral-only diff takes the light tier, a busy board lease leaves an owed row in the bump commit, (#1836) a smoke that timed out on a lease is owed as a lease timeout and passes while a failed smoke is owed as a failure and fails, and a base fmax cache miss synthesizes the base and caches its table"
