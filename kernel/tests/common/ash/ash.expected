@@ -137,6 +137,11 @@ LONG-SHEBANG-FELL-BACK
 taskset-ok
 /bin/sh: /etc/interp-absent: not found
 /bin/sh: /etc/interp-other: No error information
+interp27-ok
+interp27: 0
+/bin/sh: /bin/taskset: No error information
+bad-loader: 126
+loader-restored
 re-exec-ok
 mkdir: can't create directory '/etc/made': File exists
 mkdir: can't create directory '/hello.txt/x': Not a directory
