@@ -29,6 +29,10 @@ read line < /hello.txt; echo "read: $? $line"
 # first NUL, so it runs; the exec prepare used to refuse it and fail-stop
 # the kernel.
 /bin/busybox printf '\033' | /bin/busybox dd of=/bin/taskset bs=1 seek=152 conv=notrunc 2>/dev/null && /bin/taskset -c 0 /bin/echo interp27-ok; echo "interp27: $?"; /bin/busybox printf '\032' | /bin/busybox dd of=/bin/taskset bs=1 seek=152 conv=notrunc 2>/dev/null
+# A PT_INTERP whose last byte is not NUL (p_filesz 25 ends on the name's
+# '1') is ENOEXEC at execve, as on Linux. env calls execve directly, so
+# ash's own ENOEXEC script fallback does not run the binary as a script.
+/bin/busybox printf '\031' | /bin/busybox dd of=/bin/taskset bs=1 seek=152 conv=notrunc 2>/dev/null && /bin/busybox env /bin/taskset -c 0 /bin/echo interp25; echo "interp25: $?"; /bin/busybox printf '\032' | /bin/busybox dd of=/bin/taskset bs=1 seek=152 conv=notrunc 2>/dev/null
 # GitHub issue #1724: a loader file that is no ELF is ELIBBAD at execve,
 # not a fail-stop in the exec prepare. The real loader is put back after.
 mv /lib/ld-musl-aarch64.so.1 /lib/ld-saved && echo x > /lib/ld-musl-aarch64.so.1 && /bin/taskset -c 0 /bin/echo bad-loader; echo "bad-loader: $?"; rm /lib/ld-musl-aarch64.so.1; mv /lib/ld-saved /lib/ld-musl-aarch64.so.1 && /bin/taskset -c 0 /bin/echo loader-restored

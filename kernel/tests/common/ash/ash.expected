@@ -139,6 +139,8 @@ taskset-ok
 /bin/sh: /etc/interp-other: No error information
 interp27-ok
 interp27: 0
+env: can't execute '/bin/taskset': Exec format error
+interp25: 126
 /bin/sh: /bin/taskset: No error information
 bad-loader: 126
 loader-restored
