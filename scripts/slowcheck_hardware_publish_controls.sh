@@ -48,8 +48,13 @@ hw_makefile() {  # hw_makefile CI_RESULT
   printf "\techo \"Info: Max frequency for clock 'clk': \$\$(cat fmax) MHz (PASS at 50.00 MHz)\" >designs/soc/build/nextpnr.log\n"
   printf 'soc-i9-images:\n\ttrue\n'
   # make fmax-seeds: one seed log per seed, each at the clone's `fmax`.
-  printf 'fmax-seeds:\n\tfor s in $(SEEDS); do mkdir -p designs/soc/build/seed$$s; '
-  printf "echo \"Info: Max frequency for clock 'clk': \$\$(cat fmax) MHz (PASS at 50.00 MHz)\" >designs/soc/build/seed\$\$s/nextpnr.log; done\n"
+  # Without a `timeout_seed` file, the older layout (no result file); with
+  # one, takibi-hardware #59's: seed<n>/result says "routed", and the named
+  # seed did not converge ("timeout 3600", nextpnr.timeout.log, #1839).
+  printf 'fmax-seeds:\n\tfor s in $(SEEDS); do d=designs/soc/build/seed$$s; mkdir -p $$d; '
+  printf 'if [ "$$s" = "$$(cat timeout_seed 2>/dev/null)" ]; then echo partial >$$d/nextpnr.timeout.log; echo "timeout 3600" >$$d/result; else '
+  printf "echo \"Info: Max frequency for clock 'clk': \$\$(cat fmax) MHz (PASS at 50.00 MHz)\" >\$\$d/nextpnr.log; "
+  printf '[ ! -f timeout_seed ] || echo routed >$$d/result; fi; done\n'
 }
 hw_makefile true >"$tmp/seed/Makefile"
 printf 'designs/soc/build/\n' >"$tmp/seed/.gitignore"
@@ -210,7 +215,29 @@ refused "an fmax fall past the slack" "fmax rule broken" "$clone" "$slow"
 seed=$(commit_file fmax 54.50 seed)
 review "$seed"
 out=$(publish --no-push "$clone" "$seed" 2>&1) || fail "a seed-sized fmax fall was refused: $out"
+! grep -q "did not converge" <<<"$out" || fail "the older seed layout reported a non-converged seed: $out"
 claim
+
+# #1839: takibi-hardware #59's layout. All seeds routed passes silently; a
+# seed that timed out is named in the output and the fmax record, and the
+# clock it leaves with four of five seeds is refused.
+routed=$(commit_file timeout_seed none routed)
+review "$routed"
+out=$(publish --no-push "$clone" "$routed" 2>&1) || fail "all seeds routed was refused: $out"
+! grep -q "did not converge" <<<"$out" || fail "all seeds routed reported a non-converged seed: $out"
+claim
+stuck=$(commit_file timeout_seed 3 stuck)
+review "$stuck"
+refused "a seed that did not converge" \
+  "seeds that did not converge: designs/soc/build/seed3/result timeout 3600" "$clone" "$stuck"
+out=$(publish --no-push "$clone" "$stuck" 2>&1) && fail "a seed that did not converge was published: $out"
+grep -q "did not converge at $stuck: designs/soc/build/seed3/result timeout 3600" <<<"$out" ||
+  fail "a non-converged seed was not reported: $out"
+grep -qx "# not-converged designs/soc/build/seed3/result timeout 3600" \
+  "$TAKIBI_HARDWARE_HOME/publish/$stuck/fmax.txt" ||
+  fail "the fmax record does not name the non-converged seed: $(cat "$TAKIBI_HARDWARE_HOME/publish/$stuck/fmax.txt")"
+claim
+g -C "$clone" reset -q --hard "$seed"
 
 # A cache miss: the base rev is synthesized (its planted ci writes the
 # nextpnr report, +10%) and its table cached.
@@ -277,4 +304,4 @@ smoke_owed_case "a failed smoke" "echo 'no hello on uart' >&2; exit 1" \
   0 "failed after publish" "lease timeout"
 echo 'exit 0' >"$tmp/smoke.sh"
 
-echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, a green rev is pushed exactly and bumped in its own commit; and (#1689) an unlisted or core diff takes the core tier with hardware-linux-sim, a core diff without its review marker, a lane without lockstep and an fmax fall past the seed slack are refused, a peripheral-only diff takes the light tier, a busy board lease leaves an owed row in the bump commit, (#1836) a smoke that timed out on a lease is owed as a lease timeout and passes while a failed smoke is owed as a failure and fails, and a base fmax cache miss synthesizes the base and caches its table"
+echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, a green rev is pushed exactly and bumped in its own commit; and (#1689) an unlisted or core diff takes the core tier with hardware-linux-sim, a core diff without its review marker, a lane without lockstep and an fmax fall past the seed slack are refused, a peripheral-only diff takes the light tier, a busy board lease leaves an owed row in the bump commit, (#1836) a smoke that timed out on a lease is owed as a lease timeout and passes while a failed smoke is owed as a failure and fails, a base fmax cache miss synthesizes the base and caches its table, and (#1839) a seed that did not converge is named in the output and the fmax record while the older layout and all-routed seeds report none"

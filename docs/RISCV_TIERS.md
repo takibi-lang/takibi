@@ -132,7 +132,11 @@ Every tier:
   because nextpnr's clock net names change with the netlist. Main's
   per-seed figures are cached per published rev under
   `TAKIBI_HARDWARE_HOME/fmax/`, and main is synthesized and seeded only
-  on a cache miss. The limits, in percent of the clock's target, are set
+  on a cache miss. A seed that did not converge within takibi-hardware's
+  per-run timeout (its `seed<n>/result` says `timeout <s>`, #1839) adds
+  no figure: the publish output and the cached table (a
+  `# not-converged` comment) name it, and its clock then has fewer than
+  5 seeds and is refused. The limits, in percent of the clock's target, are set
   in `rtl_tiers.tsv`:
   - A clock's median may never be below its target (floor 0).
   - A new clock needs a 10% median margin (the goal), because nextpnr's

@@ -176,7 +176,12 @@ done
 # synthesized design again with each of SEEDS; riscv_tier.py compares the
 # median per design and target clock. Tables are "LOG CLOCK ACHIEVED
 # TARGET", one line per seed log and clock (the last report per clock is
-# the routed design's).
+# the routed design's). A seed that did not converge (#1839, takibi-hardware
+# #59: fmax_seed.sh writes "timeout <s>" to seed<n>/result and keeps the
+# partial log as nextpnr.timeout.log) has no nextpnr.log, so it adds no
+# row; the table records it as a "# not-converged SEEDDIR RESULT" comment,
+# which riscv_tier.py skips, and the publish output names it. A seed
+# directory without a result file is the older layout and reads as routed.
 seeds=$(python3 "$root/scripts/riscv_tier.py" --fmax-seeds) || fail "no fmax seed count"
 fmax_seeds() {  # fmax_seeds SRC: make fmax-seeds there with the hardware toolchain
   ( unset DUNE_ROOT DUNE_INVOCATION_LOCK MAKEFLAGS MFLAGS MAKELEVEL
@@ -195,9 +200,20 @@ fmax_table() {  # fmax_table SRC OUT
       awk -v f="${log#"$1/"}" '{ got[$1] = $2; want[$1] = $3 }
         END { for (c in got) print f, c, got[c], want[c] }'
   done >"$2"
+  find "$1" -path '*/seed[0-9]*/result' -not -path '*/_build/*' | sort | while read -r log; do
+    read -r first rest <"$log" || true
+    [ "${first:-}" = routed ] ||
+      echo "# not-converged ${log#"$1/"} ${first:-empty}${rest:+ $rest}"
+  done >>"$2"
+}
+fmax_unconverged() {  # fmax_unconverged TABLE: the non-converged seeds, one line
+  sed -n 's/^# not-converged //p' "$1" | tr '\n' ';' | sed 's/;$//; s/;/; /g'
 }
 fmax_table "$out/src" "$out/fmax.txt"
-[ -s "$out/fmax.txt" ] || fail "no Max frequency line in any seed nextpnr.log under $out/src"
+grep -q '^[^#]' "$out/fmax.txt" || fail "no Max frequency line in any seed nextpnr.log under $out/src"
+unconverged=$(fmax_unconverged "$out/fmax.txt")
+[ -z "$unconverged" ] ||
+  echo "hardware-publish: fmax seed(s) did not converge at $rev: $unconverged ($out/fmax.txt)" >&2
 # The base rev's table is cached per published rev; synthesize only on a miss.
 base_fmax=$hwhome/fmax/$main.txt
 if [ ! -s "$base_fmax" ]; then
@@ -214,10 +230,13 @@ if [ ! -s "$base_fmax" ]; then
     fail "cannot synthesize base $main and its fmax seeds (log $out/base-synth.log)"
   mkdir -p "$hwhome/fmax"
   fmax_table "$base_src" "$base_fmax"
+  base_unconverged=$(fmax_unconverged "$base_fmax")
+  [ -z "$base_unconverged" ] ||
+    echo "hardware-publish: fmax seed(s) did not converge at base $main: $base_unconverged ($base_fmax)" >&2
 fi
 python3 "$root/scripts/riscv_tier.py" --fmax-check "$base_fmax" "$out/fmax.txt" \
     >"$out/fmax.log" 2>&1 ||
-  fail "fmax rule broken (nextpnr's estimates are optimistic): $(grep REFUSED "$out/fmax.log" | tr '\n' ' ')nothing pushed (log $out/fmax.log)"
+  fail "fmax rule broken (nextpnr's estimates are optimistic): $(grep REFUSED "$out/fmax.log" | tr '\n' ' ')${unconverged:+seeds that did not converge: $unconverged; }nothing pushed (log $out/fmax.log)"
 echo "hardware-publish: fmax rule holds against $main ($out/fmax.log)" >&2
 # This rev's table is the base for the next publish.
 mkdir -p "$hwhome/fmax"
