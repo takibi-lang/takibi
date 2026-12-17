@@ -1909,3 +1909,11 @@ in both the test and the production image (production 4088056 -> 4087992):
 "off" now reuses the RIO output path instead of a separate release sequence.
 Data, BSS, read-only symbols and usable_ram_start are unchanged; the QEMU
 images are byte-identical. Accepted.
+
+## #1835 FPGA i9 HDMI board targets (reuse)
+
+The root Makefile gains only the non-aggregate `fpga-i9-hdmi-dvi` and
+`fpga-i9-hdmi-fb` targets, which call `scripts/fpga_i9.sh`. No kernel
+source, compiler source, build flag or kernel recipe changes, so neither
+production kernel's bytes nor layout can move; the #1802 slice 2 measurement on
+main stands.
