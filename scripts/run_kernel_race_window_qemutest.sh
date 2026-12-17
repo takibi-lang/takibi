@@ -67,7 +67,15 @@ run_variant() {
     fi
     # GitHub issue #665: the race-window kernels carry stall probes
     # (kernel/kernel/stall_probe.tkb); a failure capture prints them.
+    # GitHub issue #1802: a reverted run stops at its signature line; the
+    # rest of the suite adds nothing to its verdict. 678's control reads the
+    # whole suite's counts below, so it runs to the end.
+    local stop=""
+    if [ "$variant" = reverted ] && [ "$WINDOW" != 678 ]; then
+        stop="$SIGNATURE"
+    fi
     env KERNEL_QEMU_ELF="$elf" \
+        KERNEL_QEMU_STOP_AT_SIGNATURE="$stop" \
         TAKIBI_ARCHIVE_EXPECTED="$(expected_archive "$variant")" \
         TAKIBI_CONSOLE_EXTRA_GDB="$REPO_ROOT/scripts/stall_probe.gdb" \
         KERNEL_QEMU_LABEL="qemu-race-$WINDOW-$variant" \

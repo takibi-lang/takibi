@@ -366,6 +366,7 @@ for several rounds it gated `allbuild` so no kernel lane ran at all.
 | `slowcheck_known_intermittent_issues.py` | every row of the known-intermittent table names an issue that is still open |
 | `slowcheck_lease_wait.py` | a shell driver keeps waiting while its runner prints `[lease] waiting` past the deadline, and still times out a runner silent as long without one |
 | `slowcheck_board_link_gate.sh` | Controls for the shared board-link gate |
+| `slowcheck_uart_signature_stop.py` | A reverted race-window run stops when its signature line appears and records it; a run without the signature, or with only a partial line, is left to end on its own and fail there (#1802) |
 | `slowcheck_kernel_net_readiness.py` | Controls for the host peer's readiness waits, with no QEMU in the room |
 | `slowcheck_qemu_session_ports.sh` | Regression controls for the per-session QEMU port block claim |
 | `slowcheck_qemu_lane_owner.sh` | One QEMU lane chain per worktree (#1433): a guest of a second chain is refused while the owner lives, the owner's own parallel lanes are admitted, dead and reused-PID owners are released, the race-window runner claims before port preflight and artifact setup, and `scripts/qemu.sh` and the Makefile carry the gate |

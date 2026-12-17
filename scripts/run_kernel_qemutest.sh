@@ -63,6 +63,11 @@ INTERACTIVE_HTTPD_READY="$ARTIFACT_DIR/interactive-httpd.ready"
 INTERACTIVE_HTTPD_DONE="$ARTIFACT_DIR/interactive-httpd.done"
 HTTPD_GUARD_FILE="$ARTIFACT_DIR/httpd-peer-guard.until"
 POSTMORTEM_REQUEST="$ARTIFACT_DIR/postmortem.request"
+# GitHub issue #1802: a reverted race-window run names its signature here
+# and is stopped as soon as the line appears; the run still fails. Unset, the
+# run is unchanged.
+STOP_AT_SIGNATURE="${KERNEL_QEMU_STOP_AT_SIGNATURE:-}"
+SIGNATURE_STOP_LINE="$ARTIFACT_DIR/signature-stop.line"
 EXT2_IMAGE="$REPO_ROOT/kernel/build/user/ext2.img"
 QEMU_EXT2_IMAGE="$ARTIFACT_DIR/ext2.img"
 SERIAL_PORT="${KERNEL_QEMU_SERIAL_PORT:-18673}"
@@ -97,7 +102,7 @@ mkdir -p "$ARTIFACT_DIR"
 rm -f "$INTERACTIVE_HTTPD_LISTENER" "$INTERACTIVE_HTTPD_READY" \
     "$INTERACTIVE_HTTPD_DONE" "$HTTPD_GUARD_FILE" "$POSTMORTEM_REQUEST" \
     "$FOREGROUND_HTTPD_LISTENER" "$INIT_LISTENER" \
-    "$NETWORK_READY" "$ARTIFACT_DIR/console-state.log"
+    "$NETWORK_READY" "$ARTIFACT_DIR/console-state.log" "$SIGNATURE_STOP_LINE"
 cp "$EXT2_IMAGE" "$QEMU_EXT2_IMAGE"
 # GitHub issue #1075: the #1034 equivalence rows cost every boot that runs
 # them, so kernel/tests/ext2/init.sh runs them only when /lib/ext2-eq.enable
@@ -325,7 +330,16 @@ timeout "$CEILING_SECS" python3 -u "$REPO_ROOT/scripts/kernel_net_test.py" \
     --init-ready-file "$INIT_LISTENER" \
     --uart-progress-file "$UART_LOG" \
     --network-ready-file "$NETWORK_READY" \
-    >"$PEER_LOG" 2>&1 || peer_status=$?
+    >"$PEER_LOG" 2>&1 &
+peer_pid=$!
+signature_stop_pid=""
+if [ -n "$STOP_AT_SIGNATURE" ]; then
+    python3 "$REPO_ROOT/scripts/uart_signature_stop.py" "$UART_LOG" \
+        "$STOP_AT_SIGNATURE" "$SIGNATURE_STOP_LINE" "$uart_driver_pid" \
+        "$QEMU_PID" "$peer_pid" "$uart_driver_pid" &
+    signature_stop_pid=$!
+fi
+wait "$peer_pid" || peer_status=$?
 if [ "$peer_status" -eq 0 ]; then
     sed 's/^/  /' "$PEER_LOG"
 fi
@@ -345,6 +359,15 @@ if [ -n "$trace_arm_pid" ]; then
     fi
 fi
 stop_qemu
+if [ -n "$signature_stop_pid" ]; then
+    wait "$signature_stop_pid" || true
+fi
+if [ -s "$SIGNATURE_STOP_LINE" ]; then
+    # GitHub issue #1802: the reverted kernel showed its signature; the rest
+    # of the suite was not run, and the run fails as a reverted run must.
+    echo "[$RUN_LABEL] stopped at the signature: $(cat "$SIGNATURE_STOP_LINE")" >&2
+    exit 1
+fi
 # QEMU is down, but the archive trap stays: every failure below this line
 # is a view or an integration mismatch, which is exactly what somebody
 # needs the raw capture for.
