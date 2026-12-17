@@ -1901,3 +1901,11 @@ there is no allocation and no new lifetime. Accepted as is.
 `process_signal_terminates`. Production text grows by 16 bytes (QEMU) and
 32 bytes (RPi5). Data, BSS, the read-only symbols and usable_ram_start are
 unchanged, and there is no allocation or lifetime change. Accepted.
+
+## #1666 fan off drives GPIO45 high (measured on 413fe03b7)
+
+`scripts/space_delta.py` against 413fe03b7. RPi5 text shrinks by 64 bytes
+in both the test and the production image (production 4088056 -> 4087992):
+"off" now reuses the RIO output path instead of a separate release sequence.
+Data, BSS, read-only symbols and usable_ram_start are unchanged; the QEMU
+images are byte-identical. Accepted.
