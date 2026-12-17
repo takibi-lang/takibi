@@ -51,11 +51,16 @@ pass and fail lines. A missing or repeated phase line fails.
 arch-riscv <takibi>
     GitHub issue #1841 (decision D1): each root in ARCH_ROOTS compiles with
     --arch-dir kernel/arch/riscv, so its `kernel/arch/@/` closure comes from
-    the riscv tree, and must reach phase done (no object is emitted). Each
+    the riscv tree, and must reach phase done (no object is emitted; unused
+    functions allowed, since a root is a closure, not an image). Each
     #1841 slice appends the root its arch files make compile; every .S file
     in ARCH_ASM assembles with llvm-mc. Control: in a symlink tree that
     lacks one arch file of the newest root, the compile must fail with a
     diagnostic naming that file (not an uncaught exception).
+    The `riscv stub:` markers under kernel/arch/riscv must equal ARCH_STUBS
+    (each naming the issue that removes it), and neither the Makefile nor a
+    scripts/run_riscv32_*.py runner may name a stub's file, so no running
+    riscv lane links a stub (#1841 slice 2, D5).
 
 phase-control <takibi>
     GitHub issue #1588: programs that stop at parse, type-check and
@@ -634,26 +639,75 @@ PHASE_PROGRAMS = [
 
 ARCH_DIR = "kernel/arch/riscv"
 
-# (root, external entries, the riscv arch file the slice added that the
-# control removes). In #1841 slice order; append, do not reorder.
+# (root files, the riscv arch file the slice added that the control
+# removes). In #1841 slice order; append, do not reorder. A root is the
+# neutral file(s) a slice makes compile, with the arch file that defines what
+# a platform would otherwise supply (cpu_id) when no neutral root reaches it.
+# The compile allows unused functions: a root is a library closure, not an
+# image with entry points.
 ARCH_ROOTS = [
-    ("kernel/mm/user_access.tkb",
-     ["user_access_window_open", "user_access_window_close"],
+    (["kernel/mm/user_access.tkb"],
      "kernel/arch/riscv/kernel/user_access_extern.tkb"),
-    ("kernel/arch/riscv/kernel/user_abi_current.tkb",
-     ["user_abi_current", "user_abi_word_bytes"],
+    (["kernel/arch/riscv/kernel/user_abi_current.tkb"],
      "kernel/arch/riscv/kernel/user_abi_current.tkb"),
+    (["kernel/kernel/cpu_authority.tkb", "kernel/arch/riscv/boot/cpu.tkb"],
+     "kernel/arch/riscv/kernel/cpu_stop_extern.tkb"),
 ]
-ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S"]
+ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
+            "kernel/arch/riscv/kernel/cpu_stop.S"]
+
+# Coordinator decisions D5 and the #1841 slice 2 exception: every
+# `riscv stub:` marker under kernel/arch/riscv, with the issue that removes
+# it. A stub may not be linked by a running riscv lane, so no riscv runner
+# script or the Makefile may name a stub's file.
+ARCH_STUBS = {"kernel/arch/riscv/kernel/cpu_stop.S": "#1844"}
+STUB_MARKER = "riscv stub:"
+RISCV_RUNNERS = ["Makefile"]  # plus scripts/run_riscv32_*.py, found below
 
 
-def arch_compile(takibi, root, entries, cwd=None):
+def arch_compile(takibi, roots, cwd=None):
     proc = subprocess.run(
-        [takibi, root, "--target", TRIPLE, "--arch-dir", ARCH_DIR,
-         "--internal-no-object", "--internal-report-phase"]
-        + [arg for name in entries for arg in ("--external-entry", name)],
+        [takibi] + roots + ["--target", TRIPLE, "--arch-dir", ARCH_DIR,
+         "--internal-no-object", "--internal-report-phase",
+         "--internal-allow-unused"],
         capture_output=True, text=True, cwd=cwd)
     return proc, proc.stdout + "\n" + proc.stderr
+
+
+def stub_failures(arch_dir=ARCH_DIR, stubs=None, runners=None):
+    """The `riscv stub:` markers must be exactly ARCH_STUBS, each naming its
+    issue, and no runner may name a stub's file."""
+    stubs = ARCH_STUBS if stubs is None else stubs
+    if runners is None:
+        runners = RISCV_RUNNERS + sorted(
+            os.path.join("scripts", n) for n in os.listdir("scripts")
+            if n.startswith("run_riscv32_") and n.endswith(".py"))
+    failures = []
+    found = {}
+    for top, _, names in os.walk(arch_dir):
+        for name in names:
+            path = os.path.join(top, name)
+            with open(path, errors="replace") as f:
+                for line in f:
+                    if STUB_MARKER in line:
+                        found[path] = line.split(STUB_MARKER, 1)[1].split()[:1]
+    for path in sorted(set(found) | set(stubs)):
+        want = stubs.get(path)
+        got = found.get(path)
+        if want is None:
+            failures.append("%s: unlisted '%s' marker" % (path, STUB_MARKER))
+        elif got is None:
+            failures.append("%s: listed stub has no '%s' marker" % (path, STUB_MARKER))
+        elif got != [want]:
+            failures.append("%s: stub marker names %s, want %s" % (path, got, want))
+    for runner in runners:
+        with open(runner, errors="replace") as f:
+            text = f.read()
+        for path in stubs:
+            if path in text or os.path.basename(path) in text:
+                failures.append("%s names stub file %s: a running lane may "
+                                "not link a riscv stub" % (runner, path))
+    return failures
 
 
 def arch_tree_without(tmp, gone):
@@ -677,8 +731,8 @@ def arch_tree_without(tmp, gone):
 def arch_riscv(takibi):
     takibi = os.path.abspath(takibi)
     failures = []
-    for root, entries, _ in ARCH_ROOTS:
-        proc, out = arch_compile(takibi, root, entries)
+    for root, _ in ARCH_ROOTS:
+        proc, out = arch_compile(takibi, root)
         phase, why = compile_phase(out)
         if proc.returncode != 0 or phase != "done":
             failures.append("%s: exit %d, phase %s\n%s" % (
@@ -691,15 +745,16 @@ def arch_riscv(takibi):
         if proc.returncode != 0:
             failures.append("%s: llvm-mc exit %d\n%s" % (
                 src, proc.returncode, proc.stderr.strip()))
+    failures += stub_failures()
     for line in failures:
         print("FAIL riscv32-arch-riscv: " + line, file=sys.stderr)
     if failures:
         return 1
     # Control: each root without the arch file its slice added.
-    for root, entries, gone in ARCH_ROOTS:
+    for root, gone in ARCH_ROOTS:
         with tempfile.TemporaryDirectory(prefix="riscv32-arch-") as tmp:
             arch_tree_without(tmp, gone)
-            proc, out = arch_compile(takibi, root, entries, cwd=tmp)
+            proc, out = arch_compile(takibi, root, cwd=tmp)
             if (proc.returncode == 0 or gone not in out
                     or "exception" in out.lower()):
                 print("FAIL riscv32-arch-riscv-control: %s without %s: "
@@ -707,10 +762,24 @@ def arch_riscv(takibi):
                       % (root, gone, proc.returncode, out.strip()),
                       file=sys.stderr)
                 return 1
+    with tempfile.TemporaryDirectory(prefix="riscv32-stub-") as tmp:
+        planted = os.path.join(tmp, "x.S")
+        with open(planted, "w") as f:
+            f.write("/* riscv stub: #1 */\n")
+        runner = os.path.join(tmp, "runner.py")
+        with open(runner, "w") as f:
+            f.write("ASM = 'x.S'\n")
+        if (stub_failures(tmp, {}, []) == []
+                or stub_failures(tmp, {planted: "#1"}, [runner]) == []
+                or stub_failures(tmp, {planted: "#1"}, []) != []):
+            print("FAIL riscv32-arch-riscv-control: an unlisted stub or a "
+                  "runner naming a stub was not refused", file=sys.stderr)
+            return 1
     report_pass("riscv32-arch-riscv",
                 "%d root(s) compile with --arch-dir %s, %d .S "
-                "assemble; without an arch file the compile reports it"
-                % (len(ARCH_ROOTS), ARCH_DIR, len(ARCH_ASM)),
+                "assemble, %d listed stub(s) unlinked; without an arch file "
+                "the compile reports it"
+                % (len(ARCH_ROOTS), ARCH_DIR, len(ARCH_ASM), len(ARCH_STUBS)),
                 roots=len(ARCH_ROOTS))
     return 0
 

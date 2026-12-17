@@ -1,0 +1,8 @@
+// GitHub issue #1841 slice 2: the memory barrier arch-neutral code names
+// (kernel/arch/arm64/kernel/barrier.tkb's counterpart, #1551). `fence` is
+// the full iorw,iorw barrier.
+
+// Every earlier memory access completes before any later one starts.
+inline fn memory_barrier_full() {
+    fence();
+}

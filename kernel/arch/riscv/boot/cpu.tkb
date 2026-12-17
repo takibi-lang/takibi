@@ -1,0 +1,163 @@
+// GitHub issue #1841 slice 2: the riscv32 CPU operations neutral code names
+// as kernel/arch/@/boot/cpu.tkb: this hart's id and the IRQ mask.
+//
+// THE IRQ MASK IS sie, NOT sstatus.SIE (coordinator decision on #1841,
+// option (b), the counterpart of #920's GIC priority mask on arm64). S-mode
+// has no hart priority mask, so masking clears the ordinary enables,
+// sie.SEIE (external, PLIC) and sie.STIE (timer), and leaves sie.SSIE set:
+// the ACLINT SSWI IPI that carries the world stop still arrives while
+// ordinary IRQs are masked, a pseudo-NMI as on arm64.
+//
+// - disable_irq clears the ordinary enables; sstatus.SIE is left as it is.
+// - enable_irq sets them and sets sstatus.SIE.
+// - sstatus.SIE plays DAIF.I's part: the hardware clears it on every trap
+//   entry (SPIE keeps the old value for sret), and it masks everything,
+//   the stop included, until an ordinary IRQ handler hands its mask to sie
+//   (irq_nest_open).
+// - A csrr/csrw of sie is not posted, so there is no window like #1119's on
+//   GICv2, and no shadow: the register is read directly.
+// - sie is changed only by this hart, and an interrupt between a read and a
+//   write of it restores what it found before it returns, so the
+//   read-modify-writes below do not lose an update.
+//
+// Current limitations (2026-12-17):
+// - Option b1 is not built yet: an ordinary SSWI reason (reschedule, remote
+//   fence) would also be taken while masked, and the SSWI handler must run
+//   only the stop then. No riscv kernel root takes SSWIs through this file
+//   yet (the #1671 harness uses kernel/arch/riscv/kernel/timer.tkb and
+//   ipi.tkb directly); the SSWI dispatch that adds the reason word comes
+//   with the riscv trap root (#1841 plan slice 8).
+use "kernel/lib/execution_model.tkb";
+use "kernel/kernel/cpu_authority.tkb";
+
+const RISCV_SIE_SSIE: usize = 0x2;
+const RISCV_SIE_STIE: usize = 0x20;
+const RISCV_SIE_SEIE: usize = 0x200;
+// The enables the mask clears: everything but the SSWI.
+const RISCV_SIE_ORDINARY: usize = 0x220;
+const RISCV_SSTATUS_SIE: usize = 0x2;
+const RISCV_WORD_ONES: usize = 0xFFFFFFFF;
+
+// This hart's index, from tp (#1675: entry.S sets it to the ROM's hart id
+// and parks any hart past the fourth, D58; the generated trap entry reloads
+// it on a trap from U). Masked to two bits and returned refined so per-core
+// arrays index with no check; for every hart that gets here the mask
+// changes nothing. On arm64 this is per platform (which MPIDR field); on
+// riscv the hart id is the arch's own contract.
+inline fn cpu_id() -> {0..<KERNEL_MAX_CORES as usize} {
+    return read_tp() & 3;
+}
+
+// Per core: the mask the latest irq_nest_open found, for the IRQ-return
+// consult (irq_nest_interrupted_masked_here), as on arm64 (#638 stage 9).
+struct per_cpu IrqNestShadow {
+    private interrupted: usize;
+}
+
+private let mut irq_nest: [IrqNestShadow; KERNEL_MAX_CORES];
+
+private inline fn irq_ordinary_masked() -> bool {
+    return (csrr_sie() & RISCV_SIE_ORDINARY) == 0;
+}
+
+private inline fn irq_ordinary_mask() {
+    csrw_sie(csrr_sie() & (RISCV_WORD_ONES ^ RISCV_SIE_ORDINARY));
+}
+
+private inline fn irq_ordinary_unmask() {
+    csrw_sie(csrr_sie() | RISCV_SIE_ORDINARY);
+}
+
+fn enable_irq() {
+    irq_ordinary_unmask();
+    csrw_sstatus(csrr_sstatus() | RISCV_SSTATUS_SIE);
+}
+
+fn disable_irq() !{masks_irq} {
+    irq_ordinary_mask();
+}
+
+// What a save records: 1 if ordinary IRQs are masked on this hart by either
+// mask, 0 if they can be taken. Masks only when they were not already
+// masked, and returns what it found for mutex_irq_restore.
+fn irq_save() -> usize {
+    let mut flags: usize = 0;
+    if ((csrr_sstatus() & RISCV_SSTATUS_SIE) == 0 || irq_ordinary_masked()) {
+        flags = 1;
+    }
+    if (flags == 0) { irq_ordinary_mask(); }
+    return flags;
+}
+
+// An ordinary IRQ handler, on entry: mask the ordinary enables, then set
+// sstatus.SIE, so the stop can nest into this handler if it never returns.
+// Returns the mask this handler interrupted, for irq_nest_close.
+fn irq_nest_open() -> usize !{masks_irq} {
+    let mut interrupted: usize = 0;
+    if (irq_ordinary_masked()) { interrupted = 1; }
+    preempt_off (cpu) {
+        irq_nest[cpu].interrupted = interrupted;
+    } else { }
+    irq_ordinary_mask();
+    csrw_sstatus(csrr_sstatus() | RISCV_SSTATUS_SIE);
+    return interrupted;
+}
+
+// The same handler, before it returns: sstatus.SIE first, so nothing nests
+// into the exit path, then the mask it interrupted.
+fn irq_nest_close(interrupted: usize) !{restores_saved_irq} {
+    csrw_sstatus(csrr_sstatus() & (RISCV_WORD_ONES ^ RISCV_SSTATUS_SIE));
+    if (interrupted == 0) {
+        irq_ordinary_unmask();
+    } else {
+        irq_ordinary_mask();
+    }
+}
+
+// Whether this hart's mask holds ordinary IRQs. The name is arm64's (the
+// priority mask there); kernel/kernel/process.tkb asks it.
+fn irq_pmr_masked_here() -> bool {
+    return irq_ordinary_masked();
+}
+
+// Whether the handler running on this hart interrupted a masked section.
+fn irq_nest_interrupted_masked_here() -> bool {
+    let mut masked: bool = true;
+    preempt_off (cpu) {
+        masked = irq_nest[cpu].interrupted != 0;
+    } else { }
+    return masked;
+}
+
+// The hart's own interrupt enable (sstatus.SIE), DAIF.I's counterpart.
+inline fn irq_cpu_masked() -> bool {
+    return (csrr_sstatus() & RISCV_SSTATUS_SIE) == 0;
+}
+
+inline fn irq_cpu_mask() {
+    csrw_sstatus(csrr_sstatus() & (RISCV_WORD_ONES ^ RISCV_SSTATUS_SIE));
+}
+
+#[test_only]
+inline fn irq_cpu_mask_save() -> usize {
+    let mut flags: usize = 0;
+    if (irq_cpu_masked()) { flags = 1; }
+    irq_cpu_mask();
+    return flags;
+}
+
+#[test_only]
+inline fn irq_cpu_unmask() {
+    csrw_sstatus(csrr_sstatus() | RISCV_SSTATUS_SIE);
+}
+
+// Every return to U, with sstatus.SIE clear: U runs with the ordinary
+// enables set, whatever the kernel path before it left.
+inline fn irq_mask_reset_user() {
+    irq_ordinary_unmask();
+}
+
+// Waits for an interrupt (`wfi`); callers loop.
+inline fn cpu_wait_for_interrupt() {
+    wfi();
+}

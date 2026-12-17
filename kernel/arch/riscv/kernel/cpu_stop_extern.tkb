@@ -1,0 +1,14 @@
+// GitHub issue #1841 slice 2: the assembly helpers kernel/kernel/cpu_authority.tkb
+// needs, the same names as kernel/arch/arm64/kernel/cpu_stop_extern.tkb.
+// They are in kernel/arch/riscv/kernel/cpu_stop.S.
+use "kernel/arch/riscv/kernel/barrier.tkb";
+// A TEMPORARY stub until #1844 (see cpu_stop.S): it masks interrupts and
+// parks, with no evidence report.
+extern fn kernel_invariant_stop() !{noreturn};
+// This hart's id times the per-core stack group stride (tp << 16).
+extern fn kernel_cpu_offset() -> usize;
+// The preempt word of the stack sp stands on (#638); add returns the count
+// before the add.
+extern fn preempt_count_add(delta: usize) -> usize;
+extern fn preempt_count_at(sp: usize) -> usize;
+extern fn preempt_count_reset();
