@@ -2,11 +2,11 @@
   "date": "2026-12-17",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "19a686e15b8ddb250c125aa71219da4305cdf3640ff1a536f9b471f36bb702b0",
-  "workload": "Issue #1732 on fc5aece73: scripts/space_delta.py linked-kernel comparison, QEMU and RPi5, test and production images; one PID 1 comparison in process_signal_terminates.",
+  "source_sha256": "9efefd3292c71b5d27f2e86c2049d1ee64bfbf75f516590c62167222a0f76a44",
+  "workload": "Issues #1743 and #1769: the workload-progress syscall is root-supplied and a production root refuses every tag, so its fixture hooks and their #[test_only] callees leave the production images; the SVC entry keeps its masked ESR read in a register. Linked size of both kernels' test and production images against 525f0005e.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Production text +16 (QEMU) / +32 (RPi5); data, BSS, read-only symbols and usable_ram_start unchanged. Accepted.",
+  "assessment": "Measured with llvm-size against 525f0005e, each tree's targets built one at a time (#1698). Production text -8580 bytes on qemu (699828 -> 691248) and -8644 on rpi5 (4096700 -> 4088056), data -24 on both: the hang-core arm, the real EL1 window open/close and scenario, the protocol-trace window, the spread and stack-owner probes and the ext2 position holder are gone with the dispatch arms that reached them. rpi5 production BSS reads +8192 (1810432 -> 1818624) with no new variable: .bss now starts at 0x5e8000 instead of 0x5ea000 because the read-only data before it shrank, while .stack stays at its fixed 0x748000, so the span between them is one 8 KiB page longer. Test images: qemu text -24 (934712 -> 934688, the entry's removed re-read and the moved dispatch), rpi5 unchanged; data and BSS unchanged. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
