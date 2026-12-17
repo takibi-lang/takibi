@@ -303,6 +303,15 @@ if [ "$?" -ne 0 ]; then
     exit 1
 fi
 
+# GitHub issue #1801 (D1 (i)): the EL0 fixture runner the production image
+# also runs (kernelcheck-dma-qemu). On this kernel the end-of-run leak and
+# fallback accounting covers it too. Its lines are the fixtures view.
+/bin/fixtures.sh
+if [ "$?" -ne 0 ]; then
+    echo "fixtures: FAIL runner"
+    exit 1
+fi
+
 for phase in fd uart telnet; do
     echo "init: phase $phase"
 done

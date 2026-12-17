@@ -1,6 +1,7 @@
 #!/bin/sh
-# GitHub issue #1801: the EL0 fixture runner. Both kernels boot a disk that
-# runs it (the production image inside kernelcheck-dma-qemu); every fixture
+# GitHub issue #1801: the EL0 fixture runner. Both kernels run it: the test
+# kernel from /etc/init.sh (the fixtures view), the production image from the
+# fixture disk's sysinit inside kernelcheck-dma-qemu. Every fixture
 # prints one result line, and the last line names how many passed. The host
 # (scripts/production_fixtures_verdict.py) fails the lane on any FAILED line,
 # a missing end line, or a count that disagrees with the fixtures it saw.
@@ -39,4 +40,5 @@ if [ "$failed" -eq 0 ]; then
     echo "fixtures: end $passed ok"
 else
     echo "fixtures: end $passed ok $failed failed"
+    exit 1
 fi

@@ -54,6 +54,7 @@ dmesg
 echo
 exenom0
 exenom1
+fixtures.sh
 hackbench
 httpd
 httpd.sh

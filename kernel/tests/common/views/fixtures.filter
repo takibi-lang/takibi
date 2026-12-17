@@ -1,0 +1,1 @@
+^(fixture [a-z0-9-]+: .*|fixtures: .*)$

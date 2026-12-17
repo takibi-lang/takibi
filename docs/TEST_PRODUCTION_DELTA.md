@@ -62,3 +62,12 @@ fixture, `ext2-roundtrip`, creates, reads back and unlinks a file. Fixtures
 moved out of the kernel (S2-S4) are added to this runner. A planted
 `/etc/fixture-fail` on the disk makes the runner report a failure, which is
 how the lane's red path was shown.
+
+## Both kernels run the runner (S2, D1 (i))
+
+Every test disk carries `/bin/fixtures.sh`. The test kernel's `/etc/init.sh`
+runs it before its closing phases and stops on a nonzero exit; its lines are
+the `fixtures` view (`kernel/tests/common/views/fixtures.*`), so QEMU and
+RPi5 test kernels compare them byte for byte, and the end-of-run leak and
+fallback accounting covers the fixtures as well. The production image runs
+the same file from the fixture disk (S1).
