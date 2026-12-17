@@ -1,12 +1,12 @@
 {
   "date": "2026-12-17",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "2a64891c4919f0d9e687c4722ebd9059ae5c018e99029b0bae4aea64f7f8ddb6",
-  "workload": "Issues #1721 and #1722: exit, execve, dup3 and truncate's inode-operation end defer an ext2 cleanup batch to the existing #1626 retry queue instead of asserting it empty; /bin/peer-mutate gains a truncate-versus-unlink race. Linked size of both kernels' test and production images against origin/main f7eef42fa.",
+  "decision": "reuse",
+  "source_sha256": "5160629215a39ab496507c62f18ecd87342e356e9cc430a43636c0c904cfa557",
+  "workload": "Issue #1801 S2 on 945fbe0f4: the Makefile copies the EL0 fixture runner onto the test ext2 disk; no kernel source, compiler or link recipe changes.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against f7eef42fa. Kernel text unchanged on qemu (test 935408, production 691032; the deferral call replaces the assertion call, five bytes differ). On rpi5 test text +2128 (4348260 -> 4350388) and production text +2128 (4102944 -> 4105072), all of it usb_provision_container (+2129), the embedded ext2 image that carries the larger /bin/peer-mutate; production BSS -4096 from page alignment after that blob. Data, read-only kernel symbols and usable_ram_start unchanged; no new allocation: a deferred batch is linked through existing inode-registry fields into the existing retry queue. Accepted. Reused on 108508eca: the upstream production changes after f7eef42fa are Makefile lane wiring and a comment in kernel/init/production.tkb (#1801 S1), which change no generated code.",
+  "assessment": "Reuse of the #1721/#1722 measurement on this base: only the test disk image gains one script, so neither kernel image changes.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
