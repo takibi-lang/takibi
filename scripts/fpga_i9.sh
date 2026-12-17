@@ -63,6 +63,9 @@ uart_tty() {
   return 1
 }
 
+# shellcheck source=fpga_i9_stamp.sh
+. "$root/scripts/fpga_i9_stamp.sh"
+
 lease() {
   # shellcheck source=resource_lease.sh
   . "$root/scripts/resource_lease.sh"
@@ -72,26 +75,18 @@ lease() {
 # Build the SoC bitstream outside the shared checkout and stamp it with the
 # hardware commit and its hash; load_checked refuses a bitstream whose stamp
 # does not match the commit hardware.lock (or TAKIBI_HARDWARE_DIR) names
-# (#1556's guard).
+# (#1556's guard; scripts/fpga_i9_stamp.sh).
 soc_build() {
   local commit=$1 out=$2
   shift 2
   mkdir -p "$out"
   ( hw_env; make --no-print-directory -C designs/soc_i9 BUILD="$out" "$@" all ) >&2
-  printf 'commit=%s\nsha256=%s\n' "$commit" \
-    "$(sha256sum "$out/top.bit" | cut -d' ' -f1)" >"$out/top.bit.stamp"
+  stamp_write "$out/top.bit" "$commit"
 }
 
 load_checked() {
-  local bit=$1 commit=$2 stamp
-  stamp="$bit.stamp"
-  if [ "$(sed -n 's/^commit=//p' "$stamp" 2>/dev/null)" != "$commit" ] ||
-     [ "$(sed -n 's/^sha256=//p' "$stamp")" != "$(sha256sum "$bit" | cut -d' ' -f1)" ]; then
-    echo "FAIL fpga-i9: $bit does not match its stamp for hardware commit $commit" >&2
-    return 1
-  fi
-  echo "fpga-i9: loading $bit (hardware $commit, sha256 $(sed -n 's/^sha256=//p' "$stamp"))" >&2
-  ( hw_env; openFPGALoader -b colorlight-i9 "$bit" )
+  stamp_verify "$1" "$2" || return 1
+  ( hw_env; openFPGALoader -b colorlight-i9 "$1" )
 }
 
 kernel_image() {
@@ -161,7 +156,7 @@ case "$cmd" in
     if [ "$cmd" = kernel-prog ]; then
       flash_and_load
     else
-      export -f flash_and_load flash_kernel_slot load_checked hw_env
+      export -f flash_and_load flash_kernel_slot load_checked stamp_verify hw_env
       export hw image soc_out commit FLASH_KERNEL
       mkdir -p "$root/_build/fpga-i9"
       python3 "$root/scripts/fpga_i9_uart.py" "$(uart_tty)" \
@@ -177,10 +172,9 @@ case "$cmd" in
     mcu_out=$root/_build/fpga-i9/$commit/mcu
     mkdir -p "$mcu_out"
     ( hw_env; make --no-print-directory -C designs/mcu_i9 BUILD="$mcu_out" all ) >&2
-    printf 'commit=%s\nsha256=%s\n' "$commit" \
-      "$(sha256sum "$mcu_out/top.bit" | cut -d' ' -f1)" >"$mcu_out/top.bit.stamp"
+    stamp_write "$mcu_out/top.bit" "$commit"
     lease fpga-i9 fpga-i9-mcu-smoke
-    export -f load_checked hw_env
+    export -f load_checked stamp_verify hw_env
     export hw commit mcu_out
     python3 "$root/scripts/fpga_i9_uart.py" "$(uart_tty)" \
       'dhrystone: DMIPS/MHz=[0-9.]+' "${FPGA_I9_TIMEOUT:-90}" \
@@ -198,10 +192,14 @@ case "$cmd" in
     dvi_out=$root/_build/fpga-i9/$commit/dvi-${mode:-default}
     mkdir -p "$dvi_out"
     ( hw_env; make --no-print-directory -C designs/dvi_i9 "${mode_arg[@]}" BUILD="$dvi_out" all ) >&2
+    stamp_write "$dvi_out/top.bit" "$commit"
     lease fpga-i9 fpga-i9-hdmi-dvi
     echo "fpga-i9: hdmi-dvi ${mode:-default mode}, hardware $commit" >&2
+    # #1838: hdmi-check runs openFPGALoader itself, so check the stamp here
+    # and keep make from rebuilding the checked file (-o) before it loads.
+    stamp_verify "$dvi_out/top.bit" "$commit"
     ( hw_env; make --no-print-directory -C designs/dvi_i9 "${mode_arg[@]}" BUILD="$dvi_out" \
-        FPGA_I9_LEASE_HELD=1 hdmi-check )
+        -o "$dvi_out/top.bit" FPGA_I9_LEASE_HELD=1 hdmi-check )
     ;;
   hdmi-fb)
     # takibi-hardware #47: soc_i9 FB=1 boots the fb harness kernel from the
@@ -212,10 +210,12 @@ case "$cmd" in
     fb_out=$root/_build/fpga-i9/$commit/soc-fb
     soc_build "$commit" "$fb_out" FB=1
     lease fpga-i9 fpga-i9-hdmi-fb
+    stamp_verify "$fb_out/top.bit" "$commit"
     flash_kernel_slot "$image"
     echo "fpga-i9: hdmi-fb, hardware $commit" >&2
+    # #1838: as hdmi-dvi, hdmi-check loads the stamp-checked file unrebuilt.
     ( hw_env; make --no-print-directory -C designs/soc_i9 FB=1 BUILD="$fb_out" \
-        FPGA_I9_LEASE_HELD=1 hdmi-check )
+        -o "$fb_out/top.bit" FPGA_I9_LEASE_HELD=1 hdmi-check )
     ;;
   term)
     tty=$(uart_tty)

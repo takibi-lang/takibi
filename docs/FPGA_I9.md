@@ -81,6 +81,12 @@ Each build writes `top.bit.stamp` with the hardware commit and the
 bitstream's sha256. A load refuses a bitstream whose stamp names another
 commit than `hardware.lock` (or `TAKIBI_HARDWARE_DIR`'s HEAD, with
 `-dirty` for local changes) or whose hash differs.
+The hdmi-* lanes check the stamp too (#1838): takibi-hardware's
+`hdmi-check` runs `openFPGALoader` itself, so `fpga_i9.sh` checks the
+stamp before calling it and passes `-o <bitstream>` so that make loads
+the checked file without rebuilding it. `make hardware-lock-check`
+(langcheck) runs `scripts/check_fpga_i9_stamp.sh`, whose controls show a
+mismatched stamp is refused.
 
 ## Manual steps
 
