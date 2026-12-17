@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2167 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2169 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 314 |
-| kernel | 627 |
+| kernel | 629 |
 | linux_user | 24 |
 | model | 53 |
 | test | 493 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 715 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1252 |
+| review | 1254 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 15 |
 | model check | 65 |
 | build check | 732 |
-| test | 441 |
+| test | 443 |
 | none | 618 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 61 | 78 | 6 | 10 | 92 | 148 | 20 | 4 | 9 | 0 | 0 | 428 |
+| 2026-12 | 61 | 80 | 6 | 10 | 92 | 148 | 20 | 4 | 9 | 0 | 0 | 430 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 102 | 4 | 13 | 297 | 1 | 428 |
+| 2026-12 | 7 | 4 | 0 | 102 | 4 | 13 | 299 | 1 | 430 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 38 | 4 | 8 | 182 | 62 | 134 | 428 |
+| 2026-12 | 38 | 4 | 8 | 182 | 64 | 134 | 430 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -215,3 +215,5 @@ every total and trend below leaves them out.
 | D2669 | 2026-12-17 | worker-slip | the new scripts/check_fpga_i9_stamp.sh was added without a docs/BUILD_CHECKS.md table row, so check_agents_paths.py failed langcheck | none | #1838 |
 | D2670 | 2026-12-17 | worker-slip | the new scripts/check_fpga_i9_stamp.sh printed a fixed-sentence PASS line inside a conditional, so check_pass_line_counts.py failed langcheck and slowcheck | none | #1838 |
 | D2671 | 2026-12-17 | tooling | hardware_publish.sh recorded every non-zero fpga-i9-kernel-smoke exit as a smoke failure, so a smoke that gave up waiting 2700 s for a lease (takibi-hardware #47) was owed under a reason that hid that the board was never reached | test | #1836 |
+| D2672 | 2026-12-17 | kernel | execve read the PT_INTERP name up to its first NUL while the exec prepare required a segment of exactly 26 bytes; a 27-byte segment passed execve and fail-stopped the kernel after the exec committed | test | #1723 |
+| D2673 | 2026-12-17 | kernel | execve checked only that the musl loader name resolved while the exec prepare validated the loader file; a loader that is no valid ELF fail-stopped the kernel on any dynamic execve | test | #1724 |
