@@ -16,7 +16,7 @@ def sources() -> dict[str, str]:
         "kernel/drivers/block/device_lock.tkb",
         "kernel/drivers/block/block_slot.tkb",
         "kernel/kernel/workload_evidence.tkb",
-        "kernel/kernel/syscall.tkb",
+        "kernel/kernel/test_control_evidence.tkb",
         "kernel/kernel/process.tkb",
         "kernel/arch/arm64/kernel/peer_read.tkb",
         "kernel/tests/common/views/peer_filesystem.expected",
@@ -33,7 +33,8 @@ def problems(tree: dict[str, str]) -> list[str]:
     device_lock = tree["kernel/drivers/block/device_lock.tkb"]
     block_slot = tree["kernel/drivers/block/block_slot.tkb"]
     evidence = tree["kernel/kernel/workload_evidence.tkb"]
-    syscall = tree["kernel/kernel/syscall.tkb"]
+    # GitHub issue #1743: the workload-progress tags are the test root's.
+    syscall = tree["kernel/kernel/test_control_evidence.tkb"]
     process = tree["kernel/kernel/process.tkb"]
     payload = tree["kernel/arch/arm64/kernel/peer_read.tkb"]
     expected = tree["kernel/tests/common/views/peer_filesystem.expected"]
@@ -109,8 +110,8 @@ def problems(tree: dict[str, str]) -> list[str]:
             "fn workload_peer_read_peer_ready() -> usize" not in evidence):
         result.append("the kernel no longer records both pinned arrivals")
     for route in (
-        "if (x0 == 10) {\n            return syscall_finish_current(frame, SyscallAction::Resume(\n                workload_peer_core_read_ready()), current_authority);",
-        "if (x0 == 11) {\n            return syscall_finish_current(frame, SyscallAction::Resume(\n                workload_peer_read_peer_ready()), current_authority);",
+        "if (x0 == 10) { return TestControlAnswer::Resume(workload_peer_core_read_ready()); }",
+        "if (x0 == 11) { return TestControlAnswer::Resume(workload_peer_read_peer_ready()); }",
     ):
         if route not in syscall:
             result.append("a reader-arrival tag no longer reaches its "

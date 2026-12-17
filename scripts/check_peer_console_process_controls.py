@@ -20,7 +20,7 @@ def sources() -> dict[str, str]:
         "kernel/tests/common/views/console_order.filter",
         "kernel/arch/arm64/kernel/peer_read.tkb",
         "kernel/kernel/process.tkb",
-        "kernel/kernel/syscall.tkb",
+        "kernel/kernel/test_control_evidence.tkb",
         "kernel/kernel/workload_evidence.tkb",
         "kernel/tests/ext2/inittab",
         "kernel/tests/common/views/peer_console_process.expected",
@@ -102,7 +102,8 @@ def problems(tree: dict[str, str]) -> list[str]:
     if ("return (mask & kernel_process_online_mask() & (1 << bit)) != 0;"
             not in process):
         result.append("scheduler no longer honors the writer's explicit peer mask")
-    if "if (x0 == 4)" not in tree["kernel/kernel/syscall.tkb"]:
+    # GitHub issue #1743: the workload-progress tags are the test root's.
+    if "if (x0 == 4)" not in tree["kernel/kernel/test_control_evidence.tkb"]:
         result.append("workload syscall no longer routes the writer tag")
     if "::once:/bin/peer-console" not in tree["kernel/tests/ext2/inittab"]:
         result.append("init no longer starts the real writer")
