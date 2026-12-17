@@ -9,9 +9,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 fail=0
+cases=0
 expect() {
   local want=$1 name=$2
   shift 2
+  cases=$((cases + 1))
   if "$@" 2>"$t/err"; then got=pass; else got=refused; fi
   if [ "$got" != "$want" ]; then
     echo "FAIL check_fpga_i9_stamp: $name: $got, expected $want" >&2
@@ -32,5 +34,6 @@ expect refused missing-stamp stamp_verify "$t/top.bit" aaaa
 stamp_write "$t/top.bit" aaaa
 rm "$t/top.bit"
 expect refused missing-bitstream stamp_verify "$t/top.bit" aaaa
-[ "$fail" = 0 ] && echo "PASS fpga-i9-stamp-controls: a stamp for another commit, a changed bitstream, a missing stamp and a missing bitstream are refused"
-exit "$fail"
+[ "$cases" -gt 0 ] || { echo "FAIL check_fpga_i9_stamp: no cases ran" >&2; exit 1; }
+[ "$fail" = 0 ] || exit 1
+echo "PASS fpga-i9-stamp-controls: $cases cases -- a matching stamp passes; a stamp for another commit, a changed bitstream, a missing stamp and a missing bitstream are refused"
