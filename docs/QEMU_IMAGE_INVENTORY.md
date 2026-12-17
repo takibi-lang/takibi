@@ -208,3 +208,30 @@ PASS, each with its reverted control failing on its signature). The shared
 kernel with no window selected passed the whole ordinary suite in 110 guest
 seconds, about the time of the ordinary kernel, with no fixture marker on
 its UART.
+
+## Slice 5: lane merges and one combined armed boot (M1 and M2)
+
+M1: the 705 lane is gone. Its two reverted controls (705 and
+705-missed-arrival) run in kernelcheck-race-window-830-qemu after 830-core0
+and 905-late-wake, with the same commands, ports and signatures.
+
+M2: `test_race_window` is a bitmask. Window K of `SHARED_ARMED` is bit K, and
+`race_window_selected(BIT)` tests its bit, so one boot can arm several windows
+(`patch_reverted_control.py race:603,609,...`). REVERTED_CONTROL_NONE has
+none of these bits, so an unpatched image still arms nothing. Every hold loop
+in the shared overlay also stores 1 into its own window's
+`race_window_held_BIT`. At the end of the suite the test root prints
+`race-window NAME: armed hold ran` (or `never ran`) for each selected window.
+
+kernelcheck-race-window-603-qemu's armed run arms 603, 609, 678, 651 and 1211
+together (`KERNEL_QEMU_RACE_COMBINED`). It must pass the whole suite, and
+`check_race_window_shared.py --holds` fails the lane unless every one of the
+five printed `armed hold ran`. The lanes of 609, 678, 1211 (in 635's lane) and
+651 (in probe-ticks) run only their reverted controls
+(`KERNEL_QEMU_RACE_WINDOW_ARMED=combined`). 633 (churn) and 1517 (the
+probe-refusals runner) keep their own armed runs, each selecting its bit
+alone.
+
+The record proves the hold ran with that window armed in that boot. It does
+not prove that the racing event landed inside the hold. That half is still
+each reverted control failing on its own signature, which is unchanged.

@@ -883,41 +883,88 @@ WINDOWS["1481-landed-refused"] = {
 # (scripts/patch_reverted_control.py). With no window selected no hold runs.
 # The #1481 windows rewrite the same anchors three ways, so they cannot share
 # one tree and keep armed overlays of their own.
+# Slice 5: the word is a bitmask, so one boot can arm several windows at once
+# (KERNEL_QEMU_RACE_COMBINED in the Makefile). Every hold loop also records
+# that it ran, and the test root reports each selected window at the end of
+# the suite: "race-window NAME: armed hold ran" or "... never ran".
 SHARED_ARMED = ("603", "609", "633", "678", "651", "1211", "1517-admitted-drain")
 SHARED_WORD_FILE = "kernel/reverted_control.tkb"
 SHARED_WORD_ANCHOR = "fn reverted_control_830_core0() -> bool {\n"
-SHARED_WORD = (
-    "// race windows (scripts/build_qemu_race_window.py --shared, #1802)\n"
-    "let mut test_race_window: usize = REVERTED_CONTROL_NONE;\n"
-    "\n"
-    "fn race_window_selected(window: usize) -> bool {\n"
-    "    return test_race_window == window;\n"
-    "}\n"
-    "\n")
+SHARED_USE_ANCHOR = 'use "kernel/lib/execution_model.tkb";\n'
+SHARED_REPORT_FILE = "init/test_driver.tkb"
+SHARED_REPORT_ANCHOR = "    kernel_console_measure_report();\n"
+HELD_LINE = "race-window {name}: armed hold ran"
+NEVER_LINE = "race-window {name}: armed hold never ran"
 
 
-def shared_index(name: str) -> int:
-    """The word value that selects NAME in the shared armed kernel."""
-    return SHARED_ARMED.index(name) + 1
+def shared_bit(name: str) -> int:
+    """The bit of test_race_window that selects NAME in the shared kernel."""
+    return 1 << SHARED_ARMED.index(name)
 
 
-def gate(text: str, index: int) -> str:
-    """TEXT, whole statements, run only when window INDEX is selected."""
+def shared_word() -> str:
+    held = "".join(f"let mut race_window_held_{shared_bit(name)}: AtomicWord;\n"
+                   for name in SHARED_ARMED)
+    return (
+        "// race windows (scripts/build_qemu_race_window.py --shared, #1802)\n"
+        "let mut test_race_window: usize = REVERTED_CONTROL_NONE;\n"
+        + held +
+        "\n"
+        "fn race_window_selected(bit: usize) -> bool {\n"
+        "    return (test_race_window & bit) != 0;\n"
+        "}\n"
+        "\n")
+
+
+def shared_report() -> str:
+    out = "    // race windows held (scripts/build_qemu_race_window.py --shared, #1802)\n"
+    for name in SHARED_ARMED:
+        bit = shared_bit(name)
+        out += (
+            f"    if (race_window_selected({bit})) {{\n"
+            f"        if (atomic_word_load(&race_window_held_{bit}) != 0) {{\n"
+            f"            kernel_boot_log(\"{HELD_LINE.format(name=name)}\\n\");\n"
+            "        } else {\n"
+            f"            kernel_boot_log(\"{NEVER_LINE.format(name=name)}\\n\");\n"
+            "        }\n"
+            "    }\n")
+    return out
+
+
+def mark_holds(text: str, bit: int) -> str:
+    """TEXT with a record after each hold loop (a line ending in `{}`)."""
+    out = []
+    for line in text.splitlines(keepends=True):
+        out.append(line)
+        if line.rstrip().endswith(") {}"):
+            indent = line[:len(line) - len(line.lstrip())]
+            # The loop's continuation line is indented to its condition;
+            # the record takes the indentation of the while.
+            whiles = [l for l in out if l.lstrip().startswith("while (")]
+            if whiles:
+                indent = whiles[-1][:len(whiles[-1]) - len(whiles[-1].lstrip())]
+            out.append(f"{indent}atomic_word_store(&race_window_held_{bit}, 1);\n")
+    return "".join(out)
+
+
+def gate(text: str, bit: int) -> str:
+    """TEXT, whole statements, run only when window BIT is selected, with
+    each hold it contains recorded."""
     if not text.strip():
         return text
     first = text.splitlines()[0]
     indent = first[:len(first) - len(first.lstrip())]
-    return (f"{indent}if (race_window_selected({index})) {{\n"
-            + text + f"{indent}}}\n")
+    return (f"{indent}if (race_window_selected({bit})) {{\n"
+            + mark_holds(text, bit) + f"{indent}}}\n")
 
 
-def gated_edit(before: str, after: str, index: int):
-    """The edit BEFORE -> AFTER with what it inserts gated on INDEX."""
+def gated_edit(before: str, after: str, bit: int):
+    """The edit BEFORE -> AFTER with what it inserts gated on BIT."""
     at = after.find(before)
     if at < 0:
         raise SystemExit("shared race window: an armed edit does not keep its "
                          "anchor, so its insertion cannot be gated")
-    return gate(after[:at], index) + before + gate(after[at + len(before):], index)
+    return gate(after[:at], bit) + before + gate(after[at + len(before):], bit)
 
 
 def mirror(source_kernel: Path, overlay_kernel: Path, edited_files) -> None:
@@ -947,19 +994,23 @@ def build_shared(source_root: Path, overlay_root: Path) -> None:
     edits = []
     for name in SHARED_ARMED:
         window = WINDOWS[name]
-        index = shared_index(name)
+        bit = shared_bit(name)
         for file, before, after in window.get("prepare", []):
-            edits.append((file, before, gated_edit(before, after, index)))
+            edits.append((file, before, gated_edit(before, after, bit)))
         if window["spin"] is not None:
             spin_file, anchor, peer_only = window["spin"]
             edits.append((spin_file, anchor,
-                          anchor + gate(spin(name, peer_only), index)))
+                          anchor + gate(spin(name, peer_only), bit)))
+    edits.append((SHARED_REPORT_FILE, SHARED_REPORT_ANCHOR,
+                  shared_report() + SHARED_REPORT_ANCHOR))
     edited = {file for file, _, _ in edits} | {STALL_PROBE_FILE, SHARED_WORD_FILE}
     overlay_kernel = overlay_root / "kernel"
     mirror(source_root / "kernel", overlay_kernel, edited)
     replace_once(overlay_kernel / STALL_PROBE_FILE, STALL_PROBE_OFF, STALL_PROBE_ON)
     replace_once(overlay_kernel / SHARED_WORD_FILE, SHARED_WORD_ANCHOR,
-                 SHARED_WORD + SHARED_WORD_ANCHOR)
+                 shared_word() + SHARED_WORD_ANCHOR)
+    replace_once(overlay_kernel / SHARED_WORD_FILE, SHARED_USE_ANCHOR,
+                 SHARED_USE_ANCHOR + 'use "kernel/lib/atomic_word.tkb";\n')
     for file, before, after in edits:
         replace_once(overlay_kernel / file, before, after)
 

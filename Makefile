@@ -2196,6 +2196,12 @@ KERNEL_QEMU_RACE_CONTROLS := 609 603 633 678 651 1211 635 705 705-missed-arrival
 KERNEL_QEMU_RACE_ARMED_ONLY :=
 # GitHub issue #1802 (slice 4): armed in one shared kernel, not one each.
 KERNEL_QEMU_RACE_SHARED_ARMED := 603 609 633 678 651 1211 1517-admitted-drain
+# GitHub issue #1802 (slice 5): these shared windows are armed together in
+# one boot, kernelcheck-race-window-603-qemu's armed run, which must report
+# every one's hold ran; their own lanes run only their reverted controls.
+# 633's armed run is the churn and 1517's the probe-refusals runner, so
+# they stay separate.
+KERNEL_QEMU_RACE_COMBINED := 603,609,678,651,1211
 # GitHub issue #1685: windows no lane boots, compiled only. With the three
 # lists above this names every window scripts/build_qemu_race_window.py
 # defines (scripts/check_race_window_builds.py), and race-window-objects
@@ -2900,7 +2906,7 @@ _kernelcheck-stack-overflow-qemu:
 ## it is crossed on every run. Armed, the ordinary suite must pass; with the
 ## check the window exercises reverted, the boot must fail-stop with that
 ## check's activity.
-kernelcheck-race-window-qemu: kernelcheck-race-window-609-qemu kernelcheck-race-window-603-qemu kernelcheck-race-window-633-qemu kernelcheck-race-window-635-qemu kernelcheck-race-window-705-qemu kernelcheck-race-window-678-qemu kernelcheck-race-window-830-qemu kernelcheck-race-window-761-qemu
+kernelcheck-race-window-qemu: kernelcheck-race-window-609-qemu kernelcheck-race-window-603-qemu kernelcheck-race-window-633-qemu kernelcheck-race-window-635-qemu kernelcheck-race-window-678-qemu kernelcheck-race-window-830-qemu kernelcheck-race-window-761-qemu
 
 ## One lane per window, so an aggregate runs them side by side: each is
 ## two boots in sequence, and the two together as one lane were the
@@ -2909,13 +2915,13 @@ kernelcheck-race-window-609-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-609-qemu
 
 _kernelcheck-race-window-609-qemu:
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=609 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^oops: activity=start-on-owned-stack$$' KERNEL_QEMU_SERIAL_PORT=18668 KERNEL_QEMU_QMP_PORT=18669 KERNEL_QEMU_NETDEV_LOCAL_PORT=18670 KERNEL_QEMU_NETDEV_REMOTE_PORT=18675 bash scripts/run_kernel_race_window_qemutest.sh
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=609 KERNEL_QEMU_RACE_WINDOW_ARMED=combined KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^oops: activity=start-on-owned-stack$$' KERNEL_QEMU_SERIAL_PORT=18668 KERNEL_QEMU_QMP_PORT=18669 KERNEL_QEMU_NETDEV_LOCAL_PORT=18670 KERNEL_QEMU_NETDEV_REMOTE_PORT=18675 bash scripts/run_kernel_race_window_qemutest.sh
 
 kernelcheck-race-window-603-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-603-qemu
 
 _kernelcheck-race-window-603-qemu:
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=603 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^sched: STARVED cpu=[0-9]+ idled beside Ready pid=' KERNEL_QEMU_SERIAL_PORT=18676 KERNEL_QEMU_QMP_PORT=18681 KERNEL_QEMU_NETDEV_LOCAL_PORT=18682 KERNEL_QEMU_NETDEV_REMOTE_PORT=18700 bash scripts/run_kernel_race_window_qemutest.sh
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=603 KERNEL_QEMU_RACE_WINDOW_ARMED_WITH=$(KERNEL_QEMU_RACE_COMBINED) KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^sched: STARVED cpu=[0-9]+ idled beside Ready pid=' KERNEL_QEMU_SERIAL_PORT=18676 KERNEL_QEMU_QMP_PORT=18681 KERNEL_QEMU_NETDEV_LOCAL_PORT=18682 KERNEL_QEMU_NETDEV_REMOTE_PORT=18700 bash scripts/run_kernel_race_window_qemutest.sh
 
 kernelcheck-race-window-633-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-633-qemu
@@ -2933,14 +2939,14 @@ _kernelcheck-race-window-635-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1626-no-idle-reclaim KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^protocol-trace: deferred reclaim never completed' KERNEL_QEMU_SERIAL_PORT=18553 KERNEL_QEMU_QMP_PORT=18554 KERNEL_QEMU_NETDEV_LOCAL_PORT=18555 KERNEL_QEMU_NETDEV_REMOTE_PORT=18556 bash scripts/run_kernel_race_window_qemutest.sh
 	@# GitHub issue #1216: #1211's RX-resume drain lost wake, in this lane
 	@# rather than one of its own (docs/LANE_INVENTORY.md).
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1211 KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^ddb: wait pid=[0-9]+ state=blocked waits-for event=uart-tx' KERNEL_QEMU_SERIAL_PORT=18517 KERNEL_QEMU_QMP_PORT=18518 KERNEL_QEMU_NETDEV_LOCAL_PORT=18519 KERNEL_QEMU_NETDEV_REMOTE_PORT=18520 bash scripts/run_kernel_race_window_qemutest.sh
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=1211 KERNEL_QEMU_RACE_WINDOW_ARMED=combined KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^ddb: wait pid=[0-9]+ state=blocked waits-for event=uart-tx' KERNEL_QEMU_SERIAL_PORT=18517 KERNEL_QEMU_QMP_PORT=18518 KERNEL_QEMU_NETDEV_LOCAL_PORT=18519 KERNEL_QEMU_NETDEV_REMOTE_PORT=18520 bash scripts/run_kernel_race_window_qemutest.sh
 
 .PHONY: kernelcheck-race-window-678-qemu _kernelcheck-race-window-678-qemu
 kernelcheck-race-window-678-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-678-qemu
 
 _kernelcheck-race-window-678-qemu:
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=678 KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^freelist contention stage: incomplete$$' KERNEL_QEMU_SERIAL_PORT=18509 KERNEL_QEMU_QMP_PORT=18510 KERNEL_QEMU_NETDEV_LOCAL_PORT=18511 KERNEL_QEMU_NETDEV_REMOTE_PORT=18512 bash scripts/run_kernel_race_window_qemutest.sh
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=678 KERNEL_QEMU_RACE_WINDOW_ARMED=combined KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^freelist contention stage: incomplete$$' KERNEL_QEMU_SERIAL_PORT=18509 KERNEL_QEMU_QMP_PORT=18510 KERNEL_QEMU_NETDEV_LOCAL_PORT=18511 KERNEL_QEMU_NETDEV_REMOTE_PORT=18512 bash scripts/run_kernel_race_window_qemutest.sh
 
 ## kernelcheck-profile-qemu: a sampling profile session end to end (#497):
 ## /proc/takibi/profile start/stop, DDB profile dump, every PMU interrupt
@@ -2965,7 +2971,7 @@ kernelcheck-probe-ticks-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-probe-ticks-qemu
 
 _kernelcheck-probe-ticks-qemu:
-	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=651 KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^console contention stage: secondary-never-ready$$' KERNEL_QEMU_SERIAL_PORT=18513 KERNEL_QEMU_QMP_PORT=18514 KERNEL_QEMU_NETDEV_LOCAL_PORT=18515 KERNEL_QEMU_NETDEV_REMOTE_PORT=18516 bash scripts/run_kernel_race_window_qemutest.sh
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=651 KERNEL_QEMU_RACE_WINDOW_ARMED=combined KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^console contention stage: secondary-never-ready$$' KERNEL_QEMU_SERIAL_PORT=18513 KERNEL_QEMU_QMP_PORT=18514 KERNEL_QEMU_NETDEV_LOCAL_PORT=18515 KERNEL_QEMU_NETDEV_REMOTE_PORT=18516 bash scripts/run_kernel_race_window_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" bash scripts/run_kernel_probe_refusals_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_PROBE_REFUSALS_CONTROL=admitted-drain bash scripts/run_kernel_probe_refusals_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_PROBE_REFUSALS_CONTROL=old-baseline bash scripts/run_kernel_probe_refusals_qemutest.sh
@@ -2995,13 +3001,9 @@ _kernelcheck-race-window-830-qemu:
 	@# GitHub issue #905: a tick-wake one tick late must fail peer_sleep_mask
 	@# (#863's first-tick verdict), in this lane rather than one of its own.
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=905-late-wake KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^workload: peer sleeper not woken on time while core 0 was masked, registered=1 woken_core_plus_one=2 first_tick=0' KERNEL_QEMU_SERIAL_PORT=18533 KERNEL_QEMU_QMP_PORT=18534 KERNEL_QEMU_NETDEV_LOCAL_PORT=18535 KERNEL_QEMU_NETDEV_REMOTE_PORT=18536 bash scripts/run_kernel_race_window_qemutest.sh
-
-# A functional negative control: removing ToIdle must be observed as failure.
-.PHONY: kernelcheck-race-window-705-qemu _kernelcheck-race-window-705-qemu
-kernelcheck-race-window-705-qemu: kernelbuild-check
-	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-705-qemu
-
-_kernelcheck-race-window-705-qemu:
+	@# GitHub issue #1802 (slice 5): #705's two controls, removing ToIdle and
+	@# never opening CPU 0, must be observed as failure; in this lane rather
+	@# than one of their own. Same commands, ports and signatures.
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=705 KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^spread: the child never completed EL0 timer ToIdle' KERNEL_QEMU_SERIAL_PORT=18501 KERNEL_QEMU_QMP_PORT=18502 KERNEL_QEMU_NETDEV_LOCAL_PORT=18503 KERNEL_QEMU_NETDEV_REMOTE_PORT=18504 bash scripts/run_kernel_race_window_qemutest.sh
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=705-missed-arrival KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^spread: the child never completed EL0 timer ToIdle' KERNEL_QEMU_SERIAL_PORT=18505 KERNEL_QEMU_QMP_PORT=18506 KERNEL_QEMU_NETDEV_LOCAL_PORT=18507 KERNEL_QEMU_NETDEV_REMOTE_PORT=18508 bash scripts/run_kernel_race_window_qemutest.sh
 
@@ -3264,7 +3266,7 @@ KERNELCHECK_QEMU_LANES := kernelcheck-qemu kernelcheck-qemu-debug \
 	kernelcheck-alloc-rollback-qemu kernelcheck-uart-wake-qemu \
 	kernelcheck-affinity-gdb-qemu kernelcheck-race-window-609-qemu \
 	kernelcheck-race-window-603-qemu kernelcheck-race-window-633-qemu \
-	kernelcheck-race-window-635-qemu kernelcheck-race-window-705-qemu kernelcheck-race-window-678-qemu \
+	kernelcheck-race-window-635-qemu kernelcheck-race-window-678-qemu \
 	kernelcheck-race-window-830-qemu kernelcheck-race-window-761-qemu \
 	kernelcheck-debug-return-abi-qemu kernelcheck-probe-ticks-qemu kernelcheck-console-gdb-qemu kernelcheck-churn-gdb-qemu \
 	kernelcheck-profile-qemu

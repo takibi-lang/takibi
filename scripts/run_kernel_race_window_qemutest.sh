@@ -36,6 +36,14 @@ qemu_lane_owner_claim || exit 1
 # churn: scripts/run_kernel_churn.py's workload through the QEMU shell, for a
 # window only concurrent siblings reach (#633); its transcript carries it.
 WORKLOAD="${KERNEL_QEMU_RACE_WINDOW_WORKLOAD:-suite}"
+# GitHub issue #1802 (slice 5): a comma list of shared armed windows this
+# lane's armed boot arms together (it must include WINDOW). The other
+# windows' lanes then set KERNEL_QEMU_RACE_WINDOW_ARMED=combined.
+ARMED_WITH="${KERNEL_QEMU_RACE_WINDOW_ARMED_WITH:-}"
+if [ -n "$ARMED_WITH" ] && ! printf ',%s,' "$ARMED_WITH" | grep -q ",$WINDOW,"; then
+    echo "FAIL kernel/qemu race-window $WINDOW: KERNEL_QEMU_RACE_WINDOW_ARMED_WITH=$ARMED_WITH omits the window itself" >&2
+    exit 1
+fi
 CHURN_ROUNDS="${KERNEL_QEMU_RACE_WINDOW_CHURN_ROUNDS:-100}"
 
 # GitHub issue #883: a passing lane may not leave a failure archive, except
@@ -73,8 +81,11 @@ run_variant() {
             . "$REPO_ROOT/scripts/kernel_elf_freshness.sh"
             kernel_elf_refuse_stale "$shared" || return 1
             elf="$ROOT/kernel-$WINDOW-armed.elf"
+            # Slice 5: KERNEL_QEMU_RACE_WINDOW_ARMED_WITH arms several
+            # windows in this one boot (a bitmask); each must report its
+            # hold ran, checked below.
             python3 "$REPO_ROOT/scripts/patch_reverted_control.py" \
-                "$shared" "$elf" "race:$WINDOW" || return 1
+                "$shared" "$elf" "race:${ARMED_WITH:-$WINDOW}" || return 1
             ;;
     esac
     if [ "$WORKLOAD" = churn ]; then
@@ -149,6 +160,11 @@ trap archive_on_failure EXIT
 # ordinary one, which the ordinary suite already runs.
 if [ "${KERNEL_QEMU_RACE_WINDOW_ARMED:-run}" = skip ]; then
     echo "$LABEL: armed run skipped, the ordinary suite is its armed run"
+elif [ "${KERNEL_QEMU_RACE_WINDOW_ARMED:-run}" = combined ]; then
+    # GitHub issue #1802 (slice 5): armed together with the other windows
+    # of KERNEL_QEMU_RACE_COMBINED in one boot, which must report this
+    # window's hold ran.
+    echo "$LABEL: armed run is the combined shared boot (kernelcheck-race-window-603-qemu)"
 elif ! run_variant armed; then
     if [ "$WORKLOAD" = churn ]; then
         # GitHub issue #692: the churn's verdicts are phase deadlines and a
@@ -171,6 +187,14 @@ elif ! run_variant armed; then
     # by the next run of this lane; the EXIT trap archives it (#877).
     exit 1
     fi
+fi
+# GitHub issue #1802 (slice 5): a combined armed boot must show every
+# window it armed held: a window whose hold never ran was not exercised.
+if [ -n "$ARMED_WITH" ] && [ "${KERNEL_QEMU_RACE_WINDOW_ARMED:-run}" = run ] &&
+        ! python3 "$REPO_ROOT/scripts/check_race_window_shared.py" --holds \
+            "$ROOT/armed/uart.log" "$ARMED_WITH"; then
+    echo "FAIL $LABEL: the combined armed boot did not report every window's hold ($ARMED_WITH)" >&2
+    exit 1
 fi
 # GitHub issue #1481: the armed kernel must also have crossed the window --
 # the peer held the connection, the reaping task saw it Busy, parked on the

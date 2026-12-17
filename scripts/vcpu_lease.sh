@@ -141,10 +141,10 @@ resource_lease_vcpu_record_wait() {
 # put 761, then the longest lane, 14th: it ran alone for the last 602 s.
 TAKIBI_VCPU_LANE_ORDER="${TAKIBI_VCPU_LANE_ORDER:-kernelcheck-probe-ticks-qemu
 kernelcheck-race-window-761-qemu kernelcheck-profile-qemu
-kernelcheck-race-window-635-qemu kernelcheck-race-window-705-qemu
+kernelcheck-race-window-635-qemu kernelcheck-race-window-830-qemu
 kernelcheck-ddb-qemu kernelcheck-qemu-main kernelcheck-race-window-603-qemu
 kernelcheck-race-window-609-qemu kernelcheck-stack-overflow-qemu
-kernelcheck-race-window-678-qemu kernelcheck-race-window-830-qemu
+kernelcheck-race-window-678-qemu
 kernelcheck-race-window-633-qemu kernelcheck-uart-wake-qemu
 kernelcheck-alloc-rollback-qemu kernelcheck-qemu-debug-main
 kernelcheck-oops-qemu kernelcheck-affinity-gdb-qemu

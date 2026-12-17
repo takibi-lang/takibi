@@ -3,9 +3,9 @@
 
 usage: patch_reverted_control.py SOURCE_ELF OUTPUT_ELF CONTROL
 
-CONTROL is 830-core0 or 1194-no-pan, or race:WINDOW for a window of the
-shared armed race kernel (kernel-race-shared-armed.elf, #1802 slice 4),
-whose word is test_race_window. The test root's data word
+CONTROL is 830-core0 or 1194-no-pan, or race:WINDOW[,WINDOW...] for windows
+of the shared armed race kernel (kernel-race-shared-armed.elf, #1802 slices
+4 and 5), whose word test_race_window is a bitmask of the windows armed. The test root's data word
 test_reverted_control (kernel/kernel/reverted_control.tkb) is found through
 the ELF symbol table and its file-backed bytes are rewritten in OUTPUT_ELF.
 Nothing else changes: the output differs from SOURCE_ELF in that one word.
@@ -54,11 +54,17 @@ def main() -> int:
         raise SystemExit(__doc__.strip().splitlines()[2])
     control = sys.argv[3]
     if control.startswith("race:"):
-        from build_qemu_race_window import SHARED_ARMED, shared_index
-        if control[5:] not in SHARED_ARMED:
-            raise SystemExit(f"patch-reverted-control: {control[5:]} is not a "
-                             "shared armed window")
-        symbol, value = b"test_race_window", shared_index(control[5:])
+        from build_qemu_race_window import SHARED_ARMED, shared_bit
+        windows = control[5:].split(",")
+        if len(set(windows)) != len(windows):
+            raise SystemExit("patch-reverted-control: a window is named twice")
+        value = 0
+        for window in windows:
+            if window not in SHARED_ARMED:
+                raise SystemExit(f"patch-reverted-control: {window} is not a "
+                                 "shared armed window")
+            value |= shared_bit(window)
+        symbol = b"test_race_window"
     elif control in CONTROLS:
         symbol, value = SYMBOL, CONTROLS[control]
     else:
