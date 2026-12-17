@@ -1926,3 +1926,12 @@ Issue #1834 adds three `// model action:` comments in
 the function is unchanged (the model-function-map stamps still match), so no
 code, layout or code generation changes, and #1802 slice 2's measurement
 (5d6577cc1) is reused.
+
+## #1838 FPGA i9 hdmi bitstream stamp check (reuse)
+
+The root Makefile's `hardware-lock-check` recipe gains one host script
+(`scripts/check_fpga_i9_stamp.sh`); `scripts/fpga_i9.sh` and the new
+`scripts/fpga_i9_stamp.sh` change only board-lane shell. No kernel source,
+compiler source, build flag or kernel recipe changes, so neither production
+kernel's bytes nor layout can move; the #1802 slice 2 measurement on main
+stands.
