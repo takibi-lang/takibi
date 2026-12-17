@@ -86,7 +86,7 @@ so these fields are `unrecorded` unless they are given.
 | `platform` | `rpi5` or `qemu`; it matches the file name. |
 | `status`, `failure` | `ok` with `null`, or `failed` with the reasons from every failed repetition. |
 | `arguments` | `seconds`, `jobs`, `loops`, `repetitions`. |
-| `kernel` | `elf` (repository path), `sha256` of the launched ELF (`null` if repetitions differ), `space` with `text`, `rodata`, `data`, `bss`, `file_bytes` in bytes. |
+| `kernel` | `elf` (repository path), `image` (`production` or `test`, below), `sha256` of the launched ELF (`null` if repetitions differ), `space` with `text`, `rodata`, `data`, `bss`, `file_bytes` in bytes. |
 | `board` | `tree_clean`, `host_loadavg`, `usb_storage`, `network`, `boot_environment_lines`, the RPi5's `serial_dev` and `swd_speed` or the QEMU `vcpus`, and the launched fixture's `fixture_sha256` list. |
 | `programs` | Per phase (`xargs`, `fork`, `exec`, `pipe`, `hackbench`): `runs` (clean repetitions), `statuses`, and `{median,min,max}` of each of `host_seconds`, `bogo_ops`, `ops_per_real_second`, `ops_per_cpu_second` and `reported_seconds` over the clean repetitions. |
 | `waiting` | `{program, waits_for}` for each program not measured. |
@@ -103,6 +103,20 @@ and arguments.
 
 `host_seconds` is the host clock between a phase's begin and end lines. The
 stress-ng rates and hackbench's `Time:` are the programs' own numbers.
+
+## Which kernel is measured
+
+From GitHub issue #1799 on, the load boots the production roots, not the
+test kernels: `kernel/build/qemu/kernel-production.elf` on QEMU and
+`kernel/build/rpi5/kernel-production-shell.elf` (the production root with
+the shell image patched in) on the RPi5. Each record says which in
+`kernel.image`. Records from before the switch have no such field; they
+measured the test kernels (`kernel.elf`, `kernel-shell.elf`), and
+`scripts/perf_records.py` derives `test` from their `kernel.elf`. The
+series stays in one file per platform. The switch drops the space figures
+by roughly the self-test driver and fixtures, so `perf_plot.py` breaks
+each line where the image changes and marks the first record of each
+image.
 
 ## Plots
 

@@ -29,6 +29,10 @@ PROGRAMS = ("xargs", "fork", "exec", "pipe", "hackbench")
 METRICS = ("host_seconds", "bogo_ops", "ops_per_real_second",
            "ops_per_cpu_second", "reported_seconds")
 SPACE_KEYS = ("text", "rodata", "data", "bss", "file_bytes")
+# Which root the measured ELF was (#1799): the production roots from that
+# issue on, the test kernels before. Records before the field derive it
+# from kernel.elf.
+IMAGES = ("production", "test")  # or null when no ELF was launched
 # Linux on the RPi5 is measured once per environment and stored in
 # REFERENCE_FILE; weekly records name it by id (maintainer, 2026-12-09).
 # referenced: names a stored reference; recorded: QEMU's automatic per-run
@@ -94,6 +98,20 @@ def elf_space(path):
         return None
 
 
+def image_of_elf(path):
+    """production or test from the measured ELF's name, or None."""
+    if not path:
+        return None
+    return "production" if pathlib.PurePath(path).name.startswith(
+        "kernel-production") else "test"
+
+
+def record_image(row):
+    """A record's measured image: its kernel.image, else from kernel.elf."""
+    kernel = row.get("kernel") or {}
+    return kernel.get("image") or image_of_elf(kernel.get("elf"))
+
+
 def _spread_problem(where, value):
     if not isinstance(value, dict) or set(value) != {"median", "min", "max"}:
         return f"{where}: expected {{median,min,max}}"
@@ -145,6 +163,11 @@ def record_problems(row, where="record"):
     sha = kernel.get("sha256")
     if not (sha is None or (isinstance(sha, str) and len(sha) == 64)):
         out.append(f"{where}: kernel.sha256 must be a SHA-256 or null")
+    if "image" in kernel and kernel["image"] not in IMAGES + (None,):
+        out.append(f"{where}: kernel.image must be one of {IMAGES}")
+    elif ("image" in kernel and kernel.get("elf")
+          and kernel["image"] != image_of_elf(kernel["elf"])):
+        out.append(f"{where}: kernel.image {kernel['image']} disagrees with kernel.elf")
     space = kernel.get("space")
     if space is not None and (not isinstance(space, dict) or set(space) != set(SPACE_KEYS)
                               or not all(isinstance(v, int) for v in space.values())):

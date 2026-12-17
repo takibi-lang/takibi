@@ -169,6 +169,7 @@ def build_record(args, commit, tree_clean, samples, date, refs=()):
         "arguments": {"seconds": args.seconds, "jobs": args.jobs,
                       "loops": args.loops, "repetitions": args.repetitions},
         "kernel": {"elf": (os.path.relpath(elf, REPO_ROOT) if elf else None),
+                   "image": pr.image_of_elf(elf),
                    "sha256": hashes[0] if len(hashes) == 1 else None,
                    "space": space},
         "board": board,

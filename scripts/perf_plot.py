@@ -44,7 +44,7 @@ def percent(points):
             for index, value in points]
 
 
-def panel_svg(title, points, count, markers, x0, y0):
+def panel_svg(title, points, count, markers, x0, y0, breaks=()):
     values = [value for _, value in points if value is not None]
     top = max([5.0] + [abs(value) for value in values])
     def px(index):
@@ -62,22 +62,50 @@ def panel_svg(title, points, count, markers, x0, y0):
         out.append(f'<line x1="{px(index)}" x2="{px(index)}" y1="{y0 + 18}" '
                    f'y2="{y0 + PANEL_H - 14}" stroke="#c60"/>'
                    f'<title>{html.escape(label)}</title>')
-    line = [f"{px(i):.1f},{py(v):.1f}" for i, v in points if v is not None]
-    if line:
-        out.append(f'<polyline points="{" ".join(line)}" fill="none" stroke="#24c"/>')
-        out += [f'<circle cx="{xy.split(",")[0]}" cy="{xy.split(",")[1]}" r="2" fill="#24c"/>'
-                for xy in line]
+    for segment in segments(points, breaks):
+        line = [f"{px(i):.1f},{py(v):.1f}" for i, v in segment if v is not None]
+        if line:
+            out.append(f'<polyline points="{" ".join(line)}" fill="none" stroke="#24c"/>')
+            out += [f'<circle cx="{xy.split(",")[0]}" cy="{xy.split(",")[1]}" r="2" '
+                    'fill="#24c"/>' for xy in line]
     return out
+
+
+def image_breaks(rows):
+    """[(index, label)] where the measured image changes (#1799)."""
+    out = []
+    for index, row in enumerate(rows):
+        image = pr.record_image(row)
+        if index and image != pr.record_image(rows[index - 1]):
+            out.append((index, f"image: {image}"))
+    return out
+
+
+def segments(points, breaks):
+    """points split at each break, so no line joins two images."""
+    cuts = sorted(index for index, _ in breaks)
+    out, current = [], []
+    for index, value in points:
+        if cuts and index >= cuts[0]:
+            while cuts and index >= cuts[0]:
+                cuts.pop(0)
+            out.append(current)
+            current = []
+        current.append((index, value))
+    return out + [current]
 
 
 def render(rows, markers):
     panels = series(rows)
     count = len(rows)
+    breaks = image_breaks(rows)
+    markers = list(markers) + breaks
     lines = max(1, -(-len(panels) // COLUMNS))
     body = []
     for slot, (title, points) in enumerate(panels.items()):
         body += panel_svg(title, percent(points), count, markers,
-                          (slot % COLUMNS) * PANEL_W, 20 + (slot // COLUMNS) * PANEL_H)
+                          (slot % COLUMNS) * PANEL_W, 20 + (slot // COLUMNS) * PANEL_H,
+                          breaks)
     first, last = rows[0]["date"][:10], rows[-1]["date"][:10]
     head = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{COLUMNS * PANEL_W}" '
             f'height="{20 + lines * PANEL_H}" font-family="sans-serif">'

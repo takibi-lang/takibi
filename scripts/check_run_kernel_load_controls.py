@@ -308,6 +308,21 @@ def main():
           patch.object(run_kernel_load, "git_head", return_value="abcdef1")):
         if run_kernel_load.kernel_revision(args) != "unrecorded (ELF override)":
             sys.exit("FAIL run-kernel-load-controls: override attributed to runner checkout")
+    # #1799: the load boots the production roots this checkout builds; their
+    # override is this checkout's revision, on both platforms.
+    for platform, variable, elf in (
+            ("qemu", "KERNEL_QEMU_SHELL_ELF", "kernel/build/qemu/kernel-production.elf"),
+            ("rpi5", "KERNEL_RPI5_SHELL_ELF", "kernel/build/rpi5/kernel-production-shell.elf")):
+        args.platform = platform
+        with (patch.dict(run_kernel_load.os.environ,
+                         {variable: os.path.join(run_kernel_load.REPO_ROOT, elf)}),
+              patch.object(run_kernel_load, "git_head", return_value="abcdef1")):
+            if run_kernel_load.kernel_revision(args) != "abcdef1":
+                sys.exit(f"FAIL run-kernel-load-controls: {platform} production ELF not "
+                         "attributed to this checkout")
+    args.platform = "qemu"
+    with (patch.dict(run_kernel_load.os.environ, {"KERNEL_QEMU_SHELL_ELF": "/external.elf"}),
+          patch.object(run_kernel_load, "git_head", return_value="abcdef1")):
         args.kernel_revision = "0123456"
         if run_kernel_load.kernel_revision(args) != "0123456":
             sys.exit("FAIL run-kernel-load-controls: explicit revision ignored")

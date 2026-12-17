@@ -117,11 +117,12 @@ def problems():
     if pr.record_problems({**row, "board": {}}) == []:
         out.append("a record without the board environment fields is accepted")
     out.extend(environment_line_problems())
+    out.extend(image_problems(row))
     # The controls above: built record, spread, linux state, waiting,
     # each planted defect, the no-record notice, three ages, land, light
     # list, the eight stored-reference controls, and the two
     # environment-line controls.
-    return out, len(rows), 4 + len(defects) + 1 + 3 + 2 + 8 + 2
+    return out, len(rows), 4 + len(defects) + 1 + 3 + 2 + 8 + 2 + IMAGE_CONTROLS
 
 
 ENVIRONMENT_KEPT = ["rootfs: ext2 on usb", "usb msc: ready sector=512",
@@ -145,6 +146,37 @@ def environment_line_problems():
         out.append(f"boot environment lines are not exactly the peripheral lines: {kept}")
     if set(kept) & set(ENVIRONMENT_DROPPED):
         out.append(f"an unrelated boot line was captured: {kept}")
+    return out
+
+
+IMAGE_CONTROLS = 6
+
+
+def image_problems(row):
+    """#1799: each record names its image, production or test, in one series."""
+    import perf_plot
+    out = []
+    kinds = {"kernel/build/rpi5/kernel-production-shell.elf": "production",
+             "kernel/build/qemu/kernel-production.elf": "production",
+             "kernel/build/rpi5/kernel-shell.elf": "test"}
+    for elf, image in kinds.items():
+        built = {**row, "kernel": {**row["kernel"], "elf": elf, "image": pr.image_of_elf(elf)}}
+        if built["kernel"]["image"] != image or pr.record_problems(built):
+            out.append(f"a {image} record from {elf} is wrong or refused: {built['kernel']}")
+    old = {**row, "kernel": {k: v for k, v in row["kernel"].items() if k != "image"}}
+    old["kernel"]["elf"] = "kernel/build/rpi5/kernel-shell.elf"
+    if pr.record_problems(old) or pr.record_image(old) != "test":
+        out.append("a record from before the image field is not read as test")
+    for bad in ({"image": "debug"},
+                {"image": "test", "elf": "kernel/build/rpi5/kernel-production-shell.elf"}):
+        if not pr.record_problems({**row, "kernel": {**row["kernel"], **bad}}):
+            out.append(f"a wrong kernel.image is accepted: {bad}")
+    new = {**old, "kernel": {**old["kernel"], "image": "production",
+                             "elf": "kernel/build/rpi5/kernel-production-shell.elf"}}
+    breaks = perf_plot.image_breaks([old, old, new])
+    if breaks != [(2, "image: production")] or len(perf_plot.segments(
+            [(0, 1), (1, 2), (2, 3)], breaks)) != 2:
+        out.append(f"the plot does not break the series where the image changes: {breaks}")
     return out
 
 

@@ -9,6 +9,10 @@ trap 'takibi_status=$?; echo "[$(basename "$0")] aborted at line $LINENO with ex
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ELF="$REPO_ROOT/kernel/build/rpi5/kernel-shell.elf"
+# KERNEL_RPI5_SHELL_ELF boots another shell-image RPi5 kernel through the
+# same session: hwcheck-load-rpi5 and perf-weekly pass the production one,
+# kernel-production-shell.elf (GitHub issue #1799).
+ELF="${KERNEL_RPI5_SHELL_ELF:-$ELF}"
 SERIAL_DEV="${RPI5_SERIAL_DEV:-$("$REPO_ROOT/scripts/rpi5_uart_dev.sh")}"
 ETH_TEST_IFACE="${ETH_TEST_IFACE:-enp5s0}"
 ETH_TEST_SUBNET="${ETH_TEST_SUBNET:-192.168.20}"

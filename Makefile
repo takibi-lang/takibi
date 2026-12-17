@@ -1397,6 +1397,8 @@ KERNEL_RPI5_MAIN_DEBUG_O := $(KERNEL_BUILD_DIR)/main.debug.o
 $(KERNEL_RPI5_MAIN_O): $(KERNEL_FD_TABLE_TKB)
 KERNEL_RPI5_ELF         := $(KERNEL_BUILD_DIR)/kernel.elf
 KERNEL_RPI5_SHELL_ELF   := $(KERNEL_BUILD_DIR)/kernel-shell.elf
+KERNEL_RPI5_PRODUCTION_ELF := $(KERNEL_BUILD_DIR)/kernel-production.elf
+KERNEL_RPI5_PRODUCTION_SHELL_ELF := $(KERNEL_BUILD_DIR)/kernel-production-shell.elf
 KERNEL_RPI5_DEBUG_ELF   := $(KERNEL_BUILD_DIR)/kernel-debug.elf
 
 $(KERNEL_BUILD_DIR):
@@ -2098,6 +2100,16 @@ $(KERNEL_RPI5_SHELL_ELF): $(KERNEL_RPI5_ELF) $(KERNEL_EXT2_TKZ) \
 	python3 scripts/buildcheck_kernel_asm_invariants.py $@ 2 --asm-entries "$(KERNEL_ASM_ENTRIES)" --takibi-object $(KERNEL_RPI5_MAIN_O) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O)
 	python3 scripts/buildcheck_elf_symbol_alignment.py $@ boot_page_pool_cell 16
 
+# GitHub issue #1799: the production root with the shell image patched in,
+# exactly as kernel-shell.elf is made from kernel.elf. hwcheck-load-rpi5 and
+# perf-weekly boot it (run_kernel_shell_rpi5.sh's KERNEL_RPI5_SHELL_ELF).
+$(KERNEL_RPI5_PRODUCTION_SHELL_ELF): $(KERNEL_RPI5_PRODUCTION_ELF) $(KERNEL_EXT2_TKZ) \
+	$(KERNEL_SHELL_EXT2_TKZ) scripts/patch_embedded_image.py
+	python3 scripts/patch_embedded_image.py $(KERNEL_RPI5_PRODUCTION_ELF) \
+		$(KERNEL_EXT2_TKZ) $(KERNEL_SHELL_EXT2_TKZ) $@
+	python3 scripts/buildcheck_kernel_asm_invariants.py $@ 2 --asm-entries "$(KERNEL_ASM_ENTRIES)" --takibi-object $(KERNEL_RPI5_PRODUCTION_O) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O)
+	python3 scripts/buildcheck_elf_symbol_alignment.py $@ boot_page_pool_cell 16
+
 # External RPi5 inspection uses the same code and load addresses as the
 # ordinary image, with DWARF added only to the host ELF. Depending on main.o
 # gives this second compile its complete depfile-backed source boundary.
@@ -2435,7 +2447,8 @@ kernel-verify-exception-frame: $(KERNEL_EXC_CONTEXT_OFFSETS)
 
 .PHONY: _kernelbuild-rpi5
 _kernelbuild-rpi5: kernel-lib-check kernel-verify-exception-frame \
-	$(KERNEL_RPI5_ELF) $(KERNEL_RPI5_SHELL_ELF) $(KERNEL_RPI5_MAIN_DEBUG_O)
+	$(KERNEL_RPI5_ELF) $(KERNEL_RPI5_SHELL_ELF) $(KERNEL_RPI5_PRODUCTION_SHELL_ELF) \
+	$(KERNEL_RPI5_MAIN_DEBUG_O)
 	python3 scripts/check_fallback_counters.py $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
 
 kernelbuild-rpi5: build
@@ -3081,6 +3094,7 @@ hwcheck-churn-rpi5: kernelbuild-rpi5
 ## to docs/LOAD_SERIES.md beside Linux on the same machine (#1158). Both boot
 ## the same rootfs. LOAD_LINUX_TRANSCRIPT is the board's output under Raspberry
 ## Pi OS, which no runner here can produce.
+## Both boot the production roots, not the test kernels (#1799).
 ## Time verdicts are the board's, over repeated samples
 ## (scripts/repeat_kernel_lane.sh N make hwcheck-load-rpi5).
 LOAD_SECONDS ?= 10
@@ -3089,10 +3103,18 @@ LOAD_LOOPS ?= 200
 # Empty means the runner's default: the phases this kernel can run today.
 # The others, and the issue each waits for, are named in every report.
 LOAD_PHASES ?=
-.PHONY: load-qemu
-load-qemu: kernelbuild-qemu
+# GitHub issue #1799: the load and perf-weekly boot the production roots,
+# not the test kernels (kernel-production.elf on QEMU, its shell-image patch
+# kernel-production-shell.elf on the RPi5). The _-prefixed recipes carry no
+# build, so slowcheck_kernel_load_invocation.py reads them with make -n.
+KERNEL_LOAD_ELF_ENV = KERNEL_QEMU_SHELL_ELF=$(CURDIR)/$(KERNEL_QEMU_PRODUCTION_ELF) \
+	KERNEL_RPI5_SHELL_ELF=$(CURDIR)/$(KERNEL_RPI5_PRODUCTION_SHELL_ELF)
+.PHONY: load-qemu _load-qemu
+load-qemu: kernelbuild-production
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE)
-	@KERNEL_QEMU_SHELL_SMP=4 python3 scripts/run_kernel_load.py --platform qemu --seconds $(LOAD_SECONDS) --jobs $(LOAD_JOBS) --loops $(LOAD_LOOPS) --record $(if $(LOAD_PHASES),--phases $(LOAD_PHASES))
+	@$(MAKE) --no-print-directory _load-qemu
+_load-qemu:
+	@$(KERNEL_LOAD_ELF_ENV) KERNEL_QEMU_SHELL_SMP=4 python3 scripts/run_kernel_load.py --platform qemu --seconds $(LOAD_SECONDS) --jobs $(LOAD_JOBS) --loops $(LOAD_LOOPS) --record $(if $(LOAD_PHASES),--phases $(LOAD_PHASES))
 
 ## linux-reference-qemu / linux-reference-rpi5 / rpi5-sdcard: the Linux
 ## reference environment, reproducible from make (#1158, maintainer decision
@@ -3125,9 +3147,11 @@ rpi5-sdcard: rpi5-jtag-stub
 	@test -n "$(SDCARD_BOOT)" || { echo "usage: make rpi5-sdcard SDCARD_BOOT=/path/to/mounted/boot/partition" >&2; exit 2; }
 	bash scripts/rpi5_prepare_sdcard.sh "$(SDCARD_BOOT)"
 
-.PHONY: hwcheck-load-rpi5
+.PHONY: hwcheck-load-rpi5 _hwcheck-load-rpi5
 hwcheck-load-rpi5: kernelbuild-rpi5
-	@RPI5_SERIAL_DEV="$(RPI5_SERIAL_DEV)" RPI5_SWD_SPEED="$(RPI5_SWD_SPEED)" python3 scripts/run_kernel_load.py --platform rpi5 --seconds $(LOAD_SECONDS) --jobs $(LOAD_JOBS) --loops $(LOAD_LOOPS) --record $(if $(LOAD_LINUX_TRANSCRIPT),--linux-transcript "$(LOAD_LINUX_TRANSCRIPT)") $(if $(LOAD_LINUX_TIMING_LOG),--linux-timing-log "$(LOAD_LINUX_TIMING_LOG)") $(if $(LOAD_PHASES),--phases $(LOAD_PHASES))
+	@$(MAKE) --no-print-directory _hwcheck-load-rpi5
+_hwcheck-load-rpi5:
+	@$(KERNEL_LOAD_ELF_ENV) RPI5_SERIAL_DEV="$(RPI5_SERIAL_DEV)" RPI5_SWD_SPEED="$(RPI5_SWD_SPEED)" python3 scripts/run_kernel_load.py --platform rpi5 --seconds $(LOAD_SECONDS) --jobs $(LOAD_JOBS) --loops $(LOAD_LOOPS) --record $(if $(LOAD_LINUX_TRANSCRIPT),--linux-transcript "$(LOAD_LINUX_TRANSCRIPT)") $(if $(LOAD_LINUX_TIMING_LOG),--linux-timing-log "$(LOAD_LINUX_TIMING_LOG)") $(if $(LOAD_PHASES),--phases $(LOAD_PHASES))
 
 ## perf-weekly: GitHub issue #1158's weekly time/space record (maintainer,
 ## 2026-12-09). In no aggregate and never run by land: scripts/land.sh only
@@ -3146,9 +3170,11 @@ hwcheck-load-rpi5: kernelbuild-rpi5
 ## measured USB stick and network setup, recorded in every record.
 PERF_PLATFORM ?= rpi5
 PERF_REPETITIONS ?= 5
-.PHONY: perf-weekly
-perf-weekly: kernelbuild-$(PERF_PLATFORM)
-	@$(if $(filter qemu,$(PERF_PLATFORM)),$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE) &&) KERNEL_QEMU_SHELL_SMP=4 RPI5_SERIAL_DEV="$(RPI5_SERIAL_DEV)" RPI5_SWD_SPEED="$(RPI5_SWD_SPEED)" PERF_USB_STORAGE="$(PERF_USB_STORAGE)" PERF_NETWORK="$(PERF_NETWORK)" python3 scripts/perf_weekly.py --platform $(PERF_PLATFORM) --repetitions $(PERF_REPETITIONS) --seconds $(LOAD_SECONDS) --jobs $(LOAD_JOBS) --loops $(LOAD_LOOPS) $(if $(PERF_LINUX_REFERENCE_ID),--linux-reference-id "$(PERF_LINUX_REFERENCE_ID)") $(if $(PERF_OUT),--out "$(PERF_OUT)")
+.PHONY: perf-weekly _perf-weekly
+perf-weekly: $(if $(filter qemu,$(PERF_PLATFORM)),kernelbuild-production,kernelbuild-$(PERF_PLATFORM))
+	@$(if $(filter qemu,$(PERF_PLATFORM)),$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE) &&) $(MAKE) --no-print-directory _perf-weekly
+_perf-weekly:
+	@$(KERNEL_LOAD_ELF_ENV) KERNEL_QEMU_SHELL_SMP=4 RPI5_SERIAL_DEV="$(RPI5_SERIAL_DEV)" RPI5_SWD_SPEED="$(RPI5_SWD_SPEED)" PERF_USB_STORAGE="$(PERF_USB_STORAGE)" PERF_NETWORK="$(PERF_NETWORK)" python3 scripts/perf_weekly.py --platform $(PERF_PLATFORM) --repetitions $(PERF_REPETITIONS) --seconds $(LOAD_SECONDS) --jobs $(LOAD_JOBS) --loops $(LOAD_LOOPS) $(if $(PERF_LINUX_REFERENCE_ID),--linux-reference-id "$(PERF_LINUX_REFERENCE_ID)") $(if $(PERF_OUT),--out "$(PERF_OUT)")
 
 ## churn-long-qemu / hwcheck-churn-long-rpi5: the single long boot, for what
 ## only accumulates. Two phases of CHURN_LONG_ROUNDS with DDB `vm` readings
@@ -3693,7 +3719,6 @@ KERNEL_QEMU_PRODUCTION_O := $(KERNEL_QEMU_BUILD_DIR)/main-production.o
 KERNEL_QEMU_PRODUCTION_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-production.elf
 KERNEL_RPI5_PRODUCTION_TKB := $(KERNEL_DIR)/platform/rpi5/production.tkb
 KERNEL_RPI5_PRODUCTION_O := $(KERNEL_BUILD_DIR)/main-production.o
-KERNEL_RPI5_PRODUCTION_ELF := $(KERNEL_BUILD_DIR)/kernel-production.elf
 KERNEL_PRODUCTION_ENTRIES := $(foreach entry,$(KERNEL_ASM_ENTRIES) $(KERNEL_DEBUGGER_ENTRIES),--external-entry $(entry))
 KERNEL_TEST_CLASS_TKB := $(shell awk -F'\t' '$$1 == "test" { print $$2 }' scripts/trust_class.tsv)
 KERNEL_PRODUCTION_UNUSED_CHECK_QEMU := $(KERNEL_PRODUCTION_ENTRIES) \

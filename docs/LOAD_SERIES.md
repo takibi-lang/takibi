@@ -20,6 +20,11 @@ decoded ext2 image embedded in the exact Takibi ELF handed to the launcher.
 QEMU reports the SHA-256 of the image snapshotted before guest boot; the
 automatic Linux reference uses that same snapshot.
 Earlier recorded samples retain their original evidence.
+From GitHub issue #1799 on, both targets boot the production roots
+(`kernel/build/qemu/kernel-production.elf`, and on the RPi5
+`kernel/build/rpi5/kernel-production-shell.elf`, the production root with the
+shell image patched in); each sample's `Takibi ELF` line names which. Earlier
+samples booted the test kernels (`kernel.elf`, `kernel-shell.elf`).
 The [cold RPi5 Linux procedure](RPI5_LINUX_LOAD.md) covers the separate
 SWD delivery and matched raw USB root, including capture of host timestamps.
 

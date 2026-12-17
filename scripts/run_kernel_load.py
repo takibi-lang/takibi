@@ -557,7 +557,12 @@ def git_head():
 def kernel_revision(args):
     if args.kernel_revision:
         return args.kernel_revision
-    if args.platform == "qemu" and os.environ.get("KERNEL_QEMU_SHELL_ELF"):
+    # An ELF from elsewhere is not this checkout's; the production roots
+    # make builds in kernel/build here (#1799) are.
+    override = os.environ.get("KERNEL_QEMU_SHELL_ELF" if args.platform == "qemu"
+                              else "KERNEL_RPI5_SHELL_ELF")
+    if override and not Path(os.path.realpath(override)).is_relative_to(
+            Path(os.path.realpath(REPO_ROOT)) / "kernel" / "build"):
         return "unrecorded (ELF override)"
     return git_head() or "unrecorded"
 
