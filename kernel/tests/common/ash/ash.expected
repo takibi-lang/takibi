@@ -263,5 +263,8 @@ clone-outlived-reaped-parent-ok
 printf: ok 1067
 printf-exit-ok
 init-survives-sigkill
+unlinked-exit-ok
+unlinked-dup3-ok
+unlinked-execve-ok
 repl-ok
 busybox interactive shell exit: 0

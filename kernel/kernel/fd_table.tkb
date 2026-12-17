@@ -2420,7 +2420,10 @@ fn unified_fd_close_on_exec(process: usize, fd: usize) -> bool !{unsafe} {
 fn unified_fd_close_exec_descriptors(process: usize) !{unsafe} {
     let mut cleanup = ext2_inode_cleanup_begin(process);
     unified_fd_close_exec_descriptors_in(cleanup, process);
-    ext2_inode_cleanup_expect_empty(cleanup);
+    // GitHub issues #1721, #1722: the dropped reference may be the last of
+    // an inode whose last name is gone. Hand the batch to the retry queue,
+    // which the next drain or idle pass reclaims (#1626).
+    ext2_inode_cleanup_defer(cleanup);
 }
 
 fn unified_fd_close_exec_descriptors_in(cleanup: borrow mut Ext2InodeCleanup[scope], process: usize) !{unsafe} {
@@ -2895,7 +2898,10 @@ fn unified_fd_install(process: usize, fd: usize, object_value: usize,
 fn unified_fd_close(process: usize, fd: usize) -> UnifiedFdResult !{unsafe} {
     let mut cleanup = ext2_inode_cleanup_begin(process);
     let result = unified_fd_close_in(cleanup, process, fd);
-    ext2_inode_cleanup_expect_empty(cleanup);
+    // GitHub issues #1721, #1722: the dropped reference may be the last of
+    // an inode whose last name is gone. Hand the batch to the retry queue,
+    // which the next drain or idle pass reclaims (#1626).
+    ext2_inode_cleanup_defer(cleanup);
     return result;
 }
 
@@ -3350,7 +3356,10 @@ fn unified_fd_offset(process: usize, fd: usize) -> UnifiedOffsetResult {
 fn unified_fd_destroy(process: usize) -> UnifiedFdResult !{unsafe} {
     let mut cleanup = ext2_inode_cleanup_begin(process);
     let result = unified_fd_destroy_in(cleanup, process);
-    ext2_inode_cleanup_expect_empty(cleanup);
+    // GitHub issues #1721, #1722: the dropped reference may be the last of
+    // an inode whose last name is gone. Hand the batch to the retry queue,
+    // which the next drain or idle pass reclaims (#1626).
+    ext2_inode_cleanup_defer(cleanup);
     return result;
 }
 

@@ -42,6 +42,11 @@ const PEER_MUTATION_TAG: usize = 14;
 const LINUX_AT_FDCWD: usize = 0xFFFFFFFFFFFFFF9C;
 const LINUX_AT_REMOVEDIR: usize = 0x200;
 const PEER_MUTATE_ARRIVAL_POLLS: usize = 1000000;
+const TRUNCATE_SYSCALL: usize = 45;
+const KILL_SYSCALL: usize = 129;
+const LINUX_SIGKILL: usize = 9;
+const LINUX_O_CREAT_WRONLY: usize = 0x41;
+const PEER_TRUNCATE_ROUNDS: usize = 400;
 
 private fn peer_mutate_fail(line: borrow []const u8) !{unsafe, noreturn} {
     // Raw ABI input only: these syscalls read the readonly bytes.
@@ -94,6 +99,49 @@ private fn peer_mutate_wait() {
     }
     if (svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_WAIT_TAG, 0, 0, 0, 0) != 1) {
         peer_mutate_fail(bs"peer-mutate: wait4 did not both block and reap on a peer\n");
+    }
+}
+
+// GitHub issue #1722: truncate(path) on CPU 0 against create, close and
+// unlink of the same path on CPU 1. truncate registers an operation on the
+// inode and gives the mutation guard back; an unlink in that gap stages
+// the inode's retirement, and the operation's end then owns it. That end
+// used to assert an empty cleanup batch and fail-stopped the kernel.
+// Nothing is printed: a stop ends the boot, and the lane sees it.
+private fn peer_mutate_truncate_race() !{unsafe} {
+    let path: []const u8 = bs"/peer-truncate\0";
+    let path_address: usize = (unsafe { path as *u8 }) as usize;
+    let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let mut mask: [u8; 8];
+        for index: usize in 0..<8 { mask[index] = 0; }
+        mask[0] = 1;
+        svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0);
+        while (true) {
+            svc5(TRUNCATE_SYSCALL, path_address, 0, 0, 0, 0);
+        }
+    }
+    if (child >= PEER_MUTATE_ERROR_FLOOR) {
+        peer_mutate_fail(bs"peer-mutate: truncate race fork failed\n");
+    }
+    peer_mutate_back_on_cpu1();
+    for round: usize in 0..<PEER_TRUNCATE_ROUNDS {
+        let fd: usize = svc5(OPENAT_SYSCALL, LINUX_AT_FDCWD,
+                             path_address, LINUX_O_CREAT_WRONLY, 0x180, 0);
+        if (fd >= PEER_MUTATE_ERROR_FLOOR) {
+            peer_mutate_fail(bs"peer-mutate: /peer-truncate did not open\n");
+        }
+        svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
+        if (svc5(UNLINKAT_SYSCALL, LINUX_AT_FDCWD, path_address,
+                 0, 0, 0) != 0) {
+            peer_mutate_fail(bs"peer-mutate: /peer-truncate did not unlink\n");
+        }
+    }
+    svc5(KILL_SYSCALL, child, LINUX_SIGKILL, 0, 0, 0);
+    let mut status: [u8; 4];
+    for index: usize in 0..<4 { status[index] = 0; }
+    if (svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) != child) {
+        peer_mutate_fail(bs"peer-mutate: the truncate child was not reaped\n");
     }
 }
 
@@ -153,6 +201,7 @@ fn peer_mutate() !{unsafe} {
             peer_mutate_fail(bs"peer-mutate: the four mutations did not all complete on a peer\n");
         }
         peer_mutate_wait();
+        peer_mutate_truncate_race();
         svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     } else {
         peer_mutate_fail(bs"peer-mutate: read length exceeded buffer\n");

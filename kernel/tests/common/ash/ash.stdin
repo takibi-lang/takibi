@@ -139,5 +139,12 @@ echo two-jobs-ok
 /bin/busybox printf 'printf: %s %d\n' ok 1067 && echo printf-exit-ok
 # GitHub issue #1732: SIGKILL to PID 1 is dropped, as Linux drops it for init.
 kill -9 1; kill -0 1 && echo init-survives-sigkill
+# GitHub issue #1721: the last descriptor of an unlinked file dropped by
+# exit (the subshell), by dup3 over it (exec 4>&1), and by execve closing a
+# close-on-exec one (ash's own fd on the script it runs, which removes
+# itself). Each used to fail-stop the kernel.
+(exec 3>/unlinked-exit; /bin/rm /unlinked-exit); echo unlinked-exit-ok
+exec 4>/unlinked-dup3; /bin/rm /unlinked-dup3; exec 4>&1; exec 4>&-; echo unlinked-dup3-ok
+echo '/bin/rm /unlinked-exec.sh; exec /bin/busybox true' >/unlinked-exec.sh; /bin/busybox sh /unlinked-exec.sh; echo unlinked-execve-ok
 echo repl-ok
 exit

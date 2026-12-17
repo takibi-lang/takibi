@@ -606,7 +606,10 @@ fn ext2_inode_operation_end(
         operation: sink Ext2InodeOperation[&ext2_inode_lifetime_pool, key]) !{unsafe} {
     let mut cleanup = ext2_inode_cleanup_begin(0);
     ext2_inode_operation_end_in(cleanup, operation);
-    ext2_inode_cleanup_expect_empty(cleanup);
+    // GitHub issue #1722: an unlink may stage the retirement while the
+    // operation is registered and the mutation guard is given back; the
+    // operation's end then queues the inode. Defer it as in #1721.
+    ext2_inode_cleanup_defer(cleanup);
 }
 
 fn ext2_inode_operation_end_in(cleanup: borrow mut Ext2InodeCleanup[scope],
@@ -1032,7 +1035,9 @@ fn ext2_inode_cleanup_finish(cleanup: sink Ext2InodeCleanup[scope])
 }
 
 // Used only by paths whose published reference never held a pending
-// unlink, such as rollback before the new FD is visible.
+// unlink, such as rollback before the new FD is visible. A path that drops
+// a user-reachable reference (exit, execve, dup3, an operation's end) may
+// own one and defers instead (#1721, #1722).
 fn ext2_inode_cleanup_expect_empty(cleanup: sink Ext2InodeCleanup[scope]) {
     if (region_held_address(cleanup.head) != 0) { kernel_invariant_stop(); }
     ext2_inode_cleanup_end_empty(cleanup);
