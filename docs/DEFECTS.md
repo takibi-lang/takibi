@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2165 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2166 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 221 |
+| class `worker-slip` (a slip in a worker's own procedure) | 222 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 163 |
 
@@ -213,3 +213,4 @@ every total and trend below leaves them out.
 | D2667 | 2026-12-17 | worker-slip | slowcheck_resource_lease.sh gained two Makefile targets in its land-wait list but its hog record was not refreshed, so check_timing_controls_hogged.py failed langcheck | none | #1835 |
 | D2668 | 2026-12-17 | tooling | fpga_i9.sh hdmi-dvi and hdmi-fb handed the bitstream to takibi-hardware hdmi-check, whose recipe runs openFPGALoader itself, so the #1556 stamp guard in load_checked never ran and a bitstream from another hardware commit could be loaded | build check | #1838 |
 | D2669 | 2026-12-17 | worker-slip | the new scripts/check_fpga_i9_stamp.sh was added without a docs/BUILD_CHECKS.md table row, so check_agents_paths.py failed langcheck | none | #1838 |
+| D2670 | 2026-12-17 | worker-slip | the new scripts/check_fpga_i9_stamp.sh printed a fixed-sentence PASS line inside a conditional, so check_pass_line_counts.py failed langcheck and slowcheck | none | #1838 |
