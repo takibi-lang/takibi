@@ -1518,6 +1518,8 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_BUSYBOX_EXTRAS) $@.$(MAKE_PID).tmp:/bin/busybox-extras
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_MUSL_LOADER) $@.$(MAKE_PID).tmp:/lib/ld-musl-aarch64.so.1
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_TASKSET) $@.$(MAKE_PID).tmp:/bin/taskset
+	@# #1723: ash.stdin patches byte 152 (PT_INTERP p_filesz) of a copy.
+	python3 -c 'import struct,sys; b=open(sys.argv[1],"rb").read(); assert b[152:160]==struct.pack("<Q",26) and struct.unpack_from("<I",b,152-0x20)[0]==3, "taskset PT_INTERP p_filesz moved from byte 152"' $(KERNEL_TASKSET)
 	python3 scripts/make_interp_probe_elf.py /lib/ld-none-aarch64.so.1 $@.$(MAKE_PID).interp_absent.tmp
 	python3 scripts/make_interp_probe_elf.py /bin/busybox.static $@.$(MAKE_PID).interp_other.tmp
 	python3 scripts/make_interp_probe_elf.py --et-exec /bin/busybox.static $@.$(MAKE_PID).et_exec.tmp

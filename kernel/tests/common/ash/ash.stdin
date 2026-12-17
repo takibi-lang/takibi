@@ -23,6 +23,14 @@ read line < /hello.txt; echo "read: $? $line"
 /bin/taskset -c 0 /bin/echo taskset-ok
 /etc/interp-absent
 /etc/interp-other
+# GitHub issue #1723: a copy of taskset whose PT_INTERP p_filesz is 27,
+# not 26 (byte 152 is that field; the image build asserts it). The name ends
+# at its first NUL, so it runs; the exec prepare used to refuse it and
+# fail-stop the kernel.
+/bin/busybox cp /bin/taskset /etc/interp27 && /bin/busybox printf '\033' | /bin/busybox dd of=/etc/interp27 bs=1 seek=152 conv=notrunc 2>/dev/null && /etc/interp27 -c 0 /bin/echo interp27-ok; echo "interp27: $?"; rm /etc/interp27
+# GitHub issue #1724: a loader file that is no ELF is ELIBBAD at execve,
+# not a fail-stop in the exec prepare. The real loader is put back after.
+mv /lib/ld-musl-aarch64.so.1 /lib/ld-saved && echo x > /lib/ld-musl-aarch64.so.1 && /bin/taskset -c 0 /bin/echo bad-loader; echo "bad-loader: $?"; rm /lib/ld-musl-aarch64.so.1; mv /lib/ld-saved /lib/ld-musl-aarch64.so.1 && /bin/taskset -c 0 /bin/echo loader-restored
 /bin/sh -c 'exec /bin/echo re-exec-ok'
 # GitHub issues #538 and #541: mkdir, rmdir and rm through mkdirat and
 # unlinkat, one exec each. mkdir and rmdir carry on past a failing argument,

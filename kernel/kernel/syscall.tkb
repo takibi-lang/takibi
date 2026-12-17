@@ -925,6 +925,72 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
 // "not found", ran the static BusyBox in its place.
 const SYSCALL_EXEC_INTERPRETER_MAX: usize = 64;
 
+// The one interpreter this kernel maps: the musl loader. Its PT_INTERP
+// string, NUL included, is what a musl-linked Alpine binary carries.
+const EXEC_MUSL_INTERPRETER_LENGTH: usize = 26;
+
+// GitHub issues #1723 and #1724: execve's syscall-time verdict and the exec
+// prepare (kernel_exec_resolve_musl_pair) judge the interpreter by this one
+// rule, so a segment execve accepts is one the prepare maps. The name ends
+// at its first NUL, as Linux reads it, so the segment may be longer than
+// the string (Linux also requires the segment's last byte to be NUL, which
+// syscall_exec_elf_interpreter checks before calling this).
+fn exec_interpreter_is_musl(plan: DistroElfLoadPlan) -> bool borrows(plan) {
+    if (plan.interpreter_length < EXEC_MUSL_INTERPRETER_LENGTH) {
+        return false;
+    }
+    let image: []u8 = plan.image;
+    let offset: usize = plan.interpreter_offset;
+    if (offset > image.len ||
+        EXEC_MUSL_INTERPRETER_LENGTH > image.len - offset) {
+        return false;
+    }
+    let expected: [const u8; 26..] = bs"/lib/ld-musl-aarch64.so.1\0" as [const u8; 26..];
+    let actual: []u8 = image[offset..<image.len];
+    for index: usize in 0..<EXEC_MUSL_INTERPRETER_LENGTH {
+        if (index < actual.len) {
+            if (actual[index] != expected[index]) { return false; }
+        }
+    }
+    return true;
+}
+
+must_use variant SyscallExecLoaderResult { Valid; Unreadable; Invalid; }
+
+// GitHub issue #1724: the loader file itself, judged as the prepare judges
+// it (kernel_exec_resolve_ext2_inode_at: the same length bounds, the same
+// read, the same validator over the same window size). Without this,
+// execve committed on the loader's name alone and a loader the prepare
+// refused fail-stopped the kernel. The ext2 reader registration held from
+// dispatch to the prepare keeps the file from changing in between.
+private fn syscall_exec_loader_check(mount: borrow &Ext2Mount, inode: usize,
+                                     window: borrow [u8; SYSCALL_EXEC_ELF_WINDOW_SIZE..])
+        -> SyscallExecLoaderResult !{unsafe} {
+    let file_length: usize = ext2_regular_file_size(mount, inode);
+    if (file_length == 0 || file_length > ext2_max_regular_file_size()) {
+        return SyscallExecLoaderResult::Invalid;
+    }
+    zero_fill(window as []u8);
+    let length: usize = match ext2_read_file_chunk(mount, inode, 0, window) {
+        Ext2ReadResult::Invalid => {
+            return SyscallExecLoaderResult::Unreadable;
+        }
+        Ext2ReadResult::Read(read) => { read }
+    };
+    if (length > SYSCALL_EXEC_ELF_WINDOW_SIZE) {
+        return SyscallExecLoaderResult::Unreadable;
+    }
+    let bounded: {0..<SYSCALL_EXEC_ELF_WINDOW_SIZE + 1 as usize} = length;
+    match distro_elf_validate_with_length(window[0..<bounded], file_length) {
+        DistroElfResult::Invalid => {
+            return SyscallExecLoaderResult::Invalid;
+        }
+        DistroElfResult::Valid(valid) => {
+            return SyscallExecLoaderResult::Valid;
+        }
+    }
+}
+
 private fn syscall_exec_elf_interpreter(slot: borrow SyscallSlot[0], mount: borrow &Ext2Mount, inode: usize)
         -> SyscallExecFormatResult !{unsafe} {
     // ELF probing must not overwrite the collected script argv or path.
@@ -972,6 +1038,14 @@ private fn syscall_exec_elf_interpreter(slot: borrow SyscallSlot[0], mount: borr
         window[offset] != 0x2F) {
         return SyscallExecFormatResult::InterpreterUnsupported;
     }
+    // Linux's load_elf_binary refuses a PT_INTERP whose last byte is not
+    // NUL with ENOEXEC.
+    // The test above already bounds it by length; the comparison restates
+    // that for the bounds checker.
+    let last: usize = offset + named - 1;
+    if (last >= SYSCALL_EXEC_ELF_WINDOW_SIZE || window[last] != 0) {
+        return SyscallExecFormatResult::NotExecutable;
+    }
     zero_fill(syscall_scratch[slot.index].interpreter_buffer as []u8);
     let name: [u8; SYSCALL_EXEC_INTERPRETER_MAX..] =
         syscall_scratch[slot.index].interpreter_buffer as
@@ -1001,20 +1075,32 @@ private fn syscall_exec_elf_interpreter(slot: borrow SyscallSlot[0], mount: borr
     let bounded_name: {0..<SYSCALL_EXEC_INTERPRETER_MAX + 1 as usize} =
         name_length;
     let relative: []u8 = name[0..<bounded_name];
-    match ext2_lookup_path(mount, relative) {
+    let loader: usize = match ext2_lookup_path(mount, relative) {
         Ext2LookupResult::Invalid => {
             return SyscallExecFormatResult::InterpreterAbsent;
         }
         Ext2LookupResult::NotFound => {
             return SyscallExecFormatResult::InterpreterAbsent;
         }
-        Ext2LookupResult::Found(found) => {}
+        Ext2LookupResult::Found(found) => { found }
+    };
+    if (exec_interpreter_is_musl(plan) == false) {
+        return SyscallExecFormatResult::InterpreterUnsupported;
     }
-    if (slice_eq(relative, bs"lib/ld-musl-aarch64.so.1")) {
-        let mut judged: SyscallExecInode = { inode };
-        return SyscallExecFormatResult::Executable(judged);
+    // The program's window is not needed past this point; the loader's
+    // first bytes are read into it. Linux reports a loader that is no
+    // valid ELF as ELIBBAD.
+    match syscall_exec_loader_check(mount, loader, window) {
+        SyscallExecLoaderResult::Unreadable => {
+            return SyscallExecFormatResult::Unreadable;
+        }
+        SyscallExecLoaderResult::Invalid => {
+            return SyscallExecFormatResult::InterpreterUnsupported;
+        }
+        SyscallExecLoaderResult::Valid => {}
     }
-    return SyscallExecFormatResult::InterpreterUnsupported;
+    let mut judged: SyscallExecInode = { inode };
+    return SyscallExecFormatResult::Executable(judged);
 }
 
 private fn syscall_exec_format(slot: borrow SyscallSlot[0], path_length: usize)
@@ -6036,7 +6122,8 @@ fn kernel_syscall_child_exec_return(frame: FrameRef[process, ExceptionLevel::El0
     //   or an outstanding fork clone), ImageAlreadyInstalled and
     //   ImageNoTargetRoot (the teardown just cleared the image, and the map
     //   already checked the root), DynamicResolveInvalid (execve validated
-    //   the same inode with the same validator, and its ext2 reader
+    //   the same inode, and the loader the pair names, with the same
+    //   validator and the same interpreter rule, #1723/#1724, and its ext2 reader
     //   registration, held from dispatch to here, keeps writers out).
     match result {
         KernelChildExecPrepareResult::Prepared(prepared) => {

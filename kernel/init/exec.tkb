@@ -191,34 +191,10 @@ fn kernel_exec_resolve_ext2_inode_at(mount: borrow &Ext2Mount, inode: usize,
     }
 }
 
-// The one interpreter this kernel maps: the musl loader. Its PT_INTERP
-// string, NUL included, is what a musl-linked Alpine binary carries.
-const EXEC_MUSL_INTERPRETER_LENGTH: usize = 26;
-
-fn kernel_exec_interpreter_is_musl(plan: DistroElfLoadPlan) -> bool borrows(plan) {
-    if (plan.interpreter_length != EXEC_MUSL_INTERPRETER_LENGTH) {
-        return false;
-    }
-    let image: []u8 = plan.image;
-    let offset: usize = plan.interpreter_offset;
-    if (offset > image.len ||
-        EXEC_MUSL_INTERPRETER_LENGTH > image.len - offset) {
-        return false;
-    }
-    let expected: [const u8; 26..] = bs"/lib/ld-musl-aarch64.so.1\0" as [const u8; 26..];
-    let actual: []u8 = image[offset..<image.len];
-    for index: usize in 0..<EXEC_MUSL_INTERPRETER_LENGTH {
-        if (index < actual.len) {
-            if (actual[index] != expected[index]) { return false; }
-        }
-    }
-    return true;
-}
-
 fn kernel_exec_resolve_musl_pair(primary: Ext2ExecImage, mount: borrow &Ext2Mount,
                                  windows: [u8; EXEC_WINDOWS_SIZE..])
         -> DynamicExecResolveResult !{unsafe} borrows(primary,windows -> primary,windows) {
-    if (kernel_exec_interpreter_is_musl(primary.plan) == false) {
+    if (exec_interpreter_is_musl(primary.plan) == false) {
         return DynamicExecResolveResult::Invalid;
     }
     match kernel_exec_resolve_ext2_name_at(
