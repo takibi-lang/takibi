@@ -83,7 +83,12 @@ el0_sync_body:
      * interrupted. */
     msr     DAIFClr, #0x2
 
-    mrs     x0, esr_el1
+    /* GitHub issue #1769: x0 still holds the syndrome read above with IRQs
+     * masked. ESR_EL1 is per CPU, not part of this frame: once IRQs are
+     * open, a real EL1 preemption window may switch this task out and
+     * another task's exception on this CPU overwrite it, so it is not read
+     * again here. */
+.Lsyscall_args:
     ldr     x1, [sp, #64]
     ldr     x2, [sp, #0]
     ldr     x3, [sp, #8]
@@ -189,8 +194,8 @@ el0_sync_body:
 
 .Lsyscall_wait_interrupt:
     /* Wait for an interrupt, then run this same syscall again --
-     * .Lsyscall_dispatch reloads esr and every argument from the saved
-     * frame, so a retry re-asks the question rather than resuming a
+     * .Lsyscall_args reloads every argument from the saved frame, so a
+     * retry re-asks the question rather than resuming a
      * half-finished answer.
      *
      * interrupt_notify() emits SEV, so WFE retains an event that arrives
@@ -203,7 +208,12 @@ el0_sync_body:
      * which is why the name no longer says UART. It is this kernel's idle
      * loop, standing on whichever process asked last. */
     wfe
-    b       .Lsyscall_dispatch
+    /* GitHub issue #1769: this is an SVC by construction, and IRQs are
+     * open here, so ESR_EL1 may hold another task's syndrome: pass the SVC
+     * class (EC 0x15, the only field the dispatch reads) rather than
+     * re-reading it. */
+    movz    x0, #0x5400, lsl #16
+    b       .Lsyscall_args
 
     /* GitHub issue #1080: action 8, execve's child exec, is gone from this
      * table. kernel_syscall_dispatch runs that tail itself

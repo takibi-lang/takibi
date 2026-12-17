@@ -2704,6 +2704,66 @@ def check_mmu_off_from_graph(insns, takibi_object):
     return check_mmu_off_vector_stores(insns, reachable)
 
 
+# GitHub issue #1769: ESR_EL1 is per CPU, not part of the saved frame. Once
+# an exception path has unmasked IRQs, a real EL1 preemption window may
+# switch the task out and another task's exception on that CPU overwrite
+# it, so a syndrome must be read while IRQs are still masked and carried in
+# a register. Two shapes are refused: an `mrs ESR_EL1` in the straight-line
+# run after `msr DAIFClr` (before any branch, call or DAIFSet), and a `wfe`
+# retry that branches straight to an `mrs ESR_EL1` (the retry runs with
+# IRQs open).
+BRANCH_RE = re.compile(r"^(b|bl|br|blr|ret|eret|cbz|cbnz|tbz|tbnz|b\.\w+)\b")
+ESR_READ_RE = re.compile(r"^mrs\s+\w+,\s*ESR_EL1$", re.IGNORECASE)
+
+
+def check_esr_read_masked(insns):
+    failures = []
+    by_addr = {addr: text for addr, text, _ in insns}
+    open_run = False
+    previous_fn = None
+    for i, (addr, text, fn) in enumerate(insns):
+        if fn != previous_fn:
+            open_run, previous_fn = False, fn
+        if re.match(r"^msr\s+DAIFClr,", text):
+            open_run = True
+            continue
+        if re.match(r"^msr\s+DAIFSet,", text) or BRANCH_RE.match(text):
+            open_run = False
+        if open_run and ESR_READ_RE.match(text):
+            failures.append(
+                "%s at 0x%x: ESR_EL1 read after `msr DAIFClr` (GitHub issue "
+                "#1769): read it while IRQs are masked and keep it in a "
+                "register" % (fn, addr))
+        if text == "wfe" and i + 1 < len(insns):
+            m = re.match(r"^b\s+0x([0-9a-f]+)\b", insns[i + 1][1])
+            if m and ESR_READ_RE.match(by_addr.get(int(m.group(1), 16), "")):
+                failures.append(
+                    "%s at 0x%x: a wfe retry branches to an ESR_EL1 read with "
+                    "IRQs open (GitHub issue #1769)" % (fn, addr))
+    return failures
+
+
+def esr_read_masked_controls():
+    fn = "el0_sync_body"
+    nominal = [
+        (0x100, "mrs x0, ESR_EL1", fn),
+        (0x104, "msr DAIFClr, #0x2", fn),
+        (0x108, "ldr x1, [sp, #64]", fn),
+        (0x10C, "bl 0x900 <kernel_syscall_dispatch>", fn),
+        (0x110, "wfe", fn),
+        (0x114, "movz x0, #0x5400, lsl #16", fn),
+        (0x118, "b 0x108 <el0_sync_body+0x8>", fn),
+    ]
+    if check_esr_read_masked(nominal):
+        return ["ESR masked-read control: the fixed entry was refused"]
+    reread = [*nominal[:2], (0x106, "mrs x0, ESR_EL1", fn), *nominal[2:]]
+    retry = [*nominal[:5], (0x114, "b 0x100 <el0_sync_body>", fn)]
+    for control in (reread, retry):
+        if not check_esr_read_masked(control):
+            return ["ESR masked-read control: a stale ESR_EL1 read was accepted"]
+    return []
+
+
 def main():
     args = sys.argv[1:]
     if len(args) == 2 and args[0] == "--pan-leaves-only":
@@ -2763,6 +2823,8 @@ def main():
         + check_pan_writes(insns)
         + check_pan_leaf_frame(elf_path)
         + check_mutex_masks_before_taking(insns)
+        + esr_read_masked_controls()
+        + check_esr_read_masked(insns)
         + check_tlb_invalidate_all_is_broadcast(insns)
         + check_process_stack_cache_dispatch(insns)
         + check_process_stack_retirement(insns)
