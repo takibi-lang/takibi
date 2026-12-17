@@ -51,18 +51,22 @@ def validate(makefile, scripts, windows):
     controls = make_list(makefile, "KERNEL_QEMU_RACE_CONTROLS")
     armed_only = make_list(makefile, "KERNEL_QEMU_RACE_ARMED_ONLY")
     compile_only = make_list(makefile, "KERNEL_QEMU_RACE_COMPILE_ONLY")
-    if any(group is None for group in (armed_built, controls, armed_only, compile_only)):
+    shared = make_list(makefile, "KERNEL_QEMU_RACE_SHARED_ARMED")
+    if any(group is None for group in (armed_built, controls, armed_only, compile_only, shared)):
         return ["Makefile: a kernel race-window build list is missing"], 0
     # GitHub issue #1685: race-window-objects compiles every window, so each
     # one the builder defines is in some list.
-    listed = set(armed_built) | set(controls) | set(armed_only) | set(compile_only)
+    listed = (set(armed_built) | set(controls) | set(armed_only) | set(compile_only)
+              | set(shared))
     for name in sorted(set(windows) - listed):
         errors.append(f"Makefile: window {name} is in no race-window list, so "
                       "race-window-objects never compiles it; add it to "
                       "KERNEL_QEMU_RACE_COMPILE_ONLY if no lane boots it")
-    built = {"armed": set(armed_built) | set(armed_only),
+    # GitHub issue #1802 (slice 4): a shared armed window boots
+    # kernel-race-shared-armed.elf with its word selected.
+    built = {"armed": set(armed_built) | set(armed_only) | set(shared),
              "reverted": set(armed_built) | set(controls)}
-    for name in armed_built + controls + armed_only + compile_only:
+    for name in armed_built + controls + armed_only + compile_only + shared:
         if name not in windows:
             errors.append(f"Makefile builds window {name}, which "
                           "scripts/build_qemu_race_window.py does not define")
@@ -72,6 +76,8 @@ def validate(makefile, scripts, windows):
         # GitHub issue #1802: a selected control boots kernel.elf with one
         # data word patched (scripts/patch_reverted_control.py); it has no
         # overlay and no armed kernel.
+        if name == "shared" and variant == "armed":
+            continue  # kernel-race-shared-armed.elf, built from SHARED_ARMED
         if name in SELECTED_CONTROLS and name not in windows:
             if variant == "armed":
                 errors.append(f"{source}: boots {name} armed, but a selected "
@@ -145,10 +151,11 @@ def main():
     if not validate(unknown, scripts, WINDOWS)[0]:
         errors.append("control: a window the overlay builder lacks was accepted")
     armed_fixture = "1517-admitted-drain"
-    missing_armed = makefile.replace(
-        f"KERNEL_QEMU_RACE_ARMED_ONLY := {armed_fixture}",
-        "KERNEL_QEMU_RACE_ARMED_ONLY :=")
-    if not validate(missing_armed, scripts, WINDOWS)[0]:
+    # GitHub issue #1802 (slice 4): the fixture is armed in the shared kernel.
+    missing_armed = re.sub(r"^(KERNEL_QEMU_RACE_SHARED_ARMED[ \t]*:=.*?) ?"
+                           + re.escape(armed_fixture) + r"(.*)$", r"\1\2",
+                           makefile, flags=re.MULTILINE)
+    if missing_armed == makefile or not validate(missing_armed, scripts, WINDOWS)[0]:
         errors.append("control: omitting an armed-only fixture was accepted")
     unlisted = re.sub(r"^KERNEL_QEMU_RACE_COMPILE_ONLY[ \t]*:=.*$",
                       "KERNEL_QEMU_RACE_COMPILE_ONLY :=", makefile, flags=re.MULTILINE)

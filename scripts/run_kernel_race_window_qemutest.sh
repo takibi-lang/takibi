@@ -66,6 +66,16 @@ run_variant() {
             python3 "$REPO_ROOT/scripts/patch_reverted_control.py" \
                 "$base" "$elf" "$WINDOW" || return 1
             ;;
+        603-armed|609-armed|633-armed|678-armed|651-armed|1211-armed|1517-admitted-drain-armed)
+            # GitHub issue #1802 (slice 4): one armed kernel for these
+            # windows; this lane selects its own.
+            local shared="$REPO_ROOT/kernel/build/qemu/kernel-race-shared-armed.elf"
+            . "$REPO_ROOT/scripts/kernel_elf_freshness.sh"
+            kernel_elf_refuse_stale "$shared" || return 1
+            elf="$ROOT/kernel-$WINDOW-armed.elf"
+            python3 "$REPO_ROOT/scripts/patch_reverted_control.py" \
+                "$shared" "$elf" "race:$WINDOW" || return 1
+            ;;
     esac
     if [ "$WORKLOAD" = churn ]; then
         env KERNEL_QEMU_SHELL_ELF="$elf" \

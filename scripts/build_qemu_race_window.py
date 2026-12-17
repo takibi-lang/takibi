@@ -878,8 +878,97 @@ WINDOWS["1481-landed-refused"] = {
 }
 
 
+# GitHub issue #1802 (slice 4): one armed overlay for these windows, each
+# hold gated by a test-root word the lane selects in a copy of the ELF
+# (scripts/patch_reverted_control.py). With no window selected no hold runs.
+# The #1481 windows rewrite the same anchors three ways, so they cannot share
+# one tree and keep armed overlays of their own.
+SHARED_ARMED = ("603", "609", "633", "678", "651", "1211", "1517-admitted-drain")
+SHARED_WORD_FILE = "kernel/reverted_control.tkb"
+SHARED_WORD_ANCHOR = "fn reverted_control_830_core0() -> bool {\n"
+SHARED_WORD = (
+    "// race windows (scripts/build_qemu_race_window.py --shared, #1802)\n"
+    "let mut test_race_window: usize = REVERTED_CONTROL_NONE;\n"
+    "\n"
+    "fn race_window_selected(window: usize) -> bool {\n"
+    "    return test_race_window == window;\n"
+    "}\n"
+    "\n")
+
+
+def shared_index(name: str) -> int:
+    """The word value that selects NAME in the shared armed kernel."""
+    return SHARED_ARMED.index(name) + 1
+
+
+def gate(text: str, index: int) -> str:
+    """TEXT, whole statements, run only when window INDEX is selected."""
+    if not text.strip():
+        return text
+    first = text.splitlines()[0]
+    indent = first[:len(first) - len(first.lstrip())]
+    return (f"{indent}if (race_window_selected({index})) {{\n"
+            + text + f"{indent}}}\n")
+
+
+def gated_edit(before: str, after: str, index: int):
+    """The edit BEFORE -> AFTER with what it inserts gated on INDEX."""
+    at = after.find(before)
+    if at < 0:
+        raise SystemExit("shared race window: an armed edit does not keep its "
+                         "anchor, so its insertion cannot be gated")
+    return gate(after[:at], index) + before + gate(after[at + len(before):], index)
+
+
+def mirror(source_kernel: Path, overlay_kernel: Path, edited_files) -> None:
+    if overlay_kernel.exists():
+        shutil.rmtree(overlay_kernel)
+    overlay_kernel.mkdir(parents=True)
+    for current, directories, files in os.walk(source_kernel):
+        current_path = Path(current)
+        target_dir = overlay_kernel / current_path.relative_to(source_kernel)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        directories[:] = [name for name in directories
+                          if name not in {".git", "build"}]
+        for directory in directories:
+            (target_dir / directory).mkdir(exist_ok=True)
+        for name in files:
+            relative_file = (current_path / name).relative_to(source_kernel)
+            if relative_file.as_posix() in edited_files:
+                continue
+            (overlay_kernel / relative_file).symlink_to(current_path / name)
+    for relative in edited_files:
+        (overlay_kernel / relative).write_text(
+            (source_kernel / relative).read_text(encoding="ascii"),
+            encoding="ascii")
+
+
+def build_shared(source_root: Path, overlay_root: Path) -> None:
+    edits = []
+    for name in SHARED_ARMED:
+        window = WINDOWS[name]
+        index = shared_index(name)
+        for file, before, after in window.get("prepare", []):
+            edits.append((file, before, gated_edit(before, after, index)))
+        if window["spin"] is not None:
+            spin_file, anchor, peer_only = window["spin"]
+            edits.append((spin_file, anchor,
+                          anchor + gate(spin(name, peer_only), index)))
+    edited = {file for file, _, _ in edits} | {STALL_PROBE_FILE, SHARED_WORD_FILE}
+    overlay_kernel = overlay_root / "kernel"
+    mirror(source_root / "kernel", overlay_kernel, edited)
+    replace_once(overlay_kernel / STALL_PROBE_FILE, STALL_PROBE_OFF, STALL_PROBE_ON)
+    replace_once(overlay_kernel / SHARED_WORD_FILE, SHARED_WORD_ANCHOR,
+                 SHARED_WORD + SHARED_WORD_ANCHOR)
+    for file, before, after in edits:
+        replace_once(overlay_kernel / file, before, after)
+
+
 def main() -> None:
     args = sys.argv[1:]
+    if len(args) == 3 and args[2] == "--shared":
+        build_shared(Path(args[0]).resolve(), Path(args[1]).resolve())
+        return
     revert = "--revert" in args
     args = [arg for arg in args if arg != "--revert"]
     if len(args) != 3 or args[2] not in WINDOWS:

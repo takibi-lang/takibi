@@ -2159,10 +2159,12 @@ KERNEL_QEMU_NET_WAKE_CONTROL_O := $(KERNEL_QEMU_BUILD_DIR)/net-wake-control-main
 KERNEL_QEMU_NET_WAKE_CONTROL_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-net-wake-control.elf
 # GitHub issue #615: one widened race window per overlay, armed and with the
 # check it exercises reverted. scripts/build_qemu_race_window.py names them.
-KERNEL_QEMU_RACE_WINDOWS := 609 603 633 678 651 1211 1481-selected-busy 1481-selected-refused 1481-landed-refused
+KERNEL_QEMU_RACE_WINDOWS := 1481-selected-busy 1481-selected-refused 1481-landed-refused
 # Controls only: a reverted kernel, and no armed one (the ordinary kernel is it).
-KERNEL_QEMU_RACE_CONTROLS := 635 705 705-missed-arrival 651-no-peer 651-resume-old 761-unbounded 905-late-wake 1339-load-store 1194-el0-spsr 638-no-consult 1626-no-idle-reclaim
-KERNEL_QEMU_RACE_ARMED_ONLY := 1517-admitted-drain
+KERNEL_QEMU_RACE_CONTROLS := 609 603 633 678 651 1211 635 705 705-missed-arrival 651-no-peer 651-resume-old 761-unbounded 905-late-wake 1339-load-store 1194-el0-spsr 638-no-consult 1626-no-idle-reclaim
+KERNEL_QEMU_RACE_ARMED_ONLY :=
+# GitHub issue #1802 (slice 4): armed in one shared kernel, not one each.
+KERNEL_QEMU_RACE_SHARED_ARMED := 603 609 633 678 651 1211 1517-admitted-drain
 # GitHub issue #1685: windows no lane boots, compiled only. With the three
 # lists above this names every window scripts/build_qemu_race_window.py
 # defines (scripts/check_race_window_builds.py), and race-window-objects
@@ -2170,9 +2172,9 @@ KERNEL_QEMU_RACE_ARMED_ONLY := 1517-admitted-drain
 # hand to find a reverted overlay an attribute change had broken -- with no
 # link and no QEMU.
 KERNEL_QEMU_RACE_COMPILE_ONLY := 638-zero-pid
-KERNEL_QEMU_RACE_ALL := $(sort $(KERNEL_QEMU_RACE_WINDOWS) $(KERNEL_QEMU_RACE_CONTROLS) $(KERNEL_QEMU_RACE_ARMED_ONLY) $(KERNEL_QEMU_RACE_COMPILE_ONLY))
-KERNEL_QEMU_RACE_OBJECTS := $(foreach w,$(KERNEL_QEMU_RACE_ALL),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-armed-main.o $(KERNEL_QEMU_BUILD_DIR)/race-$(w)-reverted-main.o)
-KERNEL_QEMU_RACE_WINDOW_ELFS := $(foreach w,$(KERNEL_QEMU_RACE_WINDOWS),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-armed.elf $(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf) $(foreach w,$(KERNEL_QEMU_RACE_CONTROLS),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf) $(foreach w,$(KERNEL_QEMU_RACE_ARMED_ONLY),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-armed.elf)
+KERNEL_QEMU_RACE_ALL := $(sort $(KERNEL_QEMU_RACE_WINDOWS) $(KERNEL_QEMU_RACE_CONTROLS) $(KERNEL_QEMU_RACE_ARMED_ONLY) $(KERNEL_QEMU_RACE_COMPILE_ONLY) $(KERNEL_QEMU_RACE_SHARED_ARMED))
+KERNEL_QEMU_RACE_OBJECTS := $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_SHARED_ARMED),$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-armed-main.o) $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_ARMED_ONLY) 1517-admitted-drain,$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-reverted-main.o) $(KERNEL_QEMU_BUILD_DIR)/race-shared-armed-main.o
+KERNEL_QEMU_RACE_WINDOW_ELFS := $(foreach w,$(KERNEL_QEMU_RACE_WINDOWS),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-armed.elf $(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf) $(foreach w,$(KERNEL_QEMU_RACE_CONTROLS),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf) $(foreach w,$(KERNEL_QEMU_RACE_ARMED_ONLY),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-armed.elf) $(KERNEL_QEMU_BUILD_DIR)/kernel-race-shared-armed.elf
 KERNEL_QEMU_LINK_LD      := $(KERNEL_DIR)/arch/arm64/boot/link_qemu.ld
 KERNEL_QEMU_ELF          := $(KERNEL_QEMU_BUILD_DIR)/kernel.elf
 KERNEL_QEMU_UART_TKB     := $(KERNEL_DIR)/platform/qemu/uart.tkb
@@ -2255,6 +2257,14 @@ $(KERNEL_QEMU_MAIN_O): $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(
 $(KERNEL_QEMU_NET_WAKE_CONTROL_O): $(KERNEL_QEMU_MAIN_O) $(KERNEL_PROCESS_TKB) $(KERNEL_QEMU_TIMER_IRQ_TKB) $(KERNEL_DIR)/arch/arm64/kernel/secondary.tkb scripts/build_qemu_net_wake_control.py | $(KERNEL_QEMU_BUILD_DIR)
 	python3 scripts/build_qemu_net_wake_control.py . $(KERNEL_QEMU_NET_WAKE_CONTROL_DIR)
 	cd $(KERNEL_QEMU_NET_WAKE_CONTROL_DIR) && $(NICE_HEAVY) $(abspath $(TAKIBI)) kernel/platform/qemu/uart.tkb kernel/platform/rpi5/pcie.tkb kernel/platform/qemu/usb_disk_absent.tkb kernel/platform/qemu/mmu_layout.tkb kernel/boot/fdt.tkb kernel/platform/qemu/memory.tkb kernel/drivers/net/virtio_net.tkb kernel/drivers/block/virtio_blk.tkb kernel/platform/qemu/init.tkb $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_UNUSED_CHECK_QEMU) --facts $(abspath $@).facts -o $(abspath $@)
+
+# GitHub issue #1802 (slice 4): one armed overlay for the windows in
+# scripts/build_qemu_race_window.py's SHARED_ARMED; a lane selects its window
+# in a copy of the ELF (scripts/patch_reverted_control.py).
+KERNEL_QEMU_RACE_SHARED_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-race-shared-armed.elf
+$(KERNEL_QEMU_BUILD_DIR)/race-shared-armed-main.o: $(KERNEL_QEMU_MAIN_O) scripts/build_qemu_race_window.py | $(KERNEL_QEMU_BUILD_DIR)
+	python3 scripts/build_qemu_race_window.py . _build/qemu-race-window-shared-armed --shared
+	cd _build/qemu-race-window-shared-armed && $(NICE_HEAVY) $(abspath $(TAKIBI)) kernel/platform/qemu/uart.tkb kernel/platform/rpi5/pcie.tkb kernel/platform/qemu/usb_disk_absent.tkb kernel/platform/qemu/mmu_layout.tkb kernel/boot/fdt.tkb kernel/platform/qemu/memory.tkb kernel/drivers/net/virtio_net.tkb kernel/drivers/block/virtio_blk.tkb kernel/platform/qemu/init.tkb $(KERNEL_QEMU_COMPILE_FLAGS) --internal-allow-unused -o $(abspath $@)
 
 $(KERNEL_QEMU_BUILD_DIR)/race-%-armed-main.o: $(KERNEL_QEMU_MAIN_O) scripts/build_qemu_race_window.py | $(KERNEL_QEMU_BUILD_DIR)
 	python3 scripts/build_qemu_race_window.py . _build/qemu-race-window-$*-armed $*

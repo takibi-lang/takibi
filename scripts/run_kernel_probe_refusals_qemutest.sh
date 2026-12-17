@@ -6,8 +6,15 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ARTIFACT_DIR="${KERNEL_PROBE_REFUSALS_ARTIFACT_DIR:-${TAKIBI_LANE_ARTIFACT_ROOT:-$REPO_ROOT/_build}/kernel-probe-refusals-qemu}"
 ELF="${KERNEL_PROBE_REFUSALS_ELF:-$REPO_ROOT/kernel/build/qemu/kernel-race-651-no-peer-reverted.elf}"
 if [ "${KERNEL_PROBE_REFUSALS_CONTROL:-normal}" = admitted-drain ]; then
-    ELF="$REPO_ROOT/kernel/build/qemu/kernel-race-1517-admitted-drain-armed.elf"
+    # GitHub issue #1802 (slice 4): the shared armed kernel, 1517 selected.
     ARTIFACT_DIR="$ARTIFACT_DIR/admitted-drain"
+    mkdir -p "$ARTIFACT_DIR"
+    . "$REPO_ROOT/scripts/kernel_elf_freshness.sh"
+    kernel_elf_refuse_stale "$REPO_ROOT/kernel/build/qemu/kernel-race-shared-armed.elf" || exit 1
+    ELF="$ARTIFACT_DIR/kernel-race-1517-admitted-drain-armed.elf"
+    python3 "$REPO_ROOT/scripts/patch_reverted_control.py" \
+        "$REPO_ROOT/kernel/build/qemu/kernel-race-shared-armed.elf" "$ELF" \
+        race:1517-admitted-drain || exit 1
 fi
 mkdir -p "$ARTIFACT_DIR"
 trap 'status=$?; if [ "$status" -ne 0 ]; then bash "$REPO_ROOT/scripts/archive_kernel_failure.sh" "$ARTIFACT_DIR" "${ARTIFACT_DIR}-failures" "probe refusal controls failed"; fi' EXIT
