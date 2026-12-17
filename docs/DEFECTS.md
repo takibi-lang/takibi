@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2180 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2181 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 494 |
-| tooling | 524 |
+| tooling | 525 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 717 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1260 |
+| review | 1261 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 15 |
 | model check | 65 |
 | build check | 738 |
-| test | 445 |
+| test | 446 |
 | none | 618 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 62 | 84 | 6 | 10 | 93 | 150 | 20 | 4 | 9 | 0 | 0 | 438 |
+| 2026-12 | 62 | 84 | 6 | 10 | 93 | 151 | 20 | 4 | 9 | 0 | 0 | 439 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 104 | 4 | 13 | 305 | 1 | 438 |
+| 2026-12 | 7 | 4 | 0 | 104 | 4 | 13 | 306 | 1 | 439 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 38 | 4 | 8 | 188 | 66 | 134 | 438 |
+| 2026-12 | 38 | 4 | 8 | 188 | 67 | 134 | 439 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -228,3 +228,4 @@ every total and trend below leaves them out.
 | D2682 | 2026-12-17 | worker-slip | the first slice 2 tree added a per_cpu field, a cpu_id definition and assembly without their review rows (per_cpu_carried_fields.tsv, check_raw_cpu_id_sites.py, trust ledger) | build check | #1841 |
 | D2683 | 2026-12-17 | tooling | two production files gained test_only calls into the test file kernel/kernel/reverted_control.tkb without the scripts/trust_class.tsv hook rows the trust-class classification requires | build check | #1802 |
 | D2684 | 2026-12-17 | worker-slip | two new function-less kernel/mm enum files were compiled into both kernels without a KERNEL_UNUSED_NO_FUNCTIONS entry, so the kernel build refused them | build check | #1841 |
+| D2685 | 2026-12-17 | tooling | the oops report named activity=syscall but not which syscall: the per-CPU activity word carried no number, so a fail-stop inside a syscall (#1721) had to be traced back to its syscall by hand | test | #1843,#1721 |

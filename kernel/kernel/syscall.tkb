@@ -8357,6 +8357,7 @@ fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
         number = syscall_number_canonical(raw_number);
     }
     kernel_activity_set(KernelActivity::Syscall);
+    kernel_activity_note_syscall(raw_number);
     workload_ordinary_placement_note_syscall(number);
     let mut ext2_reader: SyscallExt2Reader = { false };
     let exception_class: usize = (esr >> 26) & 0x3F;
@@ -8463,6 +8464,8 @@ fn el0_fault_signal(esr: usize) -> usize {
 fn kernel_el0_fault_dispatch(esr: usize, fault_address: usize, frame_sp: usize)
         -> (usize, usize) !{unsafe} {
     kernel_activity_set(KernelActivity::Syscall);
+    // GitHub issue #1843: a fault, not a syscall; the oops says none.
+    kernel_activity_note_syscall(SYSCALL_NUMBER_ABSENT);
     let ProcessRunningHere::Running(current_authority) = process_running_here() else {
         ProcessRunningHere::Idle => { return (0, 0); }
     };

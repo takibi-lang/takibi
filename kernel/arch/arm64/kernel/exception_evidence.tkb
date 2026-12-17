@@ -98,6 +98,9 @@ struct CrashCapture {
     // 0: trusted exception entry; 1: explicit invariant stop.
     origin: usize;
     caller_return_pc: usize;
+    // GitHub issue #1843: the syscall number this task last entered, as
+    // its caller passed it; read only when `activity` is the syscall's.
+    activity_syscall: usize;
 }
 
 // Same external record layout; only publish_begin/commit write this mirror.
@@ -140,6 +143,7 @@ struct publish CrashSnapshot {
     activity: usize;
     origin: usize;
     caller_return_pc: usize;
+    activity_syscall: usize;
 }
 
 // GitHub issue #822: every core, core 0 included, records into its element
@@ -3422,6 +3426,19 @@ private fn crash_snapshot_render_from(record: borrow &CrashSnapshot,
     ddb_puts("oops: activity=");
     ddb_write(kernel_activity_name_for_code(record.activity));
     ddb_puts("\n");
+    // GitHub issue #1843: WHICH syscall, on its own line for the same
+    // reason as root0 below (lanes anchor `activity=...$`). Decimal, as
+    // the kernel's syscall tables and strace number them. No name: the
+    // kernel keeps no number-to-name table, and the number is enough to
+    // find the dispatch arm. The fault-dispatch case is in the branch.
+    if (record.activity == kernel_activity_syscall_code()) {
+        ddb_puts("oops: syscall nr=");
+        // An EL0 fault's dispatch runs as the syscall activity too and
+        // records no number (0xFFFFFFFF, also a saturated raw number).
+        if (record.activity_syscall == 0xFFFFFFFF) { ddb_puts("none"); }
+        else { ddb_put_udec(record.activity_syscall); }
+        ddb_puts("\n");
+    }
     // A SEPARATE line, not fields appended above: the oops lane matches that
     // one with `image=bootstrap$` anchored at the end, and no view filter
     // selects `oops:` at all, so a new line costs nothing and an appended
@@ -3979,6 +3996,7 @@ private fn crash_snapshot_publish(cpu: CpuHere) !{unsafe} {
     write.activity = crash_snapshot_per_core[cpu].capture.activity;
     write.origin = crash_snapshot_per_core[cpu].capture.origin;
     write.caller_return_pc = crash_snapshot_per_core[cpu].capture.caller_return_pc;
+    write.activity_syscall = crash_snapshot_per_core[cpu].capture.activity_syscall;
     // Cache maintenance for the external debugger, not a DMA submission.
     // Flush payload before the release commit, then flush its publication word.
     dma_prepare_tx((&crash_snapshot_published[core]) as *usize, sizeof(CrashSnapshot));
@@ -4030,6 +4048,7 @@ private fn crash_snapshot_capture(slot: usize, frame_sp: usize, origin: usize, c
     crash_snapshot_per_core[cpu].capture.ttbr0_el1 = crash_snapshot_read_ttbr0_el1();
     crash_snapshot_per_core[cpu].capture.root_slot = process_slot_address(kernel_process_stopped_current_slot(cpu));
     crash_snapshot_per_core[cpu].capture.activity = kernel_activity_code_here();
+    crash_snapshot_per_core[cpu].capture.activity_syscall = kernel_activity_syscall_here();
     crash_snapshot_per_core[cpu].capture.saved_frame_available = 0;
     if (origin == 0 && frame_sp != 0) {
         crash_snapshot_capture_frame(cpu,

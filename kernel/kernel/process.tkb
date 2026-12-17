@@ -465,6 +465,8 @@ struct ProcessRecord {
     // GitHub issue #1322: this process's kernel_activity word while it is off
     // a CPU. Saved and restored at the stack handoff, in padding.
     parked_activity: KernelActivity;
+    // GitHub issue #1843: the syscall number beside it, also in padding.
+    parked_syscall: u32;
     deadline_result: usize;
     // GitHub issue #302: wait4()'s status pointer, owned per-slot so a
     // multi-level concurrent wait4() chain delivers each blocked parent's
@@ -1530,6 +1532,11 @@ fn kernel_activity_name(activity: KernelActivity) -> []const u8 {
 // with the world stopped (DDB).
 struct per_cpu KernelActivityCell {
     private activity: KernelActivity;
+    // GitHub issue #1843: the number of the syscall the task on this CPU
+    // last entered, as its caller passed it (saturated to u32), so an oops
+    // with activity=syscall says which one. Written at dispatch only; it
+    // goes with its task at the stack handoff, as the activity does.
+    private syscall: u32;
 }
 private let mut kernel_activity: [KernelActivityCell; KERNEL_MAX_CORES];
 private let mut scheduled_process_missing_site: Atomic(KernelActivity);
@@ -1556,6 +1563,33 @@ fn kernel_activity_set(activity: KernelActivity) {
 fn kernel_activity_of(stopped: borrow MachineStopped[&kernel_world_stop],
         core: {0..<KERNEL_MAX_CORES as usize}) -> KernelActivity {
     return stopped_read(stopped, kernel_activity[core].activity);
+}
+
+// GitHub issue #1843: kernel_syscall_dispatch records the number it
+// serves. A separate call from kernel_activity_set(KernelActivity::Syscall)
+// so that call stays the one the model-function map reads.
+fn kernel_activity_note_syscall(raw_number: usize) {
+    let mut word: u32 = 0xFFFFFFFF;
+    if (raw_number < 0xFFFFFFFF) { word = raw_number as u32; }
+    kernel_activity_set_syscall_word(word);
+}
+
+fn kernel_activity_set_syscall_word(word: u32) {
+    preempt_off (cpu) { kernel_activity[cpu].syscall = word; }
+}
+
+fn kernel_activity_syscall_word_here() -> u32 {
+    let mut word: u32 = 0;
+    preempt_off (cpu) { word = kernel_activity[cpu].syscall; }
+    return word;
+}
+
+fn kernel_activity_syscall_here() -> usize {
+    return kernel_activity_syscall_word_here() as usize;
+}
+
+fn kernel_activity_syscall_code() -> usize {
+    return KernelActivity::Syscall as usize;
 }
 
 // This CPU's word, read in one preempt_off region.
@@ -3849,6 +3883,7 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[lock],
     record.sigsuspend_mask_saved = false;
     record.sigwait_suspend = false;
     record.parked_activity = KernelActivity::None;
+    record.parked_syscall = 0;
     record.deadline_result = 0;
     record.wait4_status_ptr = 0;
     record.wait4_pid = 0;
@@ -5959,6 +5994,7 @@ fn kernel_process_stack_interrupt_depart() {
             scheduled_process_record_live_locked(guard, physical).stack_owner_cpu == core) {
             let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, physical);
             parked_record.parked_activity = kernel_activity_here();
+            parked_record.parked_syscall = kernel_activity_syscall_word_here();
             parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
             execution_stack_set_live(guard, execution_cpu, false);
         }
@@ -6125,6 +6161,7 @@ private inline fn kernel_process_stack_switch_claim(frame: borrow FrameRef[proce
             }
             let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
             parked_record.parked_activity = kernel_activity_here();
+            parked_record.parked_syscall = kernel_activity_syscall_word_here();
             parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
             execution_stack_set_live(guard, execution_cpu, false);
             if (scheduled_process_state_of_locked(guard, outgoing) ==
@@ -6152,6 +6189,7 @@ private inline fn kernel_process_stack_switch_claim(frame: borrow FrameRef[proce
         let incoming_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, incoming);
         incoming_record.stack_owner_cpu = core;
         kernel_activity_set(incoming_record.parked_activity);
+        kernel_activity_set_syscall_word(incoming_record.parked_syscall);
         execution_stack_set_handle(guard, execution_cpu, incoming);
         execution_stack_set_live(guard, execution_cpu, true);
         reap_live = execution_state[execution_cpu].deferred_reap_live;
@@ -6219,6 +6257,7 @@ fn kernel_process_stack_idle_complete() {
         address_space_activate_boot_root();
         let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
         parked_record.parked_activity = kernel_activity_here();
+        parked_record.parked_syscall = kernel_activity_syscall_word_here();
         parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
         execution_stack_set_live(guard, execution_cpu, false);
         workload_busy_peer_exit_stack_released(
@@ -6266,6 +6305,7 @@ fn kernel_process_stack_idle_yield() {
         address_space_activate_boot_root();
         let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
         parked_record.parked_activity = kernel_activity_here();
+        parked_record.parked_syscall = kernel_activity_syscall_word_here();
         parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
         execution_stack_set_live(guard, execution_cpu, false);
         if (kernel_process_yield_handle(guard, outgoing) == false) {
@@ -6305,6 +6345,7 @@ fn kernel_process_stack_idle_blocked() {
         address_space_activate_boot_root();
         let parked_record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, outgoing);
         parked_record.parked_activity = kernel_activity_here();
+        parked_record.parked_syscall = kernel_activity_syscall_word_here();
         parked_record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
         execution_stack_set_live(guard, execution_cpu, false);
         process_run_unlock(guard);

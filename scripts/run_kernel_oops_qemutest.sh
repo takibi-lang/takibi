@@ -827,6 +827,23 @@ if [ "$MODE" != child_exec ] && [ "$MODE" != child_exec_prepare_failure ] &&
     exit 1
 fi
 
+# GitHub issue #1843: an oops with activity=syscall names the syscall. The
+# child_exec modes fail-stop inside execve (221); data_abort_write's EL0
+# fault reaches kernel_el0_fault_dispatch, which runs as the syscall
+# activity with no number and must say so rather than print a stale one.
+expected_syscall=
+case "$MODE" in
+    child_exec|child_exec_prepare_failure) expected_syscall='^oops: syscall nr=221$' ;;
+    data_abort_write) expected_syscall='^oops: syscall nr=none$' ;;
+esac
+if [ -n "$expected_syscall" ] &&
+        { ! grep -q '^oops: activity=syscall$' "$UART_LOG" ||
+          ! grep -Eq "$expected_syscall" "$UART_LOG"; }; then
+    echo "FAIL kernel/qemu oops: expected 'oops: activity=syscall' and a line matching '$expected_syscall'" >&2
+    sed 's/^/  /' "$UART_LOG" >&2 || true
+    exit 1
+fi
+
 # GitHub issue #619: the core that runs the console stopped the other one
 # first, so no running core can take the UART RX interrupt and eat the
 # console's input. The console runs on the core that fail-stopped, which is
