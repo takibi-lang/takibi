@@ -414,7 +414,8 @@ land_hold=$(grep -n '^ *if ! resource_lease_land_hold' "$repo_root/scripts/land.
     && claim || fail "land.sh runs make (line ${first_make:-none}) before it holds land.lock (line ${land_hold:-none})"
 # The FPGA synthesis, board and Verilator targets (#1631) take the same wait.
 for heavy in 'modelcheck: build' fpga-i9-prog: fpga-i9-kernel-prog: \
-        fpga-i9-kernel-smoke: fpga-i9-mcu-smoke: fpga-hw-ci: hardware-linux-sim:; do
+        fpga-i9-kernel-smoke: fpga-i9-mcu-smoke: fpga-i9-hdmi-dvi: fpga-i9-hdmi-fb: \
+        fpga-hw-ci: hardware-linux-sim:; do
     grep -qF '$(WORKER_LAND_WAIT)' <<<"$(awk -v t="$heavy" 'index($0, t) == 1 { getline; print; exit }' "$repo_root/Makefile")" \
         || fail "the ${heavy%%:*} recipe does not begin with the land wait"
 done

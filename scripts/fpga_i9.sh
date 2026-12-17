@@ -12,6 +12,12 @@
 #   fpga_i9.sh mcu-smoke     the pinned i9 MCU (Dhrystone) into SRAM, require
 #                            its result line on the UART: the board is alive
 #   fpga_i9.sh term          picocom on the DAPLink serial port
+#   fpga_i9.sh hdmi-dvi [MODE]  takibi-hardware's dvi_i9 colour bars into
+#                            SRAM, capture the HDMI output, check the bars
+#                            (MODE 640x480 or 1080p30; default: its Makefile's)
+#   fpga_i9.sh hdmi-fb       the soc-fb harness kernel into the flash kernel
+#                            slot (FPGA_I9_FLASH_KERNEL=1, as kernel-prog),
+#                            soc_i9 FB=1 into SRAM, capture, check the bands
 #   fpga_i9.sh hw-ci [CHECK...]  takibi-hardware's make ci set and the extra
 #                            checks its docs/WORKFLOW.md names, pass/fail each
 #
@@ -69,8 +75,9 @@ lease() {
 # (#1556's guard).
 soc_build() {
   local commit=$1 out=$2
+  shift 2
   mkdir -p "$out"
-  ( hw_env; make --no-print-directory -C designs/soc_i9 BUILD="$out" all ) >&2
+  ( hw_env; make --no-print-directory -C designs/soc_i9 BUILD="$out" "$@" all ) >&2
   printf 'commit=%s\nsha256=%s\n' "$commit" \
     "$(sha256sum "$out/top.bit" | cut -d' ' -f1)" >"$out/top.bit.stamp"
 }
@@ -95,13 +102,40 @@ kernel_image() {
     "$root/_build/default/bin/main.exe" "$out"
 }
 
+# The soc_i9_fb.tkb harness (#1628) as the flat image the SoC boot ROM
+# copies: the kernel whose colour bands hdmi-fb captures.
+fb_kernel_image() {
+  local out=$root/kernel/build/riscv32_kernel/fpga-i9-fb
+  make --no-print-directory -C "$root" build >&2
+  ( cd "$root" && PYTHONPATH=$root/scripts python3 -c \
+    'import sys, run_riscv32_kernel_qemutest as r; print(r.build_kernel(sys.argv[1], sys.argv[2], platform=r.SOC_PLATFORMS["soc-fb"]))' \
+    "$root/_build/default/bin/main.exe" "$out" )
+}
+
+flash_refusal() {
+  echo "FAIL fpga-i9-$1: this writes the board's SPI flash (kernel slot" \
+       "at $FLASH_KERNEL, replacing whatever is there). Set" \
+       "FPGA_I9_FLASH_KERNEL=1 once that is agreed; see docs/FPGA_I9.md." >&2
+  exit 1
+}
+
+# D45: openFPGALoader v1.2.0 reads the W25Q64's BP=7 (whole chip) as
+# protecting only 0x400000-0x7fffff and so never unprotects before a
+# 0x210000 write, which it then drops silently. Clear the protection bits on
+# their own first (no data written); --verify catches the rest.
+flash_kernel_slot() {
+  ( hw_env; openFPGALoader -b colorlight-i9 --unprotect-flash ) &&
+  ( hw_env; openFPGALoader -b colorlight-i9 --unprotect-flash --verify \
+      -o "$FLASH_KERNEL" -f "$1" )
+}
+
 # Offsets from designs/soc_i9/Makefile at the pinned commit (FLASH_KERNEL):
 # the boot ROM copies the Image from this flash offset to RAM.
 FLASH_KERNEL=0x210000
 
 case "$cmd" in
-  prog|kernel-prog|kernel-smoke|mcu-smoke|term|hw-ci) ;;
-  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  prog|kernel-prog|kernel-smoke|mcu-smoke|term|hw-ci|hdmi-dvi|hdmi-fb) ;;
+  *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
 
 hw=$("$root/scripts/fetch_hardware.sh")
@@ -115,29 +149,17 @@ case "$cmd" in
     load_checked "$soc_out/top.bit" "$commit"
     ;;
   kernel-prog|kernel-smoke)
-    if [ "${FPGA_I9_FLASH_KERNEL:-0}" != 1 ]; then
-      echo "FAIL fpga-i9-$cmd: this writes the board's SPI flash (kernel slot" \
-           "at $FLASH_KERNEL, replacing whatever is there). Set" \
-           "FPGA_I9_FLASH_KERNEL=1 once that is agreed; see docs/FPGA_I9.md." >&2
-      exit 1
-    fi
+    [ "${FPGA_I9_FLASH_KERNEL:-0}" = 1 ] || flash_refusal "$cmd"
     image=$(kernel_image)
     soc_build "$commit" "$soc_out"
     lease fpga-i9 "fpga-i9-$cmd"
-    # D45: openFPGALoader v1.2.0 reads the W25Q64's BP=7 (whole chip) as
-    # protecting only 0x400000-0x7fffff and so never unprotects before a
-    # 0x210000 write, which it then drops silently. Clear the protection
-    # bits on their own first (no data written); --verify catches the rest.
     flash_and_load() {
-      ( hw_env; openFPGALoader -b colorlight-i9 --unprotect-flash ) &&
-      ( hw_env; openFPGALoader -b colorlight-i9 --unprotect-flash --verify \
-          -o "$FLASH_KERNEL" -f "$image" ) &&
-        load_checked "$soc_out/top.bit" "$commit"
+      flash_kernel_slot "$image" && load_checked "$soc_out/top.bit" "$commit"
     }
     if [ "$cmd" = kernel-prog ]; then
       flash_and_load
     else
-      export -f flash_and_load load_checked hw_env
+      export -f flash_and_load flash_kernel_slot load_checked hw_env
       export hw image soc_out commit FLASH_KERNEL
       mkdir -p "$root/_build/fpga-i9"
       python3 "$root/scripts/fpga_i9_uart.py" "$(uart_tty)" \
@@ -162,6 +184,36 @@ case "$cmd" in
       'dhrystone: DMIPS/MHz=[0-9.]+' "${FPGA_I9_TIMEOUT:-90}" \
       "$root/_build/fpga-i9/mcu-smoke.uart.log" -- \
       bash -c 'load_checked "$mcu_out/top.bit" "$commit"'
+    ;;
+  hdmi-dvi)
+    # takibi-hardware #47/#48: its hdmi-check loads the bars into SRAM,
+    # captures them with the UVC dongle and checks them. The bitstream is
+    # built here first, outside the shared checkout, so the lease covers only
+    # the board; hdmi-check's own `all` then finds it up to date.
+    mode=${1:-}
+    mode_arg=()
+    [ -n "$mode" ] && mode_arg=(MODE="$mode")
+    dvi_out=$root/_build/fpga-i9/$commit/dvi-${mode:-default}
+    mkdir -p "$dvi_out"
+    ( hw_env; make --no-print-directory -C designs/dvi_i9 "${mode_arg[@]}" BUILD="$dvi_out" all ) >&2
+    lease fpga-i9 fpga-i9-hdmi-dvi
+    echo "fpga-i9: hdmi-dvi ${mode:-default mode}, hardware $commit" >&2
+    ( hw_env; make --no-print-directory -C designs/dvi_i9 "${mode_arg[@]}" BUILD="$dvi_out" \
+        FPGA_I9_LEASE_HELD=1 hdmi-check )
+    ;;
+  hdmi-fb)
+    # takibi-hardware #47: soc_i9 FB=1 boots the fb harness kernel from the
+    # flash kernel slot; its hdmi-check loads the SoC, waits, captures and
+    # checks the bands. The slot keeps the harness image afterwards.
+    [ "${FPGA_I9_FLASH_KERNEL:-0}" = 1 ] || flash_refusal "$cmd"
+    image=$(fb_kernel_image)
+    fb_out=$root/_build/fpga-i9/$commit/soc-fb
+    soc_build "$commit" "$fb_out" FB=1
+    lease fpga-i9 fpga-i9-hdmi-fb
+    flash_kernel_slot "$image"
+    echo "fpga-i9: hdmi-fb, hardware $commit" >&2
+    ( hw_env; make --no-print-directory -C designs/soc_i9 FB=1 BUILD="$fb_out" \
+        FPGA_I9_LEASE_HELD=1 hdmi-check )
     ;;
   term)
     tty=$(uart_tty)

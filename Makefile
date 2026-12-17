@@ -3851,10 +3851,12 @@ hardware-linux-sim:
 ## The Colorlight i9 board and takibi-hardware's own checks (#1631,
 ## docs/FPGA_I9.md). Not in any aggregate. fpga-i9-* hold the host-wide
 ## fpga-i9 board lease; fpga-i9-kernel-prog writes the SPI flash's kernel
-## slot and needs FPGA_I9_FLASH_KERNEL=1. fpga-hw-ci runs the pinned
+## slot and needs FPGA_I9_FLASH_KERNEL=1, as does fpga-i9-hdmi-fb (#1835).
+## fpga-i9-hdmi-dvi [HDMI_MODE=640x480|1080p30] checks dvi_i9's bars. fpga-hw-ci runs the pinned
 ## checkout's make ci set plus the WORKFLOW.md extras, pass/fail per check
 ## (CHECKS="a b" selects some).
 .PHONY: fpga-i9-prog fpga-i9-kernel-prog fpga-i9-kernel-smoke fpga-i9-mcu-smoke fpga-i9-term fpga-hw-ci
+.PHONY: fpga-i9-hdmi-dvi fpga-i9-hdmi-fb
 fpga-i9-prog:
 	@$(WORKER_LAND_WAIT)
 	scripts/fpga_i9.sh prog
@@ -3867,6 +3869,12 @@ fpga-i9-kernel-smoke:
 fpga-i9-mcu-smoke:
 	@$(WORKER_LAND_WAIT)
 	scripts/fpga_i9.sh mcu-smoke
+fpga-i9-hdmi-dvi:
+	@$(WORKER_LAND_WAIT)
+	scripts/fpga_i9.sh hdmi-dvi $(HDMI_MODE)
+fpga-i9-hdmi-fb:
+	@$(WORKER_LAND_WAIT)
+	scripts/fpga_i9.sh hdmi-fb
 fpga-i9-term:
 	scripts/fpga_i9.sh term
 fpga-hw-ci:

@@ -15,10 +15,12 @@ aggregate (`allcheck`, `kernelcheck`, `cicheck*`).
 | `make fpga-i9-mcu-smoke` | build the i9 MCU (Dhrystone in BRAM), load it into SRAM, require `dhrystone: DMIPS/MHz=` on the UART within 90 s: the board, cable and UART work | yes | no |
 | `make fpga-i9-kernel-prog` | build `kernel/tests/riscv32_bare/soc_i9.tkb` (as `riscv32-bare-soc` does), write it into the SPI flash's kernel slot (offset 0x210000), then load the SoC into SRAM | yes | flash kernel slot |
 | `make fpga-i9-kernel-smoke` | `fpga-i9-kernel-prog`, then require `takibi riscv32 hello` on the UART within 60 s | yes | flash kernel slot |
+| `make fpga-i9-hdmi-dvi [HDMI_MODE=640x480\|1080p30]` | build takibi-hardware's `designs/dvi_i9` colour bars (#47/#48; no `HDMI_MODE` means its Makefile's default), then its `hdmi-check`: load into SRAM, capture the HDMI output with the attached UVC dongle, check the eight bars | yes (+ capture dongle) | no |
+| `make fpga-i9-hdmi-fb` | build the `soc-fb` harness kernel (`kernel/tests/riscv32_kernel_soc/soc_i9_fb.tkb`) and write it into the flash kernel slot, build `soc_i9 FB=1`, then its `hdmi-check`: load into SRAM, let the kernel draw, capture, check the colour bands | yes (+ capture dongle) | flash kernel slot (left holding the harness) |
 | `make fpga-i9-term` | picocom at 115200 on the DAPLink serial port | yes (UART) | no |
 | `make fpga-hw-ci [CHECKS="a b"]` | takibi-hardware's `make ci` set and the extra checks its `docs/WORKFLOW.md` names, pass/fail per check | no | no |
 
-`fpga-i9-kernel-*` refuse unless `FPGA_I9_FLASH_KERNEL=1`: they overwrite the
+`fpga-i9-kernel-*` and `fpga-i9-hdmi-fb` refuse unless `FPGA_I9_FLASH_KERNEL=1`: they overwrite the
 board's flash kernel slot (whatever Linux image `soc-i9-flash` put there).
 The bitstream at flash offset 0 is never written. The maintainer approved
 this path (D44 on #1631, below); the variable keeps the flash write a
