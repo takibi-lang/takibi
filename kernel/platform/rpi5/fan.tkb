@@ -8,9 +8,9 @@
 // polarity on RP1 GPIO45 (function pwm1, pull-down). Under Linux without
 // the pwm-fan driver bound, that line sits low and the fan runs at full
 // speed (#1664). Takibi reaches the same state without the PWM block: it
-// makes GPIO45 a plain RP1 RIO output and drives it low. "Off" returns the
-// pin to the NULL function with its output disabled, which is how this
-// kernel left it before #1666.
+// makes GPIO45 a plain RP1 RIO output and drives it low. "Off" drives it
+// high. Releasing the pin instead (NULL function, output disabled) left the
+// fan at full speed on the board (2026-12-17).
 //
 // The sensor is the AVS monitor's read-only temperature status, as Linux's
 // bcm2711_thermal reads it; the conversion uses the board DTB's
@@ -104,8 +104,7 @@ fn platform_fan_state() -> PlatformFanResult {
     return PlatformFanResult::Off;
 }
 
-// Full on: GPIO45 a RIO output driven low. Off: NULL function, output
-// disabled, the pad back to output-disabled.
+// Full on: GPIO45 a RIO output driven low. Off: the same output driven high.
 fn platform_fan_set(on: bool) -> PlatformFanResult {
     if (on) {
         rp1_gpio_rio.bank2_out_clr = RPI5_FAN_GPIO_BIT;
@@ -115,10 +114,15 @@ fn platform_fan_set(on: bool) -> PlatformFanResult {
         rp1_gpio_ctrl.gpio45_ctrl =
             (rp1_gpio_ctrl.gpio45_ctrl & (0xFFFFFFFF ^ RP1_GPIO_FUNCSEL_MASK)) | RP1_GPIO_FUNCSEL_RIO;
     } else {
+        // Driven high, not released: a released pin falls to the pad's
+        // pull-down, which this fan reads as full speed (board run
+        // 2026-12-17, #1666).
+        rp1_gpio_rio.bank2_out_set = RPI5_FAN_GPIO_BIT;
+        rp1_gpio_rio.bank2_oe_set = RPI5_FAN_GPIO_BIT;
+        rp1_gpio_pads.gpio45 =
+            (rp1_gpio_pads.gpio45 | RP1_PAD_INPUT_ENABLE) & (0xFFFFFFFF ^ RP1_PAD_OUTPUT_DISABLE);
         rp1_gpio_ctrl.gpio45_ctrl =
-            (rp1_gpio_ctrl.gpio45_ctrl & (0xFFFFFFFF ^ RP1_GPIO_FUNCSEL_MASK)) | RP1_GPIO_FUNCSEL_NULL;
-        rp1_gpio_rio.bank2_oe_clr = RPI5_FAN_GPIO_BIT;
-        rp1_gpio_pads.gpio45 = rp1_gpio_pads.gpio45 | RP1_PAD_OUTPUT_DISABLE;
+            (rp1_gpio_ctrl.gpio45_ctrl & (0xFFFFFFFF ^ RP1_GPIO_FUNCSEL_MASK)) | RP1_GPIO_FUNCSEL_RIO;
     }
     return platform_fan_state();
 }
