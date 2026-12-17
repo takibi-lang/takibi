@@ -1,4 +1,5 @@
 use "kernel/lib/set_once.tkb";
+use "kernel/lib/private_syscall.tkb";
 use "kernel/lib/checked_u64.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/mm/address_space.tkb";
@@ -136,9 +137,6 @@ const LINUX_MSG_NOSIGNAL: usize = 0x4000;
 // lseek(0, -n, SEEK_CUR), which on a pipe is ESPIPE (GitHub issue #1042).
 const AARCH64_NR_LSEEK: usize = 62;
 let LINUX_ESPIPE: usize = 0 - 29;
-const AARCH64_NR_TAKIBI_UART_RX_WAIT: usize = 451;
-const AARCH64_NR_TAKIBI_PARENT_PROGRESS: usize = 452;
-const AARCH64_NR_TAKIBI_WORKLOAD_PROGRESS: usize = 453;
 let LINUX_EBADF: usize = 0 - 9;
 let LINUX_EFAULT: usize = 0 - 14;
 let LINUX_ERANGE: usize = 0 - 34;
@@ -6769,12 +6767,20 @@ enum ListenerReadyLabel: u8 { ConnectedFixture; Persistent; }
 // The answer of the root-supplied workload_peer_net_wake_progress (GitHub
 // issue #1641): /bin/peer-net-wake's step, mapped to the syscall result
 // at its one call site below.
-// The answer of the root-supplied kernel_syscall_test_control (GitHub
-// issues #1743, #1769): a value for the caller, or /bin/peer-net-wake's
-// block until a frame arrives.
+// GitHub issue #1726: Takibi's private range, tested on the caller's raw
+// number before syscall_number_canonical.
+inline fn takibi_private_syscall(raw: usize) -> bool {
+    return raw >= TAKIBI_NR_PRIVATE_BASE
+        && raw < TAKIBI_NR_PRIVATE_BASE + TAKIBI_NR_PRIVATE_COUNT;
+}
+
+// The answer of the root-supplied kernel_syscall_private (GitHub issues
+// #1726, #1743): a value for the caller, /bin/peer-net-wake's block until a
+// frame arrives, or the raw reader's block until a console byte arrives.
 must_use variant TestControlAnswer {
     Resume(usize);
     BlockNetRx;
+    BlockUartRx;
 }
 
 must_use variant WorkloadPeerNetWakeResult {
@@ -8255,8 +8261,14 @@ fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
                            x2: usize, x3: usize, x4: usize, frame_sp: usize)
         -> (usize, usize) !{unsafe} {
     // GitHub issues #1563 and #1663: the arch's number, mapped to the
-    // canonical one this file matches (the identity on AArch64).
-    let number: usize = syscall_number_canonical(raw_number);
+    // canonical one this file matches (the identity on AArch64). GitHub
+    // issue #1726: Takibi's private range (kernel/lib/private_syscall.tkb)
+    // is the same on every arch and is matched before the map, which sees
+    // Linux numbers only.
+    let mut number: usize = raw_number;
+    if (takibi_private_syscall(raw_number) == false) {
+        number = syscall_number_canonical(raw_number);
+    }
     kernel_activity_set(KernelActivity::Syscall);
     workload_ordinary_placement_note_syscall(number);
     let mut ext2_reader: SyscallExt2Reader = { false };
@@ -10457,29 +10469,14 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINTR),
                                       current_authority);
     }
-    if (number == AARCH64_NR_TAKIBI_UART_RX_WAIT) {
-        let guard = process_run_lock();
-        if (terminal_rx_pending(guard)) {
-            let mut value: usize = 0;
-            match terminal_rx_read(guard) {
-                UartRxReadResult::Byte(pair) => { let (byte, end) = pair; value = byte as usize; }
-                UartRxReadResult::EndFile => {}
-            }
-            process_run_unlock(guard);
-            return syscall_finish_current(frame, SyscallAction::Resume(value), current_authority);
-        }
-        process_run_unlock(guard);
-        kernel_process_current_set_pending_block(current_authority,
-            ProcessWaitReason::UartRx, 0);
-        return syscall_finish_current(frame, SyscallAction::Block, current_authority);
-    }
-
-    // GitHub issues #1743, #1769: the workload-progress syscall serves only
-    // the test image's EL0 fixtures. The root supplies its whole answer: a
-    // test root's runs the hooks (kernel/kernel/test_control_evidence.tkb),
-    // a production root's refuses every tag.
-    if (number == AARCH64_NR_TAKIBI_WORKLOAD_PROGRESS) {
-        match kernel_syscall_test_control(current_authority, x0, x1, x2, x3) {
+    // GitHub issues #1726, #1743: every private call is a test-image hook.
+    // The root supplies the whole answer: a test root's serves the three
+    // numbers (kernel/kernel/test_control_evidence.tkb), a production root's
+    // refuses them, so a production kernel has no private surface. Linux's
+    // 451-453 (cachestat, fchmodat2, map_shadow_stack) are not served and
+    // answer ENOSYS like any other unimplemented number.
+    if (takibi_private_syscall(number)) {
+        match kernel_syscall_private(current_authority, number, x0, x1, x2, x3) {
             TestControlAnswer::Resume(value) => {
                 return syscall_finish_current(frame, SyscallAction::Resume(value), current_authority);
             }
@@ -10488,18 +10485,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     ProcessWaitReason::NetRx, 0);
                 return syscall_finish_current(frame, SyscallAction::Block, current_authority);
             }
-        }
-    }
-
-    if (number == AARCH64_NR_TAKIBI_PARENT_PROGRESS) {
-        match kernel_process_uart_record_parent_progress(current_authority) {
-            ProcessUartProgressResult::Invalid => {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
-            }
-            ProcessUartProgressResult::Recorded => {
-                kernel_boot_log(
-                    "concurrency: parent progressed while child uart-blocked\n");
-                return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
+            TestControlAnswer::BlockUartRx => {
+                kernel_process_current_set_pending_block(current_authority,
+                    ProcessWaitReason::UartRx, 0);
+                return syscall_finish_current(frame, SyscallAction::Block, current_authority);
             }
         }
     }

@@ -67,6 +67,7 @@ TEST_CONTROL_ONLY = (
     "kernel_process_spread_timer_progress",
     "kernel_process_stack_owner_probe",
     "syscall_probe_ext2_position_holder",
+    "kernel_process_uart_record_parent_progress",
 )
 
 

@@ -528,7 +528,7 @@ def run_scalar_buffering(connection: socket.socket) -> bool:
         constants = {entry["name"]: entry["value"]
                      for entry in json.load(metadata)["constants"]}
     capacity = constants["KERNEL_UART_RX_CAPACITY"]
-    number = constants["AARCH64_NR_TAKIBI_UART_RX_WAIT"]
+    number = constants["TAKIBI_NR_UART_RX_WAIT"]
     scalar = gdb.Breakpoint("kernel_syscall_dispatch")
     scalar.condition = f"$x1 == {number}"
     connection.sendall(PAYLOAD[:1])

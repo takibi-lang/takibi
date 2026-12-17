@@ -1,6 +1,7 @@
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_termios.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
+use "kernel/lib/private_syscall.tkb";
 
 /* GitHub issue #635: /bin/peer-settings. A terminal settings change must wake
  * a reader that is already asleep in a canonical read, with no further UART
@@ -33,7 +34,7 @@ const KILL_SYSCALL: usize = 129;
 const GETCPU_SYSCALL: usize = 168;
 const CLONE_SYSCALL: usize = 220;
 const WAIT4_SYSCALL: usize = 260;
-const WORKLOAD_PROGRESS_SYSCALL: usize = 453;
+const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
 const PEER_SETTINGS_TAG: usize = 20;
 const PEER_SETTINGS_POLLS: usize = 20000;

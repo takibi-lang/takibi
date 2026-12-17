@@ -1,6 +1,7 @@
 use "kernel/arch/arm64/kernel/el0_affinity.tkb";
 use "kernel/arch/arm64/kernel/el0_termios.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
+use "kernel/lib/private_syscall.tkb";
 /* GitHub issue #228: the EL0 syscall-ABI test payload that used to be
  * hand-written AArch64 assembly in user_entry.S. Only the two register-level
  * scheduler-preemption probes remain in raw asm (user_payload_asm.S), since
@@ -668,7 +669,7 @@ fn initial_user_payload() !{unsafe} {
      */
     let mut scheduler_probe_slot: [u8; 8];
 
-    /* Syscall 451 delivers one raw byte directly when the child is Blocked,
+    /* TAKIBI_NR_UART_RX_WAIT delivers one raw byte directly when the child is Blocked,
      * and reads the UART ring when it is runnable. Canonical input would
      * hide an earlier queued byte until newline, letting a later interrupt
      * deliver its byte first. Choose raw input explicitly for this fixture,
@@ -690,7 +691,7 @@ fn initial_user_payload() !{unsafe} {
          * selected. */
         let uart_fixture: []const u8 = bs"irqtest\n";
         for want_byte in uart_fixture {
-            let c: usize = svc5(451, 0, 0, 0, 0, 0);
+            let c: usize = svc5(TAKIBI_NR_UART_RX_WAIT, 0, 0, 0, 0, 0);
             fail_if(src_loc(), c != (want_byte as usize));
         }
         /* Scheduler acceptance: private same-VA data plus GPR and SIMD
@@ -706,7 +707,7 @@ fn initial_user_payload() !{unsafe} {
 
         /* Accepted only if this parent reached the end of its compute
          * section while the child is still Blocked on UART RX. */
-        fail_if(src_loc(), svc5(452, 0, 0, 0, 0, 0) != 0);
+        fail_if(src_loc(), svc5(TAKIBI_NR_PARENT_PROGRESS, 0, 0, 0, 0, 0) != 0);
 
         /* GitHub issue #209: poll for the child with WNOHANG instead of
          * either spinning for a fixed count and hoping (the original) or

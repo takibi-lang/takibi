@@ -1,5 +1,6 @@
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
+use "kernel/lib/private_syscall.tkb";
 
 /* The three ext2 directory mutations on a peer (GitHub issue #597). A
  * static-PIE EL0 program, kept free of writable globals and compiled with
@@ -36,7 +37,7 @@ const CLONE_FORK_SIGCHLD: usize = 0x11;
 const PEER_WAIT_TAG: usize = 15;
 const SETAFFINITY_SYSCALL: usize = 122;
 const GETCPU_SYSCALL: usize = 168;
-const WORKLOAD_PROGRESS_SYSCALL: usize = 453;
+const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
 const PEER_MUTATION_TAG: usize = 14;
 const LINUX_AT_FDCWD: usize = 0xFFFFFFFFFFFFFF9C;
 const LINUX_AT_REMOVEDIR: usize = 0x200;

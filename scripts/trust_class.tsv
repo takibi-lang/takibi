@@ -56,7 +56,7 @@ hook	kernel/kernel/syscall.tkb	kernel/kernel/syscall_test_lifecycle.tkb	syscall 
 hook	kernel/init/exec.tkb	kernel/kernel/syscall_test_lifecycle.tkb	exec paths call the root-supplied persistent-shell lifecycle (#1629); a production root defines its own
 hook	kernel/kernel/process.tkb	kernel/kernel/workload_evidence.tkb	the scheduler, exit, clone, exec and wake paths call the root-supplied workload notes (workload_busy_note_selected, _starve_skips, workload_settings_wake_note_*) (#1641); a production root defines its own
 hook	kernel/kernel/syscall.tkb	kernel/kernel/workload_evidence.tkb	the socket, mutation and wait paths call the root-supplied workload notes (#1641); a production root defines its own
-hook	kernel/kernel/syscall.tkb	kernel/kernel/test_control_evidence.tkb	the workload-progress syscall calls the root-supplied kernel_syscall_test_control (#1743, #1769); kernel/init/production.tkb defines one that refuses every tag
+hook	kernel/kernel/syscall.tkb	kernel/kernel/test_control_evidence.tkb	the private system calls call the root-supplied kernel_syscall_private (#1726, #1743); kernel/init/production.tkb defines one that refuses every private number
 hook	kernel/arch/arm64/kernel/timer.tkb	kernel/kernel/workload_evidence.tkb	the timer tick calls the root-supplied workload_busy_note_tick (#1641); a production root defines its own
 hook	kernel/init/exec.tkb	kernel/kernel/workload_evidence.tkb	the daemon handoff calls the root-supplied workload_peer_daemon_handoff (#1641); a production root defines its own
 hook	kernel/kernel/task_mutex_wait.tkb	kernel/kernel/task_mutex_spin_evidence.tkb	the no-task TaskMutex spin calls the root-supplied task_mutex_no_task_spin_count (#1638); a production root defines its own

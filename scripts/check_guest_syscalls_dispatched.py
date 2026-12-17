@@ -21,6 +21,15 @@ Guest forms collected (lexical, comments stripped):
 Kernel side: `number == N` and `number == NAME` inside the dispatch function,
 NAME resolved against syscall.tkb's own constants.
 
+GitHub issue #1726: Takibi's private calls are numbered once, in
+kernel/lib/private_syscall.tkb (TAKIBI_NR_*, from 0x0100_0000), and the
+dispatch serves the whole range through `takibi_private_syscall(number)`. A
+guest may name a TAKIBI_NR_ constant directly or through a const of its own
+file. The former private numbers 451-453 are Linux's (cachestat, fchmodat2,
+map_shadow_stack) and answer ENOSYS: a guest that still issues one is
+refused, so a missed swap to the shared constant cannot pass as an ordinary
+unimplemented call.
+
 Controls: scripts/check_guest_syscalls_dispatched_controls.py.
 """
 
@@ -47,6 +56,18 @@ ASM_RE = re.compile(r"mov\s+x8\s*,\s*#?" + NUM + r"\s*(?:\\n\s*)?(?:\n\s*)?svc\s
 C_CALL_RE = re.compile(r"\bcall\(\s*" + NUM + r"\s*,")
 DISPATCH_HEADER_RE = function_header(DISPATCH_FN + r"\b")
 DISPATCH_RE = re.compile(r"\bnumber\s*==\s*([A-Za-z_0-9]+)\b")
+
+
+PRIVATE_TKB = "kernel/lib/private_syscall.tkb"
+PRIVATE_CALL = "takibi_private_syscall(number)"
+FORMER_PRIVATE = {451: "cachestat", 452: "fchmodat2", 453: "map_shadow_stack"}
+ALIAS_RE = re.compile(r"\bconst\s+([A-Z_][A-Z_0-9]*)\s*:\s*usize\s*=\s*(TAKIBI_NR_[A-Z_0-9]+)\s*;")
+
+
+def private_table() -> dict:
+    text = (ROOT / PRIVATE_TKB).read_text()
+    return {name: value for name, value in consts(code_only(text)).items()
+            if name.startswith("TAKIBI_NR_")}
 
 
 def to_int(text: str) -> int:
@@ -90,6 +111,12 @@ def file_guest_numbers(path: str, raw: str):
             return (), ()
         text = strip_tkb_comments(raw)
         table = consts(text)
+        shared = private_table()
+        table.update({name: shared[target] for name, target in ALIAS_RE.findall(text)
+                      if target in shared})
+        for name, value in shared.items():
+            if name in text and name not in table:
+                table[name] = value
         for name, value in table.items():
             if name.endswith("_SYSCALL"):
                 issued.append((value, f"{path}:{name}"))
@@ -164,6 +191,12 @@ def dispatched_uncached(raw: str):
     problems = []
     if not body:
         return numbers, [f"{SYSCALL_TKB}: no `fn {DISPATCH_FN}` body found"]
+    if PRIVATE_CALL in body:
+        shared = private_table()
+        base = shared.get("TAKIBI_NR_PRIVATE_BASE")
+        count = shared.get("TAKIBI_NR_PRIVATE_COUNT")
+        if base is not None and count is not None:
+            numbers.update(range(base, base + count))
     for m in DISPATCH_RE.finditer(body):
         arg = m.group(1)
         if re.fullmatch(NUM, arg):
@@ -182,6 +215,12 @@ def problems(sources: dict, expected: dict = None):
     dispatched, more = dispatched_numbers(sources)
     found += more
     for number in sorted(issued):
+        if number in FORMER_PRIVATE:
+            sites = sorted(set(issued[number]))
+            found.append(f"syscall {number} is issued by {', '.join(sites)}: it is "
+                         f"Linux's {FORMER_PRIVATE[number]} and answers ENOSYS since "
+                         f"#1726; name {PRIVATE_TKB}'s TAKIBI_NR_ constant instead")
+            continue
         if number not in dispatched and number not in expected:
             sites = sorted(set(issued[number]))
             found.append(f"syscall {number} is issued by {', '.join(sites)} "

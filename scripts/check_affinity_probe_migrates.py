@@ -16,11 +16,22 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 PROBE = ROOT / 'kernel/arch/arm64/kernel/affinity_probe.tkb'
 WATCHER = ROOT / 'scripts/kernel_affinity_gdb_check.py'
 SYSCALL = ROOT / 'kernel/kernel/syscall.tkb'
+# GitHub issue #1726: the probe names a private number from this file.
+PRIVATE = ROOT / 'kernel/lib/private_syscall.tkb'
 
 
 @per_file
 def source(text):
     return code_only(text)
+
+
+def private_value(token):
+    """A literal, or a TAKIBI_NR_ name resolved in kernel/lib/private_syscall.tkb."""
+    if token[0].isdigit():
+        return int(token, 0)
+    found = re.search(rf'\bconst {token}: usize = (0x[0-9a-fA-F_]+|\d+);',
+                      PRIVATE.read_text())
+    return int(found[1], 0) if found else None
 
 
 def problems(probe, watcher, syscall):
@@ -30,11 +41,12 @@ def problems(probe, watcher, syscall):
     if said is None:
         return ['probe no longer prints its symmetric-dispatch verdict']
     name = said[1].upper() + '_SYSCALL'
-    value = re.search(rf'\bconst {name}: usize = (\d+);', code)
-    watched = re.search(r'^DISPATCHED_SYSCALL = (\d+)$', watcher, re.M)
+    value = re.search(rf'\bconst {name}: usize = (\w+);', code)
+    watched = re.search(r'^DISPATCHED_SYSCALL = (0x[0-9a-fA-F_]+|\d+)$', watcher, re.M)
     if value is None or f'svc5({name},' not in code:
         errors.append('probe must declare and issue its reported syscall')
-    if value is None or watched is None or value[1] != watched[1]:
+    number = value and private_value(value[1])
+    if number is None or watched is None or number != int(watched[1], 0):
         errors.append('probe and GDB watcher disagree on the dispatched syscall')
     if 'affinity_cpu() != 1' not in code:
         errors.append('probe must check its CPU after the reported syscall')

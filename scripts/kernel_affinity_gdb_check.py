@@ -46,7 +46,8 @@ PINNED = b"affinity: pinned to cpu 1, where parent_progress answered without rer
 # breakpoint would land after the prologue, where they may be gone.
 HANDLER = "*kernel_process_uart_record_parent_progress"
 DISPATCH = "*kernel_syscall_dispatch"
-DISPATCHED_SYSCALL = 452
+# kernel/lib/private_syscall.tkb's TAKIBI_NR_PARENT_PROGRESS (#1726).
+DISPATCHED_SYSCALL = 0x01000001
 GETCPU_SYSCALL = 168
 # QEMU's gdbstub numbers vCPUs from 1: thread 1 is CPU0, thread 2 is CPU1.
 CPU0_THREAD = 1

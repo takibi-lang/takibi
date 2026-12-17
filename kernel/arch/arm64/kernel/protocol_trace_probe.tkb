@@ -1,5 +1,6 @@
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
+use "kernel/lib/private_syscall.tkb";
 
 /* The window scripts/validate_protocol_trace.py replays against
  * StackOwnership.tla (GitHub issue #606). A static-PIE EL0 program, kept
@@ -26,7 +27,7 @@ const CLONE_SYSCALL: usize = 220;
 const WAIT4_SYSCALL: usize = 260;
 const NANOSLEEP_SYSCALL: usize = 101;
 const SETAFFINITY_SYSCALL: usize = 122;
-const WORKLOAD_PROGRESS_SYSCALL: usize = 453;
+const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
 const GETCPU_SYSCALL: usize = 168;
 const YIELD_SYSCALL: usize = 124;
 const PROTOCOL_TRACE_ARRIVAL_POLLS: usize = 1000000;

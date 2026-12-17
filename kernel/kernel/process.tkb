@@ -12719,6 +12719,7 @@ fn kernel_process_uart_wake(guard: borrow ProcessRunGuard[&scheduled_process_run
 // suspended on UART RX. "current has a live child" already implies current
 // is playing the parent role (only a parent-role slot has one), so that
 // replaces the old explicit execution_process != Parent check.
+#[test_only]
 fn kernel_process_uart_record_parent_progress(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running])
         -> ProcessUartProgressResult {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {

@@ -1,0 +1,31 @@
+// Takibi's private system call numbers (GitHub issue #1726, maintainer
+// decision of 2026-12-16): one range from 0x0100_0000, the same on every
+// architecture, far from Linux's numbers and from the ranges Linux reserves
+// (0x000f_0000 and up for ARM private calls, bit 30 for x32, 2^31 and above
+// as negative). The kernel and the EL0 fixtures that issue them both use
+// this file, so a number is written once.
+//
+// The dispatcher matches the range on the caller's raw number, before
+// syscall_number_canonical, which then maps Linux numbers only. Every
+// private call is a test-image hook: a test root serves them and a
+// production root answers EINVAL (the implementation note on #1726), so a
+// production kernel has no private system call surface.
+//
+// Current limitations (2026-12-17):
+// - Three numbers; a new private call takes the next one and widens
+//   TAKIBI_NR_PRIVATE_COUNT.
+// - Constants only: the EL0 fixtures use this file too, and the range
+//   test is the dispatcher's (takibi_private_syscall in syscall.tkb).
+
+// One console byte, or block until one arrives (the test payload's raw
+// reader).
+const TAKIBI_NR_UART_RX_WAIT: usize = 0x01000000;
+// The affinity probe's parent reports progress while its child is
+// UART-blocked.
+const TAKIBI_NR_PARENT_PROGRESS: usize = 0x01000001;
+// The workload-progress hooks of the test image's fixtures (tags in
+// kernel/kernel/test_control_evidence.tkb).
+const TAKIBI_NR_WORKLOAD_PROGRESS: usize = 0x01000002;
+
+const TAKIBI_NR_PRIVATE_BASE: usize = 0x01000000;
+const TAKIBI_NR_PRIVATE_COUNT: usize = 3;

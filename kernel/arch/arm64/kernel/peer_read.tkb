@@ -1,6 +1,7 @@
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_termios.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
+use "kernel/lib/private_syscall.tkb";
 
 /* GitHub issue #533: a bounded read-only filesystem workload admitted to
  * the secondary CPU. This is a standalone static-PIE EL0 program, kept free
@@ -20,7 +21,7 @@ const CLOSE_SYSCALL: usize = 57;
 const READ_SYSCALL: usize = 63;
 const EXIT_SYSCALL: usize = 93;
 const GETCPU_SYSCALL: usize = 168;
-const WORKLOAD_PROGRESS_SYSCALL: usize = 453;
+const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
 const PEER_READ_TAG: usize = 3;
 const PEER_CORE_READY_TAG: usize = 10;
 const PEER_READ_READY_TAG: usize = 11;

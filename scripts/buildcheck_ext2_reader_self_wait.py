@@ -117,8 +117,8 @@ MUTATING_ARMS = {
     "syscall_write_segment": "write (64) and sendto with no address (206) "
                              "to an ext2 file, through syscall_ext2_write_locked",
     "syscall_truncate_parked": "truncate (45) to a retained inode",
-    "kernel_syscall_test_control": "the test root's workload-progress hooks (453, "
-                                   "#1743): tag 31's deferred-reclaim fixture "
+    "kernel_syscall_private": "the test root's private calls (0x0100_0000.., "
+                              "#1726, #1743): tag 31's deferred-reclaim fixture "
                                    "(#1626), whose try never waits",
     "syscall_writev_current": "writev (66) to an ext2 file, through "
                               "syscall_ext2_write_locked",

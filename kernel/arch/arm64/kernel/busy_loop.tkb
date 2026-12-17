@@ -1,6 +1,7 @@
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_affinity.tkb";
 use "kernel/arch/arm64/kernel/el0_clock.tkb";
+use "kernel/lib/private_syscall.tkb";
 /* The two CPU-bound EL0 programs /etc/inittab starts as `respawn` entries,
  * built from this one source and linked twice with different ELF entry
  * points (-e busy_loop_a, -e busy_loop_b; see the Makefile's
@@ -25,7 +26,7 @@ use "kernel/arch/arm64/kernel/el0_clock.tkb";
  * lives in a local for that reason.
  */
 
-const WORKLOAD_PROGRESS_SYSCALL: usize = 453;
+const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
 const WORKLOAD_EXIT_SYSCALL: usize = 93;
 const WORKLOAD_ANSWER_EXIT: usize = 2;
 const WORKLOAD_ANSWER_SIGTERM: usize = 3;

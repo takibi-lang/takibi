@@ -1,5 +1,5 @@
 // Kernel-test file (scripts/trust_class.tsv): the test root's half of the
-// workload-progress syscall, linked only by the test root
+// private system calls, linked only by the test root
 // (kernel/init/test_driver.tkb).
 //
 // GitHub issues #1743 and #1769: every tag of this syscall is a hook for an
@@ -8,7 +8,7 @@
 // of them arm kernel behaviour no production process may ask for: tag 24
 // makes a core spin with interrupts masked, tag 26 opens EL1 preemption to
 // the caller. syscall.tkb calls the root-supplied
-// kernel_syscall_test_control for the whole syscall; kernel/init/
+// kernel_syscall_private for every private number; kernel/init/
 // production.tkb defines one that refuses every tag, so a production image
 // links none of the hooks below and answers EINVAL to any caller.
 //
@@ -18,12 +18,47 @@
 // Current limitations (2026-12-17):
 // - Integers are the EL0 wire encoding the fixtures read; the fixtures'
 //   sources name each tag's meaning.
-// - The syscall number is still Linux's map_shadow_stack (GitHub issue
-//   #1726); syscall.tkb names it only through
-//   AARCH64_NR_TAKIBI_WORKLOAD_PROGRESS.
+// - The numbers are kernel/lib/private_syscall.tkb's (GitHub issue #1726);
+//   the dispatcher calls kernel_syscall_private for any number in that
+//   range.
 use "kernel/kernel/el1_preempt_scenario.tkb";
 
-fn kernel_syscall_test_control(
+fn kernel_syscall_private(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        number: usize, x0: usize, x1: usize, x2: usize, x3: usize)
+        -> TestControlAnswer !{unsafe} {
+    // The test payload's raw console reader: one byte, or block until one
+    // arrives.
+    if (number == TAKIBI_NR_UART_RX_WAIT) {
+        let guard = process_run_lock();
+        if (terminal_rx_pending(guard)) {
+            let mut value: usize = 0;
+            match terminal_rx_read(guard) {
+                UartRxReadResult::Byte(pair) => { let (byte, end) = pair; value = byte as usize; }
+                UartRxReadResult::EndFile => {}
+            }
+            process_run_unlock(guard);
+            return TestControlAnswer::Resume(value);
+        }
+        process_run_unlock(guard);
+        return TestControlAnswer::BlockUartRx;
+    }
+    // The affinity probe's parent progressed while its child was
+    // UART-blocked.
+    if (number == TAKIBI_NR_PARENT_PROGRESS) {
+        match kernel_process_uart_record_parent_progress(current_authority) {
+            ProcessUartProgressResult::Invalid => { return TestControlAnswer::Resume(LINUX_EINVAL); }
+            ProcessUartProgressResult::Recorded => {
+                kernel_boot_log("concurrency: parent progressed while child uart-blocked\n");
+                return TestControlAnswer::Resume(0);
+            }
+        }
+    }
+    return test_control_workload(current_authority, x0, x1, x2, x3);
+}
+
+// TAKIBI_NR_WORKLOAD_PROGRESS: x0 is the tag.
+private fn test_control_workload(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         x0: usize, x1: usize, x2: usize, x3: usize) -> TestControlAnswer !{unsafe} {
     // #1626 S2: /bin/protocol-trace's TaskMutex park

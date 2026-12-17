@@ -129,6 +129,7 @@ fn process_test_evidence_uart_wakes() -> usize {
     return atomic_word_load(&process_test_evidence.uart_wakes);
 }
 
+#[test_only]
 fn process_test_evidence_record_uart_parent_progress() {
     atomic_word_fetch_add(&process_test_evidence.uart_parent_progress, 1);
 }

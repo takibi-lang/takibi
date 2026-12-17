@@ -39,6 +39,15 @@ def main() -> int:
             ASM: sources[ASM] + '\n    mov x8, #127\n    svc #0\n'},
         'C raw-ABI call for an undispatched number': {
             C_WORKLOAD: replace_once(sources[C_WORKLOAD], 'call(172,', 'call(127,')},
+        # #1726: a former private number, even listed as expected ENOSYS.
+        'probe constant back at 453': {
+            PROBE: replace_once(probe, 'WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;',
+                                'WORKLOAD_PROGRESS_SYSCALL: usize = 453;')},
+        'literal svc of a former private number': {
+            PROBE: probe + '\nfn control() { svc5(451, 0, 0, 0, 0, 0); }\n'},
+        'private range no longer dispatched': {
+            SYSCALL_TKB: replace_once(kernel, 'if (takibi_private_syscall(number)) {',
+                                      'if (takibi_private_syscall(number + 1)) {')},
     }
     for name, change in controls.items():
         for path, text in change.items():
@@ -49,12 +58,14 @@ def main() -> int:
     assert not problems({**sources, **undispatched}, {127: 'control'}), 'expected'
     assert problems(sources, {127: 'stale: nobody issues it'}), 'stale unissued'
     assert problems(sources, {124: 'stale: dispatched'}), 'stale dispatched'
+    former = {PROBE: probe + '\nfn control() { svc5(452, 0, 0, 0, 0, 0); }\n'}
+    assert problems({**sources, **former}, {452: 'control'}), 'former private listed'
     # Prose is not code.
     assert not problems({**sources, PROBE: probe +
                          '\n// const X_SYSCALL: usize = 127; svc5(127, 0)\n'}), 'comment'
     report_pass('guest-syscalls-dispatched controls',
-                f'production passes and {len(controls) + 2} undispatched or stale shapes fail',
-                controls=len(controls) + 2)
+                f'production passes and {len(controls) + 3} undispatched or stale shapes fail',
+                controls=len(controls) + 3)
     return 0
 
 

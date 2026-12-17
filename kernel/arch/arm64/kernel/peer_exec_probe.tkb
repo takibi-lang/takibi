@@ -1,4 +1,5 @@
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
+use "kernel/lib/private_syscall.tkb";
 
 /* execve on a peer (GitHub issue #610): two static-PIE EL0 programs linked
  * from this one object, kept free of writable globals and compiled with
@@ -18,7 +19,7 @@ const EXIT_SYSCALL: usize = 93;
 const EXECVE_SYSCALL: usize = 221;
 const SETAFFINITY_SYSCALL: usize = 122;
 const GETCPU_SYSCALL: usize = 168;
-const WORKLOAD_PROGRESS_SYSCALL: usize = 453;
+const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
 const PEER_EXEC_TAG: usize = 18;
 const PEER_EXEC_ON_PEER: usize = 1;
 const PEER_EXEC_ON_CORE0: usize = 2;

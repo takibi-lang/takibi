@@ -52,14 +52,14 @@ fn kernel_ddb_console_probe_report() {
 fn kernel_ddb_console_probe_note_entry() {
 }
 
-// kernel/kernel/test_control_evidence.tkb: the workload-progress syscall
-// (GitHub issues #1743, #1769). Every tag is a hook for a test-image
+// kernel/kernel/test_control_evidence.tkb: Takibi's private system calls
+// (GitHub issues #1726, #1743, #1769). Each is a hook for a test-image
 // fixture -- among them the hang-core masked spin and the real EL1
-// preemption window -- so a production image answers EINVAL to any caller
-// and links none of them.
-fn kernel_syscall_test_control(
+// preemption window -- so a production image answers EINVAL to every
+// private number and links none of them.
+fn kernel_syscall_private(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        x0: usize, x1: usize, x2: usize, x3: usize) -> TestControlAnswer {
+        number: usize, x0: usize, x1: usize, x2: usize, x3: usize) -> TestControlAnswer {
     return TestControlAnswer::Resume(LINUX_EINVAL);
 }
 

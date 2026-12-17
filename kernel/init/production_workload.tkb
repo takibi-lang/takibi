@@ -5,7 +5,7 @@
 // production image runs no such fixture, so each hook here is what those
 // paths do with nothing to report to: notes do nothing and the scheduler
 // skips no pick. The workload-progress syscall's answers are not here: the
-// production root's kernel_syscall_test_control (kernel/init/production.tkb)
+// production root's kernel_syscall_private (kernel/init/production.tkb)
 // refuses every tag without them (GitHub issues #1743, #1769).
 //
 // Current limitations (2026-12-10):

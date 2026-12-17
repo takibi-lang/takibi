@@ -11,10 +11,11 @@
 // clock_gettime64 for 113, 407 clock_nanosleep_time64 for 115, 414
 // ppoll_time64 for 73), so the time32 numbers are Absent on rv32 even
 // though AArch64 serves them. 451-453 are Linux's cachestat, fchmodat2 and
-// map_shadow_stack on rv32, which this kernel does not implement: they are
-// Absent, and the Takibi-private calls AArch64 serves there (UART RX wait,
-// parent and workload progress, kernel test payloads) have no rv32 number
-// until an rv32 test needs one (local decision on #1663, 2026-12-11).
+// map_shadow_stack, which this kernel does not implement: they are Absent,
+// as they now are on AArch64. Takibi's private calls are not in this table:
+// they are numbered from 0x0100_0000 on every architecture
+// (kernel/lib/private_syscall.tkb, GitHub issue #1726) and the dispatcher
+// matches that range before the map.
 //
 // A number is listed only when its handler reads and writes the user ABI's
 // layouts (kernel/lib/user_abi_layout.tkb) or touches no user struct whose

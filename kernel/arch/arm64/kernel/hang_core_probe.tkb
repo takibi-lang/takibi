@@ -1,4 +1,5 @@
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
+use "kernel/lib/private_syscall.tkb";
 
 /* Reboot while a peer core spins with IRQs masked (GitHub issue #980).
  * A static-PIE EL0 program, kept free of writable globals and compiled with
@@ -18,7 +19,7 @@ const EXIT_SYSCALL: usize = 93;
 const SETAFFINITY_SYSCALL: usize = 122;
 const REBOOT_SYSCALL: usize = 142;
 const GETCPU_SYSCALL: usize = 168;
-const WORKLOAD_PROGRESS_SYSCALL: usize = 453;
+const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
 const HANG_CORE_TAG: usize = 24;
 const HANG_CORE_ARM: usize = 0;
 const HANG_CORE_SPINNING: usize = 1;

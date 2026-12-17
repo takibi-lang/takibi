@@ -436,7 +436,10 @@ KERNEL_GC_LIST = --print-gc-sections > $@.gc-sections
 # absent from both production closures. The production roots (GitHub issue
 # #1630) are compiled only into the production images, which run no unused
 # check: production files keep functions only the test root calls.
+# kernel/lib/private_syscall.tkb (#1726) holds constants only, which the
+# unused check does not read.
 KERNEL_UNUSED_EXEMPT := \
+	kernel/lib/private_syscall.tkb \
 	kernel/init/production.tkb \
 	kernel/init/production_workload.tkb \
 	kernel/platform/qemu/production.tkb \

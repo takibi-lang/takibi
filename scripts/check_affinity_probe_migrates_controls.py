@@ -12,7 +12,7 @@ def main():
     cases = [
         (probe.replace('answered without rerouting', 'done'), watcher, syscall),
         (probe.replace('svc5(PARENT_PROGRESS_SYSCALL,', 'svc5(WRITE_SYSCALL,'), watcher, syscall),
-        (probe, watcher.replace('DISPATCHED_SYSCALL = 452', 'DISPATCHED_SYSCALL = 160'), syscall),
+        (probe, watcher.replace('DISPATCHED_SYSCALL = 0x01000001', 'DISPATCHED_SYSCALL = 0x01000002'), syscall),
         (probe.replace('affinity_cpu() != 1', 'false'), watcher, syscall),
         (probe, watcher.replace('*kernel_process_uart_record_parent_progress', '*kernel_process_migrate_current'), syscall),
         (probe, watcher.replace('handler.condition = f"$_thread == {CPU1_THREAD}"', 'handler.condition = "true"'), syscall),
