@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2176 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2177 | 2026-10-12 .. 2026-12-17 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 222 |
+| class `worker-slip` (a slip in a worker's own procedure) | 223 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 163 |
 
@@ -224,3 +224,4 @@ every total and trend below leaves them out.
 | D2678 | 2026-12-17 | kernel | openat without O_CREAT takes its ext2 inode reference (ext2_inode_ofd_get) holding no mutation guard, and its rollback after a failed position allocation or descriptor install dropped that reference through wrappers (ext2_inode_ofd_put, ext2_file_position_close, unified_object_free) that asserted an empty cleanup batch; an unlink in the gap made the drop the inode's last, so the kernel fail-stopped | build check | #1842 |
 | D2679 | 2026-12-17 | kernel | a failed clone's undo (unified_fd_clone_undo_finish) dropped references to objects the parent shares through a wrapper that asserted an empty cleanup batch; if another parent thread closed and unlinked the file meanwhile, the undo's drop was the last and the kernel fail-stopped | build check | #1842 |
 | D2680 | 2026-12-17 | compiler | a use path that cannot be read (an @ arch file the selected --arch-dir lacks) escaped Use_resolver as an uncaught Sys_error from the file reader instead of a diagnostic naming the file that wrote the use | build check | #1841 |
+| D2681 | 2026-12-17 | worker-slip | a new riscv32 extern file was committed without its scripts/trusted_modules.tsv row | build check | #1841 |
