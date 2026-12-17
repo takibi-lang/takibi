@@ -116,3 +116,34 @@ edits the reverted kernel makes.
   `--kernel-allowed-callers`, `--check-ext2-release-log`). Merging the two
   images is therefore a choice between two different binaries, not a free
   dedup. The lanes that boot kernel-debug test code no other lane boots.
+
+## Where reverted runs spend their guest time
+
+Guest seconds from the uart-timing logs of land 279b9092 (one run each).
+`sig` is when the reverted signature first appears; `end` is when the run
+stops. Every reverted run currently continues the whole ordinary suite after
+its signature.
+
+| Window | armed end | reverted sig | reverted end | after sig |
+|---|---:|---:|---:|---:|
+| 603 | 116 | 44 | 127 | 83 |
+| 609 | 114 | 43 | 46 | 3 |
+| 635 | - | 121 | 124 | 3 |
+| 651 | 169 | 1 | 122 | 121 |
+| 678 | 113 | 2 | 112 | 110 (its post-check reads the full suite) |
+| 705 | - | 95 | 168 | 73 |
+| 705-missed-arrival | - | 71 | 143 | 72 |
+| 761-unbounded | - | 80 | 101 | 21 |
+| 830-core0 | - | 6 | 113 | 107 |
+| 905-late-wake | - | 76 | 113 | 37 |
+| 1194-el0-spsr | - | 6 | 9 | 3 |
+| 1194-no-pan | - | 6 | 113 | 107 |
+| 638-no-consult | - | 65 | 68 | 3 |
+| 1211 | 114 | 98 | 99 | 1 |
+| 1481-selected-busy | 118 | 62 | 65 | 3 |
+| 1481-selected-refused | 118 | 58 | 61 | 3 |
+| 1481-landed-refused | 114 | 61 | 64 | 3 |
+
+About 640 of the roughly 1,650 reverted guest seconds come after the
+signature (678 excluded). The eight armed runs above take about 980 guest seconds
+and cannot end early: each must pass the whole suite.
