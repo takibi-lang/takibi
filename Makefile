@@ -41,6 +41,14 @@ export TAKIBI_LANE_ROOT_PID
 # skipped the check. scripts/slowcheck_make_delete_on_error.py is the control.
 .DELETE_ON_ERROR:
 
+# GitHub issue #1852: a worker's make runs below a land's. Once per
+# top-level make outside scripts/land.sh, which exports
+# TAKIBI_LAND_PRIORITY: nice 9 (heavy recipes 19 through NICE_HEAVY) and
+# ionice idle; see scripts/worker_priority.sh for the measurement.
+ifeq ($(MAKELEVEL)$(TAKIBI_LAND_PRIORITY),0)
+_WORKER_PRIORITY := $(shell sh scripts/worker_priority.sh)
+endif
+
 # Invoke the built binary directly rather than "dune exec takibi --": dune
 # exec re-checks/re-locks the workspace on every call, which serializes
 # concurrent invocations under `make -j`. Every .o rule below depends on
