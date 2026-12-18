@@ -45,7 +45,7 @@ def image_counts(extra_kernel=""):
     run = subprocess.run(
         ["make", "-s", "--no-print-directory", "-f", "Makefile",
          "--eval", count, "race-image-count"],
-        capture_output=True, text=True)
+        capture_output=True, text=True, timeout=10)
     if run.returncode != 0:
         raise SystemExit("FAIL race-window-builds: make could not count the "
                          "race images: " + run.stderr.strip())
