@@ -2,11 +2,11 @@
   "date": "2026-12-18",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "60a96c4c8d275772d269cf5e2ddb509a503e25dc9501a817215e1f754d5eaa57",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto d758264c: this branch's review, rebound to the merged sources (upstream's record was 2026-12-18 incremental/measured). Rebased onto 868280dde. Issue #1854 step 1a: the Makefile exports TAKIBI_LANE_TIMING_DIR=_build/worker-lane-timing for a top-level make outside an aggregate (lane receipts only). No kernel source, layout, allocator, linker script or compiler code generation changed.",
+  "source_sha256": "2e8e19304f4ff6cae773d49d504b049aeeef1a44a0a6925aef85c2ab0b3c4c4a",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto d13ab9fe: this branch's review, rebound to the merged sources (upstream's record was 2026-12-18 incremental/reuse). Issue #1787 on origin/main 9f27a3005: lib/type_inf.ml passes Init_flow the type checker's resolved overload instead of the bare-name callee. Checker-only change: no code generation path changes, and no kernel overload set differs in borrow uninit, so the kernels compile to the same images; no workload re-run.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse: the change is a receipt directory for host-side lane timing; no recipe that builds a kernel image or the compiler changes its commands, so the images are byte-identical to origin/main's and the last measured record stands.",
+  "assessment": "Reuse: no code generation, layout, allocator or kernel source change; the previous measured record (#1843, 3560d1d07) stands. make kernelbuild-check and slowcheck passed at the branch head.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
