@@ -91,7 +91,7 @@ def holds(uart_path: str, windows: str) -> int:
         print("FAIL race-window-holds", file=sys.stderr)
         return 1
     report_pass("race-window-holds", "every window armed in this boot held",
-                windows=windows)
+                windows=len(windows.split(",")))
     return 0
 
 
