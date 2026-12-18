@@ -184,8 +184,15 @@ def commit(inv, run_dir, tested, env=os.environ):
             if name not in now:
                 now[name] = lane_inputs.key_parts(lane, inv=inv)
             if lane_inputs.combine(now[name]) != key:
-                print(f"lane-cache: not recording {lane}: its inputs changed during the run",
-                      flush=True)
+                # Name the components (#1861: the bare line hid that only
+                # the artifacts had moved, built by a lane recipe).
+                try:
+                    taken = json.loads((run_dir / f"key-{name}").read_text(encoding="ascii"))
+                except (OSError, ValueError):
+                    taken = None
+                moved = ", ".join(lane_inputs.changed(taken, now[name]))
+                print(f"lane-cache: not recording {lane}: its inputs changed during the run"
+                      f" ({moved})", flush=True)
                 continue
             if record(inv, lane, key, tested, env=env, parts=now[name]):
                 count += 1

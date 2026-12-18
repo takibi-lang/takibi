@@ -136,6 +136,18 @@ def main():
             expect("commit rehashes a shared inventory once", calls == ["lane-a"])
             expect("a key that moved during the run is not recorded",
                    sorted(p.name for p in verdicts.glob("*.json")) == ["lane-a.json"])
+            # #1861: the refusal names the components that moved since the
+            # run's key was taken (there, only artifacts a lane built).
+            name = lane_cache.lane_inputs.inventory_name(shared, "lane-a")
+            then_parts = {"scripts": "s1", "artifacts": "a0"}
+            (run_dir / f"key-{name}").write_text(json.dumps(then_parts) + "\n")
+            moved_run = run_dir / "ran"
+            moved_run.write_text(f"lane-a {lane_cache.lane_inputs.combine(then_parts)}\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                lane_cache.commit(shared, run_dir, a, {"TAKIBI_LANE_CACHE_VERDICTS": str(repo / "moved")})
+            expect("a moved key's refusal names the moved component",
+                   "changed during the run (artifacts)" in out.getvalue())
             recorded = json.loads((verdicts / "lane-a.json").read_text())
             expect("a recorded verdict keeps its key components",
                    recorded.get("parts") == now_parts and recorded["key"] == k_now)
