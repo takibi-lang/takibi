@@ -56,6 +56,13 @@ the reason is appended to `.git/takibi-land/queue-overrides.log` and the
 land log. Queue state and its log (`queue.tsv`, `queue.log`) are under
 `.git/takibi-land/`.
 
+Once a branch is queued its worker reports and ends (maintainer,
+2026-12-18, #1852): it does not wait for the land. A further slice of the
+same issue is committed on that worker's queued branch, as a new commit
+stacked on the queued head, and is queued again (`add` moves the entry to
+the new head). Another issue goes to a fresh worker. There is no `next`
+integration branch (rejected).
+
 ## The plain land
 
 `scripts/land.sh` is the only way an agent pushes: a direct `git push`

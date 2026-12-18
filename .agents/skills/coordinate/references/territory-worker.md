@@ -228,6 +228,13 @@ back fixes that a coordinator default calls for.
 
 ## Report
 
+Once the coordinator queues your branch, you report and end (maintainer,
+2026-12-18, #1852): it does not wait for the land. A further slice of the
+same issue is committed on your queued branch, as a new commit
+stacked on the queued head, and is queued again (`add` moves the entry to
+the new head). Another issue goes to a fresh worker, not to you. There is no `next`
+integration branch (rejected).
+
 End with exactly this shape, in English, short:
 
 ```

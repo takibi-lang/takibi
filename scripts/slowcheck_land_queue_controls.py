@@ -33,10 +33,16 @@ from control_patch import replace_once
 from pass_line import report_pass
 
 REPO = Path(__file__).resolve().parents[1]
-for name in ('TAKIBI_LAND_ALLCHECK', 'TAKIBI_LANE_TIMING_DIR', 'TAKIBI_AWAIT_TIMING_LANE',
-             'TAKIBI_RESOURCE_LEASE_HELD', 'TAKIBI_LANE_CACHE_TESTED', 'TAKIBI_LANE_CACHE_DIR',
-             'TAKIBI_LAND_FULL', 'TAKIBI_LAND_SINGLE_REASON', 'GIT_DIR', 'GIT_WORK_TREE'):
-    os.environ.pop(name, None)
+os.environ.pop('TAKIBI_LAND_ALLCHECK', None)
+os.environ.pop('TAKIBI_LANE_TIMING_DIR', None)
+os.environ.pop('TAKIBI_AWAIT_TIMING_LANE', None)
+os.environ.pop('TAKIBI_RESOURCE_LEASE_HELD', None)
+os.environ.pop('TAKIBI_LANE_CACHE_TESTED', None)
+os.environ.pop('TAKIBI_LANE_CACHE_DIR', None)
+os.environ.pop('TAKIBI_LAND_FULL', None)
+os.environ.pop('TAKIBI_LAND_SINGLE_REASON', None)
+os.environ.pop('GIT_DIR', None)
+os.environ.pop('GIT_WORK_TREE', None)
 
 REAL = ('land.sh', 'land_queue.py', 'checkpoint_rebase.py', 'defect_rebase.py', 'land_route.sh',
         'land_light_paths', 'land_lock_paths', 'vcpu_lease.sh', 'resource_lease.sh')
@@ -279,17 +285,18 @@ def main():
         run(case, source)
     mutant = replace_once(source, 'if ! queue_guard=$(python3 scripts/land_queue.py guard '
                           '--head "$pre_rebase"); then', 'if ! queue_guard=$(true); then')
+    refused = 0
     try:
         run(case_refusal, mutant)
     except AssertionError:
-        pass
-    else:
+        refused += 1
+    if not refused:
         raise AssertionError('a land.sh without the queue guard was accepted')
     report_pass('land-queue-controls',
                 f'{len(CASES)} queue lands against a local bare remote (one allcheck per green '
                 'stack, a planted middle culprit isolated with its green prefix landed, refusal '
                 'and logged override, D id renumbering, a blocked rebase) and 1 guard-less '
-                'mutant refused', cases=len(CASES), mutants=1)
+                'mutant refused', cases=len(CASES), mutants=refused)
 
 
 if __name__ == '__main__':

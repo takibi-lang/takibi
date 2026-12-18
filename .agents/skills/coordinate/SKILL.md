@@ -96,6 +96,13 @@ red stack itself, landing the green prefix; decide intermittent vs real for
 the culprit it names before sending it back. Every branch keeps its own
 commits and closing commit. Never run two lands at once.
 
+Once a branch is queued its worker reports and ends (maintainer,
+2026-12-18, #1852): it does not wait for the land. A further slice of the
+same issue is committed on that worker's queued branch, as a new commit
+stacked on the queued head, and is queued again (`add` moves the entry to
+the new head). Another issue goes to a fresh worker. There is no `next`
+integration branch (rejected).
+
 Only the coordinator lands, from the main checkout (`scripts/land.sh`
 refuses any branch but `main`).
 

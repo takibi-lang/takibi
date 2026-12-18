@@ -61,6 +61,25 @@ resource_lease_vcpu_budget() {
     printf '%s\n' "${TAKIBI_QEMU_VCPU_BUDGET:-$(nproc)}"
 }
 
+# GitHub issue #1852: the worker cap. Outside a land (TAKIBI_LAND_ALLCHECK
+# unset) a runner takes slots only from the first CAP of the budget, so all
+# worker guests on the host together hold at most CAP vCPUs, and the slots
+# above CAP are always free when a land starts: a worker kernelcheck already
+# running when land.lock is taken can overlap the land's lanes by at most
+# CAP vCPUs instead of the whole budget. The default is half the budget
+# (12 of 24 on this host; the measurement is on #1852);
+# TAKIBI_QEMU_WORKER_VCPU_CAP overrides it, and it is never below the
+# largest guest (4 vCPUs), so every worker lane can still run.
+resource_lease_vcpu_worker_cap() {
+    local budget cap
+    budget="$(resource_lease_vcpu_budget)"
+    cap="${TAKIBI_QEMU_WORKER_VCPU_CAP:-$((budget / 2))}"
+    case "$cap" in ''|*[!0-9]*) cap=$((budget / 2)) ;; esac
+    [ "$cap" -lt 4 ] && cap=4
+    [ "$cap" -gt "$budget" ] && cap="$budget"
+    printf '%s\n' "$cap"
+}
+
 # How many vCPU slots PID holds, by its open descriptors.
 resource_lease_vcpu_held_by() {
     local pid="$1" dir fd target n=0
@@ -165,7 +184,12 @@ resource_lease_vcpu_ticket_key() {
             i=$((i + 1))
         done
     fi
-    printf '%010d-%03d-%s-%s\n' "${origin%.*}" "$rank" "$began" "$$"
+    # GitHub issue #1852: a land's runner sorts before every worker's, so a
+    # worker waiting at the head for its capped slots never holds the land's
+    # lanes back from the slots above the cap.
+    local class=1
+    [ -n "${TAKIBI_LAND_ALLCHECK:-}" ] && class=0
+    printf '%s-%010d-%03d-%s-%s\n' "$class" "${origin%.*}" "$rank" "$began" "$$"
 }
 
 RESOURCE_LEASE_VCPU_TICKET_FD=""
@@ -379,6 +403,9 @@ resource_lease_vcpu_acquire() {
     [ "$have" -ge "$want" ] && return 0
     resource_lease_land_wait || return 1
     budget="$(resource_lease_vcpu_budget)"
+    if [ -z "${TAKIBI_LAND_ALLCHECK:-}" ]; then
+        budget="$(resource_lease_vcpu_worker_cap)"
+    fi
     if [ "$want" -gt "$budget" ]; then
         echo "error: a guest of $want vCPUs can never fit the budget of $budget" >&2
         return 1
