@@ -201,6 +201,23 @@ def run_land(top, q, tops):
 
 def cmd_land(_args):
     os.chdir(out('rev-parse', '--show-toplevel'))
+    if git('fetch', '--quiet', 'origin', 'main', check=False).returncode != 0:
+        print('land_queue: fetch failed', file=sys.stderr)
+        return 4
+    if not contained('main', 'origin/main'):
+        print('land_queue: main has commits origin/main lacks; land or drop them first',
+              file=sys.stderr)
+        return 2
+    status = land_queue()
+    # Whatever happened, main ends at what origin/main has (a pushed prefix
+    # included), never at an untested or unpushed stack top, so the next
+    # run, plain or queued, starts from a clean main.
+    if git('fetch', '--quiet', 'origin', 'main', check=False).returncode == 0:
+        git('checkout', '--quiet', '-B', 'main', 'origin/main', check=False)
+    return status
+
+
+def land_queue():
     q = Queue()
     entries = q.entries()
     # The queue lock is not held across the run: workers may queue while it
@@ -209,14 +226,7 @@ def cmd_land(_args):
     if not entries:
         print('land_queue: the queue is empty; nothing to land')
         return 0
-    if git('fetch', '--quiet', 'origin', 'main', check=False).returncode != 0:
-        print('land_queue: fetch failed', file=sys.stderr)
-        return 4
     base = out('rev-parse', 'origin/main')
-    if not contained('main', base):
-        print('land_queue: main has commits origin/main lacks; land or drop them first',
-              file=sys.stderr)
-        return 2
     stack, tops, blocked = [], [], []
     onto = base
     for entry in entries:
@@ -241,7 +251,6 @@ def cmd_land(_args):
         stack.append(entry)
         tops.append(onto)
     if not stack:
-        git('checkout', '--quiet', '-B', 'main', base)
         return 1 if blocked else 0
     print('land_queue: stack ' + ', '.join(f"{e['branch']}={t[:12]}" for e, t in zip(stack, tops)),
           flush=True)
@@ -271,7 +280,6 @@ def cmd_land(_args):
           f"without it and red with it (prefix {hi} of {len(stack)}); dropped from the queue. "
           f"Landed: {', '.join(e['branch'] for e in stack[:lo]) or 'none'}. "
           f"Still queued: {', '.join(e['branch'] for e in stack[hi:]) or 'none'}.", file=sys.stderr)
-    git('checkout', '--quiet', '-B', 'main', tops[lo - 1] if lo else base)
     return 1
 
 

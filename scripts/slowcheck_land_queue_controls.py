@@ -178,6 +178,8 @@ def case_planted_culprit(tmp, source):
     assert f.remote_tree('b.txt') is None and f.remote_tree('PLANTED_CULPRIT') is None
     assert f.remote_tree('c.txt') is None
     assert f.queued() == ['c'], f.queued()
+    # main is left at what was pushed, never at the red stack's top.
+    assert f.git('rev-parse', 'main').stdout == f.git('rev-parse', 'origin/main').stdout
     log = (f.work / '.git/takibi-land/queue.log').read_text()
     assert '\tculprit\tb\t' in log and '\tlanded\ta\t' in log, log
 
