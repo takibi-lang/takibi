@@ -72,6 +72,7 @@ suffix is description; dispatch reads only the prefix.
 | `check_capture_kernel_console_controls.py` | A GDB error with exit zero, nonzero exit, timeout and absent sidecars remain unavailable; success needs reader completion and every attempt restores the prior run state |
 | `check_churn_gdb_controls.py` | Bounded churn GDB failures restore the prior guest state; the dump precedes DDB and diagnostic failure preserves the stall verdict |
 | `check_archive_kernel_failure_controls.sh` | Regression controls for the failing-lane archive |
+| `check_qemu_lanes_under_load_controls.sh` | Regression controls for the under-load runner's per-step FAIL report (#1862) |
 | `check_ci_opam_deps.py` | every library the dune files name is provided by a package in dune-project's depends stanza or by the compiler |
 | `check_ci_opam_deps_controls.py` | Controls for the Dune project dependency link, including what it is allowed to read |
 | `check_compiler_sync_rules.py` | declared compiler counterpart changes stay synchronized |

@@ -10,7 +10,8 @@
 # Defaults: 4 rounds, 20 CPU-burning loops, and kernelcheck-qemu,
 # kernelcheck-qemu-debug and kernelcheck-race-window-609-qemu. Each round
 # starts the lanes together, waits for exactly those lanes, and prints each
-# exit status with the load average; a failing lane's FAIL lines and every
+# exit status with the load average; every FAIL line of a failing lane's
+# output (each failing step's, not only the lane's own), and every
 # DDB postmortem written during the round follow. The burners are this
 # script's own children, are bounded by `timeout`, and are stopped on exit,
 # so nothing outlives the run. It refuses to start while this checkout
@@ -117,7 +118,9 @@ for round in $(seq 1 "$rounds"); do
     lane_pids=()
     echo "$summary load=$(cut -d' ' -f1-3 /proc/loadavg)"
     for lane in "${lanes[@]}"; do
-        grep -h '^FAIL kernel' "$log_dir/round-$round-$lane.log" | sed 's/^/  /' || true
+        # Every FAIL line, steps included, not only the lane's own
+        # `FAIL kernel` summary: a repro must name the failing step (#1862).
+        grep -hE '^[[:space:]]*FAIL([[:space:]]|$)' "$log_dir/round-$round-$lane.log" | sed 's/^/  /' || true
     done
     find _build -name ddb-postmortem.log -newer "$marker" -not -path '*reverted*' \
         -exec sh -c 'echo "  postmortem: $1"; grep -E "^ddb: (activity|start-refused|virtio-blk)" "$1" | sed "s/^/    /"' _ {} \;
