@@ -31,6 +31,16 @@ BULK_DONE = b"__BULK_TCP_DONE__"
 # Typed lines never contain the awaited marker (#857, scripts/typed_marker.py).
 PS_LINE = b"ps; echo " + typed_marker(PS_DONE) + b"\n"
 BULK_LINE = b"echo " + typed_marker(BULK_DONE) + b"\n"
+# GitHub issue #1827: the fan check. Each poll turns the fan on (or off) and
+# reads /proc/takibi/fan_rpm, which counts FAN_TACH for half a second. The
+# fan may take tens of seconds to start after boot (maintainer, #1666) and
+# coasts for some seconds after off, so each state is polled until it holds,
+# FAN_POLLS times FAN_POLL_SECONDS apart. At most one tach edge in the window
+# (60 rpm) is "stopped"; anything above it is "spinning".
+FAN_DONE = b"__RPI5_FAN_RPM__"
+FAN_POLLS = 31
+FAN_POLL_SECONDS = 2
+FAN_STOPPED_RPM = 60
 BOOT_SECONDS = 180
 COMMAND_SECONDS = 20
 EXIT_SECONDS = 15
@@ -54,6 +64,47 @@ def process_snapshot(text):
     if len(processes) != 1:
         raise RuntimeError(f"ps showed {len(processes)} HTTPd processes; expected one listener")
     return snapshot
+
+
+def fan_line(state):
+    return (b"echo " + state + b" > /proc/takibi/fan; cat /proc/takibi/fan_rpm; echo " +
+            typed_marker(FAN_DONE) + b"\n")
+
+
+def fan_reading(text):
+    """(rpm,) from the line before the fan poll's marker, or None before it."""
+    marker = b"\n" + FAN_DONE + b"\n"
+    if marker not in text:
+        return None
+    before = text.split(marker, 1)[0].rsplit(b"\n", 1)[-1].strip()
+    if not before.isdigit():
+        raise RuntimeError(f"/proc/takibi/fan_rpm read {before!r}, not a speed")
+    return (int(before),)
+
+
+def check_fan(session, directory, note_phase):
+    """GitHub issue #1827: the tach shows the fan spinning after on, stopped after off."""
+    readings = []
+    for state, holds in ((b"on", lambda rpm: rpm > FAN_STOPPED_RPM),
+                         (b"off", lambda rpm: rpm <= FAN_STOPPED_RPM)):
+        phase = "fan-" + state.decode()
+        note_phase(phase)
+        print(f"[kernel/rpi5 shell smoke] {phase}", flush=True)
+        for poll in range(FAN_POLLS):
+            if poll:
+                time.sleep(FAN_POLL_SECONDS)
+            start = len(session.normalized())
+            session.send(fan_line(state))
+            (rpm,) = await_console(session, directory, phase, COMMAND_SECONDS,
+                                   lambda text: fan_reading(text[start:]), start)
+            readings.append(f"{phase} {rpm}")
+            if holds(rpm):
+                break
+        else:
+            (directory / "fan-rpm.log").write_text("\n".join(readings) + "\n")
+            raise RuntimeError(f"fan {state.decode()}: rpm did not hold within "
+                               f"{FAN_POLLS} polls: {readings[-3:]}")
+    (directory / "fan-rpm.log").write_text("\n".join(readings) + "\n")
 
 
 def fetch_index(url, directory, number):
@@ -106,6 +157,7 @@ def run(session, directory, url, note_phase=lambda _phase: None, *, elf_sha256=N
         snapshot = await_console(session, directory, phase, COMMAND_SECONDS,
                                  lambda text: process_snapshot(text[start:]), start)
         (directory / f"ps-{number}.log").write_bytes(snapshot)
+    check_fan(session, directory, note_phase)
     if os.environ.get("KERNEL_RPI5_SHELL_BULK_TCP") == "1":
         note_phase("bulk-tcp")
         measure_bulk(url, directory, ROOT, expected_elf_digest=elf_sha256)
@@ -145,7 +197,7 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     # The shell launcher truncates its own UART capture. Remove only this
     # driver's previous results so a failed attempt cannot retain old verdicts.
-    for pattern in ("http-*", "bulk-*", "ps-*.log", "await-*.jsonl", "result.json",
+    for pattern in ("http-*", "bulk-*", "ps-*.log", "fan-rpm.log", "await-*.jsonl", "result.json",
                     "uart-transcript.log", "network-peer.log", "terminal.log",
                     "ddb-postmortem.log", "swd-snapshot.log"):
         for path in directory.glob(pattern):
@@ -185,7 +237,8 @@ def main():
                 if status != 0:
                     raise RuntimeError(f"shell launcher exited with wait status {status}")
                 result["status"] = "PASS"
-                print("PASS kernel/rpi5 shell smoke: two HTTP responses and one listener after each", flush=True)
+                print("PASS kernel/rpi5 shell smoke: two HTTP responses and one listener after each; "
+                      "fan tach spinning after on, stopped after off", flush=True)
                 return 0
             time.sleep(0.1)
         raise RuntimeError("Ctrl-] did not exit the shell launcher within 15s")

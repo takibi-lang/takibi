@@ -34,12 +34,15 @@ class Response:
 
 
 class Session:
-    def __init__(self, ready=True, workers=1, echoed_only=False, silent=False, root=b".", bulk_echoed_only=False):
+    def __init__(self, ready=True, workers=1, echoed_only=False, silent=False, root=b".", bulk_echoed_only=False,
+                 fan_on=(b"0", b"2400"), fan_off=(b"1800", b"60")):
         self.text = ((driver.LISTENER + b"\n" + driver.SHELL + b"\n # ")
                      if ready else driver.SHELL + b"\n # ")
         self.workers, self.echoed_only, self.silent = workers, echoed_only, silent
         self.root = root
         self.bulk_echoed_only = bulk_echoed_only
+        # Successive /proc/takibi/fan_rpm answers; the last one repeats.
+        self.fan = {b"on": list(fan_on), b"off": list(fan_off)}
         self.sent = []
 
     def normalized(self):
@@ -50,6 +53,11 @@ class Session:
         if self.silent:
             return
         self.text += command
+        for state, answers in self.fan.items():
+            if command == driver.fan_line(state):
+                answer = answers.pop(0) if len(answers) > 1 else answers[0]
+                self.text += b"\n" + answer + b"\n__RPI5_FAN_RPM__\n # "
+                return
         if command == driver.BULK_LINE:
             if not self.bulk_echoed_only:
                 self.text += b"\n__BULK_TCP_DONE__\n # "
@@ -80,6 +88,7 @@ def case(*, response=None, expected=None, bulk=False, bulk_error=False, **option
             os.environ["KERNEL_RPI5_SHELL_BULK_TCP"] = "1"
         with patch.object(driver.urllib.request, "build_opener", return_value=Opener()), \
              patch.object(driver, "measure_bulk", side_effect=RuntimeError("bulk failed") if bulk_error else None) as measurement, \
+             patch.object(driver.time, "sleep") as sleep, \
              contextlib.redirect_stdout(io.StringIO()):
             try:
                 driver.run(session, directory, "http://board/", phases.append, elf_sha256="fixture-elf")
@@ -88,9 +97,12 @@ def case(*, response=None, expected=None, bulk=False, bulk_error=False, **option
             else:
                 assert expected is None, expected
                 assert calls == [("http://board/", 15)] * 2
-                assert len(session.sent) == (3 if bulk else 2)
+                fan_polls = len([c for c in session.sent if b"/proc/takibi/fan_rpm" in c])
+                assert len(session.sent) == (3 if bulk else 2) + fan_polls
+                assert sleep.call_count == fan_polls - 2
+                assert (directory / "fan-rpm.log").exists()
                 assert phases == ["shell-and-listener", "http-1", "processes-after-http-1",
-                                  "http-2", "processes-after-http-2"] + (
+                                  "http-2", "processes-after-http-2", "fan-on", "fan-off"] + (
                                       ["bulk-tcp", "prompt-after-bulk-tcp"] if bulk else [])
                 assert all((directory / f"http-{number}.body").exists() for number in (1, 2))
                 assert all((directory / f"ps-{number}.log").exists() for number in (1, 2))
@@ -122,12 +134,18 @@ def main():
     case(response=Response(content_type="application/octet-stream"), expected="text/html")
     case(response=Response(body=b"wrong index"), expected="bounded index body")
     case(response=Response(body=driver.BODY_MARKER + b"x" * 65536), expected="bounded index body")
+    case(fan_on=(b"2400",), fan_off=(b"0",))
+    case(fan_on=(b"0",), expected="fan on: rpm did not hold")
+    case(fan_on=(b"60",), expected="fan on: rpm did not hold")
+    case(fan_off=(b"2400",), expected="fan off: rpm did not hold")
+    case(fan_on=(b"none",), expected="not a speed")
     case(bulk=True)
     case(bulk=True, bulk_echoed_only=True, expected="prompt-after-bulk-tcp")
     case(bulk=True, bulk_error=True, expected="bulk failed")
     report_pass("rpi5 shell smoke controls",
                 "two HTTP responses and fresh process snapshots pass; missing readiness, "
-                "echoes, silence, workers and invalid HTTP responses fail", cases=CASES.ran)
+                "echoes, silence, workers, invalid HTTP responses, a fan that ignores on or off "
+                "and an absent tach fail", cases=CASES.ran)
     return 0
 
 

@@ -3180,7 +3180,8 @@ kernelsh-qemu: kernelbuild-qemu
 kernelsh-rpi5: kernelbuild-rpi5
 	@RPI5_SERIAL_DEV="$(RPI5_SERIAL_DEV)" RPI5_SWD_SPEED="$(RPI5_SWD_SPEED)" bash scripts/run_kernel_shell_rpi5.sh
 
-## kernelcheck-shell-rpi5: opt-in HTTP smoke of the same interactive shell ELF.
+## kernelcheck-shell-rpi5: opt-in HTTP smoke of the same interactive shell ELF,
+## then (#1827) the fan tach: spinning after fan on, stopped after fan off.
 ## Overwrites the dedicated sacrificial USB drive; deliberately in no aggregate.
 .PHONY: kernelcheck-shell-rpi5 _kernelcheck-shell-rpi5
 kernelcheck-shell-rpi5: kernelbuild-rpi5
