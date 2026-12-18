@@ -33576,6 +33576,60 @@ fn peek(s: borrow Slot954[0]) -> u8 requires init(ss[s.index].buf) {
          "fn f(dst: borrow uninit []u8)
                  ensures init(dst[0..<0xFFFFFFFFFFFFFFFF]) { zero_fill(dst); }");
   ]
+  (* GitHub issue #1784: a u8/u16/u32 `a + b` or `k * a` wraps at its own
+     width. With facts that hold for every value of the type, the sum was
+     recorded as s = a + b over the integers, so a coverage proof read an
+     element the callee never wrote when the machine sum wrapped. *)
+  @
+  let put1784 ty = Printf.sprintf
+      "fn put(dst: borrow uninit [u8; 16..], n: {0..<17 as %s})
+              ensures init(dst[0..<n]) {
+          let m: usize = n;
+          for i: usize in 0..<m { dst[i] = 0x55; } }
+       " ty in
+  let max_of = function
+    | "u8" -> "255" | "u16" -> "65535" | "u32" -> "4294967295"
+    | _ -> "4294967295" in
+  let add1784 ty guard = put1784 ty ^ Printf.sprintf
+      "fn f(a: %s, b: %s) -> u8 {
+          let mut buf: [u8; 16];
+          if (%s) {
+              let s: %s = a + b;
+              if (s <= 16) { put(buf as []u8, s); return buf[4]; } }
+          return 0; }" ty ty guard ty in
+  let full ty = Printf.sprintf "a <= %s && b <= %s && a >= 5" (max_of ty) (max_of ty) in
+  let mul1784 ty = put1784 ty ^ Printf.sprintf
+      "fn f(a: %s) -> u8 {
+          let mut buf: [u8; 16];
+          if (a >= 5 && a <= %s) {
+              let s: %s = 2 * a;
+              if (s <= 16) { put(buf as []u8, s); return buf[9]; } }
+          return 0; }" ty (max_of ty) ty in
+  let t name f = Alcotest.test_case name `Quick f in
+  let unread = "element 4 of it" in
+  List.concat_map (fun ty -> [
+    t ("issue #1784: " ^ ty ^ " a + b may wrap and is no term")
+      (expect_type_error unread (add1784 ty (full ty)));
+    t ("issue #1784: " ^ ty ^ " 2 * a may wrap and is no term")
+      (expect_type_error "element 9 of it" (mul1784 ty));
+    t ("issue #1784: " ^ ty ^ " a + b bounded below 2^w is still a term")
+      (expect_ok (add1784 ty "a >= 5 && a <= 100 && b <= 100"));
+  ]) ["u8"; "u16"; "u32"]
+  @ [
+    t "issue #1784: a mutable u32 local assigned a + b is no term"
+      (expect_type_error unread (put1784 "u32" ^
+        "fn f(a: u32, b: u32) -> u8 {
+            let mut buf: [u8; 16];
+            let mut s: u32 = 0;
+            if (a <= 4294967295 && b <= 4294967295 && a >= 5) {
+                s = a + b;
+                if (s <= 16) { put(buf as []u8, s); return buf[4]; } }
+            return 0; }"));
+    (* A 64-bit usize does not wrap at 2^32; riscv32's would. *)
+    t "issue #1784: the usize sum stays a term"
+      (fun () -> with_codegen_target "aarch64-none-elf"
+         (expect_ok (add1784 "usize" (full "usize"))));
+  ]
 
 (* GitHub issue #975: branch conditions, loop bounds and min bindings as
    linear facts for the interval walk (SPEC.md "Initialization contracts"). *)

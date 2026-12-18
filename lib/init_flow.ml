@@ -681,9 +681,10 @@ let check
      one at or past Init_pred.limit. A step must not wrap: `a - b` needs
      the facts to show a - b >= 0, and `a + b` or `k * a` needs them to show
      the result at most a constant below 2^64 or at most some atom (every
-     atom is a usize, so below 2^64). Without these, `0xFFFF_FFFF_FFFF_FFFF`
-     passed as an offset or `m - 1` under m == 0 read as -1, and a callee's
-     [n, 8) covered [0, 8) in the caller. *)
+     atom is a usize, so below 2^64). #1784: an operand of u8/u16/u32 type
+     computes at that width, so its bound is 2^w - 1 (op_bits, fits_above).
+     Without these, `0xFFFF_FFFF_FFFF_FFFF` passed as an offset or `m - 1`
+     under m == 0 read as -1, and a callee's [n, 8) covered [0, 8) in the caller. *)
   let leaf_const ?src v =
     let ok = match v with
       | Some c -> (c >= 0 || !Range_obligation.fault_native_init_leaf)
@@ -709,28 +710,74 @@ let check
   (* GitHub issue #990: each no-wrap judgement below is also written as an
      obligation stating the machine property (the term is a usize) under
      the same path facts, so z3 re-checks the checker's search. *)
-  let nowrap_ob (st : state) loc kind (t : Init_pred.lin) =
+  let nowrap_ob ?bits (st : state) loc kind (t : Init_pred.lin) =
+    let bits = match bits with Some b -> b | None -> Target_info.pointer_bit_width () in
     Range_obligation.record_text loc
       (Init_pred.nowrap_obligation ~claim:(show t) ~facts:st.facts st.eqs
-         ~bits:(Target_info.pointer_bit_width ()) kind t) in
+         ~bits kind t) in
   let nonneg (st : state) (t : Init_pred.lin) =
     !Range_obligation.fault_init_nowrap
     || Init_pred.entails (Init_pred.normalize_facts st.eqs st.facts)
          (Init_pred.normalize st.eqs t) in
-  let fits_above (st : state) (t : Init_pred.lin) =
+  (* GitHub issue #1784: the width of an atom's machine value, when the
+     atom names a binding (or its version, a slice length or a numeric
+     field of a binding) whose type is known; None otherwise. *)
+  let ty_bits t = match strip t with
+    | Ast.TypeU8 -> Some 8 | Ast.TypeU16 -> Some 16 | Ast.TypeU32 -> Some 32
+    | Ast.TypeU64 -> Some 64 | Ast.TypeUsize -> Some (Target_info.pointer_bit_width ())
+    | _ -> None in
+  let digits s = s <> "" && String.for_all (fun c -> c >= '0' && c <= '9') s in
+  let atom_bits a =
+    let id_of s = if digits s then Some (int_of_string s) else None in
+    let base_id s = match String.index_opt s '@' with
+      | Some i -> id_of (String.sub s 0 i) | None -> id_of s in
+    let after k = String.sub a k (String.length a - k) in
+    if String.starts_with ~prefix:"dma_len:" a then Some (Target_info.pointer_bit_width ())
+    else if String.starts_with ~prefix:"len" a && digits (after 3) then
+      Some (Target_info.pointer_bit_width ())
+    else if String.starts_with ~prefix:"field:v" a then
+      (match String.index_opt a '.' with
+       | Some i ->
+           let field = String.sub a (i + 1) (String.length a - i - 1) in
+           (match base_id (String.sub a 7 (i - 7)) with
+            | Some id ->
+                (match Option.bind (id_type id) record_fields with
+                 | Some fields -> Option.bind (List.assoc_opt field fields) ty_bits
+                 | None -> None)
+            | None -> None)
+       | None -> None)
+    else if String.starts_with ~prefix:"v" a then
+      Option.bind (base_id (after 1)) (fun id -> Option.bind (id_type id) ty_bits)
+    else None in
+  (* The width at which [a op b] is computed: Takibi has no implicit
+     narrowing, so the result is at least as wide as its narrowest typed
+     operand atom; an atom of unknown width counts as 8 bits, and a term of
+     constants only is computed at usize. Taking the minimum can only
+     shrink the bound, so the rule stays sound. *)
+  let op_bits (x : Init_pred.lin) (y : Init_pred.lin) =
+    let pbits = Target_info.pointer_bit_width () in
+    List.fold_left (fun w a ->
+        min w (Option.value ~default:8 (atom_bits a)))
+      pbits (Init_pred.atoms x @ Init_pred.atoms y) in
+  let fits_above ?bits (st : state) (t : Init_pred.lin) =
     let f = Init_pred.normalize_facts st.eqs st.facts in
     let t = Init_pred.normalize st.eqs t in
     (* GitHub issue #1552: the constant bound is below the target's usize
-       range, so a 32-bit target is held to 2^32 - 1, not Init_pred.limit. *)
-    let bits = Target_info.pointer_bit_width () in
+       range, so a 32-bit target is held to 2^32 - 1, not Init_pred.limit.
+       GitHub issue #1784: a u8/u16/u32 step wraps at its own width, so the
+       bound is 2^w - 1 and only an atom no wider than w can bound it. *)
+    let bits = match bits with Some b -> b | None -> Target_info.pointer_bit_width () in
     let bound = if bits >= 61 then Init_pred.limit
       else min Init_pred.limit ((1 lsl bits) - 1) in
+    let narrow_enough a = match atom_bits a with
+      | Some b -> b <= bits
+      | None -> bits >= Target_info.pointer_bit_width () in
     Init_pred.entails f (Init_pred.sub (Init_pred.const bound) t)
     || List.exists (fun a -> Init_pred.entails f (Init_pred.sub (Init_pred.atom a) t))
-         (List.sort_uniq compare
+         (List.filter narrow_enough (List.sort_uniq compare
             (Init_pred.atoms t
              @ List.concat_map Init_pred.atoms f.Init_pred.ge
-             @ List.concat_map (fun (x, _, _) -> [x]) f.Init_pred.mins)) in
+             @ List.concat_map (fun (x, _, _) -> [x]) f.Init_pred.mins))) in
   let checked k = try k () with Init_pred.Overflow -> None in
   let rec lin (f : state) (e : Ast.expr) : Init_pred.lin option =
     match e.desc with
@@ -749,7 +796,8 @@ let check
          | Some x, Some y ->
              checked (fun () ->
                let t = Init_pred.add x y in
-               if fits_above f t then (nowrap_ob f e.loc Init_pred.Below t; Some t)
+               let bits = op_bits x y in
+               if fits_above ~bits f t then (nowrap_ob ~bits f e.loc Init_pred.Below t; Some t)
                else None)
          | _ -> None)
     | Ast.BinOp (Ast.Sub, a, b) ->
@@ -763,7 +811,8 @@ let check
     | Ast.BinOp (Ast.Mul, a, b) ->
         let prod k y = checked (fun () ->
           let t = Init_pred.scale k y in
-          if fits_above f t then (nowrap_ob f e.loc Init_pred.Below t; Some t)
+          let bits = op_bits y y in
+          if fits_above ~bits f t then (nowrap_ob ~bits f e.loc Init_pred.Below t; Some t)
           else None) in
         (match lin f a, lin f b with
          | Some x, Some y when Init_pred.SMap.is_empty x.m -> prod x.c y
