@@ -48,7 +48,7 @@ def main():
         if roots != ["boot_root"] or "boot_helper" not in reached or "later" in reached:
             failures.append(f"reachability: roots {roots}, reached {sorted(reached)}")
         present = [(0x10, "ret", "page_allocator_init_with"),
-                   (0x14, "ret", "page_alloc_boot")]
+                   (0x14, "ret", "page_alloc_contiguous_boot")]
         bad = present + [(0x20, "str q0, [x19, #8]", "boot_helper")]
         good = present + [(0x20, "str q0, [x19, #16]", "boot_helper")]
         elsewhere = present + [(0x20, "str q0, [x19, #8]", "later")]
@@ -61,7 +61,7 @@ def main():
         claims += 1
         if asm.check_mmu_off_vector_stores(elsewhere, reached):
             failures.append("a function the roots do not reach was examined")
-        short = reached - {"page_free_locked"}
+        short = reached - {"page_run_claim"}
         claims += 1
         if not any("#762" in f for f in asm.check_mmu_off_vector_stores(good, short)):
             failures.append("a graph without a #746 function was not refused")

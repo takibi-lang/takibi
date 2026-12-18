@@ -756,18 +756,17 @@ fn address_space_stopped_pool_busy_probe() -> bool !{unsafe} {
 // alias.
 private fn address_space_record_backing(
         evidence: borrow AddressSpaceBackingExists[slot],
-        l1: sink PageOwner[l1_page], branch_table: sink PageOwner[branch_table_page]) {
+        run: sink PageRunOwner[root_run]) {
     let slot: usize = evidence.slot;
-    let l1_physical: usize = page_physical_address(l1);
-    let branch_table_physical: usize = page_physical_address(branch_table);
+    let l1_physical: usize = page_run_physical_address(run);
+    let branch_table_physical: usize = mmu_root_branch_table_of(l1_physical);
 
-    // Build before dropping the fine-grained owners into this coarser
-    // record. mmu_init_root has no allocation or fallible operation.
-    mmu_init_root(l1, branch_table);
+    // Build before dropping the run owner into this coarser record.
+    // mmu_init_root has no allocation or fallible operation.
+    mmu_init_root(run);
     let mut recorded: AddressSpaceBacking = { true, l1_physical, branch_table_physical, 0, 0, 0, 0 };
     address_space_backing_write(evidence, recorded);
-    page_owner_transfer(l1);
-    page_owner_transfer(branch_table);
+    page_run_owner_transfer(run);
 }
 
 // GitHub issue #295: address_space_allocate_root/_ensure_root used to return
@@ -799,21 +798,15 @@ private fn address_space_allocate_root(evidence: borrow AddressSpaceBackingExist
     // through page_alloc_contiguous, so that step can genuinely run out,
     // and it says so there rather than building tables into a record that
     // does not exist.
-    match page_alloc(PageOwnerTag::PageTable) {
-        PageAllocResult::OutOfMemory => {
+    // GitHub issue #1610: the arch's root tables, MMU_ROOT_PAGE_COUNT of
+    // them, as one contiguous run.
+    match page_alloc_contiguous(MMU_ROOT_PAGE_COUNT, PageOwnerTag::PageTable) {
+        PageRunAllocResult::OutOfMemory => {
             return AddressSpaceAllocateResult::OutOfMemory;
         }
-        PageAllocResult::Allocated(l1) => {
-            match page_alloc(PageOwnerTag::PageTable) {
-                PageAllocResult::OutOfMemory => {
-                    page_free(l1);
-                    return AddressSpaceAllocateResult::OutOfMemory;
-                }
-                PageAllocResult::Allocated(branch_table) => {
-                    address_space_record_backing(evidence, l1, branch_table);
-                    return AddressSpaceAllocateResult::Ok;
-                }
-            }
+        PageRunAllocResult::Allocated(run) => {
+            address_space_record_backing(evidence, run);
+            return AddressSpaceAllocateResult::Ok;
         }
     }
 }
@@ -828,40 +821,31 @@ private fn address_space_allocate_root(evidence: borrow AddressSpaceBackingExist
 // core yet.
 private fn address_space_initialize_boot_root()
         -> AddressSpaceAllocateResult !{mmu_off, changes_witness_CowMappingLoan} {
-    match page_alloc_boot(PageOwnerTag::PageTable) {
-        PageAllocResult::OutOfMemory => {
+    match page_alloc_contiguous_boot(MMU_ROOT_PAGE_COUNT, PageOwnerTag::PageTable) {
+        PageRunAllocResult::OutOfMemory => {
             return AddressSpaceAllocateResult::OutOfMemory;
         }
-        PageAllocResult::Allocated(l1) => {
-            match page_alloc_boot(PageOwnerTag::PageTable) {
-                PageAllocResult::OutOfMemory => {
-                    page_free_boot(l1);
-                    return AddressSpaceAllocateResult::OutOfMemory;
-                }
-                PageAllocResult::Allocated(branch_table) => {
-                    let l1_physical: usize = page_physical_address(l1);
-                    let branch_table_physical: usize = page_physical_address(branch_table);
-                    // Root 0 is the one root that takes its ASID eagerly:
-                    // kernel_mmu_activate needs a number for the very
-                    // first TTBR0_EL1 write, and there is nothing running
-                    // yet for a rollover to alias -- the counter is at 1.
-                    let (numeric_asid, generation) = asid_assign_boot();
-                    mmu_init_kernel_identity_tables();
-                    mmu_init_root(l1, branch_table);
-                    address_space_backing_root0.secondary.l1_physical = l1_physical;
-                    address_space_backing_root0.secondary.asid = numeric_asid;
-                    kernel_boot_publish_secondary_root(&address_space_backing_root0.secondary);
-                    kernel_mmu_activate(l1_physical, numeric_asid);
-                    address_space_backing_root0.backing.l1_physical = l1_physical;
-                    address_space_backing_root0.backing.branch_table_physical = branch_table_physical;
-                    address_space_backing_root0.backing.asid = numeric_asid;
-                    address_space_backing_root0.backing.asid_generation = generation;
-                    address_space_backing_root0.backing.live = true;
-                    page_owner_transfer(l1);
-                    page_owner_transfer(branch_table);
-                    return AddressSpaceAllocateResult::Ok;
-                }
-            }
+        PageRunAllocResult::Allocated(run) => {
+            let l1_physical: usize = page_run_physical_address(run);
+            let branch_table_physical: usize = mmu_root_branch_table_of(l1_physical);
+            // Root 0 is the one root that takes its ASID eagerly:
+            // kernel_mmu_activate needs a number for the very
+            // first TTBR0_EL1 write, and there is nothing running
+            // yet for a rollover to alias -- the counter is at 1.
+            let (numeric_asid, generation) = asid_assign_boot();
+            mmu_init_kernel_identity_tables();
+            mmu_init_root(run);
+            address_space_backing_root0.secondary.l1_physical = l1_physical;
+            address_space_backing_root0.secondary.asid = numeric_asid;
+            kernel_boot_publish_secondary_root(&address_space_backing_root0.secondary);
+            kernel_mmu_activate(l1_physical, numeric_asid);
+            address_space_backing_root0.backing.l1_physical = l1_physical;
+            address_space_backing_root0.backing.branch_table_physical = branch_table_physical;
+            address_space_backing_root0.backing.asid = numeric_asid;
+            address_space_backing_root0.backing.asid_generation = generation;
+            address_space_backing_root0.backing.live = true;
+            page_run_owner_transfer(run);
+            return AddressSpaceAllocateResult::Ok;
         }
     }
 }
@@ -2248,8 +2232,9 @@ private fn address_space_release_root_tables(evidence: borrow AddressSpaceBackin
     let mut cleared: AddressSpaceBacking = { false, 0, 0, 0,
         evidence.value.asid_generation, 0, 0 };
     address_space_backing_write(evidence, cleared);
-    page_transferred_release_physical(branch_table_physical);
-    page_transferred_release_physical(l1_physical);
+    // GitHub issue #1610: the root's tables are one run of
+    // MMU_ROOT_PAGE_COUNT pages starting at l1_physical.
+    page_run_transferred_release_physical(l1_physical, MMU_ROOT_PAGE_COUNT);
     // GitHub issue #402: nothing gives an ASID back any more. The number
     // this root held is simply abandoned; it becomes assignable again at
     // the next rollover, which is also the moment every TLB entry tagged

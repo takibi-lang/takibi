@@ -292,6 +292,13 @@ struct BootPagePool align(16) {
     // share one 8-byte word.
     frames_out_quarantined: u32;
     frames_out_logged: u32;
+    // GitHub issue #1610 (#1841 slice 5b): pages of runs quarantined because
+    // the free list disagreed with occupancy, and how many were logged. The
+    // MMU-off root run (page_alloc_contiguous_boot) cannot log, so
+    // page_alloc_contiguous logs for it, as page_alloc does for the pair
+    // above. Zero from .bss; never stored with the MMU off.
+    run_quarantined: u32;
+    run_quarantined_logged: u32;
     // GitHub issue #771: permanent cost counters for page_alloc_contiguous
     // -- calls, generic-counter ticks spent holding the page lock, and the
     // longest single hold. The lock masks IRQs, so the longest hold is this
@@ -887,7 +894,15 @@ private fn page_alloc_contiguous_with(count: usize, owner: PageOwnerTag, debit: 
     pool.run_calls = pool.run_calls + 1;
     pool.run_ticks = pool.run_ticks + spent;
     if (spent > pool.run_max_ticks) { pool.run_max_ticks = spent; }
+    let unlogged: usize = (pool.run_quarantined as usize) -
+                          (pool.run_quarantined_logged as usize);
+    pool.run_quarantined_logged = pool.run_quarantined;
     locked_cell_give(&boot_page_pool_cell, guard);
+    if (unlogged != 0) {
+        kernel_boot_log_resource_exhausted(
+            "page run (free list disagreed with occupancy; run quarantined)",
+            unlogged);
+    }
     return result;
 }
 
@@ -1035,7 +1050,7 @@ fn page_reservation_release(reservation: sink PageReservation[0]) -> usize !{uns
 
 private fn page_alloc_contiguous_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], count: usize,
                                         owner: PageOwnerTag)
-        -> PageRunAllocResult !{allocates, requires_mmu, unsafe} {
+        -> PageRunAllocResult !{allocates, unsafe} {
     if (count < 1) { return PageRunAllocResult::OutOfMemory; }
     // GitHub issue #1241: refused before any candidate is claimed.
     if (pool.run_generation == 0) { return PageRunAllocResult::OutOfMemory; }
@@ -1121,7 +1136,7 @@ private fn page_alloc_contiguous_locked(frames: borrow PageFrameStore[fbc, fbo, 
 // otherwise, and the caller tries the next candidate.
 private fn page_run_claim(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en],
                           candidate: usize, physical: usize, count: usize, owner: PageOwnerTag)
-        -> PageRunAllocResult !{allocates, requires_mmu, unsafe} {
+        -> PageRunAllocResult !{allocates, unsafe} {
     pool.run_visits = pool.run_visits + 1;
     let capacity: usize = page_capacity(pool, metas, extents);
     if (page_run_is_free(pool, metas, extents, candidate, count) == false) {
@@ -1172,9 +1187,13 @@ private fn page_run_claim(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso,
                 // Same trade linux_user/intrusive_pool/intrusive_pool_lib.tkb makes for a
                 // corrupt free chain (issue #352): quarantine the storage,
                 // count the event, never reuse it.
-                kernel_boot_log_resource_exhausted(
-                    "page run (free list disagreed with occupancy; run quarantined)",
-                    count);
+                // Counted, not logged here: page_alloc_contiguous_boot
+                // reaches this with the MMU off (#1610); page_alloc_contiguous
+                // logs every count it has not logged yet.
+                if (count <= 0xFFFFFFFF &&
+                        (pool.run_quarantined as usize) <= 0xFFFFFFFF - count) {
+                    pool.run_quarantined = pool.run_quarantined + (count as u32);
+                }
                 region_release(run_frames);
                 return PageRunAllocResult::OutOfMemory;
             }
@@ -2224,23 +2243,23 @@ fn page_run_probe() -> bool !{unsafe} {
 // locked entry point from the boot window is a compile error naming the
 // whole path -- which is how this bug was converted from a silent
 // hardware-only failure into a build failure.
-fn page_alloc_boot(owner: PageOwnerTag) -> PageAllocResult
-        !{allocates, mmu_off} {
-    if (owner == PageOwnerTag::Unowned ||
-        owner == PageOwnerTag::Unavailable) {
-        return PageAllocResult::OutOfMemory;
-    }
+//
+// GitHub issue #1610 (#1841 slice 5b): its one use is root 0's
+// MMU_ROOT_PAGE_COUNT root tables, so it takes a contiguous run (it replaced
+// a one-page page_alloc_boot); the run search is page_alloc_contiguous's.
+fn page_alloc_contiguous_boot(count: usize, owner: PageOwnerTag)
+        -> PageRunAllocResult !{allocates, mmu_off, unsafe} {
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
     let pool = memory_map_pool_record(unlocked);
-    let result: PageAllocResult = match place_borrow(unlocked, page_meta_store.metas) {
-        Place::Empty => { PageAllocResult::OutOfMemory }
+    let result: PageRunAllocResult = match place_borrow(unlocked, page_meta_store.metas) {
+        Place::Empty => { PageRunAllocResult::OutOfMemory }
         Place::Full(metas) => {
-            let inner: PageAllocResult = match place_borrow(unlocked, page_meta_store.extents) {
-                Place::Empty => { PageAllocResult::OutOfMemory }
+            let inner: PageRunAllocResult = match place_borrow(unlocked, page_meta_store.extents) {
+                Place::Empty => { PageRunAllocResult::OutOfMemory }
                 Place::Full(extents) => {
-                    let framed: PageAllocResult = match place_borrow(unlocked, page_meta_store.frames) {
-                        Place::Empty => { PageAllocResult::OutOfMemory }
-                        Place::Full(frames) => { page_alloc_locked(frames, pool, metas, extents, owner, PageDebit::Ordinary) }
+                    let framed: PageRunAllocResult = match place_borrow(unlocked, page_meta_store.frames) {
+                        Place::Empty => { PageRunAllocResult::OutOfMemory }
+                        Place::Full(frames) => { page_alloc_contiguous_locked(frames, pool, metas, extents, count, owner) }
                     };
                     framed
                 }
@@ -2252,25 +2271,6 @@ fn page_alloc_boot(owner: PageOwnerTag) -> PageAllocResult
     return result;
 }
 
-fn page_free_boot(owner: sink PageOwner[page]) !{mmu_off, unsafe} {
-    let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
-    let pool = memory_map_pool_record(unlocked);
-    match place_borrow(unlocked, page_meta_store.metas) {
-        Place::Empty => { page_owner_abandon(owner); }
-        Place::Full(metas) => {
-            match place_borrow(unlocked, page_meta_store.extents) {
-                Place::Empty => { page_owner_abandon(owner); }
-                Place::Full(extents) => {
-                match place_borrow(unlocked, page_meta_store.frames) {
-                    Place::Empty => { page_owner_abandon(owner); }
-                    Place::Full(frames) => { page_free_locked(frames, pool, metas, extents, owner); }
-                }
-                }
-            }
-        }
-    }
-    locked_cell_give_unlocked(&boot_page_pool_cell, unlocked);
-}
 
 fn page_alloc(owner: PageOwnerTag) -> PageAllocResult !{allocates} {
     return page_alloc_with(owner, PageDebit::Ordinary);
@@ -2474,7 +2474,7 @@ private fn page_owner_from_places(frames: borrow PageFrameStore[fbc, fbo, fbn, f
         index: usize, physical: usize, generation: usize) -> PageAllocResult {
     match page_frames_take(frames, pool, extents, physical, 1) {
         PageFrameTake::Out => {
-            // Counted, not logged here: page_alloc_boot reaches this with
+            // Counted, not logged here: the MMU-off boot path reached this with
             // the MMU off, where the console lock cannot be taken.
             // page_alloc logs every count it has not logged yet.
             if (pool.frames_out_quarantined < 0xFFFFFFFF) {
@@ -2712,6 +2712,12 @@ fn page_copy_cow_mapping(source: borrow CowMappingLoan[slot, backing, table, ind
 // whole process image. Only such an owner may later call the paired release.
 fn page_owner_transfer(owner: sink PageOwner[page]) {
     region_release(owner.frame);
+}
+
+// The same for a run (#1610): its holder later returns it with
+// page_run_transferred_release_physical and the run's count.
+fn page_run_owner_transfer(owner: sink PageRunOwner[run]) {
+    region_release(owner.frames);
 }
 
 // A user PTE owns one mapping reference rather than a PageOwner. The first

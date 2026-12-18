@@ -507,8 +507,21 @@ fn mmu_init_kernel_identity_tables() {
 // the old growable pools' zero-on-grow pages. Clear the fixed L1/L2 backing
 // before publishing the root. Lazily allocated L3 pages are initialized
 // through their page owner before the L2 descriptor is written.
-inline fn mmu_init_root(l1: borrow PageOwner[l1_page], l2: borrow PageOwner[l2_page]) {
-    mmu_init_root_physical(page_physical_address(l1), page_physical_address(l2));
+// GitHub issue #1610 (#1841 slice 5b): a root is one contiguous run of
+// MMU_ROOT_PAGE_COUNT pages from page_alloc_contiguous, so neutral code
+// allocates, records and releases it as one unit whatever the arch's count.
+// On AArch64 the run is the L1 table, then the L2 table that holds the user
+// window's leaf-table pointers (the neutral "branch table").
+const MMU_ROOT_PAGE_COUNT: usize = 2;
+
+// The branch table of a root whose run starts at `l1_physical`.
+inline fn mmu_root_branch_table_of(l1_physical: usize) -> usize {
+    return l1_physical + PAGE_SIZE;
+}
+
+inline fn mmu_init_root(run: borrow PageRunOwner[root_run]) {
+    let l1_physical: usize = page_run_physical_address(run);
+    mmu_init_root_physical(l1_physical, mmu_root_branch_table_of(l1_physical));
 }
 
 private fn mmu_init_root_physical(l1_physical: usize, l2_physical: usize) {

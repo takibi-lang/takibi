@@ -126,17 +126,14 @@ def main():
         (BOOT, replace_in_function(sources[BOOT], 'fn kernel_mmu_init(',
                                   'while (true) { cpu_wait_for_interrupt(); }', 'return;')),
         (BOOT, replace_in_function(sources[BOOT], 'fn address_space_initialize_boot_root(',
-                                  'PageAllocResult::OutOfMemory => {\n            return AddressSpaceAllocateResult::OutOfMemory;',
-                                  'PageAllocResult::OutOfMemory => {\n            return AddressSpaceAllocateResult::Ok;')),
+                                  'PageRunAllocResult::OutOfMemory => {\n            return AddressSpaceAllocateResult::OutOfMemory;',
+                                  'PageRunAllocResult::OutOfMemory => {\n            return AddressSpaceAllocateResult::Ok;')),
         (BOOT, replace_in_function(sources[BOOT], 'fn address_space_initialize_boot_root(',
-                                  'page_free_boot(l1);', '')),
+                                  'page_run_owner_transfer(run);', '')),
         (BOOT, replace_in_function(sources[BOOT], 'fn address_space_initialize_boot_root(',
-                                  'page_free_boot(l1);\n                    return AddressSpaceAllocateResult::OutOfMemory;',
-                                  'page_free_boot(l1);\n                    return AddressSpaceAllocateResult::Ok;')),
-        (BOOT, replace_in_function(sources[BOOT], 'fn address_space_initialize_boot_root(',
-                                  'kernel_mmu_activate(l1_physical, numeric_asid);\n                    '
+                                  'kernel_mmu_activate(l1_physical, numeric_asid);\n            '
                                   'address_space_backing_root0.backing.l1_physical = l1_physical;',
-                                  'address_space_backing_root0.backing.l1_physical = l1_physical;\n                    '
+                                  'address_space_backing_root0.backing.l1_physical = l1_physical;\n            '
                                   'kernel_mmu_activate(l1_physical, numeric_asid);')),
         (BOOT, replace_in_function(sources[BOOT], 'fn address_space_initialize_boot_root(',
                                   'address_space_backing_root0.secondary.asid = numeric_asid;',

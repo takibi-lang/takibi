@@ -37,3 +37,13 @@ fn mmu_asid_bits() -> usize {
 fn mmu_tlb_invalidate_all() {
     sfence_vma();
 }
+
+// GitHub issue #1610 (#1841 slice 5b): a root is one contiguous run of
+// MMU_ROOT_PAGE_COUNT pages (kernel/arch/arm64/mm/mmu.tkb). On Sv32 the
+// root page itself holds the user window's leaf-table pointers, so the run
+// is one page and the neutral "branch table" is the root.
+const MMU_ROOT_PAGE_COUNT: usize = 1;
+
+inline fn mmu_root_branch_table_of(root_physical: usize) -> usize {
+    return root_physical;
+}

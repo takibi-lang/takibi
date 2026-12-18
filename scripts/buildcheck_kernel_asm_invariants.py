@@ -2484,9 +2484,9 @@ def check_invariant_stop_capture(insns):
 # byte (QEMU does not enforce the alignment). A q-register store in these
 # functions must use an immediate offset that is a multiple of 16.
 MMU_OFF_ALLOCATOR_FUNCTIONS = (
-    "page_allocator_init", "page_allocator_init_with", "page_alloc_boot",
-    "page_alloc_locked", "page_free_boot", "page_free_locked",
-    "page_freelist_push",
+    "page_allocator_init", "page_allocator_init_with",
+    "page_alloc_contiguous_boot", "page_alloc_contiguous_locked",
+    "page_run_claim",
 )
 
 
@@ -2554,7 +2554,7 @@ def check_mmu_off_vector_stores(insns, mmu_off_functions=None):
             failures.append(
                 "issue #746: %s stores a q register at an offset %d that is "
                 "not a multiple of 16 at 0x%x (%s)" % (function, offset, address, text))
-    for function in ("page_allocator_init_with", "page_alloc_boot"):
+    for function in ("page_allocator_init_with", "page_alloc_contiguous_boot"):
         if function not in seen:
             failures.append("issue #746: %s is absent; the MMU-off vector store "
                             "check examined nothing" % function)
