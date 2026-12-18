@@ -246,3 +246,16 @@ choice is a run-time selection in an image that already exists: the shared
 armed bitmask, or `test_reverted_control`. Otherwise the record is raised,
 with a reason, in the same commit. A fall also fails until the record is
 lowered, so a saving cannot quietly be spent again.
+
+## Closing #1802: what is left, and why
+
+- The three #1481 armed windows keep their own overlays. Their edits rewrite
+  the same anchors three ways, so sharing them needs a hand-written unified
+  scaffold. Sharing would save three overlay compiles per land, not guest
+  time: each window still needs its own armed boot. YAGNI: the image-count
+  ratchet (slice 6) refuses any new race image, so this cost cannot grow
+  unnoticed.
+- The dma, invariant and debug images are outside the race ratchet. The
+  debug kernel differs by construction (-g; see the measurement above). The
+  DMA fixture moved to an EL0 program in #1801, and the invariant fixture is
+  one small image. YAGNI until one of them grows.
