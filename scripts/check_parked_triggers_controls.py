@@ -31,7 +31,7 @@ def cost_line(plain, counted):
 COST = cost_line(5417, 5440)
 QUIET = [page_line(534), pool_line(2000), COST]
 LIMIT_TICKS = int(3 * 15.2e-6 * 54000000)  # 2462 ticks at 54 MHz
-POOL_LIMIT = 3 * v.BASELINE_680  # 8217 acquires
+POOL_LIMIT = 3 * v.BASELINE_680  # 26838 acquires
 
 CASES = (
     # name, lines, issue that must be named (None: must pass)

@@ -41,12 +41,18 @@ Thresholds and their derivation:
   two-CPU test can move the count by itself. Only contended acquires are counted, so the
   uncontended lock path pays no counter (counting every acquire, for a
   share, cost 6.1 ns per lock pair on RPi5; #953).
-  Baseline: five RPi5 kernelcheck boots on 2026-10-24 found 2739, 2517,
-  2205, 1685 and 1342 contended acquires (process pool most, then
-  address_space; every other pool 0-3). Baseline 2739, the highest.
-  Threshold: 3x baseline = 8217, the same factor as #812. It rests on
-  five runs; if an unchanged tree trips it, widen it from more runs
-  rather than reopening #680.
+  Baseline history: five RPi5 kernelcheck boots on 2026-10-24 found 2739,
+  2517, 2205, 1685 and 1342 contended acquires (baseline 2739, threshold
+  8217). By 2026-12-18 the suite had grown and an unchanged origin/main
+  (ddc9381dc) tripped 8217 in two of five boots, so it was widened from
+  ten alternated RPi5 kernelcheck boots (#1846 land, Refs #1801):
+  origin/main 7117, 7304, 8946, 8521, 7501; with #1846 and the #1801
+  fan-out fixture 8384, 8518, 6801, 7974, 7671. Process pool most, then
+  address_space (1078-1599); every other pool 0-39. The branch did not
+  move the count. Baseline 8946, the highest of the ten.
+  Threshold: 3x baseline = 26838, the same factor as #812. If an
+  unchanged tree trips it, widen it from more runs rather than reopening
+  #680.
 
 Cost ceiling of the counter itself (#953): the #680 counter sits on every
 production pool lock acquire, so its own cost must stay out of the hot
@@ -74,8 +80,8 @@ import sys
 from pass_line import report_pass
 
 # Contended production pool lock acquires per bounded suite, RPi5,
-# 2026-10-24 (the highest of five runs).
-BASELINE_680 = 2739
+# 2026-12-18 (the highest of ten alternated runs, origin/main and #1846).
+BASELINE_680 = 8946
 
 COUNTER_CEILING_NS = 1.0
 PAIR_CEILING_NS = 100.0
