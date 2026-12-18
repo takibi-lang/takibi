@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2205 | 2026-10-12 .. 2026-12-18 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2207 | 2026-10-12 .. 2026-12-18 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 226 |
+| class `worker-slip` (a slip in a worker's own procedure) | 227 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 163 |
 
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 496 |
-| tooling | 541 |
+| tooling | 542 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 721 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1277 |
+| review | 1278 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 16 |
 | model check | 65 |
 | build check | 744 |
-| test | 461 |
+| test | 462 |
 | none | 618 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 66 | 85 | 6 | 10 | 95 | 167 | 20 | 4 | 9 | 0 | 0 | 462 |
+| 2026-12 | 66 | 85 | 6 | 10 | 95 | 168 | 20 | 4 | 9 | 0 | 0 | 463 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 3 | 108 | 4 | 13 | 322 | 1 | 462 |
+| 2026-12 | 7 | 4 | 3 | 108 | 4 | 13 | 323 | 1 | 463 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 5 | 8 | 194 | 82 | 134 | 462 |
+| 2026-12 | 39 | 5 | 8 | 194 | 83 | 134 | 463 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -253,3 +253,5 @@ every total and trend below leaves them out.
 | D2711 | 2026-12-18 | tooling | defect_rebase remapped only the rebased branch's own cited commits; a queue entry stacked on an earlier entry kept that entry's pre-rebase hashes (D2706 and D2707 of the third queue run), so langcheck failed and the entry was blamed as culprit | test | #1852 |
 | D2712 | 2026-12-18 | tooling | check_pinned_downloads.py counted a curl or wget as a fetch only when an option followed the command word, and the Makefile recipe rule looked for curl only, so a URL-first or variable-first fetch and a wget recipe passed unexamined | build check | #1795 |
 | D2713 | 2026-12-18 | tooling | kernelcheck-dma-qemu built kernel/build/user/ext2-fixtures.img in its recipe after the lane cache had keyed kernel/build/user/, so every land that rebuilt the shell image moved the key during the run and recorded 0 QEMU verdicts | build check | #1861 |
+| D2714 | 2026-12-18 | tooling | run_qemu_lanes_under_load.sh grepped only ^FAIL kernel from a failing lane log, so the failing step FAIL lines were dropped and a repro could not name the failing step without a rerun | test | #1862 |
+| D2715 | 2026-12-18 | worker-slip | the new #1862 control cleared TAKIBI_RESOURCE_LEASE_HELD only with a per-call env -u and not the land variables at top level, which check_land_env_isolation.py requires | build check | #1862 |
