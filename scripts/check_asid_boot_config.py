@@ -14,8 +14,8 @@ from check_process_running_mints import functions
 from pass_line import report_pass
 from source_scan import code_skeleton, per_file
 
-PATH = 'kernel/arch/arm64/mm/asid_boot_config.tkb'
-ASID = 'kernel/arch/arm64/mm/asid.tkb'
+PATH = 'kernel/mm/asid_boot_config.tkb'
+ASID = 'kernel/mm/asid.tkb'
 BOOT = 'kernel/mm/address_space.tkb'
 ENTRIES = ('kernel/arch/arm64/boot/entry.S',
            'kernel/arch/arm64/boot/entry_qemu.S')

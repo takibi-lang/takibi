@@ -4,7 +4,7 @@ use "kernel/mm/memory_map.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/arch/@/mm/mmu.tkb";
-use "kernel/arch/@/mm/asid.tkb";
+use "kernel/mm/asid.tkb";
 use "kernel/arch/@/mm/user_pte.tkb";
 
 // The shape of the user window's walk -- how many leaf tables a root's
@@ -774,7 +774,7 @@ private fn address_space_record_backing(
 // a bare bool, collapsing three unrelated failure causes into one signal --
 // this pool's own slot-range check, kernel/mm/page.tkb's global physical
 // page allocator (shared by every other subsystem, not specific to address
-// spaces), and kernel/arch/arm64/mm/asid.tkb's separate, equally-sized ASID
+// spaces), and kernel/mm/asid.tkb's separate, equally-sized ASID
 // pool. A caller such as scheduled_process_alloc could not tell "the process
 // table is genuinely full" from "the kernel is out of physical memory" --
 // exactly the kind of misdiagnosis issue #295 was filed over.
@@ -2582,7 +2582,7 @@ fn process_address_space_probe() -> bool !{unsafe} {
 // every stamp from before the rollover goes stale, and no assignment ever
 // fails.
 //
-// It lives here rather than in kernel/arch/arm64/mm/asid.tkb because of
+// It lives here rather than in kernel/mm/asid.tkb because of
 // its last step, which is not tidiness: if a non-bootstrap root is running,
 // rollover leaves its stamp behind and makes its number assignable. Every
 // production rollover happens inside a switch and therefore ends with the

@@ -4373,7 +4373,7 @@ limitation: a generic call's static parameters cannot be inferred from a
 nested-field address, only from a plain local/global or its address) also
 had its own annotation updated to `&mut` -- `kernel/mm/page.tkb` needed
 this, every other caller (`kernel/kernel/process.tkb`, `kernel/kernel/
-fd_table.tkb`, `kernel/net/tcp.tkb`, `kernel/arch/arm64/mm/asid.tkb`)
+fd_table.tkb`, `kernel/net/tcp.tkb`, `kernel/mm/asid.tkb`)
 already called through a plain `&global` and needed no change at all.
 Further files migrate incrementally, one narrow issue at a time, per this
 project's usual practice.
@@ -6037,7 +6037,7 @@ moved across functions.
   written as `if (v < 1) { return; }` does (negates to the narrowable
   `v >= 1`). A guard written with `!=` DOES narrow the fallthrough,
   since its negation is `==` (to the single point `{k..<k+1}`) --
-  `kernel/arch/arm64/mm/asid.tkb`'s `asid_transferred_release` hit
+  `kernel/mm/asid.tkb`'s `asid_transferred_release` hit
   exactly this asymmetry (GitHub issue #296, 2026-08-15): its guard's
   `asid == 0` disjunct negates to the unnarrowable `asid != 0`, rewritten
   to the equivalent, narrowable `asid < 1` form instead of left unproven.

@@ -549,7 +549,7 @@ fn kernel_mmu_activate(l1_physical: usize, asid: usize) {
     let mut tcr: usize = 0x351b | (1 << 23) | (2 << 32);
     // GitHub issue #402: TCR_EL1.AS (bit 36) selects how many of
     // TTBR0_EL1[63:48] the hardware reads as the ASID. It has to agree with
-    // what kernel/arch/arm64/mm/asid.tkb hands out, or the software counts
+    // what kernel/mm/asid.tkb hands out, or the software counts
     // in 16 bits while the hardware compares 8 and two address spaces
     // silently share a tag.
     if (mmu_asid_bits() == 16) { tcr = tcr | (1 << 36); }

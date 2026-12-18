@@ -74,7 +74,7 @@
 //   spanning two cells takes two guards and therefore has an ORDER,
 //   which nothing here checks (issue #466). Prefer one cell holding a
 //   struct of everything the lock covers -- that is the shape
-//   kernel/arch/arm64/mm/asid.tkb uses.
+//   kernel/mm/asid.tkb uses.
 // - NO READER/WRITER DISTINCTION. Guarded load/store take the same exclusion,
 //   and locked_cell_value hands out a mutable
 //   `*T`; a read-only holder gets the same exclusion a writer does.

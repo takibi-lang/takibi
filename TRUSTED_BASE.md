@@ -677,7 +677,7 @@ rules globally.
   These are bounded source/caller trust boundaries, not a generic published
   record class or a proof of arbitrary control flow and manual-mint lifetime.
 - ASID hardware configuration uses two private `no_copy` words in
-  `kernel/arch/arm64/mm/asid_boot_config.tkb`, preserving their 8/255 initial
+  `kernel/mm/asid_boot_config.tkb`, preserving their 8/255 initial
   payloads and debugger-visible symbols. A private linear erased writer is
   minted by the unsafe MMU-off bootstrap boundary and consumed to set both
   words. Existing privacy/no-copy/view/linear checks protect consumers;

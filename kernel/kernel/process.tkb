@@ -61,7 +61,7 @@ use "kernel/lib/locked_cell.tkb";
 //   before the MMU is on, and its backing and image record are statics of
 //   their own files. Nothing on the creation path has a fixed ceiling any more: the ASID
 //   was the last one, and issue #402 replaced it with a generation that
-//   rolls over (kernel/arch/arm64/mm/asid.tkb) rather than a number that
+//   rolls over (kernel/mm/asid.tkb) rather than a number that
 //   runs out.
 //   A kernel stack run is recycled through a one-deep spare rather than
 //   freed at reap, because a reap usually runs ON the stack it is

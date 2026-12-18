@@ -654,6 +654,9 @@ ARCH_ROOTS = [
      "kernel/arch/riscv/kernel/cpu_stop_extern.tkb"),
     (["kernel/arch/riscv/mm/user_pte.tkb", "kernel/arch/riscv/mm/user_fault.tkb"],
      "kernel/arch/riscv/arch.tkb"),
+    # Slice 4: the two operations kernel/mm/asid.tkb calls. asid.tkb itself
+    # joins once its closure (pool_lock, profile_session) compiles (slice 6).
+    (["kernel/arch/riscv/mm/mmu.tkb"], "kernel/arch/riscv/mm/mmu.tkb"),
 ]
 ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
             "kernel/arch/riscv/kernel/cpu_stop.S"]

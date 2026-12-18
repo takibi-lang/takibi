@@ -11835,7 +11835,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
          return 0; \
        }");
 
-  (* GitHub issue #296 (see kernel/arch/arm64/mm/asid.tkb's
+  (* GitHub issue #296 (see kernel/mm/asid.tkb's
      asid_transferred_release, the real function that hit this): a guard
      written with `!=` narrows the fallthrough (negates to `==`, a single
      point), but the SAME comparison written the other way, with `==`,

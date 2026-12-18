@@ -23,7 +23,7 @@ use "kernel/kernel/cpu_authority.tkb";
 use "kernel/kernel/uart_irq_affinity.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/profile_session.tkb";
-use "kernel/arch/@/mm/asid.tkb";
+use "kernel/mm/asid.tkb";
 use "kernel/net/tcp.tkb";
 use "kernel/net/socket_capability.tkb";
 use "kernel/arch/@/boot/boot_extern.tkb";

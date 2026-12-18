@@ -492,8 +492,8 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/kernel/platform_uart_common.tkb \
 	kernel/arch/arm64/kernel/secondary.tkb \
 	kernel/arch/arm64/kernel/timer.tkb \
-	kernel/arch/arm64/mm/asid.tkb \
-	kernel/arch/arm64/mm/asid_boot_config.tkb \
+	kernel/mm/asid.tkb \
+	kernel/mm/asid_boot_config.tkb \
 	kernel/arch/arm64/mm/user_pte.tkb \
 	kernel/arch/arm64/mm/user_fault.tkb \
 	kernel/arch/arm64/mm/mmu.tkb \
@@ -1194,7 +1194,7 @@ KERNEL_RPI5_ENTRY_S     := $(KERNEL_DIR)/arch/arm64/boot/entry.S
 KERNEL_RPI5_ENTRY_O     := $(KERNEL_BUILD_DIR)/entry.o
 KERNEL_RPI5_BOOT_EXTERN := $(KERNEL_DIR)/arch/arm64/boot/boot_extern.tkb
 KERNEL_RPI5_MMU_TKB     := $(KERNEL_DIR)/arch/arm64/mm/mmu.tkb
-KERNEL_RPI5_ASID_TKB    := $(KERNEL_DIR)/arch/arm64/mm/asid.tkb
+KERNEL_RPI5_ASID_TKB    := $(KERNEL_DIR)/mm/asid.tkb
 KERNEL_RPI5_USER_ENTRY_S := $(KERNEL_DIR)/arch/arm64/kernel/user_entry.S
 KERNEL_RPI5_USER_ENTRY_O := $(KERNEL_BUILD_DIR)/user_entry.o
 KERNEL_RPI5_USER_EXTERN  := $(KERNEL_DIR)/arch/arm64/kernel/user_entry_extern.tkb

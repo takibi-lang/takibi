@@ -19,7 +19,7 @@ from source_scan import code_only, kernel_tree
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PATTERN = re.compile(r"(?<![!=<>])=\s*[\w.()*>-]*generation\w*\s*\+\s*1\b")
-ALLOWED = {"kernel/lib/freelist.tkb", "kernel/arch/arm64/mm/asid.tkb"}
+ALLOWED = {"kernel/lib/freelist.tkb", "kernel/mm/asid.tkb"}
 
 
 def violations(path_name, text):

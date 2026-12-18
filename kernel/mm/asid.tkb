@@ -68,8 +68,14 @@
 //   invalidates everything; a page-table change invalidates through
 //   kernel/mm/address_space.tkb, which still knows the number it recorded.
 
+// GitHub issue #1841 slice 4: arch-neutral since the riscv32 port. The
+// allocator is the same on every arch; each arch's mm/mmu.tkb supplies the
+// two hardware operations it calls, mmu_asid_bits() (how wide the ASID
+// field is) and mmu_tlb_invalidate_all() (a rollover's flush), and, on
+// arm64, TCR_EL1.AS agrees with the width.
+
 use "kernel/lib/execution_model.tkb";
-use "kernel/arch/arm64/mm/asid_boot_config.tkb";
+use "kernel/mm/asid_boot_config.tkb";
 use "kernel/lib/pool_lock.tkb";
 use "kernel/lib/locked_cell.tkb";
 use "kernel/lib/occupancy.tkb";

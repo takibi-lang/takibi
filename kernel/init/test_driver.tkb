@@ -30,7 +30,7 @@ use "kernel/mm/page.tkb";
 use "kernel/lib/pool_lock.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/profile_session.tkb";
-use "kernel/arch/@/mm/asid.tkb";
+use "kernel/mm/asid.tkb";
 use "kernel/printk/log.tkb";
 use "kernel/fs/ext2/ext2.tkb";
 use "kernel/net/tcp.tkb";

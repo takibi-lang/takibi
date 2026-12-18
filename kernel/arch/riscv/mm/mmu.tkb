@@ -1,0 +1,39 @@
+// GitHub issue #1841 slice 4: the riscv32 MMU operations neutral code names
+// as kernel/arch/@/mm/mmu.tkb. This slice supplies the two that
+// kernel/mm/asid.tkb calls; slice 5 adds the Sv32 root and leaf walk on
+// mm/sv32.tkb (#1610).
+//
+// Current limitations (2026-12-18):
+// - mmu_tlb_invalidate_all flushes THIS hart only. A rollover runs with
+//   every other hart stopped, and on arm64 its `tlbi vmalle1is` reaches
+//   them all; on riscv each stopped hart must sfence.vma before it runs
+//   user code again (D58: a remote fence is an IPI plus a local
+//   sfence.vma). That step belongs to the riscv world-stop path (#1841
+//   plan slice 8) and is not built yet; no riscv image runs asid.tkb.
+
+private const SV32_SATP_ASID_SHIFT: usize = 22;
+private const SV32_SATP_ASID_MASK: usize = 0x1FF;
+
+// The ASID width this hart implements, from 0 to 9 bits on Sv32 (ASIDLEN):
+// write ones to satp.ASID, read back which bits stuck, restore satp, as
+// Linux's riscv asids_init does. The root and mode are unchanged, so the
+// translation in use is the same; the flush drops entries the probe's
+// ASID may have tagged.
+fn mmu_asid_bits() -> usize {
+    let old: usize = csrr_satp();
+    csrw_satp(old | (SV32_SATP_ASID_MASK << SV32_SATP_ASID_SHIFT));
+    let mut field: usize = (csrr_satp() >> SV32_SATP_ASID_SHIFT) & SV32_SATP_ASID_MASK;
+    csrw_satp(old);
+    sfence_vma();
+    let mut bits: usize = 0;
+    while ((field & 1) != 0) {
+        bits = bits + 1;
+        field = field >> 1;
+    }
+    return bits;
+}
+
+// Every TLB entry on this hart, every ASID (see the limitation above).
+fn mmu_tlb_invalidate_all() {
+    sfence_vma();
+}

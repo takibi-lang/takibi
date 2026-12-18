@@ -1248,7 +1248,7 @@ private fn unified_object_release_locked(
     // `held < 1` rather than `held == 1`/`!= 0`, and through a `let`
     // rather than off the field: this file's range narrowing is what
     // proves `held - 1` non-negative below, and it narrows the `<` form
-    // on a binding (kernel/arch/arm64/mm/asid.tkb records the same
+    // on a binding (kernel/mm/asid.tkb records the same
     // rewrite for the same reason).
     let refs = guarded_ref(guard, object.refs);
     let held: usize = refs;
