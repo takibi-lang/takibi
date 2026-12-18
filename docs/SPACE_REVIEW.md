@@ -1989,3 +1989,12 @@ second flag test at the top of `tcp_route_received_segment` and the
 reordered EL0 fixture step; the RPi5 read-only `usb_provision_container`
 (the packed user image) shrinks 3369525 -> 3369496 B with the fixture
 binary. No storage or allocation changes. Accepted.
+
+## 2026-12-18 #1794 accept peer address (incremental, measured)
+
+`python3 scripts/space_delta.py origin/main` at fc94609a0: production text
++488 bytes on QEMU and +984 bytes on RPi5, the RPi5 figure including 497
+bytes of the packed ext2 image that carries the larger EL0 payload. Data
+and usable RAM starts are unchanged; RPi5 production BSS is 4096 bytes
+smaller from page alignment. The 16-byte sockaddr is a stack local in the
+accept arm; no static storage, pool or allocator changed. Accepted.
