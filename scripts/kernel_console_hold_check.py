@@ -29,6 +29,7 @@ with physical():
     hold = gdb.Breakpoint("console_ddb_hold_checkpoint")
     gdb.execute("set *(char *)&kernel_ddb_console_hold_armed = 1")
     threads = all_threads()
+    # gdb-stage-span: armed by the ddb driver after the peer reader sleeps; reached within DDB_HOLD_PARK_SECONDS of guest time (#1858)
     outcome, ticks = continue_by_ticks(lambda: hold.hit_count > 0, threads, HOLD_TICKS)
     if outcome == QUIET:
         raise gdb.GdbError(f"console hold checkpoint was not reached within {ticks} "

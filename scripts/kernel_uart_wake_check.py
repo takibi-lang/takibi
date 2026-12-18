@@ -247,6 +247,7 @@ def step(done, threads, ticks: int, threads_locked: bool):
     the listed vCPUs take rather than by host seconds. Returns DONE, QUIET
     (each listed vCPU took `ticks` ticks without it: a finding) or STALLED
     (the guest was not given the time: inconclusive), and the ticks taken."""
+    # gdb-stage-span: every step() runs after a UART milestone and one host-sent byte or command (#1858)
     return continue_by_ticks(done, threads, ticks,
                              resume=lambda: continue_bounded(threads_locked),
                              slice_seconds=STEP_TIMEOUT,

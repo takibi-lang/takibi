@@ -209,6 +209,7 @@ def run_until(done, thread: int, ticks: int = STAGE_TICKS, progress=None):
     """Continue until done() holds, bounded by `thread`'s ticks (or by
     `progress`), not by host seconds (#865). Returns the outcome
     (DONE, QUIET or STALLED) and the progress measured."""
+    # gdb-stage-span: after the shell prompt and /bin/affinity; each stage is one kill, park or walk step (#1858)
     return continue_by_ticks(done, (thread,), ticks,
                              resume=lambda: resume_slice(SLICE),
                              slice_seconds=SLICE, progress=progress)

@@ -33,6 +33,12 @@ PRIMITIVE = HEAD + ("def resume_slice(seconds):\n"
                     "    gdb.execute('continue')\n")
 NOT_RESUME = "import gdb\n\ngdb.execute('info threads')\ngdb.execute('set confirm off')\n"
 NO_GDB = "def step():\n    interrupt_after(1)\n"
+TICKS_HEAD = "import gdb\nfrom gdb_progress import continue_by_ticks\n\n"
+UNDECLARED_STAGE = TICKS_HEAD + "continue_by_ticks(lambda: True, (1,), 64)\n"
+EMPTY_SPAN = TICKS_HEAD + ("# gdb-stage-span:\n"
+                           "continue_by_ticks(lambda: True, (1,), 64)\n")
+DECLARED_STAGE = TICKS_HEAD + ("# gdb-stage-span: after the shell prompt\n"
+                               "continue_by_ticks(lambda: True, (1,), 64)\n")
 COMMENT_ONLY = "import gdb\n\n# gdb.execute(\"continue\") was how this ran\n"
 
 
@@ -68,6 +74,12 @@ def main():
         failures.append("a distant waiver passed")
     if run("kernel_probe_check.py", PRIMITIVE) == 0:
         failures.append("a slice primitive's name in another file passed")
+    if run("kernel_probe_check.py", UNDECLARED_STAGE) == 0:
+        failures.append("a continue_by_ticks stage with no span passed (#1858)")
+    if run("kernel_probe_check.py", EMPTY_SPAN) == 0:
+        failures.append("an empty gdb-stage-span passed (#1858)")
+    if run("kernel_probe_check.py", DECLARED_STAGE) != 0:
+        failures.append("a declared continue_by_ticks stage was refused (#1858)")
     if run("gdb_progress.py", PRIMITIVE) != 0:
         failures.append("the slice primitive itself was refused")
     if run("kernel_probe_check.py", WAIVED) != 0:
@@ -84,8 +96,9 @@ def main():
         return 1
     report_pass("gdb-wallclock-continue controls",
                 f"{CASES.ran} cases -- interrupt_after, a bare continue, an "
-                "f-string finish, empty and distant waivers and a borrowed "
-                "primitive name are refused; the primitive, a reasoned waiver, "
+                "f-string finish, empty and distant waivers, a borrowed "
+                "primitive name and an undeclared or empty tick-stage span "
+                "are refused; a declared stage, the primitive, a reasoned waiver, "
                 "non-resuming commands, non-gdb scripts and comments pass",
                 cases=CASES.ran)
     return 0

@@ -19,6 +19,16 @@ primitives in SLICE_PRIMITIVES, which callers drive by progress. Any other
 site says why it may stay in a comment containing
 `gdb-wallclock-waiver: <reason>` within WAIVER_WINDOW lines above it.
 
+GitHub issue #1858 (the #1855 class): under TCG without icount the guest's
+tick follows host time, so a continue_by_ticks() window is itself a
+wall-clock bound on a stage that spans a busy boot phase (init.sh, the busy
+pair): host load stretches the phase past the window and QUIET reads a slow
+guest as a finding. So every continue_by_ticks() call outside
+gdb_progress.py carries a `gdb-stage-span: <where it starts>` comment within
+WAIVER_WINDOW lines above it: either the UART milestone or host command the
+stage starts after (a short, bounded step), or how a boot-spanning stage
+renews its window while the guest advances (kernel_peer_exit_check.py).
+
 Exit code only (0 = pass, 1 = fail).
 """
 
@@ -32,6 +42,7 @@ from pass_line import report_pass
 SCRIPTS = pathlib.Path("scripts")
 WAIVER = "gdb-wallclock-waiver:"
 WAIVER_WINDOW = 4
+SPAN = "gdb-stage-span:"
 # (file, function): one resume each; their callers bound them by progress.
 SLICE_PRIMITIVES = {
     ("gdb_progress.py", "resume_slice"),
@@ -83,10 +94,20 @@ def sites(tree: ast.AST):
     return found
 
 
-def waived(lines, line: int) -> bool:
+def tick_stages(tree: ast.AST):
+    """Lines of every continue_by_ticks() call."""
+    return [node.lineno for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and (
+                (isinstance(node.func, ast.Name)
+                 and node.func.id == "continue_by_ticks") or
+                (isinstance(node.func, ast.Attribute)
+                 and node.func.attr == "continue_by_ticks"))]
+
+
+def waived(lines, line: int, marker: str = WAIVER) -> bool:
     before = lines[max(0, line - 1 - WAIVER_WINDOW):line - 1]
-    notes = [row for row in before if row.lstrip().startswith("#") and WAIVER in row]
-    return bool(notes) and bool(notes[-1].split(WAIVER, 1)[1].strip())
+    notes = [row for row in before if row.lstrip().startswith("#") and marker in row]
+    return bool(notes) and bool(notes[-1].split(marker, 1)[1].strip())
 
 
 def main() -> int:
@@ -94,6 +115,8 @@ def main() -> int:
     primitive_sites = 0
     waived_sites = 0
     failures = []
+    spans = []
+    declared = 0
     for path in sorted(SCRIPTS.glob("*.py")):
         if path.name.startswith("check_"):
             continue
@@ -109,6 +132,24 @@ def main() -> int:
                 waived_sites += 1
             else:
                 failures.append(f"{path}:{line}")
+        if path.name == "gdb_progress.py":
+            continue
+        for line in tick_stages(ast.parse(text, str(path))):
+            if waived(lines, line, SPAN):
+                declared += 1
+            else:
+                spans.append(f"{path}:{line}")
+    for where in spans:
+        print(f"ERROR\tgdb-wallclock-continue: {where} calls continue_by_ticks() "
+              "without saying where its stage starts. Under TCG the tick "
+              "follows host time, so a stage that spans a busy boot phase "
+              "ends QUIET on a loaded host (#1855, #1858). Start it after a "
+              "UART milestone or host command, or renew its window while the "
+              f"guest writes UART, and say which in a `# {SPAN} <where>` "
+              "comment above it")
+    if spans and not failures:
+        print(f"FAIL gdb-wallclock-continue: {len(spans)} undeclared stage(s)")
+        return 1
     if failures:
         for where in failures:
             print(f"ERROR\tgdb-wallclock-continue: {where} resumes the guest "
@@ -116,11 +157,12 @@ def main() -> int:
                   "a step the guest had no time for (#864, #865). Drive it "
                   "with scripts/gdb_progress.py continue_by_ticks(), or say "
                   f"why not in a `# {WAIVER} <reason>` comment above it")
-        print(f"FAIL gdb-wallclock-continue: {len(failures)} site(s)")
+        print(f"FAIL gdb-wallclock-continue: {len(failures) + len(spans)} site(s)")
         return 1
     report_pass("gdb-wallclock-continue",
                 f"{primitive_sites} slice primitive site(s), {waived_sites} "
-                "waived; every other gdb resume is progress-bounded",
+                "waived; every other gdb resume is progress-bounded; "
+                f"{declared} continue_by_ticks stage(s) declare their span",
                 files=scanned)
     return 0
 

@@ -139,6 +139,7 @@ def continue_bounded(breakpoint: gdb.Breakpoint) -> str:
     host-time cap: inconclusive, never a negative verdict) (#865, #867).
     """
     threads = (CPU0_THREAD, CPU1_THREAD)
+    # gdb-stage-span: after the shell prompt and the /bin/affinity command; one syscall step each (#1858)
     outcome, _ = continue_by_ticks(lambda: breakpoint.hit_count > 0,
                                    threads, STEP_TICKS)
     return outcome

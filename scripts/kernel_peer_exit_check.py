@@ -92,6 +92,7 @@ def reach(boundary, reservations=(), renew_on_output=False):
     windows = 0
     while True:
         written = uart_bytes() if renew_on_output else None
+        # gdb-stage-span: the armed stage spans init.sh and the busy pair, so it renews while the guest writes UART (#1855)
         outcome, ticks = continue_by_ticks(
             lambda: boundary.reached, threads, STEP_TICKS,
             cap_seconds=max(cap - (time.monotonic() - started), 0.0),

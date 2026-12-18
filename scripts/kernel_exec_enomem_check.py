@@ -106,6 +106,7 @@ def reach(breakpoint, phase, hits=1):
     if budget <= 0:
         raise RuntimeError(f"{phase}: GDB batch ceiling reached")
     threads = all_threads()
+    # gdb-stage-span: after the shell prompt and a host-sent /bin/exenom command; one exec step each (#1858)
     outcome, ticks = continue_by_ticks(lambda: breakpoint.hit_count >= hits,
                                        threads, STEP_TICKS,
                                        cap_seconds=budget)
