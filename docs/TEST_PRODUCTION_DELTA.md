@@ -88,4 +88,11 @@ Full-disk refusal, the indirect write and exhaustion stay in the kernel
 mutation, which EL0 cannot see. G1a, G1b and G4 stay in the kernel too
 (option (ii)); `process-fanout` is the EL0-visible half of the fan-out probe
 (three siblings, the middle collected first by pid, each status its own).
-The ceilings were lowered to the S3 measurement.
+`/lib/syscall-fixture` (kernel/arch/arm64/kernel/syscall_fixture.tkb) is the
+EL0-visible half of the fd-growth and syscall-subset probes: descriptors grow
+to a lowered RLIMIT_NOFILE and then EMFILE (`fd-emfile`), and the EFAULT,
+EINVAL and ENOMEM results an EL0 caller sees (`syscall-efault`,
+`syscall-einval`, `syscall-enomem`). The socket echo has no EL0 complement:
+the production fixture boot runs without the QEMU network peer.
+The ceilings were lowered to the S3 measurement after the rebase onto
+2c78da076 (qemu 928 symbols, 168248 bytes; rpi5 927, 167524).
