@@ -45,7 +45,7 @@ PLATFORM_ROOT = pathlib.Path("kernel/platform")
 # compared platforms' files: parity is a property within one kernel family
 # (GitHub issue #1841: the riscv32 takibi-hardware SoC layout).
 OTHER_ARCH_PLATFORMS = {
-    "takibi_soc": "riscv32 (#1841); its kernel reads no qemu or rpi5 platform file",
+    "soc_i9": "riscv32 (#1841); its kernel reads no qemu or rpi5 platform file",
 }
 
 # name -> why this identical pair is not a finding.  Adding a name here is a

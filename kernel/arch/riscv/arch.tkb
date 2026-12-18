@@ -7,5 +7,5 @@ module arch {
     "mm/mmu.tkb",
     "mm/user_pte.tkb",
     "mm/user_fault.tkb",
-    "../../platform/takibi_soc/mmu_layout.tkb"
+    "../../platform/soc_i9/mmu_layout.tkb"
 }

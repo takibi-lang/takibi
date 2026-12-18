@@ -657,7 +657,7 @@ ARCH_ROOTS = [
     # Slice 4: the two operations kernel/mm/asid.tkb calls. asid.tkb itself
     # joins once its closure (pool_lock, profile_session) compiles (slice 6).
     # Slice 5c: the user walk, with the platform layout that places it.
-    (["kernel/platform/takibi_soc/mmu_layout.tkb", "kernel/arch/riscv/mm/mmu.tkb"],
+    (["kernel/platform/soc_i9/mmu_layout.tkb", "kernel/arch/riscv/mm/mmu.tkb"],
      "kernel/arch/riscv/mm/mmu.tkb"),
 ]
 ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
