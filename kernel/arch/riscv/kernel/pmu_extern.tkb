@@ -1,0 +1,22 @@
+// GitHub issue #1841 slice 6 (decision D5): the arm64 interface name for
+// the PMU sampler and event counters (kernel/arch/arm64/kernel/pmu_extern.tkb).
+// The takibi-hardware SoC has no PMU contract, so this hart reports
+// "unsupported" and every caller asks first (pmu_sample_supported,
+// pmu_count_supported). The remaining operations are what an
+// unsupported counter does: nothing, and zero.
+//
+// Current limitations (2026-12-18):
+// - RISC-V's mcycle/minstret are M-mode counters the boot ROM does not
+//   delegate (D58); a sampler needs a counter-overflow contract first.
+
+fn pmu_sample_supported() -> usize { return 0; }
+fn pmu_sample_start(period: usize) {}
+fn pmu_sample_pending() -> usize { return 0; }
+fn pmu_sample_counter() -> usize { return 0; }
+fn pmu_sample_state() -> usize { return 0; }
+fn pmu_sample_rearm(period: usize) {}
+fn pmu_sample_stop() {}
+fn pmu_count_supported() -> usize { return 0; }
+fn pmu_count_start() {}
+fn pmu_count_cycles() -> usize { return 0; }
+fn pmu_count_instructions() -> usize { return 0; }

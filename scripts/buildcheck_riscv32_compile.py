@@ -659,6 +659,13 @@ ARCH_ROOTS = [
     # Slice 5c: the user walk, with the platform layout that places it.
     (["kernel/platform/soc_i9/mmu_layout.tkb", "kernel/arch/riscv/mm/mmu.tkb"],
      "kernel/arch/riscv/mm/mmu.tkb"),
+    # Slice 6 (D5): the interfaces riscv answers "unsupported" or "nothing
+    # to check" for.
+    (["kernel/arch/riscv/kernel/pmu_extern.tkb",
+      "kernel/arch/riscv/kernel/caller_frame_extern.tkb",
+      "kernel/arch/riscv/kernel/cache_geometry.tkb",
+      "kernel/arch/riscv/kernel/cache_geometry_extern.tkb"],
+     "kernel/arch/riscv/kernel/pmu_extern.tkb"),
 ]
 ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
             "kernel/arch/riscv/kernel/cpu_stop.S"]

@@ -1,0 +1,7 @@
+// GitHub issue #1841 slice 6 (decision D5): the arm64 interface name for
+// the cache-type read (kernel/arch/arm64/kernel/cache_geometry_extern.tkb).
+// RV32IMA has no cache-type register; see cache_geometry.tkb.
+
+inline fn cache_geometry_read_type() -> usize {
+    return 0;
+}

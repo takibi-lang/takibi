@@ -1,0 +1,22 @@
+// GitHub issue #1841 slice 6 (decision D5): the arm64 interface name for
+// the DMA cache-geometry check (kernel/arch/arm64/kernel/cache_geometry.tkb,
+// #759). That check exists because the compiler's dma lowering steps CPU
+// data-cache maintenance by a line size read at run time. RV32IMA has no
+// cache-maintenance instruction and the lowering emits none, so no
+// maintenance can reach a neighbouring object: the check has nothing to
+// fail.
+//
+// Current limitations (2026-12-18):
+// - DMA coherence on the takibi-hardware SoC is the SoC's own property;
+//   a non-coherent cached SoC would need Zicbom and a real check here.
+
+must_use variant CacheGeometryCheck {
+    Fits;
+    DminLineTooLarge(usize);
+    WritebackGranuleTooLarge(usize);
+    WritebackGranuleUnreported;
+}
+
+fn cache_geometry_check(ctr: usize, limit: usize) -> CacheGeometryCheck {
+    return CacheGeometryCheck::Fits;
+}
