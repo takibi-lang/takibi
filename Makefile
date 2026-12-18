@@ -1556,9 +1556,6 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).interp_absent.tmp $@.$(MAKE_PID).tmp:/etc/interp-absent
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).interp_other.tmp $@.$(MAKE_PID).tmp:/etc/interp-other
 	rm -f $@.$(MAKE_PID).interp_absent.tmp $@.$(MAKE_PID).interp_other.tmp
-	truncate -s 0 $@.$(MAKE_PID).devnull.tmp
-	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).devnull.tmp $@.$(MAKE_PID).tmp:/dev/null
-	rm -f $@.$(MAKE_PID).devnull.tmp
 	dd if=/dev/zero bs=13311 count=1 status=none | tr '\0' Z >$@.$(MAKE_PID).read_indirect.tmp
 	printf '\n' >>$@.$(MAKE_PID).read_indirect.tmp
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).read_indirect.tmp $@.$(MAKE_PID).tmp:/read_indirect.txt
@@ -1726,6 +1723,7 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	e2fsck -fn $@.$(MAKE_PID).tmp >/dev/null
 	python3 scripts/ext2_fixed_times.py $@.$(MAKE_PID).tmp $(KERNEL_EXT2_FAKE_TIME)
 	python3 scripts/check_ext2_image_free_blocks.py $@.$(MAKE_PID).tmp
+	python3 scripts/check_ext2_image_no_dev_null.py $@.$(MAKE_PID).tmp
 	mv $@.$(MAKE_PID).tmp $@
 
 $(KERNEL_SHELL_EXT2_IMAGE): $(KERNEL_EXT2_IMAGE) \

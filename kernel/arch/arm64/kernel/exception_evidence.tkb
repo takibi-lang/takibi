@@ -2833,6 +2833,7 @@ private fn diagnostic_fd_kind_code(kind: UnifiedFdKind) -> usize {
         UnifiedFdKind::PipeRead => { return 6; }
         UnifiedFdKind::PipeWrite => { return 7; }
         UnifiedFdKind::ZeroDevice => { return 8; }
+        UnifiedFdKind::NullDevice => { return 9; }
     }
 }
 

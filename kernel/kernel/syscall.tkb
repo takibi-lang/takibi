@@ -3845,6 +3845,15 @@ fn syscall_write_segment_with(slot: borrow SyscallSlot[0],
             // same process's descriptors cannot have changed since.
             return SyscallIoResult::Errno(LINUX_EBADF);
         }
+        // GitHub issue #1846: /dev/null takes the whole write without
+        // reading it, as Linux's write_null does.
+        if (unified_null_device_is_open(kernel_syscall_process_key(), fd)) {
+            if (unified_null_device_allows(kernel_syscall_process_key(), fd,
+                    true) == false) {
+                return SyscallIoResult::Errno(LINUX_EBADF);
+            }
+            return SyscallIoResult::Transferred(length);
+        }
         if (kernel_syscall_terminal_is_open(fd) == false) {
             return SyscallIoResult::Errno(LINUX_EBADF);
         }
@@ -4569,6 +4578,14 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
             }
         }
         if (kernel_syscall_file_is_open(fd) == false) {
+            // GitHub issue #1846: a read of /dev/null is end of file.
+            if (unified_null_device_is_open(kernel_syscall_process_key(), fd)) {
+                if (unified_null_device_allows(kernel_syscall_process_key(), fd,
+                        false) == false) {
+                    return SyscallIoResult::Errno(LINUX_EBADF);
+                }
+                return SyscallIoResult::Transferred(0);
+            }
             if (unified_zero_device_is_open(kernel_syscall_process_key(), fd)) {
                 if (requested == 0) { return SyscallIoResult::Transferred(0); }
                 match user_range_check_write(current_authority, address, requested) {
@@ -7176,7 +7193,8 @@ fn syscall_fd_is_plain(fd: usize) -> bool {
         kernel_syscall_file_is_open(fd) ||
         kernel_syscall_directory_is_open(fd) ||
         kernel_syscall_pipe_is_open(fd) ||
-        unified_zero_device_is_open(kernel_syscall_process_key(), fd);
+        unified_zero_device_is_open(kernel_syscall_process_key(), fd) ||
+        unified_null_device_is_open(kernel_syscall_process_key(), fd);
 }
 
 fn syscall_fd_is_socket(fd: usize) -> bool {
@@ -8715,6 +8733,30 @@ private fn syscall_open_zero_device(flags: usize) -> SyscallAction !{unsafe} {
     return SyscallAction::Resume(fd);
 }
 
+// GitHub issue #1846: /dev/null, like the zero device, has no inode. Any
+// of the three access modes opens it; O_CREAT and O_TRUNC change nothing.
+private fn syscall_open_null_device(flags: usize) -> SyscallAction !{unsafe} {
+    let access_mode: usize = flags & 3;
+    if (access_mode == 3) { return SyscallAction::Resume(LINUX_EACCES); }
+    let process: usize = kernel_syscall_process_key();
+    let fd: usize = match unified_fd_alloc(process, 0) {
+        UnifiedFdAllocResult::Full => { return SyscallAction::Resume(LINUX_EMFILE); }
+        UnifiedFdAllocResult::Allocated(allocated) => { allocated }
+    };
+    match unified_null_device_open(process, fd, access_mode as u32) {
+        UnifiedOpenResult::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
+        UnifiedOpenResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
+        UnifiedOpenResult::Ok => {}
+    }
+    if ((flags & LINUX_O_CLOEXEC) != 0) {
+        match unified_fd_set_close_on_exec(process, fd, true) {
+            UnifiedFdResult::Ok => {}
+            UnifiedFdResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
+        }
+    }
+    return SyscallAction::Resume(fd);
+}
+
 private fn syscall_openat_with(slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         x0: usize, x1: usize, x2: usize)
@@ -8737,6 +8779,11 @@ private fn syscall_openat_with(slot: borrow SyscallSlot[0],
         bs"dev/zero" => {
             if (path_name_span.start == 1) {
                 return syscall_open_zero_device(x2);
+            }
+        }
+        bs"dev/null" => {
+            if (path_name_span.start == 1) {
+                return syscall_open_null_device(x2);
             }
         }
         _ => {}
@@ -8810,6 +8857,17 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
     };
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
+    // GitHub issue #1846: the shell's `>/dev/null` comes here, with
+    // O_CREAT|O_TRUNC; the device exists, so only O_EXCL refuses it.
+    match path_name {
+        bs"dev/null" => {
+            if (path_name_span.start == 1) {
+                if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
+                return syscall_open_null_device(x2);
+            }
+        }
+        _ => {}
+    }
     match procfs_lookup(path_name) {
         ProcfsLookupResult::Missing => {}
         ProcfsLookupResult::Found(node) => {

@@ -124,6 +124,9 @@ enum UnifiedFdKind: u8 {
     PipeRead;
     PipeWrite;
     ZeroDevice;
+    // GitHub issue #1846: /dev/null, path-matched as /dev/zero is; the
+    // ext2 image holds no inode for it.
+    NullDevice;
 }
 enum UnifiedListenerState: u8 { Closed; Created; Bound; Listening; }
 // GitHub issue #393: one descriptor. What used to be four parallel arrays
@@ -1894,6 +1897,53 @@ fn unified_zero_device_is_open(process: usize, fd: usize) -> bool !{unsafe} {
     return unified_stateless_is_open(process, fd, UnifiedFdKind::ZeroDevice);
 }
 
+// GitHub issue #1846: the null device. Its status flags keep the open's
+// access mode (0, FD_STATUS_WRONLY or FD_STATUS_RDWR), which read and
+// write check as for an ext2 file; it has no other state.
+fn unified_null_device_is_open(process: usize, fd: usize) -> bool !{unsafe} {
+    return unified_stateless_is_open(process, fd, UnifiedFdKind::NullDevice);
+}
+
+fn unified_null_device_open(process: usize, fd: usize, access: u32)
+        -> UnifiedOpenResult !{unsafe} {
+    match unified_object_alloc_with_status(UnifiedFdKind::NullDevice,
+            FD_STATUS_LARGEFILE | access) {
+        UnifiedObjectResult::Invalid => { return UnifiedOpenResult::Invalid; }
+        UnifiedObjectResult::Full => { return UnifiedOpenResult::Full; }
+        UnifiedObjectResult::Allocated(handle) => {
+            match unified_fd_install(process, fd, handle.slot, handle.generation) {
+                UnifiedFdInstallResult::Ok => { return UnifiedOpenResult::Ok; }
+                UnifiedFdInstallResult::NoMemory => {
+                    unified_object_free(handle.slot, handle.generation);
+                    return UnifiedOpenResult::Full;
+                }
+                UnifiedFdInstallResult::Invalid => {
+                    unified_object_free(handle.slot, handle.generation);
+                    return UnifiedOpenResult::Invalid;
+                }
+                UnifiedFdInstallResult::RefOverflow => {
+                    unified_object_free(handle.slot, handle.generation);
+                    return UnifiedOpenResult::Invalid;
+                }
+            }
+        }
+    }
+}
+
+// True when the null device at `fd` was opened for reading (want_write
+// false) or for writing (want_write true).
+fn unified_null_device_allows(process: usize, fd: usize, want_write: bool)
+        -> bool !{unsafe} {
+    match unified_fd_status(process, fd) {
+        UnifiedFdStatus::Missing => { return false; }
+        UnifiedFdStatus::Found(flags) => {
+            let access: u32 = flags & 3;
+            if (want_write) { return access != 0; }
+            return access != FD_STATUS_WRONLY;
+        }
+    }
+}
+
 fn unified_zero_device_open(process: usize, fd: usize) -> UnifiedOpenResult !{unsafe} {
     match unified_object_alloc_first(UnifiedFdKind::ZeroDevice) {
         UnifiedObjectResult::Invalid => { return UnifiedOpenResult::Invalid; }
@@ -1970,6 +2020,7 @@ fn unified_object_alloc_first(kind: UnifiedFdKind) -> UnifiedObjectResult !{unsa
         UnifiedFdKind::OpenFile => { FD_STATUS_LARGEFILE }
         UnifiedFdKind::Directory => { FD_STATUS_LARGEFILE }
         UnifiedFdKind::ZeroDevice => { FD_STATUS_LARGEFILE }
+        UnifiedFdKind::NullDevice => { FD_STATUS_LARGEFILE }
         UnifiedFdKind::Empty => { 0 }
     };
     return unified_object_alloc_with_status(kind, flags);

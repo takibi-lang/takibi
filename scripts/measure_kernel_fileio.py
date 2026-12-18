@@ -20,8 +20,10 @@ Workloads (guest side, each one `busybox time` interval):
               Both copy workloads are bound by the block device write (about
               36 ms per write on RPi5 USB, 2026-10-12), so they bound what a
               fill can matter to there, not the syscall path.
-  (sendfile is exercised by the HTTP lane: a guest `cat > /dev/null` is
-  bound by the ext2 write of /dev/null, a regular file on this image.)
+  (sendfile is exercised by the HTTP lane. A guest `cat > /dev/null` was
+  bound by the ext2 write of /dev/null, a regular file on the image, until
+  #1846 made /dev/null a path-matched device: rows measured before it are
+  not comparable with later ones.)
   getdents    `ls -R /` (getdents64 over every directory)
 Host side: HTTP GETs of /bin/busybox.static (the httpd / TCP lane).
 
