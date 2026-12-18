@@ -1,0 +1,71 @@
+// GitHub issue #1841 slice 6: the exception-frame API arch-neutral kernel
+// code names (kernel/arch/arm64/kernel/arch_frame.tkb, #1551), over the
+// riscv32 frame of frame_ref.tkb. Nothing here mints or dereferences.
+//
+// Current limitations (2026-12-18):
+// - The names whose arm64 bodies call user_entry.S (the resumed-context
+//   writes, the kernel stack pointer, the user root for a crash snapshot)
+//   are added with user_entry_extern.tkb.
+// - The profilers get no frame-record chain on riscv: see
+//   frame_interrupted_frame_pointer (#1863).
+use "kernel/arch/riscv/kernel/frame_ref.tkb";
+
+// The word index of the saved state (sstatus) in a TrapFrame, for the probe
+// that writes a raw frame image (kernel/kernel/process.tkb).
+const FRAME_SAVED_STATE_WORD: usize = 32;
+
+// What a frame saved by a tick in S holds: SPP set (return to S), SPIE set
+// (interrupts were enabled when the tick was taken), SUM clear (user pages
+// stay closed to the kernel after sret, riscv's PAN; #1194).
+const FRAME_KERNEL_TICK_STATE: usize = 0x120;
+
+// GitHub issue #1863: unused while frame_interrupted_frame_pointer returns
+// 0, which stops profile_session.tkb's walks before their first read.
+// Defined only so they compile. riscv's record is below s0 (ra at s0-4, the
+// caller's s0 at s0-8), which no positive offset reaches; #1863 names the
+// record by address instead.
+const FRAME_RECORD_RETURN_OFFSET: usize = 4;
+
+// No chain on riscv yet (#1863): 0 ends the walk at once, as
+// caller_frame_extern.tkb's caller frame does.
+inline fn frame_interrupted_frame_pointer(frame: borrow FrameRef[process, level]) -> usize {
+    return 0;
+}
+
+// Where the frame resumes: sepc.
+inline fn frame_return_address(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    return frame_sepc(frame);
+}
+
+// The saved processor state the resume restores: sstatus.
+inline fn frame_saved_state(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    static_assert(offsetof(TrapFrame, sstatus) == FRAME_SAVED_STATE_WORD * sizeof(usize),
+                  "FRAME_SAVED_STATE_WORD names TrapFrame's sstatus word");
+    return frame_sstatus(frame);
+}
+
+// Whether a saved state is user mode (SPP clear).
+inline fn frame_saved_state_is_user(state: usize) -> bool {
+    return (state & SSTATUS_SPP) == 0;
+}
+
+// The user stack pointer: x2.
+inline fn frame_user_stack(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize !{unsafe} {
+    return frame_user_sp(frame);
+}
+
+// The writes. The saved state keeps the frame at U (frame_sstatus_set).
+inline fn frame_return_address_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                                   value: usize) !{unsafe} {
+    frame_sepc_set(frame, value);
+}
+
+inline fn frame_saved_state_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                                value: usize) !{unsafe} {
+    frame_sstatus_set(frame, value);
+}
+
+inline fn frame_user_stack_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                               value: usize) !{unsafe} {
+    frame_user_sp_set(frame, value);
+}
