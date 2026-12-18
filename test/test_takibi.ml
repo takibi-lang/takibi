@@ -17349,6 +17349,31 @@ linear struct Owner746b[page: usize] {
     (expect_type_error "not shown initialized"
       "fn fill(p: borrow uninit [u8; 5..], n: {0..<6 as usize}) ensures init(p[0..<n]) { for i: usize in 0..<n { p[i] = 1; } } fn f() -> u8 { let mut a: [u8; 5]; fill(a as []u8, 4); return a[4]; }");
 
+  Alcotest.test_case "#1787 init flow uses the resolved overload, plain-pointer overload first" `Quick
+    (expect_type_error "'a.x' is uninitialized"
+      "struct A { x: u64; } fn setup(p: *A, k: u8) -> u64 { return p.x; } fn setup(p: borrow uninit *A, k: u16) -> u64 { p.x = 0; return 0; }
+       fn f() -> u64 { let mut a: A; let kk: u8 = 1; return setup(&a, kk); }");
+  Alcotest.test_case "#1787 borrow uninit overload accepted, plain-pointer overload first" `Quick
+    (expect_codegen_ok
+      "struct A { x: u64; } fn setup(p: *A, k: u8) -> u64 { return p.x; } fn setup(p: borrow uninit *A, k: u16) -> u64 { p.x = 0; return 0; }
+       fn f() -> u64 { let mut a: A; let kk: u16 = 1; let r: u64 = setup(&a, kk); return a.x + r; }");
+  Alcotest.test_case "#1787 ensures of the resolved overload, short overload first" `Quick
+    (expect_type_error "not shown initialized"
+      "fn fill(dst: borrow uninit [u8; 8..], n: u8) ensures init(dst[0..<4]) { for i: usize in 0..<4 { dst[i] = n; } } fn fill(dst: borrow uninit [u8; 8..], n: u16) ensures init(dst[0..<8]) { for i: usize in 0..<8 { dst[i] = 1; } }
+       fn f() -> u8 { let mut buf: [u8; 8]; let k: u8 = 0x55; fill(buf as []u8, k); return buf[7]; }");
+  Alcotest.test_case "#1787 init flow uses the resolved overload, plain-pointer overload second" `Quick
+    (expect_type_error "'a.x' is uninitialized"
+      "struct A { x: u64; } fn setup(p: borrow uninit *A, k: u16) -> u64 { p.x = 0; return 0; } fn setup(p: *A, k: u8) -> u64 { return p.x; }
+       fn f() -> u64 { let mut a: A; let kk: u8 = 1; return setup(&a, kk); }");
+  Alcotest.test_case "#1787 borrow uninit overload accepted, plain-pointer overload second" `Quick
+    (expect_codegen_ok
+      "struct A { x: u64; } fn setup(p: borrow uninit *A, k: u16) -> u64 { p.x = 0; return 0; } fn setup(p: *A, k: u8) -> u64 { return p.x; }
+       fn f() -> u64 { let mut a: A; let kk: u16 = 1; let r: u64 = setup(&a, kk); return a.x + r; }");
+  Alcotest.test_case "#1787 ensures of the resolved overload, short overload second" `Quick
+    (expect_type_error "not shown initialized"
+      "fn fill(dst: borrow uninit [u8; 8..], n: u16) ensures init(dst[0..<8]) { for i: usize in 0..<8 { dst[i] = 1; } } fn fill(dst: borrow uninit [u8; 8..], n: u8) ensures init(dst[0..<4]) { for i: usize in 0..<4 { dst[i] = n; } }
+       fn f() -> u8 { let mut buf: [u8; 8]; let k: u8 = 0x55; fill(buf as []u8, k); return buf[7]; }");
+
   Alcotest.test_case "Global byte array copy retains its exact source length" `Quick
     (expect_trap_sites 0
       "let mut source: [u8; 4]; fn f() -> u8 { let mut dst: [u8; 4]; slice_copy(dst as []u8, source as []const u8); return dst[3]; }");

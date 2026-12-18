@@ -13713,8 +13713,9 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     ~note_unsafe:(fun loc -> if not !discovering_owner_facts then Hashtbl.replace type_checker_consumed_unsafe_at loc ())
     ~struct_fields:init_struct_fields
     ~callee:(fun name call ->
-      if not track_projected_owners then init_signature name
-      else match init_call_target call with
+      (* #1787: use the overload the type checker resolved, as the write
+         footprints do; the bare-name table holds only the last overload. *)
+      match init_call_target call with
         | Some key -> Option.map (fun (f, _) -> f.Ast.params, f.def_loc) (init_definition key)
         | None -> init_signature name)
     ~global_singleton:init_global_singleton
