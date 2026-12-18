@@ -6017,6 +6017,25 @@ fn ordinary() -> usize {
        (owned_by_fixture ^
         "fn find(core: usize) -> bool { return valid[core * SETS]; }
          fn main() {}"));
+  (* GitHub issue #1868: a type error that abandons a statement leaves its
+     owned_by index unreached; only the real error is reported, not an
+     "internal: this index was not reached" note. *)
+  Alcotest.test_case "owned_by: an abandoned statement reports only its error" `Quick
+    (fun () ->
+      let src = owned_by_fixture ^
+        "fn f(slot: borrow Slot[0]) -> bool {
+           if (missing(tick[slot.index]) == false) { return false; }
+           return true;
+         }
+         fn main() {}" in
+      match infer src with
+      | _ -> Alcotest.fail "expected an undefined-function error"
+      | exception Types.TypeError (_, msg) ->
+          Alcotest.(check bool) "undefined function" true
+            (contains_substring msg "Undefined function: missing")
+      | exception Types.MultiTypeError errors ->
+          Alcotest.failf "expected one error, got: %s"
+            (String.concat " | " (List.map snd errors)));
   Alcotest.test_case "owned_by: an unproven offset is refused" `Quick
     (expect_type_error "is not proven below 4"
        (owned_by_fixture ^

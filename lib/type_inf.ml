@@ -10001,11 +10001,18 @@ let check_default_initialization (senv : senv) (fdef : Ast.func) =
    artifact itself. Nested blocks remain one statement for now; recovering
    within them needs branch/loop environment joins rather than this linear
    rule. *)
+(* GitHub issue #1868: set when a type error abandons a top-level statement
+   of the function being checked. The rest of that statement is never
+   inferred, so an owned_by index inside it is expectedly unreached; the
+   reported error already fails the compilation. *)
+let statement_abandoned = ref false
+
 let infer_top_level_stmt_resilient senv eenv fenv ret_ty
     ((tyenv, raw_locals) as state) (s : Ast.stmt) =
   try infer_stmt senv eenv tyenv fenv ret_ty raw_locals false s
   with Types.TypeError (loc, msg) ->
     collected_type_errors := (loc, msg) :: !collected_type_errors;
+    statement_abandoned := true;
     match s.desc with
     | Ast.Let (is_mut, name, ty_opt, _, _) ->
         let placeholder = match ty_opt with
@@ -10106,6 +10113,7 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
     active_overflow_audit_sites := [];
     pending_value_proofs := [];
     owned_pending := [];
+    statement_abandoned := false;
     active_audit_function := fdef.name;
     List.iter2 (fun id ty -> Hashtbl.replace active_binding_types id ty)
       bindings.param_ids param_tys;
@@ -10133,7 +10141,8 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
           site.owned_stride)) (List.rev !owned_pending);
     owned_pending := [];
     Hashtbl.iter (fun _ sites -> List.iter (fun site ->
-      if site.owned_function = owned_function_key fdef && not site.owned_checked then
+      if site.owned_function = owned_function_key fdef && not site.owned_checked
+         && not !statement_abandoned then
         owned_site_error site site.owned_index.loc
           "internal: this index was not reached by the checker") sites)
       owned_sites;
