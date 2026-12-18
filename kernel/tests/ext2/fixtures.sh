@@ -92,8 +92,8 @@ fixture_ext2_enospc() {
     # One writer, not one process per chunk: an exec per write loaded the
     # busybox image hundreds of times and took minutes. The error text is
     # kept in the shell, not in a file: a full disk has no block for it.
-    # No 2>/dev/null: on these disks /dev/null is a regular ext2 file
-    # (#1846), and truncating it would free a block and skew the counts.
+    # No 2>/dev/null: before #1846 /dev/null was a regular ext2 file here,
+    # and truncating it freed a block and skewed the counts.
     err=$(/bin/busybox yes 0123456789abcdef |
           /bin/busybox dd of=/fill bs=4096 2>&1)
     status=$?
@@ -151,7 +151,7 @@ report syscall-enomem $(((syscall_status >> 3) & 1))
 # taken whole, reads are end of file, and ext2's free counts do not move.
 # The image links only some applets into /bin; the rest run as `busybox X`.
 fixture_dev_null() {
-    before=$(busybox stat -f -c '%f %d' /) || return 1
+    before=$(free_counts) || return 1
     i=0
     while [ "$i" -lt 64 ]; do
         echo "discarded line $i" >/dev/null || return 1
@@ -160,7 +160,7 @@ fixture_dev_null() {
     busybox dd if=/hello.txt of=/dev/null bs=512 count=8 2>/dev/null || return 1
     [ -z "$(cat /dev/null)" ] || return 1
     [ "$(busybox dd if=/dev/null bs=512 count=1 2>/dev/null | busybox wc -c)" -eq 0 ] || return 1
-    after=$(busybox stat -f -c '%f %d' /) || return 1
+    after=$(free_counts) || return 1
     [ "$before" = "$after" ]
 }
 fixture_dev_null
