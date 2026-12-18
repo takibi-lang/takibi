@@ -3564,12 +3564,19 @@ fn tcp_route_received_segment(current_address: usize,
                               frame: borrow [u8; 1514..],
                               header: TcpSegmentHeader)
         -> TcpReceiveRouteResult !{unsafe} {
-    if (header.tcp_hdr_len != 20 ||
-        (header.flags & TCP_FLAG_ACK) == 0) {
+    if (header.tcp_hdr_len != 20) {
         return TcpReceiveRouteResult::NoReceiver;
     }
     let payload_length: usize =
         (header.tcp_len - header.tcp_hdr_len) as usize;
+    // GitHub issue #1793: a segment without ACK is routed only as a bare
+    // RST, the form <SEQ=SEG.ACK><CTL=RST> of RFC 793 section 3.4 that the
+    // owner's own receive path already takes on sequence alone; anything
+    // else without ACK goes to no connection.
+    if ((header.flags & TCP_FLAG_ACK) == 0 &&
+        ((header.flags & TCP_FLAG_RST) == 0 || payload_length != 0)) {
+        return TcpReceiveRouteResult::NoReceiver;
+    }
     if (payload_length > 1460) {
         return TcpReceiveRouteResult::NoReceiver;
     }
