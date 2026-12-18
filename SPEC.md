@@ -838,7 +838,12 @@ Rules:
   `init` for any other value (a call result, a parameter). A field store never
   writes padding.
 - An array or slice leaf that is `uninit` also carries the set of its
-  elements known `init` (GitHub issue #954): a union of intervals
+  elements known `init` (GitHub issue #954). A slice leaf is a pointer/length
+  descriptor, so only a `borrow uninit` slice parameter, whose descriptor the
+  caller supplies, has such elements; for a slice local, field or pointee
+  field the descriptor itself is unwritten, and indexing it, storing through
+  it, reading its `.len` or passing it or a sub-slice of it as an argument
+  reads it (GitHub issue #1786). The set is a union of intervals
   `[lo, hi)` whose bounds are linear integer terms -- literals, `const`s,
   `sizeof`, immutable integer bindings and parameters, versioned mutable
   locals (below), `.len` of a slice binding, `+`, `-` and `*` by a constant. Reading element `P[j]` needs `j`

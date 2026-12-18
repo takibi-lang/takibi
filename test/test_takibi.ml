@@ -17326,6 +17326,18 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "Unset slice local descriptor: field .len reads it (#1786)" `Quick
     (expect_type_error "'r.s' is read here, but 'r.s' is uninitialized"
       "struct R1786 { s: [u8; 4..]; n: u8; } fn f() -> usize { let mut r: R1786; return r.s.len; }");
+  Alcotest.test_case "Unset slice local descriptor: sub-slice out argument reads it (#1786)" `Quick
+    (expect_type_error "viewed as memory"
+      "fn fill(p: borrow uninit [u8; 2..]) ensures init(p[0..<2]) { p[0] = 1; p[1] = 1; } fn f() { let mut s: [u8; 4..]; fill(s[0..<2]); }");
+  Alcotest.test_case "Unset slice local descriptor: whole out argument reads it (#1786)" `Quick
+    (expect_type_error "'s' is read here"
+      "fn fill(p: borrow uninit [u8; 2..]) ensures init(p[0..<2]) { p[0] = 1; p[1] = 1; } fn f() { let mut s: [u8; 4..]; fill(s); }");
+  Alcotest.test_case "Unset slice local descriptor: zero_fill reads it (#1786)" `Quick
+    (expect_type_error "'s' is read here"
+      "fn f() { let mut s: [u8; 4..]; zero_fill(s); }");
+  Alcotest.test_case "Out pointer to a slice local initializes its descriptor (#1786)" `Quick
+    (expect_codegen_ok
+      "fn mk(out: borrow uninit *[u8; 4..], src: [u8; 4..]) { *out = src; } fn f(src: [u8; 4..]) -> usize { let mut s: [u8; 4..]; mk(&s, src); s[0] = 1; return s.len; }");
   Alcotest.test_case "Caller-supplied borrow uninit slice descriptor stays usable (#1786)" `Quick
     (expect_codegen_ok
       "fn f(s: borrow uninit [u8; 4..], v: u8) -> usize ensures init(s[0..<4]) { s[0] = v; s[1] = v; s[2] = v; s[3] = v; return s.len; } fn g(src: [u8; 4..], v: u8) -> usize { let mut s: [u8; 4..]; s = src; s[0] = v; return s.len; }");
