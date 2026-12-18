@@ -59,3 +59,18 @@ inline fn user_pte_is_shared(pte: usize) -> bool {
 inline fn user_pte_make_shared(pte: usize) -> usize {
     return pte | SV32_USER_SHARED_BIT;
 }
+
+// GitHub issue #1841 slice 5: the frame a user leaf names, and the leaf for
+// a frame with an attribute word, as on arm64. Sv32 keeps the physical page
+// number at bit 10 (PTE[31:10] = PA[33:12]); Takibi's usize is 32 bits, so
+// only frames below 4 GiB are named and PPN[21:20] is always 0.
+private const SV32_PTE_PPN_LOW_MASK: usize = 0x3FFFFC00;
+private const SV32_PTE_FLAGS_MASK: usize = 0x3FF;
+
+inline fn user_pte_physical(pte: usize) -> usize {
+    return (pte & SV32_PTE_PPN_LOW_MASK) << 2;
+}
+
+inline fn user_pte_compose(physical: usize, flags: usize) -> usize {
+    return (physical >> 2) | (flags & SV32_PTE_FLAGS_MASK);
+}

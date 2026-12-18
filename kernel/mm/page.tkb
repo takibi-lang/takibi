@@ -2684,7 +2684,7 @@ private fn page_physical_managed(pool: borrow &mut BootPagePool,
 fn page_copy_cow_mapping(source: borrow CowMappingLoan[slot, backing, table, index, pte],
                          descriptor: usize @ pte, destination: borrow PageOwner[page])
         -> bool !{unsafe} {
-    let source_physical: usize = descriptor & USER_PAGE_PHYS_MASK;
+    let source_physical: usize = user_pte_physical(descriptor);
     if (source_physical % PAGE_SIZE != 0) {
         return false;
     }
@@ -2995,7 +2995,7 @@ private fn page_mapping_refcount_set_probe(index: usize, value: usize)
 inline fn page_mapping_refcount_cow(
         source: borrow CowMappingLoan[slot, backing, table, index, pte],
         descriptor: usize @ pte) -> usize !{unsafe} {
-    return page_mapping_refcount_physical(descriptor & USER_PAGE_PHYS_MASK);
+    return page_mapping_refcount_physical(user_pte_physical(descriptor));
 }
 
 fn page_mapping_refcount_physical(physical: usize) -> usize !{unsafe} {

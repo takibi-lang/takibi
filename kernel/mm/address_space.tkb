@@ -708,7 +708,7 @@ private fn address_space_diagnostic_translate(
     if (branch >= USER_LEAF_TABLE_COUNT) { return 0; }
     let leaf_table: usize = mmu_user_leaf_physical(branch_table, branch);
     if (leaf_table == 0 || page_ddb_kernel_address_readable(stopped, leaf_table, PAGE_SIZE) == false) { return 0; }
-    return mmu_pte_read(leaf_table, index % USER_LEAF_ENTRY_COUNT) & USER_PAGE_PHYS_MASK;
+    return user_pte_physical(mmu_pte_read(leaf_table, index % USER_LEAF_ENTRY_COUNT));
 }
 
 // Lookup and translation share this borrow of the complete machine stop.
@@ -1603,7 +1603,7 @@ fn address_space_pte_clear(root: AddressSpaceRoot, index: usize) !{changes_witne
             mmu_pte_clear(leaf_table_physical, entry,
                            address_space_asid(root),
                            USER_TEXT_VA + index * PAGE_SIZE);
-            page_mapping_release_physical(pte & USER_PAGE_PHYS_MASK);
+            page_mapping_release_physical(user_pte_physical(pte));
         }
     }
 }
@@ -1663,7 +1663,7 @@ inline fn address_space_map_page(root: AddressSpaceRoot, index: usize,
     let physical: usize = page_physical_address(page);
     let address: usize = root.backing.address;
     let generation: usize = root.backing.generation;
-    let value: usize = physical | (flags & ~(USER_PAGE_PHYS_MASK as usize));
+    let value: usize = user_pte_compose(physical, flags);
     let permit = address_space_leaf_install_permit(&root, address, generation, index, value);
     match address_space_pte_write(&root, address, generation, index, value, permit,
                                   reservation, slots) {
@@ -1732,7 +1732,7 @@ private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bo
     if (table == 0) { return false; }
     let old_pte: usize = mmu_pte_read(table, index % USER_LEAF_ENTRY_COUNT);
     if (address_space_pte_is_cow(old_pte) == false) { return false; }
-    let old_physical: usize = old_pte & USER_PAGE_PHYS_MASK;
+    let old_physical: usize = user_pte_physical(old_pte);
     // A sibling root may already have unmapped or resolved its COW view.
     // Once this is the sole mapping again, restoring write permission needs
     // neither a new page nor a copy, and cannot turn memory pressure into a
@@ -1808,7 +1808,7 @@ inline fn address_space_map_retained(root: AddressSpaceRoot, index: usize,
     let mut slots: AddressSpaceLeafTableExecSlots[0] = address_space_leaf_table_slots_ordinary();
     let address: usize = root.backing.address;
     let generation: usize = root.backing.generation;
-    let value: usize = physical | (flags & ~(USER_PAGE_PHYS_MASK as usize));
+    let value: usize = user_pte_compose(physical, flags);
     let permit = address_space_leaf_install_permit(&root, address, generation, index, value);
     let result = address_space_pte_write(&root, address, generation, index, value, permit,
                                          reservation, slots);
@@ -1887,7 +1887,7 @@ fn address_space_replace_with_zero(
                 AddressSpacePteWriteResult::Invalid => { return false; }
                 AddressSpacePteWriteResult::OutOfMemory => { return false; }
                 AddressSpacePteWriteResult::Written => {
-                    page_mapping_release_physical(old_pte & USER_PAGE_PHYS_MASK);
+                    page_mapping_release_physical(user_pte_physical(old_pte));
                     return true;
                 }
             }
@@ -2048,7 +2048,7 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
                         address_space_backing_read(root).asid,
                         USER_TEXT_VA +
                             (branch * USER_LEAF_ENTRY_COUNT + entry) * PAGE_SIZE);
-                    page_mapping_release_physical(pte & USER_PAGE_PHYS_MASK);
+                    page_mapping_release_physical(user_pte_physical(pte));
                 }
             }
             mmu_clear_user_table(leaf_table_physical);

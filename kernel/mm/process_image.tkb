@@ -1287,7 +1287,7 @@ private fn process_image_clone_vm_begin(
         let leaf_table_index: usize = branch * USER_LEAF_ENTRY_COUNT + entry;
         let parent_pte: usize = address_space_pte_read(parent.root, leaf_table_index);
         if (parent_pte != 0) {
-            let parent_physical: usize = parent_pte & USER_PAGE_PHYS_MASK;
+            let parent_physical: usize = user_pte_physical(parent_pte);
             let retained = match page_mapping_retain_physical(parent_physical,
                                                address_space_live_count()) {
                 PageMappingRetainResult::Retained(reference) => { reference }
@@ -1640,19 +1640,19 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
         let top_page: usize = process_stack_top_page();
         let parent_before: usize = address_space_pte_read(address_space_boot_root(), top_page);
         let child_before: usize = address_space_pte_read(child_root_root, top_page);
-        if ((parent_before & USER_PAGE_PHYS_MASK) !=
-                    (child_before & USER_PAGE_PHYS_MASK) ||
+        if (user_pte_physical(parent_before) !=
+                    user_pte_physical(child_before) ||
             address_space_pte_is_cow(parent_before) == false ||
             address_space_pte_is_cow(child_before) == false) {
             ok = false;
         }
-        cow_parent_physical = parent_before & USER_PAGE_PHYS_MASK;
+        cow_parent_physical = user_pte_physical(parent_before);
         // Resolve the child's present COW PTE under its running reservation.
         if (ok && (address_space_resolve_owned_cow(child_owner, child_running, top_page) == false ||
             address_space_pte_is_cow(address_space_pte_read(child_root_root, top_page)) ||
             address_space_pte_is_writable(address_space_pte_read(child_root_root, top_page)) == false ||
-            (address_space_pte_read(address_space_boot_root(), top_page) & USER_PAGE_PHYS_MASK) ==
-                (address_space_pte_read(child_root_root, top_page) & USER_PAGE_PHYS_MASK))) {
+            user_pte_physical(address_space_pte_read(address_space_boot_root(), top_page)) ==
+                user_pte_physical(address_space_pte_read(child_root_root, top_page)))) {
             ok = false;
         }
         // A missing PTE in the already-populated top leaf table.
@@ -1692,8 +1692,7 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
         address_space_resolve_boot_cow(process_stack_top_page()) == false ||
         address_space_pte_is_writable(
             address_space_pte_read(address_space_boot_root(), process_stack_top_page())) == false ||
-        (address_space_pte_read(address_space_boot_root(), process_stack_top_page()) &
-            USER_PAGE_PHYS_MASK) != cow_parent_physical)) {
+        user_pte_physical(address_space_pte_read(address_space_boot_root(), process_stack_top_page())) != cow_parent_physical)) {
         ok = false;
     }
     address_space_pte_clear(address_space_boot_root(), process_stack_top_page());

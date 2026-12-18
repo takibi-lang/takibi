@@ -12138,7 +12138,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
         if (first_action == 1 && first_value == 8) {
             if (kernel_syscall_file_offset(fd) == 8 &&
                 address_space_pte_is_cow(after_first) == false &&
-                (after_first & USER_PAGE_PHYS_MASK) != shared_physical &&
+                user_pte_physical(after_first) != shared_physical &&
                 user_probe_boot_read_matches(address, expected[0..<8])) {
                 report = SyscallCowReadReport::Delivered;
             }

@@ -72,7 +72,7 @@ fn memory_map_frames(base: usize, count: usize) -> RegionTyped(PageFrame) !{unsa
 fn memory_map_copy_managed_page(
         source: borrow CowMappingLoan[slot, backing, table, index, pte],
         descriptor: usize @ pte, destination: borrow PageOwner[page]) !{unsafe} {
-    let source_physical: usize = descriptor & USER_PAGE_PHYS_MASK;
+    let source_physical: usize = user_pte_physical(descriptor);
     static_assert(PAGE_SIZE == 4096, "the managed copy covers one page");
     let source_base: *u8 = unsafe { source_physical as *u8 };
     unsafe {

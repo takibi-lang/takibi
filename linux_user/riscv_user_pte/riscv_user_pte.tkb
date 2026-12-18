@@ -51,6 +51,11 @@ fn app_main() {
     show_protection(user_pte_protection(shared));
     show_bool(user_pte_is_shared(shared));
     show_bool(user_pte_is_shared(cow));
+    // user_pte_physical / user_pte_compose round-trip the frame and keep the
+    // flags (#1841 slice 5).
+    show_bool(user_pte_physical(rw) == 0x80123000);
+    show_bool(user_pte_compose(0x80123000, user_protection_pte_flags(UserProtection::RwXn)) == rw);
+    show_bool(user_pte_physical(cow) == 0x80123000);
     // Faults: instruction (12), load (13), store (15), and a non-fault cause.
     show_kind(user_fault_kind_of_syndrome(riscv_user_fault_syndrome(12, true, false)));
     show_kind(user_fault_kind_of_syndrome(riscv_user_fault_syndrome(13, false, false)));

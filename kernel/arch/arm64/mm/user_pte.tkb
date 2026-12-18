@@ -77,3 +77,15 @@ inline fn user_pte_is_shared(pte: usize) -> bool {
 inline fn user_pte_make_shared(pte: usize) -> usize {
     return pte | USER_SHARED_BIT;
 }
+
+// GitHub issue #1841 slice 5: the frame a user leaf names, and the leaf for
+// a frame with an attribute word. Neutral code no longer masks or ORs a
+// descriptor itself: an Sv32 PTE holds the frame number at bit 10, not the
+// address. On AArch64 the output address is the descriptor's own bits.
+inline fn user_pte_physical(pte: usize) -> usize {
+    return pte & USER_PAGE_PHYS_MASK;
+}
+
+inline fn user_pte_compose(physical: usize, flags: usize) -> usize {
+    return physical | (flags & ~(USER_PAGE_PHYS_MASK as usize));
+}
