@@ -6,10 +6,8 @@
 // - One hart, and the deadline is a tick count of the platform timebase
 //   (10 MHz on QEMU virt, 1 MHz on the takibi-hardware SoC); reading the
 //   timebase from the DTB comes with Sv32 (#1671 plan, M2).
+use "kernel/arch/@/kernel/csr_bits.tkb";
 
-const RISCV_SIE_STIE: usize = 0x20;
-const RISCV_SIE_SSIE: usize = 0x2;
-const RISCV_SSTATUS_SIE: usize = 0x2;
 const RISCV_HALF_MAX: usize = 0xFFFFFFFF;
 
 // time as (hi, lo): read hi, lo, hi again and retry if lo wrapped between.

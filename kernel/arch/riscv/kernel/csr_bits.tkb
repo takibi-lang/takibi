@@ -1,0 +1,7 @@
+// GitHub issue #1841 slice 5d: S-mode interrupt bits that both the timer
+// (#1671) and the IRQ-mask authority (boot/cpu.tkb, slice 2) name, written
+// once so the two can share a closure (kernel/mm/address_space.tkb reaches
+// both).
+const RISCV_SIE_SSIE: usize = 0x2;
+const RISCV_SIE_STIE: usize = 0x20;
+const RISCV_SSTATUS_SIE: usize = 0x2;

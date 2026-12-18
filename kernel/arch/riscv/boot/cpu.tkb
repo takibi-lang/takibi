@@ -29,13 +29,11 @@
 //   with the riscv trap root (#1841 plan slice 8).
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/cpu_authority.tkb";
+use "kernel/arch/@/kernel/csr_bits.tkb";
 
-const RISCV_SIE_SSIE: usize = 0x2;
-const RISCV_SIE_STIE: usize = 0x20;
 const RISCV_SIE_SEIE: usize = 0x200;
 // The enables the mask clears: everything but the SSWI.
 const RISCV_SIE_ORDINARY: usize = 0x220;
-const RISCV_SSTATUS_SIE: usize = 0x2;
 const RISCV_WORD_ONES: usize = 0xFFFFFFFF;
 
 // This hart's index, from tp (#1675: entry.S sets it to the ROM's hart id
