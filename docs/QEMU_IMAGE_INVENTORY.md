@@ -235,3 +235,14 @@ alone.
 The record proves the hold ran with that window armed in that boot. It does
 not prove that the racing event landed inside the hold. That half is still
 each reverted control failing on its own signature, which is unchanged.
+
+## Slice 6: image-count ratchet
+
+`check_race_window_builds.py` (langcheck) now records how many race-window
+images a land builds: `RACE_IMAGES`, 37 overlay objects compiled and 24
+kernels linked, read from make's own expansion of `KERNEL_QEMU_RACE_OBJECTS`
+and `KERNEL_QEMU_RACE_WINDOW_ELFS`. A new image fails the check. The first
+choice is a run-time selection in an image that already exists: the shared
+armed bitmask, or `test_reverted_control`. Otherwise the record is raised,
+with a reason, in the same commit. A fall also fails until the record is
+lowered, so a saving cannot quietly be spent again.

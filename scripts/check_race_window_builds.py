@@ -11,10 +11,19 @@ KERNEL_QEMU_RACE_WINDOW_ARMED=skip), and a script can name a kernel file
 directly (kernel-race-<name>-<variant>.elf). A name missing from those lists
 used to surface only when its lane ran, as a missing ELF (#830's first
 negative-control run). This refuses it before any kernel is compiled.
+
+GitHub issue #1802 (slice 6): it is also a ratchet on how many race-window
+images a land builds. RACE_IMAGES records the overlay objects compiled and the
+kernels linked (KERNEL_QEMU_RACE_OBJECTS and KERNEL_QEMU_RACE_WINDOW_ELFS, as
+make expands them). A rise fails: prefer a run-time selection in an image that
+already exists (the shared armed word, or test_reverted_control), and raise
+the record only with a stated reason in the same commit. A fall fails too
+until the record is lowered, so a saving is kept.
 """
 
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 from build_qemu_race_window import WINDOWS
@@ -23,6 +32,38 @@ from patch_reverted_control import CONTROLS as SELECTED_CONTROLS
 
 
 CONTROLS_LINE = re.compile(r"^KERNEL_QEMU_RACE_CONTROLS\s*:=.*$", re.MULTILINE)
+
+
+# objects compiled, kernels linked; lower these when the count falls.
+RACE_IMAGES = {"objects": 37, "kernels": 24}
+
+
+def image_counts(extra_kernel=""):
+    """The race images make would build; EXTRA_KERNEL plants one more."""
+    count = ("race-image-count: ; @echo $(words $(KERNEL_QEMU_RACE_OBJECTS)) "
+             f"$(words $(KERNEL_QEMU_RACE_WINDOW_ELFS) {extra_kernel})")
+    run = subprocess.run(
+        ["make", "-s", "--no-print-directory", "-f", "Makefile",
+         "--eval", count, "race-image-count"],
+        capture_output=True, text=True)
+    if run.returncode != 0:
+        raise SystemExit("FAIL race-window-builds: make could not count the "
+                         "race images: " + run.stderr.strip())
+    out = run.stdout.split()
+    return {"objects": int(out[0]), "kernels": int(out[1])}
+
+
+def image_count_errors(counts, recorded=RACE_IMAGES):
+    errors = []
+    for kind, count in counts.items():
+        if count > recorded[kind]:
+            errors.append(f"{count} race-window {kind} built, over the recorded "
+                          f"{recorded[kind]} (RACE_IMAGES): select at run time in an "
+                          "existing image, or raise the record with a reason (#1802)")
+        elif count < recorded[kind]:
+            errors.append(f"{count} race-window {kind} built, under the recorded "
+                          f"{recorded[kind]}: lower RACE_IMAGES to keep the saving (#1802)")
+    return errors
 
 
 def make_list(makefile, variable):
@@ -164,6 +205,13 @@ def main():
     reverted_use = {"control": f"kernel-race-{armed_fixture}-reverted.elf"}
     if not validate(makefile, reverted_use, WINDOWS)[0]:
         errors.append("control: a reverted boot of an armed-only fixture was accepted")
+    counts = image_counts()
+    errors += image_count_errors(counts)
+    grown = image_counts("kernel-race-999-planted.elf")
+    if not image_count_errors(grown):
+        errors.append("control: one more race-window kernel was accepted")
+    if not image_count_errors({k: v - 1 for k, v in RACE_IMAGES.items()}):
+        errors.append("control: a fall left unrecorded was accepted")
     if errors:
         for error in errors:
             print(f"ERROR race-window-builds: {error}")
@@ -174,8 +222,11 @@ def main():
                 "every race-window kernel a lane or script boots is built by "
                 "kernelbuild-check; an omitted control, an armed boot of a "
                 "reverted-only control, a reverted boot of an armed-only fixture"
-                ", an unknown window and one in no list (#1685) are refused",
-                kernels=count)
+                ", an unknown window and one in no list (#1685) are refused; "
+                "the race images built equal the recorded ratchet, and one more "
+                "or an unrecorded fall is refused (#1802)",
+                kernels=count, objects_built=counts["objects"],
+                kernels_built=counts["kernels"])
     return 0
 
 
