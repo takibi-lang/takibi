@@ -23,7 +23,7 @@ lease() { bash -c '. "$1/scripts/vcpu_lease.sh"; shift; eval "$*"' lease "$repo_
 cases=$((cases + 4))
 
 # A worker holds the whole cap; a second worker cannot get one more slot.
-lease "resource_lease_vcpu_acquire 4 worker-a && : > '$tmp_dir/a.held' && exec sleep 30" 2>/dev/null &
+lease "resource_lease_vcpu_acquire 4 worker-a && : > '$tmp_dir/a.held' && exec sleep 30" >/dev/null 2>&1 &
 for _ in $(seq 100); do [ -e "$tmp_dir/a.held" ] && break; sleep 0.1; done
 [ -e "$tmp_dir/a.held" ] || fail "the first worker did not get the cap"
 if timeout 3 bash -c '. "$1/scripts/vcpu_lease.sh"; resource_lease_vcpu_acquire 1 worker-b' lease "$repo_root" 2>/dev/null; then fail "a worker got a slot above the cap"; fi

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Lower a worker's make below a land's (GitHub issue #1852). The Makefile
+# Lower a worker's make below a running land's (GitHub issue #1852). The Makefile
 # runs this once per top-level make (MAKELEVEL 0) that is not under
 # scripts/land.sh (TAKIBI_LAND_PRIORITY unset); its parent is that make,
 # and every child make forks inherits what is set here.
@@ -22,6 +22,14 @@
 #
 # Never fails the build: without renice or ionice the default stays.
 pid="${1:-$PPID}"
+# Maintainer, 2026-12-18 (#1852): only while a land runs. Nice is zero-sum
+# and worker checks are the larger time sink, so a worker make started with
+# no land running keeps the default priority. Lowering is one-way (raising
+# priority again needs CAP_SYS_NICE), so a make that starts during a land
+# stays low until it exits; one started before a land is held back by
+# land.lock's waits (new QEMU guests, heavy targets) and the vCPU cap.
+# TAKIBI_LAND_PGREP replaces the pattern for the control only.
+pgrep -f "${TAKIBI_LAND_PGREP:-[s]cripts/land.sh}" >/dev/null 2>&1 || exit 0
 renice -n "${TAKIBI_WORKER_NICE:-9}" -p "$pid" >/dev/null 2>&1
 command -v ionice >/dev/null 2>&1 && ionice -c3 -p "$pid" 2>/dev/null
 exit 0

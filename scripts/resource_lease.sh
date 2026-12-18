@@ -141,6 +141,7 @@ resource_lease_acquire() {
     fi
 
     mkdir -p "$dir"
+    resource_lease_suite_land_wait "$resource" "$target" || return 1
     eval "exec $RESOURCE_LEASE_FD>\"\$lock\""
     if ! flock -n "$RESOURCE_LEASE_FD"; then
         echo "[lease] waiting for $resource: $(resource_lease_holder_line "$holder")" >&2
@@ -178,6 +179,71 @@ resource_lease_acquire() {
         "board_failures=$failures"
 
     export TAKIBI_RESOURCE_LEASE_HELD="$resource"
+    resource_lease_suite_yield_watch "$resource" "$target"
+}
+
+# GitHub issue #1852: a worker process must not hold the suite lease while a
+# land waits for it. A worker's repro (scripts/run_qemu_lanes_under_load.sh,
+# 2026-12-18) held it 2.4 h and the land's allcheck timed out after 2700 s.
+# A worker is a process in a worktree under .claude/worktrees/ outside a land
+# (TAKIBI_LAND_ALLCHECK unset); TAKIBI_SUITE_ROOT overrides the root for the
+# controls. Before taking the lease it waits while land.lock is held; while
+# it holds the lease, a watcher checks land.lock every
+# RESOURCE_LEASE_YIELD_POLL_SECONDS (10) and, once a land holds it, ends the
+# holder (TERM to the holding shell's process group when it leads one, else
+# to the shell), which releases the lease. The worker's run fails with a
+# line that says it yielded; rerun it after the land.
+resource_lease_is_worker_suite() {
+    local root
+    [ "$1" = suite ] || return 1
+    [ -z "${TAKIBI_LAND_ALLCHECK:-}" ] || return 1
+    root="${TAKIBI_SUITE_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+    case "$root" in */.claude/worktrees/*) return 0 ;; esac
+    return 1
+}
+
+resource_lease_land_busy() {
+    local fd
+    exec {fd}>"$(resource_lease_dir)/land.lock"
+    if flock -n -s "$fd"; then exec {fd}>&-; return 1; fi
+    exec {fd}>&-
+    return 0
+}
+
+resource_lease_suite_land_wait() {
+    resource_lease_is_worker_suite "$1" || return 0
+    local fd
+    exec {fd}>"$(resource_lease_dir)/land.lock"
+    if ! flock -n -s "$fd"; then
+        echo "[lease] waiting for a land to finish before taking the suite lease for $2" >&2
+        flock -s -w "$RESOURCE_LEASE_TIMEOUT_SECONDS" "$fd" || {
+            exec {fd}>&-
+            echo "FAIL resource-lease: a land still ran after ${RESOURCE_LEASE_TIMEOUT_SECONDS}s" >&2
+            return 1
+        }
+    fi
+    exec {fd}>&-
+}
+
+resource_lease_suite_yield_watch() {
+    resource_lease_is_worker_suite "$1" || return 0
+    local holder=$$ target="$2" poll="${RESOURCE_LEASE_YIELD_POLL_SECONDS:-10}"
+    (
+        eval "exec $RESOURCE_LEASE_FD>&-"
+        while kill -0 "$holder" 2>/dev/null; do
+            if resource_lease_land_busy; then
+                echo "FAIL resource-lease: $target yielded the suite lease to a land (#1852); rerun it after the land" >&2
+                if [ "$(ps -o pgid= -p "$holder" | tr -d ' ')" = "$holder" ]; then
+                    kill -TERM -- "-$holder" 2>/dev/null
+                else
+                    kill -TERM "$holder" 2>/dev/null
+                fi
+                exit 0
+            fi
+            sleep "$poll"
+        done
+    ) &
+    disown $! 2>/dev/null || true
 }
 
 # Run one aggregate while this shell alone retains the suite lease. Bash has
