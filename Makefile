@@ -41,7 +41,6 @@ export TAKIBI_LANE_ROOT_PID
 # skipped the check. scripts/slowcheck_make_delete_on_error.py is the control.
 .DELETE_ON_ERROR:
 
-
 # Invoke the built binary directly rather than "dune exec takibi --": dune
 # exec re-checks/re-locks the workspace on every call, which serializes
 # concurrent invocations under `make -j`. Every .o rule below depends on
