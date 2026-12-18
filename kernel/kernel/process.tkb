@@ -7,6 +7,7 @@ use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/stall_probe.tkb";
 use "kernel/arch/@/mm/user_pte.tkb";
 use "kernel/arch/@/mm/user_fault.tkb";
+use "kernel/arch/@/kernel/el1_resume_probe.tkb";
 use "kernel/kernel/stack_poison.tkb";
 use "kernel/kernel/task_mutex_wait.tkb";
 use "kernel/mm/page.tkb";
@@ -6424,17 +6425,10 @@ private fn kernel_process_el1_resume_probe_frame() -> usize {
     return bottom + KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE;
 }
 
-const KERNEL_PROCESS_EL1_RESUME_X0: usize = 0x1194000000000000;
-const KERNEL_PROCESS_EL1_RESUME_X30: usize = 0x1194000000000030;
-const KERNEL_PROCESS_EL1_RESUME_V31: usize = 0x1194000000000031;
-const KERNEL_PROCESS_EL1_RESUME_USER_SP: usize = 0x1194000000000e10;
-
 #[test_only]
 private fn kernel_process_el1_resume_probe_fill(frame: usize) {
-    frame_handmade_kernel(frame, kernel_process_entry_generation(),
-                       el1_resume_probe_landing_address(), kernel_process_probe_tick_state(),
-                       KERNEL_PROCESS_EL1_RESUME_X0, KERNEL_PROCESS_EL1_RESUME_X30,
-                       KERNEL_PROCESS_EL1_RESUME_V31, KERNEL_PROCESS_EL1_RESUME_USER_SP);
+    arch_el1_resume_probe_fill(frame, kernel_process_entry_generation(),
+                               kernel_process_probe_tick_state());
 }
 
 // The real eret: this CPU has departed the stack, and generated restore code
@@ -6445,20 +6439,12 @@ private fn kernel_process_el1_resume_probe_fill(frame: usize) {
 // is what the caller ran with.
 #[test_only]
 private fn kernel_process_el1_resume_probe_run(frame: usize) -> bool !{unsafe} {
-    let mut results: [usize; 10];
     // GitHub issue #638 stage 9, option F (maintainer, 2026-11-07): no mask of
     // the probe's own. el0_context_resume masks DAIF.I before it moves SP, and
     // the El1 resume asserts the priority mask is open, as for every El1 frame;
     // an IRQ before that masks nothing it needs (the tick's El1 branch only
     // charges and requests a reschedule outside the stage 8 window).
-    el1_resume_probe_checked(frame, results as []usize);
-    return results[0] == frame + EXC_CONTEXT_SIZE &&
-        results[1] == KERNEL_PROCESS_EL1_RESUME_X0 &&
-        results[2] == KERNEL_PROCESS_EL1_RESUME_X30 &&
-        results[3] == KERNEL_PROCESS_EL1_RESUME_V31 &&
-        results[4] == KERNEL_PROCESS_EL1_RESUME_USER_SP &&
-        results[5] == 4 && results[6] == 1 && results[7] == 0x3C0 &&
-        results[8] == results[9];
+    return arch_el1_resume_probe_run(frame);
 }
 
 // Fixed-size scheduler/process tail for fail-stop diagnostics.  This first

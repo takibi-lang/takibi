@@ -1,0 +1,40 @@
+// GitHub issue #1194: the AArch64 half of the boot probe that really resumes
+// a hand-made El1 frame (kernel/kernel/process.tkb's scheduler probe). The
+// frame carries marker values in x0, x30, the low word of v31 and SP_EL0;
+// the landing (user_entry.S, el1_resume_probe_landing) records what the
+// eret made of the CPU, and this file checks it. Moved out of process.tkb
+// for the riscv port (#1841 slice 6): the registers, the 64-bit markers and
+// the CurrentEL/SPSel/DAIF values are AArch64's, and a riscv tree supplies
+// its own probe under the same two names.
+use "kernel/arch/arm64/kernel/frame_ref.tkb";
+use "kernel/arch/arm64/kernel/user_entry_extern.tkb";
+
+const EL1_RESUME_PROBE_X0: usize = 0x1194000000000000;
+const EL1_RESUME_PROBE_X30: usize = 0x1194000000000030;
+const EL1_RESUME_PROBE_V31: usize = 0x1194000000000031;
+const EL1_RESUME_PROBE_USER_SP: usize = 0x1194000000000e10;
+
+// Write the probe's frame at `frame`: the landing as its PC, `state` as its
+// saved state, and the markers.
+#[test_only]
+fn arch_el1_resume_probe_fill(frame: usize, generation: usize, state: usize) !{unsafe} {
+    frame_handmade_kernel(frame, generation, el1_resume_probe_landing_address(), state,
+                          EL1_RESUME_PROBE_X0, EL1_RESUME_PROBE_X30,
+                          EL1_RESUME_PROBE_V31, EL1_RESUME_PROBE_USER_SP);
+}
+
+// Resume the frame for real and check what the landing saw: the stack at the
+// frame's top, the markers, CurrentEL 1 (4 in bits 3:2), SPSel 1 (EL1h), DAIF
+// all masked (0x3C0), and PAN unchanged across the resume.
+#[test_only]
+fn arch_el1_resume_probe_run(frame: usize) -> bool !{unsafe} {
+    let mut results: [usize; 10];
+    el1_resume_probe_checked(frame, results as []usize);
+    return results[0] == frame + EXC_CONTEXT_SIZE &&
+        results[1] == EL1_RESUME_PROBE_X0 &&
+        results[2] == EL1_RESUME_PROBE_X30 &&
+        results[3] == EL1_RESUME_PROBE_V31 &&
+        results[4] == EL1_RESUME_PROBE_USER_SP &&
+        results[5] == 4 && results[6] == 1 && results[7] == 0x3C0 &&
+        results[8] == results[9];
+}

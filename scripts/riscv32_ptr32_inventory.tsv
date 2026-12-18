@@ -8,10 +8,10 @@
 # bits and the TTBR0 mask (#1562) and AArch64 EL1 resume probe markers
 # (#1561). D13 (#1559) removed the exec inode, procfs offset, profile and
 # tcp fixture rows.
-kernel/kernel/process.tkb	integer literal 0x1194000000000000 does not fit the 32-bit usize of this target (GitHub issue #1558)
-kernel/kernel/process.tkb	integer literal 0x1194000000000030 does not fit the 32-bit usize of this target (GitHub issue #1558)
-kernel/kernel/process.tkb	integer literal 0x1194000000000031 does not fit the 32-bit usize of this target (GitHub issue #1558)
-kernel/kernel/process.tkb	integer literal 0x1194000000000e10 does not fit the 32-bit usize of this target (GitHub issue #1558)
+kernel/arch/arm64/kernel/el1_resume_probe.tkb	integer literal 0x1194000000000000 does not fit the 32-bit usize of this target (GitHub issue #1558)
+kernel/arch/arm64/kernel/el1_resume_probe.tkb	integer literal 0x1194000000000030 does not fit the 32-bit usize of this target (GitHub issue #1558)
+kernel/arch/arm64/kernel/el1_resume_probe.tkb	integer literal 0x1194000000000031 does not fit the 32-bit usize of this target (GitHub issue #1558)
+kernel/arch/arm64/kernel/el1_resume_probe.tkb	integer literal 0x1194000000000e10 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/mmu.tkb	integer literal 0xfffffffffffe does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/user_pte.tkb	integer literal 0x100000000000000 does not fit the 32-bit usize of this target (GitHub issue #1558)
 kernel/arch/arm64/mm/user_pte.tkb	integer literal 0x20000000000fc7 does not fit the 32-bit usize of this target (GitHub issue #1558)

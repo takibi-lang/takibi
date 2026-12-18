@@ -499,6 +499,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/kernel/barrier.tkb \
 	kernel/arch/arm64/kernel/cache_geometry.tkb \
 	kernel/arch/arm64/kernel/exception_evidence.tkb \
+	kernel/arch/arm64/kernel/el1_resume_probe.tkb \
 	kernel/arch/arm64/kernel/frame_ref.tkb \
 	kernel/arch/arm64/kernel/gicv2.tkb \
 	kernel/arch/arm64/kernel/irq_finish.tkb \

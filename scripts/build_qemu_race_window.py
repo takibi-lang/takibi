@@ -437,8 +437,9 @@ def replace_once(path: Path, before: str, after: str) -> None:
 WINDOWS["1194-el0-spsr"] = {
     "spin": None,
     "check": ("kernel/process.tkb",
-              "el1_resume_probe_landing_address(), kernel_process_probe_tick_state(),",
-              "el1_resume_probe_landing_address(), 0,"),
+              "    arch_el1_resume_probe_fill(frame, kernel_process_entry_generation(),\n"
+              "                               kernel_process_probe_tick_state());\n",
+              "    arch_el1_resume_probe_fill(frame, kernel_process_entry_generation(), 0);\n"),
 }
 
 # #1626 (ii)'s negative control: the idle pass never drains the inode retry
