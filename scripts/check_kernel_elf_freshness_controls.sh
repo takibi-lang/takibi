@@ -62,4 +62,20 @@ kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>/dev/null \
 kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>/dev/null \
     && fail "a source newer than the kernel was accepted beside kernel/build" || claim
 
-echo "PASS kernel-elf-freshness controls: $cases claims -- a fresh kernel is accepted, a stale one is refused with the target that builds it named, a missing one is refused rather than read as up to date, and generated output under kernel/build is not a source"
+# GitHub issue #1841: another arch's source is not this kernel's source.
+# A newer kernel/arch/riscv source leaves an arm64 kernel fresh; a newer
+# kernel/arch/arm64 source still makes it stale.
+arch_tree="$tmp_dir/arch_tree"
+mkdir -p "$arch_tree/kernel/arch/arm64/mm" "$arch_tree/kernel/arch/riscv/mm" "$arch_tree/lib"
+: >"$arch_tree/kernel/arch/arm64/mm/mmu.tkb"
+touch -d '2001-01-01' "$arch_tree/kernel/arch/arm64/mm/mmu.tkb"
+: >"$arch_tree/kernel/arch/riscv/mm/mmu.tkb"
+kernel_elf_refuse_stale "$built" "built kernel" "$arch_tree" arm64 2>/dev/null \
+    && claim || fail "a newer riscv source made an arm64 kernel stale"
+kernel_elf_refuse_stale "$built" "built kernel" "$arch_tree" riscv 2>/dev/null \
+    && fail "a newer riscv source was accepted for a riscv kernel" || claim
+: >"$arch_tree/kernel/arch/arm64/mm/mmu.tkb"
+kernel_elf_refuse_stale "$built" "built kernel" "$arch_tree" arm64 2>/dev/null \
+    && fail "a newer arm64 source was accepted for an arm64 kernel" || claim
+
+echo "PASS kernel-elf-freshness controls: $cases claims -- a fresh kernel is accepted, a stale one is refused with the target that builds it named, a missing one is refused rather than read as up to date, and generated output under kernel/build and another arch's tree are not sources"
