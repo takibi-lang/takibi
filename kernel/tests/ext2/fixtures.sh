@@ -149,17 +149,18 @@ report syscall-enomem $(((syscall_status >> 3) & 1))
 # GitHub issue #1846: /dev/null is a device, not an ext2 file. A shell
 # redirection (O_CREAT|O_TRUNC) and a plain open both reach it; writes are
 # taken whole, reads are end of file, and ext2's free counts do not move.
+# The image links only some applets into /bin; the rest run as `busybox X`.
 fixture_dev_null() {
-    before=$(stat -f -c '%a %d' /) || return 1
+    before=$(busybox stat -f -c '%f %d' /) || return 1
     i=0
     while [ "$i" -lt 64 ]; do
         echo "discarded line $i" >/dev/null || return 1
         i=$((i + 1))
     done
-    dd if=/hello.txt of=/dev/null bs=512 count=8 2>/dev/null || return 1
+    busybox dd if=/hello.txt of=/dev/null bs=512 count=8 2>/dev/null || return 1
     [ -z "$(cat /dev/null)" ] || return 1
-    [ "$(dd if=/dev/null bs=512 count=1 2>/dev/null | wc -c)" -eq 0 ] || return 1
-    after=$(stat -f -c '%a %d' /) || return 1
+    [ "$(busybox dd if=/dev/null bs=512 count=1 2>/dev/null | busybox wc -c)" -eq 0 ] || return 1
+    after=$(busybox stat -f -c '%f %d' /) || return 1
     [ "$before" = "$after" ]
 }
 fixture_dev_null
