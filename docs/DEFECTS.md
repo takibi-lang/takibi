@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2197 | 2026-10-12 .. 2026-12-18 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2198 | 2026-10-12 .. 2026-12-18 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 495 |
-| tooling | 535 |
+| tooling | 536 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -97,7 +97,7 @@ every total and trend below leaves them out.
 | --- | --- |
 | type-error | 70 |
 | compiler-lint | 20 |
-| runtime-check | 9 |
+| runtime-check | 10 |
 | test | 720 |
 | qemu | 49 |
 | hardware | 49 |
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 16 |
 | model check | 65 |
 | build check | 740 |
-| test | 456 |
+| test | 457 |
 | none | 619 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 65 | 85 | 6 | 10 | 94 | 161 | 20 | 4 | 9 | 0 | 0 | 454 |
+| 2026-12 | 65 | 85 | 6 | 10 | 94 | 162 | 20 | 4 | 9 | 0 | 0 | 455 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 107 | 4 | 13 | 318 | 1 | 454 |
+| 2026-12 | 7 | 4 | 1 | 107 | 4 | 13 | 318 | 1 | 455 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 5 | 8 | 190 | 77 | 135 | 454 |
+| 2026-12 | 39 | 5 | 8 | 190 | 78 | 135 | 455 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -245,3 +245,4 @@ every total and trend below leaves them out.
 | D2703 | 2026-12-18 | compiler | the init flow no-wrap rule for a + b and k * a bounded every sum by the usize range, so a u8/u16/u32 sum that wraps was recorded as an exact linear term and a coverage proof accepted a read of an unwritten element | compiler lint | #1784 |
 | D2704 | 2026-12-18 | tooling | the stale-kernel guard searched all of kernel/ including kernel/arch/riscv, which no lane kernel is built from, so a riscv-only edit refused every QEMU lane after a rebuild that correctly rebuilt nothing | build check | #1841 |
 | D2705 | 2026-12-18 | kernel | since #1610 every address-space root is a two-page page_alloc_contiguous run, and the aligned scan always started at the lowest address, so process churn rescanned the low pages the boot head pop had filled: 355 visits per call and a 45.76 us IRQ-masked page-lock hold on RPi5 | test | #812,#1841 |
+| D2706 | 2026-12-18 | tooling | the land queue ran scripts/checkpoint_rebase.py from whatever the checkout held; after a middle entry's rebase stopped, that was the entry's old base, whose helper had no --chain, so every later entry was dropped as blocked in the first real queue run | test | #1852 |
