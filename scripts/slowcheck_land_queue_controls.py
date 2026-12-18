@@ -297,7 +297,32 @@ def case_blocked_middle_old_base(tmp, source):
     assert f.queued() == [], f.queued()
 
 
-CASES = (case_blocked_middle_old_base, case_green_stack, case_planted_culprit, case_refusal, case_single_queued,
+def case_stacked_entry_cites_earlier_entry(tmp, source):
+    """#1852's third queue run: b was stacked on a and its ledger row cited
+    a's commit; the queue rebased a, and b's row kept a's old hash."""
+    f = Fixture(tmp, source)
+    fix_a = f.branch('a', {'a.txt': 'fix a\n'}, 'fix a')
+    f.git('checkout', '--quiet', '-b', 'b', 'a')
+    (f.work / 'docs/defects.tsv').write_text(HEADER + 'D0001\t2026-12-01\t-\n'
+                                             f'D0002\t2026-12-10\t{fix_a[:9]}\n')
+    f.git('commit', '--quiet', '-am', 'b ledger citing a')
+    f.git('checkout', '--quiet', 'main')
+    # main moves, so the queue must rebase a to new hashes.
+    (f.work / 'main.txt').write_text('moved\n')
+    f.git('add', 'main.txt')
+    f.git('commit', '--quiet', '-m', 'main moves')
+    f.git('push', '--quiet', 'origin', 'main')
+    f.queue('add', 'a')
+    f.queue('add', 'b')
+    result = f.land('--queue')
+    assert result.returncode == 0, result.stdout + result.stderr
+    landed_a = f.git('log', '--format=%H', '--grep=^fix a$', 'origin/main').stdout.split()
+    assert len(landed_a) == 1 and landed_a[0] != fix_a, landed_a
+    table = f.remote_tree('docs/defects.tsv').splitlines()
+    assert table[-1] == f'D0002\t2026-12-10\t{landed_a[0][:9]}', (table, landed_a)
+
+
+CASES = (case_stacked_entry_cites_earlier_entry, case_blocked_middle_old_base, case_green_stack, case_planted_culprit, case_refusal, case_single_queued,
          case_defect_ids, case_blocked)
 
 

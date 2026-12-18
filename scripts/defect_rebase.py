@@ -52,11 +52,18 @@ def row_id(line):
 
 
 def commit_map(old_base, orig, upstream, head):
-    """old full hash -> new full hash, by (author date, subject)."""
+    """old full hash -> new full hash, by (author date, subject).
+
+    The new side is old_base..head, not upstream..head (#1852, third queue
+    run): a branch stacked on an earlier queue entry cites that entry's
+    commits, which the queue rebased into upstream, so their rebased copies
+    are in upstream, not in this branch's own range."""
     def listed(span):
         text = git('log', '--format=%H%x00%at%x00%s', span).stdout
         return [line.split('\x00') for line in text.splitlines() if line]
-    new = {(at, subject): sha for sha, at, subject in listed(f'{upstream}..{head}')}
+    new = {}
+    for sha, at, subject in reversed(listed(f'{old_base}..{head}')):
+        new[(at, subject)] = sha  # newest copy wins: this branch's own over upstream's
     return {sha: new[(at, subject)] for sha, at, subject in listed(f'{old_base}..{orig}')
             if (at, subject) in new}
 
