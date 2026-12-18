@@ -1,0 +1,25 @@
+// GitHub issue #1841 slice 6: the counter rate and the scheduler tick,
+// soc_i9 variant. The rate is the DTB's /cpus timebase-frequency
+// (kernel/arch/riscv/boot/fdt_timebase.tkb; 1 MHz on the takibi-hardware
+// SoC, 10 MHz on QEMU virt), recorded once during the boot phase.
+use "kernel/lib/boot_once.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
+
+let mut soc_i9_timebase_hz: BootOnce(u64);
+
+fn soc_i9_timebase_record(phase: borrow BootPhase[boot], hz: u64) {
+    boot_once_set(&soc_i9_timebase_hz, phase, hz);
+}
+
+inline fn counter_frequency() -> u64 {
+    return boot_once_get(&soc_i9_timebase_hz);
+}
+
+// The scheduler tick: 1/64 s, as on arm64.
+inline fn timer_tick_period() -> u64 {
+    return counter_frequency() >> 6;
+}
+
+fn timer_tick_rearm() {
+    riscv_timer_arm(timer_tick_period() as usize);
+}

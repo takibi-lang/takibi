@@ -67,3 +67,21 @@ fn riscv_interrupts_off() {
 fn riscv_wait_for_interrupt() {
     wfi();
 }
+
+// GitHub issue #1841 slice 6: the counter half of the arm64 interface
+// names (kernel/arch/arm64/kernel/timer.tkb). The counter is the 64-bit
+// `time`. Its rate and the tick that depends on it come from the DTB at
+// boot, so they live with the platform (kernel/platform/soc_i9/timer.tkb).
+inline fn counter_read() -> u64 {
+    let (lo, hi) = riscv_time_now_lo_hi();
+    return ((hi as u64) << 32) | (lo as u64);
+}
+
+// Ordered against the memory accesses around it, as arm64's isb pair
+// orders cntpct: a full fence on each side.
+inline fn counter_read_ordered() -> u64 {
+    fence();
+    let now: u64 = counter_read();
+    fence();
+    return now;
+}

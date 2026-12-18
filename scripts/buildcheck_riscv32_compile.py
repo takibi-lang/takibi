@@ -666,6 +666,11 @@ ARCH_ROOTS = [
       "kernel/arch/riscv/kernel/cache_geometry.tkb",
       "kernel/arch/riscv/kernel/cache_geometry_extern.tkb"],
      "kernel/arch/riscv/kernel/pmu_extern.tkb"),
+    # Slice 6: the counter interface names. The platform's rate and tick
+    # (soc_i9/timer.tkb) need boot_prologue's unwritten-BootOnce stop, so
+    # they compile in CORE_SET. cpu_id is boot/cpu.tkb's (slice 2).
+    (["kernel/arch/riscv/kernel/timer.tkb"],
+     "kernel/arch/riscv/kernel/timer.tkb"),
 ]
 ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
             "kernel/arch/riscv/kernel/cpu_stop.S"]
@@ -687,6 +692,7 @@ ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
 # the set becomes an ARCH_ROOTS entry.
 CORE_SET = [
     "kernel/platform/soc_i9/mmu_layout.tkb",
+    "kernel/platform/soc_i9/timer.tkb",
     "kernel/mm/address_space.tkb",
     "kernel/kernel/process.tkb",
     "kernel/kernel/fd_table.tkb",
