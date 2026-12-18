@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""The land queue against a real Git fixture and a local bare remote (#1852).
+
+The real scripts/land.sh, land_queue.py, checkpoint_rebase.py and
+defect_rebase.py run in a temporary clone whose origin is a local bare
+repository; nothing reaches the network. `make` is a local provider whose
+allcheck is red exactly when the tested tree holds a planted culprit file,
+and the Python gates land.sh calls (space checkpoint, trust ledger, lane
+budget and cache, figures) are stubs that pass. The cases:
+
+- three green queued branches land as one stack under ONE allcheck;
+- a planted culprit in the middle of a 3-branch stack: the bisect lands the
+  green first branch, names the culprit, and leaves the third queued;
+- a plain single-branch land refuses while another entry is queued, runs
+  no make, and proceeds with a logged TAKIBI_LAND_SINGLE_REASON;
+- a plain land of the only queued branch is allowed and empties the queue;
+- two branches that took the same D id: the second is renumbered and its
+  own reference follows, the first's is untouched, and its cited commit is
+  rewritten to the rebased hash;
+- a queued branch whose rebase conflicts is dropped as blocked and the
+  rest still land.
+
+A mutant land.sh without the guard must fail the refusal case.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from control_patch import replace_once
+from pass_line import report_pass
+
+REPO = Path(__file__).resolve().parents[1]
+for name in ('TAKIBI_LAND_ALLCHECK', 'TAKIBI_LANE_TIMING_DIR', 'TAKIBI_AWAIT_TIMING_LANE',
+             'TAKIBI_RESOURCE_LEASE_HELD', 'TAKIBI_LANE_CACHE_TESTED', 'TAKIBI_LANE_CACHE_DIR',
+             'TAKIBI_LAND_FULL', 'TAKIBI_LAND_SINGLE_REASON', 'GIT_DIR', 'GIT_WORK_TREE'):
+    os.environ.pop(name, None)
+
+REAL = ('land.sh', 'land_queue.py', 'checkpoint_rebase.py', 'defect_rebase.py', 'land_route.sh',
+        'land_light_paths', 'land_lock_paths', 'vcpu_lease.sh', 'resource_lease.sh')
+STUB_OK = ('find_stale_issue_workarounds.py', 'check_trust_ledger.py', 'lane_delta.py',
+           'check_lane_budget.py', 'land_figures.py', 'perf_records.py', 'lane_cache.py')
+SPACE_STUB = '''import sys
+REVIEW = 'docs/SPACE_CHECKPOINT.json'
+def production_source(path): return False
+def source_digest(entries): return ''
+def tree_entries(rev): return {}
+def validate_review(review, digest, entries): return None
+if __name__ == '__main__': sys.exit(0)
+'''
+LEDGER_STUB = '''import pathlib, sys
+rows = pathlib.Path('docs/defects.tsv').read_text().splitlines()[1:]
+if '--write' in sys.argv:
+    pathlib.Path('docs/DEFECTS.md').write_text(''.join(r.split('\\t')[0] + '\\n' for r in rows))
+'''
+MAKE = '''#!/bin/sh
+printf '%s\\t%s\\n' "$*" "$(git rev-parse HEAD)" >> "$TAKIBI_QUEUE_CONTROL_TRACE"
+if [ "$1" = allcheck ] && [ -e PLANTED_CULPRIT ]; then
+    echo 'fixture: planted culprit is red'; exit 2
+fi
+exit 0
+'''
+HEADER = 'id\tdate\tcommits\n'
+
+
+def sh(cwd, *args, env=None, check=True):
+    result = subprocess.run(args, cwd=cwd, text=True, capture_output=True, env=env)
+    if check and result.returncode != 0:
+        raise AssertionError(f'{args} failed: {result.stdout}{result.stderr}')
+    return result
+
+
+class Fixture:
+    def __init__(self, tmp, land_source=None):
+        self.root = Path(tmp)
+        remote = self.root / 'remote.git'
+        sh(self.root, 'git', 'init', '--quiet', '--bare', '-b', 'main', str(remote))
+        self.work = self.root / 'work'
+        sh(self.root, 'git', 'clone', '--quiet', str(remote), str(self.work))
+        w = self.work
+        for key, value in (('user.name', 'Fixture'), ('user.email', 'fixture@example.invalid'),
+                           ('commit.gpgsign', 'false')):
+            sh(w, 'git', 'config', key, value)
+        (w / 'scripts').mkdir()
+        for name in REAL:
+            shutil.copy(REPO / 'scripts' / name, w / 'scripts' / name)
+        if land_source is not None:
+            (w / 'scripts/land.sh').write_text(land_source)
+        for name in STUB_OK:
+            (w / 'scripts' / name).write_text('import sys\nsys.exit(0)\n')
+        (w / 'scripts/space_checkpoint.py').write_text(SPACE_STUB)
+        (w / 'scripts/check_defect_ledger.py').write_text(LEDGER_STUB)
+        (w / 'docs').mkdir()
+        (w / 'docs/defects.tsv').write_text(HEADER + 'D0001\t2026-12-01\t-\n')
+        (w / 'docs/DEFECTS.md').write_text('D0001\n')
+        (w / 'shared.txt').write_text('base\n')
+        (w / '.gitignore').write_text('__pycache__/\n')
+        sh(w, 'git', 'checkout', '--quiet', '-b', 'main')
+        sh(w, 'git', 'add', '-A')
+        sh(w, 'git', 'commit', '--quiet', '-m', 'base')
+        sh(w, 'git', 'push', '--quiet', 'origin', 'main')
+        bin_dir = self.root / 'bin'
+        bin_dir.mkdir()
+        (bin_dir / 'make').write_text(MAKE)
+        (bin_dir / 'make').chmod(0o755)
+        self.trace = self.root / 'trace.tsv'
+        self.trace.write_text('')
+        self.env = dict(os.environ, PATH=f'{bin_dir}{os.pathsep}{os.environ["PATH"]}',
+                        TAKIBI_QUEUE_CONTROL_TRACE=str(self.trace),
+                        TAKIBI_SESSION_REGISTRY=str(self.root / 'registry'),
+                        RESOURCE_LEASE_OTHERS_CMD=':', PYTHONDONTWRITEBYTECODE='1',
+                        GIT_AUTHOR_NAME='Fixture', GIT_AUTHOR_EMAIL='fixture@example.invalid',
+                        GIT_COMMITTER_NAME='Fixture', GIT_COMMITTER_EMAIL='fixture@example.invalid')
+
+    def git(self, *args, check=True):
+        return sh(self.work, 'git', *args, env=self.env, check=check)
+
+    def branch(self, name, files, message=None):
+        """A branch off origin/main with FILES {path: text} in one commit."""
+        self.git('checkout', '--quiet', '-b', name, 'origin/main')
+        for path, text in files.items():
+            target = self.work / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+            self.git('add', path)
+        self.git('commit', '--quiet', '-m', message or f'{name} work')
+        head = self.git('rev-parse', 'HEAD').stdout.strip()
+        self.git('checkout', '--quiet', 'main')
+        return head
+
+    def queue(self, *args):
+        return sh(self.work, sys.executable, 'scripts/land_queue.py', *args, env=self.env)
+
+    def land(self, *args, env=None):
+        return sh(self.work, 'bash', 'scripts/land.sh', *args, env=env or self.env, check=False)
+
+    def remote_tree(self, path):
+        self.git('fetch', '--quiet', 'origin')
+        shown = self.git('show', f'origin/main:{path}', check=False)
+        return shown.stdout if shown.returncode == 0 else None
+
+    def allchecks(self):
+        return [line for line in self.trace.read_text().splitlines() if line.startswith('allcheck')]
+
+    def queued(self):
+        path = self.work / '.git/takibi-land/queue.tsv'
+        return [line.split('\t')[1] for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def case_green_stack(tmp, source):
+    f = Fixture(tmp, source)
+    for name in ('a', 'b', 'c'):
+        f.branch(name, {f'{name}.txt': name + '\n'})
+        f.queue('add', name)
+    result = f.land('--queue')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(f.allchecks()) == 1, f.allchecks()
+    assert all(f.remote_tree(f'{n}.txt') == n + '\n' for n in 'abc'), 'not all landed'
+    assert f.queued() == [], f.queued()
+
+
+def case_planted_culprit(tmp, source):
+    f = Fixture(tmp, source)
+    f.branch('a', {'a.txt': 'a\n'})
+    f.branch('b', {'b.txt': 'b\n', 'PLANTED_CULPRIT': 'red\n'})
+    f.branch('c', {'c.txt': 'c\n'})
+    for name in 'abc':
+        f.queue('add', name)
+    result = f.land('--queue')
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert 'CULPRIT b ' in output, output
+    # Top (abc) red, prefix a green and pushed, prefix ab red.
+    assert len(f.allchecks()) == 3, f.allchecks()
+    assert f.remote_tree('a.txt') == 'a\n', 'the green prefix did not land'
+    assert f.remote_tree('b.txt') is None and f.remote_tree('PLANTED_CULPRIT') is None
+    assert f.remote_tree('c.txt') is None
+    assert f.queued() == ['c'], f.queued()
+    log = (f.work / '.git/takibi-land/queue.log').read_text()
+    assert '\tculprit\tb\t' in log and '\tlanded\ta\t' in log, log
+
+
+def case_refusal(tmp, source):
+    f = Fixture(tmp, source)
+    f.branch('queued', {'q.txt': 'q\n'})
+    f.queue('add', 'queued')
+    f.branch('solo', {'s.txt': 's\n'})
+    f.git('merge', '--quiet', '--ff-only', 'solo')
+    result = f.land()
+    output = result.stdout + result.stderr
+    assert result.returncode == 2 and 'REFUSED a single-branch land' in output, output
+    assert f.trace.read_text() == '', 'a refused land ran make'
+    assert f.remote_tree('s.txt') is None
+    env = dict(f.env, TAKIBI_LAND_SINGLE_REASON='fixture: a hotfix that cannot wait')
+    result = f.land(env=env)
+    output = result.stdout + result.stderr
+    assert result.returncode == 0 and 'OVERRIDE single-branch land' in output, output
+    assert f.remote_tree('s.txt') == 's\n'
+    overrides = (f.work / '.git/takibi-land/queue-overrides.log').read_text()
+    assert 'a hotfix that cannot wait' in overrides and 'queued' in overrides, overrides
+    log = next((f.work / '.git/takibi-land').glob('allcheck-*.log')).read_text()
+    assert 'OVERRIDE' in log, log
+    assert f.queued() == ['queued'], f.queued()
+
+
+def case_single_queued(tmp, source):
+    f = Fixture(tmp, source)
+    f.branch('only', {'o.txt': 'o\n'})
+    f.queue('add', 'only')
+    f.git('merge', '--quiet', '--ff-only', 'only')
+    result = f.land()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f.remote_tree('o.txt') == 'o\n' and f.queued() == [], f.queued()
+
+
+def case_defect_ids(tmp, source):
+    f = Fixture(tmp, source)
+    fix_a = f.branch('a', {'a.txt': 'fix a\n'}, 'fix a')
+    f.git('checkout', '--quiet', 'a')
+    (f.work / 'docs/defects.tsv').write_text(HEADER + 'D0001\t2026-12-01\t-\n'
+                                             f'D0002\t2026-12-10\t{fix_a[:9]}\n')
+    (f.work / 'a-note.txt').write_text('see D0002\n')
+    f.git('add', '-A')
+    f.git('commit', '--quiet', '-m', 'a ledger')
+    f.git('checkout', '--quiet', 'main')
+    fix_b = f.branch('b', {'b.txt': 'fix b\n'}, 'fix b')
+    f.git('checkout', '--quiet', 'b')
+    (f.work / 'docs/defects.tsv').write_text(HEADER + 'D0001\t2026-12-01\t-\n'
+                                             f'D0002\t2026-12-09\t{fix_b[:9]}\n')
+    (f.work / 'b-note.txt').write_text('see D0002 and D0001\n')
+    f.git('add', '-A')
+    f.git('commit', '--quiet', '-m', 'b ledger')
+    f.git('checkout', '--quiet', 'main')
+    f.queue('add', 'a')
+    f.queue('add', 'b')
+    result = f.land('--queue')
+    assert result.returncode == 0, result.stdout + result.stderr
+    table = f.remote_tree('docs/defects.tsv').splitlines()
+    assert [row.split('\t')[0] for row in table[1:]] == ['D0001', 'D0002', 'D0003'], table
+    landed_b = f.git('log', '--format=%H', '--grep=^fix b$', 'origin/main').stdout.split()
+    assert len(landed_b) == 1 and landed_b[0] != fix_b, landed_b
+    # b's row: renumbered, dated after a's row, citing the landed fix.
+    assert table[3] == f'D0003\t2026-12-10\t{landed_b[0][:9]}', table
+    assert f.remote_tree('b-note.txt') == 'see D0003 and D0001\n'
+    assert f.remote_tree('a-note.txt') == 'see D0002\n'
+    assert f.remote_tree('docs/DEFECTS.md') == 'D0001\nD0002\nD0003\n'
+
+
+def case_blocked(tmp, source):
+    f = Fixture(tmp, source)
+    f.branch('a', {'shared.txt': 'from a\n'})
+    f.branch('d', {'shared.txt': 'from d\n'})
+    f.branch('e', {'e.txt': 'e\n'})
+    for name in 'ade':
+        f.queue('add', name)
+    result = f.land('--queue')
+    output = result.stdout + result.stderr
+    assert result.returncode == 1 and 'BLOCKED d' in output, output
+    assert f.remote_tree('shared.txt') == 'from a\n' and f.remote_tree('e.txt') == 'e\n'
+    assert len(f.allchecks()) == 1 and f.queued() == [], (f.allchecks(), f.queued())
+
+
+CASES = (case_green_stack, case_planted_culprit, case_refusal, case_single_queued,
+         case_defect_ids, case_blocked)
+
+
+def run(case, source):
+    with tempfile.TemporaryDirectory(prefix='takibi-land-queue-') as tmp:
+        case(tmp, source)
+
+
+def main():
+    source = (REPO / 'scripts/land.sh').read_text()
+    for case in CASES:
+        run(case, source)
+    mutant = replace_once(source, 'if ! queue_guard=$(python3 scripts/land_queue.py guard '
+                          '--head "$pre_rebase"); then', 'if ! queue_guard=$(true); then')
+    try:
+        run(case_refusal, mutant)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError('a land.sh without the queue guard was accepted')
+    report_pass('land-queue-controls',
+                f'{len(CASES)} queue lands against a local bare remote (one allcheck per green '
+                'stack, a planted middle culprit isolated with its green prefix landed, refusal '
+                'and logged override, D id renumbering, a blocked rebase) and 1 guard-less '
+                'mutant refused', cases=len(CASES), mutants=1)
+
+
+if __name__ == '__main__':
+    main()

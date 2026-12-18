@@ -192,7 +192,7 @@ def verify(source, route=None):
     def run_case(*args, **kwargs):
         return run_case_outer(*args, route=route, **kwargs)
 
-    lanes = ('langcheck', 'test', 'linuxcheck')
+    lanes = ('langcheck',)
     cases = 0
     for position, lane in enumerate(lanes):
         status, output, trace, log, kept = run_case(source, fail=lane)
@@ -320,7 +320,7 @@ def main():
     # The checker must itself notice a reverted quick gate, a swallowed
     # failing make status, or a light-path match that accepts anything. Each
     # mutation preserves the rest of the real shell.
-    mutants = [replace_once(source, 'for lane in langcheck test linuxcheck;', 'for lane in test linuxcheck;'),
+    mutants = [replace_once(source, 'for lane in langcheck;', 'for lane in ;'),
                # GitHub issue #845: the light path's status, named by the
                # make line above it, since replace_once refuses a repeat.
                replace_once(source, 'make langcheck 2>&1 | tee -a "$log"\n    status=${PIPESTATUS[0]}',

@@ -87,6 +87,7 @@ import sys
 
 sys.dont_write_bytecode = True
 from space_checkpoint import REVIEW, production_source, source_digest, tree_entries, validate_review
+import defect_rebase
 
 
 def git(*args, check=True, env=None):
@@ -111,6 +112,7 @@ UNION_TEXT = ('docs/GLOBAL_PROTECTION.md', 'scripts/check_trust_ledger.py')
 SPACE_LOG = 'docs/SPACE_REVIEW.md'
 DIGESTS = 'kernel/models/function_map_digests.tsv'
 NO_RERERE = ('-c', 'rerere.enabled=false')
+DEFECT_FILES = (defect_rebase.TABLE, defect_rebase.DOC)
 UNION_ROWS = ('scripts/global_protection_allowlist.tsv', 'scripts/invariant_stop_sites.tsv')
 
 
@@ -264,7 +266,8 @@ def rebase(onto, env, cut=None):
         paths = unmerged()
         unions = [p for p in paths if p in UNION_TEXT + UNION_ROWS]
         others = [p for p in paths
-                  if p not in (REVIEW, MODEL_MAP, LEDGER, SPACE_LOG, DIGESTS) and p not in unions]
+                  if p not in (REVIEW, MODEL_MAP, LEDGER, SPACE_LOG, DIGESTS) + DEFECT_FILES
+                  and p not in unions]
         if (not paths or others or (MODEL_MAP in paths and not resolve_stamp_only(MODEL_MAP))
                 or (SPACE_LOG in paths and not resolve_sections(SPACE_LOG))
                 or not all(resolve_union(p) for p in unions)):
@@ -293,6 +296,13 @@ def rebase(onto, env, cut=None):
             git('add', '--', REVIEW)
             resolved += 1
             print(f'checkpoint_rebase: took upstream {REVIEW} at {at}')
+        for path in DEFECT_FILES:
+            if path in paths:
+                # Upstream's rows; the branch's are rebuilt after the rebase
+                # (defect_rebase.relog, #1852), DEFECTS.md regenerated.
+                git('checkout', '--ours', '--', path)
+                git('add', '--', path)
+                print(f'checkpoint_rebase: took upstream {path} at {at}; the branch\'s rows follow')
         if LEDGER in paths:
             # Upstream's series; the branch's entries are re-appended after
             # the rebase (relog).
@@ -377,8 +387,13 @@ def main():
     parser.add_argument('--onto', default='origin/main')
     parser.add_argument('--stack', nargs='+', metavar='BRANCH',
                         help='rebase these branches bottom-up, each onto the one before')
+    parser.add_argument('--chain', nargs='+', metavar='COMMIT',
+                        help='rebase these independent heads in order, each onto the one '
+                        'before, detached; print each rebased head (the land queue, #1852)')
     args = parser.parse_args()
     os.chdir(out("rev-parse", "--show-toplevel"))
+    if args.chain:
+        return chain(args.onto, args.chain)
     if not args.stack:
         return rebase_one(args.onto, None)
     onto = args.onto
@@ -392,6 +407,25 @@ def main():
             return status
         print(f'checkpoint_rebase: {branch} rebased to {out("rev-parse", "--short", "HEAD")}')
         onto, cut = out('rev-parse', 'HEAD'), old_head
+    return 0
+
+
+def chain(onto, heads):
+    """GitHub issue #1852: each head is its own branch off some older main,
+    so each is rebased from its merge base (no cut) onto the previous rebased
+    head. Prints `chain<TAB>N<TAB>rebased` per head; stops at the first head
+    that does not finish, rebase aborted, with its index in the message."""
+    for index, head in enumerate(heads):
+        git('checkout', '--quiet', '--detach', head)
+        status = rebase_one(onto, None)
+        if status != 0:
+            if os.path.isdir(out('rev-parse', '--git-path', 'rebase-merge')):
+                git('rebase', '--abort', check=False)
+            print(f'checkpoint_rebase: chain stopped at {index} {head[:12]} (exit {status})',
+                  file=sys.stderr)
+            return status
+        onto = out('rev-parse', 'HEAD')
+        print(f'chain\t{index}\t{onto}')
     return 0
 
 
@@ -413,6 +447,8 @@ def rebase_one(onto_ref, cut):
     if stamped and not restamp_map(env, upstream):
         return 4
     if not relog(orig, old_base, upstream, env):
+        return 4
+    if not defect_rebase.relog(orig, old_base, upstream, env):
         return 4
     head = out('rev-parse', 'HEAD')
     if not resolved or review_valid(head, upstream):

@@ -14,6 +14,14 @@
 # langcheck and the lanes that read hardware.lock (#1687). Run
 # scripts/land_route.sh for the route without landing.
 #
+# Ready branches land through the queue (GitHub issue #1852): `python3
+# scripts/land_queue.py add <branch>` queues one, and `scripts/land.sh
+# --queue` lands the whole queue as one stack under one allcheck, bisecting a
+# red stack so its green prefix still lands (see scripts/land_queue.py). A
+# plain run (one branch fast-forwarded into main) refuses while another
+# queued entry is not in HEAD, unless TAKIBI_LAND_SINGLE_REASON names why;
+# the override is logged.
+#
 # Exit status:
 #   0  pushed (or nothing to push)
 #   1  a quick gate, clean or allcheck failed; the lane and log path are printed
@@ -34,6 +42,13 @@ set -uo pipefail
 
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
+queue_mode=
+case "${1:-}" in
+    '') ;;
+    --queue) queue_mode=1 ;;
+    *) echo "usage: scripts/land.sh [--queue]" >&2; exit 2 ;;
+esac
+
 branch=$(git symbolic-ref --quiet --short HEAD) || {
     echo "land: detached HEAD; check out main first" >&2
     exit 2
@@ -53,6 +68,18 @@ untracked=$(git ls-files --others --exclude-standard)
 if [ -n "$untracked" ]; then
     printf '%s\n' "$untracked" | sed 's/^/land: untracked file: /' >&2
     echo "land: untracked files the gates would build with; add or ignore them (never cleaned here)" >&2
+    exit 2
+fi
+
+# GitHub issue #1852: the queue run rebases the queued heads into one stack
+# and runs this script, plainly, on each stack top it tests.
+if [ -n "$queue_mode" ]; then
+    exec python3 scripts/land_queue.py land
+fi
+# A single-branch land is refused while other ready entries wait in the
+# queue (they would each pay their own allcheck); a logged reason overrides.
+pre_rebase=$(git rev-parse HEAD)
+if ! queue_guard=$(python3 scripts/land_queue.py guard --head "$pre_rebase"); then
     exit 2
 fi
 
@@ -195,6 +222,7 @@ route=$(git diff --no-renames --name-only origin/main "$tested" | land_route_dec
 # land, so the weekly full land (D43) and the next full land are known to
 # cover what a light or lock land skipped.
 echo "land: route $route for $tested" | tee -a "$log"
+[ -z "$queue_guard" ] || printf '%s\n' "$queue_guard" | tee -a "$log"
 printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tested" "$route" >> "$log_dir/routes.tsv"
 # GitHub issue #1145, #1635 (maintainer decision D42 (2), 2026-12-10): from
 # here until land.sh exits, land.lock is held, so new vCPU leases, model
@@ -255,11 +283,13 @@ else
         echo "land: WARNING lane-delta could not estimate (exit $status); the land continues" | tee -a "$log"
     fi
 
-    # Fail on the cheap host gates before a clean destroys build products or
-    # starts any long aggregate/hardware lane. Each lane runs separately so the
-    # refusal names the first failing gate. The full clean allcheck below still
-    # tests exactly this rebased commit before publication.
-    for lane in langcheck test linuxcheck; do
+    # Fail on the cheap static gates before a clean destroys build products
+    # or starts any long aggregate/hardware lane. The full clean allcheck
+    # below still tests exactly this rebased commit before publication, and
+    # runs langcheck, test and linuxcheck itself. GitHub issue #1852: test
+    # and linuxcheck were prechecked too, and ran twice per land (~6-8 min
+    # with the builds they need); none of 22 lands measured failed there.
+    for lane in langcheck; do
         echo "land: precheck $lane on $tested (log: $log)"
         make "$lane" 2>&1 | tee -a "$log"
         status=${PIPESTATUS[0]}
@@ -355,6 +385,7 @@ if ! git push origin "$tested:refs/heads/main"; then
     exit 3
 fi
 echo "land: pushed $tested"
+python3 scripts/land_queue.py landed --head "$pre_rebase" || true
 # GitHub issue #1158 (maintainer, 2026-12-09): only a notice when the newest
 # docs/perf/ record is seven or more days old. The measurement is a separate
 # job (make perf-weekly); nothing here measures or can fail the land.
