@@ -1955,3 +1955,14 @@ images QEMU text 691032 -> 691012 (-20), RPi5 4105072 -> 4105076 (+4);
 data, BSS and usable RAM start unchanged on both, and no data, BSS or
 read-only symbol changed size. Production image bytes differ (code
 shift after the removed instructions). Accepted.
+
+## Early security-list report review (#1849)
+
+Against origin/main eff6ba10f, built in a detached worktree by
+`scripts/space_delta.py`: text, data, BSS and usable RAM start are
+unchanged on QEMU and RPi5, for both the test images and the production
+images, and no data, BSS or read-only symbol changed size. Production image
+bytes differ (112 bytes on QEMU, 117 on RPi5, at equal lengths): the
+security_floor_degrade call now passes the borrowed BootPhase token. The
+test driver's report moved from the common probes to just after
+boot_phase_end, which costs no space.

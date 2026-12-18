@@ -56,7 +56,7 @@ fn tcp_isn_key_init(phase: borrow BootPhase[boot]) !{unsafe} {
             kernel_boot_log("tcp isn: key from the boot DTB's /chosen seed\n");
         }
         FdtBootSeedResult::Missing => {
-            match security_floor_degrade(SecurityProperty::TcpIsnKey) {
+            match security_floor_degrade(SecurityProperty::TcpIsnKey, phase) {
                 SecurityFloor::Degraded => {
                     let word0: u64 = tcp_isn_jitter_word(0x1227);
                     boot_once_set(&tcp_isn_key0, phase, word0);

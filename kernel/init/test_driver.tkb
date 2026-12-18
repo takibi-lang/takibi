@@ -894,7 +894,6 @@ fn kernel_test_common_probes() !{unsafe} {
     } else {
         kernel_boot_log("asid pool: failed\n");
     }
-    kernel_boot_report_security_list();
     // GitHub issue #837: both probes free connections, and a free walks the
     // stack-wide retransmit chain under a borrow of the network capability.
     // The link is up before these run (kernel_platform_net_link_up), so they
@@ -1270,6 +1269,11 @@ fn kernel_test_main() !{unsafe} {
 
     kernel_platform_net_link_up(phase);
     boot_phase_end(phase);
+    // GitHub issue #1849: the /proc security list is final here (a degrade
+    // needs the phase token just ended), and reporting it before the
+    // contention probes keeps check_fdt_multibank_qemu.py's line out of
+    // their long silent stretches under host load.
+    kernel_boot_report_security_list();
     // The probes race core 1 against core 0 and nothing else; see the
     // matching gate in kernel_secondary_main.
     if (kernel_secondary_boot_report()) {

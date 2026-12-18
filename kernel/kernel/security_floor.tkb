@@ -67,7 +67,14 @@ private fn security_property_meaning(property: SecurityProperty) -> []const u8 {
 
 // Asks to take the degraded path for `property`. Degraded: the caller may,
 // and it is now recorded. Refused: the strict configuration forbids it.
-fn security_floor_degrade(property: SecurityProperty) -> SecurityFloor {
+//
+// GitHub issue #1849: only during the boot phase. The test driver reports
+// the /proc list once, right after boot_phase_end and before the contention
+// probes; borrowing the phase token makes a degrade after that point fail
+// to compile, so the early report is the whole list
+// (scripts/check_security_report_order.py pins both halves).
+fn security_floor_degrade(property: SecurityProperty,
+                          phase: borrow BootPhase[boot]) -> SecurityFloor {
     if (SECURITY_FLOOR_STRICT != 0) {
         kernel_boot_log("security floor: refused ");
         kernel_boot_log_text(security_property_log_name(property));
