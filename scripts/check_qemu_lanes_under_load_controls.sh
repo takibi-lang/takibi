@@ -6,6 +6,7 @@
 # rerun. The control runs one round against a stub `make` that fails like a
 # lane with two failing steps; no QEMU and no CPU burners run.
 set -euo pipefail
+unset TAKIBI_LAND_ALLCHECK TAKIBI_LANE_TIMING_DIR TAKIBI_AWAIT_TIMING_LANE TAKIBI_RESOURCE_LEASE_HELD TAKIBI_LANE_CACHE_TESTED TAKIBI_LANE_CACHE_DIR TAKIBI_LAND_FULL
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp_dir="$(mktemp -d)"
@@ -31,7 +32,7 @@ STUB
 chmod +x "$tmp_dir/bin/make"
 
 status=0
-output="$(env -u TAKIBI_RESOURCE_LEASE_HELD PATH="$tmp_dir/bin:$PATH" \
+output="$(env PATH="$tmp_dir/bin:$PATH" \
     TAKIBI_SESSION_REGISTRY="$tmp_dir/registry" \
     bash "$tree/scripts/run_qemu_lanes_under_load.sh" -r 1 -p 0 \
     kernelcheck-qemu-stub 2>&1)" || status=$?
