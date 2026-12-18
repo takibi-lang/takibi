@@ -1069,6 +1069,20 @@ let check
         { st with u = Leaves.diff st.u bad;
                   iv = List.filter (fun (l', _) -> not (Leaves.mem l' bad)) st.iv }
   in
+  (* GitHub issue #1786: a slice leaf is a pointer/length descriptor. Only
+     a `borrow uninit` slice parameter gets its descriptor from the caller;
+     for a local, a field or a pointee field the descriptor is itself the
+     unwritten value, so an element store, element read or `.len` through
+     it first reads the descriptor. *)
+  let check_descriptor st (p : place) loc =
+    let caller_supplied = p.path = [] &&
+      (match Hashtbl.find_opt roots p.root with
+       | Some r -> r.out_param | None -> false) in
+    match Option.map strip (leaf_type p.root p.path) with
+    | Some (Ast.TypeSlice _) when not p.inside && not caller_supplied ->
+        check_read st { p with inside = false } ~bytes:false loc
+    | _ -> st
+  in
   (* `.len` of a slice or array place reads metadata, not the elements. *)
   let is_len_of f (e : Ast.expr) = match e.desc with
     | Ast.FieldGet (base, "len") ->
@@ -1870,6 +1884,14 @@ let check
      | Ast.Index (b, j) | Ast.Assign ({ desc = Ast.Index (b, j); _ }, _) ->
          slice_index st b j; array_index st b j
      | _ -> ());
+    let st = match e.desc with
+      | Ast.FieldGet (base, "len") ->
+          (match place base with
+           | Some p -> check_descriptor st p e.loc | None -> st)
+      | Ast.Index (b, _) | Ast.Assign ({ desc = Ast.Index (b, _); _ }, _) ->
+          (match view_of st b with
+           | Some v -> check_descriptor st v.vp e.loc | None -> st)
+      | _ -> st in
     if is_len_of st e then st else
     match e.desc with
     | Ast.Assign (({ desc = Ast.Var x; _ } as v), rhs) when var_id v x <> None ->

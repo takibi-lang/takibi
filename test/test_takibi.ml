@@ -17308,6 +17308,28 @@ linear struct Owner746b[page: usize] {
       "fn read_prefix(b: borrow uninit [u8; 64..]) -> usize ensures init(b[0..<result]) { b[0] = 1; return 1; }
        fn f() -> usize { let mut b: [u8; 64]; let n = read_prefix(b as []u8); let mut sum: usize = 0; for i: usize in 0..<64 { if (i < n) { sum = sum + (b[i] as usize); } } return sum; }");
 
+  Alcotest.test_case "Unset slice local descriptor: store reads it (#1786)" `Quick
+    (expect_type_error "'s' is read here, but 's' is uninitialized"
+      "fn f(v: u8) { let mut s: [u8; 4..]; s[0] = v; }");
+  Alcotest.test_case "Unset slice local descriptor: conditional store reads it (#1786)" `Quick
+    (expect_type_error "'s' is read here, but 's' is uninitialized"
+      "fn f(c: bool, src: [u8; 4..], v: u8) { let mut s: [u8; 4..]; if (c) { s = src; } s[0] = v; }");
+  Alcotest.test_case "Unset slice local descriptor: .len reads it (#1786)" `Quick
+    (expect_type_error "'s' is read here, but 's' is uninitialized"
+      "fn f(n: usize) -> usize { let mut s: []u8; return s.len + n; }");
+  Alcotest.test_case "Unset slice local descriptor: counted loop reads it (#1786)" `Quick
+    (expect_type_error "'s' is read here, but 's' is uninitialized"
+      "fn f() -> u8 { let mut s: [u8; 4..]; for i: usize in 0..<4 { s[i] = 0; } return s[3]; }");
+  Alcotest.test_case "Unset slice local descriptor: field store reads it (#1786)" `Quick
+    (expect_type_error "'r.s' is read here, but 'r.s' is uninitialized"
+      "struct R1786 { s: [u8; 4..]; n: u8; } fn f(v: u8) { let mut r: R1786; r.s[0] = v; }");
+  Alcotest.test_case "Unset slice local descriptor: field .len reads it (#1786)" `Quick
+    (expect_type_error "'r.s' is read here, but 'r.s' is uninitialized"
+      "struct R1786 { s: [u8; 4..]; n: u8; } fn f() -> usize { let mut r: R1786; return r.s.len; }");
+  Alcotest.test_case "Caller-supplied borrow uninit slice descriptor stays usable (#1786)" `Quick
+    (expect_codegen_ok
+      "fn f(s: borrow uninit [u8; 4..], v: u8) -> usize ensures init(s[0..<4]) { s[0] = v; s[1] = v; s[2] = v; s[3] = v; return s.len; } fn g(src: [u8; 4..], v: u8) -> usize { let mut s: [u8; 4..]; s = src; s[0] = v; return s.len; }");
+
   Alcotest.test_case "Refined count and minimum slice length prove prefix writes" `Quick
     (expect_trap_sites 0
       "fn fill(p: borrow uninit [u8; 5..], n: {0..<6 as usize}) ensures init(p[0..<n]) { for i: usize in 0..<n { p[i] = 1; } } fn f() -> u8 { let mut a: [u8; 5]; fill(a as []u8, 5); return a[4]; }");
