@@ -311,6 +311,10 @@ struct BootPagePool align(16) {
     // Candidate runs examined: deterministic where ticks are not, so a
     // probe can hold a run of one to a single look (#771).
     run_visits: usize;
+    // GitHub issue #812: next-fit cursor, the address just past the last
+    // run claimed at runtime. A hint only; zero from .bss, never stored
+    // with the MMU off.
+    run_cursor: usize;
     // GitHub issue #900: pages the allocator owns (owner not Unavailable).
     // Only page_allocator_fill_metadata marks a page Unavailable and nothing
     // clears the mark, so the count is fixed once the runtime metadata is
@@ -1090,6 +1094,26 @@ private fn page_alloc_contiguous_locked(frames: borrow PageFrameStore[fbc, fbo, 
             }
         }
     }
+    // GitHub issue #812: next fit. The search starts where the last run
+    // was claimed and wraps, so a churn of short-lived runs (every
+    // address-space root is one since #1610) does not rescan the low pages
+    // the head pop filled at boot. The cursor is a hint: both passes
+    // together cover every candidate the old single pass did.
+    let cursor: usize = pool.run_cursor;
+    match page_run_scan(frames, pool, metas, extents, count, owner, alignment,
+                        cursor, ~(0 as usize)) {
+        PageRunAllocResult::OutOfMemory => {}
+        PageRunAllocResult::Allocated(run) => { return PageRunAllocResult::Allocated(run); }
+    }
+    return page_run_scan(frames, pool, metas, extents, count, owner, alignment,
+                         0, cursor);
+}
+
+// Candidates at aligned addresses in [low, high), extent by extent. A
+// claimed run moves the next-fit cursor past itself (#812).
+private fn page_run_scan(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, fso, fsn], pool: borrow &mut BootPagePool, metas: borrow region(PageMeta)[mb, mn], extents: borrow region(PageExtent)[eb, en], count: usize,
+                         owner: PageOwnerTag, alignment: usize, low: usize, high: usize)
+        -> PageRunAllocResult !{allocates, unsafe} {
     let mut spans: usize = 1;
     if (pool.runtime_applied) { spans = pool.runtime_extent_count; }
     for span: usize in 0..<spans {
@@ -1113,11 +1137,29 @@ private fn page_alloc_contiguous_locked(frames: borrow PageFrameStore[fbc, fbo, 
                 physical = start + (alignment - skew);
             }
         }
-        while (scanning && physical < end && alignment <= end - physical) {
+        // Skip to the first aligned candidate at or above `low`.
+        if (scanning && physical < low && alignment != 0) {
+            let gap: usize = low - physical;
+            let mut steps: usize = gap / alignment;
+            if (gap % alignment != 0) { steps = steps + 1; }
+            match checked_mul_usize(steps, alignment) {
+                CheckedUsize::Overflow => { scanning = false; }
+                CheckedUsize::Value(advance) => {
+                    if (physical > ~(0 as usize) - advance) {
+                        scanning = false;
+                    } else {
+                        physical = physical + advance;
+                    }
+                }
+            }
+        }
+        while (scanning && physical < end && physical < high &&
+               alignment <= end - physical) {
             let candidate: usize = first + (physical - start) / PAGE_SIZE;
             match page_run_claim(frames, pool, metas, extents, candidate, physical, count, owner) {
                 PageRunAllocResult::OutOfMemory => {}
                 PageRunAllocResult::Allocated(run) => {
+                    if (pool.runtime_applied) { pool.run_cursor = physical + alignment; }
                     return PageRunAllocResult::Allocated(run);
                 }
             }
