@@ -149,7 +149,7 @@ else
         -ex "source $REPO_ROOT/scripts/kernel_peer_exit_check.py"
     )
 fi
-KERNEL_PEER_EXIT_TIMEOUT="$CEILING_SECS" \
+KERNEL_PEER_EXIT_UART_LOG="$UART_LOG" KERNEL_PEER_EXIT_TIMEOUT="$CEILING_SECS" \
     timeout "${GDB_BATCH_TIMEOUT:-600}" gdb-multiarch -q -batch "$ELF" "${GDB_COMMANDS[@]}" \
     -ex "detach" >"$ARTIFACT_DIR/peer-exit-gdb.log" 2>&1
 if [ "$BREAK_SOURCE" = uart ]; then

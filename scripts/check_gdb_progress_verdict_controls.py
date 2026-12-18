@@ -39,8 +39,14 @@ class Guest:
     next, each `continue` takes `after` ticks (0: STALLED, many: QUIET)."""
 
     def __init__(self, reachable: int, after: int, physical: int = 0,
-                 reservation_stops: bool = False):
+                 reservation_stops: bool = False, late: int = 0,
+                 uart: Path | None = None):
         self.reachable = reachable
+        # #1855: the first stage is reached only after `late` continues of
+        # `after` ticks each; each of those writes a UART line when `uart`
+        # names a log (a slow boot that is still advancing).
+        self.late = late
+        self.uart = uart
         self.after = after
         self.ticks = 0
         self.physical = physical
@@ -90,6 +96,13 @@ class Guest:
                         # A GDB stop at a planned reservation can precede
                         # the next tick on every CPU.
                         return ""
+            if stage.stage == 0 and self.late > 0:
+                self.late -= 1
+                self.ticks += self.after
+                if self.uart is not None:
+                    with self.uart.open("ab") as log:
+                        log.write(b"boot line\n")
+                return ""
             if stage.stage < self.reachable:
                 stage.hit_count += 1
                 stage.reached = True
@@ -149,16 +162,28 @@ def affinity_case(reachable: int, after: int, expected: str):
 
 
 def peer_exit_case(reachable: int, after: int, expected: str,
-                   reservation_stops: bool = False):
+                   reservation_stops: bool = False, late: int = 0,
+                   writes: bool | None = None):
     CASES.note()
-    guest = Guest(reachable, after, reservation_stops=reservation_stops)
-    with patch.dict(os.environ, {"KERNEL_PEER_EXIT_TIMEOUT": "180"}), fresh(guest):
+    directory = tempfile.TemporaryDirectory()
+    uart = Path(directory.name) / "uart.log"
+    uart.write_bytes(b"")
+    guest = Guest(reachable, after, reservation_stops=reservation_stops,
+                  late=late, uart=uart if writes else None)
+    env = {"KERNEL_PEER_EXIT_TIMEOUT": "180"}
+    if writes is not None:
+        env["KERNEL_PEER_EXIT_UART_LOG"] = str(uart)
+    with directory, patch.dict(os.environ, env), fresh(guest):
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 runpy.run_path(str(ROOT / "scripts/kernel_peer_exit_check.py"))
             text = "PASS"
         except RuntimeError as error:
-            text = str(error)
+            text = str(error) + "\n"
+    if late and writes and len(guest.created) < 2:
+        raise SystemExit("FAIL gdb_progress verdict control peer-exit: a first "
+                         "stage that kept writing UART did not renew its "
+                         f"window (#1855): {text!r}")
     check("peer-exit", reachable, after, text, expected, guest)
 
 
@@ -207,11 +232,21 @@ def main():
                          "was not reached within")
     peer_exit_case(1, 1000, "was not reached within", reservation_stops=True)
     peer_exit_case(0, 0, INCONCLUSIVE, reservation_stops=True)
+    # GitHub issue #1855: a first stage that outlasts one tick window while
+    # the guest keeps writing UART renews and reaches the peer exit; the same
+    # slow boot with no UART log is the old QUIET red; a guest silent for a
+    # whole window is still a finding.
+    # The renewed stage is reached; the reply stage (no renewal) is then the
+    # one left QUIET, so its message carries no UART wording.
+    peer_exit_case(1, 1000, "ticks on every vCPU\n", late=6, writes=True)
+    peer_exit_case(1, 1000, "was not reached within", late=6)
+    peer_exit_case(1, 1000, "with no guest UART output\n", late=6, writes=False)
     report_pass("gdb_progress verdict controls",
                 "affinity-gdb (ask, handler, return), peer-exit (armed, reply) and "
                 "exec-enomem read a stalled guest as inconclusive and a quiet "
                 "one as a finding, and every tick read restores the caller's "
-                "PhyMemMode (#878)", cases=CASES.ran)
+                "PhyMemMode (#878); peer-exit's armed stage renews its window "
+                "only while the guest writes UART (#1855)", cases=CASES.ran)
     return 0
 
 

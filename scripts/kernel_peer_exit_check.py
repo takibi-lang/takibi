@@ -3,6 +3,7 @@
 import os
 import signal
 import threading
+import time
 
 import gdb
 
@@ -59,22 +60,54 @@ class PeerExitBoundary(gdb.Breakpoint):
         return True
 
 
-def reach(boundary, reservations=()):
+def uart_bytes():
+    """How much the guest has written to its UART log so far, or None when
+    the runner names no log."""
+    path = os.environ.get("KERNEL_PEER_EXIT_UART_LOG")
+    if not path:
+        return None
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def reach(boundary, reservations=(), renew_on_output=False):
     threads = all_threads()
     # A deliberate reservation stop may occur before every CPU has taken
     # another tick. It is progress only once for each captured claim.
     def captured_reservations():
         return sum(reservation.reached for reservation in reservations)
 
-    outcome, ticks = continue_by_ticks(
-        lambda: boundary.reached, threads, STEP_TICKS,
-        cap_seconds=float(os.environ["KERNEL_PEER_EXIT_TIMEOUT"]),
-        intermediate=captured_reservations if reservations else None)
+    # GitHub issue #1855: under TCG without icount the scheduler tick
+    # follows host time, not guest work. The first stage spans the whole
+    # init.sh run and the busy pair (about 50 s of host time idle), so one
+    # STEP_TICKS window ended QUIET on a loaded host while the boot was still
+    # writing its UART. With renew_on_output, a window in which the guest
+    # wrote UART output starts another one: QUIET then means STEP_TICKS ticks
+    # on every vCPU with neither the boundary nor any guest output. The host
+    # time cap still bounds the whole stage.
+    cap = float(os.environ["KERNEL_PEER_EXIT_TIMEOUT"])
+    started = time.monotonic()
+    windows = 0
+    while True:
+        written = uart_bytes() if renew_on_output else None
+        outcome, ticks = continue_by_ticks(
+            lambda: boundary.reached, threads, STEP_TICKS,
+            cap_seconds=max(cap - (time.monotonic() - started), 0.0),
+            intermediate=captured_reservations if reservations else None)
+        windows += 1
+        if outcome != QUIET or written is None or uart_bytes() <= written:
+            break
+        print(f"peer exit window {windows}: {ticks} ticks, guest UART advanced; "
+              "renewing", flush=True)
     if outcome == DONE:
         return
     if outcome == QUIET:
         raise gdb.GdbError(f"peer exit boundary was not reached within {ticks} "
-                           "ticks on every vCPU")
+                           "ticks on every vCPU"
+                           + (" with no guest UART output" if renew_on_output
+                              and uart_bytes() is not None else ""))
     raise gdb.GdbError("inconclusive: the guest stalled (a slice in which some "
                        "vCPU took no scheduler tick, or the host-time cap) "
                        "before the peer exit boundary was reached")
@@ -150,7 +183,7 @@ class ProcessReservation(gdb.Breakpoint):
 
 reservations = (ProcessReservation("schedule"), ProcessReservation("block"))
 armed = PeerExitArmed()
-reach(armed, reservations)
+reach(armed, reservations, renew_on_output=True)
 armed.delete()
 for reservation in reservations:
     reservation.verify()
