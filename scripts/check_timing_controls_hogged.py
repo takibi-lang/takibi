@@ -2,7 +2,9 @@
 """GitHub issue #1390: a timing-sensitive control has passed beside a CPU hog.
 
 A control (`slowcheck_*`, `check_*_controls*`) that reads a clock, sleeps
-or sets a timeout is timing-sensitive. Each one needs a row in
+or sets a timeout is timing-sensitive (#1796: Python time.sleep(), the
+*_ns clocks, shell `timeout N`, `read -t N` and numeric `.wait(N)` /
+`.join(N)` count too). Each one needs a row in
 scripts/timing_controls_hogged.tsv whose sha256 matches the file as it is
 now; scripts/run_beside_hog.py --record writes that row after the member
 passed beside a CPU hog. An edited member therefore has to be run beside
@@ -22,8 +24,14 @@ from pass_line import report_pass
 
 ROOT = Path(__file__).resolve().parent.parent
 TABLE = ROOT / "scripts/timing_controls_hogged.tsv"
+# #1796: also Python time.sleep(...), the *_ns clocks, shell `timeout N cmd`,
+# `read -t N` and a numeric `.wait(N)` / `.join(N)`.
 TIMING_RE = re.compile(
-    r"time\.(?:time|monotonic|perf_counter)\(|date \+%s|(?<![\w-])sleep\s+[0-9$]|timeout=")
+    r"time\.(?:time|monotonic|perf_counter)(?:_ns)?\(|time\.sleep\(|date \+%s"
+    r"|(?<![\w-])sleep\s+[0-9$]|timeout="
+    r"|(?<![\w-])timeout\s+(?:-\S+\s+)*[0-9$]"
+    r"|(?<![\w-])read\s+(?:-\w+\s+)*-t\s*[0-9$]"
+    r"|\.(?:wait|join)\(\s*[0-9]")
 
 
 def timing_sensitive(text: str) -> bool:
@@ -68,12 +76,21 @@ def controls() -> int:
     assert timing_sensitive("t = time.monotonic()\n")
     assert timing_sensitive("sleep 0.2\n")
     assert timing_sensitive("run(x, timeout=5)\n")
+    # #1796: the forms the first pattern missed.
+    assert timing_sensitive("time.sleep(0.5)\n")
+    assert timing_sensitive('f"time.sleep({STALL})\\n"\n')
+    assert timing_sensitive("t = time.monotonic_ns()\n")
+    assert timing_sensitive("timeout 5 true\n")
+    assert timing_sensitive("read -t 2 line\n")
+    assert timing_sensitive("proc.wait(5)\n")
+    assert timing_sensitive("t.join(5)\n")
     assert not timing_sensitive("# time.monotonic()\nprint(1)\n")
+    assert not timing_sensitive("proc.wait()\nt.join()\nread line\n")
     assert verdict({"a.py": "1"}, {}), "an unlisted member passed"
     assert verdict({"a.py": "1"}, {"a.py": "2"}), "a stale row passed"
     assert verdict({}, {"a.py": "1"}), "an orphan row passed"
     assert not verdict({"a.py": "1"}, {"a.py": "1"}), "a current row was refused"
-    return 8
+    return 16
 
 
 def main() -> int:
