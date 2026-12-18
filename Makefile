@@ -3338,7 +3338,7 @@ _allcheck-prebuild-kernel: _kernelbuild-images
 	python3 scripts/check_trust_ledger.py --check-raw-sites $(KERNEL_DIR)/build
 # The trust-class classification (scripts/trust_class.py) of every built
 # depfile. trustedbasecheck runs it too, but only CI ran that target, so a
-# missing hook row failed every CI run while land stayed green (D2682).
+# missing hook row failed every CI run while land stayed green (D2683).
 	python3 scripts/measure_trusted_base.py > $(KERNEL_DIR)/build/trusted_base.txt || { cat $(KERNEL_DIR)/build/trusted_base.txt; exit 1; }
 
 .PHONY: allcheck
