@@ -1,0 +1,40 @@
+// GitHub issue #1841 slice 6: the user-entry assembly names the mm/process
+// core calls, the same names as kernel/arch/arm64/kernel/user_entry_extern.tkb.
+// riscv stub: #1841 -- declarations only: no riscv user_entry.S defines
+// them yet, so nothing may link this file (buildcheck_riscv32_compile.py
+// ARCH_STUBS); the slice that writes the riscv entry assembly removes the
+// marker. EXC_CONTEXT_SIZE is trap_frame.tkb's.
+use "kernel/arch/riscv/kernel/frame_ref.tkb";
+use "kernel/mm/page.tkb";
+
+// fence.i after writing `length` bytes of user code at `address` (identity-
+// mapped kernel view), before its executable user mapping is published.
+extern fn user_code_sync(address: usize, length: usize);
+
+inline fn user_code_sync_page(page: borrow PageOwner[id])
+        requires init(page_bytes(page)[0..<PAGE_SIZE])
+        ensures init(page_bytes(page)[0..<PAGE_SIZE]) {
+    user_code_sync(page_physical_address(page), PAGE_SIZE);
+}
+
+// The resumed user context's registers: a0, sepc, sp (x2), tp (x4).
+extern fn el0_context_set_x0(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
+extern fn el0_context_set_sepc(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
+extern fn el0_context_set_sp(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
+extern fn el0_context_set_tp(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
+extern fn el0_context_retry_syscall(frame: borrow FrameRef[process, ExceptionLevel::El0]);
+extern fn el0_context_resume(frame: sink FrameRef[process, level]) !{noreturn};
+
+// GitHub issue #638 stage 8: the spin a real S-mode preemption interrupts;
+// 1 when its registers survived.
+extern fn el1_preempt_spin(rounds: usize) -> usize;
+
+extern fn kernel_idle_exit_enter() !{noreturn};
+extern fn kernel_idle_yield_enter() !{noreturn};
+extern fn kernel_idle_boot_enter() !{noreturn};
+extern fn kernel_invariant_stop_with_frame(frame: borrow FrameRef[process, level]) !{noreturn};
+
+// The kernel stack pointer (sp in S), and the user translation root (satp)
+// for a crash snapshot.
+extern fn kernel_stack_read_sp_riscv() -> usize;
+extern fn crash_snapshot_read_satp() -> usize;

@@ -722,7 +722,10 @@ def core_failures(takibi, frontier=None):
             "CORE_FRONTIER in this commit" % (phase, first)]
 
 
-ARCH_STUBS = {"kernel/arch/riscv/kernel/cpu_stop.S": "#1844"}
+ARCH_STUBS = {"kernel/arch/riscv/kernel/cpu_stop.S": "#1844",
+              # Slice 6: declarations with no riscv assembly behind them.
+              "kernel/arch/riscv/kernel/user_entry_extern.tkb": "#1841",
+              "kernel/arch/riscv/kernel/el1_resume_probe.tkb": "#1841"}
 STUB_MARKER = "riscv stub:"
 RISCV_RUNNERS = ["Makefile"]  # plus scripts/run_riscv32_*.py, found below
 
@@ -766,7 +769,11 @@ def stub_failures(arch_dir=ARCH_DIR, stubs=None, runners=None):
         with open(runner, errors="replace") as f:
             text = f.read()
         for path in stubs:
-            if path in text or os.path.basename(path) in text:
+            # A basename counts only on a riscv path: arm64 has files of
+            # the same names (user_entry_extern.tkb, el1_resume_probe.tkb).
+            base = re.escape(os.path.basename(path))
+            if path in text or re.search(r"riscv[^\s]*/" + base, text) \
+                    or re.search(r"(^|[\s\"'])" + base, text):
                 failures.append("%s names stub file %s: a running lane may "
                                 "not link a riscv stub" % (runner, path))
     return failures

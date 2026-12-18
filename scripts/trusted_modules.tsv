@@ -52,6 +52,8 @@ kernel/arch/arm64/kernel/vector_table.tkb	0	0	2	present when the trusted-module 
 kernel/arch/arm64/mm/mmu.tkb	2	2	5	present when the trusted-module list was added (#1622)
 kernel/arch/riscv/mm/mmu.tkb	2	2	0	the Sv32 page-table entry read and write over resolved physical tables, the analogue of the arm64 mmu.tkb entry accessors (#1841)
 kernel/arch/riscv/kernel/frame_ref.tkb	5	4	0	the riscv32 exception-frame mint site under the arm64 frame_ref.tkb names neutral code uses: FrameRef words over TrapFrame and the bounded stack-word reads (#1841)
+kernel/arch/riscv/kernel/user_entry_extern.tkb	0	0	14	the riscv32 user-entry assembly names the mm/process core calls, the same as the arm64 file; declarations only, an ARCH_STUBS stub until the riscv entry assembly is written (#1841)
+kernel/arch/riscv/kernel/el1_resume_probe.tkb	0	0	2	the riscv half of the #1194 El1 resume probe, the same names as the arm64 file; declarations only, an ARCH_STUBS stub (#1841)
 kernel/boot/fdt.tkb	1	1	0	present when the trusted-module list was added (#1622)
 kernel/drivers/dma_address.tkb	3	0	0	present when the trusted-module list was added (#1622)
 kernel/drivers/net/rp1_gem.tkb	1	0	0	present when the trusted-module list was added (#1622)

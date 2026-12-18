@@ -1,0 +1,10 @@
+// GitHub issue #1194, #1841 slice 6: the riscv half of the boot probe that
+// really resumes a hand-made kernel frame (kernel/kernel/process.tkb), the
+// same names as kernel/arch/arm64/kernel/el1_resume_probe.tkb.
+// riscv stub: #1841 -- declarations only: the riscv frame, landing and
+// checks (SPP set, sepc at the landing, the markers in a0, ra and sp) are
+// not written, so nothing may link this file (ARCH_STUBS).
+use "kernel/arch/riscv/kernel/frame_ref.tkb";
+
+extern fn arch_el1_resume_probe_fill(frame: usize, generation: usize, state: usize);
+extern fn arch_el1_resume_probe_run(frame: usize) -> bool;

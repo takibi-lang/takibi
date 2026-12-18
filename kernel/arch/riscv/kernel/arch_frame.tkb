@@ -3,12 +3,10 @@
 // riscv32 frame of frame_ref.tkb. Nothing here mints or dereferences.
 //
 // Current limitations (2026-12-18):
-// - The names whose arm64 bodies call user_entry.S (the resumed-context
-//   writes, the kernel stack pointer, the user root for a crash snapshot)
-//   are added with user_entry_extern.tkb.
 // - The profilers get no frame-record chain on riscv: see
 //   frame_interrupted_frame_pointer (#1863).
 use "kernel/arch/riscv/kernel/frame_ref.tkb";
+use "kernel/arch/riscv/kernel/user_entry_extern.tkb";
 
 // The word index of the saved state (sstatus) in a TrapFrame, for the probe
 // that writes a raw frame image (kernel/kernel/process.tkb).
@@ -68,4 +66,31 @@ inline fn frame_saved_state_set(frame: borrow FrameRef[process, ExceptionLevel::
 inline fn frame_user_stack_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
                                value: usize) !{unsafe} {
     frame_user_sp_set(frame, value);
+}
+
+// The same writes through the assembly helpers of a resumed user context
+// (user_entry_extern.tkb).
+inline fn el0_context_set_return_address(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                                         value: usize) {
+    el0_context_set_sepc(frame, value);
+}
+
+inline fn el0_context_set_user_stack(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                                     value: usize) {
+    el0_context_set_sp(frame, value);
+}
+
+inline fn el0_context_set_thread_pointer(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                                         value: usize) {
+    el0_context_set_tp(frame, value);
+}
+
+// The kernel stack pointer, and the user translation root (satp) for a crash
+// snapshot.
+inline fn kernel_stack_read_sp() -> usize {
+    return kernel_stack_read_sp_riscv();
+}
+
+inline fn crash_snapshot_read_user_root() -> usize {
+    return crash_snapshot_read_satp();
 }
