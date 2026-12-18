@@ -3,4 +3,8 @@ fixture ext2-create-root: ok
 fixture ext2-create-in-directory: ok
 fixture ext2-enospc: ok
 fixture process-fanout: ok
-fixtures: end 5 ok
+fixture fd-emfile: ok
+fixture syscall-efault: ok
+fixture syscall-einval: ok
+fixture syscall-enomem: ok
+fixtures: end 9 ok

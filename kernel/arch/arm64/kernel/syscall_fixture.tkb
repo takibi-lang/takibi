@@ -1,0 +1,198 @@
+/* The EL0-visible half of the in-kernel syscall probes (GitHub issue #1801
+ * S3, option (ii) for G1a/G1b). A static-PIE EL0 program, kept free of
+ * writable globals; the base test disk carries it at /lib/syscall-fixture
+ * (no ash listing shows /lib), so both kernels' fixture runners
+ * (kernel/tests/ext2/fixtures.sh) start it through the ordinary syscall path.
+ *
+ * It runs four checks and exits with a bit set for each one that failed,
+ * which fixtures.sh turns into one fixture line apiece:
+ *   1 fd-emfile: with RLIMIT_NOFILE lowered to 48, fcntl(0, F_DUPFD) hands out every
+ *     descriptor up to 47 (at least 40 of them new), the next is EMFILE,
+ *     and after closing them it works again;
+ *   2 efault: write(2) from a null buffer and openat(2) of an unmapped
+ *     path are EFAULT;
+ *   4 einval: anonymous PROT_EXEC mmap, an anonymous mmap naming a file
+ *     descriptor, and clone(2) with a child stack are EINVAL;
+ *   8 enomem: sigaltstack(2) with a stack below MINSIGSTKSZ is ENOMEM.
+ * The kernel keeps its own probes for the halves EL0 cannot see (storage
+ * identity, rollback, the argv page refusal, the cow page), class (b).
+ * A failed check prints a line naming it.
+ */
+
+const WRITE_SYSCALL: usize = 64;
+const EXIT_SYSCALL: usize = 93;
+const FCNTL_SYSCALL: usize = 25;
+const F_DUPFD: usize = 0;
+const CLOSE_SYSCALL: usize = 57;
+const OPENAT_SYSCALL: usize = 56;
+const MMAP_SYSCALL: usize = 222;
+const CLONE_SYSCALL: usize = 220;
+const SIGALTSTACK_SYSCALL: usize = 132;
+const PRLIMIT64_SYSCALL: usize = 261;
+const RLIMIT_NOFILE: usize = 7;
+const AT_FDCWD: usize = 0xFFFFFFFFFFFFFF9C;
+const LINUX_EMFILE: usize = 0xFFFFFFFFFFFFFFE8;
+const LINUX_EFAULT: usize = 0xFFFFFFFFFFFFFFF2;
+const LINUX_EINVAL: usize = 0xFFFFFFFFFFFFFFEA;
+const LINUX_ENOMEM: usize = 0xFFFFFFFFFFFFFFF4;
+const LINUX_ERRNO_FLOOR: usize = 0xFFFFFFFFFFFFF001;
+const FIXTURE_NOFILE: usize = 48;
+const FIXTURE_MIN_NEW_FDS: usize = 40;
+const FIXTURE_MAX_DUPS: usize = 64;
+const PROT_READ_WRITE: usize = 0x3;
+const PROT_EXEC: usize = 0x4;
+const MAP_PRIVATE_ANONYMOUS: usize = 0x22;
+const CLONE_FORK_SIGCHLD: usize = 0x11;
+
+private fn syscall_fixture_say(line: borrow []const u8) !{unsafe} {
+    // Raw ABI input only: this syscall reads the readonly bytes.
+    svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
+}
+
+private fn syscall_fixture_put_u64(output: borrow uninit [u8; 8..], value: usize)
+        ensures init(output[0..<8]) {
+    for index: usize in 0..<8 {
+        output[index] = ((value >> (index * 8)) & 0xFF) as u8;
+    }
+}
+
+// Three little-endian words: an rlimit (the first two) or a stack_t.
+private fn syscall_fixture_words(output: borrow uninit [u8; 24..], a: usize,
+        b: usize, c: usize) ensures init(output[0..<24]) {
+    syscall_fixture_put_u64(output[0..<8], a);
+    syscall_fixture_put_u64(output[8..<16], b);
+    syscall_fixture_put_u64(output[16..<24], c);
+}
+
+private fn syscall_fixture_get_u64(input: borrow [const u8; 8..]) -> usize {
+    let mut value: usize = 0;
+    for index: usize in 0..<8 {
+        value = value | ((input[index] as usize) << (index * 8));
+    }
+    return value;
+}
+
+// 1: descriptors grow to this process's own RLIMIT_NOFILE, then EMFILE.
+private fn syscall_fixture_fd_emfile() -> bool !{unsafe} {
+    let mut old: [u8; 24];
+    syscall_fixture_words(old as []u8, 0, 0, 0);
+    if (svc5(PRLIMIT64_SYSCALL, 0, RLIMIT_NOFILE, 0, old as *u8 as usize, 0) != 0) {
+        syscall_fixture_say(bs"syscall-fixture: prlimit64 read failed\n");
+        return false;
+    }
+    let old_max: usize = syscall_fixture_get_u64(old[8..<16]);
+    if (old_max < FIXTURE_NOFILE) {
+        syscall_fixture_say(bs"syscall-fixture: RLIMIT_NOFILE hard limit below 48\n");
+        return false;
+    }
+    let mut new: [u8; 24];
+    syscall_fixture_words(new as []u8, FIXTURE_NOFILE, old_max, 0);
+    if (svc5(PRLIMIT64_SYSCALL, 0, RLIMIT_NOFILE, new as *u8 as usize, 0, 0) != 0) {
+        syscall_fixture_say(bs"syscall-fixture: prlimit64 lower failed\n");
+        return false;
+    }
+    let mut ok: bool = true;
+    let mut fds: [usize; 64];
+    for i: usize in 0..<FIXTURE_MAX_DUPS { fds[i] = 0; }
+    let mut count: usize = 0;
+    let mut refusal: usize = 0;
+    let mut highest: usize = 0;
+    for slot: usize in 0..<FIXTURE_MAX_DUPS {
+        if (refusal == 0) {
+            let fd: usize = svc5(FCNTL_SYSCALL, 0, F_DUPFD, 0, 0, 0);
+            if (fd >= LINUX_ERRNO_FLOOR) {
+                refusal = fd;
+            } else {
+                fds[slot] = fd;
+                if (fd > highest) { highest = fd; }
+                count = count + 1;
+            }
+        }
+    }
+    if (refusal != LINUX_EMFILE) {
+        syscall_fixture_say(bs"syscall-fixture: dup past RLIMIT_NOFILE was not EMFILE\n");
+        ok = false;
+    }
+    if (highest != FIXTURE_NOFILE - 1 || count < FIXTURE_MIN_NEW_FDS) {
+        syscall_fixture_say(bs"syscall-fixture: dup did not reach descriptor 47 with 40 new descriptors\n");
+        ok = false;
+    }
+    for i: usize in 0..<FIXTURE_MAX_DUPS {
+        if (i < count) {
+            if (svc5(CLOSE_SYSCALL, fds[i], 0, 0, 0, 0) != 0) { ok = false; }
+        }
+    }
+    let again: usize = svc5(FCNTL_SYSCALL, 0, F_DUPFD, 0, 0, 0);
+    if (again >= FIXTURE_NOFILE) {
+        syscall_fixture_say(bs"syscall-fixture: dup after closing did not reuse a descriptor\n");
+        ok = false;
+    } else {
+        svc5(CLOSE_SYSCALL, again, 0, 0, 0, 0);
+    }
+    if (svc5(PRLIMIT64_SYSCALL, 0, RLIMIT_NOFILE, old as *u8 as usize, 0, 0) != 0) {
+        syscall_fixture_say(bs"syscall-fixture: prlimit64 restore failed\n");
+        ok = false;
+    }
+    return ok;
+}
+
+// 2: a user pointer the process does not map is EFAULT.
+private fn syscall_fixture_efault() -> bool !{unsafe} {
+    let mut ok: bool = true;
+    if (svc5(WRITE_SYSCALL, 1, 0, 1, 0, 0) != LINUX_EFAULT) {
+        syscall_fixture_say(bs"syscall-fixture: write from a null buffer was not EFAULT\n");
+        ok = false;
+    }
+    if (svc5(OPENAT_SYSCALL, AT_FDCWD, 0x10, 0, 0, 0) != LINUX_EFAULT) {
+        syscall_fixture_say(bs"syscall-fixture: openat of an unmapped path was not EFAULT\n");
+        ok = false;
+    }
+    return ok;
+}
+
+// 4: the argument shapes this kernel refuses are EINVAL.
+private fn syscall_fixture_einval() -> bool !{unsafe} {
+    let mut ok: bool = true;
+    if (svc5(MMAP_SYSCALL, 0, 4096, PROT_EXEC, MAP_PRIVATE_ANONYMOUS,
+             ~(0 as usize)) != LINUX_EINVAL) {
+        syscall_fixture_say(bs"syscall-fixture: anonymous PROT_EXEC mmap was not EINVAL\n");
+        ok = false;
+    }
+    if (svc5(MMAP_SYSCALL, 0, 4096, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS, 1)
+            != LINUX_EINVAL) {
+        syscall_fixture_say(bs"syscall-fixture: mmap naming a descriptor was not EINVAL\n");
+        ok = false;
+    }
+    let cloned: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0x1000, 0, 0, 0);
+    if (cloned == 0) {
+        // A wrongly accepted clone: the child leaves at once.
+        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+    if (cloned != LINUX_EINVAL) {
+        syscall_fixture_say(bs"syscall-fixture: clone with a child stack was not EINVAL\n");
+        ok = false;
+    }
+    return ok;
+}
+
+// 8: an alternate signal stack below MINSIGSTKSZ is ENOMEM.
+private fn syscall_fixture_enomem() -> bool !{unsafe} {
+    let mut area: [u8; 1024];
+    for i: usize in 0..<1024 { area[i] = 0; }
+    let mut stack: [u8; 24];
+    syscall_fixture_words(stack as []u8, area as *u8 as usize, 0, 1024);
+    if (svc5(SIGALTSTACK_SYSCALL, stack as *u8 as usize, 0, 0, 0, 0) != LINUX_ENOMEM) {
+        syscall_fixture_say(bs"syscall-fixture: a 1024-byte sigaltstack was not ENOMEM\n");
+        return false;
+    }
+    return true;
+}
+
+fn syscall_fixture() !{unsafe} {
+    let mut failed: usize = 0;
+    if (syscall_fixture_fd_emfile() == false) { failed = failed | 1; }
+    if (syscall_fixture_efault() == false) { failed = failed | 2; }
+    if (syscall_fixture_einval() == false) { failed = failed | 4; }
+    if (syscall_fixture_enomem() == false) { failed = failed | 8; }
+    svc5(EXIT_SYSCALL, failed, 0, 0, 0, 0);
+}

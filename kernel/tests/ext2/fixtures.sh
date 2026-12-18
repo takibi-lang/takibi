@@ -92,8 +92,8 @@ fixture_ext2_enospc() {
     # One writer, not one process per chunk: an exec per write loaded the
     # busybox image hundreds of times and took minutes. The error text is
     # kept in the shell, not in a file: a full disk has no block for it.
-    # No 2>/dev/null: on the test disk /dev/null is a regular ext2 file,
-    # and truncating it would free a block and skew the counts.
+    # No 2>/dev/null: on these disks /dev/null is a regular ext2 file
+    # (#1846), and truncating it would free a block and skew the counts.
     err=$(/bin/busybox yes 0123456789abcdef |
           /bin/busybox dd of=/fill bs=4096 2>&1)
     status=$?
@@ -133,6 +133,19 @@ fixture_process_fanout() {
 }
 fixture_process_fanout
 report process-fanout $?
+
+# GitHub issue #1801 S3 (option (ii) for G1a/G1b): the syscall results an EL0
+# program sees, from /lib/syscall-fixture (kernel/arch/arm64/kernel/
+# syscall_fixture.tkb). It exits with one bit per failed check: 1 descriptors
+# grow to RLIMIT_NOFILE then EMFILE, 2 EFAULT, 4 EINVAL, 8 ENOMEM. Any other
+# status (it did not run, or died) fails all four.
+/lib/syscall-fixture
+syscall_status=$?
+[ "$syscall_status" -lt 16 ] || syscall_status=15
+report fd-emfile $((syscall_status & 1))
+report syscall-efault $(((syscall_status >> 1) & 1))
+report syscall-einval $(((syscall_status >> 2) & 1))
+report syscall-enomem $(((syscall_status >> 3) & 1))
 
 # A planted failure for the lane's own control (never set on a land).
 if [ -e /etc/fixture-fail ]; then
