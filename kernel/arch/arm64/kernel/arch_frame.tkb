@@ -27,6 +27,17 @@ const FRAME_SAVED_STATE_WORD: usize = 33;
 // kernel would run on with user pages open to it (#1194). RES0 without FEAT_PAN.
 const FRAME_KERNEL_TICK_STATE: usize = 0x4003C5;
 
+// GitHub issue #1841 slice 6: the frame record the profilers walk
+// (profile_session.tkb's irqsoff and sampled-PC walks). On AArch64 the
+// frame pointer is x29, and a record is the caller's x29 at the pointer
+// and its return address FRAME_RECORD_RETURN_OFFSET bytes above.
+const FRAME_RECORD_RETURN_OFFSET: usize = 8;
+
+// The frame pointer the interrupted code was using: x29.
+inline fn frame_interrupted_frame_pointer(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    return frame_general(frame, 29);
+}
+
 // Where the frame resumes: ELR_EL1.
 inline fn frame_return_address(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
     return frame_elr_el1(frame);
