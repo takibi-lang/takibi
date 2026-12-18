@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2186 | 2026-10-12 .. 2026-12-18 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2190 | 2026-10-12 .. 2026-12-18 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 494 |
-| tooling | 529 |
+| tooling | 533 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 717 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1265 |
+| review | 1269 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,8 +112,8 @@ every total and trend below leaves them out.
 | compiler lint | 15 |
 | model check | 65 |
 | build check | 739 |
-| test | 449 |
-| none | 618 |
+| test | 452 |
+| none | 619 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 62 | 84 | 6 | 10 | 93 | 155 | 20 | 4 | 9 | 0 | 0 | 443 |
+| 2026-12 | 62 | 84 | 6 | 10 | 93 | 159 | 20 | 4 | 9 | 0 | 0 | 447 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 0 | 104 | 4 | 13 | 310 | 1 | 443 |
+| 2026-12 | 7 | 4 | 0 | 104 | 4 | 13 | 314 | 1 | 447 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 38 | 4 | 8 | 189 | 70 | 134 | 443 |
+| 2026-12 | 38 | 4 | 8 | 189 | 73 | 135 | 447 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -234,3 +234,7 @@ every total and trend below leaves them out.
 | D2688 | 2026-12-18 | tooling | soc_i9's MAX_LC had no HARTS=2 FB=1 case, so the measured 16881 LUT build would fail its 16000 budget (takibi-hardware #60, B-0067) | test | - |
 | D2689 | 2026-12-18 | tooling | fmax-seed ran nextpnr with no time bound, so a non-converging route hung make fmax-seeds for hours (takibi-hardware #59, B-0068) | test | #1839 |
 | D2690 | 2026-12-18 | tooling | pnr_seeds.sh, the build's seed search, kept its own unbounded nextpnr call after #59 bounded only fmax_seed.sh (takibi-hardware #63, B-0069) | test | #1839 |
+| D2695 | 2026-12-18 | tooling | land.sh prechecked langcheck, test and linuxcheck and then ran all three again inside the clean allcheck, about 6-8 min of repeated work per land | test | #1852 |
+| D2696 | 2026-12-18 | tooling | the vCPU ticket queue ordered by run origin only, so an earlier worker run's waiting ticket sorted ahead of a land's lanes and held them back | test | #1852 |
+| D2697 | 2026-12-18 | tooling | a worker process could hold the suite lease through a land: a repro held it 2.4 h and the land timed out after 2700 s | test | #1852 |
+| D2698 | 2026-12-18 | tooling | a re-land of the same commit overwrote allcheck-<sha>.log, so the issue's 76 min land spanned a red and a green run | none | #1852 |
