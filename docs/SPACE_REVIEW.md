@@ -1978,3 +1978,14 @@ a second make in the same tree built it). Text (bytes): test QEMU
 +704 and .rodata +2928 from the embedded image and strings); production
 QEMU 690916 -> 691748 (+832), RPi5 4109316 -> 4113076 (+3760). Data
 unchanged; usable RAM start unchanged on all four images. Accepted.
+
+## 2026-12-18 #1793 bare RST through the TCP routing step (incremental, measured)
+
+`scripts/space_delta.py origin/main` at 6bdd8e6ef against the #1793 branch:
+test-image text +48 B on QEMU (934928 -> 934976) and +32 B on RPi5
+(4365708 -> 4365740); production text +48 B QEMU and +32 B RPi5. Data,
+BSS and `usable_ram_start` are unchanged on both. The growth is the
+second flag test at the top of `tcp_route_received_segment` and the
+reordered EL0 fixture step; the RPi5 read-only `usb_provision_container`
+(the packed user image) shrinks 3369525 -> 3369496 B with the fixture
+binary. No storage or allocation changes. Accepted.
