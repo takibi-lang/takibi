@@ -105,7 +105,9 @@ above in code. It:
    linuxcheck run once, inside allcheck: #1852 measured them costing 6-8
    min a land as prechecks with no precheck red in 22 lands);
    after it passes, runs `make clean && make allcheck`, logging to
-   `.git/takibi-land/allcheck-<commit>.log`;
+   `.git/takibi-land/allcheck-<commit>-<n>.log`, one per attempt so a re-land
+   of the same commit keeps the earlier log, with `land: phase <name> at
+   <UTC> (+<s>s)` lines that time each phase (#1857);
    before that clean it moves every failing lane's archived capture
    (`_build/*-failures`) to `.git/takibi-land/failures/`, and keeps only the
    newest five of those and thirty allcheck logs, so evidence survives the next

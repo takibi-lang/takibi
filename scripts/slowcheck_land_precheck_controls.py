@@ -139,7 +139,7 @@ def land_script_files(source):
 
 
 def run_case_outer(source, fail='', equal=False, real_model=False, diff='compiler/main.ml\n', route=None,
-                   untracked=''):
+                   untracked='', runs=1, logs_out=None):
     with tempfile.TemporaryDirectory(prefix='takibi-land-precheck-') as tmp:
         root = Path(tmp)
         (root / 'scripts').mkdir()
@@ -177,10 +177,17 @@ def run_case_outer(source, fail='', equal=False, real_model=False, diff='compile
                    TAKIBI_LAND_CONTROL_DIFF=diff, TAKIBI_LAND_CONTROL_UNTRACKED=untracked,
                    TAKIBI_SESSION_REGISTRY=str(root / 'registry'),
                    TAKIBI_LAND_CONTROL_MODEL=model_runner, TAKIBI_LAND_CONTROL_PYTHON=sys.executable)
-        result = subprocess.run(['bash', str(root / 'scripts/land.sh')],
-                                env=env, capture_output=True, text=True)
+        # GitHub issue #1857: runs > 1 re-lands the same commit in the same
+        # checkout; every attempt's log is handed back through logs_out.
+        for _ in range(runs):
+            result = subprocess.run(['bash', str(root / 'scripts/land.sh')],
+                                    env=env, capture_output=True, text=True)
         trace = [line.split('\t') for line in (root / 'trace.tsv').read_text().splitlines()]
-        log = root / '.git/takibi-land' / ('allcheck-' + '1' * 40 + '.log')
+        attempts = sorted((root / '.git/takibi-land').glob('allcheck-' + '1' * 40 + '-*.log'),
+                          key=lambda path: int(path.stem.rsplit('-', 1)[1]))
+        if logs_out is not None:
+            logs_out.extend((path.name, path.read_text()) for path in attempts)
+        log = attempts[-1] if attempts else root / 'missing.log'
         kept_dir = root / '.git/takibi-land' / ('1' * 40)
         kept = sorted(str(path.relative_to(kept_dir)) for path in kept_dir.rglob('*')
                       if path.is_file()) if kept_dir.is_dir() else []
@@ -229,6 +236,24 @@ def verify(source, route=None):
         assert [call[1] for call in trace if call[0] == 'make'] == [*lanes, 'clean', 'allcheck'], trace
         assert ['git', 'push', 'origin', '1' * 40 + ':refs/heads/main'] in trace, trace
         cases += 1
+    # GitHub issue #1857: a re-land of the same commit keeps the earlier
+    # attempt's log (a red run's diagnostic survives the rerun), and each
+    # log carries its own phase timestamps in run order.
+    logs = []
+    status, output, trace, log, kept = run_case(source, fail='allcheck', runs=2, logs_out=logs)
+    sha = '1' * 40
+    assert [name for name, _ in logs] == [f'allcheck-{sha}-1.log', f'allcheck-{sha}-2.log'], logs
+    for number, (name, text) in enumerate(logs, 1):
+        assert f'land: attempt {number} for {sha}' in text, (name, text)
+        assert 'fixture diagnostic: allcheck' in text, (name, text)
+        phases = re.findall(r'^land: phase (.+?) at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(\+\d+s\)$',
+                            text, re.M)
+        assert phases == ['start', 'rebased', 'lease-wait', 'lane-delta', 'precheck langcheck',
+                          'clean', 'allcheck', 'exit 1'], (name, phases)
+    status, output, trace, log, kept = run_case(source)
+    phases = re.findall(r'^land: phase (.+?) at ', log, re.M)
+    assert phases[-3:] == ['budget', 'push', 'exit 0'], phases
+    cases += 1
     # GitHub issue #1771: an untracked, not-ignored file is refused by name
     # before any gate, rebase or push; ignored outputs are never listed.
     status, output, trace, log, kept = run_case(source, untracked='new.src\n')
@@ -332,6 +357,11 @@ def main():
                             'is over the budget; the land continues" | tee -a "$log"\n        exit 1\n'),
                replace_once(source, 'python3 scripts/lane_delta.py --base origin/main --head "$tested"',
                             'true'),
+               # #1857: a re-land that truncates the earlier attempt's log,
+               # and a phase stamp dropped.
+               replace_once(source, 'while [ -e "$log_dir/allcheck-$tested-$attempt.log" ]; do',
+                            'while false; do'),
+               replace_once(source, '    land_phase allcheck\n', '\n'),
                # #1771: the untracked-file refusal dropped.
                replace_once(source, 'untracked=$(git ls-files --others --exclude-standard)',
                             'untracked=')]

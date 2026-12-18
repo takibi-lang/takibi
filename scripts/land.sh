@@ -32,7 +32,9 @@
 #      kernel/models/README.md conflict in Reviewed stamps only); resolve
 #      it, then run again
 #
-# The allcheck output is kept under .git/takibi-land/ so a symptom can be
+# The allcheck output is kept under .git/takibi-land/, one log per attempt
+# (allcheck-<sha>-<n>.log, each with "land: phase" timestamp lines: GitHub
+# issue #1857), so a symptom can be
 # matched against docs/KNOWN_INTERMITTENTS.md after the run, and so are the
 # failing lanes' captures (failures/), each bounded to the newest few. A
 # failed allcheck also keeps every lane capture it wrote under
@@ -41,6 +43,13 @@
 set -uo pipefail
 
 cd "$(git rev-parse --show-toplevel)" || exit 2
+
+# GitHub issue #1857: per-phase timestamps, so a land's wall time can be
+# attributed (precheck, clean, allcheck, push) without guessing. The phases
+# before the log exists are stamped here and written once it is opened.
+land_started=$(date +%s)
+land_stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+land_started_at=$(land_stamp)
 
 queue_mode=
 case "${1:-}" in
@@ -113,6 +122,9 @@ elif [ "$status" -ne 0 ]; then
     exit 4
 fi
 
+rebased_at=$(land_stamp)
+rebased_seconds=$(( $(date +%s) - land_started ))
+
 tested=$(git rev-parse HEAD)
 if [ "$tested" = "$(git rev-parse origin/main)" ]; then
     echo "land: nothing to push; HEAD is origin/main ($tested)"
@@ -142,7 +154,15 @@ fi
 
 log_dir=".git/takibi-land"
 mkdir -p "$log_dir"
-log="$log_dir/allcheck-$tested.log"
+# GitHub issue #1857: one log per attempt. A re-land of the same commit (a
+# rerun after a red, or a queue bisection probing a prefix again) used to
+# truncate the earlier run's log, so its failure and its timing were lost.
+# The first attempt is allcheck-<sha>-1.log, the next -2, and so on.
+attempt=1
+while [ -e "$log_dir/allcheck-$tested-$attempt.log" ]; do
+    attempt=$((attempt + 1))
+done
+log="$log_dir/allcheck-$tested-$attempt.log"
 
 # GitHub issue #1555: a weekly full land re-runs every reused lane, the
 # backstop for an inventory that missed an input.
@@ -218,12 +238,21 @@ keep_failed_captures() {
 route=$(git diff --no-renames --name-only origin/main "$tested" | land_route_decide)
 
 : > "$log"
+land_phase() {
+    # land_phase NAME: "land: phase NAME at <UTC> (+<s>s)", seconds since
+    # land.sh started, in this attempt's log and on stdout (#1857).
+    printf 'land: phase %s at %s (+%ss)\n' "$1" "$(land_stamp)" "$(( $(date +%s) - land_started ))" | tee -a "$log"
+}
+trap 'land_phase "exit $?"' EXIT
 # The route is the receipt's first line, and routes.tsv keeps one row per
 # land, so the weekly full land (D43) and the next full land are known to
 # cover what a light or lock land skipped.
 echo "land: route $route for $tested" | tee -a "$log"
 [ -z "$queue_guard" ] || printf '%s\n' "$queue_guard" | tee -a "$log"
 printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tested" "$route" >> "$log_dir/routes.tsv"
+echo "land: attempt $attempt for $tested" | tee -a "$log"
+echo "land: phase start at $land_started_at (+0s)" | tee -a "$log"
+echo "land: phase rebased at $rebased_at (+${rebased_seconds}s)" | tee -a "$log"
 # GitHub issue #1145, #1635 (maintainer decision D42 (2), 2026-12-10): from
 # here until land.sh exits, land.lock is held, so new vCPU leases, model
 # checks and other heavy lanes started by other sessions wait with a one-line
@@ -239,9 +268,11 @@ fi
 # GitHub issue #1683: a run already going in another checkout when the lock
 # was taken runs on. Wait it out up to TAKIBI_LAND_OVERLAP_WAIT_SECONDS, then
 # proceed; the overlap, if any, is named in this log. Never a refusal.
+land_phase lease-wait
 resource_lease_aggregates_wait 2>&1 | tee -a "$log"
 if [ "$route" = light ]; then
     echo "land: every changed path is in scripts/land_light_paths; make langcheck only on $tested (log: $log)"
+    land_phase "light langcheck"
     make langcheck 2>&1 | tee -a "$log"
     status=${PIPESTATUS[0]}
     if [ "$status" -ne 0 ]; then
@@ -258,6 +289,7 @@ elif [ "$route" = lock ]; then
     fi
     echo "land: hardware.lock and record paths only; langcheck and the lanes that read hardware.lock on $tested (log: $log)"
     for lane in langcheck $lock_lanes; do
+        land_phase "lock $lane"
         echo "land: lock route $lane on $tested (log: $log)" | tee -a "$log"
         make "$lane" 2>&1 | tee -a "$log"
         status=${PIPESTATUS[0]}
@@ -274,6 +306,7 @@ else
     # Refusing here would stop every land while the kept receipts are over
     # the budget, and a solo estimate is not an allcheck receipt. Only the
     # coordinator's land changes the budget (D21).
+    land_phase lane-delta
     echo "land: lane CPU estimate for $tested against the kept green receipts (warning only; log: $log)"
     python3 scripts/lane_delta.py --base origin/main --head "$tested" 2>&1 | tee -a "$log"
     status=${PIPESTATUS[0]}
@@ -290,6 +323,7 @@ else
     # and linuxcheck were prechecked too, and ran twice per land (~6-8 min
     # with the builds they need); none of 22 lands measured failed there.
     for lane in langcheck; do
+        land_phase "precheck $lane"
         echo "land: precheck $lane on $tested (log: $log)"
         make "$lane" 2>&1 | tee -a "$log"
         status=${PIPESTATUS[0]}
@@ -299,6 +333,7 @@ else
         fi
     done
 
+    land_phase clean
     echo "land: make clean && make allcheck on $tested (log: $log)"
     if ! make clean >> "$log" 2>&1; then
         echo "land: FAIL clean on $tested; log: $log" >&2
@@ -315,6 +350,7 @@ else
     if [ "${TAKIBI_LAND_FULL:-}" = 1 ]; then
         echo "land: TAKIBI_LAND_FULL=1: every lane runs, no verdict is reused" | tee -a "$log"
     fi
+    land_phase allcheck
     make allcheck 2>&1 | tee -a "$log"
     status=${PIPESTATUS[0]}
     reused_lanes=$(python3 scripts/lane_cache.py report | tr '\n' ' ')
@@ -328,6 +364,7 @@ else
     # judges this run's own receipts, here, before anything records it: a
     # refused run commits no cached verdict, keeps no green copy and is not
     # pushed. A run that reused lanes takes their kept green figures.
+    land_phase budget
     judge=(--judge _build/lane-timing)
     if ! python3 scripts/lane_cache.py full-run; then
         judge+=("$(git rev-parse --path-format=absolute --git-common-dir)/takibi-land/lane-timing-green")
@@ -375,6 +412,7 @@ if [ "$(git rev-parse HEAD)" != "$tested" ]; then
     echo "land: HEAD moved during the check; refusing to push an untested commit" >&2
     exit 2
 fi
+land_phase push
 git fetch --quiet origin main
 if ! git merge-base --is-ancestor origin/main "$tested"; then
     echo "land: origin/main moved during the check; run land again from the start" >&2
