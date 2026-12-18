@@ -124,6 +124,33 @@ fixture_ext2_enospc() {
 fixture_ext2_enospc
 report ext2-enospc $?
 
+# GitHub issue #1853: 64 shell redirects that truncate and rewrite one
+# regular ext2 file, then a dd copy into it with its stderr
+# redirected there too; statfs still answers afterwards, and standard output
+# still reaches the console. A regression guard for the #1846 negative
+# control's one stat -f failure, which six reruns did not reproduce.
+fixture_ext2_truncate_repeat() {
+    path=/fixture-truncate.txt
+    before=$(busybox stat -f -c '%f %d' /)
+    first=$?
+    i=0
+    while [ "$i" -lt 64 ]; do
+        echo "rewritten line $i" >"$path" || { echo "fixture-detail ext2-truncate-repeat: redirect $i failed"; return 1; }
+        i=$((i + 1))
+    done
+    echo "fixture-detail ext2-truncate-repeat: stdout after redirects"
+    [ "$(cat "$path")" = "rewritten line 63" ] || { echo "fixture-detail ext2-truncate-repeat: content [$(cat "$path")]"; return 1; }
+    busybox dd if=/hello.txt of="$path" bs=512 count=8 2>"$path"
+    copied=$?
+    after=$(busybox stat -f -c '%f %d' /)
+    second=$?
+    echo "fixture-detail ext2-truncate-repeat: stat1=$first [$before] dd=$copied stat2=$second [$after]"
+    [ "$first" -eq 0 ] && [ "$copied" -eq 0 ] && [ "$second" -eq 0 ] || return 1
+    rm "$path"
+}
+fixture_ext2_truncate_repeat
+report ext2-truncate-repeat $?
+
 
 # GitHub issue #1801 S3 (option (ii) for G1a/G1b): the syscall results an EL0
 # program sees, from /lib/syscall-fixture (kernel/arch/arm64/kernel/
