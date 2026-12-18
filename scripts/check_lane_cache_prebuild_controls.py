@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
-"""Controls for check_lane_cache_prebuild.py (GitHub issue #1861).
+"""Controls for lane_cache_prebuild.py (GitHub issue #1861).
 
 Synthetic `make -p` databases: a cacheable lane whose recipe runs
 `$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(IMG)` for a keyed artifact the prebuild
 does not build is refused and named (the #1861 shape); the same image reached
 through a prerequisite is refused too; adding it to the prebuild passes; an
 output outside the keyed directories and a lane off the allowlist pass; a
-target-specific variable line is not a rule. The live Makefile must pass.
+target-specific variable line is not a rule.
 
 Exit code only (0 = pass, 1 = fail).
 """
 
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import check_lane_cache_prebuild as C  # noqa: E402
+import lane_cache_prebuild as C  # noqa: E402
 from pass_line import report_pass  # noqa: E402
+
+os.environ.pop('TAKIBI_LAND_ALLCHECK', None)
+os.environ.pop('TAKIBI_LANE_TIMING_DIR', None)
+os.environ.pop('TAKIBI_AWAIT_TIMING_LANE', None)
+os.environ.pop('TAKIBI_RESOURCE_LEASE_HELD', None)
+os.environ.pop('TAKIBI_LANE_CACHE_TESTED', None)
+os.environ.pop('TAKIBI_LANE_CACHE_DIR', None)
+os.environ.pop('TAKIBI_LAND_FULL', None)
 
 INV = {"cacheable": ["lane-a"], "qemu_default": {"artifacts": ["kernel/build/user/"]}}
 HEAD = """# Variables
@@ -63,15 +72,10 @@ found, _ = C.problems(db(LANE, extra="lane-a: IMG := kernel/build/user/other.img
 expect("target-specific variable is not a rule", len(found) == 1 and "fix.img" in found[0])
 found, _ = C.problems(db("lane-b:\n"), INV)
 expect("missing lane rule refused", len(found) == 1 and "no Make rule" in found[0])
-repo = Path(__file__).resolve().parent.parent
-found, lanes = C.problems(C.database(repo), __import__("json").loads(
-    (repo / "scripts" / "lane_inputs.json").read_text(encoding="utf-8")))
-expect("live Makefile passes", found == [] and lanes > 0)
-
 for name in FAILURES:
     print(f"FAIL lane-cache-prebuild-controls: {name}")
 if FAILURES:
     sys.exit(1)
 report_pass("lane-cache-prebuild-controls",
             "a lane-time keyed image is refused directly and through a prerequisite; "
-            "a prebuilt, unkeyed or off-allowlist one passes", controls=8)
+            "a prebuilt, unkeyed or off-allowlist one passes", controls=7)

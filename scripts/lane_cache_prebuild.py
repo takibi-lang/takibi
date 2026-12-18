@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Every keyed build output a cacheable lane builds is built by the prebuild.
 
 GitHub issue #1861. scripts/lane_cache.py hashes a lane inventory once per
@@ -18,7 +17,9 @@ cacheable lane in scripts/lane_inputs.json, through prerequisites and the
 keyed artifact directories to be reachable the same way from
 `allcheck-prebuild`, which runs before any lane begins.
 
-Exit code only (0 = pass, 1 = fail).
+The library; scripts/slowcheck_lane_cache_prebuild.py runs it on the live
+Makefile (it spawns make, so it is not a fast-gate member) and
+check_lane_cache_prebuild_controls.py plants the shapes.
 """
 
 import json
@@ -28,7 +29,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pass_line import report_pass  # noqa: E402
 
 PREBUILD = "allcheck-prebuild"
 VARIABLE = re.compile(r"^([A-Za-z_][A-Za-z0-9_.-]*) :?= ?(.*)$")
@@ -121,21 +121,3 @@ def problems(db, inv):
 def database(repo):
     return subprocess.run(["make", "-pnq", "-f", "Makefile", ".takibi-no-such-goal"],
                           cwd=repo, capture_output=True, text=True).stdout
-
-
-def main():
-    repo = Path(__file__).resolve().parent.parent
-    inv = json.loads((repo / "scripts" / "lane_inputs.json").read_text(encoding="utf-8"))
-    found, lanes = problems(database(repo), inv)
-    for line in found:
-        print(f"FAIL lane-cache-prebuild: {line}")
-    if found:
-        return 1
-    report_pass("lane-cache-prebuild",
-                f"every keyed build output of {lanes} cacheable lanes is built by "
-                f"{PREBUILD}, before the lane-cache key is taken", lanes=lanes)
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

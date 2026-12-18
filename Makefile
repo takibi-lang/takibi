@@ -3375,7 +3375,7 @@ allcheck-prebuild: build
 # GitHub issue #1861: the fixture disk too. kernelcheck-dma-qemu builds it
 # in its recipe, after the lane cache has keyed kernel/build/user/, so a land
 # that rebuilt the shell image recorded no verdict at all
-# (scripts/check_lane_cache_prebuild.py).
+# (scripts/slowcheck_lane_cache_prebuild.py).
 _allcheck-prebuild-kernel: _kernelbuild-images $(KERNEL_FIXTURES_EXT2_IMAGE)
 	python3 scripts/check_trust_ledger.py --check-raw-sites $(KERNEL_DIR)/build
 # The trust-class classification (scripts/trust_class.py) of every built
