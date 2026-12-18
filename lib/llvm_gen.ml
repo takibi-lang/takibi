@@ -5378,23 +5378,33 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          this surface is that its ordering argument was made once, here. *)
       let triple = target_triple !the_module in
       let is_aarch64 = starts_with triple "aarch64" in
+      let is_riscv32 = starts_with triple "riscv32" in
       (match Target_info.publication_lowering ~what:name triple with
        | Ok () -> ()
        | Error message -> raise (Error message));
       let ity = usize_lltype () in
       let load_acquire ?(after_payload = false) addr label =
         let fty = function_type ity [| ity |] in
+        (* GitHub issue #1866: riscv32 uses the atomics' RVWMO mapping
+           (#1548); `fence r, r` is the recheck's dmb ishld. *)
         let asm =
-          if not is_aarch64 then "movq ($1), $0"
-          else if after_payload then "dmb ishld\nldar $0, [$1]"
-          else "ldar $0, [$1]"
+          if is_aarch64 then
+            (if after_payload then "dmb ishld\nldar $0, [$1]"
+             else "ldar $0, [$1]")
+          else if is_riscv32 then
+            (if after_payload then "fence r, r\n\tlw $0, 0($1)\n\tfence r, rw"
+             else "lw $0, 0($1)\n\tfence r, rw")
+          else "movq ($1), $0"
         in
         let inline = const_inline_asm fty asm "=r,r,~{memory}" true false in
         build_call fty inline [| addr |] label builder
       in
       let store_release addr v =
         let fty = function_type (void_type context) [| ity; ity |] in
-        let asm = if is_aarch64 then "stlr $1, [$0]" else "movq $1, ($0)" in
+        let asm =
+          if is_aarch64 then "stlr $1, [$0]"
+          else if is_riscv32 then "fence rw, w\n\tsw $1, 0($0)"
+          else "movq $1, ($0)" in
         let inline = const_inline_asm fty asm "r,r,~{memory}" true false in
         ignore (build_call fty inline [| addr; v |] "" builder)
       in

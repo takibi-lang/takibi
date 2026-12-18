@@ -30052,30 +30052,51 @@ fn check() {
        Alcotest.(check int) "two sret paths" 2
          (List.length (List.filter (( = ) "sret") lines)));
 
-  Alcotest.test_case "issue #1578: publication record operations are rejected on riscv32 at type-check time" `Quick
+  (* GitHub issue #1866: publication records lower on riscv32 with the
+     atomics' RVWMO mapping. The commit word is released (fence rw,w; sw)
+     by begin and commit, and copy reads it with an acquire (lw; fence
+     r,rw) and rechecks it after a fence r,r that orders the payload loads
+     before the second read -- the AArch64 dmb ishld. *)
+  Alcotest.test_case "issue #1866: publication record operations lower to RVWMO fences on riscv32" `Quick
     (fun () ->
        let src =
          "struct publish Ev { seq: usize; cpu: usize; }
           let mut slot: Ev;
           let mut out: Ev;
-          fn i1578_write(cpu: usize, n: usize) {
+          fn i1866_write(cpu: usize, n: usize) {
             let w = publish_begin(&slot);
             w.cpu = cpu;
             publish_commit(w, n);
           }
-          fn i1578_read() -> usize { return publish_copy(&slot, &out); }" in
-       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
-         expect_type_error
-           "publish_begin has no lowering for target 'riscv32-unknown-none-elf'"
-           src ();
-         expect_type_error
-           "publish_copy has no lowering for target 'riscv32-unknown-none-elf'"
-           "struct publish Ev { seq: usize; cpu: usize; }
-            let mut slot: Ev;
-            let mut out: Ev;
-            fn i1578_read() -> usize { return publish_copy(&slot, &out); }" ());
-       with_codegen_target "aarch64-none-elf" (fun () ->
-         ignore (gen_codegen src)));
+          fn i1866_read() -> usize { return publish_copy(&slot, &out); }" in
+       let dis = riscv32_disassemble src in
+       let lines = List.filter_map (fun l ->
+         match String.index_opt l ':' with
+         | Some i ->
+             let t = String.trim (String.sub l (i + 1) (String.length l - i - 1)) in
+             if t = "" then None else Some t
+         | None -> None) (String.split_on_char '\n' dis) in
+       let count p = List.length (List.filter p lines) in
+       let starts pre l = String.length l >= String.length pre
+                          && String.sub l 0 (String.length pre) = pre in
+       (* begin and commit: one release each *)
+       Alcotest.(check int) "two release fences" 2 (count (( = ) "fence\trw, w"));
+       (* copy: two acquires, and the recheck's read-read fence *)
+       Alcotest.(check int) "two acquire fences" 2 (count (( = ) "fence\tr, rw"));
+       Alcotest.(check int) "one recheck fence" 1 (count (( = ) "fence\tr, r"));
+       (* each release fence is immediately followed by its store *)
+       let rec scan = function
+         | "fence\trw, w" :: (next :: _ as rest) ->
+             if not (starts "sw\t" next) then
+               Alcotest.failf "release fence followed by %S, not sw" next;
+             scan rest
+         | "fence\tr, r" :: (next :: _ as rest) ->
+             if not (starts "lw\t" next) then
+               Alcotest.failf "recheck fence followed by %S, not lw" next;
+             scan rest
+         | _ :: rest -> scan rest
+         | [] -> () in
+       scan lines);
 
   Alcotest.test_case "issue #1578: io_readv/io_writev are rejected on riscv32 at type-check time" `Quick
     (fun () ->

@@ -129,14 +129,16 @@ let configured_exception_frame_kind () =
 
 (* GitHub issue #1578: the other two surfaces the riscv32 sweep found that
    the type checker accepted and codegen refused.  Publication records
-   lower their acquire/release pair to AArch64 ldar/stlr or x86-64 mov;
+   lower their acquire/release pair to AArch64 ldar/stlr, x86-64 mov or
+   (GitHub issue #1866) the RV32 fence mapping the atomics use;
    io_readv/io_writev need the AArch64 syscall ABI or native Linux/AMD64. *)
 let publication_lowering ~what triple =
-  if starts_with triple "aarch64" || starts_with triple "x86_64" then Ok ()
+  if starts_with triple "aarch64" || starts_with triple "x86_64"
+     || starts_with triple "riscv32" then Ok ()
   else
     Error (Printf.sprintf
       "%s has no lowering for target '%s': publication records are \
-       implemented for AArch64 and x86-64 only"
+       implemented for AArch64, x86-64 and riscv32 only"
       what triple)
 
 let io_vector_lowering ~what triple =
