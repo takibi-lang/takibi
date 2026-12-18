@@ -16,6 +16,7 @@ flock	runner
 gdb-multiarch	apt:gdb-multiarch
 gh	runner
 git	runner
+ionice	runner
 java	setup:setup-java
 ld.lld-20	apt:lld-20
 llc-20	apt:llvm-20

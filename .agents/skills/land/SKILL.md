@@ -63,6 +63,12 @@ stacked on the queued head, and is queued again (`add` moves the entry to
 the new head). Another issue goes to a fresh worker. There is no `next`
 integration branch (rejected).
 
+Worker load during a land (#1852): land.lock stops new worker QEMU guests
+and heavy runs; outside a land, worker guests together hold at most
+`TAKIBI_QEMU_WORKER_VCPU_CAP` vCPUs (default half the budget) and a land's
+lease requests go first; and every worker make renices itself to nice 9
+(heavy recipes 19) and I/O idle, while land.sh's makes keep the default.
+
 ## The plain land
 
 `scripts/land.sh` is the only way an agent pushes: a direct `git push`

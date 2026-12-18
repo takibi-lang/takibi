@@ -14,8 +14,8 @@ probe() { make -s --no-print-directory --eval 'zz-1852-probe: ; @ps -o ni= -p $$
 out=$(probe)
 want=$(( base > 9 ? base : 9 ))
 [ "$(printf '%s\n' "$out" | head -n 1 | tr -d ' ')" = "$want" ] || fail "worker recipe nice is not $want: $out"
-printf '%s\n' "$out" | grep -q '^idle' || fail "worker recipe I/O class is not idle: $out"
+grep -q "^idle" <<<"$out" || fail "worker recipe I/O class is not idle: $out"
 out=$(TAKIBI_LAND_PRIORITY=1 probe)
 [ "$(printf '%s\n' "$out" | head -n 1 | tr -d ' ')" = "$base" ] || fail "a land's recipe was reniced: $out"
-printf '%s\n' "$out" | grep -q '^idle' && fail "a land's recipe is I/O idle: $out"
+grep -q "^idle" <<<"$out" && fail "a land's recipe is I/O idle: $out"
 echo "PASS worker-priority: 2 cases (worker recipes at nice $want and I/O idle; a land's at nice $base, default I/O)"
