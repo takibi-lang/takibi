@@ -237,5 +237,5 @@ every total and trend below leaves them out.
 | D2695 | 2026-12-18 | tooling | land.sh prechecked langcheck, test and linuxcheck and then ran all three again inside the clean allcheck, about 6-8 min of repeated work per land | test | #1852 |
 | D2696 | 2026-12-18 | tooling | the vCPU ticket queue ordered by run origin only, so an earlier worker run's waiting ticket sorted ahead of a land's lanes and held them back | test | #1852 |
 | D2697 | 2026-12-18 | tooling | a worker process could hold the suite lease through a land: a repro held it 2.4 h and the land timed out after 2700 s | test | #1852 |
-| D2698 | 2026-12-18 | tooling | a re-land of the same commit overwrote allcheck-<sha>.log, so the issue's 76 min land spanned a red and a green run | none | #1852 |
+| D2698 | 2026-12-18 | tooling | a re-land of the same commit overwrote allcheck-<sha>.log, so the issue's 76 min land spanned a red and a green run | none | #1852,#1857 |
 | D2699 | 2026-12-18 | tooling | a yield-by-nice design (worker make reniced to 9, NICE_HEAVY to 19, ionice idle while a land runs) made wall-clock-bounded gates fail: langcheck members missed their 10 s bound and compiler-fuzz its 60 s campaign during a land, and the reniced slowcheck failed its own control | test | #1852 |
