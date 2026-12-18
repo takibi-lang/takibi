@@ -10,11 +10,12 @@
 // writes, so the hardware never has to fault to update them.
 //
 // Current limitations (2026-12-12):
-// - Used only by the riscv32 harness root (kernel/tests/riscv32_kernel/).
+// - Used only by the riscv32 harness roots (kernel/tests/riscv32_kernel*/).
 //   The neutral kernel/mm code runs through the arch mmu API
-//   (kernel/arch/@/mm/mmu.tkb), which a later kernel/arch/riscv/mm/mmu.tkb
-//   will implement on top of these primitives; the root page count as an
-//   arch constant (#1610) comes with it.
+//   (kernel/arch/@/mm/mmu.tkb); kernel/arch/riscv/mm/mmu.tkb has the root
+//   page count as an arch constant (MMU_ROOT_PAGE_COUNT = 1, #1610) and
+//   the user walk over raw physical tables (#1841 slice 5c). The rest of
+//   that API joins when the neutral kernel compiles for riscv (slice 6).
 // - Tables are caller-owned 4 KiB-aligned arrays whose physical address
 //   equals their virtual address (the identity-mapped harness); there is
 //   no frame allocator yet.
