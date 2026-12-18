@@ -94,8 +94,13 @@ fixture_ext2_enospc() {
     # kept in the shell, not in a file: a full disk has no block for it.
     # No 2>/dev/null: before #1846 /dev/null was a regular ext2 file here,
     # and truncating it freed a block and skewed the counts.
+    # bs=1024, the kernel's write chunk: a write of several chunks that
+    # fills the disk part way returns short and dd retries it, so the
+    # kernel would log ENOSPC once or twice by how the free blocks fall
+    # (RPi5 lost a line when #1846 freed one block). One chunk per write
+    # fails whole, so linux_file sees exactly one line.
     err=$(/bin/busybox yes 0123456789abcdef |
-          /bin/busybox dd of=/fill bs=4096 2>&1)
+          /bin/busybox dd of=/fill bs=1024 2>&1)
     status=$?
     full=$(free_counts_once)
     rm /fill
@@ -109,8 +114,8 @@ fixture_ext2_enospc() {
         *"No space left on device"*) ;;
         *) return 1 ;;
     esac
-    # The write that failed asked for at most one 4096-byte chunk (four
-    # blocks, five with an indirect block), so fewer than that are left.
+    # The write that failed asked for at most 1024 bytes (two blocks when
+    # unaligned, three with an indirect block), so fewer than five are left.
     set -- $full
     [ "$1" -lt 5 ] || return 1
     [ "$removed" -eq 0 ] || return 1
