@@ -38,7 +38,9 @@
 
    A loop body may run no times, so the state after a loop is the state
    before it; the body is checked against that same state, which is a
-   superset of what any later iteration sees. *)
+   superset of what any later iteration sees -- except that a body which
+   invalidates a selector or owner makes the head forget those facts
+   (loop_head). *)
 
 module StringMap = Map.Make (String)
 module StringSet = Set.Make (String)
@@ -602,6 +604,9 @@ let check
       if StringSet.is_empty roots then None else Some roots) st.extras.owner_guards in
     { st with extras = { st.extras with owner_guards } } in
   let note_owner_invalidation = ref (fun (_ : string) -> ()) in
+  (* GitHub issue #1785: loop_head collects the selector bindings a body
+     invalidates, so the head forgets their selected elements. *)
+  let note_selector_invalidation = ref (fun (_ : int) -> ()) in
   let invalidate_owner st root =
     !note_owner_invalidation root;
     let st = forget_owner_guards st root in
@@ -1621,6 +1626,7 @@ let check
       if overlaps leaf then Leaves.add leaf u else u) st.u (all_leaves p.root) in
     { st with u; iv = List.filter (fun (leaf, _) -> not (overlaps leaf)) st.iv } in
   let invalidate_selector st id =
+    !note_selector_invalidation id;
     let keys = Hashtbl.fold (fun key (_, owner) acc ->
       if owner = Some id then key :: acc else acc) selected_roots [] in
     if keys = [] then st else begin
@@ -3269,6 +3275,18 @@ let check
       owner_head := Types.IntMap.fold (fun _ root head ->
         if StringSet.mem root !invalidated then invalidate_owner head root else head)
         st.extras.owners st
+    end;
+    (* GitHub issue #1785: a selector the body writes (or rebinds,
+       consumes, passes mutably) selects another element at the head and
+       after the loop, so its selected elements are not init there. *)
+    if Hashtbl.length selected_roots > 0 then begin
+      let sel = ref [] in
+      let outer = !note_selector_invalidation in
+      note_selector_invalidation := (fun id -> sel := id :: !sel; outer id);
+      Fun.protect ~finally:(fun () -> note_selector_invalidation := outer)
+        (fun () -> quiet (fun () -> ignore (run (head_of []))));
+      owner_head := List.fold_left invalidate_selector !owner_head
+        (List.sort_uniq compare !sel)
     end;
     (* Linked candidates are the entry certificates, intersected with every
        backedge. Mutable binding keys denote their current values here; the

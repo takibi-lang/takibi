@@ -33254,6 +33254,15 @@ fn release1512(s: sink Lease1512[0]) {}
       (base ^ "fn f() -> u8 { let mut a: Lease1512[0] = {0}; fill1512(a); release1512(a); let mut b: Lease1512[0] = {1}; let v = read1512(b); release1512(b); return v; }"));
     t "slot facts: writing owner index loses old proof" (expect_type_error "uninitialized"
       (base ^ "fn f() -> u8 { let mut a: Lease1512[0] = {0}; fill1512(a); a.index = 1; let v = read1512(a); release1512(a); return v; }"));
+    (* GitHub issue #1785: a loop body that moves the selector. *)
+    t "slot facts: owner index written in a while body loses old proof" (expect_type_error "uninitialized"
+      (base ^ "fn f(n: usize) -> u8 { let mut a: Lease1512[0] = {0}; let mut i: usize = 0; fill1512(a); while (i < n) { a.index = 1; i = i + 1; } let v = read1512(a); release1512(a); return v; }"));
+    t "slot facts: loop that keeps the owner index keeps the proof" (expect_codegen_ok
+      (base ^ "fn f(n: usize) -> u8 { let mut a: Lease1512[0] = {0}; let mut i: usize = 0; fill1512(a); while (i < n) { i = i + 1; } let v = read1512(a); release1512(a); return v; }"));
+    t "scratch selector written in a while body: read after the loop" (expect_type_error "uninitialized"
+      "struct Rec1785 { x: u8; } scratch let mut sbuf1785: [Rec1785; 4]; fn f(n: usize) -> u8 { let mut i: {0..<4 as usize} = 0; sbuf1785[i].x = 1; let mut k: usize = 0; while (k < n) { i = 3; k = k + 1; } return sbuf1785[i].x; }");
+    t "scratch selector written in a for body: read at the body top" (expect_type_error "uninitialized"
+      "struct Rec1785 { x: u8; } scratch let mut sbuf1785: [Rec1785; 4]; fn f(n: usize) -> u8 { let mut i: {0..<4 as usize} = 0; let mut acc: u8 = 0; sbuf1785[i].x = 1; for k: usize in 0..<n { acc = sbuf1785[i].x; i = 3; } return acc; }");
     t "slot facts: new slot explicitly initialized" (expect_codegen_ok
       (base ^ "fn f() -> u8 { let mut a: Lease1512[0] = {0}; fill1512(a); release1512(a); let mut b: Lease1512[0] = {1}; fill1512(b); let v = read1512(b); release1512(b); return v; }"));
     t "slot facts: loop trial cannot invent an entry fact" (expect_type_error "uninitialized"
