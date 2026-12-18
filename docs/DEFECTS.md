@@ -112,8 +112,8 @@ every total and trend below leaves them out.
 | compiler lint | 16 |
 | model check | 65 |
 | build check | 744 |
-| test | 460 |
-| none | 619 |
+| test | 461 |
+| none | 618 |
 
 ## Trends by month (counted rows)
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 5 | 8 | 194 | 81 | 135 | 462 |
+| 2026-12 | 39 | 5 | 8 | 194 | 82 | 134 | 462 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -237,7 +237,7 @@ every total and trend below leaves them out.
 | D2695 | 2026-12-18 | tooling | land.sh prechecked langcheck, test and linuxcheck and then ran all three again inside the clean allcheck, about 6-8 min of repeated work per land | test | #1852 |
 | D2696 | 2026-12-18 | tooling | the vCPU ticket queue ordered by run origin only, so an earlier worker run's waiting ticket sorted ahead of a land's lanes and held them back | test | #1852 |
 | D2697 | 2026-12-18 | tooling | a worker process could hold the suite lease through a land: a repro held it 2.4 h and the land timed out after 2700 s | test | #1852 |
-| D2698 | 2026-12-18 | tooling | a re-land of the same commit overwrote allcheck-<sha>.log, so the issue's 76 min land spanned a red and a green run | none | #1852,#1857 |
+| D2698 | 2026-12-18 | tooling | a re-land of the same commit overwrote allcheck-<sha>.log, so the issue's 76 min land spanned a red and a green run | test | #1852,#1857 |
 | D2699 | 2026-12-18 | tooling | a yield-by-nice design (worker make reniced to 9, NICE_HEAVY to 19, ionice idle while a land runs) made wall-clock-bounded gates fail: langcheck members missed their 10 s bound and compiler-fuzz its 60 s campaign during a land, and the reniced slowcheck failed its own control | test | #1852 |
 | D2700 | 2026-12-18 | test | kernelcheck-ddb-qemu bounded its armed peer-exit wait, which spans init.sh and the busy pair (about 50 s of host time when idle), by one 3840-tick window. TCG ticks follow host time, so on a loaded host that wait ended QUIET while the boot was still advancing | test | #1855 |
 | D2701 | 2026-12-18 | compiler | init flow treated a slice leaf of a local or struct field like a borrow uninit slice parameter: its elements were tracked as a view, so an element store, counted loop, .len, zero_fill or out argument through a never-assigned descriptor was accepted without reading the descriptor | type system | #1786 |
