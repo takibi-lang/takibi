@@ -2,11 +2,11 @@
   "date": "2026-12-17",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "981dc7bfa9a16f8a7543bf29d5dcdb4328c6ce8fb338e7aa87406ce46c3fdf82",
-  "workload": "Issue #1841 slice 3: the riscv32 module arch root, Sv32 user PTE encodings and fault decoding (compiled only by riscv32-compile-check and a linux_user test), and the move of the UserProtection/UserPteProtection/UserFaultKind enums into kernel/mm/user_protection.tkb and user_fault_kind.tkb, which both aarch64 kernels compile. Linked size of both kernels' test and production images against issue-1841-s2 (94a2e43e5).",
+  "source_sha256": "518d1b307cd9ed48c33ac993260cda4ec422fe84a20e11df56190786ecd9fba2",
+  "workload": "Issue #1841 slice 4: kernel/arch/arm64/mm/asid.tkb and asid_boot_config.tkb move unchanged to kernel/mm/ (both aarch64 kernels compile them), and kernel/arch/riscv/mm/mmu.tkb starts with mmu_asid_bits and mmu_tlb_invalidate_all (riscv32-compile-check only). Linked size of both kernels' test and production images against issue-1841-s3 (3560d1d07).",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against 94a2e43e5: text, data, BSS and usable_ram_start unchanged on qemu and rpi5 for the test images, no data or read-only symbol changed size, and both production images byte-identical. Accepted. Rebased onto 2c78da076 (the #1802 CI trust-class repair, a reuse with no kernel change).",
+  "assessment": "Measured with scripts/space_delta.py against 3560d1d07: test-image text, data, BSS and usable_ram_start unchanged on qemu and rpi5, no data or read-only symbol changed size, both production images byte-identical. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
