@@ -273,7 +273,8 @@ INIT_BLOCKED_READ_REPLY = b"r"
 INIT_UNREAD_A = b"p"
 INIT_UNREAD_B_REPLY = b"q"
 # GitHub issue #1121: the fixture's byte on B that the peer answers with a
-# FIN, and its byte on A that the peer answers with an RST.
+# FIN, and its byte on A that the peer answers with an RST (#1793: a bare
+# one, sent with the FIN once both bytes are in).
 INIT_FIN_TRIGGER_B = b"y"
 INIT_RESET_TRIGGER_A = b"z"
 
@@ -696,12 +697,6 @@ def init_script_fixture(sock: socket.socket) -> bool:
             elif not short_sent and bytes(received_b) == expected_b:
                 init_send(sock, second, INIT_RX_STALE_SHORT)
                 short_sent = True
-            elif not fin_sent_b and bytes(received_b) == after_fin_b:
-                sock.sendto(build_tcp_frame(
-                    dst_port, second[1], next_b, FLAG_FIN | FLAG_ACK,
-                    server_port=INIT_SERVER_PORT), (QEMU_HOST, QEMU_PORT))
-                second[1] += 1
-                fin_sent_b = True
         else:
             if sequence == next_a:
                 received_a.extend(payload)
@@ -720,12 +715,21 @@ def init_script_fixture(sock: socket.socket) -> bool:
                   bytes(received_a) == expected_a):
                 init_send(sock, second, INIT_UNREAD_B_REPLY)
                 unread_reply_sent = True
-            elif (not reset_sent_a and fin_sent_b and
-                  bytes(received_a) == after_reset_a):
-                sock.sendto(build_tcp_frame(
-                    dst_port, first[1], next_a, FLAG_RST | FLAG_ACK,
-                    server_port=INIT_SERVER_PORT), (QEMU_HOST, QEMU_PORT))
-                reset_sent_a = True
+        # GitHub issue #1793: once both trigger bytes are in, reset A with
+        # a bare RST (no ACK flag, RFC 793's <SEQ=SEG.ACK><CTL=RST>), then
+        # end B. The fixture is blocked reading B, so B's reader takes A's
+        # reset and must route it.
+        if (not reset_sent_a and bytes(received_a) == after_reset_a and
+                bytes(received_b) == after_fin_b):
+            sock.sendto(build_tcp_frame(
+                INIT_CLIENT_PORTS[0], first[1], 0, FLAG_RST,
+                server_port=INIT_SERVER_PORT), (QEMU_HOST, QEMU_PORT))
+            reset_sent_a = True
+            sock.sendto(build_tcp_frame(
+                INIT_CLIENT_PORTS[1], second[1], next_b, FLAG_FIN | FLAG_ACK,
+                server_port=INIT_SERVER_PORT), (QEMU_HOST, QEMU_PORT))
+            second[1] += 1
+            fin_sent_b = True
     ok = (bytes(received_b) == after_fin_b and
           bytes(received_a) == after_reset_a and reply_a_sent and
           unread_reply_sent and fin_sent_b and reset_sent_a and

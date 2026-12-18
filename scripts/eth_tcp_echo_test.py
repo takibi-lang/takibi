@@ -475,6 +475,25 @@ def test_connected_large_response(client_mac: bytes) -> bool:
     # connection's close sends no FIN, so the reset stands in for A's.
     fin_sent_b = False
     reset_sent_a = False
+    # GitHub issue #1793: the fixture writes "z" on A, then "y" on B, and
+    # blocks reading B. Once both are in, the peer resets A with a bare
+    # RST (no ACK flag, RFC 793's <SEQ=SEG.ACK><CTL=RST>) and then ends B,
+    # so B's reader takes A's reset and must route it.
+    fin_trigger_b = False
+    reset_trigger_a = False
+
+    def send_reset_then_fin() -> None:
+        nonlocal fin_sent_b, reset_sent_a, second_client_seq
+        if reset_sent_a:
+            return
+        reset_sent_a = True
+        sock.send(build_frame(client_mac, HANDSHAKE_CLIENT_PORT,
+                              client_seq, 0, FLAG_RST))
+        fin_sent_b = True
+        sock.send(build_frame(client_mac, RECONNECT_CLIENT_PORT,
+                              second_client_seq, second_server_seq,
+                              FLAG_FIN | FLAG_ACK))
+        second_client_seq += 1
     # Generous but bounded: the kernel's own retry budget for one dropped
     # segment is TCP_RETRY_LIMIT(3) * retry_ticks(~200ms) =~ 600ms (see
     # kernel/net/tcp.tkb's accept retry comment) -- 10s covers
@@ -539,12 +558,12 @@ def test_connected_large_response(client_mac: bytes) -> bool:
                 payload = reply[54:54 + payload_len]
                 if rseq == second_server_seq and payload == b"y":
                     second_server_seq += payload_len
-                    fin_sent_b = True
-                    sock.send(build_frame(
-                        client_mac, RECONNECT_CLIENT_PORT,
-                        second_client_seq, second_server_seq,
-                        FLAG_FIN | FLAG_ACK))
-                    second_client_seq += 1
+                    fin_trigger_b = True
+                sock.send(build_frame(
+                    client_mac, RECONNECT_CLIENT_PORT,
+                    second_client_seq, second_server_seq, FLAG_ACK))
+                if fin_trigger_b and reset_trigger_a:
+                    send_reset_then_fin()
                 continue
             if ((flags & FLAG_FIN) != 0 and not second_fin_acked and
                     rseq == second_server_seq):
@@ -593,16 +612,15 @@ def test_connected_large_response(client_mac: bytes) -> bool:
                     second_client_seq, second_server_seq,
                     FLAG_ACK | FLAG_PSH, data=b"q"))
                 second_client_seq += 1
-            elif (unread_ok and fin_sent_b and not reset_sent_a and
+            elif (unread_ok and not reset_trigger_a and
                   rseq == server_seq and payload == b"z"):
                 server_seq += payload_len
-                reset_sent_a = True
+                reset_trigger_a = True
+            if not reset_sent_a:
                 sock.send(build_frame(client_mac, HANDSHAKE_CLIENT_PORT,
-                                      client_seq, server_seq,
-                                      FLAG_RST | FLAG_ACK))
-                continue
-            sock.send(build_frame(client_mac, HANDSHAKE_CLIENT_PORT,
-                                  client_seq, server_seq, FLAG_ACK))
+                                      client_seq, server_seq, FLAG_ACK))
+            if fin_trigger_b and reset_trigger_a:
+                send_reset_then_fin()
             continue
 
         if (flags & FLAG_FIN) != 0 and not fin_acked and rseq == server_seq:

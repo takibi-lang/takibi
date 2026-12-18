@@ -619,8 +619,15 @@ fn initial_user_payload() !{unsafe} {
     // and readv; after the reset, the first read is ECONNRESET, the next
     // is EOF, and a write is then EPIPE with SIGPIPE (the read took the
     // pending error). Each used to wait out the 30-second timeout.
+    // GitHub issue #1793: "z" goes out first, and the peer resets A only
+    // once it has both bytes, with a bare RST (no ACK flag), then sends
+    // B's FIN. A's owner is not reading, so B's blocked read takes A's
+    // reset and routes it; the routing step used to drop any segment
+    // without ACK, and the read of A below then waited out the timeout.
     // The trigger bytes go out of the stack buffer, so they need no
     // unsafe slice-to-pointer conversion.
+    user_payload_rx_buf[0] = 0x7a;
+    fail_if(src_loc(), svc5(64, 5, (rx_base as usize), 1, 0, 0) != 1);
     user_payload_rx_buf[0] = 0x79;
     fail_if(src_loc(), svc5(64, 6, (rx_base as usize), 1, 0, 0) != 1);
     fail_if(src_loc(), svc5(63, 6, (rx_base as usize), 8, 0, 0) != 0);
@@ -629,8 +636,6 @@ fn initial_user_payload() !{unsafe} {
     let closed_answer: usize = unsafe { io_readv(6, closed_read) };
     io_span_end(closed_read);
     fail_if(src_loc(), closed_answer != 0);
-    user_payload_rx_buf[0] = 0x7a;
-    fail_if(src_loc(), svc5(64, 5, (rx_base as usize), 1, 0, 0) != 1);
     fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 8, 0, 0) != ECONNRESET_RC);
     fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 8, 0, 0) != 0);
     payload_write_u64(signal_base, 0, 1 << 12);
