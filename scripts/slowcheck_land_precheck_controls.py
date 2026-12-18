@@ -188,9 +188,10 @@ def run_case_outer(source, fail='', equal=False, real_model=False, diff='compile
         if logs_out is not None:
             logs_out.extend((path.name, path.read_text()) for path in attempts)
         log = attempts[-1] if attempts else root / 'missing.log'
-        kept_dir = root / '.git/takibi-land' / ('1' * 40)
-        kept = sorted(str(path.relative_to(kept_dir)) for path in kept_dir.rglob('*')
-                      if path.is_file()) if kept_dir.is_dir() else []
+        # GitHub issue #1865: captures are kept per attempt, <sha>-<n>/.
+        land_dir = root / '.git/takibi-land'
+        kept = sorted(str(path.relative_to(land_dir)) for kept_dir in land_dir.glob('1' * 40 + '*')
+                      if kept_dir.is_dir() for path in kept_dir.rglob('*') if path.is_file())
         return (result.returncode, result.stdout + result.stderr, trace,
                 log.read_text() if log.exists() else '', kept)
 
@@ -243,6 +244,9 @@ def verify(source, route=None):
     status, output, trace, log, kept = run_case(source, fail='allcheck', runs=2, logs_out=logs)
     sha = '1' * 40
     assert [name for name, _ in logs] == [f'allcheck-{sha}-1.log', f'allcheck-{sha}-2.log'], logs
+    # GitHub issue #1865: each attempt's captures in their own directory.
+    assert kept == [f'{sha}-{n}/kernel-fixture-lane/uart.log' for n in (1, 2)], kept
+    assert f'kept 1 lane capture(s) of the failed check in .git/takibi-land/{sha}-2' in output, output
     for number, (name, text) in enumerate(logs, 1):
         assert f'land: attempt {number} for {sha}' in text, (name, text)
         assert 'fixture diagnostic: allcheck' in text, (name, text)
@@ -272,7 +276,7 @@ def verify(source, route=None):
     assert not any(call[:2] == ['git', 'push'] for call in trace), trace
     # GitHub issue #875: the failed run's lane captures survive a rerun,
     # under the tested commit, without the disk image.
-    assert kept == ['kernel-fixture-lane/uart.log'], kept
+    assert kept == ['1' * 40 + '-1/kernel-fixture-lane/uart.log'], kept
     assert 'land: kept 1 lane capture(s)' in output, output
     cases += 1
     status, output, trace, log, kept = run_case(source, equal=True)
@@ -362,6 +366,8 @@ def main():
                replace_once(source, 'while [ -e "$log_dir/allcheck-$tested-$attempt.log" ]; do',
                             'while false; do'),
                replace_once(source, '    land_phase allcheck\n', '\n'),
+               # #1865: a re-land's captures merged into one <sha>/ directory.
+               replace_once(source, 'local dest="$log_dir/$tested-$attempt"', 'local dest="$log_dir/$tested"'),
                # #1771: the untracked-file refusal dropped.
                replace_once(source, 'untracked=$(git ls-files --others --exclude-standard)',
                             'untracked=')]

@@ -38,7 +38,8 @@
 # matched against docs/KNOWN_INTERMITTENTS.md after the run, and so are the
 # failing lanes' captures (failures/), each bounded to the newest few. A
 # failed allcheck also keeps every lane capture it wrote under
-# .git/takibi-land/<sha>/ (GitHub issue #875).
+# .git/takibi-land/<sha>-<n>/, one directory per attempt like the log
+# (GitHub issues #875, #1865).
 
 set -uo pipefail
 
@@ -213,7 +214,10 @@ prune_newest "$keep_allcheck_logs" "$log_dir"/allcheck-*.log
 # commits' copies are kept.
 keep_land_captures=5
 keep_failed_captures() {
-    local dest="$log_dir/$tested"
+    # GitHub issue #1865: per attempt, as the log is (#1857). A shared
+    # <sha>/ directory merged a re-land's captures into the earlier
+    # attempt's, so neither run's transcript could be read on its own.
+    local dest="$log_dir/$tested-$attempt"
     local kept=0
     local capture
     for capture in _build/kernel-*; do
@@ -224,7 +228,9 @@ keep_failed_captures() {
         fi
     done
     echo "land: kept $kept lane capture(s) of the failed check in $dest" >&2
-    prune_newest "$keep_land_captures" "$log_dir"/????????????????????????????????????????
+    # The bare <sha> form is what land.sh wrote before #1865.
+    prune_newest "$keep_land_captures" "$log_dir"/????????????????????????????????????????-* \
+        "$log_dir"/????????????????????????????????????????
 }
 
 # The route (scripts/land_route.sh, GitHub issue #1687). light: every changed
