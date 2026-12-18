@@ -667,14 +667,56 @@ ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
 # `riscv stub:` marker under kernel/arch/riscv, with the issue that removes
 # it. A stub may not be linked by a running riscv lane, so no riscv runner
 # script or the Makefile may name a stub's file.
+# GitHub issue #1841 slice 6: the neutral mm/process core. No neutral
+# file is a root on its own -- the kernel type-checks only as a whole
+# (#1860) -- so the core is a measured file set: address_space and
+# process, the files whose names they use without `use` (fd_table,
+# process_image, boot_prologue, profile_session, production_workload),
+# and the soc_i9 layout. Until it compiles, CORE_FRONTIER pins how far
+# it gets: the phase it stops at and a substring of its first
+# diagnostic. A slice that moves the frontier updates it in the same
+# commit, so a regression (an earlier stop) and an unrecorded advance
+# both fail. When the set compiles, the frontier is ("done", None) and
+# the set becomes an ARCH_ROOTS entry.
+CORE_SET = [
+    "kernel/platform/soc_i9/mmu_layout.tkb",
+    "kernel/mm/address_space.tkb",
+    "kernel/kernel/process.tkb",
+    "kernel/kernel/fd_table.tkb",
+    "kernel/mm/process_image.tkb",
+    "kernel/init/boot_prologue.tkb",
+    "kernel/kernel/profile_session.tkb",
+    "kernel/init/production_workload.tkb",
+]
+CORE_FRONTIER = ("parse", "kernel/arch/riscv/kernel/atomic_u64.tkb")
+PHASES = ["parse", "type-check", "unused-check", "lower", "done"]
+
+
+def core_failures(takibi, frontier=None):
+    want_phase, want_text = frontier or CORE_FRONTIER
+    proc, out = arch_compile(takibi, CORE_SET, extra=["--regions"])
+    phase, why = compile_phase(out)
+    if phase not in PHASES:
+        return ["core set: no phase reported (%s)\n%s" % (why, out.strip())]
+    first = next((l for l in out.splitlines()
+                  if l.strip() and not l.startswith("takibi-phase")), "")
+    if phase == want_phase and (want_text is None or want_text in first):
+        return []
+    if PHASES.index(phase) < PHASES.index(want_phase):
+        return ["core set regressed: stops at phase %s, pinned %s (%s)\n%s"
+                % (phase, want_phase, want_text, first)]
+    return ["core set frontier moved to phase %s: %s -- record it in "
+            "CORE_FRONTIER in this commit" % (phase, first)]
+
+
 ARCH_STUBS = {"kernel/arch/riscv/kernel/cpu_stop.S": "#1844"}
 STUB_MARKER = "riscv stub:"
 RISCV_RUNNERS = ["Makefile"]  # plus scripts/run_riscv32_*.py, found below
 
 
-def arch_compile(takibi, roots, cwd=None):
+def arch_compile(takibi, roots, cwd=None, extra=()):
     proc = subprocess.run(
-        [takibi] + roots + ["--target", TRIPLE, "--arch-dir", ARCH_DIR,
+        [takibi] + roots + list(extra) + ["--target", TRIPLE, "--arch-dir", ARCH_DIR,
          "--internal-no-object", "--internal-report-phase",
          "--internal-allow-unused"],
         capture_output=True, text=True, cwd=cwd)
@@ -753,6 +795,7 @@ def arch_riscv(takibi):
             failures.append("%s: llvm-mc exit %d\n%s" % (
                 src, proc.returncode, proc.stderr.strip()))
     failures += stub_failures()
+    failures += core_failures(takibi)
     for line in failures:
         print("FAIL riscv32-arch-riscv: " + line, file=sys.stderr)
     if failures:
@@ -782,11 +825,24 @@ def arch_riscv(takibi):
             print("FAIL riscv32-arch-riscv-control: an unlisted stub or a "
                   "runner naming a stub was not refused", file=sys.stderr)
             return 1
+    # Control: a frontier pinned later than the real one is a regression,
+    # and one pinned earlier is an unrecorded advance; both are refused.
+    if CORE_FRONTIER[0] != "done":
+        later = ("done", None)
+        earlier = ("parse", "no diagnostic says this")
+        if (not core_failures(takibi, later)
+                or (CORE_FRONTIER[0] == "parse"
+                    and not core_failures(takibi, earlier))):
+            print("FAIL riscv32-arch-riscv-control: a wrong core frontier "
+                  "was accepted", file=sys.stderr)
+            return 1
     report_pass("riscv32-arch-riscv",
                 "%d root(s) compile with --arch-dir %s, %d .S "
                 "assemble, %d listed stub(s) unlinked; without an arch file "
-                "the compile reports it"
-                % (len(ARCH_ROOTS), ARCH_DIR, len(ARCH_ASM), len(ARCH_STUBS)),
+                "the compile reports it; the %d-file mm/process core stops "
+                "where pinned (%s)"
+                % (len(ARCH_ROOTS), ARCH_DIR, len(ARCH_ASM), len(ARCH_STUBS),
+                   len(CORE_SET), CORE_FRONTIER[0]),
                 roots=len(ARCH_ROOTS))
     return 0
 
