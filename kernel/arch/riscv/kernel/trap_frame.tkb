@@ -1,0 +1,30 @@
+// GitHub issue #1671, #1841 slice 6: the riscv32 trap frame's layout, apart
+// from the trap path that fills it (trap.tkb), so that frame_ref.tkb can
+// name it without the hooks trap.tkb asks its root for. The generated
+// exception_entry and exception_restore (SPEC.md) save and restore exactly
+// these fields in this order.
+
+struct packed TrapFrame {
+    x1: usize; x2: usize; x3: usize; x4: usize; x5: usize; x6: usize;
+    x7: usize; x8: usize; x9: usize; x10: usize; x11: usize; x12: usize;
+    x13: usize; x14: usize; x15: usize; x16: usize; x17: usize; x18: usize;
+    x19: usize; x20: usize; x21: usize; x22: usize; x23: usize; x24: usize;
+    x25: usize; x26: usize; x27: usize; x28: usize; x29: usize; x30: usize;
+    x31: usize;
+    sepc: usize; sstatus: usize; scause: usize; stval: usize;
+    // The hart's kernel tp while it runs in U (#1675): the generated return
+    // to U stores it, the generated entry from U reloads it.
+    kernel_tp: usize;
+}
+
+// The generated entry's frame, rounded to the 16-byte stack alignment.
+const RISCV_TRAP_FRAME_BYTES: usize = (sizeof(TrapFrame) + 15) / 16 * 16;
+
+// The bytes a saved frame takes on the stack, under the name neutral code
+// uses for AArch64's (kernel/arch/arm64/kernel/user_entry_extern.tkb).
+const EXC_CONTEXT_SIZE: usize = RISCV_TRAP_FRAME_BYTES;
+
+// sstatus.SPP: the privilege sret returns to, 0 for U. sstatus.SPIE: the
+// interrupt enable sret restores.
+const SSTATUS_SPP: usize = 0x100;
+const SSTATUS_SPIE: usize = 0x20;

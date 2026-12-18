@@ -1,0 +1,183 @@
+// GitHub issue #1841 slice 6: a saved riscv32 trap frame, named by the address
+// it sits at, under the names kernel/arch/arm64/kernel/frame_ref.tkb gives
+// neutral code (FrameRef, ExceptionLevel, LeveledFrame, the mints and the
+// stack-word reads the profilers use). The layout is TrapFrame's
+// (trap_frame.tkb), which the generated riscv_trap_entry saves and
+// riscv_trap_resume restores.
+//
+// The level is the privilege sret returns to: sstatus.SPP 0 is U, named
+// El0; 1 is S, named El1 (the names are AArch64's, provisional as there,
+// DECISIONS.md 2026-10-29). As on arm64, every writer takes an El0 frame
+// and keeps SPP clear, so no write moves a frame between levels.
+//
+// Current limitations (2026-12-18):
+// - Only what the mm/process core names (#1841 slice 6). The syscall
+//   paths' accessors (registers by number, the user thread pointer,
+//   frame_copy, MaybeFrame, AnyFrame) arrive with syscall.tkb (slice 7).
+// - As on arm64, the mints trust the address they are given; nothing checks
+//   that it is a live frame.
+// - Nothing links this yet: the core it serves does not compile until
+//   atomic_u64.tkb exists (scripts/buildcheck_riscv32_compile.py CORE_FRONTIER).
+use "kernel/arch/riscv/kernel/trap_frame.tkb";
+
+enum ExceptionLevel { El0; El1; }
+
+affine struct FrameRef[process: usize, level: ExceptionLevel] { private sp: usize; }
+
+// A frame whose level was read from its sstatus.SPP.
+variant LeveledFrame[process: usize] {
+    El0(FrameRef[process, ExceptionLevel::El0]);
+    El1(FrameRef[process, ExceptionLevel::El1]);
+}
+
+private fn frame_leveled(sp: usize, generation: usize @ process)
+        -> LeveledFrame[process] !{unsafe} {
+    static_assert(sizeof(FrameRef[process, ExceptionLevel::El0]) == sizeof(usize),
+                  "FrameRef assembly ABI requires one machine word");
+    let mut low: FrameRef[process, ExceptionLevel::El0] = { sp };
+    if ((frame_word(low, offsetof(TrapFrame, sstatus)) & SSTATUS_SPP) == 0) {
+        return LeveledFrame::El0(low);
+    }
+    let mut high: FrameRef[process, ExceptionLevel::El1] = { sp };
+    return LeveledFrame::El1(high);
+}
+
+// The mints, as on arm64: each takes the generation of the process the
+// frame belongs to.
+//
+// A trap entry's frame; the level is read from the frame.
+fn frame_ref_from_entry(sp: usize, generation: usize @ process)
+        -> LeveledFrame[process] {
+    return frame_leveled(sp, generation);
+}
+
+// The syscall entry's frame: an ecall from U returns to U.
+fn frame_ref_from_el0_entry(sp: usize, generation: usize @ process)
+        -> FrameRef[process, ExceptionLevel::El0] {
+    let mut frame: FrameRef[process, ExceptionLevel::El0] = { sp };
+    return frame;
+}
+
+// A frame about to be written whole before anything resumes it.
+fn frame_ref_fresh(sp: usize, generation: usize @ process)
+        -> FrameRef[process, ExceptionLevel::El0] {
+    let mut frame: FrameRef[process, ExceptionLevel::El0] = { sp };
+    return frame;
+}
+
+// A frame parked in a process record's saved_sp; the level is read from it.
+fn frame_ref_from_saved(saved_sp: usize, generation: usize @ process)
+        -> LeveledFrame[process] {
+    return frame_leveled(saved_sp, generation);
+}
+
+// Re-read the level of a frame whose level the holder does not know.
+fn frame_level(frame: sink FrameRef[process, level]) -> LeveledFrame[process] {
+    return frame_leveled_retag(frame);
+}
+
+private fn frame_leveled_retag(frame: sink FrameRef[process, level])
+        -> LeveledFrame[process] !{unsafe} {
+    let sp: usize = frame.sp;
+    let mut low: FrameRef[process, ExceptionLevel::El0] = { sp };
+    if ((frame_word(low, offsetof(TrapFrame, sstatus)) & SSTATUS_SPP) == 0) {
+        return LeveledFrame::El0(low);
+    }
+    let mut high: FrameRef[process, ExceptionLevel::El1] = { sp };
+    return LeveledFrame::El1(high);
+}
+
+fn frame_ref_address(frame: borrow FrameRef[process, level]) -> usize {
+    return frame.sp;
+}
+
+private fn frame_word(frame: borrow FrameRef[process, level], offset: usize) -> usize !{unsafe} {
+    let word: *usize = unsafe { (frame.sp + offset) as *usize };
+    return *word;
+}
+
+private fn frame_word_set(frame: borrow FrameRef[process, ExceptionLevel::El0], offset: usize, value: usize)
+        !{unsafe} {
+    let word: *usize = unsafe { (frame.sp + offset) as *usize };
+    *word = value;
+}
+
+// One word of the kernel stack a frame interrupted, or of the caller's own
+// stack, for the profilers' frame-pointer walks: the same span rule as
+// arm64's (a process kernel stack is the upper half of a
+// 2^(KERNEL_STACK_SHIFT+1)-aligned run), at the riscv32 word size.
+must_use variant FrameStackWord {
+    Outside;
+    Word(usize);
+}
+
+fn frame_interrupted_stack_word(frame: borrow FrameRef[process, level], address: usize)
+        -> FrameStackWord !{unsafe} {
+    let run_bytes: usize = 1 << (KERNEL_STACK_SHIFT + 1);
+    if (((frame.sp >> KERNEL_STACK_SHIFT) & 1) == 0) { return FrameStackWord::Outside; }
+    let low: usize = frame.sp + EXC_CONTEXT_SIZE;
+    let top: usize = (frame.sp | (run_bytes - 1)) + 1;
+    if (address % sizeof(usize) != 0 || address < low || address > top - sizeof(usize)) {
+        return FrameStackWord::Outside;
+    }
+    return FrameStackWord::Word(frame_word(frame, address - frame.sp));
+}
+
+fn frame_current_stack_word(sp: usize, address: usize) -> FrameStackWord !{unsafe} {
+    let run_bytes: usize = 1 << (KERNEL_STACK_SHIFT + 1);
+    if (((sp >> KERNEL_STACK_SHIFT) & 1) == 0) { return FrameStackWord::Outside; }
+    let top: usize = (sp | (run_bytes - 1)) + 1;
+    if (address % sizeof(usize) != 0 || address < sp || address > top - sizeof(usize)) {
+        return FrameStackWord::Outside;
+    }
+    let word: *usize = unsafe { address as *usize };
+    return FrameStackWord::Word(*word);
+}
+
+// The first frame of a process that has never run: every register zero,
+// sret to U (SPP clear) with interrupts enabled after it (SPIE), at the
+// image's entry, on its stack (x2).
+fn frame_initial_user(frame: borrow FrameRef[process, ExceptionLevel::El0], entry: usize, stack: usize)
+        !{unsafe} {
+    let base: *u8 = unsafe { frame.sp as *u8 };
+    let bytes: []u8 = unsafe { base[0..<EXC_CONTEXT_SIZE as isize] };
+    zero_fill(bytes);
+    frame_word_set(frame, offsetof(TrapFrame, sepc), entry);
+    frame_word_set(frame, offsetof(TrapFrame, sstatus), SSTATUS_SPIE);
+    frame_word_set(frame, offsetof(TrapFrame, x2), stack);
+}
+
+// x1..x31 by number. TrapFrame saves no x0 (it reads as zero), so register
+// n is the word n-1.
+fn frame_general(frame: borrow FrameRef[process, level], index: {1..<32 as usize}) -> usize
+        !{unsafe} {
+    static_assert(offsetof(TrapFrame, x31) == 30 * sizeof(usize),
+                  "TrapFrame holds x1..x31 in order from its first word");
+    return frame_word(frame, (index - 1) * sizeof(usize));
+}
+
+fn frame_sepc(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    return frame_word(frame, offsetof(TrapFrame, sepc));
+}
+
+fn frame_sepc_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) !{unsafe} {
+    frame_word_set(frame, offsetof(TrapFrame, sepc), value);
+}
+
+fn frame_sstatus(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    return frame_word(frame, offsetof(TrapFrame, sstatus));
+}
+
+// The write keeps the frame at U: SPP is cleared whatever the value says.
+fn frame_sstatus_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) !{unsafe} {
+    frame_word_set(frame, offsetof(TrapFrame, sstatus), value & ~SSTATUS_SPP);
+}
+
+// The user stack pointer: x2.
+fn frame_user_sp(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize !{unsafe} {
+    return frame_word(frame, offsetof(TrapFrame, x2));
+}
+
+fn frame_user_sp_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) !{unsafe} {
+    frame_word_set(frame, offsetof(TrapFrame, x2), value);
+}
