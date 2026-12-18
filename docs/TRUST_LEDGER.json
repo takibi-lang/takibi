@@ -9725,7 +9725,7 @@
     },
     {
       "date": "2026-12-18",
-      "head": "5b2423f5f",
+      "head": "2dc374722",
       "counts": {
         "raw_mint_files": 15,
         "frame_lines": 13720,
@@ -9734,7 +9734,7 @@
         "raw_deref_io": 8,
         "raw_deref_builtin_region": 113,
         "raw_deref_generated": 0,
-        "unsafe_blocks": 188,
+        "unsafe_blocks": 189,
         "extern_fns": 97,
         "invariant_stop_sites": 164,
         "static_assert_premises": 10,
