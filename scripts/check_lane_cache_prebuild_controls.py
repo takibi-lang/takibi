@@ -51,9 +51,11 @@ kernel/build/user/fix.img: kernel/build/user/base.img
 
 LANE = "lane-a: build\n\t@$(LOCK) $(MAKE) $(IMG) && true\n\t@bash run_lane.sh $@ $(MAKE) _lane-a"
 FAILURES = []
+CHECKED = []
 
 
 def expect(name, condition):
+    CHECKED.append(name)
     if not condition:
         FAILURES.append(name)
 
@@ -78,4 +80,4 @@ if FAILURES:
     sys.exit(1)
 report_pass("lane-cache-prebuild-controls",
             "a lane-time keyed image is refused directly and through a prerequisite; "
-            "a prebuilt, unkeyed or off-allowlist one passes", controls=7)
+            "a prebuilt, unkeyed or off-allowlist one passes", controls=len(CHECKED))
