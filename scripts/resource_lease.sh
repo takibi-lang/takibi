@@ -227,7 +227,7 @@ resource_lease_suite_land_wait() {
 
 resource_lease_suite_yield_watch() {
     resource_lease_is_worker_suite "$1" || return 0
-    local holder=$$ target="$2" poll="${RESOURCE_LEASE_YIELD_POLL_SECONDS:-10}"
+    local holder=$BASHPID target="$2" poll="${RESOURCE_LEASE_YIELD_POLL_SECONDS:-10}"
     (
         eval "exec $RESOURCE_LEASE_FD>&-"
         while kill -0 "$holder" 2>/dev/null; do
