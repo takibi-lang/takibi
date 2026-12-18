@@ -440,23 +440,47 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), svc5(64, 1, (unsafe { reboot_abi as *u8 }) as usize, reboot_abi.len, 0, 0) != reboot_abi.len);
 
     /* socket/bind/listen/close one IPv4 stream endpoint. */
-    let mut socket_address: [u8; 16] = {
-        0x02, 0x00, 0x1f, 0x90,
-        0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00
-    };
+    // GitHub issue #1794: 40 bytes, so the same area later takes accept's
+    // peer sockaddr at 0 and its 32-bit addrlen at 32.
+    let mut peer: [u8; 40];
+    for index: usize in 0..<40 { peer[index] = 0; }
+    peer[0] = 0x02;
+    peer[2] = 0x1f;
+    peer[3] = 0x90;
+    let peer_base: *u8 = peer as *u8;
     let fd4: usize = svc5(198, 2, 1, 0, 0, 0);
     fail_if(src_loc(), fd4 != 4);
-    fail_if(src_loc(), svc5(200, 4, (socket_address as *u8) as usize, 16, 0, 0) != 0);
+    fail_if(src_loc(), svc5(200, 4, ptr_of(peer_base, 0), 16, 0, 0) != 0);
     fail_if(src_loc(), svc5(201, 4, 1, 0, 0, 0) != 0);
 
-    let fd5: usize = svc5(242, 4, 0, 0, 0, 0);
+    /* GitHub issue #1794: accept writes the peer's sockaddr_in and sets
+     * *addrlen to 16. A 28-byte buffer keeps its 12-byte suffix; a
+     * 6-byte capacity gets the family and port only (silent truncation)
+     * and still reads back 16. Both connections come from one peer host. */
+    for index: usize in 0..<40 { peer[index] = 0xAA; }
+    for index: usize in 32..<36 { peer[index] = 0; }
+    peer[32] = 28;
+    let fd5: usize = svc5(242, 4, ptr_of(peer_base, 0), ptr_of(peer_base, 32), 0, 0);
     fail_if(src_loc(), fd5 != 5);
+    fail_if(src_loc(), peer[32] != 16 || peer[33] != 0 || peer[34] != 0 || peer[35] != 0);
+    fail_if(src_loc(), peer[0] != 2 || peer[1] != 0);
+    fail_if(src_loc(), peer[2] == 0 && peer[3] == 0);
+    fail_if(src_loc(), peer[4] == 0 && peer[5] == 0 && peer[6] == 0 && peer[7] == 0);
+    for index: usize in 8..<16 { fail_if(src_loc(), peer[index] != 0); }
+    for index: usize in 16..<28 { fail_if(src_loc(), peer[index] != 0xAA); }
+    let peer_ip0: u8 = peer[4];
+    let peer_ip1: u8 = peer[5];
     /* Issue #189: accept a second stream while fd 5 remains live. The
      * bounded fd/connection pools must allocate an independent fd 6/slot. */
-    let fd6: usize = svc5(242, 4, 0, 0, 0, 0);
+    for index: usize in 0..<32 { peer[index] = 0xAA; }
+    peer[32] = 6;
+    let fd6: usize = svc5(242, 4, ptr_of(peer_base, 0), ptr_of(peer_base, 32), 0, 0);
     fail_if(src_loc(), fd6 != 6);
+    fail_if(src_loc(), peer[32] != 16);
+    fail_if(src_loc(), peer[0] != 2 || peer[1] != 0);
+    fail_if(src_loc(), peer[2] == 0 && peer[3] == 0);
+    fail_if(src_loc(), peer[4] != peer_ip0 || peer[5] != peer_ip1);
+    for index: usize in 6..<32 { fail_if(src_loc(), peer[index] != 0xAA); }
 
     let connection_b_response: [const u8; 8..] = bs"conn-B\n!";
     let socket_response: [const u8; 19..] = bs"HTTP/1.0 200 OK\r\n\r\n";

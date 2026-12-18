@@ -6927,6 +6927,58 @@ private fn syscall_listen_claimed(number: usize, x0: usize, x1: usize,
     return SyscallAction::Resume(0);
 }
 
+// GitHub issue #1794: accept(2)/accept4(2)'s peer address, written the
+// way Linux's move_addr_to_user writes it, once the connection is
+// established: *addrlen is read as an int, a negative one is EINVAL, at
+// most that many bytes of the 16-byte sockaddr_in are copied (silent
+// truncation), and *addrlen is then set to the full 16. A null addr
+// skips both pointers. The caller drops the connection on any error, as
+// Linux releases the new socket when this step fails.
+must_use variant SyscallAcceptPeerWrite { Written; Errno(usize); }
+
+private fn syscall_accept_write_peer(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        address: usize, length_address: usize, peer: borrow []const u8)
+        -> SyscallAcceptPeerWrite !{unsafe} {
+    if (address == 0) { return SyscallAcceptPeerWrite::Written; }
+    let capacity: i32 = match user_range_check_read(current_authority, length_address, 4) {
+        UserReadRangeResult::Fault => { return SyscallAcceptPeerWrite::Errno(LINUX_EFAULT); }
+        UserReadRangeResult::Ok(length_range) => {
+            let (read_ok, provided) = user_read_u32(length_range, 0);
+            if (read_ok == false) {
+                return SyscallAcceptPeerWrite::Errno(LINUX_EFAULT);
+            }
+            provided as i32
+        }
+    };
+    if (capacity < 0) { return SyscallAcceptPeerWrite::Errno(LINUX_EINVAL); }
+    let mut clipped: usize = 16;
+    if (capacity < 16) { clipped = capacity as usize; }
+    let copy_length: usize = clipped;
+    if (copy_length != 0) {
+        match user_range_check_write(current_authority, address, copy_length) {
+            UserWriteRangeResult::Fault => { return SyscallAcceptPeerWrite::Errno(LINUX_EFAULT); }
+            UserWriteRangeResult::Ok(peer_range) => {
+                match copy_to_user_span(current_authority, peer_range, peer,
+                                        0, copy_length) {
+                    UserWriteResult::Fault => { return SyscallAcceptPeerWrite::Errno(LINUX_EFAULT); }
+                    UserWriteResult::Written => {}
+                }
+            }
+        }
+    }
+    match user_range_check_write(current_authority, length_address, 4) {
+        UserWriteRangeResult::Fault => { return SyscallAcceptPeerWrite::Errno(LINUX_EFAULT); }
+        UserWriteRangeResult::Ok(length_range) => {
+            match user_write_u32(current_authority, length_range, 0, 16) {
+                UserWriteResult::Fault => { return SyscallAcceptPeerWrite::Errno(LINUX_EFAULT); }
+                UserWriteResult::Written => {}
+            }
+        }
+    }
+    return SyscallAcceptPeerWrite::Written;
+}
+
 // GitHub issue #598: accept's arm, run while its caller holds the
 // listener's claim (or found no listener, which the body answers).
 private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], number: usize, x0: usize, x1: usize,
@@ -7098,6 +7150,30 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
                             // an ordinary outcome now, and one that had
                             // already taken an fd would have to give it
                             // back on every poll.
+                            // GitHub issue #1794: the peer this SYN came
+                            // from, as an AF_INET sockaddr_in (port and
+                            // address in network order), before an fd
+                            // exists, so a fault only drops the connection.
+                            let mut peer: [u8; 16];
+                            for index: usize in 0..<16 {
+                                peer[index] = 0;
+                            }
+                            peer[0] = 2; // AF_INET in the little-endian family.
+                            let peer_port: u16 = tcp_connection_of(owner).remote_port;
+                            peer[2] = (peer_port >> 8) as u8;
+                            peer[3] = (peer_port & 0xff) as u8;
+                            let peer_ip: []u8 = tcp_connection_of(owner).remote_ip as []u8;
+                            peer[4] = peer_ip[0];
+                            peer[5] = peer_ip[1];
+                            peer[6] = peer_ip[2];
+                            peer[7] = peer_ip[3];
+                            match syscall_accept_write_peer(current_authority, x1, x2, peer as []const u8) {
+                                SyscallAcceptPeerWrite::Errno(errno) => {
+                                    kernel_connection_free_capped(owner);
+                                    return SyscallAction::Resume(errno);
+                                }
+                                SyscallAcceptPeerWrite::Written => {}
+                            }
                             let connected_fd: usize =
                                 match kernel_socket_fd_alloc(5) {
                                     KernelSocketFdAllocResult::Full => {

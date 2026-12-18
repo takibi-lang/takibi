@@ -168,6 +168,7 @@ the two bulk copy-out entries. `copy_to_user` is reached from
 `syscall_uname_with` and the `getcwd` arm of `kernel_syscall_dispatch_action`.
 `copy_to_user_span` is reached from `syscall_pipe_copy_out`,
 `syscall_read_segment_with`, `syscall_ext2_read_chunk`,
+`syscall_accept_write_peer`,
 `syscall_readlinkat_executable`, `tcp_retained_rx_copy_span`, `tcp_rx_copy` and
 the `getpeername` arm of `kernel_syscall_dispatch_action`.
 The retained TCP read path reaches the span entry indirectly:
@@ -241,7 +242,7 @@ extent and the completion and cache transition remain trusted premises.
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 42 direct edges into
+The normal QEMU and RPi5 call graphs agree on 43 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes
