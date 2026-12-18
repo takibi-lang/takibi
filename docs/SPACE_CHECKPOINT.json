@@ -1,12 +1,12 @@
 {
   "date": "2026-12-18",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "fabd9e169e305311d781bcf865895e78906999eb4abb1c0b1ae94d90912b8cd3",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 47877f99: this branch's review, rebound to the merged sources (upstream's record was 2026-12-18 incremental/reuse). Issue #1843 on origin/main 3560d1d07: per-CPU syscall word beside the activity word, parked_syscall in ProcessRecord padding, CrashSnapshot.activity_syscall and the oops render line; llvm-size of both kernels (test and production roots) built at 3560d1d07 in a detached worktree and at the branch head.",
+  "decision": "reuse",
+  "source_sha256": "ade089fb77623f02aaf462b5be7cffdd14c46b6ed3e5537be80280e5a1e3e68b",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto eff6ba10: this branch's review, rebound to the merged sources (upstream's record was 2026-12-18 incremental/measured). Issue #1801 S3: the in-kernel ext2 create probes move to EL0 fixtures (their #[test_only] wrappers go), and the test disk gains EL0 fixtures (ext2-enospc, process-fanout, /lib/syscall-fixture); test-root and test-disk changes only.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured: text +624 B QEMU, +592 B RPi5 (test images); production text +624 B both; data, BSS and usable RAM start unchanged; ProcessRecord unchanged (u32 in existing padding). Accepted: fixed diagnostic cost, not per object.",
+  "assessment": "Reuse of main's standing measurement (#1675 on 945fbe0f4): only #[test_only] code and test-image files change, so kernel-production.elf is unchanged; the test kernel loses test-only text (scripts/test_production_delta.tsv).",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
