@@ -20,8 +20,14 @@
 // - The DTB check covers the AVS monitor's address only. The pin (GPIO45),
 //   its polarity and the cpu-thermal coefficients (-550, 450000) are this
 //   board's constants, read from its DTB by hand (#1666), not parsed.
-// - The fan's tachometer (pwm1 + 0x3c) is not read: whether the fan turns
-//   is observed, not measured.
+// - The tachometer (GitHub issue #1827) is the board DTB's FAN_TACH line,
+//   RP1 GPIO29 (gpio-line-names index 29), sampled through RIO bank 0 and
+//   counted in software for RPI5_FAN_TACH_WINDOW_US. Linux instead reads
+//   pwm1 + 0x3c (the /cooling_fan rpm-regmap and rpm-offset), a count
+//   filled by RP1 firmware; Takibi does not depend on that firmware. The
+//   pulses per revolution (2, Linux pwm-fan's default) is assumed, not
+//   read: a fan with another count reads proportionally off, which still
+//   separates spinning (> 0) from stopped (0).
 // - Callers serialize nothing: two concurrent writers each leave the pin
 //   in one of the two states, and the state read back is the hardware's.
 
@@ -34,6 +40,14 @@ const RPI5_AVS_TEMP_DATA_MASK: u32 = 0x3FF;
 // in millidegrees Celsius per raw unit and millidegrees.
 const RPI5_THERMAL_SLOPE: i64 = 0 - 550;
 const RPI5_THERMAL_OFFSET: i64 = 450000;
+
+// GPIO29 (FAN_TACH) is RP1 bank 0 bit 29.
+const RPI5_FAN_TACH_BIT: u32 = 0x20000000;
+const RPI5_FAN_TACH_PULSES_PER_REV: u64 = 2;
+// Half a second: at 1000 rpm and 2 pulses a revolution, about 16 edges.
+const RPI5_FAN_TACH_WINDOW_US: u64 = 500000;
+// RP1 pad pull-up enable: the tach output is open collector.
+const RP1_PAD_PULL_UP_ENABLE: u32 = 0x8;
 
 // GPIO45 is RP1 bank 2 bit 11 (bank 2 starts at GPIO34).
 const RPI5_FAN_GPIO_BIT: u32 = 0x800;
@@ -125,4 +139,30 @@ fn platform_fan_set(on: bool) -> PlatformFanResult {
             (rp1_gpio_ctrl.gpio45_ctrl & (0xFFFFFFFF ^ RP1_GPIO_FUNCSEL_MASK)) | RP1_GPIO_FUNCSEL_RIO;
     }
     return platform_fan_state();
+}
+
+// Rising edges of FAN_TACH counted for RPI5_FAN_TACH_WINDOW_US, as
+// revolutions per minute. The read holds its caller for the window; the
+// node is a board check's, not a hot path. Each RIO read crosses PCIe
+// (about a microsecond), far below a tach pulse's millisecond width.
+fn platform_fan_rpm() -> PlatformFanRpmResult {
+    rp1_gpio_pads.gpio29 = rp1_gpio_pads.gpio29 | RP1_PAD_INPUT_ENABLE | RP1_PAD_PULL_UP_ENABLE;
+    let freq: u64 = counter_frequency();
+    let window: u64 = (freq * RPI5_FAN_TACH_WINDOW_US) / 1000000;
+    if (window == 0) {
+        return PlatformFanRpmResult::NoTach;
+    }
+    let mut edges: u64 = 0;
+    let mut previous: bool = (rp1_gpio_rio.bank0_sync_in & RPI5_FAN_TACH_BIT) != 0;
+    let start: u64 = counter_read();
+    #[expect(wall_clock_hold, reason = "the tachometer is counted over a fixed wall-time window")]
+    while ((counter_read() - start) < window) {
+        let level: bool = (rp1_gpio_rio.bank0_sync_in & RPI5_FAN_TACH_BIT) != 0;
+        if (level && previous == false) {
+            edges = edges + 1;
+        }
+        previous = level;
+    }
+    return PlatformFanRpmResult::Rpm(
+        (edges * 60 * 1000000) / (RPI5_FAN_TACH_PULSES_PER_REV * RPI5_FAN_TACH_WINDOW_US));
 }

@@ -12531,9 +12531,9 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
             let mut written: usize = 0;
             if (inode_number == PROCFS_TAKIBI_INODE) {
                 // GitHub issue #497: /proc/takibi lists "profile", then
-                // (#1245) "security", then (#1666) "fan" and "thermal", one
-                // entry per call.
-                if (directory_offset > 3) { return SyscallAction::Resume(0); }
+                // (#1245) "security", then (#1666) "fan" and "thermal", then
+                // (#1827) "fan_rpm", one entry per call.
+                if (directory_offset > 4) { return SyscallAction::Resume(0); }
                 let mut entry_name: []const u8 = bs"profile";
                 let mut entry_inode: usize = PROCFS_TAKIBI_PROFILE_INODE;
                 if (directory_offset == 1) {
@@ -12547,6 +12547,10 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
                 if (directory_offset == 3) {
                     entry_name = bs"thermal";
                     entry_inode = PROCFS_TAKIBI_THERMAL_INODE;
+                }
+                if (directory_offset == 4) {
+                    entry_name = bs"fan_rpm";
+                    entry_inode = PROCFS_TAKIBI_FAN_RPM_INODE;
                 }
                 match syscall_procfs_fixed_dirent(current_authority, range, x2, entry_name,
                                                   entry_inode, 8, directory_offset + 1) {

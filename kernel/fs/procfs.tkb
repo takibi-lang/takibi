@@ -20,12 +20,14 @@ private fn procfs_clock_ticks(ticks: usize) -> usize {
 // one writable node. /proc/takibi/security lists every security property
 // this boot took degraded through security_floor (GitHub issue #1245).
 
-enum ProcfsNodeKind: u8 { Root; ProcessDirectory; Stat; Cmdline; TakibiDirectory; TakibiProfile; TakibiSecurity; TakibiFan; TakibiThermal; }
+enum ProcfsNodeKind: u8 { Root; ProcessDirectory; Stat; Cmdline; TakibiDirectory; TakibiProfile; TakibiSecurity; TakibiFan; TakibiThermal; TakibiFanRpm; }
 
 // GitHub issue #1666: the platform's fan and temperature sensor, answered by
 // kernel/platform/rpi5/fan.tkb or kernel/platform/qemu/fan_absent.tkb.
 must_use variant PlatformFanResult { On; Off; NoFan; }
 must_use variant PlatformThermalResult { NoSensor; Invalid; Millidegrees(i64); }
+// GitHub issue #1827: the fan's tachometer, counted over a short window.
+must_use variant PlatformFanRpmResult { NoTach; Rpm(u64); }
 
 struct ProcfsNode {
     kind: ProcfsNodeKind;
@@ -42,6 +44,7 @@ const PROCFS_TAKIBI_PROFILE_INODE: usize = 0xF0000002;
 const PROCFS_TAKIBI_SECURITY_INODE: usize = 0xF0000003;
 const PROCFS_TAKIBI_FAN_INODE: usize = 0xF0000004;
 const PROCFS_TAKIBI_THERMAL_INODE: usize = 0xF0000005;
+const PROCFS_TAKIBI_FAN_RPM_INODE: usize = 0xF0000006;
 // The /proc root's getdents offset after "takibi" and before any pid; a
 // pid offset carries this bit too, so 0 still means "nothing yet". Bit 31
 // exists at both usize widths and sits above PID_MAX (32768) (GitHub issue
@@ -128,6 +131,12 @@ fn procfs_lookup(path: borrow []const u8) -> ProcfsLookupResult !{unsafe} {
             };
             return ProcfsLookupResult::Found(thermal);
         }
+        bs"takibi/fan_rpm" => {
+            let mut rpm: ProcfsNode = {
+                ProcfsNodeKind::TakibiFanRpm, 0, PROCFS_TAKIBI_FAN_RPM_INODE
+            };
+            return ProcfsLookupResult::Found(rpm);
+        }
         _ => {}
     }
     let mut leaf: []const u8 = bs"";
@@ -182,6 +191,7 @@ fn procfs_inode_is_ours(inode: usize) -> bool {
            inode == PROCFS_TAKIBI_SECURITY_INODE ||
            inode == PROCFS_TAKIBI_FAN_INODE ||
            inode == PROCFS_TAKIBI_THERMAL_INODE ||
+           inode == PROCFS_TAKIBI_FAN_RPM_INODE ||
            inode >= PROCFS_PID_INODE_BASE;
 }
 
@@ -199,6 +209,7 @@ fn procfs_inode_kind(inode: usize) -> ProcfsNodeKind {
     if (inode == PROCFS_TAKIBI_SECURITY_INODE) { return ProcfsNodeKind::TakibiSecurity; }
     if (inode == PROCFS_TAKIBI_FAN_INODE) { return ProcfsNodeKind::TakibiFan; }
     if (inode == PROCFS_TAKIBI_THERMAL_INODE) { return ProcfsNodeKind::TakibiThermal; }
+    if (inode == PROCFS_TAKIBI_FAN_RPM_INODE) { return ProcfsNodeKind::TakibiFanRpm; }
     let suffix: usize = (inode - PROCFS_PID_INODE_BASE) % 4;
     if (suffix == 0) { return ProcfsNodeKind::ProcessDirectory; }
     if (suffix == 1) { return ProcfsNodeKind::Stat; }
@@ -393,6 +404,20 @@ private fn procfs_render_fan(output: borrow uninit [u8; 1024..]) -> usize
     }
 }
 
+// /proc/takibi/fan_rpm (GitHub issue #1827): the fan's speed in revolutions
+// per minute, measured while the read waits, or "none" (no tachometer).
+private fn procfs_render_fan_rpm(output: borrow uninit [u8; 1024..]) -> usize
+        ensures init(output[0..<result]) {
+    match platform_fan_rpm() {
+        PlatformFanRpmResult::NoTach => { return procfs_put_text(output, 0, bs"none\n"); }
+        PlatformFanRpmResult::Rpm(value) => {
+            let mut offset: usize = procfs_put_usize(output, 0, value as usize);
+            offset = procfs_put_byte(output, offset, 0x0A);
+            return offset;
+        }
+    }
+}
+
 // /proc/takibi/thermal: millidegrees Celsius, as Linux's
 // thermal_zone0/temp prints them, or "none" / "invalid".
 private fn procfs_render_thermal(output: borrow uninit [u8; 1024..]) -> usize
@@ -431,6 +456,9 @@ fn procfs_render_file(inode: usize, output: borrow uninit [u8; 1024..])
     }
     if (inode == PROCFS_TAKIBI_THERMAL_INODE) {
         return procfs_render_thermal(output);
+    }
+    if (inode == PROCFS_TAKIBI_FAN_RPM_INODE) {
+        return procfs_render_fan_rpm(output);
     }
     let pid: usize = procfs_inode_pid(inode);
     let snapshot: ProcessDiagnosticSnapshot =

@@ -40,11 +40,12 @@ HTTPD_PROCESS = b"/bin/httpd -f -p 8080 -h"
 # GitHub issue #1245: the same command walks /proc/takibi through getdents and
 # reads security_floor's list through read: QEMU's DTB has a seed, so "none".
 # GitHub issue #1666: QEMU has no fan and no temperature sensor, so both
-# /proc/takibi/fan and /proc/takibi/thermal render "none".
+# /proc/takibi/fan and /proc/takibi/thermal render "none"; (#1827) nor a
+# tachometer, so /proc/takibi/fan_rpm does too.
 COMMAND_LINE = (b"x=; ls -1 --color=never /proc/takibi; cat /proc/takibi/security "
-                b"/proc/takibi/fan /proc/takibi/thermal; echo " +
+                b"/proc/takibi/fan /proc/takibi/thermal /proc/takibi/fan_rpm; echo " +
                 typed_marker(COMMAND_RESULT) + b"\n")
-COMMAND_OUTPUT = (b"\nfan\nprofile\nsecurity\nthermal\nnone\nnone\nnone\n" + COMMAND_RESULT +
+COMMAND_OUTPUT = (b"\nfan\nfan_rpm\nprofile\nsecurity\nthermal\nnone\nnone\nnone\nnone\n" + COMMAND_RESULT +
                   b"\n")
 HTTPD_REAP_LINE = (b"echo " + typed_marker(HTTPD_REAP_BEGIN) + b"; ps; echo " +
                    typed_marker(HTTPD_REAP_END) + b"\n")
