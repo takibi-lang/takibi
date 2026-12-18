@@ -245,7 +245,7 @@ O_RDWR (O_ACCMODE 3 is EACCES), with or without O_CREAT and O_TRUNC; only
 O_EXCL refuses it (EEXIST). Reads return end of file and writes report their
 whole length without reading the buffer, as Linux's do; neither touches ext2.
 The ext2 image holds no inode at that name, and its build refuses one
-(`scripts/check_ext2_image_no_dev_null.py`, GitHub issue #1846).
+(`scripts/slowcheck_ext2_image_no_dev_null.py`, GitHub issue #1846).
 
 With the checked TCP receive queue already in the base, linked text
 increased by 652 bytes on QEMU and 2540 bytes on RPi5. RPi5 BSS fell by

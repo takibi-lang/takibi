@@ -125,7 +125,7 @@ suffix is description; dispatch reads only the prefix.
 | `check_el0_raw_deref_audit.py` | Every Takibi object linked into an EL0 PIE uses the shared audit recipe and rebuilds when the budget or checker changes |
 | `check_el0_raw_deref_audit_controls.py` | A bypassed recipe, missing audit/gate/depfile/rebuild dependency, and empty EL0 coverage are refused |
 | `check_ext2_image_free_blocks.py` | the fixture ext2 image keeps at least 128 free blocks, so a program added to it cannot silently push a boot into the exhaustion stall of #658 |
-| `check_ext2_image_no_dev_null.py` | the fixture ext2 image holds no `/dev/null` inode: the kernel opens `/dev/null` by path (#1846), and a regular file there would hide a broken path match |
+| `slowcheck_ext2_image_no_dev_null.py` | the fixture ext2 image holds no `/dev/null` inode: the kernel opens `/dev/null` by path (#1846), and a regular file there would hide a broken path match |
 | `check_ext2_fixed_times.py` | self-test of `ext2_fixed_times.py`, the last step of each fixture image build, which pins every allocated inode's times: images stamped at different clocks converge, reserved and free inodes are kept, and a different epoch (the control) gives different bytes (#890) |
 | `check_layout_text_controls.py` | `scripts/layout_text.py` finds an anchor across a moved newline or indent, refuses an absent or doubled one, and `check_flag_guarded_fields.py` gives one verdict however its statements are laid out (#1311) |
 | `check_function_header_parser.py` | a script spells a `.tkb` function header only through `source_scan.function_header`, after six hand-written spellings missed `inline fn` and hid a wrong site row (#1296, #1288); a search for one known function is not a spelling |

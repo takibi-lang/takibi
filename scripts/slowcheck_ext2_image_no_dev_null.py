@@ -7,9 +7,9 @@ regular file there, so a shell's `>/dev/null` wrote into ext2: every write
 spent blocks and the free counts changed. A regular file at that name would
 only hide a regression in the path match, so the image build refuses one.
 
-Usage: check_ext2_image_no_dev_null.py IMAGE
-       check_ext2_image_no_dev_null.py          (the self-test, which is
-                                                 what langcheck runs)
+Usage: slowcheck_ext2_image_no_dev_null.py IMAGE
+       slowcheck_ext2_image_no_dev_null.py          (the self-test, which
+                                                     slowcheck runs: it spawns mke2fs and debugfs)
 Exit code only (0 = pass, 1 = fail).
 """
 

@@ -1723,7 +1723,7 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	e2fsck -fn $@.$(MAKE_PID).tmp >/dev/null
 	python3 scripts/ext2_fixed_times.py $@.$(MAKE_PID).tmp $(KERNEL_EXT2_FAKE_TIME)
 	python3 scripts/check_ext2_image_free_blocks.py $@.$(MAKE_PID).tmp
-	python3 scripts/check_ext2_image_no_dev_null.py $@.$(MAKE_PID).tmp
+	python3 scripts/slowcheck_ext2_image_no_dev_null.py $@.$(MAKE_PID).tmp
 	mv $@.$(MAKE_PID).tmp $@
 
 $(KERNEL_SHELL_EXT2_IMAGE): $(KERNEL_EXT2_IMAGE) \
