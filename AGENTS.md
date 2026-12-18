@@ -280,7 +280,10 @@ Agents stage and commit each completed unit without waiting to be asked.
 Publishing is gated (maintainer, 2026-09-30): an agent pushes only by running
 `scripts/land.sh` through the `land` skill. That pushes a fast-forward of
 `main`, and only the exact commit a clean `make allcheck` passed after
-rebasing onto origin main. Never force-push, merge remotely, or push
+rebasing onto origin main. Ready branches land through the land queue
+(`scripts/land_queue.py`, `scripts/land.sh --queue`, #1852): one allcheck per
+stack, and a plain single-branch land refuses while others are queued.
+Never force-push, merge remotely, or push
 anything else; a direct `git push` stays denied in the permission settings.
 When the hardware lanes cannot run because a board is absent, stop and wait
 for the maintainer rather than pushing on a lesser check. Use `gh` for GitHub

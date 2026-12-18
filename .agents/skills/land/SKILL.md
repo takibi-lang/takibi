@@ -26,11 +26,41 @@ For each fixed defect, verify the recurrence-prevention receipt from
 required GitHub comment links, and disposition of remaining prevention.
 Repeat the receipt check for any defect fixed during a land retry.
 
-## Procedure
+## Procedure: the land queue is the path (#1852)
 
-Run `scripts/land.sh`. It is the only way an agent pushes: a direct
-`git push` stays denied in the permission settings, and the script enforces
-the rule above in code. It:
+Ready branches are queued and landed together, so one clean allcheck covers
+several branches instead of one each:
+
+    python3 scripts/land_queue.py add <branch> [--note "#N slice"]   # per ready branch
+    python3 scripts/land_queue.py list
+    scripts/land.sh --queue
+
+`--queue` rebases the queued heads, in queue order, into one stack on
+`origin/main` (`checkpoint_rebase.py --chain`, with every re-record below
+per branch), then runs the plain procedure below on the stack's top. Green:
+the whole stack is pushed and the queue empties. Red (exit 1): it bisects
+over the stack's prefixes, each probe a full plain land of that prefix's
+top that pushes when green, so the green prefix lands; it prints `CULPRIT
+<branch>` for the first red prefix and drops it from the queue, and the
+branches after it stay queued, untested. A branch whose rebase onto the
+stack stops is printed as `BLOCKED` and dropped, and the rest go on.
+Every probe is a complete land, so every pushed commit passed a clean
+allcheck on exactly that commit. An intermittent red can blame the wrong
+branch: read the failing lane against `docs/KNOWN_INTERMITTENTS.md` before
+sending a culprit back.
+
+A plain `scripts/land.sh` (one branch fast-forwarded into `main`) refuses
+with exit 2 while another queued entry is not in HEAD, so nothing queued is
+forgotten. `TAKIBI_LAND_SINGLE_REASON="<why it cannot wait>"` overrides;
+the reason is appended to `.git/takibi-land/queue-overrides.log` and the
+land log. Queue state and its log (`queue.tsv`, `queue.log`) are under
+`.git/takibi-land/`.
+
+## The plain land
+
+`scripts/land.sh` is the only way an agent pushes: a direct `git push`
+stays denied in the permission settings, and the script enforces the rule
+above in code. It:
 
 1. refuses a dirty tree (uncommitted tracked changes, or an untracked file
    that is not ignored, #1771), a detached HEAD, or a branch other than `main`;
@@ -41,7 +71,11 @@ the rule above in code. It:
    re-recorded for the rebased head in one new commit, which the gates below
    test; a `docs/TRUST_LEDGER.json` conflict also takes origin/main's
    side, and the branch's ledger entries are re-appended on the rebased
-   tree when they are missing or no longer check (#1438); any other
+   tree when they are missing or no longer check (#1438); the defect
+   ledger is rebuilt on the rebased tree (`scripts/defect_rebase.py`,
+   #1852): a D id at or below origin/main's highest is renumbered after it,
+   with the branch's own added lines that name it, cited commits follow the
+   rebase, and `docs/DEFECTS.md` is regenerated, in one commit; any other
    conflict stops with exit 4 as before;
 3. records `HEAD` as the tested commit; on the full route it first prints
    `scripts/lane_delta.py`'s estimate of the branch's allcheck lane CPU
@@ -49,9 +83,10 @@ the rule above in code. It:
    limit, a WARNING that never stops the land (#1569, maintainer decision
    D17 (A)). Only the coordinator's land changes that budget (D21): a
    warning is taken to the maintainer, not answered by raising the limit
-   on a branch. It then runs `make langcheck`, `make test`
-   and `make linuxcheck` separately, and stops at the first failing lane;
-   after they pass, runs `make clean && make allcheck`, logging to
+   on a branch. It then runs `make langcheck` as a quick gate (test and
+   linuxcheck run once, inside allcheck: #1852 measured them costing 6-8
+   min a land as prechecks with no precheck red in 22 lands);
+   after it passes, runs `make clean && make allcheck`, logging to
    `.git/takibi-land/allcheck-<commit>.log`;
    before that clean it moves every failing lane's archived capture
    (`_build/*-failures`) to `.git/takibi-land/failures/`, and keeps only the
@@ -92,8 +127,8 @@ Act on its exit status:
 | Status | Meaning | What to do |
 | --- | --- | --- |
 | 0 | pushed, or nothing to push | report; relay a `perf measurement due` line (#1158): `make perf-weekly` and the weekly `make riscv-tier RISCV_TIER=full` (#1556) run as separate jobs when no land is queued, never inside land |
-| 1 | a quick gate, clean or allcheck red | fix the named quick lane/clean failure, or see below for allcheck |
-| 2 | precondition failed, or a tracked file changed while allcheck ran | fix the tree/branch or current space checkpoint, then rerun; never edit the tree during a land |
+| 1 | a quick gate, clean or allcheck red; with `--queue`, also a culprit or blocked branch after the green prefix landed | fix the named quick lane/clean failure, or see below for allcheck; send a culprit or blocked branch back to its worker, then queue it again |
+| 2 | precondition failed (including a single-branch land refused while others are queued), or a tracked file changed while allcheck ran | fix the tree/branch or current space checkpoint, then rerun; never edit the tree during a land |
 | 3 | `origin/main` moved | rerun; the whole allcheck runs again. After two such rounds, stop and report |
 | 4 | rebase stopped | usually a conflict: resolve it if you understand it, otherwise stop and ask; then rerun. The script supplies a committer identity for the rebase itself, so a missing git identity is not a cause |
 

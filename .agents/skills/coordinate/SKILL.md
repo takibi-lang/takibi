@@ -80,16 +80,21 @@ worktree), and every QEMU guest leases vCPUs from the host-wide budget
 
 ## 3. Land, in small batches
 
-Decided 2026-11-07 (maintainer): when several finished branches wait,
-stack them on origin/main in one temporary worktree and land them together
-(one `scripts/land.sh` run). Branches whose kernels stay byte-identical
-(scripts, docs, compiler-only) go four or five to a batch; branches that
-change kernel code go two or three at most, or alone. Append-only conflicts
-(DECISIONS, table rows, test-list appends) are resolved by keeping
-both sides; the trust ledger and space checkpoint are re-recorded once at
-the top of the batch. On a red batch, decide intermittent vs real; for a
-real failure, bisect by landing halves. Every branch keeps its own commits
-and closing commit. Never run two lands at once.
+Decided 2026-11-07 (maintainer), enforced by tooling since #1852
+(2026-12-18): finished branches go through the land queue
+(`python3 scripts/land_queue.py add <branch>` after the audit gate, then
+`scripts/land.sh --queue`), never one `scripts/land.sh` per branch. A plain
+land refuses while another queued entry waits, unless
+`TAKIBI_LAND_SINGLE_REASON` names why (logged). Queue a branch as soon as it
+passes the audit gate and start `--queue` when no land runs; branches that
+become ready meanwhile wait for the next run. Branches whose kernels stay
+byte-identical (scripts, docs, compiler-only) go four or five to a run;
+branches that change kernel code two or three at most: leave the rest
+queued by not adding them yet. The queue run re-records the space
+checkpoint, trust ledger and defect ledger (D ids) per branch and bisects a
+red stack itself, landing the green prefix; decide intermittent vs real for
+the culprit it names before sending it back. Every branch keeps its own
+commits and closing commit. Never run two lands at once.
 
 Only the coordinator lands, from the main checkout (`scripts/land.sh`
 refuses any branch but `main`).
@@ -131,10 +136,14 @@ refuses any branch but `main`).
    `python3 scripts/space_checkpoint.py --base origin/main --head HEAD`,
    both run after the last commit. Confirm any issue-closing commit is on
    the branch. Send a missing, stale or failed receipt back to the worker.
-4. In the main checkout, clean and on `main`:
+4. Queue it: `python3 scripts/land_queue.py add <branch> --note "#N"`
+   records the reviewed head (a later worker commit is not landed until it
+   is queued again). The queue run does the rest of this step itself. The
+   manual route below is for an override (`TAKIBI_LAND_SINGLE_REASON`)
+   only: in the main checkout, clean and on `main`:
    `(cd <worktree> && python3 scripts/checkpoint_rebase.py --onto main)`,
    then `git merge --ff-only <branch>` for a single branch.
-   For a batch, pause all contributing workers and require clean trees.
+   For a manual batch, pause all contributing workers and require clean trees.
    Create unique temporary branch copies at each approved worker HEAD
    (`git branch <batch-copy> <worker-head>`), leaving the worker branches
    in their existing worktrees. Create a temporary integration worktree
@@ -154,7 +163,7 @@ refuses any branch but `main`).
    candidate worktree and record their results with its exact HEAD. A
    worker's receipts describe its own revision and may precede a rebase or
    stack. If either check fails, resolve it before starting land.
-5. Follow the `land` skill (`scripts/land.sh`). Never land two branches
+5. Follow the `land` skill (`scripts/land.sh --queue`). Never run two lands
    concurrently; never edit the tree while a land runs. Do not message
    workers to hold heavy runs first: land.sh holds land.lock for its whole
    run, and new worker QEMU, modelcheck, FPGA, slowcheck and allbuild runs wait on

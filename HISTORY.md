@@ -1,5 +1,18 @@
 # takibi Engineering History
 
+## 2026-12-18: Ready branches land as one queued stack (#1852)
+
+Land took 37-44 min a branch, ~26 min of it the clean allcheck and ~13 min a
+precheck that ran langcheck, test and linuxcheck before the same allcheck
+ran them again. Branches now wait in a land queue, and `scripts/land.sh
+--queue` rebases them into one stack and lands it under one allcheck; a red
+stack is bisected by full lands of its prefixes, so the green prefix still
+lands and the culprit is named. A single-branch land refuses while others
+are queued unless a logged reason is given. The rebase now also re-records
+the defect ledger (D ids and cited commits), which lands fixed by hand. The
+precheck keeps langcheck only. Every pushed commit still passed a clean
+allcheck on exactly that commit.
+
 ## 2026-12-04: Replace the two territory queues with a shared milestone (#753)
 
 GitHub milestones and their issue dependencies replaced ROADMAP.md as the
