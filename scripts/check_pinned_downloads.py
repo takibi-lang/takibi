@@ -5,7 +5,7 @@ Alpine keeps only a branch's latest package revision, so a pinned
 revision's URL can 404 one day, or a URL can start serving other bytes.
 Nothing noticed until a clean build failed. This check refuses:
 
-  * a `curl` recipe line in the Makefile outside `define fetch_pinned`,
+  * a `curl` or `wget` recipe line in the Makefile outside `define fetch_pinned`,
     the one fetch that verifies a sha256 before a rule can use the file;
   * a `*_URL` variable with no `*_SHA256` partner of 64 hex digits.
 
@@ -14,7 +14,7 @@ In scripts/*.sh (#1358) it refuses:
   * a `name=https://...` assignment with no `<stem>sha` / `<stem>SHA256`
     partner of 64 hex digits (`toolchain_url` pairs with `toolchain_sha`,
     `TLA_URL` with `TLA_SHA256`, `url` with `sha`);
-  * a curl or wget command that names a URL literally, or fetches through
+  * a curl or wget command, whatever its first argument, that names a URL literally, or fetches through
     a variable that is neither a pinned URL nor a function parameter
     (`local url=$1`) of a script that checks sha256sum. A command with
     `--noproxy` talks to the board on the test LAN, not the internet.
@@ -47,8 +47,8 @@ def problems(text: str) -> list[str]:
         if in_macro and line.startswith("endef"):
             in_macro = False
             continue
-        if not in_macro and line.startswith("\t") and re.search(r"\bcurl\b", line):
-            found.append(f"line {number}: curl outside fetch_pinned")
+        if not in_macro and line.startswith("\t") and re.search(r"\b(?:curl|wget)\b", line):
+            found.append(f"line {number}: curl/wget outside fetch_pinned")
     pinned = {match.group(1) for match in SHA_RE.finditer(text)}
     for match in URL_RE.finditer(text):
         if match.group(1) not in pinned:
@@ -59,7 +59,12 @@ def problems(text: str) -> list[str]:
 SH_URL_RE = re.compile(r"^\s*(?:local\s+)?([A-Za-z0-9_]*?)(url|URL)=[\"']?https?://", re.M)
 SH_SHA_RE = re.compile(r"^\s*(?:local\s+)?([A-Za-z0-9_]*?)(sha|SHA256)=[\"']?([0-9a-f]{64})[\"']?\s*$", re.M)
 SH_PARAM_RE = re.compile(r"\blocal\s+([^;\n]*)")
-SH_FETCH_RE = re.compile(r"(?:^|[\s;|&($`])(curl|wget)\s+-")
+# curl or wget in command position, whatever its first argument (#1795):
+# at the line start, after a separator, a `run:` key or a prefix word.
+# A bare word in an echo message or a `for tool in ... curl` list is not.
+SH_FETCH_RE = re.compile(
+    r"(?:^|[;|&($`]|\brun:|\b(?:sudo|then|do|else|exec|time|env)\s)"
+    r"\s*(curl|wget)(?=\s|$)")
 
 
 def sh_commands(text: str):
@@ -139,19 +144,26 @@ def main() -> int:
     planted_sh = ("a_url=https://example.invalid/a.tgz\n"
                   "curl -o a.tgz \"$a_url\"\n"
                   "curl -fsSL \\\n  -o b https://example.invalid/b\n"
-                  "curl -o c \"$other\"\n")
-    if len(sh_problems(planted_sh)) != 3:
+                  "curl -o c \"$other\"\n"
+                  # #1795: a URL or a variable before any option
+                  "wget https://example.invalid/tool.sh\n"
+                  "curl https://example.invalid/install.sh | sh\n"
+                  "curl \"$mirror/tool.tgz\" -o tool.tgz\n")
+    if len(sh_problems(planted_sh)) != 6:
         print("FAIL pinned-downloads: the planted script was not refused", file=sys.stderr)
         return 1
     good_sh = ("a_url=https://example.invalid/a.tgz\n"
                "a_sha=" + "0" * 64 + "\n"
                "curl -o a.tgz \"$a_url\"\n"
-               "curl --noproxy '*' --output x http://board/\n")
+               "curl --noproxy '*' --output x http://board/\n"
+               "echo \"FAIL: httpd curl failed\"\n"
+               "for tool in java curl tar; do :; done\n")
     if sh_problems(good_sh):
         print("FAIL pinned-downloads: the planted pinned script was refused", file=sys.stderr)
         return 1
-    planted = "X_URL := https://example.invalid/x.apk\n$(X):\n\tcurl -o $@ $(X_URL)\n"
-    if len(problems(planted)) != 2:
+    planted = ("X_URL := https://example.invalid/x.apk\n$(X):\n\tcurl -o $@ $(X_URL)\n"
+               "y.apk:\n\twget https://example.invalid/y.apk -O $@\n")
+    if len(problems(planted)) != 3:
         print("FAIL pinned-downloads: the planted control was not refused", file=sys.stderr)
         return 1
     report_pass("pinned-downloads",
