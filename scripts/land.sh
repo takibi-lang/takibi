@@ -42,10 +42,6 @@ set -uo pipefail
 
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
-# GitHub issue #1852: a worker's make renices itself below the land
-# (scripts/worker_priority.sh); the land's own makes keep the default.
-export TAKIBI_LAND_PRIORITY=1
-
 queue_mode=
 case "${1:-}" in
     '') ;;

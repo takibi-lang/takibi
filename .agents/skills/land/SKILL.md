@@ -66,9 +66,10 @@ integration branch (rejected).
 Worker load during a land (#1852): land.lock stops new worker QEMU guests
 and heavy runs; outside a land, worker guests together hold at most
 `TAKIBI_QEMU_WORKER_VCPU_CAP` vCPUs (default half the budget) and a land's
-lease requests go first; a worker make started while a land runs renices
-itself to nice 9 (heavy recipes 19) and I/O idle (no land: default
-priority), while land.sh's makes keep the default; and a worker process
+lease requests go first; worker makes are never reniced or ioniced for a land, since that made
+wall-clock-bounded gates (langcheck's 10 s member bound, compiler-fuzz)
+fail during lands (#1852 measured 4-14 spurious member failures); and a
+worker process
 never holds the suite lease during a land: it waits for a running land,
 and a holder is ended with a `yielded the suite lease` line once a land
 starts (rerun it after the land).
