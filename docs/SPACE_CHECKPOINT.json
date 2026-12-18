@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-17",
+  "date": "2026-12-18",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "518d1b307cd9ed48c33ac993260cda4ec422fe84a20e11df56190786ecd9fba2",
-  "workload": "Issue #1841 slice 4: kernel/arch/arm64/mm/asid.tkb and asid_boot_config.tkb move unchanged to kernel/mm/ (both aarch64 kernels compile them), and kernel/arch/riscv/mm/mmu.tkb starts with mmu_asid_bits and mmu_tlb_invalidate_all (riscv32-compile-check only). Linked size of both kernels' test and production images against issue-1841-s3 (3560d1d07).",
+  "decision": "reuse",
+  "source_sha256": "406eac22db033b3cfeaad15f662c1d702d9de0d534f7fe0dbdda67bc4d92feb4",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto b9231644: this branch's review, rebound to the merged sources (upstream's record was 2026-12-17 incremental/measured). Issue #1802 slice 5 on 3560d1d07: scripts/build_qemu_race_window.py's shared armed overlay takes a bitmask word and records each hold; it is built only into kernel-race-shared-armed.elf. No file under kernel/ changes, so kernel.elf and the production images are untouched.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against 3560d1d07: test-image text, data, BSS and usable_ram_start unchanged on qemu and rpi5, no data or read-only symbol changed size, both production images byte-identical. Accepted.",
+  "assessment": "Reuse of main's standing measurement (#1841 slice 3 on 94a2e43e5): no kernel source, layout, allocator or compiler change; only the race-window overlay generator, whose output is never a production or ordinary test image.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
