@@ -270,7 +270,34 @@ def case_blocked(tmp, source):
     assert len(f.allchecks()) == 1 and f.queued() == [], (f.allchecks(), f.queued())
 
 
-CASES = (case_green_stack, case_planted_culprit, case_refusal, case_single_queued,
+def case_blocked_middle_old_base(tmp, source):
+    """#1852's first real queue run: a stopped middle entry left the checkout
+    on its own old base, whose rebase helper had no --chain, and every later
+    entry was dropped as blocked. The run must use its own helpers."""
+    f = Fixture(tmp, source)
+    real = (f.work / 'scripts/checkpoint_rebase.py').read_text()
+    (f.work / 'scripts/checkpoint_rebase.py').write_text(
+        'import sys\nif "--chain" in sys.argv:\n'
+        '    sys.exit("checkpoint_rebase.py: error: unrecognized arguments: --chain")\n')
+    f.git('commit', '--quiet', '-am', 'an old helper without --chain')
+    f.git('push', '--quiet', 'origin', 'main')
+    f.branch('d', {'shared.txt': 'from d\n'})
+    f.branch('e', {'e.txt': 'e\n'})
+    (f.work / 'scripts/checkpoint_rebase.py').write_text(real)
+    f.git('commit', '--quiet', '-am', 'the current helper')
+    f.git('push', '--quiet', 'origin', 'main')
+    f.branch('a', {'shared.txt': 'from a\n'})
+    for name in 'ade':
+        f.queue('add', name)
+    result = f.land('--queue')
+    output = result.stdout + result.stderr
+    assert result.returncode == 1 and 'BLOCKED d' in output, output
+    assert 'BLOCKED e' not in output, output
+    assert f.remote_tree('shared.txt') == 'from a\n' and f.remote_tree('e.txt') == 'e\n', output
+    assert f.queued() == [], f.queued()
+
+
+CASES = (case_blocked_middle_old_base, case_green_stack, case_planted_culprit, case_refusal, case_single_queued,
          case_defect_ids, case_blocked)
 
 

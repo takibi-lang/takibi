@@ -44,12 +44,17 @@ Commands:
 import argparse
 import fcntl
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 SINGLE_REASON_ENV = 'TAKIBI_LAND_SINGLE_REASON'
+# The rebase helpers a queue run takes from its own tree (checkpoint_rebase.py
+# imports the other two from its directory).
+HELPERS = ('checkpoint_rebase.py', 'defect_rebase.py', 'space_checkpoint.py')
 
 
 def git(*args, check=True):
@@ -227,19 +232,41 @@ def land_queue():
         print('land_queue: the queue is empty; nothing to land')
         return 0
     base = out('rev-parse', 'origin/main')
+    # GitHub issue #1852 (first real queue run, 2026-12-18): the rebase
+    # helpers ran as scripts/checkpoint_rebase.py from whatever the checkout
+    # held. After an entry's rebase stopped, that was the entry's own old
+    # base, whose helper had no --chain, so every later entry failed and was
+    # dropped as blocked. The run now uses a copy of the helpers taken from
+    # this script's tree before the first rebase, and puts the checkout back
+    # on the stack's top after each stopped entry.
+    helpers = tempfile.mkdtemp(prefix='land-queue-helpers-')
+    here = Path(__file__).resolve().parent
+    for name in HELPERS:
+        shutil.copy2(here / name, helpers)
+    try:
+        return build_and_land(q, entries, base, helpers)
+    finally:
+        shutil.rmtree(helpers, ignore_errors=True)
+
+
+def build_and_land(q, entries, base, helpers):
     stack, tops, blocked = [], [], []
     onto = base
     for entry in entries:
         if contained(entry['head'], onto):
             drop_entry(entry, 'landed', 'already in ' + onto[:12])
             continue
-        result = subprocess.run([sys.executable, 'scripts/checkpoint_rebase.py', '--onto', onto,
-                                 '--chain', entry['head']], text=True, capture_output=True)
+        result = subprocess.run([sys.executable, os.path.join(helpers, 'checkpoint_rebase.py'),
+                                 '--onto', onto, '--chain', entry['head']],
+                                text=True, capture_output=True)
         sys.stdout.write(result.stdout)
         sys.stderr.write(result.stderr)
         rebased = [line.split('\t')[2] for line in result.stdout.splitlines()
                    if line.startswith('chain\t')]
         if result.returncode != 0 or not rebased:
+            # Back on the stack's top (forced: a stopped restamp or ledger
+            # re-append leaves generated files modified) for the next entry.
+            git('checkout', '--quiet', '--force', '--detach', onto, check=False)
             blocked.append(entry)
             drop_entry(entry, 'blocked', f'rebase onto {onto[:12]} stopped '
                                          f'(checkpoint_rebase exit {result.returncode})')
