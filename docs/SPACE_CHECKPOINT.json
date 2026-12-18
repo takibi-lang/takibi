@@ -1,12 +1,12 @@
 {
   "date": "2026-12-18",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "d22b5e6ea87d295074ef750046842ef2febed9f7260457f38592582d909ada39",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto ddc9381d: this branch's review, rebound to the merged sources (upstream's record was 2026-12-18 incremental/reuse). Issue #1786: init-flow checker change only (lib/init_flow.ml, acceptance of uninitialized slice descriptors); scripts/space_delta.py origin/main built both kernels (test and production roots) at origin/main and at the branch head.",
+  "decision": "reuse",
+  "source_sha256": "66516eb14e4399d464d43418591fe671c1141e2cc5ca2cc7466deb19941f81c5",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto e1258c3b: this branch's review, rebound to the merged sources (upstream's record was 2026-12-18 incremental/measured). Issue #1785 on origin/main eff6ba10f: lib/init_flow.ml loop_head now feeds selector invalidations back into the loop head. Checker-only change: it can only reject more programs and adds no code generation path, so the kernels it still accepts compile to the same images; no workload re-run.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured: text, data, BSS and usable RAM start identical on QEMU and RPi5; production image bytes identical on both targets. The change alters acceptance only, not code generation.",
+  "assessment": "Reuse: no code generation, layout, allocator or kernel source change; the previous measured record (#1843, 3560d1d07) stands. make kernelbuild-check and slowcheck passed at the branch head.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
