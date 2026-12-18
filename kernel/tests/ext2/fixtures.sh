@@ -119,29 +119,16 @@ fixture_ext2_enospc() {
 fixture_ext2_enospc
 report ext2-enospc $?
 
-# GitHub issue #1801 S3 (ii): the EL0-visible half of the process fan-out
-# probe. Three siblings of this shell, the middle one collected first by
-# pid, each with its own status.
-fixture_process_fanout() {
-    sh -c 'exit 11' & first=$!
-    sh -c 'exit 12' & middle=$!
-    sh -c 'exit 13' & last=$!
-    [ "$first" != "$middle" ] && [ "$middle" != "$last" ] || return 1
-    wait "$middle"; [ "$?" -eq 12 ] || return 1
-    wait "$first"; [ "$?" -eq 11 ] || return 1
-    wait "$last"; [ "$?" -eq 13 ]
-}
-fixture_process_fanout
-report process-fanout $?
 
 # GitHub issue #1801 S3 (option (ii) for G1a/G1b): the syscall results an EL0
 # program sees, from /lib/syscall-fixture (kernel/arch/arm64/kernel/
 # syscall_fixture.tkb). It exits with one bit per failed check: 1 descriptors
-# grow to RLIMIT_NOFILE then EMFILE, 2 EFAULT, 4 EINVAL, 8 ENOMEM. Any other
-# status (it did not run, or died) fails all four.
+# grow to RLIMIT_NOFILE then EMFILE, 2 EFAULT, 4 EINVAL, 8 ENOMEM, 16 fan-out
+# and wait4 by pid. Any other status (it did not run, or died) fails all five.
 /lib/syscall-fixture
 syscall_status=$?
-[ "$syscall_status" -lt 16 ] || syscall_status=15
+[ "$syscall_status" -lt 32 ] || syscall_status=31
+report process-fanout $(((syscall_status >> 4) & 1))
 report fd-emfile $((syscall_status & 1))
 report syscall-efault $(((syscall_status >> 1) & 1))
 report syscall-einval $(((syscall_status >> 2) & 1))
