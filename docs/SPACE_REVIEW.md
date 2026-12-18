@@ -1966,3 +1966,15 @@ bytes differ (112 bytes on QEMU, 117 on RPi5, at equal lengths): the
 security_floor_degrade call now passes the borrowed BootPhase token. The
 test driver's report moved from the common probes to just after
 boot_phase_end, which costs no space.
+
+## Path-matched /dev/null (#1846, 2026-12-18)
+
+A NullDevice fd kind, its open, read and write branches, and the image
+recipe no longer copying a regular file to /dev/null. Measured with
+llvm-size-20 and llvm-nm-20 against an origin/main worktree (space_delta.py's
+own base build hit a fresh-tree parallel link race on rpi5 peer_read.elf;
+a second make in the same tree built it). Text (bytes): test QEMU
+936228 -> 937060 (+832), RPi5 4355496 -> 4359256 (+3760, of which .text
++704 and .rodata +2928 from the embedded image and strings); production
+QEMU 690916 -> 691748 (+832), RPi5 4109316 -> 4113076 (+3760). Data
+unchanged; usable RAM start unchanged on all four images. Accepted.
