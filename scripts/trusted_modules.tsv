@@ -50,6 +50,7 @@ kernel/arch/arm64/kernel/user_entry_extern.tkb	4	2	30	present when the trusted-m
 kernel/arch/arm64/kernel/user_payload.tkb	58	210	14	present when the trusted-module list was added (#1622)
 kernel/arch/arm64/kernel/vector_table.tkb	0	0	2	present when the trusted-module list was added (#1622)
 kernel/arch/arm64/mm/mmu.tkb	2	2	5	present when the trusted-module list was added (#1622)
+kernel/arch/riscv/mm/mmu.tkb	2	2	0	the Sv32 page-table entry read and write over resolved physical tables, the analogue of the arm64 mmu.tkb entry accessors (#1841)
 kernel/boot/fdt.tkb	1	1	0	present when the trusted-module list was added (#1622)
 kernel/drivers/dma_address.tkb	3	0	0	present when the trusted-module list was added (#1622)
 kernel/drivers/net/rp1_gem.tkb	1	0	0	present when the trusted-module list was added (#1622)

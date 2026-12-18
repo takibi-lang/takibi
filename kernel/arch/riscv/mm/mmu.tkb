@@ -1,9 +1,22 @@
-// GitHub issue #1841 slice 4: the riscv32 MMU operations neutral code names
-// as kernel/arch/@/mm/mmu.tkb. This slice supplies the two that
-// kernel/mm/asid.tkb calls; slice 5 adds the Sv32 root and leaf walk on
-// mm/sv32.tkb (#1610).
+use "kernel/arch/@/arch.tkb";
+module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arch.tkb
+
+// GitHub issue #1841: the riscv32 MMU operations neutral code names as
+// kernel/arch/@/mm/mmu.tkb. Slice 4 supplied the two kernel/mm/asid.tkb
+// calls; slice 5c adds the user window's walk over raw physical tables.
+// The operations that take kernel/mm types or change a kernel/mm witness
+// (mmu_pte_update, mmu_pte_clear, mmu_pte_reprotect, mmu_clear_user_table,
+// mmu_user_leaf_install, mmu_user_leaf_remove, mmu_init_root, activation)
+// come with slice 5d,
+// when kernel/mm/address_space.tkb compiles for riscv.
 //
 // Current limitations (2026-12-18):
+// - Every flush here is THIS hart only (mmu_tlb_invalidate_all, the
+//   per-page and per-ASID flushes). arm64's tlbi ... is forms reach every
+//   core; on riscv a page released after an unmap may still be cached by
+//   another hart until the remote fence (D58: an IPI plus a local
+//   sfence.vma) exists, #1841 plan slice 8. No riscv image runs these on
+//   more than one hart before then.
 // - mmu_tlb_invalidate_all flushes THIS hart only. A rollover runs with
 //   every other hart stopped, and on arm64 its `tlbi vmalle1is` reaches
 //   them all; on riscv each stopped hart must sfence.vma before it runs
@@ -46,4 +59,57 @@ const MMU_ROOT_PAGE_COUNT: usize = 1;
 
 inline fn mmu_root_branch_table_of(root_physical: usize) -> usize {
     return root_physical;
+}
+
+// GitHub issue #1590's neutral walk on Sv32 (#1841 slice 5c): the root is
+// the branch table, and the user window USER_TEXT_VA .. +1 GiB is root
+// entries SV32_USER_ROOT_FIRST .. +256, each a pointer to one 1024-entry
+// leaf table. kernel/mm passes branch 0..<USER_LEAF_TABLE_COUNT; the root
+// index is SV32_USER_ROOT_FIRST + branch.
+const USER_LEAF_TABLE_COUNT: usize = 256;
+const USER_LEAF_ENTRY_COUNT: usize = 1024;
+const USER_SPACE_PAGE_COUNT: usize = 262144;
+private const SV32_USER_ROOT_FIRST: usize = USER_TEXT_VA / 0x400000;
+private const SV32_TABLE_ENTRY_COUNT: usize = 1024;
+// The PPN field as user_pte.tkb reads it: frames below 4 GiB, the only
+// ones a 32-bit usize can name.
+private const SV32_ENTRY_PPN_MASK: usize = 0x3FFFFC00;
+private const SV32_ENTRY_FLAGS_MASK: usize = 0x3FF;
+private const SV32_ENTRY_VALID: usize = 0x1;
+private const SV32_ENTRY_RWX: usize = 0xE;
+
+private fn sv32_entry_write(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as usize}, value: usize) !{unsafe} {
+    // `base` is a resolved physical page-table address, identity mapped
+    // in kernel RAM; this file is the trust root that says so.
+    let entry: *usize = unsafe { (base + index * 4) as *usize };
+    *entry = value;
+}
+
+private fn sv32_entry_read(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as usize}) -> usize !{unsafe} {
+    let entry: *usize = unsafe { (base + index * 4) as *usize };
+    return *entry;
+}
+
+private fn sv32_user_root_index(branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> {0..<SV32_TABLE_ENTRY_COUNT as usize} {
+    static_assert(SV32_USER_ROOT_FIRST + USER_LEAF_TABLE_COUNT <= SV32_TABLE_ENTRY_COUNT &&
+                  USER_LEAF_TABLE_COUNT * USER_LEAF_ENTRY_COUNT == USER_SPACE_PAGE_COUNT,
+                  "the user window is whole root entries inside the root");
+    return (SV32_USER_ROOT_FIRST + branch) % SV32_TABLE_ENTRY_COUNT;
+}
+
+fn mmu_pte_read(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize}) -> usize {
+    return sv32_entry_read(leaf_physical, index);
+}
+
+// A branch's leaf table, or 0 when the root entry is not a pointer (V set,
+// R/W/X clear).
+fn mmu_user_leaf_physical(root_physical: usize, branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize {
+    let entry: usize = sv32_entry_read(root_physical, sv32_user_root_index(branch));
+    if ((entry & (SV32_ENTRY_VALID | SV32_ENTRY_RWX)) != SV32_ENTRY_VALID) { return 0; }
+    return (entry & SV32_ENTRY_PPN_MASK) << 2;
+}
+
+// One address space's non-global translations at every level, this hart.
+fn mmu_tlb_invalidate_asid(asid: usize) {
+    sfence_vma_asid(asid);
 }

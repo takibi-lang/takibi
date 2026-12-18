@@ -29787,6 +29787,8 @@ fn check() {
          "fence", "fence";
          "fence_i", "fence.i";
          "sfence_vma", "sfence.vma";
+         "sfence_vma_asid", "sfence.vma\tzero, a0";
+         "sfence_vma_va", "sfence.vma\ta0";
          "wfi", "wfi";
          "csrr_sstatus", "csrr\ta0, sstatus";
          "csrw_sstatus", "csrw\tsstatus, a0";
@@ -30112,7 +30114,8 @@ fn check() {
        List.iter (fun name ->
          expect_type_error "compiler builtin"
            (Printf.sprintf "fn %s() {}" name) ())
-         ["fence"; "fence_i"; "sfence_vma"; "csrr_satp"; "csrw_satp"]);
+         ["fence"; "fence_i"; "sfence_vma"; "sfence_vma_asid"; "sfence_vma_va";
+          "csrr_satp"; "csrw_satp"]);
 
   (* GitHub issue #762: every function an !{mmu_off} root reaches is
      compiled +strict-align, so LLVM forms no unaligned (merged vector)

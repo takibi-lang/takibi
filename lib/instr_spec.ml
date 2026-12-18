@@ -77,6 +77,7 @@ let also arch asm spec = { spec with lowerings = spec.lowerings @ [arch, asm] }
    instructions the port needs first. A CSR is named by the builtin, never
    by an operand (#226): one row per CSR and direction. *)
 let rv_bare name asm = { (bare name asm) with lowerings = [Riscv32, asm] }
+let rv_write1 name asm = { (write1 name "") with lowerings = [Riscv32, asm] }
 let rv_bare_read name asm =
   { (read name "") with lowerings = [Riscv32, asm] }
 let csrr csr =
@@ -149,6 +150,13 @@ let all = [
   rv_bare "fence" "fence";
   rv_bare "fence_i" "fence.i";
   rv_bare "sfence_vma" "sfence.vma";
+  (* GitHub issue #1841 slice 5c: the operand forms, as tlbi_aside1is and
+     tlbi_vae1is are on AArch64. `sfence_vma_asid(asid)` drops one address
+     space's non-global translations, at every level; `sfence_vma_va(va)`
+     drops every address space's translations of one page. An operand
+     selecting an ASID or a VA is a counted raw site, like the tlbi rows. *)
+  { (rv_write1 "sfence_vma_asid" "sfence.vma zero, $0") with raw_site = true };
+  { (rv_write1 "sfence_vma_va" "sfence.vma $0, zero") with raw_site = true };
   (* GitHub issue #1548: the S-mode CSRs trap entry and the MMU need. A
      satp write changes what every address means: a raw site, like
      msr_ttbr0_el1. *)

@@ -1,0 +1,37 @@
+use "kernel/arch/@/arch.tkb";
+module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arch.tkb
+
+// GitHub issue #1841 slice 5 (decision (a), revised 2026-12-18): the Sv32
+// virtual layout on the takibi-hardware SoC, whose map is
+// models/soc_model/src/soc_map.ml and ip/fb/src/fb_contract.ml at the
+// commit hardware.lock pins (023bb0c6d when this was written).
+//
+//   0x00000000 .. 0x40000000  devices, identity (boot ROM, CLINT, PLIC,
+//                             UART, flash, framebuffer; the last device
+//                             ends at 0x31000100)
+//   0x40000000 .. 0x80000000  the user window: Sv32 root entries 256..511,
+//                             each a 1024-entry leaf table (1 GiB)
+//   0x80000000 .. 0xC0000000  kernel RAM, identity (8 MiB on the board)
+//   0xC0000000 .. 0xE0000000  process stack aliases (512 MiB cap)
+//
+// QEMU virt, which stands in for the board, puts PCIe windows at
+// 0x30000000 and 0x40000000; the kernel maps neither.
+const USER_TEXT_VA: usize = 0x40000000;
+const KERNEL_RAM_VA: usize = 0x80000000;
+const KERNEL_STACK_ALIAS_BASE: usize = 0xC0000000;
+const KERNEL_STACK_ALIAS_BYTES: usize = 0x20000000;
+
+// The highest device end in the pinned SoC map; every device mapping lies
+// below USER_TEXT_VA.
+const PLATFORM_DEVICE_END: usize = 0x31000100;
+
+fn platform_layout_ok() -> bool {
+    static_assert(PLATFORM_DEVICE_END <= USER_TEXT_VA,
+                  "every device lies below the user window");
+    static_assert(USER_TEXT_VA == 0x40000000 && KERNEL_RAM_VA == USER_TEXT_VA + 0x40000000,
+                  "the user window is the 1 GiB below kernel RAM");
+    static_assert(KERNEL_STACK_ALIAS_BASE >= KERNEL_RAM_VA + 0x40000000 &&
+                  KERNEL_STACK_ALIAS_BYTES <= 0x20000000,
+                  "the stack aliases lie above kernel RAM and within their cap");
+    return true;
+}

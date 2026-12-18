@@ -169,6 +169,8 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | `fence` | instruction |
 | `fence_i` | instruction |
 | `sfence_vma` | instruction |
+| `sfence_vma_asid` | instruction |
+| `sfence_vma_va` | instruction |
 | `csrr_sstatus` | instruction |
 | `csrw_sstatus` | instruction |
 | `csrr_sie` | instruction |

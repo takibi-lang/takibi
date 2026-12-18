@@ -41,6 +41,12 @@ from pass_line import report_pass
 from source_scan import code_only, code_skeleton, function_header
 
 PLATFORM_ROOT = pathlib.Path("kernel/platform")
+# Platforms of another architecture's kernel, which reads none of the
+# compared platforms' files: parity is a property within one kernel family
+# (GitHub issue #1841: the riscv32 takibi-hardware SoC layout).
+OTHER_ARCH_PLATFORMS = {
+    "takibi_soc": "riscv32 (#1841); its kernel reads no qemu or rpi5 platform file",
+}
 
 # name -> why this identical pair is not a finding.  Adding a name here is a
 # claim; removing the duplication is better.
@@ -238,7 +244,8 @@ def collect(platform):
 
 
 def main():
-    platforms = sorted(p.name for p in PLATFORM_ROOT.iterdir() if p.is_dir())
+    platforms = sorted(p.name for p in PLATFORM_ROOT.iterdir()
+                       if p.is_dir() and p.name not in OTHER_ARCH_PLATFORMS)
     if len(platforms) < 2:
         report_pass("platform-parity",
                     f"{len(platforms)} platform, nothing to compare",

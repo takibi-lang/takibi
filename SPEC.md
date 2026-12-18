@@ -4560,13 +4560,15 @@ RV32.
 
 **RISC-V (RV32) instruction builtins**, the same shape: `fence` (the full
 `fence iorw, iorw`), `fence_i` (Zifencei), `sfence_vma` (no operand: every
-translation); and one CSR read `csrr_<csr>() -> usize` or write
+translation), `sfence_vma_asid(asid)` (one address space's non-global
+translations) and `sfence_vma_va(va)` (one page, every address space; #1841); and one CSR read `csrr_<csr>() -> usize` or write
 `csrw_<csr>(v: usize)` per CSR, never a CSR chosen by an operand:
 `csrr_sstatus`, `csrw_sstatus`, `csrr_sie`, `csrw_sie`, `csrr_sip`, `csrw_sip`,
 `read_tp` (#1675: the hart id in `tp`), `csrr_stvec`, `csrw_stvec`, `csrr_sscratch`, `csrw_sscratch`, `csrr_sepc`,
 `csrw_sepc`, `csrr_scause`, `csrr_stval`, `csrr_satp`, `csrw_satp`,
 `csrr_time`, `csrr_timeh`, `csrw_stimecmp`, `csrw_stimecmph` (Sstc, #1671).
-`csrw_satp` is a counted raw site like `msr_ttbr0_el1`. A RISC-V `wfi` is
+`csrw_satp`, `sfence_vma_asid` and `sfence_vma_va` are counted raw sites
+like `msr_ttbr0_el1` and the `tlbi` operand forms. A RISC-V `wfi` is
 not `interrupt_wait()` either (#85).
 
 Each instruction builtin lowers only on the targets its row in
