@@ -96,3 +96,16 @@ EINVAL and ENOMEM results an EL0 caller sees (`syscall-efault`,
 the production fixture boot runs without the QEMU network peer.
 The ceilings were lowered to the S3 measurement after the rebase onto
 2c78da076 (qemu 928 symbols, 168248 bytes; rpi5 927, 167524).
+
+## Closing #1801
+
+S4 (G4 echo paths to EL0) was dropped by decision (a) on #1801: the
+production fixture boot runs without the QEMU network peer, so G4 stays in
+the kernel as class (b). Every S3 EL0 fixture was shown to go red on both
+kernels under a local mutation of the kernel check it covers (rule 3 of the
+plan; diffs and transcripts on #1801). The proofs found `process-fanout`
+blind as a shell fixture -- BusyBox ash reaps with wait4(-1) and maps
+statuses itself -- so it now lives in `/lib/syscall-fixture`, which calls
+wait4 by pid, once with all children already zombies and once while they
+may still run. What stays in the test root is class (b), held by the
+ceilings above.
