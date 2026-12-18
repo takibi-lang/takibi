@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2203 | 2026-10-12 .. 2026-12-18 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2204 | 2026-10-12 .. 2026-12-18 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 496 |
-| tooling | 539 |
+| tooling | 540 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 721 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1275 |
+| review | 1276 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 305 |
 | compiler lint | 16 |
 | model check | 65 |
-| build check | 742 |
+| build check | 743 |
 | test | 460 |
 | none | 619 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 66 | 85 | 6 | 10 | 95 | 165 | 20 | 4 | 9 | 0 | 0 | 460 |
+| 2026-12 | 66 | 85 | 6 | 10 | 95 | 166 | 20 | 4 | 9 | 0 | 0 | 461 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 3 | 108 | 4 | 13 | 320 | 1 | 460 |
+| 2026-12 | 7 | 4 | 3 | 108 | 4 | 13 | 321 | 1 | 461 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 5 | 8 | 192 | 81 | 135 | 460 |
+| 2026-12 | 39 | 5 | 8 | 193 | 81 | 135 | 461 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -251,3 +251,4 @@ every total and trend below leaves them out.
 | D2709 | 2026-12-18 | tooling | check_timing_controls_hogged.py classified a control as timing-sensitive only by the shell sleep N, a few clock calls and timeout=, so Python time.sleep(), *_ns clocks, shell timeout N, read -t N and numeric .wait(N)/.join(N) went unmatched and six controls, among them slowcheck_lease_wait.py, had no beside-a-hog row | build check | #1796 |
 | D2710 | 2026-12-18 | tooling | the land queue ran scripts/checkpoint_rebase.py from whatever the checkout held; after a middle entry's rebase stopped, that was the entry's old base, whose helper had no --chain, so every later entry was dropped as blocked in the first real queue run | test | #1852 |
 | D2711 | 2026-12-18 | tooling | defect_rebase remapped only the rebased branch's own cited commits; a queue entry stacked on an earlier entry kept that entry's pre-rebase hashes (D2706 and D2707 of the third queue run), so langcheck failed and the entry was blamed as culprit | test | #1852 |
+| D2712 | 2026-12-18 | tooling | check_pinned_downloads.py counted a curl or wget as a fetch only when an option followed the command word, and the Makefile recipe rule looked for curl only, so a URL-first or variable-first fetch and a wget recipe passed unexamined | build check | #1795 |
