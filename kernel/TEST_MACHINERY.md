@@ -103,7 +103,11 @@ release before init collects the child. `KERNEL_PEER_EXIT_CONTROL=unpin`
 restores the former wide mask at the reply and must fail with the migration
 diagnosis. The reply breakpoint is inserted only after a write watchpoint
 sees `workload_busy_pair.peer_exit_cpu` set, so earlier syscall returns do
-not stop the VM (#876). A missing DDB checkpoint also preserves live workload state,
+not stop the VM (#876). That first wait spans init.sh and the busy pair,
+longer than one tick window on a loaded host (TCG ticks follow host time),
+so a window in which the guest wrote UART output starts another; it ends
+QUIET only after a whole window with neither the write nor any guest output
+(#1855). A missing DDB checkpoint also preserves live workload state,
 per-core execution state, and registers in `checkpoint-failure-gdb.log`.
 A failing run's whole capture is archived under
 `_build/kernel-ddb-qemu-failures/`, and a scripted BREAK that never fired
