@@ -355,6 +355,17 @@ resource_lease_aggregates_wait() {
 }
 
 # Return once no land's allcheck runs; nonzero after the lease timeout.
+# GitHub issue #1854: a wait for a land is a receipt beside the vCPU waits,
+# so a worker's lane timing separates waiting from running.
+resource_lease_land_record_wait() {
+    local target="$1" began="$2" ended="$3"
+    [ -n "${TAKIBI_LANE_TIMING_DIR:-}" ] || return 0
+    mkdir -p "$TAKIBI_LANE_TIMING_DIR" 2>/dev/null || return 0
+    target="$(printf '%s' "${TAKIBI_AWAIT_TIMING_LANE:-$target}" | tr -d '"\\')"
+    printf '{"lane":"%s","wait_start":%s,"ended":%s}\n' "$target" "$began" "$ended" \
+        >>"$TAKIBI_LANE_TIMING_DIR/land-lock.waits" 2>/dev/null || true
+}
+
 resource_lease_land_wait() {
     local fd lock target="${1:-QEMU}"
     [ -n "${TAKIBI_LAND_ALLCHECK:-}" ] && return 0
@@ -362,6 +373,8 @@ resource_lease_land_wait() {
     mkdir -p "$(dirname "$lock")"
     exec {fd}>"$lock"
     if ! flock -n -s "$fd"; then
+        local began
+        began="$(date +%s.%3N)"
         echo "[lease] waiting for a land's allcheck to finish before starting $target:" \
              "$(resource_lease_holder_line "$(resource_lease_dir)/land.holder")" >&2
         # GitHub issue #1683: name this checkout as queued, not running, for
@@ -375,9 +388,11 @@ resource_lease_land_wait() {
                  "${RESOURCE_LEASE_TIMEOUT_SECONDS}s" >&2
             rm -f "$marker"
             exec {fd}>&-
+            resource_lease_land_record_wait "$target" "$began" null
             return 1
         fi
         rm -f "$marker"
+        resource_lease_land_record_wait "$target" "$began" "$(date +%s.%3N)"
         echo "[lease] the land's allcheck finished" >&2
     fi
     exec {fd}>&-

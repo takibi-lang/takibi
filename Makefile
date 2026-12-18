@@ -41,6 +41,19 @@ export TAKIBI_LANE_ROOT_PID
 # skipped the check. scripts/slowcheck_make_delete_on_error.py is the control.
 .DELETE_ON_ERROR:
 
+# GitHub issue #1854: a top-level make outside an aggregate keeps the same
+# per-lane receipts an allcheck does (scripts/lane_timing.sh: wall time and
+# CPU per lane, vCPU-lease and land-lock waits), appended per worktree under
+# _build/worker-lane-timing, so a worker's gate rounds can be measured.
+# allcheck and cicheck* export their own run directory over this one.
+# scripts/summarize_worker_lanes.py reads it.
+WORKER_LANE_TIMING_DIR := $(CURDIR)/_build/worker-lane-timing
+ifeq ($(MAKELEVEL),0)
+ifeq ($(TAKIBI_LANE_TIMING_DIR),)
+export TAKIBI_LANE_TIMING_DIR := $(WORKER_LANE_TIMING_DIR)
+endif
+endif
+
 # Invoke the built binary directly rather than "dune exec takibi --": dune
 # exec re-checks/re-locks the workspace on every call, which serializes
 # concurrent invocations under `make -j`. Every .o rule below depends on
