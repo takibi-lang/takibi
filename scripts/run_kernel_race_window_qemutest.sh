@@ -307,6 +307,10 @@ PYCONTROL
 fi
 if [ "${KERNEL_QEMU_RACE_WINDOW_ARMED:-run}" = skip ]; then
     echo "PASS $LABEL: with the check reverted, the $WORKLOAD failed showing $SIGNATURE"
+elif [ "${KERNEL_QEMU_RACE_WINDOW_ARMED:-run}" = combined ]; then
+    echo "PASS $LABEL: armed in the combined boot; with the check reverted, the $WORKLOAD failed showing $SIGNATURE"
+elif [ -n "$ARMED_WITH" ]; then
+    echo "PASS $LABEL: armed together with $ARMED_WITH, the $WORKLOAD passed and every hold ran; with the check reverted, it failed showing $SIGNATURE"
 else
     echo "PASS $LABEL: armed, the $WORKLOAD passed; with the check reverted, it failed showing $SIGNATURE"
 fi
