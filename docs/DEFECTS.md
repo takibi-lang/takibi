@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2199 | 2026-10-12 .. 2026-12-18 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2200 | 2026-10-12 .. 2026-12-18 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 318 |
+| compiler | 319 |
 | kernel | 634 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 721 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1273 |
+| review | 1274 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 16 |
 | model check | 65 |
 | build check | 741 |
-| test | 457 |
+| test | 458 |
 | none | 619 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 65 | 85 | 6 | 10 | 95 | 162 | 20 | 4 | 9 | 0 | 0 | 456 |
+| 2026-12 | 66 | 85 | 6 | 10 | 95 | 162 | 20 | 4 | 9 | 0 | 0 | 457 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 1 | 108 | 4 | 13 | 318 | 1 | 456 |
+| 2026-12 | 7 | 4 | 1 | 108 | 4 | 13 | 319 | 1 | 457 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 5 | 8 | 191 | 78 | 135 | 456 |
+| 2026-12 | 39 | 5 | 8 | 191 | 79 | 135 | 457 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -247,3 +247,4 @@ every total and trend below leaves them out.
 | D2705 | 2026-12-18 | kernel | since #1610 every address-space root is a two-page page_alloc_contiguous run, and the aligned scan always started at the lowest address, so process churn rescanned the low pages the boot head pop had filled: 355 visits per call and a 45.76 us IRQ-masked page-lock hold on RPi5 | test | #812,#1841 |
 | D2706 | 2026-12-18 | tooling | the land queue ran scripts/checkpoint_rebase.py from whatever the checkout held; after a middle entry's rebase stopped, that was the entry's old base, whose helper had no --chain, so every later entry was dropped as blocked in the first real queue run | test | #1852 |
 | D2707 | 2026-12-18 | test | the unseeded fdt-multibank boot reported its /proc security list only after the contention probes, whose thousands of all-core rendezvous print nothing; under land load a vCPU waiting for a host CPU stalled every core past the 10 s no-output window | build check | #1849 |
+| D2708 | 2026-12-18 | compiler | the definite-initialization checker looked a callee's borrow uninit and ensures contract up by bare name, where the last overload of that name won, unless the program tracked projected owners | test | #1787 |
