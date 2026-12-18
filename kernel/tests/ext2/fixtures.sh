@@ -146,6 +146,24 @@ report fd-emfile $((syscall_status & 1))
 report syscall-efault $(((syscall_status >> 1) & 1))
 report syscall-einval $(((syscall_status >> 2) & 1))
 report syscall-enomem $(((syscall_status >> 3) & 1))
+# GitHub issue #1846: /dev/null is a device, not an ext2 file. A shell
+# redirection (O_CREAT|O_TRUNC) and a plain open both reach it; writes are
+# taken whole, reads are end of file, and ext2's free counts do not move.
+fixture_dev_null() {
+    before=$(stat -f -c '%a %d' /) || return 1
+    i=0
+    while [ "$i" -lt 64 ]; do
+        echo "discarded line $i" >/dev/null || return 1
+        i=$((i + 1))
+    done
+    dd if=/hello.txt of=/dev/null bs=512 count=8 2>/dev/null || return 1
+    [ -z "$(cat /dev/null)" ] || return 1
+    [ "$(dd if=/dev/null bs=512 count=1 2>/dev/null | wc -c)" -eq 0 ] || return 1
+    after=$(stat -f -c '%a %d' /) || return 1
+    [ "$before" = "$after" ]
+}
+fixture_dev_null
+report dev-null $?
 
 # A planted failure for the lane's own control (never set on a land).
 if [ -e /etc/fixture-fail ]; then

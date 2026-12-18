@@ -7,4 +7,5 @@ fixture fd-emfile: ok
 fixture syscall-efault: ok
 fixture syscall-einval: ok
 fixture syscall-enomem: ok
-fixtures: end 9 ok
+fixture dev-null: ok
+fixtures: end 10 ok
