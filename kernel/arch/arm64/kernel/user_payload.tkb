@@ -689,11 +689,21 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), svc5(57, 6, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(57, 5, 0, 0, 0, 0) != 0);
 
+    // GitHub issue #1901: accept4 refuses SOCK_NONBLOCK and any unknown
+    // flag with EINVAL before a handshake, and takes SOCK_CLOEXEC.
+    fail_if(src_loc(), svc5(242, 4, 0, 0, 0x800, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(242, 4, 0, 0, 0x80800, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(242, 4, 0, 0, 1, 0) != EINVAL_RC);
     // Reuse fd 5, read one byte, then close with the second byte still queued.
-    fail_if(src_loc(), svc5(242, 4, 0, 0, 0, 0) != 5);
+    fail_if(src_loc(), svc5(242, 4, 0, 0, 0x80000, 0) != 5);
+    accept4_cloexec_flag_probe();
     fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 1, 0, 0) != 1);
     fail_if(src_loc(), user_payload_rx_buf[0] != 0x75);
-    fail_if(src_loc(), svc5(57, 5, 0, 0, 0, 0) != 0);
+    // GitHub issue #1901: the close is exec's. A forked child holds the
+    // last reference when it execs, and the peer's wait for the FIN
+    // (kernel_net_test.py's init_close_with_unread_data) fails if exec
+    // dropped the descriptor without closing the transport.
+    accept4_cloexec_exec_probe();
     fail_if(src_loc(), svc5(57, 4, 0, 0, 0, 0) != 0);
 
 
@@ -2380,6 +2390,61 @@ fn getpeername_connected_probe(bytes: borrow [u8; 40..], area: usize,
     // are EBADF.
     fail_if(src_loc(), svc5(210, 99, 1, 0, 0, 0) != EBADF_RC);
     fail_if(src_loc(), svc5(206, 99, area, 0, 0, 0) != EBADF_RC);
+}
+
+// GitHub issue #1901: accept4's SOCK_CLOEXEC sets fd 5's FD_CLOEXEC, and
+// F_SETFD clears and sets it on the connected socket.
+fn accept4_cloexec_flag_probe() !{unsafe} {
+    fail_if(src_loc(), svc5(25, 5, 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), svc5(25, 5, 2, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(25, 5, 1, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(25, 5, 2, 1, 0, 0) != 0);
+    fail_if(src_loc(), svc5(25, 5, 1, 0, 0, 0) != 1);
+}
+
+// GitHub issue #1901: the parent closes its fd 5 first, then lets the
+// child exec /bin/sh -c "exit 0" with the close-on-exec fd 5 as the
+// connection's last holder, so exec's close sends the FIN.
+fn accept4_cloexec_exec_probe() !{unsafe} {
+    let mut fds: [u8; 8];
+    payload_pipe(src_loc(), fds as []u8);
+    let fds_base: *u8 = fds as *u8;
+    let read_fd: usize = payload_read_u64(fds_base, 0) & 0xFFFFFFFF;
+    let write_fd: usize = payload_read_u64(fds_base, 0) >> 32;
+    let mut text: [u8; 24];
+    let words: []const u8 = bs"/bin/sh\0sh\0-c\0exit 0\0";
+    for index: usize in 0..<21 { text[index] = words[index]; }
+    for index: usize in 21..<24 { text[index] = 0; }
+    let text_base: *u8 = text as *u8;
+    let mut argv: [u8; 32];
+    payload_put_u64(argv[0..<8], ptr_of(text_base, 8));
+    payload_put_u64(argv[8..<16], ptr_of(text_base, 11));
+    payload_put_u64(argv[16..<24], ptr_of(text_base, 14));
+    payload_put_u64(argv[24..<32], 0);
+    let mut envp: [u8; 8];
+    payload_put_u64(envp[0..<8], 0);
+    let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let mut go: [u8; 1];
+        go[0] = 0;
+        svc5(57, write_fd, 0, 0, 0, 0);
+        if (svc5(63, read_fd, go as *u8 as usize, 1, 0, 0) != 1) {
+            svc5(93, 98, 0, 0, 0, 0);
+        }
+        svc5(221, ptr_of(text_base, 0), argv as *u8 as usize,
+             envp as *u8 as usize, 0, 0);
+        svc5(93, 99, 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), child >= 0x8000000000000000);
+    fail_if(src_loc(), svc5(57, read_fd, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(57, 5, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(64, write_fd, ptr_of(text_base, 0), 1, 0, 0) != 1);
+    fail_if(src_loc(), svc5(57, write_fd, 0, 0, 0, 0) != 0);
+    let mut status: [u8; 8];
+    payload_put_u64(status[0..<8], 0xFF);
+    let status_base: *u8 = status as *u8;
+    fail_if(src_loc(), svc5(260, child, ptr_of(status_base, 0), 0, 0, 0) != child);
+    fail_if(src_loc(), (payload_read_u64(status_base, 0) & 0xFFFFFFFF) != 0);
 }
 
 fn getcwd_kernel_probe() !{unsafe} {
