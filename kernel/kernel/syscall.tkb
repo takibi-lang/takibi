@@ -2375,6 +2375,30 @@ private fn kernel_connected_descriptor_close_owned(fd: usize,
     return true;
 }
 
+// GitHub issue #1901: exec's close of every close-on-exec connected
+// descriptor, before the generic pass. A close that cannot finish (no
+// network capability was ever installed) leaves the descriptor to that
+// pass, as an exiting process's unframed reap gives up on it.
+fn kernel_connected_close_exec_descriptors() {
+    let process: usize = kernel_syscall_process_key();
+    let mut from: usize = 0;
+    let mut scanning: bool = true;
+    while (scanning) {
+        scanning = false;
+        match unified_fd_next_open(process, from) {
+            UnifiedFdScanResult::Done => {}
+            UnifiedFdScanResult::Found(fd) => {
+                if (kernel_connected_fd_is_open(fd) &&
+                    unified_fd_close_on_exec(process, fd)) {
+                    let closed: bool = kernel_connected_descriptor_close(fd);
+                }
+                from = fd + 1;
+                scanning = true;
+            }
+        }
+    }
+}
+
 enum SyscallConnectedRelease: u8 { Descriptor; Transport; Replace; }
 
 private fn syscall_connected_release_frame(
@@ -6212,6 +6236,11 @@ private fn kernel_syscall_child_exec_enter(frame: sink FrameRef[process, Excepti
     // then on a descriptor set with F_SETFD or F_DUPFD_CLOEXEC survived
     // execve. GitHub issue #540's unused-function check found the orphaned
     // helper.
+    // GitHub issue #1901: a close-on-exec connected socket (accept4's
+    // SOCK_CLOEXEC, F_SETFD) closes as close(2) does, so the last holder's
+    // exec sends the FIN; the generic pass below would only drop the
+    // descriptor's object and leave the transport open.
+    kernel_connected_close_exec_descriptors();
     unified_fd_close_exec_descriptors(kernel_syscall_process_key());
     // Default-false debugger test switch: stop after the real prepare+commit
     // path without affecting ordinary exec or adding a userspace interface.
@@ -7106,7 +7135,10 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
         };
     if (kernel_listener_state(accept_listener_fd) !=
             UnifiedListenerState::Listening ||
-        (number == 242 && x3 != 0)) {
+        (number == 242 && (x3 | LINUX_O_CLOEXEC) != LINUX_O_CLOEXEC)) {
+        // GitHub issue #1901: accept4 takes SOCK_CLOEXEC (O_CLOEXEC's
+        // value); SOCK_NONBLOCK and any other bit stay EINVAL, decided
+        // before the handshake, since no socket here is non-blocking.
         return SyscallAction::Resume(LINUX_EINVAL);
     }
     // GitHub issue #469: whichever handshake this listener already has
@@ -7313,6 +7345,16 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
                                     return SyscallAction::Resume(LINUX_EAGAIN);
                                 }
                                 UnifiedOpenResult::Ok => {}
+                            }
+                            // GitHub issue #1901: SOCK_CLOEXEC marks the new
+                            // descriptor; exec releases it through
+                            // kernel_connected_close_exec_descriptors.
+                            if (number == 242 && x3 != 0) {
+                                match unified_fd_set_close_on_exec(
+                                        kernel_syscall_process_key(), connected_fd, true) {
+                                    UnifiedFdResult::Invalid => {}
+                                    UnifiedFdResult::Ok => {}
+                                }
                             }
                             return SyscallAction::Resume(connected_fd);
                         }
@@ -11029,7 +11071,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             };
             return syscall_finish_current(frame, SyscallAction::Resume(answer), current_authority);
         }
-        if (syscall_fd_is_plain(fd) == false) {
+        // GitHub issue #1901: F_SETFD also edits a connected socket's flag,
+        // which accept4's SOCK_CLOEXEC sets; exec closes such a socket
+        // through kernel_connected_close_exec_descriptors. A listener
+        // keeps EBADF, as socket() does not yet honour SOCK_CLOEXEC.
+        if (syscall_fd_is_plain(fd) == false &&
+            (command != LINUX_F_SETFD || kernel_connected_fd_is_open(fd) == false)) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
         }
         if (command == LINUX_F_SETFD) {
