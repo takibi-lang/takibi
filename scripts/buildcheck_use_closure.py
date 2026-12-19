@@ -163,24 +163,28 @@ def control():
     write(observed([table]), inv)
     if compare(observed([table]), read_inventory(inv)):
         raise SystemExit("FAIL use-closure-control: a recorded table does not match itself")
+    refused = 0
     # Planted missing use.
     planted = table.read_text() + "b.tkb\tg\tfn\tc.tkb\n"
     table.write_text(planted)
     if not any("outside its `use` closure" in p
                for p in compare(observed([table]), read_inventory(inv))):
         raise SystemExit("FAIL use-closure-control: a new outside-closure name passed")
+    refused += 1
     # Stale row: the reference is fixed but its row stays.
     table.write_text(planted.replace("a.tkb\tf\tfn\tc.tkb\n", ""))
     write(observed([table]) | {("ref", "a.tkb", "f", "fn", "c.tkb")}, inv)
     if not any("stale" in p for p in compare(observed([table]), read_inventory(inv))):
         raise SystemExit("FAIL use-closure-control: a stale row passed")
+    refused += 1
     # A new cycle.
     table.write_text(planted.replace("b.tkb\ta.tkb\n", "b.tkb\tc.tkb\nc.tkb\ta.tkb\n"))
     if not any("new use cycle" in p for p in compare(observed([table]), read_inventory(inv))):
         raise SystemExit("FAIL use-closure-control: a new cycle passed")
+    refused += 1
     report_pass("use-closure-control",
                 "a planted outside-closure name, a stale row and a new cycle are refused",
-                planted=3)
+                refused=refused)
 
 
 def main(argv):
