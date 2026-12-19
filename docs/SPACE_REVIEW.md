@@ -1998,3 +1998,10 @@ bytes of the packed ext2 image that carries the larger EL0 payload. Data
 and usable RAM starts are unchanged; RPi5 production BSS is 4096 bytes
 smaller from page alignment. The 16-byte sockaddr is a stack local in the
 accept arm; no static storage, pool or allocator changed. Accepted.
+
+## #1854 buildcheck pass cache (reuse)
+
+The root Makefile exports TAKIBI_PASS_CACHE for a top-level worker make, turns
+it off in allcheck and cicheck, and runs the four overlay buildchecks through
+scripts/buildcheck_pass_cache.py. No kernel source, layout, kernel recipe or
+code generation changes, so the latest measured review on main stands.
