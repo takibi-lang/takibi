@@ -35,6 +35,7 @@ import re
 import sys
 
 from pass_line import report_pass
+from source_scan import kernel_tree
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -53,7 +54,7 @@ def timed_qemu(extra=()):
 def leasing_python():
     """Python files that take the vCPU lease through qemu_vcpu_lease."""
     found = set()
-    for path in list((ROOT / "scripts").glob("*.py")) + list((ROOT / "kernel").rglob("*.py")):
+    for path in list((ROOT / "scripts").glob("*.py")) + kernel_tree(ROOT, "*.py"):
         if path.name != "qemu_vcpu_lease.py" and re.search(
                 r"^from qemu_vcpu_lease import|^import qemu_vcpu_lease",
                 path.read_text(encoding="utf-8", errors="replace"), re.M):
