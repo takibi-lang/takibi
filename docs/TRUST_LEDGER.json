@@ -9853,7 +9853,7 @@
       "head": "e18ca0e1e",
       "counts": {
         "raw_mint_files": 15,
-        "frame_lines": 13726,
+        "frame_lines": 13725,
         "device_semantics_files": 4,
         "raw_deref_plain": 78,
         "raw_deref_io": 8,
@@ -9876,7 +9876,7 @@
         "frame_api_ratchet": 6
       },
       "changes": {
-        "frame_lines": "#1860 added use lines in frame files (no new frame code)"
+        "frame_lines": "#1860 added use lines in frame files (no new frame code), +4 net"
       }
     }
   ]
