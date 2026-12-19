@@ -8916,6 +8916,77 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
            reg_release(o);
          }"));
 
+  (* GitHub issue #1889: a taint introduced late in a loop body reaches the
+     loop head on the next iteration; the ownership pass fixpoints it. *)
+  Alcotest.test_case
+    "region slice: a late loop-body loan reaches the next iteration (while)"
+    `Quick
+    (expect_type_error
+      "slice 'f' is derived from linear value 'o' and cannot be used after 'o' is consumed"
+      (region_fixture ^
+        "fn reg_loop_late_loan_bad() -> u8 {
+           let idx: {0..<4 as usize} = 0;
+           let mut o = reg_make(idx);
+           let mut f: []u8 = reg_bufs as []u8;
+           let mut n: u32 = 0;
+           let mut acc: u8 = 0;
+           while (n < 3) {
+             reg_release(o);
+             acc = f[0];
+             o = reg_make(idx);
+             f = reg_frame(o);
+             n = n + 1;
+           }
+           reg_release(o);
+           return acc;
+         }"));
+
+  Alcotest.test_case
+    "region slice: a late loop-body loan blocks the next rebind (for)"
+    `Quick
+    (expect_type_error
+      "cannot rebind authority 'o' while derived value 'f' still depends on its current lifetime"
+      (region_fixture ^
+        "fn reg_for_late_loan_bad() -> u8 {
+           let idx: {0..<4 as usize} = 0;
+           let mut o = reg_make(idx);
+           let mut f: []u8 = reg_bufs as []u8;
+           let mut acc: u8 = 0;
+           for i: u32 in 0..<3 {
+             acc = f[0];
+             reg_release(o);
+             o = reg_make(idx);
+             f = reg_frame(o);
+           }
+           reg_release(o);
+           return acc;
+         }"));
+
+  Alcotest.test_case
+    "region slice: clearing a loop-carried loan before release is accepted"
+    `Quick
+    (fun () ->
+      ignore (infer (region_fixture ^
+        "fn reg_loop_clear_ok() -> u8 {
+           let idx: {0..<4 as usize} = 0;
+           let mut o = reg_make(idx);
+           let mut f: []u8 = reg_bufs as []u8;
+           let mut n: u32 = 0;
+           let mut acc: u8 = 0;
+           while (n < 3) {
+             acc = f[0];
+             f = reg_bufs as []u8;
+             reg_release(o);
+             o = reg_make(idx);
+             f = reg_frame(o);
+             acc = f[1];
+             f = reg_bufs as []u8;
+             n = n + 1;
+           }
+           reg_release(o);
+           return acc;
+         }")));
+
   Alcotest.test_case
     "region slice: a local binder cannot shadow a live authority" `Quick
     (expect_type_error

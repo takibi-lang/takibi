@@ -16912,6 +16912,18 @@ let infer_program (prog : Ast.toplevel list) : program_types =
       | exits :: _ -> exits := (moved, taints) :: !exits
       | [] -> ()
     in
+    (* GitHub issue #1889: a taint created late in a loop body reaches the
+       loop head on the next iteration. Walk the body from the join of the
+       entry taints and every previous iteration's exit taints until that
+       head state is stable; taints only grow, over finitely many names and
+       places, so this terminates. Each walk raises its own diagnostics. *)
+    let loop_taint_fixpoint entry walk =
+      let rec go head =
+        let ((_, _, body_taints) as result) = walk head in
+        let next = TaintEnv.join_branches entry body_taints in
+        let next = TaintEnv.join_branches head next in
+        if TaintEnv.equal next head then (head, result) else go next in
+      go entry in
     let rec check_stmts moved declared taints stmts =
       let initial_active_declared = !active_declared in
       active_declared := declared;
@@ -17225,16 +17237,19 @@ let infer_program (prog : Ast.toplevel list) : program_types =
           (combined, declared, combined_taints)
       | Ast.While (cond, body) ->
           let moved = check_expr taints moved false cond in
-          let (body_moved, _, body_taints) =
-            check_loop_stmts moved declared taints body in
+          let (head_taints, (body_moved, _, body_taints)) =
+            loop_taint_fixpoint taints (fun head ->
+              let moved = check_expr head moved false cond in
+              check_loop_stmts moved declared head body) in
           let newly_moved_outer = outer_consumed declared moved body_moved in
           if not (PathSet.is_empty newly_moved_outer) then
             raise (TypeError (s.loc,
               "cannot consume an affine/linear value declared outside a loop inside that loop"));
           let moved = carry_handles moved body_moved (fun carried ->
-            let carried = check_expr taints carried false cond in
-            ignore (check_loop_stmts carried declared taints body)) in
-          (moved, declared, TaintEnv.join_branches taints body_taints)
+            let carried = check_expr head_taints carried false cond in
+            ignore (check_loop_stmts carried declared head_taints body)) in
+          (moved, declared, TaintEnv.join_branches taints
+             (TaintEnv.join_branches head_taints body_taints))
       | Ast.For (name, _, lo, hi, body) ->
           require_no_loan_shadow s.loc taints name;
           require_no_authority_rebind s.loc declared taints name;
@@ -17247,18 +17262,22 @@ let infer_program (prog : Ast.toplevel list) : program_types =
              that name must not leak into it (same rebinding treatment
              written_names gives narrowing kills). *)
           let body_taints_in = TaintEnv.set name PathSet.empty taints in
-          let (body_moved, _, body_taints) =
-            check_loop_stmts moved declared_body body_taints_in body in
+          let (head_taints, (body_moved, _, body_taints)) =
+            loop_taint_fixpoint body_taints_in (fun head ->
+              check_loop_stmts moved declared_body
+                (TaintEnv.set name PathSet.empty head) body) in
+          let head_taints = TaintEnv.set name PathSet.empty head_taints in
           let newly_moved_outer = outer_consumed declared moved body_moved in
           if not (PathSet.is_empty newly_moved_outer) then
             raise (TypeError (s.loc,
               "cannot consume an affine/linear value declared outside a loop inside that loop"));
           let moved = carry_handles moved body_moved (fun carried ->
-            ignore (check_loop_stmts carried declared_body body_taints_in body)) in
+            ignore (check_loop_stmts carried declared_body head_taints body)) in
           (match old_binding with
            | Some id -> Hashtbl.replace visible_bindings name id
            | None -> Hashtbl.remove visible_bindings name);
-          (moved, declared, TaintEnv.join_branches taints body_taints)
+          (moved, declared, TaintEnv.join_branches taints
+             (TaintEnv.join_branches head_taints body_taints))
       | Ast.ForEach (name, collection, body) ->
           require_no_loan_shadow s.loc taints name;
           let sources = active_origins (expr_taint taints collection) in
@@ -17273,20 +17292,23 @@ let infer_program (prog : Ast.toplevel list) : program_types =
           Hashtbl.replace visible_bindings name
             (List.nth (Local_bindings.ids_for_stmt binding_resolution s) 1);
           let body_taints_in = TaintEnv.set name PathSet.empty taints in
-          let (body_moved, _, body_taints) =
-            check_loop_stmts moved (PathSet.add (pvar name) declared)
-              body_taints_in body in
+          let (head_taints, (body_moved, _, body_taints)) =
+            loop_taint_fixpoint body_taints_in (fun head ->
+              check_loop_stmts moved (PathSet.add (pvar name) declared)
+                (TaintEnv.set name PathSet.empty head) body) in
+          let head_taints = TaintEnv.set name PathSet.empty head_taints in
           let newly_moved_outer = outer_consumed declared moved body_moved in
           if not (PathSet.is_empty newly_moved_outer) then
             raise (TypeError (s.loc,
               "cannot consume an affine/linear value declared outside a loop inside that loop"));
           let moved = carry_handles moved body_moved (fun carried ->
             ignore (check_loop_stmts carried (PathSet.add (pvar name) declared)
-                      body_taints_in body)) in
+                      head_taints body)) in
           (match old_binding with
            | Some id -> Hashtbl.replace visible_bindings name id
            | None -> Hashtbl.remove visible_bindings name);
-          (moved, declared, TaintEnv.join_branches taints body_taints)
+          (moved, declared, TaintEnv.join_branches taints
+             (TaintEnv.join_branches head_taints body_taints))
       | Ast.Match (e, arms) ->
           (* GitHub issue #1651 (D67): `match *p` reads through the
              reference; nothing is copied, so it is a place, not a load. *)

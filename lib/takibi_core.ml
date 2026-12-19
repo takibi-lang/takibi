@@ -117,6 +117,7 @@ module Delta = struct
     val set : string -> Places.t -> t -> t
     val dependents : Places.elt -> t -> string list
     val join_branches : t -> t -> t
+    val equal : t -> t -> bool
   end = struct
     module M = Map.Make (String)
 
@@ -133,6 +134,7 @@ module Delta = struct
         if Places.mem authority authorities then name :: names else names)
         taints []
     let join_branches = M.union (fun _ a b -> Some (Places.union a b))
+    let equal = M.equal Places.equal
   end
 end
 
