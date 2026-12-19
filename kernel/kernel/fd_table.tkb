@@ -1220,6 +1220,37 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
     }
 }
 
+// GitHub issue #1911: drops one reference only while another holder keeps
+// the object (StillHeld); the last reference is refused (Invalid, count
+// unchanged). Read and decremented under one hold of the refcount lock.
+private fn unified_object_release_copy(handle: UnifiedObjectHandle)
+        -> UnifiedObjectReleaseResult !{unsafe} {
+    let guard = object_refcount_take();
+    if (unified_object_matches(handle) == false) {
+        object_refcount_give(guard);
+        return UnifiedObjectReleaseResult::Invalid;
+    }
+    let RegionPinned(SharedObject)::Pinned(object_pin) =
+            object_pin_handle(&object_pool, handle) else {
+        RegionPinned(SharedObject)::Stale => {
+            object_refcount_give(guard);
+            return UnifiedObjectReleaseResult::Invalid;
+        }
+    };
+    let object: &mut SharedObject = region_pin_record(object_pin);
+    let refs = guarded_ref(guard, object.refs);
+    let held: usize = refs;
+    if (held < 2) {
+        object_unpin(object_pin);
+        object_refcount_give(guard);
+        return UnifiedObjectReleaseResult::Invalid;
+    }
+    guarded_ref(guard, object.refs) = held - 1;
+    object_unpin(object_pin);
+    object_refcount_give(guard);
+    return UnifiedObjectReleaseResult::StillHeld;
+}
+
 // An object's kind and, for a pipe end, its pipe; (Empty, 0, 0) when stale.
 private fn unified_object_pipe_of(handle: UnifiedObjectHandle)
         -> (UnifiedFdKind, usize, usize) !{unsafe} {
@@ -3017,8 +3048,38 @@ fn unified_fd_close(process: usize, fd: usize) -> UnifiedFdResult !{unsafe} {
     return result;
 }
 
+// GitHub issue #1911: the generic close refuses the LAST reference of a
+// connected socket (Invalid, the slot kept), so no path -- exec's
+// close-on-exec pass, an exit's destroy, a plain close -- drops a
+// connection without the TCP release. A copy (another reference held, as
+// in a clone rollback) still closes here; the refusal is decided under the
+// refcount lock, so a racing holder's close cannot make both see a copy.
+// The TCP release itself clears its descriptor with
+// unified_fd_connection_clear.
 fn unified_fd_close_in(cleanup: borrow mut Ext2InodeCleanup[scope],
         process: usize, fd: usize) -> UnifiedFdResult !{unsafe} {
+    return unified_fd_close_slot_in(cleanup, process, fd, false);
+}
+
+// GitHub issue #1911: the TCP release's own descriptor clear, after it has
+// closed (or found closed) the transport. The only caller that may drop a
+// connected socket's last reference.
+fn unified_fd_connection_clear(process: usize, fd: usize) -> UnifiedFdResult !{unsafe} {
+    let mut cleanup = ext2_inode_cleanup_begin(process);
+    let result = unified_fd_close_slot_in(cleanup, process, fd, true);
+    ext2_inode_cleanup_defer(cleanup);
+    return result;
+}
+
+private fn unified_fd_slot_release(cleanup: borrow mut Ext2InodeCleanup[scope],
+        handle: UnifiedObjectHandle, copy_only: bool)
+        -> UnifiedObjectReleaseResult !{unsafe} {
+    if (copy_only) { return unified_object_release_copy(handle); }
+    return unified_object_release_in(cleanup, handle);
+}
+
+private fn unified_fd_close_slot_in(cleanup: borrow mut Ext2InodeCleanup[scope],
+        process: usize, fd: usize, last_connection: bool) -> UnifiedFdResult !{unsafe} {
     let ctx_address: usize = fd_context_address(process);
     if (ctx_address == 0) { return UnifiedFdResult::Invalid; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
@@ -3039,7 +3100,10 @@ fn unified_fd_close_in(cleanup: borrow mut Ext2InodeCleanup[scope],
     };
     if (entries.slot[index].kind != UnifiedFdKind::Empty &&
         unified_object_matches(handle)) {
-        match unified_object_release_in(cleanup, handle) {
+        let copy_only: bool =
+            entries.slot[index].kind == UnifiedFdKind::Connection &&
+            last_connection == false;
+        match unified_fd_slot_release(cleanup, handle, copy_only) {
             UnifiedObjectReleaseResult::Invalid => { let __ctx_result: UnifiedFdResult = UnifiedFdResult::Invalid; fd_context_unpin(ctx_pin); { let __entries_result: UnifiedFdResult = __ctx_result; fd_block_unpin(entries_pin); return __entries_result; } }
             UnifiedObjectReleaseResult::StillHeld => {}
             // Nothing to write back on Freed: the record is gone rather
@@ -3730,6 +3794,11 @@ fn unified_fd_table_probe() -> bool !{unsafe} {
         UnifiedFdResult::Ok => { scheduled_process_probe_slot_release(child_slot);
  { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
         UnifiedFdResult::Invalid => {}
+    }
+    match unified_fd_connection_clear(process, 5) {
+        UnifiedFdResult::Invalid => { scheduled_process_probe_slot_release(child_slot);
+ { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
+        UnifiedFdResult::Ok => {}
     }
     match unified_fd_destroy(process) {
         UnifiedFdResult::Invalid => { scheduled_process_probe_slot_release(child_slot);

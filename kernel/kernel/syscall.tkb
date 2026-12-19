@@ -2026,7 +2026,7 @@ fn kernel_connected_fd_is_open(fd: usize) -> bool {
 }
 
 fn kernel_connected_fd_clear(fd: usize) {
-    match unified_fd_close(kernel_syscall_process_key(), fd) {
+    match unified_fd_connection_clear(kernel_syscall_process_key(), fd) {
         UnifiedFdResult::Invalid => {}
         UnifiedFdResult::Ok => {}
     }
@@ -2376,9 +2376,12 @@ private fn kernel_connected_descriptor_close_owned(fd: usize,
 }
 
 // GitHub issue #1901: exec's close of every close-on-exec connected
-// descriptor, before the generic pass. A close that cannot finish (no
-// network capability was ever installed) leaves the descriptor to that
-// pass, as an exiting process's unframed reap gives up on it.
+// descriptor, before the generic pass. #1911: that pass refuses a
+// connection's last reference, so a close that cannot finish (no network
+// capability was ever installed, or the capability store conflicted after
+// the free) clears the descriptor here: close-on-exec must not leave it
+// in the new image. A never-opened transport is not such a case; its
+// release answers NotOpen and clears normally.
 fn kernel_connected_close_exec_descriptors() {
     let process: usize = kernel_syscall_process_key();
     let mut from: usize = 0;
@@ -2390,7 +2393,9 @@ fn kernel_connected_close_exec_descriptors() {
             UnifiedFdScanResult::Found(fd) => {
                 if (kernel_connected_fd_is_open(fd) &&
                     unified_fd_close_on_exec(process, fd)) {
-                    let closed: bool = kernel_connected_descriptor_close(fd);
+                    if (kernel_connected_descriptor_close(fd) == false) {
+                        kernel_connected_fd_clear(fd);
+                    }
                 }
                 from = fd + 1;
                 scanning = true;
