@@ -16,6 +16,20 @@ the compiler from `exception_entry` / `exception_restore` (SPEC.md); do not
 hand-write a trap frame or its offsets in assembly. `scripts/buildcheck_riscv32_asm_invariants.py` (#1676)
 checks it on the linked image inside riscv32-kernel-qemu.
 
+## Waiting for an interrupt: wfi
+
+A loop that waits for a flag a trap handler sets keeps `sstatus.SIE`
+clear and calls `riscv_wait_then_take_interrupt()` after each false test
+(`kernel/arch/riscv/kernel/timer.tkb`): `wfi` still wakes on a pending
+enabled interrupt with SIE clear, and the helper then opens a SIE window.
+With SIE set, an interrupt taken between the test and the `wfi` leaves the
+hart asleep for good (#1875). A park that never tests again uses
+`riscv_park_wait()`. In the images riscv32-kernel-qemu links, no other
+code executes `wfi`: the same image check (#1881) refuses a `wfi`
+elsewhere and a caller of the wait helper that may set SIE, even after
+its loop. `cpu_wait_for_interrupt()` (`boot/cpu.tkb`) serves neutral
+code's `while (true)` parks and is in no checked image yet.
+
 ## Which hart: tp
 
 `tp` holds the hart id while a hart runs in S (#1675; the riscv cpu_id

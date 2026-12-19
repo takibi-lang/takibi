@@ -3,7 +3,8 @@
 
 Usage:
   buildcheck_riscv32_asm_invariants.py KERNEL_ELF --takibi-object OBJ
-      --asm-entries "NAME ..." --trap-entry NAME ASM_OBJ ...
+      --asm-entries "NAME ..." --trap-entry NAME
+      --wfi-symbols "NAME ..." ASM_OBJ ...
   buildcheck_riscv32_asm_invariants.py --controls
 
 kernel/arch/riscv/AGENTS.md's sret rule, checked on the disassembled image
@@ -27,6 +28,20 @@ The hart's kernel tp (#1675): the trap entry reloads tp with exactly one
 user's tp), and every sret symbol stores it with `sw tp, K(sp)` after its
 dispatch call (if any) and before its return interval, with the same K: the frame's compiler-generated
 kernel_tp offset.
+
+wfi (#1881, the #1875 lost wakeup): a wait loop that sets sstatus.SIE,
+tests a flag a trap handler sets, then runs wfi sleeps for good when the
+interrupt is taken between the test and the wfi. So
+
+  4. every wfi sits in one of the --wfi-symbols (the parks and the
+     #1875 helpers riscv_park_wait and riscv_wait_then_take_interrupt),
+     with no call and no sstatus write that may set SIE before it in its
+     symbol;
+  5. no function that calls riscv_wait_then_take_interrupt sets SIE,
+     itself or through any function it calls other than the helper (flow
+     insensitive: also a set after the loop is refused). A csrw sstatus
+     counts as a set unless its source was last written by an andi that
+     clears bit 1.
 
 Assembly is a leaf (#1133): each assembly object enters Takibi only at a
 declared entry, as for arm64 (asm_takibi_entry_problems is shared).
@@ -60,11 +75,13 @@ def disassemble(elf):
 def parse(lines):
     """[(address, mnemonic, operands, symbol)] in text order."""
     insns = []
+    starts = []
     symbol = "?"
     for line in lines:
         m = SYMBOL_RE.match(line)
         if m:
             symbol = m.group(2)
+            starts.append((int(m.group(1), 16), symbol))
             continue
         m = INSN_RE.match(line)
         if not m:
@@ -74,7 +91,40 @@ def parse(lines):
             continue
         insns.append((int(m.group(1), 16), parts[0],
                       parts[1].strip() if len(parts) > 1 else "", symbol))
-    return insns
+    return resolve_auipc_calls(insns, starts)
+
+
+JALR_RE = re.compile(r"^(?:(\w+),\s*)?(-?(?:0x)?[0-9a-f]+)\((\w+)\)")
+
+
+def resolve_auipc_calls(insns, starts):
+    """Name the target of every auipc+jalr pair from the addresses.
+
+    llvm-objdump-20 sign-extends a negative auipc immediate to 64 bits on
+    rv32 and so labels every backward far call `<stack_top+0x...>` or
+    another wrong symbol (#1881): the call graph missed those edges."""
+    starts = sorted(starts)
+    out = []
+    for i, (addr, mn, ops_text, sym) in enumerate(insns):
+        if mn == "jalr" and i > 0 and insns[i - 1][1] == "auipc":
+            pa, _, pops, _ = insns[i - 1]
+            po = operands(pops)
+            m = JALR_RE.match(ops_text.split("<")[0].strip())
+            if m and len(po) == 2 and m.group(3) == po[0]:
+                target = (pa + (int(po[1], 0) << 12) + int(m.group(2), 0)) \
+                    & 0xffffffff
+                name = None
+                for a, n in starts:
+                    if a > target:
+                        break
+                    name = (n, target - a)
+                if name:
+                    label = name[0] if name[1] == 0 else \
+                        "%s+%#x" % name
+                    ops_text = "%s <%s>" % (ops_text.split("<")[0].strip(),
+                                            label)
+        out.append((addr, mn, ops_text, sym))
+    return out
 
 
 def operands(text):
@@ -130,11 +180,11 @@ def call_graph(insns):
     return graph
 
 
-def reach(graph, start):
+def reach(graph, start, stop=()):
     seen, todo = set(), [start]
     while todo:
         s = todo.pop()
-        if s in seen:
+        if s in seen or s in stop:
             continue
         seen.add(s)
         todo.extend(graph.get(s, (set(), [False]))[0])
@@ -221,6 +271,90 @@ def sret_problems(insns, trap_entry):
         problems.append("no sret in the image")
     problems += tp_problems(insns, trap_entry)
     return problems, srets
+
+
+WAIT_HELPER = "riscv_wait_then_take_interrupt"
+
+
+def sets_sie(insns, sym):
+    """The first instruction of sym that may set sstatus.SIE, or None."""
+    last = {}
+    for addr, mn, ops_text, s in insns:
+        if s != sym:
+            continue
+        ops = operands(ops_text)
+        if mn in ("csrs", "csrsi", "csrrs", "csrrsi", "csrwi", "csrrwi") \
+                and "sstatus" in ops[:2]:
+            try:
+                if mn.endswith("i") and int(ops[-1], 0) & SIE_BIT == 0:
+                    continue
+            except ValueError:
+                pass
+            return "%s %s at %#x" % (mn, ops_text, addr)
+        if mn in ("csrw", "csrrw") and "sstatus" in ops[:2]:
+            w = last.get(ops[-1])
+            if w is None or w[0] != "andi" or len(w[1]) != 3:
+                return "%s %s at %#x" % (mn, ops_text, addr)
+            try:
+                if int(w[1][2], 0) & SIE_BIT:
+                    return "%s %s at %#x" % (mn, ops_text, addr)
+            except ValueError:
+                return "%s %s at %#x" % (mn, ops_text, addr)
+        d = dest(mn, ops) if mn not in ("csrw", "csrs", "csrc") else None
+        if d is None and mn in ("ori", "or", "xor", "sub", "add", "lui",
+                                "auipc", "srai", "sra", "sll", "srl"):
+            d = ops[0] if ops else None
+        if d is not None:
+            last[d] = (mn, ops)
+    return None
+
+
+def wfi_problems(insns, allowed):
+    """Rules 4 and 5 (#1881); returns (problems, wfi count)."""
+    problems = []
+    graph = call_graph(insns)
+    wfis = 0
+    for i, (addr, mn, _, sym) in enumerate(insns):
+        if mn != "wfi":
+            continue
+        wfis += 1
+        where = "wfi at %#x in %s" % (addr, sym)
+        if sym not in allowed:
+            problems.append("%s: not one of the wait helpers (%s); a flag "
+                            "loop waits with %s, called with SIE clear "
+                            "(#1875)" % (where, ", ".join(sorted(allowed)),
+                                         WAIT_HELPER))
+            continue
+        for a, m2, ops_text, s2 in insns[:i]:
+            if s2 != sym:
+                continue
+            if m2 in CALLS:
+                problems.append("%s: a call (%s %s at %#x) before it in "
+                                "the helper" % (where, m2, ops_text, a))
+                break
+        before = [x for x in insns[:i] if x[3] == sym]
+        hit = sets_sie(before, sym)
+        if hit:
+            problems.append("%s: SIE may be set before it (%s)" % (where, hit))
+    for caller, (callees, indirect) in sorted(graph.items()):
+        if WAIT_HELPER not in callees or caller == WAIT_HELPER:
+            continue
+        where = "%s calls %s" % (caller, WAIT_HELPER)
+        hit = sets_sie(insns, caller)
+        if hit:
+            problems.append("%s and sets SIE itself (%s)" % (where, hit))
+        if indirect[0]:
+            problems.append("%s and makes an indirect call the check cannot "
+                            "follow" % where)
+        seen = set()
+        for c in sorted(callees - {WAIT_HELPER}):
+            seen |= reach(graph, c, stop={WAIT_HELPER})
+        for s in sorted(seen - {WAIT_HELPER, caller}):
+            hit = sets_sie(insns, s)
+            if hit:
+                problems.append("%s and reaches %s, which may set SIE (%s)"
+                                % (where, s, hit))
+    return problems, wfis
 
 
 def tp_offset(ops_text):
@@ -338,8 +472,80 @@ PLANTS = [
 ]
 
 
+# #1881: a park, the two #1875 helpers and a flag loop that calls the wait
+# helper through a backward auipc+jalr (objdump labels it <stack_top+...>).
+WFI_GOOD = """\
+80000000 <park>:
+80000000:	wfi
+80000004:	j	0x80000000 <park>
+80000100 <interrupts_on>:
+80000100:	csrr	a0, sstatus
+80000104:	ori	a0, a0, 0x2
+80000108:	csrw	sstatus, a0
+8000010c:	ret
+80000110 <interrupts_off>:
+80000110:	csrr	a0, sstatus
+80000114:	andi	a0, a0, -0x3
+80000118:	csrw	sstatus, a0
+8000011c:	ret
+80000120 <riscv_wait_then_take_interrupt>:
+80000120:	addi	sp, sp, -0x10
+80000124:	wfi
+80000128:	jal	0x80000100 <interrupts_on>
+8000012c:	jal	0x80000110 <interrupts_off>
+80000130:	ret
+80001000 <arm>:
+80001000:	ret
+80002000 <flag_loop>:
+80002000:	jal	0x80000110 <interrupts_off>
+80002004:	jal	0x80001000 <arm>
+80002008:	lw	a0, 0x0(s1)
+8000200c:	bnez	a0, 0x8000201c <flag_loop+0x1c>
+80002010:	auipc	ra, 0xffffe
+80002014:	jalr	0x110(ra) <stack_top+0xfffe0110>
+80002018:	j	0x80002008 <flag_loop+0x8>
+8000201c:	ret
+"""
+WFI_ALLOWED = {"park", "riscv_wait_then_take_interrupt"}
+
+WFI_PLANTS = [
+    ("SIE set in the flag loop before it waits",
+     ("80002000:	jal	0x80000110 <interrupts_off>\n",
+      "80002000:	jal	0x80000100 <interrupts_on>\n")),
+    ("a callee of the flag loop that sets SIE",
+     ("80001000:	ret\n", "80001000:	csrsi	sstatus, 0x2\n")),
+    ("an inline SIE set by csrw from an or",
+     ("80002004:	jal	0x80001000 <arm>\n",
+      "80002004:	csrw	sstatus, a0\n")),
+    ("a wfi in the flag loop itself (the removed riscv_wait_for_interrupt "
+     "inlined)",
+     ("80002018:	j	0x80002008 <flag_loop+0x8>\n", "80002018:	wfi\n")),
+    ("the helper sets SIE before its wfi",
+     ("80000120:	addi	sp, sp, -0x10\n", "80000120:	csrsi	sstatus, 0x2\n")),
+    ("the helper calls before its wfi",
+     ("80000120:	addi	sp, sp, -0x10\n",
+      "80000120:	jal	0x80000100 <interrupts_on>\n")),
+]
+
+
 def controls():
     failures = []
+    good, n = wfi_problems(parse(WFI_GOOD.splitlines()), WFI_ALLOWED)
+    if good or n != 2:
+        failures.append("the passing wfi shapes were refused: %s" % good)
+    unresolved = [x for x in parse(WFI_GOOD.splitlines())
+                  if "stack_top" in x[2]]
+    if unresolved:
+        failures.append("a backward auipc+jalr call stayed unresolved: %s"
+                        % unresolved)
+    for name, (old, new) in WFI_PLANTS:
+        if WFI_GOOD.count(old) != 1:
+            failures.append("%s: plant text not found once" % name)
+            continue
+        bad, _ = wfi_problems(parse(WFI_GOOD.replace(old, new).splitlines()),
+                              WFI_ALLOWED)
+        if not bad:
+            failures.append("%s was accepted" % name)
     good, n = sret_problems(parse(GOOD.splitlines()), "trap_entry")
     if good or n != 2:
         failures.append("the passing shape was refused: %s" % good)
@@ -371,8 +577,12 @@ def controls():
                 "SIE set again, a dispatch reaching a SIE writer or an "
                 "indirect call, a foreign csrw, a branch out of the interval, "
                 "sp written twice, a missing tp reload, a tp store at "
-                "another offset and an undeclared assembly entry are refused",
-                cases=len(PLANTS) + 3)
+                "another offset and an undeclared assembly entry are refused; "
+                "a flag loop calling the wait helper through a backward "
+                "auipc call is accepted, and SIE set in or under the loop, a "
+                "wfi outside the helpers and a helper that sets SIE or calls "
+                "before its wfi are refused",
+                cases=len(PLANTS) + len(WFI_PLANTS) + 4)
     return 0
 
 
@@ -380,7 +590,7 @@ def main(argv):
     args = argv[1:]
     if args == ["--controls"]:
         return controls()
-    takibi_object = entries = trap_entry = None
+    takibi_object = entries = trap_entry = wfi_symbols = None
     rest = []
     while args:
         a = args.pop(0)
@@ -388,15 +598,21 @@ def main(argv):
             takibi_object = args.pop(0)
         elif a == "--asm-entries":
             entries = set(args.pop(0).split())
+        elif a == "--wfi-symbols":
+            wfi_symbols = set(args.pop(0).split())
         elif a == "--trap-entry":
             trap_entry = args.pop(0)
         else:
             rest.append(a)
-    if not rest or takibi_object is None or entries is None or trap_entry is None:
+    if not rest or takibi_object is None or entries is None or trap_entry is None \
+            or wfi_symbols is None:
         print(__doc__, file=sys.stderr)
         return 2
     elf, asm_objects = rest[0], rest[1:]
-    problems, srets = sret_problems(disassemble(elf), trap_entry)
+    insns = disassemble(elf)
+    problems, srets = sret_problems(insns, trap_entry)
+    wfi_bad, wfis = wfi_problems(insns, wfi_symbols)
+    problems += wfi_bad
     takibi_functions, takibi_defined, _ = nm_symbols(takibi_object)
     asm_symbols = {}
     for obj in asm_objects:
@@ -412,9 +628,10 @@ def main(argv):
         return 1
     report_pass("riscv32-asm-invariants",
                 "%s: every sret restores sp last after loads only, with SIE "
-                "clear; assembly enters Takibi only at %s"
-                % (elf, ", ".join(sorted(entries))),
-                srets=srets, asm_objects=len(asm_objects))
+                "clear; every wfi is in a wait helper with SIE clear before "
+                "it, and no caller of %s sets SIE; assembly enters Takibi "
+                "only at %s" % (elf, WAIT_HELPER, ", ".join(sorted(entries))),
+                srets=srets, wfis=wfis, asm_objects=len(asm_objects))
     return 0
 
 

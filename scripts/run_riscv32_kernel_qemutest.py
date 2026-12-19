@@ -80,6 +80,9 @@ PROBES = os.path.join(HARNESS, "probes.S")
 # generated trap entry.
 TRAP_ENTRY = "riscv_trap_entry"
 ASM_ENTRIES = "main secondary_main " + TRAP_ENTRY
+# GitHub issue #1881: the only symbols that may hold a wfi -- entry.S's two
+# parks (SIE clear since reset) and the #1875 helpers in timer.tkb.
+WFI_SYMBOLS = "secondary park riscv_park_wait riscv_wait_then_take_interrupt"
 TRIPLE = "riscv32-unknown-none-elf"
 BOOT = b"takibi riscv32 kernel: S-mode entry\n"
 EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
@@ -105,6 +108,15 @@ RING_DROP = "    // riscv_ipi_send(next);\n"
 # boot.tkb plant (#1675): released harts never arm their own timer.
 OWN_TICKS = "    own_ticks(hartid);\n"
 NO_OWN_TICKS = "    // own_ticks(hartid);\n"
+# boot.tkb plants (#1881) the image check must refuse before any boot: the
+# #1875 racy shape (SIE set around the flag loop) and the removed
+# riscv_wait_for_interrupt (a wfi outside the wait helpers) brought back.
+TRAPS_WAIT = ("    while (riscv_trap_timer_count(0) == 0) {\n"
+              "        riscv_wait_then_take_interrupt();\n")
+TRAPS_WAIT_SIE_SET = "    riscv_interrupts_on();\n" + TRAPS_WAIT
+TRAPS_WAIT_OLD_HELPER = ("    while (riscv_trap_timer_count(0) == 0) {\n"
+                         "        riscv_wait_for_interrupt();\n")
+OLD_HELPER = "\nfn riscv_wait_for_interrupt() {\n    wfi();\n}\n"
 # GitHub issue #1628 (W1, W2): the same harness on the takibi-hardware SoC
 # (soc_i9) in its Verilator simulation, one hart, through the SoC's Linux
 # boot ROM: an Image header in front of entry.S, no finisher and no SSWI
@@ -215,7 +227,7 @@ def build_rom(out, rom_text=None):
 
 
 def build_kernel(takibi, out, start_text=None, probes_text=None,
-                 main_text=None, platform=None):
+                 main_text=None, platform=None, image_check=True):
     """Link the kernel; platform is a SOC_PLATFORMS entry (#1628), or None
     for QEMU virt. A SoC kernel is returned as the flat image its boot ROM
     copies."""
@@ -261,11 +273,11 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
     # GitHub issue #1676: the sret path and assembly entries, on the image.
     # A planted entry.S (hung start, S-mode ecall) is meant not to enter
     # Takibi, so only the real entry.S is held to the declared entries.
-    if start_text is None:
+    if start_text is None and image_check:
         run([sys.executable, os.path.join(ROOT, "scripts",
                                           "buildcheck_riscv32_asm_invariants.py"),
              elf, "--takibi-object", obj, "--asm-entries", ASM_ENTRIES,
-             "--trap-entry", TRAP_ENTRY, start_o, probes_o] + head_o)
+             "--trap-entry", TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS, start_o, probes_o] + head_o)
     if platform:
         image = os.path.join(out, "kernel.bin")
         run(["llvm-objcopy-20", "-O", "binary", elf, image])
@@ -362,10 +374,35 @@ def main(argv):
                                                          PROBE_TWICE))
     with open(MAIN) as f:
         main_text = f.read()
-    for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND, OWN_TICKS):
+    for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND, OWN_TICKS,
+                   TRAPS_WAIT):
         if main_text.count(needle) != 1:
             raise SystemExit("FAIL %s-controls: %r not once in %s"
                              % (lane, needle, MAIN))
+    for name, text, want in [
+            ("SIE set around a flag loop (#1875)",
+             main_text.replace(TRAPS_WAIT, TRAPS_WAIT_SIE_SET),
+             "traps_check calls riscv_wait_then_take_interrupt and reaches "
+             "riscv_interrupts_on"),
+            ("riscv_wait_for_interrupt brought back",
+             main_text.replace(TRAPS_WAIT, TRAPS_WAIT_OLD_HELPER) + OLD_HELPER,
+             "in riscv_wait_for_interrupt: not one of the wait helpers")]:
+        d = os.path.join(out, "wfi-" + name.split()[0].lower())
+        build_kernel(takibi, d, main_text=text, image_check=False)
+        proc = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "scripts",
+                                          "buildcheck_riscv32_asm_invariants.py"),
+             os.path.join(d, "kernel.elf"), "--takibi-object",
+             os.path.join(d, "boot.o"), "--asm-entries", ASM_ENTRIES,
+             "--trap-entry", TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS,
+             os.path.join(d, "entry.o"), os.path.join(d, "probes.o")],
+            capture_output=True, text=True, cwd=ROOT)
+        if proc.returncode == 0 or want not in proc.stderr:
+            print("FAIL %s-controls: the image check did not refuse %s "
+                  "with %r:\n%s" % (lane, name, want, proc.stderr),
+                  file=sys.stderr)
+            return 1
+        print("image check refused %s" % name)
     load_zero = build_kernel(takibi, os.path.join(out, "load-zero"),
                              main_text=main_text.replace(USER_WRITE_ECALL,
                                                          USER_LOAD_ZERO))
@@ -442,8 +479,10 @@ def main(argv):
                 "aclint=off and -smp 2 print their ring FAIL lines; a wrong "
                 "expected line, a hung kernel "
                 "start and the double breakpoint "
-                "are refused within their bounds",
-                cases=len(cases) + 10)
+                "are refused within their bounds; the image check refuses "
+                "SIE set around a flag loop and riscv_wait_for_interrupt "
+                "brought back",
+                cases=len(cases) + 12)
     return 0
 
 
