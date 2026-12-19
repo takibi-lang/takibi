@@ -9,8 +9,8 @@ This does exactly that and prints the table the evidence documents use:
     python3 scripts/space_delta.py [BASE]      # BASE defaults to origin/main
 
 The working tree's kernels are built with `make kernelbuild-qemu
-kernelbuild-rpi5`; the base is built in a temporary worktree, removed
-afterwards. Separate symbol lists attribute size changes in data/BSS and
+kernelbuild-rpi5 kernelbuild-production`; the base is built in a temporary
+worktree under this worktree's git directory, removed afterwards. Separate symbol lists attribute size changes in data/BSS and
 read-only data. Read-only attribution uses sized r/R symbols from llvm-nm
 and skips ambiguous names. Aliases with different names can describe the
 same bytes, so symbol changes are not additive. usable_ram_start says whether
@@ -44,9 +44,27 @@ def sh(args, cwd):
                    stderr=subprocess.STDOUT, timeout=3600)
 
 
+# Only locked wrapper targets (`<name>: build` whose recipe runs
+# $(KERNEL_BUILD_LOCK_RUN)). A file target named here is built by this
+# top-level make outside kernel/build's lock, at the same time as a locked
+# sub-make writes the same objects: under -j an EL0 probe's .o was linked
+# while the other process had just truncated it (GitHub issue #1872).
+BUILD_TARGETS = ("kernelbuild-qemu", "kernelbuild-rpi5", "kernelbuild-production")
+
+
 def build(tree):
-    sh(["make", "kernelbuild-qemu", "kernelbuild-rpi5",
-        *PRODUCTION_TARGETS.values()], tree)
+    sh(["make", *BUILD_TARGETS], tree)
+
+
+def scratch_parent():
+    """Where the base worktree goes: this worktree's own git directory.
+
+    Not $TMPDIR or /tmp: a sandbox may refuse builds there (GitHub issue
+    #1872), and `git worktree add` already writes to the git directory.
+    """
+    out = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=ROOT,
+                         check=True, capture_output=True, text=True)
+    return Path(out.stdout.strip())
 
 
 def image_bytes(elf, scratch, tag):
@@ -122,7 +140,8 @@ def parse_args(argv):
 def main():
     base = parse_args(sys.argv[1:]).base
     build(ROOT)
-    with tempfile.TemporaryDirectory(prefix="takibi-space-base-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="takibi-space-base-",
+                                     dir=scratch_parent()) as tmp:
         tree = Path(tmp) / "base"
         sh(["git", "worktree", "add", "-q", "--detach", str(tree), base], ROOT)
         try:

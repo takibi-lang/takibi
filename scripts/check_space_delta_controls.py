@@ -5,10 +5,32 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import sys
 
 from pass_line import report_pass
-from space_delta import image_verdict, parse_args, symbol_deltas, symbol_sizes
+from space_delta import (BUILD_TARGETS, ROOT, image_verdict, parse_args,
+                         symbol_deltas, symbol_sizes)
+
+
+def locked_wrapper(makefile: str, target: str) -> bool:
+    """target is `<target>: build` running `_<target>` under the kernel lock."""
+    return re.search(rf"^{re.escape(target)}: build\n"
+                     rf"\t@\$\(KERNEL_BUILD_LOCK_RUN\) \$\(MAKE\) _{re.escape(target)}$",
+                     makefile, re.M) is not None
+
+
+def build_target_claims():
+    # GitHub issue #1872: a file target beside the locked wrappers was built
+    # by the top-level make outside the lock, racing the locked sub-make.
+    makefile = (ROOT / "Makefile").read_text()
+    claims = [(locked_wrapper(makefile, t),
+               f"build target {t} is not a kernel-build-locked wrapper")
+              for t in BUILD_TARGETS]
+    claims.append((not locked_wrapper(
+        "kernel/build/qemu/kernel-production.elf: x\n", "kernel/build/qemu/kernel-production.elf"),
+        "the locked-wrapper test accepts a plain file target"))
+    return claims
 
 
 def exit_code(argv: list[str]) -> int | None:
@@ -57,6 +79,7 @@ def main() -> int:
         (exit_code(["--bogus"]) == 2, "an unknown option was not refused"),
     ]
     claims.extend(symbol_claims())
+    claims.extend(build_target_claims())
     claims.extend([
         (image_verdict(b"abcd", b"abcd") == "identical",
          "equal production images were not called identical"),
@@ -75,7 +98,8 @@ def main() -> int:
     report_pass("space-delta controls",
                 "default and named bases are taken; --help and an unknown "
                 "option stop before any build, symbol deltas separate read-only data, "
-                "and production image bytes are compared",
+                "production image bytes are compared, and every build target "
+                "is a kernel-build-locked wrapper",
                 cases=len(claims))
     return 0
 
