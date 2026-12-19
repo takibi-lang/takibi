@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2210 | 2026-10-12 .. 2026-12-18 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2211 | 2026-10-12 .. 2026-12-18 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 496 |
-| tooling | 542 |
+| tooling | 543 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 721 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1279 |
+| review | 1280 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 16 |
 | model check | 65 |
 | build check | 745 |
-| test | 462 |
+| test | 463 |
 | none | 618 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 66 | 86 | 6 | 10 | 95 | 168 | 20 | 4 | 9 | 0 | 0 | 464 |
+| 2026-12 | 66 | 86 | 6 | 10 | 95 | 169 | 20 | 4 | 9 | 0 | 0 | 465 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 3 | 108 | 4 | 13 | 324 | 1 | 464 |
+| 2026-12 | 7 | 4 | 3 | 108 | 4 | 13 | 325 | 1 | 465 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 5 | 8 | 195 | 83 | 134 | 464 |
+| 2026-12 | 39 | 5 | 8 | 195 | 84 | 134 | 465 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -258,3 +258,4 @@ every total and trend below leaves them out.
 | D2716 | 2026-12-18 | kernel | the ext2 image recipe copied an empty regular file to /dev/null, so shell redirections to /dev/null wrote into ext2 on every image (test, fixtures and production) | build check | #1846 |
 | D2717 | 2026-12-18 | worker-slip | the first dev-null fixture called stat, dd and wc by bare name, but the image links only some busybox applets into /bin | test | #1846 |
 | D2718 | 2026-12-18 | worker-slip | the /dev/null image check was first named check_* although it spawns mke2fs and debugfs | build check | #1846 |
+| D2719 | 2026-12-18 | tooling | land.sh kept every attempt's failed lane captures in one .git/takibi-land/<sha>/ directory, so a re-land of the same commit merged its captures into the earlier attempt's after #1857 split the logs per attempt | test | #1865 |
