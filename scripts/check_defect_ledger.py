@@ -80,7 +80,7 @@ def parse(text):
     lines = lines[:-1] if lines and lines[-1] == "" else lines
     if not lines or lines[0].split("\t") != COLUMNS:
         return [], [f"{TABLE}: the header is not {chr(9).join(COLUMNS)!r}"]
-    rows = []
+    rows, seen = [], {}
     last_date = ""
     for number, line in enumerate(lines[1:], 2):
         where = f"{TABLE}:{number}"
@@ -140,8 +140,25 @@ def parse(text):
         elif dup != "-" and dup not in {r["id"] for r in rows}:
             problems.append(f"{where}: duplicate_of {dup} does not name an "
                             f"earlier row")
+        if dup == "-":
+            twin = seen.get(twin_key(row))
+            if twin is not None:
+                problems.append(f"{where}: repeats {twin} (every column but id, "
+                                f"date and commits); remove it or set duplicate_of")
+            else:
+                seen[twin_key(row)] = row["id"]
         rows.append(row)
     return rows, problems
+
+
+# Columns a relog may rewrite in a re-appended copy (#1895): the id is
+# renumbered, the date raised to the row above, the commits remapped.
+TWIN_IGNORED = ("id", "date", "commits", "duplicate_of")
+
+
+def twin_key(row):
+    """What two rows share when one is a copy of the other (#1895)."""
+    return tuple(row[name] for name in COLUMNS if name not in TWIN_IGNORED)
 
 
 def counted(rows):

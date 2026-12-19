@@ -15,6 +15,9 @@ conflict so that this step can rebuild them:
   each renumbered id is rewritten in the lines the branch itself added to
   other files (a comment or a document naming the row); upstream's own
   lines are never touched, since there the same id names upstream's row;
+- an added row that upstream already holds (every column but id, date and
+  commits equal: an earlier stack entry's row, #1895) is dropped, and its
+  id is rewritten to upstream's in the branch's own lines;
 - a cited commit that the rebase rewrote (old_base..orig) is replaced by its
   rebased commit, matched by author date and subject, at the same length;
 - an added row dated before the row above it takes that row's date, since
@@ -120,6 +123,16 @@ def rewrite_references(renamed, upstream, head):
     return changed
 
 
+# The columns a relog rewrites in a row it re-appends, so a copy of a landed
+# row differs from it only there (check_defect_ledger.py refuses such a copy).
+TWIN_IGNORED = ('id', 'date', 'commits', 'duplicate_of')
+
+
+def twin_key(line, kept):
+    cells = line.split('\t')
+    return tuple(cells[i] if i < len(cells) else None for i in kept)
+
+
 def rebuild(base, mine, upstream_rows, mapping):
     """The rebased table's lines, the {old: new} id renames, and notes."""
     base_set = set(base)
@@ -128,11 +141,31 @@ def rebuild(base, mine, upstream_rows, mapping):
     edited = {row_id(line): line for line in branch if row_id(line) in base_ids}
     added = [line for line in branch if row_id(line) not in base_ids]
     out = [edited.get(row_id(line), line) for line in upstream_rows]
+    # #1895: a branch stacked on an earlier queue entry but cut from an older
+    # base counts that entry's rows as its own, and upstream already holds
+    # them (renumbered, commits remapped); appending them again made copies.
+    # Such a row is dropped and its id renamed to upstream's.
+    columns = upstream_rows[0].split('\t')
+    kept = [i for i, name in enumerate(columns) if name not in TWIN_IGNORED]
+    landed = {}
+    if kept:
+        for line in out[1:]:
+            landed.setdefault(twin_key(line, kept), row_id(line))
+    renamed, notes = {}, []
+    fresh = []
+    for line in added:
+        twin = landed.get(twin_key(line, kept)) if kept else None
+        if twin is None:
+            fresh.append(line)
+            continue
+        notes.append(f'{row_id(line)} already landed as {twin}; dropped')
+        if twin != row_id(line):
+            renamed[row_id(line)] = twin
+    added = fresh
     top = max((int(m.group(1)) for m in (ID.match(row_id(line)) for line in out[1:]) if m),
               default=0)
     renumber = any(int(ID.match(row_id(line)).group(1)) <= top
                    for line in added if ID.match(row_id(line)))
-    renamed, notes = {}, []
     for offset, line in enumerate(added, 1):
         cells = line.split('\t')
         if renumber:
@@ -146,7 +179,6 @@ def rebuild(base, mine, upstream_rows, mapping):
             notes.append(f'{cells[0]} dated {last_date} (was {cells[1]}, before the row above)')
             cells[1] = last_date
         out.append('\t'.join(cells))
-    columns = upstream_rows[0].split('\t')
     if 'commits' in columns:
         at = columns.index('commits')
         for index, line in enumerate(out[1:], 1):

@@ -14,6 +14,7 @@ import sys
 import tempfile
 
 import check_defect_ledger as ledger
+import defect_rebase
 from control_patch import replace_once
 from pass_line import CaseCount, report_pass
 
@@ -199,6 +200,25 @@ def main():
                      text=GOOD + replace_once(EXCLUDED, "\tD0001\n", "\tfirst\n"))
     failures += case("a duplicate_of naming no earlier row", "earlier row",
                      text=GOOD + replace_once(EXCLUDED, "\tD0001\n", "\tD0009\n"))
+    # GitHub issue #1895: a relog re-appended rows upstream already held, so
+    # main carried later copies that differ only in id (and may differ in
+    # date or the rewritten commit hashes). A copy must say duplicate_of.
+    copy = ROW1.replace("D0001\t2026-12-11", "D0003\t2026-12-12").replace("abc1234", "def5678")
+    failures += case("a repeated row without duplicate_of", "repeats D0001",
+                     text=GOOD + copy, reachable=CITED | {"def5678"})
+    CASES.note()
+    if run(GOOD + copy[:-2] + "D0001\n", reachable=CITED | {"def5678"})[1]:
+        failures.append("a repeated row marked duplicate_of was refused")
+    # #1895: the relog drops a branch row that upstream already holds under
+    # another id with remapped commits, and appends only the new one.
+    CASES.note()
+    base = [HEADER.rstrip("\n")]
+    landed = ROW1.replace("D0001", "D0007").replace("abc1234", "fff0000").rstrip("\n")
+    mine = base + [ROW1.rstrip("\n"), ROW2.rstrip("\n").replace("D0002", "D0003")]
+    out, renamed, _ = defect_rebase.rebuild(base, mine, base + [landed], {})
+    if [line.split("\t")[0] for line in out[1:]] != ["D0007", "D0008"] or \
+            renamed.get("D0001") != "D0007":
+        failures.append(f"the relog re-appended a landed row: {out[1:]}, {renamed}")
     # GitHub issue #1673: a commits entry that changes only the ledger or
     # the space checkpoint is not a fix.
     checkpoint_only = {"abc1234": frozenset({"docs/SPACE_CHECKPOINT.json"})}
@@ -248,7 +268,7 @@ def main():
     report_pass("defect-ledger controls",
                 "the repository and a well-formed tree pass, rendering is "
                 "deterministic, and a stale or missing DEFECTS.md, an unrecorded "
-                "defect-closing commit and each malformed-row shape are refused; "
+                "defect-closing commit and each malformed-row shape are refused, a row repeating an earlier one is refused and the relog drops it (#1895); "
                 "a cited commit outside the history is refused, and a clone "
                 "without history fails unless its job names why (#1710)",
                 cases=CASES.ran)
