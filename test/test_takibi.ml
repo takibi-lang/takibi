@@ -29956,6 +29956,20 @@ fn check() {
        "for-loop bound {0..<300} does not fit the annotated type"
        "fn f() { for i: u8 in 0..<300 {} }");
 
+  (* GitHub issue #1884: the i32/isize rows ended at 2147483647 instead of
+     one past the largest value; the exclusive hi 2147483648 is valid and
+     linux_user/for_max runs it. *)
+  Alcotest.test_case "for i: i32 or isize may end one past the largest value, not two" `Quick
+    (fun () ->
+      expect_codegen_ok
+        "fn f() -> u32 { let mut n: u32 = 0;
+           for i: i32 in 2147483646..<2147483648 { n = n + 1; }
+           for j: isize in 2147483646..<2147483648 { n = n + 1; }
+           return n; }" ();
+      expect_type_error
+        "for-loop bound {0..<2147483649} does not fit the annotated type"
+        "fn f() { for i: i32 in 0..<2147483649 {} }" ());
+
   Alcotest.test_case
     "for i: u8 in 0..<n (n: u16) is an ordinary 'cannot unify' error --
      a conflicting bound and annotation are caught the same way any other

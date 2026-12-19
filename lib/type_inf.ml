@@ -1966,13 +1966,13 @@ let rec is_undetermined t =
 let for_annotation_bound_range = function
   | TI8    -> (-128, Some 128)
   | TI16   -> (-32768, Some 32768)
-  | TI32   -> (-2147483648, Some 2147483647)
+  | TI32   -> (-2147483648, Some 2147483648)
   | TI64   -> (min_int, None)
   | TU8    -> (0, Some 256)
   | TU16   -> (0, Some 65536)
   | TU32   -> (0, Some 4294967296)
   | TU64   -> (0, None)
-  | TIsize -> (-2147483648, Some 2147483647)
+  | TIsize -> (-2147483648, Some 2147483648)
   | TUsize -> (0, Some 4294967296)
   | _ -> (min_int, None) (* unreachable: only reached via int_base_type_expr's 10 bases *)
 

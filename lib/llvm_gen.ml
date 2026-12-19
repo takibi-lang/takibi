@@ -7284,12 +7284,29 @@ let gen_func ?prog_types fdef =
         let exit_bb = append_block context "for_exit" f in
         ignore (build_br cond_bb builder);
 
+        (* GitHub issue #1884: a constant hi one past the base's largest
+           value (`for i: i8 in 120..<128`) does not fit the counter's
+           width, so `i < hi` compared against the wrapped constant and
+           the loop ran zero times, and `i + 1` after the last value would
+           overflow. Such a loop runs while i <= max: the entry test always
+           holds (lo fits the base), and the increment leaves at i == max
+           before adding. *)
+        let past_max =
+          let base = Types.of_ast counter_base in
+          match Type_inf.int_base_value_range base,
+                Type_inf.fold_at_base ~bound:true base hi_expr with
+          | (_, Some max), Some hi_k when hi_k = max + 1 -> Some max
+          | _ -> None
+        in
         position_at_end cond_bb builder;
         let i_raw = build_load (ltype_of_ast counter_base) ctr_ptr "for_i" builder in
         let i_val = to_arith_width counter_base i_raw in
-        let cmp   = if is_uns then build_icmp Icmp.Ult i_val hi_w "for_cmp" builder
-                    else build_icmp Icmp.Slt i_val hi_w "for_cmp" builder in
-        ignore (build_cond_br cmp body_bb exit_bb builder);
+        (match past_max with
+         | Some _ -> ignore (build_br body_bb builder)
+         | None ->
+             let cmp = if is_uns then build_icmp Icmp.Ult i_val hi_w "for_cmp" builder
+                       else build_icmp Icmp.Slt i_val hi_w "for_cmp" builder in
+             ignore (build_cond_br cmp body_bb exit_bb builder));
 
         position_at_end body_bb builder;
         (* Sync rule: type_inf.ml's For case makes the same decision through
@@ -7344,6 +7361,14 @@ let gen_func ?prog_types fdef =
         (* incr_bb: increment counter and loop back. continue jumps here.
            i_val is defined in cond_bb which dominates incr_bb, so the SSA use is valid. *)
         position_at_end incr_bb builder;
+        (match past_max with
+         | Some max ->
+             let last = build_icmp Icmp.Eq i_val (const_of_int64 (type_of i_val)
+                          (Int64.of_int max) (not is_uns)) "for_last" builder in
+             let step_bb = append_block context "for_step" f in
+             ignore (build_cond_br last exit_bb step_bb builder);
+             position_at_end step_bb builder
+         | None -> ());
         let i_next = build_add i_val (const_int (type_of i_val) 1) "for_next" builder in
         ignore (build_store (coerce i_next counter_base) ctr_ptr builder);
         ignore (build_br cond_bb builder);
