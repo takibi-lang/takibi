@@ -18245,6 +18245,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         (target, indirect_requires) in
   let mask_walk body entry on_masked_call =
     let returned = ref mask_dead in
+    let jumps = ref (mask_dead, mask_dead) in
     let masker = ref Instr_spec.irq_mask in
     let rec expr state (e : Ast.expr) = match e.desc with
       | Ast.Call (name, args) ->
@@ -18269,13 +18270,30 @@ let infer_program (prog : Ast.toplevel list) : program_types =
       | Ast.ArmVariant (_, _, _, body) | Ast.ArmWild body | Ast.ArmMiss body
       | Ast.ArmIntLit (_, body) | Ast.ArmByteSliceLit (_, body) ->
           mask_join acc (stmts state body)) mask_dead xs
-    and loop state body =
-      let after = mask_join state (stmts state body) in
-      if after <> state then loop after body else after
+    (* GitHub issue #1780: a loop's head joins the entry, the end of the
+       body and every `continue`; the condition (if any) is walked again at
+       each head; the exit joins the head after the condition and every
+       `break`. Each loop keeps its own break/continue joins. *)
+    and loop ?cond state body =
+      let saved = !jumps in
+      let rec go head =
+        let head_c = match cond with Some c -> expr head c | None -> head in
+        jumps := (mask_dead, mask_dead);
+        let at_end = stmts head_c body in
+        let (brk, cont) = !jumps in
+        let next = mask_join head (mask_join at_end cont) in
+        if next <> head then go next else mask_join head_c brk
+      in
+      let out = go state in
+      jumps := saved; out
     and stmt state (s : Ast.stmt) = match s.desc with
       | Ast.Return (Some e) ->
           returned := mask_join !returned (expr state e); mask_dead
       | Ast.Return None -> returned := mask_join !returned state; mask_dead
+      | Ast.Break ->
+          let (b, c) = !jumps in jumps := (mask_join b state, c); mask_dead
+      | Ast.Continue ->
+          let (b, c) = !jumps in jumps := (b, mask_join c state); mask_dead
       | Ast.Expr e | Ast.LetTuple (_, e) | Ast.Yield e -> expr state e
       | Ast.Block xs | Ast.UnsafeBlock xs -> stmts state xs
       | Ast.Let (_, _, _, init, _) -> Option.fold ~none:state ~some:(expr state) init
@@ -18284,7 +18302,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
           mask_join (stmts state yes) (stmts state no)
       | Ast.While ({ desc = Ast.BoolLit true; _ }, body) when not (has_break body) ->
           ignore (loop state body); mask_dead
-      | Ast.While (c, body) -> loop (expr state c) body
+      | Ast.While (c, body) -> loop ~cond:c state body
       | Ast.For (_, _, lo, hi, body) -> loop (expr (expr state lo) hi) body
       | Ast.ForEach (_, collection, body) -> loop (expr state collection) body
       | Ast.Match (subject, xs) | Ast.LetMatch (_, _, _, subject, xs) ->

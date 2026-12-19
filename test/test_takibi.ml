@@ -24376,6 +24376,39 @@ fn hidden_witnessed() -> usize {
        (* An interrupt root may still lock; only the debug root may not. *)
        expect_ok (base ^ "fn irq920c() !{interrupt} { lock920(); }") ());
 
+  (* GitHub issue #1780: the walk dropped the state at break/continue and
+     walked a while condition once, before the loop. *)
+  Alcotest.test_case
+    "issue #1780: the bare-mask walk keeps the state at break, continue and a re-run while condition"
+    `Quick
+    (fun () ->
+       let base = "fn need1780() !{requires_irq_unmasked} {}\n" in
+       let rejected name src =
+         expect_type_error "masked them with no guard" (base ^ src) ();
+         ignore name in
+       rejected "break"
+         "fn f(n: usize) { let mut i: usize = 0;
+            while (i < n) { msr_daifset_irq(); if (i == 3) { break; } msr_daifclr_irq(); i = i + 1; }
+            need1780(); }";
+       rejected "break in for"
+         "fn f(n: usize) { for i: usize in 0..<n { msr_daifset_irq(); if (i == 2) { break; } msr_daifclr_irq(); }
+            need1780(); }";
+       rejected "callee summary"
+         "fn h(n: usize) { while (true) { msr_daifset_irq(); if (n == 3) { break; } msr_daifclr_irq(); } }
+          fn f(n: usize) { h(n); need1780(); }";
+       rejected "continue"
+         "fn f(n: usize) { let mut i: usize = 0;
+            while (i < n) { need1780(); i = i + 1; msr_daifset_irq(); if (i == 3) { continue; } msr_daifclr_irq(); } }";
+       rejected "condition"
+         "fn more() -> bool { need1780(); return true; }
+          fn f() { while (more()) { msr_daifset_irq(); } }";
+       ignore (infer (base ^
+         "fn g(n: usize) { for i: usize in 0..<n { msr_daifset_irq();
+            if (i == 2) { msr_daifclr_irq(); continue; } msr_daifclr_irq(); }
+            need1780(); }
+          fn g2(n: usize) { let mut i: usize = 0;
+            while (i < n) { msr_daifset_irq(); msr_daifclr_irq(); if (i == 3) { break; } i = i + 1; }
+            need1780(); }")));
   Alcotest.test_case
     "issue #809: a world-stop back-off is not reached with IRQs masked"
     `Quick

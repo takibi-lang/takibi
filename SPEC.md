@@ -2983,8 +2983,10 @@ row may carry it. Reaching it is a compile error in three places:
 - after a bare mask on the same path: `msr_daifset_irq` or a `masks_irq`
   function reached with no guard, or a save (`mrs_daif`, as `mutex_irq_save` does) whose
   `restores_saved_irq` restore has not yet run. Saves nest; an inner restore
-  leaves IRQs masked. Branches join as "may be masked", a loop body counts
-  at the top of its next iteration, and a path that ends in a `noreturn`
+  leaves IRQs masked. Branches join as "may be masked", a loop body's end
+  and every `continue` count at the top of its next iteration, where a
+  `while` condition is evaluated again, every `break` counts after the
+  loop, and a path that ends in a `noreturn`
   call or a `while (true)` with no break masks nothing after it. A guard
   acquire and a restore with no visible save leave the state alone; the
   guard rule above covers that span. A callee's effect on the mask is
