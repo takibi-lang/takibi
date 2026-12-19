@@ -36,7 +36,17 @@ let rec erased_key (t : type_expr) : string =
   | TypeTuple ts ->
       Printf.sprintf "tup%d_%s" (List.length ts)
         (String.concat "_" (List.map erased_key ts))
-  | TypeFn _ -> "fn"
+  (* GitHub issue #1781: a function pointer's signature is part of its
+     instance's payload type -- code generation reads a match binder's
+     type, and so the call's ABI, back from the definition -- so it is
+     part of the key. Each component is length-prefixed so the key stays
+     self-delimiting, and a borrowed parameter (passed by address) is
+     kept apart from a by-value one. Effects are checker-only. *)
+  | TypeFn (ps, r, _) ->
+      let part k = string_of_int (String.length k) ^ k in
+      Printf.sprintf "fn%d_%s_%s" (List.length ps)
+        (String.concat "" (List.map (fun p -> part (fn_param_key p)) ps))
+        (part (erased_key r))
   | TypeBool -> "bool"
   | TypeI8 -> "i8" | TypeI16 -> "i16" | TypeI32 -> "i32" | TypeI64 -> "i64"
   | TypeU8 -> "u8" | TypeU16 -> "u16" | TypeU32 -> "u32" | TypeU64 -> "u64"
@@ -47,6 +57,13 @@ let rec erased_key (t : type_expr) : string =
   | TypeSliceSym _ ->
       raise (Types.TypeError (Lexing.dummy_pos,
         "BUG: an unresolved type reached generic variant lowering"))
+
+and fn_param_key (t : type_expr) : string =
+  match t with
+  | TypeBorrow t -> "borrow_" ^ erased_key t
+  | TypeBorrowMut t -> "borrowmut_" ^ erased_key t
+  | TypeSink t -> "sink_" ^ erased_key t
+  | t -> erased_key t
 
 and instance_name (name : string) (targs : type_expr list) : string =
   match targs with
@@ -70,6 +87,31 @@ let rec substitute (bindings : (string * type_expr) list) (t : type_expr) =
   | TypeVariant (s, args, targs) -> TypeVariant (s, args, List.map go targs)
   | t -> t
 
+(* The runtime shape of a type argument: statics, refinements and effects
+   erased, everything code generation reads kept. Two instances that share
+   an instance name must have the same shape (GitHub issue #1781). *)
+let rec runtime_shape (t : type_expr) : type_expr =
+  let go = runtime_shape in
+  match t with
+  | TypeIndexed (s, _) | TypeView (s, _) -> TypeNamed s
+  | TypeVariant (s, _, targs) -> TypeVariant (s, [], List.map go targs)
+  | TypePtr t -> TypePtr (go t)
+  | TypeAlignedPtr (n, t) -> TypeAlignedPtr (n, go t)
+  | TypeIo t -> TypeIo (go t)
+  | TypeRef t -> TypeRef (go t)
+  | TypeRefMut t -> TypeRefMut (go t)
+  | TypeExists (_, _, body) -> go body
+  | TypeSingleton (base, _) | TypeRefined (_, _, base, _) | TypeMultiple (_, base) ->
+      go base
+  | TypeBorrow t -> TypeBorrow (go t)
+  | TypeBorrowMut t -> TypeBorrowMut (go t)
+  | TypeSink t -> TypeSink (go t)
+  | TypeSlice (t, _, a) -> TypeSlice (go t, 0, a)
+  | TypeArray (t, n) -> TypeArray (go t, n)
+  | TypeTuple ts -> TypeTuple (List.map go ts)
+  | TypeFn (ps, r, _) -> TypeFn (List.map go ps, go r, None)
+  | t -> t
+
 (* One ordinary VariantDef per distinct instance, for code generation.
    Instances nested in another's arguments are included. *)
 let instance_defs (prog : toplevel list)
@@ -79,7 +121,7 @@ let instance_defs (prog : toplevel list)
     | GenericVariantDef (name, tparams, _, cases, must_use, loc) ->
         Hashtbl.replace generics name (tparams, cases, must_use, loc)
     | _ -> ()) prog;
-  let made = Hashtbl.create 8 in
+  let made : (string, type_expr list) Hashtbl.t = Hashtbl.create 8 in
   let defs = ref [] in
   let rec add (name, targs) =
     List.iter visit targs;
@@ -87,8 +129,16 @@ let instance_defs (prog : toplevel list)
     | None -> ()
     | Some (tparams, cases, must_use, loc) ->
         let iname = instance_name name targs in
-        if not (Hashtbl.mem made iname) then begin
-          Hashtbl.replace made iname ();
+        let shape = List.map runtime_shape targs in
+        match Hashtbl.find_opt made iname with
+        | Some prev when prev <> shape ->
+            raise (Types.TypeError (loc, Printf.sprintf
+              "BUG: two instances of generic variant '%s' with different \
+               runtime type arguments share the layout name '%s'"
+              name iname))
+        | Some _ -> ()
+        | None -> begin
+          Hashtbl.replace made iname shape;
           if List.length tparams <> List.length targs then
             raise (Types.TypeError (loc, Printf.sprintf
               "variant '%s' expects %d type argument(s), got %d"

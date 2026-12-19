@@ -7545,6 +7545,60 @@ fn probe() {
          }
        }")));
 
+  (* GitHub issue #1781: every function-pointer type argument had the key
+     "fn", so Maybe(fn(u8) -> u64) and Maybe(fn(u64) -> u8) shared one
+     definition and a call through one used the other's signature. *)
+  Alcotest.test_case "generic variant: fn type arguments of different signatures get distinct instances" `Quick
+    (fun () ->
+      let src = {|
+        generic variant Maybe(T: type) { Nothing; Just(T); }
+        struct Big { a: u64; b: u64; c: u64; }
+        fn widen(x: u8) -> u64 { return (x as u64) + 256; }
+        fn high(a: u64) -> u8 { if (a > 255) { return 1 as u8; } return 0 as u8; }
+        fn call_a(m: Maybe(fn(u8) -> u64), x: u8) -> u64 {
+          match m { Maybe::Nothing => { return 0; } Maybe::Just(f) => { return f(x); } }
+        }
+        fn call_b(m: Maybe(fn(u64) -> u8), a: u64) -> u8 {
+          match m { Maybe::Nothing => { return 0 as u8; } Maybe::Just(f) => { return f(a); } }
+        }
+        fn call_c(m: Maybe(fn(u8, u8) -> u64), x: u8) -> u64 {
+          match m { Maybe::Nothing => { return 0; } Maybe::Just(f) => { return f(x, x); } }
+        }
+        fn run_a(x: u8) -> u64 { return call_a(Maybe::Just(widen), x); }
+        fn run_b(a: u64) -> u8 { return call_b(Maybe::Just(high), a); }|} in
+      ignore (gen_codegen src);
+      let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+      List.iter (fun needle ->
+        Alcotest.(check bool) needle true (contains_substring ir needle))
+        ["call i8 %variant.f(i64 %a"; "call i64 %variant.f(i8 %trunc)";
+         "call i64 %variant.f(i8 %trunc, i8 %trunc"];
+      Alcotest.(check (list string)) "distinct, self-delimiting keys"
+        ["Maybe$fn1_2u8_3u64"; "Maybe$fn1_3u64_2u8";
+         "Maybe$fn2_2u82u8_3u64"; "Maybe$fn1_10borrow_Big_3u64"]
+        (List.map (fun ps -> Generic_variant.instance_name "Maybe"
+           [Ast.TypeFn (fst ps, snd ps, None)])
+          [([Ast.TypeU8], Ast.TypeU64); ([Ast.TypeU64], Ast.TypeU8);
+           ([Ast.TypeU8; Ast.TypeU8], Ast.TypeU64);
+           ([Ast.TypeBorrow (Ast.TypeNamed "Big")], Ast.TypeU64)]));
+  Alcotest.test_case "generic variant: two instances sharing a layout name with different shapes are a BUG" `Quick
+    (fun () ->
+      let prog = parse {|generic variant Maybe(T: type) { Nothing; Just(T); }|} in
+      (match Generic_variant.instance_defs prog
+              [("Maybe", [Ast.TypeNamed "a_b"]);
+               ("Maybe", [Ast.TypeNamed "a_b"]);
+               ("Maybe", [Ast.TypeIndexed ("a_b", [])])] with
+      | _ -> ()
+      | exception Types.TypeError (_, m) -> Alcotest.failf "same shape refused: %s" m);
+      (* A tuple key is not self-delimiting over names with '_': both
+         become Maybe$tup2_a_b_c (#1878); the guard turns the
+         silent shared definition into a compiler BUG error. *)
+      (match Generic_variant.instance_defs prog
+               [("Maybe", [Ast.TypeTuple [Ast.TypeNamed "a_b"; Ast.TypeNamed "c"]]);
+                ("Maybe", [Ast.TypeTuple [Ast.TypeNamed "a"; Ast.TypeNamed "b_c"]])] with
+       | _ -> Alcotest.fail "colliding shapes accepted"
+       | exception Types.TypeError (_, m) ->
+           Alcotest.(check bool) "BUG diagnostic" true
+             (contains_substring m "share the layout name 'Maybe$tup2_a_b_c'")));
   (* GitHub issue #732: generic variants. *)
   Alcotest.test_case "generic variant: instances of one variant, nested instances and inference" `Quick
     (fun () -> ignore (infer {|
