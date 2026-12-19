@@ -162,6 +162,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/fibonacci/fibonacci.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/field_lease/field_lease.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/fizzbuzz/fizzbuzz.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/for/for.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/for_max/for_max.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/foreach/foreach.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/freelist_generic/freelist_generic.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/freelist_pool/freelist_pool.tkb

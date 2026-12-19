@@ -4,6 +4,9 @@
 // the wrapped value and run zero times. Each line prints the iteration
 // count and the last counter value seen.
 
+use "linux_user/common/print.tkb";
+use "linux_user/common_linux/uart.tkb";
+
 fn for_max_i8() {
     let mut n: u32 = 0; let mut last: i8 = 0;
     for i: i8 in 120..<128 { n = n + 1; last = i; }
