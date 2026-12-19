@@ -164,7 +164,10 @@ refuses any branch but `main`).
    then the branch's own review re-recorded for the rebased head in a new
    commit), so that file no longer needs a round trip. Exit 2 means the
    branch's own review was not current: send it back. Exit 4 is a conflict
-   in another file: resolve it yourself when it is mechanical, otherwise
+   in another file: resolve it yourself when it is mechanical (stage the
+   fix, then `python3 scripts/checkpoint_rebase.py --continue` finishes that
+   branch's relog, defect renumbering and re-record and rebases the rest of
+   the stack, #1900; do not run `git rebase --continue` alone), otherwise
    send it back to the worker.
    Before starting land, run both checks from the clean integration
    candidate worktree and record their results with its exact HEAD. A

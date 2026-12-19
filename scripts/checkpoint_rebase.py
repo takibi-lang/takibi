@@ -77,6 +77,18 @@ next branch onto its rebased predecessor, cutting at the predecessor's old
 head, each with the same resolutions. It stops at the first branch that
 does not finish, with that branch checked out.
 
+`--continue` (GitHub issue #1900) resumes a run that stopped with exit 4,
+single branch or --stack, after the conflict was resolved by hand and staged.
+The stop records its state in the worktree's git dir
+(checkpoint-rebase-state.json: the branch's pre-rebase head, old base,
+upstream, cut, and the stack branches still to go). The resume finishes the
+rebase under the same rules (a later stop is resolved, or stops again with
+the state kept), then runs the same post-rebase steps on that branch --
+restamp when a stop needed one, ledger relog, defect_rebase renumbering,
+checkpoint re-record when the review is stale for the rebased head -- and
+goes on with the rest of the stack. A stop whose rebase had already finished
+(a refused restamp or relog) resumes at those steps.
+
 Exit status: 0 rebased (and re-recorded if needed); 2 the checkpoint needs a
 review; 4 the rebase stopped on a conflict the rules above do not resolve, or the restamped model map does not check.
 """
@@ -121,6 +133,7 @@ NO_RERERE = ('-c', 'rerere.enabled=false')
 REBASE_CONFIG = NO_RERERE + ('-c', 'core.commentChar=\x01')
 DEFECT_FILES = (defect_rebase.TABLE, defect_rebase.DOC)
 UNION_ROWS = ('scripts/global_protection_allowlist.tsv', 'scripts/invariant_stop_sites.tsv')
+STATE = 'checkpoint-rebase-state.json'  # a stopped run, for --continue (#1900)
 
 
 def stage_text(path, stage):
@@ -264,18 +277,30 @@ def review_valid(head, base):
     return True
 
 
-def rebase(onto, env, cut=None):
-    """Run the rebase; return (checkpoint stops resolved, model map stops resolved)."""
+def rebasing():
+    return os.path.isdir(out('rev-parse', '--git-path', 'rebase-merge'))
+
+
+def rebase(onto, env, cut=None, resume=False):
+    """Run the rebase; return (checkpoint stops resolved, model map stops resolved).
+
+    With RESUME, pick up a stopped rebase whose hand-resolved paths are staged
+    (#1900): the current stop goes through the same rules, and an empty
+    unmerged set there is the hand resolution, not an error."""
     resolved = stamped = 0
-    args = ['rebase', '--rebase-merges'] + (['--onto', onto, cut] if cut else [onto])
-    step = git(*REBASE_CONFIG, *args, check=False, env=env)
+    if resume:
+        step = subprocess.CompletedProcess([], 1 if rebasing() else 0, '', '')
+    else:
+        args = ['rebase', '--rebase-merges'] + (['--onto', onto, cut] if cut else [onto])
+        step = git(*REBASE_CONFIG, *args, check=False, env=env)
     while step.returncode != 0:
         paths = unmerged()
+        hand_resolved, resume = resume, False
         unions = [p for p in paths if p in UNION_TEXT + UNION_ROWS]
         others = [p for p in paths
                   if p not in (REVIEW, MODEL_MAP, LEDGER, SPACE_LOG, DIGESTS) + DEFECT_FILES
                   and p not in unions]
-        if (not paths or others or (MODEL_MAP in paths and not resolve_stamp_only(MODEL_MAP))
+        if ((not paths and not hand_resolved) or others or (MODEL_MAP in paths and not resolve_stamp_only(MODEL_MAP))
                 or (SPACE_LOG in paths and not resolve_sections(SPACE_LOG))
                 or not all(resolve_union(p) for p in unions)):
             sys.stderr.write(step.stdout + step.stderr)
@@ -397,18 +422,63 @@ def main():
     parser.add_argument('--chain', nargs='+', metavar='COMMIT',
                         help='rebase these independent heads in order, each onto the one '
                         'before, detached; print each rebased head (the land queue, #1852)')
+    parser.add_argument('--continue', dest='resume', action='store_true',
+                        help='resume a run that stopped with exit 4 after the conflict was '
+                        'resolved by hand and staged (#1900)')
     args = parser.parse_args()
     os.chdir(out("rev-parse", "--show-toplevel"))
+    if args.resume:
+        if args.stack or args.chain:
+            parser.error('--continue takes no --stack or --chain; the stopped run recorded them')
+        return resume()
     if args.chain:
         return chain(args.onto, args.chain)
     if not args.stack:
-        return rebase_one(args.onto, None)
-    onto = args.onto
-    cut = None
-    for branch in args.stack:
+        return finish(rebase_one(args.onto, None), [])
+    return stack(args.stack, args.onto, None)
+
+
+def state_path():
+    return out('rev-parse', '--git-path', STATE)
+
+
+def resume():
+    """Continue the stopped run recorded in STATE (#1900)."""
+    path = state_path()
+    if not os.path.exists(path):
+        print(f'checkpoint_rebase: nothing to resume ({path} is absent)', file=sys.stderr)
+        return 2
+    with open(path, encoding='utf-8') as handle:
+        state = json.load(handle)
+    branch = state['branch']
+    if branch and out('rev-parse', '--abbrev-ref', 'HEAD') not in (branch, 'HEAD'):
+        print(f'checkpoint_rebase: the stopped run was on {branch}; check it out first',
+              file=sys.stderr)
+        return 2
+    status = finish(post_rebase(state, resume=True), state['rest'])
+    if status != 0 or not state['rest']:
+        return status
+    return stack(state['rest'], out('rev-parse', 'HEAD'), state['orig'])
+
+
+def finish(status, rest):
+    """Exit status of one branch; on exit 4, how to resume, else clear STATE."""
+    path = state_path()
+    if status == 4:
+        print('checkpoint_rebase: resolve and stage the conflict by hand, then resume with '
+              '`python3 scripts/checkpoint_rebase.py --continue`'
+              + (f' (stack still to go: {" ".join(rest)})' if rest else ''), file=sys.stderr)
+    elif os.path.exists(path):
+        os.remove(path)
+    return status
+
+
+def stack(branches, onto, cut):
+    """Rebase BRANCHES bottom-up, the first onto ONTO from CUT."""
+    for index, branch in enumerate(branches):
         old_head = out('rev-parse', branch)
         git('checkout', '--quiet', branch)
-        status = rebase_one(onto, cut)
+        status = finish(rebase_one(onto, cut, branch, branches[index + 1:]), branches[index + 1:])
         if status != 0:
             print(f'checkpoint_rebase: stack stopped at {branch} (exit {status})', file=sys.stderr)
             return status
@@ -426,8 +496,10 @@ def chain(onto, heads):
         git('checkout', '--quiet', '--detach', head)
         status = rebase_one(onto, None)
         if status != 0:
-            if os.path.isdir(out('rev-parse', '--git-path', 'rebase-merge')):
+            if rebasing():
                 git('rebase', '--abort', check=False)
+            if os.path.exists(state_path()):  # aborted: nothing to --continue
+                os.remove(state_path())
             print(f'checkpoint_rebase: chain stopped at {index} {head[:12]} (exit {status})',
                   file=sys.stderr)
             return status
@@ -436,27 +508,52 @@ def chain(onto, heads):
     return 0
 
 
-def rebase_one(onto_ref, cut):
+def rebase_one(onto_ref, cut, branch=None, rest=()):
     """Rebase the checked-out branch onto ONTO_REF (from CUT when given)."""
     orig = out('rev-parse', 'HEAD')
     upstream = out('rev-parse', onto_ref)
-    old_base = cut or out('merge-base', orig, upstream)
+    state = {'branch': branch, 'orig': orig, 'upstream': upstream, 'cut': cut,
+             'old_base': cut or out('merge-base', orig, upstream), 'rest': list(rest),
+             'rebased': False, 'stamped': 0}
+    return post_rebase(state)
+
+
+def post_rebase(state, resume=False):
+    """Finish STATE's rebase and its post-rebase steps; record STATE on exit 4."""
+    orig, old_base, upstream = state['orig'], state['old_base'], state['upstream']
     author = {'GIT_AUTHOR_NAME': out('log', '-1', '--format=%an', orig),
               'GIT_AUTHOR_EMAIL': out('log', '-1', '--format=%ae', orig)}
     env = dict(os.environ)
     for key, value in author.items():
         env.setdefault(key, value)
         env.setdefault(key.replace('AUTHOR', 'COMMITTER'), value)
-    outcome = rebase(upstream, env, cut)
-    if outcome is None:
+
+    def stop():
+        with open(state_path(), 'w', encoding='utf-8') as handle:
+            json.dump(state, handle, indent=2)
+            handle.write('\n')
         return 4
-    resolved, stamped = outcome
-    if stamped and not restamp_map(env, upstream):
-        return 4
+
+    if state['rebased']:
+        # Stopped after the rebase finished; the hand fix may have touched
+        # the checkpoint, so its review is checked again below.
+        resolved = 1
+    else:
+        outcome = rebase(upstream, env, state['cut'], resume=resume)
+        if outcome is None:
+            return stop()
+        # A resumed stop may have had the checkpoint resolved by hand, so the
+        # review is always checked (re-recorded only when stale).
+        resolved = outcome[0] + int(resume)
+        state['stamped'] += outcome[1]
+        state['rebased'] = True
+    if state['stamped'] and not restamp_map(env, upstream):
+        return stop()
+    state['stamped'] = 0
     if not relog(orig, old_base, upstream, env):
-        return 4
+        return stop()
     if not defect_rebase.relog(orig, old_base, upstream, env):
-        return 4
+        return stop()
     head = out('rev-parse', 'HEAD')
     if not resolved or review_valid(head, upstream):
         return 0

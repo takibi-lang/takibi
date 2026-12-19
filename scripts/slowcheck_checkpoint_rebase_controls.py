@@ -222,6 +222,36 @@ def main():
         assert all(e in log for e in ('- main entry', '- topic entry', '- topic2 entry')), log
         assert len(repo.git('log', '--format=%s', 'main..topic2').stdout.split('\n')) == 3
         cases += 1
+    with tempfile.TemporaryDirectory(prefix='takibi-ckpt-rebase-') as tmp:
+        # #1900: a stack stopped at a mixed conflict resumes after the hand fix.
+        repo = scenario(tmp, mixed=True)
+        repo.git('switch', '-q', '-c', 'topic2')
+        repo.write('kernel/c.tkb', 'c1\n')
+        repo.commit('topic2 work', review='topic2 review')
+        repo.git('switch', '-q', 'topic')
+        refused = repo.run(HELPER, '--continue')
+        assert refused.returncode == 2 and 'nothing to resume' in refused.stderr, refused.stderr
+        result = repo.run(HELPER, '--onto', 'main', '--stack', 'topic', 'topic2')
+        assert result.returncode == 4, result.stdout + result.stderr
+        assert 'resume with' in result.stderr, result.stderr
+        again = repo.run(HELPER, '--continue')
+        assert again.returncode == 4 and 'docs/notes.md' in again.stderr, again.stdout + again.stderr
+        repo.write('docs/notes.md', 'resolved\n')
+        repo.git('add', 'docs/notes.md')
+        result = repo.run(HELPER, '--continue')
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert 're-recorded' in result.stdout and 'topic2 rebased' in result.stdout, result.stdout
+        assert repo.git('rev-parse', '--abbrev-ref', 'HEAD').stdout.strip() == 'topic2'
+        assert repo.git('status', '--porcelain').stdout == ''
+        for ancestor in ('main', 'topic'):
+            assert repo.git('merge-base', '--is-ancestor', ancestor, 'topic2',
+                            check=False).returncode == 0, ancestor
+        for base, head in (('main', 'topic'), ('topic', 'topic2')):
+            check = repo.run(CHECK, '--base', base, '--head', head)
+            assert check.returncode == 0, (base, head, check.stdout + check.stderr)
+        assert repo.git('show', 'topic:docs/notes.md').stdout == 'resolved\n'
+        assert repo.run(HELPER, '--continue').returncode == 2, 'state must be cleared'
+        cases += 1
     report_pass('checkpoint-rebase-controls',
                 f'{cases} scripted rebases; checkpoint-only conflict re-records, mixed conflict stops, '
                 'stale branch review refused, clean rebase untouched, stamp-only model map '
@@ -229,7 +259,8 @@ def main():
                 'is re-appended after upstream\'s or left uncommitted on checker refusal, '
                 'a conflicted commit subject starting with # survives, '
                 'append-only conflicts keep both sides, '
-                'a stack rebases bottom-up', cases=cases)
+                'a stack rebases bottom-up, '
+                'a stack stopped at a hand conflict resumes with --continue', cases=cases)
 
 
 MAP = 'kernel/models/README.md'
