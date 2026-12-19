@@ -2412,9 +2412,9 @@ fn accept4_cloexec_exec_probe(area: borrow [u8; 64..], base: *u8) !{unsafe} {
     // doubles as the empty envp.
     let words: []const u8 = bs"/bin/sh\0sh\0-c\0exit 0\0";
     for index: usize in 0..<21 { area[32 + index] = words[index]; }
-    payload_put_u64(area[0..<8], ptr_of(base, 32));
-    payload_put_u64(area[8..<16], ptr_of(base, 40));
-    payload_put_u64(area[16..<24], ptr_of(base, 43));
+    payload_put_u64(area[0..<8], ptr_of(base, 40));
+    payload_put_u64(area[8..<16], ptr_of(base, 43));
+    payload_put_u64(area[16..<24], ptr_of(base, 46));
     payload_put_u64(area[24..<32], 0);
     payload_pipe(src_loc(), area[56..<64]);
     let read_fd: usize = payload_read_u64(base, 56) & 0xFFFFFFFF;
