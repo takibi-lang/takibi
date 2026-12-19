@@ -4146,12 +4146,12 @@ private fn syscall_read_connected_owned(
     }
 }
 
-// GitHub issue #638 R2 (maintainer D31): a pipe's read, write, sendto and
+// GitHub issue #638 R2 (maintainer D31): a pipe's read, write and
 // ppoll wait reach the pipe lock here, at dispatch, where the owned current
 // and the frame are. With a frame the take parks while the holder is off
 // CPU; with none it takes the frameless path (scripts/allowed_callers.tsv,
 // task-mutex-frameless-callers, #1586).
-enum SyscallPipeIo: u8 { Read; Write; WriteNoSignal; PollWait; }
+enum SyscallPipeIo: u8 { Read; Write; PollWait; }
 
 private fn syscall_pipe_parked(reader: &mut SyscallExt2Reader,
         frame: MaybeFrame, current: sink ProcessCurrent[process, ProcessState::Running],
@@ -4215,11 +4215,6 @@ private fn syscall_pipe_parked(reader: &mut SyscallExt2Reader,
             return syscall_pipe_finish(reader, MaybeFrame::Frame(entry), operation,
                 syscall_pipe_io_action(resumed, operation, written), resumed);
         }
-        SyscallPipeIo::WriteNoSignal => {
-            let written = syscall_pipe_write_owned(resumed, owner, address, length);
-            return syscall_pipe_finish(reader, MaybeFrame::Frame(entry), operation,
-                syscall_pipe_io_action(resumed, operation, written), resumed);
-        }
     }
 }
 
@@ -4258,9 +4253,6 @@ private fn syscall_pipe_frameless(current_authority: borrow ProcessCurrent[curre
 
 private fn syscall_pipe_io_action(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         operation: SyscallPipeIo, result: SyscallIoResult) -> SyscallAction {
-    if (operation == SyscallPipeIo::WriteNoSignal) {
-        return syscall_io_action_nosignal(current_authority, result);
-    }
     return syscall_io_action(current_authority, result);
 }
 
@@ -4270,7 +4262,6 @@ private fn syscall_pipe_finish(reader: &mut SyscallExt2Reader, frame: MaybeFrame
     match operation {
         SyscallPipeIo::Read => { return syscall_finish_ext2_reader(reader, frame, action, current); }
         SyscallPipeIo::Write => { return syscall_finish_write(frame, action, current); }
-        SyscallPipeIo::WriteNoSignal => { return syscall_finish_current(frame, action, current); }
         SyscallPipeIo::PollWait => { return syscall_finish_current(frame, action, current); }
     }
 }
@@ -6821,6 +6812,23 @@ private fn syscall_not_listener_errno(fd: usize) -> usize {
             if (fields.kind == UnifiedFdKind::Listener ||
                 fields.kind == UnifiedFdKind::Connection) {
                 return LINUX_EINVAL;
+            }
+            return LINUX_ENOTSOCK;
+        }
+    }
+}
+
+// GitHub issues #1902 and #1903: Linux's sockfd_lookup for a call that
+// takes any socket: 0 when the fd is a socket (a listener or a
+// connection), else EBADF for an unused fd and ENOTSOCK for any other
+// kind, pipes included. It is decided before any argument is read.
+private fn syscall_socket_fd_errno(fd: usize) -> usize {
+    match unified_fd_snapshot(kernel_syscall_process_key(), fd) {
+        UnifiedFdSnapshot::Missing => { return LINUX_EBADF; }
+        UnifiedFdSnapshot::Found(fields) => {
+            if (fields.kind == UnifiedFdKind::Listener ||
+                fields.kind == UnifiedFdKind::Connection) {
+                return 0;
             }
             return LINUX_ENOTSOCK;
         }
@@ -10843,16 +10851,19 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     // a write does here. GitHub issue #1113: MSG_NOSIGNAL keeps the EPIPE
     // of a broken socket but raises no SIGPIPE, as Linux's sk_stream_error.
     // A destination address on a stream socket is left to ENOSYS below.
+    // GitHub issue #1903: a non-socket (a pipe too) is ENOTSOCK and an
+    // unused fd EBADF, before anything is written, as Linux's sockfd_lookup.
+    if (number == 206) {
+        let not_socket: usize = syscall_socket_fd_errno(x0);
+        if (not_socket != 0) {
+            return syscall_finish_current(frame, SyscallAction::Resume(not_socket), current_authority);
+        }
+    }
     if (number == 206 && x4 == 0) {
         if (kernel_connected_fd_is_open(x0)) {
             let mut operation = SyscallConnectedIo::Write;
             if ((x3 & LINUX_MSG_NOSIGNAL) != 0) { operation = SyscallConnectedIo::WriteNoSignal; }
             return syscall_connected_parked(frame, current_authority, x0, x1, x2, operation);
-        }
-        if (kernel_syscall_pipe_is_open(x0)) {
-            let mut piped = SyscallPipeIo::Write;
-            if ((x3 & LINUX_MSG_NOSIGNAL) != 0) { piped = SyscallPipeIo::WriteNoSignal; }
-            return syscall_pipe_parked(ext2_reader, frame, current_authority, x0, x1, x2, piped);
         }
         let sent: SyscallIoResult = syscall_write_segment(current_authority, x0, x1, x2);
         if ((x3 & LINUX_MSG_NOSIGNAL) != 0) {
@@ -11284,6 +11295,16 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     if (number == 210) {
         // shutdown(1, SHUT_WR) is a connected stream's end-of-response
         // boundary. Its writes are transmitted independently of RX ownership.
+        // GitHub issue #1902: as Linux's __sys_shutdown_sock, an unused fd
+        // is EBADF and a non-socket ENOTSOCK first, then a `how` past
+        // SHUT_RDWR is EINVAL, then an unconnected socket ENOTCONN.
+        let not_socket: usize = syscall_socket_fd_errno(x0);
+        if (not_socket != 0) {
+            return syscall_finish_current(frame, SyscallAction::Resume(not_socket), current_authority);
+        }
+        if (x1 > 2) {
+            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+        }
         if (x0 == 1 && kernel_connected_fd_is_open(1) && x1 == 1) {
             match frame {
                 MaybeFrame::Frame(entry) => {
@@ -11315,6 +11336,17 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     // kernel_connected_descriptor_close).
                     workload_peer_socket_teardown(true);
                     return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(0), current_authority);
+                }
+            }
+        }
+        // A socket that is neither connected nor listening (Linux's
+        // TCP_CLOSE) is ENOTCONN. A listening socket and the other connected
+        // cases stay EINVAL, not implemented here (kernel/SYSCALLS.md).
+        match kernel_listener_fd_lookup(x0) {
+            KernelListenerLookupResult::Missing => {}
+            KernelListenerLookupResult::Found(found) => {
+                if (kernel_listener_state(found) != UnifiedListenerState::Listening) {
+                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOTCONN), current_authority);
                 }
             }
         }

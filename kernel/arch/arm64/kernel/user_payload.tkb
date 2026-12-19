@@ -451,7 +451,12 @@ fn initial_user_payload() !{unsafe} {
     let peer_base: *u8 = peer as *u8;
     let fd4: usize = svc5(198, 2, 1, 0, 0, 0);
     fail_if(src_loc(), fd4 != 4);
+    // GitHub issue #1902: shutdown on an unconnected socket is ENOTCONN,
+    // unbound or bound; a `how` past SHUT_RDWR is EINVAL first.
+    fail_if(src_loc(), svc5(210, 4, 1, 0, 0, 0) != ENOTCONN_RC);
+    fail_if(src_loc(), svc5(210, 4, 3, 0, 0, 0) != EINVAL_RC);
     fail_if(src_loc(), svc5(200, 4, ptr_of(peer_base, 0), 16, 0, 0) != 0);
+    fail_if(src_loc(), svc5(210, 4, 2, 0, 0, 0) != ENOTCONN_RC);
     fail_if(src_loc(), svc5(201, 4, 1, 0, 0, 0) != 0);
 
     /* GitHub issue #1794: accept writes the peer's sockaddr_in and sets
@@ -2186,6 +2191,10 @@ fn pipe_wrap_kernel_probe() !{unsafe} {
     for index: usize in 1032..<2056 { fail_if(src_loc(), bytes[index] != 0x53); }
     for index: usize in 2056..<3080 { fail_if(src_loc(), bytes[index] != 0x64); }
     for index: usize in 3080..<3088 { fail_if(src_loc(), bytes[index] != 0xAD); }
+    // GitHub issue #1903: a pipe is not a socket, so sendto on its write
+    // end is ENOTSOCK and writes nothing, as Linux's sockfd_lookup.
+    fail_if(src_loc(), svc5(206, writer, data, 1, 0, 0) != ENOTSOCK_RC);
+    fail_if(src_loc(), svc5(206, writer, data, 1, 0x4000, 0) != ENOTSOCK_RC);
     fail_if(src_loc(), svc5(57, reader, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(57, writer, 0, 0, 0, 0) != 0);
 }
@@ -2316,6 +2325,11 @@ fn getpeername_kernel_probe() !{unsafe} {
     fail_if(src_loc(), svc5(242, 0, 0, 0, 0, 0) != ENOTSOCK_RC);
     fail_if(src_loc(), svc5(200, 0, 0, 16, 0, 0) != ENOTSOCK_RC);
     fail_if(src_loc(), svc5(201, 0, 1, 0, 0, 0) != ENOTSOCK_RC);
+    // GitHub issues #1902 and #1903: shutdown and sendto on fd 0 are
+    // ENOTSOCK; sendto writes nothing to the terminal.
+    fail_if(src_loc(), svc5(210, 0, 1, 0, 0, 0) != ENOTSOCK_RC);
+    fail_if(src_loc(), svc5(210, 0, 7, 0, 0, 0) != ENOTSOCK_RC);
+    fail_if(src_loc(), svc5(206, 0, address_arg, 0, 0, 0) != ENOTSOCK_RC);
 }
 
 // GitHub issue #1864: getpeername on accepted fd 5 returns the peer accept
@@ -2362,6 +2376,10 @@ fn getpeername_connected_probe(bytes: borrow [u8; 40..], area: usize,
     fail_if(src_loc(), svc5(201, 99, 1, 0, 0, 0) != EBADF_RC);
     fail_if(src_loc(), svc5(202, 5, 0, 0, 0, 0) != EINVAL_RC);
     fail_if(src_loc(), svc5(201, 5, 1, 0, 0, 0) != EINVAL_RC);
+    // GitHub issues #1902 and #1903: shutdown and sendto on an unused fd
+    // are EBADF.
+    fail_if(src_loc(), svc5(210, 99, 1, 0, 0, 0) != EBADF_RC);
+    fail_if(src_loc(), svc5(206, 99, area, 0, 0, 0) != EBADF_RC);
 }
 
 fn getcwd_kernel_probe() !{unsafe} {
