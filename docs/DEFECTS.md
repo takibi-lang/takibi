@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2233 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2234 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 326 |
+| compiler | 327 |
 | kernel | 637 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 723 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1291 |
+| review | 1292 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 19 |
 | model check | 65 |
 | build check | 745 |
-| test | 472 |
+| test | 473 |
 | none | 619 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 73 | 88 | 6 | 10 | 97 | 171 | 20 | 4 | 9 | 0 | 0 | 478 |
+| 2026-12 | 74 | 88 | 6 | 10 | 97 | 171 | 20 | 4 | 9 | 0 | 0 | 479 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 3 | 110 | 4 | 13 | 336 | 1 | 478 |
+| 2026-12 | 7 | 4 | 3 | 110 | 4 | 13 | 337 | 1 | 479 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 8 | 8 | 195 | 93 | 135 | 478 |
+| 2026-12 | 39 | 8 | 8 | 195 | 94 | 135 | 479 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -281,3 +281,4 @@ every total and trend below leaves them out.
 | D2739 | 2026-12-19 | worker-slip | the #1854 buildcheck pass cache first called ldd without a scripts/ci_executables.tsv row | build check | #1854 |
 | D2740 | 2026-12-19 | test | riscv32 boot tests waited for a trap-set flag by enabling sstatus.SIE, testing the flag, then running wfi; a timer taken between the test and the wfi left the hart asleep with its timer disarmed, so the run hung (reproduced with thread=single as well as MTTCG; D2731 had blamed QEMU) | test | #1875,#1870 |
 | D2741 | 2026-12-19 | worker-slip | a load-generator experiment started its busy loops before taking the QEMU vCPU lease, so they ran while a land allcheck held the lease | none | #1875 |
+| D2742 | 2026-12-19 | compiler | the match-arm literal range check and the match-as-enum case check reused the for-loop bound table, whose hi is exclusive, but its i32 and isize rows stop at 2147483647, so the largest i32 was refused as an arm literal or enum case value | test | #1782 |
