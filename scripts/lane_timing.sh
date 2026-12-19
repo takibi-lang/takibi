@@ -85,8 +85,13 @@ case "${1:-}" in
             '{'*'}') host=",\"host\":$host" ;;
             *) host="" ;;
         esac
-        printf '{"lane":"%s","start":%s,"finish":%s,"elapsed":%s,"status":%s%s%s}\n' \
-            "$lane" "$start" "$finish" "$elapsed" "$status" "$cpu" "$host" \
+        wait=""
+        case "${TAKIBI_LANE_LAND_WAIT:-}" in
+            ''|*[!0-9.]*) ;;
+            *) wait=",\"land_wait\":$TAKIBI_LANE_LAND_WAIT" ;;
+        esac
+        printf '{"lane":"%s","start":%s,"finish":%s,"elapsed":%s,"status":%s%s%s%s}\n' \
+            "$lane" "$start" "$finish" "$elapsed" "$status" "$cpu" "$wait" "$host" \
             >>"$TIMING_DIR/$(sanitize "$lane").jsonl"
         ;;
     begin)
@@ -103,6 +108,29 @@ case "${1:-}" in
         stamp="$TIMING_DIR/$(sanitize "$2").start"
         [ -f "$stamp" ] || exit 0
         cpu_file="$TIMING_DIR/$(sanitize "$2").cpu"
+        # GitHub issue #1879: land.lock waits this run recorded (vcpu_lease.sh
+        # land-lock.waits, same lane, started inside the run) go into the
+        # receipt as land_wait, apart from elapsed and CPU.
+        export TAKIBI_LANE_LAND_WAIT
+        TAKIBI_LANE_LAND_WAIT="$(python3 - "$TIMING_DIR/land-lock.waits" "$2" "$(cat "$stamp")" <<'PY' 2>/dev/null
+import json, sys
+path, lane, start = sys.argv[1], sys.argv[2], float(sys.argv[3])
+total = 0.0
+try:
+    lines = open(path, errors='replace').read().splitlines()
+except OSError:
+    lines = []
+for line in lines:
+    try:
+        r = json.loads(line)
+    except ValueError:
+        continue
+    s, e = r.get('wait_start'), r.get('ended')
+    if r.get('lane') == lane and isinstance(s, (int, float)) and isinstance(e, (int, float)) and s >= start:
+        total += e - s
+print(f"{total:.3f}")
+PY
+)" || TAKIBI_LANE_LAND_WAIT=""
         if [ -f "$cpu_file" ] && ! grep -qv '^[0-9.]*$' "$cpu_file"; then
             "$0" record "$2" "$(cat "$stamp")" "$3" \
                 "$(awk '{ s += $1 } END { printf "%.3f", s }' "$cpu_file")"

@@ -367,9 +367,12 @@ langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-c
 # aggregate below, so nothing is lost by moving it here.
 .PHONY: slowcheck
 WORKER_LAND_WAIT = bash -c '. scripts/vcpu_lease.sh; resource_lease_worker_land_wait "$$1"' land-wait $@
+# GitHub issue #1879: the land wait runs after `begin`, so the receipt's
+# land_wait field (lane_timing.sh end) and the worker summary charge it to
+# this run; the budget sums CPU, which a blocked flock does not add to.
 slowcheck:
-	@$(WORKER_LAND_WAIT)
 	@bash scripts/lane_timing.sh begin slowcheck
+	@$(WORKER_LAND_WAIT)
 	@$(NICE_HEAVY) bash scripts/run_check_lane.sh slowcheck
 	@bash scripts/lane_timing.sh end slowcheck 0
 

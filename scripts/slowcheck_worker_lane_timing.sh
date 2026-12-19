@@ -40,4 +40,23 @@ r = json.loads(sys.argv[1].splitlines()[0])
 assert r['lane'] == 'zz-lane' and r['land_wait'] >= 1.0 and r['run'] < r['wall'], r
 PY
 cases=$((cases + 1))
-echo "PASS worker-lane-timing: $cases cases (worker make exports its receipt directory, an outer one wins, a land wait is recorded and charged to its lane run)"
+# GitHub issue #1879: the receipt itself carries the wait as land_wait, apart
+# from CPU; a run with no wait carries 0.
+python3 - "$tmp_dir/timing/zz-lane.jsonl" <<'PY' || fail "the receipt has no land_wait: $(cat "$tmp_dir/timing/zz-lane.jsonl")"
+import json, sys
+r = json.loads(open(sys.argv[1]).read().splitlines()[-1])
+assert r['land_wait'] >= 1.0 and r['land_wait'] <= r['elapsed'], r
+PY
+bash scripts/lane_timing.sh begin zz-idle
+bash scripts/lane_timing.sh end zz-idle 0
+grep -q '"land_wait":0.000' "$tmp_dir/timing/zz-idle.jsonl" || fail "an unwaited receipt: $(cat "$tmp_dir/timing/zz-idle.jsonl")"
+cases=$((cases + 1))
+# slowcheck's own land wait sits between its begin and end, so it is charged.
+recipe=$(awk '/^slowcheck:/{on=1;next} on&&/^[^\t]/{exit} on' Makefile)
+b=$(printf '%s\n' "$recipe" | grep -n 'lane_timing.sh begin slowcheck' | cut -d: -f1)
+w=$(printf '%s\n' "$recipe" | grep -n 'WORKER_LAND_WAIT' | cut -d: -f1)
+e=$(printf '%s\n' "$recipe" | grep -n 'lane_timing.sh end slowcheck' | cut -d: -f1)
+[ -n "$b" ] && [ -n "$w" ] && [ -n "$e" ] && [ "$b" -lt "$w" ] && [ "$w" -lt "$e" ] \
+    || fail "slowcheck's land wait is outside its receipt (begin ${b:-none}, wait ${w:-none}, end ${e:-none})"
+cases=$((cases + 1))
+echo "PASS worker-lane-timing: $cases cases (worker make exports its receipt directory, an outer one wins, a land wait is recorded and charged to its lane run and receipt, slowcheck's wait is inside its receipt)"
