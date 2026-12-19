@@ -168,9 +168,8 @@ the two bulk copy-out entries. `copy_to_user` is reached from
 `syscall_uname_with` and the `getcwd` arm of `kernel_syscall_dispatch_action`.
 `copy_to_user_span` is reached from `syscall_pipe_copy_out`,
 `syscall_read_segment_with`, `syscall_ext2_read_chunk`,
-`syscall_accept_write_peer`,
-`syscall_readlinkat_executable`, `tcp_retained_rx_copy_span`, `tcp_rx_copy` and
-the `getpeername` arm of `kernel_syscall_dispatch_action`.
+`syscall_readlinkat_executable`, `syscall_write_sockaddr_in`,
+`tcp_retained_rx_copy_span`, `tcp_rx_copy`.
 The retained TCP read path reaches the span entry indirectly:
 `tcp_retained_rx_read` calls `tcp_retained_rx_copy_span`, which makes
 the direct call.
@@ -993,19 +992,20 @@ the clock fixture reads both fields and checks eight untouched bytes
 on either side of the result.
 Neither fixture checks partial-store behavior.
 
-`accept` and `accept4` return the descriptor without accessing their
-address and length arguments. The implemented `getpeername` reads the
-caller's four-byte capacity, rejects a negative Linux capacity, and
-writes the full 16-byte result length to the checked length destination.
-A zero capacity skips address access. Otherwise the syscall copies the
-initialized prefix of the fixed `AF_INET` address into a checked span
-of at most the supplied capacity. An address fault can follow a
-successful length store. If the destinations overlap, the address
-copy can overwrite part of the length. For the fixed fd 0 reply, the
-userspace file view checks capacities of 0, 1, 16 and 24 bytes. It
-checks the exact address prefix and a returned length of 16 in each
-case, including the untouched eight-byte tail at capacity 24 and the
-unchanged words on either side of the four-byte length field.
+`accept`, `accept4` and `getpeername` write the peer address through
+`syscall_write_sockaddr_in` (#1794, #1864). It reads the caller's
+four-byte capacity, rejects a negative Linux capacity, copies at most
+that many bytes of the 16-byte `AF_INET` address into a checked span,
+then writes the full length 16 to the checked length destination. A
+zero capacity skips address access. A length fault can follow a
+successful address copy, and if the destinations overlap the length
+store overwrites part of the address. `accept` skips both pointers for
+a null address; `getpeername` does not. `getpeername` decides `EBADF`,
+`ENOTSOCK` and `ENOTCONN` before either pointer is read. The EL0
+payload checks accepted fd 5 at capacities 28, 6 and 0 against the
+address accept reported, the untouched tail and length 16, plus the
+listener's `ENOTCONN`, an unused descriptor's `EBADF` and fd 0's
+untouched `ENOTSOCK`.
 
 For `wait4`, a supplied status pointer receives one checked four-byte
 status word when a child is delivered. The optional usage result is

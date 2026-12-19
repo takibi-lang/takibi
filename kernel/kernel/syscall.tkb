@@ -129,6 +129,8 @@ const LINUX_O_CLOEXEC: usize = 0x80000;
 let LINUX_EPIPE: usize = 0 - 32;
 // GitHub issue #1116: read on a listening or never-connected TCP socket.
 let LINUX_ENOTCONN: usize = 0 - 107;
+// GitHub issue #1864: getpeername on a descriptor that is not a socket.
+let LINUX_ENOTSOCK: usize = 0 - 88;
 // GitHub issue #1121: read or write on a connection the peer reset.
 let LINUX_ECONNRESET: usize = 0 - 104;
 const LINUX_SIGPIPE: usize = 13;
@@ -6954,6 +6956,18 @@ private fn syscall_accept_write_peer(
         address: usize, length_address: usize, peer: borrow []const u8)
         -> SyscallAcceptPeerWrite !{unsafe} {
     if (address == 0) { return SyscallAcceptPeerWrite::Written; }
+    return syscall_write_sockaddr_in(current_authority, address, length_address, peer);
+}
+
+// GitHub issue #1864: Linux's move_addr_to_user for a 16-byte
+// sockaddr_in, shared by accept's peer and getpeername: *length is read
+// as an int, negative is EINVAL, at most that many bytes are copied, then
+// *length is set to 16. Unlike accept, getpeername has no null-addr skip:
+// a nonzero capacity with an unwritable address is EFAULT.
+private fn syscall_write_sockaddr_in(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        address: usize, length_address: usize, peer: borrow []const u8)
+        -> SyscallAcceptPeerWrite !{unsafe} {
     let capacity: i32 = match user_range_check_read(current_authority, length_address, 4) {
         UserReadRangeResult::Fault => { return SyscallAcceptPeerWrite::Errno(LINUX_EFAULT); }
         UserReadRangeResult::Ok(length_range) => {
@@ -6990,6 +7004,58 @@ private fn syscall_accept_write_peer(
         }
     }
     return SyscallAcceptPeerWrite::Written;
+}
+
+// GitHub issue #1864: the AF_INET sockaddr_in of a connection's peer
+// (port and address in network order), as accept and getpeername report,
+// into a zeroed `peer`.
+private fn syscall_connection_peer_sockaddr(peer_port: u16, peer_ip: borrow [const u8; 4..],
+                                            peer: borrow [u8; 16..]) {
+    peer[0] = 2; // AF_INET in the little-endian family.
+    peer[2] = (peer_port >> 8) as u8;
+    peer[3] = (peer_port & 0xff) as u8;
+    peer[4] = peer_ip[0];
+    peer[5] = peer_ip[1];
+    peer[6] = peer_ip[2];
+    peer[7] = peer_ip[3];
+}
+
+// GitHub issue #1864: getpeername(2). Linux's sockfd_lookup decides EBADF
+// and ENOTSOCK before either pointer is read; a listener, or a connection
+// whose TCP state is already gone, has no peer (ENOTCONN).
+private fn syscall_getpeername(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        fd: usize, address: usize, length_address: usize) -> SyscallAction !{unsafe} {
+    match unified_fd_snapshot(kernel_syscall_process_key(), fd) {
+        UnifiedFdSnapshot::Missing => { return SyscallAction::Resume(LINUX_EBADF); }
+        UnifiedFdSnapshot::Found(fields) => {
+            if (fields.kind == UnifiedFdKind::Listener) {
+                return SyscallAction::Resume(LINUX_ENOTCONN);
+            }
+            if (fields.kind != UnifiedFdKind::Connection) {
+                return SyscallAction::Resume(LINUX_ENOTSOCK);
+            }
+        }
+    }
+    let slot: usize = match kernel_connection_fd_lookup(fd) {
+        KernelConnectionLookupResult::Missing => { return SyscallAction::Resume(LINUX_ENOTCONN); }
+        KernelConnectionLookupResult::Found(found) => { found }
+    };
+    let mut peer: [u8; 16];
+    for index: usize in 0..<16 { peer[index] = 0; }
+    match tcp_connection_take(slot, kernel_connection_fd_identity(fd)) {
+        TcpConnectionTakeResult::Missing => { return SyscallAction::Resume(LINUX_ENOTCONN); }
+        TcpConnectionTakeResult::Ready(owner) => {
+            syscall_connection_peer_sockaddr(tcp_connection_of(owner).remote_port,
+                tcp_connection_of(owner).remote_ip as [const u8; 4..], peer as [u8; 16..]);
+            tcp_connection_put(owner);
+        }
+    }
+    match syscall_write_sockaddr_in(current_authority, address, length_address, peer as []const u8) {
+        SyscallAcceptPeerWrite::Errno(errno) => { return SyscallAction::Resume(errno); }
+        SyscallAcceptPeerWrite::Written => {}
+    }
+    return SyscallAction::Resume(0);
 }
 
 // GitHub issue #598: accept's arm, run while its caller holds the
@@ -7168,18 +7234,9 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
                             // address in network order), before an fd
                             // exists, so a fault only drops the connection.
                             let mut peer: [u8; 16];
-                            for index: usize in 0..<16 {
-                                peer[index] = 0;
-                            }
-                            peer[0] = 2; // AF_INET in the little-endian family.
-                            let peer_port: u16 = tcp_connection_of(owner).remote_port;
-                            peer[2] = (peer_port >> 8) as u8;
-                            peer[3] = (peer_port & 0xff) as u8;
-                            let peer_ip: []u8 = tcp_connection_of(owner).remote_ip as []u8;
-                            peer[4] = peer_ip[0];
-                            peer[5] = peer_ip[1];
-                            peer[6] = peer_ip[2];
-                            peer[7] = peer_ip[3];
+                            for index: usize in 0..<16 { peer[index] = 0; }
+                            syscall_connection_peer_sockaddr(tcp_connection_of(owner).remote_port,
+                tcp_connection_of(owner).remote_ip as [const u8; 4..], peer as [u8; 16..]);
                             match syscall_accept_write_peer(current_authority, x1, x2, peer as []const u8) {
                                 SyscallAcceptPeerWrite::Errno(errno) => {
                                     kernel_connection_free_capped(owner);
@@ -11756,51 +11813,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
     }
     if (number == 205) {
-        if (x0 != 0) { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-        // Linux takes a 32-bit capacity in and reports the full length back.
-        let capacity: i32 = match user_range_check_read(current_authority, x2, 4) {
-            UserReadRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-            UserReadRangeResult::Ok(length_range) => {
-                let (read_ok, provided) = user_read_u32(length_range, 0);
-                if (read_ok == false) {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
-                }
-                provided as i32
-            }
-        };
-        if (capacity < 0) {
-            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
-        }
-        match user_range_check_write(current_authority, x2, 4) {
-            UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-            UserWriteRangeResult::Ok(length_range) => {
-                match user_write_u32(current_authority, length_range, 0, 16) {
-                    UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-                    UserWriteResult::Written => {}
-                }
-            }
-        }
-        let mut clipped: usize = 16;
-        if (capacity < 16) { clipped = capacity as usize; }
-        let copy_length: usize = clipped;
-        if (copy_length != 0) {
-            match user_range_check_write(current_authority, x1, copy_length) {
-                UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-                UserWriteRangeResult::Ok(peer_range) => {
-                    let mut peer: [u8; 16];
-                    for index: usize in 0..<16 {
-                        peer[index] = 0;
-                    }
-                    peer[0] = 2; // AF_INET in the little-endian sockaddr.
-                    match copy_to_user_span(current_authority, peer_range, peer as []const u8,
-                                            0, copy_length) {
-                        UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-                        UserWriteResult::Written => {}
-                    }
-                }
-            }
-        }
-        return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
+        return syscall_finish_current(frame,
+            syscall_getpeername(current_authority, x0, x1, x2), current_authority);
     }
     if (number == 208) {
         // setsockopt(level, optname, optval, optlen): this kernel's
