@@ -158,6 +158,15 @@ check_model LogRingHead Safety 9 \
     noback:CInitNoBack:ViewOk:violated \
     nohi:CInitNoHi:ViewOk:violated:6
 
+# GitHub issue #1841 slice 6b (option C): the RV32 AtomicU64Cell sequence
+# lock with two writers. nocas lets two writers overlap; norecheck accepts
+# a pair read across a store. Apalache's bound is the shortest that finds
+# each violation (TLC traces of 7 and 6 steps).
+check_model AtomicU64Cell Safety 7 \
+    fixed:CInitFixed:pass:ok \
+    nocas:CInitNoCas:ViewOk:violated \
+    norecheck:CInitNoRecheck:ViewOk:violated:6
+
 # GitHub issue #829: per-CPU tick-wake lists. Liveness is TLC's; the
 # core0only variant loses PeerSleeperWakes, which Apalache does not check,
 # so its shallow run shows only that it runs.
