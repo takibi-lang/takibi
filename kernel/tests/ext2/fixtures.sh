@@ -129,20 +129,20 @@ report ext2-enospc $?
 # prefix before the disk filled logged once and the caller's retry of the
 # rest logged again. Fill the disk one block per write, free two blocks, then
 # write 8 KiB at once: that write is short, dd retries the rest, and exactly
-# one line may appear.
+# one line may appear. Both writes read /dev/zero, which fills every read:
+# from a pipe, dd's single 8 KiB read could come back short (4 KiB), fit in
+# the four blocks a pipe-paced fill sometimes left, and never hit ENOSPC.
 exhausted_lines() {
     /bin/dmesg | busybox grep -c 'resource exhausted: ext2 blocks'
 }
 fixture_ext2_enospc_log_once() {
     before=$(free_counts) || return 1
     printf '%2047s\n' spare >/spare || return 1
-    err=$(/bin/busybox yes 0123456789abcdef |
-          /bin/busybox dd of=/fill bs=1024 2>&1)
+    err=$(/bin/busybox dd if=/dev/zero of=/fill bs=1024 2>&1)
     rm /spare || return 1
     freed=$(free_counts) || return 1
     first=$(exhausted_lines)
-    err=$(/bin/busybox yes 0123456789abcdef |
-          /bin/busybox dd of=/short bs=8192 count=1 2>&1)
+    err=$(/bin/busybox dd if=/dev/zero of=/short bs=8192 count=1 2>&1)
     status=$?
     last=$(exhausted_lines)
     rm /short /fill
