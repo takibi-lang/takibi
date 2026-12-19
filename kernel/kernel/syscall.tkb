@@ -11079,7 +11079,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // GitHub issue #1901: F_SETFD also edits a connected socket's flag,
         // which accept4's SOCK_CLOEXEC sets; exec closes such a socket
         // through kernel_connected_close_exec_descriptors. A listener
-        // keeps EBADF, as socket() does not yet honour SOCK_CLOEXEC.
+        // keeps EBADF; socket()'s SOCK_CLOEXEC (#1910) sets its flag at
+        // creation, and exec's generic pass closes a listener as close(2).
         if (syscall_fd_is_plain(fd) == false &&
             (command != LINUX_F_SETFD || kernel_connected_fd_is_open(fd) == false)) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
@@ -11237,8 +11238,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == 198) {
-        // socket(AF_INET, SOCK_STREAM, 0). Flags in the high type bits are
-        // accepted; only the underlying stream type is relevant here.
+        // socket(AF_INET, SOCK_STREAM, 0). GitHub issue #1910: of the type
+        // flags only SOCK_CLOEXEC (O_CLOEXEC's value) is taken, as accept4
+        // takes it (#1901); SOCK_NONBLOCK and any other bit are EINVAL,
+        // since no socket here is non-blocking (#1901 decision A).
         syscall_test_evidence_record_socket();
         // GitHub issue #1176: a family this kernel has no socket layer for
         // is EAFNOSUPPORT, as Linux answers one it was built without. musl's
@@ -11247,7 +11250,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         if (x0 != 2 && x0 != 10) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EAFNOSUPPORT), current_authority);
         }
-        if ((x1 & 0xF) != 1 || x2 != 0) {
+        if ((x1 | LINUX_O_CLOEXEC) != (1 | LINUX_O_CLOEXEC) || x2 != 0) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
         match kernel_socket_fd_alloc(4) {
@@ -11265,7 +11268,16 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                         "shared object pool", unified_object_max_files());
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
                 }
-                UnifiedOpenResult::Ok => { return syscall_finish_current(frame, SyscallAction::Resume(created_socket_fd), current_authority); }
+                UnifiedOpenResult::Ok => {
+                    if (x1 != 1) {
+                        match unified_fd_set_close_on_exec(
+                                kernel_syscall_process_key(), created_socket_fd, true) {
+                            UnifiedFdResult::Invalid => {}
+                            UnifiedFdResult::Ok => {}
+                        }
+                    }
+                    return syscall_finish_current(frame, SyscallAction::Resume(created_socket_fd), current_authority);
+                }
             }
           }
         }
