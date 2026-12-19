@@ -18,6 +18,7 @@ gh	runner
 git	runner
 java	setup:setup-java
 ld.lld-20	apt:lld-20
+ldd	runner
 llc-20	apt:llvm-20
 llvm-mc-20	apt:llvm-20
 llvm-nm-20	apt:llvm-20

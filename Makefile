@@ -51,6 +51,10 @@ WORKER_LANE_TIMING_DIR := $(CURDIR)/_build/worker-lane-timing
 ifeq ($(MAKELEVEL),0)
 ifeq ($(TAKIBI_LANE_TIMING_DIR),)
 export TAKIBI_LANE_TIMING_DIR := $(WORKER_LANE_TIMING_DIR)
+# Step 2 of #1854: the same worker make may reuse an overlay buildcheck's
+# PASS recorded for byte-identical inputs (scripts/buildcheck_pass_cache.py).
+# allcheck and cicheck* export TAKIBI_PASS_CACHE=0, so a land never reuses.
+export TAKIBI_PASS_CACHE := 1
 endif
 endif
 
@@ -2675,10 +2679,10 @@ kernelbuild-images: build
 KERNELBUILD_CHECK_ARGS = $(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_QEMU_MAIN_TKB)
 _kernelbuild-check: _kernelbuild-images
 	TAKIBI_KERNEL_COMPILE_FLAGS='$(KERNEL_QEMU_COMPILE_FLAGS)' bash scripts/run_concurrent_checks.sh \
-		buildcheck-backing-exists 'python3 scripts/buildcheck_backing_exists.py $(KERNELBUILD_CHECK_ARGS)' \
-		buildcheck-process-current-phase 'python3 scripts/buildcheck_process_current_phase.py $(KERNELBUILD_CHECK_ARGS)' \
-		buildcheck-user-write-result 'python3 scripts/buildcheck_user_write_result.py $(KERNELBUILD_CHECK_ARGS)' \
-		buildcheck-exception-cpu-access 'python3 scripts/buildcheck_exception_cpu_access.py $(KERNELBUILD_CHECK_ARGS)' \
+		buildcheck-backing-exists 'python3 scripts/buildcheck_pass_cache.py buildcheck-backing-exists -- python3 scripts/buildcheck_backing_exists.py $(KERNELBUILD_CHECK_ARGS)' \
+		buildcheck-process-current-phase 'python3 scripts/buildcheck_pass_cache.py buildcheck-process-current-phase -- python3 scripts/buildcheck_process_current_phase.py $(KERNELBUILD_CHECK_ARGS)' \
+		buildcheck-user-write-result 'python3 scripts/buildcheck_pass_cache.py buildcheck-user-write-result -- python3 scripts/buildcheck_user_write_result.py $(KERNELBUILD_CHECK_ARGS)' \
+		buildcheck-exception-cpu-access 'python3 scripts/buildcheck_pass_cache.py buildcheck-exception-cpu-access -- python3 scripts/buildcheck_exception_cpu_access.py $(KERNELBUILD_CHECK_ARGS)' \
 		riscv32-compile-check '$(RISCV32_COMPILE_CHECK)'
 	MAKE='$(MAKE)' bash scripts/buildcheck_ext2_reproducible.sh $(KERNEL_USER_BUILD_DIR) $(KERNEL_EXT2_FAKE_TIME)
 	MAKE='$(MAKE)' bash scripts/buildcheck_kernel_reproducible.sh $(KERNEL_QEMU_MAIN_TKB)=$(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_TKB)=$(KERNEL_RPI5_MAIN_O)
@@ -3425,7 +3429,7 @@ allcheck: override export MODELCHECK_JOBS := $(or $(strip $(MODELCHECK_JOBS)),$(
 allcheck:
 	@status=0; . scripts/resource_lease.sh; \
 	rm -rf "$(LANE_TIMING_DIR)"; mkdir -p "$(LANE_TIMING_DIR)"; \
-	export TAKIBI_LANE_TIMING_DIR="$(LANE_TIMING_DIR)"; bash scripts/lane_timing.sh origin; \
+	export TAKIBI_LANE_TIMING_DIR="$(LANE_TIMING_DIR)" TAKIBI_PASS_CACHE=0; bash scripts/lane_timing.sh origin; \
 	python3 scripts/untracked_leaks.py snapshot "$(LANE_TIMING_DIR)" || true; \
 	python3 scripts/signal_env.py $@ || true; \
 	rm -rf "$(AWAIT_TIMING_DIR)"; mkdir -p "$(AWAIT_TIMING_DIR)"; \
@@ -3524,7 +3528,7 @@ cicheck_lanes_cicheck-race := $(CICHECK_PART_RACE)
 cicheck cicheck-lang cicheck-models cicheck-qemu cicheck-debug cicheck-racelong cicheck-race:
 	@status=0; . scripts/resource_lease.sh; \
 	rm -rf "$(LANE_TIMING_DIR)"; mkdir -p "$(LANE_TIMING_DIR)"; \
-	export TAKIBI_LANE_TIMING_DIR="$(LANE_TIMING_DIR)"; bash scripts/lane_timing.sh origin; \
+	export TAKIBI_LANE_TIMING_DIR="$(LANE_TIMING_DIR)" TAKIBI_PASS_CACHE=0; bash scripts/lane_timing.sh origin; \
 	python3 scripts/untracked_leaks.py snapshot "$(LANE_TIMING_DIR)" || true; \
 	python3 scripts/signal_env.py $@ || true; \
 	rm -rf "$(AWAIT_TIMING_DIR)"; mkdir -p "$(AWAIT_TIMING_DIR)"; \
