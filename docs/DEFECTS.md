@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2290 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2270 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,9 +69,9 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 253 |
+| class `worker-slip` (a slip in a worker's own procedure) | 247 |
 | class `not-a-defect` (the row records no defect) | 81 |
-| `duplicate_of` set (a later copy of an earlier row) | 165 |
+| `duplicate_of` set (a later copy of an earlier row) | 164 |
 
 ## Totals
 
@@ -79,12 +79,12 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 334 |
-| kernel | 648 |
+| compiler | 330 |
+| kernel | 644 |
 | linux_user | 24 |
 | model | 53 |
-| test | 506 |
-| tooling | 558 |
+| test | 503 |
+| tooling | 556 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -97,11 +97,11 @@ every total and trend below leaves them out.
 | --- | --- |
 | type-error | 70 |
 | compiler-lint | 20 |
-| runtime-check | 12 |
-| test | 738 |
+| runtime-check | 11 |
+| test | 735 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1316 |
+| review | 1307 |
 | design | 11 |
 
 ### Prevention rung
@@ -109,10 +109,10 @@ every total and trend below leaves them out.
 | rung | counted rows |
 | --- | --- |
 | type system | 305 |
-| compiler lint | 21 |
+| compiler lint | 20 |
 | model check | 65 |
-| build check | 759 |
-| test | 495 |
+| build check | 758 |
+| test | 484 |
 | none | 620 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 81 | 99 | 6 | 10 | 105 | 184 | 20 | 4 | 9 | 0 | 0 | 518 |
+| 2026-12 | 77 | 95 | 6 | 10 | 102 | 182 | 20 | 4 | 9 | 0 | 0 | 505 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 3 | 125 | 4 | 13 | 361 | 1 | 518 |
+| 2026-12 | 7 | 4 | 2 | 122 | 4 | 13 | 352 | 1 | 505 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 10 | 8 | 209 | 116 | 136 | 518 |
+| 2026-12 | 39 | 9 | 8 | 208 | 105 | 136 | 505 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -249,7 +249,6 @@ every total and trend below leaves them out.
 | D2707 | 2026-12-18 | test | the unseeded fdt-multibank boot reported its /proc security list only after the contention probes, whose thousands of all-core rendezvous print nothing; under land load a vCPU waiting for a host CPU stalled every core past the 10 s no-output window | build check | #1849 |
 | D2708 | 2026-12-18 | compiler | the definite-initialization checker looked a callee's borrow uninit and ensures contract up by bare name, where the last overload of that name won, unless the program tracked projected owners | test | #1787 |
 | D2709 | 2026-12-18 | tooling | check_timing_controls_hogged.py classified a control as timing-sensitive only by the shell sleep N, a few clock calls and timeout=, so Python time.sleep(), *_ns clocks, shell timeout N, read -t N and numeric .wait(N)/.join(N) went unmatched and six controls, among them slowcheck_lease_wait.py, had no beside-a-hog row | build check | #1796 |
-| D2710 | 2026-12-18 | tooling | the land queue ran scripts/checkpoint_rebase.py from whatever the checkout held; after a middle entry's rebase stopped, that was the entry's old base, whose helper had no --chain, so every later entry was dropped as blocked in the first real queue run | test | #1852 |
 | D2711 | 2026-12-18 | tooling | defect_rebase remapped only the rebased branch's own cited commits; a queue entry stacked on an earlier entry kept that entry's pre-rebase hashes (D2706 and D2707 of the third queue run), so langcheck failed and the entry was blamed as culprit | test | #1852 |
 | D2712 | 2026-12-18 | tooling | check_pinned_downloads.py counted a curl or wget as a fetch only when an option followed the command word, and the Makefile recipe rule looked for curl only, so a URL-first or variable-first fetch and a wget recipe passed unexamined | build check | #1795 |
 | D2713 | 2026-12-18 | tooling | kernelcheck-dma-qemu built kernel/build/user/ext2-fixtures.img in its recipe after the lane cache had keyed kernel/build/user/, so every land that rebuilt the shell image moved the key during the run and recorded 0 QEMU verdicts | build check | #1861 |
@@ -271,39 +270,27 @@ every total and trend below leaves them out.
 | D2729 | 2026-12-19 | compiler | monomorphize raised "cannot infer type parameter" (and its generic value counterpart) with Lexing.dummy_pos, so the error printed File "", line 0 and named no call site | test | #1860,#1873 |
 | D2730 | 2026-12-19 | worker-slip | the #1860 use-closure control first reported PASS through a literal count (planted=3) instead of a count of refused plantings | build check | #1860 |
 | D2731 | 2026-12-19 | test | riscv32-kernel-qemu ran four harts under multi-threaded TCG with guest time following the host clock, so the ring 100 ms wait and the timers 100-tick wait were wall-clock bounds a loaded host could starve (and under load QEMU sometimes lost a Sstc timer interrupt, hanging to the 10 s timeout) | none | #1870 |
-| D2732 | 2026-12-19 | tooling | space_delta.py named the two kernel-production.elf file targets beside the locked kernelbuild-* wrappers in one parallel make, so the top-level make built shared kernel/build objects outside the build lock while a locked sub-make wrote the same files; lld linked affinity.elf from an affinity_probe.o the other process had just truncated | test | #1872 |
-| D2733 | 2026-12-19 | compiler | monomorphize raised "cannot infer type parameter" (and its generic value counterpart) with Lexing.dummy_pos, so the error printed File "", line 0 and named no call site | test | #1860,#1873 |
-| D2734 | 2026-12-19 | worker-slip | the #1860 use-closure control first reported PASS through a literal count (planted=3) instead of a count of refused plantings | build check | #1860 |
-| D2735 | 2026-12-19 | test | riscv32-kernel-qemu ran four harts under multi-threaded TCG with guest time following the host clock, so the ring 100 ms wait and the timers 100-tick wait were wall-clock bounds a loaded host could starve (and under load QEMU sometimes lost a Sstc timer interrupt, hanging to the 10 s timeout) | none | #1870 |
 | D2736 | 2026-12-19 | compiler | generic_variant erased_key keyed every function-pointer type argument as "fn", so Maybe(fn(u8) -> u64) and Maybe(fn(u64) -> u8) shared one VariantDef and a call through a match binder used the signature of whichever instance was seen first | compiler lint | #1781,#1878 |
-| D2737 | 2026-12-19 | compiler | generic_variant erased_key keyed every function-pointer type argument as "fn", so Maybe(fn(u8) -> u64) and Maybe(fn(u64) -> u8) shared one VariantDef and a call through a match binder used the signature of whichever instance was seen first | compiler lint | #1781,#1878 |
 | D2738 | 2026-12-19 | compiler | generic_variant erased_key and monomorphize mangle_arg wrote source names unescaped beside _-separated constructor words, so a name holding _ could meet a constructor key (a struct ptr_u8 and *u8; tuples (a_b, c) and (a, b_c); nested instances with several arguments) and two instantiations shared one definition | compiler lint | #1878 |
 | D2739 | 2026-12-19 | worker-slip | the #1854 buildcheck pass cache first called ldd without a scripts/ci_executables.tsv row | build check | #1854 |
 | D2740 | 2026-12-19 | test | riscv32 boot tests waited for a trap-set flag by enabling sstatus.SIE, testing the flag, then running wfi; a timer taken between the test and the wfi left the hart asleep with its timer disarmed, so the run hung (reproduced with thread=single as well as MTTCG; D2731 had blamed QEMU) | test | #1875,#1870 |
 | D2741 | 2026-12-19 | worker-slip | a load-generator experiment started its busy loops before taking the QEMU vCPU lease, so they ran while a land allcheck held the lease | none | #1875 |
 | D2742 | 2026-12-19 | compiler | the match-arm literal range check and the match-as-enum case check reused the for-loop bound table, whose hi is exclusive, but its i32 and isize rows stop at 2147483647, so the largest i32 was refused as an arm literal or enum case value | test | #1782 |
-| D2743 | 2026-12-19 | compiler | monomorphize raised "cannot infer type parameter" (and its generic value counterpart) with Lexing.dummy_pos, so the error printed File "", line 0 and named no call site | test | #1860,#1873 |
-| D2744 | 2026-12-19 | worker-slip | the #1860 use-closure control first reported PASS through a literal count (planted=3) instead of a count of refused plantings | build check | #1860 |
 | D2745 | 2026-12-19 | worker-slip | the #1860 stage 2 slice 2 commit staged with git add -A and tracked 7610 generated linux_user *_exe.o.facts files; the land rebuilt them, the tree went dirty and a queued bisect aborted | build check | #1860 |
 | D2746 | 2026-12-19 | tooling | land_queue.py checked out each bisect probe without --force and its final restore ignored a failed checkout, so a red allcheck whose build rewrote tracked files (a branch had committed generated .o.facts) aborted the bisect via SystemExit and left local main on the unpushed stack with a dirty tree | test | #1885 |
 | D2747 | 2026-12-19 | tooling | the wall_clock_hold lint only flagged a while loop whose condition reads the wall clock, so the same wait written as `if (counter_read() - start >= d) { return/break }` in the loop body went undeclared at six sites, among them the arm64 secondary first-tick wait that bounds a cross-vCPU wait by one host second under MTTCG | compiler lint | #1877 |
-| D2748 | 2026-12-19 | test | riscv32 boot tests waited for a trap-set flag by enabling sstatus.SIE, testing the flag, then running wfi; a timer taken between the test and the wfi left the hart asleep with its timer disarmed, so the run hung (reproduced with thread=single as well as MTTCG; D2731 had blamed QEMU) | test | #1875,#1870 |
-| D2749 | 2026-12-19 | worker-slip | a load-generator experiment started its busy loops before taking the QEMU vCPU lease, so they ran while a land allcheck held the lease | none | #1875 |
 | D2750 | 2026-12-19 | test | buildcheck_riscv32_asm_invariants.py took call targets from llvm-objdump-20 labels, which sign-extend a negative auipc immediate on rv32 and name every backward far call <stack_top+...>, so the trap-entry reach to an sstatus writer (#1676 rule 3) missed those edges | build check | #1881,#1676 |
 | D2751 | 2026-12-19 | worker-slip | the new gdb hart dump turned scheduler-locking on without takibi-park-threads or a waiver comment | build check | #1880 |
 | D2752 | 2026-12-19 | kernel | the ext2 write path logged `resource exhausted: ext2 blocks` for every 1 KiB chunk that hit ENOSPC, including the chunk that ended a short write, so a write that stored a prefix logged and the caller's retry logged again; the number of lines followed where the disk filled relative to the caller's buffer, and the linux_file view failed intermittently (race-window lanes, queue lands) | test | #1853 |
 | D2753 | 2026-12-19 | test | the #1853 ext2-enospc-log-once fixture fed dd from a pipe, so its single 8 KiB read could return 4 KiB; when the pipe-paced fill left four free blocks the write fit, dd exited 0 and no ENOSPC line was logged, failing the fixtures and linux_file views in the armed race-window kernels of a queue land | test | #1853 |
 | D2754 | 2026-12-19 | tooling | the slowcheck recipe ran its worker land.lock wait before lane_timing.sh begin, so the wait fell outside its receipt and the worker lane summary could not charge it | build check | #1879 |
 | D2755 | 2026-12-19 | test | the resource-lease fixture symlinked lane_timing.sh to the same recorder that marks work started, so a receipt stamp taken before the land wait read as work during a land | test | #1879 |
-| D2756 | 2026-12-19 | tooling | the slowcheck recipe ran its worker land.lock wait before lane_timing.sh begin, so the wait fell outside its receipt and the worker lane summary could not charge it | build check | #1879 |
-| D2757 | 2026-12-19 | test | the resource-lease fixture symlinked lane_timing.sh to the same recorder that marks work started, so a receipt stamp taken before the land wait read as work during a land | test | #1879 |
 | D2758 | 2026-12-19 | tooling | the modelcheck recipe ran its worker land.lock wait before lane_timing.sh begin, the same order #1879 fixed in slowcheck, so the wait fell outside its receipt | build check | #1891 |
 | D2759 | 2026-12-19 | compiler | the LLVM 20 OCaml bindings build array results with caml_alloc_tuple_uninit(n), which calls caml_alloc_small(0, 0) for an empty result (param_types of a zero-parameter function type, params, an empty struct); the zero-size minor block corrupts the OCaml 5 heap and the compiler segfaulted in a later GC stack scan, only when heap timing lined up | build check | #1887,#1780 |
 | D2760 | 2026-12-19 | compiler | the bare-mask walk (#809) modelled a loop as the join of its entry and the end of its body: break and continue had no case, and a while condition was walked once before the loop, so a masked break or continue and a condition reached after a masking body were accepted and summarized as unmasked | compiler lint | #1780 |
 | D2761 | 2026-12-19 | worker-slip | the #1780 regression uses msr_daifset_irq, which has no riscv32 lowering, and was not pinned in scripts/riscv32_fixture_failures.tsv, so the riscv32 fixture rerun failed it | none | #1780 |
 | D2762 | 2026-12-19 | compiler | the init-flow pass (#975/#978) gave the state after a while loop the negated loop condition as a path fact even when a break leaves the loop with the condition true, so a read the break path leaves uninitialized was accepted (an element proved only by the false condition) | test | #1888 |
 | D2763 | 2026-12-19 | compiler | the ownership pass walked a loop body from the entry taints only (the carried-handle rewalk too), so a loan created late in one iteration was absent at the loop head of the next; a slice used after its authority was released in the next iteration, and an authority rebound while that slice depended on it, were accepted although the unrolled program is rejected | test | #1889 |
-| D2764 | 2026-12-19 | compiler | the match-arm literal range check and the match-as-enum case check reused the for-loop bound table, whose hi is exclusive, but its i32 and isize rows stop at 2147483647, so the largest i32 was refused as an arm literal or enum case value | test | #1782 |
 | D2765 | 2026-12-19 | compiler | a for loop whose constant hi is one past its counter base largest value (for i: i8 in 120..<128, u8 ..<256, u32 ..<4294967296) compared the counter with the constant wrapped to the counter width and ran zero times; the i32/isize bound-table rows stopped one short so i32 could not even express it | test | #1884 |
 | D2766 | 2026-12-19 | worker-slip | the #1884 regression named an isize loop ending at 2147483648, which #1558 refuses as an isize literal on a 32-bit target, so the riscv32-fixtures rerun failed the case | none | #1884 |
 | D2767 | 2026-12-19 | tooling | kernel_elf_refuse_stale searched every kernel/platform tree, so an rpi5-only source edit made the QEMU kernel look stale and refused kernelcheck-qemu-main straight after make kernelbuild-check | build check | #1827 |
@@ -323,18 +310,11 @@ every total and trend below leaves them out.
 | D2781 | 2026-12-19 | kernel | accept, accept4, bind and listen answered EINVAL for an unused or non-socket fd instead of Linux sockfd_lookup EBADF and ENOTSOCK | test | #1897 |
 | D2782 | 2026-12-19 | test | the new EL0 probes incremented the exact bind/listen evidence counters, so the connected-socket fixture line disappeared from the linux_socket view | build check | #1897 |
 | D2783 | 2026-12-19 | worker-slip | the #1897 ledger rows were committed without regenerating docs/DEFECTS.md, so slowcheck relayout-fragility found check_defect_ledger red | build check | #1897 |
-| D2784 | 2026-12-19 | kernel | getpeername answered only fd 0 (the terminal) with a fixed zero AF_INET sockaddr_in and returned EFAULT for every other descriptor, so a connected socket never got its peer and non-sockets or listeners never got ENOTSOCK or ENOTCONN | test | #1864 |
-| D2785 | 2026-12-19 | worker-slip | the #1864 EL0 getpeername probe cast its slice to a raw pointer, one cast over user_payload.tkb's trusted-modules row | build check | #1864 |
-| D2786 | 2026-12-19 | tooling | the production QEMU boot recipe wrapped its runner in a 120s timeout and the runner took its vCPU lease inside it, so a lane queued behind other guests was killed with exit 124 before its guest started | build check | #1899,#1864 |
-| D2787 | 2026-12-19 | kernel | setsockopt never resolved its descriptor, so an unused fd or a non-socket got 0 or EFAULT instead of EBADF or ENOTSOCK | test | #1893 |
-| D2788 | 2026-12-19 | kernel | the setsockopt arm read optname (x2) as optval and optval (x3) as optlen, so a valid call with a nonzero optval pointer was EFAULT | test | #1893 |
-| D2789 | 2026-12-19 | worker-slip | two failing-first QEMU runs were invalidated because the worker edited sources while the build ran, tripping the kernel and ext2 reproducibility checks | build check | #1893 |
-| D2790 | 2026-12-19 | kernel | accept, accept4, bind and listen answered EINVAL for an unused or non-socket fd instead of Linux sockfd_lookup EBADF and ENOTSOCK | test | #1897 |
-| D2791 | 2026-12-19 | test | the new EL0 probes incremented the exact bind/listen evidence counters, so the connected-socket fixture line disappeared from the linux_socket view | build check | #1897 |
-| D2792 | 2026-12-19 | worker-slip | the #1897 ledger rows were committed without regenerating docs/DEFECTS.md, so slowcheck relayout-fragility found check_defect_ledger red | build check | #1897 |
 | D2793 | 2026-12-19 | kernel | shutdown answered EINVAL for an unused fd, a non-socket and an unconnected socket instead of Linux EBADF, ENOTSOCK and ENOTCONN | test | #1902 |
 | D2794 | 2026-12-19 | kernel | sendto on a non-socket fd (a pipe or the terminal) performed a write instead of Linux sockfd_lookup ENOTSOCK | test | #1903 |
 | D2795 | 2026-12-19 | tooling | land_queue.py rebased every entry with the rebase helpers of main, even an entry already on the stack top, so an old defect_rebase relog rewrote a branch that carried its fix and restored the ledger copies it removed (#1895 land) | build check | #1909 |
-| D2796 | 2026-12-19 | tooling | land_queue.py rebased every entry with the rebase helpers of main, even an entry already on the stack top, so an old defect_rebase relog rewrote a branch that carried its fix and restored the ledger copies it removed (#1895 land) | build check | #1909 |
 | D2797 | 2026-12-19 | tooling | a runner killed by an outer timeout while still queued for its vCPU lease left no lease-wait record, so land.sh reported the red as a plain allcheck failure and the land queue bisect dropped an innocent branch (#1864 in queue 21) | build check | #1907 |
 | D2798 | 2026-12-19 | tooling | checkpoint_rebase continued a conflicted rebase with the default core.commentChar, so the commit cleanup stripped a subject starting with # (the #1827 gate fixes commit kept only its trailers) | test | #1896 |
+| D2799 | 2026-12-19 | tooling | defect_rebase.relog counted an earlier stack entry's rows as the branch's own when the branch was cut from an older base, and renumbered them after upstream's copies, leaving twelve duplicate rows on main | build check | #1895 |
+| D2800 | 2026-12-19 | tooling | defect_rebase.relog rebuilt the table from upstream's rows plus the branch's added and edited ones, so a row the branch removed came back after a rebase (the #1895 duplicate removals were undone) | build check | #1895 |
+| D2801 | 2026-12-19 | tooling | checkpoint_rebase.py --stack exited 4 at a conflict outside its resolvable files with no way to resume, so after a hand fix the post-rebase steps (ledger relog, defect renumbering, checkpoint re-record) and the rest of the stack had to be redriven by a one-off script (#1890 rebase) | build check | #1900 |
