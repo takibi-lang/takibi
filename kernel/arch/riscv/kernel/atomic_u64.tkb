@@ -30,7 +30,23 @@
 // - A view taken with no previous one (load, load_since(0)) may be one lap
 //   behind while a wrap's hi store is pending; load_since(p) waits for
 //   that store instead, so it spins while the wrapping writer is stalled.
+// AtomicU64Cell (GitHub issue #1841 slices 6b and 6c, maintainer decisions
+// 2026-12-19 (C) and 2026-12-20 (A); kernel/models/AtomicU64Cell.tla) is a
+// separate type, a value stored outright, and it is a sequence lock, not a
+// two-word store under the hi, lo, hi reader above. The writer masks this
+// hart's interrupts, takes the sequence from even to odd by compare-swap
+// (so several writers exclude each other), stores lo and hi, and releases
+// the sequence at the next even value. A reader retries while the sequence
+// is odd or moved during its read. #1921 later adds a compiler-checked
+// writer capability to it. Cell limitations:
+// - A reader spins while a writer on another hart holds the sequence; the
+//   hold is two stores with the writer's interrupts masked. A reader on the
+//   writer's own hart cannot interleave: the writer masks first. No cell
+//   writer runs in an `nmi` root (checked 2026-12-20; DECISIONS.md).
+// - The sequence wraps after 2^31 stores; a reader that slept across
+//   exactly that many stores could accept a torn pair. Not modelled.
 use "kernel/lib/atomic_word.tkb";
+use "kernel/arch/riscv/kernel/csr_bits.tkb";
 
 struct no_copy AtomicU64 {
     private lo: AtomicWord;
@@ -80,5 +96,54 @@ fn atomic_u64_advance_acq_rel(cell: &mut AtomicU64, expected: u64,
         CasResult::Observed(_) => {
             return CasU64::Observed(atomic_u64_read(cell, expected));
         }
+    }
+}
+
+// The start value, before any other hart or reader can touch the counter
+// (#1841 slice 6b); not a general store.
+fn atomic_u64_init(cell: &mut AtomicU64, value: u64) {
+    atomic_word_store(&(*cell).hi, (value >> 32) as usize);
+    atomic_word_store(&(*cell).lo, (value & 0xFFFFFFFF) as usize);
+}
+
+struct no_copy AtomicU64Cell {
+    private sequence: AtomicWord;
+    private lo: AtomicWord;
+    private hi: AtomicWord;
+}
+
+fn atomic_u64_cell_load(cell: &mut AtomicU64Cell) -> u64 {
+    while (true) {
+        let before: usize = atomic_word_load(&(*cell).sequence);
+        if ((before & 1) == 0) {
+            let lo: usize = atomic_word_load(&(*cell).lo);
+            let hi: usize = atomic_word_load(&(*cell).hi);
+            if (atomic_word_load(&(*cell).sequence) == before) {
+                return ((hi as u64) << 32) | (lo as u64);
+            }
+        }
+    }
+    return 0;
+}
+
+fn atomic_u64_cell_store(cell: &mut AtomicU64Cell, value: u64) {
+    let status: usize = csrr_sstatus();
+    csrw_sstatus(status & ~RISCV_SSTATUS_SIE);
+    let mut held: usize = 0;
+    let mut taken: bool = false;
+    while (taken == false) {
+        let even: usize = atomic_word_load(&(*cell).sequence);
+        if ((even & 1) == 0) {
+            match atomic_word_compare_swap_acq_rel(&(*cell).sequence, even, even + 1) {
+                CasResult::Swapped => { held = even; taken = true; }
+                CasResult::Observed(now) => {}
+            }
+        }
+    }
+    atomic_word_store(&(*cell).lo, (value & 0xFFFFFFFF) as usize);
+    atomic_word_store(&(*cell).hi, (value >> 32) as usize);
+    atomic_word_store(&(*cell).sequence, held + 2);
+    if ((status & RISCV_SSTATUS_SIE) != 0) {
+        csrw_sstatus(csrr_sstatus() | RISCV_SSTATUS_SIE);
     }
 }

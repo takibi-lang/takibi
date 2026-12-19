@@ -671,7 +671,8 @@ ARCH_ROOTS = [
     # they compile in CORE_SET. cpu_id is boot/cpu.tkb's (slice 2).
     (["kernel/arch/riscv/kernel/timer.tkb"],
      "kernel/arch/riscv/kernel/timer.tkb"),
-    # #1601 step 1: the D35-1 two-word head, with no general store.
+    # #1601 step 1: the D35-1 two-word head, with no general store;
+    # #1841 slice 6b/6c: the sequence-locked AtomicU64Cell.
     (["kernel/arch/riscv/kernel/atomic_u64.tkb"],
      "kernel/arch/riscv/kernel/atomic_u64.tkb"),
 ]
@@ -922,9 +923,11 @@ def arch_riscv(takibi):
     # and one pinned earlier is an unrecorded advance; both are refused.
     if CORE_FRONTIER[0] != "done":
         later = ("done", None)
-        earlier = ("parse", "no diagnostic says this")
+        wrong_text = (CORE_FRONTIER[0], "no diagnostic says this")
+        earlier = ("parse", None)
         if (not core_failures(takibi, later)
-                or (CORE_FRONTIER[0] == "parse"
+                or not core_failures(takibi, wrong_text)
+                or (CORE_FRONTIER[0] != "parse"
                     and not core_failures(takibi, earlier))):
             print("FAIL riscv32-arch-riscv-control: a wrong core frontier "
                   "was accepted", file=sys.stderr)
