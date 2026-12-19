@@ -138,6 +138,44 @@ resource_lease_vcpu_record_wait() {
         >>"$TAKIBI_LANE_TIMING_DIR/vcpu-lease.waits" 2>/dev/null || true
 }
 
+# GitHub issue #1907: a runner killed while it waited (an outer `timeout`
+# around the lease, #1899) left no record, so its lane's failure read as a
+# product failure and the land queue's bisect dropped an innocent branch.
+# While a runner waits it now traps INT, TERM and HUP, records the wait as
+# never granted, restores the traps it found and re-raises the signal. Every
+# end of the wait goes through resource_lease_vcpu_wait_end, which drops the
+# ticket, restores those traps and records the wait.
+RESOURCE_LEASE_VCPU_WAIT=()
+RESOURCE_LEASE_VCPU_SAVED_TRAPS=""
+resource_lease_vcpu_wait_begin() {
+    RESOURCE_LEASE_VCPU_WAIT=("$@")
+    RESOURCE_LEASE_VCPU_SAVED_TRAPS="$(trap -p INT TERM HUP)"
+    local sig
+    for sig in INT TERM HUP; do
+        # shellcheck disable=SC2064
+        trap "resource_lease_vcpu_wait_killed $sig" "$sig"
+    done
+}
+
+resource_lease_vcpu_wait_untrap() {
+    trap - INT TERM HUP
+    [ -z "$RESOURCE_LEASE_VCPU_SAVED_TRAPS" ] || eval "$RESOURCE_LEASE_VCPU_SAVED_TRAPS"
+    RESOURCE_LEASE_VCPU_SAVED_TRAPS=""
+}
+
+# resource_lease_vcpu_wait_end GRANTED -- GRANTED is a time or null.
+resource_lease_vcpu_wait_end() {
+    resource_lease_vcpu_ticket_drop
+    resource_lease_vcpu_wait_untrap
+    resource_lease_vcpu_record_wait "${RESOURCE_LEASE_VCPU_WAIT[@]}" "$1"
+}
+
+resource_lease_vcpu_wait_killed() {
+    echo "[lease] killed by SIG$1 while still queued for vCPUs; recorded as never granted" >&2
+    resource_lease_vcpu_wait_end null
+    kill -s "$1" "$BASHPID"
+}
+
 # -- Grant order (GitHub issue #927) -----------------------------------------
 # Without an order, the slots went to whichever waiter flock woke first. One
 # allcheck then waited about 4350 s in total for vCPUs, and the longest lane
@@ -430,11 +468,11 @@ resource_lease_vcpu_acquire() {
     dir="$(resource_lease_vcpu_dir)"
     mkdir -p "$dir"
     resource_lease_vcpu_ticket_take "$dir" "$target"
+    resource_lease_vcpu_wait_begin "$want" "$target" "$began"
     deadline=$((SECONDS + RESOURCE_LEASE_TIMEOUT_SECONDS))
     while :; do
         resource_lease_vcpu_queue_wait "$dir" "$deadline" || {
-            resource_lease_vcpu_ticket_drop
-            resource_lease_vcpu_record_wait "$want" "$target" "$began" null
+            resource_lease_vcpu_wait_end null
             return 1
         }
         exec {alloc}>"$dir/alloc.lock"
@@ -444,8 +482,7 @@ resource_lease_vcpu_acquire() {
             if ! flock -w "$RESOURCE_LEASE_TIMEOUT_SECONDS" "$alloc"; then
                 echo "FAIL resource-lease: the vCPU allocator was still held after ${RESOURCE_LEASE_TIMEOUT_SECONDS}s" >&2
                 exec {alloc}>&-
-                resource_lease_vcpu_ticket_drop
-                resource_lease_vcpu_record_wait "$want" "$target" "$began" null
+                resource_lease_vcpu_wait_end null
                 return 1
             fi
         fi
@@ -478,8 +515,7 @@ resource_lease_vcpu_acquire() {
                      "${RESOURCE_LEASE_TIMEOUT_SECONDS}s: $(resource_lease_vcpu_holders)" >&2
                 for fd in "${held[@]}"; do exec {fd}>&-; done
                 exec {alloc}>&-
-                resource_lease_vcpu_ticket_drop
-                resource_lease_vcpu_record_wait "$want" "$target" "$began" null
+                resource_lease_vcpu_wait_end null
                 return 1
             fi
             sleep 0.5
@@ -493,8 +529,7 @@ resource_lease_vcpu_acquire() {
         done
     done
     exec {alloc}>&-
-    resource_lease_vcpu_ticket_drop
-    resource_lease_vcpu_record_wait "$want" "$target" "$began" "$(date +%s.%3N)"
+    resource_lease_vcpu_wait_end "$(date +%s.%3N)"
     [ "$announced" -eq 0 ] || echo "[lease] got $want vCPUs" >&2
 }
 

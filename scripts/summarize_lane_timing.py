@@ -40,7 +40,16 @@ regression does. Asserting the set would mean naming every leaf lane in a
 second place, and a list like that goes stale in the direction that reports
 success.
 
+LEASE-STARVED (`--lease-starved [timing_dir]`, GitHub issue #1907) answers
+whether a red run failed only for want of vCPUs: it exits 0 when at least
+one lane failed or did not finish and every such lane has a lease wait that
+was never granted (it timed out in the queue, or was killed there), and 1
+otherwise. scripts/land.sh uses it to report such a red as an
+infrastructure failure, so the land queue blames no branch for it. It never
+makes a run green.
+
 Usage: summarize_lane_timing.py [timing_dir]
+       summarize_lane_timing.py --lease-starved [timing_dir]
 Exits nonzero when there is nothing to summarize, which is a real answer: it
 means the run produced no receipts at all.
 """
@@ -191,8 +200,33 @@ def summarize_cpu(records) -> None:
           + (f", {len(missing)} without" if missing else ""))
 
 
+def lease_starved(records, incomplete, waits) -> list[str]:
+    """The failed or unfinished lanes when every one of them has a vCPU lease
+    wait that was never granted; [] when any has none, or none failed."""
+    red = sorted({str(r["lane"]) for r in records if r.get("status") != 0}
+                 | set(incomplete))
+    ungranted = {str(w["lane"]) for w in waits if w.get("granted") is None}
+    if not red or any(lane not in ungranted for lane in red):
+        return []
+    return red
+
+
 def main() -> int:
-    directory = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_DIR
+    args = sys.argv[1:]
+    starved_mode = args[:1] == ["--lease-starved"]
+    if starved_mode:
+        args = args[1:]
+    directory = pathlib.Path(args[0]) if args else DEFAULT_DIR
+    if starved_mode:
+        if not directory.is_dir():
+            return 1
+        records, incomplete = load(directory)
+        red = lease_starved(records, incomplete, load_lease_waits(directory))
+        if not red:
+            return 1
+        print("lease-starved: every failed lane was still queued for vCPUs: "
+              + ", ".join(red))
+        return 0
     if not directory.is_dir():
         print(f"ERROR lane-timing: {directory} does not exist, so no lane "
               "recorded a duration", file=sys.stderr)

@@ -332,6 +332,41 @@ for lane in $(env -u TAKIBI_VCPU_LANE_ORDER bash -c ". '$repo_root/scripts/vcpu_
 done
 claim
 
+# GitHub issue #1907: a runner killed while still queued (#1899: an outer
+# `timeout` around its lease) records its wait as never granted, and its own
+# TERM trap still runs; the land then reads that red lane as lease-starved.
+mkdir -p "$tmp_dir/killed"
+vcpu lane-k 10 "resource_lease_vcpu_acquire 4 lane-k && : > '$tmp_dir/lane-k.held'; exec sleep 30" 2>/dev/null &
+vcpu_k=$!
+for _ in $(seq 1 300); do
+    [ -e "$tmp_dir/lane-k.held" ] && break
+    sleep 0.1
+done
+[ -e "$tmp_dir/lane-k.held" ] || fail "lane-k did not acquire 4 of 4 vCPUs within 30 s"
+killed_status=0
+timeout --foreground --preserve-status 2 env -u TAKIBI_RESOURCE_LEASE_HELD TAKIBI_QEMU_VCPU_BUDGET=4 \
+    TAKIBI_RESOURCE_LEASE_TIMEOUT=20 TAKIBI_LANE_TIMING_DIR="$tmp_dir/killed" \
+    TAKIBI_AWAIT_TIMING_LANE=lane-killed \
+    TAKIBI_SESSION_REGISTRY="$registry" TAKIBI_SESSION=lane-killed \
+    bash -c ". '$repo_root/scripts/vcpu_lease.sh'; trap 'exit 130' TERM;
+             resource_lease_vcpu_acquire 2 lane-killed; echo granted" \
+    >"$tmp_dir/killed.log" 2>&1 || killed_status=$?
+pkill -KILL -P "$vcpu_k" 2>/dev/null || true
+wait "$vcpu_k" 2>/dev/null || true
+[ "$killed_status" -eq 130 ] \
+    && claim || fail "a runner killed while queued did not run its own TERM trap (exit $killed_status): $(cat "$tmp_dir/killed.log")"
+grep -F '"lane":"lane-killed","vcpus":2' "$tmp_dir/killed/vcpu-lease.waits" 2>/dev/null \
+    | grep -F '"granted":null' >/dev/null \
+    && claim || fail "a runner killed while queued left no never-granted wait: $(cat "$tmp_dir/killed/vcpu-lease.waits" 2>/dev/null)"
+printf '{"lane":"lane-killed","start":1,"finish":2,"elapsed":1,"status":2}\n' >"$tmp_dir/killed/lane-killed.jsonl"
+python3 "$repo_root/scripts/summarize_lane_timing.py" --lease-starved "$tmp_dir/killed" >/dev/null \
+    && claim || fail "a red lane killed while queued for vCPUs was not read as lease-starved"
+printf '{"lane":"lane-red","start":1,"finish":2,"elapsed":1,"status":2}\n' >"$tmp_dir/killed/lane-red.jsonl"
+if python3 "$repo_root/scripts/summarize_lane_timing.py" --lease-starved "$tmp_dir/killed" >/dev/null; then
+    fail "a red lane that never waited for vCPUs was excused as lease-starved"
+fi
+claim
+
 # GitHub issue #1145: while a land's allcheck holds land.lock, another
 # session's QEMU runner waits before asking for vCPUs and says why; the
 # land's own runners (TAKIBI_LAND_ALLCHECK) do not wait; and the waiter

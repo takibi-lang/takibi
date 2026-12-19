@@ -11,6 +11,8 @@ budget and cache, figures) are stubs that pass. The cases:
 - three green queued branches land as one stack under ONE allcheck;
 - a planted culprit in the middle of a 3-branch stack: the bisect lands the
   green first branch, names the culprit, and leaves the third queued;
+- a red whose only failed lane was killed while queued for vCPUs (#1907)
+  stops as ABORTED-infra: nothing bisected, pushed or dropped;
 - a plain single-branch land refuses while another entry is queued, runs
   no make, and proceeds with a logged TAKIBI_LAND_SINGLE_REASON;
 - a plain land of the only queued branch is allowed and empties the queue;
@@ -52,7 +54,8 @@ os.environ.pop('GIT_DIR', None)
 os.environ.pop('GIT_WORK_TREE', None)
 
 REAL = ('land.sh', 'land_queue.py', 'checkpoint_rebase.py', 'defect_rebase.py', 'land_route.sh',
-        'land_light_paths', 'land_lock_paths', 'vcpu_lease.sh', 'resource_lease.sh')
+        'land_light_paths', 'land_lock_paths', 'vcpu_lease.sh', 'resource_lease.sh',
+        'summarize_lane_timing.py')
 STUB_OK = ('find_stale_issue_workarounds.py', 'check_trust_ledger.py', 'lane_delta.py',
            'check_lane_budget.py', 'land_figures.py', 'perf_records.py', 'lane_cache.py')
 SPACE_STUB = '''import sys
@@ -72,6 +75,12 @@ MAKE = '''#!/bin/sh
 printf '%s\\t%s\\n' "$*" "$(git rev-parse HEAD)" >> "$TAKIBI_QUEUE_CONTROL_TRACE"
 if [ "$1" = allcheck ] && [ -e PLANTED_CULPRIT ]; then
     echo 'fixture: planted culprit is red'; exit 2
+fi
+if [ "$1" = allcheck ] && [ -e PLANTED_STARVED ]; then
+    mkdir -p _build/lane-timing
+    printf '{"lane":"q","start":1,"finish":2,"elapsed":1,"status":2}\\n' > _build/lane-timing/q.jsonl
+    printf '{"lane":"q","vcpus":2,"wait_start":1,"granted":null}\\n' > _build/lane-timing/vcpu-lease.waits
+    echo 'fixture: lane q was killed while queued for vCPUs'; exit 2
 fi
 if [ "$1" = allcheck ] && [ -e PLANTED_DIRTY ]; then
     for path in $(cat PLANTED_DIRTY); do echo regenerated >> "$path"; done
@@ -199,6 +208,23 @@ def case_planted_culprit(tmp, source):
     assert f.git('rev-parse', 'main').stdout == f.git('rev-parse', 'origin/main').stdout
     log = (f.work / '.git/takibi-land/queue.log').read_text()
     assert '\tculprit\tb\t' in log and '\tlanded\ta\t' in log, log
+
+
+def case_lease_starved(tmp, source):
+    f = Fixture(tmp, source)
+    f.branch('a', {'a.txt': 'a\n'})
+    f.branch('b', {'b.txt': 'b\n', 'PLANTED_STARVED': 'infra\n'})
+    f.branch('c', {'c.txt': 'c\n'})
+    for name in 'abc':
+        f.queue('add', name)
+    result = f.land('--queue')
+    output = result.stdout + result.stderr
+    assert result.returncode == 5, output
+    assert 'ABORTED-infra' in output and 'CULPRIT' not in output, output
+    assert len(f.allchecks()) == 1, f.allchecks()
+    assert f.remote_tree('a.txt') is None, 'an infrastructure red pushed something'
+    assert f.queued() == ['a', 'b', 'c'], f.queued()
+    assert f.git('rev-parse', 'main').stdout == f.git('rev-parse', 'origin/main').stdout
 
 
 def case_refusal(tmp, source):
@@ -393,7 +419,7 @@ def case_dirty_unowned(tmp, source):
     assert f.git('status', '--porcelain', '--untracked-files=no').stdout == ''
 
 
-CASES = (case_dirty_build, case_dirty_unowned, case_stacked_entry_cites_earlier_entry, case_blocked_middle_old_base, case_green_stack, case_planted_culprit, case_refusal, case_single_queued,
+CASES = (case_dirty_build, case_dirty_unowned, case_stacked_entry_cites_earlier_entry, case_blocked_middle_old_base, case_green_stack, case_planted_culprit, case_lease_starved, case_refusal, case_single_queued,
          case_defect_ids, case_blocked, case_based_entry_not_rebased)
 
 
@@ -427,7 +453,7 @@ def main():
     report_pass('land-queue-controls',
                 f'{len(CASES)} queue lands against a local bare remote (one allcheck per green '
                 'stack, a planted middle culprit isolated with its green prefix landed, refusal '
-                'and logged override, D id renumbering, a blocked rebase, a build that dirties '
+                'and logged override, a lease-starved red aborted as infra, D id renumbering, a blocked rebase, a build that dirties '
                 'tracked files named and restored, a based entry landed unrewritten) and 2 mutants refused', cases=len(CASES), mutants=refused)
 
 

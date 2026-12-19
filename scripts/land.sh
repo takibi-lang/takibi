@@ -31,6 +31,9 @@
 #      does not resolve (it resolves docs/SPACE_CHECKPOINT.json, and a
 #      kernel/models/README.md conflict in Reviewed stamps only); resolve
 #      it, then run again
+#   5  ABORTED-infra: allcheck was red, and every failed lane was still
+#      queued for vCPUs (its lease wait was never granted: GitHub issue
+#      #1907); nothing is pushed, and the land queue blames no branch
 #
 # The allcheck output is kept under .git/takibi-land/, one log per attempt
 # (allcheck-<sha>-<n>.log, each with "land: phase" timestamp lines: GitHub
@@ -357,6 +360,8 @@ else
         echo "land: TAKIBI_LAND_FULL=1: every lane runs, no verdict is reused" | tee -a "$log"
     fi
     land_phase allcheck
+    # A stale receipt must not judge this run (#1907); allcheck makes it anew.
+    rm -rf _build/lane-timing
     make allcheck 2>&1 | tee -a "$log"
     status=${PIPESTATUS[0]}
     reused_lanes=$(python3 scripts/lane_cache.py report | tr '\n' ' ')
@@ -364,6 +369,12 @@ else
     if [ "$status" -ne 0 ]; then
         echo "land: FAIL allcheck on $tested; log: $log" >&2
         keep_failed_captures
+        # GitHub issue #1907: a red whose every failed lane never got its
+        # vCPUs says nothing about the commit. Still red, still not pushed.
+        if python3 scripts/summarize_lane_timing.py --lease-starved _build/lane-timing 2>&1 | tee -a "$log"; then
+            echo "land: ABORTED-infra on $tested: every failed lane was still queued for vCPUs; run land again" | tee -a "$log" >&2
+            exit 5
+        fi
         exit 1
     fi
     # GitHub issue #1598 (maintainer decision D39): the lane CPU budget

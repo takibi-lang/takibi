@@ -28,7 +28,10 @@ not judge stay queued. Whatever ends the run, an error included, main is
 forced back to origin/main with a clean tree before the queue exits.
 
 Every pushed commit has therefore passed land.sh's full gates on exactly
-that commit; the bisect costs extra allchecks only on red. A red caused by
+that commit; the bisect costs extra allchecks only on red. A red whose
+every failed lane was still queued for vCPUs (land.sh exit 5, GitHub issue
+#1907) stops the run as ABORTED-infra: nothing is bisected or dropped, and
+the unlanded entries stay queued for the next run. A red caused by
 an intermittent can blame an innocent branch; the coordinator reads the
 failing lane against docs/KNOWN_INTERMITTENTS.md before acting on it.
 
@@ -360,6 +363,8 @@ def build_and_land(q, entries, base, helpers):
     if status == 0:
         land_done(stack, tops[-1])
         return 1 if blocked else 0
+    if status == LAND_INFRA:
+        return infra_stop('on the stack top')
     if status != 1:
         print(f'land_queue: land.sh exit {status} on the stack top; nothing bisected', file=sys.stderr)
         return status
@@ -375,6 +380,8 @@ def build_and_land(q, entries, base, helpers):
             lo = mid
         elif status == 1:
             hi = mid
+        elif status == LAND_INFRA:
+            return infra_stop(f'on prefix {mid} of {len(stack)}')
         else:
             print(f'land_queue: land.sh exit {status} during the bisect; stopping', file=sys.stderr)
             return status
@@ -385,6 +392,16 @@ def build_and_land(q, entries, base, helpers):
           f"Landed: {', '.join(e['branch'] for e in stack[:lo]) or 'none'}. "
           f"Still queued: {', '.join(e['branch'] for e in stack[hi:]) or 'none'}.", file=sys.stderr)
     return 1
+
+
+LAND_INFRA = 5
+
+
+def infra_stop(where):
+    print(f'land_queue: ABORTED-infra {where}: every failed lane was still queued for vCPUs '
+          '(land.sh exit 5); no branch is blamed and the unlanded entries stay queued',
+          file=sys.stderr)
+    return LAND_INFRA
 
 
 def drop_entry(entry, event, detail):

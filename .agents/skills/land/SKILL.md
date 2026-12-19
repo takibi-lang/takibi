@@ -47,7 +47,10 @@ stack stops is printed as `BLOCKED` and dropped, and the rest go on.
 Every probe is a complete land, so every pushed commit passed a clean
 allcheck on exactly that commit. An intermittent red can blame the wrong
 branch: read the failing lane against `docs/KNOWN_INTERMITTENTS.md` before
-sending a culprit back.
+sending a culprit back. A red whose every failed lane was still queued for
+vCPUs (its lease wait never granted, or killed in the queue) is not a
+branch's fault: land.sh exits 5 (`ABORTED-infra`), and the queue bisects
+nothing, drops nothing and keeps the unlanded branches queued (#1907).
 
 A plain `scripts/land.sh` (one branch fast-forwarded into `main`) refuses
 with exit 2 while another queued entry is not in HEAD, so nothing queued is
@@ -151,6 +154,7 @@ Act on its exit status:
 | 2 | precondition failed (including a single-branch land refused while others are queued), or a tracked file changed while allcheck ran | fix the tree/branch or current space checkpoint, then rerun; never edit the tree during a land |
 | 3 | `origin/main` moved | rerun; the whole allcheck runs again. After two such rounds, stop and report |
 | 4 | rebase stopped | usually a conflict: resolve it if you understand it, otherwise stop and ask; then rerun. The script supplies a committer identity for the rebase itself, so a missing git identity is not a cause |
+| 5 | `ABORTED-infra`: allcheck red, and every failed lane was still queued for vCPUs (#1907); nothing pushed, no branch blamed | find what held the vCPUs (a lane's outer timeout around its lease, #1899, or another session's guests), then rerun the queue |
 
 ## When allcheck is red
 
