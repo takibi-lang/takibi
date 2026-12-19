@@ -2040,3 +2040,9 @@ Issue #1899 makes the production QEMU boot recipe take its vCPU lease
 before its timeout starts. The only production-scope change is that recipe
 in the root Makefile; no kernel source, layout or code generation changes,
 so the current checkpoint measurement is reused.
+
+## #1854 worker lane selection (reuse)
+
+The root Makefile gains the worker-gates target (scripts/worker_lane_select.py).
+No kernel source, layout, kernel recipe or code generation changes, so the
+latest measured review on main stands.
