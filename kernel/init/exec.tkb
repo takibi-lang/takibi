@@ -6,6 +6,7 @@
 // It was half of kernel/init/test_driver.tkb, which is now only the boot
 // self-test driver; a production root uses this file without that one.
 
+use "kernel/kernel/ddb_breakpoint_test.tkb";
 use "kernel/lib/slot_pool_wait.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/drivers/serial/terminal_io.tkb";

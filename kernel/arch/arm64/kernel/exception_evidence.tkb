@@ -331,7 +331,6 @@ private let mut ddb_state: DdbState;
 // sub-snapshot is present. A reader accepts the object only when this equals
 // ddb_snapshot.sequence before and after its read.
 private let mut ddb_snapshot_published_sequence: AtomicWord;
-let mut kernel_ddb_breakpoint_test_enabled: bool;
 let mut kernel_ddb_memory_fault_test_enabled: bool;
 let mut kernel_ddb_backtrace_test_enabled: bool;
 let mut kernel_ddb_wait_test_enabled: bool;
@@ -380,10 +379,6 @@ fn ddb_guarded_fault_is_ours(active: bool, armed_address: usize,
     return far == armed_address;
 }
 
-
-fn kernel_ddb_breakpoint_test_checkpoint() {
-    if (kernel_ddb_breakpoint_test_enabled) { kernel_ddb_breakpoint(); }
-}
 
 private fn ddb_command_is(line: borrow uninit [u8; CRASH_CONSOLE_LINE_BYTES..],
                           length: usize, text: []const u8) -> bool

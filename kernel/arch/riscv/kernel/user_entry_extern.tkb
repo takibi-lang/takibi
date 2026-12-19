@@ -11,6 +11,9 @@ use "kernel/mm/page.tkb";
 // mapped kernel view), before its executable user mapping is published.
 extern fn user_code_sync(address: usize, length: usize);
 
+// The DDB breakpoint lane's debug trap (ebreak), #1844 slice 2.
+extern fn kernel_ddb_breakpoint();
+
 inline fn user_code_sync_page(page: borrow PageOwner[id])
         requires init(page_bytes(page)[0..<PAGE_SIZE])
         ensures init(page_bytes(page)[0..<PAGE_SIZE]) {

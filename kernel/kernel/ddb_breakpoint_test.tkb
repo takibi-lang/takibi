@@ -1,0 +1,20 @@
+// The DDB breakpoint lane's checkpoint (GitHub issue #1844 slice 2, the
+// #1841 D6 split): the one exception_evidence name exec.tkb calls.
+//
+// scripts/run_kernel_ddb_qemutest.sh and scripts/rpi5_jtag_load.sh find
+// kernel_ddb_breakpoint_test_enabled and this function by symbol name and
+// set the flag from the debugger; ordinary boots leave it false and the
+// checkpoint does nothing. kernel_ddb_breakpoint is each arch's debug trap
+// (arm64 brk in user_entry.S; riscv declares it in its user_entry_extern).
+//
+// Current limitations (2026-12-19). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - The flag is a plain bool written only by an external debugger while the
+//   machine is halted; kernel code never writes it.
+use "kernel/arch/@/kernel/user_entry_extern.tkb";
+
+let mut kernel_ddb_breakpoint_test_enabled: bool;
+
+fn kernel_ddb_breakpoint_test_checkpoint() {
+    if (kernel_ddb_breakpoint_test_enabled) { kernel_ddb_breakpoint(); }
+}
