@@ -145,7 +145,7 @@ fn timers_fail_line() -> []const u8 {
 }
 
 fn dma_pass_line() -> []const u8 {
-    return bs"PASS riscv32 dma: zicbom clean flush inval\n";
+    return bs"PASS riscv32 dma: zicbom clean\n";
 }
 
 fn sv32_fail_line() -> []const u8 {
@@ -429,22 +429,20 @@ fn sv32_mapped(result: Sv32MapResult) -> bool {
     }
 }
 
-// GitHub issue #1867 (decision A'): the DMA cache builtins lower to Zicbom
-// cbo.clean, cbo.flush and cbo.inval on 32-byte blocks. QEMU has no cache
-// model, so this shows only that each CBO executes in S-mode without a
-// trap (a trap would print the unexpected-trap line); QEMU 8.2.2 also runs
-// them with zicbom=false, so it cannot refuse a core without Zicbom. A
-// missed invalidation is only observable on the FPGA (takibi-hardware#65).
+// GitHub issue #1867 (decision A'): dma_prepare_tx lowers to Zicbom
+// cbo.clean on 32-byte blocks. QEMU has no cache model, so this shows only
+// that the CBO executes in S-mode without a trap (a trap would print the
+// unexpected-trap line); QEMU 8.2.2 also runs it with zicbom=false, so it
+// cannot refuse a core without Zicbom. The RX builtins (cbo.flush,
+// cbo.inval) are kernel-only through a dma_fixed record with a device
+// completion observation (check_legacy_dma_rx_scope.py, #596), which this
+// harness has no device for; their encoding is checked by the #1867
+// Alcotest. A missed invalidation is only observable on the FPGA
+// (takibi-hardware#65).
 let mut dma_probe: [u8; 64] align(DMA_CACHE_LINE);
 
-fn dma_probe_range(p: *align(DMA_CACHE_LINE) u8) {
-    dma_prepare_tx(p, 64);
-    dma_prepare_rx(p, 64);
-    dma_finish_rx(p, 64);
-}
-
 fn dma_check() {
-    dma_probe_range(dma_probe);
+    dma_prepare_tx(dma_probe, 64);
     uart_puts(dma_pass_line());
 }
 

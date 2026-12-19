@@ -48,6 +48,9 @@ EXCEPTIONS = {
         "#1548: RV32 atomics need +a in --features; the features are a "
         "codegen option the type checker does not see, and the refusal is "
         "a clear user-facing error, not an internal BUG"),
+    "needs the Zicbom extension": (
+        "#1867: RV32 DMA cache maintenance needs +zicbom in --features; "
+        "like +a, a codegen option the type checker does not see"),
 }
 
 

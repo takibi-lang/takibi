@@ -18,8 +18,8 @@ run_riscv32_kernel_qemutest.py [--controls] [--platform soc|soc-fb] <takibi> <bu
     Sstc timer interrupt through it, releases harts 1-3 and passes one
     ACLINT SSWI IPI around the ring 0 -> 1 -> 2 -> 3 -> 0 (#1671 slice d),
     lets every hart take three ticks from its own Sstc timer (#1675),
-    runs the Zicbom DMA cache builtins once (#1867: legal execution only,
-    QEMU has no cache model),
+    cleans a DMA buffer once through Zicbom cbo.clean (#1867: execution
+    only, QEMU has no cache model),
     turns Sv32 on, and enters a user
     program in U-mode that writes one line and exits through ecall.
     Requires exactly the boot line, the traps PASS line, the ring PASS
@@ -84,14 +84,14 @@ BOOT = b"takibi riscv32 kernel: S-mode entry\n"
 EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
             + b"PASS riscv32 timers: every hart ticked on its own timer\n"
-            + b"PASS riscv32 dma: zicbom clean flush inval\n"
+            + b"PASS riscv32 dma: zicbom clean\n"
             + b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n")
 TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
 RING_PASS = TRAPS_PASS + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
 TIMERS_PASS = RING_PASS + b"PASS riscv32 timers: every hart ticked on its own timer\n"
 TIMERS_FAIL = RING_PASS + b"FAIL riscv32 timers: a hart did not tick on its own timer\n"
-DMA_PASS = TIMERS_PASS + b"PASS riscv32 dma: zicbom clean flush inval\n"
+DMA_PASS = TIMERS_PASS + b"PASS riscv32 dma: zicbom clean\n"
 LOAD_FAULT = DMA_PASS + b"FAIL riscv32 user: load page fault\n"
 STVAL_FAULT = DMA_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
 INSN_FAULT = DMA_PASS + b"FAIL riscv32 user: instruction page fault\n"
@@ -322,7 +322,7 @@ def main(argv):
         report_pass(lane, "the boot ROM dropped to S-mode; a breakpoint, an "
                     "illegal instruction and a timer interrupt went through "
                     "the generated sret path; an ACLINT SSWI IPI went round "
-                    "four harts; the Zicbom DMA cache builtins executed; "
+                    "four harts; dma_prepare_tx ran Zicbom cbo.clean; "
                     "a user program ran under Sv32 "
                     "and exited in %.2fs" % secs, boots=1)
         return 0

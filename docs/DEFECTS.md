@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2215 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2216 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 230 |
+| class `worker-slip` (a slip in a worker's own procedure) | 231 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 163 |
 
@@ -263,3 +263,4 @@ every total and trend below leaves them out.
 | D2721 | 2026-12-19 | compiler | riscv32 had no DMA cache contract, so DMA_CACHE_LINE and the DMA builtins were undefined there; Target_info.configure listed only ARM and x86 triples | test | #1867 |
 | D2722 | 2026-12-19 | worker-slip | the #1867 worker added QEMU negative controls assuming zicbom=false or a clear menvcfg makes the CBOs trap; QEMU 8.2.2 executes them anyway | test | #1867 |
 | D2723 | 2026-12-19 | test | riscv32-kernel-qemu-controls ring and timer controls failed twice under host load (load average 16) and passed on rerun; suspected fixed guest-time ring wait | none | #1870 |
+| D2724 | 2026-12-19 | worker-slip | the #1867 QEMU probe first called dma_prepare_rx/dma_finish_rx directly in kernel/tests, which the kernel-wide legacy RX ban (#596) refuses | build check | #1867 |
