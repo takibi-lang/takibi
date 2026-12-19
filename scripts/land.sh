@@ -371,7 +371,12 @@ else
         keep_failed_captures
         # GitHub issue #1907: a red whose every failed lane never got its
         # vCPUs says nothing about the commit. Still red, still not pushed.
-        if python3 scripts/summarize_lane_timing.py --lease-starved _build/lane-timing 2>&1 | tee -a "$log"; then
+        # Both the status and the verdict line: a helper that did not run
+        # (or a stub) must never excuse a red.
+        starved=$(python3 scripts/summarize_lane_timing.py --lease-starved _build/lane-timing 2>/dev/null) \
+            || starved=""
+        if [[ "$starved" == lease-starved:* ]]; then
+            echo "$starved" | tee -a "$log"
             echo "land: ABORTED-infra on $tested: every failed lane was still queued for vCPUs; run land again" | tee -a "$log" >&2
             exit 5
         fi
