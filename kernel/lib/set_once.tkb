@@ -16,7 +16,6 @@
 //   is no cancel (no user needs one).
 // - The generic get copies the value out whole, so T should be small.
 use "kernel/lib/atomic_word.tkb";
-use "kernel/init/boot_prologue.tkb";
 
 const SET_ONCE_EMPTY: usize = 0;
 const SET_ONCE_CLAIMED: usize = 1;

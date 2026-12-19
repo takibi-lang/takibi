@@ -16,7 +16,6 @@
 
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/slot_pool_wait.tkb";
-use "kernel/kernel/task_mutex_wait.tkb";
 
 private let mut block_slot_words: [AtomicWord; KERNEL_MAX_CORES];
 

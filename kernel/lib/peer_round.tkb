@@ -17,7 +17,6 @@
 use "kernel/lib/peer_tick_window.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/atomic_word.tkb";
-use "kernel/printk/number.tkb";
 
 struct PeerRound {
     arrived: [AtomicWord; KERNEL_MAX_CORES];

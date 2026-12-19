@@ -5,7 +5,6 @@ use "kernel/lib/byte_slice.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/slot_pool_wait.tkb";
 use "kernel/kernel/cpu_authority.tkb";
-use "kernel/kernel/task_mutex_wait.tkb";
 
 const EXT2_SUPERBLOCK_BLOCK: usize = 1;
 const EXT2_MAGIC: u16 = 0xEF53;

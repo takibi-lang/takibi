@@ -5,8 +5,6 @@
 // deadline only tells "never" from "slow"; it is not a virtio timing
 // guarantee. Expiry is observed on a later wake and never grants CPU access
 // to a descriptor or packet buffer. A final real used-index observation wins.
-use "kernel/drivers/virtio_ring.tkb";
-
 must_use variant VirtioNetTxCompletion { Completed; Unconfirmed; }
 
 const VIRTIO_NET_TX_SECONDS: u64 = 20;

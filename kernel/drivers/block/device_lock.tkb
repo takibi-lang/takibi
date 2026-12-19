@@ -9,7 +9,6 @@
 // non-recursive; the existing rank-30/IRQ rules remain in force. The mint
 // trusts that acquiring this lock establishes the returned guard's index.
 use "kernel/lib/task_mutex.tkb";
-use "kernel/kernel/task_mutex_wait.tkb";
 
 let mut block_device_lock: TaskMutex;
 
