@@ -276,6 +276,8 @@ ref	kernel/fs/procfs.tkb	LINUX_ESRCH	global	kernel/kernel/syscall.tkb
 ref	kernel/fs/procfs.tkb	ProfileControlResult	type	kernel/kernel/profile_session.tkb
 ref	kernel/fs/procfs.tkb	irqsoff_core_read	fn	kernel/kernel/profile_session.tkb
 ref	kernel/fs/procfs.tkb	kernel_online_core_count	fn	kernel/arch/arm64/kernel/secondary.tkb
+ref	kernel/fs/procfs.tkb	platform_fan_rpm	fn	kernel/platform/qemu/fan_absent.tkb
+ref	kernel/fs/procfs.tkb	platform_fan_rpm	fn	kernel/platform/rpi5/fan.tkb
 ref	kernel/fs/procfs.tkb	platform_fan_set	fn	kernel/platform/qemu/fan_absent.tkb
 ref	kernel/fs/procfs.tkb	platform_fan_set	fn	kernel/platform/rpi5/fan.tkb
 ref	kernel/fs/procfs.tkb	platform_fan_state	fn	kernel/platform/qemu/fan_absent.tkb
@@ -992,6 +994,7 @@ ref	kernel/platform/qemu/device_map.tkb	virtio_blk_regs	global	kernel/drivers/bl
 ref	kernel/platform/qemu/device_map.tkb	virtio_net_gic_intid	global	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/device_map.tkb	virtio_net_regs	global	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/fan_absent.tkb	PlatformFanResult	type	kernel/fs/procfs.tkb
+ref	kernel/platform/qemu/fan_absent.tkb	PlatformFanRpmResult	type	kernel/fs/procfs.tkb
 ref	kernel/platform/qemu/fan_absent.tkb	PlatformThermalResult	type	kernel/fs/procfs.tkb
 ref	kernel/platform/qemu/init.tkb	net_shutdown	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/init.tkb	nic_irq_evidence_pin_begin	fn	kernel/kernel/nic_irq_affinity.tkb
@@ -1085,6 +1088,7 @@ ref	kernel/platform/rpi5/fan.tkb	BootOnce	type	kernel/lib/boot_once.tkb
 ref	kernel/platform/rpi5/fan.tkb	BootPhase	type	kernel/lib/boot_once.tkb
 ref	kernel/platform/rpi5/fan.tkb	FdtDeviceRegionResult	type	kernel/boot/fdt.tkb
 ref	kernel/platform/rpi5/fan.tkb	PlatformFanResult	type	kernel/fs/procfs.tkb
+ref	kernel/platform/rpi5/fan.tkb	PlatformFanRpmResult	type	kernel/fs/procfs.tkb
 ref	kernel/platform/rpi5/fan.tkb	PlatformThermalResult	type	kernel/fs/procfs.tkb
 ref	kernel/platform/rpi5/fan.tkb	Rpi5Attach	type	kernel/platform/rpi5/device_map.tkb
 ref	kernel/platform/rpi5/fan.tkb	boot_dtb_address_read	fn	kernel/arch/arm64/boot/boot_extern.tkb

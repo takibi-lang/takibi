@@ -1,3 +1,4 @@
+use "kernel/arch/arm64/kernel/timer.tkb";
 // The RPi5 fan and the BCM2712 temperature sensor, for benchmark runs only
 // (GitHub issue #1666, maintainer decision D55): the fan is either off (the
 // boot state, so ordinary board tests and overnight lands stay quiet) or
