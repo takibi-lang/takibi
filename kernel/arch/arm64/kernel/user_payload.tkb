@@ -485,7 +485,8 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), peer[2] == 0 && peer[3] == 0);
     fail_if(src_loc(), peer[4] != peer_ip0 || peer[5] != peer_ip1);
     for index: usize in 6..<32 { fail_if(src_loc(), peer[index] != 0xAA); }
-    getpeername_connected_probe(peer as [u8; 40..], fd5_peer as [const u8; 16..]);
+    getpeername_connected_probe(peer as [u8; 40..], ptr_of(peer_base, 0),
+                                fd5_peer as [const u8; 16..]);
 
     let connection_b_response: [const u8; 8..] = bs"conn-B\n!";
     let socket_response: [const u8; 19..] = bs"HTTP/1.0 200 OK\r\n\r\n";
@@ -2310,9 +2311,9 @@ fn getpeername_kernel_probe() !{unsafe} {
 // reported (`expected`), truncated to the capacity with the full length 16
 // written back, as Linux's move_addr_to_user. The listener fd 4 has no
 // peer (ENOTCONN) and an unused descriptor is EBADF. `area` is 40 bytes:
-// the address at 0 and the 32-bit length at 32.
-fn getpeername_connected_probe(bytes: borrow [u8; 40..], expected: borrow [const u8; 16..]) !{unsafe} {
-    let area: usize = bytes as *u8 as usize;
+// the address at 0 and the 32-bit length at 32; `area` is its address.
+fn getpeername_connected_probe(bytes: borrow [u8; 40..], area: usize,
+                               expected: borrow [const u8; 16..]) !{unsafe} {
     for test: usize in 0..<3 {
         let mut capacity: usize = 28;
         if (test == 1) { capacity = 6; }
