@@ -381,7 +381,10 @@ ln -s "$fixture/Makefile" "$fixture/scripts" "$worker/"
 printf '#!/bin/sh\nexec /bin/sh "$@"\n' >"$fixture/scripts/lane_cpu_shell.sh"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"$HOST_CHECK_MARKER"\n' >"$fixture/record"
 chmod +x "$fixture/scripts/lane_cpu_shell.sh" "$fixture/record"
-ln -s "$fixture/record" "$fixture/scripts/lane_timing.sh"
+# GitHub issue #1879: slowcheck stamps its receipt before its land wait, so
+# the timing stub is not work; only run_check_lane.sh marks a start.
+printf '#!/bin/sh\nexit 0\n' >"$fixture/scripts/lane_timing.sh"
+chmod +x "$fixture/scripts/lane_timing.sh"
 ln -s "$fixture/record" "$fixture/scripts/run_check_lane.sh"
 host_check() {
     env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS \
