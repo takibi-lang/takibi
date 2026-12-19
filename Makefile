@@ -2663,6 +2663,20 @@ kernelbuild: build
 # Build their union once under the cross-invocation lock, then release it
 # before the long QEMU/RPi5 runs. This preserves the ordinary lane fan-out
 # while preventing another Make process from interleaving object writes.
+## worker-gates: a worker's gate set (langcheck linuxcheck test
+## allcheck-prebuild slowcheck kernelcheck-qemu-main) minus the lanes the
+## changed path classes cannot affect (GitHub issue #1854 step 3,
+## scripts/worker_lane_select.py). Prints each skipped lane and why, and
+## records the selection for `python3 scripts/worker_lane_select.py misses`.
+## A kernel/, Makefile, compiler or any unclassified change runs every lane.
+## Lanes run one after another, as separate makes. allcheck, cicheck and a
+## land never select.
+.PHONY: worker-gates
+worker-gates:
+	@lanes=$$(python3 scripts/worker_lane_select.py select) || exit 1; \
+	for lane in $$lanes; do $(MAKE) $$lane || { echo "FAIL worker-gates: $$lane" >&2; exit 1; }; done; \
+	echo "PASS worker-gates: $$lanes"
+
 .PHONY: _kernelbuild-check kernelbuild-check
 #
 # The images alone are a target of their own so CI can build them on every
