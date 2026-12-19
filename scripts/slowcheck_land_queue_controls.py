@@ -18,9 +18,14 @@ budget and cache, figures) are stubs that pass. The cases:
   own reference follows, the first's is untouched, and its cited commit is
   rewritten to the rebased hash;
 - a queued branch whose rebase conflicts is dropped as blocked and the
-  rest still land.
+  rest still land;
+- a branch whose red build modifies tracked files it commits (#1885) is
+  named and dropped as dirty, the others stay queued, and main ends on
+  origin/main with a clean tree; a build that dirties a file no entry
+  touches drops nothing.
 
-A mutant land.sh without the guard must fail the refusal case.
+A mutant land.sh without the guard must fail the refusal case, and a
+land_queue.py that does not restore the tree must fail the dirty case.
 """
 import os
 import shutil
@@ -65,6 +70,10 @@ MAKE = '''#!/bin/sh
 printf '%s\\t%s\\n' "$*" "$(git rev-parse HEAD)" >> "$TAKIBI_QUEUE_CONTROL_TRACE"
 if [ "$1" = allcheck ] && [ -e PLANTED_CULPRIT ]; then
     echo 'fixture: planted culprit is red'; exit 2
+fi
+if [ "$1" = allcheck ] && [ -e PLANTED_DIRTY ]; then
+    for path in $(cat PLANTED_DIRTY); do echo regenerated >> "$path"; done
+    echo 'fixture: the build rewrote tracked files and is red'; exit 2
 fi
 exit 0
 '''
@@ -322,7 +331,45 @@ def case_stacked_entry_cites_earlier_entry(tmp, source):
     assert table[-1] == f'D0002\t2026-12-10\t{landed_a[0][:9]}', (table, landed_a)
 
 
-CASES = (case_stacked_entry_cites_earlier_entry, case_blocked_middle_old_base, case_green_stack, case_planted_culprit, case_refusal, case_single_queued,
+def case_dirty_build(tmp, source, queue_source=None):
+    f = Fixture(tmp, source)
+    if queue_source is not None:
+        (f.work / 'scripts/land_queue.py').write_text(queue_source)
+        f.git('commit', '--quiet', '-am', 'mutant queue')
+        f.git('push', '--quiet', 'origin', 'main')
+    f.branch('a', {'a.txt': 'a\n'})
+    f.branch('b', {'gen/x.facts': 'committed\n', 'PLANTED_DIRTY': 'gen/x.facts\n'})
+    f.branch('c', {'c.txt': 'c\n'})
+    for name in 'abc':
+        f.queue('add', name)
+    result = f.land('--queue')
+    output = result.stdout + result.stderr
+    assert result.returncode == 2 and 'DIRTY' in output, output
+    assert 'Dropped: b.' in output and 'gen/x.facts' in output, output
+    assert f.queued() == ['a', 'c'], f.queued()
+    assert f.remote_tree('a.txt') is None, 'pushed after a dirty build'
+    assert f.git('rev-parse', 'main').stdout == f.git('rev-parse', 'origin/main').stdout
+    assert f.git('symbolic-ref', '--short', 'HEAD').stdout.strip() == 'main'
+    assert f.git('status', '--porcelain', '--untracked-files=no').stdout == '', 'left dirty'
+    log = (f.work / '.git/takibi-land/queue.log').read_text()
+    assert '\tdirty\tb\t' in log, log
+
+
+def case_dirty_unowned(tmp, source):
+    f = Fixture(tmp, source)
+    f.branch('a', {'a.txt': 'a\n', 'PLANTED_DIRTY': 'shared.txt\n'})
+    f.branch('c', {'c.txt': 'c\n'})
+    for name in 'ac':
+        f.queue('add', name)
+    result = f.land('--queue')
+    output = result.stdout + result.stderr
+    assert result.returncode == 2 and 'no entry touches them' in output, output
+    assert f.queued() == ['a', 'c'], f.queued()
+    assert f.git('rev-parse', 'main').stdout == f.git('rev-parse', 'origin/main').stdout
+    assert f.git('status', '--porcelain', '--untracked-files=no').stdout == ''
+
+
+CASES = (case_dirty_build, case_dirty_unowned, case_stacked_entry_cites_earlier_entry, case_blocked_middle_old_base, case_green_stack, case_planted_culprit, case_refusal, case_single_queued,
          case_defect_ids, case_blocked)
 
 
@@ -344,11 +391,20 @@ def main():
         refused += 1
     if not refused:
         raise AssertionError('a land.sh without the queue guard was accepted')
+    queue_source = (REPO / 'scripts/land_queue.py').read_text()
+    queue_mutant = replace_once(queue_source, '    dirty = modified_tracked()\n    if dirty:',
+                                '    dirty = []\n    if dirty:')
+    try:
+        run(lambda tmp, src: case_dirty_build(tmp, src, queue_mutant), source)
+    except (AssertionError, SystemExit):
+        refused += 1
+    if refused != 2:
+        raise AssertionError('a land_queue.py that does not restore a dirty build was accepted')
     report_pass('land-queue-controls',
                 f'{len(CASES)} queue lands against a local bare remote (one allcheck per green '
                 'stack, a planted middle culprit isolated with its green prefix landed, refusal '
-                'and logged override, D id renumbering, a blocked rebase) and 1 guard-less '
-                'mutant refused', cases=len(CASES), mutants=refused)
+                'and logged override, D id renumbering, a blocked rebase, a build that dirties '
+                'tracked files named and restored) and 2 mutants refused', cases=len(CASES), mutants=refused)
 
 
 if __name__ == '__main__':

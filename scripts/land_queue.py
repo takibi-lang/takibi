@@ -18,6 +18,15 @@ paid it once per branch. Ready branches are queued instead, and
      culprit branch, which is dropped from the queue ("culprit"). Entries
      after the culprit stay queued, untested, for the next run.
 
+A tracked file the build modifies (GitHub issue #1885: a branch had
+committed generated linux_user/*_exe.o.facts files that allcheck rewrote)
+makes land.sh refuse, and used to abort the bisect's checkout and leave
+main on the unpushed stack. After every land.sh run the queue now lists
+the modified tracked files, restores them, names the stack entries whose
+commits touch those paths and drops them ("dirty"); the entries it could
+not judge stay queued. Whatever ends the run, an error included, main is
+forced back to origin/main with a clean tree before the queue exits.
+
 Every pushed commit has therefore passed land.sh's full gates on exactly
 that commit; the bisect costs extra allchecks only on red. A red caused by
 an intermittent can blame an innocent branch; the coordinator reads the
@@ -196,12 +205,53 @@ def cmd_landed(args):
     return 0
 
 
+# run_land's status when the build left tracked files modified (#1885).
+DIRTY = 'dirty'
+
+
+def modified_tracked():
+    listed = git('diff', '--name-only', '-z', 'HEAD', check=False).stdout
+    return [p for p in listed.split('\0') if p]
+
+
 def run_land(top, q, tops):
-    """One full land.sh run with main at TOP; its exit status."""
-    git('checkout', '--quiet', '-B', 'main', top)
+    """One full land.sh run with main at TOP: its exit status, or
+    (DIRTY, paths) when the run left tracked files modified; those are
+    restored before returning."""
+    git('checkout', '--quiet', '--force', '-B', 'main', top)
     (q.dir / 'stack-run').write_text(f'{os.getpid()}\n' + '\n'.join(tops) + '\n')
     print(f'land_queue: scripts/land.sh on {top[:12]}', flush=True)
-    return subprocess.run(['bash', 'scripts/land.sh']).returncode
+    status = subprocess.run(['bash', 'scripts/land.sh']).returncode
+    dirty = modified_tracked()
+    if dirty:
+        git('checkout', '--quiet', '--force', '-B', 'main', top, check=False)
+        return DIRTY, dirty
+    return status
+
+
+def entries_touching(stack, tops, base, upto, paths):
+    """The stack entries among the first UPTO whose commits change PATHS."""
+    wanted, named = set(paths), []
+    for i in range(upto):
+        lo = tops[i - 1] if i else base
+        changed = set(p for p in git('diff', '--name-only', '-z', lo, tops[i]).stdout.split('\0') if p)
+        if changed & wanted:
+            named.append(stack[i])
+    return named
+
+
+def dirty_stop(stack, tops, base, upto, paths, landed):
+    """Drop the entries that committed the files the build rewrote; the
+    rest of the stack stays queued, unjudged."""
+    shown = ', '.join(paths[:5]) + (f' and {len(paths) - 5} more' if len(paths) > 5 else '')
+    named = entries_touching(stack, tops, base, upto, paths)
+    for entry in named:
+        drop_entry(entry, 'dirty', f'the build modified tracked files it commits: {shown}')
+    left = [e['branch'] for e in stack[landed:] if e not in named]
+    print(f'land_queue: DIRTY: the build modified {len(paths)} tracked files ({shown}); restored. '
+          f"Dropped: {', '.join(e['branch'] for e in named) or 'none (no entry touches them)'}. "
+          f"Still queued: {', '.join(left) or 'none'}.", file=sys.stderr)
+    return 2
 
 
 def cmd_land(_args):
@@ -213,12 +263,25 @@ def cmd_land(_args):
         print('land_queue: main has commits origin/main lacks; land or drop them first',
               file=sys.stderr)
         return 2
-    status = land_queue()
-    # Whatever happened, main ends at what origin/main has (a pushed prefix
-    # included), never at an untested or unpushed stack top, so the next
-    # run, plain or queued, starts from a clean main.
-    if git('fetch', '--quiet', 'origin', 'main', check=False).returncode == 0:
-        git('checkout', '--quiet', '-B', 'main', 'origin/main', check=False)
+    status = 4
+    try:
+        status = land_queue()
+    except BaseException as error:
+        left = ', '.join(r['branch'] for r in Queue().entries()) or 'none'
+        print(f'land_queue: ABORTED ({error!r}); the entries not judged stay queued: {left}',
+              file=sys.stderr)
+        raise
+    finally:
+        # Whatever happened, an error included, main ends at what origin/main
+        # has (a pushed prefix included) with a clean tree, never at an
+        # untested or unpushed stack top (#1885), so the next run, plain or
+        # queued, starts from a clean main.
+        git('fetch', '--quiet', 'origin', 'main', check=False)
+        git('checkout', '--quiet', '--force', '-B', 'main', 'origin/main', check=False)
+        if out('rev-parse', 'main') != out('rev-parse', 'origin/main') or modified_tracked():
+            print('land_queue: could not put main back on origin/main with a clean tree',
+                  file=sys.stderr)
+            status = 4
     return status
 
 
@@ -282,6 +345,8 @@ def build_and_land(q, entries, base, helpers):
     print('land_queue: stack ' + ', '.join(f"{e['branch']}={t[:12]}" for e, t in zip(stack, tops)),
           flush=True)
     status = run_land(tops[-1], q, tops)
+    if isinstance(status, tuple):
+        return dirty_stop(stack, tops, base, len(stack), status[1], 0)
     if status == 0:
         land_done(stack, tops[-1])
         return 1 if blocked else 0
@@ -293,6 +358,8 @@ def build_and_land(q, entries, base, helpers):
         mid = (lo + hi) // 2
         print(f'land_queue: bisect: red stack of {hi}, trying the first {mid}', flush=True)
         status = run_land(tops[mid - 1], q, tops)
+        if isinstance(status, tuple):
+            return dirty_stop(stack, tops, base, mid, status[1], lo)
         if status == 0:
             land_done(stack[:mid], tops[mid - 1])
             lo = mid
