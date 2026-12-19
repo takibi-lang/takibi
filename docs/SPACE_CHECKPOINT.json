@@ -2,11 +2,11 @@
   "date": "2026-12-19",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "2123b7f9fd3895e640dc5162ddf7c9444c96c80605193a592329e4da6bc4b7f9",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 9386ba44: this branch's review, rebound to the merged sources (upstream's record was 2026-12-19 incremental/reuse). Issue #1875: the riscv32 boot tests' trap-flag waits use riscv_wait_then_take_interrupt (wfi with SIE clear, then a SIE window); riscv_wait_for_interrupt is replaced by riscv_park_wait. Only kernel/arch/riscv and kernel/tests/riscv32_kernel* change; no static storage, pool or allocator change.",
+  "source_sha256": "b41ac95a0847d38661dd44ff463f1c1b8531b9e64511f70afb79dcdeb16268aa",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 30fdddc5: this branch's review, rebound to the merged sources (upstream's record was 2026-12-19 incremental/reuse). Issue #1782: lib/type_inf.ml match-arm literal and match-as-enum case range checks read a new inclusive value table. Type checker only: it accepts a program that was refused before and emits no different object for any program accepted before; no kernel source or link script change.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reused: the two production kernels are aarch64 and compile none of the changed files (riscv arch and riscv32 test roots only), so their images are unchanged; the riscv32 test images gain two short functions and lose one.",
+  "assessment": "Reuses the previous measured record: the change is a type-check acceptance rule with no code generation path, so the kernel images cannot change. No space cost.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
