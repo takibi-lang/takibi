@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2255 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2258 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 241 |
+| class `worker-slip` (a slip in a worker's own procedure) | 242 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 165 |
 
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 332 |
+| compiler | 334 |
 | kernel | 638 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 730 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1301 |
+| review | 1303 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 21 |
 | model check | 65 |
 | build check | 750 |
-| test | 482 |
+| test | 484 |
 | none | 619 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 79 | 89 | 6 | 10 | 102 | 176 | 20 | 4 | 9 | 0 | 0 | 495 |
+| 2026-12 | 81 | 89 | 6 | 10 | 102 | 176 | 20 | 4 | 9 | 0 | 0 | 497 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 3 | 117 | 4 | 13 | 346 | 1 | 495 |
+| 2026-12 | 7 | 4 | 3 | 117 | 4 | 13 | 348 | 1 | 497 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 10 | 8 | 200 | 103 | 135 | 495 |
+| 2026-12 | 39 | 10 | 8 | 200 | 105 | 135 | 497 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -303,3 +303,6 @@ every total and trend below leaves them out.
 | D2761 | 2026-12-19 | worker-slip | the #1780 regression uses msr_daifset_irq, which has no riscv32 lowering, and was not pinned in scripts/riscv32_fixture_failures.tsv, so the riscv32 fixture rerun failed it | none | #1780 |
 | D2762 | 2026-12-19 | compiler | the init-flow pass (#975/#978) gave the state after a while loop the negated loop condition as a path fact even when a break leaves the loop with the condition true, so a read the break path leaves uninitialized was accepted (an element proved only by the false condition) | test | #1888 |
 | D2763 | 2026-12-19 | compiler | the ownership pass walked a loop body from the entry taints only (the carried-handle rewalk too), so a loan created late in one iteration was absent at the loop head of the next; a slice used after its authority was released in the next iteration, and an authority rebound while that slice depended on it, were accepted although the unrolled program is rejected | test | #1889 |
+| D2764 | 2026-12-19 | compiler | the match-arm literal range check and the match-as-enum case check reused the for-loop bound table, whose hi is exclusive, but its i32 and isize rows stop at 2147483647, so the largest i32 was refused as an arm literal or enum case value | test | #1782 |
+| D2765 | 2026-12-19 | compiler | a for loop whose constant hi is one past its counter base largest value (for i: i8 in 120..<128, u8 ..<256, u32 ..<4294967296) compared the counter with the constant wrapped to the counter width and ran zero times; the i32/isize bound-table rows stopped one short so i32 could not even express it | test | #1884 |
+| D2766 | 2026-12-19 | worker-slip | the #1884 regression named an isize loop ending at 2147483648, which #1558 refuses as an isize literal on a 32-bit target, so the riscv32-fixtures rerun failed the case | none | #1884 |
