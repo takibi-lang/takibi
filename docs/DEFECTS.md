@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2226 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2227 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -71,7 +71,7 @@ every total and trend below leaves them out.
 | --- | --- |
 | class `worker-slip` (a slip in a worker's own procedure) | 234 |
 | class `not-a-defect` (the row records no defect) | 81 |
-| `duplicate_of` set (a later copy of an earlier row) | 164 |
+| `duplicate_of` set (a later copy of an earlier row) | 165 |
 
 ## Totals
 
@@ -274,3 +274,4 @@ every total and trend below leaves them out.
 | D2732 | 2026-12-19 | tooling | space_delta.py named the two kernel-production.elf file targets beside the locked kernelbuild-* wrappers in one parallel make, so the top-level make built shared kernel/build objects outside the build lock while a locked sub-make wrote the same files; lld linked affinity.elf from an affinity_probe.o the other process had just truncated | test | #1872 |
 | D2733 | 2026-12-19 | compiler | monomorphize raised "cannot infer type parameter" (and its generic value counterpart) with Lexing.dummy_pos, so the error printed File "", line 0 and named no call site | test | #1860,#1873 |
 | D2734 | 2026-12-19 | worker-slip | the #1860 use-closure control first reported PASS through a literal count (planted=3) instead of a count of refused plantings | build check | #1860 |
+| D2735 | 2026-12-19 | test | riscv32-kernel-qemu ran four harts under multi-threaded TCG with guest time following the host clock, so the ring 100 ms wait and the timers 100-tick wait were wall-clock bounds a loaded host could starve (and under load QEMU sometimes lost a Sstc timer interrupt, hanging to the 10 s timeout) | none | #1870 |
