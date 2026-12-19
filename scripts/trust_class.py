@@ -28,11 +28,13 @@ refused, so the list cannot go stale.
 `python3 scripts/check_trust_class.py` checks the table against the `use` edges
 (lexical, no build needed); measure_trusted_base.py repeats the check over
 the kernel images' call graphs, which also see calls without a `use`, and
-only there refuses a stale hook. measure_trusted_base.py imports the readers and
-`classify` for its report, and checks there that every kernel-image file
-whose name says probe/evidence/fixture/test has a row (`production` rows
-record the exceptions such as exception_evidence.tkb, which is DDB and the
-crash reporter).
+only there refuses a stale hook. The name rule below (every kernel-image
+file whose name says probe/evidence/fixture/test has a row) runs in both:
+check_trust_class.py over the files `use`-reachable from the image roots
+(#1869), measure_trusted_base.py over the depfiles. measure_trusted_base.py imports the readers and
+`classify` for its report (`production` rows record the name rule's
+exceptions such as exception_evidence.tkb, which is DDB and the crash
+reporter).
 """
 
 import re
@@ -46,6 +48,11 @@ ARCHES = ("arm64",)
 TEST_TREE = "kernel/tests/"
 # A kernel-image file named like this must have a test or production row.
 TEST_NAME_RE = re.compile(r"(probe|evidence|fixture|test)")
+# The kernel images' root sources (the Makefile's KERNEL_*_MAIN_TKB and
+# KERNEL_*_PRODUCTION_TKB); the lexical name rule walks `use` edges from here.
+IMAGE_ROOTS = tuple(f"kernel/platform/{platform}/{root}.tkb"
+                    for platform in ("qemu", "rpi5")
+                    for root in ("init", "production"))
 USE_RE = re.compile(r'^use\s+"([^"]+\.tkb)"\s*;', re.MULTILINE)
 
 PRODUCTION = "production"
@@ -92,6 +99,26 @@ def use_edges(root: Path = REPO_ROOT) -> set[tuple[str, str]]:
             for arch in ARCHES if "/@/" in target else ("",):
                 edges.add((importer, target.replace("/@/", f"/{arch}/")))
     return edges
+
+
+def lexical_image_sources(edges: set[tuple[str, str]],
+                          roots=IMAGE_ROOTS) -> set[str]:
+    """Files reached by `use` from a kernel image root (#1869).
+
+    An approximation of the images' depfiles that needs no build, so that
+    the name rule (unnamed_test_files) runs in langcheck; the depfile check
+    in measure_trusted_base.py stays the exact one.
+    """
+    following: dict[str, set[str]] = {}
+    for importer, target in edges:
+        following.setdefault(importer, set()).add(target)
+    reached, pending = set(roots), list(roots)
+    while pending:
+        for target in following.get(pending.pop(), ()):
+            if target not in reached:
+                reached.add(target)
+                pending.append(target)
+    return reached
 
 
 def call_edges(callgraph: Path) -> set[tuple[str, str]]:

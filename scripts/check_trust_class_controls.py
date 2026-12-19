@@ -73,6 +73,26 @@ with tempfile.TemporaryDirectory() as temporary:
     if edges != {("kernel/init/a.tkb", "kernel/arch/arm64/kernel/x.tkb")}:
         raise SystemExit(f"use_edges read {edges}")
 
+# The lexical name rule (#1869): a new kernel file named like a probe, used
+# from an image root through an intermediate, needs a row before any build.
+with tempfile.TemporaryDirectory() as temporary:
+    CASES.note()
+    root = Path(temporary)
+    root_file, middle = "kernel/platform/qemu/init.tkb", "kernel/kernel/process.tkb"
+    planted = "kernel/arch/arm64/kernel/planted_resume_probe.tkb"
+    for name, body in ((root_file, f'use "{middle}";\n'),
+                       (middle, 'use "kernel/arch/@/kernel/planted_resume_probe.tkb";\n'),
+                       (planted, ""), ("kernel/kernel/orphan_probe.tkb", "")):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(body)
+    reached = trust_class.lexical_image_sources(trust_class.use_edges(root))
+    if reached - set(trust_class.IMAGE_ROOTS) != {middle, planted}:
+        raise SystemExit(f"lexical_image_sources reached {reached}")
+    if trust_class.unnamed_test_files(table(""), reached) != [planted]:
+        raise SystemExit("the lexical name rule missed a planted probe file")
+    if trust_class.unnamed_test_files(table(f"test\t{planted}\tx\n"), reached):
+        raise SystemExit("a test row did not satisfy the lexical name rule")
+
 # The depfile side: image membership decides el0-test, names need rows.
 with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary)
