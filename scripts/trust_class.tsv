@@ -49,6 +49,7 @@ test	kernel/lib/signal_probe_gate.tkb	pure transitions of the boot signal probe
 test	kernel/arch/arm64/kernel/fpsimd_probe_extern.tkb	extern of the FP/SIMD-across-interrupt fixture (#223)
 production	kernel/arch/arm64/kernel/exception_evidence.tkb	DDB and the crash reporter (docs/UNSAFE_INVENTORY.md): runs on every production fault
 production	kernel/arch/arm64/kernel/el1_resume_probe.tkb	the AArch64 half of the #1194 El1 resume boot probe, moved out of process.tkb (#1841): process.tkb uses it from every image, as it held the code before; both functions are #[test_only], so a production image keeps none of its code
+production	kernel/kernel/ddb_breakpoint_test.tkb	the DDB breakpoint lane's checkpoint that exec.tkb calls in every image; a no-op unless a debugger sets the flag (#1844)
 hook	kernel/arch/arm64/kernel/secondary.tkb	kernel/init/contention_probes.tkb	the idle loop calls the root-supplied kernel_idle_test_probes (#1630); a production root defines its own
 hook	kernel/kernel/process.tkb	kernel/init/test_driver.tkb	the boot fixture latches the reap of init's first child (kernel_init_boot_fixture_reaped)
 hook	kernel/kernel/syscall.tkb	kernel/init/test_driver.tkb	the boot fixture reports at PID 1's next syscall (kernel_init_boot_fixture_reaped, _poll)
