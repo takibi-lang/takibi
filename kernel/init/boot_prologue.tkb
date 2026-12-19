@@ -14,6 +14,7 @@
 // the ring to make the overwrite and truncation signals fire, so the log has
 // to be reset afterwards; running it before the first real line means the
 // evidence a boot leaves is never the probe's.
+use "kernel/kernel/ddb_output.tkb";
 use "kernel/printk/log.tkb";
 use "kernel/lib/boot_once.tkb";
 use "kernel/arch/@/kernel/cache_geometry.tkb";

@@ -1,0 +1,72 @@
+// DDB's console printers (GitHub issue #1844, the #1841 D6 split).
+//
+// They write through uart_debug_putc, the interrupt-safe direct path a
+// debugger uses when the ordinary log ring may not be usable (see
+// kernel/printk/number.tkb for why they are not merged with uart_put_udec).
+// Nothing here names a register or an exception class, so neutral kernel
+// code (process.tkb's ps/proc views, syscall.tkb, the console contention
+// evidence) and every arch's exception evidence share this one file instead
+// of resolving the names through the arm64 exception_evidence.tkb.
+//
+// uart_debug_putc comes from the PL011 driver, as for
+// kernel/kernel/uart_irq_affinity.tkb; the riscv platform UART supplies
+// the same name when the riscv root links this file (#1844 slice 3).
+//
+// Current limitations (2026-12-19). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - NOT SERIALIZED. Two cores printing at once interleave bytes. Callers
+//   hold the crash report claim, a stopped world, or accept interleaving.
+// - ddb_puts trusts its pointer to name a NUL-terminated string; callers
+//   pass literals.
+// - ddb_put_hex always prints 16 digits from shift 60, as
+//   kernel/printk/number.tkb's uart_put_hex_digits does; on a 32-bit usize
+//   the leading digits are zero.
+
+
+
+use "kernel/drivers/serial/pl011.tkb";
+
+// GitHub issue #1696 (D73 (c)): a table-picked name, as []const u8.
+fn ddb_write(text: []const u8) {
+    for index: usize in 0..<text.len {
+        uart_debug_putc(text[index]);
+    }
+}
+
+fn ddb_puts(text: *u8) !{unsafe} {
+    while (*text != 0) {
+        uart_debug_putc(*text);
+        text = text + 1;
+    }
+}
+
+fn ddb_put_hex(value: usize) !{unsafe} {
+    ddb_puts("0x");
+    let mut shift: usize = 60;
+    while (true) {
+        let digit: usize = (value >> shift) & 0xF;
+        if (digit < 10) { uart_debug_putc((digit as u8) + 48); }
+        else { uart_debug_putc((digit as u8) + 87); }
+        if (shift == 0) { return; }
+        shift = shift - 4;
+    }
+}
+
+fn ddb_put_udec(value_in: usize) !{unsafe} {
+    let mut digits: [u8; 20];
+    let mut count: usize = 0;
+    let mut value: usize = value_in;
+    if (value == 0) { uart_debug_putc(0x30); return; }
+    while (value != 0 && count < 20) {
+        digits[count] = 0x30 + ((value % 10) as u8);
+        count = count + 1;
+        value = value / 10;
+    }
+    let length: usize = count;
+    for index: usize in 0..<20 {
+        if (index < length) {
+            let at: usize = length - index - 1;
+            if (at < 20) { uart_debug_putc(digits[at]); }
+        }
+    }
+}

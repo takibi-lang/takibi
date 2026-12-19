@@ -8,6 +8,7 @@
 // the online prefix at the start of each phase. This tests exclusion, not
 // physical UART timing or an abandoned lock holder.
 #![expect(fixed_core, reason = "boot contention fixture: core 0 holds while a peer contends")]
+use "kernel/kernel/ddb_output.tkb";
 use "kernel/lib/peer_tick_window.tkb";
 use "kernel/lib/peer_round.tkb";
 use "kernel/lib/atomic_word.tkb";

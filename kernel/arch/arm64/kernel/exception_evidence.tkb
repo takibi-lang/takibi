@@ -6,6 +6,7 @@ use "kernel/lib/occupancy.tkb";
 use "kernel/kernel/syscall_unimplemented.tkb";
 use "kernel/kernel/irq_counts.tkb";
 use "kernel/arch/@/arch.tkb";
+use "kernel/kernel/ddb_output.tkb";
 module arch;  // #1008: the arch privacy module, listed by kernel/arch/arm64/arch.tkb
 
 // DDB stops the runtime online prefix, including idle secondaries: they still
@@ -382,52 +383,6 @@ fn ddb_guarded_fault_is_ours(active: bool, armed_address: usize,
 
 fn kernel_ddb_breakpoint_test_checkpoint() {
     if (kernel_ddb_breakpoint_test_enabled) { kernel_ddb_breakpoint(); }
-}
-
-
-// GitHub issue #1696 (D73 (c)): a table-picked name, as []const u8.
-fn ddb_write(text: []const u8) {
-    for index: usize in 0..<text.len {
-        uart_debug_putc(text[index]);
-    }
-}
-
-fn ddb_puts(text: *u8) !{unsafe} {
-    while (*text != 0) {
-        uart_debug_putc(*text);
-        text = text + 1;
-    }
-}
-
-fn ddb_put_hex(value: usize) !{unsafe} {
-    ddb_puts("0x");
-    let mut shift: usize = 60;
-    while (true) {
-        let digit: usize = (value >> shift) & 0xF;
-        if (digit < 10) { uart_debug_putc((digit as u8) + 48); }
-        else { uart_debug_putc((digit as u8) + 87); }
-        if (shift == 0) { return; }
-        shift = shift - 4;
-    }
-}
-
-fn ddb_put_udec(value_in: usize) !{unsafe} {
-    let mut digits: [u8; 20];
-    let mut count: usize = 0;
-    let mut value: usize = value_in;
-    if (value == 0) { uart_debug_putc(0x30); return; }
-    while (value != 0 && count < 20) {
-        digits[count] = 0x30 + ((value % 10) as u8);
-        count = count + 1;
-        value = value / 10;
-    }
-    let length: usize = count;
-    for index: usize in 0..<20 {
-        if (index < length) {
-            let at: usize = length - index - 1;
-            if (at < 20) { uart_debug_putc(digits[at]); }
-        }
-    }
 }
 
 private fn ddb_command_is(line: borrow uninit [u8; CRASH_CONSOLE_LINE_BYTES..],

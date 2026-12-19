@@ -62,4 +62,5 @@ kernel/platform/rpi5/usb_xhci_bus.tkb
 
 # D: deferred by decision (#613 for log; stopped-machine reporters for exception_evidence)
 kernel/arch/arm64/kernel/exception_evidence.tkb
+kernel/kernel/ddb_output.tkb
 kernel/printk/log.tkb

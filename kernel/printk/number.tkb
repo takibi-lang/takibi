@@ -11,8 +11,8 @@
 // below was invisible for as long as it did not have a test that could run
 // anywhere.
 //
-// What is deliberately NOT here: kernel/arch/arm64/kernel/
-// exception_evidence.tkb's ddb_put_udec and ddb_put_hex. They look like
+// What is deliberately NOT here: kernel/kernel/ddb_output.tkb's
+// ddb_put_udec and ddb_put_hex (#1844). They look like
 // copies of these and are not -- they write through uart_debug_putc, the
 // interrupt-safe direct path a debugger uses when the ordinary log may not
 // be usable. Same job, different sink, and merging them would give the

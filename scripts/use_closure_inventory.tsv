@@ -292,7 +292,6 @@ ref	kernel/fs/procfs.tkb	profile_session_mode_now	fn	kernel/kernel/profile_sessi
 ref	kernel/fs/procfs.tkb	profile_session_period_now	fn	kernel/kernel/profile_session.tkb
 ref	kernel/init/boot_memory.tkb	platform_memory_detect	fn	kernel/platform/qemu/memory.tkb
 ref	kernel/init/boot_memory.tkb	platform_memory_detect	fn	kernel/platform/rpi5/memory.tkb
-ref	kernel/init/boot_prologue.tkb	ddb_puts	fn	kernel/arch/arm64/kernel/exception_evidence.tkb
 ref	kernel/init/boot_prologue.tkb	kernel_boot_stack_arm	fn	kernel/kernel/process.tkb
 ref	kernel/init/boot_prologue.tkb	kernel_irq_stack_arm	fn	kernel/kernel/process.tkb
 ref	kernel/init/boot_prologue.tkb	platform_init	fn	kernel/platform/qemu/uart.tkb
@@ -355,8 +354,6 @@ ref	kernel/kernel/asid_contention_evidence.tkb	kernel_boot_log	fn	kernel/printk/
 ref	kernel/kernel/asid_contention_evidence.tkb	kernel_online_core_count	fn	kernel/arch/arm64/kernel/secondary.tkb
 ref	kernel/kernel/console_contention_evidence.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/console_contention_evidence.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
-ref	kernel/kernel/console_contention_evidence.tkb	ddb_put_udec	fn	kernel/arch/arm64/kernel/exception_evidence.tkb
-ref	kernel/kernel/console_contention_evidence.tkb	ddb_puts	fn	kernel/arch/arm64/kernel/exception_evidence.tkb
 ref	kernel/kernel/console_contention_evidence.tkb	kernel_online_core_count	fn	kernel/arch/arm64/kernel/secondary.tkb
 ref	kernel/kernel/cpu_authority.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/cpu_authority.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
@@ -442,9 +439,6 @@ ref	kernel/kernel/process.tkb	ProcessImageRecordReady	type	kernel/mm/process_ima
 ref	kernel/kernel/process.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/process.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/kernel/process.tkb	crash_snapshot_read_user_root	fn	kernel/arch/arm64/kernel/arch_frame.tkb
-ref	kernel/kernel/process.tkb	ddb_put_hex	fn	kernel/arch/arm64/kernel/exception_evidence.tkb
-ref	kernel/kernel/process.tkb	ddb_put_udec	fn	kernel/arch/arm64/kernel/exception_evidence.tkb
-ref	kernel/kernel/process.tkb	ddb_puts	fn	kernel/arch/arm64/kernel/exception_evidence.tkb
 ref	kernel/kernel/process.tkb	frame_return_address	fn	kernel/arch/arm64/kernel/arch_frame.tkb
 ref	kernel/kernel/process.tkb	kernel_init_boot_fixture_reaped	fn	kernel/init/test_driver.tkb
 ref	kernel/kernel/process.tkb	kernel_online_core_count	fn	kernel/arch/arm64/kernel/secondary.tkb
@@ -551,9 +545,6 @@ ref	kernel/kernel/syscall.tkb	USER_TEXT_VA	const	kernel/platform/qemu/mmu_layout
 ref	kernel/kernel/syscall.tkb	USER_TEXT_VA	const	kernel/platform/rpi5/mmu_layout.tkb
 ref	kernel/kernel/syscall.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/syscall.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
-ref	kernel/kernel/syscall.tkb	ddb_put_hex	fn	kernel/arch/arm64/kernel/exception_evidence.tkb
-ref	kernel/kernel/syscall.tkb	ddb_put_udec	fn	kernel/arch/arm64/kernel/exception_evidence.tkb
-ref	kernel/kernel/syscall.tkb	ddb_puts	fn	kernel/arch/arm64/kernel/exception_evidence.tkb
 ref	kernel/kernel/syscall.tkb	distro_elf_validate_with_length	fn	kernel/fs/elf64.tkb
 ref	kernel/kernel/syscall.tkb	kernel_ext2_reclaim_drained_note	fn	kernel/kernel/ext2_deferred_reclaim_evidence.tkb
 ref	kernel/kernel/syscall.tkb	kernel_init_boot_fixture_poll	fn	kernel/init/test_driver.tkb

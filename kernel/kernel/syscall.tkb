@@ -1,3 +1,4 @@
+use "kernel/kernel/ddb_output.tkb";
 use "kernel/lib/set_once.tkb";
 use "kernel/lib/private_syscall.tkb";
 use "kernel/lib/checked_u64.tkb";
