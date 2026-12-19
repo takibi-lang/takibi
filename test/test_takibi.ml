@@ -18080,6 +18080,15 @@ linear struct Owner746b[page: usize] {
        "fn identity(T: type, x: usize) -> usize { return x; }
         fn use_identity() -> usize { return identity(5); }");
 
+  (* GitHub issue #1860: the error names the call site; it used to carry
+     Lexing.dummy_pos and print `File "", line 0`. *)
+  Alcotest.test_case "a generic call whose type argument cannot be inferred \
+                       is reported at the call (issue #1860)" `Quick
+    (expect_type_error_at 2 45
+       "cannot infer type parameter 'T'"
+       "fn identity(T: type, x: usize) -> usize { return x; }
+        fn use_identity() -> usize { return identity(5); }");
+
   Alcotest.test_case
     "generic inference explanation is opt-in and traces singleton wrappers"
     `Quick (fun () ->
@@ -31645,6 +31654,51 @@ fn location_read_16(p: *LocationCell(u16)) -> u8 { return location_read(p); }
    file's source is built with the ordinary `parse` helper (reusing the
    real lexer/parser) rather than hand-constructed Ast records, so these
    tests exercise the same UseDef-extraction path a real file would. *)
+(* GitHub issue #1860 stage 1: names used from outside a file's own
+   transitive `use` closure. *)
+let use_closure_tests =
+  let files pairs = List.map (fun (path, src) -> (path, parse src)) pairs in
+  let names ?arch_dir pairs =
+    Use_closure.violations ?arch_dir (files pairs) ~const_refs:[]
+    |> List.map (fun (file, n, kind, decl) ->
+         Printf.sprintf "%s:%s:%s:%s" (Filename.basename file) n kind
+           (Filename.basename decl)) in
+  let check msg expected got = Alcotest.(check (list string)) msg expected got in
+  [
+    Alcotest.test_case "a transitive use satisfies a call and a type" `Quick (fun () ->
+      check "none" [] (names [
+        "c.tkb", "struct Cell { v: usize; }\nfn c_fn() -> usize { return 1; }";
+        "b.tkb", "use \"c.tkb\";\nfn b_fn() {}";
+        "a.tkb", "use \"b.tkb\";\nfn a_fn(x: *Cell) -> usize { return c_fn(); }";
+      ]));
+    Alcotest.test_case "a call, a type, a global and a variant outside the closure are listed"
+      `Quick (fun () ->
+      check "rows" [
+        "a.tkb:Cell:type:c.tkb"; "a.tkb:Mode:type:c.tkb";
+        "a.tkb:c_fn:fn:c.tkb"; "a.tkb:counter:global:c.tkb" ]
+        (names [
+          "c.tkb", "struct Cell { v: usize; }\nenum Mode: u8 { On = 1; }\n\
+                    let mut counter: usize = 0;\nfn c_fn() -> usize { return 1; }";
+          "a.tkb", "fn a_fn(x: *Cell) -> usize { let m = Mode::On; counter = 2; return c_fn(); }";
+        ]));
+    Alcotest.test_case "a local, a parameter and a generic parameter shadow top-level names"
+      `Quick (fun () ->
+      check "none" [] (names [
+        "c.tkb", "struct T { v: usize; }\nlet counter: usize = 0;\nlet p: usize = 0;";
+        "a.tkb", "fn a_fn(T: type, p: usize, x: T) -> usize { let counter = p; return counter; }";
+      ]));
+    Alcotest.test_case "mutual use is not a violation" `Quick (fun () ->
+      check "none" [] (names [
+        "b.tkb", "use \"a.tkb\";\nfn b_fn() { a_fn(); }";
+        "a.tkb", "use \"b.tkb\";\nfn a_fn() { b_fn(); }";
+      ]));
+    Alcotest.test_case "an `@` use counts as a use of the selected arch file" `Quick (fun () ->
+      check "none" [] (names ~arch_dir:"k/arch/x" [
+        "k/arch/x/t.tkb", "fn t_fn() {}";
+        "k/n.tkb", "use \"k/arch/@/t.tkb\";\nfn n_fn() { t_fn(); }";
+      ]));
+  ]
+
 let use_resolver_tests =
   let uses_of items = List.filter_map (function Ast.UseDef p -> Some p | _ -> None) items in
   let make_fs pairs =
@@ -39876,6 +39930,7 @@ let named_groups_unisolated = [
   "parser",   parser_tests;
   "type_inf", infer_tests;
   "use_resolver", use_resolver_tests;
+  "use_closure", use_closure_tests;
   "depfile",      depfile_tests;
   "codegen",  codegen_tests;
   "sizeof-occurrence", sizeof_occurrence_tests;

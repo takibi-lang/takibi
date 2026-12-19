@@ -78,6 +78,7 @@
 | `rawderef.tsv` | every raw-pointer dereference (#639) |
 | `rawsites.tsv` | raw-authority site count per file (#739) |
 | `callgraph.tsv` | the resolved call graph (docs/CALL_GRAPH.md) |
+| `useclosure.tsv` | each file's use edges, then names used from outside its use closure (#1860) |
 | `generated-switches.tsv` | generated exception stack handoff edges (docs/CALL_GRAPH.md) |
 | `source-signatures.tsv` | source function return signatures, including unused generic templates (docs/CALL_GRAPH.md) |
 | `globals.tsv` | each mutable global's protection, then every use (docs/GLOBAL_PROTECTION.md) |

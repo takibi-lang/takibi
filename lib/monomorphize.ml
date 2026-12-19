@@ -1093,7 +1093,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
        raw_fns expansion further down both follow this same convention). *)
     let fn_requests : (string, string * generic_arg list) Hashtbl.t = Hashtbl.create 8 in
 
-    let resolve_call (local_types : local_types)
+    let resolve_call (local_types : local_types) (call_loc : loc)
         (name : string) (args : expr list) : string option =
       match Hashtbl.find_opt fn_templates name with
       | None -> None
@@ -1135,7 +1135,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
           let concrete_type_args = List.map (fun tp ->
             match Hashtbl.find_opt bindings tp with
             | Some t -> GType t
-            | None -> raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
+            | None -> raise (Types.TypeError (call_loc, Printf.sprintf
                 "cannot infer type parameter '%s' for call to '%s' -- every \
                  argument whose declared type would determine it must be a \
                  plain local variable or global (or its address) with an \
@@ -1145,7 +1145,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
           let concrete_value_args = List.map (fun vp ->
             match Hashtbl.find_opt value_bindings vp with
             | Some v -> GValue v
-            | None -> raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
+            | None -> raise (Types.TypeError (call_loc, Printf.sprintf
                 "cannot infer generic value parameter '%s' for call to '%s' \
                  -- every argument whose declared type would determine it \
                  must be a plain local variable or global (or its address) \
@@ -1185,7 +1185,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
               "'%s' is reserved for the built-in region" name))
         | Call (name, args) ->
             let args = List.map ex args in
-            (match resolve_call local_types name args with
+            (match resolve_call local_types e.loc name args with
              | Some mangled -> Call (mangled, args)
              | None -> Call (name, args))
         | VariantCtor (vname, cname, payload) -> VariantCtor (vname, cname, ex payload)

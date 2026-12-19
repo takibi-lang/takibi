@@ -6565,7 +6565,14 @@ investigations behind any of these, see `HISTORY.md`.
   still concatenated into one flat AST and type-checked/codegen'd as a
   single whole-program unit; `use` only changes how the file list is
   computed, not the compilation model itself. See HISTORY.md's issue #55
-  entries for the full design.
+  entries for the full design. Because the program is flat, a file can
+  still name a top-level item declared outside its own transitive `use`
+  closure, and it compiles whenever another file pulls the declarer in.
+  That is not rejected yet (GitHub issue #1860, decision B, stage 1):
+  `--facts useclosure.tsv` lists each such name, and
+  `scripts/buildcheck_use_closure.py` holds the kernel's list to the
+  shrink-only `scripts/use_closure_inventory.tsv`, so no new one can
+  appear. The compile rejects them once the inventory is empty.
 - **`offsetof` and `alignof` cannot appear in an array-size position.**
   `sizeof` can (see "Expressions" above, including the per-instantiation
   `sizeof(T)` form inside a generic). `offsetof` names a specific field

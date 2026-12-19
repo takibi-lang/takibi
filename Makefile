@@ -2599,13 +2599,23 @@ _model-map-restamp: $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O)
 model-map-restamp: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _model-map-restamp
 
+## GitHub issue #1860 (decision B, stage 1): every name a kernel file uses
+## from outside its transitive `use` closure, from both kernels'
+## useclosure.tsv facts, against the shrink-only
+## scripts/use_closure_inventory.tsv.
+USE_CLOSURE_STAMP = $(KERNEL_DIR)/build/use_closure.ok
+$(USE_CLOSURE_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) scripts/buildcheck_use_closure.py scripts/use_closure_inventory.tsv
+	python3 scripts/buildcheck_use_closure.py --control
+	python3 scripts/buildcheck_use_closure.py $(KERNEL_QEMU_MAIN_O).facts/useclosure.tsv $(KERNEL_RPI5_MAIN_O).facts/useclosure.tsv
+	@touch $@
+
 FRAME_API_STAMP = $(KERNEL_DIR)/build/frame_api.ok
 $(FRAME_API_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_DIR)/RAW_MINT_FILES scripts/buildcheck_frame_api.py
 	python3 scripts/buildcheck_frame_api.py $(KERNEL_QEMU_MAIN_O).facts/source-signatures.tsv $(KERNEL_RPI5_MAIN_O).facts/source-signatures.tsv
 	@touch $@
 
 .PHONY: _kernelbuild
-_kernelbuild: _kernelbuild-rpi5 _kernelbuild-qemu _kernelbuild-dma-qemu _kernelbuild-invariant-qemu _kernel-memory-map-check $(MODEL_MAP_STAMP) $(SLEEP_HELD_GUARDS_STAMP) $(GLOBAL_PROTECTION_STAMP) $(FRAME_API_STAMP)
+_kernelbuild: _kernelbuild-rpi5 _kernelbuild-qemu _kernelbuild-dma-qemu _kernelbuild-invariant-qemu _kernel-memory-map-check $(MODEL_MAP_STAMP) $(SLEEP_HELD_GUARDS_STAMP) $(GLOBAL_PROTECTION_STAMP) $(FRAME_API_STAMP) $(USE_CLOSURE_STAMP)
 	python3 scripts/buildcheck_kernel_asm_entries.py $(KERNEL_QEMU_MAIN_O).facts/source-signatures.tsv $(KERNEL_RPI5_MAIN_O).facts/source-signatures.tsv
 	python3 scripts/check_probe_visit_latch.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
 	python3 scripts/buildcheck_copyout_caller_inventory.py $(KERNEL_QEMU_MAIN_O).facts/callgraph.tsv $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
