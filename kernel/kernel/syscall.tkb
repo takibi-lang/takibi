@@ -11817,12 +11817,26 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             syscall_getpeername(current_authority, x0, x1, x2), current_authority);
     }
     if (number == 208) {
-        // setsockopt(level, optname, optval, optlen): this kernel's
+        // setsockopt(fd, level, optname, optval, optlen): this kernel's
         // single-listener-per-port/single-connection model has no state any
-        // real option here would change, but the optval pointer itself is
-        // now validated instead of never being touched.
-        let optval: usize = x2;
-        let optlen: usize = x3;
+        // real option here would change. GitHub issue #1893: as Linux's
+        // sockfd_lookup, an unused fd is EBADF and a non-socket ENOTSOCK
+        // before the optval pointer is validated.
+        match unified_fd_snapshot(kernel_syscall_process_key(), x0) {
+            UnifiedFdSnapshot::Missing => {
+                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
+            }
+            UnifiedFdSnapshot::Found(fields) => {
+                if (fields.kind != UnifiedFdKind::Listener &&
+                    fields.kind != UnifiedFdKind::Connection) {
+                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOTSOCK), current_authority);
+                }
+            }
+        }
+        // GitHub issue #1893: optval is the fourth argument and optlen the
+        // fifth; this arm used to read optname as optval and optval as optlen.
+        let optval: usize = x3;
+        let optlen: usize = x4;
         if (optlen != 0) {
             match user_range_check_read(current_authority, optval, optlen) {
                 UserReadRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }

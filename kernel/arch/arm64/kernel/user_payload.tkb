@@ -2291,7 +2291,8 @@ fn statfs_umask_kernel_probe() !{unsafe} {
 }
 
 // GitHub issue #1864: fd 0 is the terminal, not a socket, so getpeername
-// is ENOTSOCK and touches neither the address nor its length.
+// (and setsockopt, #1893) is ENOTSOCK and touches neither the address
+// nor its length.
 fn getpeername_kernel_probe() !{unsafe} {
     let mut address: [u8; 24];
     let mut length: [u32; 3];
@@ -2305,6 +2306,10 @@ fn getpeername_kernel_probe() !{unsafe} {
     fail_if(src_loc(), length[0] != 0xBAD0CAFE ||
                        length[1] != 24 || length[2] != 0xF00DBABE);
     for byte: usize in 0..<24 { fail_if(src_loc(), address[byte] != 0xFF); }
+    // GitHub issue #1893: setsockopt on fd 0 is ENOTSOCK, decided before
+    // the (null) optval is read, as Linux's sockfd_lookup.
+    fail_if(src_loc(), svc5(208, 0, 1, 2, 0, 4) != ENOTSOCK_RC);
+    fail_if(src_loc(), svc5(208, 0, 1, 2, address_arg, 4) != ENOTSOCK_RC);
 }
 
 // GitHub issue #1864: getpeername on accepted fd 5 returns the peer accept
@@ -2335,6 +2340,13 @@ fn getpeername_connected_probe(bytes: borrow [u8; 40..], area: usize,
     fail_if(src_loc(), svc5(205, 4, area, area + 32, 0, 0) != ENOTCONN_RC);
     fail_if(src_loc(), svc5(205, 99, area, area + 32, 0, 0) != EBADF_RC);
     fail_if(src_loc(), bytes[0] != 0xAA || bytes[32] != 16);
+    // GitHub issue #1893: setsockopt(SOL_SOCKET, SO_REUSEADDR) on a socket
+    // succeeds; on an unused fd it is EBADF before optval is read.
+    bytes[0] = 1;
+    for index: usize in 1..<4 { bytes[index] = 0; }
+    fail_if(src_loc(), svc5(208, 4, 1, 2, area, 4) != 0);
+    fail_if(src_loc(), svc5(208, 5, 1, 2, area, 4) != 0);
+    fail_if(src_loc(), svc5(208, 99, 1, 2, 0, 4) != EBADF_RC);
 }
 
 fn getcwd_kernel_probe() !{unsafe} {
