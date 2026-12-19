@@ -48,6 +48,7 @@ import platform
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 SCHEMA = "takibi-buildcheck-pass-cache v1"
@@ -55,26 +56,27 @@ TREES = ("kernel", "scripts")
 ENV_INPUTS = ("TAKIBI_KERNEL_COMPILE_FLAGS",)
 
 
-def tree_digest(h, root: Path, top: str) -> int:
+def file_digest(path: Path) -> str:
+    h = hashlib.sha256()
+    if path.is_symlink():
+        h.update(b"L\0" + os.readlink(path).encode() + b"\0")
+    try:
+        mode = path.stat().st_mode
+        data = path.read_bytes()
+    except OSError:
+        return "unreadable"
+    h.update(b"x" if mode & 0o111 else b"-")
+    h.update(data)
+    return h.hexdigest()
+
+
+def tree_inputs(root: Path, top: str, inputs: dict[str, str]) -> int:
     count = 0
-    base = root / top
-    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(root / top, followlinks=False):
         dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
         for name in sorted(filenames):
             path = Path(dirpath) / name
-            rel = path.relative_to(root).as_posix()
-            h.update(b"F\0" + rel.encode() + b"\0")
-            if path.is_symlink():
-                h.update(b"L\0" + os.readlink(path).encode() + b"\0")
-            try:
-                mode = path.stat().st_mode
-                data = path.read_bytes()
-            except OSError:
-                h.update(b"unreadable\0")
-                continue
-            h.update(b"x" if mode & 0o111 else b"-")
-            h.update(len(data).to_bytes(8, "big"))
-            h.update(data)
+            inputs["file:" + path.relative_to(root).as_posix()] = file_digest(path)
             count += 1
     return count
 
@@ -88,29 +90,49 @@ def shared_libraries(binary: Path) -> list[str]:
     return sorted(set(re.findall(r"(/\S+)\s+\(0x", out)))
 
 
-def compute_key(root: Path, name: str, command: list[str], env=os.environ) -> str:
-    h = hashlib.sha256()
-    h.update(SCHEMA.encode() + b"\0" + name.encode() + b"\0")
-    h.update(sys.version.encode() + b"\0" + platform.machine().encode() + b"\0")
+def collect_inputs(root: Path, name: str, command: list[str], env=os.environ) -> dict[str, str]:
+    """Every input the check can read, as name -> SHA-256 (or literal value)."""
+    inputs = {"schema": SCHEMA, "name": name, "python": sys.version,
+              "machine": platform.machine(), "argv": json.dumps(command)}
     for var in ENV_INPUTS:
-        h.update(f"E\0{var}={env.get(var)}\0".encode())
+        inputs["env:" + var] = json.dumps(env.get(var))
     for arg in command:
-        h.update(b"A\0" + arg.encode() + b"\0")
         path = Path(arg) if os.path.isabs(arg) else root / arg
         inside = any(path.resolve().is_relative_to((root / t).resolve()) for t in TREES)
         if path.is_file() and not inside:
-            h.update(b"B\0" + path.read_bytes())
+            inputs["binary:" + arg] = file_digest(path)
             for lib in shared_libraries(path):
-                h.update(b"S\0" + lib.encode() + b"\0")
-                try:
-                    h.update(Path(lib).read_bytes())
-                except OSError:
-                    h.update(b"unreadable\0")
+                inputs["library:" + lib] = file_digest(Path(lib))
     for top in TREES:
-        h.update(b"T\0" + top.encode() + b"\0")
-        if tree_digest(h, root, top) == 0:
+        if tree_inputs(root, top, inputs) == 0:
             raise SystemExit(f"error: buildcheck-pass-cache: {top}/ has no files under {root}")
+    return inputs
+
+
+def key_of(inputs: dict[str, str]) -> str:
+    h = hashlib.sha256()
+    for k in sorted(inputs):
+        h.update(k.encode() + b"\0" + inputs[k].encode() + b"\0")
     return h.hexdigest()
+
+
+def explain_miss(store: Path, name: str, inputs: dict[str, str]) -> str | None:
+    """Name the inputs that differ from this check's newest receipt."""
+    newest = None
+    for path in store.glob(f"{name}-*.json"):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if record.get("name") == name and (newest is None or record.get("time_ns", 0) > newest.get("time_ns", 0)):
+            newest = record
+    if newest is None or not isinstance(newest.get("inputs"), dict):
+        return None
+    old = newest["inputs"]
+    differ = sorted(k for k in set(old) | set(inputs)
+                    if old.get(k) != (inputs[k][:16] if k in inputs else None))
+    shown = ", ".join(differ[:5]) + (f" and {len(differ) - 5} more" if len(differ) > 5 else "")
+    return f"{len(differ)} input(s) differ from the newest receipt ({newest.get('root')}): {shown}"
 
 
 def cache_dir(root: Path, env=os.environ) -> Path:
@@ -132,7 +154,8 @@ def main(argv: list[str]) -> int:
     if os.environ.get("TAKIBI_PASS_CACHE") != "1" or os.environ.get("TAKIBI_LAND_ALLCHECK"):
         return subprocess.run(command, check=False).returncode
     root = Path(__file__).resolve().parent.parent
-    key = compute_key(root, name, command)
+    inputs = collect_inputs(root, name, command)
+    key = key_of(inputs)
     store = cache_dir(root)
     receipt = store / f"{name}-{key}.json"
     try:
@@ -144,19 +167,22 @@ def main(argv: list[str]) -> int:
         print(f"REUSED {name}: inputs byte-identical to its pass in {record.get('root')} "
               f"at {record.get('time')} (key {key[:16]}, #1854)")
         return 0
+    why = explain_miss(store, name, inputs) if store.is_dir() else None
+    print(f"note: buildcheck-pass-cache: {name}: no receipt for key {key[:16]}; running"
+          + (f"; {why}" if why else ""))
     result = subprocess.run(command, check=False, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
     sys.stdout.write(result.stdout)
     if result.returncode != 0:
         return result.returncode
-    after = compute_key(root, name, command)
-    if after != key:
+    if key_of(collect_inputs(root, name, command)) != key:
         print(f"note: buildcheck-pass-cache: {name}: inputs changed during the run; no receipt")
         return 0
     store.mkdir(parents=True, exist_ok=True)
     temp = store / f".{receipt.name}.{os.getpid()}"
     temp.write_text(json.dumps({
         "name": name, "key": key, "root": str(root), "output": result.stdout,
+        "inputs": {k: v[:16] for k, v in inputs.items()}, "time_ns": time.time_ns(),
         "time": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }), encoding="utf-8")
     os.replace(temp, receipt)
