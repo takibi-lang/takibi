@@ -855,6 +855,20 @@ def arch_riscv(takibi):
             print("FAIL riscv32-arch-riscv-control: an unlisted stub or a "
                   "runner naming a stub was not refused", file=sys.stderr)
             return 1
+        # D2715: a runner naming another arch's file of the same name is
+        # not a stub link; one naming the riscv path is.
+        other_arch = os.path.join(tmp, "arm64.mk")
+        with open(other_arch, "w") as f:
+            f.write("SRCS += kernel/arch/arm64/kernel/x.S\n")
+        riscv_path = os.path.join(tmp, "riscv.mk")
+        with open(riscv_path, "w") as f:
+            f.write("SRCS += kernel/arch/riscv/kernel/x.S\n")
+        if (stub_failures(tmp, {planted: "#1"}, [other_arch]) != []
+                or stub_failures(tmp, {planted: "#1"}, [riscv_path]) == []):
+            print("FAIL riscv32-arch-riscv-control: a same-named file of "
+                  "another arch was refused, or a riscv path was not",
+                  file=sys.stderr)
+            return 1
     # Control: a frontier pinned later than the real one is a regression,
     # and one pinned earlier is an unrecorded advance; both are refused.
     if CORE_FRONTIER[0] != "done":
