@@ -375,12 +375,6 @@ let () =
                                      else [!execution_model_file])))
         (fact "deps.d") !output_file (List.map fst resolved);
 
-    (* GitHub issue #1860: the use closure is not enforced yet; the
-       references that leave it are a fact a build check ratchets down. *)
-    if facts_on then
-      Out_channel.with_open_bin (fact "useclosure.tsv") (fun out ->
-        Use_closure.write out ?arch_dir:!arch_dir resolved
-          ~const_refs:!Module_scope.const_refs);
     let compiled_files = List.map fst resolved in
     (* GitHub issue #1024: a SrcLoc's file index is the file's position in
        the `use` closure. *)
@@ -423,6 +417,14 @@ let () =
     Protocol_decl.device_semantics_files :=
       expand "device-semantics list" !device_semantics_files;
     let prog = Protocol_decl.lower prog in
+    (* GitHub issue #1860: the use closure is not enforced yet; the
+       references that leave it are a fact a build check ratchets down.
+       Written after protocol lowering so generated items are attributed. *)
+    if facts_on then
+      Out_channel.with_open_bin (fact "useclosure.tsv") (fun out ->
+        Use_closure.write out ?arch_dir:!arch_dir
+          (Use_closure.attach_generated resolved prog)
+          ~const_refs:!Module_scope.const_refs);
     (* GitHub issue #796: the device-semantics list is a ratchet too. *)
     let stale = Raw_authority_policy.stale_list_entries
         ~entry_kind:"device semantics: file" ~list_name:"device-semantics list"

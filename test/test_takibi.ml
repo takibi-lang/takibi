@@ -31692,6 +31692,29 @@ let use_closure_tests =
         "b.tkb", "use \"a.tkb\";\nfn b_fn() { a_fn(); }";
         "a.tkb", "use \"b.tkb\";\nfn a_fn() { b_fn(); }";
       ]));
+    Alcotest.test_case "protocol-generated items belong to the declaring file" `Quick (fun () ->
+      (* attach_generated: the lowered program keeps original items
+         physically and puts generated ones where the ProtocolDef stood. *)
+      let resolved = files [
+        "p.tkb", "fn lowering() {}";
+        "a.tkb", "fn a_fn() { Gen_fn(); }";
+      ] in
+      let proto = Ast.ProtocolDef { Ast.proto_name = "Gen"; proto_params = [];
+        proto_region = ("r", Ast.TypeU8, []); proto_direction = None;
+        proto_items = []; proto_loc = Lexing.dummy_pos } in
+      let resolved = List.map (fun (f, items) ->
+        if f = "p.tkb" then (f, items @ [ proto ]) else (f, items)) resolved in
+      let generated = parse "fn Gen_fn() { lowering(); }" in
+      let lowered = List.concat_map (fun (_, items) ->
+        List.concat_map (fun i -> if i == proto then generated else [ i ]) items) resolved in
+      let attached = Use_closure.attach_generated resolved lowered in
+      Alcotest.(check int) "p.tkb gains the generated fn" 3
+        (List.length (List.assoc "p.tkb" attached));
+      check "a.tkb names Gen_fn from p.tkb" [ "a.tkb:Gen_fn:fn:p.tkb" ]
+        (Use_closure.violations attached ~const_refs:[]
+         |> List.map (fun (file, n, kind, decl) ->
+              Printf.sprintf "%s:%s:%s:%s" (Filename.basename file) n kind
+                (Filename.basename decl))));
     Alcotest.test_case "an `@` use counts as a use of the selected arch file" `Quick (fun () ->
       check "none" [] (names ~arch_dir:"k/arch/x" [
         "k/arch/x/t.tkb", "fn t_fn() {}";

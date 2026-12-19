@@ -23,9 +23,12 @@
    - a compile-time constant folded by the parser (Module_scope.const_refs).
 
    A name declared in several files (overloads) is satisfied by any one of
-   them in the closure. A name no file declares (a builtin, a protocol's
-   generated type) is not reported. Effect names, where clauses and the
-   insides of protocol declarations are not walked. *)
+   them in the closure. A name no file declares (a builtin) is not
+   reported. A protocol's generated items (Protocol_decl.lower) count as
+   declared by, and referring from, the file that declares the protocol
+   ([attach_generated]); the declaration's own types and where clauses are
+   walked. Effect names are not walked: an effect is a compiler-known label
+   (lib/effect_rules.ml), never a top-level item a file declares. *)
 
 open Ast
 
@@ -141,6 +144,7 @@ let file_references (items : toplevel list) : (string * string) list =
         let locals = List.fold_left (fun s (p, _) -> S.add p s) S.empty f.params in
         List.iter (fun (_, t) -> Option.iter (ty types) t) f.params;
         Option.iter (ty types) f.ret_type;
+        List.iter (fun (a, _, b) -> static_arg a; static_arg b) f.where_clauses;
         stmts types locals f.body
     | ExternFuncDef (_, params, ret, _, _) ->
         List.iter (fun (_, t) -> Option.iter (ty S.empty) t) params;
@@ -170,7 +174,16 @@ let file_references (items : toplevel list) : (string * string) list =
     | ExceptionEntryDef (_, fields, _) | ExceptionRestoreDef (_, fields, _) ->
         List.iter (fun (key, n) ->
           note n (if key = "frame" then "type" else "value")) fields
-    | OpaqueStructDef _ | ExternSymbolDef _ | ProtocolDef _ | UseDef _ -> ()) items;
+    | ProtocolDef p ->
+        let types = static_params S.empty p.proto_params in
+        let (_, region_ty, _) = p.proto_region in
+        ty types region_ty;
+        List.iter (function
+          | PState (_, _, fields) -> List.iter (fun (_, t, _) -> ty types t) fields
+          | PTransition (_, _, _, args, _, _, _) | PObserve (_, _, args, _, _) ->
+              List.iter (fun a -> ty types a.pv_type) args
+          | PInit _ | PProperty _ | PModel _ -> ()) p.proto_items
+    | OpaqueStructDef _ | ExternSymbolDef _ | UseDef _ -> ()) items;
   !acc
 
 (* The direct `use` edges of each file, after the `@` rewrite. *)
@@ -236,6 +249,31 @@ let violations ?arch_dir (resolved : (string * toplevel list) list)
             rows := (file, n, kind, String.concat "," files) :: !rows)
       refs) resolved;
   List.sort_uniq compare !rows
+
+(* Protocol_decl.lower keeps every original item physically and puts a
+   protocol's generated items where the ProtocolDef stood, so the items
+   between two original items are that protocol's. Each file gets its own
+   protocols' generated items appended. *)
+let attach_generated (resolved : (string * toplevel list) list)
+    (lowered : toplevel list) =
+  let rec take_until_original acc = function
+    | [] -> (List.rev acc, [])
+    | (x :: _) as rest when List.exists (fun (_, items) -> List.memq x items) resolved ->
+        (List.rev acc, rest)
+    | x :: rest -> take_until_original (x :: acc) rest in
+  let rest = ref lowered in
+  List.map (fun (file, items) ->
+    let extra = ref [] in
+    List.iter (fun item ->
+      (match !rest with
+       | x :: tail when x == item -> rest := tail
+       | _ -> ());
+      match item with
+      | ProtocolDef _ ->
+          let (gen, tail) = take_until_original [] !rest in
+          extra := !extra @ gen; rest := tail
+      | _ -> ()) items;
+    (file, items @ !extra)) resolved
 
 let write (out : out_channel) ?arch_dir resolved ~const_refs =
   let rel = Call_graph.relative in
