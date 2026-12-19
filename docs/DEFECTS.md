@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2261 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2266 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 243 |
+| class `worker-slip` (a slip in a worker's own procedure) | 247 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 165 |
 
@@ -83,7 +83,7 @@ every total and trend below leaves them out.
 | kernel | 638 |
 | linux_user | 24 |
 | model | 53 |
-| test | 503 |
+| test | 504 |
 | tooling | 552 |
 | docs | 96 |
 | hardware | 12 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 12 |
-| test | 732 |
+| test | 733 |
 | qemu | 49 |
 | hardware | 49 |
 | review | 1303 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 305 |
 | compiler lint | 21 |
 | model check | 65 |
-| build check | 751 |
+| build check | 752 |
 | test | 484 |
 | none | 620 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 81 | 89 | 6 | 10 | 102 | 178 | 20 | 4 | 9 | 0 | 0 | 499 |
+| 2026-12 | 81 | 89 | 6 | 10 | 103 | 178 | 20 | 4 | 9 | 0 | 0 | 500 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 3 | 119 | 4 | 13 | 348 | 1 | 499 |
+| 2026-12 | 7 | 4 | 3 | 120 | 4 | 13 | 348 | 1 | 500 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 10 | 8 | 201 | 105 | 136 | 499 |
+| 2026-12 | 39 | 10 | 8 | 202 | 105 | 136 | 500 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -309,3 +309,8 @@ every total and trend below leaves them out.
 | D2767 | 2026-12-19 | tooling | kernel_elf_refuse_stale searched every kernel/platform tree, so an rpi5-only source edit made the QEMU kernel look stale and refused kernelcheck-qemu-main straight after make kernelbuild-check | build check | #1827 |
 | D2768 | 2026-12-19 | tooling | scripts/checkpoint_rebase.py let git commit cleanup strip a commit subject starting with '#' when it continued a conflicted rebase, leaving a commit whose message held only the trailers | none | #1827,#1896 |
 | D2769 | 2026-12-19 | worker-slip | after the rebase, fan.tkb named counter_frequency outside its use closure (#1860), and the first fix spelled the use as kernel/arch/arm64 instead of kernel/arch/@ (#1561) | build check | #1827 |
+| D2770 | 2026-12-19 | worker-slip | the #1892 harness and its planted control named kernel/arch/riscv/kernel/frame_pointer.tkb directly instead of through kernel/arch/@ | build check | #1892 |
+| D2771 | 2026-12-19 | worker-slip | the #1892 hook riscv_trap_breakpoint_frame took frame_sp: usize without being declared a frame-address seam | build check | #1892 |
+| D2772 | 2026-12-19 | worker-slip | the #1894 harness wrote its sstatus masks as const initializers with |, which const expressions do not accept | compiler lint | #1894 |
+| D2773 | 2026-12-19 | worker-slip | the #1894 planted sstatus control called frame_ref.tkb private frame_word from a copied frame_resume.tkb | compiler lint | #1894 |
+| D2774 | 2026-12-19 | test | the #1881 wait-helper image check treated every register-source csrs sstatus as a possible SIE set, so the #1894 breakpoint probe setting sstatus.SUM from lui t0 made traps_check fail once the branches met on rebase | build check | #1894,#1881 |
