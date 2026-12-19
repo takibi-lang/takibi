@@ -2310,6 +2310,12 @@ fn getpeername_kernel_probe() !{unsafe} {
     // the (null) optval is read, as Linux's sockfd_lookup.
     fail_if(src_loc(), svc5(208, 0, 1, 2, 0, 4) != ENOTSOCK_RC);
     fail_if(src_loc(), svc5(208, 0, 1, 2, address_arg, 4) != ENOTSOCK_RC);
+    // GitHub issue #1897: accept, accept4, bind and listen on fd 0 are
+    // ENOTSOCK, decided before any pointer is read, as Linux's sockfd_lookup.
+    fail_if(src_loc(), svc5(202, 0, 0, 0, 0, 0) != ENOTSOCK_RC);
+    fail_if(src_loc(), svc5(242, 0, 0, 0, 0, 0) != ENOTSOCK_RC);
+    fail_if(src_loc(), svc5(200, 0, 0, 16, 0, 0) != ENOTSOCK_RC);
+    fail_if(src_loc(), svc5(201, 0, 1, 0, 0, 0) != ENOTSOCK_RC);
 }
 
 // GitHub issue #1864: getpeername on accepted fd 5 returns the peer accept
@@ -2347,6 +2353,15 @@ fn getpeername_connected_probe(bytes: borrow [u8; 40..], area: usize,
     fail_if(src_loc(), svc5(208, 4, 1, 2, area, 4) != 0);
     fail_if(src_loc(), svc5(208, 5, 1, 2, area, 4) != 0);
     fail_if(src_loc(), svc5(208, 99, 1, 2, 0, 4) != EBADF_RC);
+    // GitHub issue #1897: accept, accept4, bind and listen on an unused fd
+    // are EBADF; on the connected fd 5 they are EINVAL, as Linux answers a
+    // socket that is not a listener (or not unbound).
+    fail_if(src_loc(), svc5(202, 99, 0, 0, 0, 0) != EBADF_RC);
+    fail_if(src_loc(), svc5(242, 99, 0, 0, 0, 0) != EBADF_RC);
+    fail_if(src_loc(), svc5(200, 99, 0, 16, 0, 0) != EBADF_RC);
+    fail_if(src_loc(), svc5(201, 99, 1, 0, 0, 0) != EBADF_RC);
+    fail_if(src_loc(), svc5(202, 5, 0, 0, 0, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(201, 5, 1, 0, 0, 0) != EINVAL_RC);
 }
 
 fn getcwd_kernel_probe() !{unsafe} {

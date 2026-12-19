@@ -6810,6 +6810,23 @@ private fn syscall_renameat_under_with(slot: borrow SyscallSlot[0],
                                           new_parent.inode, new_leaf);
 }
 
+// GitHub issue #1897: the errno for a bind, listen or accept whose fd is
+// not one of this process's listeners, as Linux's sockfd_lookup decides it
+// before any pointer is read: an unused fd is EBADF, a non-socket ENOTSOCK,
+// and a connected socket EINVAL (not unbound, not listening).
+private fn syscall_not_listener_errno(fd: usize) -> usize {
+    match unified_fd_snapshot(kernel_syscall_process_key(), fd) {
+        UnifiedFdSnapshot::Missing => { return LINUX_EBADF; }
+        UnifiedFdSnapshot::Found(fields) => {
+            if (fields.kind == UnifiedFdKind::Listener ||
+                fields.kind == UnifiedFdKind::Connection) {
+                return LINUX_EINVAL;
+            }
+            return LINUX_ENOTSOCK;
+        }
+    }
+}
+
 // GitHub issue #598: bind's arm, run while its caller holds the
 // listener's claim (or found no listener, which the body answers).
 private fn syscall_bind_claimed(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], number: usize, x0: usize, x1: usize,
@@ -6825,14 +6842,17 @@ private fn syscall_bind_claimed_with(slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], number: usize, x0: usize, x1: usize,
                                   x2: usize, x3: usize) -> SyscallAction
         !{unsafe} {
-    syscall_test_evidence_record_bind();
     let bind_fd: usize =
         match kernel_listener_fd_lookup(x0) {
             KernelListenerLookupResult::Missing => {
-                return SyscallAction::Resume(LINUX_EINVAL);
+                return SyscallAction::Resume(syscall_not_listener_errno(x0));
             }
             KernelListenerLookupResult::Found(found) => { found }
         };
+    // GitHub issue #1897: counted once the fd is a listener, so the EL0
+    // payload's EBADF/ENOTSOCK/EINVAL probes leave the fixture's exact
+    // bind count unchanged.
+    syscall_test_evidence_record_bind();
     if (kernel_listener_state(bind_fd) != UnifiedListenerState::Created ||
         x2 < 16) { return SyscallAction::Resume(LINUX_EINVAL); }
     // GitHub issue #975: x2 >= 16 here, and the IPv6 bytes are read only
@@ -6914,14 +6934,17 @@ must_use variant WorkloadPeerNetWakeResult {
 private fn syscall_listen_claimed(number: usize, x0: usize, x1: usize,
                                   x2: usize, x3: usize) -> SyscallAction
         !{unsafe} {
-    syscall_test_evidence_record_listen();
     let listen_fd: usize =
         match kernel_listener_fd_lookup(x0) {
             KernelListenerLookupResult::Missing => {
-                return SyscallAction::Resume(LINUX_EINVAL);
+                return SyscallAction::Resume(syscall_not_listener_errno(x0));
             }
             KernelListenerLookupResult::Found(found) => { found }
         };
+    // GitHub issue #1897: counted once the fd is a listener, so the EL0
+    // payload's EBADF/ENOTSOCK/EINVAL probes leave the fixture's exact
+    // listen count unchanged.
+    syscall_test_evidence_record_listen();
     if (kernel_listener_state(listen_fd) != UnifiedListenerState::Bound) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }
@@ -7069,7 +7092,7 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
     let accept_listener_fd: usize =
         match kernel_listener_fd_lookup(x0) {
             KernelListenerLookupResult::Missing => {
-                return SyscallAction::Resume(LINUX_EINVAL);
+                return SyscallAction::Resume(syscall_not_listener_errno(x0));
             }
             KernelListenerLookupResult::Found(found) => { found }
         };
