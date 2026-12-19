@@ -69,6 +69,8 @@ resolution of an earlier, different conflict on one of these files would
 otherwise be staged silently, leaving a stop with no unmerged path. Every
 conflict is therefore resolved by the rules above, or stops with its
 markers as a plain rebase would.
+Every step also sets core.commentChar to SOH (#1896), so the commit cleanup
+on --continue keeps a subject that starts with '#'.
 
 `--stack B1 B2 ...` rebases a stack bottom-up: B1 onto --onto, then each
 next branch onto its rebased predecessor, cutting at the predecessor's old
@@ -112,6 +114,11 @@ UNION_TEXT = ('docs/GLOBAL_PROTECTION.md', 'scripts/check_trust_ledger.py')
 SPACE_LOG = 'docs/SPACE_REVIEW.md'
 DIGESTS = 'kernel/models/function_map_digests.tsv'
 NO_RERERE = ('-c', 'rerere.enabled=false')
+# Every rebase step marks its comment lines with SOH, not '#' (#1896): with
+# the default, the cleanup on --continue stripped a conflicted commit's
+# subject such as '#1827 gate fixes: ...'. The conflict notes the pick writes
+# must use the same character, or --continue would keep them in the message.
+REBASE_CONFIG = NO_RERERE + ('-c', 'core.commentChar=\x01')
 DEFECT_FILES = (defect_rebase.TABLE, defect_rebase.DOC)
 UNION_ROWS = ('scripts/global_protection_allowlist.tsv', 'scripts/invariant_stop_sites.tsv')
 
@@ -261,7 +268,7 @@ def rebase(onto, env, cut=None):
     """Run the rebase; return (checkpoint stops resolved, model map stops resolved)."""
     resolved = stamped = 0
     args = ['rebase', '--rebase-merges'] + (['--onto', onto, cut] if cut else [onto])
-    step = git(*NO_RERERE, *args, check=False, env=env)
+    step = git(*REBASE_CONFIG, *args, check=False, env=env)
     while step.returncode != 0:
         paths = unmerged()
         unions = [p for p in paths if p in UNION_TEXT + UNION_ROWS]
@@ -310,9 +317,9 @@ def rebase(onto, env, cut=None):
             git('add', '--', LEDGER)
             print(f'checkpoint_rebase: took upstream {LEDGER} at {at}')
         if git('diff', '--cached', '--quiet', check=False).returncode == 0:
-            step = git(*NO_RERERE, 'rebase', '--skip', check=False, env=env)
+            step = git(*REBASE_CONFIG, 'rebase', '--skip', check=False, env=env)
         else:
-            step = git(*NO_RERERE, '-c', 'core.editor=true', 'rebase', '--continue', check=False,
+            step = git(*REBASE_CONFIG, '-c', 'core.editor=true', 'rebase', '--continue', check=False,
                        env=dict(env, GIT_EDITOR='true'))
     return resolved, stamped
 

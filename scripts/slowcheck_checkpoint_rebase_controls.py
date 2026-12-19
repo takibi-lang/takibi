@@ -176,6 +176,17 @@ def main():
         assert repo.git('status', '--porcelain').stdout == ''
         cases += 1
     with tempfile.TemporaryDirectory(prefix='takibi-ckpt-rebase-') as tmp:
+        # #1896: a conflicted commit whose subject starts with '#' keeps it
+        # (git's default cleanup would strip it as a comment on --continue).
+        subject = '#1827 gate fixes: topic ledger'
+        repo = ledger_scenario(tmp, subject=subject)
+        result = repo.run(HELPER, '--onto', 'main')
+        assert result.returncode == 0, result.stdout + result.stderr
+        messages = repo.git('log', '--format=%B%x00', 'main..HEAD').stdout
+        assert subject + '\n' in messages, messages
+        assert 'Conflicts' not in messages, messages
+        cases += 1
+    with tempfile.TemporaryDirectory(prefix='takibi-ckpt-rebase-') as tmp:
         repo = ledger_scenario(tmp, refuse_append=True)
         upstream = repo.git('show', f'main:{LEDGER}').stdout
         result = repo.run(HELPER, '--onto', 'main')
@@ -216,6 +227,7 @@ def main():
                 'stale branch review refused, clean rebase untouched, stamp-only model map '
                 'conflict restamps, non-stamp model map conflict stops, a branch ledger entry '
                 'is re-appended after upstream\'s or left uncommitted on checker refusal, '
+                'a conflicted commit subject starting with # survives, '
                 'append-only conflicts keep both sides, '
                 'a stack rebases bottom-up', cases=cases)
 
@@ -323,7 +335,7 @@ def ledger_text(*entries):
     return json.dumps({'series': [dict(n=n, changes=c) for n, c in entries]}, indent=2) + '\n'
 
 
-def ledger_scenario(tmp, *, refuse_append=False):
+def ledger_scenario(tmp, *, refuse_append=False, subject='topic ledger'):
     """Both sides append entry 2; the branch's must come back as entry 3."""
     repo = Repo(Path(tmp))
     repo.write('kernel/a.tkb', 'a0\n')
@@ -335,7 +347,7 @@ def ledger_scenario(tmp, *, refuse_append=False):
     repo.git('switch', '-q', '-c', 'topic')
     repo.write('docs/notes.md', 'topic\n')
     repo.write(LEDGER, ledger_text((1, {'*': 'first'}), (2, {'x': 'topic'})))
-    repo.commit('topic ledger')
+    repo.commit(subject)
     repo.git('switch', '-q', 'main')
     repo.write(LEDGER, ledger_text((1, {'*': 'first'}), (2, {'y': 'main'})))
     repo.commit('main ledger')
