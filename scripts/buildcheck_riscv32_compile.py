@@ -705,6 +705,9 @@ CORE_FRONTIER = ("parse", "kernel/arch/riscv/kernel/atomic_u64.tkb")
 PHASES = ["parse", "type-check", "unused-check", "lower", "done"]
 
 
+ARCH_FACTS = "_build/riscv32-arch-facts"
+
+
 def core_failures(takibi, frontier=None):
     want_phase, want_text = frontier or CORE_FRONTIER
     proc, out = arch_compile(takibi, CORE_SET, extra=["--regions"])
@@ -730,7 +733,11 @@ STUB_MARKER = "riscv stub:"
 RISCV_RUNNERS = ["Makefile"]  # plus scripts/run_riscv32_*.py, found below
 
 
-def arch_compile(takibi, roots, cwd=None, extra=()):
+def arch_compile(takibi, roots, cwd=None, extra=(), facts=None):
+    # GitHub issue #1860 stage 2: --facts writes useclosure.tsv for the
+    # use-closure ratchet (scripts/use_closure_inventory_riscv32.tsv).
+    if facts:
+        extra = list(extra) + ["--facts", facts]
     proc = subprocess.run(
         [takibi] + roots + list(extra) + ["--target", TRIPLE, "--arch-dir", ARCH_DIR,
          "--internal-no-object", "--internal-report-phase",
@@ -800,8 +807,10 @@ def arch_tree_without(tmp, gone):
 def arch_riscv(takibi):
     takibi = os.path.abspath(takibi)
     failures = []
-    for root, _ in ARCH_ROOTS:
-        proc, out = arch_compile(takibi, root)
+    shutil.rmtree(ARCH_FACTS, ignore_errors=True)  # no stale root's table
+    for index, (root, _) in enumerate(ARCH_ROOTS):
+        proc, out = arch_compile(takibi, root,
+                                 facts=os.path.abspath(os.path.join(ARCH_FACTS, str(index))))
         phase, why = compile_phase(out)
         if proc.returncode != 0 or phase != "done":
             failures.append("%s: exit %d, phase %s\n%s" % (

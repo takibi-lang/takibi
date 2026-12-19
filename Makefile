@@ -1050,7 +1050,7 @@ $(LINUX_USER_DIR)/pool_space_replay/pool_space_replay_exe.o: LINUX_USER_EXTRA_SR
 $(LINUX_USER_DIR)/pool_space_replay/pool_space_replay_exe.o: $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb linux_user/intrusive_pool/intrusive_pool_lib.tkb kernel/lib/freelist.tkb kernel/lib/slotmap.tkb
 
 $(LINUX_USER_DIR)/%_exe.o: $(LINUX_USER_DIR)/%.tkb $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(COMMON_LINUX_PRINT_BASE) $(TAKIBI)
-	$(NICE_HEAVY) $(TAKIBI) $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(LINUX_USER_EXTRA_SRCS) $< -o $@ $(ARCH_DIR_FLAGS) $(LINUX_USER_EXTRA_FLAGS) $(LINUX_UNUSED_CHECK) --check-unused-file $<
+	$(NICE_HEAVY) $(TAKIBI) $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(LINUX_USER_EXTRA_SRCS) $< -o $@ $(ARCH_DIR_FLAGS) $(LINUX_USER_EXTRA_FLAGS) $(LINUX_UNUSED_CHECK) --check-unused-file $< --facts $@.facts
 
 $(LINUX_USER_DIR)/%.exe: $(LINUX_USER_DIR)/%_exe.o $(COMMON_LINUX_STARTUP_O) $(COMMON_LINUX_SYSCALL_O)
 	$(LLD) -static -nostdlib -e _start $^ -o $@
@@ -1065,6 +1065,10 @@ LINUX_BUILD_LOCK          := $(CURDIR)/_build/linux-build.lock
 LINUX_BUILD_LOCK_RUN      := $(NICE_HEAVY) bash scripts/run_linux_build_locked.sh "$(LINUX_BUILD_LOCK)"
 .PHONY: _linuxbuild
 _linuxbuild: $(LINUX_USER_BINS)
+	@# GitHub issue #1860 stage 2: each program's names from outside its use
+	@# closure, against its own shrink-only inventory. ext2_host has its own
+	@# rule (it writes the host call graph); it is not covered yet.
+	python3 scripts/buildcheck_use_closure.py --inventory scripts/use_closure_inventory_linux_user.tsv $(addsuffix .facts/useclosure.tsv,$(filter-out $(LINUX_USER_DIR)/ext2_host/ext2_host_exe.o,$(LINUX_USER_BINS:.exe=_exe.o)))
 linuxbuild: build
 	@$(LINUX_BUILD_LOCK_RUN) $(MAKE) _linuxbuild
 
@@ -3662,6 +3666,7 @@ range-obligation-compile-control: build
 # direct run.
 RISCV32_COMPILE_CHECK = python3 scripts/buildcheck_riscv32_compile.py standalone $(TAKIBI) \
 	&& python3 scripts/buildcheck_riscv32_compile.py arch-riscv $(TAKIBI) \
+	&& python3 scripts/buildcheck_use_closure.py --inventory scripts/use_closure_inventory_riscv32.tsv _build/riscv32-arch-facts/*/useclosure.tsv \
 	&& python3 scripts/buildcheck_riscv32_compile.py --controls \
 	&& python3 scripts/buildcheck_riscv32_compile.py phase-control $(TAKIBI) \
 	&& python3 scripts/buildcheck_riscv32_compile.py kernel-ptr32 scripts/riscv32_ptr32_inventory.tsv -- \

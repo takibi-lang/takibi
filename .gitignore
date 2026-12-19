@@ -69,3 +69,5 @@ linux_user/build/lz4/
 # qemu-user core dumps (GitHub issue #1386): scripts/qemu_user.sh turns them
 # off; this keeps a stray one out of a commit.
 *.core
+# GitHub issue #1860: --facts output of compiled objects (linux_user writes it beside the object).
+*.o.facts/

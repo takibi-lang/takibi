@@ -18,6 +18,9 @@ compares the union with scripts/use_closure_inventory.tsv:
   buildcheck_use_closure.py --write TABLE...    rewrite the inventory
   buildcheck_use_closure.py --control           planted missing use and stale row
 
+`--inventory PATH` (first argument) names another inventory: the linux_user
+programs and the riscv32 arch roots each have their own (stage 2, #1860).
+
 --write is for removing rows after a fix and for the first recording; review
 its diff: a new `ref` row is a missing `use`, not something to pin.
 """
@@ -36,8 +39,8 @@ REFS_MARK = "# outside-closure"
 HEADER = """\
 # GitHub issue #1860 (decision B, 2026-12-19): names a kernel file uses from
 # outside itself and its transitive `use` closure, and the cycles of the use
-# graph. Written by scripts/buildcheck_use_closure.py --write from both
-# kernels' --facts useclosure.tsv; checked in make kernelbuild. Shrink-only:
+# graph. Written by scripts/buildcheck_use_closure.py --write from the
+# compiles' --facts useclosure.tsv (see the Makefile rule). Shrink-only:
 # fix a `ref` row by adding the `use` it lacks, then delete the row.
 # ref<TAB>file<TAB>name<TAB>kind<TAB>declared_in | cycle<TAB>files
 """
@@ -188,6 +191,10 @@ def control():
 
 
 def main(argv):
+    global INVENTORY
+    if argv[:1] == ["--inventory"]:
+        INVENTORY = (ROOT / argv[1]).resolve()
+        argv = argv[2:]
     if argv == ["--control"]:
         control()
         return 0
@@ -209,7 +216,7 @@ def main(argv):
     refs = sum(1 for r in rows if r[0] == "ref")
     report_pass("use-closure",
                 f"{refs} pinned outside-closure names and {len(rows) - refs} use "
-                f"cycles match scripts/use_closure_inventory.tsv",
+                f"cycles match {INVENTORY.relative_to(ROOT)}",
                 tables=len(tables), references=refs)
     return 0
 
