@@ -2012,3 +2012,10 @@ Issue #1877 extends the wall_clock_hold lint to a loop that leaves on a
 wall-clock `if`, and declares six kernel loops with attributes.
 `scripts/space_delta.py` against b14c3eb85: qemu and rpi5 production
 image bytes identical, `usable_ram_start` unchanged.
+
+## #1879 slowcheck recipe-order reuse
+
+Issue #1879 moves slowcheck's worker land wait after its lane timing begin
+so the wait is charged to its receipt. The only production-scope change is
+that recipe order in the root Makefile; no kernel source, layout or code
+generation changes, so the current checkpoint measurement is reused.
