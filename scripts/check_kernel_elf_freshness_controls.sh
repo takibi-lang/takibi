@@ -78,4 +78,18 @@ kernel_elf_refuse_stale "$built" "built kernel" "$arch_tree" riscv 2>/dev/null \
 kernel_elf_refuse_stale "$built" "built kernel" "$arch_tree" arm64 2>/dev/null \
     && fail "a newer arm64 source was accepted for an arm64 kernel" || claim
 
-echo "PASS kernel-elf-freshness controls: $cases claims -- a fresh kernel is accepted, a stale one is refused with the target that builds it named, a missing one is refused rather than read as up to date, and generated output under kernel/build and another arch's tree are not sources"
+# GitHub issue #1827: another platform's source is not this kernel's source.
+plat_tree="$tmp_dir/plat_tree"
+mkdir -p "$plat_tree/kernel/platform/qemu" "$plat_tree/kernel/platform/rpi5" "$plat_tree/lib"
+: >"$plat_tree/kernel/platform/qemu/init.tkb"
+touch -d '2001-01-01' "$plat_tree/kernel/platform/qemu/init.tkb"
+: >"$plat_tree/kernel/platform/rpi5/fan.tkb"
+kernel_elf_refuse_stale "$built" "built kernel" "$plat_tree" arm64 qemu 2>/dev/null \
+    && claim || fail "a newer rpi5 source made a qemu kernel stale"
+kernel_elf_refuse_stale "$built" "built kernel" "$plat_tree" arm64 rpi5 2>/dev/null \
+    && fail "a newer rpi5 source was accepted for an rpi5 kernel" || claim
+: >"$plat_tree/kernel/platform/qemu/init.tkb"
+kernel_elf_refuse_stale "$built" "built kernel" "$plat_tree" arm64 qemu 2>/dev/null \
+    && fail "a newer qemu source was accepted for a qemu kernel" || claim
+
+echo "PASS kernel-elf-freshness controls: $cases claims -- a fresh kernel is accepted, a stale one is refused with the target that builds it named, a missing one is refused rather than read as up to date, and generated output under kernel/build and another arch's or platform's tree are not sources"

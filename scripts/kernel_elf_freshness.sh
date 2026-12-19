@@ -27,11 +27,25 @@
 # every QEMU lane even straight after `make kernelbuild-check`, because make
 # rightly rebuilt nothing. The optional fourth argument names the kernel's
 # arch; every kernel/arch/<other> is pruned.
+#
+# Another platform's tree is not a source either (GitHub issue #1827): an
+# RPi5-only edit under kernel/platform/rpi5 refused kernelcheck-qemu-main
+# straight after `make kernelbuild-check`, the same shape as #1841. The
+# optional fifth argument names the kernel's platform; by default it is
+# rpi5 for a kernel under kernel/build/rpi5/ and qemu otherwise, and every
+# kernel/platform/<other> is pruned.
 kernel_elf_refuse_stale() {
     local elf="$1"
     local label="${2:-$(basename "$elf")}"
     local repo_root="${3:-}"
     local arch="${4:-arm64}"
+    local platform="${5:-}"
+    if [ -z "$platform" ]; then
+        case "$elf" in
+            */kernel/build/rpi5/*) platform=rpi5 ;;
+            *) platform=qemu ;;
+        esac
+    fi
     if [ -z "$repo_root" ]; then
         repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
     fi
@@ -45,6 +59,8 @@ kernel_elf_refuse_stale() {
         -path "$repo_root/kernel/build" -prune -o \
         \( -path "$repo_root/kernel/arch/*" ! -path "$repo_root/kernel/arch/*/*" \
            ! -path "$repo_root/kernel/arch/$arch" -prune \) -o \
+        \( -path "$repo_root/kernel/platform/*" ! -path "$repo_root/kernel/platform/*/*" \
+           ! -path "$repo_root/kernel/platform/$platform" -prune \) -o \
         \( -name '*.tkb' -o -name '*.S' -o -name '*.ld' \) \
         -newer "$elf" -print -quit 2>/dev/null)"
     if [ -n "$newer" ]; then
