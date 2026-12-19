@@ -513,11 +513,13 @@ let mangle_concrete_static = function
   | _ -> raise (Types.TypeError (Lexing.dummy_pos,
       "an indexed generic type argument requires concrete static arguments"))
 
+(* GitHub issue #1878: a source name holding `_` is length-prefixed so
+   `ptr_` and a struct named `ptr_u8` cannot meet (Generic_variant.named_key). *)
 let rec mangle_arg (t : type_expr) : string =
   match t with
-  | TypeNamed s -> s
+  | TypeNamed s -> Generic_variant.named_key s
   | TypeIndexed (name, args) ->
-      name ^ "$indexed" ^ String.concat "" (List.map (fun arg ->
+      Generic_variant.named_key name ^ "$indexed" ^ String.concat "" (List.map (fun arg ->
         "$" ^ mangle_concrete_static arg) args)
   | TypeBool -> "bool"
   | TypeI8 -> "i8" | TypeI16 -> "i16" | TypeI32 -> "i32" | TypeI64 -> "i64"
@@ -536,6 +538,33 @@ let mangle_generic_arg = function
 
 let mangle (name : string) (args : generic_arg list) : string =
   name ^ String.concat "" (List.map (fun a -> "$" ^ mangle_generic_arg a) args)
+
+(* An obviously injective spelling of one instantiation (parenthesised, so
+   no delimiting argument is needed), compared when two requests meet under
+   one mangled name (GitHub issue #1878). *)
+let rec canon_arg (t : type_expr) : string =
+  match t with
+  | TypeNamed s -> "N(" ^ s ^ ")"
+  | TypeIndexed (n, args) ->
+      "I(" ^ n ^ String.concat "" (List.map (fun a -> ";" ^ mangle_concrete_static a) args) ^ ")"
+  | TypePtr t -> "P(" ^ canon_arg t ^ ")"
+  | t -> mangle_arg t
+
+let canon (name : string) (args : generic_arg list) : string =
+  name ^ "(" ^ String.concat "," (List.map (function
+    | GType t -> "T" ^ canon_arg t | GValue n -> "V" ^ string_of_int n) args) ^ ")"
+
+(* Record one request under its mangled name, refusing a different
+   instantiation that mangled to the same name. *)
+let add_request (tbl : (string, string * generic_arg list) Hashtbl.t)
+    (mangled : string) (name : string) (args : generic_arg list) : unit =
+  match Hashtbl.find_opt tbl mangled with
+  | None -> Hashtbl.replace tbl mangled (name, args)
+  | Some (pn, pargs) when canon pn pargs = canon name args -> ()
+  | Some (pn, pargs) ->
+      raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
+        "BUG: generic instantiations %s and %s share the mangled name '%s'"
+        (canon pn pargs) (canon name args) mangled))
 
 (* -- struct templates -------------------------------------------------------- *)
 
@@ -979,8 +1008,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
     let collect_resolve name args =
       let gargs = args_to_generic struct_templates name args in
       let mangled = mangle name gargs in
-      if not (Hashtbl.mem struct_requests mangled) then
-        Hashtbl.replace struct_requests mangled (name, gargs);
+      add_request struct_requests mangled name gargs;
       TypeGenericInst (name, args)
     in
     let apply_resolve name args =
@@ -1154,8 +1182,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
           ) tpl.fn_value_generic_params in
           let concrete_args = concrete_type_args @ concrete_value_args in
           let mangled = mangle name concrete_args in
-          if not (Hashtbl.mem fn_requests mangled) then
-            Hashtbl.replace fn_requests mangled (name, concrete_args);
+          add_request fn_requests mangled name concrete_args;
           Some mangled
     in
 

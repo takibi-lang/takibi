@@ -14,13 +14,26 @@
 
 open Ast
 
+(* GitHub issue #1878: the key must be self-delimiting, or two runtime
+   shapes share a name. Constructor words are always followed by `_` and
+   primitives are keywords, so a source name is written as itself only when
+   it holds no `_`; otherwise, and for every component of a tuple, a
+   function pointer or a nested instance, it is length-prefixed (a leading
+   digit never starts a source name). Plain names, the common case, keep
+   the spelling scripts and gdb helpers quote (IntrusivePool$ProcessRecord). *)
+let part (k : string) : string = string_of_int (String.length k) ^ k
+
+let named_key (s : string) : string =
+  if String.contains s '_' then part s else s
+
 let rec erased_key (t : type_expr) : string =
   match t with
   (* A view is spelled as a named or indexed type in source and reaches the
      checker as a view: both spellings name the same instance. A view and
      a struct cannot share a name. *)
-  | TypeNamed s | TypeIndexed (s, _) | TypeView (s, _) -> s
-  | TypeVariant (s, _, targs) -> instance_name s targs
+  | TypeNamed s | TypeIndexed (s, _) | TypeView (s, _) -> named_key s
+  | TypeVariant (s, _, []) -> named_key s
+  | TypeVariant (s, _, targs) -> part (instance_name s targs)
   | TypePtr t -> "ptr_" ^ erased_key t
   | TypeAlignedPtr (n, t) -> Printf.sprintf "ptr%d_%s" n (erased_key t)
   | TypeIo t -> "io_" ^ erased_key t
@@ -35,7 +48,7 @@ let rec erased_key (t : type_expr) : string =
   | TypeArray (t, n) -> Printf.sprintf "arr%d_%s" n (erased_key t)
   | TypeTuple ts ->
       Printf.sprintf "tup%d_%s" (List.length ts)
-        (String.concat "_" (List.map erased_key ts))
+        (String.concat "" (List.map (fun t -> part (erased_key t)) ts))
   (* GitHub issue #1781: a function pointer's signature is part of its
      instance's payload type -- code generation reads a match binder's
      type, and so the call's ABI, back from the definition -- so it is
@@ -43,7 +56,6 @@ let rec erased_key (t : type_expr) : string =
      self-delimiting, and a borrowed parameter (passed by address) is
      kept apart from a by-value one. Effects are checker-only. *)
   | TypeFn (ps, r, _) ->
-      let part k = string_of_int (String.length k) ^ k in
       Printf.sprintf "fn%d_%s_%s" (List.length ps)
         (String.concat "" (List.map (fun p -> part (fn_param_key p)) ps))
         (part (erased_key r))
@@ -68,7 +80,7 @@ and fn_param_key (t : type_expr) : string =
 and instance_name (name : string) (targs : type_expr list) : string =
   match targs with
   | [] -> name
-  | ts -> name ^ "$" ^ String.concat "$" (List.map erased_key ts)
+  | ts -> named_key name ^ "$" ^ String.concat "$" (List.map erased_key ts)
 
 (* Substitute a generic variant's type parameters in a payload schema. *)
 let rec substitute (bindings : (string * type_expr) list) (t : type_expr) =

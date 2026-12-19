@@ -7589,16 +7589,46 @@ fn probe() {
                ("Maybe", [Ast.TypeIndexed ("a_b", [])])] with
       | _ -> ()
       | exception Types.TypeError (_, m) -> Alcotest.failf "same shape refused: %s" m);
-      (* A tuple key is not self-delimiting over names with '_': both
-         become Maybe$tup2_a_b_c (#1878); the guard turns the
-         silent shared definition into a compiler BUG error. *)
-      (match Generic_variant.instance_defs prog
-               [("Maybe", [Ast.TypeTuple [Ast.TypeNamed "a_b"; Ast.TypeNamed "c"]]);
-                ("Maybe", [Ast.TypeTuple [Ast.TypeNamed "a"; Ast.TypeNamed "b_c"]])] with
-       | _ -> Alcotest.fail "colliding shapes accepted"
+      (* GitHub issue #1878: these pairs used to share one key
+         (Maybe$tup2_a_b_c, Maybe$ptr_u8, Outer$Inner$u8$u8); each now
+         gets its own instance. *)
+      let names targs = Generic_variant.instance_name "Maybe" targs in
+      List.iter (fun (l, r) ->
+        Alcotest.(check bool) (names l ^ " vs " ^ names r) false (names l = names r))
+        [([Ast.TypeTuple [Ast.TypeNamed "a_b"; Ast.TypeNamed "c"]],
+          [Ast.TypeTuple [Ast.TypeNamed "a"; Ast.TypeNamed "b_c"]]);
+         ([Ast.TypeNamed "ptr_u8"], [Ast.TypePtr Ast.TypeU8]);
+         ([Ast.TypeVariant ("Inner", [], [Ast.TypeU8; Ast.TypeU8])],
+          [Ast.TypeVariant ("Inner", [], [Ast.TypeU8]); Ast.TypeU8])];
+      Alcotest.(check (list string)) "plain names keep their spelling"
+        ["Maybe$Point"; "Maybe$u16"; "Maybe$ptr_Point"]
+        [names [Ast.TypeNamed "Point"]; names [Ast.TypeU16];
+         names [Ast.TypePtr (Ast.TypeNamed "Point")]];
+      Alcotest.(check int) "two tuple instances, two definitions" 2
+        (List.length (Generic_variant.instance_defs prog
+           [("Maybe", [Ast.TypeTuple [Ast.TypeNamed "a_b"; Ast.TypeNamed "c"]]);
+            ("Maybe", [Ast.TypeTuple [Ast.TypeNamed "a"; Ast.TypeNamed "b_c"]])])));
+  Alcotest.test_case "monomorphize: a struct named ptr_u8 and *u8 get distinct instances (#1878)" `Quick
+    (fun () ->
+      Alcotest.(check bool) "mangled names differ" false
+        (Monomorphize.mangle "f" [Monomorphize.GType (Ast.TypeNamed "ptr_u8")]
+         = Monomorphize.mangle "f" [Monomorphize.GType (Ast.TypePtr Ast.TypeU8)]);
+      let tbl = Hashtbl.create 4 in
+      Monomorphize.add_request tbl "f$x" "f" [Monomorphize.GType Ast.TypeU8];
+      Monomorphize.add_request tbl "f$x" "f" [Monomorphize.GType Ast.TypeU8];
+      (match Monomorphize.add_request tbl "f$x" "f" [Monomorphize.GType Ast.TypeU16] with
+       | () -> Alcotest.fail "two instantiations accepted under one name"
        | exception Types.TypeError (_, m) ->
            Alcotest.(check bool) "BUG diagnostic" true
-             (contains_substring m "share the layout name 'Maybe$tup2_a_b_c'")));
+             (contains_substring m "share the mangled name 'f$x'"));
+      ignore (gen_codegen {|
+        struct ptr_u8 { a: u64; b: u64; }
+        fn size1878(T: type, value: T) -> usize { return sizeof(T); }
+        fn use1878(p: *u8, s: ptr_u8) -> usize { return size1878(p) + size1878(s); }|});
+      let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+      Alcotest.(check bool) "two size1878 instances" true
+        (contains_substring ir "@\"size1878$6ptr_u8\"" || contains_substring ir "@size1878$6ptr_u8");
+      Alcotest.(check bool) "pointer instance" true (contains_substring ir "size1878$ptr_u8"));
   (* GitHub issue #732: generic variants. *)
   Alcotest.test_case "generic variant: instances of one variant, nested instances and inference" `Quick
     (fun () -> ignore (infer {|
