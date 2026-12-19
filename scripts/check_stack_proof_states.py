@@ -109,6 +109,9 @@ FRAME_USIZE_SEAMS = {
     # riscv32 (#1671): the generated trap entry's dispatch, which wraps the
     # address in a RiscvTrapFrameRef before any access.
     "riscv_trap_dispatch",
+    # riscv32 harness hook (#1892): riscv_trap_dispatch's address, handed on
+    # to frame_ref_from_entry before any access.
+    "riscv_trap_breakpoint_frame",
 }
 
 
