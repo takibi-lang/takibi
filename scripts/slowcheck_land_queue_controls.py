@@ -17,6 +17,8 @@ budget and cache, figures) are stubs that pass. The cases:
 - two branches that took the same D id: the second is renumbered and its
   own reference follows, the first's is untouched, and its cited commit is
   rewritten to the rebased hash;
+- an entry already based on the stack top lands unrewritten, without main's
+  rebase helper (#1909);
 - a queued branch whose rebase conflicts is dropped as blocked and the
   rest still land;
 - a branch whose red build modifies tracked files it commits (#1885) is
@@ -265,6 +267,28 @@ def case_defect_ids(tmp, source):
     assert f.remote_tree('docs/DEFECTS.md') == 'D0001\nD0002\nD0003\n'
 
 
+def case_based_entry_not_rebased(tmp, source):
+    """#1909: an entry whose head already has the stack top as an ancestor
+    lands as it is; main's rebase helper (here one that refuses every run)
+    is not run on it, so an old helper cannot rewrite a fixed branch."""
+    f = Fixture(tmp, source)
+    (f.work / 'scripts/checkpoint_rebase.py').write_text(
+        'import os, sys\nif "--chain" in sys.argv:\n'
+        '    open(os.environ["TAKIBI_QUEUE_CONTROL_TRACE"], "a").write("helper\\n")\n'
+        '    sys.exit("fixture: main\'s helper must not run on a based entry")\n')
+    # land.sh's own rebase (no --chain) runs the stack top's copy, a no-op here.
+    f.git('commit', '--quiet', '-am', 'main carries a helper that refuses')
+    f.git('push', '--quiet', 'origin', 'main')
+    head = f.branch('based', {'based.txt': 'based\n'})
+    f.queue('add', 'based')
+    result = f.land('--queue')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'helper' not in f.trace.read_text().split(), f.trace.read_text()
+    f.git('fetch', '--quiet', 'origin')
+    assert f.git('rev-parse', 'origin/main').stdout.strip() == head, 'the entry was rewritten'
+    assert f.queued() == [], f.queued()
+
+
 def case_blocked(tmp, source):
     f = Fixture(tmp, source)
     f.branch('a', {'shared.txt': 'from a\n'})
@@ -370,7 +394,7 @@ def case_dirty_unowned(tmp, source):
 
 
 CASES = (case_dirty_build, case_dirty_unowned, case_stacked_entry_cites_earlier_entry, case_blocked_middle_old_base, case_green_stack, case_planted_culprit, case_refusal, case_single_queued,
-         case_defect_ids, case_blocked)
+         case_defect_ids, case_blocked, case_based_entry_not_rebased)
 
 
 def run(case, source):
@@ -404,7 +428,7 @@ def main():
                 f'{len(CASES)} queue lands against a local bare remote (one allcheck per green '
                 'stack, a planted middle culprit isolated with its green prefix landed, refusal '
                 'and logged override, D id renumbering, a blocked rebase, a build that dirties '
-                'tracked files named and restored) and 2 mutants refused', cases=len(CASES), mutants=refused)
+                'tracked files named and restored, a based entry landed unrewritten) and 2 mutants refused', cases=len(CASES), mutants=refused)
 
 
 if __name__ == '__main__':

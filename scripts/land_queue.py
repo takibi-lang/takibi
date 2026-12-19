@@ -319,6 +319,16 @@ def build_and_land(q, entries, base, helpers):
         if contained(entry['head'], onto):
             drop_entry(entry, 'landed', 'already in ' + onto[:12])
             continue
+        if contained(onto, entry['head']):
+            # GitHub issue #1909: already on the stack top, so there is
+            # nothing to rebase. Running main's helpers anyway let an old
+            # defect_rebase rewrite a branch that carried its fix (the
+            # #1895 relog restored the copies the branch had removed).
+            print(f"land_queue: {entry['branch']} is already on {onto[:12]}; not rebased")
+            onto = entry['head']
+            stack.append(entry)
+            tops.append(onto)
+            continue
         result = subprocess.run([sys.executable, os.path.join(helpers, 'checkpoint_rebase.py'),
                                  '--onto', onto, '--chain', entry['head']],
                                 text=True, capture_output=True)
