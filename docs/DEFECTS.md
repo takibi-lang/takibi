@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2250 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2255 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 240 |
+| class `worker-slip` (a slip in a worker's own procedure) | 241 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 165 |
 
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 328 |
+| compiler | 332 |
 | kernel | 638 |
 | linux_user | 24 |
 | model | 53 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 12 |
-| test | 729 |
+| test | 730 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1298 |
+| review | 1301 |
 | design | 11 |
 
 ### Prevention rung
@@ -109,10 +109,10 @@ every total and trend below leaves them out.
 | rung | counted rows |
 | --- | --- |
 | type system | 305 |
-| compiler lint | 20 |
+| compiler lint | 21 |
 | model check | 65 |
-| build check | 749 |
-| test | 480 |
+| build check | 750 |
+| test | 482 |
 | none | 619 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 75 | 89 | 6 | 10 | 102 | 176 | 20 | 4 | 9 | 0 | 0 | 491 |
+| 2026-12 | 79 | 89 | 6 | 10 | 102 | 176 | 20 | 4 | 9 | 0 | 0 | 495 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 3 | 116 | 4 | 13 | 343 | 1 | 491 |
+| 2026-12 | 7 | 4 | 3 | 117 | 4 | 13 | 346 | 1 | 495 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 9 | 8 | 199 | 101 | 135 | 491 |
+| 2026-12 | 39 | 10 | 8 | 200 | 103 | 135 | 495 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -298,3 +298,8 @@ every total and trend below leaves them out.
 | D2756 | 2026-12-19 | tooling | the slowcheck recipe ran its worker land.lock wait before lane_timing.sh begin, so the wait fell outside its receipt and the worker lane summary could not charge it | build check | #1879 |
 | D2757 | 2026-12-19 | test | the resource-lease fixture symlinked lane_timing.sh to the same recorder that marks work started, so a receipt stamp taken before the land wait read as work during a land | test | #1879 |
 | D2758 | 2026-12-19 | tooling | the modelcheck recipe ran its worker land.lock wait before lane_timing.sh begin, the same order #1879 fixed in slowcheck, so the wait fell outside its receipt | build check | #1891 |
+| D2759 | 2026-12-19 | compiler | the LLVM 20 OCaml bindings build array results with caml_alloc_tuple_uninit(n), which calls caml_alloc_small(0, 0) for an empty result (param_types of a zero-parameter function type, params, an empty struct); the zero-size minor block corrupts the OCaml 5 heap and the compiler segfaulted in a later GC stack scan, only when heap timing lined up | build check | #1887,#1780 |
+| D2760 | 2026-12-19 | compiler | the bare-mask walk (#809) modelled a loop as the join of its entry and the end of its body: break and continue had no case, and a while condition was walked once before the loop, so a masked break or continue and a condition reached after a masking body were accepted and summarized as unmasked | compiler lint | #1780 |
+| D2761 | 2026-12-19 | worker-slip | the #1780 regression uses msr_daifset_irq, which has no riscv32 lowering, and was not pinned in scripts/riscv32_fixture_failures.tsv, so the riscv32 fixture rerun failed it | none | #1780 |
+| D2762 | 2026-12-19 | compiler | the init-flow pass (#975/#978) gave the state after a while loop the negated loop condition as a path fact even when a break leaves the loop with the condition true, so a read the break path leaves uninitialized was accepted (an element proved only by the false condition) | test | #1888 |
+| D2763 | 2026-12-19 | compiler | the ownership pass walked a loop body from the entry taints only (the carried-handle rewalk too), so a loan created late in one iteration was absent at the loop head of the next; a slice used after its authority was released in the next iteration, and an authority rebound while that slice depended on it, were accepted although the unrolled program is rejected | test | #1889 |
