@@ -26,10 +26,14 @@ run_riscv32_kernel_qemutest.py [--controls] [--platform soc|soc-fb] <takibi> <bu
     Requires exactly the boot line, the traps PASS line, the ring PASS
     line, the timers PASS line, the user's line and the user PASS line, and a clean finisher exit
     within the timeout. Four vCPUs through scripts/qemu.sh under the
-    host-wide lease (#719).
+    host-wide lease (#719). A run that times out is refused with every
+    hart's pc, sstatus, sie, sip and stimecmp and the ring and tick
+    globals, read through QEMU's gdbstub before the guest is killed
+    (#1880).
 
 --controls first runs the passing case, then must refuse within its bound:
-a wrong expected line, a kernel start that never reaches main (hung), and
+a wrong expected line, a kernel start that never reaches main (hung; its refusal must carry
+all four harts' registers with hart 0's pc at _start, #1880), and
 a probes.S that breaks twice (main must print
 its FAIL line, which is refused). Three runs must instead show a specific
 transcript: the double breakpoint prints the FAIL line and stops cleanly;
@@ -61,8 +65,10 @@ interval and assembly's declared entries, checked on the disassembled
 image. --controls also runs that check's own planted shapes.
 """
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 from pass_line import report_pass
@@ -285,38 +291,148 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
     return elf
 
 
+# GitHub issue #1880: on a timeout the runner asks QEMU's gdbstub for each
+# hart's state before killing it, so a hung boot names where every hart
+# stopped (#1875 needed gdb attached by hand). The globals are read only
+# when the image has them.
+DUMP_REGS = ("pc", "sstatus", "sie", "sip")
+DUMP_GLOBALS = ("ring_count", "tick_interval", "riscv_trap_software_interrupts")
+DUMP_TIMEOUT = 30.0
+# QEMU 8.2's gdbstub does not list stimecmp (Sstc's predicate fails when
+# its CSR description is built), so each hart, alone, steps through
+# "csrr a0, stimecmp; csrr a1, stimecmph" written over its own pc. That
+# clobbers the guest, which is killed next, so it comes after every read.
+CSRR_STIMECMP = (0x14D02573, 0x15D025F3)
+DUMP_STEP = """thread {thread}
+set $o = $pc
+set *(unsigned int *)$o = {lo:#x}
+set *(unsigned int *)($o + 4) = {hi:#x}
+stepi
+stepi
+if $pc == $o + 8
+printf "hart {hart} stimecmp=0x%08x%08x\\n", $a1, $a0
+else
+printf "hart {hart} stimecmp=trapped\\n"
+end
+"""
+
+
+def hart_dump(kernel, sock, smp):
+    """The gdbstub's view of every hart (DUMP_REGS and stimecmp) and the
+    ring and tick globals, or a line naming why it could not be read."""
+    cmds = ["set architecture riscv:rv32", "set pagination off",
+            "set confirm off", "file " + kernel, "target remote " + sock]
+    for hart in range(smp):
+        cmds.append("thread %d" % (hart + 1))
+        cmds += ['printf "hart %d %s=0x%%08x\\n", $%s' % (hart, reg, reg)
+                 for reg in DUMP_REGS]
+    # The image has symbols but no debug types: read words at their address.
+    cmds += ['printf "%s=0x%%08x\\n", *(unsigned int *)&%s' % (g, g)
+             for g in DUMP_GLOBALS]
+    cmds.append('printf "riscv_trap_timer_ticks=%s\\n", %s'
+                % (" ".join(["%d"] * smp),
+                   ", ".join("((unsigned int *)&riscv_trap_timer_ticks)[%d]" % i
+                             for i in range(smp))))
+    cmds.append("set scheduler-locking on")
+    script = "\n".join(cmds) + "\n" + "".join(
+        DUMP_STEP.format(thread=hart + 1, hart=hart, lo=CSRR_STIMECMP[0],
+                         hi=CSRR_STIMECMP[1]) for hart in range(smp)) + "kill\n"
+    path = sock + ".gdb"
+    with open(path, "w") as f:
+        f.write(script)
+    try:
+        proc = subprocess.run(["gdb-multiarch", "-batch", "-nx", "-x", path],
+                              capture_output=True, text=True,
+                              timeout=DUMP_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return "hart dump failed: %s" % e
+    harts = {}
+    rest = []
+    for line in proc.stdout.splitlines():
+        words = line.split()
+        if len(words) == 3 and words[0] == "hart":
+            harts.setdefault(words[1], []).append(words[2])
+        elif "=" in line and line.split("=")[0] in DUMP_GLOBALS + (
+                "riscv_trap_timer_ticks",):
+            rest.append(line)
+    lines = ["hart %s %s" % (h, " ".join(v)) for h, v in sorted(harts.items())]
+    if not lines:
+        return "hart dump failed: gdb %d: %s" % (
+            proc.returncode, proc.stderr.strip()[-500:])
+    return "\n".join(["hart state at the timeout (gdbstub):"] + lines + rest)
+
+
 def boot(rom, kernel, expected, timeout, parks=False, machine=MACHINE,
          smp=SMP, cpu=CPU):
     """Return (refusal or None, transcript, seconds). With parks, the
     guest is expected to stop without the finisher: the run must time out
-    with exactly `expected` on the UART."""
+    with exactly `expected` on the UART. A refusal at a timeout ends with
+    hart_dump's lines."""
     env = dict(os.environ, TAKIBI_QEMU_ARCH="riscv32")
+    # A unix socket path is at most 107 bytes: not under the build dir.
+    sockdir = tempfile.mkdtemp(prefix="rv32gdb")
+    sock = os.path.join(sockdir, "gdb")
     t0 = time.monotonic()
+    proc = subprocess.Popen(
+        [QEMU, "-machine", machine, "-cpu", cpu,
+         "-m", "8M", "-smp", str(smp)] + ICOUNT + ["-bios", rom, "-kernel", kernel,
+         "-nographic", "-monitor", "none", "-serial", "stdio",
+         "-chardev", "socket,id=gdb0,path=%s,server=on,wait=off" % sock,
+         "-gdb", "chardev:gdb0"],
+        env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE)
     try:
-        proc = subprocess.run(
-            [QEMU, "-machine", machine, "-cpu", cpu,
-             "-m", "8M", "-smp", str(smp)] + ICOUNT + ["-bios", rom, "-kernel", kernel,
-             "-nographic", "-monitor", "none", "-serial", "stdio"],
-            env=env, stdin=subprocess.DEVNULL, capture_output=True,
-            timeout=timeout)
-    except subprocess.TimeoutExpired as e:
-        out = e.stdout or b""
-        if parks and out == expected:
-            return (None, out, time.monotonic() - t0)
-        return ("no finisher exit within %.0fs (transcript %r)" % (timeout, out),
-                out, time.monotonic() - t0)
-    if parks:
-        return ("exited, expected to park: %r" % proc.stdout,
-                proc.stdout, time.monotonic() - t0)
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            secs = time.monotonic() - t0
+            # The guest still runs: dump, then kill and read the pipe.
+            dump = hart_dump(kernel, sock, smp)
+            proc.kill()
+            out, _ = proc.communicate()
+            if parks and out == expected:
+                return (None, out, secs)
+            return ("no finisher exit within %.0fs (transcript %r)\n%s"
+                    % (timeout, out, dump), out, secs)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+        shutil.rmtree(sockdir, ignore_errors=True)
     secs = time.monotonic() - t0
+    if parks:
+        return ("exited, expected to park: %r" % stdout, stdout, secs)
     if proc.returncode != 0:
         return ("qemu exit %d: %s" % (proc.returncode,
-                                      proc.stderr.decode(errors="replace").strip()),
-                proc.stdout, secs)
-    if proc.stdout != expected:
-        return ("transcript %r, expected %r" % (proc.stdout, expected),
-                proc.stdout, secs)
-    return (None, proc.stdout, secs)
+                                      stderr.decode(errors="replace").strip()),
+                stdout, secs)
+    if stdout != expected:
+        return ("transcript %r, expected %r" % (stdout, expected),
+                stdout, secs)
+    return (None, stdout, secs)
+
+
+def check_hang_dump(refusal, kernel):
+    """#1880 control: the hung start (j _start) must be refused with all
+    four harts' registers, hart 0's pc at _start, and the globals."""
+    nm = subprocess.run(["llvm-nm-20", kernel], capture_output=True,
+                        text=True, check=True).stdout
+    start = [l.split()[0] for l in nm.splitlines() if l.endswith(" _start")]
+    if len(start) != 1:
+        return "no single _start in %s" % kernel
+    lines = refusal.splitlines()
+    for hart in range(SMP):
+        want = ["hart %d" % hart] + ["%s=0x" % r
+                                     for r in DUMP_REGS + ("stimecmp",)]
+        if not any(l.startswith(want[0] + " ")
+                   and all(w in l for w in want[1:]) for l in lines):
+            return "no line with %s" % " ".join(want)
+    if "hart 0 pc=0x%08x " % int(start[0], 16) not in refusal:
+        return "hart 0 not at _start 0x%s" % start[0]
+    for g in DUMP_GLOBALS + ("riscv_trap_timer_ticks",):
+        if g + "=" not in refusal:
+            return "no %s" % g
+    return None
 
 
 def main(argv):
@@ -468,6 +584,13 @@ def main(argv):
                   file=sys.stderr)
             return 1
         print("refused %s in %.2fs: %s" % (name, secs, bad))
+        if k is hang:
+            why = check_hang_dump(bad, hang)
+            if why:
+                print("FAIL %s-controls: hung kernel start's hart dump: %s"
+                      % (lane, why), file=sys.stderr)
+                return 1
+            print("hung kernel start's hart dump names hart 0 at _start")
     report_pass(lane + "-controls", "the passing run is accepted; a double "
                 "breakpoint prints its FAIL line, an S-mode ecall prints "
                 "the ROM's M-mode stop, a kernel entered in M-mode parks "
@@ -479,7 +602,9 @@ def main(argv):
                 "aclint=off and -smp 2 print their ring FAIL lines; a wrong "
                 "expected line, a hung kernel "
                 "start and the double breakpoint "
-                "are refused within their bounds; the image check refuses "
+                "are refused within their bounds, the hung start's refusal "
+                "dumps every hart's registers with hart 0 at _start; the "
+                "image check refuses "
                 "SIE set around a flag loop and riscv_wait_for_interrupt "
                 "brought back",
                 cases=len(cases) + 12)
