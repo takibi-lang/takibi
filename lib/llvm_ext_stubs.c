@@ -2,6 +2,8 @@
    llvm-c/Core.h but omits from its OCaml bindings. */
 #include <caml/custom.h>
 #include <caml/mlvalues.h>
+#include <caml/alloc.h>
+#include <caml/memory.h>
 #include <llvm-c/Core.h>
 
 extern value to_val(void *ptr);
@@ -46,4 +48,81 @@ CAMLprim value takibi_llvm_gep_source_element_type(value gep) {
 
 CAMLprim value takibi_llvm_allocated_type(value alloca) {
   return to_val(LLVMGetAllocatedType(Value_val(alloca)));
+}
+
+/* GitHub issue #1887: the LLVM 20 OCaml bindings build every array result
+   with caml_alloc_tuple_uninit(n), which calls caml_alloc_small(0, 0) for
+   an empty result. A zero-size minor block is invalid in OCaml 5: it
+   corrupts the minor heap, and a later GC scan reads a raw word as a
+   pointer (seen as a segfault in caml_darken). These are the same
+   bindings with the empty case returning Atom(0), the shared empty
+   array. The fields hold tagged LLVM pointers (to_val sets bit 0) or
+   tagged ints, so filling an uninitialised block without caml_initialize
+   is what the upstream code does too; nothing in between allocates. */
+static value takibi_alloc_array(mlsize_t n) {
+  if (n == 0) return Atom(0);
+  if (n <= Max_young_wosize) return caml_alloc_small(n, 0);
+  return caml_alloc_shr(n, 0);
+}
+
+#define Type_val(v) ((LLVMTypeRef)from_val(v))
+
+CAMLprim value takibi_llvm_param_types(value fn_ty) {
+  unsigned n = LLVMCountParamTypes(Type_val(fn_ty));
+  value tys = takibi_alloc_array(n);
+  if (n == 0) return tys;
+  LLVMGetParamTypes(Type_val(fn_ty), (LLVMTypeRef *)Op_val(tys));
+  for (unsigned i = 0; i < n; ++i)
+    Field(tys, i) = to_val((LLVMTypeRef)Field(tys, i));
+  return tys;
+}
+
+CAMLprim value takibi_llvm_struct_element_types(value struct_ty) {
+  unsigned n = LLVMCountStructElementTypes(Type_val(struct_ty));
+  value tys = takibi_alloc_array(n);
+  if (n == 0) return tys;
+  LLVMGetStructElementTypes(Type_val(struct_ty), (LLVMTypeRef *)Op_val(tys));
+  for (unsigned i = 0; i < n; ++i)
+    Field(tys, i) = to_val((LLVMTypeRef)Field(tys, i));
+  return tys;
+}
+
+CAMLprim value takibi_llvm_indices(value instr) {
+  unsigned n = LLVMGetNumIndices(Value_val(instr));
+  const unsigned *indices = LLVMGetIndices(Value_val(instr));
+  value arr = takibi_alloc_array(n);
+  for (unsigned i = 0; i < n; ++i) Field(arr, i) = Val_int(indices[i]);
+  return arr;
+}
+
+CAMLprim value takibi_llvm_params(value fn) {
+  unsigned n = LLVMCountParams(Value_val(fn));
+  value params = takibi_alloc_array(n);
+  if (n == 0) return params;
+  LLVMGetParams(Value_val(fn), (LLVMValueRef *)Op_val(params));
+  for (unsigned i = 0; i < n; ++i)
+    Field(params, i) = to_val((LLVMValueRef)Field(params, i));
+  return params;
+}
+
+CAMLprim value takibi_llvm_call_site_attrs(value call, value index) {
+  unsigned n = LLVMGetCallSiteAttributeCount(Value_val(call), Int_val(index));
+  value attrs = takibi_alloc_array(n);
+  if (n == 0) return attrs;
+  LLVMGetCallSiteAttributes(Value_val(call), Int_val(index),
+                            (LLVMAttributeRef *)Op_val(attrs));
+  for (unsigned i = 0; i < n; ++i)
+    Field(attrs, i) = to_val((LLVMAttributeRef)Field(attrs, i));
+  return attrs;
+}
+
+CAMLprim value takibi_llvm_function_attrs(value fn, value index) {
+  unsigned n = LLVMGetAttributeCountAtIndex(Value_val(fn), Int_val(index));
+  value attrs = takibi_alloc_array(n);
+  if (n == 0) return attrs;
+  LLVMGetAttributesAtIndex(Value_val(fn), Int_val(index),
+                           (LLVMAttributeRef *)Op_val(attrs));
+  for (unsigned i = 0; i < n; ++i)
+    Field(attrs, i) = to_val((LLVMAttributeRef)Field(attrs, i));
+  return attrs;
 }

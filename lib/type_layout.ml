@@ -457,7 +457,7 @@ let check_against_codegen () =
                      name ours codegen_size));
                  let expected_members = expected_llvm_member_count name info dl in
                  let actual_members =
-                   Array.length (Llvm.struct_element_types llty)
+                   Array.length (Llvm_ext.Safe.struct_element_types llty)
                  in
                  if expected_members <> actual_members then
                    raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf

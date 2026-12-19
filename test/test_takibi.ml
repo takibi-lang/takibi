@@ -630,7 +630,7 @@ let SIZES: Sizes = { 1, { sizeof(u16), sizeof(u32) } };
             in
             let array = List.find (fun member ->
               Llvm.classify_type (Llvm.type_of member) = Llvm.TypeKind.Array)
-              (List.init (Array.length (Llvm.struct_element_types (Llvm.type_of value)))
+              (List.init (Array.length (Llvm_ext.Safe.struct_element_types (Llvm.type_of value)))
                  (element value)) in
             Alcotest.(check (list (option int64))) "emitted nested operands"
               [Some 2L; Some 4L]
@@ -2051,7 +2051,7 @@ let parser_tests = [
       in
       match Hashtbl.find_opt Llvm_gen.struct_lltypes "Box485$Holder485" with
       | Some llty ->
-          let bytes = (Llvm.struct_element_types llty).(0) in
+          let bytes = (Llvm_ext.Safe.struct_element_types llty).(0) in
           Alcotest.(check int) "Holder485 layout is two usize fields" 16
             (Llvm.array_length bytes)
       | None -> Alcotest.fail "Box485$Holder485 was not generated");
@@ -7629,6 +7629,37 @@ fn probe() {
       Alcotest.(check bool) "two size1878 instances" true
         (contains_substring ir "@\"size1878$6ptr_u8\"" || contains_substring ir "@size1878$6ptr_u8");
       Alcotest.(check bool) "pointer instance" true (contains_substring ir "size1878$ptr_u8"));
+  (* GitHub issue #1887: the upstream array bindings returned a zero-size
+     minor block for an empty result (caml_alloc_small(0, 0)), which
+     corrupts the OCaml 5 heap. The Safe bindings return the shared empty
+     array, so physical equality with Atom(0) is the faithful check: the
+     upstream result is a distinct, invalid block. *)
+  Alcotest.test_case "llvm safe bindings: an empty array result is the shared empty array" `Quick
+    (fun () ->
+      let ctx = Llvm.global_context () in
+      let m = Llvm.create_module ctx "m1887" in
+      let fty = Llvm.function_type (Llvm.void_type ctx) [||] in
+      let f = Llvm.define_function "f1887" fty m in
+      (* Array.make 0 returns the runtime's Atom(0); a [||] literal may be
+         a per-unit static block, so it is not the reference. *)
+      let atom0 = Obj.repr (Array.make 0 0) in
+      let empty name a = Alcotest.(check bool) name true (Obj.repr a == atom0) in
+      empty "param_types" (Llvm_ext.Safe.param_types fty);
+      empty "struct_element_types" (Llvm_ext.Safe.struct_element_types (Llvm.struct_type ctx [||]));
+      empty "params" (Llvm_ext.Safe.params f);
+      empty "function_attrs" (Llvm_ext.Safe.function_attrs f Llvm.AttrIndex.Function);
+      let b = Llvm.builder_at_end ctx (Llvm.entry_block f) in
+      let call = Llvm.build_call fty f [||] "" b in
+      empty "call_site_attrs" (Llvm_ext.Safe.call_site_attrs call (Llvm.AttrIndex.Param 0));
+      let i64 = Llvm.i64_type ctx in
+      let fty2 = Llvm.function_type i64 [| i64; i64 |] in
+      Alcotest.(check int) "nonempty param_types" 2 (Array.length (Llvm_ext.Safe.param_types fty2));
+      let g = Llvm.define_function "g1887"
+          (Llvm.function_type i64 [| Llvm.struct_type ctx [| i64; i64 |] |]) m in
+      let gb = Llvm.builder_at_end ctx (Llvm.entry_block g) in
+      let field = Llvm.build_extractvalue (Llvm_ext.Safe.params g).(0) 1 "x" gb in
+      Alcotest.(check (array int)) "indices" [| 1 |] (Llvm_ext.Safe.indices field);
+      Llvm.dispose_module m);
   (* GitHub issue #732: generic variants. *)
   Alcotest.test_case "generic variant: instances of one variant, nested instances and inference" `Quick
     (fun () -> ignore (infer {|
@@ -19356,7 +19387,7 @@ let codegen_tests = [
       in
       let ir = Llvm.string_of_llvalue access in
       Alcotest.(check int) "erased guard leaves no runtime parameter"
-        0 (Array.length (Llvm.params access));
+        0 (Array.length (Llvm_ext.Safe.params access));
       Alcotest.(check bool) "accessor returns an ordinary pointer" true
         (contains_substring ir "define ptr @cg_authority_access()");
       Alcotest.(check bool) "authority is not encoded in pointer bits" false
@@ -19400,11 +19431,11 @@ let codegen_tests = [
         | None -> Alcotest.fail "CgAsyncTx layout not found"
       in
       Alcotest.(check int) "RX aggregate plus TX descriptor index parameters"
-        2 (Array.length (Llvm.params start));
+        2 (Array.length (Llvm_ext.Safe.params start));
       Alcotest.(check int) "completion receives the in-flight aggregate"
-        1 (Array.length (Llvm.params complete));
+        1 (Array.length (Llvm_ext.Safe.params complete));
       Alcotest.(check int) "in-flight owner keeps RX index and TX slot"
-        2 (Array.length (Llvm.struct_element_types tx_layout));
+        2 (Array.length (Llvm_ext.Safe.struct_element_types tx_layout));
       Alcotest.(check bool) "start addresses RX runtime fields" true
         (contains_substring start_ir "getelementptr");
       Alcotest.(check bool) "start loads RX runtime fields" true
@@ -19436,9 +19467,9 @@ let codegen_tests = [
       let unlock = find "cg_addr_unlock7" in
       let use = find "cg_addr_use7" in
       Alcotest.(check int) "lock keeps only its runtime pointer"
-        1 (Array.length (Llvm.params lock));
+        1 (Array.length (Llvm_ext.Safe.params lock));
       Alcotest.(check int) "unlock erases its guard and keeps its pointer"
-        1 (Array.length (Llvm.params unlock));
+        1 (Array.length (Llvm_ext.Safe.params unlock));
       let lock_ir = Llvm.string_of_llvalue lock in
       let use_ir = Llvm.string_of_llvalue use in
       Alcotest.(check bool) "guard result lowers to void" true
@@ -19480,7 +19511,7 @@ let codegen_tests = [
         | Some llty -> llty
         | None -> Alcotest.fail "CgTcpDispatch7 layout not found" in
       Alcotest.(check int) "only the i32 runtime state tag remains" 1
-        (Array.length (Llvm.struct_element_types layout));
+        (Array.length (Llvm_ext.Safe.struct_element_types layout));
       let step = match Hashtbl.find_opt Llvm_gen.functions "cg_tcp_step7" with
         | Some (_, f) -> f
         | None -> Alcotest.fail "cg_tcp_step7 not found" in
@@ -19488,7 +19519,7 @@ let codegen_tests = [
         | Some (_, f) -> f
         | None -> Alcotest.fail "cg_tcp_syn7 not found" in
       Alcotest.(check int) "state transition has no runtime view parameter"
-        0 (Array.length (Llvm.params transition));
+        0 (Array.length (Llvm_ext.Safe.params transition));
       let ir = Llvm.string_of_llvalue step in
       Alcotest.(check bool) "dispatch switches on the retained runtime tag" true
         (contains_substring ir "switch i32");
@@ -19523,11 +19554,11 @@ let codegen_tests = [
       let finish = find "cgiv6_finish" in
       let use = find "cgiv6_use" in
       Alcotest.(check int) "begin keeps only its runtime index"
-        1 (Array.length (Llvm.params begin_fn));
+        1 (Array.length (Llvm_ext.Safe.params begin_fn));
       Alcotest.(check int) "transition has no runtime view parameter"
-        0 (Array.length (Llvm.params advance));
+        0 (Array.length (Llvm_ext.Safe.params advance));
       Alcotest.(check int) "sink has no runtime view parameter"
-        0 (Array.length (Llvm.params finish));
+        0 (Array.length (Llvm_ext.Safe.params finish));
       let advance_ir = Llvm.string_of_llvalue advance in
       let use_ir = Llvm.string_of_llvalue use in
       Alcotest.(check bool) "transition lowers to void" true
@@ -19570,7 +19601,7 @@ let codegen_tests = [
         | Some llty -> llty
         | None -> Alcotest.fail "CgIndexedMaybe6 layout not found" in
       Alcotest.(check int) "only the runtime tag remains" 1
-        (Array.length (Llvm.struct_element_types layout)));
+        (Array.length (Llvm_ext.Safe.struct_element_types layout)));
 
   Alcotest.test_case
     "Slice 5 ABI: function pointer effect contracts erase" `Quick
@@ -19583,7 +19614,7 @@ let codegen_tests = [
       match Hashtbl.find_opt Llvm_gen.functions "cgeffect_indirect5" with
       | Some (_, f) ->
           Alcotest.(check int) "only the runtime callback parameter remains"
-            1 (Array.length (Llvm.params f));
+            1 (Array.length (Llvm_ext.Safe.params f));
           Alcotest.(check bool) "callback parameter is an opaque pointer"
             true
             (Llvm.classify_type (Llvm.type_of (Llvm.param f 0)) =
@@ -19629,7 +19660,7 @@ let codegen_tests = [
                 match Llvm.repr_of_attr attr with
                 | Llvm.AttrRepr.Enum (k, _) -> k = kind
                 | _ -> false)
-              (Llvm.function_attrs f Llvm.AttrIndex.Function)
+              (Llvm_ext.Safe.function_attrs f Llvm.AttrIndex.Function)
         | None -> Alcotest.failf "function '%s' not found" name
       in
       Alcotest.(check bool) "inline fn is alwaysinline" true
@@ -19700,7 +19731,7 @@ let codegen_tests = [
       match Hashtbl.find_opt Llvm_gen.functions "cgeffect4" with
       | Some (_, f) ->
           Alcotest.(check int) "runtime parameter count" 0
-            (Array.length (Llvm.params f))
+            (Array.length (Llvm_ext.Safe.params f))
       | None -> Alcotest.fail "function 'cgeffect4' not found");
 
   Alcotest.test_case
@@ -19736,7 +19767,7 @@ let codegen_tests = [
       let set = find "cgm4_set" in
       let use = find "cgm4_use" in
       Alcotest.(check int) "mutable borrow plus value parameters"
-        2 (Array.length (Llvm.params set));
+        2 (Array.length (Llvm_ext.Safe.params set));
       Alcotest.(check bool) "first parameter is an opaque pointer"
         true (Llvm.classify_type (Llvm.type_of (Llvm.param set 0)) = Llvm.TypeKind.Pointer);
       let set_ir = Llvm.string_of_llvalue set in
@@ -19760,12 +19791,12 @@ let codegen_tests = [
       let ptr = find "cg_region_ptr" in
       let slice = find "cg_region_slice" in
       Alcotest.check Alcotest.int "raw pointer stays one pointer" 1
-        (Array.length (Llvm.params ptr));
+        (Array.length (Llvm_ext.Safe.params ptr));
       Alcotest.check Alcotest.bool "raw pointer parameter ABI" true
         (Llvm.classify_type (Llvm.type_of (Llvm.param ptr 0)) =
          Llvm.TypeKind.Pointer);
       Alcotest.check Alcotest.int "slice stays one fat-value parameter" 1
-        (Array.length (Llvm.params slice));
+        (Array.length (Llvm_ext.Safe.params slice));
       Alcotest.check Alcotest.bool "slice aggregate ABI" true
         (Llvm.classify_type (Llvm.type_of (Llvm.param slice 0)) =
          Llvm.TypeKind.Struct))
@@ -19844,9 +19875,9 @@ let codegen_tests = [
       let consume = find "cgv_consume" in
       let use = find "cgv_use" in
       Alcotest.(check int) "mint has zero runtime parameters"
-        0 (Array.length (Llvm.params mint));
+        0 (Array.length (Llvm_ext.Safe.params mint));
       Alcotest.(check int) "consume keeps only its i32 parameter"
-        1 (Array.length (Llvm.params consume));
+        1 (Array.length (Llvm_ext.Safe.params consume));
       let mint_ir = Llvm.string_of_llvalue mint in
       let consume_ir = Llvm.string_of_llvalue consume in
       let use_ir = Llvm.string_of_llvalue use in
@@ -19882,7 +19913,7 @@ let codegen_tests = [
       let transform = find "cgvm_transform" in
       let use = find "cgvm_use" in
       Alcotest.(check int) "transform has no runtime parameters"
-        0 (Array.length (Llvm.params transform));
+        0 (Array.length (Llvm_ext.Safe.params transform));
       let transform_ir = Llvm.string_of_llvalue transform in
       let use_ir = Llvm.string_of_llvalue use in
       Alcotest.(check bool) "transform lowers to void" true
@@ -19928,7 +19959,7 @@ let codegen_tests = [
         | Some llty -> llty
         | None -> Alcotest.fail "CgVariantMaybe3 layout not found" in
       Alcotest.(check int) "tag plus one runtime payload field" 2
-        (Array.length (Llvm.struct_element_types layout));
+        (Array.length (Llvm_ext.Safe.struct_element_types layout));
       let use = match Hashtbl.find_opt Llvm_gen.functions "cgv3_use" with
         | Some (_, f) -> f
         | None -> Alcotest.fail "cgv3_use not found" in
@@ -19965,7 +19996,7 @@ let codegen_tests = [
         | Some llty -> llty
         | None -> Alcotest.fail "CgVariantViewMaybe3 layout not found" in
       Alcotest.(check int) "only the i32 tag remains" 1
-        (Array.length (Llvm.struct_element_types layout));
+        (Array.length (Llvm_ext.Safe.struct_element_types layout));
       let wrap = match Hashtbl.find_opt Llvm_gen.functions "cgv_view3_wrap" with
         | Some (_, f) -> f
         | None -> Alcotest.fail "cgv_view3_wrap not found" in
@@ -20052,7 +20083,7 @@ let codegen_tests = [
       in
       let ir = Llvm.string_of_llvalue exchange in
       Alcotest.(check int) "erased guard leaves only the replacement parameter"
-        1 (Array.length (Llvm.params exchange));
+        1 (Array.length (Llvm_ext.Safe.params exchange));
       Alcotest.(check bool) "stable slot loads the old owner package" true
         (contains_substring ir "stable_old = load");
       Alcotest.(check bool) "stable slot stores the replacement package" true
@@ -20664,7 +20695,7 @@ let codegen_tests = [
           fn pad_takes(p: PadPair) -> u32 { return p.count; }");
        let members name =
          match Hashtbl.find_opt Llvm_gen.struct_lltypes name with
-         | Some llty -> Array.length (Llvm.struct_element_types llty)
+         | Some llty -> Array.length (Llvm_ext.Safe.struct_element_types llty)
          | None -> Alcotest.failf "no LLVM type registered for %s" name
        in
        Alcotest.(check int) "an ordinary struct keeps one member per field"
@@ -30342,7 +30373,7 @@ fn check() {
                  match Llvm.repr_of_attr attr with
                  | Llvm.AttrRepr.String ("target-features", v) -> Some v
                  | _ -> acc) None
-                 (Llvm.function_attrs fn Llvm.AttrIndex.Function) in
+                 (Llvm_ext.Safe.function_attrs fn Llvm.AttrIndex.Function) in
          let strict name =
            match features name with
            | Some v -> contains_substring v "+strict-align"
@@ -31092,9 +31123,9 @@ fn check() {
        let usize_ty = find "Boxg207$usize" in
        let u8_ty = find "Boxg207$u8" in
        Alcotest.(check int) "Boxg207$usize has 1 field"
-         1 (Array.length (Llvm.struct_element_types usize_ty));
+         1 (Array.length (Llvm_ext.Safe.struct_element_types usize_ty));
        Alcotest.(check int) "Boxg207$u8 has 1 field"
-         1 (Array.length (Llvm.struct_element_types u8_ty));
+         1 (Array.length (Llvm_ext.Safe.struct_element_types u8_ty));
        Alcotest.(check bool) "the two instantiations are genuinely distinct LLVM types"
          true (usize_ty <> u8_ty));
 
@@ -31231,7 +31262,7 @@ fn check() {
          | Some llty -> llty
          | None -> Alcotest.failf "%s not registered in struct_lltypes" name
        in
-       let arr_len llty = Llvm.array_length (Llvm.struct_element_types llty).(0) in
+       let arr_len llty = Llvm.array_length (Llvm_ext.Safe.struct_element_types llty).(0) in
        let ty3 = find "FixedBufCg$usize$3" in
        let ty5 = find "FixedBufCg$usize$5" in
        Alcotest.(check int) "N=3 array field has length 3" 3 (arr_len ty3);
@@ -31255,7 +31286,7 @@ fn check() {
          | None -> Alcotest.fail "FixedBufCg2$usize$3 not registered"
        in
        Alcotest.(check int) "N + 1 = 4"
-         4 (Llvm.array_length (Llvm.struct_element_types ty).(0)));
+         4 (Llvm.array_length (Llvm_ext.Safe.struct_element_types ty).(0)));
 
   Alcotest.test_case
     "a generic function call infers BOTH its type parameter and its value \
@@ -32559,7 +32590,7 @@ let record_loan_contract_tests = [
         (List.length !Llvm_gen.trap_sites);
       let destructor = Option.get (Llvm.lookup_function "destroy" !Llvm_gen.the_module) in
       Alcotest.(check int) "only the existing owner operand" 1
-        (Array.length (Llvm.params destructor));
+        (Array.length (Llvm_ext.Safe.params destructor));
       Alcotest.(check bool) "checker contract erased" false
         (contains_substring (Llvm.string_of_llmodule !Llvm_gen.the_module)
           "record_mutates_"));
@@ -34978,7 +35009,7 @@ let loan_transfer_tests = [
       match Llvm.lookup_function "transfer" !Llvm_gen.the_module with
       | Some fn ->
           Alcotest.(check int) "no runtime proof arguments" 0
-            (Array.length (Llvm.params fn));
+            (Array.length (Llvm_ext.Safe.params fn));
           Alcotest.(check bool) "plain pointer result" true
             (contains_substring (Llvm.string_of_llvalue fn) "define ptr @transfer()")
       | None -> Alcotest.fail "transfer function not generated");
@@ -35131,9 +35162,9 @@ let witness_change_tests =
         let find name = match Hashtbl.find_opt Llvm_gen.functions name with
           | Some (_, fn) -> fn | None -> Alcotest.failf "%s missing" name in
         Alcotest.(check int) "transfer has no runtime parameters"
-          0 (Array.length (Llvm.params (find "transfer")));
+          0 (Array.length (Llvm_ext.Safe.params (find "transfer")));
         Alcotest.(check int) "caller keeps only scalar parameter"
-          1 (Array.length (Llvm.params (find "probe")));
+          1 (Array.length (Llvm_ext.Safe.params (find "probe")));
         let ir = Llvm.string_of_llvalue (find "probe") in
         Alcotest.(check bool) "ordinary zero-operand call" true
           (contains_substring ir "call void @transfer()");

@@ -45,3 +45,27 @@ let check_linked_major () =
   match major_mismatch ~header:(header_major ()) ~linked:(linked_major ()) with
   | None -> ()
   | Some msg -> prerr_endline msg; exit 2
+
+(* GitHub issue #1887: the upstream bindings of these return arrays built
+   with caml_alloc_small(0, 0) when empty, which corrupts the OCaml 5 heap.
+   The same functions with a valid empty array; llvm_gen.ml opens this
+   after Llvm, and scripts/check_llvm_safe_bindings.py refuses a direct
+   use of the upstream names. *)
+module Safe = struct
+  external param_types : Llvm.lltype -> Llvm.lltype array
+    = "takibi_llvm_param_types"
+  external struct_element_types : Llvm.lltype -> Llvm.lltype array
+    = "takibi_llvm_struct_element_types"
+  external indices : Llvm.llvalue -> int array = "takibi_llvm_indices"
+  external params : Llvm.llvalue -> Llvm.llvalue array = "takibi_llvm_params"
+  external call_site_attrs_raw : Llvm.llvalue -> int -> Llvm.llattribute array
+    = "takibi_llvm_call_site_attrs"
+  external function_attrs_raw : Llvm.llvalue -> int -> Llvm.llattribute array
+    = "takibi_llvm_function_attrs"
+  let attr_index : Llvm.AttrIndex.t -> int = function
+    | Llvm.AttrIndex.Function -> -1
+    | Llvm.AttrIndex.Return -> 0
+    | Llvm.AttrIndex.Param n -> 1 + n
+  let call_site_attrs call index = call_site_attrs_raw call (attr_index index)
+  let function_attrs fn index = function_attrs_raw fn (attr_index index)
+end

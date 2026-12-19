@@ -1,4 +1,6 @@
 open Llvm
+(* GitHub issue #1887: heap-safe replacements for upstream array bindings. *)
+open Llvm_ext.Safe
 open Ast
 
 exception Error of string
