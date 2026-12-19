@@ -2,11 +2,11 @@
   "date": "2026-12-19",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "b2568ac15a83dcb8ee53be67c1216276104d9145a25d0cf618709a237aa2ee04",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 3a7e5669: this branch's review, rebound to the merged sources (upstream's record was 2026-12-19 incremental/measured). Issue #1781: lib/generic_variant.ml keys a function-pointer type argument by its signature and refuses two instances sharing a layout name with different runtime shapes. Compiler only; no kernel source or link script change, and no kernel generic variant takes a fn type argument.",
+  "source_sha256": "688338b7348f33a13e1a4e6b44912fef132bd8f40a8877650ac9d679bd18f8ed",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 35aaaf48: this branch's review, rebound to the merged sources (upstream's record was 2026-12-19 incremental/measured). Issue #1878 (stacked on #1781): generic_variant and monomorphize instance keys length-prefix names holding '_' and composite components, and monomorphize refuses two instantiations under one mangled name. Compiler only. Issue #1781: fn type arguments keyed by signature, plus a same-name shape guard.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against origin/main: test-image and production text, data, BSS and usable_ram_start unchanged on qemu and rpi5; production image bytes identical on both. Accepted: no space cost.",
+  "assessment": "Measured with scripts/space_delta.py against origin/main (#1781) and against 7aaf141da (#1878): text, data, BSS and usable_ram_start unchanged on qemu and rpi5; production image bytes identical on both. Accepted: no space cost.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
