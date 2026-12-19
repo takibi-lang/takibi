@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2271 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2272 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 503 |
-| tooling | 557 |
+| tooling | 558 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 735 |
+| test | 736 |
 | qemu | 49 |
 | hardware | 49 |
 | review | 1308 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 305 |
 | compiler lint | 20 |
 | model check | 65 |
-| build check | 759 |
+| build check | 760 |
 | test | 484 |
 | none | 620 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 77 | 95 | 6 | 10 | 102 | 183 | 20 | 4 | 9 | 0 | 0 | 506 |
+| 2026-12 | 77 | 95 | 6 | 10 | 102 | 184 | 20 | 4 | 9 | 0 | 0 | 507 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 122 | 4 | 13 | 353 | 1 | 506 |
+| 2026-12 | 7 | 4 | 2 | 123 | 4 | 13 | 353 | 1 | 507 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 9 | 8 | 209 | 105 | 136 | 506 |
+| 2026-12 | 39 | 9 | 8 | 210 | 105 | 136 | 507 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -319,3 +319,4 @@ every total and trend below leaves them out.
 | D2800 | 2026-12-19 | tooling | defect_rebase.relog rebuilt the table from upstream's rows plus the branch's added and edited ones, so a row the branch removed came back after a rebase (the #1895 duplicate removals were undone) | build check | #1895 |
 | D2801 | 2026-12-19 | tooling | checkpoint_rebase.py --stack exited 4 at a conflict outside its resolvable files with no way to resume, so after a hand fix the post-rebase steps (ledger relog, defect renumbering, checkpoint re-record) and the rest of the stack had to be redriven by a one-off script (#1890 rebase) | build check | #1900 |
 | D2802 | 2026-12-19 | tooling | run_kernel_shell_qemu.sh stamped QEMU_LAUNCH_NS before its own resource_lease_vcpu_acquire, so make kernelsh-qemu reported the vCPU queue wait as UART-connect and boot-phase time (#1906) | build check | #1906 |
+| D2803 | 2026-12-19 | tooling | the #1906 Python-runner scan in check_lane_timing_waits walked kernel/ with rglob, which check_source_scan_cache refuses because it reads kernel/build (#1686) | build check | #1906 |
