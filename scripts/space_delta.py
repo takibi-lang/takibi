@@ -52,8 +52,22 @@ def sh(args, cwd):
 BUILD_TARGETS = ("kernelbuild-qemu", "kernelbuild-rpi5", "kernelbuild-production")
 
 
-def build(tree):
-    sh(["make", *BUILD_TARGETS], tree)
+def build(tree, log, argv=None):
+    """Build the targets in `tree`, writing make's output to `log`.
+
+    On failure stop with the log's path: the base tree is removed on the way
+    out, so the log lives in the git directory, not in it (GitHub issue
+    #1874: the output used to go to DEVNULL and the error named no cause).
+    """
+    log = Path(log)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "wb") as out:
+        result = subprocess.run(argv or ["make", *BUILD_TARGETS], cwd=tree,
+                                stdout=out, stderr=subprocess.STDOUT,
+                                timeout=3600, check=False)
+    if result.returncode != 0:
+        raise SystemExit(f"space_delta: build in {tree} failed "
+                         f"(exit {result.returncode}); log: {log}")
 
 
 def scratch_parent():
@@ -139,13 +153,14 @@ def parse_args(argv):
 
 def main():
     base = parse_args(sys.argv[1:]).base
-    build(ROOT)
+    logs = scratch_parent() / "space-delta"
+    build(ROOT, logs / "change.log")
     with tempfile.TemporaryDirectory(prefix="takibi-space-base-",
                                      dir=scratch_parent()) as tmp:
         tree = Path(tmp) / "base"
         sh(["git", "worktree", "add", "-q", "--detach", str(tree), base], ROOT)
         try:
-            build(tree)
+            build(tree, logs / "base.log")
             print(f"base {base} -> working tree")
             print("| | " + " | ".join(f"{t} base | {t} change" for t in TARGETS) + " |")
             rows = {}

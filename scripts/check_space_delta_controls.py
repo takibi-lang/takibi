@@ -7,9 +7,11 @@ import contextlib
 import io
 import re
 import sys
+import tempfile
+from pathlib import Path
 
 from pass_line import report_pass
-from space_delta import (BUILD_TARGETS, ROOT, image_verdict, parse_args,
+from space_delta import (BUILD_TARGETS, ROOT, build, image_verdict, parse_args,
                          symbol_deltas, symbol_sizes)
 
 
@@ -71,6 +73,28 @@ def symbol_claims():
     ]
 
 
+def build_log_claims():
+    """A failing build keeps its output and names the log (#1874)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp) / "sub" / "base.log"
+        try:
+            build(tmp, log, argv=[sys.executable, "-c",
+                                  "print('compile error here'); raise SystemExit(3)"])
+            message = ""
+        except SystemExit as stop:
+            message = str(stop.code)
+        kept = log.exists() and "compile error here" in log.read_text()
+        ok_log = Path(tmp) / "ok.log"
+        build(tmp, ok_log, argv=[sys.executable, "-c", "print('fine')"])
+        return [
+            (kept, "a failing build's output was not kept in its log"),
+            (str(log) in message and "exit 3" in message,
+             "a failing build's error did not name its log and exit status"),
+            (ok_log.read_text().strip() == "fine",
+             "a passing build's output was not written to its log"),
+        ]
+
+
 def main() -> int:
     claims = [
         (parse_args([]).base == "origin/main", "no argument is not origin/main"),
@@ -80,6 +104,7 @@ def main() -> int:
     ]
     claims.extend(symbol_claims())
     claims.extend(build_target_claims())
+    claims.extend(build_log_claims())
     claims.extend([
         (image_verdict(b"abcd", b"abcd") == "identical",
          "equal production images were not called identical"),
@@ -99,7 +124,7 @@ def main() -> int:
                 "default and named bases are taken; --help and an unknown "
                 "option stop before any build, symbol deltas separate read-only data, "
                 "production image bytes are compared, and every build target "
-                "is a kernel-build-locked wrapper",
+                "is a kernel-build-locked wrapper whose failure names its kept log",
                 cases=len(claims))
     return 0
 
