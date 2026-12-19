@@ -501,7 +501,6 @@ ref	kernel/kernel/profile_samples.tkb	platform_pmu_irq_debug	fn	kernel/arch/arm6
 ref	kernel/kernel/profile_samples.tkb	profile_session_exists	fn	kernel/kernel/profile_session.tkb
 ref	kernel/kernel/profile_samples.tkb	profile_session_irq	fn	kernel/kernel/profile_session.tkb
 ref	kernel/kernel/profile_samples.tkb	profile_session_sampling	fn	kernel/kernel/profile_session.tkb
-ref	kernel/kernel/profile_session.tkb	FRAME_RECORD_RETURN_OFFSET	const	kernel/arch/arm64/kernel/arch_frame.tkb
 ref	kernel/kernel/profile_session.tkb	FrameRef	type	kernel/arch/arm64/kernel/frame_ref.tkb
 ref	kernel/kernel/profile_session.tkb	FrameStackWord	type	kernel/arch/arm64/kernel/frame_ref.tkb
 ref	kernel/kernel/profile_session.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb

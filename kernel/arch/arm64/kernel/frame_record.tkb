@@ -1,0 +1,15 @@
+// GitHub issue #1863: kept apart from arch_frame.tkb so a harness can
+// check the record layout without arch_frame's frame and assembly closure
+// (kernel/tests/riscv32_kernel/boot.tkb).
+
+// GitHub issue #1841 slice 6, #1863: the frame record the profilers walk
+// (profile_session.tkb's irqsoff and sampled-PC walks), named by address
+// from the frame pointer. On AArch64 the frame pointer is x29 and points at
+// the record: the caller's x29 at the pointer, its return address 8 above.
+inline fn frame_record_previous_address(fp: usize) -> usize {
+    return fp;
+}
+
+inline fn frame_record_return_address(fp: usize) -> usize {
+    return fp + 8;
+}

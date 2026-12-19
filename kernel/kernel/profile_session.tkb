@@ -59,6 +59,7 @@
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/arch/@/kernel/pmu_extern.tkb";
 use "kernel/arch/@/kernel/caller_frame_extern.tkb";
+use "kernel/arch/@/kernel/frame_record.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/arch/@/kernel/atomic_u64.tkb";
 use "kernel/lib/execution_model.tkb";
@@ -611,8 +612,9 @@ variant IrqsoffSink { Open; LongestTo; Standing; }
 // scratch chain (Standing) with the return addresses of the caller chain
 // above the function that called the hook (frame 0 is the hook's own
 // record, whose return lies in mutex_irq_save/restore; it is skipped).
-// Unwritten slots are 0. Never faults: every record read is 16-byte
-// aligned, strictly above the previous one, and read only through
+// Unwritten slots are 0. Never faults: every frame pointer is 16-byte
+// aligned and strictly above the previous one, and its record (named by
+// frame_record_previous_address/frame_record_return_address) is read only through
 // frame_current_stack_word, which reads nothing outside the caller's own
 // process kernel stack.
 private fn irqsoff_walk(cpu: CpuHere, target: IrqsoffSink,
@@ -626,11 +628,11 @@ private fn irqsoff_walk(cpu: CpuHere, target: IrqsoffSink,
         if (fp % 16 != 0) { break; }
         let mut previous: usize = 0;
         let mut return_pc: usize = 0;
-        match frame_current_stack_word(sp, fp) {
+        match frame_current_stack_word(sp, frame_record_previous_address(fp)) {
             FrameStackWord::Outside => { break; }
             FrameStackWord::Word(word) => { previous = word; }
         }
-        match frame_current_stack_word(sp, fp + FRAME_RECORD_RETURN_OFFSET) {
+        match frame_current_stack_word(sp, frame_record_return_address(fp)) {
             FrameStackWord::Outside => { break; }
             FrameStackWord::Word(word) => { return_pc = word; }
         }
@@ -959,13 +961,13 @@ private fn profile_record_fill(record: borrow &mut ProfileRecord,
                 record.stop = PROFILE_STOP_DEPTH;
                 walking = false;
             } else {
-                match frame_interrupted_stack_word(frame, fp) {
+                match frame_interrupted_stack_word(frame, frame_record_previous_address(fp)) {
                     FrameStackWord::Outside => {
                         record.stop = PROFILE_STOP_RANGE;
                         walking = false;
                     }
                     FrameStackWord::Word(previous) => {
-                        match frame_interrupted_stack_word(frame, fp + FRAME_RECORD_RETURN_OFFSET) {
+                        match frame_interrupted_stack_word(frame, frame_record_return_address(fp)) {
                             FrameStackWord::Outside => {
                                 record.stop = PROFILE_STOP_RANGE;
                                 walking = false;

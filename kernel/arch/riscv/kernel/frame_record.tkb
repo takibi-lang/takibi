@@ -1,0 +1,18 @@
+// GitHub issue #1863: kept apart from arch_frame.tkb so a harness can
+// check the record layout without arch_frame's frame and assembly closure
+// (kernel/tests/riscv32_kernel/boot.tkb).
+
+// GitHub issue #1863: the frame record the profilers walk
+// (profile_session.tkb), named by address from the frame pointer. With
+// LLVM's frame-pointer=all on riscv32, s0 is the CFA and the record sits
+// below it: ra at s0-4, the caller's s0 at s0-8. A pointer below 8 has no
+// record; 0 is never a stack word, so frame_*_stack_word end the walk.
+inline fn frame_record_previous_address(fp: usize) -> usize {
+    if (fp < 8) { return 0; }
+    return fp - 8;
+}
+
+inline fn frame_record_return_address(fp: usize) -> usize {
+    if (fp < 8) { return 0; }
+    return fp - 4;
+}

@@ -2,9 +2,10 @@
 // code names (kernel/arch/arm64/kernel/arch_frame.tkb, #1551), over the
 // riscv32 frame of frame_ref.tkb. Nothing here mints or dereferences.
 //
-// Current limitations (2026-12-18):
-// - The profilers get no frame-record chain on riscv: see
-//   frame_interrupted_frame_pointer (#1863).
+// Current limitations (2026-12-19):
+// - caller_frame_extern.tkb still reports no caller frame, so the irqsoff
+//   walk stops at once on riscv; the sampled-PC walk follows s0 (#1863).
+use "kernel/arch/riscv/kernel/frame_record.tkb";
 use "kernel/arch/riscv/kernel/frame_ref.tkb";
 use "kernel/arch/riscv/kernel/user_entry_extern.tkb";
 
@@ -17,17 +18,9 @@ const FRAME_SAVED_STATE_WORD: usize = 32;
 // stay closed to the kernel after sret, riscv's PAN; #1194).
 const FRAME_KERNEL_TICK_STATE: usize = 0x120;
 
-// GitHub issue #1863: unused while frame_interrupted_frame_pointer returns
-// 0, which stops profile_session.tkb's walks before their first read.
-// Defined only so they compile. riscv's record is below s0 (ra at s0-4, the
-// caller's s0 at s0-8), which no positive offset reaches; #1863 names the
-// record by address instead.
-const FRAME_RECORD_RETURN_OFFSET: usize = 4;
-
-// No chain on riscv yet (#1863): 0 ends the walk at once, as
-// caller_frame_extern.tkb's caller frame does.
-inline fn frame_interrupted_frame_pointer(frame: borrow FrameRef[process, level]) -> usize {
-    return 0;
+// The frame pointer the interrupted code was using: s0 (x8).
+inline fn frame_interrupted_frame_pointer(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    return frame_general(frame, 8);
 }
 
 // Where the frame resumes: sepc.

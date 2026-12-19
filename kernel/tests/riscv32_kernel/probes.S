@@ -18,3 +18,12 @@ rv_probe_breakpoint:
 rv_probe_illegal:
     csrr  t0, mhartid
     ret
+
+/* GitHub issue #1863: the caller's frame pointer. A leaf with no frame of
+ * its own, so s0 is still the calling Takibi function's (its CFA under
+ * frame-pointer=all), for boot.tkb's frame-record check. */
+    .balign 4
+    .globl rv_frame_pointer
+rv_frame_pointer:
+    mv    a0, s0
+    ret

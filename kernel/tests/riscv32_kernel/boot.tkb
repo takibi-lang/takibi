@@ -25,6 +25,7 @@ use "kernel/arch/@/kernel/ipi.tkb";
 use "kernel/arch/@/mm/sv32.tkb";
 use "kernel/boot/fdt.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
+use "kernel/arch/@/kernel/frame_record.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
@@ -102,6 +103,8 @@ let USER_CODE_MAPPING: Sv32Mapping = Sv32Mapping::UserCode;
 
 extern fn rv_probe_breakpoint();
 extern fn rv_probe_illegal();
+// The caller's s0 (probes.S, #1863).
+extern fn rv_frame_pointer() -> usize;
 
 // The lines scripts/run_riscv32_kernel_qemutest.py expects, byte for byte.
 fn boot_line() -> []const u8 {
@@ -110,6 +113,10 @@ fn boot_line() -> []const u8 {
 
 fn traps_pass_line() -> []const u8 {
     return bs"PASS riscv32 traps: breakpoint illegal-instruction timer\n";
+}
+
+fn frames_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 frames: the frame record is not where arch_frame names it\n";
 }
 
 fn traps_fail_line() -> []const u8 {
@@ -285,6 +292,32 @@ fn traps_check(dtb: usize) {
         uart_puts(traps_pass_line());
     } else {
         uart_puts(traps_fail_line());
+        stop();
+    }
+}
+
+// GitHub issue #1863: the profilers' frame record, as arch_frame.tkb names
+// it, against the record LLVM's frame-pointer=all prologue really writes.
+// frame_record_inner's record must hold frame_record_outer's s0 and a
+// nonzero, 4-aligned return address (RV32IMA has no compressed code). Silent on success: the traps
+// PASS line follows; a mismatch prints the frames FAIL line and stops.
+noinline fn frame_record_inner(outer_fp: usize) -> bool !{unsafe} {
+    let fp: usize = rv_frame_pointer();
+    let previous: *usize = unsafe { frame_record_previous_address(fp) as *usize };
+    let ret: *usize = unsafe { frame_record_return_address(fp) as *usize };
+    let return_pc: usize = *ret;
+    return fp % 16 == 0 && fp < outer_fp && *previous == outer_fp
+        && return_pc != 0 && return_pc % 4 == 0;
+}
+
+noinline fn frame_record_outer() -> bool !{unsafe} {
+    let fp: usize = rv_frame_pointer();
+    return frame_record_inner(fp);
+}
+
+fn frames_check() !{unsafe} {
+    if (frame_record_outer() == false) {
+        uart_puts(frames_fail_line());
         stop();
     }
 }
@@ -482,6 +515,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
         while (true) {}
     }
     uart_puts(boot_line());
+    frames_check();
     traps_check(dtb);
     ring_check(dtb);
     timers_check();

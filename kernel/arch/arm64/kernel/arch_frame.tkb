@@ -15,6 +15,7 @@
 //   EL0t mode mask stay frame_ref.tkb's.
 // - frame_saved_state_is_user and FRAME_KERNEL_TICK_STATE encode AArch64
 //   SPSR values; a caller compares them, never builds one bit by bit.
+use "kernel/arch/arm64/kernel/frame_record.tkb";
 use "kernel/arch/arm64/kernel/frame_ref.tkb";
 use "kernel/arch/arm64/kernel/user_entry_extern.tkb";
 
@@ -26,12 +27,6 @@ const FRAME_SAVED_STATE_WORD: usize = 33;
 // PAN (bit 22) matters: an eret restores it from this word, and without it the
 // kernel would run on with user pages open to it (#1194). RES0 without FEAT_PAN.
 const FRAME_KERNEL_TICK_STATE: usize = 0x4003C5;
-
-// GitHub issue #1841 slice 6: the frame record the profilers walk
-// (profile_session.tkb's irqsoff and sampled-PC walks). On AArch64 the
-// frame pointer is x29, and a record is the caller's x29 at the pointer
-// and its return address FRAME_RECORD_RETURN_OFFSET bytes above.
-const FRAME_RECORD_RETURN_OFFSET: usize = 8;
 
 // The frame pointer the interrupted code was using: x29.
 inline fn frame_interrupted_frame_pointer(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
