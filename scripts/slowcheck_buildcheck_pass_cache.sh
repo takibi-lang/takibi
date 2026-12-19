@@ -42,15 +42,15 @@ expect() { # expect RUNS-AFTER DESCRIPTION OUTPUT
 
 export TAKIBI_PASS_CACHE=1
 out=$(run); expect 1 "first run"
-echo "$out" | grep -q 'PASS fake-check' || fail "first run output: $out"
+grep -q 'PASS fake-check' <<< "$out" || fail "first run output: $out"
 out=$(run); expect 1 "identical inputs"
-echo "$out" | grep -q '^PASS fake-check' || fail "reuse did not replay the PASS line: $out"
-echo "$out" | grep -q '^REUSED fake:' || fail "reuse not named: $out"
+grep -q '^PASS fake-check' <<< "$out" || fail "reuse did not replay the PASS line: $out"
+grep -q '^REUSED fake:' <<< "$out" || fail "reuse not named: $out"
 
 echo 'fn b() {}' >> "$t/kernel/mm/a.tkb"; run >/dev/null; expect 2 "edited kernel source"
 run >/dev/null; expect 2 "edited kernel source, second run"
 echo 'regenerated' > "$t/kernel/build/user/ext2.tkz"; out=$(run); expect 3 "edited generated kernel/build file"
-echo "$out" | grep -q '1 input(s) differ from the newest receipt.*file:kernel/build/user/ext2.tkz' || fail "a miss did not name the changed file: $out"
+grep -q '1 input(s) differ from the newest receipt.*file:kernel/build/user/ext2.tkz' <<< "$out" || fail "a miss did not name the changed file: $out"
 echo '# c' >> "$t/scripts/overlay_pass_cache.py"; run >/dev/null; expect 4 "edited scripts/ file"
 printf '#!/bin/sh\nexit 0 \n' > "$t/bin/compiler"; run >/dev/null; expect 5 "edited compiler binary"
 TAKIBI_KERNEL_COMPILE_FLAGS="--target r" run >/dev/null; expect 6 "changed compile flags"
@@ -67,7 +67,7 @@ expect 9 "a failure is not recorded"
 
 echo 'fn d() {}' >> "$t/kernel/mm/a.tkb"
 out=$(MUTATE="$t/kernel/mm/a.tkb" run); expect 10 "tree changed during run"
-echo "$out" | grep -q 'inputs changed during the run' || fail "mid-run change not named: $out"
+grep -q 'inputs changed during the run' <<< "$out" || fail "mid-run change not named: $out"
 run >/dev/null; expect 11 "nothing recorded for a mid-run change"
 
 TAKIBI_PASS_CACHE= run >/dev/null; expect 12 "cache off"
