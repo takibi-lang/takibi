@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2266 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2275 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 247 |
+| class `worker-slip` (a slip in a worker's own procedure) | 250 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 165 |
 
@@ -80,11 +80,11 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 334 |
-| kernel | 638 |
+| kernel | 642 |
 | linux_user | 24 |
 | model | 53 |
-| test | 504 |
-| tooling | 552 |
+| test | 505 |
+| tooling | 553 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 12 |
-| test | 733 |
+| test | 735 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1303 |
+| review | 1307 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,8 +111,8 @@ every total and trend below leaves them out.
 | type system | 305 |
 | compiler lint | 21 |
 | model check | 65 |
-| build check | 752 |
-| test | 484 |
+| build check | 754 |
+| test | 488 |
 | none | 620 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 81 | 89 | 6 | 10 | 103 | 178 | 20 | 4 | 9 | 0 | 0 | 500 |
+| 2026-12 | 81 | 93 | 6 | 10 | 104 | 179 | 20 | 4 | 9 | 0 | 0 | 506 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 3 | 120 | 4 | 13 | 348 | 1 | 500 |
+| 2026-12 | 7 | 4 | 3 | 122 | 4 | 13 | 352 | 1 | 506 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 10 | 8 | 202 | 105 | 136 | 500 |
+| 2026-12 | 39 | 10 | 8 | 204 | 109 | 136 | 506 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -314,3 +314,12 @@ every total and trend below leaves them out.
 | D2772 | 2026-12-19 | worker-slip | the #1894 harness wrote its sstatus masks as const initializers with |, which const expressions do not accept | compiler lint | #1894 |
 | D2773 | 2026-12-19 | worker-slip | the #1894 planted sstatus control called frame_ref.tkb private frame_word from a copied frame_resume.tkb | compiler lint | #1894 |
 | D2774 | 2026-12-19 | test | the #1881 wait-helper image check treated every register-source csrs sstatus as a possible SIE set, so the #1894 breakpoint probe setting sstatus.SUM from lui t0 made traps_check fail once the branches met on rebase | build check | #1894,#1881 |
+| D2775 | 2026-12-19 | kernel | getpeername answered only fd 0 (the terminal) with a fixed zero AF_INET sockaddr_in and returned EFAULT for every other descriptor, so a connected socket never got its peer and non-sockets or listeners never got ENOTSOCK or ENOTCONN | test | #1864 |
+| D2776 | 2026-12-19 | worker-slip | the #1864 EL0 getpeername probe cast its slice to a raw pointer, one cast over user_payload.tkb's trusted-modules row | build check | #1864 |
+| D2777 | 2026-12-19 | tooling | the production QEMU boot recipe wrapped its runner in a 120s timeout and the runner took its vCPU lease inside it, so a lane queued behind other guests was killed with exit 124 before its guest started | build check | #1899,#1864 |
+| D2778 | 2026-12-19 | kernel | setsockopt never resolved its descriptor, so an unused fd or a non-socket got 0 or EFAULT instead of EBADF or ENOTSOCK | test | #1893 |
+| D2779 | 2026-12-19 | kernel | the setsockopt arm read optname (x2) as optval and optval (x3) as optlen, so a valid call with a nonzero optval pointer was EFAULT | test | #1893 |
+| D2780 | 2026-12-19 | worker-slip | two failing-first QEMU runs were invalidated because the worker edited sources while the build ran, tripping the kernel and ext2 reproducibility checks | build check | #1893 |
+| D2781 | 2026-12-19 | kernel | accept, accept4, bind and listen answered EINVAL for an unused or non-socket fd instead of Linux sockfd_lookup EBADF and ENOTSOCK | test | #1897 |
+| D2782 | 2026-12-19 | test | the new EL0 probes incremented the exact bind/listen evidence counters, so the connected-socket fixture line disappeared from the linux_socket view | build check | #1897 |
+| D2783 | 2026-12-19 | worker-slip | the #1897 ledger rows were committed without regenerating docs/DEFECTS.md, so slowcheck relayout-fragility found check_defect_ledger red | build check | #1897 |
