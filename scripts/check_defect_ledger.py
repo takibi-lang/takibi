@@ -80,7 +80,7 @@ def parse(text):
     lines = lines[:-1] if lines and lines[-1] == "" else lines
     if not lines or lines[0].split("\t") != COLUMNS:
         return [], [f"{TABLE}: the header is not {chr(9).join(COLUMNS)!r}"]
-    rows, seen = [], {}
+    rows, seen, audit_owner = [], {}, {}
     last_date = ""
     for number, line in enumerate(lines[1:], 2):
         where = f"{TABLE}:{number}"
@@ -140,6 +140,20 @@ def parse(text):
         elif dup != "-" and dup not in {r["id"] for r in rows}:
             problems.append(f"{where}: duplicate_of {dup} does not name an "
                             f"earlier row")
+        elif dup != "-" and next(r for r in rows if r["id"] == dup)["duplicate_of"] != "-":
+            # #1905: a copy names the first row, not another copy of it.
+            problems.append(f"{where}: duplicate_of {dup} is itself a "
+                            f"duplicate; name the first row")
+        # #1905: an audit row is one defect, so two distinct defects cannot
+        # cite the same audit reference; only a duplicate may share it.
+        if dup == "-" and row["audit"] != "-":
+            owner = audit_owner.get(row["audit"])
+            if owner is not None:
+                problems.append(f"{where}: audit {row['audit']} is already "
+                                f"cited by {owner}; fix the reference or set "
+                                f"duplicate_of")
+            else:
+                audit_owner[row["audit"]] = row["id"]
         if dup == "-":
             twin = seen.get(twin_key(row))
             if twin is not None:

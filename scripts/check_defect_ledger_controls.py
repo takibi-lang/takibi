@@ -200,6 +200,17 @@ def main():
                      text=GOOD + replace_once(EXCLUDED, "\tD0001\n", "\tfirst\n"))
     failures += case("a duplicate_of naming no earlier row", "earlier row",
                      text=GOOD + replace_once(EXCLUDED, "\tD0001\n", "\tD0009\n"))
+    # #1905: D2735 named D2723 while D2731 already did (a copy of a copy).
+    chain = ("D0006\t2026-12-13\taudit\ttest\tkernel\tsame again\tcarry-over\t"
+             "model check\tsee D0001\t#1702\t-\t2026-12-13_1702:4\treviewed\t-\tD0005\n")
+    failures += case("a duplicate_of naming a duplicate", "itself a duplicate",
+                     text=GOOD + EXCLUDED + chain)
+    # #1905: D2704 and D2705, two defects, both cited 2026-12-17_1841:7.
+    shared = replace_once(ROW2, "\t-\t-\tsample\tother/test\t-\n",
+                          "\t-\t2026-12-11_1700:1\tsample\tother/test\t-\n").replace(
+                              "issue+commit", "audit")
+    failures += case("two defects sharing an audit row", "already cited by D0001",
+                     text=HEADER + ROW1 + shared)
     # GitHub issue #1895: a relog re-appended rows upstream already held, so
     # main carried later copies that differ only in id (and may differ in
     # date or the rewritten commit hashes). A copy must say duplicate_of.
