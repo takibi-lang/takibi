@@ -2060,3 +2060,10 @@ Issue #1899 makes the production QEMU boot recipe take its vCPU lease
 before its timeout starts. The only production-scope change is that recipe
 in the root Makefile; no kernel source, layout or code generation changes,
 so the current checkpoint measurement is reused.
+
+## #1899 production boot lease-order reuse
+
+Issue #1899 makes the production QEMU boot recipe take its vCPU lease
+before its timeout starts. The only production-scope change is that recipe
+in the root Makefile; no kernel source, layout or code generation changes,
+so the current checkpoint measurement is reused.
