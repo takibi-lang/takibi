@@ -108,7 +108,7 @@ TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
 # (x8); the breakpoint's trapped s0 check must print its FAIL line.
 FRAME_POINTER = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
                              "frame_pointer.tkb")
-FRAME_POINTER_USE = 'use "kernel/arch/riscv/kernel/frame_pointer.tkb";\n'
+FRAME_POINTER_USE = 'use "kernel/arch/@/kernel/frame_pointer.tkb";\n'
 FRAME_POINTER_S0 = "frame_general(frame, 8)"
 FRAME_POINTER_X9 = "frame_general(frame, 9)"
 TRAP_S0_FAIL = BOOT + (b"FAIL riscv32 frames: frame_interrupted_frame_pointer"
@@ -561,7 +561,10 @@ def main(argv):
     os.makedirs(x9_dir, exist_ok=True)
     x9_file = os.path.join(x9_dir, "frame_pointer.tkb")
     with open(x9_file, "w") as f:
-        f.write(frame_pointer_text.replace(FRAME_POINTER_S0, FRAME_POINTER_X9))
+        # Outside the arch tree, so its own use names the arch tree by @
+        # (scripts/check_arch_neutral_uses.py, #1561).
+        f.write(frame_pointer_text.replace(FRAME_POINTER_S0, FRAME_POINTER_X9)
+                .replace('"kernel/arch/riscv/', '"kernel/arch/@/'))
     x9_use = 'use "%s";\n' % os.path.relpath(x9_file, ROOT).replace(os.sep, "/")
     x9 = build_kernel(takibi, x9_dir,
                       main_text=main_text.replace(FRAME_POINTER_USE, x9_use))

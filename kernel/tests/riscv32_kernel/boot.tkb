@@ -27,7 +27,7 @@ use "kernel/boot/fdt.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
 use "kernel/arch/@/kernel/frame_record.tkb";
 use "kernel/arch/@/kernel/caller_frame_extern.tkb";
-use "kernel/arch/riscv/kernel/frame_pointer.tkb";
+use "kernel/arch/@/kernel/frame_pointer.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
