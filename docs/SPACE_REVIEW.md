@@ -2003,5 +2003,5 @@ accept arm; no static storage, pool or allocator changed. Accepted.
 
 The root Makefile exports TAKIBI_PASS_CACHE for a top-level worker make, turns
 it off in allcheck and cicheck, and runs the four overlay buildchecks through
-scripts/buildcheck_pass_cache.py. No kernel source, layout, kernel recipe or
+scripts/overlay_pass_cache.py. No kernel source, layout, kernel recipe or
 code generation changes, so the latest measured review on main stands.

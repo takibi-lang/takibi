@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Controls for the buildcheck pass cache (GitHub issue #1854, step 2,
-# scripts/buildcheck_pass_cache.py). A planted tree holds a copy of the real
+# scripts/overlay_pass_cache.py). A planted tree holds a copy of the real
 # script, a kernel/ tree with a generated file, and a fake compiler; a
 # counted check stands in for a buildcheck. Proves: a second run with
 # byte-identical inputs reuses; a one-byte change to a tracked source, a
@@ -20,7 +20,7 @@ cases=0
 
 t="$tmp/tree"
 mkdir -p "$t/scripts" "$t/kernel/mm" "$t/kernel/build/user" "$t/bin"
-cp "$repo_root/scripts/buildcheck_pass_cache.py" "$t/scripts/"
+cp "$repo_root/scripts/overlay_pass_cache.py" "$t/scripts/"
 echo 'fn a() {}' > "$t/kernel/mm/a.tkb"
 echo 'generated' > "$t/kernel/build/user/ext2.tkz"
 printf '#!/bin/sh\nexit 0\n' > "$t/bin/compiler"; chmod +x "$t/bin/compiler"
@@ -33,7 +33,7 @@ echo run >> "$COUNT"
 echo "PASS fake-check"
 EOF
 export COUNT="$tmp/count" TAKIBI_PASS_CACHE_DIR="$tmp/cache" TAKIBI_KERNEL_COMPILE_FLAGS="--target q"
-run() { python3 "$t/scripts/buildcheck_pass_cache.py" fake -- sh "$t/check.sh" "$t/bin/compiler"; }
+run() { python3 "$t/scripts/overlay_pass_cache.py" fake -- sh "$t/check.sh" "$t/bin/compiler"; }
 runs() { [ -f "$COUNT" ] && wc -l < "$COUNT" | tr -d ' ' || echo 0; }
 expect() { # expect RUNS-AFTER DESCRIPTION OUTPUT
     [ "$(runs)" = "$1" ] || fail "$2: check ran $(runs) times, expected $1"
@@ -51,7 +51,7 @@ echo 'fn b() {}' >> "$t/kernel/mm/a.tkb"; run >/dev/null; expect 2 "edited kerne
 run >/dev/null; expect 2 "edited kernel source, second run"
 echo 'regenerated' > "$t/kernel/build/user/ext2.tkz"; out=$(run); expect 3 "edited generated kernel/build file"
 echo "$out" | grep -q '1 input(s) differ from the newest receipt.*file:kernel/build/user/ext2.tkz' || fail "a miss did not name the changed file: $out"
-echo '# c' >> "$t/scripts/buildcheck_pass_cache.py"; run >/dev/null; expect 4 "edited scripts/ file"
+echo '# c' >> "$t/scripts/overlay_pass_cache.py"; run >/dev/null; expect 4 "edited scripts/ file"
 printf '#!/bin/sh\nexit 0 \n' > "$t/bin/compiler"; run >/dev/null; expect 5 "edited compiler binary"
 TAKIBI_KERNEL_COMPILE_FLAGS="--target r" run >/dev/null; expect 6 "changed compile flags"
 chmod -x "$t/kernel/mm/a.tkb"; chmod +x "$t/kernel/mm/a.tkb"; run >/dev/null; expect 7 "executable bit flipped"
@@ -82,7 +82,7 @@ cases=$((cases + 1))
 n=$(grep -c 'export TAKIBI_LANE_TIMING_DIR="$(LANE_TIMING_DIR)" TAKIBI_PASS_CACHE=0;' Makefile)
 [ "$n" = 2 ] || fail "allcheck and cicheck must turn the pass cache off ($n recipes do)"
 cases=$((cases + 1))
-n=$(grep -c "buildcheck_pass_cache.py buildcheck-" Makefile)
+n=$(grep -c "overlay_pass_cache.py buildcheck-" Makefile)
 [ "$n" = 4 ] || fail "expected the four overlay buildchecks behind the cache, found $n"
 cases=$((cases + 1))
 echo "PASS buildcheck-pass-cache: $cases cases (identical inputs reuse; source, generated file, script, compiler, flag and mode edits rerun; failures and mid-run changes record nothing; off outside worker makes)"

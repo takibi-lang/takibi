@@ -34,7 +34,7 @@ they run every buildcheck every time.
 Receipts live in the clone's common git dir (takibi-pass-cache/), shared by
 all worktrees, or in TAKIBI_PASS_CACHE_DIR.
 
-Usage: buildcheck_pass_cache.py NAME -- COMMAND [ARG...]
+Usage: overlay_pass_cache.py NAME -- COMMAND [ARG...]
 Control: scripts/slowcheck_buildcheck_pass_cache.sh.
 """
 
@@ -145,7 +145,7 @@ def cache_dir(root: Path, env=os.environ) -> Path:
 
 def main(argv: list[str]) -> int:
     if len(argv) < 3 or argv[1] != "--":
-        print("usage: buildcheck_pass_cache.py NAME -- COMMAND [ARG...]", file=sys.stderr)
+        print("usage: overlay_pass_cache.py NAME -- COMMAND [ARG...]", file=sys.stderr)
         return 2
     name, command = argv[0], argv[2:]
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
