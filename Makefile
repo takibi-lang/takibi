@@ -500,6 +500,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/lib/user_abi_layout.tkb \
 	kernel/arch/arm64/kernel/atomic_u64.tkb \
 	kernel/arch/arm64/kernel/arch_frame.tkb \
+	kernel/arch/arm64/kernel/frame_record.tkb \
 	kernel/arch/arm64/kernel/barrier.tkb \
 	kernel/arch/arm64/kernel/cache_geometry.tkb \
 	kernel/arch/arm64/kernel/exception_evidence.tkb \
