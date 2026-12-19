@@ -3149,7 +3149,11 @@ let check
     | Ast.While (c, body) ->
         let head = loop_head st body (fun h ->
           let h = expr h c in (assume h c true, h)) in
-        (assume (expr head c) c false,
+        (* GitHub issue #1888: a `break` leaves with the condition true, so
+           the exit assumes it false only when no break leaves this loop. *)
+        let at_exit = expr head c in
+        ((if (Control_flow.statements ~noreturn body).breaks then at_exit
+          else assume at_exit c false),
          Control_flow.never_returns ~noreturn [s])
     | Ast.For (_, _, lo, hi, body) ->
         let st = expr (expr st lo) hi in

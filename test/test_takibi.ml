@@ -33628,6 +33628,14 @@ fn release1512(s: sink Lease1512[0]) {}
       (base ^ "fn f(n: usize) -> u8 { let mut a: Lease1512[0] = {0}; let mut i: usize = 0; fill1512(a); while (i < n) { i = i + 1; } let v = read1512(a); release1512(a); return v; }"));
     t "scratch selector written in a while body: read after the loop" (expect_type_error "uninitialized"
       "struct Rec1785 { x: u8; } scratch let mut sbuf1785: [Rec1785; 4]; fn f(n: usize) -> u8 { let mut i: {0..<4 as usize} = 0; sbuf1785[i].x = 1; let mut k: usize = 0; while (k < n) { i = 3; k = k + 1; } return sbuf1785[i].x; }");
+    (* GitHub issue #1888: a while left by `break` does not establish its
+       negated condition; the exit joins the break paths. *)
+    t "while exit after break keeps no negated-condition fact" (expect_type_error "not shown initialized"
+      "fn f(n: usize, c: bool) -> u8 { let mut a: [u8; 8]; for i: usize in 0..<4 { a[i] = 1; } while (n > 4) { if (c) { break; } } if (n >= 1) { return a[n - 1]; } return 0; }");
+    t "while exit without break keeps the negated condition" (expect_codegen_ok
+      "fn f(n: usize, c: bool) -> u8 { let mut a: [u8; 8]; for i: usize in 0..<4 { a[i] = 1; } while (n > 4) { if (c) { continue; } } if (n >= 1) { return a[n - 1]; } return 0; }");
+    t "while exit after an inner loop's break keeps the negated condition" (expect_codegen_ok
+      "fn f(n: usize, c: bool) -> u8 { let mut a: [u8; 8]; for i: usize in 0..<4 { a[i] = 1; } while (n > 4) { while (c) { break; } } if (n >= 1) { return a[n - 1]; } return 0; }");
     t "scratch selector written in a for body: read at the body top" (expect_type_error "uninitialized"
       "struct Rec1785 { x: u8; } scratch let mut sbuf1785: [Rec1785; 4]; fn f(n: usize) -> u8 { let mut i: {0..<4 as usize} = 0; let mut acc: u8 = 0; sbuf1785[i].x = 1; for k: usize in 0..<n { acc = sbuf1785[i].x; i = 3; } return acc; }");
     t "slot facts: new slot explicitly initialized" (expect_codegen_ok

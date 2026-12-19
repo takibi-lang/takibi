@@ -1177,7 +1177,8 @@ the intervals one iteration ends with and `[s, x)` for `s` 0 or an entry
 interval's start; the set shrinks to a fixpoint. A body with a `break`,
 `continue` or `return` keeps none. Both checks of a kept interval are z3
 obligations. After the loop the locals are at their head versions (with a
-`while` condition false), so
+`while` condition false unless a `break` leaves that loop, GitHub issue
+#1888), so
 
 ```takibi
 let mut offset: usize = at;
