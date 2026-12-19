@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# qemu-tick-window: parallel race-window churn and shell workloads need real vCPU parallelism (#1876)
 # Boot the standalone QEMU kernel with its guest UART attached to this tty.
 # This does not compare automated views: the point of this target is a human
 # session in the BusyBox ash shell.

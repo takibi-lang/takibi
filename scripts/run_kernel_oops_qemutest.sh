@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# qemu-tick-window: progress its gdb stages resume through kernel_gdb_stage.py slices (#1876)
 # Deterministic fail-stop regression: stop QEMU at reset, use GDB only to
 # replace the first ordinary EL0 instruction with BRK #0, then verify both
 # the UART oops record and retained structured CrashSnapshot while the kernel

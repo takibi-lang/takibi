@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# qemu-tick-window: host-ceiling verdict from UART lines or breakpoints under a host ceiling, no guest-tick count (#1876)
 # GitHub issue #377 regression: the exception-entry stack guard.
 #
 # Every kernel stack in this image is the upper half of a 32K-aligned 32K

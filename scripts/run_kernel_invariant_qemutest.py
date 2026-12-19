@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# qemu-tick-window: host-ceiling verdict from UART lines or breakpoints under a host ceiling, no guest-tick count (#1876)
 """Retain and resolve the isolated no-frame stop's actual linked call site."""
 
 import hashlib

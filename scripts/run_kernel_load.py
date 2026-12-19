@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# qemu-tick-window: parallel it measures throughput under real parallel load (#1876)
 """Run the stage-1 multicore load once on QEMU or the RPi5 and record it.
 
 GitHub issue #742 stage 1: load the kernel the way real programs do, with

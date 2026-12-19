@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# qemu-tick-window: host-ceiling verdict from UART lines or breakpoints under a host ceiling, no guest-tick count (#1876)
 # GitHub issue #1657: exercise the RPi5 Linux reference's `usb-root`
 # inspect / restore / run against an emulated USB disk before the maintainer's
 # measurement day (#1158, decision D51), with no board and no power cycle.

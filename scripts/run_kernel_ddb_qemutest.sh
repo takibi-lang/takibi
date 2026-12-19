@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# qemu-tick-window: progress its guest-tick-bounded stages are gdb_progress slices with a gdb-stage-span (#1876)
 # Resumable DDB regression: QEMU injects a real serial BREAK, the kernel
 # inspects its compiler-generated IRQ frame, and `continue` resumes boot.
 set -euo pipefail

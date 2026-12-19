@@ -146,6 +146,8 @@ suffix is description; dispatch reads only the prefix.
 | `check_secondary_tick_count_layout_controls.py` | Controls for the secondary tick layout and online-prefix atomic/predicate/fallback/caller premises |
 | `check_gdb_wallclock_continue.py` | a gdb Python check resumes the guest under a host-time interrupt only in a slice primitive its callers bound by guest progress (`scripts/gdb_progress.py`), or a `gdb-wallclock-waiver:` comment says why not (#865); every `continue_by_ticks()` stage says in a `gdb-stage-span:` comment where it starts, a UART milestone or host command or a window that renews on guest output, since under TCG a tick window over a busy boot phase is a host-time bound (#1855, #1858) |
 | `check_gdb_wallclock_continue_controls.py` | Controls for the gdb wall-clock continue check, in both directions |
+| `check_qemu_smp_tick_window.py` | every `scripts/run_*` runner that puts `-smp` on a QEMU command line passes `-icount` or declares a `qemu-tick-window: <progress|parallel|host-ceiling> <reason>` comment, since under MTTCG a guest tick bound is a host-time bound (#1855, #1870, #1876) |
+| `check_qemu_smp_tick_window_controls.py` | Controls for the multi-vCPU QEMU tick-window check, in both directions |
 | `check_qmp_reply_reads.py` | a QMP client in scripts/ reads no command reply raw after the capability negotiation: replies go through `scripts/qmp_wire.py` qmp_reply, which skips async events (#879, #880) |
 | `check_gdb_scheduler_locking.py` | a gdb stage that turns scheduler-locking on first parks the vCPUs it leaves frozen (`takibi-park-threads`), or a `scheduler-locking-waiver:` comment says why not (#795) |
 | `check_gdb_scheduler_locking_controls.py` | Controls for the scheduler-locking park check, in both directions |

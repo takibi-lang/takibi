@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# qemu-tick-window: host-ceiling verdict from UART lines or breakpoints under a host ceiling, no guest-tick count (#1876)
 # Run the actual boot probes with their secondary entries suppressed. Capture
 # every refusal before any normal-suite failure handler can enter DDB early.
 set -euo pipefail

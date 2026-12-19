@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# qemu-tick-window: host-ceiling verdict from UART lines or breakpoints under a host ceiling, no guest-tick count (#1876)
 """Exercise the churn reader and injection against actual compiled QEMU storage.
 
 Seeded, stopped globals verify decoding and refusal, not natural protocol timing.

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# qemu-tick-window: host-ceiling verdict from UART lines or breakpoints under a host ceiling, no guest-tick count (#1876)
 # Automated BusyBox ash integration over the shared pyserial UART driver.
 set -euo pipefail
 

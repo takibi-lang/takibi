@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# qemu-tick-window: parallel the SMP suite and the race-window lanes it hosts need real vCPU parallelism (#1876)
 # Standalone-kernel QEMU/AArch64 integration runner (GitHub issue #237).
 #
 # Structurally mirrors scripts/run_kernel_hwtest_rpi5.sh's "one capture,

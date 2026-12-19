@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# qemu-tick-window: host-ceiling verdict from UART lines or breakpoints under a host ceiling, no guest-tick count (#1876)
 """Run the isolated DMA authority fixture with a bounded, port-free QEMU."""
 import os
 from pathlib import Path

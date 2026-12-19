@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# qemu-tick-window: progress its guest-tick-bounded stages are gdb_progress slices with a gdb-stage-span (#1876)
 # /bin/affinity, watched from outside the kernel. The boot and network peer
 # are the ash lane's. A gdb script types /bin/affinity into the first
 # interactive shell, and which script it is depends on the mode:

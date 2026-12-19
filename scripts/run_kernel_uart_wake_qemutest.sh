@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# qemu-tick-window: progress its guest-tick-bounded stages are gdb_progress slices with a gdb-stage-span (#1876)
 # GitHub issue #546: a byte that arrives while a terminal read is on its way
 # to sleep must still reach the reader. The boot is the ash lane's, and so is
 # the network peer. What differs is the UART: instead of the ash driver, a gdb

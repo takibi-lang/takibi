@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# qemu-tick-window: host-ceiling verdict from UART lines or breakpoints under a host ceiling, no guest-tick count (#1876)
 """Read actual compiled console storage through QEMU, including refusal states.
 
 Only this diagnostic fixture writes guest memory. It starts before guest boot,

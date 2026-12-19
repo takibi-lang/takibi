@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# qemu-tick-window: host-ceiling verdict from UART lines or breakpoints under a host ceiling, no guest-tick count (#1876)
 # GitHub issue #414: the rollback chain inside scheduled_process_alloc has
 # never run. Every resource it acquires -- the pool record, the kernel stack
 # run, the address-space root and its backing record, the image record, the

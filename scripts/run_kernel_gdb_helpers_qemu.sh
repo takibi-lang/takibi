@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# qemu-tick-window: host-ceiling verdict from UART lines or breakpoints under a host ceiling, no guest-tick count (#1876)
 # Runs the read-only gdb helpers that kernel/README.md documents against a
 # live QEMU debug kernel, so a helper that has drifted from the kernel's
 # layout fails here instead of at the moment someone needs it.
