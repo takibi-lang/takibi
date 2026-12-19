@@ -387,6 +387,7 @@ fn usb_await_event(guard: borrow BlockDeviceGuard[&block_device_lock], want: Xhc
         let mut dw2: u32 = 0;
         let started: u64 = counter_read();
         let deadline_ticks: u64 = (timeout_ms as u64) * timer_tick_period();
+        #[expect(wall_clock_hold, reason = "device timeout: an xHC event the controller never posts ends after timeout_ms")]
         while (true) {
             match xhci_event_next() {
                 XhciEventPoll::Event(trb) => {

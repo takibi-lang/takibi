@@ -11,6 +11,7 @@
 fn gem_tx_wait(slot: {0..<2 as usize}) -> bool !{may_block} {
     let started: u64 = counter_read();
     let deadline_ticks: u64 = counter_frequency() * 14 / 1000;
+    #[expect(wall_clock_hold, reason = "device timeout: a GEM transmit the device never completes ends after 14 ms (#733)")]
     while (true) {
         if (gem_tx_slot_done(slot)) { return true; }
         if (counter_read() - started >= deadline_ticks) { return false; }

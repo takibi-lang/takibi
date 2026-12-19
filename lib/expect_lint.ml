@@ -35,7 +35,9 @@
      waited on one peer's clock times out for a later, still masked peer
      (GitHub issues #756, #860, #899).
    - wall_clock_hold: a `while` whose condition reads the wall clock
-     (counter_read, counter_read_ordered, read_cntpct, wall_hold_open).
+     (counter_read, counter_read_ordered, read_cntpct, wall_hold_open),
+     or whose body leaves it (return, break) from an `if` whose condition
+     reads it (GitHub issue #1877).
      A rendezvous between cores waits on a PeerTickWindow, bounded by the
      peer's own ticks; a wall-clock bound is right only for a deliberate
      hold or a device timeout, and says so (GitHub issues #756, #848, #859).
@@ -339,16 +341,32 @@ let window_sites (items : toplevel list) : loc list =
 
 let clock_reads = [ "counter_read"; "counter_read_ordered"; "read_cntpct"; "wall_hold_open" ]
 
+let reads_clock (c : expr) =
+  let reads = ref false in
+  Cas_load_rule.iter_expr (fun (e : expr) -> match e.desc with
+    | Call (n, _) when List.mem n clock_reads -> reads := true
+    | _ -> ()) c;
+  !reads
+
+(* GitHub issue #1877: `while (p) { if (counter_read() - s >= d) { return; } }`
+   is the same wall-clock wait as a clock read in the condition. An `if`
+   directly in the loop body whose condition reads the clock and whose
+   then-block returns or breaks. *)
+let exits_on_clock (body : stmt list) =
+  let rec exits stmts = List.exists (fun (s : stmt) -> match s.desc with
+    | Return _ | Break -> true
+    | Block b | UnsafeBlock b -> exits b
+    | _ -> false) stmts in
+  List.exists (fun (s : stmt) -> match s.desc with
+    | If (c, t, _) -> reads_clock c && exits t
+    | _ -> false) body
+
 let wall_sites (items : toplevel list) : loc list =
   let found = ref [] in
   let rec list stmts = List.iter (fun (s : stmt) ->
     (match s.desc with
-     | While (c, _) ->
-         let reads = ref false in
-         Cas_load_rule.iter_expr (fun (e : expr) -> match e.desc with
-           | Call (n, _) when List.mem n clock_reads -> reads := true
-           | _ -> ()) c;
-         if !reads then found := s.loc :: !found
+     | While (c, body) ->
+         if reads_clock c || exits_on_clock body then found := s.loc :: !found
      | _ -> ());
     match s.desc with
     | Block b | UnsafeBlock b | While (_, b) | For (_, _, _, _, b) | ForEach (_, _, b) -> list b

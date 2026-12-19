@@ -9828,6 +9828,7 @@ const EL1_PREEMPT_SPIN_ROUNDS: usize = 100000;
 private fn el1_preempt_spin_until_switch(from: usize) -> bool !{unsafe} {
     let start: u64 = counter_read();
     let deadline: u64 = counter_frequency() * 4;
+    #[expect(wall_clock_hold, reason = "host ceiling: the awaited switch comes from this core's own tick, so four seconds only tell never from slow (#1877)")]
     while (el1_preempt_switches_read() == from) {
         if (el1_preempt_spin(EL1_PREEMPT_SPIN_ROUNDS) != 1) { return false; }
         if (counter_read() - start >= deadline) { return false; }
@@ -9839,6 +9840,7 @@ private fn el1_preempt_spin_until_switch(from: usize) -> bool !{unsafe} {
 private fn el1_preempt_spin_until_refused(from: usize) -> bool !{unsafe} {
     let start: u64 = counter_read();
     let deadline: u64 = counter_frequency() * 4;
+    #[expect(wall_clock_hold, reason = "host ceiling: the awaited switch comes from this core's own tick, so four seconds only tell never from slow (#1877)")]
     while (el1_preempt_count_refusals_read() == from) {
         if (el1_preempt_spin(EL1_PREEMPT_SPIN_ROUNDS) != 1) { return false; }
         if (counter_read() - start >= deadline) { return false; }

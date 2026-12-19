@@ -389,6 +389,7 @@ fn secondary_ticks_independent_for(
     let armed_from: usize = secondary_tick_value_for(core);
     let armed_start: i64 = read_cntpct();
     let armed_deadline: i64 = read_cntfrq();
+    #[expect(wall_clock_hold, reason = "host ceiling: before its first tick the secondary has no tick of its own to bound the wait; one second tells never from slow (#851, #1877)")]
     while (secondary_tick_value_for(core) == armed_from) {
         if (read_cntpct() - armed_start >= armed_deadline) { return false; }
     }

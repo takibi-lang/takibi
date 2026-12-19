@@ -25720,6 +25720,17 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
            (Printf.sprintf "fn f(start: u64, d: u64) {\n while (%s) { }\n}" cond))
          [ "counter_read() - start < d"; "x == 0 && read_cntpct() < d";
            "wall_hold_open(start, d)"; "counter_read_ordered() < d" ];
+       (* GitHub issue #1877: the same wait written as an exit in the body *)
+       List.iter (fun exit_stmt ->
+         rejects "a loop waits on the wall clock"
+           (Printf.sprintf "fn f(x: u64, start: u64, d: u64) -> bool {\n\
+             while (x == 0) {\n if (counter_read() - start >= d) { %s }\n }\n\
+             return true;\n}" exit_stmt))
+         [ "return false;"; "break;" ];
+       ignore (parse "fn f(x: u64, start: u64, d: u64) -> bool {\n\
+         #[expect(wall_clock_hold, reason = \"device timeout\")]\n\
+         while (x == 0) {\n if (read_cntpct() - start >= d) { return false; }\n }\n\
+         return true;\n}");
        List.iter (fun src -> ignore (parse src))
          [ "fn f(start: u64, d: u64) {\n\
             #[expect(wall_clock_hold, reason = \"device timeout\")]\n\

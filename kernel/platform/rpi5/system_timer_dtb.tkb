@@ -54,6 +54,7 @@ fn rpi5_system_timer_verify_boot_dtb(phase: borrow BootPhase[boot])
             }
 
             let mut system_elapsed: usize = 0;
+            #[expect(wall_clock_hold, reason = "device timeout: one second bounds a bad or stopped MMIO counter on RPi5 hardware")]
             while (system_elapsed < RPI5_SYSTEM_TIMER_SAMPLE_TICKS) {
                 let current: u32 = rpi5_system_timer.clo;
                 if (current >= system_start) {
