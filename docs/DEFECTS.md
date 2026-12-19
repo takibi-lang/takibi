@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2217 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2219 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 231 |
+| class `worker-slip` (a slip in a worker's own procedure) | 232 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 163 |
 
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 321 |
-| kernel | 636 |
+| kernel | 637 |
 | linux_user | 24 |
 | model | 53 |
 | test | 497 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 722 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1283 |
+| review | 1284 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 16 |
 | model check | 65 |
 | build check | 745 |
-| test | 466 |
+| test | 467 |
 | none | 619 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 68 | 87 | 6 | 10 | 96 | 169 | 20 | 4 | 9 | 0 | 0 | 469 |
+| 2026-12 | 68 | 88 | 6 | 10 | 96 | 169 | 20 | 4 | 9 | 0 | 0 | 470 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 3 | 109 | 4 | 13 | 328 | 1 | 469 |
+| 2026-12 | 7 | 4 | 3 | 109 | 4 | 13 | 329 | 1 | 470 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 5 | 8 | 195 | 87 | 135 | 469 |
+| 2026-12 | 39 | 5 | 8 | 195 | 88 | 135 | 470 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -265,3 +265,5 @@ every total and trend below leaves them out.
 | D2723 | 2026-12-19 | test | riscv32-kernel-qemu-controls ring and timer controls failed twice under host load (load average 16) and passed on rerun; suspected fixed guest-time ring wait | none | #1870 |
 | D2724 | 2026-12-19 | worker-slip | the #1867 QEMU probe first called dma_prepare_rx/dma_finish_rx directly in kernel/tests, which the kernel-wide legacy RX ban (#596) refuses | build check | #1867 |
 | D2725 | 2026-12-19 | kernel | tcp_route_received_segment refused every segment without ACK before walking connections, so a bare in-sequence RST (RFC 793 <SEQ=SEG.ACK><CTL=RST>) was dropped whenever another process held RX, while the owner receive path accepted it; the read then waited 30 s and returned EAGAIN | test | #1793 |
+| D2726 | 2026-12-19 | kernel | accept and accept4 ignored their addr and addrlen arguments, so on success neither the peer sockaddr_in nor *addrlen was written although the connection recorded the peer address and port | test | #1794 |
+| D2727 | 2026-12-19 | worker-slip | the #1794 EL0 fixture first added raw pointer casts to user_payload.tkb beyond its trusted-modules row | build check | #1794 |
