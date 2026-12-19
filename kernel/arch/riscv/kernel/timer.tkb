@@ -63,9 +63,17 @@ fn riscv_interrupts_off() {
     csrw_sstatus(csrr_sstatus() & (RISCV_HALF_MAX ^ RISCV_SSTATUS_SIE));
 }
 
-// Wait for an interrupt (a hint: it may return early, so callers loop).
-fn riscv_wait_for_interrupt() {
+// GitHub issue #1875: one step of a wait loop whose condition a trap
+// handler changes. Call it with sstatus.SIE clear, after the condition was
+// found false. wfi still wakes on an interrupt that is pending and enabled
+// in sie while SIE is clear, so an interrupt that arrives after the check
+// is not lost; the SIE window then takes it, and the caller checks again.
+// With SIE set, an interrupt taken between the check and the wfi left the
+// hart in wfi with nothing more to come.
+fn riscv_wait_then_take_interrupt() {
     wfi();
+    riscv_interrupts_on();
+    riscv_interrupts_off();
 }
 
 // GitHub issue #1841 slice 6: the counter half of the arm64 interface

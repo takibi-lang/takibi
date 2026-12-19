@@ -133,9 +133,11 @@ SMP = 4
 # clock. Without it QEMU's multi-threaded TCG runs each hart on its own host
 # thread and the timebase follows the host's clock, so on a loaded host a
 # descheduled hart misses hart 0's 100 ms ring wait or the 100-tick timers
-# wait (measured: 13 of 120 runs failed at load ~160 on 24 cores, and some
-# runs lost a Sstc timer interrupt outright and hung until the 10 s
-# timeout). With -icount the harts run round robin on one thread and time
+# wait (measured: 13 of 120 runs failed at load ~160 on 24 cores). The
+# hangs seen then were not QEMU's: boot.tkb checked its flag with SIE set
+# and then ran wfi, so a timer taken in between left the hart asleep with
+# nothing more to come (GitHub issue #1875, fixed by
+# riscv_wait_then_take_interrupt; it hung with thread=single too). With -icount the harts run round robin on one thread and time
 # advances 1 ns per instruction (shift=0), warping over idle WFI
 # (sleep=off), so every wait is a fixed instruction budget whatever the
 # host load: 0 of 120 runs failed at the same load.
