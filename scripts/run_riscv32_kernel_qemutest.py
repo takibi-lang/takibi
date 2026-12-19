@@ -61,7 +61,7 @@ The breakpoint probe holds a known s0 (#1892); a frame_pointer.tkb planted
 to read x9 instead of s0 must print the frames FAIL line and stop cleanly.
 The same frame's sepc and sstatus are checked against the ebreak's address
 and the sstatus bits the probe sets (#1894); a frame_resume.tkb planted to
-read the next word (sstatus for sepc, scause for sstatus) must print the
+read a wrong word (sstatus for sepc, the pinned s0 for sstatus) must print the
 matching frames FAIL line and stop cleanly.
 
 Every kernel image this script links with the real entry.S (the passing
@@ -117,14 +117,17 @@ FRAME_POINTER_S0 = "frame_general(frame, 8)"
 FRAME_POINTER_X9 = "frame_general(frame, 9)"
 TRAP_S0_FAIL = BOOT + (b"FAIL riscv32 frames: frame_interrupted_frame_pointer"
                        b" is not the trapped s0\n")
-# GitHub issue #1894: frame_resume.tkb planted to read the next frame word.
+# GitHub issue #1894: frame_resume.tkb planted to read a wrong frame word.
 FRAME_RESUME = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
                             "frame_resume.tkb")
 FRAME_RESUME_USE = 'use "kernel/arch/@/kernel/frame_resume.tkb";\n'
 FRAME_RESUME_SEPC = "return frame_sepc(frame);"
 FRAME_RESUME_SEPC_NEXT = "return frame_sstatus(frame);"
 FRAME_RESUME_SSTATUS = "return frame_sstatus(frame);"
-FRAME_RESUME_SSTATUS_NEXT = "return frame_word(frame, offsetof(TrapFrame, scause));"
+# frame_word is private to frame_ref.tkb, so the sstatus plant reads the
+# x8 word: the probe pins s0 to 0x5eed5000, whose SPP/SPIE/SUM bits are SUM
+# alone, never the SPP | SUM the check wants.
+FRAME_RESUME_SSTATUS_WRONG = "return frame_general(frame, 8);"
 TRAP_RETURN_ADDRESS_FAIL = BOOT + (b"FAIL riscv32 frames: frame_return_address"
                                    b" is not the ebreak\n")
 TRAP_SAVED_STATE_FAIL = BOOT + (b"FAIL riscv32 frames: frame_saved_state"
@@ -601,7 +604,7 @@ def main(argv):
                                       "frame-resume-sstatus", FRAME_RESUME,
                                       FRAME_RESUME_USE, main_text,
                                       FRAME_RESUME_SSTATUS,
-                                      FRAME_RESUME_SSTATUS_NEXT)
+                                      FRAME_RESUME_SSTATUS_WRONG)
     for name, k, expected, machine, smp in [
             ("a hart that does not pass the ring on", ring_drop, RING_BROKEN,
              MACHINE, SMP),
@@ -624,7 +627,7 @@ def main(argv):
              TRAP_S0_FAIL, TIMEOUT, False),
             ("a return address read from sstatus prints its FAIL line", rom,
              sepc_next, TRAP_RETURN_ADDRESS_FAIL, TIMEOUT, False),
-            ("a saved state read from scause prints its FAIL line", rom,
+            ("a saved state read from s0 prints its FAIL line", rom,
              sstatus_next, TRAP_SAVED_STATE_FAIL, TIMEOUT, False),
             ("S-mode ecall reaches the ROM's M-mode stop", rom, ecall,
              M_STOP, HANG_TIMEOUT, True),

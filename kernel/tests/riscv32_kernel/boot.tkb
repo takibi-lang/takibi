@@ -293,9 +293,9 @@ let mut breakpoint_frame_pointer: usize;
 // GitHub issue #1894: the probe traps from S (SPP set) with interrupts off
 // (SPIE clear) and SUM set across its ebreak; frame_saved_state must return
 // those bits, and frame_return_address the ebreak's address.
-const SSTATUS_SUM: usize = 0x40000;
-const PROBE_BREAKPOINT_STATE_MASK: usize = SSTATUS_SPP | SSTATUS_SPIE | SSTATUS_SUM;
-const PROBE_BREAKPOINT_STATE: usize = SSTATUS_SPP | SSTATUS_SUM;
+// SPP 0x100 | SPIE 0x20 | SUM 0x40000, and SPP | SUM (folded: #1645).
+const PROBE_BREAKPOINT_STATE_MASK: usize = 0x40120;
+const PROBE_BREAKPOINT_STATE: usize = 0x40100;
 let mut breakpoint_return_address: usize;
 let mut breakpoint_saved_state: usize;
 // frame_ref.tkb's stack-word readers name the process core's kernel stack
