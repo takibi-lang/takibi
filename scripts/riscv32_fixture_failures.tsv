@@ -104,3 +104,4 @@ type_inf	#807 a refined sum past its base's width keeps no range	a 64-bit usize 
 type_inf	#807 a refined times-constant past its base's width keeps no range	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
 type_inf	Where arithmetic refuses machine overflow	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
 codegen	#961 a singleton literal is read at the parameter's base	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
+codegen	issue #1780: the bare-mask walk keeps the state at break, continue and a re-run while condition	AArch64-only intrinsic
