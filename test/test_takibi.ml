@@ -29958,13 +29958,14 @@ fn check() {
 
   (* GitHub issue #1884: the i32/isize rows ended at 2147483647 instead of
      one past the largest value; the exclusive hi 2147483648 is valid and
-     linux_user/for_max runs it. *)
-  Alcotest.test_case "for i: i32 or isize may end one past the largest value, not two" `Quick
+     linux_user/for_max runs it. (An isize literal 2147483648 is refused
+     on a 32-bit target by #1558's literal rule, so isize is not named
+     here: this case also runs with riscv32 as the default target.) *)
+  Alcotest.test_case "for i: i32 may end one past the largest value, not two" `Quick
     (fun () ->
       expect_codegen_ok
         "fn f() -> u32 { let mut n: u32 = 0;
            for i: i32 in 2147483646..<2147483648 { n = n + 1; }
-           for j: isize in 2147483646..<2147483648 { n = n + 1; }
            return n; }" ();
       expect_type_error
         "for-loop bound {0..<2147483649} does not fit the annotated type"
