@@ -1,0 +1,22 @@
+// GitHub issue #1894: where a frame resumes and the state it restores,
+// split out of arch_frame.tkb (which re-exports them to neutral code) so
+// that the riscv32 kernel harness (kernel/tests/riscv32_kernel/boot.tkb)
+// can check them on a real trap frame without arch_frame.tkb's mm
+// dependencies, as frame_pointer.tkb is (#1892).
+use "kernel/arch/riscv/kernel/frame_ref.tkb";
+
+// The word index of the saved state (sstatus) in a TrapFrame, for the probe
+// that writes a raw frame image (kernel/kernel/process.tkb).
+const FRAME_SAVED_STATE_WORD: usize = 32;
+
+// Where the frame resumes: sepc.
+inline fn frame_return_address(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    return frame_sepc(frame);
+}
+
+// The saved processor state the resume restores: sstatus.
+inline fn frame_saved_state(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    static_assert(offsetof(TrapFrame, sstatus) == FRAME_SAVED_STATE_WORD * sizeof(usize),
+                  "FRAME_SAVED_STATE_WORD names TrapFrame's sstatus word");
+    return frame_sstatus(frame);
+}

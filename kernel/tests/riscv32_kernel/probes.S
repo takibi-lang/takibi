@@ -10,16 +10,33 @@ rv_probe_breakpoint:
     /* GitHub issue #1892: s0 holds a known value at the ebreak, so the
      * trap frame's saved s0 can be checked against it (boot.tkb's
      * riscv_trap_breakpoint_frame). s0 is callee-saved: kept on the
-     * stack around the ebreak. */
+     * stack around the ebreak.
+     * GitHub issue #1894: sstatus.SUM is set across the ebreak, so the
+     * frame's saved sstatus holds a bit only this probe sets, and the
+     * frame's sepc must be rv_probe_breakpoint_ebreak. */
     addi  sp, sp, -16
     sw    s0, 12(sp)
     li    s0, 0x5eed5000
+    li    t0, 0x40000
+    csrs  sstatus, t0
     .option push
     .option norvc
+    .globl rv_probe_breakpoint_ebreak
+rv_probe_breakpoint_ebreak:
     ebreak
     .option pop
+    li    t0, 0x40000
+    csrc  sstatus, t0
     lw    s0, 12(sp)
     addi  sp, sp, 16
+    ret
+
+/* GitHub issue #1894: the breakpoint probe's ebreak address, the sepc its
+ * trap frame must hold. */
+    .balign 4
+    .globl rv_probe_breakpoint_address
+rv_probe_breakpoint_address:
+    la    a0, rv_probe_breakpoint_ebreak
     ret
 
     .balign 4

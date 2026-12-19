@@ -59,6 +59,10 @@ A boot.tkb whose released harts never arm their own timer must print the
 timers FAIL line (hart 0 waits 100 of its own ticks).
 The breakpoint probe holds a known s0 (#1892); a frame_pointer.tkb planted
 to read x9 instead of s0 must print the frames FAIL line and stop cleanly.
+The same frame's sepc and sstatus are checked against the ebreak's address
+and the sstatus bits the probe sets (#1894); a frame_resume.tkb planted to
+read the next word (sstatus for sepc, scause for sstatus) must print the
+matching frames FAIL line and stop cleanly.
 
 Every kernel image this script links with the real entry.S (the passing
 one and the planted probes.S and boot.tkb copies) first passes
@@ -113,6 +117,18 @@ FRAME_POINTER_S0 = "frame_general(frame, 8)"
 FRAME_POINTER_X9 = "frame_general(frame, 9)"
 TRAP_S0_FAIL = BOOT + (b"FAIL riscv32 frames: frame_interrupted_frame_pointer"
                        b" is not the trapped s0\n")
+# GitHub issue #1894: frame_resume.tkb planted to read the next frame word.
+FRAME_RESUME = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
+                            "frame_resume.tkb")
+FRAME_RESUME_USE = 'use "kernel/arch/@/kernel/frame_resume.tkb";\n'
+FRAME_RESUME_SEPC = "return frame_sepc(frame);"
+FRAME_RESUME_SEPC_NEXT = "return frame_sstatus(frame);"
+FRAME_RESUME_SSTATUS = "return frame_sstatus(frame);"
+FRAME_RESUME_SSTATUS_NEXT = "return frame_word(frame, offsetof(TrapFrame, scause));"
+TRAP_RETURN_ADDRESS_FAIL = BOOT + (b"FAIL riscv32 frames: frame_return_address"
+                                   b" is not the ebreak\n")
+TRAP_SAVED_STATE_FAIL = BOOT + (b"FAIL riscv32 frames: frame_saved_state"
+                                b" is not the trapped sstatus\n")
 RING_PASS = TRAPS_PASS + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
 TIMERS_PASS = RING_PASS + b"PASS riscv32 timers: every hart ticked on its own timer\n"
 TIMERS_FAIL = RING_PASS + b"FAIL riscv32 timers: a hart did not tick on its own timer\n"
@@ -245,6 +261,29 @@ def build_rom(out, rom_text=None):
     elf = os.path.join(out, "rom.elf")
     run(["ld.lld-20", "-T", ROM_LD, obj, "-o", elf])
     return elf
+
+
+def build_planted_arch(takibi, lane, out, name, source, use, main_text,
+                       needle, plant):
+    """A kernel whose boot.tkb uses a copy of the arch file `source` with
+    `needle` (once in it) replaced by `plant` (#1892, #1894)."""
+    with open(source) as f:
+        text = f.read()
+    if text.count(needle) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in %s"
+                         % (lane, needle, source))
+    plant_dir = os.path.join(out, name)
+    os.makedirs(plant_dir, exist_ok=True)
+    plant_file = os.path.join(plant_dir, os.path.basename(source))
+    with open(plant_file, "w") as f:
+        # Outside the arch tree, so its own use names the arch tree by @
+        # (scripts/check_arch_neutral_uses.py, #1561).
+        f.write(text.replace(needle, plant)
+                .replace('"kernel/arch/riscv/', '"kernel/arch/@/'))
+    plant_use = 'use "%s";\n' % os.path.relpath(plant_file, ROOT).replace(
+        os.sep, "/")
+    return build_kernel(takibi, plant_dir,
+                        main_text=main_text.replace(use, plant_use))
 
 
 def build_kernel(takibi, out, start_text=None, probes_text=None,
@@ -510,7 +549,7 @@ def main(argv):
     with open(MAIN) as f:
         main_text = f.read()
     for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND, OWN_TICKS,
-                   TRAPS_WAIT, FRAME_POINTER_USE):
+                   TRAPS_WAIT, FRAME_POINTER_USE, FRAME_RESUME_USE):
         if main_text.count(needle) != 1:
             raise SystemExit("FAIL %s-controls: %r not once in %s"
                              % (lane, needle, MAIN))
@@ -552,22 +591,17 @@ def main(argv):
     no_ticks = build_kernel(takibi, os.path.join(out, "no-own-ticks"),
                             main_text=main_text.replace(OWN_TICKS,
                                                         NO_OWN_TICKS))
-    with open(FRAME_POINTER) as f:
-        frame_pointer_text = f.read()
-    if frame_pointer_text.count(FRAME_POINTER_S0) != 1:
-        raise SystemExit("FAIL %s-controls: %r not once in %s"
-                         % (lane, FRAME_POINTER_S0, FRAME_POINTER))
-    x9_dir = os.path.join(out, "frame-pointer-x9")
-    os.makedirs(x9_dir, exist_ok=True)
-    x9_file = os.path.join(x9_dir, "frame_pointer.tkb")
-    with open(x9_file, "w") as f:
-        # Outside the arch tree, so its own use names the arch tree by @
-        # (scripts/check_arch_neutral_uses.py, #1561).
-        f.write(frame_pointer_text.replace(FRAME_POINTER_S0, FRAME_POINTER_X9)
-                .replace('"kernel/arch/riscv/', '"kernel/arch/@/'))
-    x9_use = 'use "%s";\n' % os.path.relpath(x9_file, ROOT).replace(os.sep, "/")
-    x9 = build_kernel(takibi, x9_dir,
-                      main_text=main_text.replace(FRAME_POINTER_USE, x9_use))
+    x9 = build_planted_arch(takibi, lane, out, "frame-pointer-x9",
+                            FRAME_POINTER, FRAME_POINTER_USE, main_text,
+                            FRAME_POINTER_S0, FRAME_POINTER_X9)
+    sepc_next = build_planted_arch(takibi, lane, out, "frame-resume-sepc",
+                                   FRAME_RESUME, FRAME_RESUME_USE, main_text,
+                                   FRAME_RESUME_SEPC, FRAME_RESUME_SEPC_NEXT)
+    sstatus_next = build_planted_arch(takibi, lane, out,
+                                      "frame-resume-sstatus", FRAME_RESUME,
+                                      FRAME_RESUME_USE, main_text,
+                                      FRAME_RESUME_SSTATUS,
+                                      FRAME_RESUME_SSTATUS_NEXT)
     for name, k, expected, machine, smp in [
             ("a hart that does not pass the ring on", ring_drop, RING_BROKEN,
              MACHINE, SMP),
@@ -588,6 +622,10 @@ def main(argv):
              TRAPS_FAIL, TIMEOUT, False),
             ("a frame pointer read from x9 prints its FAIL line", rom, x9,
              TRAP_S0_FAIL, TIMEOUT, False),
+            ("a return address read from sstatus prints its FAIL line", rom,
+             sepc_next, TRAP_RETURN_ADDRESS_FAIL, TIMEOUT, False),
+            ("a saved state read from scause prints its FAIL line", rom,
+             sstatus_next, TRAP_SAVED_STATE_FAIL, TIMEOUT, False),
             ("S-mode ecall reaches the ROM's M-mode stop", rom, ecall,
              M_STOP, HANG_TIMEOUT, True),
             # entry.S's own check parks it silently: no fault, no line.

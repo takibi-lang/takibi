@@ -7,30 +7,18 @@
 use "kernel/arch/riscv/kernel/frame_record.tkb";
 use "kernel/arch/riscv/kernel/frame_ref.tkb";
 use "kernel/arch/riscv/kernel/frame_pointer.tkb";
+use "kernel/arch/riscv/kernel/frame_resume.tkb";
 use "kernel/arch/riscv/kernel/user_entry_extern.tkb";
-
-// The word index of the saved state (sstatus) in a TrapFrame, for the probe
-// that writes a raw frame image (kernel/kernel/process.tkb).
-const FRAME_SAVED_STATE_WORD: usize = 32;
 
 // What a frame saved by a tick in S holds: SPP set (return to S), SPIE set
 // (interrupts were enabled when the tick was taken), SUM clear (user pages
 // stay closed to the kernel after sret, riscv's PAN; #1194).
 const FRAME_KERNEL_TICK_STATE: usize = 0x120;
 
-// frame_interrupted_frame_pointer is in frame_pointer.tkb, which the
-// riscv32 kernel harness links without this file's mm dependencies (#1892).
-// Where the frame resumes: sepc.
-inline fn frame_return_address(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
-    return frame_sepc(frame);
-}
-
-// The saved processor state the resume restores: sstatus.
-inline fn frame_saved_state(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
-    static_assert(offsetof(TrapFrame, sstatus) == FRAME_SAVED_STATE_WORD * sizeof(usize),
-                  "FRAME_SAVED_STATE_WORD names TrapFrame's sstatus word");
-    return frame_sstatus(frame);
-}
+// frame_interrupted_frame_pointer is in frame_pointer.tkb (#1892), and
+// frame_return_address and frame_saved_state with FRAME_SAVED_STATE_WORD in
+// frame_resume.tkb (#1894): the riscv32 kernel harness links them without
+// this file's mm dependencies.
 
 // Whether a saved state is user mode (SPP clear).
 inline fn frame_saved_state_is_user(state: usize) -> bool {

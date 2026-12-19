@@ -28,6 +28,7 @@ use "kernel/arch/@/boot/fdt_timebase.tkb";
 use "kernel/arch/@/kernel/frame_record.tkb";
 use "kernel/arch/@/kernel/caller_frame_extern.tkb";
 use "kernel/arch/@/kernel/frame_pointer.tkb";
+use "kernel/arch/@/kernel/frame_resume.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
@@ -105,6 +106,8 @@ let USER_CODE_MAPPING: Sv32Mapping = Sv32Mapping::UserCode;
 
 extern fn rv_probe_breakpoint();
 extern fn rv_probe_illegal();
+// The breakpoint probe's ebreak address (probes.S, #1894).
+extern fn rv_probe_breakpoint_address() -> usize;
 // The caller's s0 (probes.S, #1863).
 extern fn rv_frame_pointer() -> usize;
 
@@ -123,6 +126,14 @@ fn frames_fail_line() -> []const u8 {
 
 fn trap_s0_fail_line() -> []const u8 {
     return bs"FAIL riscv32 frames: frame_interrupted_frame_pointer is not the trapped s0\n";
+}
+
+fn trap_return_address_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 frames: frame_return_address is not the ebreak\n";
+}
+
+fn trap_saved_state_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 frames: frame_saved_state is not the trapped sstatus\n";
 }
 
 fn traps_fail_line() -> []const u8 {
@@ -279,6 +290,14 @@ fn riscv_user_syscall(number: usize, a0: usize, a1: usize, a2: usize) -> usize {
 // arch_frame.tkb's frame_interrupted_frame_pointer, which must return it.
 const PROBE_BREAKPOINT_S0: usize = 0x5eed5000;
 let mut breakpoint_frame_pointer: usize;
+// GitHub issue #1894: the probe traps from S (SPP set) with interrupts off
+// (SPIE clear) and SUM set across its ebreak; frame_saved_state must return
+// those bits, and frame_return_address the ebreak's address.
+const SSTATUS_SUM: usize = 0x40000;
+const PROBE_BREAKPOINT_STATE_MASK: usize = SSTATUS_SPP | SSTATUS_SPIE | SSTATUS_SUM;
+const PROBE_BREAKPOINT_STATE: usize = SSTATUS_SPP | SSTATUS_SUM;
+let mut breakpoint_return_address: usize;
+let mut breakpoint_saved_state: usize;
 // frame_ref.tkb's stack-word readers name the process core's kernel stack
 // size (kernel/kernel/process.tkb), which the harness does not link; the
 // same value, for them to compile (the harness never calls them).
@@ -287,13 +306,23 @@ const KERNEL_STACK_SHIFT: usize = 14;
 // trap.tkb's hook: each breakpoint's frame, before sepc is stepped. The
 // trap is taken from S, so the frame is an El1 one; the harness has one
 // process, generation 0.
+// Only the first breakpoint's frame is kept (#1894): the runner's
+// double-breakpoint control traps again at the next word and must still
+// reach the trap-count FAIL line.
 fn riscv_trap_breakpoint_frame(frame_sp: usize) !{unsafe} {
+    if (riscv_trap_breakpoints != 1) {
+        return;
+    }
     match frame_ref_from_entry(frame_sp, 0) {
         LeveledFrame::El1(frame) => {
             breakpoint_frame_pointer = frame_interrupted_frame_pointer(frame);
+            breakpoint_return_address = frame_return_address(frame);
+            breakpoint_saved_state = frame_saved_state(frame);
         }
         LeveledFrame::El0(frame) => {
             breakpoint_frame_pointer = 0;
+            breakpoint_return_address = 0;
+            breakpoint_saved_state = 0;
         }
     }
 }
@@ -313,6 +342,14 @@ fn traps_check(dtb: usize) {
     rv_probe_breakpoint();
     if (breakpoint_frame_pointer != PROBE_BREAKPOINT_S0) {
         uart_puts(trap_s0_fail_line());
+        stop();
+    }
+    if (breakpoint_return_address != rv_probe_breakpoint_address()) {
+        uart_puts(trap_return_address_fail_line());
+        stop();
+    }
+    if ((breakpoint_saved_state & PROBE_BREAKPOINT_STATE_MASK) != PROBE_BREAKPOINT_STATE) {
+        uart_puts(trap_saved_state_fail_line());
         stop();
     }
     rv_probe_illegal();
