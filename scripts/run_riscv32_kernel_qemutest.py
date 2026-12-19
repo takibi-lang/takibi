@@ -10,7 +10,8 @@ run_riscv32_kernel_qemutest.py [--controls] [--platform soc|soc-fb] <takibi> <bu
     kernel/arch/riscv/boot/entry.S and link_qemu.ld, and boot both on
     QEMU virt as maintainer decision D58 sets it up: -machine
     virt,aclint=on, -cpu rv32,sstc=on,zicbom=true,cbom_blocksize=32 (#1867), -m 8M, -smp 4, the ROM through
-    -bios. The
+    -bios, and -icount shift=0,sleep=off so guest time counts
+    instructions, not host time (#1870). The
     ROM mrets to the kernel in S-mode; entry.S checks S-mode before main and
     points stvec at the compiler-generated riscv_trap_entry
     (kernel/arch/riscv/kernel/trap.tkb). main reads the timer rate from the
@@ -128,6 +129,17 @@ SOC_TIMEOUT = 900.0
 # A hung start's bound: past the passing run's traps line (~1M cycles).
 SOC_HANG_CYCLES = 2000000
 SMP = 4
+# GitHub issue #1870: guest time from the instruction count, not the host
+# clock. Without it QEMU's multi-threaded TCG runs each hart on its own host
+# thread and the timebase follows the host's clock, so on a loaded host a
+# descheduled hart misses hart 0's 100 ms ring wait or the 100-tick timers
+# wait (measured: 13 of 120 runs failed at load ~160 on 24 cores, and some
+# runs lost a Sstc timer interrupt outright and hung until the 10 s
+# timeout). With -icount the harts run round robin on one thread and time
+# advances 1 ns per instruction (shift=0), warping over idle WFI
+# (sleep=off), so every wait is a fixed instruction budget whatever the
+# host load: 0 of 120 runs failed at the same load.
+ICOUNT = ["-icount", "shift=0,sleep=off"]
 MACHINE = "virt,aclint=on"
 # GitHub issue #1867 (decision A'): Zicbom with the 32-byte block size
 # Target_info gives riscv32's DMA_CACHE_LINE.
@@ -269,7 +281,7 @@ def boot(rom, kernel, expected, timeout, parks=False, machine=MACHINE,
     try:
         proc = subprocess.run(
             [QEMU, "-machine", machine, "-cpu", cpu,
-             "-m", "8M", "-smp", str(smp), "-bios", rom, "-kernel", kernel,
+             "-m", "8M", "-smp", str(smp)] + ICOUNT + ["-bios", rom, "-kernel", kernel,
              "-nographic", "-monitor", "none", "-serial", "stdio"],
             env=env, stdin=subprocess.DEVNULL, capture_output=True,
             timeout=timeout)
