@@ -673,7 +673,8 @@ ARCH_ROOTS = [
      "kernel/arch/riscv/kernel/timer.tkb"),
 ]
 ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
-            "kernel/arch/riscv/kernel/cpu_stop.S"]
+            "kernel/arch/riscv/kernel/cpu_stop.S",
+            "kernel/arch/riscv/kernel/caller_frame.S"]
 
 # Coordinator decisions D5 and the #1841 slice 2 exception: every
 # `riscv stub:` marker under kernel/arch/riscv, with the issue that removes

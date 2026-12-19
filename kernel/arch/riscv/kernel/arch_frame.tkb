@@ -2,9 +2,8 @@
 // code names (kernel/arch/arm64/kernel/arch_frame.tkb, #1551), over the
 // riscv32 frame of frame_ref.tkb. Nothing here mints or dereferences.
 //
-// Current limitations (2026-12-19):
-// - caller_frame_extern.tkb still reports no caller frame, so the irqsoff
-//   walk stops at once on riscv; the sampled-PC walk follows s0 (#1863).
+// Both profiler walks follow s0: the sampled-PC walk from the trap frame
+// (#1863), the irqsoff walk from caller_frame.S (#1890).
 use "kernel/arch/riscv/kernel/frame_record.tkb";
 use "kernel/arch/riscv/kernel/frame_ref.tkb";
 use "kernel/arch/riscv/kernel/user_entry_extern.tkb";

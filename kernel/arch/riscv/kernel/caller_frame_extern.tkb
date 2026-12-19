@@ -1,9 +1,11 @@
 // GitHub issue #1841 slice 6 (decision D5): the arm64 interface name for
 // the caller's frame record (kernel/arch/arm64/kernel/caller_frame_extern.tkb),
 // used only by the irqsoff profiler's frame walk (profile_session.tkb).
-// The walk names riscv's record through frame_record.tkb (#1863), but no
-// assembly reads s0 for it here yet, so this reports no frame: a frame
-// address of 0 ends the walk before its first read.
+// extern fn declarations for kernel/arch/riscv/kernel/caller_frame.S
+// (#1890); the walk reads the record through frame_record.tkb (#1863).
 
-fn caller_frame_address() -> usize { return 0; }
-fn caller_stack_address() -> usize { return 0; }
+// The calling function's s0: its CFA, with its frame record just below.
+extern fn caller_frame_address() -> usize;
+
+// The calling function's sp, which bounds a walk of its frame chain.
+extern fn caller_stack_address() -> usize;

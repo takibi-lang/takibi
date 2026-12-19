@@ -26,6 +26,7 @@ use "kernel/arch/@/mm/sv32.tkb";
 use "kernel/boot/fdt.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
 use "kernel/arch/@/kernel/frame_record.tkb";
+use "kernel/arch/@/kernel/caller_frame_extern.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
@@ -299,15 +300,25 @@ fn traps_check(dtb: usize) {
 // GitHub issue #1863: the profilers' frame record, as arch_frame.tkb names
 // it, against the record LLVM's frame-pointer=all prologue really writes.
 // frame_record_inner's record must hold frame_record_outer's s0 and a
-// nonzero, 4-aligned return address (RV32IMA has no compressed code). Silent on success: the traps
+// nonzero, 4-aligned return address (RV32IMA has no compressed code).
+// GitHub issue #1890: the frame and stack the irqsoff walk starts from are
+// the kernel's caller_frame_address/caller_stack_address
+// (kernel/arch/riscv/kernel/caller_frame.S), so they must be this
+// function's s0 and an sp below its record. Silent on success: the traps
 // PASS line follows; a mismatch prints the frames FAIL line and stops.
 noinline fn frame_record_inner(outer_fp: usize) -> bool !{unsafe} {
-    let fp: usize = rv_frame_pointer();
+    let fp: usize = caller_frame_address();
+    let sp: usize = caller_stack_address();
+    if (fp != rv_frame_pointer() || fp % 16 != 0 || fp >= outer_fp) {
+        return false;
+    }
+    if (sp == 0 || sp % 16 != 0 || sp > frame_record_previous_address(fp)) {
+        return false;
+    }
     let previous: *usize = unsafe { frame_record_previous_address(fp) as *usize };
     let ret: *usize = unsafe { frame_record_return_address(fp) as *usize };
     let return_pc: usize = *ret;
-    return fp % 16 == 0 && fp < outer_fp && *previous == outer_fp
-        && return_pc != 0 && return_pc % 4 == 0;
+    return *previous == outer_fp && return_pc != 0 && return_pc % 4 == 0;
 }
 
 noinline fn frame_record_outer() -> bool !{unsafe} {

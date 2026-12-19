@@ -81,6 +81,10 @@ ROM_SRC = os.path.join(HARNESS, "rom", "qemu_virt_rom.S")
 ROM_LD = os.path.join(HARNESS, "rom", "rom.ld")
 MAIN = os.path.join(HARNESS, "boot.tkb")
 PROBES = os.path.join(HARNESS, "probes.S")
+# The kernel's caller frame and stack (#1890), which boot.tkb's frame check
+# calls as the irqsoff walk does.
+CALLER_FRAME = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
+                            "caller_frame.S")
 # The Takibi symbols assembly may name (#1133, #1676): entry.S calls main
 # (hart 0) and secondary_main (harts 1-3) and points stvec at the
 # generated trap entry.
@@ -269,13 +273,15 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
             f.write(probes_text)
     probes_o = os.path.join(out, "probes.o")
     assemble(probes, probes_o)
+    caller_o = os.path.join(out, "caller_frame.o")
+    assemble(CALLER_FRAME, caller_o)
     head_o = []
     if platform:
         head_o = [os.path.join(out, "header.o")]
         assemble(SOC_HEADER, head_o[0])
     link = SOC_LINK if platform else os.path.join(ARCH_BOOT, "link_qemu.ld")
     elf = os.path.join(out, "kernel.elf")
-    run(["ld.lld-20", "-T", link] + head_o + [start_o, probes_o, obj, "-o", elf])
+    run(["ld.lld-20", "-T", link] + head_o + [start_o, probes_o, caller_o, obj, "-o", elf])
     # GitHub issue #1676: the sret path and assembly entries, on the image.
     # A planted entry.S (hung start, S-mode ecall) is meant not to enter
     # Takibi, so only the real entry.S is held to the declared entries.
@@ -283,7 +289,7 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
         run([sys.executable, os.path.join(ROOT, "scripts",
                                           "buildcheck_riscv32_asm_invariants.py"),
              elf, "--takibi-object", obj, "--asm-entries", ASM_ENTRIES,
-             "--trap-entry", TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS, start_o, probes_o] + head_o)
+             "--trap-entry", TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS, start_o, probes_o, caller_o] + head_o)
     if platform:
         image = os.path.join(out, "kernel.bin")
         run(["llvm-objcopy-20", "-O", "binary", elf, image])
