@@ -12449,6 +12449,24 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
          0 => { let y = 1; }
          _ => { let z = 2; } } }");
 
+  (* GitHub issue #1782: the arm check reused the for-loop's exclusive
+     table, whose i32/isize rows refused the largest i32. *)
+  Alcotest.test_case "int match literals at both ends of every signed base type-check" `Quick
+    (expect_codegen_ok
+      "fn a(v: i8) -> i32 { match v { 127 => { return 1; } -128 => { return 2; } _ => { return 0; } } }
+       fn b(v: i16) -> i32 { match v { 32767 => { return 1; } -32768 => { return 2; } _ => { return 0; } } }
+       fn c(v: i32) -> i32 { match v { 2147483647 => { return 1; } -2147483648 => { return 2; } _ => { return 0; } } }
+       fn d(v: isize) -> i32 { match v { 2147483647 => { return 1; } -2147483648 => { return 2; } _ => { return 0; } } }
+       fn e(v: i64) -> i32 { match v { 2147483648 => { return 1; } -2147483649 => { return 2; } _ => { return 0; } } }
+       enum E1782: i32 { Lo = 0; Hi = 2147483647; }
+       fn g(n: i32) -> i32 { match n as E1782 { E1782::Lo => { return 1; } E1782::Hi => { return 2; } miss => { return 0; } } }
+       fn use1782() -> i32 { return a(0) + b(0) + c(0) + d(0) + e(0) + g(0); }");
+  Alcotest.test_case "int match literal one past the largest i8 or i32 is a type error" `Quick
+    (fun () ->
+      expect_type_error "match arm literal 128 does not fit type 'i8'"
+        "fn f(v: i8) { match v { 128 => { let x = 0; } _ => { let y = 1; } } }" ();
+      expect_type_error "match arm literal 2147483648 does not fit type 'i32'"
+        "fn f(v: i32) { match v { 2147483648 => { let x = 0; } _ => { let y = 1; } } }" ());
   Alcotest.test_case "int match literal out of range for u8 is a type error" `Quick
     (expect_type_error "match arm literal 300 does not fit type 'u8'"
       "fn f(v: u8) { match v { 300 => { let x = 0; } _ => { let y = 1; } } }");

@@ -1990,9 +1990,26 @@ let check_for_annotation_range loc lo hi base =
    against an unsigned base is rejected here (out of range) rather than
    given wraparound-bit-pattern meaning; that is a deliberate v1
    restriction, not an oversight -- see the issue for the open question. *)
+(* GitHub issue #1782: the values a base holds, both ends inclusive. A
+   for-loop's table above gives an exclusive hi and is not this: its i32
+   and isize rows stop at 2147483647, so `lit >= bhi` refused the largest
+   i32. isize and usize take their narrowest supported width, as above. *)
+let int_base_value_range = function
+  | TI8    -> (-128, Some 127)
+  | TI16   -> (-32768, Some 32767)
+  | TI32 | TIsize -> (-2147483648, Some 2147483647)
+  | TU8    -> (0, Some 255)
+  | TU16   -> (0, Some 65535)
+  | TU32 | TUsize -> (0, Some 4294967295)
+  | TU64   -> (0, None)
+  | _      -> (min_int, None)
+
+let int_value_fits_base v base =
+  let (lo, hi_opt) = int_base_value_range base in
+  v >= lo && (match hi_opt with Some hi -> v <= hi | None -> true)
+
 let check_match_int_literal_range loc lit base =
-  let (blo, bhi_opt) = for_annotation_bound_range base in
-  let out_of_range = lit < blo || (match bhi_opt with Some bhi -> lit >= bhi | None -> false) in
+  let out_of_range = not (int_value_fits_base lit base) in
   if out_of_range then
     raise (TypeError (loc, Printf.sprintf
       "match arm literal %d does not fit type '%s'" lit (to_string base)))
@@ -9457,10 +9474,7 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
             ename (to_string t)))
       in
       List.iter (fun (vname, value) ->
-        let (blo, bhi_opt) = for_annotation_bound_range base in
-        if value < blo
-           || (match bhi_opt with Some bhi -> value >= bhi | None -> false)
-        then
+        if not (int_value_fits_base value base) then
           raise (TypeError (inner.loc, Printf.sprintf
             "'%s::%s' = %d does not fit '%s'; narrow or widen n first"
             ename vname value (to_string base)))

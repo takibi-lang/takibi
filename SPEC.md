@@ -3484,8 +3484,9 @@ arm, not once per literal.
   separate arms or twice within one OR-pattern arm's own `|`-separated
   list) are a compile error.
 - **A literal is checked against the discriminant's own base type's
-  width** (its full `i8`/.../`usize` range, the same bound
-  `for i: base in lo..<hi`'s explicit annotation already enforces), not
+  width** (its full `i8`/.../`usize` range, both ends included:
+  `2147483647` is a valid `i32` arm; `isize` and `usize` take their
+  narrowest supported width, 32 bits), not
   against a `{lo..<hi as base}` discriminant's narrower proven range --
   `200 => { ... }` type-checks against a `{0..<4 as u8}` discriminant
   (200 fits `u8`) even though 200 is outside `{0..<4}`; the mandatory `_`
