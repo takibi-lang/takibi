@@ -151,6 +151,11 @@ fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn} {
     while (true) {}
 }
 
+// trap.tkb's breakpoint hook (#1892): the frame_interrupted_frame_pointer
+// check runs on QEMU (kernel/tests/riscv32_kernel/boot.tkb); the SoC
+// harness takes the breakpoint only for the trap count.
+fn riscv_trap_breakpoint_frame(frame_sp: usize) {}
+
 fn riscv_user_fault(scause: usize, stval: usize) !{noreturn} {
     if (scause == 12) {
         uart_puts(user_instruction_fault_line());

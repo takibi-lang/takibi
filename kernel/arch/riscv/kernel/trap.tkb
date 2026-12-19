@@ -15,9 +15,11 @@
 //   software interrupt an ACLINT SSWI IPI raises (counted, sip.SSIP
 //   cleared; #1671 slice d), and a page
 //   fault from U (handed to riscv_user_fault). Any other cause, or a page
-//   fault from S, calls riscv_trap_unexpected. The three hooks are supplied
+//   fault from S, calls riscv_trap_unexpected. The hooks are supplied
 //   by the root that uses this file (kernel/tests/riscv32_kernel/boot.tkb);
 //   riscv_user_fault and riscv_trap_unexpected must not return.
+//   riscv_trap_breakpoint_frame sees each breakpoint's frame address
+//   before sepc is stepped (#1892) and must not write the frame.
 // - One user context at a time: the frame built by riscv_trap_frame_user
 //   is the only way into U, and nothing switches between user contexts.
 // - The frame is reached by address, like AArch64's frame_ref.tkb; the
@@ -146,6 +148,7 @@ fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
     match trap_cause_decode(scause) {
         TrapCause::Breakpoint => {
             riscv_trap_breakpoints = riscv_trap_breakpoints + 1;
+            riscv_trap_breakpoint_frame(frame_sp);
             trap_frame_step_over(&frame);
         }
         TrapCause::IllegalInstruction => {

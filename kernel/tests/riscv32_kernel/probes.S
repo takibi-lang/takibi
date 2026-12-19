@@ -7,10 +7,19 @@
     .balign 4
     .globl rv_probe_breakpoint
 rv_probe_breakpoint:
+    /* GitHub issue #1892: s0 holds a known value at the ebreak, so the
+     * trap frame's saved s0 can be checked against it (boot.tkb's
+     * riscv_trap_breakpoint_frame). s0 is callee-saved: kept on the
+     * stack around the ebreak. */
+    addi  sp, sp, -16
+    sw    s0, 12(sp)
+    li    s0, 0x5eed5000
     .option push
     .option norvc
     ebreak
     .option pop
+    lw    s0, 12(sp)
+    addi  sp, sp, 16
     ret
 
     .balign 4

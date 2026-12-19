@@ -57,6 +57,8 @@ whose released harts do not pass the IPI on (hart 0 waits 100 ms), QEMU
 with aclint=off (no SSWI node in the DTB), and -smp 2 (not four harts).
 A boot.tkb whose released harts never arm their own timer must print the
 timers FAIL line (hart 0 waits 100 of its own ticks).
+The breakpoint probe holds a known s0 (#1892); a frame_pointer.tkb planted
+to read x9 instead of s0 must print the frames FAIL line and stop cleanly.
 
 Every kernel image this script links with the real entry.S (the passing
 one and the planted probes.S and boot.tkb copies) first passes
@@ -102,6 +104,15 @@ EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n")
 TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
+# GitHub issue #1892: frame_pointer.tkb planted to read x9 instead of s0
+# (x8); the breakpoint's trapped s0 check must print its FAIL line.
+FRAME_POINTER = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
+                             "frame_pointer.tkb")
+FRAME_POINTER_USE = 'use "kernel/arch/riscv/kernel/frame_pointer.tkb";\n'
+FRAME_POINTER_S0 = "frame_general(frame, 8)"
+FRAME_POINTER_X9 = "frame_general(frame, 9)"
+TRAP_S0_FAIL = BOOT + (b"FAIL riscv32 frames: frame_interrupted_frame_pointer"
+                       b" is not the trapped s0\n")
 RING_PASS = TRAPS_PASS + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
 TIMERS_PASS = RING_PASS + b"PASS riscv32 timers: every hart ticked on its own timer\n"
 TIMERS_FAIL = RING_PASS + b"FAIL riscv32 timers: a hart did not tick on its own timer\n"
@@ -499,7 +510,7 @@ def main(argv):
     with open(MAIN) as f:
         main_text = f.read()
     for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND, OWN_TICKS,
-                   TRAPS_WAIT):
+                   TRAPS_WAIT, FRAME_POINTER_USE):
         if main_text.count(needle) != 1:
             raise SystemExit("FAIL %s-controls: %r not once in %s"
                              % (lane, needle, MAIN))
@@ -541,6 +552,19 @@ def main(argv):
     no_ticks = build_kernel(takibi, os.path.join(out, "no-own-ticks"),
                             main_text=main_text.replace(OWN_TICKS,
                                                         NO_OWN_TICKS))
+    with open(FRAME_POINTER) as f:
+        frame_pointer_text = f.read()
+    if frame_pointer_text.count(FRAME_POINTER_S0) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in %s"
+                         % (lane, FRAME_POINTER_S0, FRAME_POINTER))
+    x9_dir = os.path.join(out, "frame-pointer-x9")
+    os.makedirs(x9_dir, exist_ok=True)
+    x9_file = os.path.join(x9_dir, "frame_pointer.tkb")
+    with open(x9_file, "w") as f:
+        f.write(frame_pointer_text.replace(FRAME_POINTER_S0, FRAME_POINTER_X9))
+    x9_use = 'use "%s";\n' % os.path.relpath(x9_file, ROOT).replace(os.sep, "/")
+    x9 = build_kernel(takibi, x9_dir,
+                      main_text=main_text.replace(FRAME_POINTER_USE, x9_use))
     for name, k, expected, machine, smp in [
             ("a hart that does not pass the ring on", ring_drop, RING_BROKEN,
              MACHINE, SMP),
@@ -559,6 +583,8 @@ def main(argv):
     for name, r, k, expected, bound, parks in [
             ("double breakpoint prints its FAIL line", rom, twice,
              TRAPS_FAIL, TIMEOUT, False),
+            ("a frame pointer read from x9 prints its FAIL line", rom, x9,
+             TRAP_S0_FAIL, TIMEOUT, False),
             ("S-mode ecall reaches the ROM's M-mode stop", rom, ecall,
              M_STOP, HANG_TIMEOUT, True),
             # entry.S's own check parks it silently: no fault, no line.

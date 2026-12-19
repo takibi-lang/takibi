@@ -6,6 +6,7 @@
 // (#1863), the irqsoff walk from caller_frame.S (#1890).
 use "kernel/arch/riscv/kernel/frame_record.tkb";
 use "kernel/arch/riscv/kernel/frame_ref.tkb";
+use "kernel/arch/riscv/kernel/frame_pointer.tkb";
 use "kernel/arch/riscv/kernel/user_entry_extern.tkb";
 
 // The word index of the saved state (sstatus) in a TrapFrame, for the probe
@@ -17,11 +18,8 @@ const FRAME_SAVED_STATE_WORD: usize = 32;
 // stay closed to the kernel after sret, riscv's PAN; #1194).
 const FRAME_KERNEL_TICK_STATE: usize = 0x120;
 
-// The frame pointer the interrupted code was using: s0 (x8).
-inline fn frame_interrupted_frame_pointer(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
-    return frame_general(frame, 8);
-}
-
+// frame_interrupted_frame_pointer is in frame_pointer.tkb, which the
+// riscv32 kernel harness links without this file's mm dependencies (#1892).
 // Where the frame resumes: sepc.
 inline fn frame_return_address(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
     return frame_sepc(frame);

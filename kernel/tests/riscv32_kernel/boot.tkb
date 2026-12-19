@@ -27,6 +27,7 @@ use "kernel/boot/fdt.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
 use "kernel/arch/@/kernel/frame_record.tkb";
 use "kernel/arch/@/kernel/caller_frame_extern.tkb";
+use "kernel/arch/riscv/kernel/frame_pointer.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
@@ -118,6 +119,10 @@ fn traps_pass_line() -> []const u8 {
 
 fn frames_fail_line() -> []const u8 {
     return bs"FAIL riscv32 frames: the frame record is not where arch_frame names it\n";
+}
+
+fn trap_s0_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 frames: frame_interrupted_frame_pointer is not the trapped s0\n";
 }
 
 fn traps_fail_line() -> []const u8 {
@@ -269,6 +274,30 @@ fn riscv_user_syscall(number: usize, a0: usize, a1: usize, a2: usize) -> usize {
     return ENOSYS_RESULT;
 }
 
+// GitHub issue #1892: probes.S's rv_probe_breakpoint holds this in s0 at
+// its ebreak; the sampled-PC walk starts from the frame's saved s0 through
+// arch_frame.tkb's frame_interrupted_frame_pointer, which must return it.
+const PROBE_BREAKPOINT_S0: usize = 0x5eed5000;
+let mut breakpoint_frame_pointer: usize;
+// frame_ref.tkb's stack-word readers name the process core's kernel stack
+// size (kernel/kernel/process.tkb), which the harness does not link; the
+// same value, for them to compile (the harness never calls them).
+const KERNEL_STACK_SHIFT: usize = 14;
+
+// trap.tkb's hook: each breakpoint's frame, before sepc is stepped. The
+// trap is taken from S, so the frame is an El1 one; the harness has one
+// process, generation 0.
+fn riscv_trap_breakpoint_frame(frame_sp: usize) !{unsafe} {
+    match frame_ref_from_entry(frame_sp, 0) {
+        LeveledFrame::El1(frame) => {
+            breakpoint_frame_pointer = frame_interrupted_frame_pointer(frame);
+        }
+        LeveledFrame::El0(frame) => {
+            breakpoint_frame_pointer = 0;
+        }
+    }
+}
+
 fn traps_check(dtb: usize) {
     let mut ticks: usize = 0;
     match fdt_find_timebase_frequency(dtb) {
@@ -282,6 +311,10 @@ fn traps_check(dtb: usize) {
         stop();
     }
     rv_probe_breakpoint();
+    if (breakpoint_frame_pointer != PROBE_BREAKPOINT_S0) {
+        uart_puts(trap_s0_fail_line());
+        stop();
+    }
     rv_probe_illegal();
     riscv_timer_interrupt_enable();
     riscv_timer_arm(ticks);

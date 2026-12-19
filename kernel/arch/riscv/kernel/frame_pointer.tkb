@@ -1,0 +1,10 @@
+// GitHub issue #1892: where the sampled-PC walk starts, split out of
+// arch_frame.tkb (which re-exports it to neutral code) so that the riscv32
+// kernel harness (kernel/tests/riscv32_kernel/boot.tkb) can check it on a
+// real trap frame without arch_frame.tkb's mm dependencies.
+use "kernel/arch/riscv/kernel/frame_ref.tkb";
+
+// The frame pointer the interrupted code was using: s0 (x8).
+inline fn frame_interrupted_frame_pointer(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    return frame_general(frame, 8);
+}
