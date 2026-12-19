@@ -3723,6 +3723,14 @@ fn unified_fd_table_probe() -> bool !{unsafe} {
  { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
         UnifiedFdResult::Ok => {}
     }
+    // GitHub issue #1911: fd 5 now holds the connection's last reference.
+    // The generic close refuses it, so no path drops a connected socket
+    // without the TCP release (the child's copy above, refs 2, closed).
+    match unified_fd_close(process, 5) {
+        UnifiedFdResult::Ok => { scheduled_process_probe_slot_release(child_slot);
+ { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
+        UnifiedFdResult::Invalid => {}
+    }
     match unified_fd_destroy(process) {
         UnifiedFdResult::Invalid => { scheduled_process_probe_slot_release(child_slot);
  { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
