@@ -219,6 +219,10 @@ def main():
     if [line.split("\t")[0] for line in out[1:]] != ["D0007", "D0008"] or \
             renamed.get("D0001") != "D0007":
         failures.append(f"the relog re-appended a landed row: {out[1:]}, {renamed}")
+    CASES.note()
+    out = defect_rebase.rebuild(base + [ROW1.rstrip("\n")], base, base + [ROW1.rstrip("\n")], {})[0]
+    if out != base:
+        failures.append(f"the relog restored a row the branch removed: {out[1:]}")
     # GitHub issue #1673: a commits entry that changes only the ledger or
     # the space checkpoint is not a fix.
     checkpoint_only = {"abc1234": frozenset({"docs/SPACE_CHECKPOINT.json"})}

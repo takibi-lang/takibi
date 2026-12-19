@@ -15,6 +15,7 @@ conflict so that this step can rebuild them:
   each renumbered id is rewritten in the lines the branch itself added to
   other files (a comment or a document naming the row); upstream's own
   lines are never touched, since there the same id names upstream's row;
+- a row the branch removed is removed from upstream's too (#1895);
 - an added row that upstream already holds (every column but id, date and
   commits equal: an earlier stack entry's row, #1895) is dropped, and its
   id is rewritten to upstream's in the branch's own lines;
@@ -140,7 +141,10 @@ def rebuild(base, mine, upstream_rows, mapping):
     branch = [line for line in mine[1:] if line not in base_set]
     edited = {row_id(line): line for line in branch if row_id(line) in base_ids}
     added = [line for line in branch if row_id(line) not in base_ids]
-    out = [edited.get(row_id(line), line) for line in upstream_rows]
+    # #1895: a row the branch removed stays removed (ids leave gaps, #1658).
+    removed = base_ids - {row_id(line) for line in mine}
+    out = [edited.get(row_id(line), line) for line in upstream_rows
+           if row_id(line) not in removed]
     # #1895: a branch stacked on an earlier queue entry but cut from an older
     # base counts that entry's rows as its own, and upstream already holds
     # them (renumbered, commits remapped); appending them again made copies.
