@@ -19,6 +19,7 @@
 // deliberately survives workload counter resets.
 
 use "kernel/lib/atomic_word.tkb";
+use "kernel/kernel/wait_status.tkb";
 
 struct ProcessTestEvidence {
     clone_calls: AtomicWord;

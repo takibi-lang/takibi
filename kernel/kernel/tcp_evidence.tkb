@@ -14,6 +14,8 @@
 //   them on the boot path before any user socket exists.
 use "kernel/net/tcp.tkb";
 use "kernel/kernel/process.tkb";
+use "kernel/net/netconfig.tkb";
+use "kernel/printk/number.tkb";
 
 // GitHub issue #1321: what one read of current costs, the preempt_off region
 // and its snapshot, beside the lock pair above. The least of three samples of

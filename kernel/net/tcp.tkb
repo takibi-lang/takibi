@@ -110,6 +110,9 @@ use "kernel/lib/task_mutex.tkb";
 // kernel/kernel/process.tkb, and it is the same shape as Linux asking
 // need_resched() from inside a long loop in its own networking code.
 use "kernel/kernel/process.tkb";
+use "kernel/lib/set_once.tkb";
+use "kernel/net/netconfig.tkb";
+use "kernel/printk/number.tkb";
 
 // GitHub issue #1013: the NIC's address, read once at link-up (before the
 // secondaries start) and put in every frame this stack builds afterwards.

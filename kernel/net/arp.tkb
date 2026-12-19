@@ -2,6 +2,7 @@
 // own header comment for why this no longer `use`s kernel/drivers/net/
 // rp1_gem.tkb directly.
 use "kernel/net/wire.tkb";
+use "kernel/net/netconfig.tkb";
 
 // Current limitations (2026-08-13, issue #295): No ARP cache/table -- every
 // reply is generated synchronously against the single request just parsed,

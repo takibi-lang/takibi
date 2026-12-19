@@ -11,6 +11,7 @@ use "kernel/lib/peer_tick_window.tkb";
 use "kernel/lib/peer_round.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/init_once.tkb";
+use "kernel/printk/number.tkb";
 
 private let mut init_once_probe_gate: InitOnce;
 private let mut init_once_probe_armed: AtomicWord;

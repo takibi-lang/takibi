@@ -40,6 +40,8 @@
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/peer_tick_window.tkb";
 use "kernel/lib/peer_round.tkb";
+use "kernel/mm/page.tkb";
+use "kernel/printk/number.tkb";
 struct ContentionItem {
     stamp: usize;
 }

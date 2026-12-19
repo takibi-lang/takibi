@@ -26,6 +26,8 @@
 // its fork flag, so a checkpoint seeing 0 there takes it as not yet forked.
 
 use "kernel/lib/atomic_word.tkb";
+use "kernel/kernel/syscall_test_evidence.tkb";
+use "kernel/printk/number.tkb";
 
 private let mut syscall_connected_fixture_pending: AtomicWord;
 // Set only for the persistent terminal demo shell launched (via self-replace

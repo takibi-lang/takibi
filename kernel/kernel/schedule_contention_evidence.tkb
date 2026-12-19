@@ -48,6 +48,7 @@ use "kernel/kernel/process.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/occupancy.tkb";
 use "kernel/lib/locked_cell.tkb";
+use "kernel/printk/number.tkb";
 
 const SCHEDULE_CONTENTION_ROUNDS: usize = 4096;
 // Work OUTSIDE the critical section, and the size of it is a measurement

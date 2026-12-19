@@ -19,6 +19,7 @@
 //
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/mutex.tkb";
+use "kernel/net/netconfig.tkb";
 
 struct NetworkCapabilityStore {
     private mutex: Mutex;

@@ -71,6 +71,9 @@ use "kernel/arch/@/kernel/pmu_extern.tkb";
 use "kernel/kernel/profile_timeline.tkb";
 use "kernel/kernel/workload_profile.tkb";
 use "kernel/kernel/syscall_unimplemented.tkb";
+use "kernel/drivers/block/memory.tkb";
+use "kernel/kernel/process_wait.tkb";
+use "kernel/kernel/stall_probe.tkb";
 
 // The two inittab entries, told apart by the tag they pass rather than by
 // their pid -- a respawned entry gets a new pid and is still the same

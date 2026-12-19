@@ -22,6 +22,8 @@
 use "kernel/lib/peer_tick_window.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/printk/log_ring_trace.tkb";
+use "kernel/printk/number.tkb";
 
 const LOG_STORM_ROUNDS: usize = 2;
 

@@ -8,6 +8,8 @@
 use "kernel/kernel/process_wait.tkb";
 use "kernel/lib/task_mutex.tkb";
 use "kernel/mm/page.tkb";
+use "kernel/kernel/cpu_authority.tkb";
+use "kernel/kernel/ext2_inode_cache.tkb";
 
 struct Ext2OfdSnapshot {
     inode: RegionHeld(Ext2InodeLifetime);

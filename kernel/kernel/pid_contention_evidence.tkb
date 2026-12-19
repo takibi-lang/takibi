@@ -34,6 +34,7 @@ use "kernel/lib/peer_tick_window.tkb";
 use "kernel/lib/peer_round.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/printk/number.tkb";
 
 const PID_CONTENTION_ROUNDS: usize = 2048;
 const PID_CONTENTION_OUTSIDE_WORK: usize = 64;

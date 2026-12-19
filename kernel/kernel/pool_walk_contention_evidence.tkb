@@ -45,6 +45,8 @@ use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/peer_tick_window.tkb";
 use "kernel/lib/peer_round.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/mm/page.tkb";
+use "kernel/printk/number.tkb";
 
 const POOL_WALK_ROUNDS: usize = 64;
 const POOL_WALK_SENTINEL: usize = 0x5AFE5107;

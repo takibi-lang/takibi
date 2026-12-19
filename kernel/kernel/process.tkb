@@ -29,6 +29,9 @@ use "kernel/mm/address_space.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/locked_cell.tkb";
+use "kernel/drivers/serial/pl011.tkb";
+use "kernel/kernel/wait_status.tkb";
+use "kernel/printk/number.tkb";
 
 // Current limitations (2026-10-20, issues #295 and #831). Keep this list
 // current as call sites change; a limitation that goes stale here is worse

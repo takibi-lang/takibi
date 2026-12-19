@@ -24,6 +24,7 @@
 use "kernel/kernel/security_floor.tkb";
 use "kernel/lib/siphash.tkb";
 use "kernel/lib/boot_once.tkb";
+use "kernel/boot/fdt.tkb";
 
 // Written once on the boot core before the network or any secondary
 // starts (tcp_isn_key_init's caller), read-only afterwards.

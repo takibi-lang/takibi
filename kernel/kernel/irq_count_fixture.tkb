@@ -10,6 +10,7 @@
 
 use "kernel/kernel/irq_counts.tkb";
 use "kernel/lib/peer_tick_window.tkb";
+use "kernel/printk/number.tkb";
 
 // The deterministic control: raise IRQ_COUNT_FIXTURE_SGI on core 1 a fixed
 // number of times, each only after core 1 has counted the one before, so a

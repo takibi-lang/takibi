@@ -89,6 +89,7 @@ use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/task_mutex.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/test_driver_phase.tkb";
+use "kernel/kernel/task_mutex_wait.tkb";
 
 // No initialisation: a global's .bss zero is already SPIN_LOCK_FREE, and
 // task_mutex_init FORCE-FREES, which on two cores releases a lock the other

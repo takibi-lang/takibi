@@ -41,6 +41,7 @@
 //   cell (#732).
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/init/boot_prologue.tkb";
 
 // The phase is the boot core's alone: a boot write is one release store, and
 // a second writer would need a second phase token. GitHub issue #638 stage 9:

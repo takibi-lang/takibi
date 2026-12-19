@@ -18,6 +18,7 @@
 // separates NotStarted from a core that simply has not answered yet.
 use "kernel/printk/log.tkb";
 use "kernel/kernel/irq_counts.tkb";
+use "kernel/lib/occupancy.tkb";
 
 must_use variant SecondaryBootResult {
     Started;

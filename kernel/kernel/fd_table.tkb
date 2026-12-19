@@ -9,6 +9,7 @@ use "kernel/lib/locked_cell.tkb";
 use "kernel/kernel/pipe.tkb";
 use "kernel/kernel/process_wait.tkb";
 use "kernel/kernel/ext2_file_position.tkb";
+use "kernel/printk/number.tkb";
 
 // Current limitations (2026-08-24, issues #295/#392/#391). Keep this list
 // current as call sites change; a limitation that goes stale here is

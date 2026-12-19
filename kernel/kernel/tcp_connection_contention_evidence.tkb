@@ -13,6 +13,7 @@ use "kernel/lib/peer_round.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/net/tcp.tkb";
 use "kernel/lib/atomic_word.tkb";
+use "kernel/printk/number.tkb";
 
 private let mut tcp_owner_probe_armed: AtomicWord;
 private let mut tcp_owner_probe_phase: AtomicWord;

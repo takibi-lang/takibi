@@ -34,6 +34,7 @@
 
 use "kernel/arch/@/kernel/user_entry_extern.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/kernel/cpu_authority.tkb";
 
 fn el1_preempt_window_premise() {
     static_assert(KERNEL_PREEMPTIBLE == 0,

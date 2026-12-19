@@ -5,6 +5,7 @@ use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/set_once.tkb";
 use "kernel/lib/peer_round.tkb";
 use "kernel/lib/peer_tick_window.tkb";
+use "kernel/printk/number.tkb";
 
 // GitHub issue #479, Group A: two cores retaining and releasing one shared
 // object at once.

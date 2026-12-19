@@ -23,6 +23,8 @@
 
 // A device span's address for a QEMU virt virtio-mmio queue or descriptor:
 // QEMU virt's DMA addresses are physical, with no bus offset.
+use "kernel/lib/boot_once.tkb";
+
 fn virtio_span_address(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
     return unsafe { dma_span_address(span) };
 }

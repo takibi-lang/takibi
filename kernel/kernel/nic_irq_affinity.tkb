@@ -32,6 +32,7 @@ use "kernel/lib/execution_model.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
 use "kernel/arch/@/kernel/secondary.tkb";
 use "kernel/arch/@/boot/cpu.tkb";
+use "kernel/printk/number.tkb";
 
 // Incremented once per handled NIC interrupt; the next target is this
 // modulo the online core count.

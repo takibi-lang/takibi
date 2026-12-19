@@ -24,6 +24,10 @@
 //   syscall returns; a peer reader would only change who releases it.
 
 use "kernel/lib/atomic_word.tkb";
+use "kernel/fs/ext2/ext2.tkb";
+use "kernel/kernel/ext2_file_position.tkb";
+use "kernel/kernel/ext2_inode_cache.tkb";
+use "kernel/printk/number.tkb";
 
 // The CPU whose idle pass last drained a batch, plus one; 0 before any.
 private let mut ext2_deferred_reclaim_cpu: AtomicWord;

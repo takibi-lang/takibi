@@ -24,6 +24,8 @@
 //   compiles it yet (#1245).
 
 // 0 is configuration A, 1 is B (a const bool is not in the language).
+use "kernel/lib/boot_once.tkb";
+
 const SECURITY_FLOOR_STRICT: usize = 0;
 
 enum SecurityProperty: u32 {

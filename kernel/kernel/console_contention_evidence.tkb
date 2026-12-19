@@ -14,6 +14,7 @@ use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/printk/console_lock.tkb";
 use "kernel/lib/occupancy.tkb";
+use "kernel/drivers/serial/pl011.tkb";
 
 private let mut console_probe_armed: AtomicWord;
 private let mut console_probe_phase: AtomicWord;

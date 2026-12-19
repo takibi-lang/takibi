@@ -6,6 +6,7 @@ use "kernel/kernel/cpu_authority.tkb";
 use "kernel/arch/@/mm/mmu.tkb";
 use "kernel/mm/asid.tkb";
 use "kernel/arch/@/mm/user_pte.tkb";
+use "kernel/printk/number.tkb";
 
 // The shape of the user window's walk -- how many leaf tables a root's
 // fixed branch table holds and how many PTEs each leaf table holds -- is an

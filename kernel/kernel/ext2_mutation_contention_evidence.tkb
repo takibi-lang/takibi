@@ -61,6 +61,8 @@ use "kernel/lib/peer_round.tkb";
 use "kernel/lib/slot_pool_wait.tkb";
 use "kernel/fs/ext2/mutation_lock.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/fs/ext2/ext2.tkb";
+use "kernel/printk/number.tkb";
 
 private let mut ext2_mutation_probe_armed: AtomicWord;
 private let mut ext2_mutation_probe_phase: AtomicWord;

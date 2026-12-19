@@ -43,6 +43,7 @@ use "kernel/lib/peer_round.tkb";
 use "kernel/lib/signal_probe_gate.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/printk/number.tkb";
 
 const SIGNAL_CONTENTION_ROUNDS: usize = 16;
 const SIGNAL_PRIMARY_BIT: usize = 1;

@@ -52,6 +52,9 @@ use "kernel/lib/freelist.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/locked_cell.tkb";
 use "kernel/lib/occupancy.tkb";
+use "kernel/boot/fdt.tkb";
+use "kernel/mm/memory_map.tkb";
+use "kernel/printk/number.tkb";
 
 const PAGE_SIZE: usize = 4096;
 must_use variant CheckedUsize {

@@ -22,6 +22,9 @@
 //   the dispatcher calls kernel_syscall_private for any number in that
 //   range.
 use "kernel/kernel/el1_preempt_scenario.tkb";
+use "kernel/drivers/serial/uart_rx_ring.tkb";
+use "kernel/kernel/log_storm_evidence.tkb";
+use "kernel/lib/private_syscall.tkb";
 
 fn kernel_syscall_private(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],

@@ -64,6 +64,7 @@
 //   for the lock projected from each live Pipe pin.
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/boot_once.tkb";
+use "kernel/kernel/task_mutex_wait.tkb";
 
 const TASK_MUTEX_WAITERS: usize = 1;
 const TASK_MUTEX_LOCKED: usize = 2;

@@ -22,6 +22,8 @@
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/occupancy.tkb";
+use "kernel/kernel/cpu_authority.tkb";
+use "kernel/printk/number.tkb";
 
 const PROFILE_TIMELINE_EVENTS: usize = 512;
 

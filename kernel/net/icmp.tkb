@@ -3,6 +3,7 @@
 // rp1_gem.tkb directly.
 use "kernel/net/checksum.tkb";
 use "kernel/net/wire.tkb";
+use "kernel/net/netconfig.tkb";
 
 // Current limitations (2026-08-13, issue #295): Only Echo Request/Reply is
 // handled; no fragmentation reassembly, no other ICMP type (Destination

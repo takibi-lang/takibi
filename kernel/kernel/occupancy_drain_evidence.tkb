@@ -57,6 +57,7 @@ use "kernel/lib/peer_tick_window.tkb";
 use "kernel/lib/peer_round.tkb";
 use "kernel/lib/occupancy.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/printk/number.tkb";
 
 // Any finite number works, because the secondary holds the region until
 // released. Small on purpose: the first drain is EXPECTED to expire, and
