@@ -2810,7 +2810,7 @@ private fn retx_chain_keep(kept: Place(exists p: addr. exists k: usize. RegionSl
 // syscall's own walk retransmitted it) costs one empty pass, never a
 // missed one: every record lowers it, and every pass recomputes it from
 // what it leaves on the chain.
-private let mut tcp_retx_due_at: AtomicU64;
+private let mut tcp_retx_due_at: AtomicU64Cell;
 
 // At most this many retransmits per pass, and none started once the pass
 // has run for TCP_RETX_PASS_MICROS: on the EL0-return path the pass delays
@@ -2828,24 +2828,24 @@ fn tcp_retx_retry_ticks() -> u64 {
 
 fn tcp_retx_due_lower(ready: borrow NetRxCanAcquire[net], due: u64) {
     if (due == 0) { return; }
-    let earliest: u64 = atomic_u64_load(&tcp_retx_due_at);
+    let earliest: u64 = atomic_u64_cell_load(&tcp_retx_due_at);
     if (earliest == 0 || due < earliest) {
-        atomic_u64_store(&tcp_retx_due_at, due);
+        atomic_u64_cell_store(&tcp_retx_due_at, due);
     }
 }
 
 private fn tcp_retx_due_set(ready: borrow NetRxCanAcquire[net], due: u64) {
     if (due == 0) {
-        atomic_u64_store(&tcp_retx_due_at, 0);
+        atomic_u64_cell_store(&tcp_retx_due_at, 0);
         return;
     }
-    atomic_u64_store(&tcp_retx_due_at, due);
+    atomic_u64_cell_store(&tcp_retx_due_at, due);
 }
 
 // The hot-path test, without the capability: false while nothing is
 // outstanding (one load), or while the earliest entry is not yet due.
 fn tcp_retx_pass_due() -> bool {
-    let due: u64 = atomic_u64_load(&tcp_retx_due_at);
+    let due: u64 = atomic_u64_cell_load(&tcp_retx_due_at);
     if (due == 0) { return false; }
     let now: u64 = counter_read();
     if (now == 0) { return false; }
@@ -4222,7 +4222,7 @@ fn kernel_tcp_close_stream(owner: borrow TcpConnectionOwner[connection_pool, con
 // scripts/buildcheck_global_protection.py checks on every kernel build:
 // - our_mac, pin_sharing_handles: BootOnce/SetOnce, published once.
 // - the counters and fault-injection words, pin_sharing_page and
-//   tcp_retx_due_at: AtomicWord/AtomicU64.
+//   tcp_retx_due_at: AtomicWord/AtomicU64Cell.
 // - tcp_connection_pool: an IRQ-masking pool lock (mutex_irq_save), so no
 //   tick lands inside a hold.
 // - tcp_frame_pool, tcp_retx_pool, pin_sharing_pool: pool locks that raise

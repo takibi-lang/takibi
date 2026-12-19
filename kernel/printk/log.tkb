@@ -117,7 +117,7 @@ private let mut kernel_log_slots: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
 private let mut kernel_log_owner: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
 // A line's counter ticks since boot: 64 bits at either pointer width
 // (GitHub issue #1560).
-private let mut kernel_log_ticks: [AtomicU64; KERNEL_LOG_SLOT_COUNT];
+private let mut kernel_log_ticks: [AtomicU64Cell; KERNEL_LOG_SLOT_COUNT];
 private let mut kernel_log_meta: [AtomicWord; KERNEL_LOG_SLOT_COUNT];
 // The next sequence to reserve. 64 bits on every architecture (GitHub issue
 // #1585, maintainer decision D32): the one bound the ring's sequences rely on
@@ -147,8 +147,8 @@ private let mut kernel_log_last_discarded: AtomicWord;
 // (LogRing.tla's CommitLost); counted so it is not silent.
 private let mut kernel_log_commit_lost: AtomicWord;
 
-private let mut kernel_log_boot_tick: AtomicU64;
-private let mut kernel_log_frequency: AtomicU64;
+private let mut kernel_log_boot_tick: AtomicU64Cell;
+private let mut kernel_log_frequency: AtomicU64Cell;
 // One snapshot: syslog(2) builds it and copies it out holding this guard, over
 // a whole syscall that may run on any CPU and may be switched out, so readers
 // take turns (#1159; it used to be one per CPU, chosen by cpu_id()). The guard
@@ -515,7 +515,7 @@ private fn kernel_log_write(token: borrow LogReservation[0],
         ((token.cpu & KERNEL_LOG_CPU_MASK) << KERNEL_LOG_META_CPU_SHIFT);
     if (kernel_log_core_state[cpu].continued) { meta = meta | KERNEL_LOG_META_CONTINUED; }
     if (kernel_log_core_state[cpu].cut) { meta = meta | KERNEL_LOG_META_CUT; }
-    atomic_u64_store(&kernel_log_ticks[first], kernel_log_core_state[cpu].tick);
+    atomic_u64_cell_store(&kernel_log_ticks[first], kernel_log_core_state[cpu].tick);
     kernel_log_publish(&kernel_log_meta[first], meta);
     log_ring_trace_writer(last_at, LOG_RING_TRACE_WRITE, token.seq, token.span,
                           last_index, 0);
@@ -589,8 +589,8 @@ fn kernel_log_init(phase: borrow BootPhase[boot]) {
         kernel_log_core_state[cpu].continued = false;
         kernel_log_core_state[cpu].length = 0;
     }
-    atomic_u64_store(&kernel_log_boot_tick, counter_read());
-    atomic_u64_store(&kernel_log_frequency, counter_frequency());
+    atomic_u64_cell_store(&kernel_log_boot_tick, counter_read());
+    atomic_u64_cell_store(&kernel_log_frequency, counter_frequency());
     // A reset, not a reuse: every slot goes back to Free and every count to
     // zero. Core 0 only, before any other CPU or reader runs (boot, and the
     // bounds probe that ends by calling this).
@@ -600,7 +600,7 @@ fn kernel_log_init(phase: borrow BootPhase[boot]) {
     kernel_log_publish(&kernel_log_discarded, 0);
     kernel_log_publish(&kernel_log_last_discarded, 0);
     kernel_log_publish(&kernel_log_commit_lost, 0);
-    atomic_u64_store(&kernel_log_head, 0);
+    atomic_u64_init(&kernel_log_head, 0);
 }
 
 // Keeping `capturing` set across a fragment without '\n' captures
@@ -650,7 +650,7 @@ private fn kernel_log_stage_byte(cpu: CpuHere, owner: usize, value: u8,
     }
     if (kernel_log_core_state[cpu].active == false) {
         if (value == 10) { return true; }
-        kernel_log_core_state[cpu].tick = counter_read() - atomic_u64_load(&kernel_log_boot_tick);
+        kernel_log_core_state[cpu].tick = counter_read() - atomic_u64_cell_load(&kernel_log_boot_tick);
         kernel_log_core_state[cpu].length = 0;
         kernel_log_core_state[cpu].continued = false;
         kernel_log_core_state[cpu].owner = owner;
@@ -1976,7 +1976,7 @@ private fn kernel_log_snapshot_decimal6(snapshot: borrow &mut KernelLogSnapshot,
 private fn kernel_log_snapshot_timestamp(snapshot: borrow &mut KernelLogSnapshot, ticks: u64) {
     let mut seconds: usize = 0;
     let mut micros: usize = 0;
-    let frequency: u64 = atomic_u64_load(&kernel_log_frequency);
+    let frequency: u64 = atomic_u64_cell_load(&kernel_log_frequency);
     if (frequency > 0) {
         // Printed modulo 10^6 seconds below, so the narrowing loses nothing.
         seconds = ((ticks / frequency) % 1000000) as usize;
@@ -2152,7 +2152,7 @@ private fn kernel_log_snapshot_record(snapshot: borrow &mut KernelLogSnapshot,
     }
     let first: {0..<KERNEL_LOG_SLOT_COUNT as usize} = kernel_log_slot_of(seq);
     let meta: usize = kernel_log_observe(&kernel_log_meta[first]);
-    let line_tick: u64 = atomic_u64_load(&kernel_log_ticks[first]);
+    let line_tick: u64 = atomic_u64_cell_load(&kernel_log_ticks[first]);
     let length: usize = meta & KERNEL_LOG_META_LENGTH_MASK;
     let line_cpu: usize = (meta >> KERNEL_LOG_META_CPU_SHIFT) & KERNEL_LOG_CPU_MASK;
     // A continuation of a long line carries on the line before it, so it

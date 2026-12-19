@@ -137,8 +137,8 @@ private let mut profile_session_epoch: AtomicWord;
 // that holds PROFILE_MODE_STARTING.
 const PROFILE_SETTINGS_DEPTH_BITS: usize = 5;
 private let mut profile_session_settings: AtomicWord;
-private let mut profile_session_started: AtomicU64;
-private let mut profile_session_stopped: AtomicU64;
+private let mut profile_session_started: AtomicU64Cell;
+private let mut profile_session_stopped: AtomicU64Cell;
 
 private linear struct ProfileBufferGuard[lock: addr] {
     private flags: usize;
@@ -336,8 +336,8 @@ fn profile_session_start(period: usize, samples: usize, depth: usize)
     if (kept_depth < 1) { kept_depth = 1; }
     atomic_word_store(&profile_session_settings,
                       (period << PROFILE_SETTINGS_DEPTH_BITS) | kept_depth);
-    atomic_u64_store(&profile_session_started, counter_read());
-    atomic_u64_store(&profile_session_stopped, 0);
+    atomic_u64_cell_store(&profile_session_started, counter_read());
+    atomic_u64_cell_store(&profile_session_stopped, 0);
     irqsoff_reset();
     atomic_word_store(&profile_session_epoch,
                       atomic_word_load(&profile_session_epoch) + 1);
@@ -353,7 +353,7 @@ fn profile_session_stop() -> bool {
                                      PROFILE_MODE_STOPPED) == false) {
         return false;
     }
-    atomic_u64_store(&profile_session_stopped, counter_read());
+    atomic_u64_cell_store(&profile_session_stopped, counter_read());
     atomic_word_store(&profile_session_epoch,
                       atomic_word_load(&profile_session_epoch) + 1);
     return true;
@@ -552,7 +552,7 @@ const IRQSOFF_DEPTH: usize = 3;
 
 struct IrqsoffCore {
     // Counter value at the open, 0 when no span is open.
-    opened: AtomicU64;
+    opened: AtomicU64Cell;
     longest: AtomicWord;
     // Odd while this core rewrites longest and its sites, so a reader on
     // another core can tell a matched set (irqsoff_core_read).
@@ -682,7 +682,7 @@ fn irqsoff_open() !{unsafe} {
                      caller_stack_address());
     }
     let now: u64 = counter_read();
-    if (profiling) { atomic_u64_store(&irqsoff_core[cpu_here_index(cpu)].opened, now); }
+    if (profiling) { atomic_u64_cell_store(&irqsoff_core[cpu_here_index(cpu)].opened, now); }
     if (standing) { irqsoff_standing[cpu].opened = now; }
 }
 
@@ -705,9 +705,9 @@ fn irqsoff_close() !{unsafe} {
         }
     }
     if (profiling == false) { return; }
-    let opened: u64 = atomic_u64_load(&irqsoff_core[cpu_here_index(cpu)].opened);
+    let opened: u64 = atomic_u64_cell_load(&irqsoff_core[cpu_here_index(cpu)].opened);
     if (opened == 0) { return; }
-    atomic_u64_store(&irqsoff_core[cpu_here_index(cpu)].opened, 0);
+    atomic_u64_cell_store(&irqsoff_core[cpu_here_index(cpu)].opened, 0);
     if (now < opened) { return; }
     // A span with IRQs masked: a bounded difference, kept as a usize.
     let span: usize = (now - opened) as usize;
@@ -900,7 +900,7 @@ fn irqsoff_core_read(cpu: {0..<KERNEL_MAX_CORES as usize}) -> IrqsoffRead {
 // a span meanwhile: the mode is not 1 until the caller publishes it.
 private fn irqsoff_reset() {
     for cpu: usize in 0..<KERNEL_MAX_CORES {
-        atomic_u64_store(&irqsoff_core[cpu].opened, 0);
+        atomic_u64_cell_store(&irqsoff_core[cpu].opened, 0);
         atomic_word_store(&irqsoff_core[cpu].longest, 0);
         for slot: usize in 0..<IRQSOFF_DEPTH {
             atomic_word_store(&irqsoff_core[cpu].open_pcs[slot], 0);
@@ -1066,9 +1066,9 @@ fn profile_session_dump() !{unsafe} {
     profile_puts(bs" mode=");
     profile_put_udec(atomic_word_load(&profile_session_mode));
     profile_puts(bs" started=");
-    profile_put_udec_u64(atomic_u64_load(&profile_session_started));
+    profile_put_udec_u64(atomic_u64_cell_load(&profile_session_started));
     profile_puts(bs" stopped=");
-    profile_put_udec_u64(atomic_u64_load(&profile_session_stopped));
+    profile_put_udec_u64(atomic_u64_cell_load(&profile_session_stopped));
     profile_puts(bs" cntfrq=");
     profile_put_udec_u64(counter_frequency());
     profile_puts(bs"\n");

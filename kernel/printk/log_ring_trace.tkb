@@ -85,7 +85,7 @@ struct LogRingTraceEvent {
     first: AtomicWord;
     word: AtomicWord;
     owner: AtomicWord;
-    t0: AtomicU64;
+    t0: AtomicU64Cell;
     delta: AtomicWord;
 }
 
@@ -161,7 +161,7 @@ private fn log_ring_trace_store_at(cpu: {0..<KERNEL_MAX_CORES as usize},
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].first, first);
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].word, word);
     atomic_word_store(&log_ring_trace_cpus[cpu].events[slot].owner, owner);
-    atomic_u64_store(&log_ring_trace_cpus[cpu].events[slot].t0, t0);
+    atomic_u64_cell_store(&log_ring_trace_cpus[cpu].events[slot].t0, t0);
 }
 
 // After a writer's atomic access that began at `t0` (0: no window then).
@@ -326,7 +326,7 @@ private fn log_ring_trace_line(cpu: {0..<KERNEL_MAX_CORES as usize},
     let first: usize = atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].first);
     let word: usize = atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].word);
     let owner: usize = atomic_word_load(&log_ring_trace_cpus[cpu].events[slot].owner);
-    let t0: u64 = atomic_u64_load(&log_ring_trace_cpus[cpu].events[slot].t0);
+    let t0: u64 = atomic_u64_cell_load(&log_ring_trace_cpus[cpu].events[slot].t0);
     let kind: usize = tag & 15;
     let k: usize = (tag >> 4) & 15;
     let i: usize = (tag >> 8) & 15;

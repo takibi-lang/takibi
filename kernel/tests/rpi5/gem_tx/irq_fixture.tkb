@@ -6,7 +6,7 @@ use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/test_driver_phase.tkb";
 
 let mut gem_probe_tx_irqs: AtomicWord;
-let mut gem_probe_last_tx_irq: AtomicU64;
+let mut gem_probe_last_tx_irq: AtomicU64Cell;
 let mut gem_probe_index: usize = 32;
 let mut gem_probe_start: [u64; 32];
 let mut gem_probe_irq_before: [usize; 32];
@@ -38,13 +38,13 @@ fn gem_probe_note_done() {
         gem_probe_done[index] = counter_read();
         let count = atomic_word_load(&gem_probe_tx_irqs);
         gem_probe_irq_delta[index] = count - gem_probe_irq_before[index];
-        gem_probe_irq_tick[index] = atomic_u64_load(&gem_probe_last_tx_irq);
+        gem_probe_irq_tick[index] = atomic_u64_cell_load(&gem_probe_last_tx_irq);
     }
 }
 
 fn gem_probe_note_irq(status: u32) {
     if ((status & (1 << 7)) != 0) {
-        atomic_u64_store(&gem_probe_last_tx_irq, counter_read());
+        atomic_u64_cell_store(&gem_probe_last_tx_irq, counter_read());
         let count = atomic_word_load(&gem_probe_tx_irqs);
         atomic_word_store(&gem_probe_tx_irqs, count + 1);
     }
@@ -87,7 +87,7 @@ fn gem_probe_run(ready_in: sink NetRxCanAcquire[net],
     let pending: u32 = gem.isr;
     gem.isr = pending;
     atomic_word_store(&gem_probe_tx_irqs, 0);
-    atomic_u64_store(&gem_probe_last_tx_irq, 0);
+    atomic_u64_cell_store(&gem_probe_last_tx_irq, 0);
     let mut packet: [u8; 1514];
     for index: usize in 0..<1514 { packet[index] = 0; }
     for index: usize in 0..<6 { packet[index] = 0xFF; }

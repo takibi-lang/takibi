@@ -33,7 +33,7 @@ enum WorkloadCpuMode: u8 { Idle; El0; El1; Irq; }
 struct WorkloadProfileCore {
     mode: Atomic(WorkloadCpuMode);
     irq_resume_mode: Atomic(WorkloadCpuMode);
-    last_tick: AtomicU64;
+    last_tick: AtomicU64Cell;
     el0_ticks: AtomicWord;
     el1_ticks: AtomicWord;
     irq_ticks: AtomicWord;
@@ -62,7 +62,7 @@ private fn workload_profile_core_reset(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     let irq_resume_mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[cpu].irq_resume_mode;
     atomic_enum_store(mode_cell, WorkloadCpuMode::Idle);
     atomic_enum_store(irq_resume_mode_cell, WorkloadCpuMode::Idle);
-    atomic_u64_store(&workload_profile_cores[cpu].last_tick, 0);
+    atomic_u64_cell_store(&workload_profile_cores[cpu].last_tick, 0);
     atomic_word_store(&workload_profile_cores[cpu].el0_ticks, 0);
     atomic_word_store(&workload_profile_cores[cpu].el1_ticks, 0);
     atomic_word_store(&workload_profile_cores[cpu].irq_ticks, 0);
@@ -82,11 +82,11 @@ private fn workload_profile_core_reset(cpu: {0..<KERNEL_MAX_CORES as usize}) {
 
 private fn workload_profile_charge(cpu: {0..<KERNEL_MAX_CORES as usize},
                                    now: u64) {
-    if (atomic_u64_load(&workload_profile_cores[cpu].last_tick) == 0) {
-        atomic_u64_store(&workload_profile_cores[cpu].last_tick, now);
+    if (atomic_u64_cell_load(&workload_profile_cores[cpu].last_tick) == 0) {
+        atomic_u64_cell_store(&workload_profile_cores[cpu].last_tick, now);
         return;
     }
-    let spent: usize = (now - atomic_u64_load(&workload_profile_cores[cpu].last_tick)) as usize;
+    let spent: usize = (now - atomic_u64_cell_load(&workload_profile_cores[cpu].last_tick)) as usize;
     let mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[cpu].mode;
     match atomic_enum_load(mode_cell) {
         WorkloadCpuMode::Idle => {
@@ -106,7 +106,7 @@ private fn workload_profile_charge(cpu: {0..<KERNEL_MAX_CORES as usize},
                 atomic_word_load(&workload_profile_cores[cpu].irq_ticks) + spent);
         }
     }
-    atomic_u64_store(&workload_profile_cores[cpu].last_tick, now);
+    atomic_u64_cell_store(&workload_profile_cores[cpu].last_tick, now);
 }
 
 private fn workload_profile_transition_masked(next: WorkloadCpuMode) {
@@ -352,7 +352,7 @@ fn workload_profile_interval_open(
     // core the same wall-time boundary for the future multicore re-audit.
     for cpu: usize in 0..<KERNEL_MAX_CORES {
         if (cpu < online) {
-            atomic_u64_store(&workload_profile_cores[cpu].last_tick, now);
+            atomic_u64_cell_store(&workload_profile_cores[cpu].last_tick, now);
         }
     }
     for cpu: usize in 0..<KERNEL_MAX_CORES {
@@ -372,7 +372,7 @@ fn workload_profile_interval_open(
     if (current_cpu < online && current_cpu < KERNEL_MAX_CORES) {
         let mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[current_cpu].mode;
         atomic_enum_store(mode_cell, WorkloadCpuMode::El1);
-        atomic_u64_store(&workload_profile_cores[current_cpu].last_tick, now);
+        atomic_u64_cell_store(&workload_profile_cores[current_cpu].last_tick, now);
         atomic_word_store(&workload_profile_cores[current_cpu].selected_pid, pid);
         atomic_word_store(&workload_profile_cores[current_cpu].has_selected_pid, 1);
     }

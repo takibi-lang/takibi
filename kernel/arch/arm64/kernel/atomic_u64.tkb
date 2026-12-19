@@ -45,7 +45,10 @@ inline fn atomic_u64_load(cell: &mut AtomicU64) -> u64 {
     return atomic_word_load(&(*cell).word) as u64;
 }
 
-inline fn atomic_u64_store(cell: &mut AtomicU64, value: u64) {
+// GitHub issue #1841 slice 6b (maintainer decision, option C): the counter
+// has no general store. Its one value written outright is the start value,
+// before any other CPU or reader can touch the counter.
+inline fn atomic_u64_init(cell: &mut AtomicU64, value: u64) {
     atomic_word_store(&(*cell).word, value as usize);
 }
 
@@ -63,4 +66,20 @@ inline fn atomic_u64_advance_acq_rel(cell: &mut AtomicU64, expected: u64,
         CasResult::Swapped => { return CasU64::Swapped; }
         CasResult::Observed(now) => { return CasU64::Observed(now as u64); }
     }
+}
+
+// GitHub issue #1841 slice 6b (maintainer decision, option C): a 64-bit
+// value that is stored outright and loaded whole, for timestamps and due
+// times (the counter above only advances). On AArch64 it is one AtomicWord,
+// as AtomicU64 is: load acquires, store releases. A 32-bit architecture
+// supplies it as a sequence-locked pair (kernel/arch/riscv/kernel/
+// atomic_u64.tkb, kernel/models/AtomicU64Cell.tla).
+struct no_copy AtomicU64Cell { private word: AtomicWord; }
+
+inline fn atomic_u64_cell_load(cell: &mut AtomicU64Cell) -> u64 {
+    return atomic_word_load(&(*cell).word) as u64;
+}
+
+inline fn atomic_u64_cell_store(cell: &mut AtomicU64Cell, value: u64) {
+    atomic_word_store(&(*cell).word, value as usize);
 }
