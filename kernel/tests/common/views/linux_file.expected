@@ -21,3 +21,5 @@ userspace signal conformance: wait4 killed status, spinning child killed, ppoll 
 userspace signal xfail #946: fault SIGSEGV killed without running the handler
 userspace signal xfail #911: rt_sigtimedwait did not fill siginfo
 resource exhausted: ext2 blocks capacity=6144
+resource exhausted: ext2 blocks capacity=6144
+resource exhausted: ext2 blocks capacity=6144

@@ -3616,6 +3616,21 @@ private fn syscall_write_reaches_ext2(fd: usize, length: usize) -> bool !{unsafe
            procfs_inode_is_ours(kernel_syscall_file_inode(fd)) == false;
 }
 
+// GitHub issue #1853: `resource exhausted: ext2 blocks` names a write that
+// returned ENOSPC, once. It was logged per block chunk, so a write that
+// stored a prefix and then ran out logged too, and the caller's retry logged
+// again: the line count followed where the disk filled relative to the
+// caller's buffer, and views that count it failed intermittently.
+private fn syscall_log_ext2_enospc() !{unsafe} {
+    match syscall_filesystem_lookup() {
+        SyscallFilesystemReady::Unconfigured => {}
+        SyscallFilesystemReady::Configured(found) => {
+            let mut mount: Ext2Mount = found;
+            kernel_boot_log_resource_exhausted("ext2 blocks", ext2_block_capacity(&mount));
+        }
+    }
+}
+
 // GitHub issue #1036: an ext2 write longer than the staging block goes one
 // block at a time, as the read path does; a failure after a transferred
 // prefix reports that prefix (a short write).
@@ -3634,6 +3649,7 @@ private fn syscall_ext2_write_segment(current_authority: borrow ProcessCurrent[c
             if (written != 0) {
                 return SyscallIoResult::Transferred(written);
             }
+            if (answer == LINUX_ENOSPC) { syscall_log_ext2_enospc(); }
             return SyscallIoResult::Errno(answer);
         }
         workload_peer_mutation_note(8);
@@ -6376,10 +6392,6 @@ private fn syscall_ext2_write_locked(current_authority: borrow ProcessCurrent[cu
             &mount, guard, fd, source, chunk);
     syscall_slot_release(slot);
     kernel_ext2_mutation_give(guard);
-    if (answer == LINUX_ENOSPC) {
-        kernel_boot_log_resource_exhausted("ext2 blocks",
-                                          ext2_block_capacity(&mount));
-    }
     return answer;
 }
 
@@ -10223,9 +10235,6 @@ private fn syscall_write_position_chunk(
         }
     }
     kernel_ext2_mutation_give(mutation);
-    if (answer == LINUX_ENOSPC) {
-        kernel_boot_log_resource_exhausted("ext2 blocks", ext2_block_capacity(mount));
-    }
     return answer;
 }
 
@@ -10252,6 +10261,9 @@ private fn syscall_write_position_buffer(
         }
     }
     if (written != 0) { return written; }
+    if (error == LINUX_ENOSPC) {
+        kernel_boot_log_resource_exhausted("ext2 blocks", ext2_block_capacity(mount));
+    }
     return error;
 }
 

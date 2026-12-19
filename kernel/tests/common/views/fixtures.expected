@@ -2,6 +2,7 @@ fixture ext2-roundtrip: ok
 fixture ext2-create-root: ok
 fixture ext2-create-in-directory: ok
 fixture ext2-enospc: ok
+fixture ext2-enospc-log-once: ok
 fixture ext2-truncate-repeat: ok
 fixture process-fanout: ok
 fixture fd-emfile: ok
@@ -9,4 +10,4 @@ fixture syscall-efault: ok
 fixture syscall-einval: ok
 fixture syscall-enomem: ok
 fixture dev-null: ok
-fixtures: end 11 ok
+fixtures: end 12 ok

@@ -124,6 +124,37 @@ fixture_ext2_enospc() {
 fixture_ext2_enospc
 report ext2-enospc $?
 
+# GitHub issue #1853: the kernel logs `resource exhausted: ext2 blocks` once
+# per write that returns ENOSPC. It logged per block, so a write that stored a
+# prefix before the disk filled logged once and the caller's retry of the
+# rest logged again. Fill the disk one block per write, free two blocks, then
+# write 8 KiB at once: that write is short, dd retries the rest, and exactly
+# one line may appear.
+exhausted_lines() {
+    /bin/dmesg | busybox grep -c 'resource exhausted: ext2 blocks'
+}
+fixture_ext2_enospc_log_once() {
+    before=$(free_counts) || return 1
+    printf '%2047s\n' spare >/spare || return 1
+    err=$(/bin/busybox yes 0123456789abcdef |
+          /bin/busybox dd of=/fill bs=1024 2>&1)
+    rm /spare || return 1
+    freed=$(free_counts) || return 1
+    first=$(exhausted_lines)
+    err=$(/bin/busybox yes 0123456789abcdef |
+          /bin/busybox dd of=/short bs=8192 count=1 2>&1)
+    status=$?
+    last=$(exhausted_lines)
+    rm /short /fill
+    after=$(free_counts)
+    echo "fixture-detail ext2-enospc-log-once: freed=[$freed] dd=$status lines=$first..$last after=[$after]"
+    [ "$status" -ne 0 ] || return 1
+    [ $((last - first)) -eq 1 ] || return 1
+    [ "$after" = "$before" ]
+}
+fixture_ext2_enospc_log_once
+report ext2-enospc-log-once $?
+
 # GitHub issue #1853: 64 shell redirects that truncate and rewrite one
 # regular ext2 file, then a dd copy into it with its stderr
 # redirected there too; statfs still answers afterwards, and standard output
