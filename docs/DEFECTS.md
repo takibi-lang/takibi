@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2227 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2228 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 323 |
+| compiler | 324 |
 | kernel | 637 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 722 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1288 |
+| review | 1289 |
 | design | 11 |
 
 ### Prevention rung
@@ -109,7 +109,7 @@ every total and trend below leaves them out.
 | rung | counted rows |
 | --- | --- |
 | type system | 305 |
-| compiler lint | 16 |
+| compiler lint | 17 |
 | model check | 65 |
 | build check | 745 |
 | test | 471 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 70 | 88 | 6 | 10 | 96 | 171 | 20 | 4 | 9 | 0 | 0 | 474 |
+| 2026-12 | 71 | 88 | 6 | 10 | 96 | 171 | 20 | 4 | 9 | 0 | 0 | 475 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 3 | 109 | 4 | 13 | 333 | 1 | 474 |
+| 2026-12 | 7 | 4 | 3 | 109 | 4 | 13 | 334 | 1 | 475 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 5 | 8 | 195 | 92 | 135 | 474 |
+| 2026-12 | 39 | 6 | 8 | 195 | 92 | 135 | 475 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -275,3 +275,4 @@ every total and trend below leaves them out.
 | D2733 | 2026-12-19 | compiler | monomorphize raised "cannot infer type parameter" (and its generic value counterpart) with Lexing.dummy_pos, so the error printed File "", line 0 and named no call site | test | #1860,#1873 |
 | D2734 | 2026-12-19 | worker-slip | the #1860 use-closure control first reported PASS through a literal count (planted=3) instead of a count of refused plantings | build check | #1860 |
 | D2735 | 2026-12-19 | test | riscv32-kernel-qemu ran four harts under multi-threaded TCG with guest time following the host clock, so the ring 100 ms wait and the timers 100-tick wait were wall-clock bounds a loaded host could starve (and under load QEMU sometimes lost a Sstc timer interrupt, hanging to the 10 s timeout) | none | #1870 |
+| D2736 | 2026-12-19 | compiler | generic_variant erased_key keyed every function-pointer type argument as "fn", so Maybe(fn(u8) -> u64) and Maybe(fn(u64) -> u8) shared one VariantDef and a call through a match binder used the signature of whichever instance was seen first | compiler lint | #1781,#1878 |
