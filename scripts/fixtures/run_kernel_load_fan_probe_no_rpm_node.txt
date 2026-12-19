@@ -1,0 +1,6 @@
+/ # echo on > /proc/takibi/fan; cat /proc/takibi/fan /proc/takibi/fan_rpm /proc/takibi/thermal; echo load-probe-$((40+2))
+on
+cat: can't open '/proc/takibi/fan_rpm': No such file or directory
+41250
+load-probe-42
+/ # 

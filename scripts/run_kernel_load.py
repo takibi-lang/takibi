@@ -106,14 +106,18 @@ def ddb_read_unimpl(session):
 # probe is typed into the same shell before and after load.sh; its end
 # marker is computed by ash ($((1+1))), so the echoed command line cannot
 # satisfy the wait. No pipe and no command substitution, as in load.sh.
+# GitHub issue #1851: /proc/takibi/fan_rpm (#1827) is read between the two,
+# so a benchmark row shows the fan actually turned, not only that it was
+# switched on.
 FAN_ON_COMMAND = "echo on > /proc/takibi/fan"
-CONDITION_PROBE = "cat /proc/takibi/fan /proc/takibi/thermal; echo load-probe-$((40+2))"
+CONDITION_PROBE = ("cat /proc/takibi/fan /proc/takibi/fan_rpm /proc/takibi/thermal; "
+                   "echo load-probe-$((40+2))")
 CONDITION_END = b"\nload-probe-42\n"
 CONDITION_SECONDS = 30
 
 
 def probe_conditions(session, fan_on):
-    """(fan state, millidegrees or None) read through the shell, or None."""
+    """(fan state, rpm or None, millidegrees or None) read through the shell, or None."""
     if churn.shell_resync(session) is False:
         return None
     start = len(session.normalized())
@@ -131,14 +135,23 @@ def probe_conditions(session, fan_on):
 
 
 def parse_conditions(lines):
-    """The fan and thermal lines just before the probe's end marker."""
-    if len(lines) < 2 or lines[-2] not in ("on", "off", "none"):
+    """The fan, fan_rpm and thermal lines just before the probe's end marker.
+
+    (fan, rpm or None, millidegrees or None), or None when the three lines
+    are not there. fan_rpm reads "none" without a tachometer (#1827)."""
+    if len(lines) < 3 or lines[-3] not in ("on", "off", "none"):
         return None
-    temperature = lines[-1]
+    rpm_text, temperature = lines[-2], lines[-1]
+    if re.fullmatch(r"[0-9]+", rpm_text):
+        rpm = int(rpm_text)
+    elif rpm_text == "none":
+        rpm = None
+    else:
+        return None
     if re.fullmatch(r"-?[0-9]+", temperature):
-        return lines[-2], int(temperature)
+        return lines[-3], rpm, int(temperature)
     if temperature in ("none", "invalid"):
-        return lines[-2], None
+        return lines[-3], rpm, None
     return None
 
 
@@ -148,7 +161,13 @@ def conditions_text(conditions):
         return "fan and temperature unrecorded"
     def degrees(value):
         return "unknown" if value is None else f"{value / 1000:.1f} C"
-    return (f"fan {conditions.get('fan', 'unrecorded')}, temperature start "
+    fan = f"fan {conditions.get('fan', 'unrecorded')}"
+    if "start_rpm" in conditions or "end_rpm" in conditions:
+        def speed(value):
+            return "unknown" if value is None else f"{value} rpm"
+        fan += (f" ({speed(conditions.get('start_rpm'))} at start, "
+                f"{speed(conditions.get('end_rpm'))} at end)")
+    return (f"{fan}, temperature start "
             f"{degrees(conditions.get('start_millidegrees'))}, end "
             f"{degrees(conditions.get('end_millidegrees'))}")
 
@@ -849,7 +868,8 @@ def main():
                     failure = ("the fan did not report on before the load: "
                                f"{probed!r} (#1666)")
                 else:
-                    conditions = {"fan": probed[0], "start_millidegrees": probed[1]}
+                    conditions = {"fan": probed[0], "start_rpm": probed[1],
+                                  "start_millidegrees": probed[2]}
         if failure is None:
             failure, record = run_load(session, args.seconds, args.jobs,
                                        args.loops, args.phases, stall_seconds)
@@ -857,7 +877,8 @@ def main():
                 probed = probe_conditions(session, fan_on=False)
                 if probed is not None:
                     conditions["fan_end"] = probed[0]
-                    conditions["end_millidegrees"] = probed[1]
+                    conditions["end_rpm"] = probed[1]
+                    conditions["end_millidegrees"] = probed[2]
             if workload_start is not None:
                 workload_capture = session.normalized()[workload_start:]
         # The inventory is read after a failed phase too: a missing syscall

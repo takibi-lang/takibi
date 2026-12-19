@@ -1,0 +1,6 @@
+/ # cat /proc/takibi/fan /proc/takibi/fan_rpm /proc/takibi/thermal; echo load-probe-$((40+2))
+on
+2412
+60000
+load-probe-42
+/ # 

@@ -120,6 +120,47 @@ def check_automatic_comparison():
                 load_linux.assert_called_once()
 
 
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+class FixtureUartSession:
+    """Answers the typed fan probe with a recorded RPi5 UART log (#1851)."""
+    def __init__(self, fixture, expected_command):
+        self.transcript = bytearray(b"/ # ")
+        self.fixture = (FIXTURES / fixture).read_bytes()
+        self.expected = expected_command
+        self.sent = []
+
+    def normalized(self):
+        return bytes(self.transcript)
+
+    def wait_for(self, predicate, *_arguments, **_options):
+        return True if predicate(self.normalized()) else None
+
+    def send(self, data):
+        self.sent.append(data)
+        if data == self.expected:
+            # The log starts with the prompt already in the transcript.
+            self.transcript += self.fixture[len(b"/ # "):]
+
+
+def check_fan_probe_fixtures():
+    """probe_conditions reads fan, fan_rpm and thermal from real-shaped logs."""
+    on_command = (run_kernel_load.FAN_ON_COMMAND + "; " +
+                  run_kernel_load.CONDITION_PROBE + "\n").encode("ascii")
+    end_command = (run_kernel_load.CONDITION_PROBE + "\n").encode("ascii")
+    cases = (("run_kernel_load_fan_probe_on.txt", True, on_command, ("on", 2460, 41250)),
+             ("run_kernel_load_fan_probe_end.txt", False, end_command, ("on", 2412, 60000)),
+             ("run_kernel_load_fan_probe_no_rpm_node.txt", True, on_command, None))
+    for fixture, fan_on, command, expected in cases:
+        session = FixtureUartSession(fixture, command)
+        with patch.object(run_kernel_load.churn, "shell_resync", return_value=True):
+            got = run_kernel_load.probe_conditions(session, fan_on=fan_on)
+        if session.sent != [command] or got != expected:
+            sys.exit(f"FAIL run-kernel-load-controls: {fixture} read as {got!r}, "
+                     f"not {expected!r} (#1851)")
+
+
 class FakeLoadSession:
     def __init__(self, startup):
         self.transcript = bytearray(startup.encode("ascii"))
@@ -360,14 +401,18 @@ def main():
             sys.exit("FAIL run-kernel-load-controls: missing board kernel identity")
     # GitHub issue #1666: the fan and thermal probe reads its last two lines,
     # and an rpi5 sample says its conditions, even when nothing was recorded.
+    # GitHub issue #1851: fan_rpm sits between them, a speed or "none".
     parse = run_kernel_load.parse_conditions
-    if (parse(["cat ...", "on", "52350"]) != ("on", 52350) or
-            parse(["off", "-1200"]) != ("off", -1200) or
-            parse(["none", "none"]) != ("none", None) or
-            parse(["on", "invalid"]) != ("on", None) or
-            parse(["on"]) is not None or parse(["sh: cat: EIO", "52350"]) is not None or
-            parse(["on", "52.3"]) is not None):
+    if (parse(["cat ...", "on", "2460", "52350"]) != ("on", 2460, 52350) or
+            parse(["off", "0", "-1200"]) != ("off", 0, -1200) or
+            parse(["none", "none", "none"]) != ("none", None, None) or
+            parse(["on", "2400", "invalid"]) != ("on", 2400, None) or
+            parse(["on", "52350"]) is not None or
+            parse(["on", "sh: cat: EIO", "52350"]) is not None or
+            parse(["on", "-5", "52350"]) is not None or
+            parse(["on", "2400", "52.3"]) is not None):
         sys.exit("FAIL run-kernel-load-controls: fan and thermal probe misread")
+    check_fan_probe_fixtures()
     measured = {"fan": "on", "start_millidegrees": 41250, "end_millidegrees": 60000}
     controlled = series_section("2026-10-31", "rpi5", "abc", args, takibi, board, None,
                                 identity, None, measured)
@@ -375,6 +420,10 @@ def main():
             or "Linux conditions: fan and temperature unrecorded." not in controlled
             or "Takibi conditions: fan and temperature unrecorded." not in board_series):
         sys.exit("FAIL run-kernel-load-controls: rpi5 run conditions went unsaid")
+    turning = dict(measured, start_rpm=2460, end_rpm=None)
+    if (run_kernel_load.conditions_text(turning) !=
+            "fan on (2460 rpm at start, unknown at end), temperature start 41.2 C, end 60.0 C"):
+        sys.exit("FAIL run-kernel-load-controls: the fan speed went unsaid (#1851)")
     if "conditions" in text:
         sys.exit("FAIL run-kernel-load-controls: a QEMU table claims run conditions")
     report_pass("run-kernel-load-controls", "skips, Linux transcripts and series tables read as meant",
