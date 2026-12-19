@@ -2,11 +2,11 @@
   "date": "2026-12-19",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "d2506fae93a308679151e2a1fae06dbb350dbc80c1cc62c5239ed33b208b28c4",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto b7340f08: this branch's review, rebound to the merged sources (upstream's record was 2026-12-19 incremental/reuse). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 91a9a855: this branch's review, rebound to the merged sources (upstream's record was 2026-12-19 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto d36b3fca: this branch's review, rebound to the merged sources (upstream's record was 2026-12-19 incremental/measured). Issue #1887: compiler-side C stubs (lib/llvm_ext_stubs.c) and Llvm_ext.Safe re-binding LLVM array accessors with a valid empty array; llvm_gen.ml and type_layout.ml use them. No kernel source or link script change. Stacked on it, issue #1780: the bare-mask walk (#809) in lib/type_inf.ml models break, continue and the re-walked while condition; type checker only, no code generation change. Stacked on it, issue #1888: lib/init_flow.ml stops assuming a while condition false at a loop exit reached by break; acceptance only, no code generation change. Stacked on it, issue #1889: the ownership pass in lib/type_inf.ml fixpoints loop taints across iterations; acceptance only, no code generation change.",
+  "source_sha256": "be8b64cb6e290d3fe7521acb97675a80e9df319ff1511a888df7ec8d07c62460",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 19c4616c: this branch's review, rebound to the merged sources (upstream's record was 2026-12-19 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto cbc1d055: this branch's review, rebound to the merged sources (upstream's record was 2026-12-19 incremental/measured). Issue #1884 (stacked on #1782): for-loop lowering for a constant hi one past the counter base's largest value, and the i32/isize for-loop bound rows. Issue #1782: inclusive match-literal table (type checker only).",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against origin/main: text, data, BSS and usable_ram_start unchanged on qemu and rpi5; production image bytes identical on both. Accepted: no space cost. #1780 reuses this measurement: an acceptance rule cannot change the images. #1888 reuses it for the same reason. #1889 reuses it for the same reason.",
+  "assessment": "Measured with scripts/space_delta.py against c8f2a7b92: text, data, BSS and usable_ram_start unchanged on qemu and rpi5; production image bytes identical on both (no kernel loop ends at its base's largest value). Accepted: no space cost.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
