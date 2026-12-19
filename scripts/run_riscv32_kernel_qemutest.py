@@ -333,6 +333,8 @@ def hart_dump(kernel, sock, smp):
                 % (" ".join(["%d"] * smp),
                    ", ".join("((unsigned int *)&riscv_trap_timer_ticks)[%d]" % i
                              for i in range(smp))))
+    # scheduler-locking-waiver: each hart steps only the two csrr written
+    # at its own pc, which take no lock, and the guest is killed after.
     cmds.append("set scheduler-locking on")
     script = "\n".join(cmds) + "\n" + "".join(
         DUMP_STEP.format(thread=hart + 1, hart=hart, lo=CSRR_STIMECMP[0],
