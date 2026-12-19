@@ -138,9 +138,8 @@ fn unexpected_line() -> []const u8 {
 // once its --until text has appeared.
 fn stop() !{noreturn} {
     uart_drain();
-    // A park, not a wait on a flag: nothing is checked after the wfi.
     while (true) {
-        wfi();
+        riscv_park_wait();
     }
 }
 

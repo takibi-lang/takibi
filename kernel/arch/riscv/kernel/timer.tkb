@@ -63,6 +63,13 @@ fn riscv_interrupts_off() {
     csrw_sstatus(csrr_sstatus() & (RISCV_HALF_MAX ^ RISCV_SSTATUS_SIE));
 }
 
+// Park the hart for good: `while (true) { riscv_park_wait(); }`. Never in
+// a loop that tests a flag after it; that loop uses
+// riscv_wait_then_take_interrupt (GitHub issue #1875).
+fn riscv_park_wait() {
+    wfi();
+}
+
 // GitHub issue #1875: one step of a wait loop whose condition a trap
 // handler changes. Call it with sstatus.SIE clear, after the condition was
 // found false. wfi still wakes on an interrupt that is pending and enabled
