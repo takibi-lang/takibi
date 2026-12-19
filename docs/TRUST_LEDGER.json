@@ -9817,11 +9817,11 @@
       }
     },
     {
-      "date": "2026-12-18",
-      "head": "2b05c3876",
+      "date": "2026-12-19",
+      "head": "00fadd803",
       "counts": {
         "raw_mint_files": 15,
-        "frame_lines": 13720,
+        "frame_lines": 13721,
         "device_semantics_files": 4,
         "raw_deref_plain": 78,
         "raw_deref_io": 8,
@@ -9831,7 +9831,7 @@
         "extern_fns": 113,
         "invariant_stop_sites": 164,
         "static_assert_premises": 10,
-        "assembly_lines": 3488,
+        "assembly_lines": 3491,
         "per_cpu_ordinary_arrays": 47,
         "per_cpu_stores": 20,
         "raw_cpu_id_calls": 125,
@@ -9844,7 +9844,8 @@
         "frame_api_ratchet": 6
       },
       "changes": {
-        "extern_fns": "#1841 slice 6: riscv32 user_entry_extern.tkb (14) and el1_resume_probe.tkb (2), the arm64 names the mm/process core calls, declared as ARCH_STUBS stubs that no riscv lane links"
+        "extern_fns": "#1841 slice 6: riscv32 user_entry_extern.tkb (14) and el1_resume_probe.tkb (2), the arm64 names the mm/process core calls, declared as ARCH_STUBS stubs that no riscv lane links",
+        "unsafe_blocks": "#1841 slice 6: the riscv32 frame_ref.tkb, the exception-frame mint under the names neutral code uses (five unsafe blocks, as arm64's frame_ref.tkb)"
       }
     }
   ]
