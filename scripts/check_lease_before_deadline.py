@@ -13,6 +13,13 @@ So: a Python file that spawns a lease-taking runner -- a script calling
 resource_lease_vcpu_acquire, or `make kernelsh-qemu` -- must call lease(),
 and a shell line that wraps one in `timeout` must come after the file takes
 its own lease. Runners are found from the tree, so a new one is covered.
+
+GitHub issue #1906: inside a lease-taking shell runner, a wall-clock stamp
+(`date +%s...`, `$SECONDS`, `$EPOCHSECONDS`/`$EPOCHREALTIME`) taken before its
+own resource_lease_vcpu_acquire counts the queue wait as guest time: make
+kernelsh-qemu stamped QEMU_LAUNCH_NS before the lease, so "UART connected
+N ms after launch" and every boot-phase figure included the wait. Such a
+stamp must follow the acquire. Lexical, line order within the runner file.
 """
 
 import ast
@@ -81,13 +88,21 @@ def python_problems(name, text, runner_names):
     return []
 
 
+STAMP = re.compile(r"\bdate \+%s|\$\{?(?:SECONDS|EPOCHSECONDS|EPOCHREALTIME)\b")
+
+
 def shell_problems(name, text, runner_names):
     found = []
     leased = False
+    runner = pathlib.Path(name).name in runner_names
     for number, line in enumerate(text.splitlines(), 1):
         code = line.split("#", 1)[0]
         if "resource_lease_vcpu_acquire" in code:
             leased = True
+        if runner and not leased and STAMP.search(code):
+            found.append(f"{name}:{number}: a clock stamp before this runner's own "
+                         f"vCPU lease counts the lease wait as guest time; stamp "
+                         f"after resource_lease_vcpu_acquire (#1906)")
         if re.search(r"\btimeout\s+[\"$0-9]", code) and not leased and \
                 any(runner in code for runner in runner_names):
             found.append(f"{name}:{number}: a timeout around a lease-taking runner, "
@@ -103,7 +118,10 @@ def main():
             or not python_problems("x.py", 'import os\nR = "kernelsh-qemu"\nos.execvp("make", ["make", R])\n', controls) \
             or python_problems("x.py", 'P = "scripts/run_x_qemutest.sh"\nprint(open(P).read())\n', controls) \
             or not shell_problems("x.sh", 'timeout 9 bash run_x_qemutest.sh\n', controls) \
-            or shell_problems("x.sh", 'resource_lease_vcpu_acquire 1\ntimeout 9 bash run_x_qemutest.sh\n', controls):
+            or shell_problems("x.sh", 'resource_lease_vcpu_acquire 1\ntimeout 9 bash run_x_qemutest.sh\n', controls) \
+            or len(shell_problems("run_x_qemutest.sh", 'T="$(date +%s%N)"\nresource_lease_vcpu_acquire 1\n', controls)) != 1 \
+            or shell_problems("run_x_qemutest.sh", 'resource_lease_vcpu_acquire 1\nT="$(date +%s%N)"\n', controls) \
+            or shell_problems("other.sh", 'T=$SECONDS\n', controls):
         print("FAIL lease-before-deadline: the check's own controls no longer behave")
         return 1
     files = subprocess.run(["git", "ls-files", "scripts/*.py", "scripts/*.sh", "kernel/tests/*.py"],

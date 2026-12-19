@@ -23,6 +23,11 @@ $(KERNEL_PRODUCTION_BOOT_RUNNER)) takes its vCPU lease inside the timeout
 unless `vcpu_lease_run.sh` precedes `timeout` on that line, so a lane queued
 behind others is killed before its guest starts (land queue 21: exit 124
 with 0.0s held). Such a line must lease first.
+
+GitHub issue #1906: a Python runner that takes its lease through
+qemu_vcpu_lease.lease() is a QEMU runner whatever its name
+(run_kernel_churn.py, run_kernel_load.py); those are found from the tree,
+so `timeout` around one is held to the same rule.
 """
 
 import pathlib
@@ -37,8 +42,26 @@ WAIT = re.compile(r"\$\(WORKER_LAND_WAIT\)|resource_lease_(?:worker_)?land_wait"
                   r"|vcpu_lease_run\.sh")
 BEGIN = re.compile(r"lane_timing\.sh begin (\S+)")
 END = re.compile(r"lane_timing\.sh end (\S+)")
-TIMED_QEMU = re.compile(r"\btimeout\b.*(?:run_\w*qemu\w*|qemu\.sh"
-                        r"|\$\(KERNEL_PRODUCTION_BOOT_RUNNER\))")
+
+
+def timed_qemu(extra=()):
+    names = "".join("|" + re.escape(n) for n in sorted(extra))
+    return re.compile(r"\btimeout\b.*(?:run_\w*qemu\w*|qemu\.sh"
+                      r"|\$\(KERNEL_PRODUCTION_BOOT_RUNNER\)" + names + ")")
+
+
+def leasing_python():
+    """Python files that take the vCPU lease through qemu_vcpu_lease."""
+    found = set()
+    for path in list((ROOT / "scripts").glob("*.py")) + list((ROOT / "kernel").rglob("*.py")):
+        if path.name != "qemu_vcpu_lease.py" and re.search(
+                r"^from qemu_vcpu_lease import|^import qemu_vcpu_lease",
+                path.read_text(encoding="utf-8", errors="replace"), re.M):
+            found.add(path.name)
+    return found
+
+
+TIMED_QEMU = timed_qemu()
 RULE = re.compile(r"^([A-Za-z0-9_.%/$()-][^:=\t#]*):(?!=)")
 
 
@@ -70,11 +93,12 @@ def rules(text: str):
         yield current
 
 
-def problems_in(text: str) -> list:
+def problems_in(text: str, timed=None) -> list:
+    timed = timed or TIMED_QEMU
     found = []
     for target, recipe in rules(text):
         for number, line in recipe:
-            m = TIMED_QEMU.search(line)
+            m = timed.search(line)
             if m and "vcpu_lease_run.sh" not in line[:m.start()]:
                 found.append(f"Makefile:{number}: {target} times a QEMU runner "
                              f"whose vCPU lease wait falls inside the timeout; "
@@ -111,9 +135,15 @@ def control() -> bool:
     leased = ("p:\n\t@bash scripts/vcpu_lease_run.sh 4 timeout 120 env A=1 "
               "bash $(KERNEL_PRODUCTION_BOOT_RUNNER)\n")
     unleased = "p:\n\t@timeout --foreground 120 \\\n\t\tbash scripts/run_kernel_shell_qemu.sh\n"
+    churn = timed_qemu({"run_kernel_churn.py"})
+    unleased_py = "c:\n\t@timeout 900 python3 scripts/run_kernel_churn.py --platform qemu\n"
+    leased_py = ("c:\n\t@bash scripts/vcpu_lease_run.sh 4 timeout 900 "
+                 "python3 scripts/run_kernel_churn.py\n")
     return (not problems_in(good) and not problems_in(leased)
             and all(len(problems_in(t)) == 1
-                    for t in (old_order, after_end, direct, unleased)))
+                    for t in (old_order, after_end, direct, unleased))
+            and len(problems_in(unleased_py, churn)) == 1
+            and not problems_in(leased_py, churn))
 
 
 def main() -> int:
@@ -124,7 +154,7 @@ def main() -> int:
               "(or refused the fixed order)", file=sys.stderr)
         return 1
     text = (ROOT / "Makefile").read_text(encoding="utf-8")
-    problems = problems_in(text)
+    problems = problems_in(text, timed_qemu(leasing_python()))
     if problems:
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)

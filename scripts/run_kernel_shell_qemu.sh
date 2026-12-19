@@ -104,13 +104,15 @@ else
     # away, and the port differs per clone.
     export KERNEL_SHELL_HTTP_URL="http://127.0.0.1:$HTTP_PORT/"
 fi
-QEMU_LAUNCH_NS="$(date +%s%N)"
 # Keep the user-network subnet aligned with the kernel's fixed test address.
 # hostfwd terminates only on loopback, so the demo is local to the developer
 # machine rather than exposed on the LAN.
 . "$REPO_ROOT/scripts/vcpu_lease.sh"
 QEMU_SMP="${KERNEL_QEMU_SHELL_SMP:-$TAKIBI_QEMU_SMP}"
 resource_lease_vcpu_acquire "$QEMU_SMP"
+# GitHub issue #1906: stamp the launch after the lease, so the console's
+# "after launch" figures time the guest, not the vCPU queue.
+QEMU_LAUNCH_NS="$(date +%s%N)"
 if [ -n "${TAKIBI_LOAD_BOOT_DIR:-}" ]; then
     . "$REPO_ROOT/scripts/kernel_elf_freshness.sh"
     ELF="$(kernel_elf_snapshot_for_load "$ELF" "$TAKIBI_LOAD_BOOT_DIR")"
