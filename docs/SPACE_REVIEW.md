@@ -2005,3 +2005,10 @@ The root Makefile exports TAKIBI_PASS_CACHE for a top-level worker make, turns
 it off in allcheck and cicheck, and runs the four overlay buildchecks through
 scripts/overlay_pass_cache.py. No kernel source, layout, kernel recipe or
 code generation changes, so the latest measured review on main stands.
+
+## #1877 wall_clock_hold body-exit form (measured)
+
+Issue #1877 extends the wall_clock_hold lint to a loop that leaves on a
+wall-clock `if`, and declares six kernel loops with attributes.
+`scripts/space_delta.py` against b14c3eb85: qemu and rpi5 production
+image bytes identical, `usable_ram_start` unchanged.
