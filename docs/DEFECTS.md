@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2230 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2231 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 234 |
+| class `worker-slip` (a slip in a worker's own procedure) | 235 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 165 |
 
@@ -278,3 +278,4 @@ every total and trend below leaves them out.
 | D2736 | 2026-12-19 | compiler | generic_variant erased_key keyed every function-pointer type argument as "fn", so Maybe(fn(u8) -> u64) and Maybe(fn(u64) -> u8) shared one VariantDef and a call through a match binder used the signature of whichever instance was seen first | compiler lint | #1781,#1878 |
 | D2737 | 2026-12-19 | compiler | generic_variant erased_key keyed every function-pointer type argument as "fn", so Maybe(fn(u8) -> u64) and Maybe(fn(u64) -> u8) shared one VariantDef and a call through a match binder used the signature of whichever instance was seen first | compiler lint | #1781,#1878 |
 | D2738 | 2026-12-19 | compiler | generic_variant erased_key and monomorphize mangle_arg wrote source names unescaped beside _-separated constructor words, so a name holding _ could meet a constructor key (a struct ptr_u8 and *u8; tuples (a_b, c) and (a, b_c); nested instances with several arguments) and two instantiations shared one definition | compiler lint | #1878 |
+| D2739 | 2026-12-19 | worker-slip | the #1854 buildcheck pass cache first called ldd without a scripts/ci_executables.tsv row | build check | #1854 |
