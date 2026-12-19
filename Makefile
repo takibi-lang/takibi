@@ -3639,9 +3639,11 @@ allbuild:
 # pinned in .devcontainer/devcontainer.json; CI's from scripts/build_herd7.sh), and their tie to the
 # instructions in the RPi5 kernel object.
 .PHONY: modelcheck litmuscheck range-obligation-control range-obligation-compile-control
+# GitHub issue #1891: as slowcheck (#1879), the land wait sits inside the
+# receipt; scripts/check_lane_timing_waits.py holds every timed lane to it.
 modelcheck: build litmuscheck range-obligation-control riscv32-ptr32-obligations
-	@$(WORKER_LAND_WAIT)
 	@bash scripts/lane_timing.sh begin modelcheck
+	@$(WORKER_LAND_WAIT)
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" $(NICE_HEAVY) bash scripts/run_model_checks.sh
 	@bash scripts/lane_timing.sh end modelcheck 0
 

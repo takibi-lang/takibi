@@ -419,7 +419,9 @@ land_hold=$(grep -n '^ *if ! resource_lease_land_hold' "$repo_root/scripts/land.
 for heavy in 'modelcheck: build' fpga-i9-prog: fpga-i9-kernel-prog: \
         fpga-i9-kernel-smoke: fpga-i9-mcu-smoke: fpga-i9-hdmi-dvi: fpga-i9-hdmi-fb: \
         fpga-hw-ci: hardware-linux-sim:; do
-    grep -qF '$(WORKER_LAND_WAIT)' <<<"$(awk -v t="$heavy" 'index($0, t) == 1 { getline; print; exit }' "$repo_root/Makefile")" \
+    # GitHub issue #1891: a timed lane stamps its receipt first, so the wait
+    # may be the recipe's second line (check_lane_timing_waits.py).
+    grep -qF '$(WORKER_LAND_WAIT)' <<<"$(awk -v t="$heavy" 'index($0, t) == 1 { getline; print; getline; print; exit }' "$repo_root/Makefile")" \
         || fail "the ${heavy%%:*} recipe does not begin with the land wait"
 done
 claim

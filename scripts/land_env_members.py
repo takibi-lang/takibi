@@ -39,6 +39,7 @@ EXEMPT = {
     'check_host_load_controls.py': 'reads lane_timing.sh as text; runs no machinery',
     'check_lease_before_deadline.py': 'lexical lint over runner sources',
     'check_nice_heavy.py': 'lexical lint over the Makefile',
+    'check_lane_timing_waits.py': 'lexical lint over the Makefile',
     'check_qemu_vcpu_lease.py': 'lexical lint over runner sources',
     'check_workflow_shell.py': 'bash -n over workflow text',
     'check_trust_ledger.py': 'reads land.sh as text for its receipt command (#1643)',
