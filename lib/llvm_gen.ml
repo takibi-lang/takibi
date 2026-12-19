@@ -1488,6 +1488,43 @@ let emit_aarch64_cache_range op ptr len =
   let inline = const_inline_asm fty asm constraints true false in
   ignore (build_call fty inline [| addr; len |] "" builder)
 
+(* GitHub issue #1867 (decision A'): RV32 non-coherent DMA through Zicbom.
+   One self-contained inline-asm loop like the AArch64 one above, over every
+   32-byte block (Target_info's Cache_line 32, QEMU's cbom_blocksize=32)
+   touched by [ptr, ptr+len); an empty range issues no CBO. The CBOs are
+   followed by a full `fence iorw, iorw`: the Zicbom spec orders CBOs only
+   through FENCE, and the conservative full fence makes the maintenance
+   complete before any later MMIO doorbell or load of the buffer (the
+   caller's emit_device_barrier adds the usual publish/consume fence). In
+   S-mode the CBOs need menvcfg.CBCFE and CBIE from M-mode. *)
+let emit_riscv_cache_range insn ptr len =
+  let ity = usize_lltype () in
+  let addr = build_ptrtoint ptr ity "dma.addr" builder in
+  let len =
+    let src = type_of len in
+    if src = ity then len
+    else if integer_bitwidth src < integer_bitwidth ity then
+      build_zext len ity "dma.len" builder
+    else
+      build_trunc len ity "dma.len" builder
+  in
+  let asm = Printf.sprintf
+    "beqz $1, 2f\n\
+    \tadd t1, $0, $1\n\
+    \tandi t0, $0, -32\n\
+    1:\n\
+    \t%s (t0)\n\
+    \taddi t0, t0, 32\n\
+    \tbltu t0, t1, 1b\n\
+    2:\n\
+    \tfence iorw, iorw"
+    insn
+  in
+  let fty = function_type (void_type context) [| ity; ity |] in
+  let constraints = "r,r,~{x5},~{x6},~{memory}" in
+  let inline = const_inline_asm fty asm constraints true false in
+  ignore (build_call fty inline [| addr; len |] "" builder)
+
 (* Test-only introspection: usize's current bit-width (32 or 64) as a plain
    int, so test_takibi.ml can assert on it without needing the `llvm`
    ocamlfind package linked directly (this library already depends on it). *)
@@ -5742,6 +5779,27 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              emit_device_barrier DmaConsume;
              emit_aarch64_cache_range CacheInvalidate ptr len;
              emit_device_barrier DmaConsume)
+      end else if starts_with triple "riscv32" then begin
+        (* GitHub issue #1867 (decision A'): Zicbom. Like +a for the
+           atomics, the extension must be named in --features: without it
+           the core may not implement the CBOs, and LLVM's assembler would
+           refuse them anyway. *)
+        if not (List.mem "+zicbom"
+                  (String.split_on_char ',' !configured_features)) then
+          raise (Error (Printf.sprintf
+            "%s on target '%s' needs the Zicbom extension (+zicbom in \
+             --features)" name triple));
+        (match name with
+         | "dma_prepare_tx" ->
+             emit_riscv_cache_range "cbo.clean" ptr len;
+             emit_device_barrier DmaPublish
+         | "dma_prepare_rx" ->
+             emit_riscv_cache_range "cbo.flush" ptr len;
+             emit_device_barrier DmaPublish
+         | _ ->
+             emit_device_barrier DmaConsume;
+             emit_riscv_cache_range "cbo.inval" ptr len;
+             emit_device_barrier DmaConsume)
       end else if starts_with triple "x86_64" || starts_with triple "i386"
            || starts_with triple "i486" || starts_with triple "i586"
            || starts_with triple "i686" then
@@ -5757,14 +5815,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         (* Deliberately narrower than emit_device_barrier's own fallback:
            a bare barrier here would silently reproduce the exact
            stale-cache-line hazard issue #146 found on AArch64/RPi3, on
-           whatever target hits this next. RISC-V in particular needs the
-           Zicbom extension's cbo.clean/cbo.flush/cbo.inval to implement
-           this for real; that lowering is intentionally NOT written yet
-           because no RISC-V target/toolchain exists anywhere in this
-           project to verify it against (this codebase's own convention is
-           to prove code against a real target before shipping it, not
-           ship unverified speculative lowering) -- add it, with real
-           testing, once an actual RISC-V target exists here.
+           whatever target hits this next (riscv64 among them: riscv32's
+           Zicbom lowering above assumes 32-byte blocks, #1867).
            target-refusal: backed by Target_info.dma_cache_contract, which
            type_inf.ml rejects as Unsupported (#1557). *)
         raise (Error (Printf.sprintf

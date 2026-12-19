@@ -9,7 +9,7 @@ run_riscv32_kernel_qemutest.py [--controls] [--platform soc|soc-fb] <takibi> <bu
     pinned), compile kernel/tests/riscv32_kernel/boot.tkb for riscv32 with
     kernel/arch/riscv/boot/entry.S and link_qemu.ld, and boot both on
     QEMU virt as maintainer decision D58 sets it up: -machine
-    virt,aclint=on, -cpu rv32,sstc=on, -m 8M, -smp 4, the ROM through
+    virt,aclint=on, -cpu rv32,sstc=on,zicbom=true,cbom_blocksize=32 (#1867), -m 8M, -smp 4, the ROM through
     -bios. The
     ROM mrets to the kernel in S-mode; entry.S checks S-mode before main and
     points stvec at the compiler-generated riscv_trap_entry
@@ -18,6 +18,8 @@ run_riscv32_kernel_qemutest.py [--controls] [--platform soc|soc-fb] <takibi> <bu
     Sstc timer interrupt through it, releases harts 1-3 and passes one
     ACLINT SSWI IPI around the ring 0 -> 1 -> 2 -> 3 -> 0 (#1671 slice d),
     lets every hart take three ticks from its own Sstc timer (#1675),
+    runs the Zicbom DMA cache builtins once (#1867: legal execution only,
+    QEMU has no cache model),
     turns Sv32 on, and enters a user
     program in U-mode that writes one line and exits through ecall.
     Requires exactly the boot line, the traps PASS line, the ring PASS
@@ -34,6 +36,10 @@ a kernel whose first instruction is an S-mode ecall (never delegated)
 reaches the ROM's M-mode stop, which prints exactly "!M00000009" and
 parks until the timeout; and a ROM that jumps to the kernel without
 leaving M-mode leaves it parked by entry.S's S-mode check, with no output.
+The Zicbom probe (#1867) has no negative control: QEMU 8.2.2 executes the
+CBOs without a trap even with zicbom=false or with menvcfg.CBIE/CBCFE
+clear (measured 2026-12-19), so neither plant is refused here. The FPGA's
+intentional-omission test (takibi-hardware#65) carries the negative side.
 Two planted boot.tkb copies prove Sv32 enforcement: a user program whose
 write ecall is replaced by a load from address 0 (a kernel-only mapping)
 must print the load page fault line, and a user page mapped without U must
@@ -78,15 +84,17 @@ BOOT = b"takibi riscv32 kernel: S-mode entry\n"
 EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
             + b"PASS riscv32 timers: every hart ticked on its own timer\n"
+            + b"PASS riscv32 dma: zicbom clean flush inval\n"
             + b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n")
 TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
 RING_PASS = TRAPS_PASS + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
 TIMERS_PASS = RING_PASS + b"PASS riscv32 timers: every hart ticked on its own timer\n"
 TIMERS_FAIL = RING_PASS + b"FAIL riscv32 timers: a hart did not tick on its own timer\n"
-LOAD_FAULT = TIMERS_PASS + b"FAIL riscv32 user: load page fault\n"
-STVAL_FAULT = TIMERS_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
-INSN_FAULT = TIMERS_PASS + b"FAIL riscv32 user: instruction page fault\n"
+DMA_PASS = TIMERS_PASS + b"PASS riscv32 dma: zicbom clean flush inval\n"
+LOAD_FAULT = DMA_PASS + b"FAIL riscv32 user: load page fault\n"
+STVAL_FAULT = DMA_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
+INSN_FAULT = DMA_PASS + b"FAIL riscv32 user: instruction page fault\n"
 RING_BROKEN = TRAPS_PASS + b"FAIL riscv32 ipi: the ring did not come back in order\n"
 RING_NO_SSWI = TRAPS_PASS + b"FAIL riscv32 ipi: no ACLINT SSWI in the DTB\n"
 RING_TWO_HARTS = TRAPS_PASS + b"FAIL riscv32 ipi: the DTB does not describe 4 harts\n"
@@ -121,6 +129,9 @@ SOC_TIMEOUT = 900.0
 SOC_HANG_CYCLES = 2000000
 SMP = 4
 MACHINE = "virt,aclint=on"
+# GitHub issue #1867 (decision A'): Zicbom with the 32-byte block size
+# Target_info gives riscv32's DMA_CACHE_LINE.
+CPU = "rv32,sstc=on,zicbom=true,cbom_blocksize=32"
 # boot.tkb plants: the write ecall becomes lw t0, 0(zero); the user code
 # page loses its U bit.
 USER_WRITE_ECALL = "    0x00000073, // ecall (write)\n"
@@ -205,7 +216,10 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
         main = os.path.join(out, "planted_boot.tkb")
         with open(main, "w") as f:
             f.write(main_text)
-    run([takibi, main, "--target", TRIPLE, "--features", "+m,+a", "--regions",
+    # Zicbom only on QEMU virt (#1867): the takibi-hardware core does not
+    # implement it yet (takibi-hardware issue filed from #1867).
+    features = "+m,+a" if platform else "+m,+a,+zicbom"
+    run([takibi, main, "--target", TRIPLE, "--features", features, "--regions",
          "--arch-dir", "kernel/arch/riscv",
          "--external-entry", "main", "--external-entry", "secondary_main",
          "--check-unused-file", main, "-o", obj])
@@ -246,7 +260,7 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
 
 
 def boot(rom, kernel, expected, timeout, parks=False, machine=MACHINE,
-         smp=SMP):
+         smp=SMP, cpu=CPU):
     """Return (refusal or None, transcript, seconds). With parks, the
     guest is expected to stop without the finisher: the run must time out
     with exactly `expected` on the UART."""
@@ -254,7 +268,7 @@ def boot(rom, kernel, expected, timeout, parks=False, machine=MACHINE,
     t0 = time.monotonic()
     try:
         proc = subprocess.run(
-            [QEMU, "-machine", machine, "-cpu", "rv32,sstc=on",
+            [QEMU, "-machine", machine, "-cpu", cpu,
              "-m", "8M", "-smp", str(smp), "-bios", rom, "-kernel", kernel,
              "-nographic", "-monitor", "none", "-serial", "stdio"],
             env=env, stdin=subprocess.DEVNULL, capture_output=True,
@@ -308,7 +322,8 @@ def main(argv):
         report_pass(lane, "the boot ROM dropped to S-mode; a breakpoint, an "
                     "illegal instruction and a timer interrupt went through "
                     "the generated sret path; an ACLINT SSWI IPI went round "
-                    "four harts; a user program ran under Sv32 "
+                    "four harts; the Zicbom DMA cache builtins executed; "
+                    "a user program ran under Sv32 "
                     "and exited in %.2fs" % secs, boots=1)
         return 0
     run([sys.executable, os.path.join(ROOT, "scripts",

@@ -273,10 +273,10 @@ let with_codegen_target triple f =
 (* GitHub issue #1548: compile [src] for RV32IMA with Zicsr/Zifencei, emit
    an object through LLVM's integrated assembler, and return llvm-objdump's
    disassembly, so a test sees the encoded instruction, not the asm text. *)
-let riscv32_disassemble src =
+let riscv32_disassemble ?(features = "+m,+a,+zicsr,+zifencei") src =
   Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
     let machine = Llvm_gen.setup_target ~triple:"riscv32-unknown-none-elf"
-        ~features:"+m,+a,+zicsr,+zifencei" () in
+        ~features () in
     ignore (gen_codegen src);
     let obj = Filename.temp_file "takibi-rv32-" ".o" in
     Fun.protect ~finally:(fun () -> Sys.remove obj) (fun () ->
@@ -284,7 +284,7 @@ let riscv32_disassemble src =
         Llvm_target.CodeGenFileType.ObjectFile obj machine;
       let ic = Unix.open_process_args_in "llvm-objdump-20"
           [| "llvm-objdump-20"; "-d"; "--no-show-raw-insn";
-             "--mattr=+m,+a,+zicsr,+zifencei"; obj |] in
+             "--mattr=" ^ features; obj |] in
       let text = In_channel.input_all ic in
       (match Unix.close_process_in ic with
        | Unix.WEXITED 0 -> ()
@@ -29925,11 +29925,72 @@ fn check() {
   Alcotest.test_case "issue #1579 planted: a type-check-only case infers for the rerun's target" `Quick
     (fun () -> ignore (infer "fn planted1579() { dsb_ish(); }"));
 
-  (* GitHub issue #1557: interrupt_wait/interrupt_notify and the DMA cache
-     builtins have no RV32 lowering; the type checker refuses each one on
-     riscv32 with its own message, and keeps accepting them on aarch64 and
-     thumbv7em, where codegen lowers them. *)
-  Alcotest.test_case "issue #1557: interrupt event and DMA cache builtins are rejected on riscv32 at type-check time" `Quick
+  (* GitHub issue #1867 (decision A'): every kernel target has a DMA cache
+     contract, so DMA_CACHE_LINE and the DMA builtins exist on each. *)
+  Alcotest.test_case "issue #1867: every kernel target triple has a DMA cache contract" `Quick
+    (fun () ->
+       Fun.protect ~finally:Target_info.reset (fun () ->
+         List.iter (fun (triple, bits, line) ->
+           Target_info.configure ~pointer_bits:bits triple;
+           match Target_info.dma_cache_contract () with
+           | Target_info.Unsupported ->
+               Alcotest.failf "%s: dma_cache_contract is Unsupported" triple
+           | Target_info.Coherent ->
+               Alcotest.failf "%s: expected Cache_line %d, got Coherent" triple line
+           | Target_info.Cache_line n ->
+               Alcotest.(check int) (triple ^ " DMA_CACHE_LINE") line n)
+           [("aarch64-none-elf", 64, 64);
+            ("riscv32-unknown-none-elf", 32, 32)]));
+
+  (* GitHub issue #1867: the riscv32 lowering is Zicbom on 32-byte blocks
+     (clean for TX, flush before RX, inval after RX), each loop followed by
+     a full fence and the publish/consume fence; seen on the encoded
+     object, not the asm text. *)
+  Alcotest.test_case "issue #1867: riscv32 DMA cache builtins lower to Zicbom with fences" `Quick
+    (fun () ->
+       let text = riscv32_disassemble ~features:"+m,+a,+zicsr,+zifencei,+zicbom"
+           "fn rv_dma(p: *align(DMA_CACHE_LINE) u8) {
+              dma_prepare_tx(p, DMA_CACHE_LINE);
+              dma_prepare_rx(p, DMA_CACHE_LINE);
+              dma_finish_rx(p, DMA_CACHE_LINE);
+            }" in
+       (* "      20: \tcbo.clean\t(t0)" -> "cbo.clean (t0)" *)
+       let norm = List.filter_map (fun l ->
+         match String.index_opt l ':' with
+         | Some k when String.length l > 0 && l.[0] = ' ' ->
+             let body = String.sub l (k + 1) (String.length l - k - 1) in
+             let words = List.filter ((<>) "") (String.split_on_char ' '
+               (String.map (fun c -> if c = '\t' then ' ' else c) body)) in
+             if words = [] then None else Some (String.concat " " words)
+         | _ -> None) (String.split_on_char '\n' text) in
+       let find_from start pred =
+         let rec go i = function
+           | [] -> None
+           | x :: xs -> if i >= start && pred x then Some i else go (i + 1) xs in
+         go 0 norm in
+       let pos = ref 0 in
+       List.iter (fun want ->
+         match find_from !pos (fun s -> s = want) with
+         | Some i -> pos := i + 1
+         | None -> Alcotest.failf "expected %S after instruction %d in:\n%s"
+                     want !pos text)
+         ["andi t0, a0, -0x20"; "cbo.clean (t0)"; "addi t0, t0, 0x20";
+          "fence"; "fence w, o";
+          "cbo.flush (t0)"; "fence"; "fence w, o";
+          "fence i, r"; "cbo.inval (t0)"; "fence"; "fence i, r"]);
+
+  Alcotest.test_case "issue #1867: riscv32 DMA cache builtins need +zicbom" `Quick
+    (fun () ->
+       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+         expect_codegen_error
+           "dma_prepare_tx on target 'riscv32-unknown-none-elf' needs the Zicbom extension (+zicbom in --features)"
+           "fn rv_dma(p: *align(DMA_CACHE_LINE) u8) { dma_prepare_tx(p, DMA_CACHE_LINE); }" ()));
+
+  (* GitHub issue #1557: interrupt_wait/interrupt_notify have no RV32
+     lowering; the type checker refuses each one on riscv32 with its own
+     message, and keeps accepting them on aarch64 and thumbv7em, where
+     codegen lowers them. *)
+  Alcotest.test_case "issue #1557: interrupt event builtins are rejected on riscv32 at type-check time" `Quick
     (fun () ->
        let rv = "riscv32-unknown-none-elf" in
        with_codegen_target rv (fun () ->
@@ -29939,26 +30000,10 @@ fn check() {
          expect_type_error
            ("interrupt_notify has no lowering for target '" ^ rv ^ "'")
            "fn rv_notify() { interrupt_notify(); }" ();
-         List.iter (fun name ->
-           expect_type_error
-             (name ^ " is unavailable because the selected target has no DMA cache-maintenance contract")
-             (Printf.sprintf "fn rv_dma(p: *u8) { %s(p, 64); }" name) ())
-           ["dma_prepare_tx"; "dma_prepare_rx"; "dma_finish_rx"];
-         (* The fixed DMA ownership operations: already refused at the
-            record's allocation, before any call is reached. *)
-         List.iter (fun (name, from_ty, to_ty) ->
-           expect_type_error
-             "fixed DMA allocation 'rv_fixed' has no cache-maintenance contract on this target"
-             (Printf.sprintf
-                "struct no_copy TaskMutex { private word: usize; }
-                 struct dma_fixed RvFixed { private bytes: [u8; 64]; }
-                 private let mut rv_fixed: RvFixed align(64);
-                 fn rv_own(t: sink *RvFixed%s) -> *RvFixed%s {
-                   return %s(t, RvFixed);
-                 }" from_ty to_ty name) ())
-           ["dma_begin_rx", "Cpu", "Device"; "dma_begin_tx", "Cpu", "Device";
-            "dma_finish_owned_rx", "Device", "Cpu";
-            "dma_finish_owned_tx", "Device", "Cpu"]);
+         (* GitHub issue #1867 (decision A'): the DMA cache builtins
+            and fixed DMA records are accepted on riscv32 now; their
+            Zicbom lowering is tested below. *)
+         ());
        List.iter (fun triple ->
          with_codegen_target triple (fun () ->
            ignore (gen_codegen
@@ -37867,11 +37912,12 @@ let compile_device ?(triple = "aarch64-none-elf") ?(device_files = [ "dev.tkb" ]
       Llvm.string_of_llmodule !Llvm_gen.the_module)
 
 (* GitHub issue #1557: a device protocol's generated cache steps on a
-   target with no DMA cache contract (riscv32) are refused at type check. *)
+   target with no DMA cache contract are refused at type check. riscv32 has
+   one since #1867 (Zicbom); riscv64 still has none. *)
 let device_protocol_riscv32_test =
-  Alcotest.test_case "issue #1557: device protocol cache steps are rejected on riscv32 at type-check time" `Quick
+  Alcotest.test_case "issue #1557: device protocol cache steps are rejected on riscv64 at type-check time" `Quick
     (fun () ->
-       match compile_device ~triple:"riscv32-unknown-none-elf" () with
+       match compile_device ~triple:"riscv64-none-elf" () with
        | _ -> Alcotest.fail "expected a type error, but the protocol compiled"
        | exception Types.TypeError (_, msg) ->
            if not (contains_substring msg "cache-maintenance contract") then
@@ -37879,8 +37925,14 @@ let device_protocol_riscv32_test =
        | exception Llvm_gen.Error msg ->
            Alcotest.failf "rejected only at codegen: %s" msg
        | exception Types.MultiTypeError errors ->
-           if not (List.for_all (fun (_, msg) ->
-                     contains_substring msg "cache-maintenance contract") errors)
+           (* riscv64 also has no atomics lowering; those refusals are
+              expected beside the cache ones. *)
+           let cache msg = contains_substring msg "cache-maintenance contract" in
+           if not (List.exists (fun (_, msg) -> cache msg) errors
+                   && List.for_all (fun (_, msg) -> cache msg
+                        || contains_substring msg
+                             "atomic operations are not implemented for target")
+                        errors)
            then Alcotest.failf "unexpected errors: %s"
                   (String.concat " | " (List.map snd errors)))
 

@@ -11,14 +11,8 @@ type_inf	Slice 5: interrupt accepts a contracted non-blocking callback	interrupt
 type_inf	Exception: non-blocking non-reentrant graph is accepted	interrupt event wait/notify not implemented for riscv32
 type_inf	I/O readv emits a fixed three-segment syscall	io_readv needs the AArch64 or AMD64 syscall ABI
 type_inf	operational-effect-free interrupt helper is accepted	interrupt event wait/notify not implemented for riscv32
-type_inf	fixed DMA declaration names one private allocation	no riscv32 DMA cache-maintenance contract
 type_inf	fixed DMA allocation keeps its line alignment in LLVM	no riscv32 DMA cache-maintenance contract
-type_inf	fixed DMA span accepts virtio-blk data and status descriptors	no riscv32 DMA cache-maintenance contract
-type_inf	fixed DMA span accepts the exact extent and a zero length	no riscv32 DMA cache-maintenance contract
-type_inf	fixed DMA span accepts a refined length within the extent	no riscv32 DMA cache-maintenance contract
 type_inf	fixed DMA transmit round trip compiles	no riscv32 DMA cache-maintenance contract
-codegen	fixed DMA generated owner slot exchanges with a lock guard	no riscv32 DMA cache-maintenance contract
-codegen	fixed DMA owner slot is created holding the CPU token	no riscv32 DMA cache-maintenance contract
 codegen	fixed DMA CPU slice and ownership transitions codegen	no riscv32 DMA cache-maintenance contract
 codegen	fixed DMA CPU slice copies a bounded array	no riscv32 DMA cache-maintenance contract
 codegen	default frame pointers give every generated function a stable frame contract	frame-pointer=all is the AArch64 policy
@@ -63,38 +57,7 @@ codegen	debug metadata sidecar: enum discriminants, variant target layout, and i
 codegen	struct_layout reports LLVM target offsets and tail padding for arbitrary structs	checks 64-bit IR or layout text (i64, 8-byte usize)
 # GitHub issue #1579: type-check-only cases now infer for riscv32 as well
 # (configured triple, 32-bit usize); the rows below fail there by design.
-type_inf	place: a DMA token borrowed in place derives its bytes	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	place: derived bytes die when the token is taken out	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
 type_inf	scoped callback: target union preserves IRQ restore rejection	AArch64-only intrinsic, rejected at type-check time on riscv32 (#1579)
-type_inf	fixed DMA allocation refuses direct array access	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA field refuses pointer alias access	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA allocation refuses address alias	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA pointer refuses raw cast escape	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA allocation rejects alignment below a cache line	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA allocation requires isolated cache lines	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA authority cast cannot forge a CPU token	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA integer literal cannot forge a CPU token	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA authority variant cannot forge a CPU token	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA slice alias expires at handoff	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA CPU slice cannot enter a retaining call	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA span address needs a trusted boundary	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA span rejects one byte beyond the extent	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA span rejects a refined length one beyond	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA span rejects an unbounded length	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA span requires the device token	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA span cannot be forged	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA span fields are private	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA span expires with its device token	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA span cannot be retained	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA span needs a nonretaining parameter	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA finish is safe in the declaring file	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA finish is refused outside the declaring file	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA transmit refuses a CPU write while the device reads	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA transmit refuses an overwrite after an unconfirmed wait	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA transmit cannot reuse a buffer without its mint file	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-type_inf	fixed DMA record has one direction	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-codegen	fixed DMA owner slot take is refused on an interrupt path (issue #1096)	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
-codegen	fixed DMA owner slot lock is not a masking Mutex (issue #1096)	no riscv32 DMA cache-maintenance contract, now at type-check time (#1579)
 codegen	issue #558: indirect calls cannot bypass IRQ and handle checks	AArch64-only intrinsic, rejected at type-check time on riscv32 (#1579)
 production-machine-boundary	production full stop admits scalar inspection	type-checks AArch64 kernel source (hvc4/smc4) at the rerun's target (#1579)
 production-machine-boundary	production full stop admits scoped loan	type-checks AArch64 kernel source (hvc4/smc4) at the rerun's target (#1579)
@@ -141,4 +104,3 @@ type_inf	#807 a refined sum past its base's width keeps no range	a 64-bit usize 
 type_inf	#807 a refined times-constant past its base's width keeps no range	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
 type_inf	Where arithmetic refuses machine overflow	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
 codegen	#961 a singleton literal is read at the parameter's base	a 64-bit usize literal or shift count is rejected on riscv32 (#1558)
-codegen	fixed DMA owner slot lock is a SpinLock, not a TaskMutex (#638 R2)	no riscv32 DMA cache-maintenance contract

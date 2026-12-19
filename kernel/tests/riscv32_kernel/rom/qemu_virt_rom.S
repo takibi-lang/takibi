@@ -7,7 +7,8 @@
  * The contract it follows (D58): no resident M-mode service. On every hart
  * it delegates every exception except ecalls from S and M, delegates the
  * S-level interrupts (SSIP, STIP, SEIP), lets S and U read cycle, time and
- * instret, enables Sstc (menvcfgh.STCE), opens PMP to all of memory, and
+ * instret, enables Sstc (menvcfgh.STCE) and the Zicbom CBOs (menvcfg.CBIE,
+ * CBCFE), opens PMP to all of memory, and
  * mrets to the kernel at KERNEL_ENTRY in S-mode with a0 = hartid and
  * a1 = the DTB address. IPIs are ACLINT SSWI and remote fences are IPI plus
  * a local sfence.vma, so this ROM answers no SBI call: any trap into M-mode
@@ -31,6 +32,8 @@ _start:
     csrw  mcounteren, t0
     li    t0, 0x80000000        /* menvcfgh.STCE: Sstc for S-mode */
     csrw  0x31a, t0
+    li    t0, 0x70              /* menvcfg CBIE = 11 (inval), CBCFE: Zicbom for S-mode (#1867) */
+    csrw  0x30a, t0
     li    t0, -1                /* pmpaddr0 all ones, NAPOT: all memory */
     csrw  pmpaddr0, t0
     li    t0, 0x1f              /* R W X, A = NAPOT */

@@ -64,6 +64,14 @@ let configure ~pointer_bits:bits triple =
     if starts_with triple "aarch64" then Cache_line 64
     else if starts_with triple "arm" || starts_with triple "thumb" then
       Cache_line 32
+    (* GitHub issue #1867, maintainer decision 2026-12-19 (A'): RV32 DMA is
+       non-coherent with Zicbom cache maintenance (cbo.clean/flush/inval),
+       the model of market RISC-V SoCs and of Linux's riscv,cbom-block-size.
+       The block size is fixed at 32 for the riscv32 targets (QEMU run with
+       cbom_blocksize=32, the takibi-hardware core). riscv64 stays
+       Unsupported: real RV64 SoCs use 64-byte blocks, so it is not the
+       same contract. Codegen requires +zicbom in --features. *)
+    else if starts_with triple "riscv32" then Cache_line 32
     else if starts_with triple "x86_64" || starts_with triple "i386"
          || starts_with triple "i486" || starts_with triple "i586"
          || starts_with triple "i686" then Coherent

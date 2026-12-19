@@ -1,5 +1,19 @@
 # Maintainer decisions
 
+- 2026-12-19 (A'): riscv32 DMA is non-coherent with standard Zicbom cache
+  maintenance, chosen over (A) coherent DMA hardware and (B) DMA on arm64
+  only. Market RISC-V SoCs (Allwinner D1, T-Head TH1520, Kendryte K230,
+  StarFive JH7110, SpacemiT K1) use non-coherent DMA with cache
+  maintenance; Linux supports it through Zicbom and the device tree's
+  riscv,cbom-block-size; Takibi already handles Cache_line on arm64 RPi5.
+  riscv32 gets DMA_CACHE_LINE = 32; dma_prepare_tx/dma_prepare_rx/
+  dma_finish_rx lower to cbo.clean/cbo.flush/cbo.inval on 32-byte blocks
+  followed by fences, and need +zicbom in --features. Device circuits carry
+  DMA wherever practical, supported by both the Takibi and the Linux driver.
+  Risk: QEMU has no cache model, so a missing maintenance step is only
+  observable on the FPGA, which must carry an intentional-omission
+  negative test (takibi-hardware). [active] #1867
+
 - 2026-12-11 D49/D52: a provisional privacy module is introduced now, as a
   bridge until the M2 syntax edition (#1006/#1009) settles the spelling; it
   stays small and is revised when another use case appears. A root .tkb

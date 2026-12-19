@@ -144,6 +144,10 @@ fn timers_fail_line() -> []const u8 {
     return bs"FAIL riscv32 timers: a hart did not tick on its own timer\n";
 }
 
+fn dma_pass_line() -> []const u8 {
+    return bs"PASS riscv32 dma: zicbom clean flush inval\n";
+}
+
 fn sv32_fail_line() -> []const u8 {
     return bs"FAIL riscv32 user: a page-table address is misaligned\n";
 }
@@ -425,6 +429,25 @@ fn sv32_mapped(result: Sv32MapResult) -> bool {
     }
 }
 
+// GitHub issue #1867 (decision A'): the DMA cache builtins lower to Zicbom
+// cbo.clean, cbo.flush and cbo.inval on 32-byte blocks. QEMU has no cache
+// model, so this shows only that each CBO executes in S-mode without a
+// trap (a trap would print the unexpected-trap line); QEMU 8.2.2 also runs
+// them with zicbom=false, so it cannot refuse a core without Zicbom. A
+// missed invalidation is only observable on the FPGA (takibi-hardware#65).
+let mut dma_probe: [u8; 64] align(DMA_CACHE_LINE);
+
+fn dma_probe_range(p: *align(DMA_CACHE_LINE) u8) {
+    dma_prepare_tx(p, 64);
+    dma_prepare_rx(p, 64);
+    dma_finish_rx(p, 64);
+}
+
+fn dma_check() {
+    dma_probe_range(dma_probe);
+    uart_puts(dma_pass_line());
+}
+
 // Identity-map RAM and the devices, map the user window, turn Sv32 on.
 // The harness runs identity-mapped, so a table's address is its physical
 // address.
@@ -473,6 +496,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     traps_check(dtb);
     ring_check(dtb);
     timers_check();
+    dma_check();
     for i: usize in 0..<16 {
         user_code_page[i] = USER_PROGRAM[i];
     }

@@ -4417,7 +4417,11 @@ needed): `dma_publish()`, `dma_consume()` (ARM/AArch64
 lower to `DSB SY`; AMD64 to `MFENCE`; RISC-V uses direction-preserving
 fences). Cache-aware: `dma_prepare_tx(ptr, len)`, `dma_prepare_rx(ptr,
 len)`, `dma_finish_rx(ptr, len)` (Cortex-M7 rounds to 32-byte cache
-lines and issues SCB DCCMVAC/DCIMVAC plus barriers). On cache-maintained
+lines and issues SCB DCCMVAC/DCIMVAC plus barriers; riscv32 has
+`DMA_CACHE_LINE` = 32 and issues Zicbom `cbo.clean` / `cbo.flush` /
+`cbo.inval` on 32-byte blocks followed by `fence iorw, iorw` and the
+publish/consume fence, and needs `+zicbom` in `--features`, GitHub issue
+#1867). On cache-maintained
 targets, `dma_prepare_rx` and `dma_finish_rx` require a pointer proven as
 `*align(DMA_CACHE_LINE) T`; AArch64 therefore rejects a merely
 `*align(32) T` RX buffer while STM32F7 accepts it. Their length must also
