@@ -290,6 +290,12 @@ def sets_sie(insns, sym):
                     continue
             except ValueError:
                 pass
+            # #1894: a register source last written by lui holds a value
+            # whose low 12 bits (SIE among them) are zero, such as the
+            # breakpoint probe's sstatus.SUM.
+            w = last.get(ops[-1])
+            if not mn.endswith("i") and w is not None and w[0] == "lui":
+                continue
             return "%s %s at %#x" % (mn, ops_text, addr)
         if mn in ("csrw", "csrrw") and "sstatus" in ops[:2]:
             w = last.get(ops[-1])
@@ -496,9 +502,14 @@ WFI_GOOD = """\
 80000130:	ret
 80001000 <arm>:
 80001000:	ret
+80001100 <sum_on>:
+80001100:	lui	t0, 0x40
+80001104:	csrs	sstatus, t0
+80001108:	ret
 80002000 <flag_loop>:
 80002000:	jal	0x80000110 <interrupts_off>
 80002004:	jal	0x80001000 <arm>
+80002006:	jal	0x80001100 <sum_on>
 80002008:	lw	a0, 0x0(s1)
 8000200c:	bnez	a0, 0x8000201c <flag_loop+0x1c>
 80002010:	auipc	ra, 0xffffe
@@ -517,6 +528,8 @@ WFI_PLANTS = [
     ("an inline SIE set by csrw from an or",
      ("80002004:	jal	0x80001000 <arm>\n",
       "80002004:	csrw	sstatus, a0\n")),
+    ("a csrs sstatus from a register not last written by lui (#1894)",
+     ("80001100:	lui	t0, 0x40\n", "80001100:	addi	t0, zero, 0x2\n")),
     ("a wfi in the flag loop itself (the removed riscv_wait_for_interrupt "
      "inlined)",
      ("80002018:	j	0x80002008 <flag_loop+0x8>\n", "80002018:	wfi\n")),
