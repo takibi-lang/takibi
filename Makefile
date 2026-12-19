@@ -2603,10 +2603,34 @@ model-map-restamp: build
 ## from outside its transitive `use` closure, from both kernels'
 ## useclosure.tsv facts, against the shrink-only
 ## scripts/use_closure_inventory.tsv.
+## Stage 2 adds the EL0 test payloads (their own `use` closures).
+USE_CLOSURE_OBJS = $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) \
+	$(KERNEL_RPI5_USER_PAYLOAD_TKB_O) \
+	$(KERNEL_BUSY_LOOP_O) \
+	$(KERNEL_PEER_READ_O) \
+	$(KERNEL_PEER_SETTINGS_O) \
+	$(KERNEL_CLOEXEC_O) \
+	$(KERNEL_PPOLL_PROBE_O) \
+	$(KERNEL_PIPE_PROBE_O) \
+	$(KERNEL_SYSCALL_FIXTURE_O) \
+	$(KERNEL_AFFINITY_O) \
+	$(KERNEL_SPREAD_O) \
+	$(KERNEL_MOVECOST_O) \
+	$(KERNEL_PEER_MUTATE_O) \
+	$(KERNEL_PROTOCOL_TRACE_O) \
+	$(KERNEL_PEER_EXEC_O) \
+	$(KERNEL_PEER_FORK_O) \
+	$(KERNEL_PEER_SLEEP_O) \
+	$(KERNEL_HANG_CORE_O) \
+	$(KERNEL_SIGNAL_BOUNDARY_O) \
+	$(KERNEL_NESTED_EXEC_O) \
+	$(KERNEL_EXEC_ENOMEM_O) \
+	$(KERNEL_TERMINAL_O) \
+	$(KERNEL_SESSION_O)
 USE_CLOSURE_STAMP = $(KERNEL_DIR)/build/use_closure.ok
-$(USE_CLOSURE_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) scripts/buildcheck_use_closure.py scripts/use_closure_inventory.tsv
+$(USE_CLOSURE_STAMP): $(USE_CLOSURE_OBJS) scripts/buildcheck_use_closure.py scripts/use_closure_inventory.tsv
 	python3 scripts/buildcheck_use_closure.py --control
-	python3 scripts/buildcheck_use_closure.py $(KERNEL_QEMU_MAIN_O).facts/useclosure.tsv $(KERNEL_RPI5_MAIN_O).facts/useclosure.tsv
+	python3 scripts/buildcheck_use_closure.py $(addsuffix .facts/useclosure.tsv,$(USE_CLOSURE_OBJS))
 	@touch $@
 
 FRAME_API_STAMP = $(KERNEL_DIR)/build/frame_api.ok
