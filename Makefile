@@ -3929,13 +3929,19 @@ kernelcheck-production-qemu: kernelbuild-production
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_SHELL_EXT2_IMAGE) $(KERNEL_FIXTURES_EXT2_IMAGE)
 	@bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory _kernelcheck-production-qemu
 _kernelcheck-production-qemu:
-	@timeout --foreground $(KERNEL_PRODUCTION_BOOT_TIMEOUT) \
+	@# GitHub issue #1899: hold the vCPU lease before the timeout starts, so a
+	@# lane queued behind others is not killed before its guest boots.
+	@bash scripts/vcpu_lease_run.sh $${KERNEL_QEMU_SHELL_SMP:-$${TAKIBI_QEMU_SMP:-4}} \
+		timeout --foreground $(KERNEL_PRODUCTION_BOOT_TIMEOUT) \
 		env KERNEL_QEMU_SHELL_MEASURE_ONLY=1 KERNEL_QEMU_SHELL_ELF=$(KERNEL_QEMU_PRODUCTION_ELF) \
 		KERNEL_QEMU_SHELL_ARTIFACT_DIR=$(KERNEL_PRODUCTION_ARTIFACT_ROOT)/kernel-production-qemu \
 		bash $(KERNEL_PRODUCTION_BOOT_RUNNER)
 	@# GitHub issue #1801 (S1): the same image boots the fixture disk; the
 	@# runner's sysinit step finishes before the prompt the boot stops at.
-	@timeout --foreground $(KERNEL_PRODUCTION_BOOT_TIMEOUT) \
+	@# GitHub issue #1899: hold the vCPU lease before the timeout starts, so a
+	@# lane queued behind others is not killed before its guest boots.
+	@bash scripts/vcpu_lease_run.sh $${KERNEL_QEMU_SHELL_SMP:-$${TAKIBI_QEMU_SMP:-4}} \
+		timeout --foreground $(KERNEL_PRODUCTION_BOOT_TIMEOUT) \
 		env KERNEL_QEMU_SHELL_MEASURE_ONLY=1 KERNEL_QEMU_SHELL_ELF=$(KERNEL_QEMU_PRODUCTION_ELF) \
 		KERNEL_SHELL_EXT2_IMAGE=$(KERNEL_FIXTURES_EXT2_IMAGE) KERNEL_QEMU_SHELL_SKIP_NETWORK=1 \
 		KERNEL_QEMU_SHELL_ARTIFACT_DIR=$(KERNEL_PRODUCTION_ARTIFACT_ROOT)/kernel-production-fixtures-qemu \

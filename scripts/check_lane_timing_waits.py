@@ -16,6 +16,13 @@ comment-only recipe lines skipped): in a rule whose recipe runs
 the matching `end`. Rules without `begin` (untimed targets such as allbuild
 or the FPGA lanes) are not held to it. Lexical; the control plants the old
 slowcheck order and a wait after `end`.
+
+GitHub issue #1899, the same class from the other side: a recipe line that
+runs `timeout` around a QEMU runner (a run_*qemu* script, qemu.sh or
+$(KERNEL_PRODUCTION_BOOT_RUNNER)) takes its vCPU lease inside the timeout
+unless `vcpu_lease_run.sh` precedes `timeout` on that line, so a lane queued
+behind others is killed before its guest starts (land queue 21: exit 124
+with 0.0s held). Such a line must lease first.
 """
 
 import pathlib
@@ -30,6 +37,8 @@ WAIT = re.compile(r"\$\(WORKER_LAND_WAIT\)|resource_lease_(?:worker_)?land_wait"
                   r"|vcpu_lease_run\.sh")
 BEGIN = re.compile(r"lane_timing\.sh begin (\S+)")
 END = re.compile(r"lane_timing\.sh end (\S+)")
+TIMED_QEMU = re.compile(r"\btimeout\b.*(?:run_\w*qemu\w*|qemu\.sh"
+                        r"|\$\(KERNEL_PRODUCTION_BOOT_RUNNER\))")
 RULE = re.compile(r"^([A-Za-z0-9_.%/$()-][^:=\t#]*):(?!=)")
 
 
@@ -64,6 +73,12 @@ def rules(text: str):
 def problems_in(text: str) -> list:
     found = []
     for target, recipe in rules(text):
+        for number, line in recipe:
+            m = TIMED_QEMU.search(line)
+            if m and "vcpu_lease_run.sh" not in line[:m.start()]:
+                found.append(f"Makefile:{number}: {target} times a QEMU runner "
+                             f"whose vCPU lease wait falls inside the timeout; "
+                             f"lease first with vcpu_lease_run.sh (#1899)")
         begin = next((n for n, l in recipe if BEGIN.search(l)), None)
         if begin is None:
             continue
@@ -93,14 +108,19 @@ def control() -> bool:
               "\t@bash -c '. scripts/vcpu_lease.sh; resource_lease_land_wait m'\n"
               "\t@bash scripts/lane_timing.sh begin m\n"
               "\t@bash scripts/lane_timing.sh end m 0\n")
-    return (not problems_in(good)
-            and all(len(problems_in(t)) == 1 for t in (old_order, after_end, direct)))
+    leased = ("p:\n\t@bash scripts/vcpu_lease_run.sh 4 timeout 120 env A=1 "
+              "bash $(KERNEL_PRODUCTION_BOOT_RUNNER)\n")
+    unleased = "p:\n\t@timeout --foreground 120 \\\n\t\tbash scripts/run_kernel_shell_qemu.sh\n"
+    return (not problems_in(good) and not problems_in(leased)
+            and all(len(problems_in(t)) == 1
+                    for t in (old_order, after_end, direct, unleased)))
 
 
 def main() -> int:
     if not control():
         print("FAIL lane-timing-waits: the control plants a wait before `begin` "
-              "(the old slowcheck order) and the check did not refuse it "
+              "(the old slowcheck order) or a timeout around an unleased QEMU "
+              "runner (#1899) and the check did not refuse it "
               "(or refused the fixed order)", file=sys.stderr)
         return 1
     text = (ROOT / "Makefile").read_text(encoding="utf-8")
