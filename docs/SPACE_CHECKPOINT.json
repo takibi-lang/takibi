@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-18",
+  "date": "2026-12-19",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "b17fbd1728268b9f77ac2ae6de4c6b361bf5aeb6f4b594da584422e3bf6e2ad6",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 7a053238: this branch's review, rebound to the merged sources (upstream's record was 2026-12-18 incremental/measured). Issue #1794: accept/accept4 write the peer sockaddr_in and *addrlen (syscall_accept_write_peer, a 16-byte stack sockaddr in the Accepted arm) and the EL0 payload's two accept4 calls check it; no new static storage, pool or allocator change.",
+  "source_sha256": "54dd4cfc242a8e000080895fe031f0060cef5fb0b1839f48a0e84314afe2b199",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 7a053238: this branch's review, rebound to the merged sources (upstream's record was 2026-12-18 incremental/measured). Issue #1794: accept/accept4 write the peer sockaddr_in and *addrlen (syscall_accept_write_peer, a 16-byte stack sockaddr in the Accepted arm) and the EL0 payload's two accept4 calls check it; no new static storage, pool or allocator change. Issue #1860 stage 1: a new --facts useclosure.tsv writer (lib/use_closure.ml, bin/main.ml), a kernelbuild stamp in the root Makefile, and a source location on monomorphize's generic inference error; no code generation, kernel source or link script change.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against origin/main fc94609a0: test-image text +488 B qemu, +984 B rpi5 (rpi5 includes +497 B of the packed ext2 image for the larger EL0 payload); production text +488 B qemu, +984 B rpi5; data unchanged; BSS unchanged except rpi5 production -4096 B (page alignment of the larger text); usable_ram_start unchanged. Accepted: the cost is the copy-out code of a Linux ABI requirement.",
+  "assessment": "Measured with scripts/space_delta.py against origin/main fc94609a0: test-image text +488 B qemu, +984 B rpi5 (rpi5 includes +497 B of the packed ext2 image for the larger EL0 payload); production text +488 B qemu, +984 B rpi5; data unchanged; BSS unchanged except rpi5 production -4096 B (page alignment of the larger text); usable_ram_start unchanged. Accepted: the cost is the copy-out code of a Linux ABI requirement. #1860 reuses the record above: it adds a fact file and an error location and emits no different object.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
