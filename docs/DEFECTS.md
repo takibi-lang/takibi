@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2286 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2287 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 506 |
-| tooling | 554 |
+| tooling | 555 |
 | docs | 96 |
 | hardware | 12 |
 | other | 34 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 737 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1313 |
+| review | 1314 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 305 |
 | compiler lint | 21 |
 | model check | 65 |
-| build check | 756 |
+| build check | 757 |
 | test | 494 |
 | none | 620 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 81 | 99 | 6 | 10 | 105 | 180 | 20 | 4 | 9 | 0 | 0 | 514 |
+| 2026-12 | 81 | 99 | 6 | 10 | 105 | 181 | 20 | 4 | 9 | 0 | 0 | 515 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 3 | 124 | 4 | 13 | 358 | 1 | 514 |
+| 2026-12 | 7 | 4 | 3 | 124 | 4 | 13 | 359 | 1 | 515 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 10 | 8 | 206 | 115 | 136 | 514 |
+| 2026-12 | 39 | 10 | 8 | 207 | 115 | 136 | 515 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -334,3 +334,4 @@ every total and trend below leaves them out.
 | D2792 | 2026-12-19 | worker-slip | the #1897 ledger rows were committed without regenerating docs/DEFECTS.md, so slowcheck relayout-fragility found check_defect_ledger red | build check | #1897 |
 | D2793 | 2026-12-19 | kernel | shutdown answered EINVAL for an unused fd, a non-socket and an unconnected socket instead of Linux EBADF, ENOTSOCK and ENOTCONN | test | #1902 |
 | D2794 | 2026-12-19 | kernel | sendto on a non-socket fd (a pipe or the terminal) performed a write instead of Linux sockfd_lookup ENOTSOCK | test | #1903 |
+| D2795 | 2026-12-19 | tooling | land_queue.py rebased every entry with the rebase helpers of main, even an entry already on the stack top, so an old defect_rebase relog rewrote a branch that carried its fix and restored the ledger copies it removed (#1895 land) | build check | #1909 |
