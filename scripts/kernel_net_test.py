@@ -620,7 +620,9 @@ def init_listener_queue_reset(sock: socket.socket) -> bool:
     """GitHub issues #1954 and #1953, after the unread-data close.
 
     The guest's listener has backlog 1. C1's handshake holds the one queue
-    entry, so C2's SYNs must get no SYN-ACK (#1954). Once C1 is queued the
+    entry, also once abandoned (#1961), so C2's SYN must get no SYN-ACK
+    (#1954), and the guest's evidence requires that it saw and dropped it
+    (#1962). Once C1 is queued the
     guest shuts the listener down (SHUT_RD) without accepting C1, and must
     reset it (#1953, Linux inet_csk_listen_stop). It listens again, C3 is
     queued, and the guest's close of the listener must reset C3.
@@ -648,10 +650,25 @@ def init_listener_queue_reset(sock: socket.socket) -> bool:
         print("  listener queue: C1 got no SYN-ACK")
         return False
     server_next = seq_add(header(reply)[2], 1)
-    # C2's SYN goes out right behind C1's final ACK, both well inside C1's
-    # SYN-ACK retry window: the guest takes C2's SYN while C1's handshake
-    # holds the one entry, and must drop it. (Sent before C1's give-up, so
-    # no abandoned C1 can free the entry for it.)
+    # GitHub issue #1961: let C1's handshake be abandoned first. The guest
+    # sends TCP_RETRY_LIMIT (3) SYN-ACK retransmissions, gives up, and then
+    # retransmits the remembered SYN-ACK once more (#1399): that fifth
+    # SYN-ACK shows the give-up happened. The abandoned C1 still holds the
+    # one entry, as Linux's request socket does until it expires.
+    synacks = 1
+    abandon_deadline = time.monotonic() + 5.0
+    while synacks < 5 and time.monotonic() < abandon_deadline:
+        frame = recv_matching(sock, to_port(c1_port), timeout=0.5)
+        if frame is not None and header(frame)[5] == (FLAG_SYN | FLAG_ACK):
+            synacks += 1
+    print("  listener queue: C1 SYN-ACKs before C2: %d" % synacks)
+    if synacks < 5:
+        print("  listener queue: C1 was not abandoned")
+        return False
+    # C2's SYN goes out right behind C1's late final ACK: the guest takes
+    # C2's SYN while the abandoned C1 holds the one entry and must drop it
+    # (#1954, #1961; the fixture's evidence requires the drop, #1962), and
+    # C1's ACK still completes C1 (#876).
     sock.sendto(build_tcp_frame(c2_port, 1500, 0, FLAG_SYN,
                                 server_port=INIT_SERVER_PORT),
                 (QEMU_HOST, QEMU_PORT))

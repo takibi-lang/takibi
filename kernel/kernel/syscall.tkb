@@ -2227,7 +2227,9 @@ enum KernelListenerService { Served; PoolFull; NoCapability; Conflict; }
 // under the backlog, a new Embryo is begun and stepped at once, so a SYN
 // already received is answered. With the backlog full there is no Listen
 // connection on the port and a SYN reaches no receiver: it is dropped and
-// the peer retransmits it (Linux with tcp_abort_on_overflow=0).
+// the peer retransmits it (Linux with tcp_abort_on_overflow=0). An
+// abandoned handshake (#876) counts as used and is not the Listen one: it
+// keeps its entry until its deadline and answers only its own peer (#1961).
 fn kernel_listener_service(fd: usize) -> KernelListenerService !{unsafe} {
     match network_capability_take() {
         NetworkCapabilityTakeResult::Empty => {
@@ -3057,6 +3059,10 @@ fn kernel_syscall_socket_evidence() -> bool !{unsafe} {
            tcp_any_connection_open() == false &&
            // GitHub issue #1953: and none left queued on a listener.
            tcp_any_connection_live() == false &&
+           // GitHub issue #1962: C2's SYN (port 43214, kernel_net_test.py
+           // and eth_tcp_echo_test.py) reached the listener while C1 held
+           // its one entry, and was dropped there.
+           tcp_listen_overflow_last_port() == 43214 &&
            kernel_connected_fd_is_open(0) == false &&
            kernel_connected_fd_is_open(1) == false &&
            kernel_connected_fd_is_open(5) == false &&

@@ -492,6 +492,19 @@ let mut tcp_completed_echoes: AtomicWord;
 let mut tcp_completed_closes: AtomicWord;
 let mut tcp_drop_next_syn_ack: AtomicWord;
 let mut tcp_injected_syn_pending: AtomicWord;
+// GitHub issue #1962: the source port of the last SYN a listener's accept
+// step saw for its own port and dropped because no handshake of that
+// listener was in Listen (its backlog full), as Linux counts ListenDrops.
+// A retransmitted SYN of this step's own handshake is not one.
+// The socket fixture's evidence requires its overflow client's port here,
+// so the backlog overflow probe cannot pass without the SYN having reached
+// the full listener.
+let mut tcp_listen_overflow_port: AtomicWord;
+
+#[test_only]
+fn tcp_listen_overflow_last_port() -> usize !{unsafe} {
+    return atomic_word_load(&tcp_listen_overflow_port);
+}
 // GitHub issue #180: a single write() (up to TCP_MAX_PAYLOAD) used to be
 // the only unit of retransmission tracking (one pending slot).
 // Consecutive write()s on one connection -- exactly what
@@ -3377,8 +3390,20 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                             let ip = frame[14..<34];
                             let mut handled_current: bool = false;
                             if (header.dst_port == port) {
+                                // GitHub issue #1961: an abandoned
+                                // handshake (#876) keeps its queue entry
+                                // until the accept deadline, as Linux's
+                                // request socket keeps its slot until it
+                                // expires: it takes only a SYN of its own
+                                // peer. Another peer's SYN is dropped here
+                                // and, with no Listen handshake left (the
+                                // backlog full), by every step.
                                 if (conn.state == ConnState::Listen &&
                                     (header.flags & TCP_FLAG_SYN) != 0 &&
+                                    ((syn_ack_retries as usize) < TCP_ACCEPT_ABANDONED ||
+                                     (header.src_port == conn.remote_port &&
+                                      slice_eq(ip[IP_SRC..<IP_DST],
+                                          remote_ip_bytes[0..<4]))) &&
                                     tcp_tuple_held_elsewhere(
                                         tcp_connection_slot(owner), port,
                                         ip[IP_SRC..<IP_DST],
@@ -3407,6 +3432,11 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                                     syn_ack_sent_at =
                                         counter_read();
                                     syn_ack_retries = 0;
+                                    // GitHub issue #1961: the deadline
+                                    // that frees an abandoned handshake
+                                    // runs from its SYN, not from the
+                                    // entry's begin.
+                                    conn.accept_start_at = syn_ack_sent_at;
                                     conn.state =
                                         ConnState::SynRcvd;
                                 } else if (
@@ -3460,7 +3490,18 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                                 match tcp_route_received_segment(
                                         tcp_connection_slot(owner),
                                         frame, header) {
-                                    TcpReceiveRouteResult::NoReceiver => {}
+                                    TcpReceiveRouteResult::NoReceiver => {
+                                        if (header.dst_port == port &&
+                                            (header.flags & TCP_FLAG_SYN) != 0 &&
+                                            (header.flags & TCP_FLAG_ACK) == 0 &&
+                                            (header.src_port != conn.remote_port ||
+                                             slice_eq(ip[IP_SRC..<IP_DST],
+                                                 remote_ip_bytes[0..<4]) == false)) {
+                                            atomic_word_store(
+                                                &tcp_listen_overflow_port,
+                                                header.src_port as usize);
+                                        }
+                                    }
                                     TcpReceiveRouteResult::Routed => {
                                         routed = true;
                                     }
@@ -3594,8 +3635,13 @@ fn kernel_tcp_accept_resume_or_begin(ready: borrow NetRxCanAcquire[net],
 // GitHub issue #1945: is this queued handshake the one in Listen, which
 // takes the port's next SYN (kernel_listener_service begins another only
 // when none is)?
+// GitHub issue #1961: an abandoned handshake is back in Listen but takes
+// only its own peer's SYN, so it is not the listener's Listen entry: the
+// service begins a fresh one if the backlog has room.
 fn tcp_connection_listening(owner: borrow TcpConnectionOwner[p, connection]) -> bool !{unsafe} {
-    return tcp_connection_of(owner).state == ConnState::Listen;
+    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    return conn.state == ConnState::Listen &&
+        (conn.accept_syn_ack_retries as usize) < TCP_ACCEPT_ABANDONED;
 }
 
 // GitHub issue #1945: does another connection already hold this tuple? A

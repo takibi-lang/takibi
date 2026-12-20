@@ -425,9 +425,9 @@ def listener_queue_reset(client_mac: bytes) -> bool:
     """GitHub issues #1954 and #1953, after the unread-data close; the same
     exchange as kernel_net_test.py's init_listener_queue_reset.
 
-    The guest's listener has backlog 1. C2's SYN goes out right behind C1's
-    final ACK, while C1's handshake holds the one entry, and must get no
-    SYN-ACK. The guest's SHUT_RD must reset C1, still queued; it listens
+    The guest's listener has backlog 1. Once C1's handshake is abandoned
+    (#1961) C2's SYN goes out right behind C1's late final ACK, while the
+    abandoned C1 holds the one entry, and must get no SYN-ACK. The guest's SHUT_RD must reset C1, still queued; it listens
     again, C3 is queued, and its close of the listener must reset C3.
     """
     c1_port, c2_port, c3_port = 43213, 43214, 43215
@@ -455,6 +455,21 @@ def listener_queue_reset(client_mac: bytes) -> bool:
             print("  listener queue: C1 got no SYN-ACK")
             return False
         server_next = seq_add(header(reply)[2], 1)
+        # GitHub issue #1961: wait for C1's give-up, shown by the fifth
+        # SYN-ACK (three retransmissions, then the abandoned one, #1399).
+        # The abandoned C1 must keep the one entry: C2's SYN is dropped.
+        synacks = 1
+        abandon_deadline = time.monotonic() + 5.0
+        while synacks < 5 and (remaining := abandon_deadline - time.monotonic()) > 0:
+            frame = recv_reply(sock, syn1, min(remaining, 0.5))
+            if (frame is not None and len(frame) >= 54 and
+                    header(frame)[1] == c1_port and
+                    header(frame)[5] == (FLAG_SYN | FLAG_ACK)):
+                synacks += 1
+        print("  listener queue: C1 SYN-ACKs before C2: %d" % synacks)
+        if synacks < 5:
+            print("  listener queue: C1 was not abandoned")
+            return False
         sock.send(build_frame(client_mac, c2_port, 1500, 0, FLAG_SYN))
         ack1 = build_frame(client_mac, c1_port, 1401, server_next, FLAG_ACK)
         sock.send(ack1)
