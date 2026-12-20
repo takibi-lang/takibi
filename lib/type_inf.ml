@@ -3668,9 +3668,7 @@ let shift_amount_check ~bits err loc t1 t2 (amount : Ast.expr) =
   match shift_operand_bits ~bits t1 with
   | None -> ()
   | Some w ->
-      let const = match Const_env.folded_value amount with
-        | Some n -> Some n
-        | None -> fold_at_ty t2 amount in
+      let const = fold_at_ty t2 amount in
       (match const with
        | Some _ when bits < 64 && pointer_sized_base t1 <> None ->
            (* Width_shift already reports a pointer-sized constant count at
