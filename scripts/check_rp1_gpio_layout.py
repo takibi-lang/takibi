@@ -28,6 +28,7 @@ import re
 import sys
 
 from pass_line import report_pass
+from source_scan import code_only
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GEM = "kernel/drivers/net/rp1_gem.tkb"
@@ -117,8 +118,8 @@ def fan_problems(fan):
         if int(match.group(1), 0) != 1 << index:
             problems.append(f"{FAN}: {name} = {match.group(1)}, GPIO{gpio} "
                             f"is bank {bank} bit {index} ({1 << index:#x})")
-        for number, line in enumerate(fan.splitlines(), 1):
-            if name not in line or line.lstrip().startswith("//"):
+        for number, line in enumerate(code_only(fan).splitlines(), 1):
+            if name not in line:
                 continue
             for used in re.findall(r"rp1_gpio_rio\.bank(\d)_", line):
                 uses += 1
