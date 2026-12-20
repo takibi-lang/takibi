@@ -74,19 +74,36 @@ must_use variant RiscvPlicTaken[hart: usize] {
 fn riscv_plic_source_enable(hart: {0..<RISCV_MAX_HARTS as usize},
         source: {1..<RISCV_PLIC_SOURCES as usize}) {
     riscv_plic.priority[source] = 1;
-    let word: usize = source / 32;
     let bit: u32 = 1 << ((source % 32) as u32);
+    if (source < 32) {
+        riscv_plic_enable_word(hart, 0, bit);
+    } else {
+        riscv_plic_enable_word(hart, 1, bit);
+    }
+    riscv_plic_threshold_zero(hart);
+}
+
+fn riscv_plic_enable_word(hart: {0..<RISCV_MAX_HARTS as usize}, word: {0..<2 as usize},
+        bit: u32) {
     if (hart == 0) {
         riscv_plic.enable1[word] = riscv_plic.enable1[word] | bit;
-        riscv_plic.threshold1 = 0;
     } else if (hart == 1) {
         riscv_plic.enable3[word] = riscv_plic.enable3[word] | bit;
-        riscv_plic.threshold3 = 0;
     } else if (hart == 2) {
         riscv_plic.enable5[word] = riscv_plic.enable5[word] | bit;
-        riscv_plic.threshold5 = 0;
     } else {
         riscv_plic.enable7[word] = riscv_plic.enable7[word] | bit;
+    }
+}
+
+fn riscv_plic_threshold_zero(hart: {0..<RISCV_MAX_HARTS as usize}) {
+    if (hart == 0) {
+        riscv_plic.threshold1 = 0;
+    } else if (hart == 1) {
+        riscv_plic.threshold3 = 0;
+    } else if (hart == 2) {
+        riscv_plic.threshold5 = 0;
+    } else {
         riscv_plic.threshold7 = 0;
     }
 }
