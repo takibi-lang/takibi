@@ -723,7 +723,10 @@ CORE_SET = [
     "kernel/kernel/profile_session.tkb",
     "kernel/init/production_workload.tkb",
 ]
-CORE_FRONTIER = ("type-check", "Undefined function: kernel_tick_count_of")
+# GitHub issue #1933 (decision A2): the riscv debug UART (ns16550) and
+# kernel/printk/log.tkb's pl011.tkb both define `uart`; #1934 ports the
+# console to ns16550 and restores main's kernel_tick_count_of frontier.
+CORE_FRONTIER = ("type-check", "'uart' is already defined as a global")
 PHASES = ["parse", "type-check", "unused-check", "lower", "done"]
 
 
@@ -759,7 +762,32 @@ NO_STORE_FN = "atomic_u64_store"
 NO_STORE_RE = re.compile(r"\bfn\s+" + NO_STORE_FN + r"\b")
 
 
-def no_store_failures(arch_dir=ARCH_DIR):
+# GitHub issue #1933 (decision A2): the witness that a caller of the
+# general store fails is a dedicated root, not the core set (which has no
+# store caller left since #1841 moved stores to AtomicU64Cell). It must stop at type-check with
+# exactly this diagnostic first.
+NO_STORE_WITNESS = (
+    'use "kernel/arch/@/kernel/atomic_u64.tkb";\n'
+    "let mut no_store_witness_cell: AtomicU64;\n"
+    "fn no_store_witness() {\n"
+    "    atomic_u64_store(&no_store_witness_cell, 1);\n"
+    "}\n")
+NO_STORE_DIAGNOSTIC = "Undefined function: " + NO_STORE_FN
+
+
+def no_store_witness_out(takibi, cwd=None):
+    """Compile NO_STORE_WITNESS in cwd's tree; return (phase, first line)."""
+    with tempfile.TemporaryDirectory(prefix="riscv32-nostore-root-") as tmp:
+        src = os.path.join(tmp, "no_store_witness.tkb")
+        with open(src, "w") as f:
+            f.write(NO_STORE_WITNESS)
+        _, out = arch_compile(takibi, [src], cwd=cwd)
+    first = next((l for l in out.splitlines()
+                  if l.strip() and not l.startswith("takibi-phase")), "")
+    return compile_phase(out)[0], first, out
+
+
+def no_store_failures(arch_dir=ARCH_DIR, core_out=None):
     bad = []
     for root, _, names in os.walk(arch_dir):
         for n in sorted(names):
@@ -771,6 +799,10 @@ def no_store_failures(arch_dir=ARCH_DIR):
                     bad.append("%s defines %s: RV32 has no general 64-bit "
                                "store (#1601; the checked store is #1921)"
                                % (path, NO_STORE_FN))
+    if core_out is not None and NO_STORE_DIAGNOSTIC not in core_out:
+        bad.append("the no-store witness root no longer fails with %r "
+                   "first; if #1921 brought a checked store, update "
+                   "no_store_failures" % NO_STORE_DIAGNOSTIC)
     return bad
 
 
@@ -876,7 +908,9 @@ def arch_riscv(takibi):
                 src, proc.returncode, proc.stderr.strip()))
     failures += stub_failures()
     failures += core_failures(takibi)
-    failures += no_store_failures()
+    phase, first, _ = no_store_witness_out(takibi)
+    failures += no_store_failures(
+        core_out=first if phase == "type-check" else "")
     for line in failures:
         print("FAIL riscv32-arch-riscv: " + line, file=sys.stderr)
     if failures:
@@ -928,6 +962,29 @@ def arch_riscv(takibi):
         if not no_store_failures(tmp) or no_store_failures(tmp + "/none"):
             print("FAIL riscv32-arch-riscv-control: a riscv %s definition "
                   "was accepted" % NO_STORE_FN, file=sys.stderr)
+            return 1
+        if not no_store_failures(tmp + "/none", core_out=""):
+            print("FAIL riscv32-arch-riscv-control: a core set with no "
+                  "undefined store caller was accepted", file=sys.stderr)
+            return 1
+    # Control (#1933): a riscv atomic_u64_store added back to
+    # atomic_u64.tkb makes the witness root compile past it, and the
+    # witness check refuses that.
+    with tempfile.TemporaryDirectory(prefix="riscv32-nostore-tree-") as tmp:
+        gone = os.path.join(ARCH_DIR, "kernel", "atomic_u64.tkb")
+        arch_tree_without(tmp, gone)
+        with open(gone) as f:
+            text = f.read()
+        with open(os.path.join(tmp, gone), "w") as f:
+            f.write(text + "\nfn atomic_u64_store(cell: &mut AtomicU64, "
+                    "v: u64) { }\n")
+        phase, first, out = no_store_witness_out(takibi, cwd=tmp)
+        if not no_store_failures(os.path.join(tmp, "none"),
+                                 core_out=first if phase == "type-check"
+                                 else ""):
+            print("FAIL riscv32-arch-riscv-control: a riscv %s added back "
+                  "was not caught by the witness root (phase %s: %s)"
+                  % (NO_STORE_FN, phase, first), file=sys.stderr)
             return 1
     # Control: a frontier pinned later than the real one is a regression,
     # and one pinned earlier is an unrecorded advance; both are refused.
