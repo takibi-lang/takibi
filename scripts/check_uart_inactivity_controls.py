@@ -99,13 +99,13 @@ def dma_capture(events, budget=30, factor=None):
 def dma_controls():
     done = (run_kernel_dma_qemutest.EXPECTED[-1] + "\n").encode()
     # Slow under load: a line every 20 s, done at 80 s, past the old 30 s mark.
-    talking = [(t, b"PASS dma: progress\n") for t in (20, 40, 60)] + [(80, done)]
+    talking = [(t, b"fixture progress\n") for t in (20, 40, 60)] + [(80, done)]
     captured, wait, elapsed = dma_capture(talking)
     require(captured.endswith(done), "a DMA fixture still writing was cut at the old fixed mark")
     captured, wait, elapsed = dma_capture(talking, factor=1)
     require(not captured.endswith(done) and elapsed <= 30.25,
             "the fixed-shape mutant also passed a talking fixture: the control is blind")
-    captured, wait, elapsed = dma_capture([(5, b"PASS dma: one\n")])
+    captured, wait, elapsed = dma_capture([(5, b"fixture one\n")])
     require(elapsed <= 35.25 and not captured.endswith(done),
             "a silent DMA fixture was not failed within the idle budget")
     require("last UART output at 5.0s" in wait.silence_note(1000.0 + elapsed),

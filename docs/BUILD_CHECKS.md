@@ -202,6 +202,7 @@ suffix is description; dispatch reads only the prefix.
 | `check_kernel_view_filters.sh` | every line of each kernel view `.expected` (common, platform, and the `qemu-debug` overlay) is selected by the `.filter` its lane resolves, using the lanes' own `kernel_views_select`; an `.expected` no lane compares is refused (#834) |
 | `check_kernel_view_filters_controls.sh` | Controls for the view filter/expected check: an unselected line, a platform or overlay expected, an orphan expected and an empty tree fail; a platform filter override passes (#834) |
 | `check_oops_await_timing_controls.py` | Deterministic crash-console arrival, common-deadline and half-budget controls, including partial markers, failures and unavailable artifacts |
+| `check_uart_inactivity_controls.py` | Whole-boot UART waits (shared `uart_inactivity.py`, DMA capture, churn/load shell readiness) renew on output under a three-budget ceiling, fail a silent guest within the idle budget and name the last output; the fixed-shape mutant is refused (#1958) |
 | `check_known_intermittent_issues_controls.py` | Controls for the known-intermittent open-issue gate, with the GitHub answer injected rather than fetched |
 | `check_known_intermittents.py` | every row of the known-intermittent table names one issue and a symptom the tree still produces |
 | `check_known_intermittents_controls.py` | Controls for the known-intermittent table's rules, in both directions |
