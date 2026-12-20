@@ -147,8 +147,8 @@ PLIC_NOT_CLAIMED = DMA_PASS + (b"FAIL riscv32 plic: the UART THRE interrupt "
 # no claim names it. (A plant that skips the silence before the complete
 # is no control here: QEMU 8.2's PLIC latches pending on the line's rising
 # edge and does not re-pend a still-asserted line at complete.)
-PLIC_ENABLE = "    riscv_plic_source_enable(0, PLIC_UART_SOURCE);\n"
-PLIC_NO_ENABLE = "    // riscv_plic_source_enable(0, PLIC_UART_SOURCE);\n"
+PLIC_ENABLE = "    riscv_plic_source_enable(context, PLIC_UART_SOURCE);\n"
+PLIC_NO_ENABLE = "    // riscv_plic_source_enable(context, PLIC_UART_SOURCE);\n"
 LOAD_FAULT = PLIC_PASS + b"FAIL riscv32 user: load page fault\n"
 STVAL_FAULT = PLIC_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
 INSN_FAULT = PLIC_PASS + b"FAIL riscv32 user: instruction page fault\n"

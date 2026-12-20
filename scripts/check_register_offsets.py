@@ -147,11 +147,12 @@ TABLES = {
     },
     "RiscvPlicRegs": {
         "priority": (0x000000, 64, "riscv-plic"),
-        **{name: (offset, 2, "riscv-plic") for name, offset in {
-            "enable%d" % c: 0x2000 + 0x80 * c for c in (1, 3, 5, 7)}.items()},
-        **{name: (offset, None, "riscv-plic") for c in (1, 3, 5, 7)
-           for name, offset in (("threshold%d" % c, 0x200000 + 0x1000 * c),
-                                ("claim%d" % c, 0x200004 + 0x1000 * c))},
+        # Context c's enable words at 0x2000 + 0x80 * c (32 words apart),
+        # contexts 0..7.
+        "enable": (0x002000, 256, "riscv-plic"),
+        # Context c's threshold at 0x200000 + 0x1000 * c, claim 4 above
+        # (1024 words apart), contexts 0..7.
+        "context": (0x200000, 8192, "riscv-plic"),
     },
     "FbRegs": {**{name: (offset, None, "takibi-hardware-fb") for name, offset in {
         "id": 0x00, "ctrl": 0x04, "format": 0x08, "width": 0x0C,
