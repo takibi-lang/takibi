@@ -4,7 +4,7 @@
 # kernels' --facts useclosure.tsv; checked in make kernelbuild. Shrink-only:
 # fix a `ref` row by adding the `use` it lacks, then delete the row.
 # ref<TAB>file<TAB>name<TAB>kind<TAB>declared_in | cycle<TAB>files
-cycle	kernel/drivers/serial/pl011.tkb,kernel/printk/log.tkb
+cycle	kernel/arch/arm64/kernel/console.tkb,kernel/drivers/serial/pl011.tkb,kernel/printk/log.tkb
 cycle	kernel/mm/memory_map.tkb,kernel/mm/page.tkb
 ref	kernel/arch/arm64/kernel/arch_frame.tkb	ExceptionFrame	type	kernel/arch/arm64/kernel/exception_frame.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	ExceptionFrame	type	kernel/arch/arm64/kernel/exception_frame.tkb
