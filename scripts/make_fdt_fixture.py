@@ -104,6 +104,7 @@ def main():
                                  "--invalid-pcie-dma-ranges")
     valid_modes = valid_modes + ("--invalid-virtio",)
     valid_modes = valid_modes + ("--psci-smc",)
+    valid_modes = valid_modes + ("--riscv-plic",)
     valid_modes = valid_modes + ("--seed-rng", "--seed-kaslr",
                                  "--seed-zero-rng", "--seed-short",
                                  "--seed-nested")
@@ -115,7 +116,7 @@ def main():
               "--invalid-interrupt|--missing-interrupt|--invalid-gic|"
               "--invalid-pcie-ranges|--invalid-pcie-dma-ranges|"
               "--invalid-virtio|--psci-smc|--seed-rng|--seed-kaslr|"
-              "--seed-zero-rng|--seed-short|--seed-nested]",
+              "--seed-zero-rng|--seed-short|--seed-nested|--riscv-plic]",
               file=sys.stderr)
         return 2
     mode = sys.argv[2] if len(sys.argv) == 3 else ""
@@ -176,13 +177,35 @@ def main():
     # Slice d: two harts (cpu@0, cpu@1) plus QEMU's cpu-map child, which
     # must not count; --missing-interrupt has no cpu@ node at all.
     if mode != "--missing-interrupt":
-        for hart in (0, 1):
+        harts = (0, 1, 2) if mode == "--riscv-plic" else (0, 1)
+        for hart in harts:
             b.begin("cpu@%d" % hart)
             b.prop("reg", b.cells(hart))
+            if mode == "--riscv-plic":
+                # GitHub issue #1959: each hart's cpu-intc. Hart 2's has
+                # two cells, which fdt_find_plic_s_context refuses.
+                b.begin("interrupt-controller")
+                b.prop("#interrupt-cells", b.cells(2 if hart == 2 else 1))
+                b.prop("interrupt-controller", b"")
+                b.prop("compatible", b"riscv,cpu-intc\0")
+                b.prop("phandle", b.cells(0x9000 + hart))
+                b.end()
             b.end()
     b.begin("cpu-map")
     b.end()
     b.end()
+    if mode == "--riscv-plic":
+        # GitHub issue #1959: a PLIC whose contexts are not QEMU virt's
+        # M/S-per-hart order: hart 1's S context is 0 and hart 0's is 2
+        # (2h + 1 would give 1 and 3). Hart 2 is the two-cell refusal;
+        # hart 3 has no cpu-intc.
+        b.begin("plic@c000000")
+        b.prop("interrupts-extended", b.cells(0x9001, 9, 0x9000, 11,
+                                              0x9000, 9, 0x9001, 11,
+                                              0x9002, 9))
+        b.prop("compatible", b"sifive,plic-1.0.0\0riscv,plic0\0")
+        b.prop("reg", b.cells(0, 0x0C000000, 0, 0x600000))
+        b.end()
 
     # QEMU virt's actual console shape: a root child, a compatible list, and
     # a 64-bit root reg tuple. A disabled malformed match comes first to prove

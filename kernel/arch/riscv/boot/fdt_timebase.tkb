@@ -1,4 +1,5 @@
-// RISC-V only (#1671): reads /cpus (timebase-frequency, the cpu@N harts) with the
+// RISC-V only (#1671): reads /cpus (timebase-frequency, the cpu@N harts) and
+// the PLIC's S-mode contexts (#1959) with the
 // kernel/boot/fdt.tkb helpers. It lives here, not in kernel/boot/fdt.tkb,
 // so the AArch64 production images (timer rate from CNTFRQ) do not carry
 // an unused reader.
@@ -165,4 +166,197 @@ private fn fdt_scan_cpus(base: usize) -> FdtCpusScanResult !{unsafe} {
         }
     }
     return FdtCpusScanResult::Invalid;
+}
+
+// GitHub issue #1959: the PLIC context that routes S-mode external
+// interrupts (cause 9) to `hart`. The PLIC node ("riscv,plic0") lists its
+// contexts in interrupts-extended, one <phandle cause> pair per context in
+// context order; the phandle names a hart's "riscv,cpu-intc" child of
+// /cpus/cpu@N, whose reg is the hart id. QEMU virt lists M (11) then S (9)
+// per hart, giving 2h + 1; another board may not.
+// Invalid: a malformed blob, the hart's cpu-intc not one cell or without a
+// phandle, two such controllers, two PLIC nodes, a list that is not whole
+// pairs, or two S pairs for the hart. NotFound: no PLIC, no cpu-intc for
+// the hart, or no S pair for it.
+// Current limitation (2026-12-20): every interrupts-extended parent is
+// taken to be a one-cell cpu-intc (only this hart's is checked), as on
+// QEMU virt; a list mixing parents with other cell counts is misread.
+must_use variant FdtPlicContextResult {
+    Invalid;
+    NotFound;
+    Found(usize);
+}
+
+const FDT_RISCV_CAUSE_S_EXTERNAL: usize = 9;
+
+fn fdt_find_plic_s_context(base: usize, hart: usize)
+        -> FdtPlicContextResult !{unsafe} {
+    let header_total: usize = FDT_HEADER_SIZE;
+    if (fdt_read_be32(base, header_total, 0) != FDT_MAGIC) {
+        return FdtPlicContextResult::Invalid;
+    }
+    let total: usize = fdt_read_be32(base, header_total, 4);
+    if (total < FDT_HEADER_SIZE || total > FDT_MAX_SIZE) {
+        return FdtPlicContextResult::Invalid;
+    }
+    let struct_offset: usize = fdt_read_be32(base, total, 8);
+    let strings_offset: usize = fdt_read_be32(base, total, 12);
+    let strings_size: usize = fdt_read_be32(base, total, 32);
+    let struct_size: usize = fdt_read_be32(base, total, 36);
+    if (fdt_range_valid(total, struct_offset, struct_size) == false ||
+        fdt_range_valid(total, strings_offset, strings_size) == false ||
+        (struct_offset & 3) != 0) {
+        return FdtPlicContextResult::Invalid;
+    }
+    let struct_end: usize = struct_offset + struct_size;
+    let strings_end: usize = strings_offset + strings_size;
+    let mut cursor: usize = struct_offset;
+    let mut depth: usize = 0;
+    let mut in_cpus: bool = false;
+    let mut in_cpu: bool = false;
+    let mut cpu_reg_found: bool = false;
+    let mut cpu_reg: usize = 0;
+    // The innermost open node's properties, resolved when a child begins
+    // or the node ends (properties precede children).
+    let mut node_open: bool = false;
+    let mut node_depth: usize = 0;
+    let mut node_plic: bool = false;
+    let mut node_intc: bool = false;
+    let mut node_phandle: usize = 0;
+    let mut node_cells: usize = 0;
+    let mut node_list_offset: usize = 0;
+    let mut node_list_length: usize = 0;
+    let mut node_list_found: bool = false;
+    let mut plic_found: bool = false;
+    let mut list_offset: usize = 0;
+    let mut list_length: usize = 0;
+    let mut intc_phandle: usize = 0;
+    while (cursor < struct_end) {
+        if (fdt_range_valid(struct_end, cursor, 4) == false) {
+            return FdtPlicContextResult::Invalid;
+        }
+        let token: usize = fdt_read_be32(base, total, cursor);
+        cursor = cursor + 4;
+        if ((token == FDT_BEGIN_NODE || token == FDT_END_NODE) && node_open) {
+            if (node_plic) {
+                if (plic_found || node_list_found == false) {
+                    return FdtPlicContextResult::Invalid;
+                }
+                plic_found = true;
+                list_offset = node_list_offset;
+                list_length = node_list_length;
+            }
+            if (node_intc && in_cpu && node_depth == 4 && cpu_reg_found &&
+                cpu_reg == hart) {
+                if (intc_phandle != 0 || node_cells != 1 ||
+                    node_phandle == 0 || node_phandle == 0xFFFFFFFF) {
+                    return FdtPlicContextResult::Invalid;
+                }
+                intc_phandle = node_phandle;
+            }
+            node_open = false;
+        }
+        if (token == FDT_BEGIN_NODE) {
+            let name_offset: usize = cursor;
+            let mut name_end: usize = cursor;
+            while (name_end < struct_end &&
+                   fdt_read_u8(base, total, name_end) != 0) {
+                name_end = name_end + 1;
+            }
+            if (name_end >= struct_end) { return FdtPlicContextResult::Invalid; }
+            depth = depth + 1;
+            if (depth == 2 && fdt_string_is(base, name_end + 1, name_offset, bs"cpus")) {
+                in_cpus = true;
+            } else if (in_cpus && depth == 3 &&
+                       fdt_name_is_cpu(base, total, name_offset, name_end)) {
+                in_cpu = true;
+                cpu_reg_found = false;
+            }
+            node_open = true;
+            node_depth = depth;
+            node_plic = false;
+            node_intc = false;
+            node_phandle = 0;
+            node_cells = 0;
+            node_list_found = false;
+            cursor = fdt_align4(name_end + 1);
+            if (cursor == 0 || cursor > struct_end) {
+                return FdtPlicContextResult::Invalid;
+            }
+        } else if (token == FDT_END_NODE) {
+            if (depth == 0) { return FdtPlicContextResult::Invalid; }
+            if (depth == 2) { in_cpus = false; }
+            if (depth == 3) { in_cpu = false; }
+            depth = depth - 1;
+        } else if (token == FDT_PROP) {
+            if (fdt_range_valid(struct_end, cursor, 8) == false) {
+                return FdtPlicContextResult::Invalid;
+            }
+            let length: usize = fdt_read_be32(base, total, cursor);
+            let name_relative: usize = fdt_read_be32(base, total, cursor + 4);
+            cursor = cursor + 8;
+            if (name_relative >= strings_size ||
+                fdt_range_valid(struct_end, cursor, length) == false) {
+                return FdtPlicContextResult::Invalid;
+            }
+            let prop_name: usize = strings_offset + name_relative;
+            if (in_cpu && depth == 3 &&
+                fdt_string_is(base, strings_end, prop_name, bs"reg")) {
+                if (length != 4) { return FdtPlicContextResult::Invalid; }
+                cpu_reg = fdt_read_be32(base, total, cursor);
+                cpu_reg_found = true;
+            } else if (node_open &&
+                       fdt_string_is(base, strings_end, prop_name, bs"compatible")) {
+                node_plic = fdt_string_list_contains(base, total, cursor, length,
+                                                     bs"riscv,plic0");
+                node_intc = fdt_string_list_contains(base, total, cursor, length,
+                                                     bs"riscv,cpu-intc");
+            } else if (node_open && length == 4 &&
+                       (fdt_string_is(base, strings_end, prop_name, bs"phandle") ||
+                        fdt_string_is(base, strings_end, prop_name,
+                                      bs"linux,phandle"))) {
+                node_phandle = fdt_read_be32(base, total, cursor);
+            } else if (node_open && length == 4 &&
+                       fdt_string_is(base, strings_end, prop_name,
+                                     bs"#interrupt-cells")) {
+                node_cells = fdt_read_be32(base, total, cursor);
+            } else if (node_open &&
+                       fdt_string_is(base, strings_end, prop_name,
+                                     bs"interrupts-extended")) {
+                node_list_found = true;
+                node_list_offset = cursor;
+                node_list_length = length;
+            }
+            let next: usize = fdt_align4(cursor + length);
+            if (next == 0 || next > struct_end) {
+                return FdtPlicContextResult::Invalid;
+            }
+            cursor = next;
+        } else if (token == FDT_NOP) {
+        } else if (token == FDT_END) {
+            if (depth != 0) { return FdtPlicContextResult::Invalid; }
+            if (plic_found == false || intc_phandle == 0) {
+                return FdtPlicContextResult::NotFound;
+            }
+            if ((list_length & 7) != 0) { return FdtPlicContextResult::Invalid; }
+            let pairs: usize = list_length / 8;
+            let mut context_found: bool = false;
+            let mut context: usize = 0;
+            for i: usize in 0..<pairs {
+                let entry: usize = list_offset + 8 * i;
+                if (fdt_read_be32(base, total, entry) == intc_phandle &&
+                    fdt_read_be32(base, total, entry + 4) ==
+                        FDT_RISCV_CAUSE_S_EXTERNAL) {
+                    if (context_found) { return FdtPlicContextResult::Invalid; }
+                    context_found = true;
+                    context = i;
+                }
+            }
+            if (context_found == false) { return FdtPlicContextResult::NotFound; }
+            return FdtPlicContextResult::Found(context);
+        } else {
+            return FdtPlicContextResult::Invalid;
+        }
+    }
+    return FdtPlicContextResult::Invalid;
 }

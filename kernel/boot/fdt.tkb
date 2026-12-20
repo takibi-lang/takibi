@@ -283,7 +283,7 @@ private(riscv_fdt) fn fdt_string_is(base: usize, total: usize, offset: usize,
     return fdt_read_u8(base, total, offset + expected.len) == 0;
 }
 
-private fn fdt_string_list_contains(base: usize, total: usize, offset: usize,
+private(riscv_fdt) fn fdt_string_list_contains(base: usize, total: usize, offset: usize,
                                     length: usize, wanted: []const u8)
         -> bool !{unsafe} {
     if (fdt_range_valid(total, offset, length) == false) { return false; }
