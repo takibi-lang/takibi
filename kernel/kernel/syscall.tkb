@@ -3782,21 +3782,20 @@ private fn syscall_write_connected_owned(
         -> SyscallIoResult !{unsafe} {
     let mut amount: usize = length;
     if (amount > 1460) { amount = 1460; }
-    if (tcp_connection_of(owner).connection_open == false) {
-        tcp_connection_put(owner);
-        return SyscallIoResult::PipeBroken;
-    }
     // GitHub issue #1121 (#1117): after a peer reset the
     // first write is ECONNRESET without SIGPIPE, unless a
     // read reported it first; every later one is EPIPE with
     // SIGPIPE, for any length, as tcp_sendmsg's do_error.
-    match tcp_connection_peer_write_answer(tcp_connection_of(owner)) {
-        TcpPeerWriteAnswer::Open => {}
-        TcpPeerWriteAnswer::Reset => {
+    // GitHub issue #1939: ppoll reports from the same answer; a
+    // connection no longer open is Broken.
+    match tcp_connection_write_ready(tcp_connection_of(owner)) {
+        TcpWriteReady::Open => {}
+        TcpWriteReady::Reset => {
+            tcp_connection_reset_reported(tcp_connection_of(owner));
             tcp_connection_put(owner);
             return SyscallIoResult::Errno(LINUX_ECONNRESET);
         }
-        TcpPeerWriteAnswer::Broken => {
+        TcpWriteReady::Broken => {
             tcp_connection_put(owner);
             return SyscallIoResult::PipeBroken;
         }
@@ -4079,35 +4078,34 @@ private fn syscall_read_connected_owned(
         owner: sink TcpConnectionOwner[p, connection], address: usize, requested: usize)
         -> SyscallIoResult !{unsafe} {
     let conn: &mut TcpConnection = tcp_connection_of(owner);
-    if (conn.connection_open == false) {
-        tcp_connection_put(owner);
-        return SyscallIoResult::Errno(LINUX_EBADF);
-    }
     // GitHub issue #1121: with nothing buffered, a peer FIN is
     // EOF and a peer reset is ECONNRESET once, then EOF, for
     // any length (tcp_recvmsg's rcvlowat is at least 1). It
     // used to wait out the 30-second receive timeout.
-    if (conn.socket_buffer_offset >= conn.socket_buffer_length) {
-        match tcp_connection_peer_read_answer(conn) {
-            TcpPeerReadAnswer::Open => {}
-            TcpPeerReadAnswer::Eof => {
-                // A new logical read counts once, as below.
-                if (conn.receive_waiting == false) {
-                    syscall_test_evidence_record_connected_read();
-                }
-                conn.receive_waiting = false;
-                tcp_connection_put(owner);
-                return SyscallIoResult::Transferred(0);
+    // GitHub issue #1939: ppoll reports from the same answer. A
+    // connection no longer open is gone, EOF as a released one (it
+    // was EBADF here while ppoll called it released).
+    match tcp_connection_read_ready(conn) {
+        TcpReadReady::Data => {}
+        TcpReadReady::Open => {}
+        TcpReadReady::Eof => {
+            // A new logical read counts once, as below.
+            if (conn.receive_waiting == false) {
+                syscall_test_evidence_record_connected_read();
             }
-            TcpPeerReadAnswer::Reset => {
-                // A new logical read counts once, as below.
-                if (conn.receive_waiting == false) {
-                    syscall_test_evidence_record_connected_read();
-                }
-                conn.receive_waiting = false;
-                tcp_connection_put(owner);
-                return SyscallIoResult::Errno(LINUX_ECONNRESET);
+            conn.receive_waiting = false;
+            tcp_connection_put(owner);
+            return SyscallIoResult::Transferred(0);
+        }
+        TcpReadReady::Reset => {
+            tcp_connection_reset_reported(conn);
+            // A new logical read counts once, as below.
+            if (conn.receive_waiting == false) {
+                syscall_test_evidence_record_connected_read();
             }
+            conn.receive_waiting = false;
+            tcp_connection_put(owner);
+            return SyscallIoResult::Errno(LINUX_ECONNRESET);
         }
     }
     // GitHub issue #1116: Linux's tcp_recvmsg copies nothing
@@ -4168,18 +4166,29 @@ private fn syscall_read_connected_owned(
      KernelTcpReceiveResult::PeerClosed(next) => {
          match network_capability_put(next) {
              NetworkCapabilityPutResult::Stored => {
-                 let answer: TcpPeerReadAnswer =
-                     tcp_connection_peer_read_answer(
-                         tcp_connection_of(owner));
+                 let answer: TcpReadReady =
+                     tcp_connection_read_ready(tcp_connection_of(owner));
+                 match answer {
+                     TcpReadReady::Reset => {
+                         tcp_connection_reset_reported(tcp_connection_of(owner));
+                     }
+                     TcpReadReady::Data => {}
+                     TcpReadReady::Open => {}
+                     TcpReadReady::Eof => {}
+                 }
                  tcp_connection_put(owner);
                  match answer {
-                     TcpPeerReadAnswer::Open => {
+                     // Bytes buffered after all: the rerun copies them.
+                     TcpReadReady::Data => {
                          return SyscallIoResult::NetWait;
                      }
-                     TcpPeerReadAnswer::Eof => {
+                     TcpReadReady::Open => {
+                         return SyscallIoResult::NetWait;
+                     }
+                     TcpReadReady::Eof => {
                          return SyscallIoResult::Transferred(0);
                      }
-                     TcpPeerReadAnswer::Reset => {
+                     TcpReadReady::Reset => {
                          return SyscallIoResult::Errno(LINUX_ECONNRESET);
                      }
                  }
@@ -4775,6 +4784,35 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
 // The UART RX ring lives in kernel/drivers/serial/uart_rx_ring.tkb (GitHub
 // issue #543); this file reads it through terminal_state.tkb.
 
+// GitHub issues #1938, #1939: a connected descriptor's revents, from the
+// answers read and write act on, as Linux's tcp_poll (net/ipv4/tcp.c):
+//   if (sk->sk_shutdown == SHUTDOWN_MASK || state == TCP_CLOSE) EPOLLHUP;
+//   if (sk->sk_shutdown & RCV_SHUTDOWN) EPOLLIN;
+//   if (tcp_stream_is_readable(sk, target)) EPOLLIN;
+//   SEND_SHUTDOWN, or __sk_stream_is_writeable: EPOLLOUT;
+//   if (sk->sk_err) EPOLLERR.
+// A read that would not wait is POLLIN. A write never waits for send
+// space here (each write sends at most one segment at once), so POLLOUT
+// is always set, as Linux sets it for a writable or send-shut socket. A
+// write side that is not Open means the connection is gone both ways (a
+// reset is Linux's tcp_done, a release has no half-close, #1908): POLLHUP.
+// A pending reset error is POLLERR until a read or write reports it.
+fn syscall_tcp_poll_mask(read: TcpReadReady, write: TcpWriteReady) -> usize {
+    let mut mask: usize = POLLOUT;
+    match read {
+        TcpReadReady::Open => {}
+        TcpReadReady::Data => { mask = mask | POLLIN; }
+        TcpReadReady::Eof => { mask = mask | POLLIN; }
+        TcpReadReady::Reset => { mask = mask | POLLIN | POLLERR; }
+    }
+    match write {
+        TcpWriteReady::Open => {}
+        TcpWriteReady::Reset => { mask = mask | POLLHUP | POLLERR; }
+        TcpWriteReady::Broken => { mask = mask | POLLHUP; }
+    }
+    return mask;
+}
+
 fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
     // GitHub issue #902: any descriptor of the terminal, not fd 0 alone.
     if (kernel_syscall_terminal_is_open(fd)) {
@@ -4793,17 +4831,25 @@ fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
         UnifiedSocketResult::Found(handle) => {
             let (address, generation) = unified_connection_key(handle);
             if (address == 0) { return (false, POLLNVAL); }
-            // GitHub issue #1923: shut down and released (#1908), so
-            // both directions are shut: Linux's tcp_poll gives POLLHUP for
-            // SHUTDOWN_MASK, POLLIN for RCV_SHUTDOWN, POLLOUT for
-            // SEND_SHUTDOWN (net/ipv4/tcp.c).
-            if (tcp_connection_released(address, generation)) {
-                return (true, POLLIN | POLLOUT | POLLHUP);
+            let (read, write) = tcp_connection_ready_hint(address, generation);
+            return (true, syscall_tcp_poll_mask(read, write));
+        }
+    }
+    // GitHub issue #1938: a socket that is not connected. Created or
+    // Bound (never listened, or SHUT_RD/SHUT_RDWR stopped listening, #1908)
+    // is Linux's TCP_CLOSE, where tcp_poll reports EPOLLHUP for the state
+    // and EPOLLOUT because the send side is not shut. A listening socket
+    // is not reported yet: this stack has no accept queue (the handshake
+    // runs inside accept), so nothing says whether accept would wait.
+    match kernel_listener_handle(fd) {
+        UnifiedSocketResult::Missing => {}
+        UnifiedSocketResult::Found(handle) => {
+            match unified_listener_state(handle) {
+                UnifiedListenerState::Listening => { return (false, POLLNVAL); }
+                UnifiedListenerState::Closed => { return (true, POLLOUT | POLLHUP); }
+                UnifiedListenerState::Created => { return (true, POLLOUT | POLLHUP); }
+                UnifiedListenerState::Bound => { return (true, POLLOUT | POLLHUP); }
             }
-            if (tcp_connection_has_pending_read(address, generation)) {
-                return (true, POLLIN);
-            }
-            return (true, 0);
         }
     }
     // GitHub issue #768: a regular file or directory is always ready, as

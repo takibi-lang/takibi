@@ -135,9 +135,17 @@ fn tcp_connection_pool_probe(ready: borrow NetRxCanAcquire[net]) -> bool !{unsaf
             let generation: usize = tcp_connection_identity(reused);
             tcp_connection_of(reused).connection_open = true;
             tcp_connection_of(reused).peer_fin = true;
+            // GitHub issue #1939: the live generation reads the peer FIN;
+            // the stale one reads as gone, never as the reused record.
+            let (live_read, live_write) =
+                tcp_connection_ready_hint(address, generation);
+            let (stale_read, stale_write) =
+                tcp_connection_ready_hint(address, stale_generation);
             let hint: bool = address == slot_a &&
-                tcp_connection_has_pending_read(address, generation) &&
-                tcp_connection_has_pending_read(address, stale_generation) == false;
+                live_read == TcpReadReady::Eof &&
+                live_write == TcpWriteReady::Open &&
+                stale_read == tcp_gone_read_ready() &&
+                stale_write == tcp_gone_write_ready();
             tcp_connection_free(ready, reused);
             hint
         }

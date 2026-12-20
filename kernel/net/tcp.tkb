@@ -1307,43 +1307,73 @@ fn tcp_connection_free_first_live(ready: borrow NetRxCanAcquire[net]) -> bool !{
     }
 }
 
-// Has this connection buffered data userspace has not drained? It takes no
-// connection lock, deliberately: poll must not wait behind a receive that
-// holds the owner, and its answer is only a readiness hint. Each field is
-// one aligned word, and the read that follows re-decides open and available
-// bytes under the owner (GitHub issue #581). The pin must still name the
-// descriptor's transport generation so reuse cannot supply another hint.
-fn tcp_connection_has_pending_read(address: usize, generation: usize) -> bool !{unsafe} {
-    let pinned = tcp_connection_pin(&tcp_connection_pool, address, generation);
-    match pinned {
-        RegionPinned(TcpConnection)::Stale => { return false; }
-        RegionPinned(TcpConnection)::Pinned(pin) => {
-            let conn: &mut TcpConnection = region_pin_record(pin);
-            // GitHub issue #1121: a FIN or RST makes the next read return
-            // at once (EOF or ECONNRESET), so poll calls it readable, as
-            // Linux's tcp_poll does.
-            let pending: bool = conn.connection_open &&
-                   (conn.socket_buffer_offset < conn.socket_buffer_length ||
-                    conn.peer_fin || conn.peer_reset || conn.local_read_shut);
-            tcp_connection_unpin(pin);
-            return pending;
-        }
+// GitHub issue #1939: the one readiness answer for a connected descriptor.
+// read, write and ppoll all decide from these two classifiers, so a state
+// change (as #1908's release was) cannot reach one and not the others: each
+// caller matches the same enum exhaustively. They only read the record;
+// the read and write paths consume a pending reset themselves
+// (tcp_connection_reset_reported), as Linux's sock_error clears sk_err.
+//
+// The read side, in tcp_recvmsg's order: buffered bytes first; then
+// SOCK_DONE (a peer FIN) is EOF before sk_err is looked at; a pending
+// ECONNRESET is reported once; after that a reset connection, shut down
+// both ways, is EOF; then RCV_SHUTDOWN (shutdown's SHUT_RD, #1908) is EOF.
+enum TcpReadReady: u8 { Data; Open; Eof; Reset; }
+// The write side, tcp_sendmsg's do_error after a reset (#1121, #1117): the
+// pending ECONNRESET once, then EPIPE. A peer FIN alone leaves the write
+// side open (CLOSE_WAIT).
+enum TcpWriteReady: u8 { Open; Reset; Broken; }
+
+// A connection gone under a live descriptor: released by shutdown's
+// SHUT_WR/SHUT_RDWR (#1908), so its slot is stale or no longer open. Both
+// directions are shut: reads are EOF, writes EPIPE.
+fn tcp_gone_read_ready() -> TcpReadReady { return TcpReadReady::Eof; }
+fn tcp_gone_write_ready() -> TcpWriteReady { return TcpWriteReady::Broken; }
+
+fn tcp_connection_read_ready(conn: borrow &mut TcpConnection) -> TcpReadReady {
+    if (conn.connection_open == false) { return tcp_gone_read_ready(); }
+    if (conn.socket_buffer_offset < conn.socket_buffer_length) {
+        return TcpReadReady::Data;
     }
+    if (conn.peer_fin) { return TcpReadReady::Eof; }
+    if (conn.reset_error_pending) { return TcpReadReady::Reset; }
+    if (conn.peer_reset) { return TcpReadReady::Eof; }
+    if (conn.local_read_shut) { return TcpReadReady::Eof; }
+    return TcpReadReady::Open;
 }
 
-// GitHub issue #1923: true when the connection under a live descriptor is
-// gone -- released by shutdown's SHUT_WR/SHUT_RDWR (#1908), so its slot is
-// stale or no longer open. Reads are EOF and writes EPIPE, both directions
-// shut, which Linux's tcp_poll reports as POLLIN|POLLOUT|POLLHUP.
-fn tcp_connection_released(address: usize, generation: usize) -> bool !{unsafe} {
+fn tcp_connection_write_ready(conn: borrow &mut TcpConnection) -> TcpWriteReady {
+    if (conn.connection_open == false) { return tcp_gone_write_ready(); }
+    if (conn.reset_error_pending) { return TcpWriteReady::Reset; }
+    if (conn.peer_reset) { return TcpWriteReady::Broken; }
+    return TcpWriteReady::Open;
+}
+
+// The pending ECONNRESET has been reported by a read or a write.
+fn tcp_connection_reset_reported(conn: borrow &mut TcpConnection) {
+    conn.reset_error_pending = false;
+}
+
+// ppoll's view of the same two answers. It takes no connection lock,
+// deliberately: poll must not wait behind a receive that holds the owner,
+// and its answer is only a readiness hint. Each field is one aligned word,
+// and the read or write that follows re-decides under the owner (GitHub
+// issue #581). The pin must still name the descriptor's transport
+// generation, so a reused slot reads as gone, never as another
+// connection's state.
+fn tcp_connection_ready_hint(address: usize, generation: usize)
+        -> (TcpReadReady, TcpWriteReady) !{unsafe} {
     let pinned = tcp_connection_pin(&tcp_connection_pool, address, generation);
     match pinned {
-        RegionPinned(TcpConnection)::Stale => { return true; }
+        RegionPinned(TcpConnection)::Stale => {
+            return (tcp_gone_read_ready(), tcp_gone_write_ready());
+        }
         RegionPinned(TcpConnection)::Pinned(pin) => {
             let conn: &mut TcpConnection = region_pin_record(pin);
-            let released: bool = conn.connection_open == false;
+            let read: TcpReadReady = tcp_connection_read_ready(conn);
+            let write: TcpWriteReady = tcp_connection_write_ready(conn);
             tcp_connection_unpin(pin);
-            return released;
+            return (read, write);
         }
     }
 }
@@ -3546,37 +3576,6 @@ fn tcp_connection_take_reset(conn: borrow &mut TcpConnection) {
     if (conn.peer_fin == false) {
         conn.reset_error_pending = true;
     }
-}
-
-must_use variant TcpPeerReadAnswer { Open; Eof; Reset; }
-must_use variant TcpPeerWriteAnswer { Open; Reset; Broken; }
-
-// GitHub issue #1121: what a read finds once the buffered bytes are gone,
-// in tcp_recvmsg's order: SOCK_DONE (a FIN) is EOF before sk_err is
-// looked at; a pending ECONNRESET is reported once (sock_error clears
-// it); after that a reset connection, shut down both ways, is EOF too.
-fn tcp_connection_peer_read_answer(conn: borrow &mut TcpConnection) -> TcpPeerReadAnswer {
-    if (conn.peer_fin) { return TcpPeerReadAnswer::Eof; }
-    if (conn.reset_error_pending) {
-        conn.reset_error_pending = false;
-        return TcpPeerReadAnswer::Reset;
-    }
-    if (conn.peer_reset) { return TcpPeerReadAnswer::Eof; }
-    // GitHub issue #1908: tcp_recvmsg's RCV_SHUTDOWN, after sk_err.
-    if (conn.local_read_shut) { return TcpPeerReadAnswer::Eof; }
-    return TcpPeerReadAnswer::Open;
-}
-
-// GitHub issue #1121 (#1117): tcp_sendmsg's do_error after a reset: the
-// pending ECONNRESET once, with no SIGPIPE, then EPIPE with SIGPIPE. A
-// peer FIN alone leaves the write side open (CLOSE_WAIT).
-fn tcp_connection_peer_write_answer(conn: borrow &mut TcpConnection) -> TcpPeerWriteAnswer {
-    if (conn.reset_error_pending) {
-        conn.reset_error_pending = false;
-        return TcpPeerWriteAnswer::Reset;
-    }
-    if (conn.peer_reset) { return TcpPeerWriteAnswer::Broken; }
-    return TcpPeerWriteAnswer::Open;
 }
 
 // The physical receiver may not own the socket named by a valid data frame.
