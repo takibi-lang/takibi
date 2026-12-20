@@ -20,6 +20,12 @@ def main() -> int:
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--log", required=True)
     parser.add_argument("--timeout", type=float, default=20.0)
+    # GitHub issue #1956: a whole boot under host load. With this flag
+    # --timeout is a UART inactivity budget that output renews, bounded by
+    # a ceiling of three budgets (as run_kernel_ddb_driver.py does): a guest
+    # still talking is not failed at a fixed wall-clock mark, and a silent
+    # one is failed no later than before.
+    parser.add_argument("--renew-on-output", action="store_true")
     parser.add_argument("--await-timing-log",
                         help="JSONL arrival times against the common driver-start timeout")
     # GitHub issue #486: hold the first command until every named line has
@@ -36,14 +42,20 @@ def main() -> int:
     started = time.monotonic()
     deadline = started + args.timeout
     commands = [b"oops\n", b"trace\n", b"ps\n", b"proc 1\n"]
-    timing = AwaitTiming(args.await_timing_log, started, args.timeout, awaited, commands)
+    if args.renew_on_output:
+        ceiling = started + 3 * args.timeout
+        timing = AwaitTiming(args.await_timing_log, started, 3 * args.timeout, awaited, commands,
+                             origin=f"capture ceiling (UART inactivity limit {args.timeout:g}s)")
+    else:
+        ceiling = deadline
+        timing = AwaitTiming(args.await_timing_log, started, args.timeout, awaited, commands)
     try:
-        return drive(args, awaited, commands, deadline, timing)
+        return drive(args, awaited, commands, deadline, timing, ceiling)
     finally:
         timing.finish(time.monotonic())
 
 
-def drive(args, awaited, commands, deadline, timing):
+def drive(args, awaited, commands, deadline, timing, ceiling):
     connection = None
     while time.monotonic() < deadline:
         try:
@@ -57,6 +69,11 @@ def drive(args, awaited, commands, deadline, timing):
 
     received = bytearray()
     prompts = 0
+    # GitHub issue #1956: when the guest last spoke. A lane that ends with
+    # no fail-stop must say whether the guest was still talking at the
+    # deadline (slow under host load) or had been silent for most of it
+    # (stopped): the UART text alone cannot tell the two apart.
+    last_output = None
     with connection, open(args.log, "wb") as log:
         connection.settimeout(0.25)
         while time.monotonic() < deadline:
@@ -67,6 +84,8 @@ def drive(args, awaited, commands, deadline, timing):
             if not chunk:
                 break
             arrived_at = time.monotonic()
+            last_output = arrived_at
+            deadline = max(deadline, min(arrived_at + args.timeout, ceiling))
             log.write(chunk)
             log.flush()
             received.extend(chunk)
@@ -98,10 +117,19 @@ def drive(args, awaited, commands, deadline, timing):
                        "here says whether it works")
     else:
         diagnosis = "crash-console UART did not complete all commands"
+    diagnosis += silence_note(last_output, timing.started, time.monotonic())
     if b"oops: fail-stop " not in plain:
         print(diagnosis, file=sys.stderr)
         raise SystemExit(NO_FAIL_STOP_STATUS)
     raise SystemExit(diagnosis)
+
+
+def silence_note(last_output, started, ended):
+    if last_output is None:
+        return "; the guest wrote nothing on the UART"
+    return (f"; last UART output at {last_output - started:.1f}s, "
+            f"then silent for {ended - last_output:.1f}s to the end at "
+            f"{ended - started:.1f}s")
 
 
 if __name__ == "__main__":

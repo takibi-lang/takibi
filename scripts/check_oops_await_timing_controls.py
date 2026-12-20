@@ -69,7 +69,7 @@ class Socket:
 
 
 def run(events, *, timeout=10.0, connect_delay=0.0, connect_failure=False,
-        awaited=("FIRST", "SECOND"), reply_delay=0.25, timing=True, unavailable=False):
+        awaited=("FIRST", "SECOND"), reply_delay=0.25, timing=True, unavailable=False, renew=False):
     CASES.note()
     spec = importlib.util.spec_from_file_location("crash_console", ROOT / "scripts/run_kernel_crash_console.py")
     driver = importlib.util.module_from_spec(spec)
@@ -97,6 +97,8 @@ def run(events, *, timeout=10.0, connect_delay=0.0, connect_failure=False,
             arguments += ["--await-line", line]
         if timing:
             arguments += ["--await-timing-log", str(path)]
+        if renew:
+            arguments.append("--renew-on-output")
         saved = sys.argv
         try:
             sys.argv = arguments
@@ -167,6 +169,30 @@ def main():
     status, *_ = run([(2.0, b"oops: fail-stop seq=1 cpu=0\nddb> ")], awaited=(), reply_delay=None)
     require(status != "3" and "did not complete" in status,
             "a console silent after a fail-stop record read as a fault that did not fire")
+    # GitHub issue #1956: a run with no fail-stop says when the guest last
+    # spoke, so a stopped guest reads apart from one still booting.
+    status, rows, sent, elapsed, output = run([(2.0, b"booted\n")], awaited=())
+    require(status == "3" and "last UART output at 2.0s, then silent for 8.0s" in output,
+            "a silent guest's last output time was not reported: " + output)
+    status, rows, sent, elapsed, output = run([(9.5, b"booting\n")], awaited=())
+    require("last UART output at 9.5s, then silent for 0.5s" in output,
+            "a guest still talking at the deadline was not told apart: " + output)
+    status, rows, sent, elapsed, output = run([], awaited=())
+    require("wrote nothing on the UART" in output, "a mute guest was not named: " + output)
+    # #1956: --renew-on-output renews a 10 s inactivity budget on each
+    # output, under a 30 s ceiling; without it the deadline stays fixed.
+    talking = [(t, b"line\n") for t in (8, 16, 24)] + [(28.0, b"FIRST\nSECOND\nddb> ")]
+    status, rows, sent, elapsed, output = run(talking, renew=True, reply_delay=0.0)
+    require(status == 0 and rows[0]['timeout_seconds'] == 30.0
+            and 'inactivity limit 10s' in rows[0]['budget_origin'],
+            "a guest still writing past the first budget was failed: " + str(status))
+    status, rows, sent, elapsed, output = run(talking, reply_delay=0.0)
+    require(status == "3" and elapsed <= 10.55, "the fixed deadline renewed without the flag")
+    status, rows, sent, elapsed, output = run([(t, b"line\n") for t in range(5, 60, 5)], renew=True)
+    require(status == "3" and elapsed <= 30.55, "output renewed past the ceiling")
+    status, rows, sent, elapsed, output = run([(2.0, b"line\n")], renew=True)
+    require(status == "3" and elapsed <= 12.55, "a silent guest outlived its inactivity budget")
+    require('--renew-on-output' in runner, "the real oops runner no longer renews on output")
     status, *_ = run([], connect_failure=True)
     require(status != "3", "a UART that never connected read as a fault that did not fire")
     require('"$console_status" -eq 3' in runner and "did not fire" in runner,
@@ -175,7 +201,7 @@ def main():
     require(status == 0 and 'timing unavailable' in output, "artifact failure replaced the lane verdict")
     status, rows, sent, elapsed, output = run([(2.0, b"FIRST\nSECOND\nddb> ")], timing=False)
     require(status == 0 and not rows, "an older invocation required a timing artifact")
-    report_pass("oops await timing controls", "arrival times include connection and boot, partial markers and prompt gating retain the common deadline, tight budgets are recorded, and failures retain unfinished awaits and their original verdict", cases=CASES.ran)
+    report_pass("oops await timing controls", "arrival times include connection and boot, partial markers and prompt gating retain the common deadline, tight budgets are recorded, output renews an inactivity budget under its ceiling, a failure names when the guest last spoke, and failures retain unfinished awaits and their original verdict", cases=CASES.ran)
     return 0
 
 

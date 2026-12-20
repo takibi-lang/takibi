@@ -239,7 +239,14 @@ trap 'cleanup; exit 130' INT TERM HUP
 # allcheck runs of three here while it passed alone. peer_fault was raised to 90 s
 # for the same reason earlier (1 in 3 failures); the other modes only
 # differed in being a few seconds shorter.
-console_await=(--timeout 90)
+# GitHub issue #1956: a fixed 90 s still failed child_exec in a land under
+# load 37, while the guest was still writing: its last UART byte came 0.25 s
+# before the deadline, about 8x slower than alone (ext2 exhaustion took
+# 12.6 s, 1.5 s in the sibling modes). So the 90 s is a UART inactivity
+# budget each output renews, under a ceiling of three (270 s, below the
+# 300 s GDB bound below): a silent guest fails as soon as before, one still
+# booting is not failed for being slow.
+console_await=(--timeout 90 --renew-on-output)
 # Core 1 faults during its own bring-up, before cores 2 and 3 are asked to
 # start, so core 0 is the only core to stop whatever TAKIBI_QEMU_SMP is.
 if [ "$MODE" = peer_fault ] || [ "$MODE" = peer_fault_start_window ] || [ "$MODE" = peer_fault_start_release ]; then
