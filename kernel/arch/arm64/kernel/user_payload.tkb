@@ -461,6 +461,13 @@ fn initial_user_payload() !{unsafe} {
     let fd4: usize = svc5(198, 2, 1, 0, 0, 0);
     fail_if(src_loc(), fd4 != 4);
     fail_if(src_loc(), svc5(25, 4, 1, 0, 0, 0) != 0);
+    // GitHub issue #1938: a socket never connected nor listening is
+    // Linux's TCP_CLOSE; tcp_poll reports EPOLLHUP for the state and
+    // EPOLLOUT, the send side not being shut: POLLOUT|POLLHUP (0x14).
+    payload_write_u64(signal_base, 0, 4 | (0x5 << 32));
+    fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x14);
+    payload_write_u64(signal_base, 0, 0);
     // GitHub issue #1902: shutdown on an unconnected socket is ENOTCONN,
     // unbound or bound; a `how` past SHUT_RDWR is EINVAL first.
     fail_if(src_loc(), svc5(210, 4, 1, 0, 0, 0) != ENOTCONN_RC);
@@ -683,12 +690,30 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), svc5(64, 6, (rx_base as usize), 1, 0, 0) != 1);
     fail_if(src_loc(), svc5(63, 6, (rx_base as usize), 8, 0, 0) != 0);
     fail_if(src_loc(), svc5(63, 6, (rx_base as usize), 8, 0, 0) != 0);
+    // GitHub issue #1938: B after the peer's FIN is CLOSE_WAIT: tcp_poll
+    // reports RCV_SHUTDOWN as POLLIN and the open send side as POLLOUT
+    // (0x5); it reported POLLIN alone.
+    payload_write_u64(signal_base, 0, 6 | (0x5 << 32));
+    fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x5);
+    payload_write_u64(signal_base, 0, 0);
     let closed_read = io_read_span(user_payload_rx_buf[0..<8]);
     let closed_answer: usize = unsafe { io_readv(6, closed_read) };
     io_span_end(closed_read);
     fail_if(src_loc(), closed_answer != 0);
+    // GitHub issue #1938: A, reset by the peer, is tcp_done's TCP_CLOSE
+    // with SHUTDOWN_MASK: POLLIN|POLLOUT|POLLHUP, plus POLLERR while
+    // sk_err (the ECONNRESET) is unreported (0x1d), and 0x15 after.
+    payload_write_u64(signal_base, 0, 5 | (0x5 << 32));
+    fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1d);
+    payload_write_u64(signal_base, 0, 0);
     fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 8, 0, 0) != ECONNRESET_RC);
     fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 8, 0, 0) != 0);
+    payload_write_u64(signal_base, 0, 5 | (0x5 << 32));
+    fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x15);
+    payload_write_u64(signal_base, 0, 0);
     payload_write_u64(signal_base, 0, 1 << 12);
     fail_if(src_loc(), svc5(135, 2, ptr_of(signal_base, 0), 0, 8, 0) != 0);
     fail_if(src_loc(), svc5(64, 5, (rx_base as usize), 1, 0, 0) != EPIPE_RC);
@@ -750,6 +775,12 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), svc5(210, 4, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(242, 4, 0, 0, 0, 0) != EINVAL_RC);
     fail_if(src_loc(), svc5(210, 4, 2, 0, 0, 0) != ENOTCONN_RC);
+    // GitHub issue #1938: back to TCP_CLOSE, POLLOUT|POLLHUP as before
+    // listen.
+    payload_write_u64(signal_base, 0, 4 | (0x5 << 32));
+    fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x14);
+    payload_write_u64(signal_base, 0, 0);
     fail_if(src_loc(), svc5(57, 4, 0, 0, 0, 0) != 0);
 
 
