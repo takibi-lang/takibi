@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2296 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2298 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -83,7 +83,7 @@ every total and trend below leaves them out.
 | kernel | 650 |
 | linux_user | 24 |
 | model | 53 |
-| test | 505 |
+| test | 507 |
 | tooling | 562 |
 | docs | 99 |
 | hardware | 12 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 741 |
+| test | 742 |
 | qemu | 49 |
 | hardware | 50 |
-| review | 1318 |
+| review | 1319 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,8 +111,8 @@ every total and trend below leaves them out.
 | type system | 306 |
 | compiler lint | 20 |
 | model check | 65 |
-| build check | 767 |
-| test | 491 |
+| build check | 768 |
+| test | 492 |
 | none | 621 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 78 | 101 | 6 | 10 | 104 | 188 | 23 | 4 | 9 | 0 | 0 | 523 |
+| 2026-12 | 78 | 101 | 6 | 10 | 106 | 188 | 23 | 4 | 9 | 0 | 0 | 525 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 128 | 4 | 14 | 363 | 1 | 523 |
+| 2026-12 | 7 | 4 | 2 | 129 | 4 | 14 | 364 | 1 | 525 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 40 | 9 | 8 | 217 | 112 | 137 | 523 |
+| 2026-12 | 40 | 9 | 8 | 218 | 113 | 137 | 525 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -344,3 +344,5 @@ every total and trend below leaves them out.
 | D2825 | 2026-12-20 | kernel | the RPi5 fan tach read GPIO29 as RP1 RIO bank 0 bit 29 with its pad at 0x78, but RP1 bank 0 holds GPIO0-27 and GPIO29 is bank 1 bit 1, so the count stayed 0 rpm; the hand-written offset table in check_register_offsets.py copied the same wrong values | build check | #1827 |
 | D2826 | 2026-12-20 | test | buildcheck_riscv32_compile no_store_failures required the core set to report an undefined atomic_u64_store caller, but the #1841 split had moved every store to AtomicU64Cell, so the rebased check went red | build check | #1841,#1601 |
 | D2827 | 2026-12-20 | kernel | the pseudo-NMI root kernel_world_stop_serve computed the stopped pid through process_pool_lock, and via mutex_irq_save and irqsoff_open could reach an AtomicU64Cell store, although the nmi effect is meant to exclude locks | build check | #1841,#1929 |
+| D2828 | 2026-12-20 | test | the QEMU shell smoke judged httpd reaping from one ps and required exactly one httpd, safe only because that ps ran long after its HTTP check; a per-connection BusyBox httpd -f worker that had not yet exited would have failed it as a zombie | test | #1926,#1920 |
+| D2829 | 2026-12-20 | test | the new helper module scripts/httpd_listener_poll.py was imported by the QEMU shell smoke without regenerating scripts/lane_inputs.json, so kernelcheck-qemu-main's cache key omitted it | build check | #1926 |
