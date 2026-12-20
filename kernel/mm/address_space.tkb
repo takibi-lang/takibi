@@ -2582,7 +2582,11 @@ fn address_space_asid_rollover_probe() -> bool {
     let bits: usize = asid_width_bits();
     if (bits != 8 && bits != 16) { return false; }
     let last: usize = asid_highest_value();
-    if (last != (1 << bits) - 1) { return false; }
+    // GitHub issue #1927: the two widths the line above admits, spelled
+    // out, so no shift count needs a proof.
+    let mut expected_last: usize = 0xFF;
+    if (bits == 16) { expected_last = 0xFFFF; }
+    if (last != expected_last) { return false; }
     let generation_before: usize = asid_current_generation();
     let rollovers_before: usize = asid_rollover_count_value();
     if (asid_generation_is_current(generation_before) == false) { return false; }

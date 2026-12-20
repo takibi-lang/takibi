@@ -16,7 +16,9 @@ struct SipHashState {
     v3: u64;
 }
 
-private fn siphash_rotl(x: u64, b: u64) -> u64 {
+// GitHub issue #1927: a rotation by 0 or 64 would shift by 64, so the
+// count is typed out of both; every caller passes a constant.
+private fn siphash_rotl(x: u64, b: {1..<64 as u64}) -> u64 {
     return (x << b) | (x >> (64 - b));
 }
 

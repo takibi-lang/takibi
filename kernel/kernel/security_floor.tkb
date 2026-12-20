@@ -59,6 +59,14 @@ private fn security_property_log_name(property: SecurityProperty) -> []const u8 
     }
 }
 
+// GitHub issue #1927: the property's bit, one arm per variant, so a new
+// property names its bit here instead of shifting by an unproved count.
+private fn security_property_bit(property: SecurityProperty) -> usize {
+    match property {
+        SecurityProperty::TcpIsnKey => { return 1; }
+    }
+}
+
 private fn security_property_meaning(property: SecurityProperty) -> []const u8 {
     match property {
         SecurityProperty::TcpIsnKey => {
@@ -83,7 +91,7 @@ fn security_floor_degrade(property: SecurityProperty,
         kernel_boot_log("\n");
         return SecurityFloor::Refused;
     }
-    let bit: usize = 1 << (property as u32 as usize);
+    let bit: usize = security_property_bit(property);
     let mut old: usize = atomic_word_load(security_floor_word());
     while (atomic_word_compare_exchange(security_floor_word(), old, old | bit) == false) {
         old = atomic_word_load(security_floor_word());
@@ -97,5 +105,5 @@ fn security_floor_degrade(property: SecurityProperty,
 }
 
 fn security_floor_is_degraded(property: SecurityProperty) -> bool {
-    return (atomic_word_load(security_floor_word()) & (1 << (property as u32 as usize))) != 0;
+    return (atomic_word_load(security_floor_word()) & security_property_bit(property)) != 0;
 }

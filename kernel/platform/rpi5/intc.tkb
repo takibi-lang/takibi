@@ -128,6 +128,11 @@ fn gic_intid_edge(intid: u32, edge: bool) {
 // entry and MSIX_CFG. A level-high source also sets IACK_EN, and the
 // dispatch below acknowledges it after service (rp1.c's rp1_irq_set_type).
 fn rp1_vector_route(intid: u32, vector: u32, level_high: bool) {
+    // GitHub issue #1927: MIP0's low registers hold vectors 0..31 and every
+    // caller passes a constant below 32; this test is what proves the shift
+    // counts below (a const name does not carry its value into a refined
+    // parameter).
+    if (vector >= 32) { return; }
     gic_intid_target(intid, 1);
     gic_intid_edge(intid, true);
     gic_intid_clear_pending(intid);

@@ -8151,7 +8151,9 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
     }
     kernel_process_trace_signal_take(signum, ProcessTraceSignalHandler);
     let mut handler_mask: usize = restore_mask | handler.mask;
-    if ((handler.flags & LINUX_SA_NODEFER) == 0) {
+    // GitHub issue #1927: a taken signal is 1..=64; the range test proves
+    // the shift count.
+    if ((handler.flags & LINUX_SA_NODEFER) == 0 && signum >= 1 && signum <= 64) {
         handler_mask = handler_mask | (1 << (signum - 1));
     }
     kernel_process_current_set_signal_mask(handler_mask);
@@ -8308,7 +8310,7 @@ private fn selected_fatal_signal_repost(
         ProcessEnd::Exited(code) => { return; }
     };
     let signum: usize = number as usize;
-    if (signum == 0 || signum > 64) { return; }
+    if (signum < 1 || signum > 64) { return; }
     let mut default_action: SignalAction = { 0, 0, 0, 0 };
     kernel_process_current_set_signal_action(current, signum, default_action);
     kernel_process_current_set_signal_mask(

@@ -31,6 +31,9 @@ fn asid_boot_writer_mint() -> AsidInitWriter !{mmu_off, unsafe} {
 }
 
 fn asid_boot_config_initialize(writer: sink AsidInitWriter, bits: usize) !{mmu_off} {
+    // GitHub issue #1927: AArch64 reports 8 or 16 bits and Sv32 at most 9;
+    // a wider report keeps the architectural floor rather than shift by it.
+    if (bits > 16) { return; }
     asid_bits.value = bits;
     asid_last.value = (1 << bits) - 1;
 }

@@ -37,6 +37,7 @@ fn asid_boot_writer_mint() -> AsidInitWriter !{mmu_off, unsafe} {
     return view AsidInitWriter;
 }
 fn asid_boot_config_initialize(writer: sink AsidInitWriter, bits: usize) !{mmu_off} {
+    if (bits > 16) { return; }
     asid_bits.value = bits;
     asid_last.value = (1 << bits) - 1;
 }

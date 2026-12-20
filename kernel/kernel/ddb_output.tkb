@@ -18,9 +18,9 @@
 //   hold the crash report claim, a stopped world, or accept interleaving.
 // - ddb_puts trusts its pointer to name a NUL-terminated string; callers
 //   pass literals.
-// - ddb_put_hex always prints 16 digits from shift 60, as
-//   kernel/printk/number.tkb's uart_put_hex_digits does; on a 32-bit usize
-//   the leading digits are zero.
+// - ddb_put_hex always prints 16 digits, as kernel/printk/number.tkb's
+//   uart_put_hex_digits does; on a 32-bit usize the leading eight are zero
+//   (GitHub issue #1927).
 
 
 
@@ -42,13 +42,19 @@ fn ddb_puts(text: *u8) !{unsafe} {
 
 fn ddb_put_hex(value: usize) !{unsafe} {
     ddb_puts("0x");
-    let mut shift: usize = 60;
-    while (true) {
-        let digit: usize = (value >> shift) & 0xF;
-        if (digit < 10) { uart_debug_putc((digit as u8) + 48); }
-        else { uart_debug_putc((digit as u8) + 87); }
-        if (shift == 0) { return; }
-        shift = shift - 4;
+    // GitHub issue #1927: the upper half is taken by two 16-bit shifts, so
+    // no count reaches 32 and a 32-bit usize prints eight leading zeros
+    // instead of its low word twice (the old fixed shift of 60 wrapped
+    // modulo 32 on riscv32).
+    let high: usize = (value >> 16) >> 16;
+    for half: usize in 0..<2 {
+        let mut word: usize = value;
+        if (half == 0) { word = high; }
+        for index: usize in 0..<8 {
+            let digit: usize = (word >> ((7 - index) * 4)) & 0xF;
+            if (digit < 10) { uart_debug_putc((digit as u8) + 48); }
+            else { uart_debug_putc((digit as u8) + 87); }
+        }
     }
 }
 

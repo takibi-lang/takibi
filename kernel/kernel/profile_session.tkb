@@ -1017,16 +1017,14 @@ private fn profile_put_hex(value: usize) {
 // Ticks are u64 at either pointer width (GitHub issue #1560).
 private fn profile_put_hex_u64(value: u64) {
     let mut started: bool = false;
-    let mut shift: u64 = 60;
-    let mut going: bool = true;
-    while (going) {
-        let digit: u64 = (value >> shift) & 0xF;
-        if (digit != 0 || started || shift == 0) {
+    // GitHub issue #1927: the counter's range proves each shift below 64.
+    for index: u64 in 0..<16 {
+        let digit: u64 = (value >> ((15 - index) * 4)) & 0xF;
+        if (digit != 0 || started || index == 15) {
             started = true;
             if (digit < 10) { uart_debug_putc((digit as u8) + 48); }
             else { uart_debug_putc((digit as u8) + 87); }
         }
-        if (shift == 0) { going = false; } else { shift = shift - 4; }
     }
 }
 

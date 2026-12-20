@@ -3588,6 +3588,9 @@ type pointer_width_check =
   | Width_literal of Ast.expr * Int64.t * ty
   | Width_folded of Ast.expr * ty
   | Width_shift of Ast.loc * ty * Ast.expr
+  (* GitHub issue #1927: every shift amount, constant or not, must be
+     proved below the operand's bit width at the configured target. *)
+  | Shift_amount of Ast.loc * ty * ty * Ast.expr
   (* GitHub issue #1653 (maintainer decision D48): `a op b as T` parses as
      `(a op b) as T`; recorded when the operand is an unparenthesized
      arithmetic BinOp, judged once literal types have resolved. *)
@@ -3640,6 +3643,62 @@ let rec has_unfit_literal_leaf ~signed bits (e : Ast.expr) =
   | Ast.BinOp (_, a, b) ->
       has_unfit_literal_leaf ~signed bits a || has_unfit_literal_leaf ~signed bits b
   | _ -> false
+
+(* GitHub issue #1927: a shift whose amount is not below the operand's
+   bit width is LLVM poison, and riscv32's hardware takes the amount modulo
+   32 (a usize printed by shifting 60 printed every word twice). The amount
+   is proved in range only by its type: a compile-time constant in
+   0..<width, or a refined integer whose range lies inside 0..<width
+   (a loop counter, a `& 63` mask, a branch-narrowed value). Anything else is
+   a compile error on every target; the width is the operand's nominal one,
+   with usize/isize at the configured pointer width. *)
+let shift_operand_bits ~bits t =
+  let base = match repr t with
+    | TSingleton _ | TRefinedInt _ | TMultiple _ -> repr (canon_ty (repr t))
+    | t -> t in
+  match base with
+  | TU8 | TI8 -> Some 8
+  | TU16 | TI16 | TU16Be -> Some 16
+  | TU32 | TI32 | TU32Be -> Some 32
+  | TU64 | TI64 -> Some 64
+  | TUsize | TIsize -> Some bits
+  | _ -> None
+
+let shift_amount_check ~bits err loc t1 t2 (amount : Ast.expr) =
+  match shift_operand_bits ~bits t1 with
+  | None -> ()
+  | Some w ->
+      let const = match Const_env.folded_value amount with
+        | Some n -> Some n
+        | None -> fold_at_ty t2 amount in
+      (match const with
+       | Some _ when bits < 64 && pointer_sized_base t1 <> None ->
+           (* Width_shift already reports a pointer-sized constant count at
+              32 bits, with the message the ptr32 inventories record. *)
+           ()
+       | Some n ->
+           (* fold-not-proof: a rejection; an in-range constant needs no
+              further proof, and z3 is not asked about a literal. *)
+           if n < 0 || n >= w then
+             err loc (Printf.sprintf
+               "shift count %d is out of range for the %d-bit operand of \
+                this shift (GitHub issue #1927)" n w)
+       | None ->
+           (match repr t2 with
+            | TRefinedInt (lo, hi, _) when lo >= 0 && hi <= w -> ()
+            | TRefinedInt (lo, hi, _) ->
+                err loc (Printf.sprintf
+                  "shift amount has range {%d..<%d}, which is not inside \
+                   0..<%d for the %d-bit operand of this shift; narrow it \
+                   (a refined type, a branch, or `& %d`) (GitHub issue #1927)"
+                  lo hi w w (w - 1))
+            | t ->
+                err loc (Printf.sprintf
+                  "shift amount of type '%s' is not proved below %d, the bit \
+                   width of this shift's operand; give it a refined range \
+                   inside 0..<%d (a refined type, a branch, or `& %d`) \
+                   (GitHub issue #1927)"
+                  (to_string t) w w (w - 1))))
 
 let check_pointer_width_constants () =
   (* Inference-only callers configure no target and keep the historical
@@ -3727,6 +3786,8 @@ let check_pointer_width_constants () =
                      target (GitHub issue #1558)" n bits (name signed))
               | _ -> ())
          | _ -> ())
+    | Shift_amount (loc, t1, t2, amount) ->
+        shift_amount_check ~bits err loc t1 t2 amount
     | Cast_operand (loc, op, src, target) ->
         let base t = match repr t with
           | TSingleton _ | TRefinedInt _ | TMultiple _ -> repr (canon_ty (repr t))
@@ -4508,6 +4569,11 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
                    (Ast.written_names [rhs_stmt])
                    (fun () -> infer_expr senv eenv rhs_env fenv e2))
         | _ -> infer_expr senv eenv tyenv fenv e2 in
+      (match op with
+       | Shl | Shr ->
+           pending_pointer_width_checks :=
+             Shift_amount (e.loc, t1, t2, e2) :: !pending_pointer_width_checks
+       | _ -> ());
       if contains_view_ty t1 || contains_view_ty t2 then
         raise (TypeError (e.loc,
           "erased views cannot be operands of runtime operators"));

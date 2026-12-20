@@ -31,7 +31,8 @@ fn cache_geometry_dminline_bytes(ctr: usize) -> usize {
     return 4 << ((ctr >> 16) & 0xF);
 }
 
-fn cache_geometry_cwg_field(ctr: usize) -> usize {
+// GitHub issue #1927: the field's range reaches `4 << cwg`.
+fn cache_geometry_cwg_field(ctr: usize) -> {0..<16 as usize} {
     return (ctr >> 24) & 0xF;
 }
 

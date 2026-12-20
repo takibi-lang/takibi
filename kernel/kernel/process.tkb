@@ -4836,7 +4836,8 @@ private inline fn scheduled_process_start_prepare(
 }
 
 private inline fn scheduled_process_start_publish(
-        owner: borrow ScheduledProcessOwner[process], core: usize)
+        owner: borrow ScheduledProcessOwner[process],
+        core: {0..<KERNEL_MAX_CORES as usize})
         -> (ScheduledProcessState[process, ProcessState::Running], usize) {
     // GitHub issue #579: this is the one place a CPU takes a Ready process
     // for itself -- every scheduling path reaches Running through here, and
@@ -10715,7 +10716,11 @@ private fn taken_signal_take(guard: borrow ProcessRunGuard[process_run],
     }
     let child_pid: usize = record.sigchld_pid;
     let child_status: ProcessEnd = record.sigchld_status;
-    process_signal_pending_clear(guard, record, 1 << (signum - 1));
+    // GitHub issue #1927: callers pass 1..=64; the bit is taken only where
+    // that range proves the shift count.
+    let mut signal_bit: usize = 0;
+    if (number >= 1 && number <= 64) { signal_bit = 1 << (number - 1); }
+    process_signal_pending_clear(guard, record, signal_bit);
     let mut taken: TakenSignal[signal] = { handle.pool_index, handle.generation,
                                            signum, child_pid, child_status,
                                            sender_pid };
@@ -10753,7 +10758,7 @@ fn taken_signal_delivered(taken: sink TakenSignal[signal]) -> usize {
 fn taken_signal_restore(taken: sink TakenSignal[signal]) {
     let mut handle: ProcessHandle = { taken.pool_index, taken.generation };
     let signum: usize = taken.signum;
-    if (signum == 0 || signum > 64) { return; }
+    if (signum < 1 || signum > 64) { return; }
     let guard = process_run_lock();
     if (scheduled_process_handle_matches(handle)) {
         let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, handle);
@@ -11440,7 +11445,7 @@ private fn kernel_process_signal_deliver_traced(
         target: ProcessHandle, signum: usize, sender_pid: usize,
         trace_peer: usize)
         -> ProcessSignalSendResult !{unsafe} {
-    if (signum == 0 || signum > 64 ||
+    if (signum < 1 || signum > 64 ||
         scheduled_process_handle_matches(target) == false ||
         scheduled_process_state_of_locked(guard, target) == ProcessSlotState::Exited ||
         scheduled_process_state_of_locked(guard, target) == ProcessSlotState::Reaping) {

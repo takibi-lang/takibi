@@ -144,7 +144,10 @@ fn log_storm_probe() -> bool !{logs, unsafe} {
         let mut complete: usize = 0;
         for cpu: usize in 0..<KERNEL_MAX_CORES {
             let mask: usize = kernel_log_storm_found_mask(cpu);
-            if (mask == (1 << kernel_log_storm_per_writer()) - 1) {
+            // GitHub issue #1927: per_writer is 4; the range test proves the
+            // shift count on either word width.
+            let per_writer: usize = kernel_log_storm_per_writer();
+            if (per_writer < 32 && mask == (1 << per_writer) - 1) {
                 complete = complete + 1;
             }
         }

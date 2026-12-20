@@ -262,9 +262,13 @@ fn affinity_probe() !{unsafe} {
     // naming cpu 2 as "offline" stopped being able to keep.
     let online: usize = mask[0] as usize;
     let mut offline_cpu: usize = 8;
+    // GitHub issue #1927: the bit is taken where the counter's range proves
+    // the shift count, not from the sentinel-carrying offline_cpu.
+    let mut offline_bit: u8 = 0;
     for cpu: usize in 0..<8 {
         if (offline_cpu == 8 && (online & (1 << cpu)) == 0) {
             offline_cpu = cpu;
+            offline_bit = (1 << cpu) as u8;
         }
     }
     if (offline_cpu == 8) {
@@ -294,7 +298,7 @@ fn affinity_probe() !{unsafe} {
     // and four cores make it cpu 4, so the literal 4 that used to be here
     // said "offline" on one platform and "online and now schedulable" on the
     // other once #579 widened the set.
-    affinity_mask_fill(mask as []u8, (1 << offline_cpu) as u8, 0);
+    affinity_mask_fill(mask as []u8, offline_bit, 0);
     if (svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) != LINUX_EINVAL) {
         affinity_fail(
             bs"affinity: a mask naming only an offline cpu was accepted\n");

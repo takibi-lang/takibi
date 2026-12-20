@@ -477,12 +477,11 @@ private fn peer_identity(peer_cpu: usize)
     }
     let mut soft: usize = 0;
     let mut hard: usize = 0;
-    for index: usize in 0..<PEER_IDENT_RLIMIT_BYTES {
-        if (index < 8) {
-            soft = soft | ((rlimit[index] as usize) << (index * 8));
-        } else {
-            hard = hard | ((rlimit[index] as usize) << ((index - 8) * 8));
-        }
+    // GitHub issue #1927: one counter over both halves keeps each shift
+    // count's range inside the word.
+    for index: usize in 0..<8 {
+        soft = soft | ((rlimit[index] as usize) << (index * 8));
+        hard = hard | ((rlimit[index + 8] as usize) << (index * 8));
     }
     if (soft == 0 || soft > hard) { return 0; }
     if (peer_read_cpu() != peer_cpu) { return 0; }

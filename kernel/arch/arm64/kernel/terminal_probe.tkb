@@ -57,7 +57,9 @@ private fn terminal_probe_set(bytes: borrow [u8; 40..], request: usize) {
 private fn terminal_probe_pin(cpu: usize) {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
-    mask[0] = (1 << cpu) as u8;
+    // GitHub issue #1927: a shift count is proved below the width, and a
+    // cpu past the low byte leaves the mask empty as it always did.
+    if (cpu < 8) { mask[0] = (1 << cpu) as u8; }
     if (svc5(122, 0, 8, mask as *u8 as usize, 0, 0) != 0) { terminal_probe_fail(src_loc()); }
 }
 
