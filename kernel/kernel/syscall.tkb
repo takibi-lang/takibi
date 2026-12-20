@@ -4839,13 +4839,16 @@ fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
     // Bound (never listened, or SHUT_RD/SHUT_RDWR stopped listening, #1908)
     // is Linux's TCP_CLOSE, where tcp_poll reports EPOLLHUP for the state
     // and EPOLLOUT because the send side is not shut. A listening socket
-    // is not reported yet: this stack has no accept queue (the handshake
-    // runs inside accept), so nothing says whether accept would wait.
+    // is always POLLIN (maintainer decision C on #1938): this stack has no
+    // accept queue (the handshake runs inside accept), so nothing says
+    // whether accept would wait, and accept blocks until a connection.
+    // Linux's inet_csk_listen_poll reports it only for a non-empty queue
+    // (#1945 adds that queue).
     match kernel_listener_handle(fd) {
         UnifiedSocketResult::Missing => {}
         UnifiedSocketResult::Found(handle) => {
             match unified_listener_state(handle) {
-                UnifiedListenerState::Listening => { return (false, POLLNVAL); }
+                UnifiedListenerState::Listening => { return (true, POLLIN); }
                 UnifiedListenerState::Closed => { return (true, POLLOUT | POLLHUP); }
                 UnifiedListenerState::Created => { return (true, POLLOUT | POLLHUP); }
                 UnifiedListenerState::Bound => { return (true, POLLOUT | POLLHUP); }
