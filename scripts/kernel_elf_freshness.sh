@@ -26,7 +26,8 @@
 # runs an arm64 kernel, and a riscv-only edit under kernel/arch/riscv refused
 # every QEMU lane even straight after `make kernelbuild-check`, because make
 # rightly rebuilt nothing. The optional fourth argument names the kernel's
-# arch; every kernel/arch/<other> is pruned.
+# arch; every kernel/arch/<other> is pruned, and for a non-riscv kernel
+# so is every kernel/tests/riscv32_* (GitHub issue #1942).
 #
 # Another platform's tree is not a source either (GitHub issue #1827): an
 # RPi5-only edit under kernel/platform/rpi5 refused kernelcheck-qemu-main
@@ -54,6 +55,11 @@ kernel_elf_refuse_stale() {
              "\`make kernelbuild-check\`." >&2
         return 1
     fi
+    # The riscv32 test programs (kernel/tests/riscv32_*) are not an arm64
+    # kernel's sources either (GitHub issue #1942: a console_test.tkb edit
+    # refused kernelcheck-qemu-main straight after kernelbuild-check).
+    local riscv_tests_prune="-false"
+    [ "$arch" = riscv ] || riscv_tests_prune="-prune"
     local newer
     newer="$(find "$repo_root/kernel" "$repo_root/lib" \
         -path "$repo_root/kernel/build" -prune -o \
@@ -61,6 +67,8 @@ kernel_elf_refuse_stale() {
            ! -path "$repo_root/kernel/arch/$arch" -prune \) -o \
         \( -path "$repo_root/kernel/platform/*" ! -path "$repo_root/kernel/platform/*/*" \
            ! -path "$repo_root/kernel/platform/$platform" -prune \) -o \
+        \( -path "$repo_root/kernel/tests/riscv32_*" ! -path "$repo_root/kernel/tests/riscv32_*/*" \
+           $riscv_tests_prune \) -o \
         \( -name '*.tkb' -o -name '*.S' -o -name '*.ld' \) \
         -newer "$elf" -print -quit 2>/dev/null)"
     if [ -n "$newer" ]; then

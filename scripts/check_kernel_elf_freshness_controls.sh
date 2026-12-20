@@ -78,6 +78,20 @@ kernel_elf_refuse_stale "$built" "built kernel" "$arch_tree" riscv 2>/dev/null \
 kernel_elf_refuse_stale "$built" "built kernel" "$arch_tree" arm64 2>/dev/null \
     && fail "a newer arm64 source was accepted for an arm64 kernel" || claim
 
+# GitHub issue #1942: a riscv32 test program is not an arm64 kernel's source.
+tests_tree="$tmp_dir/tests_tree"
+mkdir -p "$tests_tree/kernel/tests/riscv32_bare" "$tests_tree/kernel/tests/qemu" "$tests_tree/lib"
+: >"$tests_tree/kernel/tests/qemu/probe.tkb"
+touch -d '2001-01-01' "$tests_tree/kernel/tests/qemu/probe.tkb"
+: >"$tests_tree/kernel/tests/riscv32_bare/console_test.tkb"
+kernel_elf_refuse_stale "$built" "built kernel" "$tests_tree" arm64 2>/dev/null \
+    && claim || fail "a newer riscv32 test program made an arm64 kernel stale"
+kernel_elf_refuse_stale "$built" "built kernel" "$tests_tree" riscv 2>/dev/null \
+    && fail "a newer riscv32 test program was accepted for a riscv kernel" || claim
+: >"$tests_tree/kernel/tests/qemu/probe.tkb"
+kernel_elf_refuse_stale "$built" "built kernel" "$tests_tree" arm64 2>/dev/null \
+    && fail "a newer arm64 test source was accepted for an arm64 kernel" || claim
+
 # GitHub issue #1827: another platform's source is not this kernel's source.
 plat_tree="$tmp_dir/plat_tree"
 mkdir -p "$plat_tree/kernel/platform/qemu" "$plat_tree/kernel/platform/rpi5" "$plat_tree/lib"
@@ -92,4 +106,4 @@ kernel_elf_refuse_stale "$built" "built kernel" "$plat_tree" arm64 rpi5 2>/dev/n
 kernel_elf_refuse_stale "$built" "built kernel" "$plat_tree" arm64 qemu 2>/dev/null \
     && fail "a newer qemu source was accepted for a qemu kernel" || claim
 
-echo "PASS kernel-elf-freshness controls: $cases claims -- a fresh kernel is accepted, a stale one is refused with the target that builds it named, a missing one is refused rather than read as up to date, and generated output under kernel/build and another arch's or platform's tree are not sources"
+echo "PASS kernel-elf-freshness controls: $cases claims -- a fresh kernel is accepted, a stale one is refused with the target that builds it named, a missing one is refused rather than read as up to date, and generated output under kernel/build, another arch's or platform's tree and (for arm64) the riscv32 test programs are not sources"
