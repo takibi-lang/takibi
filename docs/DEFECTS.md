@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2300 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2302 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 253 |
+| class `worker-slip` (a slip in a worker's own procedure) | 254 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 331 |
-| kernel | 650 |
+| kernel | 651 |
 | linux_user | 24 |
 | model | 53 |
 | test | 507 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 742 |
 | qemu | 49 |
 | hardware | 50 |
-| review | 1321 |
+| review | 1322 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 65 |
 | build check | 768 |
-| test | 494 |
+| test | 495 |
 | none | 621 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 78 | 101 | 6 | 10 | 106 | 190 | 23 | 4 | 9 | 0 | 0 | 527 |
+| 2026-12 | 78 | 102 | 6 | 10 | 106 | 190 | 23 | 4 | 9 | 0 | 0 | 528 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 129 | 4 | 14 | 366 | 1 | 527 |
+| 2026-12 | 7 | 4 | 2 | 129 | 4 | 14 | 367 | 1 | 528 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 40 | 9 | 8 | 218 | 115 | 137 | 527 |
+| 2026-12 | 40 | 9 | 8 | 218 | 116 | 137 | 528 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -348,3 +348,5 @@ every total and trend below leaves them out.
 | D2829 | 2026-12-20 | test | the new helper module scripts/httpd_listener_poll.py was imported by the QEMU shell smoke without regenerating scripts/lane_inputs.json, so kernelcheck-qemu-main's cache key omitted it | build check | #1926 |
 | D2830 | 2026-12-20 | tooling | hardware_publish.sh compared each clock's median fmax against the base table regardless of the OSS CAD Suite and nextpnr arguments that produced either figure, so a suite or flag change could read as an RTL regression or improvement | test | #1932,#1692 |
 | D2831 | 2026-12-20 | tooling | a worker ran its branch's own scripts/checkpoint_rebase.py, which predated #1900, so its --stack conflict stop recorded no state; --continue then ran upstream's copy from the mid-rebase tree and answered nothing to resume | test | #1922 |
+| D2832 | 2026-12-20 | kernel | syscall_poll_fd_ready asked only whether a connected fd had buffered data or a FIN; after #1908 released the connection on SHUT_WR/SHUT_RDWR the pin was stale, so ppoll reported 0 where Linux tcp_poll reports POLLIN|POLLOUT|POLLHUP | test | #1923,#1908 |
+| D2833 | 2026-12-20 | worker-slip | the worker edited kernel sources while its own red kernelcheck-qemu-main ran, so buildcheck-user-write-result read tcp.tkb before and syscall.tkb after the edit and failed with an undefined function, voiding the red run | none | #1923 |
