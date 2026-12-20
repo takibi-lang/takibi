@@ -1520,6 +1520,7 @@ KERNEL_HTTPD_ELF_SHAPES_O := $(KERNEL_USER_BUILD_DIR)/httpd_elf_shapes.o
 $(KERNEL_HTTPD_ELF_SHAPES_O): $(KERNEL_EXT2_FIXTURE_DIR)/httpd_elf_shapes.tkb $(TAKIBI) Makefile | $(KERNEL_USER_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $< $(KERNEL_RPI5_COMPILE_FLAGS) -o $@.$(MAKE_PID).tmp
 	mv $@.$(MAKE_PID).tmp $@
+	$(record_inputs)
 
 # Every ext2 image is built reproducibly (#890): libext2fs takes every
 # timestamp it writes (inode times, superblock mtime/wtime/lastcheck) from

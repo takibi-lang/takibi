@@ -55,18 +55,21 @@ def main(argv):
         if node in seen:
             continue
         seen.add(node)
+        deps = node + ".facts/deps.d"
+        recorded = node + ".inputs"
         try:
             mtime = os.stat(node).st_mtime_ns
         except FileNotFoundError:
-            # A prerequisite that make would have to build: not fresh.
-            mtime = elf_mtime + 1
+            # make deletes intermediate objects after linking; one whose
+            # records remain is judged through them. Without records it is
+            # a prerequisite make would have to build: not fresh.
+            known = os.path.isfile(deps) or os.path.isfile(recorded)
+            mtime = 0 if known else elf_mtime + 1
         if mtime > elf_mtime:
             print(os.path.relpath(node, root) if node.startswith(root + os.sep) else node)
             return 0
-        deps = node + ".facts/deps.d"
         if os.path.isfile(deps):
             stack.extend(resolve(p) for p in deps_d_sources(deps))
-        recorded = node + ".inputs"
         if os.path.isfile(recorded):
             stack.extend(resolve(p) for p in inputs_of(recorded))
         elif node.endswith((".o", ".elf")) and not os.path.isfile(deps):

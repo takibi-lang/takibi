@@ -109,6 +109,17 @@ out="$(kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>&1)" \
 grep -q "opaque.o" <<<"$out" && claim || fail "the unknown-inputs refusal did not name the object: $out"
 cp "$tmp_dir/saved.inputs" "$built.inputs"
 
+# make deletes intermediate objects: a missing object whose records remain
+# is judged through them; one without records is stale.
+mv "$tree/kernel/build/qemu/entry.o" "$tmp_dir/entry.o.saved"
+kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>/dev/null \
+    && claim || fail "a deleted intermediate object with its records was refused"
+mv "$tree/kernel/build/qemu/entry.o.inputs" "$tmp_dir/entry.inputs.saved"
+kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>/dev/null \
+    && fail "a missing object with no records was accepted" || claim
+mv "$tmp_dir/entry.inputs.saved" "$tree/kernel/build/qemu/entry.o.inputs"
+mv "$tmp_dir/entry.o.saved" "$tree/kernel/build/qemu/entry.o"
+
 # A kernel without recorded inputs (built before #1949) is refused rather
 # than read as fresh: no closure means nothing to compare.
 rm "$built.inputs"
