@@ -671,6 +671,9 @@ ARCH_ROOTS = [
     # they compile in CORE_SET. cpu_id is boot/cpu.tkb's (slice 2).
     (["kernel/arch/riscv/kernel/timer.tkb"],
      "kernel/arch/riscv/kernel/timer.tkb"),
+    # #1601 step 1: the D35-1 two-word head, with no general store.
+    (["kernel/arch/riscv/kernel/atomic_u64.tkb"],
+     "kernel/arch/riscv/kernel/atomic_u64.tkb"),
 ]
 ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
             "kernel/arch/riscv/kernel/cpu_stop.S",
@@ -702,7 +705,7 @@ CORE_SET = [
     "kernel/kernel/profile_session.tkb",
     "kernel/init/production_workload.tkb",
 ]
-CORE_FRONTIER = ("parse", "kernel/arch/riscv/kernel/atomic_u64.tkb")
+CORE_FRONTIER = ("type-check", "Undefined function: kernel_tick_count_of")
 PHASES = ["parse", "type-check", "unused-check", "lower", "done"]
 
 
@@ -726,6 +729,35 @@ def core_failures(takibi, frontier=None):
             "CORE_FRONTIER in this commit" % (phase, first)]
 
 
+# GitHub issue #1601 (maintainer decision 2026-12-20): RV32 has no general
+# 64-bit store. A two-word store can tear under the hi, lo, hi reader of
+# D35-1, so no riscv arch file may define atomic_u64_store, and an RV32
+# compile that reaches a caller fails there ("Undefined function"). The
+# single-writer cell type that brings a checked store back is #1921.
+NO_STORE_FN = "atomic_u64_store"
+NO_STORE_RE = re.compile(r"\bfn\s+" + NO_STORE_FN + r"\b")
+
+
+def no_store_failures(arch_dir=ARCH_DIR, core_out=None):
+    bad = []
+    for root, _, names in os.walk(arch_dir):
+        for n in sorted(names):
+            if not n.endswith(".tkb"):
+                continue
+            path = os.path.join(root, n)
+            with open(path) as f:
+                if NO_STORE_RE.search(f.read()):
+                    bad.append("%s defines %s: RV32 has no general 64-bit "
+                               "store (#1601; the checked store is #1921)"
+                               % (path, NO_STORE_FN))
+    if core_out is not None and (
+            "Undefined function: %s" % NO_STORE_FN) not in core_out:
+        bad.append("the core set no longer reports a store caller as "
+                   "undefined; if #1921 removed the last caller, update "
+                   "no_store_failures")
+    return bad
+
+
 ARCH_STUBS = {"kernel/arch/riscv/kernel/cpu_stop.S": "#1844",
               # Slice 6: declarations with no riscv assembly behind them.
               "kernel/arch/riscv/kernel/user_entry_extern.tkb": "#1841",
@@ -741,6 +773,9 @@ def arch_compile(takibi, roots, cwd=None, extra=(), facts=None):
         extra = list(extra) + ["--facts", facts]
     proc = subprocess.run(
         [takibi] + roots + list(extra) + ["--target", TRIPLE, "--arch-dir", ARCH_DIR,
+         # The image's ISA (rv32ima, as llvm-mc assembles ARCH_ASM): the
+         # atomics need +a (#1601, atomic_u64.tkb).
+         "--features", "+m,+a",
          "--internal-no-object", "--internal-report-phase",
          "--internal-allow-unused"],
         capture_output=True, text=True, cwd=cwd)
@@ -826,6 +861,8 @@ def arch_riscv(takibi):
                 src, proc.returncode, proc.stderr.strip()))
     failures += stub_failures()
     failures += core_failures(takibi)
+    failures += no_store_failures(
+        core_out=arch_compile(takibi, CORE_SET, extra=["--regions"])[1])
     for line in failures:
         print("FAIL riscv32-arch-riscv: " + line, file=sys.stderr)
     if failures:
@@ -869,6 +906,18 @@ def arch_riscv(takibi):
                   "another arch was refused, or a riscv path was not",
                   file=sys.stderr)
             return 1
+    # Control: a riscv arch file that defines the general store is refused.
+    with tempfile.TemporaryDirectory(prefix="riscv32-nostore-") as tmp:
+        with open(os.path.join(tmp, "atomic_u64.tkb"), "w") as f:
+            f.write("fn atomic_u64_store(cell: &mut AtomicU64, v: u64) { }\n")
+        if not no_store_failures(tmp) or no_store_failures(tmp + "/none"):
+            print("FAIL riscv32-arch-riscv-control: a riscv %s definition "
+                  "was accepted" % NO_STORE_FN, file=sys.stderr)
+            return 1
+        if not no_store_failures(tmp + "/none", core_out=""):
+            print("FAIL riscv32-arch-riscv-control: a core set with no "
+                  "undefined store caller was accepted", file=sys.stderr)
+            return 1
     # Control: a frontier pinned later than the real one is a regression,
     # and one pinned earlier is an unrecorded advance; both are refused.
     if CORE_FRONTIER[0] != "done":
@@ -884,9 +933,9 @@ def arch_riscv(takibi):
                 "%d root(s) compile with --arch-dir %s, %d .S "
                 "assemble, %d listed stub(s) unlinked; without an arch file "
                 "the compile reports it; the %d-file mm/process core stops "
-                "where pinned (%s)"
+                "where pinned (%s); no riscv %s, its callers undefined"
                 % (len(ARCH_ROOTS), ARCH_DIR, len(ARCH_ASM), len(ARCH_STUBS),
-                   len(CORE_SET), CORE_FRONTIER[0]),
+                   len(CORE_SET), CORE_FRONTIER[0], NO_STORE_FN),
                 roots=len(ARCH_ROOTS))
     return 0
 

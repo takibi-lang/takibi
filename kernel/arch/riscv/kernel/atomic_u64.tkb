@@ -1,0 +1,84 @@
+// A 64-bit counter shared without a lock (GitHub issue #1585, decision
+// D32), the RV32 representation selected by --arch-dir. RV32 has no 64-bit
+// atomic, so the counter is two words, lock-free (decision D35-1,
+// kernel/models/LogRingHead.tla):
+// - advance: one acq_rel compare-swap on lo. Only the advance whose swap
+//   wraps lo stores hi + 1, so hi has a single writer and a plain release
+//   store suffices.
+// - load / load_since: load hi, lo, hi; retry when the two hi differ, or
+//   when the value is below the caller's previous view (the wrap's hi store
+//   still pending).
+// - a failed advance returns Observed(load_since(cell, expected)).
+//
+// NO GENERAL STORE (GitHub issue #1601, maintainer decision 2026-12-20).
+// atomic_u64_store is deliberately not defined here. A two-word store can
+// tear under the hi, lo, hi reader and LogRingHead.tla does not cover it,
+// so on RV32 the only writer is the monotonic advance. Any RV32 build that
+// reaches a store caller fails to compile at that call ("unknown
+// function atomic_u64_store"); it is never a silent two-word store. The
+// single-writer cell type with a compiler-checked writer capability
+// (seqcount on RV32) is GitHub issue #1921: a caller that needs a store
+// waits for it. scripts/buildcheck_riscv32_compile.py refuses a riscv
+// atomic_u64.tkb that defines a store.
+//
+// Current limitations (2026-12-20):
+// - The residual bound of D35-1: two wraps of lo before the first wrap's
+//   hi store would lose one; a writer stalled for 2^32 advances
+//   (LogRingHead.tla WrapOk).
+// - The compare-swap compares lo only: a caller whose `expected` is a
+//   whole lap (2^32) stale can succeed against a different hi. Same bound.
+// - A view taken with no previous one (load, load_since(0)) may be one lap
+//   behind while a wrap's hi store is pending; load_since(p) waits for
+//   that store instead, so it spins while the wrapping writer is stalled.
+use "kernel/lib/atomic_word.tkb";
+
+struct no_copy AtomicU64 {
+    private lo: AtomicWord;
+    private hi: AtomicWord;
+}
+
+must_use variant CasU64 {
+    Swapped;
+    Observed(u64);
+}
+
+// hi, lo, hi until the two hi agree and the value is not below `previous`.
+private fn atomic_u64_read(cell: &mut AtomicU64, previous: u64) -> u64 {
+    while (true) {
+        let h1: usize = atomic_word_load(&(*cell).hi);
+        let l: usize = atomic_word_load(&(*cell).lo);
+        let h2: usize = atomic_word_load(&(*cell).hi);
+        if (h1 == h2) {
+            let v: u64 = ((h1 as u64) << 32) | (l as u64);
+            if (v >= previous) {
+                return v;
+            }
+        }
+    }
+}
+
+fn atomic_u64_load(cell: &mut AtomicU64) -> u64 {
+    return atomic_u64_read(cell, 0);
+}
+
+fn atomic_u64_load_since(cell: &mut AtomicU64, previous: u64) -> u64 {
+    return atomic_u64_read(cell, previous);
+}
+
+// expected -> expected + by, if the low word is still expected's.
+fn atomic_u64_advance_acq_rel(cell: &mut AtomicU64, expected: u64,
+                              by: u64) -> CasU64 {
+    let next: u64 = expected + by;
+    match atomic_word_compare_swap_acq_rel(&(*cell).lo, expected as usize,
+                                           next as usize) {
+        CasResult::Swapped => {
+            if ((next >> 32) != (expected >> 32)) {
+                atomic_word_store(&(*cell).hi, (next >> 32) as usize);
+            }
+            return CasU64::Swapped;
+        }
+        CasResult::Observed(_) => {
+            return CasU64::Observed(atomic_u64_read(cell, expected));
+        }
+    }
+}

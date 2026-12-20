@@ -1,14 +1,18 @@
 // A 64-bit counter shared without a lock, for values that must not wrap
 // (GitHub issue #1585, maintainer decision D32). The caller-visible type and
-// operations are the same on every architecture; each kernel/arch/<arch>/
+// head operations are the same on every architecture; each kernel/arch/<arch>/
 // tree supplies the representation, selected by --arch-dir. On AArch64 a
 // usize is 64 bits, so the counter is one AtomicWord and every operation is
 // the single instruction the AtomicWord operation already is: `inline`, so
 // the code and layout are those of an AtomicWord used directly.
 //
-// A 32-bit architecture has no 64-bit atomic. It supplies the same
-// operations over two words, lock-free (decision D35-1,
-// kernel/models/LogRingHead.tla). The low word advances by compare-swap,
+// A 32-bit architecture has no 64-bit atomic. It supplies the head
+// operations (load, load_since, advance) over two words, lock-free (decision
+// D35-1, kernel/models/LogRingHead.tla), and NOT atomic_u64_store: a
+// two-word store can tear under the reader, so on RV32
+// (kernel/arch/riscv/kernel/atomic_u64.tkb) a store caller is a compile
+// error (GitHub issue #1601; the checked single-writer store is #1921).
+// The low word advances by compare-swap,
 // and only the advance that wraps it stores hi + 1. A load reads hi, lo,
 // hi and retries when the two hi differ, or when the value is below the
 // caller's previous view (load_since). That is why the API has an advance

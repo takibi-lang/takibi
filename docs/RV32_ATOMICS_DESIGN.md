@@ -88,8 +88,12 @@ usize counters of bounded differences.
 
 - The 64-bit type is `AtomicU64` (D32, kernel/arch/arm64/kernel/atomic_u64.tkb):
   one `AtomicWord` on AArch64, selected per architecture by `--arch-dir`, and
-  two lock-free words on a 32-bit architecture (D35-1, LogRingHead.tla). The
-  RV32 representation is written with the RISC-V arch tree (#50).
+  two lock-free words on a 32-bit architecture (D35-1, LogRingHead.tla):
+  kernel/arch/riscv/kernel/atomic_u64.tkb (#1601). RV32 has the head
+  operations only; `atomic_u64_store` is not defined there, so a store
+  caller is a compile error rather than a tearing two-word store
+  (maintainer decision 2026-12-20). The single-writer cell with a
+  compiler-checked writer capability is #1921.
 - Tick values are `u64` (GitHub issue #1560, which converted the tick rows
   above; Linux keeps cycles and ktime in a u64 as well).
 - The log ring's 16-bit sequence is replaced by D32 (H) and D35 (see the
