@@ -11106,15 +11106,16 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     if (number == AARCH64_NR_FCNTL) {
         // Descriptor duplication remains real and shares the open-file offset.
         let fd: usize = x0;
-        let command: usize = x1;
-        if (command == LINUX_F_GETFD) {
+        let cmd: usize = x1;
+        let arg: usize = x2;
+        if (cmd == LINUX_F_GETFD) {
             let answer: usize = match unified_fd_snapshot(kernel_syscall_process_key(), fd) {
                 UnifiedFdSnapshot::Missing => { LINUX_EBADF }
                 UnifiedFdSnapshot::Found(fields) => { fields.close_on_exec as usize }
             };
             return syscall_finish_current(frame, SyscallAction::Resume(answer), current_authority);
         }
-        if (command == LINUX_F_GETFL) {
+        if (cmd == LINUX_F_GETFL) {
             let answer: usize = match unified_fd_status(kernel_syscall_process_key(), fd) {
                 UnifiedFdStatus::Missing => { LINUX_EBADF }
                 UnifiedFdStatus::Found(flags) => { flags as usize }
@@ -11128,23 +11129,23 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // generic pass closes a listener as close(2), the same as for
         // socket()'s SOCK_CLOEXEC (#1910).
         if (syscall_fd_is_plain(fd) == false &&
-            (command != LINUX_F_SETFD || syscall_socket_fd_errno(fd) != 0)) {
+            (cmd != LINUX_F_SETFD || syscall_socket_fd_errno(fd) != 0)) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
         }
-        if (command == LINUX_F_SETFD) {
+        if (cmd == LINUX_F_SETFD) {
             // F_SETFD only consumes the FD_CLOEXEC bit.
             match unified_fd_set_close_on_exec(
-                    kernel_syscall_process_key(), fd, (x2 & 1) != 0) {
+                    kernel_syscall_process_key(), fd, (arg & 1) != 0) {
                 UnifiedFdResult::Invalid => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority); }
                 UnifiedFdResult::Ok => {}
             }
             return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
         }
-        if (command == LINUX_F_DUPFD || command == LINUX_F_DUPFD_CLOEXEC) {
-            match unified_fd_alloc(kernel_syscall_process_key(), x2) {
+        if (cmd == LINUX_F_DUPFD || cmd == LINUX_F_DUPFD_CLOEXEC) {
+            match unified_fd_alloc(kernel_syscall_process_key(), arg) {
                 UnifiedFdAllocResult::Full => {
                     let limit: usize = kernel_syscall_fd_limit_soft();
-                    if (x2 >= limit) {
+                    if (arg >= limit) {
                         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
                     }
                     kernel_boot_log_resource_exhausted("process fd table", limit);
@@ -11172,7 +11173,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOMEM), current_authority);
                         }
                         UnifiedFdInstallResult::Ok => {
-                            if (command == LINUX_F_DUPFD_CLOEXEC) {
+                            if (cmd == LINUX_F_DUPFD_CLOEXEC) {
                                 match unified_fd_set_close_on_exec(
                                         kernel_syscall_process_key(),
                                         new_fd, true) {
@@ -11195,50 +11196,51 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // dup3() forms the accepted-fd -> stdin -> stdout aliases used by
         // HTTPd and lets ash preserve its terminal on a private descriptor
         // across background-job stdin redirection.
-        let old_fd: usize = x0;
-        let new_fd: usize = x1;
-        if (x2 != 0 || old_fd == new_fd) {
+        let oldfd: usize = x0;
+        let newfd: usize = x1;
+        let flags: usize = x2;
+        if (flags != 0 || oldfd == newfd) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
-        if (kernel_connected_fd_is_open(old_fd) == false) {
-            if (kernel_regular_fd_duplicate(old_fd, new_fd) == false) {
+        if (kernel_connected_fd_is_open(oldfd) == false) {
+            if (kernel_regular_fd_duplicate(oldfd, newfd) == false) {
                 return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
             }
-            return syscall_finish_current(frame, SyscallAction::Resume(new_fd), current_authority);
+            return syscall_finish_current(frame, SyscallAction::Resume(newfd), current_authority);
         }
-        if (syscall_fd_is_plain(new_fd)) {
-            match unified_fd_close(kernel_syscall_process_key(), new_fd) {
+        if (syscall_fd_is_plain(newfd)) {
+            match unified_fd_close(kernel_syscall_process_key(), newfd) {
                 UnifiedFdResult::Invalid => {
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
                 }
                 UnifiedFdResult::Ok => {}
             }
         }
-        if (kernel_connected_fd_is_open(new_fd)) {
+        if (kernel_connected_fd_is_open(newfd)) {
             match frame {
                 MaybeFrame::Frame(entry) => {
                     if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
                     return syscall_connected_release_frame(entry, current_authority,
-                        new_fd, SyscallConnectedRelease::Replace, old_fd);
+                        newfd, SyscallConnectedRelease::Replace, oldfd);
                 }
                 MaybeFrame::NoFrame => {
-                    if (kernel_connected_descriptor_close(new_fd) == false) {
+                    if (kernel_connected_descriptor_close(newfd) == false) {
                         return syscall_finish_current(MaybeFrame::NoFrame,
                             SyscallAction::Resume(LINUX_EAGAIN), current_authority);
                     }
-                    if (kernel_connected_fd_duplicate(old_fd, new_fd) == false) {
+                    if (kernel_connected_fd_duplicate(oldfd, newfd) == false) {
                         return syscall_finish_current(MaybeFrame::NoFrame,
                             SyscallAction::Resume(LINUX_EINVAL), current_authority);
                     }
                     return syscall_finish_current(MaybeFrame::NoFrame,
-                        SyscallAction::Resume(new_fd), current_authority);
+                        SyscallAction::Resume(newfd), current_authority);
                 }
             }
         }
-        if (kernel_connected_fd_duplicate(old_fd, new_fd) == false) {
+        if (kernel_connected_fd_duplicate(oldfd, newfd) == false) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
-        return syscall_finish_current(frame, SyscallAction::Resume(new_fd), current_authority);
+        return syscall_finish_current(frame, SyscallAction::Resume(newfd), current_authority);
     }
 
     if (number == 57) {
@@ -11284,6 +11286,9 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == 198) {
+        let family: usize = x0;
+        let type: usize = x1;
+        let protocol: usize = x2;
         // socket(AF_INET, SOCK_STREAM, 0). GitHub issue #1910: of the type
         // flags only SOCK_CLOEXEC (O_CLOEXEC's value) is taken, as accept4
         // takes it (#1901); SOCK_NONBLOCK and any other bit are EINVAL,
@@ -11293,10 +11298,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // is EAFNOSUPPORT, as Linux answers one it was built without. musl's
         // nscd lookup (getpwnam, initgroups) treats exactly that error as
         // "no nscd" and reads /etc; EINVAL made BusyBox su fail.
-        if (x0 != 2 && x0 != 10) {
+        if (family != 2 && family != 10) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EAFNOSUPPORT), current_authority);
         }
-        if ((x1 | LINUX_O_CLOEXEC) != (1 | LINUX_O_CLOEXEC) || x2 != 0) {
+        if ((type | LINUX_O_CLOEXEC) != (1 | LINUX_O_CLOEXEC) || protocol != 0) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
         match kernel_socket_fd_alloc(4) {
@@ -11315,7 +11320,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
                 }
                 UnifiedOpenResult::Ok => {
-                    if (x1 != 1) {
+                    if (type != 1) {
                         match unified_fd_set_close_on_exec(
                                 kernel_syscall_process_key(), created_socket_fd, true) {
                             UnifiedFdResult::Invalid => {}
@@ -11403,42 +11408,44 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == 210) {
+        let fd: usize = x0;
+        let how: usize = x1;
         // shutdown(1, SHUT_WR) is a connected stream's end-of-response
         // boundary. Its writes are transmitted independently of RX ownership.
         // GitHub issue #1902: as Linux's __sys_shutdown_sock, an unused fd
         // is EBADF and a non-socket ENOTSOCK first, then a `how` past
         // SHUT_RDWR is EINVAL, then an unconnected socket ENOTCONN.
-        let not_socket: usize = syscall_socket_fd_errno(x0);
+        let not_socket: usize = syscall_socket_fd_errno(fd);
         if (not_socket != 0) {
             return syscall_finish_current(frame, SyscallAction::Resume(not_socket), current_authority);
         }
-        if (x1 > 2) {
+        if (how > 2) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
         // GitHub issue #1908 (decision B): any connected socket. SHUT_RD
         // marks the connection so reads end at EOF once its buffer is
         // drained; SHUT_WR and SHUT_RDWR send the FIN and release the
         // connection, after which reads are EOF and writes EPIPE.
-        if (kernel_connected_fd_is_open(x0) && x1 == 0) {
+        if (kernel_connected_fd_is_open(fd) && how == 0) {
             return syscall_finish_current(frame,
-                SyscallAction::Resume(syscall_shutdown_read(x0)), current_authority);
+                SyscallAction::Resume(syscall_shutdown_read(fd)), current_authority);
         }
-        if (kernel_connected_fd_is_open(x0)) {
+        if (kernel_connected_fd_is_open(fd)) {
             match frame {
                 MaybeFrame::Frame(entry) => {
                     return syscall_connected_release_frame(entry, current_authority,
-                        x0, SyscallConnectedRelease::Transport, 0);
+                        fd, SyscallConnectedRelease::Transport, 0);
                 }
                 MaybeFrame::NoFrame => {
                     let direct_shutdown_slot: usize =
-                        match kernel_connection_fd_lookup(x0) {
+                        match kernel_connection_fd_lookup(fd) {
                             KernelConnectionLookupResult::Missing => {
                                 return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
                             }
                             KernelConnectionLookupResult::Found(found) => { found }
                         };
                     let direct_shutdown_generation: usize =
-                        kernel_connection_fd_identity(x0);
+                        kernel_connection_fd_identity(fd);
                     match kernel_connected_transport_release(
                             direct_shutdown_slot, direct_shutdown_generation) {
                         KernelTransportReleaseResult::NotOpen => {
@@ -11462,13 +11469,13 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // SHUT_WR is 0 and changes nothing, and SHUT_RD or SHUT_RDWR stops
         // listening (tcp_disconnect): the socket goes back to Bound, so
         // accept is EINVAL and listen may be called again.
-        match kernel_listener_fd_lookup(x0) {
+        match kernel_listener_fd_lookup(fd) {
             KernelListenerLookupResult::Missing => {}
             KernelListenerLookupResult::Found(found) => {
                 if (kernel_listener_state(found) != UnifiedListenerState::Listening) {
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOTCONN), current_authority);
                 }
-                if (x1 != 1 && kernel_listener_set_state(
+                if (how != 1 && kernel_listener_set_state(
                         found, UnifiedListenerState::Bound) == false) {
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOTCONN), current_authority);
                 }
@@ -11538,8 +11545,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
     }
     if (number == AARCH64_NR_WAIT4) {
-        let requested_pid: usize = x0;
-        let wait_options: usize = x2;
+        let upid: usize = x0;
+        let options: usize = x2;
+        let stat_addr: usize = x1;
+        let ru: usize = x3;
         // GitHub issue #244: x0's expected pid is the live child's own
         // pid if it hasn't exited yet, or the last reaped child's pid if
         // it has -- the live child's pid alone would wrongly read back
@@ -11552,11 +11561,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // was exact while a parent could have one child. With several,
         // wait4(pid) for any of them but the newest would have been
         // -EINVAL.
-        let selecting: bool = requested_pid != ~(0 as usize);
+        let selecting: bool = upid != ~(0 as usize);
         let known_child: bool =
-            kernel_process_current_has_child_pid(requested_pid) ||
-            (requested_pid != 0 &&
-             requested_pid == kernel_process_last_reaped_pid(current_authority));
+            kernel_process_current_has_child_pid(upid) ||
+            (upid != 0 &&
+             upid == kernel_process_last_reaped_pid(current_authority));
         // GitHub issue #248: no longer rejects a child-status caller here
         // (kernel_process_is_child() used to gate this to the tree root
         // only) -- kernel_process_current_has_child_pid()/_last_reaped_pid()
@@ -11565,15 +11574,15 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // now per-slot too, so any live process may legitimately wait4()
         // for its own live child, not just the root.
         if ((selecting && known_child == false) ||
-            (wait_options != 0 && wait_options != LINUX_WNOHANG)) {
+            (options != 0 && options != LINUX_WNOHANG)) {
             return syscall_wait4_resume(frame, LINUX_EINVAL, current_authority, 0);
         }
-        // GitHub issue #1314: a non-null rusage (x3) gets a zeroed 144-byte
+        // GitHub issue #1314: a non-null rusage (ru) gets a zeroed 144-byte
         // struct rusage, written before any wait so the blocked wake path
         // needs no second pointer. An unwritable one is EFAULT here, with
         // nothing reaped, where Linux reaps first and then faults.
-        if (x3 != 0) {
-            match user_range_check_write(current_authority, x3, 144) {
+        if (ru != 0) {
+            match user_range_check_write(current_authority, ru, 144) {
                 UserWriteRangeResult::Fault => {
                     return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
                 }
@@ -11604,12 +11613,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         let mut collectable: bool = kernel_process_child_waitable(decision_guard);
         if (selecting) {
             collectable = kernel_process_child_waitable_pid(decision_guard,
-                                                            requested_pid);
+                                                            upid);
         }
         let has_live_child: bool =
             kernel_process_current_has_live_child(decision_guard);
         let mut requested_for_held: usize = ~(0 as usize);
-        if (selecting) { requested_for_held = requested_pid; }
+        if (selecting) { requested_for_held = upid; }
         let zombie_stack_held: bool =
             kernel_process_current_child_zombie_stack_held(decision_guard,
                                                            requested_for_held);
@@ -11621,7 +11630,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             return syscall_finish_current(frame, SyscallAction::WaitInterrupt, current_authority);
         }
         if (collectable == false) {
-            if (wait_options == LINUX_WNOHANG) {
+            if (options == LINUX_WNOHANG) {
                 return syscall_wait4_resume(frame, 0, current_authority, 0);
             }
             // GitHub issue #244: block for real instead of returning
@@ -11636,7 +11645,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 // value via el0_context_set_x0 -- there is no way back
                 // into this handler's own code once the syscall took the
                 // Block path (a one-way tail branch, same as the UART-wait
-                // syscall this trampoline was built for). x1 (the status
+                // syscall this trampoline was built for). stat_addr (the status
                 // pointer) has to be remembered here and re-applied at wake
                 // time by kernel_syscall_wait4_deliver() -- issue #302
                 // moved that memory into the blocking parent's own
@@ -11658,8 +11667,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 // exit re-check in kernel_process_block_would_miss is what
                 // made that safe for ChildExit.
                 kernel_process_current_set_pending_block(current_authority,
-                    ProcessWaitReason::ChildExit, x1);
-                kernel_process_current_set_wait4_pid(current_authority, requested_pid);
+                    ProcessWaitReason::ChildExit, stat_addr);
+                kernel_process_current_set_wait4_pid(current_authority, upid);
                 workload_peer_wait_note(true);
                 return syscall_finish_current(frame, SyscallAction::Block, current_authority);
             }
@@ -11669,7 +11678,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // before it is reaped, so a faulting status pointer loses no child,
         // and the pid returned is the pid reaped -- not last_child_pid read
         // afterwards, which another child's exit on a peer can overwrite.
-        match kernel_process_current_zombie_pick(selecting, requested_pid) {
+        match kernel_process_current_zombie_pick(selecting, upid) {
             ProcessChildZombieResult::Missing => {
                 // Decided collectable above, in an earlier hold; a deferred
                 // reap of an ignored child can have taken it since. Ask again.
@@ -11677,8 +11686,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
             ProcessChildZombieResult::Found(picked) => {
                 let (zombie_pid, status_word) = picked;
-                if (x1 != 0) {
-                    match user_range_check_write(current_authority, x1, 4) {
+                if (stat_addr != 0) {
+                    match user_range_check_write(current_authority, stat_addr, 4) {
                         UserWriteRangeResult::Fault => {
                             return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
                         }
@@ -11828,26 +11837,26 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             SyscallAction::Resume(answer), current_authority);
     }
     if (number == AARCH64_NR_RT_SIGACTION) {
-        // rt_sigaction(signum, act, oldact, sigsetsize). Every standard
+        // rt_sigaction(sig, act, oact, sigsetsize). Every standard
         // signal keeps its action (GitHub issue #629); SIGKILL and SIGSTOP
         // cannot have one, and real-time signals have no table here.
         // SIGCHLD=SIG_IGN is not merely a handler choice on Linux: children
         // must not remain as zombies, which sigchld_ignored carries.
-        let signum: usize = x0;
+        let sig: usize = x0;
         let act: usize = x1;
-        let oldact: usize = x2;
-        if (signal_is_standard(signum) == false ||
-            signum == LINUX_SIGKILL || signum == LINUX_SIGSTOP) {
+        let oact: usize = x2;
+        if (signal_is_standard(sig) == false ||
+            sig == LINUX_SIGKILL || sig == LINUX_SIGSTOP) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
-        if (oldact != 0) {
-            match user_range_check_write(current_authority, oldact,
+        if (oact != 0) {
+            match user_range_check_write(current_authority, oact,
                                          user_abi_sigaction_bytes(user_abi_current())) {
                 UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
                 UserWriteRangeResult::Ok(range) => {
                     let mut old: SignalAction =
-                        kernel_process_current_signal_action(current_authority, signum);
-                    if (signum == LINUX_SIGCHLD &&
+                        kernel_process_current_signal_action(current_authority, sig);
+                    if (sig == LINUX_SIGCHLD &&
                         kernel_process_current_sigchld_ignored(current_authority)) {
                         old.handler = 1;
                     }
@@ -11892,7 +11901,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                          restorer == 0)) {
                         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
                     }
-                    if (signum == LINUX_SIGCHLD) {
+                    if (sig == LINUX_SIGCHLD) {
                         kernel_process_current_set_sigchld_ignored(current_authority,
                             handler == 1);
                     }
@@ -11900,7 +11909,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                         handler as usize, flags as usize,
                         restorer as usize, mask as usize };
                     kernel_process_current_set_signal_action(current_authority,
-                        signum, action);
+                        sig, action);
                 }
             }
         }
@@ -11994,16 +12003,20 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
     }
     if (number == 205) {
+        let fd: usize = x0;
+        let usockaddr: usize = x1;
+        let usockaddr_len: usize = x2;
         return syscall_finish_current(frame,
-            syscall_getpeername(current_authority, x0, x1, x2), current_authority);
+            syscall_getpeername(current_authority, fd, usockaddr, usockaddr_len), current_authority);
     }
     if (number == 208) {
+        let fd: usize = x0;
         // setsockopt(fd, level, optname, optval, optlen): this kernel's
         // single-listener-per-port/single-connection model has no state any
         // real option here would change. GitHub issue #1893: as Linux's
         // sockfd_lookup, an unused fd is EBADF and a non-socket ENOTSOCK
         // before the optval pointer is validated.
-        match unified_fd_snapshot(kernel_syscall_process_key(), x0) {
+        match unified_fd_snapshot(kernel_syscall_process_key(), fd) {
             UnifiedFdSnapshot::Missing => {
                 return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
             }
@@ -12191,7 +12204,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_current(frame, SyscallAction::Resume(kernel_syscall_heap_break()), current_authority);
     }
     if (number == 222) {
-        let length: usize = x1;
+        let addr: usize = x0;
+        let len: usize = x1;
         let prot: usize = x2;
         let flags: usize = x3;
         let fd: usize = x4;
@@ -12208,12 +12222,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 fd != ~(0 as usize) || (prot & 0x4) != 0) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
-        if (length == 0 || length > ~(0xFFF as usize)) {
+        if (len == 0 || len > ~(0xFFF as usize)) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
-        let rounded: usize = (length + PAGE_SIZE - 1) & ~(0xFFF as usize);
+        let rounded: usize = (len + PAGE_SIZE - 1) & ~(0xFFF as usize);
         return syscall_finish_current(frame, syscall_mmap_anonymous(
-            current_authority, x0, rounded, shared, (flags & LINUX_MAP_FIXED) != 0), current_authority);
+            current_authority, addr, rounded, shared, (flags & LINUX_MAP_FIXED) != 0), current_authority);
     }
     if (number == 215) {
         // munmap(addr, len): see syscall_munmap_pages.

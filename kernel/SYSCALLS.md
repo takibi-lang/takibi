@@ -8,6 +8,13 @@ read with the DDB `unimpl` command; the DDB lane requires the table to be
 empty at its stop. This file exists so that state is documented rather than
 silently true.
 
+Argument registers (GitHub issue #1904): a dispatch arm reads `x0`..`x5`
+only in binding lines `let <linux name>: usize = x<k>;`, named as Linux
+names the k-th argument in `kernel/LINUX_SYSCALL_ARGS.tsv` (generated from
+Linux headers by `scripts/gen_linux_syscall_args.py`).
+`scripts/check_syscall_argument_order.py` enforces it; arms not yet
+converted are on its shrink-only `UNBOUND_ARMS` list (#1925).
+
 The BusyBox observations in this matrix come from tracing Alpine
 `busybox-static`/`busybox-extras` 1.37.0-r31 (ash and
 `httpd -f -p 8080 -h /`, with the latter dynamically linked against
