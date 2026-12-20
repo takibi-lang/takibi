@@ -59,4 +59,4 @@ def check_fixture_files():
 if __name__ == "__main__":
     check_fixture_files()
     report_pass("fixture-files", "benchmark files identify the load fixture (#1955)",
-                controls=4)
+                files=len(run_kernel_load.BENCHMARK_FILES))
