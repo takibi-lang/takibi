@@ -920,6 +920,7 @@ $(EXT2_HOST_OBJECT) $(EXT2_HOST_CALLGRAPH) &: $(EXT2_HOST_DIR)/ext2_host.tkb $(C
 		mv "$$tmp/facts/callgraph.tsv" "$(EXT2_HOST_CALLGRAPH)"
 $(LINUX_USER_BUILD_DIR)/ext2_host_stubs.o: $(EXT2_HOST_DIR)/host_stubs.S | $(LINUX_USER_BUILD_DIR)
 	$(LLVM_MC) --triple=$(LINUX_AMD64_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 $(EXT2_HOST_DIR)/ext2_host.exe: $(LINUX_USER_BUILD_DIR)/ext2_host_stubs.o | $(EXT2_HOST_CALLGRAPH)
 
 # GitHub issue #445: the kernel's own spinlock, compiled and run natively.
@@ -1012,9 +1013,11 @@ $(LINUX_USER_BUILD_DIR):
 
 $(COMMON_LINUX_STARTUP_O): $(COMMON_LINUX_STARTUP_S) | $(LINUX_USER_BUILD_DIR)
 	$(LLVM_MC) --triple=$(LINUX_AMD64_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 $(COMMON_LINUX_SYSCALL_O): $(COMMON_LINUX_SYSCALL_S) | $(LINUX_USER_BUILD_DIR)
 	$(LLVM_MC) --triple=$(LINUX_AMD64_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 # $(LINUX_USER_DIR)/%_exe.o <- $(LINUX_USER_DIR)/%.tkb (% matches "name/name").
 # Every linux_user test only ever needs the same minimal uart+print HAL --
@@ -1060,9 +1063,11 @@ $(LINUX_USER_DIR)/pool_space_replay/pool_space_replay_exe.o: $(LINUX_USER_DIR)/g
 
 $(LINUX_USER_DIR)/%_exe.o: $(LINUX_USER_DIR)/%.tkb $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(COMMON_LINUX_PRINT_BASE) $(TAKIBI)
 	$(NICE_HEAVY) $(TAKIBI) $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(LINUX_USER_EXTRA_SRCS) $< -o $@ $(ARCH_DIR_FLAGS) $(LINUX_USER_EXTRA_FLAGS) $(LINUX_UNUSED_CHECK) --check-unused-file $< --facts $@.facts
+	$(record_inputs)
 
 $(LINUX_USER_DIR)/%.exe: $(LINUX_USER_DIR)/%_exe.o $(COMMON_LINUX_STARTUP_O) $(COMMON_LINUX_SYSCALL_O)
 	$(LLD) -static -nostdlib -e _start $^ -o $@
+	$(record_inputs)
 
 ## linuxbuild: build linux_user/'s host-native Linux/AMD64 tests (no libc, _start -> app_main)
 # GitHub issue #788: two Make processes (allbuild's sub-make and a top-level
@@ -1451,6 +1456,13 @@ KERNEL_RPI5_PRODUCTION_ELF := $(KERNEL_BUILD_DIR)/kernel-production.elf
 KERNEL_RPI5_PRODUCTION_SHELL_ELF := $(KERNEL_BUILD_DIR)/kernel-production-shell.elf
 KERNEL_RPI5_DEBUG_ELF   := $(KERNEL_BUILD_DIR)/kernel-debug.elf
 
+# GitHub issue #1949: every link, assemble, kernel-object, image and image
+# patch recipe records its inputs ($^) in $@.inputs, so
+# scripts/kernel_elf_freshness.sh takes a kernel's source set from its use
+# closure (these files, recursively, plus each Takibi object's
+# facts/deps.d) instead of pruned directory trees.
+record_inputs = printf '%s\n' $^ >$@.inputs
+
 $(KERNEL_BUILD_DIR):
 	mkdir -p $@
 
@@ -1530,6 +1542,7 @@ MAKE_PID := $(shell echo $$PPID)
 $(KERNEL_EXT2_IMAGES): export E2FSPROGS_FAKE_TIME := $(KERNEL_EXT2_FAKE_TIME)
 
 $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT2_FIXTURE_DIR)/mutable.txt $(KERNEL_EXT2_FIXTURE_DIR)/index.html $(KERNEL_EXT2_FIXTURE_DIR)/about.html $(KERNEL_EXT2_FIXTURE_DIR)/icon.png $(KERNEL_EXT2_FIXTURE_DIR)/init.sh $(KERNEL_EXT2_FIXTURE_DIR)/fixtures.sh $(KERNEL_EXT2_FIXTURE_DIR)/httpd.sh $(KERNEL_EXT2_FIXTURE_DIR)/churn.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/script-interpreter-argument.sh $(KERNEL_EXT2_FIXTURE_DIR)/not-a-program $(KERNEL_EXT2_FIXTURE_DIR)/bad-interpreter.sh $(KERNEL_EXT2_FIXTURE_DIR)/crlf.sh $(KERNEL_EXT2_FIXTURE_DIR)/no-newline.sh $(KERNEL_EXT2_FIXTURE_DIR)/long-shebang.sh $(KERNEL_EXT2_FIXTURE_DIR)/inittab $(KERNEL_EXT2_FIXTURE_DIR)/large.txt $(KERNEL_EXT2_EQ_SH) $(KERNEL_RPI5_USER_PAYLOAD_ELF) $(KERNEL_BUSY_LOOP_A_ELF) $(KERNEL_BUSY_LOOP_B_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_REPORT_ELF) $(KERNEL_BUSY_LOOP_PLACEMENT_GUARD_ELF) $(KERNEL_BUSY_LOOP_PEER_SPIN_ELF) $(KERNEL_BUSY_LOOP_PEER_NET_WAKE_ELF) $(KERNEL_PEER_READ_ELF) $(KERNEL_CORE_READ_ELF) $(KERNEL_PEER_CONSOLE_ELF) $(KERNEL_PEER_TTY_ELF) $(KERNEL_PEER_SETTINGS_ELF) $(KERNEL_CLOEXEC_ELF) $(KERNEL_CLOEXEC_CHECK_ELF) $(KERNEL_PPOLL_PROBE_ELF) $(KERNEL_PIPE_PROBE_ELF) $(KERNEL_PIPE_CLOEXEC_CHECK_ELF) $(KERNEL_SYSCALL_FIXTURE_ELF) $(KERNEL_AFFINITY_ELF) $(KERNEL_SPREAD_ELF) $(KERNEL_MOVECOST_ELF) $(KERNEL_PEER_MUTATE_ELF) $(KERNEL_PROTOCOL_TRACE_ELF) $(KERNEL_PEER_EXEC_ELF) $(KERNEL_PEER_EXEC_IMAGE_ELF) $(KERNEL_PEER_FORK_ELF) $(KERNEL_PEER_SLEEP_ELF) $(KERNEL_SIGNAL_BOUNDARY_ELF) $(KERNEL_SIGNAL_TERMINAL_ELF) $(KERNEL_SIGNAL_TERMINAL_SKIP_ELF) $(KERNEL_NESTED_EXEC_ELF) $(KERNEL_NESTED_WRONG_IMAGE_ELF) $(KERNEL_EXEC_ENOMEM_ELFS) $(KERNEL_SESSION_ELF) $(KERNEL_SESSION_CHECK_ELF) $(KERNEL_TERMINAL_ELF) $(KERNEL_NESTED_FIXTURES) $(KERNEL_BUSYBOX_STATIC) $(KERNEL_HTTPD_ELF_SHAPES_O) scripts/buildcheck_httpd_elf_shapes.py $(KERNEL_BUSYBOX_EXTRAS) $(KERNEL_MUSL_LOADER) $(KERNEL_TASKSET) $(KERNEL_LOAD_PROGRAMS)/stress-ng $(KERNEL_LOAD_PROGRAMS)/hackbench scripts/make_interp_probe_elf.py scripts/make_wide_span_elf.py | $(KERNEL_USER_BUILD_DIR)
+	$(record_inputs)
 	python3 scripts/buildcheck_httpd_elf_shapes.py $(KERNEL_HTTPD_ELF_SHAPES_O) $(KERNEL_BUSYBOX_EXTRAS) $(KERNEL_MUSL_LOADER)
 	rm -f $@.$(MAKE_PID).tmp
 	truncate -s 6291456 $@.$(MAKE_PID).tmp
@@ -1753,6 +1766,7 @@ $(KERNEL_SHELL_EXT2_IMAGE): $(KERNEL_EXT2_IMAGE) \
 	$(KERNEL_EXT2_FIXTURE_DIR)/passwd $(KERNEL_EXT2_FIXTURE_DIR)/group \
 	$(KERNEL_HANG_CORE_ELF)
 	cp $(KERNEL_EXT2_IMAGE) $@.$(MAKE_PID).tmp
+	$(record_inputs)
 	debugfs -w -R 'rm /etc/inittab' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	E2FSPROGS_FAKE_TIME=1700000000 \
 		e2cp $(KERNEL_EXT2_FIXTURE_DIR)/inittab.shell $@.$(MAKE_PID).tmp:/etc/inittab
@@ -1800,21 +1814,27 @@ $(KERNEL_LOAD_PROGRAMS)/stress-ng $(KERNEL_LOAD_PROGRAMS)/hackbench &: scripts/b
 
 $(KERNEL_RPI5_ENTRY_O): $(KERNEL_RPI5_ENTRY_S) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 $(KERNEL_RPI5_USER_ENTRY_O): $(KERNEL_RPI5_USER_ENTRY_S) $(KERNEL_RPI5_EXC_CONTEXT) $(KERNEL_EXC_CONTEXT_OFFSETS) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 $(KERNEL_RPI5_FPSIMD_O): $(KERNEL_RPI5_FPSIMD_S) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 $(KERNEL_RPI5_PMU_O): $(KERNEL_PMU_S) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 $(KERNEL_RPI5_CALLER_FRAME_O): $(KERNEL_CALLER_FRAME_S) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 $(KERNEL_RPI5_CACHE_GEOMETRY_O): $(KERNEL_CACHE_GEOMETRY_S) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 # Every standalone EL0 Takibi object emits an audit and passes the same
 # per-file raw-dereference ratchet as the kernel objects. Entry points are
@@ -1823,6 +1843,7 @@ KERNEL_RAW_DEREF_DEPS := Makefile scripts/measure_trusted_base.py scripts/raw_de
 
 define KERNEL_EL0_COMPILE
 	$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $< --target $(RPI5_TARGET) --cpu $(RPI5_CPU) --no-frame-pointers --no-function-sections $(foreach entry,$(1),--external-entry $(entry)) --facts $@.facts -o $@
+	$(record_inputs)
 	python3 scripts/measure_trusted_base.py --check-raw-deref el0 $@.facts/rawderef.tsv $@.facts/deps.d
 endef
 
@@ -1840,44 +1861,56 @@ $(KERNEL_RPI5_USER_PAYLOAD_TKB_O): $(KERNEL_RPI5_USER_PAYLOAD_TKB) $(TAKIBI) $(K
 
 $(KERNEL_RPI5_USER_PAYLOAD_ASM_O): $(KERNEL_RPI5_USER_PAYLOAD_ASM_S) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 # Deliberately invalid descriptors belong only to user_payload ABI fixtures.
 $(KERNEL_USER_PAYLOAD_READV_O): $(KERNEL_USER_PAYLOAD_READV_S) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 $(KERNEL_RPI5_USER_PAYLOAD_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e initial_user_payload $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SIGALTSTACK_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e sigaltstack_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SHARED_MAPPING_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e shared_mapping_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_MMAP_REGION_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e mmap_region_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_CLOCK_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e realtime_clock_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_ITIMER_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e itimer_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
 $(KERNEL_CREDENTIALS_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e credentials_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 $(KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e signal_conformance_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 $(KERNEL_SIGCHLD_SIGINFO_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e sigchld_siginfo_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 $(KERNEL_SIGNAL_XFAIL_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e signal_xfail_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 # GitHub issue #448: the CPU-bound pair /etc/inittab starts. One source and
@@ -1892,26 +1925,32 @@ $(KERNEL_BUSY_LOOP_O): $(KERNEL_BUSY_LOOP_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS
 
 $(KERNEL_BUSY_LOOP_A_ELF): $(KERNEL_BUSY_LOOP_O)
 	$(LLD) -pie --no-dynamic-linker -e busy_loop_a $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_BUSY_LOOP_B_ELF): $(KERNEL_BUSY_LOOP_O)
 	$(LLD) -pie --no-dynamic-linker -e busy_loop_b $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_BUSY_LOOP_PLACEMENT_REPORT_ELF): $(KERNEL_BUSY_LOOP_O)
 	$(LLD) -pie --no-dynamic-linker -e busy_loop_placement_report $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_BUSY_LOOP_PLACEMENT_GUARD_ELF): $(KERNEL_BUSY_LOOP_O)
 	$(LLD) -pie --no-dynamic-linker -e busy_loop_placement_guard $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_BUSY_LOOP_PEER_SPIN_ELF): $(KERNEL_BUSY_LOOP_O)
 	$(LLD) -pie --no-dynamic-linker -e busy_loop_peer_spin $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_BUSY_LOOP_PEER_NET_WAKE_ELF): $(KERNEL_BUSY_LOOP_O)
 	$(LLD) -pie --no-dynamic-linker -e busy_loop_peer_net_wake $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PEER_READ_O): $(KERNEL_PEER_READ_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -1921,18 +1960,22 @@ $(KERNEL_PEER_READ_O): $(KERNEL_PEER_READ_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS
 
 $(KERNEL_PEER_READ_ELF): $(KERNEL_PEER_READ_O)
 	$(LLD) -pie --no-dynamic-linker -e peer_read $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_CORE_READ_ELF): $(KERNEL_PEER_READ_O)
 	$(LLD) -pie --no-dynamic-linker -e core_read $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PEER_CONSOLE_ELF): $(KERNEL_PEER_READ_O)
 	$(LLD) -pie --no-dynamic-linker -e peer_console $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PEER_TTY_ELF): $(KERNEL_PEER_READ_O)
 	$(LLD) -pie --no-dynamic-linker -e peer_tty $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PEER_SETTINGS_O): $(KERNEL_PEER_SETTINGS_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -1942,6 +1985,7 @@ $(KERNEL_PEER_SETTINGS_O): $(KERNEL_PEER_SETTINGS_TKB) $(TAKIBI) $(KERNEL_RAW_DE
 
 $(KERNEL_PEER_SETTINGS_ELF): $(KERNEL_PEER_SETTINGS_O)
 	$(LLD) -pie --no-dynamic-linker -e peer_settings $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_CLOEXEC_O): $(KERNEL_CLOEXEC_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -1951,10 +1995,12 @@ $(KERNEL_CLOEXEC_O): $(KERNEL_CLOEXEC_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | 
 
 $(KERNEL_CLOEXEC_ELF): $(KERNEL_CLOEXEC_O)
 	$(LLD) -pie --no-dynamic-linker -e cloexec_probe $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_CLOEXEC_CHECK_ELF): $(KERNEL_CLOEXEC_O)
 	$(LLD) -pie --no-dynamic-linker -e cloexec_check $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PPOLL_PROBE_O): $(KERNEL_PPOLL_PROBE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -1964,6 +2010,7 @@ $(KERNEL_PPOLL_PROBE_O): $(KERNEL_PPOLL_PROBE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_
 
 $(KERNEL_PPOLL_PROBE_ELF): $(KERNEL_PPOLL_PROBE_O)
 	$(LLD) -pie --no-dynamic-linker -e ppoll_probe $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PIPE_PROBE_O): $(KERNEL_PIPE_PROBE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -1973,10 +2020,12 @@ $(KERNEL_PIPE_PROBE_O): $(KERNEL_PIPE_PROBE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DE
 
 $(KERNEL_PIPE_PROBE_ELF): $(KERNEL_PIPE_PROBE_O)
 	$(LLD) -pie --no-dynamic-linker -e pipe_probe $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PIPE_CLOEXEC_CHECK_ELF): $(KERNEL_PIPE_PROBE_O)
 	$(LLD) -pie --no-dynamic-linker -e pipe_cloexec_check $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SYSCALL_FIXTURE_O): $(KERNEL_SYSCALL_FIXTURE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -1986,6 +2035,7 @@ $(KERNEL_SYSCALL_FIXTURE_O): $(KERNEL_SYSCALL_FIXTURE_TKB) $(TAKIBI) $(KERNEL_RA
 
 $(KERNEL_SYSCALL_FIXTURE_ELF): $(KERNEL_SYSCALL_FIXTURE_O)
 	$(LLD) -pie --no-dynamic-linker -e syscall_fixture $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_AFFINITY_O): $(KERNEL_AFFINITY_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -1995,6 +2045,7 @@ $(KERNEL_AFFINITY_O): $(KERNEL_AFFINITY_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) 
 
 $(KERNEL_AFFINITY_ELF): $(KERNEL_AFFINITY_O)
 	$(LLD) -pie --no-dynamic-linker -e affinity_probe $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SPREAD_O): $(KERNEL_SPREAD_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -2004,6 +2055,7 @@ $(KERNEL_SPREAD_O): $(KERNEL_SPREAD_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(
 
 $(KERNEL_SPREAD_ELF): $(KERNEL_SPREAD_O)
 	$(LLD) -pie --no-dynamic-linker -e spread_probe $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_MOVECOST_O): $(KERNEL_MOVECOST_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -2013,6 +2065,7 @@ $(KERNEL_MOVECOST_O): $(KERNEL_MOVECOST_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) 
 
 $(KERNEL_MOVECOST_ELF): $(KERNEL_MOVECOST_O)
 	$(LLD) -pie --no-dynamic-linker -e movecost_probe $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PEER_MUTATE_O): $(KERNEL_PEER_MUTATE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -2022,6 +2075,7 @@ $(KERNEL_PEER_MUTATE_O): $(KERNEL_PEER_MUTATE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_
 
 $(KERNEL_PEER_MUTATE_ELF): $(KERNEL_PEER_MUTATE_O)
 	$(LLD) -pie --no-dynamic-linker -e peer_mutate $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PROTOCOL_TRACE_O): $(KERNEL_PROTOCOL_TRACE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -2031,6 +2085,7 @@ $(KERNEL_PROTOCOL_TRACE_O): $(KERNEL_PROTOCOL_TRACE_TKB) $(TAKIBI) $(KERNEL_RAW_
 
 $(KERNEL_PROTOCOL_TRACE_ELF): $(KERNEL_PROTOCOL_TRACE_O)
 	$(LLD) -pie --no-dynamic-linker -e protocol_trace_probe $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PEER_EXEC_O): $(KERNEL_PEER_EXEC_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -2040,10 +2095,12 @@ $(KERNEL_PEER_EXEC_O): $(KERNEL_PEER_EXEC_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS
 
 $(KERNEL_PEER_EXEC_ELF): $(KERNEL_PEER_EXEC_O)
 	$(LLD) -pie --no-dynamic-linker -e peer_exec $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PEER_EXEC_IMAGE_ELF): $(KERNEL_PEER_EXEC_O)
 	$(LLD) -pie --no-dynamic-linker -e peer_exec_image $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_TERMINAL_O): $(KERNEL_TERMINAL_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -2053,6 +2110,7 @@ $(KERNEL_TERMINAL_O): $(KERNEL_TERMINAL_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) 
 
 $(KERNEL_TERMINAL_ELF): $(KERNEL_TERMINAL_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O)
 	$(LLD) -pie --no-dynamic-linker -e terminal_probe $^ -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SESSION_O): $(KERNEL_SESSION_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -2062,10 +2120,12 @@ $(KERNEL_SESSION_O): $(KERNEL_SESSION_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | 
 
 $(KERNEL_SESSION_ELF): $(KERNEL_SESSION_O)
 	$(LLD) -pie --no-dynamic-linker -e session_probe $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SESSION_CHECK_ELF): $(KERNEL_SESSION_O)
 	$(LLD) -pie --no-dynamic-linker -e session_check $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_NESTED_EXEC_O): $(KERNEL_NESTED_EXEC_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -2075,10 +2135,12 @@ $(KERNEL_NESTED_EXEC_O): $(KERNEL_NESTED_EXEC_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_
 
 $(KERNEL_NESTED_EXEC_ELF): $(KERNEL_NESTED_EXEC_O)
 	$(LLD) -pie --no-dynamic-linker -e nested_exec_probe $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_NESTED_WRONG_IMAGE_ELF): $(KERNEL_NESTED_EXEC_O)
 	$(LLD) -pie --no-dynamic-linker -e nested_exec_wrong_image $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_EXEC_ENOMEM_O): $(KERNEL_EXEC_ENOMEM_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -2088,6 +2150,7 @@ $(KERNEL_EXEC_ENOMEM_O): $(KERNEL_EXEC_ENOMEM_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_
 
 $(KERNEL_BUILD_DIR)/exec_enomem_cpu%.elf: $(KERNEL_EXEC_ENOMEM_O)
 	$(LLD) -pie --no-dynamic-linker -e exec_enomem_cpu$* $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SIGNAL_BOUNDARY_O): $(KERNEL_SIGNAL_BOUNDARY_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -2097,17 +2160,21 @@ $(KERNEL_SIGNAL_BOUNDARY_O): $(KERNEL_SIGNAL_BOUNDARY_TKB) $(TAKIBI) $(KERNEL_RA
 
 $(KERNEL_SIGNAL_BOUNDARY_ASM_O): $(KERNEL_DIR)/arch/arm64/kernel/signal_boundary_asm.S | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) -triple=$(RPI5_TARGET) -filetype=obj $< -o $@
+	$(record_inputs)
 
 $(KERNEL_SIGNAL_BOUNDARY_ELF): $(KERNEL_SIGNAL_BOUNDARY_O) $(KERNEL_SIGNAL_BOUNDARY_ASM_O)
 	$(LLD) -pie --no-dynamic-linker -e signal_boundary_probe $^ -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SIGNAL_TERMINAL_ELF): $(KERNEL_SIGNAL_BOUNDARY_O) $(KERNEL_SIGNAL_BOUNDARY_ASM_O)
 	$(LLD) -pie --no-dynamic-linker -e signal_terminal_probe $^ -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SIGNAL_TERMINAL_SKIP_ELF): $(KERNEL_SIGNAL_BOUNDARY_O) $(KERNEL_SIGNAL_BOUNDARY_ASM_O)
 	$(LLD) -pie --no-dynamic-linker -e signal_terminal_skip $^ -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PEER_FORK_O): $(KERNEL_PEER_FORK_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
@@ -2122,10 +2189,12 @@ $(KERNEL_PEER_SLEEP_O): $(KERNEL_PEER_SLEEP_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DE
 
 $(KERNEL_PEER_FORK_ELF): $(KERNEL_PEER_FORK_O)
 	$(LLD) -pie --no-dynamic-linker -e peer_fork $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_PEER_SLEEP_ELF): $(KERNEL_PEER_SLEEP_O)
 	$(LLD) -pie --no-dynamic-linker -e peer_sleep $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 # GitHub issue #980: the hung-core reboot probe, on the shell image only.
@@ -2136,11 +2205,13 @@ $(KERNEL_HANG_CORE_O): $(KERNEL_HANG_CORE_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS
 
 $(KERNEL_HANG_CORE_ELF): $(KERNEL_HANG_CORE_O)
 	$(LLD) -pie --no-dynamic-linker -e hang_core $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_RPI5_MAIN_O): $(KERNEL_RPI5_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(KERNEL_FREELIST_TKB) $(KERNEL_SLOTMAP_TKB) $(KERNEL_REFCOUNT_SLOTMAP_TKB) $(KERNEL_PAGE_TKB) $(KERNEL_ADDRESS_SPACE_TKB) $(KERNEL_USER_MEMORY_TKB) $(KERNEL_PROCESS_IMAGE_TKB) $(KERNEL_PROCESS_TKB) $(KERNEL_SYSCALL_TKB) $(KERNEL_ELF64_TKB) $(KERNEL_MEMORY_BLOCK_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_EXT2_TKB) $(KERNEL_EXT2_MUTATION_LOCK_TKB) $(KERNEL_EXT2_MUTATION_PROBE_TKB) $(KERNEL_LOG_TKB) $(KERNEL_RPI5_MMU_TKB) $(KERNEL_RPI5_ASID_TKB) $(KERNEL_RPI5_MMU_LAYOUT_TKB) $(KERNEL_RPI5_USER_EXTERN) $(KERNEL_RPI5_BOOT_EXTERN) $(KERNEL_RPI5_FPSIMD_EXTERN) $(KERNEL_PMU_EXTERN) $(KERNEL_CACHE_GEOMETRY_EXTERN) $(KERNEL_EXT2_TKZ) $(KERNEL_LZ4_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_RPI5_USB_XHCI_TKB) $(KERNEL_RPI5_GEM_TKB) $(KERNEL_NETCONFIG_TKB) $(KERNEL_ARP_TKB) $(KERNEL_CHECKSUM_TKB) $(KERNEL_ICMP_TKB) $(KERNEL_WIRE_TKB) $(KERNEL_TCP_TKB) $(KERNEL_SOCKET_CAP_TKB) $(KERNEL_RPI5_MEMORY_TKB) $(KERNEL_FDT_TKB) \
     $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_INTC_TKB) $(KERNEL_RPI5_TIMER_IRQ_TKB) $(KERNEL_RPI5_TIMER_TKB) $(KERNEL_RPI5_EXC_EVIDENCE_TKB) $(KERNEL_RPI5_VECTOR_TABLE_TKB) $(KERNEL_RPI5_EXC_FRAME_TKB) $(TAKIBI) Makefile scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/allowed_callers.tsv scripts/call_graph_table.py | $(KERNEL_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_RPI5_MMU_LAYOUT_TKB) $(KERNEL_RPI5_GEM_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_FDT_TKB) $< $(KERNEL_RPI5_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_UNUSED_CHECK_RPI5) $(DIAGNOSTIC_EVENT_IDS_POLICY) --kernel-allowed-callers scripts/allowed_callers.tsv --check-ext2-release-log --facts $@.facts -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_unused_coverage.py rpi5 $@.facts/deps.d
 	python3 scripts/buildcheck_ext2_mutation_guard.py $@.facts/callgraph.tsv
 	python3 scripts/buildcheck_ext2_reader_self_wait.py $@.facts/callgraph.tsv
@@ -2156,6 +2227,7 @@ $(KERNEL_RPI5_MAIN_O): $(KERNEL_RPI5_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(
 
 $(KERNEL_RPI5_ELF): $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_RPI5_LINK_LD) $(KERNEL_DIR)/arch/arm64/boot/link_qemu.ld scripts/buildcheck_asid_boot_config.py scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_kernel_asm_invariants.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_RPI5_LINK_LD) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $(KERNEL_RPI5_MAIN_O) -o $@ $(KERNEL_GC_LIST)
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_asm_invariants.py --pan-leaves-only $@
 	python3 scripts/buildcheck_rp1_dma_arena.py $@
 	python3 scripts/buildcheck_kernel_asm_invariants.py $@ 2 --ext2-reader-drop --asm-entries "$(KERNEL_ASM_ENTRIES)" --takibi-object $(KERNEL_RPI5_MAIN_O) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O)
@@ -2171,6 +2243,7 @@ $(KERNEL_RPI5_ELF): $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_
 $(KERNEL_EXT2_TKZ): $(KERNEL_EXT2_IMAGE) $(KERNEL_SHELL_EXT2_IMAGE) scripts/lz4_image.py
 	python3 scripts/lz4_image.py pack-pair $(KERNEL_EXT2_IMAGE) $(KERNEL_SHELL_EXT2_IMAGE) \
 		$(KERNEL_EXT2_TKZ).$(MAKE_PID).tmp $(KERNEL_SHELL_EXT2_TKZ).$(MAKE_PID).tmp
+	$(record_inputs)
 	mv $(KERNEL_SHELL_EXT2_TKZ).$(MAKE_PID).tmp $(KERNEL_SHELL_EXT2_TKZ)
 	mv $(KERNEL_EXT2_TKZ).$(MAKE_PID).tmp $(KERNEL_EXT2_TKZ)
 $(KERNEL_SHELL_EXT2_TKZ): $(KERNEL_EXT2_TKZ)
@@ -2179,6 +2252,7 @@ $(KERNEL_RPI5_TEST_SHELL_ELF): $(KERNEL_RPI5_ELF) $(KERNEL_EXT2_TKZ) \
 	$(KERNEL_SHELL_EXT2_TKZ) scripts/patch_embedded_image.py
 	python3 scripts/patch_embedded_image.py $(KERNEL_RPI5_ELF) \
 		$(KERNEL_EXT2_TKZ) $(KERNEL_SHELL_EXT2_TKZ) $@
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_asm_invariants.py $@ 2 --asm-entries "$(KERNEL_ASM_ENTRIES)" --takibi-object $(KERNEL_RPI5_MAIN_O) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O)
 	python3 scripts/buildcheck_elf_symbol_alignment.py $@ boot_page_pool_cell 16
 
@@ -2189,6 +2263,7 @@ $(KERNEL_RPI5_PRODUCTION_SHELL_ELF): $(KERNEL_RPI5_PRODUCTION_ELF) $(KERNEL_EXT2
 	$(KERNEL_SHELL_EXT2_TKZ) scripts/patch_embedded_image.py
 	python3 scripts/patch_embedded_image.py $(KERNEL_RPI5_PRODUCTION_ELF) \
 		$(KERNEL_EXT2_TKZ) $(KERNEL_SHELL_EXT2_TKZ) $@
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_asm_invariants.py $@ 2 --asm-entries "$(KERNEL_ASM_ENTRIES)" --takibi-object $(KERNEL_RPI5_PRODUCTION_O) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O)
 	python3 scripts/buildcheck_elf_symbol_alignment.py $@ boot_page_pool_cell 16
 
@@ -2197,6 +2272,7 @@ $(KERNEL_RPI5_PRODUCTION_SHELL_ELF): $(KERNEL_RPI5_PRODUCTION_ELF) $(KERNEL_EXT2
 # gives this second compile its complete depfile-backed source boundary.
 $(KERNEL_RPI5_MAIN_DEBUG_O): $(KERNEL_RPI5_MAIN_O) scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_RPI5_MMU_LAYOUT_TKB) $(KERNEL_RPI5_GEM_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_FDT_TKB) $(KERNEL_RPI5_MAIN_TKB) $(KERNEL_RPI5_COMPILE_FLAGS) $(KERNEL_UNUSED_CHECK_RPI5) $(DIAGNOSTIC_EVENT_IDS_POLICY) -g --facts $@.facts -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_unused_coverage.py rpi5 $@.facts/deps.d
 	python3 scripts/buildcheck_frame_size.py $@
 	python3 scripts/buildcheck_stack_depth.py $@
@@ -2205,6 +2281,7 @@ $(KERNEL_RPI5_MAIN_DEBUG_O): $(KERNEL_RPI5_MAIN_O) scripts/buildcheck_frame_size
 
 $(KERNEL_RPI5_DEBUG_ELF): $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $(KERNEL_RPI5_MAIN_DEBUG_O) $(KERNEL_RPI5_LINK_LD) $(KERNEL_DIR)/arch/arm64/boot/link_qemu.ld scripts/buildcheck_asid_boot_config.py scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_kernel_asm_invariants.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_RPI5_LINK_LD) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $(KERNEL_RPI5_MAIN_DEBUG_O) -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_asm_invariants.py $@ 2 --asm-entries "$(KERNEL_ASM_ENTRIES)" --takibi-object $(KERNEL_RPI5_MAIN_DEBUG_O) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O)
 	python3 scripts/buildcheck_elf_symbol_alignment.py $@ boot_page_pool_cell 16
 	python3 scripts/buildcheck_asid_boot_config.py image $@ $(KERNEL_RPI5_MAIN_DEBUG_O).facts/structs.tsv
@@ -2291,21 +2368,27 @@ KERNEL_QEMU_ENTRY_S := $(KERNEL_DIR)/arch/arm64/boot/entry_qemu.S
 
 $(KERNEL_QEMU_ENTRY_O): $(KERNEL_QEMU_ENTRY_S) | $(KERNEL_QEMU_BUILD_DIR)
 	$(LLVM_MC) --triple=$(QEMU_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 $(KERNEL_QEMU_USER_ENTRY_O): $(KERNEL_RPI5_USER_ENTRY_S) $(KERNEL_RPI5_EXC_CONTEXT) $(KERNEL_EXC_CONTEXT_OFFSETS) | $(KERNEL_QEMU_BUILD_DIR)
 	$(LLVM_MC) --triple=$(QEMU_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 $(KERNEL_QEMU_FPSIMD_O): $(KERNEL_RPI5_FPSIMD_S) | $(KERNEL_QEMU_BUILD_DIR)
 	$(LLVM_MC) --triple=$(QEMU_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 $(KERNEL_QEMU_PMU_O): $(KERNEL_PMU_S) | $(KERNEL_QEMU_BUILD_DIR)
 	$(LLVM_MC) --triple=$(QEMU_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 $(KERNEL_QEMU_CALLER_FRAME_O): $(KERNEL_CALLER_FRAME_S) | $(KERNEL_QEMU_BUILD_DIR)
 	$(LLVM_MC) --triple=$(QEMU_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 $(KERNEL_QEMU_CACHE_GEOMETRY_O): $(KERNEL_CACHE_GEOMETRY_S) | $(KERNEL_QEMU_BUILD_DIR)
 	$(LLVM_MC) --triple=$(QEMU_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 
 # GitHub issue #237: kernel/kernel/syscall.tkb's own `use` graph
 # unconditionally reaches kernel/fs/ext2/ext2.tkb -> kernel/drivers/block/
@@ -2326,6 +2409,7 @@ $(KERNEL_QEMU_CACHE_GEOMETRY_O): $(KERNEL_CACHE_GEOMETRY_S) | $(KERNEL_QEMU_BUIL
 $(KERNEL_QEMU_MAIN_O): $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(KERNEL_FREELIST_TKB) $(KERNEL_SLOTMAP_TKB) $(KERNEL_REFCOUNT_SLOTMAP_TKB) $(KERNEL_PAGE_TKB) $(KERNEL_ADDRESS_SPACE_TKB) $(KERNEL_USER_MEMORY_TKB) $(KERNEL_PROCESS_IMAGE_TKB) $(KERNEL_PROCESS_TKB) $(KERNEL_SYSCALL_TKB) $(KERNEL_ELF64_TKB) $(KERNEL_MEMORY_BLOCK_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_EXT2_TKB) $(KERNEL_EXT2_MUTATION_LOCK_TKB) $(KERNEL_EXT2_MUTATION_PROBE_TKB) $(KERNEL_LOG_TKB) $(KERNEL_RPI5_MMU_TKB) $(KERNEL_RPI5_ASID_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_RPI5_USER_EXTERN) $(KERNEL_RPI5_BOOT_EXTERN) $(KERNEL_RPI5_FPSIMD_EXTERN) $(KERNEL_PMU_EXTERN) $(KERNEL_CACHE_GEOMETRY_EXTERN) $(KERNEL_EXT2_IMAGE) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_NETCONFIG_TKB) $(KERNEL_ARP_TKB) $(KERNEL_CHECKSUM_TKB) $(KERNEL_ICMP_TKB) $(KERNEL_WIRE_TKB) $(KERNEL_TCP_TKB) $(KERNEL_SOCKET_CAP_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_FDT_TKB) \
     $(KERNEL_QEMU_UART_TKB) $(KERNEL_QEMU_INTC_TKB) $(KERNEL_QEMU_TIMER_IRQ_TKB) $(KERNEL_RPI5_TIMER_TKB) $(KERNEL_RPI5_EXC_EVIDENCE_TKB) $(KERNEL_RPI5_VECTOR_TABLE_TKB) $(KERNEL_RPI5_EXC_FRAME_TKB) $(TAKIBI) Makefile scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py scripts/allowed_callers.tsv scripts/call_graph_table.py | $(KERNEL_QEMU_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $< $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_UNUSED_CHECK_QEMU) $(DIAGNOSTIC_EVENT_IDS_POLICY) --kernel-allowed-callers scripts/allowed_callers.tsv --check-ext2-release-log --facts $@.facts -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_unused_coverage.py qemu $@.facts/deps.d
 	python3 scripts/buildcheck_ext2_mutation_guard.py $@.facts/callgraph.tsv
 	python3 scripts/buildcheck_ext2_reader_self_wait.py $@.facts/callgraph.tsv
@@ -2360,11 +2444,13 @@ $(KERNEL_QEMU_BUILD_DIR)/race-%-reverted-main.o: $(KERNEL_QEMU_MAIN_O) scripts/b
 
 $(KERNEL_QEMU_BUILD_DIR)/kernel-race-%.elf: $(KERNEL_QEMU_BUILD_DIR)/race-%-main.o $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_LINK_LD) scripts/buildcheck_kernel_asm_invariants.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_QEMU_LINK_LD) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_asm_invariants.py --pan-leaves-only $@
 	python3 scripts/buildcheck_gdb_helper_names.py $@ --only stall_probe.gdb
 
 $(KERNEL_QEMU_NET_WAKE_CONTROL_ELF): $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_NET_WAKE_CONTROL_O) $(KERNEL_QEMU_LINK_LD) $(KERNEL_RPI5_LINK_LD) scripts/buildcheck_kernel_asm_invariants.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_QEMU_LINK_LD) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_NET_WAKE_CONTROL_O) -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_asm_invariants.py --pan-leaves-only $@
 
 # GitHub issue #306: the hand-written prerequisite list on $(KERNEL_QEMU_MAIN_O)
@@ -2383,6 +2469,7 @@ $(KERNEL_QEMU_NET_WAKE_CONTROL_ELF): $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_E
 
 $(KERNEL_QEMU_ELF): $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_MAIN_O) $(KERNEL_QEMU_LINK_LD) $(KERNEL_RPI5_LINK_LD) scripts/buildcheck_asid_boot_config.py scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_kernel_asm_invariants.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_QEMU_LINK_LD) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_MAIN_O) -o $@ $(KERNEL_GC_LIST)
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_asm_invariants.py $@ 1 --ext2-reader-drop --asm-entries "$(KERNEL_ASM_ENTRIES)" --takibi-object $(KERNEL_QEMU_MAIN_O) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O)
 	python3 scripts/buildcheck_elf_symbol_alignment.py $@ boot_page_pool_cell 16
 	python3 scripts/buildcheck_asid_boot_config.py image $@ $(KERNEL_QEMU_MAIN_O).facts/structs.tsv
@@ -2435,6 +2522,7 @@ KERNEL_QEMU_DEBUG_ELF    := $(KERNEL_QEMU_BUILD_DIR)/kernel-debug.elf
 $(KERNEL_QEMU_MAIN_DEBUG_O): $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(KERNEL_FREELIST_TKB) $(KERNEL_SLOTMAP_TKB) $(KERNEL_REFCOUNT_SLOTMAP_TKB) $(KERNEL_PAGE_TKB) $(KERNEL_ADDRESS_SPACE_TKB) $(KERNEL_USER_MEMORY_TKB) $(KERNEL_PROCESS_IMAGE_TKB) $(KERNEL_PROCESS_TKB) $(KERNEL_SYSCALL_TKB) $(KERNEL_ELF64_TKB) $(KERNEL_MEMORY_BLOCK_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_EXT2_TKB) $(KERNEL_EXT2_MUTATION_LOCK_TKB) $(KERNEL_EXT2_MUTATION_PROBE_TKB) $(KERNEL_LOG_TKB) $(KERNEL_RPI5_MMU_TKB) $(KERNEL_RPI5_ASID_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_RPI5_USER_EXTERN) $(KERNEL_RPI5_BOOT_EXTERN) $(KERNEL_RPI5_FPSIMD_EXTERN) $(KERNEL_PMU_EXTERN) $(KERNEL_CACHE_GEOMETRY_EXTERN) $(KERNEL_EXT2_IMAGE) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_NETCONFIG_TKB) $(KERNEL_ARP_TKB) $(KERNEL_CHECKSUM_TKB) $(KERNEL_ICMP_TKB) $(KERNEL_WIRE_TKB) $(KERNEL_TCP_TKB) $(KERNEL_SOCKET_CAP_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_FDT_TKB) \
     $(KERNEL_QEMU_UART_TKB) $(KERNEL_QEMU_INTC_TKB) $(KERNEL_QEMU_TIMER_IRQ_TKB) $(KERNEL_RPI5_TIMER_TKB) $(KERNEL_RPI5_EXC_EVIDENCE_TKB) $(KERNEL_RPI5_VECTOR_TABLE_TKB) $(KERNEL_RPI5_EXC_FRAME_TKB) $(TAKIBI) Makefile scripts/buildcheck_frame_size.py scripts/buildcheck_stack_depth.py | $(KERNEL_QEMU_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $< $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_UNUSED_CHECK_QEMU) $(DIAGNOSTIC_EVENT_IDS_POLICY) -g --facts $@.facts -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_unused_coverage.py qemu $@.facts/deps.d
 	python3 scripts/buildcheck_frame_size.py $@
 	python3 scripts/buildcheck_stack_depth.py $@
@@ -2445,6 +2533,7 @@ $(KERNEL_QEMU_MAIN_DEBUG_O): $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_T
 
 $(KERNEL_QEMU_DEBUG_ELF): $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_MAIN_DEBUG_O) $(KERNEL_QEMU_LINK_LD) $(KERNEL_RPI5_LINK_LD) scripts/buildcheck_asid_boot_config.py scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_kernel_asm_invariants.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_QEMU_LINK_LD) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_MAIN_DEBUG_O) -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_asm_invariants.py $@ 1 --asm-entries "$(KERNEL_ASM_ENTRIES)" --takibi-object $(KERNEL_QEMU_MAIN_DEBUG_O) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O)
 	python3 scripts/buildcheck_elf_symbol_alignment.py $@ boot_page_pool_cell 16
 	python3 scripts/buildcheck_asid_boot_config.py image $@ $(KERNEL_QEMU_MAIN_DEBUG_O).facts/structs.tsv
@@ -3805,8 +3894,10 @@ rpi5-jtag-stub: $(KERNEL_BUILD_DIR)/jtag_stub.img
 $(KERNEL_BUILD_DIR)/jtag_stub.o: $(RPI5_JTAG_DIR)/jtag_stub.S
 	@mkdir -p $(dir $@)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
+	$(record_inputs)
 $(KERNEL_BUILD_DIR)/jtag_stub.elf: $(KERNEL_BUILD_DIR)/jtag_stub.o $(RPI5_JTAG_DIR)/jtag_stub.ld
 	$(LLD) -T $(RPI5_JTAG_DIR)/jtag_stub.ld $< -o $@
+	$(record_inputs)
 $(KERNEL_BUILD_DIR)/jtag_stub.img: $(KERNEL_BUILD_DIR)/jtag_stub.elf
 	$(LLVM_OBJCOPY) -O binary $< $@
 
@@ -3823,6 +3914,7 @@ $(KERNEL_QEMU_BUILD_DIR)/dma-fixture-%.o: $(KERNEL_QEMU_MAIN_O) scripts/build_qe
 	python3 scripts/measure_trusted_base.py --check-raw-deref qemu $@.facts/rawderef.tsv $@.facts/deps.d
 $(KERNEL_QEMU_BUILD_DIR)/kernel-dma-fixture-%.elf: $(KERNEL_QEMU_BUILD_DIR)/dma-fixture-%.o $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_LINK_LD) scripts/buildcheck_kernel_asm_invariants.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_QEMU_LINK_LD) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_asm_invariants.py --pan-leaves-only $@
 _kernelbuild-dma-qemu: $(KERNEL_DMA_ELF)
 kernelbuild-dma-qemu: build
@@ -3852,6 +3944,7 @@ $(KERNEL_QEMU_BUILD_DIR)/invariant-fixture.o: $(KERNEL_QEMU_MAIN_O) scripts/buil
 	python3 scripts/measure_trusted_base.py --check-raw-deref qemu $@.facts/rawderef.tsv $@.facts/deps.d
 $(KERNEL_INVARIANT_ELF): $(KERNEL_QEMU_BUILD_DIR)/invariant-fixture.o $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_LINK_LD) scripts/buildcheck_kernel_asm_invariants.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_QEMU_LINK_LD) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_asm_invariants.py $@ 1 --asm-entries "$(KERNEL_ASM_ENTRIES)" --takibi-object $(KERNEL_QEMU_BUILD_DIR)/invariant-fixture.o $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O)
 _kernelbuild-invariant-qemu: $(KERNEL_INVARIANT_ELF)
 kernelbuild-invariant-qemu: build
@@ -3884,19 +3977,23 @@ KERNEL_PRODUCTION_UNUSED_CHECK_RPI5 := $(KERNEL_PRODUCTION_ENTRIES) \
 	$(foreach file,$(filter-out $(KERNEL_TEST_CLASS_TKB),$(KERNEL_UNUSED_CHECKED) $(KERNEL_UNUSED_CHECKED_RPI5)),--check-unused-file $(file))
 $(KERNEL_QEMU_PRODUCTION_O): $(KERNEL_QEMU_PRODUCTION_TKB) $(KERNEL_EXT2_IMAGE) $(TAKIBI) Makefile scripts/allowed_callers.tsv scripts/buildcheck_production_image.py scripts/trust_class.py scripts/trust_class.tsv scripts/measure_trusted_base.py | $(KERNEL_QEMU_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_QEMU_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_QEMU_USB_ABSENT_TKB) $(KERNEL_QEMU_MMU_LAYOUT_TKB) $(KERNEL_FDT_TKB) $(KERNEL_QEMU_MEMORY_TKB) $(KERNEL_QEMU_VIRTIO_NET_TKB) $(KERNEL_VIRTIO_BLK_TKB) $< $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_PRODUCTION_UNUSED_CHECK_QEMU) --kernel-allowed-callers scripts/allowed_callers.tsv --facts $@.facts -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_production_image.py $@.facts/deps.d
 	python3 scripts/measure_trusted_base.py --check-string-casts qemu $@.facts/deps.d
 -include $(KERNEL_QEMU_PRODUCTION_O).facts/deps.d
 $(KERNEL_RPI5_PRODUCTION_O): $(KERNEL_RPI5_PRODUCTION_TKB) $(KERNEL_EXT2_TKZ) $(TAKIBI) Makefile scripts/allowed_callers.tsv scripts/buildcheck_production_image.py scripts/trust_class.py scripts/trust_class.tsv scripts/measure_trusted_base.py | $(KERNEL_BUILD_DIR)
 	$(NICE_HEAVY) $(TAKIBI) $(KERNEL_RPI5_UART_TKB) $(KERNEL_RPI5_PCIE_TKB) $(KERNEL_RPI5_MMU_LAYOUT_TKB) $(KERNEL_RPI5_GEM_TKB) $(KERNEL_VIRTIO_BLK_TKB) $(KERNEL_FDT_TKB) $< $(KERNEL_RPI5_COMPILE_FLAGS) $(KERNEL_RAW_CONFINE) $(KERNEL_EXECUTION_MODEL) $(KERNEL_PRODUCTION_UNUSED_CHECK_RPI5) --kernel-allowed-callers scripts/allowed_callers.tsv --facts $@.facts -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_production_image.py $@.facts/deps.d
 	python3 scripts/measure_trusted_base.py --check-string-casts rpi5 $@.facts/deps.d
 -include $(KERNEL_RPI5_PRODUCTION_O).facts/deps.d
 $(KERNEL_QEMU_PRODUCTION_ELF): $(KERNEL_QEMU_PRODUCTION_O) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $(KERNEL_QEMU_LINK_LD) scripts/buildcheck_production_image.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_QEMU_LINK_LD) $(KERNEL_QEMU_ENTRY_O) $(KERNEL_QEMU_USER_ENTRY_O) $(KERNEL_QEMU_FPSIMD_O) $(KERNEL_QEMU_PMU_O) $(KERNEL_QEMU_CALLER_FRAME_O) $(KERNEL_QEMU_CACHE_GEOMETRY_O) $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_production_image.py $(KERNEL_QEMU_PRODUCTION_O).facts/deps.d --elf $@
 $(KERNEL_RPI5_PRODUCTION_ELF): $(KERNEL_RPI5_PRODUCTION_O) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $(KERNEL_RPI5_LINK_LD) scripts/buildcheck_production_image.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_RPI5_LINK_LD) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_production_image.py $(KERNEL_RPI5_PRODUCTION_O).facts/deps.d --elf $@
 .PHONY: _kernelbuild-production kernelbuild-production
 _kernelbuild-production: $(KERNEL_QEMU_PRODUCTION_ELF) $(KERNEL_RPI5_PRODUCTION_ELF)
@@ -3987,6 +4084,7 @@ $(KERNEL_BUILD_DIR)/gem-tx-fixture-%.o: $(KERNEL_RPI5_MAIN_O) scripts/build_rpi5
 	python3 scripts/measure_trusted_base.py --check-raw-deref rpi5 $@.facts/rawderef.tsv $@.facts/deps.d
 $(KERNEL_BUILD_DIR)/kernel-gem-tx-fixture-%.elf: $(KERNEL_BUILD_DIR)/gem-tx-fixture-%.o $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $(KERNEL_RPI5_LINK_LD) scripts/buildcheck_kernel_asm_invariants.py
 	$(LLD) $(KERNEL_LDFLAGS) -T $(KERNEL_RPI5_LINK_LD) $(KERNEL_RPI5_ENTRY_O) $(KERNEL_RPI5_USER_ENTRY_O) $(KERNEL_RPI5_FPSIMD_O) $(KERNEL_RPI5_PMU_O) $(KERNEL_RPI5_CALLER_FRAME_O) $(KERNEL_RPI5_CACHE_GEOMETRY_O) $< -o $@
+	$(record_inputs)
 	python3 scripts/buildcheck_kernel_asm_invariants.py --pan-leaves-only $@
 _kernelbuild-gem-tx-rpi5: $(KERNEL_GEM_TX_ELFS)
 kernelbuild-gem-tx-rpi5: build

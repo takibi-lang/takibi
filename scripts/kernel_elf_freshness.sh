@@ -16,37 +16,17 @@
 # who bypassed make, and it says which target to run rather than only that
 # something is wrong.
 #
-# kernel/build is build OUTPUT, not source, and is never searched (GitHub
-# issue #1590): the riscv32 bare-metal controls write planted .S files
-# there, and treating them as sources refused every QEMU lane after them
-# even straight after `make kernelbuild-check`. The optional third argument
-# names the tree to search; only the controls pass it.
-#
-# Another arch's tree is not a source either (GitHub issue #1841): every lane
-# runs an arm64 kernel, and a riscv-only edit under kernel/arch/riscv refused
-# every QEMU lane even straight after `make kernelbuild-check`, because make
-# rightly rebuilt nothing. The optional fourth argument names the kernel's
-# arch; every kernel/arch/<other> is pruned, and for a non-riscv kernel
-# so is every kernel/tests/riscv32_* (GitHub issue #1942).
-#
-# Another platform's tree is not a source either (GitHub issue #1827): an
-# RPi5-only edit under kernel/platform/rpi5 refused kernelcheck-qemu-main
-# straight after `make kernelbuild-check`, the same shape as #1841. The
-# optional fifth argument names the kernel's platform; by default it is
-# rpi5 for a kernel under kernel/build/rpi5/ and qemu otherwise, and every
-# kernel/platform/<other> is pruned.
+# The source set is the kernel's use closure, not a directory tree (GitHub
+# issue #1949): scripts/kernel_elf_sources.py walks the link rule's recorded
+# inputs (<elf>.inputs, Makefile's record_inputs) and every Takibi object's
+# compiler deps.d. Searching kernel/ and lib/ with per-arch and per-platform
+# pruning (#1590, #1841, #1827) let a riscv-only file refuse arm64 lanes
+# (D2838) and hid the kernel/platform/rpi5 files the QEMU kernel imports.
+# The optional third argument names the repo root; only the controls pass it.
 kernel_elf_refuse_stale() {
     local elf="$1"
     local label="${2:-$(basename "$elf")}"
     local repo_root="${3:-}"
-    local arch="${4:-arm64}"
-    local platform="${5:-}"
-    if [ -z "$platform" ]; then
-        case "$elf" in
-            */kernel/build/rpi5/*) platform=rpi5 ;;
-            *) platform=qemu ;;
-        esac
-    fi
     if [ -z "$repo_root" ]; then
         repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
     fi
@@ -55,22 +35,19 @@ kernel_elf_refuse_stale() {
              "\`make kernelbuild-check\`." >&2
         return 1
     fi
-    # The riscv32 test programs (kernel/tests/riscv32_*) are not an arm64
-    # kernel's sources either (GitHub issue #1942: a console_test.tkb edit
-    # refused kernelcheck-qemu-main straight after kernelbuild-check).
-    local riscv_tests_prune="-false"
-    [ "$arch" = riscv ] || riscv_tests_prune="-prune"
-    local newer
-    newer="$(find "$repo_root/kernel" "$repo_root/lib" \
-        -path "$repo_root/kernel/build" -prune -o \
-        \( -path "$repo_root/kernel/arch/*" ! -path "$repo_root/kernel/arch/*/*" \
-           ! -path "$repo_root/kernel/arch/$arch" -prune \) -o \
-        \( -path "$repo_root/kernel/platform/*" ! -path "$repo_root/kernel/platform/*/*" \
-           ! -path "$repo_root/kernel/platform/$platform" -prune \) -o \
-        \( -path "$repo_root/kernel/tests/riscv32_*" ! -path "$repo_root/kernel/tests/riscv32_*/*" \
-           $riscv_tests_prune \) -o \
-        \( -name '*.tkb' -o -name '*.S' -o -name '*.ld' \) \
-        -newer "$elf" -print -quit 2>/dev/null)"
+    local newer status=0
+    newer="$(python3 "$(dirname "${BASH_SOURCE[0]}")/kernel_elf_sources.py" \
+        "$repo_root" "$elf")" || status=$?
+    if [ "$status" -eq 2 ]; then
+        echo "error: $label has no recorded link inputs ($elf.inputs), so" \
+             "its sources are unknown; it was built before GitHub issue" \
+             "#1949 or by a rule without record_inputs. Build it with" \
+             "\`make kernelbuild-check\`." >&2
+        return 1
+    elif [ "$status" -ne 0 ]; then
+        echo "error: could not compute the sources of $label." >&2
+        return 1
+    fi
     if [ -n "$newer" ]; then
         echo "error: $label is older than ${newer#$repo_root/}, so this lane" \
              "would test a kernel that does not contain the change under" \

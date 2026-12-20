@@ -18,26 +18,6 @@ fail() { echo "FAIL kernel-elf-freshness control: $*" >&2; exit 1; }
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
-# A kernel newer than every source is accepted. `find -newer` compares against
-# the real tree, so the fixture only has to be newer than all of it.
-fresh="$tmp_dir/fresh.elf"
-: >"$fresh"
-kernel_elf_refuse_stale "$fresh" "fresh kernel" 2>/dev/null \
-    && claim || fail "a kernel newer than every source was refused"
-
-# A kernel older than the sources is refused, and the message names the target
-# that builds it -- the whole point, since `make kernelbuild` does not.
-stale="$tmp_dir/stale.elf"
-: >"$stale"
-touch -d '2000-01-01' "$stale"
-message="$(kernel_elf_refuse_stale "$stale" "stale kernel" 2>&1 || true)"
-kernel_elf_refuse_stale "$stale" "stale kernel" 2>/dev/null \
-    && fail "a kernel older than the sources was accepted" || claim
-grep -q "kernelbuild-check" <<<"$message" \
-    && claim || fail "the refusal did not name the target that builds it: $message"
-grep -q "stale kernel" <<<"$message" \
-    && claim || fail "the refusal did not name the kernel: $message"
-
 # A kernel that does not exist at all is refused rather than treated as fresh:
 # `find -newer` against a missing file matches nothing, which would otherwise
 # read exactly like an up-to-date build.
@@ -80,8 +60,23 @@ stale_after() { # <path> <what>: touching <path> must make the kernel stale
     out="$(kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>&1)" \
         && fail "$2 was accepted" || claim
     grep -q "$1" <<<"$out" && claim || fail "the refusal did not name $1: $out"
+    grep -q "kernelbuild-check" <<<"$out" && claim || fail "the refusal did not name the target that builds it: $out"
+    grep -q "built kernel" <<<"$out" && claim || fail "the refusal did not name the kernel: $out"
     touch -d '2001-01-01' "$tree/$1"
 }
+# An embedded user payload: main.o's recorded inputs name the image, whose
+# inputs name the payload ELF, whose inputs name its object, whose deps.d
+# names the payload source -- the closure follows every hop.
+mkdir -p "$tree/kernel/build/user/payload.o.facts" "$tree/kernel/user"
+for f in kernel/build/user/ext2.img kernel/build/user/payload.elf \
+         kernel/build/user/payload.o kernel/user/payload.tkb; do
+    : >"$tree/$f"; touch -d '2001-01-01' "$tree/$f"
+done
+printf '%s\n' kernel/build/user/ext2.img >"$tree/kernel/build/qemu/main.o.inputs"
+printf '%s\n' kernel/build/user/payload.elf >"$tree/kernel/build/user/ext2.img.inputs"
+printf '%s\n' kernel/build/user/payload.o >"$tree/kernel/build/user/payload.elf.inputs"
+printf 'kernel/build/user/payload.o: kernel/user/payload.tkb\n' \
+    >"$tree/kernel/build/user/payload.o.facts/deps.d"
 kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>/dev/null \
     && claim || fail "a kernel newer than its whole closure was refused"
 fresh_after kernel/build/riscv32_bare/hang/planted_start.S "a generated .S under kernel/build (#1590)"
@@ -92,6 +87,7 @@ stale_after kernel/arch/arm64/mm/mmu.tkb "an arm64 dependency edit"
 stale_after kernel/arch/arm64/boot/entry.S "an edit to an assembled input"
 stale_after kernel/arch/arm64/boot/link.ld "a linker-script edit"
 stale_after kernel/build/qemu/main.o "an object rebuilt but not relinked"
+stale_after kernel/user/payload.tkb "an embedded user payload source edit"
 
 # A kernel without recorded inputs (built before #1949) is refused rather
 # than read as fresh: no closure means nothing to compare.
