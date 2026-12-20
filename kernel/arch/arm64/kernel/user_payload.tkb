@@ -475,8 +475,16 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), svc5(200, 4, ptr_of(peer_base, 0), 16, 0, 0) != 0);
     fail_if(src_loc(), svc5(210, 4, 2, 0, 0, 0) != ENOTCONN_RC);
     fail_if(src_loc(), svc5(201, 4, 1, 0, 0, 0) != 0);
-    // GitHub issue #1938 (decision C): a listener is always POLLIN, as
-    // accept blocks until a connection; it was POLLNVAL.
+    // GitHub issue #1945: a listener is POLLIN only with an established
+    // connection queued (Linux inet_csk_listen_poll). Right after listen
+    // nothing is queued: a zero-timeout ppoll drives no RX and reports 0.
+    // An untimed ppoll then sleeps, driving RX, until the host's first
+    // connection is queued, and reports POLLIN.
+    payload_write_u64(signal_base, 0, 4 | (0x5 << 32));
+    payload_write_u64(time_base, 0, 0);
+    payload_write_u64(time_base, 8, 0);
+    fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, ptr_of(time_base, 0), 0, 0) != 0);
+    fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0);
     payload_write_u64(signal_base, 0, 4 | (0x5 << 32));
     fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
     fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1);
