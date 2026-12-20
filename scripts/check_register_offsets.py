@@ -51,7 +51,7 @@ SOURCES = {
     "pl011": ("spec", "ARM DDI 0183, PrimeCell UART (PL011) TRM, 3.2 summary"),
     # GitHub issue #1553: the riscv32 bare-metal hello's two blocks.
     "ns16550": ("spec", "TI PC16550D UART datasheet (SNLS378), Table 2 "
-                "register summary: RBR/THR at 0, LSR at 5 (byte registers; "
+                "register summary: RBR/THR at 0, IER at 1, IIR at 2, LSR at 5 (byte registers; "
                 "QEMU virt and takibi-hardware soc_map use reg-shift 0)"),
     "sifive-test": ("spec", "QEMU hw/misc/sifive_test.c: one 32-bit "
                     "finisher register at 0 of the virt test device"),
@@ -125,7 +125,9 @@ TABLES = {
         "cr": 0x30, "ifls": 0x34, "imsc": 0x38, "mis": 0x40, "icr": 0x44,
     }.items()},
     "Ns16550Regs": {
-        "thr": (0x00, None, "ns16550"),
+        "data": (0x00, None, "ns16550"),
+        "ier": (0x01, None, "ns16550"),
+        "iir": (0x02, None, "ns16550"),
         "lsr": (0x05, None, "ns16550"),
     },
     "TestFinisherRegs": {

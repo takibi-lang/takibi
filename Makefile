@@ -4137,7 +4137,8 @@ riscv32-tools-check:
 	@python3 scripts/buildcheck_hardware_lock.py --tools
 
 ## Bare-metal Takibi on riscv32 (#1553): kernel/tests/riscv32_bare/ prints
-## one line over the ns16550 UART. riscv32-bare-qemu boots it on QEMU virt
+## one line over the ns16550 UART (on QEMU virt first the ns16550 console check,
+## #1934, with one BREAK sent on stdin). riscv32-bare-qemu boots it on QEMU virt
 ## (exit through the test finisher); riscv32-bare-soc on the takibi-hardware
 ## SoC pinned in hardware.lock, in Verilator (needs make hardware-linux-sim
 ## once). riscv32-bare-qemu runs in allcheck through riscvcheck (D54, #1668);
