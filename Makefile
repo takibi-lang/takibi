@@ -4020,7 +4020,7 @@ hardware-linux-sim:
 ## planted-bug control that must fail. Not part of any aggregate and not
 ## in slowcheck (maintainer decision (B) on #1919): hardware_publish.sh runs
 ## it on every core-tier rev before pushing (1-2 h). hardware-formal-rv32-smoke
-## runs takibi-hardware's make ci subset (#1947, about 5 min; a checkout
+## runs takibi-hardware's make ci subset (#1947, about 4 min; a checkout
 ## from that commit on). JOBS=<n> bounds the parallel solvers;
 ## TAKIBI_HARDWARE_DIR=<clone> runs an unpublished clone.
 .PHONY: hardware-formal-rv32 hardware-formal-rv32-smoke
