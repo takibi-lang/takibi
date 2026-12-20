@@ -11079,11 +11079,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
         // GitHub issue #1901: F_SETFD also edits a connected socket's flag,
         // which accept4's SOCK_CLOEXEC sets; exec closes such a socket
-        // through kernel_connected_close_exec_descriptors. A listener
-        // keeps EBADF; socket()'s SOCK_CLOEXEC (#1910) sets its flag at
-        // creation, and exec's generic pass closes a listener as close(2).
+        // through kernel_connected_close_exec_descriptors. #1913: and a
+        // listening (or not yet listening) socket's, as Linux; exec's
+        // generic pass closes a listener as close(2), the same as for
+        // socket()'s SOCK_CLOEXEC (#1910).
         if (syscall_fd_is_plain(fd) == false &&
-            (command != LINUX_F_SETFD || kernel_connected_fd_is_open(fd) == false)) {
+            (command != LINUX_F_SETFD || syscall_socket_fd_errno(fd) != 0)) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
         }
         if (command == LINUX_F_SETFD) {

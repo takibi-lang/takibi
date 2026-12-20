@@ -468,6 +468,12 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), svc5(200, 4, ptr_of(peer_base, 0), 16, 0, 0) != 0);
     fail_if(src_loc(), svc5(210, 4, 2, 0, 0, 0) != ENOTCONN_RC);
     fail_if(src_loc(), svc5(201, 4, 1, 0, 0, 0) != 0);
+    // GitHub issue #1913: F_SETFD edits a listening socket's FD_CLOEXEC,
+    // as Linux; it is cleared again so the later exec probes keep fd 4.
+    fail_if(src_loc(), svc5(25, 4, 2, 1, 0, 0) != 0);
+    fail_if(src_loc(), svc5(25, 4, 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), svc5(25, 4, 2, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(25, 4, 1, 0, 0, 0) != 0);
 
     /* GitHub issue #1794: accept writes the peer's sockaddr_in and sets
      * *addrlen to 16. A 28-byte buffer keeps its 12-byte suffix; a
