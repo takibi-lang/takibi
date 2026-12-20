@@ -151,6 +151,10 @@ resource_lease_acquire() {
                  "$(resource_lease_holder_line "$holder")" >&2
             return 1
         fi
+        # GitHub issue #1944: scripts/lease_wait.py reads a wait as pending
+        # until a later `[lease] got` line; without it every driver deadline
+        # kept restarting after a board wait.
+        echo "[lease] got $resource" >&2
     fi
 
     today="$(date +%Y-%m-%d)"
@@ -221,6 +225,7 @@ resource_lease_suite_land_wait() {
             echo "FAIL resource-lease: a land still ran after ${RESOURCE_LEASE_TIMEOUT_SECONDS}s" >&2
             return 1
         }
+        echo "[lease] got past the land for the suite lease for $2" >&2
     fi
     exec {fd}>&-
 }

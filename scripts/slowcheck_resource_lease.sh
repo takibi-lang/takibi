@@ -118,10 +118,28 @@ grep -F "waiting for testboard" "$tmp_dir/wait.log" >/dev/null \
 grep -F "agent-a running slow" "$tmp_dir/wait.log" >/dev/null \
     && claim || fail "waiting did not name the holder"
 
+# GitHub issue #1944: a waiter that is granted the board says so. Without a
+# `[lease] got` line, scripts/lease_wait.py saw the wait as still pending and
+# the load and churn drivers reset every deadline for the rest of the run.
+env TAKIBI_SESSION_REGISTRY="$registry" TAKIBI_SESSION=agent-w \
+    TAKIBI_RESOURCE_LEASE_TIMEOUT=60 \
+    bash -c ". '$helper'; resource_lease_acquire testboard granted" \
+    >"$tmp_dir/granted.log" 2>&1 &
+granted=$!
+for _ in $(seq 1 300); do
+    grep -qF "waiting for testboard" "$tmp_dir/granted.log" && break
+    sleep 0.1
+done
+
 # The holder is a process, not a flag: killing it releases the board at once,
 # which is what makes an interrupted run and a stopped agent safe.
 kill -KILL "$first" 2>/dev/null || true
 wait "$first" 2>/dev/null || true
+wait "$granted" || fail "a waiter was not granted the released board"
+python3 -c "import sys; sys.path.insert(0, '$repo_root/scripts')
+from lease_wait import lease_pending
+sys.exit(1 if lease_pending(open('$tmp_dir/granted.log', 'rb').read()) else 0)" \
+    && claim || fail "a granted board wait still reads as pending: $(cat "$tmp_dir/granted.log")"
 timeout 5 env TAKIBI_SESSION_REGISTRY="$registry" TAKIBI_SESSION=agent-c \
     bash -c ". '$helper'; resource_lease_acquire testboard third" >/dev/null \
     && claim || fail "a killed holder left the board locked"
