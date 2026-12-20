@@ -4164,8 +4164,40 @@ let collect_bounds tyenv (cond : Ast.expr) : (int option * int option) StringMap
     | Ast.Eq -> update n (Some c)       (Some d)       acc
     | _ -> acc
   in
+  (* GitHub issue #1936: `n != k` excludes one value, which narrows only
+     when k is an end of n's range as the binding holds it (an unsigned
+     base's floor is 0): `v != 0` makes an unsigned v {1..}, and so does
+     the fallthrough of `if (v == 0 || ...) { return; }`. *)
+  let binding_range n = match StringMap.find_opt n tyenv with
+    | Some (t, _) ->
+        (match repr t with
+         | TRefinedInt (a, b, _) -> Some (Some a, Some b)
+         | t when is_unsigned_ty t -> Some (Some 0, None)
+         | _ -> None)
+    | None -> None in
+  let constrain_ne n (c, d) acc =
+    if d <> c + 1 then acc
+    else match binding_range n with
+      | Some (Some lo, _) when lo = c -> update n (Some (c + 1)) None acc
+      | Some (_, Some hi) when hi = d -> update n None (Some c) acc
+      | _ -> acc
+  in
   let rec go (e : Ast.expr) acc = match e.desc with
     | BinOp (And, e1, e2) -> go e2 (go e1 acc)
+    | BinOp (Ne, l, r) ->
+        let acc = match l.desc with
+          | Var n ->
+              (match range_of ~against:n r with
+               | Some rng -> constrain_ne n rng acc
+               | None -> acc)
+          | _ -> acc
+        in
+        (match r.desc with
+         | Var n ->
+             (match range_of ~against:n l with
+              | Some rng -> constrain_ne n rng acc
+              | None -> acc)
+         | _ -> acc)
     | BinOp ((Ge | Gt | Le | Lt | Eq) as op, l, r) ->
         let acc = match l.desc with
           | Var n ->
@@ -8679,6 +8711,24 @@ and check_expr senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : ty =
         | _ -> te
       in
       let te = adapt_actual_to_expected tyenv e te (strip_io expected) in
+      (* GitHub issue #1935: a compile-time constant (a `const` name, or
+         checked arithmetic over consts and literals) proves its own range,
+         as a literal does: folded exactly at its own type's width, its
+         value inside the refined target's range satisfies it. A fold that
+         wraps, overflows or names a runtime value is None and falls to the
+         ordinary "unproven" rejection. Const names cannot be shadowed by a
+         local (check_const_shadowing), so the fold reads the const. *)
+      let te = match repr (strip_io expected), repr te with
+        | TRefinedInt (lo, hi, _),
+          ((TI8|TI16|TI32|TI64|TIsize|TU8|TU16|TU32|TU64|TUsize) as base) ->
+            (match e.desc with
+             | IntLit _ -> te
+             | _ ->
+                 (match fold_at_ty base e with
+                  | Some k when k >= lo && k < hi -> TRefinedInt (k, k + 1, base)
+                  | _ -> te))
+        | _ -> te
+      in
       (* If expected type is io T: check compatibility with T (strip the storage qualifier) *)
       (* GitHub issue #310: append a guard-narrowing hint when THIS exact
          failure shape (an "unproven" value flowing into a refined/proven

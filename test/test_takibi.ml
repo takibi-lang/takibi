@@ -30868,16 +30868,73 @@ fn check() {
          "fn r1927(a: u8, b: {0..<9 as u8}) -> u8 { return a >> b; }" ();
        expect_type_error "shift count 8 is out of range for the 8-bit operand"
          "fn c1927(a: u8) -> u8 { return a << 8; }" ();
-       (* `s == 0 ||` does not narrow the low end, so `s - 1` is unproved. *)
-       expect_type_error "shift amount of type 'usize' is not proved below"
-         "fn sig1927(s: usize) -> usize {
-            if (s == 0 || s > 64) { return 0; } return 1 << (s - 1); }" ();
+       (* `s == 0 || s > 32` leaves s - 1 in 0..<32, which a u64 operand
+          accepts (GitHub issue #1936) but a too-wide guard does not. *)
+       expect_type_error "shift amount has range {0..<64}, which is not inside 0..<32"
+         "fn sig1927(s: u32) -> u32 {
+            if (s == 0 || s > 64) { return 0; } return (1 as u32) << (s - 1); }" ();
        with_codegen_target "aarch64-none-elf" (fun () ->
          expect_codegen_ok hex (); expect_codegen_ok ok ());
        with_codegen_target "riscv32-unknown-none-elf" (fun () ->
          expect_type_error
            "shift amount has range {0..<61}, which is not inside 0..<32" hex ();
          expect_codegen_ok ok ()));
+
+  (* GitHub issue #1935: a const (or const arithmetic) whose folded value
+     lies in a refined target's range satisfies it, as a literal does. *)
+  Alcotest.test_case
+    "issue #1935: a const satisfies a refined parameter containing its value"
+    `Quick
+    (fun () ->
+       expect_codegen_ok
+         "const V1935: u32 = 5;
+          const W1935: usize = 3;
+          fn f1935(v: {0..<32 as u32}) -> u32 { return 1 << v; }
+          fn g1935() -> u32 {
+            let a: {0..<8 as usize} = W1935 + 4;
+            return f1935(V1935) + f1935(V1935 * 6 + 1) + (a as u32); }" ();
+       (* Out of range, an end-exclusive edge, a wrapping fold, and a
+          runtime value stay rejected. *)
+       expect_type_error "cannot pass unproven u32 where {0..<32} is required"
+         "const V1935: u32 = 32;
+          fn f1935(v: {0..<32 as u32}) -> u32 { return v; }
+          fn g1935() -> u32 { return f1935(V1935); }" ();
+       expect_type_error "cannot pass unproven u8 where {0..<50} is required"
+         "const Z1935: u8 = 200;
+          fn f1935(v: {0..<50 as u8}) -> u8 { return v; }
+          fn g1935() -> u8 { return f1935(Z1935 + 100); }" ();
+       expect_type_error "cannot pass unproven u32 where {0..<32} is required"
+         "const V1935: u32 = 3;
+          fn f1935(v: {0..<32 as u32}) -> u32 { return v; }
+          fn g1935(x: u32) -> u32 { return f1935(V1935 + x); }" ());
+
+  (* GitHub issue #1936: `v != k` removes k when it is an end of v's range;
+     an unsigned v's floor is 0, so `v == 0 ||` guards narrow to lo 1. *)
+  Alcotest.test_case
+    "issue #1936: v != 0 narrows an unsigned v to lo 1" `Quick
+    (fun () ->
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         expect_codegen_ok
+           "fn a1936(s: usize) -> usize {
+              if (s == 0 || s > 64) { return 0; } return 1 << (s - 1); }
+            fn b1936(s: u32) -> u32 {
+              if (s != 0 && s <= 32) { return (1 as u32) << (s - 1); }
+              return 0; }
+            fn c1936(s: {0..<9 as u8}) -> u8 {
+              if (s != 8) { return (1 as u8) << s; } return 0; }" ();
+         (* A value that is not an end, a signed v, and a write after the
+            test all keep the obligation. *)
+         expect_type_error "shift amount has range {0..<65}, which is not inside 0..<64"
+           "fn d1936(a: u64, s: usize) -> u64 {
+              if (s != 1 && s <= 64) { return a << s; } return 0; }" ();
+         expect_type_error "not proved below"
+           "fn e1936(s: i64) -> i64 {
+              if (s != 0 && s <= 64) { return 1 << (s - 1); } return 0; }" ();
+         expect_type_error "not proved below"
+           "fn f1936(s0: usize) -> usize {
+              let mut s: usize = s0;
+              if (s != 0 && s <= 64) { s = 0; return 1 << (s - 1); }
+              return 0; }" ()));
 
   (* GitHub issue #1565: a literal wider than its fixed-width type was
      accepted and silently truncated on every target, aarch64 included. *)

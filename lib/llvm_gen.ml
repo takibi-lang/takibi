@@ -747,6 +747,16 @@ let rec stmt_always_returns (s : Ast.stmt) : bool = match s.desc with
   | _ -> false
 and stmt_list_always_returns stmts = List.exists stmt_always_returns stmts
 
+(* True for unsigned primitive integer AST types -- an unsigned value is
+   trivially >= 0, so a hi-only if-condition can still narrow it (GitHub
+   issue #99) without an explicit, redundant `>= 0` conjunct. Sync rule:
+   mirrors type_inf.ml's is_unsigned_ty (same primitive set, Ast.type_expr
+   form instead of Types.ty). *)
+let is_unsigned_ast_ty = function
+  | Ast.TypeU8 | Ast.TypeU16 | Ast.TypeU32 | Ast.TypeU64 | Ast.TypeUsize
+  | Ast.TypeMultiple (_, Ast.TypeUsize) -> true
+  | _ -> false
+
 let collect_bounds_cond (locals : local_env)
     (cond : Ast.expr) =
   let take_lo a b = match a, b with
@@ -806,8 +816,35 @@ let collect_bounds_cond (locals : local_env)
     | Eq -> update n (Some c)       (Some d)       acc
     | _ -> acc
   in
+  (* GitHub issue #1936 (sync rule with type_inf.ml's collect_bounds):
+     `n != k` narrows only when k is an end of n's range as held. *)
+  let binding_range n = match var_ty n with
+    | Some (TypeRefined (a, b, _, _)) -> Some (Some a, Some b)
+    | Some t when is_unsigned_ast_ty t -> Some (Some 0, None)
+    | _ -> None in
+  let constrain_ne n (c, d) acc =
+    if d <> c + 1 then acc
+    else match binding_range n with
+      | Some (Some lo, _) when lo = c -> update n (Some (c + 1)) None acc
+      | Some (_, Some hi) when hi = d -> update n None (Some c) acc
+      | _ -> acc
+  in
   let rec go e acc = match e.desc with
     | BinOp (And, e1, e2) -> go e2 (go e1 acc)
+    | BinOp (Ne, l, r) ->
+        let acc = match l.desc with
+          | Var n ->
+              (match range_of ~against:n r with
+               | Some rng -> constrain_ne n rng acc
+               | None -> acc)
+          | _ -> acc
+        in
+        (match r.desc with
+         | Var n ->
+             (match range_of ~against:n l with
+              | Some rng -> constrain_ne n rng acc
+              | None -> acc)
+         | _ -> acc)
     | BinOp ((Ge | Gt | Le | Lt | Eq) as op, l, r) ->
         let acc = match l.desc with
           | Var n ->
@@ -825,16 +862,6 @@ let collect_bounds_cond (locals : local_env)
     | _ -> acc
   in
   go cond Types.StringMap.empty
-
-(* True for unsigned primitive integer AST types -- an unsigned value is
-   trivially >= 0, so a hi-only if-condition can still narrow it (GitHub
-   issue #99) without an explicit, redundant `>= 0` conjunct. Sync rule:
-   mirrors type_inf.ml's is_unsigned_ty (same primitive set, Ast.type_expr
-   form instead of Types.ty). *)
-let is_unsigned_ast_ty = function
-  | Ast.TypeU8 | Ast.TypeU16 | Ast.TypeU32 | Ast.TypeU64 | Ast.TypeUsize
-  | Ast.TypeMultiple (_, Ast.TypeUsize) -> true
-  | _ -> false
 
 (* Temporarily narrow Imm locals based on condition bounds.
    Only Imm (immutable) bindings are narrowed; Mut bindings are skipped.
