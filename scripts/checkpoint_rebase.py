@@ -81,7 +81,12 @@ does not finish, with that branch checked out.
 single branch or --stack, after the conflict was resolved by hand and staged.
 The stop records its state in the worktree's git dir
 (checkpoint-rebase-state.json: the branch's pre-rebase head, old base,
-upstream, cut, and the stack branches still to go). The resume finishes the
+upstream, cut, and the stack branches still to go). A stopped rebase with no
+such state (GitHub issue #1922: the stop came from an older copy of this
+helper, as a worker's branch carries it, or from a plain `git rebase`) is
+resumed from git's own rebase-merge dir instead -- branch, pre-rebase head,
+upstream, old base their merge base -- and `--continue --stack B2 ...`
+names the stack branches still to go, which git does not record. The resume finishes the
 rebase under the same rules (a later stop is resolved, or stops again with
 the state kept), then runs the same post-rebase steps on that branch --
 restamp when a stop needed one, ledger relog, defect_rebase renumbering,
@@ -428,9 +433,9 @@ def main():
     args = parser.parse_args()
     os.chdir(out("rev-parse", "--show-toplevel"))
     if args.resume:
-        if args.stack or args.chain:
-            parser.error('--continue takes no --stack or --chain; the stopped run recorded them')
-        return resume()
+        if args.chain:
+            parser.error('--continue takes no --chain')
+        return resume(args.stack or [])
     if args.chain:
         return chain(args.onto, args.chain)
     if not args.stack:
@@ -442,14 +447,47 @@ def state_path():
     return out('rev-parse', '--git-path', STATE)
 
 
-def resume():
-    """Continue the stopped run recorded in STATE (#1900)."""
+def inferred_state(rest):
+    """STATE for a rebase stopped without one (#1922), from git's own rebase-merge.
+
+    A stop by an older copy of this helper (a worker runs its branch's
+    scripts/, which may predate #1900) or by a plain `git rebase` records no
+    STATE. Git's todo dir still names the branch, its pre-rebase head and the
+    upstream; the old base is their merge base (an --onto cut is not
+    recorded). REST, from --stack, is the stack still to go."""
+    merge = out('rev-parse', '--git-path', 'rebase-merge')
+    if not os.path.isdir(merge):
+        return None
+
+    def read(name):
+        with open(os.path.join(merge, name), encoding='utf-8') as handle:
+            return handle.read().strip()
+    orig, upstream = read('orig-head'), read('onto')
+    head_name = read('head-name')
+    branch = head_name[len('refs/heads/'):] if head_name.startswith('refs/heads/') else None
+    print(f'checkpoint_rebase: no recorded state; resuming git\'s stopped rebase of '
+          f'{branch or orig[:12]} onto {upstream[:12]}', file=sys.stderr)
+    return {'branch': branch, 'orig': orig, 'upstream': upstream, 'cut': None,
+            'old_base': out('merge-base', orig, upstream), 'rest': list(rest),
+            'rebased': False, 'stamped': 0}
+
+
+def resume(rest=()):
+    """Continue the stopped run recorded in STATE (#1900), or git's (#1922)."""
     path = state_path()
-    if not os.path.exists(path):
-        print(f'checkpoint_rebase: nothing to resume ({path} is absent)', file=sys.stderr)
-        return 2
-    with open(path, encoding='utf-8') as handle:
-        state = json.load(handle)
+    if os.path.exists(path):
+        if rest:
+            print('checkpoint_rebase: --continue takes no --stack when the stopped run '
+                  'recorded its own', file=sys.stderr)
+            return 2
+        with open(path, encoding='utf-8') as handle:
+            state = json.load(handle)
+    else:
+        state = inferred_state(rest)
+        if state is None:
+            print(f'checkpoint_rebase: nothing to resume ({path} is absent and no rebase '
+                  'is in progress)', file=sys.stderr)
+            return 2
     branch = state['branch']
     if branch and out('rev-parse', '--abbrev-ref', 'HEAD') not in (branch, 'HEAD'):
         print(f'checkpoint_rebase: the stopped run was on {branch}; check it out first',

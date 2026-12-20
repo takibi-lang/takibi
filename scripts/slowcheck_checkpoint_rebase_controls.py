@@ -252,6 +252,67 @@ def main():
         assert repo.git('show', 'topic:docs/notes.md').stdout == 'resolved\n'
         assert repo.run(HELPER, '--continue').returncode == 2, 'state must be cleared'
         cases += 1
+    with tempfile.TemporaryDirectory(prefix='takibi-ckpt-rebase-') as tmp:
+        # #1922: a stack stop that recorded no state (an older helper copy, as
+        # a worker's branch carries it, or a plain git rebase) still resumes:
+        # from git's rebase-merge dir, with the stack rest named by --stack.
+        repo = scenario(tmp, mixed=True)
+        repo.git('switch', '-q', '-c', 'topic2')
+        repo.write('kernel/c.tkb', 'c1\n')
+        repo.commit('topic2 work', review='topic2 review')
+        repo.git('switch', '-q', 'main')
+        repo.write('docs/notes.md', 'main2\n')
+        repo.git('commit', '-q', '-a', '-m', 'main notes again')
+        repo.git('switch', '-q', 'topic')
+        old_topic = repo.git('rev-parse', 'topic').stdout.strip()
+        stopped = repo.git('rebase', '--rebase-merges', 'main', check=False)
+        assert stopped.returncode != 0, stopped.stdout
+        refused = repo.run(HELPER, '--continue', '--stack', 'topic2')
+        assert refused.returncode == 4 and 'docs/notes.md' in refused.stderr, \
+            refused.stdout + refused.stderr
+        repo.write('docs/notes.md', 'resolved\n')
+        repo.git('add', 'docs/notes.md')
+        result = repo.run(HELPER, '--continue')  # state recorded by the refusal above
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert 'topic2 rebased' in result.stdout, result.stdout
+        assert repo.git('rev-parse', '--abbrev-ref', 'HEAD').stdout.strip() == 'topic2'
+        assert repo.git('status', '--porcelain').stdout == ''
+        for base, head in (('main', 'topic'), ('topic', 'topic2')):
+            assert repo.git('merge-base', '--is-ancestor', base, head,
+                            check=False).returncode == 0, (base, head)
+            check = repo.run(CHECK, '--base', base, '--head', head)
+            assert check.returncode == 0, (base, head, check.stdout + check.stderr)
+        assert old_topic not in repo.git('rev-list', 'topic2').stdout
+        subjects = repo.git('log', '--format=%s', 'topic..topic2').stdout.splitlines()
+        assert subjects[0].startswith('Space checkpoint: re-recorded'), subjects
+        cases += 1
+    with tempfile.TemporaryDirectory(prefix='takibi-ckpt-rebase-') as tmp:
+        # #1922: the stop is mid-stack (topic2), and its state file is lost.
+        repo = scenario(tmp)
+        repo.git('switch', '-q', '-c', 'topic2')
+        repo.write('docs/notes.md', 'topic2\n')
+        repo.write('kernel/c.tkb', 'c1\n')
+        repo.commit('topic2 work', review='topic2 review')
+        repo.git('switch', '-q', 'main')
+        repo.write('docs/notes.md', 'main\n')
+        repo.git('commit', '-q', '-a', '-m', 'main notes')
+        repo.git('switch', '-q', 'topic')
+        result = repo.run(HELPER, '--onto', 'main', '--stack', 'topic', 'topic2')
+        assert result.returncode == 4 and 'stack stopped at topic2' in result.stderr, result.stderr
+        os.remove(repo.git('rev-parse', '--absolute-git-dir').stdout.strip()
+                  + '/checkpoint-rebase-state.json')
+        repo.write('docs/notes.md', 'resolved\n')
+        repo.git('add', 'docs/notes.md')
+        result = repo.run(HELPER, '--continue')
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert 're-recorded' in result.stdout, result.stdout
+        assert repo.git('rev-parse', '--abbrev-ref', 'HEAD').stdout.strip() == 'topic2'
+        assert repo.git('status', '--porcelain').stdout == ''
+        for base, head in (('main', 'topic'), ('topic', 'topic2')):
+            check = repo.run(CHECK, '--base', base, '--head', head)
+            assert check.returncode == 0, (base, head, check.stdout + check.stderr)
+        assert repo.run(HELPER, '--continue').returncode == 2, 'nothing left to resume'
+        cases += 1
     report_pass('checkpoint-rebase-controls',
                 f'{cases} scripted rebases; checkpoint-only conflict re-records, mixed conflict stops, '
                 'stale branch review refused, clean rebase untouched, stamp-only model map '
@@ -260,7 +321,8 @@ def main():
                 'a conflicted commit subject starting with # survives, '
                 'append-only conflicts keep both sides, '
                 'a stack rebases bottom-up, '
-                'a stack stopped at a hand conflict resumes with --continue', cases=cases)
+                'a stack stopped at a hand conflict resumes with --continue, '
+                'a stop with no recorded state resumes from git\'s rebase dir', cases=cases)
 
 
 MAP = 'kernel/models/README.md'
