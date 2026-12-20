@@ -169,6 +169,13 @@ def main() -> int:
          replace(HEALTHY, "linux socket: listener ready port=8080", 28.4),
          False, "INVESTIGATE, do not raise"),
 
+        # GitHub issue #1964: a fixture that listens again later (#1953)
+        # prints the milestone record a second time. The boot reached its
+        # milestone at the FIRST one; a later repeat must not move it.
+        ("a boot whose milestone record repeats later",
+         HEALTHY + [(30.0, "linux socket: listener ready port=8080")],
+         True, "boot=17.4 s, ash-session=2.0 s, bounded=15.4 s"),
+
         # GitHub issue #541's acceptance: +7 s in the boot proper, outside
         # the ash session, still fails the recalibrated bound.
         ("a boot 7 seconds slower outside the ash session",
