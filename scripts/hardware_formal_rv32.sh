@@ -8,10 +8,15 @@
 # yosys, sby and yices come from its pinned OSS CAD Suite
 # (scripts/with-toolchain.sh pinned). As hardware_linux_sim.sh, the hardware
 # opam switch stays in a subshell. JOBS=<n> bounds the parallel solvers
-# (default 8, so other worktrees keep CPUs).
+# (default 8, so other worktrees keep CPUs). It holds the host-wide
+# `hardware-checkout` lease, as fpga_i9.sh hw-ci does: the shared checkout's
+# build directories are not safe for two concurrent runs.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 hw=$("$root/scripts/fetch_hardware.sh")
+# shellcheck source=resource_lease.sh
+. "$root/scripts/resource_lease.sh"
+resource_lease_acquire hardware-checkout hardware-formal-rv32 || exit 1
 (
   cd "$hw"
   unset DUNE_ROOT DUNE_INVOCATION_LOCK MAKEFLAGS MFLAGS MAKELEVEL
