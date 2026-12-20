@@ -82,6 +82,8 @@ kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>/dev/null \
 fresh_after kernel/build/riscv32_bare/hang/planted_start.S "a generated .S under kernel/build (#1590)"
 fresh_after kernel/arch/riscv/mm/mmu.tkb "a riscv-only edit (#1841, D2838)"
 fresh_after kernel/platform/rpi5/fan.tkb "an rpi5 file the kernel does not import (#1827)"
+mkdir -p "$tree/kernel/tests/riscv32_bare"
+fresh_after kernel/tests/riscv32_bare/console_test.tkb "a riscv32 test program (#1942)"
 stale_after kernel/platform/rpi5/shared_desc.tkb "an rpi5 file the kernel imports"
 stale_after kernel/arch/arm64/mm/mmu.tkb "an arm64 dependency edit"
 stale_after kernel/arch/arm64/boot/entry.S "an edit to an assembled input"

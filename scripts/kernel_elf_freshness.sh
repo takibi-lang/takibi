@@ -20,7 +20,7 @@
 # issue #1949): scripts/kernel_elf_sources.py walks the link rule's recorded
 # inputs (<elf>.inputs, Makefile's record_inputs) and every Takibi object's
 # compiler deps.d. Searching kernel/ and lib/ with per-arch and per-platform
-# pruning (#1590, #1841, #1827) let a riscv-only file refuse arm64 lanes
+# pruning (#1590, #1841, #1827, #1942) let a riscv-only file refuse arm64 lanes
 # (D2838) and hid the kernel/platform/rpi5 files the QEMU kernel imports.
 # The optional third argument names the repo root; only the controls pass it.
 kernel_elf_refuse_stale() {
