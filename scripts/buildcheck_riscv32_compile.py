@@ -675,7 +675,24 @@ ARCH_ROOTS = [
     # #1841 slice 6b/6c: the sequence-locked AtomicU64Cell.
     (["kernel/arch/riscv/kernel/atomic_u64.tkb"],
      "kernel/arch/riscv/kernel/atomic_u64.tkb"),
+    # GitHub issue #1844 slice 3: the DDB printers over the riscv debug
+    # UART (ns16550). Their closure holds an IoHandle, so this root
+    # compiles with --regions (ARCH_ROOT_REGIONS). The riscv exception
+    # evidence that uses them is linked by riscv32-kernel-qemu.
+    (["kernel/kernel/ddb_output.tkb"],
+     "kernel/arch/riscv/kernel/debug_uart.tkb"),
 ]
+# Roots whose closure uses region built-ins (IoHandle), compiled with
+# --regions and the harness's +m,+a as the kernel images are (the region
+# boot-phase token's atomics need A).
+ARCH_ROOT_REGIONS = {"kernel/kernel/ddb_output.tkb"}
+
+
+def arch_root_extra(root):
+    return (["--regions", "--features", "+m,+a"]
+            if ARCH_ROOT_REGIONS & set(root) else [])
+
+
 ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
             "kernel/arch/riscv/kernel/cpu_stop.S",
             "kernel/arch/riscv/kernel/caller_frame.S"]
@@ -757,8 +774,7 @@ def no_store_failures(arch_dir=ARCH_DIR):
     return bad
 
 
-ARCH_STUBS = {"kernel/arch/riscv/kernel/cpu_stop.S": "#1844",
-              # Slice 6: declarations with no riscv assembly behind them.
+ARCH_STUBS = {# Slice 6: declarations with no riscv assembly behind them.
               "kernel/arch/riscv/kernel/user_entry_extern.tkb": "#1841",
               "kernel/arch/riscv/kernel/el1_resume_probe.tkb": "#1841"}
 STUB_MARKER = "riscv stub:"
@@ -844,7 +860,7 @@ def arch_riscv(takibi):
     failures = []
     shutil.rmtree(ARCH_FACTS, ignore_errors=True)  # no stale root's table
     for index, (root, _) in enumerate(ARCH_ROOTS):
-        proc, out = arch_compile(takibi, root,
+        proc, out = arch_compile(takibi, root, extra=arch_root_extra(root),
                                  facts=os.path.abspath(os.path.join(ARCH_FACTS, str(index))))
         phase, why = compile_phase(out)
         if proc.returncode != 0 or phase != "done":
@@ -869,7 +885,8 @@ def arch_riscv(takibi):
     for root, gone in ARCH_ROOTS:
         with tempfile.TemporaryDirectory(prefix="riscv32-arch-") as tmp:
             arch_tree_without(tmp, gone)
-            proc, out = arch_compile(takibi, root, cwd=tmp)
+            proc, out = arch_compile(takibi, root, cwd=tmp,
+                                     extra=arch_root_extra(root))
             if (proc.returncode == 0 or gone not in out
                     or "exception" in out.lower()):
                 print("FAIL riscv32-arch-riscv-control: %s without %s: "

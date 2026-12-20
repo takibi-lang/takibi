@@ -29,6 +29,7 @@ use "kernel/arch/@/kernel/frame_record.tkb";
 use "kernel/arch/@/kernel/caller_frame_extern.tkb";
 use "kernel/arch/@/kernel/frame_pointer.tkb";
 use "kernel/arch/@/kernel/frame_resume.tkb";
+use "kernel/arch/@/kernel/exception_evidence.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
@@ -224,10 +225,10 @@ fn stop() !{noreturn} {
 
 // The trap path's fail-stop for a cause it does not handle: report and
 // park without the finisher, so the runner sees the line and a timeout.
-fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn} {
+// The exception evidence (#1844 slice 3) adds scause, sepc and stval.
+fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn, unsafe} {
     uart_puts(unexpected_line());
-    uart_drain();
-    while (true) {}
+    riscv_exception_evidence(scause, sepc, stval);
 }
 
 fn riscv_user_fault(scause: usize, stval: usize) !{noreturn} {

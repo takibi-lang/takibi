@@ -229,6 +229,29 @@ _start:
 # probes.S breaking twice: the trap counts must catch it.
 PROBE_EBREAK = "    ebreak\n"
 PROBE_TWICE = "    ebreak\n    ebreak\n"
+# GitHub issue #1844 slice 3: the illegal-instruction probe planted to load
+# from address 0 (no device there: a load access fault, scause 5, which
+# the trap path does not handle) must print the unexpected-trap line and
+# the riscv exception evidence naming scause, sepc (the probe's address)
+# and stval, and park.
+PROBE_ILLEGAL = "    csrr  t0, mhartid\n"
+PROBE_LOAD_ZERO = "    lw    t0, 0(zero)\n"
+UNEXPECTED = BOOT + b"FAIL riscv32 traps: unexpected trap\n"
+
+
+def exception_evidence_line(kernel, symbol, scause, stval):
+    """The line riscv_exception_evidence prints for a trap at `symbol`;
+    ddb_put_hex prints 16 digits on every arch (#1927): eight leading
+    zeros on riscv32."""
+    nm = subprocess.run(["llvm-nm-20", kernel], capture_output=True,
+                        text=True, check=True).stdout
+    sepc = [int(w[0], 16) for w in (l.split() for l in nm.splitlines())
+            if len(w) == 3 and w[2] == symbol]
+    if len(sepc) != 1:
+        raise SystemExit("FAIL riscv32-kernel-qemu-controls: %s not once "
+                         "in %s" % (symbol, kernel))
+    return (b"riscv exception: scause=0x%016x sepc=0x%016x stval=0x%016x\n"
+            % (scause, sepc[0], stval))
 # The stand-in ROM without its drop to S-mode: mret replaced by a plain
 # jump to mepc, so the kernel starts in M-mode.
 ROM_MRET = "    mret\n"
@@ -543,12 +566,18 @@ def main(argv):
     ecall = build_kernel(takibi, os.path.join(out, "ecall"), ECALL_START)
     with open(PROBES) as f:
         probes_text = f.read()
-    if probes_text.count(PROBE_EBREAK) != 1:
-        raise SystemExit("FAIL %s-controls: %r not once in %s"
-                         % (lane, PROBE_EBREAK, PROBES))
+    for needle in (PROBE_EBREAK, PROBE_ILLEGAL):
+        if probes_text.count(needle) != 1:
+            raise SystemExit("FAIL %s-controls: %r not once in %s"
+                             % (lane, needle, PROBES))
     twice = build_kernel(takibi, os.path.join(out, "twice"),
                          probes_text=probes_text.replace(PROBE_EBREAK,
                                                          PROBE_TWICE))
+    access_fault = build_kernel(takibi, os.path.join(out, "access-fault"),
+                                probes_text=probes_text.replace(
+                                    PROBE_ILLEGAL, PROBE_LOAD_ZERO))
+    access_fault_evidence = UNEXPECTED + exception_evidence_line(
+        access_fault, "rv_probe_illegal", 5, 0)
     with open(MAIN) as f:
         main_text = f.read()
     for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND, OWN_TICKS,
@@ -629,6 +658,9 @@ def main(argv):
              sepc_next, TRAP_RETURN_ADDRESS_FAIL, TIMEOUT, False),
             ("a saved state read from s0 prints its FAIL line", rom,
              sstatus_next, TRAP_SAVED_STATE_FAIL, TIMEOUT, False),
+            ("an unhandled S-mode access fault prints the exception "
+             "evidence and parks", rom, access_fault, access_fault_evidence,
+             TIMEOUT, True),
             ("S-mode ecall reaches the ROM's M-mode stop", rom, ecall,
              M_STOP, HANG_TIMEOUT, True),
             # entry.S's own check parks it silently: no fault, no line.
@@ -670,7 +702,9 @@ def main(argv):
                 return 1
             print("hung kernel start's hart dump names hart 0 at _start")
     report_pass(lane + "-controls", "the passing run is accepted; a double "
-                "breakpoint prints its FAIL line, an S-mode ecall prints "
+                "breakpoint prints its FAIL line, an unhandled S-mode "
+                "access fault prints the exception evidence (scause, sepc, "
+                "stval) and parks, an S-mode ecall prints "
                 "the ROM's M-mode stop, a kernel entered in M-mode parks "
                 "silently, and a user load from a kernel page and a user "
                 "page without U fault at the expected stval, a load at a "
@@ -685,7 +719,7 @@ def main(argv):
                 "image check refuses "
                 "SIE set around a flag loop and riscv_wait_for_interrupt "
                 "brought back",
-                cases=len(cases) + 12)
+                cases=len(cases) + 13)
     return 0
 
 

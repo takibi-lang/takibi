@@ -2,8 +2,8 @@
 // needs, the same names as kernel/arch/arm64/kernel/cpu_stop_extern.tkb.
 // They are in kernel/arch/riscv/kernel/cpu_stop.S.
 use "kernel/arch/riscv/kernel/barrier.tkb";
-// A TEMPORARY stub until #1844 (see cpu_stop.S): it masks interrupts and
-// parks, with no evidence report.
+// Masks interrupts and reports through kernel_invariant_evidence
+// (exception_evidence.tkb, #1844 slice 3), which parks the hart.
 extern fn kernel_invariant_stop() !{noreturn};
 // This hart's id times the per-core stack group stride (tp << 16).
 extern fn kernel_cpu_offset() -> usize;

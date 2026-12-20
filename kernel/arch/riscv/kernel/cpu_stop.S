@@ -49,19 +49,17 @@ preempt_count_reset:
     ret
     .size preempt_count_reset, . - preempt_count_reset
 
-/* riscv stub: #1844 -- kernel_invariant_stop masks interrupts and parks in
- * wfi with no evidence report. arm64's branches into
- * kernel_invariant_evidence (exception_evidence.tkb), which #1844 splits;
- * #1844 replaces this stub. Coordinator decision on #1841 (2026-12-17): a
- * temporary D5 exception, and no running riscv lane may link this file
- * before then (scripts/buildcheck_riscv32_compile.py arch-riscv checks
- * that no riscv runner names it). */
+/* GitHub issue #1844 slice 3: kernel_invariant_stop masks interrupts and
+ * branches into kernel_invariant_evidence
+ * (kernel/arch/riscv/kernel/exception_evidence.tkb) with origin 1, no
+ * frame and the caller's return address, as arm64's user_entry.S does. */
     .global kernel_invariant_stop
     .type kernel_invariant_stop, %function
 kernel_invariant_stop:
     li      t0, 0x2
     csrc    sstatus, t0
-1:
-    wfi
-    j       1b
+    mv      a2, ra
+    li      a1, 0
+    li      a0, 1
+    j       kernel_invariant_evidence
     .size kernel_invariant_stop, . - kernel_invariant_stop
