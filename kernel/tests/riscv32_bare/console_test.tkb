@@ -1,0 +1,71 @@
+// GitHub issue #1934: the ns16550 console's register operations
+// (kernel/drivers/serial/ns16550.tkb) on QEMU virt. The runner sends one
+// serial BREAK on the console (the stdio mux's C-a b) before the hart
+// can read LSR; this runs before anything else touches the UART, so the
+// BREAK is still latched. It checks, in order: IIR reports nothing with
+// IER clear; with ERBFI|ELSI on, IIR reports the line-status source and
+// one LSR read shows BI and DR together, the BREAK's byte is 0, and the
+// read cleared BI; ETBEI with THR empty raises the THRE source, reading
+// IIR clears it, and the enable bits read back as written. virt.tkb
+// prints the line before the others; the runner requires PASS byte for
+// byte, and its controls boot without the BREAK, which must print the
+// BREAK FAIL line.
+//
+// What this does not run: ns16550_console.tkb's uart_irq_service (it
+// needs the log and a PLIC, neither in this program), and the SoC's UART.
+
+use "kernel/drivers/serial/ns16550.tkb";
+
+let IIR_ID_LINE_STATUS: u8 = 0x06;
+// IIR polls before the BREAK counts as missing. QEMU delivers the mux's
+// BREAK once its main loop reads stdin, well within this.
+let CONSOLE_TEST_BREAK_POLLS: usize = 4000000;
+
+fn console_test_line() -> []const u8 !{unsafe} {
+    if (uart_interrupt_id() != IIR_NO_INT) {
+        return bs"FAIL ns16550 iir: a source pending with IER clear\n";
+    }
+    irq_uart_rx_unmask();
+    let mut seen: bool = false;
+    for poll: usize in 0..<CONSOLE_TEST_BREAK_POLLS {
+        if (uart_interrupt_id() == IIR_ID_LINE_STATUS) {
+            seen = true;
+            break;
+        }
+    }
+    if (seen == false) {
+        return bs"FAIL ns16550 break: no line-status interrupt\n";
+    }
+    let status: u8 = uart_line_status();
+    if ((status & LSR_BI) == 0 || (status & LSR_DR) == 0) {
+        return bs"FAIL ns16550 break: LSR lacks BI or DR\n";
+    }
+    if (uart_rx_byte() != 0) {
+        return bs"FAIL ns16550 break: the BREAK's byte is not 0\n";
+    }
+    if ((uart_line_status() & (LSR_BI | LSR_DR)) != 0) {
+        return bs"FAIL ns16550 break: BI or DR left after the reads\n";
+    }
+    if (uart_interrupt_id() != IIR_NO_INT || uart_rx_ready()) {
+        return bs"FAIL ns16550 rx: a source pending after the BREAK\n";
+    }
+    if (uart_tx_irq_enabled()) {
+        return bs"FAIL ns16550 ier: ETBEI on after the RX unmask\n";
+    }
+    uart_tx_irq_enable();
+    if (uart_tx_irq_enabled() == false || uart_tx_fifo_full()) {
+        return bs"FAIL ns16550 ier: ETBEI off after enable, or THR full\n";
+    }
+    if (uart_interrupt_id() != IIR_ID_THRE) {
+        return bs"FAIL ns16550 iir: no THRE source with ETBEI and THR empty\n";
+    }
+    if (uart_interrupt_id() != IIR_NO_INT) {
+        return bs"FAIL ns16550 iir: THRE source left after IIR read\n";
+    }
+    uart_tx_irq_disable();
+    uart_rx_irq_disable();
+    if (uart_tx_irq_enabled() || uart_interrupt_id() != IIR_NO_INT) {
+        return bs"FAIL ns16550 ier: a source left after disable\n";
+    }
+    return bs"PASS ns16550 iir lsr break ier\n";
+}

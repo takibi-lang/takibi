@@ -7,7 +7,9 @@ run_riscv32_bare_qemutest.py qemu [--controls] <takibi> <build-dir>
     on QEMU virt riscv32 (-M virt -bios none), and require exactly the
     expected UART transcript and a clean exit (the SiFive test finisher's
     pass command) within the timeout. The guest takes one vCPU through
-    scripts/qemu.sh under the host-wide lease (#719).
+    scripts/qemu.sh under the host-wide lease (#719). The console is a
+    stdio mux, and stdin carries C-a b: one serial BREAK, which
+    console_test.tkb's ns16550 check (GitHub issue #1934) must see first.
 
 run_riscv32_bare_qemutest.py soc [--controls] <takibi> <build-dir>
     The same line from soc_i9.tkb on the takibi-hardware SoC pinned in
@@ -34,8 +36,9 @@ run_riscv32_bare_qemutest.py soc-fb [--controls] <takibi> <build-dir>
 a start that never reaches main (a hung program), and an atomic_test.tkb
 copy with a wrong fetch-add amount, which must print its specific FAIL
 line instead of PASS; and on QEMU a start
-that prints the right line but exits with status 1; each must be refused
-within its bound. Not the kernel: the arch split (#1561) is pending.
+that prints the right line but exits with status 1, and a boot without
+the BREAK, which must print console_test.tkb's BREAK FAIL line; each must
+be refused within its bound. Not the kernel: the arch split (#1561) is pending.
 """
 import os
 import re
@@ -54,6 +57,11 @@ ATOMIC_MUTANT_FAIL = b"FAIL atomic_word fetch-add: cell after add\n"
 HELLO = b"takibi riscv32 hello\n"
 EXPECTED = ATOMIC_PASS + HELLO
 WRONG = ATOMIC_PASS + b"takibi riscv32 hellO\n"
+# QEMU only (#1934): the ns16550 console check prints first.
+CONSOLE_PASS = b"PASS ns16550 iir lsr break ier\n"
+CONSOLE_NO_BREAK = b"FAIL ns16550 break: no line-status interrupt\n"
+# The stdio mux's escape: C-a b sends a BREAK to the serial frontend.
+MUX_BREAK = b"\x01b"
 ATOMIC_SRC = "atomic_test.tkb"
 ATOMIC_ADD = "let ATOMIC_TEST_ADD: usize = 5;"
 QEMU_TIMEOUT = 10.0
@@ -87,6 +95,7 @@ _start:
     sw t1, 0(t0)
 3:  j 3b
 line:
+    .ascii "PASS ns16550 iir lsr break ier\\n"
     .ascii "PASS atomic_word load store cas fetch-add\\n"
     .asciz "takibi riscv32 hello\\n"
 """
@@ -176,6 +185,8 @@ def build(takibi, platform, out, start_src=None, main_path=None):
     else:
         unused = [main_path, os.path.join(SRC, "hello.tkb"),
                   os.path.join(os.path.dirname(main_path), ATOMIC_SRC)]
+        if platform == "qemu":
+            unused.append(os.path.join(SRC, "console_test.tkb"))
     run([takibi, main_path, "--target", TRIPLE,
          # soc_i9's core is RV32IMA; the framebuffer driver multiplies
         "--features", "+m,+a" if platform == "soc-fb" else "+a",
@@ -199,16 +210,18 @@ def build(takibi, platform, out, start_src=None, main_path=None):
     return stem + ".bin"
 
 
-def boot_qemu(image, expected, timeout):
+def boot_qemu(image, expected, timeout, send_break=True):
     """Return (refusal or None, transcript, seconds)."""
     env = dict(os.environ, TAKIBI_QEMU_ARCH="riscv32")
+    expected = CONSOLE_PASS + expected if send_break else expected
     t0 = time.monotonic()
     try:
         proc = subprocess.run(
             [QEMU, "-M", "virt", "-bios", "none", "-nographic",
-             "-monitor", "none", "-serial", "stdio", "-kernel", image],
-            env=env, stdin=subprocess.DEVNULL, capture_output=True,
-            timeout=timeout)
+             "-monitor", "none", "-chardev", "stdio,id=con,mux=on",
+             "-serial", "chardev:con", "-kernel", image],
+            env=env, input=MUX_BREAK if send_break else b"",
+            capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         return ("no finisher exit within %.0fs" % timeout,
                 e.stdout or b"", time.monotonic() - t0)
@@ -413,6 +426,14 @@ def main(argv):
               % (lane, ATOMIC_MUTANT_FAIL, bad), file=sys.stderr)
         return 1
     print("mutant printed %r" % ATOMIC_MUTANT_FAIL.rstrip(b"\n"))
+    if platform == "qemu":
+        bad, text, _ = boot_qemu(image, CONSOLE_NO_BREAK + EXPECTED, timeout,
+                                 send_break=False)
+        if bad:
+            print("FAIL %s-controls: a boot without the BREAK did not print "
+                  "%r: %s" % (lane, CONSOLE_NO_BREAK, bad), file=sys.stderr)
+            return 1
+        print("no-BREAK boot printed %r" % CONSOLE_NO_BREAK.rstrip(b"\n"))
     cases = [("wrong expected line", image, WRONG, timeout),
              ("hung program", hang, EXPECTED, hang_timeout),
              ("fetch-add mutant", mutant, EXPECTED, timeout)]
@@ -421,8 +442,13 @@ def main(argv):
                            FAIL_EXIT_START)
         cases.append(("right line with exit status 1", wrong_exit, EXPECTED,
                       timeout))
+        cases.append(("a boot without the BREAK", image, EXPECTED, timeout))
     for name, img, expected, bound in cases:
-        bad, _, secs = boot(img, expected, bound)
+        if name == "a boot without the BREAK":
+            bad, _, secs = boot_qemu(img, CONSOLE_PASS + expected, bound,
+                                     send_break=False)
+        else:
+            bad, _, secs = boot(img, expected, bound)
         if bad is None:
             print("FAIL %s-controls: %s was accepted" % (lane, name),
                   file=sys.stderr)
@@ -434,7 +460,8 @@ def main(argv):
         print("refused %s in %.2fs: %s" % (name, secs, bad))
     report_pass(lane + "-controls", "the passing run is accepted; a fetch-add "
                 "mutant prints its FAIL line; a wrong "
-                "expected line, a hung program, the mutant and (QEMU) a wrong exit status are "
+                "expected line, a hung program, the mutant and (QEMU) a wrong exit status "
+                "and a boot without the BREAK are "
                 "refused within their "
                 "bounds", cases=len(cases) + 1)
     return 0

@@ -112,11 +112,11 @@ fn uart_rx_ready() -> bool {
 
 // One LSR read: BI, DR and THRE as they stood together. The service
 // decides from this one value, because a second read would find BI gone.
-fn uart_line_status() -> u8 !{interrupt} {
+fn uart_line_status() -> u8 {
     return uart.lsr;
 }
 
-fn uart_rx_byte() -> u8 !{interrupt} {
+fn uart_rx_byte() -> u8 {
     return uart.data;
 }
 

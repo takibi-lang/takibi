@@ -4,6 +4,7 @@
 
 use "kernel/tests/riscv32_bare/hello.tkb";
 use "kernel/tests/riscv32_bare/atomic_test.tkb";
+use "kernel/tests/riscv32_bare/console_test.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
@@ -36,6 +37,9 @@ fn main() !{unsafe} {
         // No console or no finisher: the runner's timeout reports it.
         while (true) {}
     }
+    // First: the BREAK the runner sent is latched only until an LSR read.
+    let console_line: []const u8 = console_test_line();
+    uart_puts(console_line);
     uart_puts(atomic_test_line());
     uart_puts(hello_line());
     uart_drain();
