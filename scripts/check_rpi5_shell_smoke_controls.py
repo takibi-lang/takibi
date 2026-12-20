@@ -38,7 +38,11 @@ class Session:
                  fan_on=(b"0", b"2400"), fan_off=(b"1800", b"60")):
         self.text = ((driver.LISTENER + b"\n" + driver.SHELL + b"\n # ")
                      if ready else driver.SHELL + b"\n # ")
-        self.workers, self.echoed_only, self.silent = workers, echoed_only, silent
+        # Successive ps answers (httpd lines per snapshot); the last one repeats.
+        # GitHub issue #1920: a per-connection worker may still be exiting at
+        # the first snapshot after a response.
+        self.workers = list(workers) if isinstance(workers, tuple) else [workers]
+        self.echoed_only, self.silent = echoed_only, silent
         self.root = root
         self.bulk_echoed_only = bulk_echoed_only
         # Successive /proc/takibi/fan_rpm answers; the last one repeats.
@@ -66,7 +70,8 @@ class Session:
             # Independent transcript shape from the physical shell run. Do
             # not construct the fixture from the matcher it is meant to test.
             self.text += b"\n" + (b"    2 0         0:00 /bin/httpd -f -p 8080 -h "
-                                  + self.root + b"\n") * self.workers
+                                  + self.root + b"\n") * (
+                                      self.workers.pop(0) if len(self.workers) > 1 else self.workers[0])
             self.text += driver.PS_DONE + b"\n # "
 
     def wait_for(self, predicate, _seconds, watch_from=None):
@@ -98,8 +103,9 @@ def case(*, response=None, expected=None, bulk=False, bulk_error=False, **option
                 assert expected is None, expected
                 assert calls == [("http://board/", 15)] * 2
                 fan_polls = len([c for c in session.sent if b"/proc/takibi/fan_rpm" in c])
-                assert len(session.sent) == (3 if bulk else 2) + fan_polls
-                assert sleep.call_count == fan_polls - 2
+                ps_polls = len([c for c in session.sent if c == driver.PS_LINE])
+                assert len(session.sent) == (1 if bulk else 0) + ps_polls + fan_polls
+                assert sleep.call_count == (fan_polls - 2) + (ps_polls - 2)
                 assert (directory / "fan-rpm.log").exists()
                 assert phases == ["shell-and-listener", "http-1", "processes-after-http-1",
                                   "http-2", "processes-after-http-2", "fan-on", "fan-off"] + (
@@ -130,6 +136,12 @@ def main():
     case(echoed_only=True, expected="processes-after-http-1")
     case(workers=0, expected="ps showed 0")
     case(workers=2, expected="ps showed 2")
+    # GitHub issue #1920: the worker of the request just answered may still be
+    # exiting at the first snapshot; it must be gone within the poll bound.
+    case(workers=(2, 1))
+    case(workers=(2,) * (driver.PS_POLLS - 1) + (1,))
+    case(workers=(2,) * driver.PS_POLLS + (1,), expected="ps showed 2")
+    case(workers=(2, 0), expected="ps showed 0")
     case(response=Response(status=404), expected="returned 404")
     case(response=Response(content_type="application/octet-stream"), expected="text/html")
     case(response=Response(body=b"wrong index"), expected="bounded index body")

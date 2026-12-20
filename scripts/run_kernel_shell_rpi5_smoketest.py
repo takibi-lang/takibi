@@ -41,6 +41,14 @@ FAN_DONE = b"__RPI5_FAN_RPM__"
 FAN_POLLS = 31
 FAN_POLL_SECONDS = 2
 FAN_STOPPED_RPM = 60
+# GitHub issue #1920: BusyBox httpd -f forks one worker per connection. The
+# client has the whole response before that worker drains its socket, exits
+# and is reaped, so the first ps after a response may still list it (seen
+# once on the board: PIDs 2 and 4, PID 4 gone by the DDB walk seconds later).
+# Poll until exactly the listener remains; a worker that never goes away (a
+# zombie or a stuck exit) still fails after PS_POLLS snapshots.
+PS_POLLS = 5
+PS_POLL_SECONDS = 1
 BOOT_SECONDS = 180
 COMMAND_SECONDS = 20
 EXIT_SECONDS = 15
@@ -61,9 +69,24 @@ def process_snapshot(text):
     if not has_prompt(b"\n" + following):
         return None
     processes = [line for line in snapshot.splitlines() if HTTPD in line]
-    if len(processes) != 1:
-        raise RuntimeError(f"ps showed {len(processes)} HTTPd processes; expected one listener")
-    return snapshot
+    return snapshot, len(processes)
+
+
+def await_one_listener(session, directory, phase):
+    """Fresh ps snapshots until only the listener remains (#1920)."""
+    for poll in range(PS_POLLS):
+        if poll:
+            time.sleep(PS_POLL_SECONDS)
+        start = len(session.normalized())
+        session.send(PS_LINE)
+        snapshot, count = await_console(session, directory, phase, COMMAND_SECONDS,
+                                        lambda text: process_snapshot(text[start:]), start)
+        if count == 1:
+            return snapshot
+        if count == 0:
+            break
+    raise RuntimeError(f"ps showed {count} HTTPd processes; expected one listener "
+                       f"(after {poll + 1} of {PS_POLLS} snapshots)")
 
 
 def fan_line(state):
@@ -152,10 +175,7 @@ def run(session, directory, url, note_phase=lambda _phase: None, *, elf_sha256=N
         phase = f"processes-after-http-{number}"
         note_phase(phase)
         print(f"[kernel/rpi5 shell smoke] {phase}", flush=True)
-        start = len(session.normalized())
-        session.send(PS_LINE)
-        snapshot = await_console(session, directory, phase, COMMAND_SECONDS,
-                                 lambda text: process_snapshot(text[start:]), start)
+        snapshot = await_one_listener(session, directory, phase)
         (directory / f"ps-{number}.log").write_bytes(snapshot)
     check_fan(session, directory, note_phase)
     if os.environ.get("KERNEL_RPI5_SHELL_BULK_TCP") == "1":
