@@ -2128,3 +2128,13 @@ through riscv_exception_evidence and adds a runner control. Neither the
 arm64 production or test kernels nor any shared kernel source changes; the
 riscv32 SoC image is test-only with no workload to measure, so #1844 slice
 3's measurement is reused.
+
+## #1933 neutral console users through debug_uart.tkb (measured)
+
+Issue #1933 makes process.tkb, profile_session.tkb and syscall.tkb use
+kernel/arch/@/kernel/debug_uart.tkb (pl011.tkb on arm64) instead of naming
+pl011.tkb, and adds ns16550.tkb's uart_tx_busy (riscv only).
+`scripts/space_delta.py origin/main` on the stack (#1844 slice 3, #1933,
+#1928) over origin/main 6c8bd7234: test and production sizes unchanged on
+both targets, no data, BSS or read-only symbol size change, usable RAM
+starts unchanged, and both production images byte-identical.
