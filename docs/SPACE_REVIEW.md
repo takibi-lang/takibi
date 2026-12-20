@@ -2098,3 +2098,10 @@ which calls `scripts/hardware_formal_rv32.sh` (riscv-formal in the
 takibi-hardware checkout). No kernel source, compiler source, build flag or
 kernel recipe changes, so neither production kernel's bytes nor layout can
 move; the measurement recorded on main at the rebase base stands.
+
+## #1827 RPi5 fan tach bank fix (measured)
+
+Issue #1827 moves the fan tach read from RP1 RIO bank 0 bit 29 to bank 1
+bit 1 and the GPIO29 pad from 0x78 to 0x4008. space_delta.py against
+origin/main: qemu unchanged with identical production bytes; rpi5 text
++32 B in both images, data, BSS and usable_ram_start unchanged.
