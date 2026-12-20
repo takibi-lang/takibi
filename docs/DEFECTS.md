@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2331 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2332 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 263 |
+| class `worker-slip` (a slip in a worker's own procedure) | 264 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -379,3 +379,4 @@ every total and trend below leaves them out.
 | D2860 | 2026-12-20 | worker-slip | new riscv PLIC enable code indexed a [u32; 2] by source / 32, which the compiler cannot bound, leaving 8 trap sites | test | #1844 |
 | D2861 | 2026-12-20 | worker-slip | the first PLIC control skipped the source silence before complete and expected a re-claim, but QEMU 8.2 PLIC latches pending on a rising edge and does not re-pend an asserted line at complete | test | #1844 |
 | D2862 | 2026-12-20 | kernel | closing (or shutting down with SHUT_RD) a listener left the connections on its accept queue, half-open and established, in the TCP pool until the next process reconfigure, and sent the queued peers no RST; listener teardown had no path from the fd object to the connection pool, which belongs to the network layer | model check | #1953 |
+| D2863 | 2026-12-20 | worker-slip | the first formal-rv32-smoke ran takibi-hardware formal/Makefile targets under make -j4, and each Verilog rule runs its own dune build in the same tree, so three dune builds aborted on the build lock | test | #1947 |
