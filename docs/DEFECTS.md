@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2326 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2328 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -83,8 +83,8 @@ every total and trend below leaves them out.
 | kernel | 661 |
 | linux_user | 24 |
 | model | 53 |
-| test | 508 |
-| tooling | 568 |
+| test | 509 |
+| tooling | 569 |
 | docs | 99 |
 | hardware | 12 |
 | other | 34 |
@@ -99,7 +99,7 @@ every total and trend below leaves them out.
 | compiler-lint | 20 |
 | runtime-check | 11 |
 | test | 745 |
-| qemu | 49 |
+| qemu | 51 |
 | hardware | 51 |
 | review | 1335 |
 | design | 11 |
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 65 |
 | build check | 772 |
-| test | 499 |
+| test | 501 |
 | none | 622 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 80 | 112 | 6 | 10 | 107 | 194 | 23 | 4 | 9 | 0 | 0 | 545 |
+| 2026-12 | 80 | 112 | 6 | 10 | 108 | 195 | 23 | 4 | 9 | 0 | 0 | 547 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 132 | 4 | 15 | 380 | 1 | 545 |
+| 2026-12 | 7 | 4 | 2 | 132 | 6 | 15 | 380 | 1 | 547 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 48 | 9 | 8 | 222 | 120 | 138 | 545 |
+| 2026-12 | 48 | 9 | 8 | 222 | 122 | 138 | 547 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -374,3 +374,5 @@ every total and trend below leaves them out.
 | D2855 | 2026-12-20 | tooling | kernel_elf_freshness.sh searched kernel/tests/riscv32_* for arm64 kernel sources, so a riscv32 bare test edit refused kernelcheck-qemu-main and kernelcheck-rpi5 even after kernelbuild-check | build check | #1942 |
 | D2856 | 2026-12-20 | kernel | rt_sigprocmask, rt_sigsuspend, rt_sigtimedwait and sigaction read a u64 sigset and narrowed it with `as usize`, and the masks were usize, so on a 32-bit usize signals 33..64 were silently dropped and their bits shifted out of range | type system | #1931,#1927 |
 | D2857 | 2026-12-20 | kernel | prlimit64 copied sizeof(usize)*2 bytes of the 16-byte rlimit64 pair and held the values in usize, so on RV32 it read 8 bytes then loaded 16 and reported RLIM64_INFINITY as 2^32-1 | type system | #1931 |
+| D2858 | 2026-12-20 | test | kernelcheck-oops-qemu child_exec waited for a whole boot under a fixed 90 s wall-clock deadline; under host load 37 the guest ran about 8x slower and was still writing to the UART 0.25 s before the deadline, so a progressing guest was failed as if stopped | test | #1956 |
+| D2859 | 2026-12-20 | tooling | land.sh copied a red allcheck lane captures to .git/takibi-land/<commit>-<n>/ but said so only on stderr, so a reader of the allcheck log took the oops capture for deleted with the clean tree | test | #1956 |
