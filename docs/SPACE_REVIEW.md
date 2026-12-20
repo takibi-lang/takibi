@@ -2090,3 +2090,11 @@ Issue #1899 makes the production QEMU boot recipe take its vCPU lease
 before its timeout starts. The only production-scope change is that recipe
 in the root Makefile; no kernel source, layout or code generation changes,
 so the current checkpoint measurement is reused.
+
+## #1690 hardware-formal-rv32 target (reuse)
+
+The root Makefile gains only the non-aggregate `hardware-formal-rv32` target,
+which calls `scripts/hardware_formal_rv32.sh` (riscv-formal in the
+takibi-hardware checkout). No kernel source, compiler source, build flag or
+kernel recipe changes, so neither production kernel's bytes nor layout can
+move; the measurement recorded on main at the rebase base stands.
