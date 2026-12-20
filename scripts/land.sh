@@ -230,7 +230,15 @@ keep_failed_captures() {
             kept=$((kept + 1))
         fi
     done
-    echo "land: kept $kept lane capture(s) of the failed check in $dest" >&2
+    # GitHub issue #1956: in the log too. Only stderr said where they went,
+    # so a reader of the allcheck log alone took the captures for deleted
+    # with the clean tree (they were here all along).
+    echo "land: kept $kept lane capture(s) of the failed check in $dest" | tee -a "$log" >&2
+    local archive
+    for archive in "$dest"/*-failures/*/MANIFEST; do
+        [ -f "$archive" ] || continue
+        echo "land: failure archive $(dirname "$archive"): $(head -n 1 "$archive")" | tee -a "$log" >&2
+    done
     # The bare <sha> form is what land.sh wrote before #1865.
     prune_newest "$keep_land_captures" "$log_dir"/????????????????????????????????????????-* \
         "$log_dir"/????????????????????????????????????????

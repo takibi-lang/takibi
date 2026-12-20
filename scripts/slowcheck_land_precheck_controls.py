@@ -42,6 +42,9 @@ case "$command" in
                 mkdir -p "$TAKIBI_LAND_CONTROL_ROOT/_build/kernel-fixture-lane"
                 printf 'failing uart\n' > "$TAKIBI_LAND_CONTROL_ROOT/_build/kernel-fixture-lane/uart.log"
                 printf 'image\n' > "$TAKIBI_LAND_CONTROL_ROOT/_build/kernel-fixture-lane/ext2.img"
+                # A runner's own failure archive (#1956).
+                mkdir -p "$TAKIBI_LAND_CONTROL_ROOT/_build/kernel-fixture-lane-failures/20261220T000000Z"
+                printf 'reason: fixture\n' > "$TAKIBI_LAND_CONTROL_ROOT/_build/kernel-fixture-lane-failures/20261220T000000Z/MANIFEST"
             fi
             exit 7
         fi
@@ -245,8 +248,9 @@ def verify(source, route=None):
     sha = '1' * 40
     assert [name for name, _ in logs] == [f'allcheck-{sha}-1.log', f'allcheck-{sha}-2.log'], logs
     # GitHub issue #1865: each attempt's captures in their own directory.
-    assert kept == [f'{sha}-{n}/kernel-fixture-lane/uart.log' for n in (1, 2)], kept
-    assert f'kept 1 lane capture(s) of the failed check in .git/takibi-land/{sha}-2' in output, output
+    assert kept == [f'{sha}-{n}/{path}' for n in (1, 2) for path in (
+        'kernel-fixture-lane-failures/20261220T000000Z/MANIFEST', 'kernel-fixture-lane/uart.log')], kept
+    assert f'kept 2 lane capture(s) of the failed check in .git/takibi-land/{sha}-2' in output, output
     for number, (name, text) in enumerate(logs, 1):
         assert f'land: attempt {number} for {sha}' in text, (name, text)
         assert 'fixture diagnostic: allcheck' in text, (name, text)
@@ -276,8 +280,13 @@ def verify(source, route=None):
     assert not any(call[:2] == ['git', 'push'] for call in trace), trace
     # GitHub issue #875: the failed run's lane captures survive a rerun,
     # under the tested commit, without the disk image.
-    assert kept == ['1' * 40 + '-1/kernel-fixture-lane/uart.log'], kept
-    assert 'land: kept 1 lane capture(s)' in output, output
+    assert kept == ['1' * 40 + '-1/kernel-fixture-lane-failures/20261220T000000Z/MANIFEST',
+                    '1' * 40 + '-1/kernel-fixture-lane/uart.log'], kept
+    assert 'land: kept 2 lane capture(s)' in output, output
+    # GitHub issue #1956: the log a reader opens names where they went.
+    assert 'land: kept 2 lane capture(s) of the failed check in .git/takibi-land/' + '1' * 40 + '-1' in log, log
+    assert ('land: failure archive .git/takibi-land/' + '1' * 40
+            + '-1/kernel-fixture-lane-failures/20261220T000000Z: reason: fixture') in log, log
     cases += 1
     status, output, trace, log, kept = run_case(source, equal=True)
     assert status == 0 and 'nothing to push' in output, output
@@ -368,6 +377,9 @@ def main():
                replace_once(source, '    land_phase allcheck\n', '\n'),
                # #1865: a re-land's captures merged into one <sha>/ directory.
                replace_once(source, 'local dest="$log_dir/$tested-$attempt"', 'local dest="$log_dir/$tested"'),
+               # #1956: the kept-captures path told to stderr only.
+               replace_once(source, 'of the failed check in $dest" | tee -a "$log" >&2',
+                            'of the failed check in $dest" >&2'),
                # #1771: the untracked-file refusal dropped.
                replace_once(source, 'untracked=$(git ls-files --others --exclude-standard)',
                             'untracked=')]

@@ -114,7 +114,11 @@ above in code. It:
    before that clean it moves every failing lane's archived capture
    (`_build/*-failures`) to `.git/takibi-land/failures/`, and keeps only the
    newest five of those and thirty allcheck logs, so evidence survives the next
-   run and the directory cannot grow without bound;
+   run and the directory cannot grow without bound; a red allcheck copies
+   every `_build/kernel-*` capture (images left out) to
+   `.git/takibi-land/<commit>-<n>/`, newest five kept, and names that
+   directory and each runner failure archive's reason in the allcheck log
+   itself (`land: kept ...`, `land: failure archive ...`, #875, #1956);
    inside that allcheck, `riscvcheck` (D54, #1668) runs `riscv32-bare-qemu`
    when `scripts/riscv_tier.py` classifies the rebased `origin/main...HEAD`
    as software or full, and otherwise prints `SKIP riscvcheck` and writes a
