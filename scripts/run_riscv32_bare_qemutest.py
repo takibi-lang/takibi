@@ -39,7 +39,9 @@ copy with a wrong fetch-add amount, which must print its specific FAIL
 line instead of PASS; and on QEMU a start
 that prints the right line but exits with status 1, and a boot without
 the BREAK, which must print console_test.tkb's BREAK FAIL line; each must
-be refused within its bound. Not the kernel: the arch split (#1561) is pending.
+be refused within its bound. On the SoC, a soc_i9.tkb copy that turns
+ETBEI on with the RX unmask must print the console probe's rx FAIL line
+and be refused (#1950). Not the kernel: the arch split (#1561) is pending.
 """
 import os
 import re
@@ -64,6 +66,10 @@ CONSOLE_PASS = b"PASS ns16550 iir lsr break ier\n"
 # part (#1942); it prints first there too.
 SOC_CONSOLE_PASS = b"PASS ns16550 iir ier thre\n"
 CONSOLE_NO_BREAK = b"FAIL ns16550 break: no line-status interrupt\n"
+# SoC only (#1950): a soc_i9.tkb copy that turns ETBEI on with the RX
+# unmask, so THR-empty raises a source the probe must report.
+SOC_UNMASK = "    irq_uart_rx_unmask();\n"
+SOC_CONSOLE_MUTANT_FAIL = b"FAIL ns16550 rx: a source pending with no input\n"
 # The stdio mux's escape: C-a b sends a BREAK to the serial frontend.
 MUX_BREAK = b"\x01b"
 ATOMIC_SRC = "atomic_test.tkb"
@@ -171,6 +177,36 @@ def plant_atomic_mutant(platform, out):
     planted = os.path.join(out, main_src)
     with open(planted, "w") as f:
         f.write(main.replace(use, 'use "%s/%s";' % (rel, ATOMIC_SRC)))
+    return planted
+
+
+def plant_soc_console_mutant(out):
+    """A soc_i9.tkb copy whose console probe enables ETBEI with the RX
+    unmask (#1950), with an unchanged atomic_test.tkb copy beside it;
+    return the planted main file."""
+    rel = os.path.relpath(out, ROOT)
+    if rel.startswith(".."):
+        raise SystemExit("FAIL riscv32-bare: build dir %s outside %s"
+                         % (out, ROOT))
+    os.makedirs(out, exist_ok=True)
+    main_src = PLATFORMS["soc"][0]
+    with open(os.path.join(SRC, ATOMIC_SRC)) as f:
+        atomic = f.read()
+    with open(os.path.join(out, ATOMIC_SRC), "w") as f:
+        f.write(atomic)
+    use = 'use "kernel/tests/riscv32_bare/%s";' % ATOMIC_SRC
+    with open(os.path.join(SRC, main_src)) as f:
+        main = f.read()
+    for token in (use, SOC_UNMASK):
+        if main.count(token) != 1:
+            raise SystemExit("FAIL riscv32-bare: %r not once in %s"
+                             % (token, main_src))
+    main = main.replace(use, 'use "%s/%s";' % (rel, ATOMIC_SRC))
+    main = main.replace(SOC_UNMASK,
+                        SOC_UNMASK + "    uart_tx_irq_enable();\n")
+    planted = os.path.join(out, main_src)
+    with open(planted, "w") as f:
+        f.write(main)
     return planted
 
 
@@ -446,6 +482,18 @@ def main(argv):
                   "%r: %s" % (lane, CONSOLE_NO_BREAK, bad), file=sys.stderr)
             return 1
         print("no-BREAK boot printed %r" % CONSOLE_NO_BREAK.rstrip(b"\n"))
+    else:
+        console_out = os.path.join(out, "console-mutant")
+        console_mutant = build(takibi, platform, console_out,
+                               main_path=plant_soc_console_mutant(console_out))
+        bad, text, _ = boot_soc(console_mutant,
+                                SOC_CONSOLE_MUTANT_FAIL + EXPECTED, timeout)
+        if bad:
+            print("FAIL %s-controls: the ETBEI mutant did not print %r: %s"
+                  % (lane, SOC_CONSOLE_MUTANT_FAIL, bad), file=sys.stderr)
+            return 1
+        print("ETBEI mutant printed %r"
+              % SOC_CONSOLE_MUTANT_FAIL.rstrip(b"\n"))
     cases = [("wrong expected line", image, WRONG, timeout),
              ("hung program", hang, EXPECTED, hang_timeout),
              ("fetch-add mutant", mutant, EXPECTED, timeout)]
@@ -455,6 +503,9 @@ def main(argv):
         cases.append(("right line with exit status 1", wrong_exit, EXPECTED,
                       timeout))
         cases.append(("a boot without the BREAK", image, EXPECTED, timeout))
+    else:
+        cases.append(("console probe ETBEI mutant", console_mutant, EXPECTED,
+                      timeout))
     for name, img, expected, bound in cases:
         if name == "a boot without the BREAK":
             bad, _, secs = boot_qemu(img, CONSOLE_PASS + expected, bound,
@@ -473,7 +524,8 @@ def main(argv):
     report_pass(lane + "-controls", "the passing run is accepted; a fetch-add "
                 "mutant prints its FAIL line; a wrong "
                 "expected line, a hung program, the mutant and (QEMU) a wrong exit status "
-                "and a boot without the BREAK are "
+                "and a boot without the BREAK, and (SoC) the console probe's "
+                "ETBEI mutant are "
                 "refused within their "
                 "bounds", cases=len(cases) + 1)
     return 0
