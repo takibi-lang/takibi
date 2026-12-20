@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2311 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2312 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 333 |
-| kernel | 655 |
+| kernel | 656 |
 | linux_user | 24 |
 | model | 53 |
 | test | 508 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 743 |
 | qemu | 49 |
 | hardware | 51 |
-| review | 1329 |
+| review | 1330 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 65 |
 | build check | 769 |
-| test | 496 |
+| test | 497 |
 | none | 622 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 80 | 106 | 6 | 10 | 107 | 192 | 23 | 4 | 9 | 0 | 0 | 537 |
+| 2026-12 | 80 | 107 | 6 | 10 | 107 | 192 | 23 | 4 | 9 | 0 | 0 | 538 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 130 | 4 | 15 | 374 | 1 | 537 |
+| 2026-12 | 7 | 4 | 2 | 130 | 4 | 15 | 375 | 1 | 538 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 46 | 9 | 8 | 219 | 117 | 138 | 537 |
+| 2026-12 | 46 | 9 | 8 | 219 | 118 | 138 | 538 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -359,3 +359,4 @@ every total and trend below leaves them out.
 | D2840 | 2026-12-20 | kernel | syscall_poll_fd_ready hand-wrote a connected fd's readiness as buffered data or FIN gives POLLIN, apart from the answers read and write act on, so it never reported tcp_poll's POLLOUT, POLLHUP on a reset or POLLERR for a pending reset, and a socket neither connected nor listening was POLLNVAL where Linux reports POLLOUT|POLLHUP | type system | #1938,#1939,#1945 |
 | D2841 | 2026-12-20 | kernel | read answered EBADF for a pinned connection record no longer open while ppoll called the same record released (POLLIN|POLLOUT|POLLHUP) and write EPIPE: three call sites classified one record separately | type system | #1939 |
 | D2842 | 2026-12-20 | test | kernelcheck-qemu-main's smp_bringup view saw core2 idle but no ticks once under host load; the rerun passed (cause not confirmed, the symptom of closed #851 on another core) | none | #1946,#851 |
+| D2843 | 2026-12-20 | kernel | ppoll with a NULL timeout whose only descriptors were sockets returned 0 at once with nothing ready instead of sleeping, since syscall_ppoll_dispatch had a wait only for one pipe and the terminal; the always-POLLIN listener of #1938 decision C hid it | test | #1945 |
