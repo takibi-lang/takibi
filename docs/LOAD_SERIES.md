@@ -572,3 +572,192 @@ Takibi conditions: fan on (0 rpm at start, 0 rpm at end), temperature start 49.6
 | ops/s usr+sys | - | not run |
 | reported s | 25.126 | not run |
 
+## 2026-12-20 rpi5
+
+Takibi commit f3cc79768; sample clean.
+Linux: no column (the board has not run this load under Raspberry Pi OS; pass its output with --linux-transcript).
+Arguments: seconds=10 jobs=64 loops=200.
+Takibi ELF: kernel/build/rpi5/kernel-production-shell.elf sha256:424616950d5c4c0cb2d16cbe1810d20142da1e7ea246e79d1a4aa5ad22ab2c58.
+Takibi conditions: fan on (3180 rpm at start, 8280 rpm at end), temperature start 33.1 C, end 30.9 C.
+
+### BusyBox xargs -P 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 14.47 | not run |
+| bogo-ops | - | not run |
+| ops/s real | - | not run |
+| ops/s usr+sys | - | not run |
+| reported s | - | not run |
+
+### stress-ng --fork 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 10.43 | not run |
+| bogo-ops | 1998 | not run |
+| ops/s real | 199.79 | not run |
+| ops/s usr+sys | 539.54 | not run |
+| reported s | - | not run |
+
+### stress-ng --exec 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 10.80 | not run |
+| bogo-ops | 188 | not run |
+| ops/s real | 18.39 | not run |
+| ops/s usr+sys | 10.54 | not run |
+| reported s | - | not run |
+
+### stress-ng --pipe 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 10.34 | not run |
+| bogo-ops | 129804 | not run |
+| ops/s real | 12983.73 | not run |
+| ops/s usr+sys | 3294.00 | not run |
+| reported s | - | not run |
+
+### hackbench -P -p -g 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 25.49 | not run |
+| bogo-ops | - | not run |
+| ops/s real | - | not run |
+| ops/s usr+sys | - | not run |
+| reported s | 25.009 | not run |
+
+## 2026-12-20 rpi5
+
+Takibi commit f3cc79768; sample clean.
+Linux: no column (the board has not run this load under Raspberry Pi OS; pass its output with --linux-transcript).
+Arguments: seconds=10 jobs=64 loops=200.
+Takibi ELF: kernel/build/rpi5/kernel-production-shell.elf sha256:424616950d5c4c0cb2d16cbe1810d20142da1e7ea246e79d1a4aa5ad22ab2c58.
+Takibi conditions: fan on (3120 rpm at start, 8400 rpm at end), temperature start 45.2 C, end 34.8 C.
+
+### BusyBox xargs -P 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 13.80 | not run |
+| bogo-ops | - | not run |
+| ops/s real | - | not run |
+| ops/s usr+sys | - | not run |
+| reported s | - | not run |
+
+### stress-ng --fork 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 10.42 | not run |
+| bogo-ops | 1997 | not run |
+| ops/s real | 199.72 | not run |
+| ops/s usr+sys | 509.20 | not run |
+| reported s | - | not run |
+
+### stress-ng --exec 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 10.73 | not run |
+| bogo-ops | 199 | not run |
+| ops/s real | 19.66 | not run |
+| ops/s usr+sys | 8.35 | not run |
+| reported s | - | not run |
+
+### stress-ng --pipe 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 10.34 | not run |
+| bogo-ops | 129705 | not run |
+| ops/s real | 12982.92 | not run |
+| ops/s usr+sys | 3288.87 | not run |
+| reported s | - | not run |
+
+### hackbench -P -p -g 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 25.41 | not run |
+| bogo-ops | - | not run |
+| ops/s real | - | not run |
+| ops/s usr+sys | - | not run |
+| reported s | 24.927 | not run |
+
+## 2026-12-20 rpi5
+
+Takibi commit f3cc79768; sample clean.
+Linux: no column (the board has not run this load under Raspberry Pi OS; pass its output with --linux-transcript).
+Arguments: seconds=10 jobs=64 loops=200.
+Takibi ELF: kernel/build/rpi5/kernel-production-shell.elf sha256:424616950d5c4c0cb2d16cbe1810d20142da1e7ea246e79d1a4aa5ad22ab2c58.
+Takibi conditions: fan on (3240 rpm at start, 8280 rpm at end), temperature start 32.0 C, end 30.4 C.
+
+### BusyBox xargs -P 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 13.94 | not run |
+| bogo-ops | - | not run |
+| ops/s real | - | not run |
+| ops/s usr+sys | - | not run |
+| reported s | - | not run |
+
+### stress-ng --fork 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 10.42 | not run |
+| bogo-ops | 1998 | not run |
+| ops/s real | 199.91 | not run |
+| ops/s usr+sys | 541.83 | not run |
+| reported s | - | not run |
+
+### stress-ng --exec 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 10.77 | not run |
+| bogo-ops | 204 | not run |
+| ops/s real | 20.05 | not run |
+| ops/s usr+sys | 10.14 | not run |
+| reported s | - | not run |
+
+### stress-ng --pipe 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 10.34 | not run |
+| bogo-ops | 130060 | not run |
+| ops/s real | 13011.86 | not run |
+| ops/s usr+sys | 3296.57 | not run |
+| reported s | - | not run |
+
+### hackbench -P -p -g 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| status | 0 | not run |
+| wall s (host clock) | 25.64 | not run |
+| bogo-ops | - | not run |
+| ops/s real | - | not run |
+| ops/s usr+sys | - | not run |
+| reported s | 25.157 | not run |
+

@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2307 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2308 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 507 |
-| tooling | 565 |
+| tooling | 566 |
 | docs | 99 |
 | hardware | 12 |
 | other | 34 |
@@ -100,7 +100,7 @@ every total and trend below leaves them out.
 | runtime-check | 11 |
 | test | 742 |
 | qemu | 49 |
-| hardware | 50 |
+| hardware | 51 |
 | review | 1327 |
 | design | 11 |
 
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 65 |
 | build check | 769 |
-| test | 495 |
+| test | 496 |
 | none | 621 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 80 | 104 | 6 | 10 | 106 | 191 | 23 | 4 | 9 | 0 | 0 | 533 |
+| 2026-12 | 80 | 104 | 6 | 10 | 106 | 192 | 23 | 4 | 9 | 0 | 0 | 534 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 129 | 4 | 14 | 372 | 1 | 533 |
+| 2026-12 | 7 | 4 | 2 | 129 | 4 | 15 | 372 | 1 | 534 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 44 | 9 | 8 | 219 | 116 | 137 | 533 |
+| 2026-12 | 44 | 9 | 8 | 219 | 117 | 137 | 534 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -355,3 +355,4 @@ every total and trend below leaves them out.
 | D2836 | 2026-12-20 | kernel | the usize hex printers (uart_put_hex_digits, ddb_put_hex) shifted by a fixed 60 and procfs_put_hex by up to 60, which wraps modulo 32 on a 32-bit usize and prints the low word twice | type system | #1927,#1844 |
 | D2837 | 2026-12-20 | kernel | siphash_rotl took any u64 count, so a rotation by 0 would also shift by 64; every caller passes a constant in 13..32, so it was unreachable | type system | #1927 |
 | D2838 | 2026-12-20 | compiler | check_const_shadowing ended in a wildcard, so a let-match or tuple binder could shadow a const while name-based folding proved a range from the const's value and the machine used the local | type system | #1930,#1713 |
+| D2839 | 2026-12-20 | tooling | scripts/resource_lease.sh printed "[lease] waiting" before a board or suite wait but never "[lease] got" after it, and lease_wait.lease_pending() reads a wait as pending until a later got line, so after any board-lease wait every Session.wait_for deadline in the load and churn drivers restarted forever (shell readiness arrived at 190 s of 120 s, a 30 s probe never timed out) | test | #1944 |
