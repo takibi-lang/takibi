@@ -24,6 +24,9 @@ import os
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pass_line import report_pass  # noqa: E402
+
 CELL_WRITERS = {"atomic_u64_cell_store"}
 MASKING_SAVES = {"mutex_irq_save"}
 
@@ -109,8 +112,9 @@ def self_test():
                 print("FAIL nmi-reachable-control: %s: refused=%s" % (name, got),
                       file=sys.stderr)
                 return 1
-    print("PASS nmi-reachable-control: a cell writer, a masking save and a lock "
-          "effect reachable from an nmi root are refused; a clean root passes")
+    report_pass("nmi-reachable-control", "a cell writer, a masking save and a "
+                "lock effect reachable from an nmi root are refused; a clean "
+                "root passes", controls=len(cases))
     return 0
 
 
@@ -132,9 +136,10 @@ def main(argv):
         print("FAIL nmi-reachable: no nmi root found; the check would be vacuous",
               file=sys.stderr)
         return 1
-    print("PASS nmi-reachable: %d nmi root(s) (%s) reach no AtomicU64Cell writer "
-          "and no masking lock in %d call graph(s)"
-          % (len(roots), ", ".join(sorted(roots)), len(argv)))
+    report_pass("nmi-reachable", "%d nmi root(s) (%s) reach no AtomicU64Cell "
+                "writer and no masking lock in %d call graph(s)"
+                % (len(roots), ", ".join(sorted(roots)), len(argv)),
+                roots=len(roots), graphs=len(argv))
     return 0
 
 

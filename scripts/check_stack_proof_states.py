@@ -75,6 +75,9 @@ FRAME_PARAM_RE = re.compile(
 FRAME_DEFAULT_RE = re.compile(
     r"\blet\s+(?:mut\s+)?\w+\s*:\s*FrameRef(?:\s*\[[^\]]+\])?\s*;")
 FRAME_USIZE_SEAMS = {
+    # #1929: a stopped peer's published frame word, only compared with that
+    # process's stack run; DDB reconstructs the frame elsewhere.
+    "kernel_process_stopped_frame_pid",
     "kernel_syscall_block_return", "kernel_syscall_block_choose",
     "kernel_syscall_resume_return",
     "kernel_syscall_clone_child_return",
