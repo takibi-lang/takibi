@@ -1,12 +1,12 @@
 {
   "date": "2026-12-20",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "4ac83eed3cacbac6770b617179cd636682c02f914f5bb028c0f60e24e631173b",
-  "workload": "Issue #1783: the compiler rejects a binder reusing a function's implicit value-generic parameter name (Monomorphize check before the body rewrite). Compiler front-end rejection only; no kernel source change. Accounting boundary: both linked kernels and production images, measured with scripts/space_delta.py.",
+  "decision": "reuse",
+  "source_sha256": "5917deddd21d0e3d75125c17fc142370156bf9819065363ec37707a1f5d7fd21",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 1a024350: this branch's review, rebound to the merged sources (upstream's record was 2026-12-20 incremental/measured). Issue #1690: the root Makefile gains the non-aggregate hardware-formal-rv32 target (scripts/hardware_formal_rv32.sh, riscv-formal in the takibi-hardware checkout). No kernel, compiler, build flag or kernel recipe change. Accounting boundary: both linked kernels and production images, unchanged by construction.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against origin/main: qemu and rpi5 production image bytes identical; no kernel source rejected by the new rule. Accepted: no space cost.",
+  "assessment": "Reuse: no production kernel byte or layout can move (Makefile target only); main's measurement at the rebase base (2026-12-19, measured) stands. See docs/SPACE_REVIEW.md, #1690.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
