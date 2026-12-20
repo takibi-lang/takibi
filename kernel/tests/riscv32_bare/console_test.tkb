@@ -4,7 +4,8 @@
 // can read LSR; this runs before anything else touches the UART, so the
 // BREAK is still latched. It checks, in order: IIR reports nothing with
 // IER clear; with ERBFI|ELSI on, IIR reports the line-status source and
-// one LSR read shows BI and DR together, the BREAK's byte is 0, and the
+// a TX-side LSR read (uart_tx_fifo_full) first,
+// one uart_line_status read still shows BI and DR together (#1940), the BREAK's byte is 0, and the
 // read cleared BI; ETBEI with THR empty raises the THRE source, reading
 // IIR clears it, and the enable bits read back as written. virt.tkb
 // prints the line before the others; the runner requires PASS byte for
@@ -35,6 +36,11 @@ fn console_test_line() -> []const u8 !{unsafe} {
     }
     if (seen == false) {
         return bs"FAIL ns16550 break: no line-status interrupt\n";
+    }
+    // GitHub issue #1940: a TX spin's LSR read between the BREAK and the
+    // service clears the hardware's BI; the service must still see it.
+    if (uart_tx_fifo_full()) {
+        return bs"FAIL ns16550 break: THR full while idle\n";
     }
     let status: u8 = uart_line_status();
     if ((status & LSR_BI) == 0 || (status & LSR_DR) == 0) {
