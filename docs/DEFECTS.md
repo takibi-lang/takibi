@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2293 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2294 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 331 |
-| kernel | 648 |
+| kernel | 649 |
 | linux_user | 24 |
 | model | 53 |
 | test | 504 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 739 |
+| test | 740 |
 | qemu | 49 |
 | hardware | 50 |
 | review | 1317 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 306 |
 | compiler lint | 20 |
 | model check | 65 |
-| build check | 764 |
+| build check | 765 |
 | test | 491 |
 | none | 621 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 78 | 99 | 6 | 10 | 103 | 188 | 23 | 4 | 9 | 0 | 0 | 520 |
+| 2026-12 | 78 | 100 | 6 | 10 | 103 | 188 | 23 | 4 | 9 | 0 | 0 | 521 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 126 | 4 | 14 | 362 | 1 | 520 |
+| 2026-12 | 7 | 4 | 2 | 127 | 4 | 14 | 362 | 1 | 521 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 40 | 9 | 8 | 214 | 112 | 137 | 520 |
+| 2026-12 | 40 | 9 | 8 | 215 | 112 | 137 | 521 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -341,3 +341,4 @@ every total and trend below leaves them out.
 | D2822 | 2026-12-20 | test | the RPi5 shell smoke took one ps right after an HTTP response and required exactly one httpd, but BusyBox httpd -f forks a per-connection worker that exits and is reaped only after the client already has the response, so the snapshot can list it | test | #1920,#1827 |
 | D2823 | 2026-12-20 | compiler | Monomorphize rewrote every expression use of a function's implicit value-generic parameter name to the instance constant without looking at bindings, so a let, for counter or ordinary parameter named like it read as the constant (let N = a + 2; return N returned 8 for B(8)) | type system | #1783 |
 | D2824 | 2026-12-20 | tooling | the first riscv-formal runner (takibi-hardware formal/rv32/run.sh) took sby's exit status as the verdict, but genchecks.py writes "expect pass,fail" into every .sby, so a failed proof exited 0 and printed PASS (takibi-hardware B-0070) | test | #1690 |
+| D2825 | 2026-12-20 | kernel | the RPi5 fan tach read GPIO29 as RP1 RIO bank 0 bit 29 with its pad at 0x78, but RP1 bank 0 holds GPIO0-27 and GPIO29 is bank 1 bit 1, so the count stayed 0 rpm; the hand-written offset table in check_register_offsets.py copied the same wrong values | build check | #1827 |
