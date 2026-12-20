@@ -242,6 +242,9 @@ struct TcpConnection {
     peer_fin: bool;
     peer_reset: bool;
     reset_error_pending: bool;
+    // GitHub issue #1908: shutdown(SHUT_RD) on this side, Linux's
+    // RCV_SHUTDOWN: once the buffered bytes are read, reads are EOF.
+    local_read_shut: bool;
     // GitHub issue #672 layer 3: set by tcp_connection_free before it lets
     // go of the lock, so a taker that was waiting for the lock and finds
     // this gives up instead of minting an owner for a freed connection.
@@ -1321,7 +1324,7 @@ fn tcp_connection_has_pending_read(address: usize, generation: usize) -> bool !{
             // Linux's tcp_poll does.
             let pending: bool = conn.connection_open &&
                    (conn.socket_buffer_offset < conn.socket_buffer_length ||
-                    conn.peer_fin || conn.peer_reset);
+                    conn.peer_fin || conn.peer_reset || conn.local_read_shut);
             tcp_connection_unpin(pin);
             return pending;
         }
@@ -3542,6 +3545,8 @@ fn tcp_connection_peer_read_answer(conn: borrow &mut TcpConnection) -> TcpPeerRe
         return TcpPeerReadAnswer::Reset;
     }
     if (conn.peer_reset) { return TcpPeerReadAnswer::Eof; }
+    // GitHub issue #1908: tcp_recvmsg's RCV_SHUTDOWN, after sk_err.
+    if (conn.local_read_shut) { return TcpPeerReadAnswer::Eof; }
     return TcpPeerReadAnswer::Open;
 }
 

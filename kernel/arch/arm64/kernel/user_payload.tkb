@@ -702,6 +702,20 @@ fn initial_user_payload() !{unsafe} {
 
     selected_fatal_connection_probe();
 
+    // GitHub issue #1908 (decision B): shutdown on any connected socket.
+    // B took the peer's FIN: SHUT_RD is 0 and reads stay EOF; SHUT_WR
+    // sends this side's FIN and releases the connection, after which a
+    // second shutdown is 0, a read EOF and a write EPIPE (MSG_NOSIGNAL
+    // here, so no SIGPIPE). A, reset by the peer, is Linux's TCP_CLOSE:
+    // ENOTCONN.
+    fail_if(src_loc(), svc5(210, 6, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(63, 6, (rx_base as usize), 8, 0, 0) != 0);
+    fail_if(src_loc(), svc5(210, 6, 1, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(210, 6, 2, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(63, 6, (rx_base as usize), 8, 0, 0) != 0);
+    fail_if(src_loc(), svc5(206, 6, (rx_base as usize), 1, 0x4000, 0) != EPIPE_RC);
+    fail_if(src_loc(), svc5(210, 5, 2, 0, 0, 0) != ENOTCONN_RC);
+
     fail_if(src_loc(), svc5(57, 6, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(57, 5, 0, 0, 0, 0) != 0);
 
@@ -720,6 +734,14 @@ fn initial_user_payload() !{unsafe} {
     // (kernel_net_test.py's init_close_with_unread_data) fails if exec
     // dropped the descriptor without closing the transport.
     accept4_cloexec_exec_probe(user_payload_large_buf[0..<64], large_base);
+    // GitHub issue #1908 (decision B): on a listener SHUT_WR is 0 and
+    // changes nothing; SHUT_RD stops listening (Linux's tcp_disconnect),
+    // so accept is EINVAL and another shutdown ENOTCONN. (A second
+    // listen is left out: the fixture pins its listen count, #1897.)
+    fail_if(src_loc(), svc5(210, 4, 1, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(210, 4, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(242, 4, 0, 0, 0, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(210, 4, 2, 0, 0, 0) != ENOTCONN_RC);
     fail_if(src_loc(), svc5(57, 4, 0, 0, 0, 0) != 0);
 
 

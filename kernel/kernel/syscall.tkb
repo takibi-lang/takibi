@@ -2405,6 +2405,28 @@ fn kernel_connected_close_exec_descriptors() {
     }
 }
 
+// GitHub issue #1908: shutdown(SHUT_RD) on a connected descriptor. A
+// connection already released by SHUT_WR is 0 (reads are EOF anyway); a
+// peer reset is Linux's TCP_CLOSE, ENOTCONN.
+fn syscall_shutdown_read(fd: usize) -> usize {
+    let slot: usize = match kernel_connection_fd_lookup(fd) {
+        KernelConnectionLookupResult::Missing => { return LINUX_ENOTCONN; }
+        KernelConnectionLookupResult::Found(found) => { found }
+    };
+    match tcp_connection_take(slot, kernel_connection_fd_identity(fd)) {
+        TcpConnectionTakeResult::Missing => { return 0; }
+        TcpConnectionTakeResult::Ready(owner) => {
+            if (tcp_connection_of(owner).peer_reset) {
+                tcp_connection_put(owner);
+                return LINUX_ENOTCONN;
+            }
+            tcp_connection_of(owner).local_read_shut = true;
+            tcp_connection_put(owner);
+            return 0;
+        }
+    }
+}
+
 enum SyscallConnectedRelease: u8 { Descriptor; Transport; Replace; }
 
 private fn syscall_connected_release_frame(
@@ -2451,11 +2473,26 @@ private fn syscall_connected_release_frame(
         }
     };
     if (mode == SyscallConnectedRelease::Transport) {
+        // GitHub issue #1908: shutdown's SHUT_WR/SHUT_RDWR. Released
+        // already (Missing, NotOpen) is 0, as a second shutdown on Linux;
+        // a peer reset is Linux's TCP_CLOSE, ENOTCONN, and the connection
+        // stays for close(2) to free.
         match taken {
-            TcpConnectionTakeResult::Missing => {}
+            TcpConnectionTakeResult::Missing => {
+                return syscall_finish_current(MaybeFrame::Frame(entry),
+                    SyscallAction::Resume(0), resumed);
+            }
             TcpConnectionTakeResult::Ready(owner) => {
+                if (tcp_connection_of(owner).peer_reset) {
+                    tcp_connection_put(owner);
+                    return syscall_finish_current(MaybeFrame::Frame(entry),
+                        SyscallAction::Resume(LINUX_ENOTCONN), resumed);
+                }
                 match kernel_connected_transport_release_owned(owner) {
-                    KernelTransportReleaseResult::NotOpen => {}
+                    KernelTransportReleaseResult::NotOpen => {
+                        return syscall_finish_current(MaybeFrame::Frame(entry),
+                            SyscallAction::Resume(0), resumed);
+                    }
                     KernelTransportReleaseResult::Failed => {}
                     KernelTransportReleaseResult::Released => {
                         workload_peer_socket_teardown(true);
@@ -2843,10 +2880,13 @@ fn kernel_syscall_socket_evidence() -> bool !{unsafe} {
            // and ECONNRESET then EOF on A after its reset.
            // Count both rejected destinations, B's split read, and the
            // partial read on the connection that closes with unread data.
-           syscall_test_evidence_connected_read_calls() == 17 &&
+           // #1908 one more: B's EOF read after SHUT_RD (the read after
+           // SHUT_WR finds the connection released and is not counted).
+           syscall_test_evidence_connected_read_calls() == 18 &&
            // #1112 one more write: the zero-length one on A. #1121 three
            // more: the trigger bytes on B and A, and the EPIPE one on A.
-           syscall_test_evidence_connected_write_calls() == 11 &&
+           // #1908 one more: B's EPIPE sendto after SHUT_WR.
+           syscall_test_evidence_connected_write_calls() == 12 &&
            // Count the bound/listening endpoint, not unrelated Created
            // sockets closed by descriptor-error probes before this fixture.
            syscall_test_evidence_socket_close_calls() == 1 &&
@@ -4024,7 +4064,9 @@ private fn syscall_read_connected(
         };
     let read_generation: usize = kernel_connection_fd_identity(fd);
     match tcp_connection_take(read_slot, read_generation) {
-        TcpConnectionTakeResult::Missing => { return SyscallIoResult::Errno(LINUX_EBADF); }
+        // GitHub issue #1908: a connection freed under a live descriptor
+        // was shut down (shutdown's SHUT_WR releases it): EOF, as Linux.
+        TcpConnectionTakeResult::Missing => { return SyscallIoResult::Transferred(0); }
         TcpConnectionTakeResult::Ready(owner) => {
             return syscall_read_connected_owned(current_authority, owner, address, requested);
         }
@@ -4376,8 +4418,9 @@ private fn syscall_connected_parked(
     match taken {
         TcpConnectionTakeResult::Missing => {
             if (operation == SyscallConnectedIo::Read) {
+                // GitHub issue #1908: shut down and released: EOF.
                 return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed,
-                    operation, SyscallIoResult::Errno(LINUX_EBADF));
+                    operation, SyscallIoResult::Transferred(0));
             }
             return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed,
                 operation, SyscallIoResult::PipeBroken);
@@ -4517,8 +4560,9 @@ private fn syscall_connected_vector_parked(
                             SyscallAction::Resume(total), resumed);
                     }
                     if (operation == SyscallConnectedIo::Read) {
+                        // GitHub issue #1908: shut down and released: EOF.
                         return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed,
-                            operation, SyscallIoResult::Errno(LINUX_EBADF));
+                            operation, SyscallIoResult::Transferred(0));
                     }
                     return syscall_finish_connected_io(MaybeFrame::Frame(entry), resumed,
                         operation, SyscallIoResult::PipeBroken);
@@ -11371,7 +11415,15 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         if (x1 > 2) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
-        if (x0 == 1 && kernel_connected_fd_is_open(1) && x1 == 1) {
+        // GitHub issue #1908 (decision B): any connected socket. SHUT_RD
+        // marks the connection so reads end at EOF once its buffer is
+        // drained; SHUT_WR and SHUT_RDWR send the FIN and release the
+        // connection, after which reads are EOF and writes EPIPE.
+        if (kernel_connected_fd_is_open(x0) && x1 == 0) {
+            return syscall_finish_current(frame,
+                SyscallAction::Resume(syscall_shutdown_read(x0)), current_authority);
+        }
+        if (kernel_connected_fd_is_open(x0)) {
             match frame {
                 MaybeFrame::Frame(entry) => {
                     return syscall_connected_release_frame(entry, current_authority,
@@ -11379,18 +11431,18 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 }
                 MaybeFrame::NoFrame => {
                     let direct_shutdown_slot: usize =
-                        match kernel_connection_fd_lookup(1) {
+                        match kernel_connection_fd_lookup(x0) {
                             KernelConnectionLookupResult::Missing => {
                                 return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
                             }
                             KernelConnectionLookupResult::Found(found) => { found }
                         };
                     let direct_shutdown_generation: usize =
-                        kernel_connection_fd_identity(1);
+                        kernel_connection_fd_identity(x0);
                     match kernel_connected_transport_release(
                             direct_shutdown_slot, direct_shutdown_generation) {
                         KernelTransportReleaseResult::NotOpen => {
-                            return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+                            return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(0), current_authority);
                         }
                         KernelTransportReleaseResult::Failed => {
                             return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
@@ -11406,17 +11458,25 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
         }
         // A socket that is neither connected nor listening (Linux's
-        // TCP_CLOSE) is ENOTCONN. A listening socket and the other connected
-        // cases stay EINVAL, not implemented here (kernel/SYSCALLS.md).
+        // TCP_CLOSE) is ENOTCONN. #1908: on a listener, as inet_shutdown,
+        // SHUT_WR is 0 and changes nothing, and SHUT_RD or SHUT_RDWR stops
+        // listening (tcp_disconnect): the socket goes back to Bound, so
+        // accept is EINVAL and listen may be called again.
         match kernel_listener_fd_lookup(x0) {
             KernelListenerLookupResult::Missing => {}
             KernelListenerLookupResult::Found(found) => {
                 if (kernel_listener_state(found) != UnifiedListenerState::Listening) {
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOTCONN), current_authority);
                 }
+                if (x1 != 1 && kernel_listener_set_state(
+                        found, UnifiedListenerState::Bound) == false) {
+                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOTCONN), current_authority);
+                }
+                return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
             }
         }
-        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+        // A connected descriptor whose connection lookup failed above.
+        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOTCONN), current_authority);
     }
 
     if (number == AARCH64_NR_EXECVE || number == AARCH64_NR_EXECVEAT) {
