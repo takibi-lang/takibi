@@ -8,18 +8,11 @@
 // The kernel's boot-phase token: handles are attached only while it is
 // held (scripts/check_io_handle_boot_phase.py).
 use "kernel/lib/boot_once.tkb";
-
-io struct Ns16550Regs {
-    thr: u8 at 0x00;
-    lsr: u8 at 0x05;
-}
-
-let mut uart: IoHandle(Ns16550Regs);
+// The register block, the handle and the drain (#1844 slice 3).
+use "kernel/drivers/serial/ns16550.tkb";
 
 let UART0_BASE: usize = 0x10000000;
 let UART0_BYTES: usize = 0x100;
-let LSR_THRE: u8 = 0x20;
-let LSR_TEMT: u8 = 0x40;
 
 // The line both runners expect, byte for byte.
 fn hello_line() -> []const u8 {
@@ -37,18 +30,11 @@ fn uart_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
 }
 
 fn uart_putc(c: u8) {
-    while ((uart.lsr & LSR_THRE) == 0) {}
-    uart.thr = c;
+    uart_debug_putc(c);
 }
 
 fn uart_puts(text: []const u8) {
     for index: usize in 0..<text.len {
         uart_putc(text[index]);
     }
-}
-
-// Wait until the transmitter has shifted out the last byte, so a stop
-// right after this cannot cut the line short.
-fn uart_drain() {
-    while ((uart.lsr & LSR_TEMT) == 0) {}
 }

@@ -1,0 +1,41 @@
+// The ns16550 UART register block and the debugger's emergency TX path
+// (GitHub issue #1844 slice 3, decision (a)).
+//
+// QEMU's riscv `virt` machine and the takibi-hardware SoC both present an
+// ns16550 with byte registers (reg-shift 0). This file is the riscv
+// counterpart of the PL011 register half of kernel/drivers/serial/pl011.tkb:
+// the register layout, the console handle and uart_debug_putc, which
+// kernel/kernel/ddb_output.tkb reaches through
+// kernel/arch/riscv/kernel/debug_uart.tkb. Where the window lies and when
+// it is attached is the platform's business (today the test platform,
+// kernel/tests/riscv32_bare/hello.tkb).
+//
+// Current limitations (2026-12-20):
+// - No interrupt-driven path, no receive path, no line setup: the boot
+//   firmware's (or QEMU's) settings are used as found.
+// - uart_debug_putc spins on THRE with no deadline, as pl011's does on TXFF.
+// - Only the two registers the callers touch are described.
+
+io struct Ns16550Regs {
+    thr: u8 at 0x00;
+    lsr: u8 at 0x05;
+}
+
+// The console's registers, attached by the platform.
+let mut uart: IoHandle(Ns16550Regs);
+
+let LSR_THRE: u8 = 0x20;
+let LSR_TEMT: u8 = 0x40;
+
+// DDB's emergency TX path, as in pl011.tkb: MMIO only, no `logs` effect,
+// no driver-owned state.
+fn uart_debug_putc(c: u8) {
+    while ((uart.lsr & LSR_THRE) == 0) {}
+    uart.thr = c;
+}
+
+// Wait until the transmitter has shifted out the last byte, so a stop
+// right after this cannot cut the line short.
+fn uart_drain() {
+    while ((uart.lsr & LSR_TEMT) == 0) {}
+}

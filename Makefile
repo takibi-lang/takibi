@@ -490,6 +490,7 @@ KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/lib/atomic_word.tkb \
 	kernel/arch/arm64/kernel/exception_frame.tkb \
 	kernel/arch/arm64/kernel/vector_table.tkb \
+	kernel/arch/arm64/kernel/debug_uart.tkb \
 	kernel/lib/execution_model.tkb \
 	kernel/lib/slotmap.tkb \
 	kernel/mm/user_fault_kind.tkb \

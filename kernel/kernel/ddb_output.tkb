@@ -8,9 +8,9 @@
 // evidence) and every arch's exception evidence share this one file instead
 // of resolving the names through the arm64 exception_evidence.tkb.
 //
-// uart_debug_putc comes from the PL011 driver, as for
-// kernel/kernel/uart_irq_affinity.tkb; the riscv platform UART supplies
-// the same name when the riscv root links this file (#1844 slice 3).
+// uart_debug_putc comes from the arch's debugger UART,
+// kernel/arch/@/kernel/debug_uart.tkb (#1844 slice 3): the PL011 driver on
+// arm64, the ns16550 driver on riscv.
 //
 // Current limitations (2026-12-19). Keep this list current as call sites
 // change; a limitation that goes stale is worse than none.
@@ -24,7 +24,7 @@
 
 
 
-use "kernel/drivers/serial/pl011.tkb";
+use "kernel/arch/@/kernel/debug_uart.tkb";
 
 // GitHub issue #1696 (D73 (c)): a table-picked name, as []const u8.
 fn ddb_write(text: []const u8) {

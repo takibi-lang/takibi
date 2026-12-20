@@ -1,0 +1,4 @@
+// The arch's debugger UART for kernel/kernel/ddb_output.tkb (GitHub issue
+// #1844 slice 3, decision (a)): on riscv QEMU virt and the takibi-hardware
+// SoC both present an ns16550, whose driver supplies uart_debug_putc.
+use "kernel/drivers/serial/ns16550.tkb";
