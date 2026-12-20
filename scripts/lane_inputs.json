@@ -196,6 +196,7 @@
    "scripts/gdb_interrupt.py",
    "scripts/gdb_progress.py",
    "scripts/gdb_tick_count.py",
+   "scripts/httpd_listener_poll.py",
    "scripts/kernel_affinity_gdb_check.py",
    "scripts/kernel_affinity_reap_check.py",
    "scripts/kernel_boot_dtb.gdb",
