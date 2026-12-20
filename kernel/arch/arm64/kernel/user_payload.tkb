@@ -714,6 +714,14 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), svc5(210, 6, 2, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(63, 6, (rx_base as usize), 8, 0, 0) != 0);
     fail_if(src_loc(), svc5(206, 6, (rx_base as usize), 1, 0x4000, 0) != EPIPE_RC);
+    // GitHub issue #1923: poll on the released fd. Linux's tcp_poll with
+    // sk_shutdown == SHUTDOWN_MASK (peer FIN plus SHUT_WR) reports
+    // POLLHUP, RCV_SHUTDOWN POLLIN and SEND_SHUTDOWN POLLOUT: one ready
+    // fd, revents POLLIN|POLLOUT|POLLHUP (0x15) for events POLLIN|POLLOUT.
+    payload_write_u64(signal_base, 0, 6 | (0x5 << 32));
+    fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x15);
+    payload_write_u64(signal_base, 0, 0);
     fail_if(src_loc(), svc5(210, 5, 2, 0, 0, 0) != ENOTCONN_RC);
 
     fail_if(src_loc(), svc5(57, 6, 0, 0, 0, 0) != 0);

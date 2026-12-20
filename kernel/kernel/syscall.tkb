@@ -4793,6 +4793,13 @@ fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
         UnifiedSocketResult::Found(handle) => {
             let (address, generation) = unified_connection_key(handle);
             if (address == 0) { return (false, POLLNVAL); }
+            // GitHub issue #1923: shut down and released (#1908), so
+            // both directions are shut: Linux's tcp_poll gives POLLHUP for
+            // SHUTDOWN_MASK, POLLIN for RCV_SHUTDOWN, POLLOUT for
+            // SEND_SHUTDOWN (net/ipv4/tcp.c).
+            if (tcp_connection_released(address, generation)) {
+                return (true, POLLIN | POLLOUT | POLLHUP);
+            }
             if (tcp_connection_has_pending_read(address, generation)) {
                 return (true, POLLIN);
             }

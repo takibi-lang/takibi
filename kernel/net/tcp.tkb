@@ -1331,6 +1331,23 @@ fn tcp_connection_has_pending_read(address: usize, generation: usize) -> bool !{
     }
 }
 
+// GitHub issue #1923: true when the connection under a live descriptor is
+// gone -- released by shutdown's SHUT_WR/SHUT_RDWR (#1908), so its slot is
+// stale or no longer open. Reads are EOF and writes EPIPE, both directions
+// shut, which Linux's tcp_poll reports as POLLIN|POLLOUT|POLLHUP.
+fn tcp_connection_released(address: usize, generation: usize) -> bool !{unsafe} {
+    let pinned = tcp_connection_pin(&tcp_connection_pool, address, generation);
+    match pinned {
+        RegionPinned(TcpConnection)::Stale => { return true; }
+        RegionPinned(TcpConnection)::Pinned(pin) => {
+            let conn: &mut TcpConnection = region_pin_record(pin);
+            let released: bool = conn.connection_open == false;
+            tcp_connection_unpin(pin);
+            return released;
+        }
+    }
+}
+
 #[test_only]
 fn tcp_any_connection_open() -> bool !{unsafe} {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
