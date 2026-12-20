@@ -35,7 +35,7 @@ fn console_test_line() -> []const u8 !{unsafe} {
         return bs"FAIL ns16550 iir: a source pending with IER clear\n";
     }
     irq_uart_rx_unmask();
-    let failed: []const u8 = console_test_break();
+    let mut failed: []const u8 = console_test_break();
     if (failed.len != 0) { return failed; }
     failed = console_test_tx();
     if (failed.len != 0) { return failed; }
