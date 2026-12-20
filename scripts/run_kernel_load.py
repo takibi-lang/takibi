@@ -911,10 +911,10 @@ def main():
         ready = session.wait_for(
             lambda n: any(marker in n for marker in churn.READY_MARKERS),
             churn.BOOT_TIMEOUT_SECONDS[args.platform],
-            await_name="shell readiness")
+            await_name="shell readiness", renew_on_output=True)
         if ready is None:
             failure = (timed_out_waiting(session.transcript) or
-                       "the shell never became ready")
+                       "the shell never became ready" + session.last_wait_note)
         if failure is None:
             workload_start = len(session.normalized()) if capture_invocation else None
             if args.platform == "rpi5":

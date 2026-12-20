@@ -8,6 +8,13 @@ import subprocess
 import sys
 import time
 from qemu_vcpu_lease import QEMU, lease
+from uart_inactivity import InactivityDeadline
+
+# GitHub issue #1958: how long the fixture may write nothing on the UART.
+# Output renews it under a ceiling of three budgets (uart_inactivity.py), so
+# a fixture still printing under host load is not failed at a fixed mark,
+# and a silent one fails at 30 s as before.
+UART_INACTIVITY_SECONDS = 30
 
 EXPECTED = [
     "PASS dma: completed error returns all CPU authority",
@@ -26,6 +33,25 @@ def transcript_finished(captured):
     return failed_line or (EXPECTED[-1] + "\n").encode() in captured
 
 
+def capture(stream, poll, clock=time.monotonic, budget=UART_INACTIVITY_SECONDS):
+    """(captured, wait) read from `stream` until the transcript ends, the
+    process exits, or the inactivity budget expires."""
+    captured = bytearray()
+    wait = InactivityDeadline(clock(), budget)
+    while not wait.expired(clock()):
+        if select.select([stream], [], [], 0.2)[0]:
+            data = os.read(stream.fileno(), 65536)
+            if not data:
+                break
+            captured.extend(data)
+            wait.output(clock())
+            if transcript_finished(captured):
+                break
+        if poll() is not None:
+            break
+    return captured, wait
+
+
 def main():
     smp = lease(1)
     if len(sys.argv) != 2:
@@ -37,19 +63,8 @@ def main():
         "-smp", str(smp), "-m", "128M", "-display", "none", "-monitor", "none",
         "-serial", "stdio", "-nic", "none", "-kernel", sys.argv[1],
     ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    captured = bytearray()
-    deadline = time.monotonic() + 30
     try:
-        while time.monotonic() < deadline:
-            if select.select([process.stdout], [], [], 0.2)[0]:
-                data = os.read(process.stdout.fileno(), 65536)
-                if not data:
-                    break
-                captured.extend(data)
-                if transcript_finished(captured):
-                    break
-            if process.poll() is not None:
-                break
+        captured, wait = capture(process.stdout, process.poll)
     finally:
         process.terminate()
         try:
@@ -62,7 +77,8 @@ def main():
     print(text, end="")
     lines = [line for line in text.splitlines() if line.startswith(("PASS dma:", "FAIL dma:"))]
     if lines != EXPECTED:
-        print("FAIL dma-qemu: incomplete or invalid authority transcript", file=sys.stderr)
+        print("FAIL dma-qemu: incomplete or invalid authority transcript"
+              + wait.silence_note(time.monotonic()), file=sys.stderr)
         return 1
     print("PASS dma-qemu: all maintained ownership branches")
     return 0

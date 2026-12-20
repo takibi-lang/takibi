@@ -7,6 +7,7 @@ import sys
 import time
 
 from await_timing import AwaitTiming
+from uart_inactivity import CEILING_FACTOR, InactivityDeadline
 
 # GitHub issue #1337: the exit status of a run that ended with no fail-stop
 # record on the UART. Nothing crashed, as far as the kernel said, so there was
@@ -40,24 +41,26 @@ def main() -> int:
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
     started = time.monotonic()
-    deadline = started + args.timeout
     commands = [b"oops\n", b"trace\n", b"ps\n", b"proc 1\n"]
+    # GitHub issue #1958: the shared inactivity shape (uart_inactivity.py).
+    # Without --renew-on-output the ceiling factor is 1: the budget is the
+    # fixed wall-clock deadline it always was.
     if args.renew_on_output:
-        ceiling = started + 3 * args.timeout
-        timing = AwaitTiming(args.await_timing_log, started, 3 * args.timeout, awaited, commands,
+        wait = InactivityDeadline(started, args.timeout)
+        timing = AwaitTiming(args.await_timing_log, started, CEILING_FACTOR * args.timeout, awaited, commands,
                              origin=f"capture ceiling (UART inactivity limit {args.timeout:g}s)")
     else:
-        ceiling = deadline
+        wait = InactivityDeadline(started, args.timeout, ceiling_factor=1)
         timing = AwaitTiming(args.await_timing_log, started, args.timeout, awaited, commands)
     try:
-        return drive(args, awaited, commands, deadline, timing, ceiling)
+        return drive(args, awaited, commands, wait, timing)
     finally:
         timing.finish(time.monotonic())
 
 
-def drive(args, awaited, commands, deadline, timing, ceiling):
+def drive(args, awaited, commands, wait, timing):
     connection = None
-    while time.monotonic() < deadline:
+    while not wait.expired(time.monotonic()):
         try:
             connection = socket.create_connection(("127.0.0.1", args.port), 0.5)
             timing.record("UART connection", True, time.monotonic())
@@ -69,14 +72,9 @@ def drive(args, awaited, commands, deadline, timing, ceiling):
 
     received = bytearray()
     prompts = 0
-    # GitHub issue #1956: when the guest last spoke. A lane that ends with
-    # no fail-stop must say whether the guest was still talking at the
-    # deadline (slow under host load) or had been silent for most of it
-    # (stopped): the UART text alone cannot tell the two apart.
-    last_output = None
     with connection, open(args.log, "wb") as log:
         connection.settimeout(0.25)
-        while time.monotonic() < deadline:
+        while not wait.expired(time.monotonic()):
             try:
                 chunk = connection.recv(4096)
             except socket.timeout:
@@ -84,8 +82,7 @@ def drive(args, awaited, commands, deadline, timing, ceiling):
             if not chunk:
                 break
             arrived_at = time.monotonic()
-            last_output = arrived_at
-            deadline = max(deadline, min(arrived_at + args.timeout, ceiling))
+            wait.output(arrived_at)
             log.write(chunk)
             log.flush()
             received.extend(chunk)
@@ -117,19 +114,13 @@ def drive(args, awaited, commands, deadline, timing, ceiling):
                        "here says whether it works")
     else:
         diagnosis = "crash-console UART did not complete all commands"
-    diagnosis += silence_note(last_output, timing.started, time.monotonic())
+    # GitHub issue #1956: when the guest last spoke, so a failure reads as
+    # slow (still talking) or stopped (silent for the budget).
+    diagnosis += wait.silence_note(time.monotonic())
     if b"oops: fail-stop " not in plain:
         print(diagnosis, file=sys.stderr)
         raise SystemExit(NO_FAIL_STOP_STATUS)
     raise SystemExit(diagnosis)
-
-
-def silence_note(last_output, started, ended):
-    if last_output is None:
-        return "; the guest wrote nothing on the UART"
-    return (f"; last UART output at {last_output - started:.1f}s, "
-            f"then silent for {ended - last_output:.1f}s to the end at "
-            f"{ended - started:.1f}s")
 
 
 if __name__ == "__main__":

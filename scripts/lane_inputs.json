@@ -272,6 +272,7 @@
    "scripts/symbolize_invariant_stop.py",
    "scripts/typed_marker.py",
    "scripts/uart_break.py",
+   "scripts/uart_inactivity.py",
    "scripts/uart_signature_stop.py",
    "scripts/validate_kernel_ddb_qemu.py",
    "scripts/validate_kernel_dmesg_timestamps.py",

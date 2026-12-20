@@ -27,6 +27,7 @@ the shell runner's own UART transcript.
 
 from lease_wait import lease_pending, timed_out_waiting
 from qemu_vcpu_lease import lease, shell_vcpus
+from uart_inactivity import CEILING_FACTOR, InactivityDeadline
 import argparse
 import os
 import pty
@@ -128,23 +129,34 @@ class Session:
     def send(self, data):
         os.write(self.terminal, data)
 
-    def wait_for(self, done, seconds, watch_from=None, *, await_name=None):
+    def wait_for(self, done, seconds, watch_from=None, *, await_name=None,
+                 renew_on_output=False):
         """Read until done(normalized) returns something, and return it.
 
         None on a deadline or an exited runner. With watch_from, kernel
         failure text after that offset ends the wait with a FailureMarker.
+
+        GitHub issue #1958: with renew_on_output, `seconds` is a UART
+        inactivity budget that output renews, under a ceiling of three
+        budgets (uart_inactivity.py); a silent guest fails at `seconds` as
+        before. Either way self.last_wait_note says when the guest last
+        wrote, for the caller's failure line.
         """
         started = time.monotonic()
-        deadline = started + seconds
+        wait = InactivityDeadline(started, seconds,
+                                  ceiling_factor=CEILING_FACTOR if renew_on_output else 1)
+        self.last_wait_note = ""
         timing = None
         if self.await_log and await_name:
             self.await_sequence += 1
             timing = AwaitTiming(
                 f"{self.await_log}.await-{self.await_sequence:04d}.jsonl",
-                started, seconds, (), (), label=self.label,
-                origin="console wait start", milestones=(await_name,))
+                started, wait.ceiling - started, (), (), label=self.label,
+                origin=(f"console wait start (UART inactivity limit {seconds:g}s)"
+                        if renew_on_output else "console wait start"),
+                milestones=(await_name,))
         try:
-            while time.monotonic() < deadline:
+            while not wait.expired(time.monotonic()):
                 readable, _, _ = select.select([self.terminal], [], [], 0.25)
                 if readable:
                     try:
@@ -152,11 +164,16 @@ class Session:
                     except OSError:
                         data = b""
                     if not data:
+                        self.last_wait_note = wait.silence_note(time.monotonic())
                         return None
                     self.transcript.extend(data)
+                    wait.output(time.monotonic())
                 if lease_pending(self.transcript):
                     # The runner is still waiting for its vCPUs (#719).
-                    deadline = time.monotonic() + seconds
+                    last_output = wait.last_output
+                    wait = InactivityDeadline(time.monotonic(), seconds,
+                                              ceiling_factor=wait.ceiling_factor)
+                    wait.last_output = last_output
                 normalized = self.normalized()
                 if watch_from is not None:
                     for marker in FAILURE_MARKERS:
@@ -167,6 +184,7 @@ class Session:
                     if timing:
                         timing.record(await_name, True, time.monotonic())
                     return answer
+            self.last_wait_note = wait.silence_note(time.monotonic())
             return None
         finally:
             if timing:
@@ -546,10 +564,11 @@ def main():
                            "the shell runner never launched QEMU")
         ready = None if failure is not None else session.wait_for(
             lambda n: any(marker in n for marker in READY_MARKERS),
-            BOOT_TIMEOUT_SECONDS[args.platform], await_name="shell readiness")
+            BOOT_TIMEOUT_SECONDS[args.platform], await_name="shell readiness",
+            renew_on_output=True)
         if ready is None and failure is None:
             failure = (timed_out_waiting(session.transcript) or
-                       "the shell never became ready")
+                       "the shell never became ready" + session.last_wait_note)
         if failure is None and session.gdb is not None:
             try:
                 session.gdb.open()
