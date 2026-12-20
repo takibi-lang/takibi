@@ -1440,7 +1440,10 @@ KERNEL_RPI5_MAIN_DEBUG_O := $(KERNEL_BUILD_DIR)/main.debug.o
 
 $(KERNEL_RPI5_MAIN_O): $(KERNEL_FD_TABLE_TKB)
 KERNEL_RPI5_ELF         := $(KERNEL_BUILD_DIR)/kernel.elf
-KERNEL_RPI5_SHELL_ELF   := $(KERNEL_BUILD_DIR)/kernel-shell.elf
+# Not KERNEL_RPI5_SHELL_ELF: that name is run_kernel_shell_rpi5.sh's override,
+# and a Makefile variable of the same name would replace the value a
+# sub-make inherits (#1799: perf-weekly booted the test kernel).
+KERNEL_RPI5_TEST_SHELL_ELF := $(KERNEL_BUILD_DIR)/kernel-shell.elf
 KERNEL_RPI5_PRODUCTION_ELF := $(KERNEL_BUILD_DIR)/kernel-production.elf
 KERNEL_RPI5_PRODUCTION_SHELL_ELF := $(KERNEL_BUILD_DIR)/kernel-production-shell.elf
 KERNEL_RPI5_DEBUG_ELF   := $(KERNEL_BUILD_DIR)/kernel-debug.elf
@@ -2169,7 +2172,7 @@ $(KERNEL_EXT2_TKZ): $(KERNEL_EXT2_IMAGE) $(KERNEL_SHELL_EXT2_IMAGE) scripts/lz4_
 	mv $(KERNEL_EXT2_TKZ).$(MAKE_PID).tmp $(KERNEL_EXT2_TKZ)
 $(KERNEL_SHELL_EXT2_TKZ): $(KERNEL_EXT2_TKZ)
 
-$(KERNEL_RPI5_SHELL_ELF): $(KERNEL_RPI5_ELF) $(KERNEL_EXT2_TKZ) \
+$(KERNEL_RPI5_TEST_SHELL_ELF): $(KERNEL_RPI5_ELF) $(KERNEL_EXT2_TKZ) \
 	$(KERNEL_SHELL_EXT2_TKZ) scripts/patch_embedded_image.py
 	python3 scripts/patch_embedded_image.py $(KERNEL_RPI5_ELF) \
 		$(KERNEL_EXT2_TKZ) $(KERNEL_SHELL_EXT2_TKZ) $@
@@ -2540,7 +2543,7 @@ kernel-verify-exception-frame: $(KERNEL_EXC_CONTEXT_OFFSETS)
 
 .PHONY: _kernelbuild-rpi5
 _kernelbuild-rpi5: kernel-lib-check kernel-verify-exception-frame \
-	$(KERNEL_RPI5_ELF) $(KERNEL_RPI5_SHELL_ELF) $(KERNEL_RPI5_PRODUCTION_SHELL_ELF) \
+	$(KERNEL_RPI5_ELF) $(KERNEL_RPI5_TEST_SHELL_ELF) $(KERNEL_RPI5_PRODUCTION_SHELL_ELF) \
 	$(KERNEL_RPI5_MAIN_DEBUG_O)
 	python3 scripts/check_fallback_counters.py $(KERNEL_RPI5_MAIN_O).facts/callgraph.tsv
 

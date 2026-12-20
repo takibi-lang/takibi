@@ -132,6 +132,13 @@ def build_record(args, commit, tree_clean, samples, date, refs=()):
     elf = next((sample.get("kernel_elf") for sample in samples
                 if sample.get("kernel_elf")), None)
     space = pr.elf_space(elf) if elf else None
+    # The ELF make asked for must be the one the board booted (#1799: a
+    # Makefile variable once swapped the RPi5 override for the test kernel).
+    requested = os.environ.get("KERNEL_QEMU_SHELL_ELF" if args.platform == "qemu"
+                               else "KERNEL_RPI5_SHELL_ELF")
+    if requested and elf and os.path.realpath(elf) != os.path.realpath(requested):
+        failures.append(f"booted {os.path.relpath(elf, REPO_ROOT)}, not the requested "
+                        f"{os.path.relpath(requested, REPO_ROOT)}")
     phases_run = {name for sample in samples for name in sample.get("record", {})}
     waiting = list(WAITING)
     for name in pr.PROGRAMS:

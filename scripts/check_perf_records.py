@@ -47,8 +47,34 @@ def planted_record(refs=()):
     return pw.build_record(args, "c" * 40, True, [sample, other], NOW, refs)
 
 
+def swapped_elf_status():
+    """#1799: a record whose booted ELF is not the requested one fails."""
+    args = types.SimpleNamespace(platform="rpi5", seconds=10, jobs=64, loops=200,
+                                 repetitions=1, linux_reference_id="")
+    sample = {"failure": None, "kernel_identity": "x sha256:" + "a" * 64,
+              "kernel_elf": str(REPO_ROOT / "kernel/build/rpi5/kernel-shell.elf"),
+              "fixture_sha256": "b" * 64, "unimpl": [], "linux": {"none": "-"},
+              "record": {"fork": {"status": 0, "host_seconds": 1.0}}}
+    saved = os.environ.get("KERNEL_RPI5_SHELL_ELF")
+    statuses = []
+    try:
+        for requested in ("kernel/build/rpi5/kernel-production-shell.elf",
+                          "kernel/build/rpi5/kernel-shell.elf"):
+            os.environ["KERNEL_RPI5_SHELL_ELF"] = str(REPO_ROOT / requested)
+            statuses.append(pw.build_record(args, "c" * 40, True, [sample], NOW)["status"])
+    finally:
+        if saved is None:
+            os.environ.pop("KERNEL_RPI5_SHELL_ELF", None)
+        else:
+            os.environ["KERNEL_RPI5_SHELL_ELF"] = saved
+    return statuses
+
+
 def problems():
     out = []
+    if swapped_elf_status() != ["failed", "ok"]:
+        out.append(f"a booted ELF other than the requested one is not a failure: "
+                   f"{swapped_elf_status()}")
     rows, found = pr.read_records(REPO_ROOT / pr.PERF_DIR)
     out += found
     row = planted_record()

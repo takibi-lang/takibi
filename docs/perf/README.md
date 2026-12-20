@@ -118,6 +118,13 @@ by roughly the self-test driver and fixtures, so `perf_plot.py` breaks
 each line where the image changes and marks the first record of each
 image.
 
+The RPi5 record of 2026-12-20 (commit 1f47a6102) still says `test`, and
+is right to: until the #1799 fix a Makefile variable named
+`KERNEL_RPI5_SHELL_ELF` replaced the production override in the
+`make kernelsh-rpi5` sub-make, so the board booted `kernel-shell.elf`.
+`perf_weekly.py` now records a failure when the booted ELF differs from
+the requested one.
+
 ## Plots
 
 Plots are generated on demand and are not committed:

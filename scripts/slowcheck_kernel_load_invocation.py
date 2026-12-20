@@ -84,7 +84,23 @@ def production_elf_problems():
         if shown != expected:
             sys.exit(f"FAIL kernel-load-invocation: run_kernel_shell_rpi5.sh with "
                      f"KERNEL_RPI5_SHELL_ELF={planted!r} loads {shown!r}, not {expected!r}")
-    return checked + 2
+    # run_kernel_load.py reaches the RPi5 runner through a sub-make
+    # (make kernelsh-rpi5), so the override must survive this Makefile:
+    # a Makefile variable of the same name replaces the inherited value in
+    # every recipe's environment. On 2026-12-20 that made perf-weekly and
+    # hwcheck-load-rpi5 boot the test kernel-shell.elf (#1799).
+    for variable in ("KERNEL_RPI5_SHELL_ELF", "KERNEL_QEMU_SHELL_ELF"):
+        probe_target = "probe-1799-env"
+        seen = subprocess.run(
+            ["make", "-s", "--no-print-directory",
+             f"--eval={probe_target}: ; @printf %s \"$${variable}\"", probe_target],
+            cwd=root, env={**os.environ, variable: "/planted-1799.elf"},
+            capture_output=True, text=True, timeout=60, check=False)
+        if seen.returncode != 0 or seen.stdout != "/planted-1799.elf":
+            sys.exit(f"FAIL kernel-load-invocation: {variable}=/planted-1799.elf "
+                     f"reaches a sub-make recipe as {seen.stdout!r}: the Makefile "
+                     f"defines a variable of that name {seen.stderr}")
+    return checked + 3
 
 
 if __name__ == "__main__":
