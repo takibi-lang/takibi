@@ -4985,6 +4985,72 @@ fn syscall_ppoll_listener_service(fd: usize) !{unsafe} {
     }
 }
 
+// GitHub issue #1952: one receive pass for ppoll on a connected socket,
+// under its owner (a read or write holding it is driving it already) and
+// the RX capability: the step a blocked read takes, so this connection's
+// segments are buffered, others' routed, and its own retransmits sent.
+// The read's 30-second window is the read's, not ppoll's: it is restored.
+fn syscall_ppoll_connection_service(fd: usize) !{unsafe} {
+    let UnifiedSocketResult::Found(handle) =
+            unified_socket_lookup(kernel_syscall_process_key(), fd,
+                                  UnifiedFdKind::Connection) else {
+        UnifiedSocketResult::Missing => { return; }
+    };
+    let (address, generation) = unified_connection_key(handle);
+    if (address == 0) { return; }
+    let TcpConnectionTryTakeResult::Ready(owner) =
+            tcp_connection_try_take(address, generation) else {
+        TcpConnectionTryTakeResult::Missing => { return; }
+        TcpConnectionTryTakeResult::Busy => { return; }
+    };
+    let ready = match network_capability_take() {
+        NetworkCapabilityTakeResult::Empty => {
+            tcp_connection_put(owner);
+            return;
+        }
+        NetworkCapabilityTakeResult::Ready(taken) => { taken }
+    };
+    let was_waiting: bool = tcp_connection_of(owner).receive_waiting;
+    let started_at: u64 = tcp_connection_of(owner).receive_started_at;
+    let next = match kernel_tcp_receive_once(owner, ready) {
+        KernelTcpReceiveResult::Pending(after) => { after }
+        KernelTcpReceiveResult::Routed(after) => { after }
+        KernelTcpReceiveResult::TimedOut(after) => { after }
+        KernelTcpReceiveResult::Received(after) => { after }
+        KernelTcpReceiveResult::PeerClosed(after) => { after }
+    };
+    tcp_connection_of(owner).receive_waiting = was_waiting;
+    tcp_connection_of(owner).receive_started_at = started_at;
+    match network_capability_put(next) {
+        NetworkCapabilityPutResult::Stored => { tcp_connection_put(owner); }
+        NetworkCapabilityPutResult::Conflict => {
+            kernel_connection_free_capped(owner);
+        }
+    }
+}
+
+// GitHub issues #1951, #1952: ppoll's one socket step, for any timeout.
+// A socket whose POLLIN can still come -- a listening socket, or a
+// connected one -- is driven once (no interrupt or kernel thread runs TCP
+// input here, so the poller does what Linux's softirq would) and true is
+// returned: the caller looks again and, still not ready, waits on the
+// network. Anything else is no socket wait.
+fn syscall_ppoll_socket_service(fd: usize) -> bool !{unsafe} {
+    match unified_socket_lookup(kernel_syscall_process_key(), fd,
+                                UnifiedFdKind::Connection) {
+        UnifiedSocketResult::Missing => {}
+        UnifiedSocketResult::Found(_) => {
+            syscall_ppoll_connection_service(fd);
+            return true;
+        }
+    }
+    if (kernel_listener_state(fd) == UnifiedListenerState::Listening) {
+        syscall_ppoll_listener_service(fd);
+        return true;
+    }
+    return false;
+}
+
 fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
     // GitHub issue #902: any descriptor of the terminal, not fd 0 alone.
     if (kernel_syscall_terminal_is_open(fd)) {
@@ -5346,7 +5412,7 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
             let mut pipe_wait_fd: usize = 0;
             let mut pipe_wait_events: usize = 0;
             let mut pipe_wait: bool = false;
-            let mut listener_wait: bool = false;
+            let mut socket_wait: bool = false;
             for index: usize in 0..<nfds {
                 let (fd_ok, fd_raw) = user_read_u32_from_write_range(
                     array_range,
@@ -5361,18 +5427,22 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
                 let (valid_first, revents_first) = syscall_poll_fd_ready(fd);
                 let mut valid: bool = valid_first;
                 let mut revents: usize = revents_first;
-                // GitHub issue #1945: an untimed ppoll drives a listener's
-                // handshakes once before it reports, and sleeps on NetRx
-                // when nothing is queued yet (accept's wait).
-                if (valid && revents == 0 && timeout_address == 0 &&
-                    sigmask_address == 0 &&
-                    ((events_raw as usize) & POLLIN) != 0 &&
-                    kernel_listener_state(fd) == UnifiedListenerState::Listening) {
-                    syscall_ppoll_listener_service(fd);
+                // GitHub issues #1945, #1951, #1952: a socket asked for
+                // POLLIN that is not readable is driven once, whatever the
+                // timeout, and looked at again; still not readable, the
+                // call waits on the network below (Linux's do_poll in
+                // fs/select.c: one poll pass, then schedule_timeout until a
+                // wakeup or the deadline; tcp_poll and inet_csk_listen_poll
+                // answer each pass).
+                if (valid && ((events_raw as usize) & POLLIN) != 0 &&
+                    (revents & (POLLIN | 0x0008 | 0x0010)) == 0 &&
+                    syscall_ppoll_socket_service(fd)) {
                     let (valid_again, revents_again) = syscall_poll_fd_ready(fd);
                     valid = valid_again;
                     revents = revents_again;
-                    if (revents == 0) { listener_wait = true; }
+                    if (valid && (revents & (POLLIN | 0x0008 | 0x0010)) == 0) {
+                        socket_wait = true;
+                    }
                 }
                 // Linux reports only the requested events, plus the
                 // conditions it always reports (POLLERR, POLLHUP, POLLNVAL).
@@ -5412,10 +5482,30 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
                     ProcessWaitReason::Deadline) {
                 kernel_process_current_clear_deadline(current_authority);
             }
-            if (ready_count == 0 && listener_wait) {
+            // The socket wait: untimed, on NetRx, which every tick reruns;
+            // timed, a deadline that every tick also reruns until it
+            // expires. Either rerun drives the sockets again (#1951).
+            if (ready_count == 0 && socket_wait && timeout_address == 0) {
                 kernel_process_current_set_pending_block(current_authority,
                     ProcessWaitReason::NetRx, 0);
                 return SyscallAction::Block;
+            }
+            if (ready_count == 0 && socket_wait) {
+                match syscall_deadline_wait(current_authority, timeout_address, false) {
+                    SyscallDeadlineResult::Fault => {
+                        return SyscallAction::Resume(LINUX_EFAULT);
+                    }
+                    SyscallDeadlineResult::Invalid => {
+                        return SyscallAction::Resume(LINUX_EINVAL);
+                    }
+                    SyscallDeadlineResult::Ready => {
+                        return SyscallAction::Resume(0);
+                    }
+                    SyscallDeadlineResult::Block => {
+                        kernel_process_current_deadline_rerun_each_tick(current_authority);
+                        return SyscallAction::Block;
+                    }
+                }
             }
             if (ready_count == 0 && pipe_wait && timeout_address == 0 &&
                 sigmask_address == 0) {

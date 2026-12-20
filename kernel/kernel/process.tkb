@@ -10553,6 +10553,13 @@ fn kernel_process_current_arm_deadline(current_authority: borrow ProcessCurrent[
 // expired deadline through the pending Deadline reason, as a rerun after a
 // caught signal does.
 let PROCESS_DEADLINE_RERUN: usize = 0 - 1;
+// GitHub issues #1951, #1952: a rerun deadline that a tick also ends, on
+// every tick before it expires: ppoll's socket wait. Each rerun drives the
+// sockets it polls (the RX holder runs TCP input here) and looks again;
+// the deadline keeps its ticks, so the rerun past it answers from what is
+// ready then, as PROCESS_DEADLINE_RERUN does. Any other arm or clear of
+// the deadline resets deadline_result and with it this mode.
+let PROCESS_DEADLINE_RERUN_EACH_TICK: usize = 0 - 2;
 
 fn kernel_process_current_deadline_rerun(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {
     match kernel_process_current_read() {
@@ -10560,6 +10567,16 @@ fn kernel_process_current_deadline_rerun(current_authority: borrow ProcessCurren
         ProcessCurrentRead::Running(_) => {
             scheduled_process_record_current(current_authority)
                 .deadline_result = PROCESS_DEADLINE_RERUN;
+        }
+    }
+}
+
+fn kernel_process_current_deadline_rerun_each_tick(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {
+    match kernel_process_current_read() {
+        ProcessCurrentRead::Idle => {}
+        ProcessCurrentRead::Running(_) => {
+            scheduled_process_record_current(current_authority)
+                .deadline_result = PROCESS_DEADLINE_RERUN_EACH_TICK;
         }
     }
 }
@@ -11999,7 +12016,8 @@ private fn kernel_process_tick_wake_note(core: {0..<KERNEL_MAX_CORES as usize}, 
 }
 
 // What a Blocked record's wait asks of a tick: 0 for nothing (not a tick
-// wait), 1 for a NetRx retry on every tick, else its absolute deadline.
+// wait), 1 for a NetRx retry on every tick -- or a deadline rerun on
+// every tick (ppoll's socket wait, #1951) -- else its absolute deadline.
 private fn kernel_process_tick_wake_due_of(
         guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> u64 !{unsafe} {
     let reason: ProcessWaitReason =
@@ -12011,6 +12029,10 @@ private fn kernel_process_tick_wake_due_of(
             ProcessRecordLookup::Absent => { return 0; }
         };
         let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+        if (reason == ProcessWaitReason::Deadline &&
+            record.deadline_result == PROCESS_DEADLINE_RERUN_EACH_TICK) {
+            return 1;
+        }
         return record.deadline_ticks;
     }
     return 0;
@@ -12089,8 +12111,10 @@ private fn kernel_process_tick_wake_one(
         ScheduledProcessBlockedTakeResult::Missing => {}
         ScheduledProcessBlockedTakeResult::Blocked(resources) => {
             let (owner, blocked) = resources;
+            let armed: usize = scheduled_process_record_owned(owner).deadline_result;
             let rerun: bool = reason == ProcessWaitReason::Deadline &&
-                scheduled_process_record_owned(owner).deadline_result == PROCESS_DEADLINE_RERUN;
+                (armed == PROCESS_DEADLINE_RERUN ||
+                 armed == PROCESS_DEADLINE_RERUN_EACH_TICK);
             if (rerun) {
                 let parked = scheduled_process_parked_frame(owner);
                 el0_context_retry_syscall(parked);

@@ -393,7 +393,7 @@ signal wake that leaves the record on its list (`nounlink` breaks
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
 | `Block` | `scheduled_process_block`, `kernel_process_tick_wake_enqueue` | Blocked is published and the record queued on this core's list in one critical section | the successor choice and the switch -- modelled elsewhere: `Wait4Block.Wait4Block`; waits a tick does not end -- irrelevant to `ListsMatchBlocked`: they are never queued, and the model's processes stand for the queued ones | `37bcb0f9beee` |
-| `Expire` | `kernel_process_tick_wake_due_of` | a queued wait becomes due (a NetRx retry is due at once) | the deadline's value -- irrelevant to `PeerSleeperWakes`: only whether it has passed decides a wake | `34a022fc1390` |
+| `Expire` | `kernel_process_tick_wake_due_of` | a queued wait becomes due (a NetRx retry, or a deadline rerun on every tick for ppoll's socket wait (#1951), is due at once) | the deadline's value -- irrelevant to `PeerSleeperWakes`: only whether it has passed decides a wake | `23c58ecf0490` |
 | `Tick` | `timer_irq_handler`, `kernel_process_tick_wake_if_due`, `kernel_process_tick_wake_scan` | a core's tick, core 0's included through the same entry since #932, wakes every due record on its own list, and no other list | the unlocked due-word skip -- irrelevant to `PeerSleeperWakes`: the word is never above the earliest due entry, so a skipped tick had nothing due; the frame result write, the per-core tick times and the watched pid's wake record (#863) -- irrelevant to `ListsMatchBlocked`: they change no state or list | `6a98b7d2c71a` |
 | `SignalWake` | `scheduled_process_wake_ready`, `kernel_process_tick_wake_unlink`, `kernel_process_signal_deliver_to` | a wake that is not the tick makes the record Ready and, with `UNLINK`, takes it off its list | which signal and its pending bits -- irrelevant to `ListsMatchBlocked`: only the state and list change matters | `586cec3d330e` |
 | `Run` | `kernel_process_schedule` | a Ready process runs again on the core its mask allows | stack ownership -- modelled elsewhere: `StackOwnership.Reserve` | `b35e98c20263` |
@@ -787,8 +787,8 @@ abandoned SYN-ACK with backoff (`AbandonedRetry`). The `busy` and
 Busy drop after the give-up leaves the peer connected for good.
 
 Since #1945 the handshake is one entry of the listener's accept queue:
-`kernel_listener_service`, run by accept(2) or by an untimed ppoll under
-the RX capability, steps every entry, and `Enqueue`/`Accept` model the
+`kernel_listener_service`, run by accept(2) or by any ppoll of the listener
+(untimed, timed or zero timeout, #1951) under the RX capability, steps every entry, and `Enqueue`/`Accept` model the
 established connection going on the queue and accept(2) taking it.
 
 When accept itself finds its pending connection Busy before receiving a
