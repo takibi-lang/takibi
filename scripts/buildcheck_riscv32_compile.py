@@ -724,6 +724,50 @@ CORE_SET = [
     "kernel/init/production_workload.tkb",
 ]
 CORE_FRONTIER = ("type-check", "Undefined function: kernel_tick_count_of")
+# The functions the core set's type-check reports undefined (#1841 slice
+# 7). The first diagnostic alone does not move when a slice defines a name
+# reported later, so the whole set is pinned: a new name is a regression,
+# and a name gone without its removal here is an unrecorded advance. A
+# function whose body already failed may hide further names, so a slice
+# can also add names it uncovers; it records them here.
+CORE_UNDEFINED = frozenset("""
+disk_read_sectors disk_status disk_write_sectors
+el1_preempt_spin_begin_address frame_interrupted_frame_pointer
+frame_return_address frame_saved_state_is_user
+kernel_init_boot_fixture_reaped kernel_mmu_activate
+kernel_online_core_count kernel_signal_return_deliver
+kernel_signal_return_deliver_selected kernel_stack_read_sp
+kernel_syscall_process_key kernel_syscall_uart_deliver
+kernel_syscall_wait4_deliver kernel_tick_count_of mmu_activate_root
+mmu_init_kernel_identity_tables mmu_init_root
+mmu_process_stack_cache_pages mmu_process_stack_layout_ok
+mmu_process_stack_map mmu_process_stack_readable
+mmu_process_stack_release mmu_process_stack_va mmu_pte_clear
+mmu_pte_reprotect mmu_pte_update mmu_root_table_of mmu_user_leaf_install
+platform_init platform_world_stop_notify profile_sample_interval_active
+profile_timeline_schedule task_mutex_no_task_spin_count
+tcp_pin_cost_clock terminal_rx_pending user_probe_root_write_byte
+user_range_leaf_table_span virtio_blk_capacity_sectors
+workload_profile_idle_enter workload_profile_note_block
+workload_profile_note_block_read workload_profile_note_block_write
+workload_profile_note_wakeup
+""".split())
+UNDEFINED_RE = re.compile(r"Undefined function: ([A-Za-z_][A-Za-z_0-9]*)")
+
+
+def undefined_failures(out, pinned=None):
+    pinned = CORE_UNDEFINED if pinned is None else pinned
+    found = set(UNDEFINED_RE.findall(out))
+    failures = []
+    if found - pinned:
+        failures.append("core set: newly undefined %s -- a regression, or "
+                        "names a slice uncovered: record them in "
+                        "CORE_UNDEFINED" % " ".join(sorted(found - pinned)))
+    if pinned - found:
+        failures.append("core set: %s now defined -- remove them from "
+                        "CORE_UNDEFINED in this commit"
+                        % " ".join(sorted(pinned - found)))
+    return failures
 PHASES = ["parse", "type-check", "unused-check", "lower", "done"]
 
 
@@ -736,6 +780,10 @@ def core_failures(takibi, frontier=None):
     phase, why = compile_phase(out)
     if phase not in PHASES:
         return ["core set: no phase reported (%s)\n%s" % (why, out.strip())]
+    if frontier is None:
+        undefined = undefined_failures(out)
+        if undefined:
+            return undefined
     first = next((l for l in out.splitlines()
                   if l.strip() and not l.startswith("takibi-phase")), "")
     if phase == want_phase and (want_text is None or want_text in first):
@@ -983,6 +1031,19 @@ def arch_riscv(takibi):
                   "was not caught by the witness root (phase %s: %s)"
                   % (NO_STORE_FN, phase, first), file=sys.stderr)
             return 1
+    # Control (#1841 slice 7): the undefined-name ratchet refuses an added
+    # name and a dropped one.
+    sample = ("Undefined function: kernel_tick_count_of\n"
+              "Undefined function: mmu_pte_update\n")
+    if (undefined_failures(sample, frozenset(["kernel_tick_count_of",
+                                               "mmu_pte_update"]))
+            or not undefined_failures(sample,
+                                      frozenset(["kernel_tick_count_of"]))
+            or not undefined_failures(sample, frozenset([
+                "kernel_tick_count_of", "mmu_pte_update", "mmu_init_root"]))):
+        print("FAIL riscv32-arch-riscv-control: the core undefined-name "
+              "ratchet accepted a wrong set", file=sys.stderr)
+        return 1
     # Control: a frontier pinned later than the real one is a regression,
     # and one pinned earlier is an unrecorded advance; both are refused.
     if CORE_FRONTIER[0] != "done":
