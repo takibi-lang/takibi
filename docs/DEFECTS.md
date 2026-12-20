@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2286 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2288 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 330 |
-| kernel | 646 |
+| kernel | 648 |
 | linux_user | 24 |
 | model | 53 |
 | test | 503 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 737 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1313 |
+| review | 1315 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 65 |
 | build check | 762 |
-| test | 487 |
+| test | 489 |
 | none | 621 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 77 | 97 | 6 | 10 | 102 | 186 | 22 | 4 | 9 | 0 | 0 | 513 |
+| 2026-12 | 77 | 99 | 6 | 10 | 102 | 186 | 22 | 4 | 9 | 0 | 0 | 515 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 124 | 4 | 13 | 358 | 1 | 513 |
+| 2026-12 | 7 | 4 | 2 | 124 | 4 | 13 | 360 | 1 | 515 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 9 | 8 | 212 | 108 | 137 | 513 |
+| 2026-12 | 39 | 9 | 8 | 212 | 110 | 137 | 515 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -334,3 +334,5 @@ every total and trend below leaves them out.
 | D2815 | 2026-12-19 | tooling | a relog copy marked duplicate_of passed the ledger check because duplicate rows were exempt from the twin check | build check | #1900,#1905 |
 | D2816 | 2026-12-19 | worker-slip | the #1901 exec probe first had wrong argv offsets, an extra cast and a wrong pid sequence | test | #1901 |
 | D2817 | 2026-12-19 | docs | three audit references named audit files that do not exist and one named the wrong row, and the #1841 slice 6 ledger rows and planted control sat on a ledger branch that was never queued; references are written by hand from private audits | none | #1912 |
+| D2818 | 2026-12-20 | kernel | the fcntl gate admitted F_SETFD only on plain and connected descriptors, so a listening or unconnected socket got EBADF where Linux edits FD_CLOEXEC | test | #1913 |
+| D2819 | 2026-12-20 | kernel | shutdown implemented only fd 1 with SHUT_WR and answered EINVAL for every other connected case and for a listener, and a read on a connection released by shutdown was EBADF instead of EOF | test | #1908 |
