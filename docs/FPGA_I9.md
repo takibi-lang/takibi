@@ -19,7 +19,7 @@ aggregate (`allcheck`, `kernelcheck`, `cicheck*`).
 | `make fpga-i9-hdmi-fb` | build the `soc-fb` harness kernel (`kernel/tests/riscv32_kernel_soc/soc_i9_fb.tkb`) and write it into the flash kernel slot, build `soc_i9 FB=1`, then its `hdmi-check`: load into SRAM, let the kernel draw, capture, check the colour bands | yes (+ capture dongle) | flash kernel slot (left holding the harness) |
 | `make fpga-i9-term` | picocom at 115200 on the DAPLink serial port | yes (UART) | no |
 | `make fpga-hw-ci [CHECKS="a b"]` | takibi-hardware's `make ci` set and the extra checks its `docs/WORKFLOW.md` names, pass/fail per check | no | no |
-| `make hardware-formal-rv32 [JOBS=n]` | riscv-formal (pinned by commit in the checkout's `formal/riscv-formal.lock`) on the RV32I core's RVFI record: the 37 RV32I insn checks, reg, pc_fwd, pc_bwd, causal, unique, and a planted SUB-as-ADD bug that insn_sub must fail (#1690; slow tier #1919) | no | no |
+| `make hardware-formal-rv32 [JOBS=n]` | riscv-formal (pinned by commit in the checkout's `formal/riscv-formal.lock`) on the RVFI records of the RV32I multi-cycle core (37 RV32I insn checks, reg, pc_fwd, pc_bwd, causal, unique, and a planted SUB-as-ADD bug that insn_sub must fail; #1690) and of the pipelined core (RV32I and RV32M insn checks with ALTOPS M results and the same consistency checks, and a planted missing rs2 bypass that reg must fail; #1915); slow tier #1919 | no | no |
 
 `fpga-i9-kernel-*` and `fpga-i9-hdmi-fb` refuse unless `FPGA_I9_FLASH_KERNEL=1`: they overwrite the
 board's flash kernel slot (whatever Linux image `soc-i9-flash` put there).

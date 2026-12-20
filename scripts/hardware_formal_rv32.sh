@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# riscv-formal on the takibi-hardware RV32I core (#1690, stage 1): run
-# `make formal-rv32` in the takibi-hardware checkout of hardware.lock (or
-# TAKIBI_HARDWARE_DIR) -- the RV32I instruction checks and reg, pc_fwd,
-# pc_bwd, causal and unique, then the planted-bug control that must fail.
+# riscv-formal on the takibi-hardware RV32 cores: run `make formal-rv32` in
+# the takibi-hardware checkout of hardware.lock (or TAKIBI_HARDWARE_DIR) --
+# on the multi-cycle RV32I core (#1690, stage 1) and, from the
+# takibi-hardware commit of #1915 on, on the pipelined RV32IM core (stage
+# 2): the instruction checks and reg, pc_fwd, pc_bwd, causal and unique,
+# each core followed by its planted-bug control that must fail.
 # riscv-formal itself is pinned by commit in that checkout's
 # formal/riscv-formal.lock and fetched into TAKIBI_HARDWARE_HOME/downloads;
 # yosys, sby and yices come from its pinned OSS CAD Suite
