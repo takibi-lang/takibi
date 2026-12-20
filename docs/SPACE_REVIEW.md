@@ -2145,3 +2145,12 @@ ns16550 console code is riscv only. `scripts/space_delta.py ab696b9c9` (the
 stack's base): test and production sizes unchanged on both targets, no data,
 BSS or read-only symbol size change, usable RAM starts unchanged, and both
 production images byte-identical.
+
+Issues #1940, #1941 and #1942 (stacked on #1934 e71cb15f5) route every
+ns16550 LSR read through one BI-latching accessor (riscv only), move
+platform_uart_common.tkb from kernel/arch/@/kernel/ to
+kernel/drivers/serial/ (used by both arm64 platforms), and add the SoC
+console probe (test only). `scripts/space_delta.py e71cb15f5`: test and
+production sizes unchanged on both targets, no data, BSS or read-only
+symbol size change, usable RAM starts unchanged, and both production
+images byte-identical.
