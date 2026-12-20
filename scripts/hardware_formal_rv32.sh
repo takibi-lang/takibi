@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# riscv-formal on the takibi-hardware RV32I core (#1690, stage 1): run
+# `make formal-rv32` in the takibi-hardware checkout of hardware.lock (or
+# TAKIBI_HARDWARE_DIR) -- the RV32I instruction checks and reg, pc_fwd,
+# pc_bwd, causal and unique, then the planted-bug control that must fail.
+# riscv-formal itself is pinned by commit in that checkout's
+# formal/riscv-formal.lock and fetched into TAKIBI_HARDWARE_HOME/downloads;
+# yosys, sby and yices come from its pinned OSS CAD Suite
+# (scripts/with-toolchain.sh pinned). As hardware_linux_sim.sh, the hardware
+# opam switch stays in a subshell. JOBS=<n> bounds the parallel solvers
+# (default 8, so other worktrees keep CPUs).
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+hw=$("$root/scripts/fetch_hardware.sh")
+(
+  cd "$hw"
+  unset DUNE_ROOT DUNE_INVOCATION_LOCK MAKEFLAGS MFLAGS MAKELEVEL
+  unset OPAMSWITCH OPAMROOT OCAMLPATH CAML_LD_LIBRARY_PATH OCAML_TOPLEVEL_PATH
+  [ -f formal/riscv-formal.lock ] || {
+    echo "hardware_formal_rv32: $hw has no formal/riscv-formal.lock (takibi-hardware before #1690)" >&2
+    exit 1
+  }
+  scripts/toolchain.sh install
+  eval "$(scripts/toolchain.sh env)"
+  JOBS=${JOBS:-8} scripts/with-toolchain.sh pinned make formal-rv32
+)

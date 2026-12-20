@@ -4008,6 +4008,16 @@ hardware-linux-sim:
 	@$(WORKER_LAND_WAIT)
 	scripts/hardware_linux_sim.sh
 
+## riscv-formal on the takibi-hardware RV32I core (#1690, stage 1): the
+## RV32I insn checks, reg, pc_fwd, pc_bwd, causal and unique, and a
+## planted-bug control that must fail. Not part of any aggregate (minutes
+## on many cores; the slow-tier placement is #1919). JOBS=<n> bounds the
+## parallel solvers; TAKIBI_HARDWARE_DIR=<clone> runs an unpublished clone.
+.PHONY: hardware-formal-rv32
+hardware-formal-rv32:
+	@$(WORKER_LAND_WAIT)
+	scripts/hardware_formal_rv32.sh
+
 ## The Colorlight i9 board and takibi-hardware's own checks (#1631,
 ## docs/FPGA_I9.md). Not in any aggregate. fpga-i9-* hold the host-wide
 ## fpga-i9 board lease; fpga-i9-kernel-prog writes the SPI flash's kernel
