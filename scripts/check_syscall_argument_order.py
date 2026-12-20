@@ -47,6 +47,9 @@ ARM_RE = re.compile(r"^    if \((?P<cond>[^\n]*?\bnumber\s*==[^{]*?)\)\s*\{", re
 NUMBER_RE = re.compile(r"\bnumber\s*==\s*([A-Za-z_0-9]+)\b")
 BIND_RE = re.compile(r"\blet\s+(\w+)\s*:\s*\w+\s*=\s*x([0-5])\s*;")
 RAW_RE = re.compile(r"\bx[0-5]\b")
+# A Linux argument name that is a Takibi hard keyword is bound with a
+# trailing underscore (socket's `type` as `type_`).
+KEYWORDS = {"type"}
 
 # Arm (syscall names joined by "/") -> reviewed reason it still reads raw
 # registers. Shrink only: convert an arm to bindings and delete its row.
@@ -163,6 +166,8 @@ def problems(sources: dict, unbound: dict = None) -> list:
             for n in served:
                 lname, args = linux[n]
                 want = args[int(slot)] if int(slot) < len(args) else None
+                if want in KEYWORDS:
+                    want += "_"
                 if name != want:
                     found.append(f"{SYSCALL_TKB}: arm `{cond.strip()}` binds `{name}` "
                                  f"to x{slot}, but {lname}'s x{slot} is "

@@ -11287,7 +11287,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
 
     if (number == 198) {
         let family: usize = x0;
-        let type: usize = x1;
+        let type_: usize = x1;
         let protocol: usize = x2;
         // socket(AF_INET, SOCK_STREAM, 0). GitHub issue #1910: of the type
         // flags only SOCK_CLOEXEC (O_CLOEXEC's value) is taken, as accept4
@@ -11301,7 +11301,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         if (family != 2 && family != 10) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EAFNOSUPPORT), current_authority);
         }
-        if ((type | LINUX_O_CLOEXEC) != (1 | LINUX_O_CLOEXEC) || protocol != 0) {
+        if ((type_ | LINUX_O_CLOEXEC) != (1 | LINUX_O_CLOEXEC) || protocol != 0) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
         match kernel_socket_fd_alloc(4) {
@@ -11320,7 +11320,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EAGAIN), current_authority);
                 }
                 UnifiedOpenResult::Ok => {
-                    if (type != 1) {
+                    if (type_ != 1) {
                         match unified_fd_set_close_on_exec(
                                 kernel_syscall_process_key(), created_socket_fd, true) {
                             UnifiedFdResult::Invalid => {}
