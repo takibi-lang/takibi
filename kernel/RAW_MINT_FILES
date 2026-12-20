@@ -62,5 +62,9 @@ kernel/platform/rpi5/usb_xhci_bus.tkb
 
 # D: deferred by decision (#613 for log; stopped-machine reporters for exception_evidence)
 kernel/arch/arm64/kernel/exception_evidence.tkb
+# ddb_output: added by maintainer decision (A) on #1844 (2026-12-20): the
+# DDB printers moved verbatim out of exception_evidence.tkb (#1841 D6),
+# and ddb_puts' two raw byte derefs moved with them; the file count
+# rises by one, the raw sites do not. Removal tracked in #1883.
 kernel/kernel/ddb_output.tkb
 kernel/printk/log.tkb
