@@ -6,22 +6,17 @@ from check_syscall_argument_order import (SYSCALL_TKB, TABLE, UNBOUND_ARMS,
                                           problems, sources_on_disk)
 from pass_line import report_pass
 
-SETSOCKOPT = ("        let optval: usize = x3;\n"
-              "        let optlen: usize = x4;\n")
-
-
 def main() -> int:
     sources = sources_on_disk()
     assert not problems(sources), problems(sources)
     kernel = sources[SYSCALL_TKB]
     controls = {
         # #1893 itself: optname read as optval and optval as optlen.
-        'setsockopt x2/x3 shape of #1893': {SYSCALL_TKB: replace_once(
-            kernel, SETSOCKOPT,
-            "        let optval: usize = x2;\n        let optlen: usize = x3;\n")},
+        'setsockopt x2/x3 shape of #1893': {SYSCALL_TKB: replace_once(replace_once(
+            kernel, "let optval: usize = x3;", "let optval: usize = x2;"),
+            "let optlen: usize = x4;", "let optlen: usize = x3;")},
         'a bound arm reads a raw register': {SYSCALL_TKB: replace_once(
-            kernel, "let optval: usize = x3;\n        let optlen: usize = x4;\n        if (optlen != 0) {",
-            "let optval: usize = x3;\n        let optlen: usize = x4;\n        if (x4 != 0) {")},
+            kernel, "if (optlen != 0) {", "if (x4 != 0) {")},
         'a binding with a non-Linux name': {SYSCALL_TKB: replace_once(
             kernel, "let how: usize = x1;", "let mode: usize = x1;").replace(
             "how > 2", "mode > 2")},

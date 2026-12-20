@@ -43,7 +43,7 @@ from source_scan import code_only
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TABLE = "kernel/LINUX_SYSCALL_ARGS.tsv"
 
-ARM_RE = re.compile(r"^    if \((?P<cond>[^\n]*?\bnumber\s*==[^{]*?)\)\s*\{", re.M)
+ARM_RE = re.compile(r"\bif\s*\((?P<cond>[^{;]*?\bnumber\s*==[^{;]*?)\)\s*\{")
 NUMBER_RE = re.compile(r"\bnumber\s*==\s*([A-Za-z_0-9]+)\b")
 BIND_RE = re.compile(r"\blet\s+(\w+)\s*:\s*\w+\s*=\s*x([0-5])\s*;")
 RAW_RE = re.compile(r"\bx[0-5]\b")
@@ -121,7 +121,19 @@ def linux_table(text: str) -> dict:
 def arms(body: str, table: dict):
     """(start, condition, numbers, arm text) per top-level number arm."""
     out = []
+    depth_at = []
+    depth = 0
+    for ch in body:
+        depth_at.append(depth)
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
     for m in ARM_RE.finditer(body):
+        # A top-level statement of the function body, found by brace depth
+        # rather than indentation (#1311: checks must not read layout).
+        if depth_at[m.start()] != 1:
+            continue
         depth = 0
         end = len(body)
         for i in range(m.end() - 1, len(body)):

@@ -178,6 +178,7 @@
    "scripts/check_process_running_mints.py",
    "scripts/check_race_window_shared.py",
    "scripts/check_slot_pool_entries.py",
+   "scripts/check_syscall_argument_order.py",
    "scripts/check_workflow_shell.py",
    "scripts/churn_gdb.py",
    "scripts/ddb_qemu_checks.py",
