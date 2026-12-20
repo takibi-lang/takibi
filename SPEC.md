@@ -463,9 +463,19 @@ parameter value, or top-level declaration name.
   for signed types, logical/zero-extending for unsigned), `<<`, `&`, `|`,
   `^`. Both operands of a bitwise op must be the same integer type. Left
   shift is a fixed-width bit operation: result bits above the left operand's
-  width are discarded rather than treated as arithmetic overflow. A
-  compile-time-known shift amount greater than or equal to that width is a
-  compile error.
+  width are discarded rather than treated as arithmetic overflow. Every
+  shift amount must be proved inside `0..<W`, where W is the left operand's
+  nominal width (8/16/32/64; `usize`/`isize` at the configured target's
+  pointer width) (GitHub issue #1927): a compile-time constant in that
+  range, or an amount whose refined range lies inside it -- a loop counter
+  (`(15 - i) * 4` over `i in 0..<16`), a mask (`b & 63`), a refined
+  parameter (`b: {1..<64 as u64}`), or a branch-narrowed value
+  (`if (c < 8) { 1 << c }`). Anything else, a constant out of range
+  included, is a compile error on every target. There is no wrapping or
+  masked shift operator; write the mask when a modulo shift is meant. A
+  `usize` shift by up to 63 that type-checks on aarch64 is therefore
+  rejected on 32-bit targets (a hex printer that shifted a `usize` by 60
+  wrapped modulo 32 on riscv32 and printed every word twice).
 - Unary minus (`-expr`) desugars to `BinOp(Sub, IntLit 0, expr)` in the
   parser; no separate AST node.
 - `as` binds looser than `+ - * / % << >>`, so `a + b as T` is

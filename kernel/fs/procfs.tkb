@@ -292,8 +292,13 @@ private fn procfs_put_hex(output: borrow uninit [u8; 1024..], offset_in: usize,
         ensures init(output[0..<result]) {
     let mut offset: usize = procfs_put_text(output, offset_in, bs"0x");
     let mut started: bool = false;
+    // GitHub issue #1927: the upper half is taken by two 16-bit shifts, so
+    // no count reaches 32 and a 32-bit usize prints only its own digits.
+    let high: usize = (value >> 16) >> 16;
     for index: usize in 0..<16 {
-        let nibble: usize = (value >> ((15 - index) * 4)) & 0xF;
+        let mut word: usize = value;
+        if (index < 8) { word = high; }
+        let nibble: usize = (word >> ((7 - (index % 8)) * 4)) & 0xF;
         if (nibble != 0 || started || index == 15) {
             started = true;
             if (nibble < 10) {

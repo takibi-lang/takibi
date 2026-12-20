@@ -3872,9 +3872,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          narrow-typed contexts (a narrow-typed literal shift still
          materializes its base at i32 today, and a shift amount >= 32 is
          caught here regardless of the narrow nominal type). Only literal
-         (compile-time-known) shift amounts are checked, matching the
-         issue's scope: a genuine runtime shift amount is a separate,
-         larger range-inference problem. *)
+         (compile-time-known) shift amounts are checked here; GitHub issue
+         #1927 made every amount a type-level obligation (type_inf.ml's
+         shift_amount_check), so this is a second line for literals. *)
       (match op with
        | (Shl | Shr) ->
            (* fold-not-proof: a rejection; a fold at either reading that is

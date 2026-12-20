@@ -27321,7 +27321,7 @@ fn check() {
   Alcotest.test_case
     "issue #234: a shift amount equal to the 32-bit operand width is a compile error"
     `Quick
-    (expect_codegen_error "shift amount"
+    (expect_type_error "shift count 32 is out of range for the 32-bit operand"
        "fn codegen_issue234_shl_oob(x: i32) -> i32 {
           return x << 32;
         }");
@@ -27329,7 +27329,7 @@ fn check() {
   Alcotest.test_case
     "issue #234: a shift amount equal to the 64-bit operand width is a compile error"
     `Quick
-    (expect_codegen_error "shift amount"
+    (expect_type_error "shift count 64 is out of range for the 64-bit operand"
        "fn codegen_issue234_shr_oob(x: usize) -> usize {
           return x >> 64;
         }");
@@ -27351,7 +27351,8 @@ fn check() {
   Alcotest.test_case
     "issue #234: closes the narrow-context residual gap from issue #232"
     `Quick
-    (expect_codegen_error "shift amount"
+    (* GitHub issue #1927: judged at the nominal u16 width now. *)
+    (expect_type_error "shift count 40 is out of range for the 16-bit operand"
        "fn codegen_issue234_narrow_gap() -> u16 {
           let x: u16 = 1 << 40;
           return x;
@@ -30825,6 +30826,40 @@ fn check() {
        with_codegen_target "aarch64-none-elf" (fun () ->
          List.iter (fun src -> expect_codegen_ok src ())
            [literal; mask; folded; signed; shift; shift32]));
+
+  (* GitHub issue #1927: every shift amount is a range obligation -- a
+     constant or a refined range inside 0..<width, usize at the target's
+     pointer width. D2818: a usize hex printer shifted by a fixed 60 and
+     wrapped modulo 32 on riscv32, printing every word twice. *)
+  Alcotest.test_case
+    "issue #1927: a shift amount must be proved below the operand width" `Quick
+    (fun () ->
+       let hex = "fn hex1927(v: usize) -> usize {
+                    let mut acc: usize = 0;
+                    for i: usize in 0..<16 {
+                      acc = acc | ((v >> ((15 - i) * 4)) & 0xF); }
+                    return acc; }" in
+       let ok = "fn ok1927(a: u64, b: u64, s: {1..<64 as u64}, c: usize) -> u64 {
+                   let mut r: u64 = (a << (b & 63)) | (a >> (64 - s));
+                   if (c < 8) { r = r | ((1 << c) as u64); }
+                   return r; }" in
+       expect_type_error "shift amount of type 'u32' is not proved below 32"
+         "fn var1927(a: u32, b: u32) -> u32 { return a << b; }" ();
+       expect_type_error
+         "shift amount has range {0..<9}, which is not inside 0..<8"
+         "fn r1927(a: u8, b: {0..<9 as u8}) -> u8 { return a >> b; }" ();
+       expect_type_error "shift count 8 is out of range for the 8-bit operand"
+         "fn c1927(a: u8) -> u8 { return a << 8; }" ();
+       (* `s == 0 ||` does not narrow the low end, so `s - 1` is unproved. *)
+       expect_type_error "shift amount of type 'usize' is not proved below"
+         "fn sig1927(s: usize) -> usize {
+            if (s == 0 || s > 64) { return 0; } return 1 << (s - 1); }" ();
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         expect_codegen_ok hex (); expect_codegen_ok ok ());
+       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+         expect_type_error
+           "shift amount has range {0..<61}, which is not inside 0..<32" hex ();
+         expect_codegen_ok ok ()));
 
   (* GitHub issue #1565: a literal wider than its fixed-width type was
      accepted and silently truncated on every target, aarch64 included. *)
@@ -39199,8 +39234,10 @@ let operator_kind_tests =
   ] in
   let src ty op =
     let result = if List.mem op cmp then "bool" else ty in
-    Printf.sprintf "%s\nfn f(a: %s, b: %s) -> %s { return a %s b; }"
-      decls ty ty result op in
+    (* GitHub issue #1927: a shift amount must be proved below the width. *)
+    let rhs = if op = "<<" || op = ">>" then "(b & 7)" else "b" in
+    Printf.sprintf "%s\nfn f(a: %s, b: %s) -> %s { return a %s %s; }"
+      decls ty ty result op rhs in
   let case expect kind ty op =
     Alcotest.test_case
       (Printf.sprintf "%s %s %s (issues #884, #942)" kind op kind) `Quick
