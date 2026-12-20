@@ -494,6 +494,8 @@ BENCHMARK_FILES = ("bin/sh", "bin/busybox", "bin/busybox.static", "bin/taskset",
 
 def fixture_files(image):
     """{path: SHA-256} of BENCHMARK_FILES in an ext2 image (bytes), via debugfs."""
+    if image[1080:1082] != b"\x53\xef":
+        raise ValueError("the fixture is not an ext2 image")
     out = {}
     with tempfile.TemporaryDirectory(prefix="takibi-fixture-files-") as scratch:
         path = os.path.join(scratch, "fixture.img")
@@ -504,7 +506,8 @@ def fixture_files(image):
             if os.path.exists(dumped):
                 os.unlink(dumped)
             subprocess.run(["debugfs", "-R", f"dump /{name} {dumped}", path],
-                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                           check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30)
             if not os.path.exists(dumped) or os.path.getsize(dumped) == 0:
                 raise ValueError(f"fixture has no /{name}")
             with open(dumped, "rb") as handle:
@@ -985,7 +988,7 @@ def main():
         else:
             fixture_image = Path(image).read_bytes()
         files = fixture_files(fixture_image)
-    except (OSError, ValueError, struct.error, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, struct.error, subprocess.SubprocessError) as error:
         fixture_problem = f"cannot verify the launched Takibi embedded fixture: {error}"
     if isinstance(reference, dict):
         if args.platform == "rpi5" and fixture_digest is None:
