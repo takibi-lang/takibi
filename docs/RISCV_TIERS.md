@@ -132,7 +132,10 @@ Every tier:
   because nextpnr's clock net names change with the netlist. Main's
   per-seed figures are cached per published rev under
   `TAKIBI_HARDWARE_HOME/fmax/`, and main is synthesized and seeded only
-  on a cache miss. A seed that did not converge within takibi-hardware's
+  on a cache miss. Each table also records, as comments, the rev's
+  pinned OSS CAD Suite (`# oss-cad-suite DATE`) and each build's
+  nextpnr arguments (`# pnr-args BUILD ARGS`); the comparison does not
+  key on them yet. A seed that did not converge within takibi-hardware's
   per-run timeout (its `seed<n>/result` says `timeout <s>`, #1839) adds
   no figure: the publish output and the cached table (a
   `# not-converged` comment) name it, and its clock then has fewer than

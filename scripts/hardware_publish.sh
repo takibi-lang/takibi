@@ -186,6 +186,8 @@ seeds=$(python3 "$root/scripts/riscv_tier.py" --fmax-seeds) || fail "no fmax see
 fmax_seeds() {  # fmax_seeds SRC: make fmax-seeds there with the hardware toolchain
   ( unset DUNE_ROOT DUNE_INVOCATION_LOCK MAKEFLAGS MFLAGS MAKELEVEL
     unset OPAMSWITCH OPAMROOT OCAMLPATH CAML_LD_LIBRARY_PATH OCAML_TOPLEVEL_PATH
+    # The rev's pinned suite, which fmax_table records (#1692).
+    unset OSS_CAD_SUITE_DATE
     cd "$1"
     eval "$(scripts/toolchain.sh env)"
     make --no-print-directory fmax-seeds SEEDS="$(seq -s ' ' 1 "$seeds")" )
@@ -193,13 +195,24 @@ fmax_seeds() {  # fmax_seeds SRC: make fmax-seeds there with the hardware toolch
 fmax_seeds "$out/src" >"$out/fmax-seeds.log" 2>&1 ||
   fail "make fmax-seeds failed at $rev (log $out/fmax-seeds.log)"
 fmax_table() {  # fmax_table SRC OUT
-  local log
+  local log conf
+  # What produced the figures (#1692): the rev's pinned OSS CAD Suite and
+  # each build's nextpnr arguments (takibi-hardware's fmax_seed.sh writes
+  # them, without seed and paths, to seed<n>/pnr-args). Comments, which
+  # riscv_tier.py skips; a rev older than either records nothing for it.
+  conf=$1/toolchain/oss-cad-suite.conf
+  { [ ! -f "$conf" ] || sed -n 's/^OSS_CAD_SUITE_DATE=/# oss-cad-suite /p' "$conf"
+    find "$1" -path '*/seed[0-9]*/pnr-args' -not -path '*/_build/*' | sort | while read -r log; do
+      log=${log#"$1/"}
+      printf '# pnr-args %s %s\n' "${log%/seed[0-9]*/pnr-args}" "$(cat "$1/$log")"
+    done | sort -u
+  } >"$2"
   find "$1" -path '*/seed[0-9]*/nextpnr.log' -not -path '*/_build/*' | sort | while read -r log; do
     grep -E "Max frequency for clock +'[^']*': +[0-9.]+ MHz \((PASS|FAIL) at [0-9.]+ MHz\)" "$log" |
       sed -E "s/.*clock +'([^']*)': +([0-9.]+) MHz \((PASS|FAIL) at ([0-9.]+) MHz\).*/\1 \2 \4/" |
       awk -v f="${log#"$1/"}" '{ got[$1] = $2; want[$1] = $3 }
         END { for (c in got) print f, c, got[c], want[c] }'
-  done >"$2"
+  done >>"$2"
   find "$1" -path '*/seed[0-9]*/result' -not -path '*/_build/*' | sort | while read -r log; do
     read -r first rest <"$log" || true
     [ "${first:-}" = routed ] ||

@@ -54,7 +54,9 @@ hw_makefile() {  # hw_makefile CI_RESULT
   printf 'fmax-seeds:\n\tfor s in $(SEEDS); do d=designs/soc/build/seed$$s; mkdir -p $$d; '
   printf 'if [ "$$s" = "$$(cat timeout_seed 2>/dev/null)" ]; then echo partial >$$d/nextpnr.timeout.log; echo "timeout 3600" >$$d/result; else '
   printf "echo \"Info: Max frequency for clock 'clk': \$\$(cat fmax) MHz (PASS at 50.00 MHz)\" >\$\$d/nextpnr.log; "
-  printf '[ ! -f timeout_seed ] || echo routed >$$d/result; fi; done\n'
+  printf '[ ! -f timeout_seed ] || echo routed >$$d/result; fi; '
+  # With a `pnr_args` file, takibi-hardware's seed<n>/pnr-args (#1692).
+  printf '[ ! -f pnr_args ] || cp pnr_args $$d/pnr-args; done\n'
 }
 hw_makefile true >"$tmp/seed/Makefile"
 printf 'designs/soc/build/\n' >"$tmp/seed/.gitignore"
@@ -239,6 +241,20 @@ grep -qx "# not-converged designs/soc/build/seed3/result timeout 3600" \
 claim
 g -C "$clone" reset -q --hard "$seed"
 
+# #1692: the record names the rev's pinned OSS CAD Suite and each build's
+# nextpnr arguments.
+commit_file toolchain/oss-cad-suite.conf OSS_CAD_SUITE_DATE=2026-12-19 suite >/dev/null
+tagged=$(commit_file pnr_args '--freq 50 --placer-heap-timingweight 30' tagged)
+review "$tagged"
+out=$(publish --no-push "$clone" "$tagged" 2>&1) || fail "a tagged rev was refused: $out"
+grep -qx "# oss-cad-suite 2026-12-19" "$TAKIBI_HARDWARE_HOME/publish/$tagged/fmax.txt" ||
+  fail "the fmax record does not name the suite: $(cat "$TAKIBI_HARDWARE_HOME/publish/$tagged/fmax.txt")"
+grep -qx "# pnr-args designs/soc/build --freq 50 --placer-heap-timingweight 30" \
+  "$TAKIBI_HARDWARE_HOME/publish/$tagged/fmax.txt" ||
+  fail "the fmax record does not name the nextpnr arguments: $(cat "$TAKIBI_HARDWARE_HOME/publish/$tagged/fmax.txt")"
+claim
+g -C "$clone" reset -q --hard "$seed"
+
 # A cache miss: the base rev is synthesized (its planted ci writes the
 # nextpnr report, +10%) and its table cached.
 mv "$TAKIBI_HARDWARE_HOME/fmax/$base.txt" "$tmp/base.fmax"
@@ -304,4 +320,4 @@ smoke_owed_case "a failed smoke" "echo 'no hello on uart' >&2; exit 1" \
   0 "failed after publish" "lease timeout"
 echo 'exit 0' >"$tmp/smoke.sh"
 
-echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, a green rev is pushed exactly and bumped in its own commit; and (#1689) an unlisted or core diff takes the core tier with hardware-linux-sim, a core diff without its review marker, a lane without lockstep and an fmax fall past the seed slack are refused, a peripheral-only diff takes the light tier, a busy board lease leaves an owed row in the bump commit, (#1836) a smoke that timed out on a lease is owed as a lease timeout and passes while a failed smoke is owed as a failure and fails, a base fmax cache miss synthesizes the base and caches its table, and (#1839) a seed that did not converge is named in the output and the fmax record while the older layout and all-routed seeds report none"
+echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, a green rev is pushed exactly and bumped in its own commit; and (#1689) an unlisted or core diff takes the core tier with hardware-linux-sim, a core diff without its review marker, a lane without lockstep and an fmax fall past the seed slack are refused, a peripheral-only diff takes the light tier, a busy board lease leaves an owed row in the bump commit, (#1836) a smoke that timed out on a lease is owed as a lease timeout and passes while a failed smoke is owed as a failure and fails, a base fmax cache miss synthesizes the base and caches its table, and (#1839) a seed that did not converge is named in the output and the fmax record while the older layout and all-routed seeds report none, and (#1692) the fmax record names the pinned OSS CAD Suite and each build's nextpnr arguments"
