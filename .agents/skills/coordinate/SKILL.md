@@ -173,7 +173,9 @@ refuses any branch but `main`).
    in another file: resolve it yourself when it is mechanical (stage the
    fix, then `python3 scripts/checkpoint_rebase.py --continue` finishes that
    branch's relog, defect renumbering and re-record and rebases the rest of
-   the stack, #1900; do not run `git rebase --continue` alone), otherwise
+   the stack, #1900; do not run `git rebase --continue` alone; a stop with
+   no recorded state, from an older helper copy, resumes the same way with
+   `--continue --stack <branches still to go>`, #1922), otherwise
    send it back to the worker.
    Before starting land, run both checks from the clean integration
    candidate worktree and record their results with its exact HEAD. A

@@ -432,6 +432,8 @@ def main():
                         'resolved by hand and staged (#1900)')
     args = parser.parse_args()
     os.chdir(out("rev-parse", "--show-toplevel"))
+    if not args.resume:
+        warn_stale_copy(args.onto)
     if args.resume:
         if args.chain:
             parser.error('--continue takes no --chain')
@@ -441,6 +443,19 @@ def main():
     if not args.stack:
         return finish(rebase_one(args.onto, None), [])
     return stack(args.stack, args.onto, None)
+
+
+def warn_stale_copy(onto):
+    """Say so when this copy differs from ONTO's (#1922): a stop by an older copy
+    records no state, or older rules, and the tree it leaves runs ONTO's."""
+    shown = git('show', f'{onto}:scripts/checkpoint_rebase.py', check=False)
+    with open(os.path.abspath(__file__), encoding='utf-8') as handle:
+        mine = handle.read()
+    if shown.returncode == 0 and shown.stdout != mine:
+        print(f'checkpoint_rebase: warning: this copy differs from {onto}\'s '
+              'scripts/checkpoint_rebase.py; run that one (git show '
+              f'{onto}:scripts/checkpoint_rebase.py), or resume a stop with '
+              '--continue [--stack REST...]', file=sys.stderr)
 
 
 def state_path():
