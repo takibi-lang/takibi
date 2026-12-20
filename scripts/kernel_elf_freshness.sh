@@ -44,6 +44,11 @@ kernel_elf_refuse_stale() {
              "#1949 or by a rule without record_inputs. Build it with" \
              "\`make kernelbuild-check\`." >&2
         return 1
+    elif [ "$status" -eq 3 ]; then
+        echo "error: $label links ${newer#$repo_root/}, which has no recorded" \
+             "inputs and no deps.d, so its sources are unknown (GitHub issue" \
+             "#1949). Build it with \`make kernelbuild-check\`." >&2
+        return 1
     elif [ "$status" -ne 0 ]; then
         echo "error: could not compute the sources of $label." >&2
         return 1

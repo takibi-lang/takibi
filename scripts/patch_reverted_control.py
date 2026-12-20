@@ -78,6 +78,9 @@ def main() -> int:
                          f"not REVERTED_CONTROL_NONE {NONE:#x}")
     struct.pack_into("<Q", data, offset, value)
     output.write_bytes(bytes(data))
+    # GitHub issue #1949: the stale-kernel guard walks recorded inputs; the
+    # patched copy's only input is the kernel it was copied from.
+    Path(str(output) + ".inputs").write_text(f"{source.resolve()}\n", encoding="utf-8")
     return 0
 
 

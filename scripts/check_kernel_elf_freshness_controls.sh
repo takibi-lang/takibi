@@ -89,6 +89,26 @@ stale_after kernel/arch/arm64/boot/link.ld "a linker-script edit"
 stale_after kernel/build/qemu/main.o "an object rebuilt but not relinked"
 stale_after kernel/user/payload.tkb "an embedded user payload source edit"
 
+# GitHub issue #1949 land: a lane-patched copy records the kernel it was
+# copied from, so it is checked through that kernel's closure.
+patched="$tree/patched.elf"
+: >"$patched"; touch -d '2003-01-01' "$patched"
+printf '%s\n' "$built" >"$patched.inputs"
+kernel_elf_refuse_stale "$patched" "patched kernel" "$tree" 2>/dev/null \
+    && claim || fail "a fresh patched copy was refused"
+: >"$tree/kernel/arch/arm64/mm/mmu.tkb"
+kernel_elf_refuse_stale "$patched" "patched kernel" "$tree" 2>/dev/null \
+    && fail "a patched copy of a stale kernel was accepted" || claim
+touch -d '2001-01-01' "$tree/kernel/arch/arm64/mm/mmu.tkb"
+# A reached object with neither recorded inputs nor deps.d fails closed.
+: >"$tree/kernel/build/qemu/opaque.o"; touch -d '2001-01-01' "$tree/kernel/build/qemu/opaque.o"
+cp "$built.inputs" "$tmp_dir/saved.inputs"
+printf '%s\n' kernel/build/qemu/opaque.o >>"$built.inputs"
+out="$(kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>&1)" \
+    && fail "an object with unknown inputs was accepted" || claim
+grep -q "opaque.o" <<<"$out" && claim || fail "the unknown-inputs refusal did not name the object: $out"
+cp "$tmp_dir/saved.inputs" "$built.inputs"
+
 # A kernel without recorded inputs (built before #1949) is refused rather
 # than read as fresh: no closure means nothing to compare.
 rm "$built.inputs"

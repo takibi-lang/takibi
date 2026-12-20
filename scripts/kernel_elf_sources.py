@@ -19,7 +19,8 @@ compared against the ELF, so a rebuilt-but-not-relinked object counts too.
 Usage: kernel_elf_sources.py <repo-root> <elf>
 Prints the newer path (relative to the repo root when inside it) and exits 0;
 prints nothing and exits 0 when the ELF is fresh; exits 2 when the ELF has no
-`.inputs` (built before #1949, or by a rule that does not record it).
+`.inputs` (built before #1949, or by a rule that does not record it); prints
+a reached object or ELF with neither `.inputs` nor deps.d and exits 3.
 """
 
 import os
@@ -68,6 +69,11 @@ def main(argv):
         recorded = node + ".inputs"
         if os.path.isfile(recorded):
             stack.extend(resolve(p) for p in inputs_of(recorded))
+        elif node.endswith((".o", ".elf")) and not os.path.isfile(deps):
+            # A built object or image whose own inputs are unknown: fail
+            # closed rather than treat it as a leaf (#1949).
+            print(os.path.relpath(node, root) if node.startswith(root + os.sep) else node)
+            return 3
     return 0
 
 
