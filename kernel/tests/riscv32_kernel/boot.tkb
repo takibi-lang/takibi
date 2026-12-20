@@ -588,7 +588,9 @@ fn plic_attach(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
 // clear, so the claim is polled, not taken. With TX drained, enabling the
 // UART's THRE interrupt asserts its level-triggered line at once; hart 0's
 // S context claims source 10, the line is silenced, the claim completed,
-// and a second claim must find nothing.
+// and a second claim must find nothing. (QEMU 8.2's PLIC latches pending
+// on the line's rising edge, so the second claim does not show that the
+// silence came first; the RISC-V PLIC spec's gateway would re-pend.)
 fn plic_check() {
     if (plic_ready == false) {
         uart_puts(plic_missing_line());

@@ -141,12 +141,14 @@ DMA_PASS = TIMERS_PASS + b"PASS riscv32 dma: zicbom clean\n"
 # hart 0's S context, and after the source is silenced and the claim
 # completed, claims nothing.
 PLIC_PASS = DMA_PASS + b"PASS riscv32 plic: claim uart complete\n"
-PLIC_STILL_PENDING = DMA_PASS + (b"FAIL riscv32 plic: a second claim after "
-                                 b"complete was not empty\n")
-# boot.tkb plant: the source is not silenced before the complete, so the
-# level-triggered THRE line is claimed again.
-PLIC_SILENCE = "fn plic_silence() {\n    uart_tx_irq_disable();\n"
-PLIC_NO_SILENCE = "fn plic_silence() {\n    // uart_tx_irq_disable();\n"
+PLIC_NOT_CLAIMED = DMA_PASS + (b"FAIL riscv32 plic: the UART THRE interrupt "
+                               b"was not claimed\n")
+# boot.tkb plant: the UART source is never enabled on hart 0's context, so
+# no claim names it. (A plant that skips the silence before the complete
+# is no control here: QEMU 8.2's PLIC latches pending on the line's rising
+# edge and does not re-pend a still-asserted line at complete.)
+PLIC_ENABLE = "    riscv_plic_source_enable(0, PLIC_UART_SOURCE);\n"
+PLIC_NO_ENABLE = "    // riscv_plic_source_enable(0, PLIC_UART_SOURCE);\n"
 LOAD_FAULT = PLIC_PASS + b"FAIL riscv32 user: load page fault\n"
 STVAL_FAULT = PLIC_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
 INSN_FAULT = PLIC_PASS + b"FAIL riscv32 user: instruction page fault\n"
@@ -598,7 +600,7 @@ def main(argv):
     with open(MAIN) as f:
         main_text = f.read()
     for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND, OWN_TICKS,
-                   PLIC_SILENCE, TRAPS_WAIT, FRAME_POINTER_USE, FRAME_RESUME_USE):
+                   PLIC_ENABLE, TRAPS_WAIT, FRAME_POINTER_USE, FRAME_RESUME_USE):
         if main_text.count(needle) != 1:
             raise SystemExit("FAIL %s-controls: %r not once in %s"
                              % (lane, needle, MAIN))
@@ -640,9 +642,9 @@ def main(argv):
     no_ticks = build_kernel(takibi, os.path.join(out, "no-own-ticks"),
                             main_text=main_text.replace(OWN_TICKS,
                                                         NO_OWN_TICKS))
-    plic_loud = build_kernel(takibi, os.path.join(out, "plic-no-silence"),
-                             main_text=main_text.replace(PLIC_SILENCE,
-                                                         PLIC_NO_SILENCE))
+    plic_off = build_kernel(takibi, os.path.join(out, "plic-no-enable"),
+                            main_text=main_text.replace(PLIC_ENABLE,
+                                                        PLIC_NO_ENABLE))
     x9 = build_planted_arch(takibi, lane, out, "frame-pointer-x9",
                             FRAME_POINTER, FRAME_POINTER_USE, main_text,
                             FRAME_POINTER_S0, FRAME_POINTER_X9)
@@ -659,8 +661,8 @@ def main(argv):
              MACHINE, SMP),
             ("harts 1-3 that never arm their own timer", no_ticks,
              TIMERS_FAIL, MACHINE, SMP),
-            ("a PLIC claim completed with its source still asserted",
-             plic_loud, PLIC_STILL_PENDING, MACHINE, SMP),
+            ("a PLIC source never enabled on hart 0", plic_off,
+             PLIC_NOT_CLAIMED, MACHINE, SMP),
             ("no ACLINT SSWI (aclint=off)", kernel, RING_NO_SSWI,
              "virt", SMP),
             ("two harts (-smp 2)", kernel, RING_TWO_HARTS, MACHINE, 2)]:
