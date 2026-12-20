@@ -480,6 +480,11 @@ def capture_cap(started, ceiling):
     return started + ceiling if ceiling > 0 else float("inf")
 
 
+# GitHub issue #1946: kernel/init/secondary_boot.tkb's verdict for a core
+# whose own timer showed no tick in its bring-up wait.
+SMP_NO_TICKS = b" idle but no ticks"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", required=True,
@@ -591,6 +596,17 @@ def main() -> int:
             # Even an unwritable artifact directory must not hide the stall
             # or prevent the existing bounded serial BREAK/DDB walk.
             print(f"[kernel/uart] console snapshot unavailable: {error}", flush=True)
+
+    smp_stall_captured = False
+
+    def capture_smp_stall():
+        stall_log = Path(args.console_log).with_name("smp-stall-state.log")
+        try:
+            from capture_kernel_console import capture
+            capture(args.qmp_port, args.console_elf, str(stall_log),
+                    "smp-bringup-no-ticks", gdb_endpoint=args.console_gdb_endpoint)
+        except Exception as error:  # A diagnostic must not replace the verdict.
+            print(f"[kernel/uart] smp stall snapshot unavailable: {error}", flush=True)
 
     if args.virtio_timeout_postmortem and not (args.qmp_port and args.postmortem_log):
         parser.error("--virtio-timeout-postmortem requires --qmp-port and --postmortem-log")
@@ -761,6 +777,16 @@ def main() -> int:
                         capture_timing.record(capture_await, True, last_chunk_at)
                     capture.write(chunk)
                     capture.flush()
+                    # GitHub issue #1946: a secondary that took no tick in
+                    # its bring-up wait stays silent for seconds after the
+                    # verdict line, so every CPU's PC, DAIF and timer
+                    # registers taken now say whether it sat in wfi with
+                    # its comparator armed or spun with IRQs masked.
+                    if (not smp_stall_captured and SMP_NO_TICKS in output
+                            and args.qmp_port and args.console_elf
+                            and args.console_log):
+                        smp_stall_captured = True
+                        capture_smp_stall()
                     if runaway_bytes is not None:
                         deadline = last_chunk_at
                         break

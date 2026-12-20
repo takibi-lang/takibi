@@ -10,7 +10,8 @@ import gdb
 
 TAKIBI_CPU_REGISTERS = ("pc", "sp", "cpsr", "ELR_EL1", "ESR_EL1", "FAR_EL1",
                         "SPSR_EL1", "DAIF", "SP_EL0", "TTBR0_EL1",
-                        "MPIDR_EL1")
+                        "MPIDR_EL1", "CNTP_CTL_EL0", "CNTP_CVAL_EL0",
+                        "CNTPCT_EL0")
 
 
 class TakibiCpus(gdb.Command):
