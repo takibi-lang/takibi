@@ -16,7 +16,8 @@
 //      small user program into a user page, and enters U through
 //      riscv_trap_resume. The program writes one line with the rv32 Linux
 //      write call and exits; exit prints the user PASS line and parks.
-// A user page fault prints a FAIL line naming scause and parks.
+// A user page fault prints a FAIL line naming scause and parks; any other
+// trap the path does not handle prints the riscv exception evidence.
 
 use "kernel/tests/riscv32_bare/hello.tkb";
 use "kernel/arch/@/kernel/trap.tkb";
@@ -24,6 +25,7 @@ use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/arch/@/mm/sv32.tkb";
 use "kernel/boot/fdt.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
+use "kernel/arch/@/kernel/exception_evidence.tkb";
 
 // The timer fires after 1 ms: timebase-frequency / 1000 ticks.
 const TIMER_MS_PER_SECOND: usize = 1000;
@@ -144,11 +146,11 @@ fn stop() !{noreturn} {
 }
 
 // The trap path's fail-stop for a cause it does not handle: report and
-// park.
-fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn} {
+// park. The exception evidence (#1928, as #1844 slice 3 on QEMU) adds
+// scause, sepc and stval.
+fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn, unsafe} {
     uart_puts(unexpected_line());
-    uart_drain();
-    while (true) {}
+    riscv_exception_evidence(scause, sepc, stval);
 }
 
 // trap.tkb's breakpoint hook (#1892): the frame_interrupted_frame_pointer

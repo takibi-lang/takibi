@@ -237,6 +237,12 @@ PROBE_TWICE = "    ebreak\n    ebreak\n"
 PROBE_ILLEGAL = "    csrr  t0, mhartid\n"
 PROBE_LOAD_ZERO = "    lw    t0, 0(zero)\n"
 UNEXPECTED = BOOT + b"FAIL riscv32 traps: unexpected trap\n"
+# GitHub issue #1928: the SoC's control. Its boot ROM sits at address 0,
+# and an access fault stops the lockstep reference model, so the probe
+# loads a word from the misaligned address 2 instead: a load address
+# misaligned trap (scause 4, delegated to S by the ROM's medeleg, stval
+# 2) the trap path does not handle.
+PROBE_LOAD_MISALIGNED = "    lw    t0, 2(zero)\n"
 
 
 def exception_evidence_line(kernel, symbol, scause, stval):
@@ -762,7 +768,27 @@ def main_soc(takibi, out, name, controls):
                   file=sys.stderr)
             return 1
         print("refused %s in %.2fs: %s" % (what, secs, bad))
-    shown = 0
+    # GitHub issue #1928: an unhandled S-mode trap on the SoC prints the
+    # unexpected-trap line and the riscv exception evidence, and parks.
+    with open(PROBES) as f:
+        probes_text = f.read()
+    if probes_text.count(PROBE_ILLEGAL) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in %s"
+                         % (lane, PROBE_ILLEGAL, PROBES))
+    misaligned_dir = os.path.join(out, "misaligned")
+    misaligned = build_kernel(takibi, misaligned_dir, platform=platform,
+                              probes_text=probes_text.replace(
+                                  PROBE_ILLEGAL, PROBE_LOAD_MISALIGNED))
+    evidence = UNEXPECTED + exception_evidence_line(
+        os.path.join(misaligned_dir, "kernel.elf"), "rv_probe_illegal", 4, 2)
+    bad, _, secs = sim(misaligned, evidence, SOC_HANG_CYCLES)
+    if bad:
+        print("FAIL %s-controls: an unhandled S-mode misaligned load: %s"
+              % (lane, bad), file=sys.stderr)
+        return 1
+    print("an unhandled S-mode misaligned load prints the exception "
+          "evidence in %.2fs" % secs)
+    shown = 1
     if platform["fb"]:
         # The driver built for the next contract version: the kernel must
         # print the attach failure and stop before the user program.
@@ -787,9 +813,11 @@ def main_soc(takibi, out, name, controls):
             return 1
         print("a driver for the next contract version stops at attach in %.2fs"
               % secs)
-        shown = 1
+        shown += 1
     report_pass(lane + "-controls", "the passing run is accepted; a wrong "
-                "expected line and a hung kernel start are refused"
+                "expected line and a hung kernel start are refused; an "
+                "unhandled S-mode misaligned load prints the exception "
+                "evidence (scause, sepc, stval) and parks"
                 + ("; a driver for the next contract version prints its "
                    "attach failure" if platform["fb"] else ""),
                 cases=len(cases) + shown)
