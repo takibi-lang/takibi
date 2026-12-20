@@ -21,8 +21,9 @@ from source_scan import code_skeleton, per_file
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DRIVER = "kernel/drivers/serial/ns16550.tkb"
-ACCESSOR = "fn uart_lsr_read() -> u8 {"
-FIELD = re.compile(r"\.lsr\b")
+ACCESSOR = re.compile(r"\s*fn\s+uart_lsr_read\s*\(")
+FIELD = re.compile(r"\.\s*lsr\b")
+READ = re.compile(r"uart\s*\.\s*lsr")
 
 
 @per_file
@@ -33,7 +34,7 @@ def lsr_lines(path, text):
     inside = False
     depth = 0
     for number, line in enumerate(code_skeleton(text).splitlines(), 1):
-        if path == DRIVER and line.startswith(ACCESSOR):
+        if path == DRIVER and ACCESSOR.match(line):
             inside = True
             depth = 0
         hits = len(FIELD.findall(line))
@@ -74,26 +75,23 @@ def sources():
 
 
 def controls():
+    """Plants appended or substituted by token pattern, not by source
+    layout, so a relayout of the tree does not break them (#1311)."""
     tree = sources()
     ran = 0
-    plants = [
-        (DRIVER, "fn uart_tx_busy() -> bool {\n    return (uart_lsr_read() & LSR_TEMT) == 0;",
-         "fn uart_tx_busy() -> bool {\n    return (uart.lsr & LSR_TEMT) == 0;"),
-        ("kernel/tests/riscv32_bare/console_test.tkb", "let status: u8 = uart_line_status();",
-         "let status: u8 = uart.lsr;"),
-    ]
-    for path, before, after in plants:
+    planted_fn = "\nfn lsr_planted_read() -> u8 {\n    return uart.lsr;\n}\n"
+    for path in (DRIVER, "kernel/tests/riscv32_bare/console_test.tkb"):
         ran += 1
-        if before not in tree[path]:
-            raise SystemExit(f"FAIL ns16550-lsr controls: anchor gone in {path}")
         planted = dict(tree)
-        planted[path] = tree[path].replace(before, after, 1)
+        planted[path] = tree[path] + planted_fn
         found, _ = problems(planted)
         if not any(path in item for item in found):
             raise SystemExit(f"FAIL ns16550-lsr controls: planted read in {path} accepted")
     ran += 1
     planted = dict(tree)
-    planted[DRIVER] = tree[DRIVER].replace("    let status: u8 = uart.lsr;\n", "    let status: u8 = 0;\n", 1)
+    planted[DRIVER], count = READ.subn("0", tree[DRIVER], count=1)
+    if count != 1:
+        raise SystemExit("FAIL ns16550-lsr controls: no LSR read in the driver to remove")
     found, _ = problems(planted)
     if not any("want 1" in item for item in found):
         raise SystemExit("FAIL ns16550-lsr controls: accessor without its read accepted")

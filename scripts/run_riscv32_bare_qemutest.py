@@ -260,8 +260,11 @@ def lockstep_line(stderr):
     return m.group(0).decode(errors="replace")
 
 
-def boot_soc(image, expected, timeout, fb=False, max_cycles=None):
-    """Return (refusal or None, transcript, seconds)."""
+def boot_soc(image, expected, timeout, fb=False, max_cycles=None,
+             console=False):
+    """Return (refusal or None, transcript, seconds). console: soc_i9.tkb
+    prints SOC_CONSOLE_PASS first (#1942); the riscv32 kernel lanes, which
+    also call this, do not."""
     hw = hardware_checkout()
     sim = os.path.join(hw, "_build/default/designs/soc_i9/sim/main.exe")
     rom = os.path.join(hw, "_build/default/sw/linux/boot/boot.bin")
@@ -270,7 +273,7 @@ def boot_soc(image, expected, timeout, fb=False, max_cycles=None):
         if not os.path.exists(need):
             return ("missing %s (run make hardware-linux-sim once)" % need,
                     b"", 0.0)
-    if not fb:
+    if console:
         expected = SOC_CONSOLE_PASS + expected
     until = expected.decode().rstrip("\n").rsplit("\n", 1)[-1]
     # The hardware toolchain's environment only inside this subshell; the
@@ -410,7 +413,9 @@ def main(argv):
         boot, timeout, hang_timeout = boot_qemu, QEMU_TIMEOUT, QEMU_HANG_TIMEOUT
         lane = "riscv32-bare-qemu"
     else:
-        boot, timeout, hang_timeout = boot_soc, SOC_TIMEOUT, SOC_TIMEOUT
+        boot = lambda img, want, bound: boot_soc(img, want, bound,
+                                                 console=True)
+        timeout, hang_timeout = SOC_TIMEOUT, SOC_TIMEOUT
         lane = "riscv32-bare-soc"
     image = build(takibi, platform, out)
     bad, text, secs = boot(image, EXPECTED, timeout)
