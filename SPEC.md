@@ -5199,6 +5199,15 @@ that supplies a local value must already be proved free of machine wrap.
 Unresolved or unproved obligations remain errors. Accepted affine call
 proofs emit an obligation for the existing Z3 replay.
 
+A function that takes a parameter of generic struct type with a bare name
+in a value position (`fn pick(b: &B(N))`) is generic over that value
+parameter `N`, and every expression use of `N` in its body reads as the
+instance's constant. A binder in that function that reuses the name is
+therefore a compile error (GitHub issue #1783, decision A): an ordinary
+parameter, `let`/`let mut`, let-match, tuple destructuring, a `for`
+counter, a slice `for` element or a match payload binding, at any nesting
+depth. Rename the binding.
+
 Const-generic values inferred from a parameter's generic struct type are
 substituted in these constraints separately for each instantiation. For
 example, `where k < N` on a function taking `Buffer(N)` becomes `k < 4`

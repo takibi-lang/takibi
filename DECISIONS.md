@@ -1,5 +1,14 @@
 # Maintainer decisions
 
+- 2026-12-20 #1783 (A): in a function generic over a value parameter
+  discovered from a parameter's generic struct type (`fn f(b: &B(N))`), a
+  binder that reuses that name is a compile error, chosen over making the
+  substitution scope-aware. Covers ordinary parameters, let, let mut,
+  let-match, tuple destructuring, for counters, slice for elements and
+  match payload bindings at every nesting depth (the stricter reading;
+  expressions hold no statements, so the walk is exhaustive). Checked in
+  Monomorphize before the body rewrite. [active] #1783
+
 - 2026-12-19 (A'): riscv32 DMA is non-coherent with standard Zicbom cache
   maintenance, chosen over (A) coherent DMA hardware and (B) DMA on arm64
   only. Market RISC-V SoCs (Allwinner D1, T-Head TH1520, Kendryte K230,

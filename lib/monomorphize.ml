@@ -360,13 +360,10 @@ let rec walk_expr ~subst ~vsubst ~resolve_inst (e : expr) : expr =
            expression (e.g. `for i: usize in 0..<N { ... }` inside
            freelist_core_init, not just in a type-level array size) --
            resolve it to a concrete IntLit here, mirroring `transform`'s
-           own TypeNamed/vsubst resolution exactly. Deliberately NOT
-           shadowing-aware (a local variable that happened to be named
-           the same as a value-generic-parameter would also get rewritten
-           here) -- same class of narrow, documented gap as this file's
-           other "deliberately weak inference" limitations; not expected
-           to matter in practice since value-generic-parameter names are
-           chosen by the struct/function author, not a caller. *)
+           own TypeNamed/vsubst resolution exactly. Not
+           shadowing-aware, and need not be: check_value_generic_shadowing
+           rejects every binder that reuses a value-generic parameter's
+           name before this rewrite runs (GitHub issue #1783). *)
         (match vsubst name with
          | Some v -> IntLit (Int64.of_int v)
          | None -> Var name)
@@ -631,6 +628,48 @@ let args_to_generic (struct_templates : (string, struct_template) Hashtbl.t)
                GType arg)
            tpl.st_params args
        with Invalid_argument _ -> List.map (fun t -> GType t) args)
+
+(* GitHub issue #1783, maintainer decision (A) 2026-12-20: a binder that
+   reuses the name of one of the function's own implicit value-generic
+   parameters is a compile error. The body walk below (walk_expr's Var arm)
+   substitutes the instance's constant for EVERY expression use of the
+   name, so a same-named local would silently read as the constant.
+   Rejected binders, in every nesting depth: ordinary parameters, `let`,
+   `let mut`, let-match, tuple destructuring, `for` counters, slice
+   for-each elements and match payload bindings. Expressions contain no
+   statement lists (no closures), so a statement walk is exhaustive. *)
+let check_value_generic_shadowing (f : func) (vparams : string list) =
+  if vparams <> [] then begin
+    let reject loc name =
+      raise (Types.TypeError (loc, Printf.sprintf
+        "'%s' reuses the name of the value-generic parameter '%s' of \
+         function '%s' (every use of that name reads as the instance's \
+         constant, GitHub issue #1783); rename the binding" name name f.name))
+    in
+    let check loc name = if List.mem name vparams then reject loc name in
+    List.iter (fun (pname, _) -> check f.def_loc pname) f.params;
+    let rec go_stmt (s : stmt) = match s.desc with
+      | Let (_, name, _, _, _) -> check s.loc name
+      | LetTuple (names, _) -> List.iter (check s.loc) names
+      | Block ss | UnsafeBlock ss | While (_, ss) -> List.iter go_stmt ss
+      | If (_, t, e) -> List.iter go_stmt t; List.iter go_stmt e
+      | For (name, _, _, _, body) | ForEach (name, _, body) ->
+          check s.loc name; List.iter go_stmt body
+      | Match (_, arms) -> List.iter (go_arm s.loc) arms
+      | LetMatch (_, name, _, _, arms) ->
+          check s.loc name; List.iter (go_arm s.loc) arms
+      | Return _ | Expr _ | Yield _ | Break | Continue | StaticAssert _ -> ()
+    and go_arm loc = function
+      | ArmVariant (_, _, binding, b) ->
+          (match binding with
+           | Some (PayloadBind (name, _)) -> check loc name
+           | Some PayloadIgnore | None -> ());
+          List.iter go_stmt b
+      | ArmWild b | ArmMiss b | ArmIntLit (_, b) | ArmByteSliceLit (_, b) ->
+          List.iter go_stmt b
+    in
+    List.iter go_stmt f.body
+  end
 
 (* -- function templates ------------------------------------------------------
 
@@ -961,6 +1000,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
       discover_value_generic_params struct_templates type_params
         f.params f.ret_type
     in
+    check_value_generic_shadowing f value_generic_params;
     Hashtbl.replace fn_templates f.name
       { fn_type_params = type_params;
         fn_value_generic_params = value_generic_params;

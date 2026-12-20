@@ -22252,6 +22252,48 @@ let codegen_tests = [
           return FTRAP_N;
         }");
 
+  Alcotest.test_case
+    "#1783 (A): a let reusing a value-generic parameter name is rejected" `Quick
+    (expect_type_error "reuses the name of the value-generic parameter 'N'"
+       {|generic struct VGS_B(N: usize) { data: [u8; N]; tail: u32; }
+fn vgs_pick(b: &VGS_B(N), a: usize) -> usize { let N: usize = a + 2; return N; }
+fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
+
+  Alcotest.test_case
+    "#1783 (A): a for counter reusing a value-generic parameter name is rejected" `Quick
+    (expect_type_error "reuses the name of the value-generic parameter 'N'"
+       {|generic struct VGS_B(N: usize) { data: [u8; N]; tail: u32; }
+fn vgs_pick(b: &VGS_B(N)) -> usize { let mut s: usize = 0; for N: usize in 0..<3 { s = s + N; } return s; }
+fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b); }|});
+
+  Alcotest.test_case
+    "#1783 (A): an ordinary parameter reusing a value-generic parameter name is rejected" `Quick
+    (expect_type_error "reuses the name of the value-generic parameter 'N'"
+       {|generic struct VGS_B(N: usize) { data: [u8; N]; tail: u32; }
+fn vgs_pick(b: &VGS_B(N), N: usize) -> usize { return N; }
+fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
+
+  Alcotest.test_case
+    "#1783 (A): a let nested in an if inside a while reusing a value-generic parameter name is rejected" `Quick
+    (expect_type_error "reuses the name of the value-generic parameter 'N'"
+       {|generic struct VGS_B(N: usize) { data: [u8; N]; tail: u32; }
+fn vgs_pick(b: &VGS_B(N), a: usize) -> usize { let mut k: usize = 0; while (k < 1) { if (a > 0) { let N: usize = a; k = k + N; } else { k = 1; } } return k; }
+fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
+
+  Alcotest.test_case
+    "#1783 (A): a for-each element reusing a value-generic parameter name is rejected" `Quick
+    (expect_type_error "reuses the name of the value-generic parameter 'N'"
+       {|generic struct VGS_B(N: usize) { data: [u8; N]; tail: u32; }
+fn vgs_pick(b: &VGS_B(N), xs: []usize) -> usize { let mut s: usize = 0; for N in xs { s = s + N; } return s; }
+fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
+
+  Alcotest.test_case
+    "#1783 (A): renamed binders beside a value-generic parameter compile" `Quick
+    (expect_ok
+       {|generic struct VGS_B(N: usize) { data: [u8; N]; tail: u32; }
+fn vgs_pick(b: &VGS_B(N), a: usize) -> usize { let m: usize = a + 2; let mut s: usize = m; for k: usize in 0..<3 { s = s + k; } return s + N; }
+fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
+
   (* -- Slice type (P1): fat value {ptr, usize len} + minimum-length proofs -- *)
 
   Alcotest.test_case
