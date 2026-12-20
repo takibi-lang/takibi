@@ -7,6 +7,7 @@
 # Kept out of the .py so the qemu scanners do not read the names as runs.
 bash	runner
 cc	runner
+cpio	not-ci:only perf_weekly.py --record-linux-reference reads the RPi5 RAM init archive, a manual step after a cold Linux boot (#1955)
 dash	runner
 debugfs	apt:e2fsprogs
 dumpe2fs	apt:e2fsprogs
