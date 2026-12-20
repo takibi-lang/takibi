@@ -18,6 +18,18 @@
 //   THRE means the FIFO is empty. "Full" below is THRE clear either way,
 //   so a FIFO that is on is used one byte per THRE.
 // - uart_debug_putc spins on THRE with no deadline, as pl011's does on TXFF.
+//
+// LSR and BREAK (GitHub issue #1940). Reading LSR clears BI, and the TX
+// paths poll LSR for THRE while a BREAK may be waiting for the interrupt
+// service. So every LSR read is uart_lsr_read below, which copies a BI it
+// sees into uart_break_latch before anyone else looks at the value, and
+// uart_line_status (the service's read) reports BI if either the register
+// or the latch has it, and clears the latch. A BI consumed by a TX spin is
+// therefore not lost: the BREAK's zero byte keeps DR set, so the interrupt
+// stays asserted and the service runs and finds the latch.
+// scripts/buildcheck_ns16550_lsr_reads.py refuses any other `.lsr` read.
+
+use "kernel/lib/atomic_word.tkb";
 
 io struct Ns16550Regs {
     // RBR on read, THR on write (LCR.DLAB clear; nothing here sets it).
@@ -43,33 +55,44 @@ let LSR_BI: u8 = 0x10;
 let LSR_THRE: u8 = 0x20;
 let LSR_TEMT: u8 = 0x40;
 
+// 1 when an LSR read saw BI that uart_line_status has not yet reported.
+// An atomic store, not a lock: DDB's emergency path and an interrupt may
+// both read LSR.
+let mut uart_break_latch: AtomicWord;
+
+// The only read of LSR (GitHub issue #1940; see the header).
+fn uart_lsr_read() -> u8 {
+    let status: u8 = uart.lsr;
+    if ((status & LSR_BI) != 0) {
+        atomic_word_store(&uart_break_latch, 1);
+    }
+    return status;
+}
+
 // DDB's emergency TX path, as in pl011.tkb: MMIO only, no `logs` effect,
 // no driver-owned state.
 fn uart_debug_putc(c: u8) {
-    while ((uart.lsr & LSR_THRE) == 0) {}
+    while ((uart_lsr_read() & LSR_THRE) == 0) {}
     uart.data = c;
 }
 
 // Wait until the transmitter has shifted out the last byte, so a stop
 // right after this cannot cut the line short.
 fn uart_drain() {
-    while ((uart.lsr & LSR_TEMT) == 0) {}
+    while ((uart_lsr_read() & LSR_TEMT) == 0) {}
 }
 
 // Whether the transmitter still holds a byte, pl011.tkb's uart_tx_busy
 // (TXFF/BUSY there; TEMT clear here). syscall.tkb's console paths ask it
 // through kernel/arch/@/kernel/debug_uart.tkb (GitHub issue #1933).
 fn uart_tx_busy() -> bool {
-    return (uart.lsr & LSR_TEMT) == 0;
+    return (uart_lsr_read() & LSR_TEMT) == 0;
 }
 
 // The console's FIFO pair, pl011.tkb's TXFF/DR (GitHub issue #454: no
-// `logs` effect). LSR's BI is lost by this read; the console reads LSR
-// for BI only in the interrupt service, with ELSI on, and a BREAK is a
-// receive-side event that also sets DR, so the service still sees the
-// zero byte the BREAK left (see ns16550_console.tkb).
+// `logs` effect). A BI this read clears is kept in uart_break_latch.
 fn uart_tx_fifo_full() -> bool {
-    return (uart.lsr & LSR_THRE) == 0;
+    return (uart_lsr_read() & LSR_THRE) == 0;
 }
 
 fn uart_tx_store(c: u8) {
@@ -107,13 +130,18 @@ fn uart_isr_getc() -> u8 {
 }
 
 fn uart_rx_ready() -> bool {
-    return (uart.lsr & LSR_DR) != 0;
+    return (uart_lsr_read() & LSR_DR) != 0;
 }
 
-// One LSR read: BI, DR and THRE as they stood together. The service
-// decides from this one value, because a second read would find BI gone.
+// One LSR read: BI, DR and THRE as they stood together, with BI also set
+// when an earlier LSR read saw a BREAK not yet reported here. The service
+// decides from this one value; reporting BI clears the latch.
 fn uart_line_status() -> u8 {
-    return uart.lsr;
+    let status: u8 = uart_lsr_read();
+    if (atomic_word_swap(&uart_break_latch, 0) != 0) {
+        return status | LSR_BI;
+    }
+    return status;
 }
 
 fn uart_rx_byte() -> u8 {
