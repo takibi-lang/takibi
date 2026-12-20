@@ -2120,3 +2120,11 @@ use kernel/arch/@/kernel/debug_uart.tkb, which on arm64 only uses
 pl011.tkb, so the arm64 closure is unchanged; the rest is
 scripts/buildcheck_riscv32_compile.py. The stack measurement recorded
 with #1928 (space_delta: both production images byte-identical) covers it.
+## #1928 riscv32 SoC harness exception evidence (reuse)
+
+Issue #1928 makes the riscv32 SoC test harness
+(kernel/tests/riscv32_kernel_soc/harness.tkb) report an unexpected trap
+through riscv_exception_evidence and adds a runner control. Neither the
+arm64 production or test kernels nor any shared kernel source changes; the
+riscv32 SoC image is test-only with no workload to measure, so #1844 slice
+3's measurement is reused.
