@@ -64,10 +64,14 @@ fn syscall_test_lifecycle_persistent_shell_clear() {
 // whichever pending flag matches, in the same priority order the original
 // inline if/else-if/else chain used.
 //
-// One swap since GitHub issue #1012 (the process-run lock since #598 admitted
-// listen on a peer): two listens on two CPUs must not both consume the flag.
+// One atomic read since GitHub issue #1012 (the process-run lock since #598
+// admitted listen on a peer). GitHub issue #1953: no longer consumed here.
+// The connected fixture listens a second time on its own listener (after
+// SHUT_RD), and that listen is still the fixture's, not the persistent
+// server's; the label ends when the BusyBox Extras image is exec'd
+// (syscall_test_lifecycle_extras_exec), before httpd's first listen.
 fn syscall_test_lifecycle_listener_ready_label() -> ListenerReadyLabel {
-    if (atomic_word_swap(&syscall_connected_fixture_pending, 0) != 0) {
+    if (atomic_word_load(&syscall_connected_fixture_pending) != 0) {
         return ListenerReadyLabel::ConnectedFixture;
     }
     return ListenerReadyLabel::Persistent;

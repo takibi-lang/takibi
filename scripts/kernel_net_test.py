@@ -648,29 +648,29 @@ def init_listener_queue_reset(sock: socket.socket) -> bool:
         print("  listener queue: C1 got no SYN-ACK")
         return False
     server_next = seq_add(header(reply)[2], 1)
-    syn2 = build_tcp_frame(c2_port, 1500, 0, FLAG_SYN,
-                           server_port=INIT_SERVER_PORT)
-    c2_answered = False
-    for _attempt in range(3):
-        sock.sendto(syn2, (QEMU_HOST, QEMU_PORT))
-        if recv_matching(sock, to_port(c2_port), timeout=0.1) is not None:
-            c2_answered = True
+    # C2's SYN goes out right behind C1's final ACK, both well inside C1's
+    # SYN-ACK retry window: the guest takes C2's SYN while C1's handshake
+    # holds the one entry, and must drop it. (Sent before C1's give-up, so
+    # no abandoned C1 can free the entry for it.)
+    sock.sendto(build_tcp_frame(c2_port, 1500, 0, FLAG_SYN,
+                                server_port=INIT_SERVER_PORT),
+                (QEMU_HOST, QEMU_PORT))
     sock.sendto(build_tcp_frame(c1_port, 1401, server_next, FLAG_ACK,
                                 server_port=INIT_SERVER_PORT),
                 (QEMU_HOST, QEMU_PORT))
-    # C2 keeps knocking until C1's reset: the queue is full the whole time.
+    c2_answered = False
     c1_reset = False
     deadline = time.monotonic() + 10.0
     while not c1_reset and time.monotonic() < deadline:
-        sock.sendto(syn2, (QEMU_HOST, QEMU_PORT))
         frame = recv_matching(
             sock, lambda c: header(c)[0] == INIT_SERVER_PORT and
-            header(c)[1] in (c1_port, c2_port), timeout=0.2)
+            header(c)[1] in (c1_port, c2_port), timeout=0.5)
         if frame is None:
             continue
         _src, dst, seq, _ack, _doff, flags = header(frame)
         if dst == c2_port:
-            c2_answered = True
+            print("  listener queue: C2 got flags 0x%02x" % flags)
+            c2_answered = c2_answered or bool(flags & FLAG_SYN)
         elif flags & FLAG_RST and seq == server_next:
             c1_reset = True
     print("  listener backlog overflow (C2 unanswered): %s" %
