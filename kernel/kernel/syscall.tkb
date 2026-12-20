@@ -8310,7 +8310,7 @@ private fn selected_fatal_signal_repost(
         ProcessEnd::Exited(code) => { return; }
     };
     let signum: usize = number as usize;
-    if (signum < 1 || signum > 64) { return; }
+    if (signum == 0 || signum > 64) { return; }
     let mut default_action: SignalAction = { 0, 0, 0, 0 };
     kernel_process_current_set_signal_action(current, signum, default_action);
     kernel_process_current_set_signal_mask(

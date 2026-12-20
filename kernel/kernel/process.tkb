@@ -10758,7 +10758,7 @@ fn taken_signal_delivered(taken: sink TakenSignal[signal]) -> usize {
 fn taken_signal_restore(taken: sink TakenSignal[signal]) {
     let mut handle: ProcessHandle = { taken.pool_index, taken.generation };
     let signum: usize = taken.signum;
-    if (signum < 1 || signum > 64) { return; }
+    if (signum == 0 || signum > 64) { return; }
     let guard = process_run_lock();
     if (scheduled_process_handle_matches(handle)) {
         let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, handle);

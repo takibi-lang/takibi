@@ -8797,10 +8797,11 @@ let record_guard_narrow_hints (cond : Ast.expr) =
   in
   let eq_hint n = Printf.sprintf
     "'%s' was the subject of an early-return guard above using '==', \
-     whose negation ('!=') cannot narrow the fallthrough to a single \
-     contiguous range -- rewrite the guard using < or >= instead (e.g. \
+     whose negation ('!=') narrows the fallthrough only when the value \
+     is an end of the range '%s' already has (GitHub issue #1936: 0 for \
+     an unsigned value) -- rewrite the guard using < or >= instead (e.g. \
      `if (%s < N) { return; }`), or wrap this use in an explicit \
-     `if (%s ...) { ... }`" n n n
+     `if (%s ...) { ... }`" n n n n
   in
   (match negate_cond cond with
    | None ->

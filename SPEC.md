@@ -470,7 +470,9 @@ parameter value, or top-level declaration name.
   range, or an amount whose refined range lies inside it -- a loop counter
   (`(15 - i) * 4` over `i in 0..<16`), a mask (`b & 63`), a refined
   parameter (`b: {1..<64 as u64}`), or a branch-narrowed value
-  (`if (c < 8) { 1 << c }`). Anything else, a constant out of range
+  (`if (c < 8) { 1 << c }`, or `v != 0` for an unsigned `v`, GitHub issue
+  #1936). A `const` reference is a compile-time constant here and as a
+  refined argument (GitHub issue #1935). Anything else, a constant out of range
   included, is a compile error on every target. There is no wrapping or
   masked shift operator; write the mask when a modulo shift is meant. A
   `usize` shift by up to 63 that type-checks on aarch64 is therefore
@@ -6062,19 +6064,18 @@ moved across functions.
   branch that always returns, unconditionally, with no `else`) narrows
   the FALLTHROUGH code after the whole `if` -- not the branch body
   itself -- via `cond`'s own logical negation (De Morgan for `&&`/`||`,
-  flipped comparisons for `<`/`>=`/`==`/`!=`). `!=` never narrows to a
-  contiguous range (excluding one point from an unbounded range isn't
-  representable as a single `{lo..<hi}`), whether written directly in a
-  guard or produced by negating `==` -- so a guard written with `==`
-  (negating to `!=`) does NOT narrow the fallthrough, e.g. `if (v == 0)
-  { return; }` leaves `v` unnarrowed afterward, while the same guard
-  written as `if (v < 1) { return; }` does (negates to the narrowable
-  `v >= 1`). A guard written with `!=` DOES narrow the fallthrough,
-  since its negation is `==` (to the single point `{k..<k+1}`) --
-  `kernel/mm/asid.tkb`'s `asid_transferred_release` hit
-  exactly this asymmetry (GitHub issue #296, 2026-08-15): its guard's
-  `asid == 0` disjunct negates to the unnarrowable `asid != 0`, rewritten
-  to the equivalent, narrowable `asid < 1` form instead of left unproven.
+  flipped comparisons for `<`/`>=`/`==`/`!=`). `v != k`, whether written
+  directly or produced by negating `==`, narrows only when `k` is an end
+  of the range `v` already has (an unsigned `v`'s floor is 0): it then
+  moves that end by one (GitHub issue #1936), so the fallthrough of
+  `if (v == 0 || v > 64) { return; }` gives an unsigned `v` the range
+  `{1..<65}` and `1 << (v - 1)` is proved. Excluding an interior point is
+  not representable as a single `{lo..<hi}` and narrows nothing, e.g.
+  `if (v == 3) { return; }`. A guard written with `!=` narrows the
+  fallthrough to the single point `{k..<k+1}` (its negation is `==`).
+  `kernel/mm/asid.tkb`'s `asid_transferred_release` predates #1936 and
+  writes its guard's `asid == 0` disjunct as the then-narrowable
+  `asid < 1` (GitHub issue #296, 2026-08-15).
   Applies to any binding --
   immutable, mutable, or an ordinary function parameter -- EXCEPT one
   that some statement anywhere else in the same enclosing statement list
