@@ -518,6 +518,17 @@ fn initial_user_payload() !{unsafe} {
     for index: usize in 0..<16 { fd5_peer[index] = peer[index]; }
     /* Issue #189: accept a second stream while fd 5 remains live. The
      * bounded fd/connection pools must allocate an independent fd 6/slot. */
+    // GitHub issue #1951: a timed ppoll on the listener drives the second
+    // handshake while it waits (Linux's softirq does), so connection B,
+    // whose final ACK the host sends late, is queued and reported POLLIN
+    // well within the 10-second timeout. It used to sleep the whole
+    // timeout, drive nothing, and report 0.
+    payload_write_u64(signal_base, 0, 4 | (0x1 << 32));
+    payload_write_u64(time_base, 0, 10);
+    payload_write_u64(time_base, 8, 0);
+    fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, ptr_of(time_base, 0), 0, 0) != 1);
+    fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1);
+    payload_write_u64(signal_base, 0, 0);
     for index: usize in 0..<32 { peer[index] = 0xAA; }
     peer[32] = 6;
     let fd6: usize = svc5(242, 4, ptr_of(peer_base, 0), ptr_of(peer_base, 32), 0, 0);
@@ -622,6 +633,14 @@ fn initial_user_payload() !{unsafe} {
     // read blocked on this same connection must retransmit it: before the
     // fix only close() and write() did, and this read hung until its own
     // 30-second timeout.
+    // GitHub issue #1952: an untimed ppoll for POLLIN on connected fd 5,
+    // with nothing buffered, sleeps (driving RX, and so this connection's
+    // retransmit) until the peer's byte arrives, as Linux's do_poll sleeps
+    // until tcp_poll reports EPOLLIN. It used to return 0 at once.
+    payload_write_u64(signal_base, 0, 5 | (0x1 << 32));
+    fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1);
+    payload_write_u64(signal_base, 0, 0);
     user_payload_rx_buf[0] = 0;
     fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 1, 0, 0) != 1);
     fail_if(src_loc(), user_payload_rx_buf[0] != 0x72);
