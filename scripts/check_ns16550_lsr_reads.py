@@ -11,13 +11,13 @@ nothing writes LSR, and a planted one would need its own review.
 The scan is textual: it sees `.lsr` after any expression, so a renamed
 handle is covered, and it does not see an LSR reached by a raw pointer
 offset (none exists; check_register_offsets.py pins the field). Controls
-(--controls) plant a second read in a copy and require the refusal.
+(check_ns16550_lsr_reads_controls.py) plant a second read in a copy and require the refusal.
 """
 import os
 import re
-import sys
 
 from pass_line import report_pass
+from source_scan import code_skeleton, per_file
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DRIVER = "kernel/drivers/serial/ns16550.tkb"
@@ -25,8 +25,25 @@ ACCESSOR = "fn uart_lsr_read() -> u8 {"
 FIELD = re.compile(r"\.lsr\b")
 
 
-def strip_comment(line):
-    return line.split("//", 1)[0]
+@per_file
+def lsr_lines(path, text):
+    """(line number, `.lsr` count, in uart_lsr_read) for each line with a
+    hit or inside the accessor, comments and literals blanked."""
+    rows = []
+    inside = False
+    depth = 0
+    for number, line in enumerate(code_skeleton(text).splitlines(), 1):
+        if path == DRIVER and line.startswith(ACCESSOR):
+            inside = True
+            depth = 0
+        hits = len(FIELD.findall(line))
+        if hits:
+            rows.append((number, hits, inside))
+        if inside:
+            depth += line.count("{") - line.count("}")
+            if depth <= 0:
+                inside = False
+    return tuple(rows)
 
 
 def problems(sources):
@@ -34,22 +51,11 @@ def problems(sources):
     found = []
     accessor_reads = 0
     for path in sorted(sources):
-        inside = False
-        depth = 0
-        for number, raw in enumerate(sources[path].splitlines(), 1):
-            line = strip_comment(raw)
-            if path == DRIVER and raw.startswith(ACCESSOR):
-                inside = True
-                depth = 0
-            hits = len(FIELD.findall(line))
+        for number, hits, inside in lsr_lines(path, sources[path]):
             if inside:
                 accessor_reads += hits
-            elif hits:
+            else:
                 found.append(f"{path}:{number}: LSR accessed outside uart_lsr_read")
-            if inside:
-                depth += line.count("{") - line.count("}")
-                if depth <= 0:
-                    inside = False
     if accessor_reads != 1:
         found.append(f"{DRIVER}: uart_lsr_read reads LSR {accessor_reads} times, want 1")
     return found, accessor_reads
@@ -91,13 +97,10 @@ def controls():
     found, _ = problems(planted)
     if not any("want 1" in item for item in found):
         raise SystemExit("FAIL ns16550-lsr controls: accessor without its read accepted")
-    report_pass("ns16550-lsr controls", "a second LSR read and an empty accessor are refused", cases=ran)
+    return ran
 
 
 def main():
-    if sys.argv[1:] == ["--controls"]:
-        controls()
-        return 0
     tree = sources()
     found, reads = problems(tree)
     if found:
