@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2328 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2330 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 261 |
+| class `worker-slip` (a slip in a worker's own procedure) | 263 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -376,3 +376,5 @@ every total and trend below leaves them out.
 | D2857 | 2026-12-20 | kernel | prlimit64 copied sizeof(usize)*2 bytes of the 16-byte rlimit64 pair and held the values in usize, so on RV32 it read 8 bytes then loaded 16 and reported RLIM64_INFINITY as 2^32-1 | type system | #1931 |
 | D2858 | 2026-12-20 | test | kernelcheck-oops-qemu child_exec waited for a whole boot under a fixed 90 s wall-clock deadline; under host load 37 the guest ran about 8x slower and was still writing to the UART 0.25 s before the deadline, so a progressing guest was failed as if stopped | test | #1956 |
 | D2859 | 2026-12-20 | tooling | land.sh copied a red allcheck lane captures to .git/takibi-land/<commit>-<n>/ but said so only on stderr, so a reader of the allcheck log took the oops capture for deleted with the clean tree | test | #1956 |
+| D2860 | 2026-12-20 | worker-slip | new riscv PLIC enable code indexed a [u32; 2] by source / 32, which the compiler cannot bound, leaving 8 trap sites | test | #1844 |
+| D2861 | 2026-12-20 | worker-slip | the first PLIC control skipped the source silence before complete and expected a re-claim, but QEMU 8.2 PLIC latches pending on a rising edge and does not re-pend an asserted line at complete | test | #1844 |
