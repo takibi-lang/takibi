@@ -127,6 +127,9 @@ def probe_conditions(session, fan_on):
                               CONDITION_SECONDS, watch_from=start,
                               await_name="fan and thermal probe")
     if answer is not True:
+        # GitHub issue #1948: no answer at all (the #1943 silence after
+        # readiness) leaves the board stopped in DDB with its views recorded.
+        churn.ddb_walk_hang(session)
         return None
     text = session.normalized()[start:]
     body = text[:text.index(CONDITION_END)].decode("ascii", "replace")

@@ -161,6 +161,24 @@ def check_fan_probe_fixtures():
                      f"not {expected!r} (#1851)")
 
 
+def check_silent_probe_walks_ddb():
+    """GitHub issue #1948: an unanswered fan/thermal probe (the #1943 silence)
+    walks DDB's views once; an answered probe never does."""
+    on_command = (run_kernel_load.FAN_ON_COMMAND + "; " +
+                  run_kernel_load.CONDITION_PROBE + "\n").encode("ascii")
+    for fixture, command, walks in (
+            ("run_kernel_load_fan_probe_on.txt", b"never sent", 1),
+            ("run_kernel_load_fan_probe_on.txt", on_command, 0),
+            ("run_kernel_load_fan_probe_no_rpm_node.txt", on_command, 0)):
+        session = FixtureUartSession(fixture, command)
+        with (patch.object(run_kernel_load.churn, "shell_resync", return_value=True),
+              patch.object(run_kernel_load.churn, "ddb_walk_hang") as walk):
+            run_kernel_load.probe_conditions(session, fan_on=True)
+        if walk.call_count != walks:
+            sys.exit(f"FAIL run-kernel-load-controls: {fixture} probe walked DDB "
+                     f"{walk.call_count} times, not {walks} (#1948)")
+
+
 class FakeLoadSession:
     def __init__(self, startup):
         self.transcript = bytearray(startup.encode("ascii"))
@@ -413,6 +431,7 @@ def main():
             parse(["on", "2400", "52.3"]) is not None):
         sys.exit("FAIL run-kernel-load-controls: fan and thermal probe misread")
     check_fan_probe_fixtures()
+    check_silent_probe_walks_ddb()
     measured = {"fan": "on", "start_millidegrees": 41250, "end_millidegrees": 60000}
     controlled = series_section("2026-10-31", "rpi5", "abc", args, takibi, board, None,
                                 identity, None, measured)
