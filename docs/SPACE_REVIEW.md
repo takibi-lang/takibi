@@ -2105,3 +2105,11 @@ Issue #1827 moves the fan tach read from RP1 RIO bank 0 bit 29 to bank 1
 bit 1 and the GPIO29 pad from 0x78 to 0x4008. space_delta.py against
 origin/main: qemu unchanged with identical production bytes; rpi5 text
 +32 B in both images, data, BSS and usable_ram_start unchanged.
+
+## #1799 Makefile variable rename (reuse)
+
+The Makefile's `KERNEL_RPI5_SHELL_ELF` becomes `KERNEL_RPI5_TEST_SHELL_ELF`
+(same path, same recipe) so it no longer replaces the runner override in a
+sub-make; host scripts change. No kernel source, layout, recipe command or
+code generation changes, so the latest measured review on main (#1841 slice
+6c and #1929) stands.
