@@ -327,10 +327,28 @@ let check_declared_alignments prog =
                name n natural natural)
          | _ -> ())) prog
 
+(* GitHub issue #1931 (decision A): under --internal-check-pointer-bits the
+   checker reasons with a usize of [pointer_bits] while the data layout (and
+   so every struct layout and offsetof claim, #1552) keeps its own width. A
+   folded sizeof of the word itself -- usize, isize, a pointer -- is the
+   checker's word, so code that packs sizeof(usize) bytes to a word is judged
+   at the simulated width. Only these scalar operands follow the override;
+   a struct's size, even one made of usize fields, stays the layout's. The
+   record below keeps the layout size: it is checked against LLVM's layout
+   (#1249), which the override never changes. Without the override the two
+   widths are equal and nothing changes. *)
+let checker_word_sizeof ty size =
+  match ty with
+  | TypeUsize | TypeIsize | TypePtr _
+    when Target_info.pointer_bit_width ()
+         <> Target_info.layout_pointer_bit_width () ->
+      Target_info.pointer_bit_width () / 8
+  | _ -> size
+
 let fold_parser_sizeof pos ty =
   let size = sizeof_type pos ty in
   Types.parser_sizeof_folds := (pos, ty, size) :: !Types.parser_sizeof_folds;
-  size
+  checker_word_sizeof ty size
 
 (* A generic `sizeof(T)` in a type position is folded once T is bound
    (Monomorphize.eval_size). The symbolic size carries no source position,

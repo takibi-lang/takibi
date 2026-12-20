@@ -785,6 +785,44 @@ fn use_slot() -> u8 {
             (List.exists (fun row -> contains_substring row "sizeof(Loose)")
                (Range_obligation.OmissionSet.elements !Range_obligation.omissions))));
 
+  (* GitHub issue #1931 (decision A): under the ptr32 check a folded
+     sizeof of the word itself (usize, isize, a pointer) is the checker's
+     4 bytes, so code packing sizeof(usize) bytes to a word is judged at 32
+     bits; a struct's size stays the 64-bit layout's (#1552), and the fold
+     record checked against LLVM (#1249) keeps the layout's 8. Without the
+     override nothing changes. *)
+  Alcotest.test_case "issue #1931: ptr32 folds sizeof(usize) at the checker's width only" `Quick
+    (fun () ->
+      List.iter (fun ptr32 ->
+        with_codegen_target "aarch64-none-elf" (fun () ->
+          if ptr32 then Target_info.pointer_bits := 32;
+          Fun.protect ~finally:(fun () ->
+              Target_info.pointer_bits := Target_info.layout_pointer_bit_width ())
+            (fun () ->
+              let prog = Declared_type_resolver.run (Monomorphize.run (parse {|struct packed Wide {
+    a: u8;
+    p: usize;
+}
+const W: usize = sizeof(usize);
+fn pick(x: usize, b: usize) -> usize {
+    return (x >> ((b % W) * 8)) & 0xFF;
+}
+|})) in
+              ignore (Type_inf.infer_program prog);
+              let word = if ptr32 then 4 else 8 in
+              let fold ty = Type_layout.fold_parser_sizeof Lexing.dummy_pos ty in
+              Alcotest.(check int) "usize" word (fold Ast.TypeUsize);
+              Alcotest.(check int) "isize" word (fold Ast.TypeIsize);
+              Alcotest.(check int) "pointer" word (fold (Ast.TypePtr Ast.TypeU8));
+              Alcotest.(check int) "u64 is fixed" 8 (fold Ast.TypeU64);
+              Alcotest.(check int) "struct keeps the layout" 9
+                (fold (Ast.TypeNamed "Wide"));
+              (match !Types.parser_sizeof_folds with
+               | _ :: _ :: _ :: _ :: (_, Ast.TypeUsize, recorded) :: _ ->
+                   Alcotest.(check int) "fold record is the layout's" 8 recorded
+               | _ -> Alcotest.fail "expected the usize fold record"))))
+        [false; true]);
+
   (* GitHub issue #1546: each concrete offsetof decision writes an
      offset-value obligation whose recount sums the declaration's preceding
      field sizes, the same on a 64-bit and a 32-bit target. A packed struct
