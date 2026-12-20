@@ -28,7 +28,7 @@ use "kernel/drivers/serial/terminal.tkb";
 use "kernel/drivers/serial/terminal_echo.tkb";
 use "kernel/printk/console_lock.tkb";
 use "kernel/printk/log_ring_trace.tkb";
-use "kernel/drivers/serial/pl011.tkb";
+use "kernel/arch/@/kernel/console.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/kernel/task_mutex_wait.tkb";
 use "kernel/lib/occupancy.tkb";

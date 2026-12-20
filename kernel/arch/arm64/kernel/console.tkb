@@ -1,0 +1,4 @@
+// The arch's console UART for kernel/printk/log.tkb (GitHub issue #1934):
+// on arm64 both platforms present a PL011, whose driver supplies the
+// FIFO, TX-interrupt and receive operations and uart_irq_service.
+use "kernel/drivers/serial/pl011.tkb";

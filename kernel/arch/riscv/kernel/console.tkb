@@ -1,0 +1,6 @@
+// The arch's console UART for kernel/printk/log.tkb (GitHub issue #1934):
+// on riscv QEMU virt and the takibi-hardware SoC both present an ns16550.
+// ns16550.tkb supplies the FIFO, TX-interrupt and receive operations and
+// ns16550_console.tkb the interrupt service, under the names pl011.tkb
+// gives them on arm64.
+use "kernel/drivers/serial/ns16550_console.tkb";

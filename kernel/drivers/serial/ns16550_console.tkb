@@ -1,0 +1,64 @@
+// The ns16550 console's interrupt service (GitHub issue #1934), the
+// counterpart of the sequence in kernel/drivers/serial/pl011.tkb:
+// service the queued transmitter, then decide whether what arrived is a
+// serial BREAK -- which is how DDB is entered -- and otherwise hand the
+// bytes to the receive handler. kernel/arch/riscv/kernel/console.tkb
+// brings it into the kernel; the register operations are ns16550.tkb's.
+//
+// Sources: IER.ETBEI (THR empty), ERBFI (data) and ELSI (line status: a
+// BREAK sets LSR.BI and puts a zero byte in RBR, both as one receive
+// event). Every enabled source stays asserted while its condition holds
+// (THRE until THR is written or ETBEI is cleared; DR until RBR is read;
+// BI until LSR is read), so a byte this service leaves raises the
+// interrupt again, as uart_irq_affinity.tkb requires of PL011.
+//
+// Current limitations (2026-12-20):
+// - Only QEMU virt's ns16550 has run this, and only its register
+//   operations (riscv32-bare-qemu's console probe); the service itself
+//   runs in no riscv lane until the riscv kernel takes interrupts from a
+//   PLIC (#50).
+// - No overrun, parity or framing count: OE/PE/FE are cleared by the LSR
+//   read and the byte, if any, is delivered as received.
+use "kernel/lib/diagnostic_ring.tkb";
+use "kernel/printk/log.tkb";
+use "kernel/drivers/serial/ns16550.tkb";
+use "kernel/arch/@/kernel/platform_uart_common.tkb";
+
+// Bytes read per interrupt: the 16550A FIFO depth. A full FIFO is drained
+// by one interrupt, and the IRQ-masked time stays one FIFO's worth.
+const NS16550_RX_FIFO_DEPTH: usize = 16;
+
+// True when a BREAK arrived and the caller should enter the debugger.
+// The word recorded for a BREAK is the LSR value with bit 10 set, as the
+// PL011 path records DR.BE.
+fn uart_irq_service() -> bool !{interrupt, unsafe} {
+    let status: u8 = uart_line_status();
+    if ((status & LSR_BI) != 0) {
+        uart_rx_byte(); // the BREAK's zero byte
+        diagnostic_trace_record_uart_break((1 << 10) | (status as usize));
+        return true;
+    }
+    if ((status & LSR_THRE) != 0 && uart_tx_irq_enabled()) {
+        uart_tx_service();
+        // GitHub issue #544, #587: as pl011.tkb.
+        if (kernel_log_tx_writer_room()) {
+            let tx_guard = process_run_lock();
+            kernel_process_uart_tx_wake_all(tx_guard);
+            process_run_unlock(tx_guard);
+        }
+    }
+    // GitHub issue #868: drain to DR clear, not one byte per interrupt.
+    // A BREAK found in the drain ends it: what follows belongs to DDB.
+    let mut line: u8 = status;
+    for taken: usize in 0..<NS16550_RX_FIFO_DEPTH {
+        if (taken != 0) { line = uart_line_status(); }
+        if ((line & LSR_BI) != 0) {
+            uart_rx_byte();
+            diagnostic_trace_record_uart_break((1 << 10) | (line as usize));
+            return true;
+        }
+        if ((line & LSR_DR) == 0) { break; }
+        uart_rx_deliver(uart_rx_byte());
+    }
+    return false;
+}

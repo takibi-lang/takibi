@@ -1,29 +1,45 @@
-// The ns16550 UART register block and the debugger's emergency TX path
-// (GitHub issue #1844 slice 3, decision (a)).
+// The ns16550 UART register block and its register operations (GitHub
+// issue #1844 slice 3, decision (a); the interrupt half #1934).
 //
 // QEMU's riscv `virt` machine and the takibi-hardware SoC both present an
 // ns16550 with byte registers (reg-shift 0). This file is the riscv
 // counterpart of the PL011 register half of kernel/drivers/serial/pl011.tkb:
-// the register layout, the console handle and uart_debug_putc, which
+// the register layout, the console handle, uart_debug_putc (which
 // kernel/kernel/ddb_output.tkb reaches through
-// kernel/arch/riscv/kernel/debug_uart.tkb. Where the window lies and when
-// it is attached is the platform's business (today the test platform,
-// kernel/tests/riscv32_bare/hello.tkb).
+// kernel/arch/riscv/kernel/debug_uart.tkb) and the one-access operations
+// the console (kernel/drivers/serial/ns16550_console.tkb) runs. It does
+// not use the log, so the bare riscv32 programs can link it alone. Where
+// the window lies and when it is attached is the platform's business
+// (today the test platform, kernel/tests/riscv32_bare/hello.tkb).
 //
 // Current limitations (2026-12-20):
-// - No interrupt-driven path, no receive path, no line setup: the boot
-//   firmware's (or QEMU's) settings are used as found.
+// - No line setup: the boot firmware's (or QEMU's) divisor, LCR and FCR
+//   are used as found. With the FIFO off THR holds one byte; with it on
+//   THRE means the FIFO is empty. "Full" below is THRE clear either way,
+//   so a FIFO that is on is used one byte per THRE.
 // - uart_debug_putc spins on THRE with no deadline, as pl011's does on TXFF.
-// - Only the two registers the callers touch are described.
 
 io struct Ns16550Regs {
-    thr: u8 at 0x00;
+    // RBR on read, THR on write (LCR.DLAB clear; nothing here sets it).
+    data: u8 at 0x00;
+    ier: u8 at 0x01;
+    // IIR on read. Reading it clears a pending THRE interrupt.
+    iir: u8 at 0x02;
+    // LSR. Reading it clears BI, OE, PE and FE.
     lsr: u8 at 0x05;
 }
 
 // The console's registers, attached by the platform.
 let mut uart: IoHandle(Ns16550Regs);
 
+let IER_ERBFI: u8 = 0x01; // received data available
+let IER_ETBEI: u8 = 0x02; // transmitter holding register empty
+let IER_ELSI: u8 = 0x04;  // receiver line status (BI among them)
+let IIR_NO_INT: u8 = 0x01;
+let IIR_ID_MASK: u8 = 0x0E;
+let IIR_ID_THRE: u8 = 0x02;
+let LSR_DR: u8 = 0x01;
+let LSR_BI: u8 = 0x10;
 let LSR_THRE: u8 = 0x20;
 let LSR_TEMT: u8 = 0x40;
 
@@ -31,7 +47,7 @@ let LSR_TEMT: u8 = 0x40;
 // no driver-owned state.
 fn uart_debug_putc(c: u8) {
     while ((uart.lsr & LSR_THRE) == 0) {}
-    uart.thr = c;
+    uart.data = c;
 }
 
 // Wait until the transmitter has shifted out the last byte, so a stop
@@ -45,4 +61,70 @@ fn uart_drain() {
 // through kernel/arch/@/kernel/debug_uart.tkb (GitHub issue #1933).
 fn uart_tx_busy() -> bool {
     return (uart.lsr & LSR_TEMT) == 0;
+}
+
+// The console's FIFO pair, pl011.tkb's TXFF/DR (GitHub issue #454: no
+// `logs` effect). LSR's BI is lost by this read; the console reads LSR
+// for BI only in the interrupt service, with ELSI on, and a BREAK is a
+// receive-side event that also sets DR, so the service still sees the
+// zero byte the BREAK left (see ns16550_console.tkb).
+fn uart_tx_fifo_full() -> bool {
+    return (uart.lsr & LSR_THRE) == 0;
+}
+
+fn uart_tx_store(c: u8) {
+    uart.data = c;
+}
+
+fn uart_tx_irq_enable() {
+    uart.ier = uart.ier | IER_ETBEI;
+}
+
+// GitHub issue #1217: DDB's uart-tx wait line shows whether TX is on.
+fn uart_tx_irq_enabled() -> bool {
+    return (uart.ier & IER_ETBEI) != 0;
+}
+
+fn uart_tx_irq_disable() {
+    uart.ier = uart.ier & ~IER_ETBEI;
+}
+
+// GitHub issue #619: a crash console polls the FIFO itself.
+fn uart_rx_irq_disable() {
+    uart.ier = uart.ier & ~(IER_ERBFI | IER_ELSI);
+}
+
+// As pl011.tkb's: received data and line status (BREAK) on, TX off.
+fn irq_uart_rx_unmask() !{unsafe} {
+    uart.ier = IER_ERBFI | IER_ELSI;
+}
+
+fn uart_rx_discard(discarded: u8) !{unsafe} {
+}
+
+fn uart_isr_getc() -> u8 {
+    return uart.data;
+}
+
+fn uart_rx_ready() -> bool {
+    return (uart.lsr & LSR_DR) != 0;
+}
+
+// One LSR read: BI, DR and THRE as they stood together. The service
+// decides from this one value, because a second read would find BI gone.
+fn uart_line_status() -> u8 !{interrupt} {
+    return uart.lsr;
+}
+
+fn uart_rx_byte() -> u8 !{interrupt} {
+    return uart.data;
+}
+
+// IIR's identification, for the tests and DDB: IIR_NO_INT set when no
+// enabled source is pending, otherwise the highest-priority source id.
+// The service does not use it: IIR names only the highest-priority source
+// and reading it clears a pending THRE, so a second source would be
+// learned only from LSR anyway.
+fn uart_interrupt_id() -> u8 {
+    return uart.iir & (IIR_NO_INT | IIR_ID_MASK);
 }

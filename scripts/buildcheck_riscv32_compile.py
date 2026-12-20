@@ -723,10 +723,7 @@ CORE_SET = [
     "kernel/kernel/profile_session.tkb",
     "kernel/init/production_workload.tkb",
 ]
-# GitHub issue #1933 (decision A2): the riscv debug UART (ns16550) and
-# kernel/printk/log.tkb's pl011.tkb both define `uart`; #1934 ports the
-# console to ns16550 and restores main's kernel_tick_count_of frontier.
-CORE_FRONTIER = ("type-check", "'uart' is already defined as a global")
+CORE_FRONTIER = ("type-check", "Undefined function: kernel_tick_count_of")
 PHASES = ["parse", "type-check", "unused-check", "lower", "done"]
 
 
@@ -764,8 +761,8 @@ NO_STORE_RE = re.compile(r"\bfn\s+" + NO_STORE_FN + r"\b")
 
 # GitHub issue #1933 (decision A2): the witness that a caller of the
 # general store fails is a dedicated root, not the core set (which has no
-# store caller left since #1841 moved stores to AtomicU64Cell). It must stop at type-check with
-# exactly this diagnostic first.
+# store caller left since #1841 moved stores to AtomicU64Cell). It must
+# stop at type-check with exactly this diagnostic first.
 NO_STORE_WITNESS = (
     'use "kernel/arch/@/kernel/atomic_u64.tkb";\n'
     "let mut no_store_witness_cell: AtomicU64;\n"
