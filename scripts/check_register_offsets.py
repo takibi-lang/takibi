@@ -97,6 +97,12 @@ SOURCES = {
                  "4 + 4n; bank 2 at 0x8000 in each block, so GPIO45 "
                  "(bank 2 index 11) CTRL at 0x805C and PADS at 0x8030); "
                  "RP1 Peripherals RP-008370-DS, 3.1"),
+    # GitHub issue #1844 slice 4: the riscv32 interrupt controller.
+    "riscv-plic": ("spec", "RISC-V PLIC Specification 1.0.0, Memory Map: "
+                   "priority of source N at 4 * N, enables of context C at "
+                   "0x2000 + 0x80 * C, threshold of context C at 0x200000 + "
+                   "0x1000 * C, claim/complete 4 above it (QEMU virt S-mode "
+                   "context of hart H is 2 * H + 1)"),
     "bcm2711-avs": ("linux", "drivers/thermal/broadcom/bcm2711_thermal.c at "
                     + LINUX + " (AVS_RO_TEMP_STATUS 0x200)"),
 }
@@ -138,6 +144,14 @@ TABLES = {
         "setssip1": (0x04, None, "aclint-sswi"),
         "setssip2": (0x08, None, "aclint-sswi"),
         "setssip3": (0x0C, None, "aclint-sswi"),
+    },
+    "RiscvPlicRegs": {
+        "priority": (0x000000, 64, "riscv-plic"),
+        **{name: (offset, 2, "riscv-plic") for name, offset in {
+            "enable%d" % c: 0x2000 + 0x80 * c for c in (1, 3, 5, 7)}.items()},
+        **{name: (offset, None, "riscv-plic") for c in (1, 3, 5, 7)
+           for name, offset in (("threshold%d" % c, 0x200000 + 0x1000 * c),
+                                ("claim%d" % c, 0x200004 + 0x1000 * c))},
     },
     "FbRegs": {**{name: (offset, None, "takibi-hardware-fb") for name, offset in {
         "id": 0x00, "ctrl": 0x04, "format": 0x08, "width": 0x0C,
