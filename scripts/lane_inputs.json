@@ -208,6 +208,7 @@
    "scripts/kernel_ddb_hung_core.gdb",
    "scripts/kernel_debug_metadata.gdb",
    "scripts/kernel_elf_freshness.sh",
+   "scripts/kernel_elf_sources.py",
    "scripts/kernel_exec_enomem_check.py",
    "scripts/kernel_gdb_stage.py",
    "scripts/kernel_http_bridge.py",

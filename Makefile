@@ -1461,7 +1461,8 @@ KERNEL_RPI5_DEBUG_ELF   := $(KERNEL_BUILD_DIR)/kernel-debug.elf
 # scripts/kernel_elf_freshness.sh takes a kernel's source set from its use
 # closure (these files, recursively, plus each Takibi object's
 # facts/deps.d) instead of pruned directory trees.
-record_inputs = printf '%s\n' $^ >$@.inputs
+# Only kernel/ targets record: linux_user binaries have no freshness guard.
+record_inputs = $(if $(filter kernel/%,$@),printf '%s\n' $^ >$@.inputs,:)
 
 $(KERNEL_BUILD_DIR):
 	mkdir -p $@
