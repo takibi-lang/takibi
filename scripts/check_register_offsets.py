@@ -199,7 +199,7 @@ TABLES = {
     "Rp1GpioCtrlRegs": {"gpio32_ctrl": (0x4024, None, "rp1-gpio"),
                         "gpio45_ctrl": (0x805C, None, "rp1-gpio")},
     "Rp1GpioRioRegs": {name: (offset, None, "rp1-gpio") for name, offset in {
-        "bank0_sync_in": 0x0008,
+        "bank1_sync_in": 0x4008,
         "bank1_out_set": 0x6000, "bank1_oe_set": 0x6004,
         "bank1_out_clr": 0x7000,
         "bank2_out": 0x8000, "bank2_oe": 0x8004,
@@ -207,7 +207,7 @@ TABLES = {
         "bank2_out_clr": 0xB000, "bank2_oe_clr": 0xB004,
     }.items()},
     "Rpi5AvsMonitorRegs": {"temp_status": (0x200, None, "bcm2711-avs")},
-    "Rp1GpioPadsRegs": {"gpio29": (0x0078, None, "rp1-gpio"),
+    "Rp1GpioPadsRegs": {"gpio29": (0x4008, None, "rp1-gpio"),
                         "gpio32": (0x4014, None, "rp1-gpio"),
                         "gpio45": (0x8030, None, "rp1-gpio")},
 }
