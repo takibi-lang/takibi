@@ -2144,6 +2144,19 @@ fn kernel_listener_port(fd: usize) -> u16 {
     }
 }
 
+// GitHub issue #1953: shutdown(SHUT_RD) of a listener: back to Bound, and
+// every queued connection reset and freed (listener_queue_abort).
+fn kernel_listener_stop(fd: usize) -> bool {
+    match kernel_listener_handle(fd) {
+        UnifiedSocketResult::Missing => { return false; }
+        UnifiedSocketResult::Found(handle) => {
+            listener_queue_abort(
+                unified_listener_stop(handle, UnifiedListenerState::Bound));
+            return true;
+        }
+    }
+}
+
 // GitHub issue #1945: the listener's accept queue (fd_table.tkb's
 // ListenerEntry), by descriptor.
 fn kernel_listener_entry(fd: usize, index: {0..<LISTENER_QUEUE_CAP as usize})
@@ -2245,7 +2258,7 @@ fn kernel_listener_service(fd: usize) -> KernelListenerService !{unsafe} {
                         match tcp_connection_try_take(slot, generation) {
                             TcpConnectionTryTakeResult::Missing => {
                                 let cleared: bool = kernel_listener_set_entry(
-                                    fd, index, AcceptEntryState::Free, 0, 0);
+                                    fd, index, AcceptEntryState::Free, slot, generation);
                                 if (free_found == false) {
                                     free_found = true;
                                     free_index = index;
@@ -2272,7 +2285,7 @@ fn kernel_listener_service(fd: usize) -> KernelListenerService !{unsafe} {
                                         // GitHub issue #838: freed under the capability.
                                         tcp_connection_free(ready, owner);
                                         let cleared: bool = kernel_listener_set_entry(
-                                            fd, index, AcceptEntryState::Free, 0, 0);
+                                            fd, index, AcceptEntryState::Free, slot, generation);
                                         if (free_found == false) {
                                             free_found = true;
                                             free_index = index;
@@ -2281,6 +2294,9 @@ fn kernel_listener_service(fd: usize) -> KernelListenerService !{unsafe} {
                                     KernelTcpAcceptStep::Accepted(next) => {
                                         ready = next;
                                         used = used + 1;
+                                        // GitHub issue #1953: refused once a
+                                        // stop took the queue; the taker
+                                        // then frees this connection.
                                         let queued: bool = kernel_listener_set_entry(
                                             fd, index, AcceptEntryState::Ready,
                                             slot, generation);
@@ -2300,12 +2316,18 @@ fn kernel_listener_service(fd: usize) -> KernelListenerService !{unsafe} {
                     }
                     TcpConnectionAllocResult::Allocated(owner) => {
                         kernel_tcp_accept_begin(ready, owner, port);
-                        let parked: bool = kernel_listener_set_entry(
-                            fd, free_index, AcceptEntryState::Embryo,
-                            tcp_connection_slot(owner),
-                            tcp_connection_identity(owner));
-                        tcp_connection_put(owner);
-                        begin_wanted = true;
+                        // GitHub issue #1953: a listener stopped or closed
+                        // meanwhile refuses the entry; no queue names this
+                        // connection then, so it is freed here.
+                        if (kernel_listener_set_entry(
+                                fd, free_index, AcceptEntryState::Embryo,
+                                tcp_connection_slot(owner),
+                                tcp_connection_identity(owner))) {
+                            tcp_connection_put(owner);
+                            begin_wanted = true;
+                        } else {
+                            tcp_connection_free(ready, owner);
+                        }
                     }
                 }
             }
@@ -7562,7 +7584,7 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
                             TcpConnectionTryTakeResult::Missing => {
                                 let cleared: bool = kernel_listener_set_entry(
                                     accept_listener_fd, index,
-                                    AcceptEntryState::Free, 0, 0);
+                                    AcceptEntryState::Free, slot, generation);
                             }
                             TcpConnectionTryTakeResult::Busy => {
                                 kernel_process_current_set_pending_block(current_authority,
@@ -7570,9 +7592,17 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
                                 return SyscallAction::Block;
                             }
                             TcpConnectionTryTakeResult::Ready(owner) => {
-                                let cleared: bool = kernel_listener_set_entry(
-                                    accept_listener_fd, index,
-                                    AcceptEntryState::Free, 0, 0);
+                                // GitHub issue #1953: taken out of the queue
+                                // only while the queue still names it. A stop
+                                // or close that took the queue first frees
+                                // it instead, so it is not handed out.
+                                if (kernel_listener_set_entry(
+                                        accept_listener_fd, index,
+                                        AcceptEntryState::Free, slot,
+                                        generation) == false) {
+                                    tcp_connection_put(owner);
+                                    return SyscallAction::Resume(LINUX_EINVAL);
+                                }
                                 // Counted once per connection accept(2)
                                 // hands out, with its capability roundtrip
                                 // (the fixture pins both).
@@ -11757,8 +11787,9 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 if (kernel_listener_state(found) != UnifiedListenerState::Listening) {
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOTCONN), current_authority);
                 }
-                if (how != 1 && kernel_listener_set_state(
-                        found, UnifiedListenerState::Bound) == false) {
+                // GitHub issue #1953: and resets its queued connections,
+                // as tcp_disconnect's inet_csk_listen_stop does.
+                if (how != 1 && kernel_listener_stop(found) == false) {
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOTCONN), current_authority);
                 }
                 return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);

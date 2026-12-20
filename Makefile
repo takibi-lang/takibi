@@ -627,6 +627,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/net/checksum.tkb \
 	kernel/net/icmp.tkb \
 	kernel/net/socket_capability.tkb \
+	kernel/net/listener_queue.tkb \
 	kernel/net/tcp.tkb \
 	kernel/net/tcp_isn.tkb \
 	kernel/lib/siphash.tkb \

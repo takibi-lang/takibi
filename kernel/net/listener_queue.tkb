@@ -1,0 +1,75 @@
+// GitHub issue #1953: a listener's accept queue as the connection pool
+// sees it once the listener stops (shutdown SHUT_RD) or its last
+// reference goes. kernel/kernel/fd_table.tkb takes the queue out of the
+// listener under its refcount lock and hands it here; this file resets
+// and frees each connection under its owner and the network capability.
+//
+// Current limitations (2026-12-20): listener_queue_abort may sleep (it
+// waits for each connection's owner and for the network capability), so
+// its callers -- the last release of a listener object and shutdown of a
+// listener -- must run where a TaskMutex wait is allowed, as the pipe end
+// close in the same release path already requires. Nothing here checks
+// that; the callers' contexts guarantee it.
+use "kernel/net/socket_capability.tkb";
+use "kernel/net/tcp.tkb";
+
+// GitHub issue #1945: the accept queue's size (fd_table.tkb's SharedObject
+// accept_* arrays).
+const LISTENER_QUEUE_CAP: usize = 4;
+
+// GitHub issue #1953: what a stopped listener's queue held -- every non-Free
+// entry's pool pair, taken out of the queue in one hold of the refcount
+// lock (unified_listener_stop, and the last release of a listener). The
+// queue is Free afterwards and refuses new entries until listen() runs
+// again, so each connection is named by exactly one of the queue or this
+// value. listener_queue_abort (below) consumes it: RST for an
+// established one (Linux inet_csk_listen_stop), then the free.
+struct ListenerQueuePairs {
+    live: [bool; LISTENER_QUEUE_CAP];
+    slot: [usize; LISTENER_QUEUE_CAP];
+    generation: [usize; LISTENER_QUEUE_CAP];
+}
+must_use variant ListenerQueueStop { Empty; Taken(ListenerQueuePairs); }
+
+// GitHub issue #1953: consumes a stopped queue. Each connection is taken
+// (waiting out a holder, as close(2) does, owner before capability), sent
+// an RST when established (kernel_tcp_send_reset), and freed. A pair the
+// pool no longer knows was freed already (an expired handshake).
+fn listener_queue_abort(stopped: ListenerQueueStop) !{unsafe} {
+    match stopped {
+        ListenerQueueStop::Empty => {}
+        ListenerQueueStop::Taken(taken) => {
+            let mut pairs: ListenerQueuePairs = taken;
+            for index: usize in 0..<LISTENER_QUEUE_CAP {
+                if (pairs.live[index]) {
+                    listener_queue_abort_one(pairs.slot[index],
+                                             pairs.generation[index]);
+                }
+            }
+        }
+    }
+}
+
+private fn listener_queue_abort_one(slot: usize, generation: usize) !{unsafe} {
+    match tcp_connection_take(slot, generation) {
+        TcpConnectionTakeResult::Missing => {}
+        TcpConnectionTakeResult::Ready(owner) => {
+            match network_capability_take_waiting() {
+                NetworkCapabilityWaitResult::NeverInstalled => {
+                    // Unreachable: the connection was allocated under the
+                    // capability. Kept, named, rather than freed without it.
+                    kernel_boot_log("tcp: queued connection kept, no network capability\n");
+                    tcp_connection_put(owner);
+                }
+                NetworkCapabilityWaitResult::Ready(taken) => {
+                    let ready = kernel_tcp_send_reset(owner, taken);
+                    tcp_connection_free(ready, owner);
+                    match network_capability_put(ready) {
+                        NetworkCapabilityPutResult::Stored => {}
+                        NetworkCapabilityPutResult::Conflict => {}
+                    }
+                }
+            }
+        }
+    }
+}

@@ -7,6 +7,7 @@ use "kernel/lib/pool_lock.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/lib/locked_cell.tkb";
 use "kernel/kernel/pipe.tkb";
+use "kernel/net/listener_queue.tkb";
 use "kernel/kernel/process_wait.tkb";
 use "kernel/kernel/ext2_file_position.tkb";
 use "kernel/printk/number.tkb";
@@ -136,7 +137,7 @@ enum UnifiedListenerState: u8 { Closed; Created; Bound; Listening; }
 // entry holds an established connection accept(2) may take. ppoll reports
 // POLLIN exactly when a Ready entry exists (inet_csk_listen_poll). The
 // backlog bounds Embryo plus Ready, clamped to [1, LISTENER_QUEUE_CAP].
-const LISTENER_QUEUE_CAP: usize = 4;
+// LISTENER_QUEUE_CAP lives in kernel/net/listener_queue.tkb (#1953).
 enum AcceptEntryState: u8 { Free; Embryo; Ready; }
 must_use variant ListenerEntry {
     Free;
@@ -1209,9 +1210,15 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
     // record; written once at creation, so it cannot change in between.
     let (kind, pipe_address, pipe_generation) = unified_object_pipe_of(handle);
     let guard = object_refcount_take();
-    let result: UnifiedObjectReleaseResult =
+    let (result, stopped) =
         unified_object_release_locked(guard, cleanup, handle);
     object_refcount_give(guard);
+    // GitHub issue #1953: every last release of a listener -- close(2),
+    // dup3 over it, exec's close-on-exec pass, an exiting process's reap,
+    // a failed clone's undo -- comes here, so none can leave its queued
+    // connections behind. Outside the refcount lock: the abort takes
+    // connection owners and the network capability.
+    listener_queue_abort(stopped);
     match result {
         UnifiedObjectReleaseResult::Invalid => { return UnifiedObjectReleaseResult::Invalid; }
         UnifiedObjectReleaseResult::StillHeld => { return UnifiedObjectReleaseResult::StillHeld; }
@@ -1280,13 +1287,13 @@ private fn unified_object_release_locked(
         guard: borrow GuardedFieldGuard[&object_refcount_lock],
         cleanup: borrow mut Ext2InodeCleanup[scope],
         handle: UnifiedObjectHandle)
-        -> UnifiedObjectReleaseResult !{unsafe} {
+        -> (UnifiedObjectReleaseResult, ListenerQueueStop) !{unsafe} {
     if (unified_object_matches(handle) == false) {
-        return UnifiedObjectReleaseResult::Invalid;
+        return (UnifiedObjectReleaseResult::Invalid, ListenerQueueStop::Empty);
     }
     let RegionPinned(SharedObject)::Pinned(object_pin) =
             object_pin_handle(&object_pool, handle) else {
-        RegionPinned(SharedObject)::Stale => { return UnifiedObjectReleaseResult::Invalid; }
+        RegionPinned(SharedObject)::Stale => { return (UnifiedObjectReleaseResult::Invalid, ListenerQueueStop::Empty); }
     };
     let object: &mut SharedObject = region_pin_record(object_pin);
     // `held < 1` rather than `held == 1`/`!= 0`, and through a `let`
@@ -1298,14 +1305,17 @@ private fn unified_object_release_locked(
     let held: usize = refs;
     if (held < 1) {
         atomic_word_fetch_add(&object_double_release_count, 1);
-        { let __object_result: UnifiedObjectReleaseResult = UnifiedObjectReleaseResult::Invalid; object_unpin(object_pin); return __object_result; }
+        { let __object_result = (UnifiedObjectReleaseResult::Invalid, ListenerQueueStop::Empty); object_unpin(object_pin); return __object_result; }
     }
     guarded_ref(guard, object.refs) = held - 1;
     if (held < 2) {
+        // GitHub issue #1953: a listener's queue leaves with its last
+        // reference, in this same hold, so no set_entry can add to it after.
+        let stopped: ListenerQueueStop = listener_queue_close(object);
         unified_object_free_in(cleanup, handle.slot, handle.generation);
-        { let __object_result: UnifiedObjectReleaseResult = UnifiedObjectReleaseResult::Freed; object_unpin(object_pin); return __object_result; }
+        { let __object_result = (UnifiedObjectReleaseResult::Freed, stopped); object_unpin(object_pin); return __object_result; }
     }
-    { let __object_result: UnifiedObjectReleaseResult = UnifiedObjectReleaseResult::StillHeld; object_unpin(object_pin); return __object_result; }
+    { let __object_result = (UnifiedObjectReleaseResult::StillHeld, ListenerQueueStop::Empty); object_unpin(object_pin); return __object_result; }
 }
 
 // Gives every live object back. Removing a slot can hand its whole chunk
@@ -2747,6 +2757,62 @@ fn unified_listener_set_port(handle: UnifiedObjectHandle, port: u16)
     return UnifiedFdResult::Invalid;
 }
 
+// GitHub issue #1953: empties the queue into a ListenerQueueStop. The
+// caller holds the refcount lock, which every entry write also takes.
+private fn listener_queue_take(object: borrow &mut SharedObject) -> ListenerQueueStop {
+    let mut pairs: ListenerQueuePairs;
+    let mut any: bool = false;
+    for index: usize in 0..<LISTENER_QUEUE_CAP {
+        let live: bool = object.accept_state[index] != AcceptEntryState::Free;
+        pairs.live[index] = live;
+        pairs.slot[index] = object.accept_slot[index];
+        pairs.generation[index] = object.accept_generation[index];
+        if (live) { any = true; }
+        object.accept_state[index] = AcceptEntryState::Free;
+        object.accept_slot[index] = 0;
+        object.accept_generation[index] = 0;
+    }
+    if (any == false) { return ListenerQueueStop::Empty; }
+    return ListenerQueueStop::Taken(pairs);
+}
+
+// GitHub issue #1953: the last release's take: Closed, and the queue out.
+private fn listener_queue_close(object: borrow &mut SharedObject) -> ListenerQueueStop {
+    if (object.kind != UnifiedFdKind::Listener) { return ListenerQueueStop::Empty; }
+    object.listener_state = UnifiedListenerState::Closed;
+    return listener_queue_take(object);
+}
+
+// GitHub issue #1953: stop listening (shutdown SHUT_RD, #1908): the state
+// becomes `next` and the queue is handed back, in one hold of the refcount
+// lock. Empty when the handle is not a listener.
+fn unified_listener_stop(handle: UnifiedObjectHandle,
+                         next: UnifiedListenerState) -> ListenerQueueStop {
+    let guard = object_refcount_take();
+    if (unified_object_matches(handle) == false) {
+        object_refcount_give(guard);
+        return ListenerQueueStop::Empty;
+    }
+    let RegionPinned(SharedObject)::Pinned(object_pin) =
+            object_pin_handle(&object_pool, handle) else {
+        RegionPinned(SharedObject)::Stale => {
+            object_refcount_give(guard);
+            return ListenerQueueStop::Empty;
+        }
+    };
+    let object: &mut SharedObject = region_pin_record(object_pin);
+    if (object.kind != UnifiedFdKind::Listener) {
+        object_unpin(object_pin);
+        object_refcount_give(guard);
+        return ListenerQueueStop::Empty;
+    }
+    object.listener_state = next;
+    let stopped: ListenerQueueStop = listener_queue_take(object);
+    object_unpin(object_pin);
+    object_refcount_give(guard);
+    return stopped;
+}
+
 // GitHub issue #1945: one entry of the listener's accept queue.
 fn unified_listener_entry(handle: UnifiedObjectHandle,
                           index: {0..<LISTENER_QUEUE_CAP as usize}) -> ListenerEntry {
@@ -2772,31 +2838,66 @@ fn unified_listener_entry(handle: UnifiedObjectHandle,
 }
 
 // Writes one entry. A new Ready entry takes the next FIFO order.
+// GitHub issue #1953: a write names the entry's current contents, and is
+// refused (Invalid) unless they hold, under the refcount lock that
+// listener_queue_take also holds: Embryo only into a Free entry of a live
+// Listening listener; Ready only over the Embryo with the same pair; Free
+// only over an entry with the same pair. So once a stop or the last close
+// has taken the queue, no writer can add to it or take a connection out
+// of it again: the taker alone frees what it took.
 fn unified_listener_set_entry(handle: UnifiedObjectHandle,
                               index: {0..<LISTENER_QUEUE_CAP as usize},
                               state: AcceptEntryState, slot: usize,
                               generation: usize) -> UnifiedFdResult {
-    if (unified_object_matches(handle)) {
-        let RegionPinned(SharedObject)::Pinned(object_pin) =
-                object_pin_handle(&object_pool, handle) else {
-            RegionPinned(SharedObject)::Stale => { return UnifiedFdResult::Invalid; }
-        };
-        let object: &mut SharedObject = region_pin_record(object_pin);
-        if (object.kind == UnifiedFdKind::Listener) {
-            if (state == AcceptEntryState::Ready &&
-                object.accept_state[index] != AcceptEntryState::Ready) {
-                object.accept_order[index] = object.accept_next_order;
-                object.accept_next_order = object.accept_next_order + 1;
-            }
-            object.accept_state[index] = state;
-            object.accept_slot[index] = slot;
-            object.accept_generation[index] = generation;
-            object_unpin(object_pin);
-            return UnifiedFdResult::Ok;
-        }
-        object_unpin(object_pin);
+    let guard = object_refcount_take();
+    if (unified_object_matches(handle) == false) {
+        object_refcount_give(guard);
+        return UnifiedFdResult::Invalid;
     }
-    return UnifiedFdResult::Invalid;
+    let RegionPinned(SharedObject)::Pinned(object_pin) =
+            object_pin_handle(&object_pool, handle) else {
+        RegionPinned(SharedObject)::Stale => {
+            object_refcount_give(guard);
+            return UnifiedFdResult::Invalid;
+        }
+    };
+    let object: &mut SharedObject = region_pin_record(object_pin);
+    let refs = guarded_ref(guard, object.refs);
+    let live: bool = refs != 0 && object.kind == UnifiedFdKind::Listener;
+    let current: AcceptEntryState = object.accept_state[index];
+    let same: bool = object.accept_slot[index] == slot &&
+        object.accept_generation[index] == generation;
+    let allowed: bool = match state {
+        AcceptEntryState::Embryo => {
+            live && object.listener_state == UnifiedListenerState::Listening &&
+                current == AcceptEntryState::Free
+        }
+        AcceptEntryState::Ready => {
+            live && current == AcceptEntryState::Embryo && same
+        }
+        AcceptEntryState::Free => {
+            live && current != AcceptEntryState::Free && same
+        }
+    };
+    if (allowed == false) {
+        object_unpin(object_pin);
+        object_refcount_give(guard);
+        return UnifiedFdResult::Invalid;
+    }
+    if (state == AcceptEntryState::Ready) {
+        object.accept_order[index] = object.accept_next_order;
+        object.accept_next_order = object.accept_next_order + 1;
+    }
+    object.accept_state[index] = state;
+    object.accept_slot[index] = slot;
+    object.accept_generation[index] = generation;
+    if (state == AcceptEntryState::Free) {
+        object.accept_slot[index] = 0;
+        object.accept_generation[index] = 0;
+    }
+    object_unpin(object_pin);
+    object_refcount_give(guard);
+    return UnifiedFdResult::Ok;
 }
 
 must_use variant ListenerOldestReady { None; Found({0..<LISTENER_QUEUE_CAP as usize}); }

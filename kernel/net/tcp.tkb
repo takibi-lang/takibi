@@ -4272,6 +4272,66 @@ fn kernel_tcp_close_stream(owner: borrow TcpConnectionOwner[connection_pool, con
     return KernelTcpCloseResult::Closed(ready);
 }
 
+// GitHub issue #1953: one <SEQ=SND.NXT><ACK=RCV.NXT><CTL=RST,ACK> for an
+// established connection being dropped unaccepted (Linux
+// inet_csk_listen_stop -> tcp_disconnect -> tcp_send_active_reset). A
+// handshake still in SynRcvd (Linux's request socket) or Listen sends
+// nothing, as Linux drops a request socket silently. Not recorded for
+// retransmission: an RST is never retransmitted. The caller frees the
+// connection after.
+fn kernel_tcp_send_reset(owner: borrow TcpConnectionOwner[connection_pool, connection],
+                         ready_in: sink NetRxCanAcquire[net])
+        -> NetRxCanAcquire[net] !{may_block} {
+    let mut ready = ready_in;
+    let conn: &mut TcpConnection = tcp_connection_of(owner);
+    if ((conn.state != ConnState::Established && conn.state != ConnState::LastAck) ||
+        conn.peer_reset) {
+        return ready;
+    }
+    let remote_ip_bytes = conn.remote_ip as []u8;
+    let remote_mac_bytes = conn.remote_mac as []u8;
+    let Place::Full(tx) = tcp_connection_frame_hold(owner) else {
+        Place::Empty => {
+            tcp_frame_missing();
+            return ready;
+        }
+    };
+    let frame = tcp_frame_bytes(tx);
+    slice_copy(frame[0..<6], remote_mac_bytes[0..<6]);
+    let mut frame_mac: TcpMacAddress = boot_once_get(&our_mac);
+    slice_copy(frame[6..<12], frame_mac.bytes as []u8);
+    let eth_hdr: &mut EthHdr = frame as &mut EthHdr;
+    eth_hdr.ethertype = ETHERTYPE_IPV4;
+    let ip = frame[14..<34];
+    let ip_hdr: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
+    ip_hdr.version_ihl = 0x45;
+    ip_hdr.dscp_ecn = 0;
+    ip_hdr.total_len = 40;
+    ip_hdr.ident = 0;
+    ip_hdr.flags_frag = 0x4000;
+    ip_hdr.ttl = 64;
+    ip_hdr.protocol = PROTO_TCP;
+    ip_hdr.checksum = 0;
+    slice_copy(ip[IP_SRC..<IP_DST], OUR_IP as []u8);
+    slice_copy(ip[IP_DST..<20], remote_ip_bytes[0..<4]);
+    ip_hdr.checksum = (inet_checksum(ip) as u16) as u16be;
+    let tcp = frame[34..<54];
+    let tcp_hdr: &mut TcpHdr = tcp as &mut TcpHdr;
+    tcp_hdr.src_port = conn.local_port as u16be;
+    tcp_hdr.dst_port = conn.remote_port as u16be;
+    tcp_hdr.seq = conn.snd_nxt as u32be;
+    tcp_hdr.ack = conn.rcv_nxt as u32be;
+    tcp_hdr.data_offset = (5 << 4) as u8;
+    tcp_hdr.flags = TCP_FLAG_RST | TCP_FLAG_ACK;
+    tcp_hdr.window = 0;
+    tcp_hdr.checksum = 0;
+    tcp_hdr.urgent = 0;
+    fix_tcp_checksum(ip, tcp);
+    ready = net_transmit_ready(ready, frame, 54);
+    tcp_connection_frame_unhold(owner, tx);
+    return ready;
+}
+
 // GitHub issue #453. This assertion's original reason is FIXED and the
 // replacement is narrower, which is worth saying rather than quietly
 // rewording: RetxEntry used to have eleven public fields behind a guard
