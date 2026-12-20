@@ -11,7 +11,8 @@
 // D35-1, kernel/models/LogRingHead.tla), and NOT atomic_u64_store: a
 // two-word store can tear under the reader, so on RV32
 // (kernel/arch/riscv/kernel/atomic_u64.tkb) a store caller is a compile
-// error (GitHub issue #1601; the checked single-writer store is #1921).
+// error (GitHub issue #1601). A value stored outright is AtomicU64Cell
+// (#1841, a sequence lock on RV32); its checked writer capability is #1921.
 // The low word advances by compare-swap,
 // and only the advance that wraps it stores hi + 1. A load reads hi, lo,
 // hi and retries when the two hi differ, or when the value is below the

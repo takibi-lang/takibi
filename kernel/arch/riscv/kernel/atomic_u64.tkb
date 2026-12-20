@@ -15,11 +15,11 @@
 // tear under the hi, lo, hi reader and LogRingHead.tla does not cover it,
 // so on RV32 the only writer is the monotonic advance. Any RV32 build that
 // reaches a store caller fails to compile at that call ("unknown
-// function atomic_u64_store"); it is never a silent two-word store. The
-// single-writer cell type with a compiler-checked writer capability
-// (seqcount on RV32) is GitHub issue #1921: a caller that needs a store
-// waits for it. scripts/buildcheck_riscv32_compile.py refuses a riscv
-// atomic_u64.tkb that defines a store.
+// function atomic_u64_store"); it is never a silent two-word store. A
+// value stored outright is the separate AtomicU64Cell below (#1841);
+// a compiler-checked writer capability on it is GitHub issue #1921.
+// scripts/buildcheck_riscv32_compile.py refuses a riscv atomic_u64.tkb
+// that defines atomic_u64_store.
 //
 // Current limitations (2026-12-20):
 // - The residual bound of D35-1: two wraps of lo before the first wrap's
