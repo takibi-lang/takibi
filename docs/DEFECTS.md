@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2288 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2290 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,8 +84,8 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 503 |
-| tooling | 560 |
-| docs | 98 |
+| tooling | 561 |
+| docs | 99 |
 | hardware | 12 |
 | other | 34 |
 | worker-slip | 0 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 737 |
+| test | 738 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1315 |
+| review | 1316 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 305 |
 | compiler lint | 20 |
 | model check | 65 |
-| build check | 762 |
+| build check | 764 |
 | test | 489 |
 | none | 621 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 77 | 99 | 6 | 10 | 102 | 186 | 22 | 4 | 9 | 0 | 0 | 515 |
+| 2026-12 | 77 | 99 | 6 | 10 | 102 | 187 | 23 | 4 | 9 | 0 | 0 | 517 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 124 | 4 | 13 | 360 | 1 | 515 |
+| 2026-12 | 7 | 4 | 2 | 125 | 4 | 13 | 361 | 1 | 517 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 9 | 8 | 212 | 110 | 137 | 515 |
+| 2026-12 | 39 | 9 | 8 | 214 | 110 | 137 | 517 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -336,3 +336,5 @@ every total and trend below leaves them out.
 | D2817 | 2026-12-19 | docs | three audit references named audit files that do not exist and one named the wrong row, and the #1841 slice 6 ledger rows and planted control sat on a ledger branch that was never queued; references are written by hand from private audits | none | #1912 |
 | D2818 | 2026-12-20 | kernel | the fcntl gate admitted F_SETFD only on plain and connected descriptors, so a listening or unconnected socket got EBADF where Linux edits FD_CLOEXEC | test | #1913 |
 | D2819 | 2026-12-20 | kernel | shutdown implemented only fd 1 with SHUT_WR and answered EINVAL for every other connected case and for a listener, and a read on a connection released by shutdown was EBADF instead of EOF | test | #1908 |
+| D2820 | 2026-12-20 | tooling | the riscv32 arch compile in buildcheck_riscv32_compile passed no --features, so any riscv root using an atomic stopped at codegen (needs +a) | build check | #1601 |
+| D2821 | 2026-12-20 | docs | the arm64 atomic_u64 header said a 32-bit arch supplies the same operations over two words, including a general store that D35-1 and LogRingHead.tla do not cover and that can tear | build check | #1601,#1921 |
