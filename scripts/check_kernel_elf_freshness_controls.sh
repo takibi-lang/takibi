@@ -44,66 +44,60 @@ grep -q "stale kernel" <<<"$message" \
 kernel_elf_refuse_stale "$tmp_dir/absent.elf" "absent kernel" 2>/dev/null \
     && fail "a kernel that does not exist was accepted" || claim
 
-# GitHub issue #1590: generated output under kernel/build is not a source.
-# A fabricated tree: an old source, a kernel built after it, then a newer
-# generated .S under kernel/build. The kernel must still count as fresh;
-# touching a real source afterwards must still make it stale.
+# GitHub issue #1949 (D2838, #1841, #1827, #1590): the source set is the
+# kernel's use closure -- the link rule's recorded inputs (<elf>.inputs) and
+# each Takibi object's compiler deps.d (<object>.facts/deps.d), recursively --
+# not a directory tree. A fabricated build: an arm64 kernel linked from one
+# Takibi object and one assembled object, beside a riscv tree, an rpi5 tree
+# the kernel does not use, an rpi5 file it does use, and generated output.
 tree="$tmp_dir/tree"
-mkdir -p "$tree/kernel/mm" "$tree/kernel/build/riscv32_bare/hang" "$tree/lib"
-: >"$tree/kernel/mm/source.tkb"
-touch -d '2001-01-01' "$tree/kernel/mm/source.tkb"
-built="$tmp_dir/built.elf"
-: >"$built"
-touch -d '2002-01-01' "$built"
-: >"$tree/kernel/build/riscv32_bare/hang/planted_start.S"
+mkdir -p "$tree/kernel/arch/arm64/mm" "$tree/kernel/arch/arm64/boot" \
+    "$tree/kernel/arch/riscv/mm" "$tree/kernel/platform/qemu" \
+    "$tree/kernel/platform/rpi5" "$tree/kernel/build/qemu/main.o.facts" \
+    "$tree/kernel/build/riscv32_bare/hang" "$tree/lib"
+for f in kernel/arch/arm64/mm/mmu.tkb kernel/arch/arm64/boot/entry.S \
+         kernel/arch/arm64/boot/link.ld kernel/platform/qemu/init.tkb \
+         kernel/platform/rpi5/shared_desc.tkb kernel/platform/rpi5/fan.tkb \
+         kernel/arch/riscv/mm/mmu.tkb kernel/build/qemu/main.o \
+         kernel/build/qemu/entry.o; do
+    : >"$tree/$f"; touch -d '2001-01-01' "$tree/$f"
+done
+printf '%s\n' kernel/arch/arm64/boot/entry.S >"$tree/kernel/build/qemu/entry.o.inputs"
+printf 'kernel/build/qemu/main.o: kernel/arch/arm64/mm/mmu.tkb kernel/platform/qemu/init.tkb \\\n kernel/platform/rpi5/shared_desc.tkb\nkernel/arch/arm64/mm/mmu.tkb:\n' \
+    >"$tree/kernel/build/qemu/main.o.facts/deps.d"
+built="$tree/kernel/build/qemu/kernel.elf"
+: >"$built"; touch -d '2002-01-01' "$built"
+printf '%s\n' kernel/build/qemu/entry.o kernel/build/qemu/main.o \
+    kernel/arch/arm64/boot/link.ld >"$built.inputs"
+fresh_after() { # <path> <what>: touching <path> must leave the kernel fresh
+    : >"$tree/$1"
+    kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>/dev/null \
+        && claim || fail "$2 made the kernel stale"
+}
+stale_after() { # <path> <what>: touching <path> must make the kernel stale
+    : >"$tree/$1"
+    local out
+    out="$(kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>&1)" \
+        && fail "$2 was accepted" || claim
+    grep -q "$1" <<<"$out" && claim || fail "the refusal did not name $1: $out"
+    touch -d '2001-01-01' "$tree/$1"
+}
 kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>/dev/null \
-    && claim || fail "a generated .S under kernel/build made the kernel stale"
-: >"$tree/kernel/mm/source.tkb"
-kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>/dev/null \
-    && fail "a source newer than the kernel was accepted beside kernel/build" || claim
+    && claim || fail "a kernel newer than its whole closure was refused"
+fresh_after kernel/build/riscv32_bare/hang/planted_start.S "a generated .S under kernel/build (#1590)"
+fresh_after kernel/arch/riscv/mm/mmu.tkb "a riscv-only edit (#1841, D2838)"
+fresh_after kernel/platform/rpi5/fan.tkb "an rpi5 file the kernel does not import (#1827)"
+stale_after kernel/platform/rpi5/shared_desc.tkb "an rpi5 file the kernel imports"
+stale_after kernel/arch/arm64/mm/mmu.tkb "an arm64 dependency edit"
+stale_after kernel/arch/arm64/boot/entry.S "an edit to an assembled input"
+stale_after kernel/arch/arm64/boot/link.ld "a linker-script edit"
+stale_after kernel/build/qemu/main.o "an object rebuilt but not relinked"
 
-# GitHub issue #1841: another arch's source is not this kernel's source.
-# A newer kernel/arch/riscv source leaves an arm64 kernel fresh; a newer
-# kernel/arch/arm64 source still makes it stale.
-arch_tree="$tmp_dir/arch_tree"
-mkdir -p "$arch_tree/kernel/arch/arm64/mm" "$arch_tree/kernel/arch/riscv/mm" "$arch_tree/lib"
-: >"$arch_tree/kernel/arch/arm64/mm/mmu.tkb"
-touch -d '2001-01-01' "$arch_tree/kernel/arch/arm64/mm/mmu.tkb"
-: >"$arch_tree/kernel/arch/riscv/mm/mmu.tkb"
-kernel_elf_refuse_stale "$built" "built kernel" "$arch_tree" arm64 2>/dev/null \
-    && claim || fail "a newer riscv source made an arm64 kernel stale"
-kernel_elf_refuse_stale "$built" "built kernel" "$arch_tree" riscv 2>/dev/null \
-    && fail "a newer riscv source was accepted for a riscv kernel" || claim
-: >"$arch_tree/kernel/arch/arm64/mm/mmu.tkb"
-kernel_elf_refuse_stale "$built" "built kernel" "$arch_tree" arm64 2>/dev/null \
-    && fail "a newer arm64 source was accepted for an arm64 kernel" || claim
+# A kernel without recorded inputs (built before #1949) is refused rather
+# than read as fresh: no closure means nothing to compare.
+rm "$built.inputs"
+out="$(kernel_elf_refuse_stale "$built" "built kernel" "$tree" 2>&1)" \
+    && fail "a kernel with no recorded inputs was accepted" || claim
+grep -q "kernelbuild-check" <<<"$out" && claim || fail "no-inputs refusal named no target: $out"
 
-# GitHub issue #1942: a riscv32 test program is not an arm64 kernel's source.
-tests_tree="$tmp_dir/tests_tree"
-mkdir -p "$tests_tree/kernel/tests/riscv32_bare" "$tests_tree/kernel/tests/qemu" "$tests_tree/lib"
-: >"$tests_tree/kernel/tests/qemu/probe.tkb"
-touch -d '2001-01-01' "$tests_tree/kernel/tests/qemu/probe.tkb"
-: >"$tests_tree/kernel/tests/riscv32_bare/console_test.tkb"
-kernel_elf_refuse_stale "$built" "built kernel" "$tests_tree" arm64 2>/dev/null \
-    && claim || fail "a newer riscv32 test program made an arm64 kernel stale"
-kernel_elf_refuse_stale "$built" "built kernel" "$tests_tree" riscv 2>/dev/null \
-    && fail "a newer riscv32 test program was accepted for a riscv kernel" || claim
-: >"$tests_tree/kernel/tests/qemu/probe.tkb"
-kernel_elf_refuse_stale "$built" "built kernel" "$tests_tree" arm64 2>/dev/null \
-    && fail "a newer arm64 test source was accepted for an arm64 kernel" || claim
-
-# GitHub issue #1827: another platform's source is not this kernel's source.
-plat_tree="$tmp_dir/plat_tree"
-mkdir -p "$plat_tree/kernel/platform/qemu" "$plat_tree/kernel/platform/rpi5" "$plat_tree/lib"
-: >"$plat_tree/kernel/platform/qemu/init.tkb"
-touch -d '2001-01-01' "$plat_tree/kernel/platform/qemu/init.tkb"
-: >"$plat_tree/kernel/platform/rpi5/fan.tkb"
-kernel_elf_refuse_stale "$built" "built kernel" "$plat_tree" arm64 qemu 2>/dev/null \
-    && claim || fail "a newer rpi5 source made a qemu kernel stale"
-kernel_elf_refuse_stale "$built" "built kernel" "$plat_tree" arm64 rpi5 2>/dev/null \
-    && fail "a newer rpi5 source was accepted for an rpi5 kernel" || claim
-: >"$plat_tree/kernel/platform/qemu/init.tkb"
-kernel_elf_refuse_stale "$built" "built kernel" "$plat_tree" arm64 qemu 2>/dev/null \
-    && fail "a newer qemu source was accepted for a qemu kernel" || claim
-
-echo "PASS kernel-elf-freshness controls: $cases claims -- a fresh kernel is accepted, a stale one is refused with the target that builds it named, a missing one is refused rather than read as up to date, and generated output under kernel/build, another arch's or platform's tree and (for arm64) the riscv32 test programs are not sources"
+echo "PASS kernel-elf-freshness controls: $cases claims -- a fresh kernel is accepted, a stale one is refused with the target that builds it named, a missing one is refused rather than read as up to date, and the source set is the kernel's use closure (recorded inputs and compiler deps.d), so another arch's tree, an unused platform file and generated output are not sources while an imported file of any tree is"
