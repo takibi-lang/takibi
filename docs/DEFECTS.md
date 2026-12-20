@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2303 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2307 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,8 +79,8 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 331 |
-| kernel | 651 |
+| compiler | 333 |
+| kernel | 653 |
 | linux_user | 24 |
 | model | 53 |
 | test | 507 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 742 |
 | qemu | 49 |
 | hardware | 50 |
-| review | 1323 |
+| review | 1327 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 306 |
+| type system | 310 |
 | compiler lint | 20 |
 | model check | 65 |
 | build check | 769 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 78 | 102 | 6 | 10 | 106 | 191 | 23 | 4 | 9 | 0 | 0 | 529 |
+| 2026-12 | 80 | 104 | 6 | 10 | 106 | 191 | 23 | 4 | 9 | 0 | 0 | 533 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 129 | 4 | 14 | 368 | 1 | 529 |
+| 2026-12 | 7 | 4 | 2 | 129 | 4 | 14 | 372 | 1 | 533 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 40 | 9 | 8 | 219 | 116 | 137 | 529 |
+| 2026-12 | 44 | 9 | 8 | 219 | 116 | 137 | 533 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -351,3 +351,7 @@ every total and trend below leaves them out.
 | D2832 | 2026-12-20 | kernel | syscall_poll_fd_ready asked only whether a connected fd had buffered data or a FIN; after #1908 released the connection on SHUT_WR/SHUT_RDWR the pin was stale, so ppoll reported 0 where Linux tcp_poll reports POLLIN|POLLOUT|POLLHUP | test | #1923,#1908 |
 | D2833 | 2026-12-20 | worker-slip | the worker edited kernel sources while its own red kernelcheck-qemu-main ran, so buildcheck-user-write-result read tcp.tkb before and syscall.tkb after the edit and failed with an undefined function, voiding the red run | none | #1923 |
 | D2834 | 2026-12-20 | tooling | the Makefile defined a variable KERNEL_RPI5_SHELL_ELF (the test kernel-shell.elf path) with the same name as run_kernel_shell_rpi5.sh's override; GNU make re-exports an environment variable with the Makefile's value, so the make kernelsh-rpi5 sub-make that run_kernel_load.py starts handed the test kernel to the runner, and perf-weekly and hwcheck-load-rpi5 booted it | build check | #1799 |
+| D2835 | 2026-12-20 | compiler | a shift amount that was not a compile-time constant was never checked against the operand width, so a count at or past it reached LLVM as poison and riscv32 hardware took it modulo 32 | type system | #1927 |
+| D2836 | 2026-12-20 | kernel | the usize hex printers (uart_put_hex_digits, ddb_put_hex) shifted by a fixed 60 and procfs_put_hex by up to 60, which wraps modulo 32 on a 32-bit usize and prints the low word twice | type system | #1927,#1844 |
+| D2837 | 2026-12-20 | kernel | siphash_rotl took any u64 count, so a rotation by 0 would also shift by 64; every caller passes a constant in 13..32, so it was unreachable | type system | #1927 |
+| D2838 | 2026-12-20 | compiler | check_const_shadowing ended in a wildcard, so a let-match or tuple binder could shadow a const while name-based folding proved a range from the const's value and the machine used the local | type system | #1930,#1713 |
