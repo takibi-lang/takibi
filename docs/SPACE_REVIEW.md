@@ -2154,3 +2154,10 @@ console probe (test only). `scripts/space_delta.py 8e1e358b0`: test and
 production sizes unchanged on both targets, no data, BSS or read-only
 symbol size change, usable RAM starts unchanged, and both production
 images byte-identical.
+
+## #1949 kernel ELF freshness closure (reuse)
+
+The root Makefile gains `record_inputs`, which writes each kernel recipe's
+`$^` to `$@.inputs` for the stale-kernel guard. No kernel source, layout,
+linker flag or code generation changes, so the #1938/#1939 measurement is
+reused; the kernel and ext2 reproducibility build checks pass.
