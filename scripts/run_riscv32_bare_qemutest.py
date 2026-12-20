@@ -12,7 +12,8 @@ run_riscv32_bare_qemutest.py qemu [--controls] <takibi> <build-dir>
     console_test.tkb's ns16550 check (GitHub issue #1934) must see first.
 
 run_riscv32_bare_qemutest.py soc [--controls] <takibi> <build-dir>
-    The same line from soc_i9.tkb on the takibi-hardware SoC pinned in
+    The same lines from soc_i9.tkb, after console_test.tkb's SoC check
+    (no BREAK part: that UART has no line-status source, #1942), on the takibi-hardware SoC pinned in
     hardware.lock, in its Verilator simulation (soc-i9-sim's main.exe, run
     in a subshell with the hardware toolchain's environment, never on this
     repository's PATH). The image carries a RISC-V Image header for the
@@ -59,6 +60,9 @@ EXPECTED = ATOMIC_PASS + HELLO
 WRONG = ATOMIC_PASS + b"takibi riscv32 hellO\n"
 # QEMU only (#1934): the ns16550 console check prints first.
 CONSOLE_PASS = b"PASS ns16550 iir lsr break ier\n"
+# The SoC's UART has no line-status source, so its check has no BREAK
+# part (#1942); it prints first there too.
+SOC_CONSOLE_PASS = b"PASS ns16550 iir ier thre\n"
 CONSOLE_NO_BREAK = b"FAIL ns16550 break: no line-status interrupt\n"
 # The stdio mux's escape: C-a b sends a BREAK to the serial frontend.
 MUX_BREAK = b"\x01b"
@@ -186,6 +190,7 @@ def build(takibi, platform, out, start_src=None, main_path=None):
         unused = [main_path, os.path.join(SRC, "hello.tkb"),
                   os.path.join(os.path.dirname(main_path), ATOMIC_SRC)]
         if platform == "qemu":
+            # The SoC uses only console_test_tx (#1942).
             unused.append(os.path.join(SRC, "console_test.tkb"))
     run([takibi, main_path, "--target", TRIPLE,
          # soc_i9's core is RV32IMA; the framebuffer driver multiplies
@@ -265,6 +270,8 @@ def boot_soc(image, expected, timeout, fb=False, max_cycles=None):
         if not os.path.exists(need):
             return ("missing %s (run make hardware-linux-sim once)" % need,
                     b"", 0.0)
+    if not fb:
+        expected = SOC_CONSOLE_PASS + expected
     until = expected.decode().rstrip("\n").rsplit("\n", 1)[-1]
     # The hardware toolchain's environment only inside this subshell; the
     # takibi build's dune and opam variables must not reach it.

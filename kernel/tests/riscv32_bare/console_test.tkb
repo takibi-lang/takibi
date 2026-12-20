@@ -12,8 +12,16 @@
 // byte, and its controls boot without the BREAK, which must print the
 // BREAK FAIL line.
 //
+// GitHub issue #1942: soc_i9.tkb's console_test_soc_line runs the same checks on the
+// takibi-hardware SoC's UART (soc_i9.tkb) without the BREAK part. That
+// UART (takibi-hardware ip/soc/src/uart16550.ml) has no line-status
+// source: LSR carries DR, THRE and TEMT only, so a serial BREAK cannot
+// reach uart_irq_service there. The SoC check therefore asks that with
+// ERBFI|ELSI on nothing is pending and no BI is reported, and then runs
+// the THRE and IER checks.
+//
 // What this does not run: ns16550_console.tkb's uart_irq_service (it
-// needs the log and a PLIC, neither in this program), and the SoC's UART.
+// needs the log and a PLIC, neither in this program).
 
 use "kernel/drivers/serial/ns16550.tkb";
 
@@ -27,6 +35,16 @@ fn console_test_line() -> []const u8 !{unsafe} {
         return bs"FAIL ns16550 iir: a source pending with IER clear\n";
     }
     irq_uart_rx_unmask();
+    let failed: []const u8 = console_test_break();
+    if (failed.len != 0) { return failed; }
+    failed = console_test_tx();
+    if (failed.len != 0) { return failed; }
+    return bs"PASS ns16550 iir lsr break ier\n";
+}
+
+// The BREAK the runner sent, seen through the line-status source. An
+// empty result is a pass.
+fn console_test_break() -> []const u8 !{unsafe} {
     let mut seen: bool = false;
     for poll: usize in 0..<CONSOLE_TEST_BREAK_POLLS {
         if (uart_interrupt_id() == IIR_ID_LINE_STATUS) {
@@ -55,6 +73,12 @@ fn console_test_line() -> []const u8 !{unsafe} {
     if (uart_interrupt_id() != IIR_NO_INT || uart_rx_ready()) {
         return bs"FAIL ns16550 rx: a source pending after the BREAK\n";
     }
+    return bs"";
+}
+
+// ETBEI's THRE source and the IER bits, after irq_uart_rx_unmask. An
+// empty result is a pass.
+fn console_test_tx() -> []const u8 !{unsafe} {
     if (uart_tx_irq_enabled()) {
         return bs"FAIL ns16550 ier: ETBEI on after the RX unmask\n";
     }
@@ -73,5 +97,5 @@ fn console_test_line() -> []const u8 !{unsafe} {
     if (uart_tx_irq_enabled() || uart_interrupt_id() != IIR_NO_INT) {
         return bs"FAIL ns16550 ier: a source left after disable\n";
     }
-    return bs"PASS ns16550 iir lsr break ier\n";
+    return bs"";
 }

@@ -6,12 +6,35 @@
 
 use "kernel/tests/riscv32_bare/hello.tkb";
 use "kernel/tests/riscv32_bare/atomic_test.tkb";
+use "kernel/tests/riscv32_bare/console_test.tkb";
+
+// GitHub issue #1942: console_test.tkb's checks on the SoC's UART, without
+// the BREAK part (that UART has no line-status source; see console_test.tkb).
+// Here, not there, so each program's unused check sees only what it calls.
+fn console_test_soc_line() -> []const u8 !{unsafe} {
+    if (uart_interrupt_id() != IIR_NO_INT) {
+        return bs"FAIL ns16550 iir: a source pending with IER clear\n";
+    }
+    irq_uart_rx_unmask();
+    if (uart_interrupt_id() != IIR_NO_INT || uart_rx_ready()) {
+        return bs"FAIL ns16550 rx: a source pending with no input\n";
+    }
+    if ((uart_line_status() & LSR_BI) != 0) {
+        return bs"FAIL ns16550 lsr: BI reported with no BREAK\n";
+    }
+    let failed: []const u8 = console_test_tx();
+    if (failed.len != 0) { return failed; }
+    return bs"PASS ns16550 iir ier thre\n";
+}
 
 fn main() !{unsafe} {
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase);
     boot_phase_end(phase);
     if (attached) {
+        // First, before anything else has used the UART (#1942).
+        let console_line: []const u8 = console_test_soc_line();
+        uart_puts(console_line);
         uart_puts(atomic_test_line());
         uart_puts(hello_line());
         uart_drain();
