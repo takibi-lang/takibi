@@ -65,7 +65,7 @@ use "kernel/arch/@/kernel/atomic_u64.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/kernel/profile.tkb";
-use "kernel/drivers/serial/pl011.tkb";
+use "kernel/arch/@/kernel/debug_uart.tkb";
 use "kernel/lib/occupancy.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/printk/number.tkb";

@@ -30,7 +30,7 @@ use "kernel/mm/address_space.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/locked_cell.tkb";
-use "kernel/drivers/serial/pl011.tkb";
+use "kernel/arch/@/kernel/debug_uart.tkb";
 use "kernel/kernel/wait_status.tkb";
 use "kernel/printk/number.tkb";
 

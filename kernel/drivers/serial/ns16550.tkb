@@ -39,3 +39,10 @@ fn uart_debug_putc(c: u8) {
 fn uart_drain() {
     while ((uart.lsr & LSR_TEMT) == 0) {}
 }
+
+// Whether the transmitter still holds a byte, pl011.tkb's uart_tx_busy
+// (TXFF/BUSY there; TEMT clear here). syscall.tkb's console paths ask it
+// through kernel/arch/@/kernel/debug_uart.tkb (GitHub issue #1933).
+fn uart_tx_busy() -> bool {
+    return (uart.lsr & LSR_TEMT) == 0;
+}
