@@ -1,12 +1,12 @@
 {
   "date": "2026-12-20",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "5917deddd21d0e3d75125c17fc142370156bf9819065363ec37707a1f5d7fd21",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 1a024350: this branch's review, rebound to the merged sources (upstream's record was 2026-12-20 incremental/measured). Issue #1690: the root Makefile gains the non-aggregate hardware-formal-rv32 target (scripts/hardware_formal_rv32.sh, riscv-formal in the takibi-hardware checkout). No kernel, compiler, build flag or kernel recipe change. Accounting boundary: both linked kernels and production images, unchanged by construction.",
+  "decision": "measured",
+  "source_sha256": "00d705950f71ef6a2326dd7c9e0e7fd4f2d39f04af76ca2fefc9a81dba934a5f",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 0f365fdb: this branch's review, rebound to the merged sources (upstream's record was 2026-12-20 incremental/reuse). Issue #1827: the RPi5 fan tach reads GPIO29 from RP1 RIO bank 1 bit 1 (sync_in 0x4008, pad 0x4008) instead of bank 0 bit 29; one io struct field offset and one constant change. No new storage. Accounting boundary: both linked kernels and production images, measured with scripts/space_delta.py.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reuse: no production kernel byte or layout can move (Makefile target only); main's measurement at the rebase base (2026-12-19, measured) stands. See docs/SPACE_REVIEW.md, #1690.",
+  "assessment": "Measured with scripts/space_delta.py against origin/main: qemu unchanged, production image bytes identical; rpi5 test and production text +32 B (alignment of the changed fan code), data and BSS unchanged, usable_ram_start unchanged; rpi5 production bytes differ (code moved). kernel-memory-map-check passes. Accepted.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
