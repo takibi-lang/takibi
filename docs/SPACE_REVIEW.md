@@ -2138,3 +2138,10 @@ pl011.tkb, and adds ns16550.tkb's uart_tx_busy (riscv only).
 #1928) over origin/main 6c8bd7234: test and production sizes unchanged on
 both targets, no data, BSS or read-only symbol size change, usable RAM
 starts unchanged, and both production images byte-identical.
+
+Issue #1934 makes kernel/printk/log.tkb use kernel/arch/@/kernel/console.tkb
+(a one-line forward to pl011.tkb on arm64) instead of naming pl011.tkb; the
+ns16550 console code is riscv only. `scripts/space_delta.py ab696b9c9` (the
+stack's base): test and production sizes unchanged on both targets, no data,
+BSS or read-only symbol size change, usable RAM starts unchanged, and both
+production images byte-identical.
