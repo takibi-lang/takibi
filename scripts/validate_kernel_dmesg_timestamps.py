@@ -245,7 +245,10 @@ def main() -> None:
         fail("the boot-duration milestone is absent, so this check would "
              "have passed having bounded nothing; the reasoning is in this "
              "file.")
-    boot_us = by_text[boot_done]
+    # GitHub issue #1964: the boot reached its milestone at the record's
+    # FIRST occurrence. by_text keeps the last, and a fixture that listens
+    # again later (#1953's re-listen) moved the milestone by its own gap.
+    boot_us = next(timestamp for timestamp, text in records if text == boot_done)
     session_us = ash_session_us(args.timing_log)
     bounded_us = boot_us - session_us
     if args.boot_duration_mode == "enforce" and bounded_us > maximum_boot:
