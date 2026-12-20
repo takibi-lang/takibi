@@ -15,7 +15,7 @@ from pass_line import report_pass
 WAIT = WAITING + b" for 2 more of 4 vCPUs (budget 24)\n"
 ALLOC = b"[lease] waiting for the vCPU allocator (another runner is waiting for slots)\n"
 GOT = b"[lease] got 4 vCPUs\n"
-BOARD = b"[lease] waiting for rpi5: agent-a running x since 08:00:00 (pid 1)\n"
+BOARD = WAITING + b" for rpi5 (held by another session)\n"
 BOARD_GOT = b"[lease] got rpi5\n"
 BOOT = b"[kernel/qemu] interactive UART session\n"
 
