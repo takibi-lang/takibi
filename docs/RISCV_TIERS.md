@@ -134,8 +134,13 @@ Every tier:
   `TAKIBI_HARDWARE_HOME/fmax/`, and main is synthesized and seeded only
   on a cache miss. Each table also records, as comments, the rev's
   pinned OSS CAD Suite (`# oss-cad-suite DATE`) and each build's
-  nextpnr arguments (`# pnr-args BUILD ARGS`); the comparison does not
-  key on them yet. A seed that did not converge within takibi-hardware's
+  nextpnr arguments (`# pnr-args BUILD ARGS`), and a base clock is
+  compared only when both match the new table's (#1932); otherwise the
+  clock is judged as new, against the goal and the floor. A table
+  without the suite comment, written before #1692, is read as the
+  current pinned suite, and a build without `# pnr-args` as
+  fmax_seed.sh's default arguments: either matches whatever the other
+  table records. A seed that did not converge within takibi-hardware's
   per-run timeout (its `seed<n>/result` says `timeout <s>`, #1839) adds
   no figure: the publish output and the cached table (a
   `# not-converged` comment) name it, and its clock then has fewer than

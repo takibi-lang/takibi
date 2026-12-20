@@ -39,6 +39,13 @@ maintainer decision (#908, #1556).
     as their slower one. The rule applies to the median over seeds (#1692);
     a new table with fewer seeds than @fmax_seeds is refused. Prints every
     clock's median margin and exits 1 when one breaks the rule.
+    Like with like (#1932): a base clock counts only when its table's
+    `# oss-cad-suite DATE` and its build's `# pnr-args BUILD ARGS` comments
+    equal the new table's; otherwise the clock is judged as new (goal and
+    floor). A table without the suite comment (written before #1692) is
+    read as the current pinned suite, and a build without pnr-args as
+    fmax_seed.sh's default arguments, so either matches whatever the other
+    table records.
 
 --fmax-seeds
     Print the seed count rtl_tiers.tsv sets.
@@ -183,6 +190,34 @@ def fmax_read(path):
     return table, fewest
 
 
+def fmax_conf(path):
+    """(suite or None, {build dir: nextpnr args}) from a table's
+    `# oss-cad-suite` and `# pnr-args` comments (#1692)."""
+    suite, args = None, {}
+    with open(path) as f:
+        for line in f:
+            if line.startswith("# oss-cad-suite "):
+                suite = line[len("# oss-cad-suite "):].strip()
+            elif line.startswith("# pnr-args "):
+                rest = line[len("# pnr-args "):].strip().split(None, 1)
+                if rest:
+                    args[rest[0]] = rest[1] if len(rest) > 1 else ""
+    return suite, args
+
+
+def fmax_comparable(key, base_conf, new_conf):
+    """None when base and new built `key` alike, else why not (#1932).
+    A missing record is the legacy default and matches anything."""
+    build = os.path.dirname(key[0])
+    bs, ns = base_conf[0], new_conf[0]
+    if bs is not None and ns is not None and bs != ns:
+        return "oss-cad-suite %s vs %s" % (bs, ns)
+    ba, na = base_conf[1].get(build), new_conf[1].get(build)
+    if ba is not None and na is not None and ba != na:
+        return "pnr-args '%s' vs '%s'" % (ba, na)
+    return None
+
+
 def fmax_problems(base, new, fmax):
     """Clocks of `new` that break the rule against `base`."""
     goal = fmax["@fmax_goal_percent"]
@@ -207,6 +242,13 @@ def fmax_check(base_path, new_path):
     _, fmax = rtl_table()
     base, _ = fmax_read(base_path)
     new, fewest = fmax_read(new_path)
+    base_conf, new_conf = fmax_conf(base_path), fmax_conf(new_path)
+    for key in sorted(set(base) & set(new)):
+        why = fmax_comparable(key, base_conf, new_conf)
+        if why:
+            print("fmax: %s %s base not comparable (%s); judged as new"
+                  % (key[0], key[1], why))
+            del base[key]
     if not new:
         print("fmax: no clock in %s" % new_path)
         return 1
@@ -365,6 +407,19 @@ def controls():
               "expected the median of 2%%, 20%%, 1%% with seed 1 at its "
               "slower clock (-20%%), so 1%%" % (table, fewest), file=sys.stderr)
         sys.exit(1)
+    # #1932: only like with like; a missing record matches (legacy).
+    k = ("d/build/nextpnr.log", "50MHz")
+    for name, bc, nc, ok in [
+            ("same suite and args", ("A", {"d/build": "-x"}), ("A", {"d/build": "-x"}), True),
+            ("another suite", ("A", {}), ("B", {}), False),
+            ("other args", ("A", {"d/build": "-x"}), ("A", {"d/build": "-y"}), False),
+            ("other args of another build", ("A", {"e/build": "-x"}), ("A", {"e/build": "-y"}), True),
+            ("a legacy base", (None, {}), ("B", {"d/build": "-y"}), True)]:
+        cases.note()
+        if (fmax_comparable(k, bc, nc) is None) != ok:
+            print("FAIL riscv-tier control: fmax base with %s was %s" % (
+                name, "excluded" if ok else "compared"), file=sys.stderr)
+            sys.exit(1)
     # Every lane a tier names is a make target, so make riscv-tier cannot
     # silently drift from the Makefile.
     makefile = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -386,7 +441,8 @@ def controls():
                 "(a core diff, an unlisted path and an empty diff are core; "
                 "peripheral-only is light), and the fmax rule holds a "
                 "seed-sized fall, refuses a larger one, a clock below its "
-                "target and a new clock under the goal",
+                "target and a new clock under the goal, and compares only base "
+                "clocks built with the same suite and nextpnr arguments",
                 cases=cases.ran)
     return 0
 

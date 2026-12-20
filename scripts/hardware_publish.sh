@@ -199,7 +199,8 @@ fmax_table() {  # fmax_table SRC OUT
   # What produced the figures (#1692): the rev's pinned OSS CAD Suite and
   # each build's nextpnr arguments (takibi-hardware's fmax_seed.sh writes
   # them, without seed and paths, to seed<n>/pnr-args). Comments, which
-  # riscv_tier.py skips; a rev older than either records nothing for it.
+  # riscv_tier.py reads only to compare like with like (#1932); a rev older
+  # than either records nothing for it, which matches any record.
   conf=$1/toolchain/oss-cad-suite.conf
   { [ ! -f "$conf" ] || sed -n 's/^OSS_CAD_SUITE_DATE=/# oss-cad-suite /p' "$conf"
     find "$1" -path '*/seed[0-9]*/pnr-args' -not -path '*/_build/*' | sort | while read -r log; do

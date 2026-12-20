@@ -253,6 +253,31 @@ grep -qx "# pnr-args designs/soc/build --freq 50 --placer-heap-timingweight 30" 
   "$TAKIBI_HARDWARE_HOME/publish/$tagged/fmax.txt" ||
   fail "the fmax record does not name the nextpnr arguments: $(cat "$TAKIBI_HARDWARE_HOME/publish/$tagged/fmax.txt")"
 claim
+
+# #1932: like with like. A thin clock (+4.5%) holds against a +5% base
+# recorded without suite or arguments (a legacy table, read as the current
+# suite and default arguments), and against one with the same record; a
+# base built with another suite or other arguments is not compared, so the
+# clock is judged as new and is under the goal.
+thin=$(commit_file fmax 52.25 thin)
+review "$thin"
+cp "$TAKIBI_HARDWARE_HOME/fmax/$base.txt" "$tmp/base.keep"
+base5() {  # base5 COMMENT...: a +5% base table with these comment lines
+  { for c in "$@"; do echo "$c"; done
+    for s in 1 2 3 4 5; do echo "designs/soc/build/seed$s/nextpnr.log clk 52.50 50.00"; done
+  } >"$TAKIBI_HARDWARE_HOME/fmax/$base.txt"
+}
+base5
+out=$(publish --no-push "$clone" "$thin" 2>&1) || fail "a thin clock was refused against a legacy base: $out"
+claim
+base5 "# oss-cad-suite 2026-12-19" "# pnr-args designs/soc/build --freq 50 --placer-heap-timingweight 30"
+out=$(publish --no-push "$clone" "$thin" 2>&1) || fail "a thin clock was refused against a like base: $out"
+claim
+base5 "# oss-cad-suite 2026-01-01" "# pnr-args designs/soc/build --freq 50 --placer-heap-timingweight 30"
+refused "a thin clock against another suite's base" "is a new clock under the" "$clone" "$thin"
+base5 "# oss-cad-suite 2026-12-19" "# pnr-args designs/soc/build --freq 50"
+refused "a thin clock against other nextpnr arguments" "is a new clock under the" "$clone" "$thin"
+cp "$tmp/base.keep" "$TAKIBI_HARDWARE_HOME/fmax/$base.txt"
 g -C "$clone" reset -q --hard "$seed"
 
 # A cache miss: the base rev is synthesized (its planted ci writes the
@@ -320,4 +345,4 @@ smoke_owed_case "a failed smoke" "echo 'no hello on uart' >&2; exit 1" \
   0 "failed after publish" "lease timeout"
 echo 'exit 0' >"$tmp/smoke.sh"
 
-echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, a green rev is pushed exactly and bumped in its own commit; and (#1689) an unlisted or core diff takes the core tier with hardware-linux-sim, a core diff without its review marker, a lane without lockstep and an fmax fall past the seed slack are refused, a peripheral-only diff takes the light tier, a busy board lease leaves an owed row in the bump commit, (#1836) a smoke that timed out on a lease is owed as a lease timeout and passes while a failed smoke is owed as a failure and fails, a base fmax cache miss synthesizes the base and caches its table, and (#1839) a seed that did not converge is named in the output and the fmax record while the older layout and all-routed seeds report none, and (#1692) the fmax record names the pinned OSS CAD Suite and each build's nextpnr arguments"
+echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, a green rev is pushed exactly and bumped in its own commit; and (#1689) an unlisted or core diff takes the core tier with hardware-linux-sim, a core diff without its review marker, a lane without lockstep and an fmax fall past the seed slack are refused, a peripheral-only diff takes the light tier, a busy board lease leaves an owed row in the bump commit, (#1836) a smoke that timed out on a lease is owed as a lease timeout and passes while a failed smoke is owed as a failure and fails, a base fmax cache miss synthesizes the base and caches its table, and (#1839) a seed that did not converge is named in the output and the fmax record while the older layout and all-routed seeds report none, and (#1692) the fmax record names the pinned OSS CAD Suite and each build's nextpnr arguments, and (#1932) a base clock is compared only when built with the same suite and arguments, a legacy base table matching any"
