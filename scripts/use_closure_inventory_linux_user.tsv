@@ -278,6 +278,7 @@ ref	linux_user/fdt/fdt.tkb	FdtMemoryResult	type	kernel/boot/fdt.tkb
 ref	linux_user/fdt/fdt.tkb	FdtMipRegionsResult	type	kernel/boot/fdt.tkb
 ref	linux_user/fdt/fdt.tkb	FdtMmioTransportResult	type	kernel/boot/fdt.tkb
 ref	linux_user/fdt/fdt.tkb	FdtPcieAddressMapResult	type	kernel/boot/fdt.tkb
+ref	linux_user/fdt/fdt.tkb	FdtPlicContextResult	type	kernel/arch/riscv/boot/fdt_timebase.tkb
 ref	linux_user/fdt/fdt.tkb	FdtPsciMethodResult	type	kernel/boot/fdt.tkb
 ref	linux_user/fdt/fdt.tkb	FdtRp1GpioRegionsResult	type	kernel/boot/fdt.tkb
 ref	linux_user/fdt/fdt.tkb	FdtTimebaseResult	type	kernel/arch/riscv/boot/fdt_timebase.tkb
@@ -295,6 +296,7 @@ ref	linux_user/fdt/fdt.tkb	fdt_find_compatible_pcie_reg_at	fn	kernel/boot/fdt.tk
 ref	linux_user/fdt/fdt.tkb	fdt_find_compatible_reg	fn	kernel/boot/fdt.tkb
 ref	linux_user/fdt/fdt.tkb	fdt_find_compatible_rp1_gpio_regions	fn	kernel/boot/fdt.tkb
 ref	linux_user/fdt/fdt.tkb	fdt_find_pcie_address_map	fn	kernel/boot/fdt.tkb
+ref	linux_user/fdt/fdt.tkb	fdt_find_plic_s_context	fn	kernel/arch/riscv/boot/fdt_timebase.tkb
 ref	linux_user/fdt/fdt.tkb	fdt_find_psci_method	fn	kernel/boot/fdt.tkb
 ref	linux_user/fdt/fdt.tkb	fdt_find_timebase_frequency	fn	kernel/arch/riscv/boot/fdt_timebase.tkb
 ref	linux_user/fdt/fdt.tkb	fdt_memory_map_verify	fn	kernel/boot/fdt.tkb
