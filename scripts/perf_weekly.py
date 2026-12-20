@@ -106,12 +106,7 @@ def linux_section(args, samples, refs, board):
                     "procedure": "docs/RPI5_LINUX_LOAD.md (maintainer cold power "
                                  "cycle and SWD Linux boot), stored with "
                                  "scripts/perf_weekly.py --record-linux-reference"}
-        fixtures = board.get("fixture_sha256", [])
-        return {"status": "referenced", "reference_id": ref["id"],
-                "environment_matches": all(ref[key] == board[key]
-                                           for key in pr.BOARD_FIELDS),
-                "fixture_matches": bool(ref["fixture_sha256"])
-                                   and fixtures == [ref["fixture_sha256"]]}
+        return pr.reference_link(ref, board)
     phases = [sample["linux"]["phases"] for sample in samples
               if "phases" in sample.get("linux", {})]
     if phases:
@@ -160,6 +155,9 @@ def build_record(args, commit, tree_clean, samples, date, refs=()):
     fixtures = sorted({sample.get("fixture_sha256") for sample in samples} - {None})
     if fixtures:
         board["fixture_sha256"] = fixtures
+    files = [sample.get("fixture_files") for sample in samples]
+    if files and files[0] and all(entry == files[0] for entry in files):
+        board["fixture_files"] = files[0]
     seen = []
     for sample in samples:
         for line in sample.get("environment_lines") or []:
@@ -188,7 +186,7 @@ def build_record(args, commit, tree_clean, samples, date, refs=()):
     }
 
 
-def build_reference(args, imported, date):
+def build_reference(args, imported, date, fixture_files=None):
     """A stored Linux reference from an imported transcript (one sample)."""
     programs = aggregate([{name: entry for name, entry in imported.items()
                            if not name.startswith("__")}])
@@ -200,6 +198,7 @@ def build_reference(args, imported, date):
         "board": args.board, "firmware": args.firmware,
         "usb_storage": args.usb_storage, "network": args.network,
         "fixture_sha256": imported.get("__fixture_sha256__"),
+        "fixture_files": fixture_files,
         "arguments": {"seconds": args.seconds, "jobs": args.jobs, "loops": args.loops},
         "programs": programs,
         "source": "manual cold Linux boot, docs/RPI5_LINUX_LOAD.md"
@@ -208,12 +207,21 @@ def build_reference(args, imported, date):
     }
 
 
+def ram_init_member(archive, name):
+    """One member of the RPi5 Linux RAM init archive (a newc cpio), as text."""
+    with open(archive, "rb") as handle:
+        return subprocess.run(["cpio", "-i", "--quiet", "--to-stdout", name],
+                              stdin=handle, check=True, capture_output=True
+                              ).stdout.decode("ascii")
+
+
 def record_reference(args, parser, date):
     import run_kernel_load
     missing = [flag for flag, value in (
         ("--linux-transcript", args.linux_transcript), ("--reference-id", args.reference_id),
         ("--firmware", args.firmware), ("--usb-storage", args.usb_storage),
-        ("--network", args.network)) if not value]
+        ("--network", args.network),
+        ("--linux-ram-init", args.linux_ram_init or args.platform != "rpi5")) if not value]
     if missing:
         parser.error("--record-linux-reference needs " + " ".join(missing))
     load_args = types.SimpleNamespace(
@@ -223,7 +231,15 @@ def record_reference(args, parser, date):
     imported = run_kernel_load.import_reference(load_args)
     if isinstance(imported, str):
         parser.exit(1, f"perf-weekly: Linux reference refused: {imported}\n")
-    row = build_reference(args, imported, date)
+    files = None
+    if args.linux_ram_init:
+        try:
+            files = run_kernel_load.parse_files_sha256(ram_init_member(
+                args.linux_ram_init, "files.sha256"))
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            parser.exit(1, f"perf-weekly: cannot read files.sha256 from "
+                           f"{args.linux_ram_init}: {error}\n")
+    row = build_reference(args, imported, date, files)
     directory = REPO_ROOT / pr.PERF_DIR
     refs, _ = pr.read_references(directory)
     problems = pr.reference_problems(row)
@@ -276,6 +292,9 @@ def main():
     group.add_argument("--record-linux-reference", action="store_true")
     group.add_argument("--linux-transcript", default="")
     group.add_argument("--linux-timing-log", default="")
+    group.add_argument("--linux-ram-init", default="",
+                       help="the RPi5 RAM init archive (initramfs.cpio) the run booted; "
+                            "its files.sha256 identifies the benchmark files (#1955)")
     group.add_argument("--reference-id", default="")
     group.add_argument("--linux-kernel", default="",
                        help="default: the transcript's `load: linux-kernel` line")

@@ -48,6 +48,8 @@ REFERENCE_REQUIRED = {
     "network": str, "fixture_sha256": (str, type(None)), "arguments": dict,
     "programs": dict, "source": str,
 }
+# Optional in a reference (references before #1955 lack it): {path: SHA-256}
+# of the fixture's benchmark files, run_kernel_load.BENCHMARK_FILES.
 REQUIRED = {
     "schema": int, "date": str, "commit": str, "platform": str,
     "status": str, "failure": (str, type(None)), "arguments": dict,
@@ -149,6 +151,9 @@ def record_problems(row, where="record"):
     elif (row["status"] == "failed") != (row["failure"] is not None):
         out.append(f"{where}: a failed status needs a failure, an ok one none")
     out += programs_problems(row["programs"], where)
+    problem = files_problem(row["board"].get("fixture_files"), f"{where}: board")
+    if problem:
+        out.append(problem)
     for field in BOARD_FIELDS:
         if not isinstance(row["board"].get(field), str):
             out.append(f"{where}: board.{field} must be a string")
@@ -224,7 +229,49 @@ def reference_problems(row, where="reference"):
         out.append(f"{where}: unknown platform {row['platform']!r}")
     if not row["id"] or not all(c.isalnum() or c in "-_." for c in row["id"]):
         out.append(f"{where}: id must be a nonempty [A-Za-z0-9._-] string")
+    problem = files_problem(row.get("fixture_files"), where)
+    if problem:
+        out.append(problem)
     return out + programs_problems(row["programs"], where)
+
+
+def files_problem(files, where):
+    """None, or why a fixture_files value is not {path: SHA-256}."""
+    if files is None:
+        return None
+    if (not isinstance(files, dict) or not files
+            or not all(isinstance(k, str) and isinstance(v, str) and len(v) == 64
+                       for k, v in files.items())):
+        return f"{where}: fixture_files must map paths to SHA-256 digests"
+    return None
+
+
+def reference_link(ref, board):
+    """A weekly record's linux section naming a stored reference (#1955).
+
+    The whole ext2 changes with every build, so the fixture matches when the
+    benchmark files do, not the image digest."""
+    files = ref.get("fixture_files")
+    return {"status": "referenced", "reference_id": ref["id"],
+            "environment_matches": all(ref[key] == board.get(key) for key in BOARD_FIELDS),
+            "fixture_matches": bool(files) and board.get("fixture_files") == files}
+
+
+def link_problems(rows, refs):
+    """Records whose referenced linux section disagrees with its reference."""
+    by_id = {ref["id"]: ref for ref in refs}
+    out = []
+    for row in rows:
+        where = f"{row.get('platform')} record {row.get('date')}"
+        linux = row.get("linux", {})
+        if linux.get("status") != "referenced":
+            continue
+        ref = by_id.get(linux.get("reference_id"))
+        if ref is None:
+            out.append(f"{where}: names unknown reference {linux.get('reference_id')!r}")
+        elif linux != reference_link(ref, row["board"]):
+            out.append(f"{where}: linux section disagrees with reference {ref['id']}")
+    return out
 
 
 def read_references(directory):
@@ -295,7 +342,67 @@ def due_notice(rows, now):
             f"{age} days old ({newest.strftime('%Y-%m-%d')}); " + WEEKLY)
 
 
+COMPARE_ROWS = (("wall s (host clock)", "host_seconds", "{:.2f}"),
+                ("bogo-ops", "bogo_ops", "{:.0f}"),
+                ("ops/s real", "ops_per_real_second", "{:.2f}"),
+                ("ops/s usr+sys", "ops_per_cpu_second", "{:.2f}"),
+                ("reported s", "reported_seconds", "{:.3f}"))
+
+
+def compare_section(row, ref):
+    """docs/LOAD_SERIES.md section: a weekly record's medians beside the
+    stored Linux reference it names (#1158, #1955). Linux is a reference,
+    never a verdict."""
+    from run_kernel_load import SERIES_PROGRAMS
+    linux = row["linux"]
+    lines = [f"## {row['date'][:10]} {row['platform']} weekly record beside stored Linux", "",
+             f"Takibi commit {row['commit']}; record {PERF_DIR}/{row['platform']}.jsonl "
+             f"of {row['date']}, status {row['status']}, median of "
+             f"{row['arguments']['repetitions']} repetitions (min-max in brackets).",
+             f"Takibi ELF: {row['kernel'].get('elf')} sha256:{row['kernel'].get('sha256')}.",
+             f"Linux: stored reference {ref['id']} ({ref['date']}), {ref['linux_kernel']}, "
+             f"{ref['firmware']}; one sample.",
+             f"Environment matches: {linux.get('environment_matches')} "
+             f"(usb_storage {ref['usb_storage']}, network {ref['network']}); benchmark "
+             f"files match: {linux.get('fixture_matches')}.",
+             "Arguments: " + " ".join(f"{k}={ref['arguments'][k]}"
+                                      for k in ("seconds", "jobs", "loops")) + ".",
+             "Waiting: " + ("; ".join(f"{w['program']} ({w['waits_for']})" for w in row["waiting"])
+                            or "none") + ".", ""]
+    for name in PROGRAMS:
+        mine, theirs = row["programs"].get(name, {}), ref["programs"].get(name, {})
+        lines += [f"### {SERIES_PROGRAMS[name]}", "", "| | Takibi | Linux |",
+                  "| --- | ---: | ---: |",
+                  f"| clean runs | {mine.get('runs', 0)} | {theirs.get('runs', 0)} |"]
+        for label, metric, form in COMPARE_ROWS:
+            cells = []
+            for side, spread in ((mine, True), (theirs, False)):
+                value = side.get(metric)
+                if not value:
+                    cells.append("-")
+                elif spread and value["min"] != value["max"]:
+                    cells.append(f"{form.format(value['median'])} "
+                                 f"[{form.format(value['min'])}-{form.format(value['max'])}]")
+                else:
+                    cells.append(form.format(value["median"]))
+            lines.append(f"| {label} | {cells[0]} | {cells[1]} |")
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv):
+    if len(argv) == 2 and argv[1] == "compare":
+        directory = pathlib.Path(__file__).resolve().parent.parent / PERF_DIR
+        rows, problems = read_records(directory)
+        refs, more = read_references(directory)
+        by_id = {ref["id"]: ref for ref in refs}
+        linked = [row for row in rows if row["linux"].get("reference_id") in by_id]
+        if problems or more or not linked:
+            print("perf-records: no valid record names a stored reference", file=sys.stderr)
+            return 1
+        row = max(linked, key=lambda r: r["date"])
+        print(compare_section(row, by_id[row["linux"]["reference_id"]]), end="")
+        return 0
     if len(argv) == 2 and argv[1] == "due":
         try:
             rows, _ = read_records(pathlib.Path(__file__).resolve().parent.parent / PERF_DIR)
@@ -305,7 +412,7 @@ def main(argv):
         except Exception as error:  # never stops a land
             print(f"land: perf due check skipped: {error}")
         return 0
-    print(f"usage: {argv[0]} due", file=sys.stderr)
+    print(f"usage: {argv[0]} due | compare", file=sys.stderr)
     return 2
 
 

@@ -761,3 +761,69 @@ Takibi conditions: fan on (3240 rpm at start, 8280 rpm at end), temperature star
 | ops/s usr+sys | - | not run |
 | reported s | 25.157 | not run |
 
+
+
+## 2026-12-20 rpi5 weekly record beside stored Linux
+
+Takibi commit 3766fbba98e9df54cd67ee0d2224e5983c6a4acf; record docs/perf/rpi5.jsonl of 2026-12-20T10:50:44Z, status ok, median of 5 repetitions (min-max in brackets).
+Takibi ELF: kernel/build/rpi5/kernel-production-shell.elf sha256:1139786fce783f15d8326fcdcbdfcd218c523bec2246ecfd2c270bbc28fe523d.
+Linux: stored reference rpi5-linux-2026-12-20 (2026-12-20T10:06:49Z), 6.18.60-v8-16k+, bootloader 000d3ca289ae790a2e46225eb11b319c67642b1a; Image fw 016253866bbd; one sample.
+Environment matches: True (usb_storage usb-stick-1, network not used by the load (no network peer)); benchmark files match: True.
+Arguments: seconds=10 jobs=64 loops=200.
+Waiting: sysbench (threads, memory) (#742 stages 2-3: CLONE_VM/CLONE_THREAD, futex, TLS); LTP subset (#742 stages 2-3: the thread-stage syscalls).
+
+### BusyBox xargs -P 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| clean runs | 5 | 1 |
+| wall s (host clock) | 14.07 [13.69-14.81] | 0.16 |
+| bogo-ops | - | - |
+| ops/s real | - | - |
+| ops/s usr+sys | - | - |
+| reported s | - | - |
+
+### stress-ng --fork 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| clean runs | 5 | 1 |
+| wall s (host clock) | 10.42 [9.57-10.55] | 10.08 |
+| bogo-ops | 1999 [1998-2000] | 88679 |
+| ops/s real | 200.00 [199.87-200.15] | 8867.82 |
+| ops/s usr+sys | 517.70 [477.37-542.37] | 2298.55 |
+| reported s | - | - |
+
+### stress-ng --exec 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| clean runs | 5 | 1 |
+| wall s (host clock) | 10.80 [10.64-11.43] | 10.01 |
+| bogo-ops | 202 [196-206] | 24237 |
+| ops/s real | 19.83 [19.14-19.99] | 2423.45 |
+| ops/s usr+sys | 10.32 [9.55-11.26] | 646.90 |
+| reported s | - | - |
+
+### stress-ng --pipe 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| clean runs | 5 | 1 |
+| wall s (host clock) | 10.34 [10.33-10.35] | 10.00 |
+| bogo-ops | 129374 [123555-130642] | 28947532 |
+| ops/s real | 12946.96 [12353.54-13077.71] | 2894777.35 |
+| ops/s usr+sys | 3270.12 [3150.41-3321.85] | 723747.14 |
+| reported s | - | - |
+
+### hackbench -P -p -g 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| clean runs | 5 | 1 |
+| wall s (host clock) | 26.07 [25.28-26.13] | 0.05 |
+| bogo-ops | - | - |
+| ops/s real | - | - |
+| ops/s usr+sys | - | - |
+| reported s | 25.573 [24.799-25.640] | 0.081 |
+

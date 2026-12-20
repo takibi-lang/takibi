@@ -482,8 +482,56 @@ def import_reference(args):
     return record
 
 
+# The benchmark files of the fixture, the same list (and order) the RPi5
+# Linux RAM init archive hashes into files.sha256
+# (scripts/build_rpi5_linux_ram_init.sh). The whole ext2 changes with every
+# build, so a weekly record matches the once-stored Linux reference by these
+# files, not by the image (#1955, #1158).
+BENCHMARK_FILES = ("bin/sh", "bin/busybox", "bin/busybox.static", "bin/taskset",
+                   "bin/stress-ng", "bin/hackbench", "bin/load.sh", "bin/load-job.sh",
+                   "etc/passwd", "etc/group")
+
+
+def fixture_files(image):
+    """{path: SHA-256} of BENCHMARK_FILES in an ext2 image (bytes), via debugfs."""
+    out = {}
+    with tempfile.TemporaryDirectory(prefix="takibi-fixture-files-") as scratch:
+        path = os.path.join(scratch, "fixture.img")
+        with open(path, "wb") as handle:
+            handle.write(image)
+        for name in BENCHMARK_FILES:
+            dumped = os.path.join(scratch, "file")
+            if os.path.exists(dumped):
+                os.unlink(dumped)
+            subprocess.run(["debugfs", "-R", f"dump /{name} {dumped}", path],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if not os.path.exists(dumped) or os.path.getsize(dumped) == 0:
+                raise ValueError(f"fixture has no /{name}")
+            with open(dumped, "rb") as handle:
+                out[name] = hashlib.sha256(handle.read()).hexdigest()
+    return out
+
+
+def parse_files_sha256(text):
+    """files.sha256 of the RPi5 Linux RAM init archive -> {path: SHA-256}."""
+    out = {}
+    for line in text.splitlines():
+        digest, _, name = line.partition("  ")
+        if len(digest) != 64 or not name:
+            raise ValueError(f"not a sha256sum line: {line!r}")
+        out[name] = digest
+    if tuple(out) != BENCHMARK_FILES:
+        raise ValueError("files.sha256 does not list BENCHMARK_FILES in order")
+    return out
+
+
 def rpi5_fixture_digest(elf):
     """Hash the decoded file-backed provision image in the launched ELF."""
+    return hashlib.sha256(rpi5_fixture_image(elf)).hexdigest()
+
+
+def rpi5_fixture_image(elf):
+    """The decoded file-backed provision image in the launched ELF."""
     data = elf.read_bytes()
     if data[:7] != b"\x7fELF\x02\x01\x01" or int.from_bytes(data[18:20], "little") != 183:
         raise ValueError("expected an AArch64 little-endian ELF64 image")
@@ -512,7 +560,7 @@ def rpi5_fixture_digest(elf):
     if int.from_bytes(container[12:16], "little") != extent // (
             lz4_image.BLOCK_SIZE * lz4_image.CHUNK_BLOCKS):
         raise ValueError("expected the 6 MiB embedded ext2 fixture")
-    return hashlib.sha256(lz4_image.unpack(container)).hexdigest()
+    return lz4_image.unpack(container)
 
 
 def matched_reference(args, reference, takibi_capture, fixture_digest=None):
@@ -677,7 +725,7 @@ def environment_lines(transcript_path, limit=12):
 
 def write_sample_json(path, args, record, reference, failure, kernel_identity,
                       kernel_elf_path, revision, fixture_digest, unimpl, transcript_path=None,
-                      conditions=None):
+                      conditions=None, fixture_files=None):
     """One sample, machine-readable, for scripts/perf_weekly.py (#1158)."""
     if isinstance(reference, dict):
         linux = {"kernel": reference.get("__kernel__"),
@@ -693,6 +741,7 @@ def write_sample_json(path, args, record, reference, failure, kernel_identity,
               "kernel_identity": kernel_identity,
               "kernel_elf": kernel_elf_path, "revision": revision,
               "fixture_sha256": fixture_digest,
+              "fixture_files": fixture_files,
               "conditions": conditions,
               "unimpl": None if unimpl is None else [list(pair) for pair in unimpl],
               "environment_lines": environment_lines(transcript_path)}
@@ -925,12 +974,22 @@ def main():
     # the host's CPUs.
     if reference is None and not args.no_reference:
         reference = reference_for(args, artifact_dir, stall_seconds, image)
-    if isinstance(reference, dict):
+    # The launched fixture's identity, whether or not Linux is compared: a
+    # weekly record matches the stored reference by it (#1955).
+    files = None
+    fixture_problem = None
+    try:
         if args.platform == "rpi5":
-            try:
-                fixture_digest = rpi5_fixture_digest(Path(boot_dir.name) / "kernel.elf")
-            except (OSError, ValueError, struct.error, subprocess.CalledProcessError) as error:
-                reference = f"cannot verify the launched Takibi embedded fixture: {error}"
+            fixture_image = rpi5_fixture_image(Path(boot_dir.name) / "kernel.elf")
+            fixture_digest = hashlib.sha256(fixture_image).hexdigest()
+        else:
+            fixture_image = Path(image).read_bytes()
+        files = fixture_files(fixture_image)
+    except (OSError, ValueError, struct.error, subprocess.CalledProcessError) as error:
+        fixture_problem = f"cannot verify the launched Takibi embedded fixture: {error}"
+    if isinstance(reference, dict):
+        if args.platform == "rpi5" and fixture_digest is None:
+            reference = fixture_problem
         reference = matched_reference(args, reference, workload_capture, fixture_digest)
         # An explicit supplied comparison is a request to match. The
         # automatic QEMU column may be unavailable without failing Takibi.
@@ -953,7 +1012,8 @@ def main():
     if args.json:
         write_sample_json(args.json, args, record, reference, failure,
                           kernel_identity, kernel_elf_path, revision,
-                          fixture_digest, unimpl, transcript_path, conditions)
+                          fixture_digest, unimpl, transcript_path, conditions,
+                          fixture_files=files)
     with open(report_path, "w", encoding="ascii") as handle:
         handle.write("\n".join(lines) + "\n")
     for line in lines:

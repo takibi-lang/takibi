@@ -51,8 +51,31 @@ is then stored with:
 ```sh
 python3 scripts/perf_weekly.py --record-linux-reference \
   --linux-transcript T --linux-timing-log L --reference-id ID \
-  --firmware F --usb-storage U --network N [--linux-kernel V]
+  --firmware F --usb-storage U --network N [--linux-kernel V] \
+  --linux-ram-init kernel/build/user/rpi5-linux/initramfs.cpio
 ```
+
+`--linux-ram-init` (required on the RPi5) is the RAM init archive the run
+booted; its `files.sha256` becomes the reference's `fixture_files`.
+
+### Matching a record to the reference (#1955)
+
+The embedded ext2 image changes with every build, so its SHA-256 can never
+equal one stored once per environment. A record matches by the benchmark
+files instead: `run_kernel_load.py` hashes `BENCHMARK_FILES` (the list
+`scripts/build_rpi5_linux_ram_init.sh` hashes) out of the launched fixture
+on every run, the record keeps them as `board.fixture_files`, and
+`linux.fixture_matches` is true when they equal the reference's
+`fixture_files`. `scripts/check_perf_records.py` recomputes every stored
+`linux` section from its reference. `python3 scripts/perf_records.py
+compare` prints the newest linked record beside its reference as a
+`docs/LOAD_SERIES.md` section.
+
+The production record of 2026-12-20 (commit 3766fbba9) was measured before
+the reference landed and was linked afterwards: its `fixture_sha256` and
+`fixture_files` were taken from the byte-identical ELF
+(sha256 1139786f...), and the reference's `fixture_files` from the archive
+it booted (initramfs.cpio sha256 311eb943...).
 
 The transcript must pass the checks that `run_kernel_load.py` applies to a
 supplied Linux transcript: workload arguments, phase order, and the
@@ -87,7 +110,7 @@ so these fields are `unrecorded` unless they are given.
 | `status`, `failure` | `ok` with `null`, or `failed` with the reasons from every failed repetition. |
 | `arguments` | `seconds`, `jobs`, `loops`, `repetitions`. |
 | `kernel` | `elf` (repository path), `image` (`production` or `test`, below), `sha256` of the launched ELF (`null` if repetitions differ), `space` with `text`, `rodata`, `data`, `bss`, `file_bytes` in bytes. |
-| `board` | `tree_clean`, `host_loadavg`, `usb_storage`, `network`, `boot_environment_lines`, the RPi5's `serial_dev` and `swd_speed` or the QEMU `vcpus`, and the launched fixture's `fixture_sha256` list. |
+| `board` | `tree_clean`, `host_loadavg`, `usb_storage`, `network`, `boot_environment_lines`, the RPi5's `serial_dev` and `swd_speed` or the QEMU `vcpus`, the launched fixture's `fixture_sha256` list, and its benchmark files' `fixture_files`. |
 | `programs` | Per phase (`xargs`, `fork`, `exec`, `pipe`, `hackbench`): `runs` (clean repetitions), `statuses`, and `{median,min,max}` of each of `host_seconds`, `bogo_ops`, `ops_per_real_second`, `ops_per_cpu_second` and `reported_seconds` over the clean repetitions. |
 | `waiting` | `{program, waits_for}` for each program not measured. |
 | `linux` | `status` is one of: `referenced` (RPi5; `reference_id`, `environment_matches`, `fixture_matches`); `recorded` (QEMU's automatic per-run column; `kernel`, `samples`, `programs` as above); `pending manual step` (`procedure`); or `unavailable` (`reason`). |
@@ -96,7 +119,7 @@ so these fields are `unrecorded` unless they are given.
 A stored Linux reference in `linux-reference.jsonl` has `schema`,
 `kind: "linux-reference"`, a unique `id`, `date`, `platform`,
 `linux_kernel`, `board`, `firmware`, `usb_storage`, `network`,
-`fixture_sha256`, `arguments` (`seconds`, `jobs`, `loops`), `programs` (one
+`fixture_sha256`, optional `fixture_files`, `arguments` (`seconds`, `jobs`, `loops`), `programs` (one
 sample, so median = min = max) and `source`. A weekly record without
 `--linux-reference-id` names the newest reference with the same platform
 and arguments.

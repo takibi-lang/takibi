@@ -35,12 +35,15 @@ os.environ.pop('TAKIBI_LAND_FULL', None)
 NOW = datetime.datetime(2026, 12, 9, 12, 0, 0, tzinfo=datetime.timezone.utc)
 
 
+FILES = {name: "e" * 64 for name in rkl.BENCHMARK_FILES}
+
+
 def planted_record(refs=()):
     args = types.SimpleNamespace(platform="rpi5", seconds=10, jobs=64, loops=200,
                                  repetitions=2, linux_reference_id="")
     sample = {"failure": None, "kernel_identity": "x sha256:" + "a" * 64,
               "kernel_elf": None, "fixture_sha256": "b" * 64, "unimpl": [],
-              "linux": {"none": "no transcript"},
+              "fixture_files": dict(FILES), "linux": {"none": "no transcript"},
               "record": {"fork": {"status": 0, "host_seconds": 10.5, "bogo_ops": 17,
                                   "ops_per_real_second": 1.7, "ops_per_cpu_second": 0.0}}}
     other = {**sample, "record": {"fork": {**sample["record"]["fork"], "host_seconds": 11.5}}}
@@ -135,6 +138,29 @@ def problems():
         out.append(f"a stored reference is not named by id: {linux}")
     if linux.get("environment_matches") is not True or linux.get("fixture_matches") is not True:
         out.append(f"a matching environment and fixture are not recognised: {linux}")
+    # #1955: the image digest changes with every build; the benchmark
+    # files decide the match, and a reference without them never matches.
+    drifted = planted_record([{**ref, "fixture_sha256": "d" * 64}])["linux"]
+    if drifted.get("fixture_matches") is not True:
+        out.append(f"an image digest that drifted with equal benchmark files is a mismatch: {drifted}")
+    changed = planted_record([{**ref, "fixture_files": {**FILES, "bin/stress-ng": "f" * 64}}])
+    if changed["linux"].get("fixture_matches") is not False:
+        out.append("a changed benchmark file still matches the reference")
+    if planted_record([{k: v for k, v in ref.items() if k != "fixture_files"}])[
+            "linux"].get("fixture_matches") is not False:
+        out.append("a reference without fixture_files matches")
+    if not pr.link_problems([{**referenced, "linux": {**linux, "fixture_matches": False}}], [ref]):
+        out.append("a stored linux section that disagrees with its reference is accepted")
+    out += pr.link_problems(rows, refs)
+    if pr.reference_problems({**ref, "fixture_files": {"bin/sh": "x"}}) == []:
+        out.append("a reference with a malformed fixture_files is accepted")
+    script = (REPO_ROOT / "scripts/build_rpi5_linux_ram_init.sh").read_text(encoding="ascii")
+    listed = script.split("for path in ", 1)[1].split("; do", 1)[0].replace("\\", " ").split()
+    if tuple(listed) != rkl.BENCHMARK_FILES:
+        out.append(f"run_kernel_load.BENCHMARK_FILES differs from the RAM init list: {listed}")
+    table = pr.compare_section(referenced, ref)
+    if "| bogo-ops | 17 | 4987 |" not in table or "benchmark files match: True" not in table:
+        out.append("the compare table does not set the record beside its reference")
     other_args = planted_record([{**ref, "arguments": {"seconds": 5, "jobs": 64, "loops": 200}}])
     if other_args["linux"]["status"] != "pending manual step":
         out.append("a reference for other arguments was named")
@@ -146,9 +172,10 @@ def problems():
     out.extend(image_problems(row))
     # The controls above: built record, spread, linux state, waiting,
     # each planted defect, the no-record notice, three ages, land, light
-    # list, the eight stored-reference controls, and the two
+    # list, the eight stored-reference controls, the eight #1955 fixture
+    # and compare controls, and the two
     # environment-line controls.
-    return out, len(rows), 4 + len(defects) + 1 + 3 + 2 + 8 + 2 + IMAGE_CONTROLS
+    return out, len(rows), 4 + len(defects) + 1 + 3 + 2 + 8 + 8 + 2 + IMAGE_CONTROLS
 
 
 ENVIRONMENT_KEPT = ["rootfs: ext2 on usb", "usb msc: ready sector=512",
@@ -215,7 +242,7 @@ def planted_reference():
     imported = {"__kernel__": "6.18.60-v8-16k+", "__fixture_sha256__": "b" * 64,
                 "fork": {"status": 0, "bogo_ops": 4987, "ops_per_real_second": 498.6,
                          "ops_per_cpu_second": 126.1, "host_seconds": 10.2}}
-    return pw.build_reference(args, imported, NOW)
+    return pw.build_reference(args, imported, NOW, dict(FILES))
 
 
 def main():

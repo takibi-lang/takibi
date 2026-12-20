@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 from unittest.mock import patch
@@ -193,8 +194,46 @@ class FakeLoadSession:
         pass
 
 
+def check_fixture_files():
+    """#1955: benchmark-file identity of a fixture, taken on every run."""
+    names = run_kernel_load.BENCHMARK_FILES
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        for name in names:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(name.encode() + b" body")
+        image = Path(tmp) / "fixture.img"
+        subprocess.run(["mke2fs", "-q", "-t", "ext2", "-d", str(root), str(image), "1M"],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        want = {name: hashlib.sha256(name.encode() + b" body").hexdigest() for name in names}
+        if run_kernel_load.fixture_files(image.read_bytes()) != want:
+            sys.exit("FAIL run-kernel-load-controls: wrong benchmark file hashes (#1955)")
+        listing = "".join(f"{want[name]}  {name}\n" for name in names)
+        if run_kernel_load.parse_files_sha256(listing) != want:
+            sys.exit("FAIL run-kernel-load-controls: files.sha256 read wrongly (#1955)")
+        (root / "bin/hackbench").unlink()
+        bare = Path(tmp) / "bare.img"
+        subprocess.run(["mke2fs", "-q", "-t", "ext2", "-d", str(root), str(bare), "1M"],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            run_kernel_load.fixture_files(bare.read_bytes())
+        except ValueError:
+            pass
+        else:
+            sys.exit("FAIL run-kernel-load-controls: a fixture without hackbench has an identity")
+    # Weekly records carry no Linux transcript; the identity must not hang
+    # on one (it did before #1955).
+    source = Path(run_kernel_load.__file__).read_text(encoding="ascii")
+    taken = source.find("files = fixture_files(fixture_image)")
+    compared = source.find("    if isinstance(reference, dict):\n"
+                           "        if args.platform == \"rpi5\" and fixture_digest is None")
+    if taken < 0 or compared < 0 or taken > compared:
+        sys.exit("FAIL run-kernel-load-controls: the fixture identity waits on a Linux reference")
+
+
 def main():
     check_automatic_comparison()
+    check_fixture_files()
     exec_failed = ("\nload: begin exec\n"
                    "stress-ng: fail:  [10] exec: child open on /dev/zero failed\n"
                    "stress-ng: metrc: [7] exec 9 1.15 0.06 1.25 7.81 6.86\n"
