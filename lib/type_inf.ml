@@ -9974,17 +9974,28 @@ let check_const_shadowing (fdef : Ast.func) =
     | Ast.ForEach (name, _, body) ->
         if Const_env.find name <> None then reject s.loc name;
         List.iter go_stmt body
-    | Ast.Match (_, arms) ->
-        List.iter (function
-          | Ast.ArmVariant (_, _, binding, b) ->
-              Option.iter (function Ast.PayloadBind (name, _) ->
-                  if Const_env.find name <> None then reject s.loc name
-                | Ast.PayloadIgnore -> ()) binding;
-              List.iter go_stmt b
-          | Ast.ArmWild b | Ast.ArmMiss b            -> List.iter go_stmt b
-          | Ast.ArmIntLit (_, b) | Ast.ArmByteSliceLit (_, b) -> List.iter go_stmt b
-        ) arms
-    | _ -> ()
+    | Ast.Match (_, arms) -> go_arms s.loc arms
+    (* GitHub issue #1930 (#1713): tuple and let-match binders are locals
+       too; the walk names every statement form, so a new binder form is a
+       compile error here rather than a silent `_` pass. *)
+    | Ast.LetTuple (names, _) ->
+        List.iter (fun name ->
+          if Const_env.find name <> None then reject s.loc name) names
+    | Ast.LetMatch (_, name, _, _, arms) ->
+        if Const_env.find name <> None then reject s.loc name;
+        go_arms s.loc arms
+    | Ast.Return _ | Ast.Expr _ | Ast.Yield _ | Ast.Break | Ast.Continue
+    | Ast.StaticAssert _ -> ()
+  and go_arms loc arms =
+    List.iter (function
+      | Ast.ArmVariant (_, _, binding, b) ->
+          Option.iter (function Ast.PayloadBind (name, _) ->
+              if Const_env.find name <> None then reject loc name
+            | Ast.PayloadIgnore -> ()) binding;
+          List.iter go_stmt b
+      | Ast.ArmWild b | Ast.ArmMiss b            -> List.iter go_stmt b
+      | Ast.ArmIntLit (_, b) | Ast.ArmByteSliceLit (_, b) -> List.iter go_stmt b
+    ) arms
   in
   List.iter go_stmt fdef.body
 

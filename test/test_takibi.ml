@@ -22293,6 +22293,24 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
        {|generic struct VGS_B(N: usize) { data: [u8; N]; tail: u32; }
 fn vgs_pick(b: &VGS_B(N), a: usize) -> usize { let m: usize = a + 2; let mut s: usize = m; for k: usize in 0..<3 { s = s + k; } return s + N; }
 fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
+  (* GitHub issue #1930 (#1713): let-match and tuple binders are checked
+     too; a let-match LIMIT used to narrow `i < LIMIT` by the const's 4
+     while the machine compared against the local. *)
+  Alcotest.test_case
+    "issue #1930: let-match and tuple binders shadowing a constant are rejected"
+    `Quick
+    (fun () ->
+       expect_type_error "'LIM1930' shadows a global constant"
+         "variant Pick1930 { A; B; }
+          const LIM1930: usize = 4;
+          fn f1930(p: Pick1930) -> usize {
+            let LIM1930: usize = match p { Pick1930::A => { 100 } Pick1930::B => { 200 } };
+            return LIM1930; }" ();
+       expect_type_error "'TUP1930' shadows a global constant"
+         "const TUP1930: usize = 4;
+          fn pair1930() -> (usize, usize) { return (1, 2); }
+          fn g1930() -> usize {
+            let (TUP1930, other) = pair1930(); return TUP1930 + other; }" ());
 
   (* -- Slice type (P1): fat value {ptr, usize len} + minimum-length proofs -- *)
 
