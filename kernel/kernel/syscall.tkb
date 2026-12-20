@@ -204,7 +204,7 @@ const LINUX_RLIMIT_NOFILE: usize = 7;
 // Linux's RLIM_NLIMITS (include/uapi/asm-generic/resource.h): the number of
 // resources that exist, and therefore the first invalid one.
 const LINUX_RLIM_NLIMITS: usize = 16;
-let LINUX_RLIM64_INFINITY: usize = 0 - 1;
+const LINUX_RLIM64_INFINITY: u64 = 0xFFFFFFFFFFFFFFFF;
 const LINUX_SYSLOG_ACTION_READ_ALL: usize = 3;
 const LINUX_SYSLOG_ACTION_SIZE_BUFFER: usize = 10;
 
@@ -455,19 +455,29 @@ private fn syscall_ext2_reader_take(reader: &mut SyscallExt2Reader) -> bool {
 // rather than through a pointer cast onto the buffer: the cast would be
 // unsafe (issue #316) and would assume an alignment a u8 array does not
 // promise, and this is called twice per prlimit64 call.
-private fn syscall_rlimit_store(field: borrow uninit [u8; 8..], value: usize)
+// The values are u64 on every target, as in the ABI (#1931).
+private fn syscall_rlimit_store(field: borrow uninit [u8; 8..], value: u64)
         ensures init(field[0..<8]) {
     for i: usize in 0..<8 {
-        field[i] = ((value >> (i * 8)) & 0xFF) as u8;
+        field[i] = ((value >> ((i * 8) as u64)) & 0xFF) as u8;
     }
 }
 
-private fn syscall_rlimit_load(field: borrow [u8; 8..]) -> usize {
-    let mut value: usize = 0;
+private fn syscall_rlimit_load(field: borrow [u8; 8..]) -> u64 {
+    let mut value: u64 = 0;
     for i: usize in 0..<8 {
-        value = value | ((field[i] as usize) << (i * 8));
+        value = value | ((field[i] as u64) << ((i * 8) as u64));
     }
     return value;
+}
+
+// A limit for the fd table, whose limits are usize: one past usize is
+// reported as the largest usize, which the table refuses as too large
+// exactly as it would have refused the wider value.
+private fn syscall_rlimit_narrow(value: u64) -> usize {
+    let most: usize = ~(0 as usize);
+    if (value > most as u64) { return most; }
+    return value as usize;
 }
 
 // GitHub issue #392: CloneFileState and UartBlockDelivery, and the two
@@ -10091,11 +10101,11 @@ private fn syscall_prlimit64_with(slot: borrow SyscallSlot[0],
     }
     // Snapshot and validate the proposal before overwriting the scratch
     // slot or publishing the old pair to user memory.
-    let mut new_soft: usize = 0;
-    let mut new_hard: usize = 0;
+    let mut new_soft: u64 = 0;
+    let mut new_hard: u64 = 0;
     if (x2 != 0) {
         match user_range_check_read(current_authority, x2,
-                                    sizeof(usize) * 2) {
+                                    sizeof(u64) * 2) {
             UserReadRangeResult::Fault => {
                 return SyscallAction::Resume(LINUX_EFAULT);
             }
@@ -10103,7 +10113,7 @@ private fn syscall_prlimit64_with(slot: borrow SyscallSlot[0],
                 if (copy_from_user_span(
                         range,
                         syscall_scratch[slot.index].rlimit_buffer as []u8,
-                        0, sizeof(usize) * 2) == false) {
+                        0, sizeof(u64) * 2) == false) {
                     return SyscallAction::Resume(LINUX_EFAULT);
                 }
             }
@@ -10115,8 +10125,8 @@ private fn syscall_prlimit64_with(slot: borrow SyscallSlot[0],
     }
     // The two 8-byte stores below initialize all bytes of the old pair
     // independently of whether the scratch slot received a proposal.
-    let mut soft: usize = LINUX_RLIM64_INFINITY;
-    let mut hard: usize = LINUX_RLIM64_INFINITY;
+    let mut soft: u64 = LINUX_RLIM64_INFINITY;
+    let mut hard: u64 = LINUX_RLIM64_INFINITY;
     if (x1 == LINUX_RLIMIT_NOFILE) {
         match unified_process_fd_limit(kernel_syscall_process_key()) {
             UnifiedFdLimitResult::Missing => {
@@ -10124,8 +10134,8 @@ private fn syscall_prlimit64_with(slot: borrow SyscallSlot[0],
             }
             UnifiedFdLimitResult::Found(pair) => {
                 let (live_soft, live_hard) = pair;
-                soft = live_soft;
-                hard = live_hard;
+                soft = live_soft as u64;
+                hard = live_hard as u64;
             }
         }
     }
@@ -10133,7 +10143,7 @@ private fn syscall_prlimit64_with(slot: borrow SyscallSlot[0],
     // output leaves the current limit intact.
     if (x3 != 0) {
         match user_range_check_write(current_authority, x3,
-                                     sizeof(usize) * 2) {
+                                     sizeof(u64) * 2) {
             UserWriteRangeResult::Fault => {
                 return SyscallAction::Resume(LINUX_EFAULT);
             }
@@ -10157,7 +10167,8 @@ private fn syscall_prlimit64_with(slot: borrow SyscallSlot[0],
     // not have at all was refused above.
     if (x1 != LINUX_RLIMIT_NOFILE) { return SyscallAction::Resume(0); }
     match unified_process_fd_limit_configure(
-            kernel_syscall_process_key(), new_soft, new_hard) {
+            kernel_syscall_process_key(), syscall_rlimit_narrow(new_soft),
+            syscall_rlimit_narrow(new_hard)) {
         UnifiedFdResult::Invalid => {
             return SyscallAction::Resume(LINUX_EINVAL);
         }

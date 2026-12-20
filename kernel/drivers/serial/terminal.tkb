@@ -22,32 +22,33 @@ variant TerminalEcho { None; Byte(u8); Control(u8); }
 
 // The 36 termios bytes, little-endian in five words rather than an array: this
 // record travels by value through a guarded place, and an array in a by-value
-// record reaches the backend as a copy one byte at a time (#962).
+// record reaches the backend as a copy one byte at a time (#962). The words
+// are u64, not usize: eight bytes go in each on every target (#1931).
 struct TerminalSettings {
-    word0: usize;
-    word1: usize;
-    word2: usize;
-    word3: usize;
-    word4: usize;
+    word0: u64;
+    word1: u64;
+    word2: u64;
+    word3: u64;
+    word4: u64;
     initialized: bool;
 }
 
 private fn terminal_settings_get(settings: borrow &mut TerminalSettings,
                                  index: {0..<TERMINAL_TERMIOS_BYTES as usize}) -> u8 {
     let shift: usize = (index % 8) * 8;
-    let mut word: usize = settings.word4;
+    let mut word: u64 = settings.word4;
     if (index < 8) { word = settings.word0; }
     else if (index < 16) { word = settings.word1; }
     else if (index < 24) { word = settings.word2; }
     else if (index < 32) { word = settings.word3; }
-    return ((word >> shift) & 0xFF) as u8;
+    return ((word >> (shift as u64)) & 0xFF) as u8;
 }
 
 private fn terminal_settings_set(settings: borrow &mut TerminalSettings,
                                  index: {0..<TERMINAL_TERMIOS_BYTES as usize}, value: u8) {
     let shift: usize = (index % 8) * 8;
-    let clear: usize = ~(0xFF << shift);
-    let bits: usize = (value as usize) << shift;
+    let clear: u64 = ~((0xFF as u64) << (shift as u64));
+    let bits: u64 = (value as u64) << (shift as u64);
     if (index < 8) { settings.word0 = (settings.word0 & clear) | bits; }
     else if (index < 16) { settings.word1 = (settings.word1 & clear) | bits; }
     else if (index < 24) { settings.word2 = (settings.word2 & clear) | bits; }

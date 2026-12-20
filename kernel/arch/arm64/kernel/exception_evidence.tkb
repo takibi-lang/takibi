@@ -694,16 +694,18 @@ private fn ddb_read_kernel_word(address: usize)
     if (address > 0xFFFFFFFFFFFFFFFF - 8) {
         return DdbWordReadResult::Fault;
     }
-    let mut value: usize = 0;
+    // An AArch64 word (a descriptor, a saved frame word) is eight bytes;
+    // gathered in a u64 so the shifts are in range at any usize width (#1931).
+    let mut value: u64 = 0;
     for byte: usize in 0..<8 {
         match ddb_read_kernel_byte(address + byte) {
             DdbByteReadResult::Fault => { return DdbWordReadResult::Fault; }
             DdbByteReadResult::Read(part) => {
-                value = value | ((part & 0xFF) << (byte * 8));
+                value = value | (((part & 0xFF) as u64) << ((byte * 8) as u64));
             }
         }
     }
-    return DdbWordReadResult::Read(value);
+    return DdbWordReadResult::Read(value as usize);
 }
 
 private fn ddb_translate_user(stopped: borrow MachineStopped[&kernel_world_stop],

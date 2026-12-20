@@ -77,8 +77,11 @@ use "kernel/lib/occupancy.tkb";
 // between CPUs, because a line is written to the UART after its commit.
 const KERNEL_LOG_SLOT_COUNT: usize = 256;
 const KERNEL_LOG_SLOT_BYTES: usize = 160;
-const KERNEL_LOG_SLOT_WORDS: usize = 20;
-const KERNEL_LOG_TEXT_WORDS: usize = 5120;
+// The text is packed a word's bytes to an AtomicWord, so the word count
+// follows the target's word width (#1931): 20 a slot on AArch64, 40 on RV32.
+const KERNEL_LOG_WORD_BYTES: usize = sizeof(usize);
+const KERNEL_LOG_SLOT_WORDS: usize = KERNEL_LOG_SLOT_BYTES / KERNEL_LOG_WORD_BYTES;
+const KERNEL_LOG_TEXT_WORDS: usize = KERNEL_LOG_SLOT_COUNT * KERNEL_LOG_SLOT_WORDS;
 // The most slots one record spans: 1/64 of the ring, so one long line cannot
 // overwrite more than a sliver of the history.
 const KERNEL_LOG_RECORD_SLOTS: usize = 4;
@@ -494,8 +497,8 @@ private fn kernel_log_write(token: borrow LogReservation[0],
                                kernel_log_owner_word(mark, token.cpu));
             for word: usize in 0..<KERNEL_LOG_SLOT_WORDS {
                 let mut value: usize = 0;
-                for byte: usize in 0..<8 {
-                    let offset: usize = index * KERNEL_LOG_SLOT_BYTES + word * 8 + byte;
+                for byte: usize in 0..<KERNEL_LOG_WORD_BYTES {
+                    let offset: usize = index * KERNEL_LOG_SLOT_BYTES + word * KERNEL_LOG_WORD_BYTES + byte;
                     if (offset < length && offset < KERNEL_LOG_LINE_BYTES) {
                         let safe_offset: {0..<KERNEL_LOG_LINE_BYTES as usize} = offset;
                         let byte_value: u8 = kernel_log_core_state[cpu].line[safe_offset];
@@ -2085,11 +2088,11 @@ private fn kernel_log_copy_slot_text(snapshot: borrow &mut KernelLogSnapshot, sl
                                      overwrite_mid_copy: bool) !{unsafe} {
     for byte_index: usize in 0..<KERNEL_LOG_SLOT_BYTES {
         if (byte_index < count) {
-            let word_index: usize = slot * KERNEL_LOG_SLOT_WORDS + byte_index / 8;
+            let word_index: usize = slot * KERNEL_LOG_SLOT_WORDS + byte_index / KERNEL_LOG_WORD_BYTES;
             if (word_index < KERNEL_LOG_TEXT_WORDS) {
                 let safe_word: {0..<KERNEL_LOG_TEXT_WORDS as usize} = word_index;
                 let word: usize = kernel_log_observe(&kernel_log_text[safe_word]);
-                kernel_log_snapshot_push(snapshot, ((word >> ((byte_index % 8) * 8)) & 0xFF) as u8);
+                kernel_log_snapshot_push(snapshot, ((word >> ((byte_index % KERNEL_LOG_WORD_BYTES) * 8)) & 0xFF) as u8);
             }
             if (byte_index == 0 && overwrite_mid_copy) {
                 kernel_log_overwrite_slot_for_probe(record);
@@ -2455,11 +2458,11 @@ fn kernel_log_raw_text_byte(seq: usize, index: usize) -> u8 !{unsafe} {
     let slot: {0..<KERNEL_LOG_SLOT_COUNT as usize} =
         kernel_log_slot_of(seq + index / KERNEL_LOG_SLOT_BYTES);
     let offset: usize = index % KERNEL_LOG_SLOT_BYTES;
-    let word_index: usize = slot * KERNEL_LOG_SLOT_WORDS + offset / 8;
+    let word_index: usize = slot * KERNEL_LOG_SLOT_WORDS + offset / KERNEL_LOG_WORD_BYTES;
     if (word_index >= KERNEL_LOG_TEXT_WORDS) { return 0; }
     let safe_word: {0..<KERNEL_LOG_TEXT_WORDS as usize} = word_index;
     let word: usize = kernel_log_observe(&kernel_log_text[safe_word]);
-    return ((word >> ((offset % 8) * 8)) & 0xFF) as u8;
+    return ((word >> ((offset % KERNEL_LOG_WORD_BYTES) * 8)) & 0xFF) as u8;
 }
 
 // One byte of a probe line: staged and retained like any other, but never
@@ -2937,7 +2940,7 @@ fn kernel_log_bounds_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     static_assert(KERNEL_LOG_TEXT_WORDS ==
                   KERNEL_LOG_SLOT_COUNT * KERNEL_LOG_SLOT_WORDS,
                   "one run of text words per slot");
-    static_assert(KERNEL_LOG_SLOT_BYTES == KERNEL_LOG_SLOT_WORDS * 8,
+    static_assert(KERNEL_LOG_SLOT_BYTES == KERNEL_LOG_SLOT_WORDS * KERNEL_LOG_WORD_BYTES,
                   "a slot's text is whole words");
     static_assert(KERNEL_LOG_LINE_BYTES ==
                   KERNEL_LOG_RECORD_SLOTS * KERNEL_LOG_SLOT_BYTES,

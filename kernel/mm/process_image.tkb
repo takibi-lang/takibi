@@ -3260,7 +3260,7 @@ fn process_image_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 //   touched after the fork would be private to each.
 const MMAP_REGION_WORDS: usize = 64;
 struct MmapRegionBitmap {
-    word: [usize; MMAP_REGION_WORDS];
+    word: [u64; MMAP_REGION_WORDS]; // 64 pages a word on every target (#1931)
 }
 private let mut mmap_region_pool: RegionPool(MmapRegionBitmap);
 // Eight 512-byte bitmaps to a page.
@@ -3448,7 +3448,7 @@ inline fn mmap_region_contains(page: usize) -> bool {
 private fn mmap_bitmap_held(bitmap: borrow &mut MmapRegionBitmap, offset: usize) -> bool {
     let at: usize = offset / 64;
     if (at < MMAP_REGION_WORDS) {
-        return ((bitmap.word[at] >> (offset % 64)) & 1) == 1;
+        return ((bitmap.word[at] >> ((offset % 64) as u64)) & 1) == 1;
     }
     return false;
 }
@@ -3457,7 +3457,7 @@ private fn mmap_bitmap_set(bitmap: borrow &mut MmapRegionBitmap, offset: usize,
                            held: bool) {
     let at: usize = offset / 64;
     if (at < MMAP_REGION_WORDS) {
-        let bit: usize = 1 << (offset % 64);
+        let bit: u64 = (1 as u64) << ((offset % 64) as u64);
         if (held) { bitmap.word[at] = bitmap.word[at] | bit; }
         else { bitmap.word[at] = bitmap.word[at] & ~bit; }
     }
