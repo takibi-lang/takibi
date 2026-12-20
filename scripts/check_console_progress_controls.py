@@ -76,7 +76,14 @@ def reap_parse_cases():
     assert count(zombie + interleaved + begin[1:] + ps_one + end) == 1
 
 
-def pty_case(events, want_pass, ceiling=28.0, exit_delay=0.0):
+def driver_poll_bound():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import httpd_listener_poll
+    return httpd_listener_poll.PS_POLLS
+
+
+def pty_case(events, want_pass, ceiling=28.0, exit_delay=0.0, reap_counts=(1,), expected=None,
+             reap_sent=None):
     CASES.note()
     path = ROOT / "scripts/run_kernel_shell_qemu_smoketest.py"
     spec = importlib.util.spec_from_file_location("pty_progress_control", path)
@@ -86,6 +93,8 @@ def pty_case(events, want_pass, ceiling=28.0, exit_delay=0.0):
     clock = Clock([(at, lambda data=data: queue.append(data)) for at, data in events])
     done = False
     done_at = None
+    reap_counts = list(reap_counts)
+    reap_sent = [] if reap_sent is None else reap_sent
 
     def write(_fd, data):
         nonlocal done, done_at
@@ -99,7 +108,11 @@ def pty_case(events, want_pass, ceiling=28.0, exit_delay=0.0):
         elif data == b"continue\n":
             answer = b"ddb: continuing\n"
         elif data == driver.HTTPD_REAP_LINE:
-            answer = (b"\n" + driver.HTTPD_REAP_BEGIN + b"\n1 /bin/httpd -f -p 8080 -h /\n" +
+            # GitHub issue #1926: successive ps answers; the last repeats.
+            reap_sent.append(clock.now)
+            workers = reap_counts.pop(0) if len(reap_counts) > 1 else reap_counts[0]
+            answer = (b"\n" + driver.HTTPD_REAP_BEGIN + b"\n" +
+                      b"1 /bin/httpd -f -p 8080 -h /\n" * workers +
                       driver.HTTPD_REAP_END + b"\n # ")
         elif data == driver.COMMAND_LINE:
             answer = driver.COMMAND_OUTPUT
@@ -142,6 +155,10 @@ def pty_case(events, want_pass, ceiling=28.0, exit_delay=0.0):
                 driver.run_one("halt", 0)
         except RuntimeError as error:
             status = False
+            if expected is not None:
+                assert expected in str(error), error
+                assert not want_pass
+                return clock.now
             assert ('timed out waiting for ash command response' in str(error)
                     or 'timed out waiting for Ctrl-] cleanup' in str(error)), error
         rows = [json.loads(line) for line in
@@ -165,6 +182,7 @@ def pty_case(events, want_pass, ceiling=28.0, exit_delay=0.0):
     if want_pass:
         assert clock.now > 8.0 and b"continue\n" in sent and done, sent
         assert "PASS (halt, all cores parked)" in output.getvalue()
+    assert expected is None, expected
     return clock.now
 
 
@@ -437,6 +455,22 @@ def main():
     progress = [(4.0, b"boot\n"), (10.0, b"boot\n"), (16.0, ready)]
     assert pty_case(progress, True, exit_delay=5.0) > 20
     assert pty_case(progress, False, exit_delay=20.0) > 30
+    # GitHub issue #1926: the httpd reap check takes fresh ps snapshots, one
+    # PS_POLL_SECONDS apart, until only the listener remains (as #1920 did on
+    # the RPi5); a worker that never exits or a missing listener still fails.
+    polls = driver_poll_bound()
+    sent = []
+    assert pty_case(progress, True, reap_counts=(2, 1), reap_sent=sent) < 28.0
+    assert len(sent) == 2 and sent[1] - sent[0] >= 1.0, sent
+    sent = []
+    pty_case(progress, True, reap_counts=(2,) * (polls - 1) + (1,), reap_sent=sent)
+    assert len(sent) == polls, sent
+    sent = []
+    pty_case(progress, False, reap_counts=(2,) * polls + (1,), reap_sent=sent,
+             expected=f"ps showed 2 HTTPd processes; expected one listener (after {polls} of {polls}")
+    assert len(sent) == polls, sent
+    pty_case(progress, False, reap_counts=(0,), expected="ps showed 0")
+    pty_case(progress, False, reap_counts=(2, 0), expected="ps showed 0")
     assert pty_case([], False) == 8.0
     assert pty_case([(4.0, b"boot\n")], False) == 12.0
     assert pty_case([(at, b"boot\n") for at in range(4, 40, 4)], False) == 28.0

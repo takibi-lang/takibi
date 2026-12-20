@@ -17,6 +17,7 @@ from qemu_vcpu_lease import lease, shell_vcpus
 from progress_timeout import ProgressTimeout
 from await_timing import AwaitTiming
 from typed_marker import typed_marker
+from httpd_listener_poll import ListenerPoll, PS_POLL_SECONDS
 from reboot_hung_core import hung_core_stop_problems
 
 
@@ -232,6 +233,12 @@ def run_one(command, http_offset):
     command_sent = False
     reap_check_sent = False
     reap_check_done = False
+    # GitHub issue #1926: fresh ps snapshots, bounded like the RPi5 smoke's
+    # (#1920). reap_from is where the current snapshot's output starts;
+    # reap_next_at is when the next one is due after a worker was listed.
+    reap_poll = ListenerPoll()
+    reap_from = 0
+    reap_next_at = None
     http_checked = False
     started = time.monotonic()
     # ProgressTimeout reads a ceiling as seconds from start; 0 means none.
@@ -280,21 +287,25 @@ def run_one(command, http_offset):
                         startup_timing.record("shell ready", True, arrived_at)
                     if (not reap_check_sent and http_checked and ready and
                             b" # " in normalized):
+                        reap_from = len(normalized)
                         os.write(terminal, HTTPD_REAP_LINE)
                         reap_check_sent = True
                     reap_marker = b"\n" + HTTPD_REAP_END + b"\n"
-                    httpd_count = httpd_reap_count(normalized) if reap_check_sent else None
+                    reap_window = normalized[reap_from:]
+                    httpd_count = (httpd_reap_count(reap_window)
+                                   if reap_check_sent and reap_next_at is None else None)
                     if not reap_check_done and httpd_count is not None:
-                        if httpd_count != 1:
-                            fail(
-                                pid, transcript,
-                                "completed HTTP requests left child httpd zombies "
-                                f"(ps showed {httpd_count} httpd processes)",
-                            )
-                        reap_check_done = True
+                        try:
+                            if reap_poll.record(httpd_count):
+                                reap_check_done = True
+                            else:
+                                reap_next_at = arrived_at + PS_POLL_SECONDS
+                        except RuntimeError as error:
+                            fail(pid, transcript,
+                                 f"completed HTTP requests left child httpd zombies ({error})")
                     after_reap_marker = b""
-                    if reap_marker in normalized:
-                        after_reap_marker = normalized.split(reap_marker, 1)[1]
+                    if reap_check_done and reap_marker in reap_window:
+                        after_reap_marker = reap_window.split(reap_marker, 1)[1]
                     if (not break_sent and reap_check_done and
                             b" # " in after_reap_marker):
                         os.write(terminal, b"\x14b")  # Ctrl-T, then lowercase b
@@ -319,6 +330,10 @@ def run_one(command, http_offset):
                         os.write(terminal, b"\x1d")
                         break
 
+            if reap_next_at is not None and time.monotonic() >= reap_next_at:
+                reap_from = len(transcript.replace(b"\r", b""))
+                os.write(terminal, HTTPD_REAP_LINE)
+                reap_next_at = None
             exited_pid, status = os.waitpid(pid, os.WNOHANG)
             if exited_pid:
                 fail(pid, transcript, "make kernelsh-qemu exited before ash responded")
