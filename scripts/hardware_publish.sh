@@ -30,6 +30,11 @@
 #    on takibi-hardware must carry a second reader's review, a comment with
 #    the line "RTL-REVIEW rev=<rev> reviewer=<name>". Without it nothing is
 #    pushed.
+# 2d. Core tier only (#1919, maintainer decision (B) 2026-12-20): the full
+#    riscv-formal matrix, `make hardware-formal-rv32` on <rev>'s ci clone
+#    (both cores' checks and their planted-bug controls, 1-2 h). A red run,
+#    or a log without a passing check, refuses. takibi-hardware's make ci
+#    (step 2) carries only its smoke subset (#1947).
 # 3. main is fetched again (it may have moved during ci) and exactly <rev> is
 #    pushed to it, as a plain fast-forward push.
 # 4. In this repository, hardware.lock's COMMIT becomes <rev> in a commit of
@@ -157,6 +162,13 @@ if [ "$tier" = core ]; then
   echo "hardware-publish: hardware-linux-sim on $rev (log $out/hardware-linux-sim.log)" >&2
   in_takibi "$out/hardware-linux-sim.log" hardware-linux-sim ||
     fail "hardware-linux-sim failed on $rev; nothing pushed (log $out/hardware-linux-sim.log)"
+  # 2d (#1919): the full riscv-formal matrix. run.sh prints "PASS <check>"
+  # per proved check; a log without one proved nothing.
+  echo "hardware-publish: hardware-formal-rv32 on $rev (log $out/hardware-formal-rv32.log)" >&2
+  in_takibi "$out/hardware-formal-rv32.log" hardware-formal-rv32 ||
+    fail "riscv-formal (hardware-formal-rv32) failed on $rev; nothing pushed (log $out/hardware-formal-rv32.log)"
+  grep -q '^PASS ' "$out/hardware-formal-rv32.log" ||
+    fail "riscv-formal ran no passing check on $rev; nothing pushed (log $out/hardware-formal-rv32.log)"
 else
   in_hw make --no-print-directory soc-i9-images >"$out/soc-build.log" 2>&1 &&
     in_hw dune build ./designs/soc_i9/sim/main.exe ./sw/linux/boot/boot.bin \

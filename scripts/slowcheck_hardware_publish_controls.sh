@@ -62,6 +62,9 @@ hw_makefile true >"$tmp/seed/Makefile"
 printf 'designs/soc/build/\n' >"$tmp/seed/.gitignore"
 echo 55.00 >"$tmp/seed/fmax"
 echo '[sim] 9 cycles (x), 7 instructions in lockstep, 0 interrupts' >"$tmp/seed/lockstep"
+# The stand-in riscv-formal matrix (#1919): the clone's formal.sh prints
+# run.sh's per-check lines; a planted core bug makes it fail.
+printf 'echo "PASS insn_add_ch0"\n' >"$tmp/seed/formal.sh"
 g -C "$tmp/seed" add -A
 g -C "$tmp/seed" commit -qm base
 g -C "$tmp/seed" push -q origin main
@@ -80,6 +83,7 @@ printf '# owed\n' >"$tree/scripts/fpga_smoke_owed.tsv"
 printf '%s:\n\t%s\n' \
   riscv32-bare-soc "@cat \$(TAKIBI_HARDWARE_DIR)/lockstep; echo '[sim] OK'" \
   hardware-linux-sim "@echo ran >>$tmp/hls.ran" \
+  hardware-formal-rv32 "@echo ran >>$tmp/formal.ran; sh \$(TAKIBI_HARDWARE_DIR)/formal.sh" \
   fpga-i9-kernel-smoke "@echo ran >>$tmp/smoke.ran; sh $tmp/smoke.sh" >"$tree/Makefile"
 echo 'exit 0' >"$tmp/smoke.sh"
 # Stubs: dune builds nothing; gh prints $tmp/comments as the issue's bodies.
@@ -192,6 +196,8 @@ grep -q '^rtl-tier: core' "$TAKIBI_HARDWARE_HOME/publish/$green/tier.log" ||
 claim
 [ -s "$tmp/hls.ran" ] || fail "the core tier did not run hardware-linux-sim"
 claim
+[ -s "$tmp/formal.ran" ] || fail "the core tier did not run the riscv-formal matrix"
+claim
 : >"$tmp/hls.ran"
 
 # A core diff without its review marker.
@@ -203,6 +209,17 @@ claim
 review "$core"
 out=$(publish --no-push "$clone" "$core" 2>&1) || fail "a reviewed core diff was refused: $out"
 claim
+
+# #1919: a planted core bug that riscv-formal catches, and a formal run that
+# proved nothing, are refused.
+bug=$(commit_file formal.sh 'echo "PASS insn_add_ch0"; echo "FAIL insn_sub_ch0"; exit 1' bug)
+review "$bug"
+refused "a core bug riscv-formal catches" "riscv-formal (hardware-formal-rv32) failed" "$clone" "$bug"
+g -C "$clone" reset -q --hard "$core"
+vacuous=$(commit_file formal.sh 'echo "no checks"' vacuous)
+review "$vacuous"
+refused "a riscv-formal run without a passing check" "riscv-formal ran no passing check" "$clone" "$vacuous"
+g -C "$clone" reset -q --hard "$core"
 
 # A lane log without a lockstep count.
 nolock=$(commit_file lockstep '[sim] 9 cycles (x), 0 instructions in lockstep' nolock)
@@ -290,14 +307,18 @@ cmp -s "$TAKIBI_HARDWARE_HOME/fmax/$base.txt" "$tmp/base.fmax" ||
   fail "the synthesized base table differs: $(cat "$TAKIBI_HARDWARE_HOME/fmax/$base.txt")"
 claim
 
-# A peripheral-only diff: the light tier, no review, no hardware-linux-sim.
+# A peripheral-only diff: the light tier, no review, no hardware-linux-sim,
+# no riscv-formal matrix.
 g -C "$clone" reset -q --hard "$base"
 : >"$tmp/hls.ran"
+: >"$tmp/formal.ran"
 light=$(commit_file ip/fb/src/fb.ml fb light)
 out=$(publish --no-push "$clone" "$light" 2>&1) || fail "a peripheral diff was refused: $out"
 grep -q '^rtl-tier: peripheral' "$TAKIBI_HARDWARE_HOME/publish/$light/tier.log" ||
   fail "a peripheral-only diff did not take the light tier"
 [ ! -s "$tmp/hls.ran" ] || fail "the light tier ran hardware-linux-sim"
+claim
+[ ! -s "$tmp/formal.ran" ] || fail "the light tier ran the riscv-formal matrix"
 claim
 g -C "$clone" reset -q --hard "$green"
 
@@ -345,4 +366,4 @@ smoke_owed_case "a failed smoke" "echo 'no hello on uart' >&2; exit 1" \
   0 "failed after publish" "lease timeout"
 echo 'exit 0' >"$tmp/smoke.sh"
 
-echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, a green rev is pushed exactly and bumped in its own commit; and (#1689) an unlisted or core diff takes the core tier with hardware-linux-sim, a core diff without its review marker, a lane without lockstep and an fmax fall past the seed slack are refused, a peripheral-only diff takes the light tier, a busy board lease leaves an owed row in the bump commit, (#1836) a smoke that timed out on a lease is owed as a lease timeout and passes while a failed smoke is owed as a failure and fails, a base fmax cache miss synthesizes the base and caches its table, and (#1839) a seed that did not converge is named in the output and the fmax record while the older layout and all-routed seeds report none, and (#1692) the fmax record names the pinned OSS CAD Suite and each build's nextpnr arguments, and (#1932) a base clock is compared only when built with the same suite and arguments, a legacy base table matching any"
+echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, a green rev is pushed exactly and bumped in its own commit; and (#1689) an unlisted or core diff takes the core tier with hardware-linux-sim, a core diff without its review marker, a lane without lockstep and an fmax fall past the seed slack are refused, a peripheral-only diff takes the light tier, a busy board lease leaves an owed row in the bump commit, (#1836) a smoke that timed out on a lease is owed as a lease timeout and passes while a failed smoke is owed as a failure and fails, a base fmax cache miss synthesizes the base and caches its table, and (#1839) a seed that did not converge is named in the output and the fmax record while the older layout and all-routed seeds report none, and (#1692) the fmax record names the pinned OSS CAD Suite and each build's nextpnr arguments, and (#1932) a base clock is compared only when built with the same suite and arguments, a legacy base table matching any, and (#1919) the core tier runs the full riscv-formal matrix and the light tier does not, a planted core bug it catches and a run without a passing check are refused"

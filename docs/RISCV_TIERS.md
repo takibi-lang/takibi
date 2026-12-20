@@ -159,6 +159,14 @@ The core tier also requires:
 - `hardware-linux-sim` passes on the rev.
 - The change's takibi-hardware issue (`--issue N`) has a comment with the
   line `RTL-REVIEW rev=<rev> reviewer=<name>`, the second reader's review.
+- The full riscv-formal matrix (`make hardware-formal-rv32` on the rev's
+  ci clone, both cores' checks and planted-bug controls, 1-2 h) passes
+  and its log shows at least one passing check (#1919, maintainer
+  decision (B) 2026-12-20: at publish time, not in slowcheck). The rev's
+  own `make ci` carries only the smoke subset, `formal-rv32-smoke`
+  (#1947: instruction checks, pc_bwd, causal, unique and the planted-bug
+  controls, about 5 min). A peripheral-only diff cannot change the cores,
+  so the light tier skips the matrix.
 
 After the push, `fpga-i9-kernel-smoke` runs if the fpga-i9 lease is free.
 If the lease is busy, or the smoke fails, `scripts/fpga_smoke_owed.sh`

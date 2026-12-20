@@ -4017,13 +4017,19 @@ hardware-linux-sim:
 
 ## riscv-formal on the takibi-hardware RV32I core (#1690, stage 1): the
 ## RV32I insn checks, reg, pc_fwd, pc_bwd, causal and unique, and a
-## planted-bug control that must fail. Not part of any aggregate (minutes
-## on many cores; the slow-tier placement is #1919). JOBS=<n> bounds the
-## parallel solvers; TAKIBI_HARDWARE_DIR=<clone> runs an unpublished clone.
-.PHONY: hardware-formal-rv32
+## planted-bug control that must fail. Not part of any aggregate and not
+## in slowcheck (maintainer decision (B) on #1919): hardware_publish.sh runs
+## it on every core-tier rev before pushing (1-2 h). hardware-formal-rv32-smoke
+## runs takibi-hardware's make ci subset (#1947, about 5 min; a checkout
+## from that commit on). JOBS=<n> bounds the parallel solvers;
+## TAKIBI_HARDWARE_DIR=<clone> runs an unpublished clone.
+.PHONY: hardware-formal-rv32 hardware-formal-rv32-smoke
 hardware-formal-rv32:
 	@$(WORKER_LAND_WAIT)
 	scripts/hardware_formal_rv32.sh
+hardware-formal-rv32-smoke:
+	@$(WORKER_LAND_WAIT)
+	scripts/hardware_formal_rv32.sh --smoke
 
 ## The Colorlight i9 board and takibi-hardware's own checks (#1631,
 ## docs/FPGA_I9.md). Not in any aggregate. fpga-i9-* hold the host-wide

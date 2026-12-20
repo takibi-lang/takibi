@@ -13,12 +13,18 @@
 # (default 8, so other worktrees keep CPUs). It holds the host-wide
 # `hardware-checkout` lease, as fpga_i9.sh hw-ci does: the shared checkout's
 # build directories are not safe for two concurrent runs.
+# --smoke runs `make formal-rv32-smoke` instead, the subset in
+# takibi-hardware's make ci (#1947). hardware_publish.sh runs the full
+# matrix on every core-tier rev (#1919).
 set -euo pipefail
+target=formal-rv32
+if [ "${1:-}" = --smoke ]; then target=formal-rv32-smoke; shift; fi
+[ $# -eq 0 ] || { echo "usage: hardware_formal_rv32.sh [--smoke]" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 hw=$("$root/scripts/fetch_hardware.sh")
 # shellcheck source=resource_lease.sh
 . "$root/scripts/resource_lease.sh"
-resource_lease_acquire hardware-checkout hardware-formal-rv32 || exit 1
+resource_lease_acquire hardware-checkout "hardware-$target" || exit 1
 (
   cd "$hw"
   unset DUNE_ROOT DUNE_INVOCATION_LOCK MAKEFLAGS MFLAGS MAKELEVEL
@@ -29,5 +35,9 @@ resource_lease_acquire hardware-checkout hardware-formal-rv32 || exit 1
   }
   scripts/toolchain.sh install
   eval "$(scripts/toolchain.sh env)"
-  JOBS=${JOBS:-8} scripts/with-toolchain.sh pinned make formal-rv32
+  grep -q "^$target:" Makefile || {
+    echo "hardware_formal_rv32: $hw has no $target target (takibi-hardware before #1947)" >&2
+    exit 1
+  }
+  JOBS=${JOBS:-8} scripts/with-toolchain.sh pinned make "$target"
 )
