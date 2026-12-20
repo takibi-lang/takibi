@@ -132,7 +132,13 @@ refuses any branch but `main`).
    send it back if not.
    Before handing the exact candidate to land, verify each defect has its
    regression result and required evidence links. Publish any worker drafts
-   and record the URLs in the audit. Check #1043 and #1456 for every defect
+   and record the URLs in the audit. Then diff the audit defect tables
+   against the ledger (maintainer decision 2026-12-20):
+   `python3 scripts/audit_ledger_diff.py ~/.takibi-sessions/audits --since <date>`
+   run on the candidate's tree prints every audit row with no
+   `docs/defects.tsv` row (nor a named existing ledger id); send each
+   one back to its worker for a ledger row before landing.
+   Check #1043 and #1456 for every defect
    and #952/#955 where applicable. Recheck this gate after a red-land fix;
    a previous audit does not cover a newly discovered defect.
    A branch with an escalated item lands only after the maintainer's

@@ -28,7 +28,7 @@ NONE = TABLE_HEAD + "| none | - | - |\n"
 CASES = CaseCount()
 
 
-def run(audits, ledger_rows):
+def run(audits, ledger_rows, since=""):
     with tempfile.TemporaryDirectory() as raw:
         root = pathlib.Path(raw)
         adir = root / "audits"
@@ -37,12 +37,12 @@ def run(audits, ledger_rows):
             (adir / name).write_text(text, encoding="utf-8")
         led = root / "defects.tsv"
         led.write_text(HEADER + "".join(ledger_rows), encoding="utf-8")
-        return diff.missing(adir, led)
+        return diff.missing(adir, led, since)
 
 
-def case(name, want, audits, ledger_rows):
+def case(name, want, audits, ledger_rows, since=""):
     CASES.note()
-    got = [(stem, row) for stem, row, _ in run(audits, ledger_rows)]
+    got = [(stem, row) for stem, row, _ in run(audits, ledger_rows, since)]
     if got != want:
         raise SystemExit(f"FAIL audit-ledger-diff-controls {name}: "
                          f"want {want}, got {got}")
@@ -62,6 +62,15 @@ def main():
          {"2026-12-20_4.md": TWO + "\n## addendum\n\n" + TABLE_HEAD
           + "| late find | x | - |\n"},
          [ledger_row(1, "2026-12-20_4:1"), ledger_row(2, "2026-12-20_4:2")])
+    case("existing-id-counts", [],
+         {"2026-12-20_5.md": TABLE_HEAD + "| D0001 (existing row) | x | - |\n"},
+         [ledger_row(1, "2026-12-19_9:1")])
+    case("unknown-id-reported", [("2026-12-20_5", 1)],
+         {"2026-12-20_5.md": TABLE_HEAD + "| D0009 typo | x | - |\n"},
+         [ledger_row(1, "2026-12-19_9:1")])
+    case("since-skips-older", [("2026-12-20_6", 1), ("2026-12-20_6", 2)],
+         {"2026-12-19_6.md": TWO, "2026-12-20_6.md": TWO}, [],
+         since="2026-12-20")
     case("non-md-ignored", [], {"notes.txt": TWO}, [])
     report_pass("audit-ledger-diff-controls",
                 f"{CASES.ran} cases", cases=CASES.ran)
