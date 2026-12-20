@@ -421,6 +421,101 @@ def close_with_unread_data(client_mac: bytes) -> bool:
     return False
 
 
+def listener_queue_reset(client_mac: bytes) -> bool:
+    """GitHub issues #1954 and #1953, after the unread-data close; the same
+    exchange as kernel_net_test.py's init_listener_queue_reset.
+
+    The guest's listener has backlog 1. C2's SYN goes out right behind C1's
+    final ACK, while C1's handshake holds the one entry, and must get no
+    SYN-ACK. The guest's SHUT_RD must reset C1, still queued; it listens
+    again, C3 is queued, and its close of the listener must reset C3.
+    """
+    c1_port, c2_port, c3_port = 43213, 43214, 43215
+
+    def header(frame: bytes):
+        return struct.unpack("!HHIIBB", frame[34:48])
+
+    with new_sock() as sock:
+        syn1 = build_frame(client_mac, c1_port, 1400, 0, FLAG_SYN)
+        reply = None
+        for _attempt in range(RETRIES):
+            sock.send(syn1)
+            deadline = time.monotonic() + RETRY_TIMEOUT_SECS
+            while (remaining := deadline - time.monotonic()) > 0:
+                frame = recv_reply(sock, syn1, remaining)
+                if frame is None:
+                    break
+                if (len(frame) >= 54 and header(frame)[1] == c1_port and
+                        header(frame)[5] == (FLAG_SYN | FLAG_ACK)):
+                    reply = frame
+                    break
+            if reply is not None:
+                break
+        if reply is None:
+            print("  listener queue: C1 got no SYN-ACK")
+            return False
+        server_next = seq_add(header(reply)[2], 1)
+        sock.send(build_frame(client_mac, c2_port, 1500, 0, FLAG_SYN))
+        ack1 = build_frame(client_mac, c1_port, 1401, server_next, FLAG_ACK)
+        sock.send(ack1)
+        c2_answered = False
+        c1_reset = False
+        deadline = time.monotonic() + 10.0
+        while not c1_reset and (remaining := deadline - time.monotonic()) > 0:
+            frame = recv_reply(sock, ack1, remaining)
+            if frame is None:
+                break
+            if len(frame) < 54 or header(frame)[0] != SERVER_PORT:
+                continue
+            _src, dst, seq, _ack, _doff, flags = header(frame)
+            if dst == c2_port:
+                print("  listener queue: C2 got flags 0x%02x" % flags)
+                c2_answered = c2_answered or bool(flags & FLAG_SYN)
+            elif dst == c1_port and flags & FLAG_RST and seq == server_next:
+                c1_reset = True
+        print("  listener backlog overflow (C2 unanswered): %s" %
+              ("FAIL" if c2_answered else "PASS"))
+        print("  listener shutdown resets queued C1: %s" %
+              ("PASS" if c1_reset else "FAIL"))
+        if not c1_reset:
+            return False
+        # A stale C2 SYN may be answered once the guest listens again; that
+        # handshake gives up on its own and C3's SYN is retried meanwhile.
+        syn3 = build_frame(client_mac, c3_port, 1600, 0, FLAG_SYN)
+        reply = None
+        for _attempt in range(RETRIES):
+            sock.send(syn3)
+            deadline = time.monotonic() + RETRY_TIMEOUT_SECS
+            while (remaining := deadline - time.monotonic()) > 0:
+                frame = recv_reply(sock, syn3, remaining)
+                if frame is None:
+                    break
+                if (len(frame) >= 54 and header(frame)[1] == c3_port and
+                        header(frame)[5] == (FLAG_SYN | FLAG_ACK)):
+                    reply = frame
+                    break
+            if reply is not None:
+                break
+        if reply is None:
+            print("  listener queue: C3 got no SYN-ACK")
+            return False
+        c3_next = seq_add(header(reply)[2], 1)
+        probe = build_frame(client_mac, c3_port, 1601, c3_next, FLAG_ACK)
+        sock.send(probe)
+        c3_reset = False
+        deadline = time.monotonic() + 10.0
+        while not c3_reset and (remaining := deadline - time.monotonic()) > 0:
+            frame = recv_reply(sock, probe, remaining)
+            if frame is None:
+                break
+            if (len(frame) >= 54 and header(frame)[1] == c3_port and
+                    header(frame)[5] & FLAG_RST and header(frame)[2] == c3_next):
+                c3_reset = True
+        print("  listener close resets queued C3: %s" %
+              ("PASS" if c3_reset else "FAIL"))
+        return c3_reset and not c2_answered
+
+
 def test_connected_large_response(client_mac: bytes) -> bool:
     # Issue #189: establish A and B before sending data on either one. The
     # EL0 fixture blocks in its second accept4() while A remains live, so a
@@ -661,7 +756,9 @@ def test_connected_large_response(client_mac: bytes) -> bool:
     if fin_acked:
         print("  connection A sent a FIN after the peer reset it (#1121)")
         return False
-    return close_with_unread_data(client_mac)
+    if not close_with_unread_data(client_mac):
+        return False
+    return listener_queue_reset(client_mac)
 
 
 def test_httpd_concurrent_accept_read(client_mac: bytes) -> bool:
