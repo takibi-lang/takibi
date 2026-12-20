@@ -7,7 +7,6 @@ use "kernel/lib/pool_lock.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/lib/locked_cell.tkb";
 use "kernel/kernel/pipe.tkb";
-use "kernel/net/listener_queue.tkb";
 use "kernel/kernel/process_wait.tkb";
 use "kernel/kernel/ext2_file_position.tkb";
 use "kernel/printk/number.tkb";
@@ -137,13 +136,27 @@ enum UnifiedListenerState: u8 { Closed; Created; Bound; Listening; }
 // entry holds an established connection accept(2) may take. ppoll reports
 // POLLIN exactly when a Ready entry exists (inet_csk_listen_poll). The
 // backlog bounds Embryo plus Ready, clamped to [1, LISTENER_QUEUE_CAP].
-// LISTENER_QUEUE_CAP lives in kernel/net/listener_queue.tkb (#1953).
+const LISTENER_QUEUE_CAP: usize = 4;
 enum AcceptEntryState: u8 { Free; Embryo; Ready; }
 must_use variant ListenerEntry {
     Free;
     Embryo((usize, usize));
     Ready((usize, usize));
 }
+// GitHub issue #1953: what a stopped listener's queue held -- every non-Free
+// entry's pool pair, taken out of the queue in one hold of the refcount
+// lock (unified_listener_stop, or unified_listener_orphan_take after the
+// last release). The queue is Free afterwards and refuses new entries
+// until listen() runs again, so each connection is named by exactly one of
+// the queue or this value. listener_queue_abort (kernel/net/
+// listener_queue.tkb) consumes it: RST for an established one (Linux
+// inet_csk_listen_stop), then the free.
+struct ListenerQueuePairs {
+    live: [bool; LISTENER_QUEUE_CAP];
+    slot: [usize; LISTENER_QUEUE_CAP];
+    generation: [usize; LISTENER_QUEUE_CAP];
+}
+must_use variant ListenerQueueStop { Empty; Taken(ListenerQueuePairs); }
 // GitHub issue #393: one descriptor. What used to be four parallel arrays
 // indexed in lockstep by fd is one record per descriptor, for the same
 // reason issue #305 gave for SharedObject -- the arrays could disagree and
@@ -866,6 +879,11 @@ struct SharedObject {
     accept_order: [u64; LISTENER_QUEUE_CAP];
     accept_next_order: u64;
     accept_backlog: {1..<LISTENER_QUEUE_CAP + 1 as usize};
+    // GitHub issue #1953: the last reference went while the queue still
+    // named connections. The object stays in the pool, unreachable by any
+    // descriptor, until unified_listener_orphan_take hands its queue to the
+    // network layer and frees it; so the queue cannot be lost.
+    listener_orphan: bool;
     // GitHub issue #1042: the pipe a PipeRead or PipeWrite end belongs to,
     // as the (address, generation) its pool minted. Written once, by
     // unified_pipe_end_create before the end is installed, and read by the
@@ -1210,15 +1228,9 @@ private fn unified_object_release_in(cleanup: borrow mut Ext2InodeCleanup[scope]
     // record; written once at creation, so it cannot change in between.
     let (kind, pipe_address, pipe_generation) = unified_object_pipe_of(handle);
     let guard = object_refcount_take();
-    let (result, stopped) =
+    let result: UnifiedObjectReleaseResult =
         unified_object_release_locked(guard, cleanup, handle);
     object_refcount_give(guard);
-    // GitHub issue #1953: every last release of a listener -- close(2),
-    // dup3 over it, exec's close-on-exec pass, an exiting process's reap,
-    // a failed clone's undo -- comes here, so none can leave its queued
-    // connections behind. Outside the refcount lock: the abort takes
-    // connection owners and the network capability.
-    listener_queue_abort(stopped);
     match result {
         UnifiedObjectReleaseResult::Invalid => { return UnifiedObjectReleaseResult::Invalid; }
         UnifiedObjectReleaseResult::StillHeld => { return UnifiedObjectReleaseResult::StillHeld; }
@@ -1287,13 +1299,13 @@ private fn unified_object_release_locked(
         guard: borrow GuardedFieldGuard[&object_refcount_lock],
         cleanup: borrow mut Ext2InodeCleanup[scope],
         handle: UnifiedObjectHandle)
-        -> (UnifiedObjectReleaseResult, ListenerQueueStop) !{unsafe} {
+        -> UnifiedObjectReleaseResult !{unsafe} {
     if (unified_object_matches(handle) == false) {
-        return (UnifiedObjectReleaseResult::Invalid, ListenerQueueStop::Empty);
+        return UnifiedObjectReleaseResult::Invalid;
     }
     let RegionPinned(SharedObject)::Pinned(object_pin) =
             object_pin_handle(&object_pool, handle) else {
-        RegionPinned(SharedObject)::Stale => { return (UnifiedObjectReleaseResult::Invalid, ListenerQueueStop::Empty); }
+        RegionPinned(SharedObject)::Stale => { return UnifiedObjectReleaseResult::Invalid; }
     };
     let object: &mut SharedObject = region_pin_record(object_pin);
     // `held < 1` rather than `held == 1`/`!= 0`, and through a `let`
@@ -1305,17 +1317,25 @@ private fn unified_object_release_locked(
     let held: usize = refs;
     if (held < 1) {
         atomic_word_fetch_add(&object_double_release_count, 1);
-        { let __object_result = (UnifiedObjectReleaseResult::Invalid, ListenerQueueStop::Empty); object_unpin(object_pin); return __object_result; }
+        { let __object_result: UnifiedObjectReleaseResult = UnifiedObjectReleaseResult::Invalid; object_unpin(object_pin); return __object_result; }
     }
     guarded_ref(guard, object.refs) = held - 1;
     if (held < 2) {
-        // GitHub issue #1953: a listener's queue leaves with its last
-        // reference, in this same hold, so no set_entry can add to it after.
-        let stopped: ListenerQueueStop = listener_queue_close(object);
+        // GitHub issue #1953: every last release of a listener -- close(2),
+        // dup3 over it, exec's close-on-exec pass, an exiting process's
+        // reap, a failed clone's undo -- comes here. With connections still
+        // queued the listener is closed in this same hold (so no set_entry
+        // can add to the queue or take from it after) and kept as an
+        // orphan for unified_listener_orphan_take; the descriptor is gone
+        // either way. This file cannot free connections itself: the
+        // connection pool and the network capability are the net layer's.
+        if (listener_queue_orphan(object)) {
+            { let __object_result: UnifiedObjectReleaseResult = UnifiedObjectReleaseResult::Freed; object_unpin(object_pin); return __object_result; }
+        }
         unified_object_free_in(cleanup, handle.slot, handle.generation);
-        { let __object_result = (UnifiedObjectReleaseResult::Freed, stopped); object_unpin(object_pin); return __object_result; }
+        { let __object_result: UnifiedObjectReleaseResult = UnifiedObjectReleaseResult::Freed; object_unpin(object_pin); return __object_result; }
     }
-    { let __object_result = (UnifiedObjectReleaseResult::StillHeld, ListenerQueueStop::Empty); object_unpin(object_pin); return __object_result; }
+    { let __object_result: UnifiedObjectReleaseResult = UnifiedObjectReleaseResult::StillHeld; object_unpin(object_pin); return __object_result; }
 }
 
 // Gives every live object back. Removing a slot can hand its whole chunk
@@ -2308,6 +2328,7 @@ fn unified_listener_create(process: usize, fd: usize) -> UnifiedOpenResult {
             }
             object.accept_next_order = 0;
             object.accept_backlog = 1;
+            object.listener_orphan = false;
             match unified_fd_install(process, fd, handle.slot,
                                      handle.generation) {
                 UnifiedFdInstallResult::Invalid => {
@@ -2776,11 +2797,101 @@ private fn listener_queue_take(object: borrow &mut SharedObject) -> ListenerQueu
     return ListenerQueueStop::Taken(pairs);
 }
 
-// GitHub issue #1953: the last release's take: Closed, and the queue out.
-private fn listener_queue_close(object: borrow &mut SharedObject) -> ListenerQueueStop {
-    if (object.kind != UnifiedFdKind::Listener) { return ListenerQueueStop::Empty; }
+// GitHub issue #1953: listeners whose last reference went with connections
+// still queued (listener_orphan), for the syscall layer's cheap check.
+private let mut listener_orphans: AtomicWord;
+
+// The last release's check, under the refcount lock: a listener with a
+// non-empty queue becomes a Closed orphan and is counted. False (free it
+// now) for any other object.
+private fn listener_queue_orphan(object: borrow &mut SharedObject) -> bool {
+    if (object.kind != UnifiedFdKind::Listener) { return false; }
     object.listener_state = UnifiedListenerState::Closed;
-    return listener_queue_take(object);
+    let mut queued: bool = false;
+    for index: usize in 0..<LISTENER_QUEUE_CAP {
+        if (object.accept_state[index] != AcceptEntryState::Free) { queued = true; }
+    }
+    if (queued == false) { return false; }
+    object.listener_orphan = true;
+    atomic_word_fetch_add(&listener_orphans, 1);
+    return true;
+}
+
+fn unified_listener_orphans_pending() -> bool {
+    return atomic_word_load(&listener_orphans) != 0;
+}
+
+// GitHub issue #1953: one orphaned listener's queue, taken and its object
+// freed; Empty when none is left. The walk finds a candidate under the pool
+// lock; the take re-checks it under the refcount lock, so two takers never
+// take one queue.
+fn unified_listener_orphan_take() -> ListenerQueueStop !{unsafe} {
+    if (unified_listener_orphans_pending() == false) { return ListenerQueueStop::Empty; }
+    let mut found_slot: usize = 0;
+    let mut found_generation: usize = 0;
+    let mut found: bool = false;
+    let guard = object_pool_lock(&object_pool);
+    let mut cursor: RegionHandle(SharedObject) = region_handle_from(guard, 0, 0);
+    let mut walking: bool = true;
+    while (walking) {
+        match region_pool_next(guard, cursor) {
+            RegionNext(SharedObject)::End => { walking = false; }
+            RegionNext(SharedObject)::Next(handle) => {
+                cursor = handle;
+                if (found == false) {
+                    match region_pin(guard, handle) {
+                        RegionPinned(SharedObject)::Stale => {}
+                        RegionPinned(SharedObject)::Pinned(pin) => {
+                            if (region_pin_record(pin).kind == UnifiedFdKind::Listener &&
+                                region_pin_record(pin).listener_orphan) {
+                                found = true;
+                                found_slot = region_handle_address(handle);
+                                found_generation = region_handle_generation(handle);
+                                walking = false;
+                            }
+                            match region_unpin(pin) {
+                                RegionUnpin(SharedObject)::Unpinned => {}
+                                RegionUnpin(SharedObject)::Last(slot) => {
+                                    object_pool_unlock(guard);
+                                    object_slot_free(slot);
+                                    return ListenerQueueStop::Empty;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    object_pool_unlock(guard);
+    if (found == false) { return ListenerQueueStop::Empty; }
+    let mut handle: UnifiedObjectHandle =
+        unified_object_handle_new(found_slot, found_generation);
+    let refguard = object_refcount_take();
+    let RegionPinned(SharedObject)::Pinned(object_pin) =
+            object_pin_handle(&object_pool, handle) else {
+        RegionPinned(SharedObject)::Stale => {
+            object_refcount_give(refguard);
+            return ListenerQueueStop::Empty;
+        }
+    };
+    let object: &mut SharedObject = region_pin_record(object_pin);
+    if (object.listener_orphan == false) {
+        object_unpin(object_pin);
+        object_refcount_give(refguard);
+        return ListenerQueueStop::Empty;
+    }
+    object.listener_orphan = false;
+    // Written only under the refcount lock, so load and store suffice.
+    let orphans: usize = atomic_word_load(&listener_orphans);
+    if (orphans > 0) { atomic_word_store(&listener_orphans, orphans - 1); }
+    let stopped: ListenerQueueStop = listener_queue_take(object);
+    let mut cleanup = ext2_inode_cleanup_begin(0);
+    unified_object_free_in(cleanup, found_slot, found_generation);
+    ext2_inode_cleanup_defer(cleanup);
+    object_unpin(object_pin);
+    object_refcount_give(refguard);
+    return stopped;
 }
 
 // GitHub issue #1953: stop listening (shutdown SHUT_RD, #1908): the state

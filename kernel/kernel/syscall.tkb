@@ -1,4 +1,5 @@
 use "kernel/kernel/ddb_output.tkb";
+use "kernel/net/listener_queue.tkb";
 use "kernel/lib/set_once.tkb";
 use "kernel/lib/private_syscall.tkb";
 use "kernel/lib/checked_u64.tkb";
@@ -11092,6 +11093,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     };
     let exception_class: usize = (esr >> 26) & 0x3F;
     if (exception_class != 0x15) { return syscall_finish_current(frame, SyscallAction::Unreachable, current_authority); }
+    // GitHub issue #1953: a listener whose last reference went with
+    // connections queued (an exit's reap, exec's close-on-exec, dup3 over
+    // it) is reset and freed by the next syscall; one load when none is.
+    listener_orphans_reap();
     // Count an admitted ext2 reader for the whole syscall (#559). Wait
     // before touching its buffers or position. The ordinary data reads and
     // getdents64 park on their own stack and leave caught signals pending.
@@ -11591,6 +11596,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 UnifiedFdResult::Ok => {}
             }
             syscall_test_evidence_record_socket_close(listener_state);
+            // GitHub issue #1953: its queued connections at once.
+            listener_orphans_reap();
             return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(0), current_authority);
           }
         }

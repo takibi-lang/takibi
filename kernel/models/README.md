@@ -791,10 +791,12 @@ Since #1945 the handshake is one entry of the listener's accept queue:
 (untimed, timed or zero timeout, #1951) under the RX capability, steps every entry, and `Enqueue`/`Accept` model the
 established connection going on the queue and accept(2) taking it.
 
-Since #1953 the listener may stop at any moment (`Stop`): the close of its
-last reference or shutdown(SHUT_RD) takes the whole queue in one hold of the
-refcount lock, frees every connection accept(2) has not taken, and resets an
-established one. Every later queue write names the entry's current contents
+Since #1953 the listener may stop at any moment (`Stop`): shutdown(SHUT_RD)
+takes the whole queue in one hold of the refcount lock, and the release of
+the last reference closes the queue in that same hold and keeps the
+listener as an orphan whose queue the next syscall takes
+(`unified_listener_orphan_take`); either way every connection accept(2) has
+not taken is freed, an established one after an RST. Every later queue write names the entry's current contents
 and is refused once the queue is taken, so `Enqueue` and `Accept` cannot act
 after `Stop`. `leak`, the kernel before #1953 (`TAKEQUEUE = FALSE`), breaks
 `NoLeak`.
@@ -818,7 +820,7 @@ scheduler's eventual retry.
 | `LoseToP` | the network, and the injected SYN-ACK drop | a SYN-ACK never reaches the peer | nothing | `e3b0c44298fc` |
 | `Enqueue` | `kernel_listener_service` | the step that saw the handshake complete marks the listener's queue entry Ready | other queue entries and the backlog -- irrelevant to `PollMeansQueued`: each entry is one connection with its own handshake, and a full backlog only keeps a SYN from starting one (the peer retransmits it, as `PeerSyn`) | `3befd1b33d82` |
 | `Accept` | `syscall_accept_claimed`, `kernel_listener_oldest_ready` | accept(2) takes the oldest Ready entry | the descriptor allocation and peer-address write after it -- irrelevant to `PollMeansQueued`: they act on a connection already off the queue | `8ad175bafb82` |
-| `Stop` | `unified_listener_stop`, `unified_object_release_locked`, `listener_queue_abort` | stop of the listener: the queue taken in one hold of the refcount lock, each connection not yet accepted freed, an established one after an RST | several entries -- irrelevant to `NoLeak`: each entry is taken and freed the same way, independently; the wait for a connection's owner and the capability -- irrelevant to `NoLeak`: it only delays the free, and no writer can name the entry meanwhile | `b0f90103adf2` |
+| `Stop` | `unified_listener_stop`, `unified_object_release_locked`, `unified_listener_orphan_take`, `listener_queue_abort` | stop of the listener: the queue closed to writers in one hold of the refcount lock (shutdown takes it there; the last close leaves the listener an orphan whose queue the next syscall takes), each connection not yet accepted freed, an established one after an RST | several entries -- irrelevant to `NoLeak`: each entry is taken and freed the same way, independently; the orphan's wait for the next syscall and the wait for a connection's owner and the capability -- irrelevant to `NoLeak`: they only delay the free, the orphan stays in the object pool where the reap finds it, and no writer can name an entry meanwhile | `d45885ce4e1a` |
 
 Properties:
 
