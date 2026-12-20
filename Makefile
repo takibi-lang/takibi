@@ -1462,7 +1462,10 @@ KERNEL_RPI5_DEBUG_ELF   := $(KERNEL_BUILD_DIR)/kernel-debug.elf
 # closure (these files, recursively, plus each Takibi object's
 # facts/deps.d) instead of pruned directory trees.
 # Only kernel/ targets record: linux_user binaries have no freshness guard.
-record_inputs = $(if $(filter kernel/%,$@),printf '%s\n' $^ >$@.inputs,:)
+# $(wildcard): $^ also holds a stale deps.d entry for a source since moved
+# or deleted (make satisfies it through the deps.d's empty rule); it is not
+# an input of this build.
+record_inputs = $(if $(filter kernel/%,$@),printf '%s\n' $(wildcard $^) >$@.inputs,:)
 
 $(KERNEL_BUILD_DIR):
 	mkdir -p $@
