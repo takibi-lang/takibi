@@ -130,6 +130,19 @@ enum UnifiedFdKind: u8 {
     NullDevice;
 }
 enum UnifiedListenerState: u8 { Closed; Created; Bound; Listening; }
+// GitHub issue #1945: a listener's accept queue, as Linux's request and
+// accept queues folded into one bounded table. An Embryo entry holds a
+// connection whose handshake RX holders drive (Listen or SynRcvd); a Ready
+// entry holds an established connection accept(2) may take. ppoll reports
+// POLLIN exactly when a Ready entry exists (inet_csk_listen_poll). The
+// backlog bounds Embryo plus Ready, clamped to [1, LISTENER_QUEUE_CAP].
+const LISTENER_QUEUE_CAP: usize = 4;
+enum AcceptEntryState: u8 { Free; Embryo; Ready; }
+must_use variant ListenerEntry {
+    Free;
+    Embryo((usize, usize));
+    Ready((usize, usize));
+}
 // GitHub issue #393: one descriptor. What used to be four parallel arrays
 // indexed in lockstep by fd is one record per descriptor, for the same
 // reason issue #305 gave for SharedObject -- the arrays could disagree and
@@ -841,21 +854,17 @@ struct SharedObject {
     // descriptor's own object address) before this field is ever reached.
     transport_slot: usize;
     transport_generation: usize;
-    // GitHub issue #469: the handshake this LISTENER has in progress, if
-    // any. accept(2) no longer runs a whole three-way handshake inside one
-    // syscall -- it takes one step and returns -- so the connection being
-    // handshaked has to belong to something that outlives the call, and
-    // the listener is the only thing that does. Address plus generation,
-    // the same pair the two fields above carry for an established
-    // connection, and validated the same way by the pool on every use.
-    //
-    // Deliberately NOT those two fields reused under a different `kind`.
-    // Every accessor here already asks the kind first, so it would work --
-    // and it would put two meanings on one field, told apart by a question
-    // a future reader has to know to ask. A field that says what it is
-    // costs sixteen bytes on an object this kernel has few of.
-    pending_accept_slot: usize;
-    pending_accept_generation: usize;
+    // GitHub issue #1945 (replacing #469's single pending handshake): the
+    // listener's accept queue, indexed by {0..<LISTENER_QUEUE_CAP}. Each
+    // entry is an (address, generation) pair the connection pool minted,
+    // validated by the pool on every use. accept_order gives Ready entries
+    // their FIFO order, from accept_next_order.
+    accept_state: [AcceptEntryState; LISTENER_QUEUE_CAP];
+    accept_slot: [usize; LISTENER_QUEUE_CAP];
+    accept_generation: [usize; LISTENER_QUEUE_CAP];
+    accept_order: [u64; LISTENER_QUEUE_CAP];
+    accept_next_order: u64;
+    accept_backlog: {1..<LISTENER_QUEUE_CAP + 1 as usize};
     // GitHub issue #1042: the pipe a PipeRead or PipeWrite end belongs to,
     // as the (address, generation) its pool minted. Written once, by
     // unified_pipe_end_create before the end is installed, and read by the
@@ -2281,8 +2290,14 @@ fn unified_listener_create(process: usize, fd: usize) -> UnifiedOpenResult {
             let object: &mut SharedObject = region_pin_record(object_pin);
             object.listener_state = UnifiedListenerState::Created;
             object.port = 0;
-            object.pending_accept_slot = 0;
-            object.pending_accept_generation = 0;
+            for index: usize in 0..<LISTENER_QUEUE_CAP {
+                object.accept_state[index] = AcceptEntryState::Free;
+                object.accept_slot[index] = 0;
+                object.accept_generation[index] = 0;
+                object.accept_order[index] = 0;
+            }
+            object.accept_next_order = 0;
+            object.accept_backlog = 1;
             match unified_fd_install(process, fd, handle.slot,
                                      handle.generation) {
                 UnifiedFdInstallResult::Invalid => {
@@ -2732,41 +2747,35 @@ fn unified_listener_set_port(handle: UnifiedObjectHandle, port: u16)
     return UnifiedFdResult::Invalid;
 }
 
-// GitHub issue #469: the connection this listener is part way through
-// accepting, as the pool address it was minted at. 0 is "none" -- the
-// address no slot has, the same sentinel unified_connection_slot uses.
-fn unified_listener_pending_slot(handle: UnifiedObjectHandle) -> usize {
+// GitHub issue #1945: one entry of the listener's accept queue.
+fn unified_listener_entry(handle: UnifiedObjectHandle,
+                          index: {0..<LISTENER_QUEUE_CAP as usize}) -> ListenerEntry {
     if (unified_object_matches(handle)) {
         let RegionPinned(SharedObject)::Pinned(object_pin) =
                 object_pin_handle(&object_pool, handle) else {
-            RegionPinned(SharedObject)::Stale => { return 0; }
+            RegionPinned(SharedObject)::Stale => { return ListenerEntry::Free; }
         };
         let object: &mut SharedObject = region_pin_record(object_pin);
         if (object.kind == UnifiedFdKind::Listener) {
-            { let __object_result: usize = object.pending_accept_slot; object_unpin(object_pin); return __object_result; }
+            let pair = (object.accept_slot[index], object.accept_generation[index]);
+            let state: AcceptEntryState = object.accept_state[index];
+            object_unpin(object_pin);
+            match state {
+                AcceptEntryState::Free => { return ListenerEntry::Free; }
+                AcceptEntryState::Embryo => { return ListenerEntry::Embryo(pair); }
+                AcceptEntryState::Ready => { return ListenerEntry::Ready(pair); }
+            }
         }
         object_unpin(object_pin);
     }
-    return 0;
+    return ListenerEntry::Free;
 }
 
-fn unified_listener_pending_generation(handle: UnifiedObjectHandle) -> usize {
-    if (unified_object_matches(handle)) {
-        let RegionPinned(SharedObject)::Pinned(object_pin) =
-                object_pin_handle(&object_pool, handle) else {
-            RegionPinned(SharedObject)::Stale => { return 0; }
-        };
-        let object: &mut SharedObject = region_pin_record(object_pin);
-        if (object.kind == UnifiedFdKind::Listener) {
-            { let __object_result: usize = object.pending_accept_generation; object_unpin(object_pin); return __object_result; }
-        }
-        object_unpin(object_pin);
-    }
-    return 0;
-}
-
-fn unified_listener_set_pending(handle: UnifiedObjectHandle, slot: usize,
-                                generation: usize) -> UnifiedFdResult {
+// Writes one entry. A new Ready entry takes the next FIFO order.
+fn unified_listener_set_entry(handle: UnifiedObjectHandle,
+                              index: {0..<LISTENER_QUEUE_CAP as usize},
+                              state: AcceptEntryState, slot: usize,
+                              generation: usize) -> UnifiedFdResult {
     if (unified_object_matches(handle)) {
         let RegionPinned(SharedObject)::Pinned(object_pin) =
                 object_pin_handle(&object_pool, handle) else {
@@ -2774,13 +2783,98 @@ fn unified_listener_set_pending(handle: UnifiedObjectHandle, slot: usize,
         };
         let object: &mut SharedObject = region_pin_record(object_pin);
         if (object.kind == UnifiedFdKind::Listener) {
-            object.pending_accept_slot = slot;
-            object.pending_accept_generation = generation;
-            { let __object_result: UnifiedFdResult = UnifiedFdResult::Ok; object_unpin(object_pin); return __object_result; }
+            if (state == AcceptEntryState::Ready &&
+                object.accept_state[index] != AcceptEntryState::Ready) {
+                object.accept_order[index] = object.accept_next_order;
+                object.accept_next_order = object.accept_next_order + 1;
+            }
+            object.accept_state[index] = state;
+            object.accept_slot[index] = slot;
+            object.accept_generation[index] = generation;
+            object_unpin(object_pin);
+            return UnifiedFdResult::Ok;
         }
         object_unpin(object_pin);
     }
     return UnifiedFdResult::Invalid;
+}
+
+must_use variant ListenerOldestReady { None; Found({0..<LISTENER_QUEUE_CAP as usize}); }
+
+// The Ready entry queued first, which accept(2) takes (FIFO, as Linux).
+fn unified_listener_oldest_ready(handle: UnifiedObjectHandle) -> ListenerOldestReady {
+    if (unified_object_matches(handle)) {
+        let RegionPinned(SharedObject)::Pinned(object_pin) =
+                object_pin_handle(&object_pool, handle) else {
+            RegionPinned(SharedObject)::Stale => { return ListenerOldestReady::None; }
+        };
+        let object: &mut SharedObject = region_pin_record(object_pin);
+        let mut found: bool = false;
+        let mut found_index: {0..<LISTENER_QUEUE_CAP as usize} = 0;
+        if (object.kind == UnifiedFdKind::Listener) {
+            let mut best: u64 = 0;
+            for index: usize in 0..<LISTENER_QUEUE_CAP {
+                if (object.accept_state[index] == AcceptEntryState::Ready &&
+                    (found == false || object.accept_order[index] < best)) {
+                    found = true;
+                    found_index = index;
+                    best = object.accept_order[index];
+                }
+            }
+        }
+        object_unpin(object_pin);
+        if (found) { return ListenerOldestReady::Found(found_index); }
+        return ListenerOldestReady::None;
+    }
+    return ListenerOldestReady::None;
+}
+
+// listen(2)'s backlog, clamped as Linux clamps to somaxconn: a backlog of
+// zero or less still admits one connection.
+fn unified_listener_set_backlog(handle: UnifiedObjectHandle, raw: usize)
+        -> UnifiedFdResult {
+    if (unified_object_matches(handle)) {
+        let RegionPinned(SharedObject)::Pinned(object_pin) =
+                object_pin_handle(&object_pool, handle) else {
+            RegionPinned(SharedObject)::Stale => { return UnifiedFdResult::Invalid; }
+        };
+        let object: &mut SharedObject = region_pin_record(object_pin);
+        if (object.kind == UnifiedFdKind::Listener) {
+            // The int argument: a negative backlog reads as a huge u32.
+            let backlog32: u32 = raw as u32;
+            if (backlog32 == 0 || backlog32 >= 0x80000000) {
+                object.accept_backlog = 1;
+            } else if (backlog32 >= (LISTENER_QUEUE_CAP as u32)) {
+                object.accept_backlog = LISTENER_QUEUE_CAP;
+            } else {
+                let narrowed: usize = backlog32 as usize;
+                if (narrowed >= 1 && narrowed < LISTENER_QUEUE_CAP + 1) {
+                    object.accept_backlog = narrowed;
+                }
+            }
+            object_unpin(object_pin);
+            return UnifiedFdResult::Ok;
+        }
+        object_unpin(object_pin);
+    }
+    return UnifiedFdResult::Invalid;
+}
+
+fn unified_listener_backlog(handle: UnifiedObjectHandle) -> usize {
+    if (unified_object_matches(handle)) {
+        let RegionPinned(SharedObject)::Pinned(object_pin) =
+                object_pin_handle(&object_pool, handle) else {
+            RegionPinned(SharedObject)::Stale => { return 1; }
+        };
+        let object: &mut SharedObject = region_pin_record(object_pin);
+        if (object.kind == UnifiedFdKind::Listener) {
+            let backlog: usize = object.accept_backlog;
+            object_unpin(object_pin);
+            return backlog;
+        }
+        object_unpin(object_pin);
+    }
+    return 1;
 }
 
 // Snapshot both words under one pin of the exact descriptor object.

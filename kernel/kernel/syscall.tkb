@@ -2134,30 +2134,178 @@ fn kernel_listener_port(fd: usize) -> u16 {
     }
 }
 
-// GitHub issue #469: the handshake this listener is part way through, as
-// the (address, generation) pair the connection pool minted. Both zero
-// means none.
-fn kernel_listener_pending(fd: usize) -> (usize, usize) {
+// GitHub issue #1945: the listener's accept queue (fd_table.tkb's
+// ListenerEntry), by descriptor.
+fn kernel_listener_entry(fd: usize, index: {0..<LISTENER_QUEUE_CAP as usize})
+        -> ListenerEntry {
     match kernel_listener_handle(fd) {
-        UnifiedSocketResult::Missing => { return (0, 0); }
+        UnifiedSocketResult::Missing => { return ListenerEntry::Free; }
         UnifiedSocketResult::Found(handle) => {
-            return (unified_listener_pending_slot(handle),
-                    unified_listener_pending_generation(handle));
+            return unified_listener_entry(handle, index);
         }
     }
 }
 
-fn kernel_listener_set_pending(fd: usize, slot: usize, generation: usize)
-        -> bool {
+fn kernel_listener_set_entry(fd: usize, index: {0..<LISTENER_QUEUE_CAP as usize},
+                             state: AcceptEntryState, slot: usize,
+                             generation: usize) -> bool {
     match kernel_listener_handle(fd) {
         UnifiedSocketResult::Missing => { return false; }
         UnifiedSocketResult::Found(handle) => {
-            match unified_listener_set_pending(handle, slot, generation) {
+            match unified_listener_set_entry(handle, index, state, slot,
+                                             generation) {
                 UnifiedFdResult::Invalid => { return false; }
                 UnifiedFdResult::Ok => { return true; }
             }
         }
     }
+}
+
+fn kernel_listener_oldest_ready(fd: usize) -> ListenerOldestReady {
+    match kernel_listener_handle(fd) {
+        UnifiedSocketResult::Missing => { return ListenerOldestReady::None; }
+        UnifiedSocketResult::Found(handle) => {
+            return unified_listener_oldest_ready(handle);
+        }
+    }
+}
+
+fn kernel_listener_backlog(fd: usize) -> usize {
+    match kernel_listener_handle(fd) {
+        UnifiedSocketResult::Missing => { return 1; }
+        UnifiedSocketResult::Found(handle) => {
+            return unified_listener_backlog(handle);
+        }
+    }
+}
+
+fn kernel_listener_set_backlog(fd: usize, raw: usize) -> bool {
+    match kernel_listener_handle(fd) {
+        UnifiedSocketResult::Missing => { return false; }
+        UnifiedSocketResult::Found(handle) => {
+            match unified_listener_set_backlog(handle, raw) {
+                UnifiedFdResult::Invalid => { return false; }
+                UnifiedFdResult::Ok => { return true; }
+            }
+        }
+    }
+}
+
+// Gives the RX capability back; false on a Conflict.
+fn syscall_network_capability_restore(ready: sink NetRxCanAcquire[net]) -> bool {
+    match network_capability_put(ready) {
+        NetworkCapabilityPutResult::Conflict => { return false; }
+        NetworkCapabilityPutResult::Stored => { return true; }
+    }
+}
+
+must_use variant KernelListenerService[net: addr] {
+    Served(NetRxCanAcquire[net]);
+    PoolFull(NetRxCanAcquire[net]);
+}
+
+// GitHub issue #1945: one pass over a listener's accept queue by whoever
+// holds the RX capability (accept(2), or ppoll waiting on the listener).
+// Every Embryo takes one handshake step (kernel_tcp_accept_step, the
+// TcpAccept.tla listener): an established one becomes Ready, an expired
+// one is freed. When no Embryo is in Listen and Embryo plus Ready is
+// under the backlog, a new Embryo is begun and stepped at once, so a SYN
+// already received is answered. With the backlog full there is no Listen
+// connection on the port and a SYN reaches no receiver: it is dropped and
+// the peer retransmits it (Linux with tcp_abort_on_overflow=0).
+fn kernel_listener_service(ready_in: sink NetRxCanAcquire[net], fd: usize)
+        -> KernelListenerService[net] !{unsafe} {
+    let mut ready = ready_in;
+    let backlog: usize = kernel_listener_backlog(fd);
+    let port: u16 = kernel_listener_port(fd);
+    let mut begin_wanted: bool = true;
+    for pass: usize in 0..<2 {
+        if (begin_wanted) {
+            let mut listening: bool = false;
+            let mut used: usize = 0;
+            let mut free_found: bool = false;
+            let mut free_index: {0..<LISTENER_QUEUE_CAP as usize} = 0;
+            for index: usize in 0..<LISTENER_QUEUE_CAP {
+                match kernel_listener_entry(fd, index) {
+                    ListenerEntry::Free => {
+                        if (free_found == false) {
+                            free_found = true;
+                            free_index = index;
+                        }
+                    }
+                    ListenerEntry::Ready(_) => { used = used + 1; }
+                    ListenerEntry::Embryo(pair) => {
+                        let (slot, generation) = pair;
+                        match tcp_connection_try_take(slot, generation) {
+                            TcpConnectionTryTakeResult::Missing => {
+                                let cleared: bool = kernel_listener_set_entry(
+                                    fd, index, AcceptEntryState::Free, 0, 0);
+                                if (free_found == false) {
+                                    free_found = true;
+                                    free_index = index;
+                                }
+                            }
+                            TcpConnectionTryTakeResult::Busy => {
+                                // Its state is not visible; count it as
+                                // the Listen one so none is doubled.
+                                used = used + 1;
+                                listening = true;
+                            }
+                            TcpConnectionTryTakeResult::Ready(owner) => {
+                                match kernel_tcp_accept_step(owner, ready) {
+                                    KernelTcpAcceptStep::Pending(next) => {
+                                        ready = next;
+                                        used = used + 1;
+                                        if (tcp_connection_listening(owner)) {
+                                            listening = true;
+                                        }
+                                        tcp_connection_put(owner);
+                                    }
+                                    KernelTcpAcceptStep::Accepted(next) => {
+                                        ready = next;
+                                        used = used + 1;
+                                        let queued: bool = kernel_listener_set_entry(
+                                            fd, index, AcceptEntryState::Ready,
+                                            slot, generation);
+                                        tcp_connection_put(owner);
+                                    }
+                                    KernelTcpAcceptStep::GaveUp(next) => {
+                                        ready = next;
+                                        // GitHub issue #838: freed under the capability.
+                                        tcp_connection_free(ready, owner);
+                                        let cleared: bool = kernel_listener_set_entry(
+                                            fd, index, AcceptEntryState::Free, 0, 0);
+                                        if (free_found == false) {
+                                            free_found = true;
+                                            free_index = index;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            begin_wanted = false;
+            if (pass == 0 && listening == false && used < backlog && free_found) {
+                match tcp_connection_alloc() {
+                    TcpConnectionAllocResult::Full => {
+                        return KernelListenerService::PoolFull(ready);
+                    }
+                    TcpConnectionAllocResult::Allocated(owner) => {
+                        kernel_tcp_accept_begin(ready, owner, port);
+                        let parked: bool = kernel_listener_set_entry(
+                            fd, free_index, AcceptEntryState::Embryo,
+                            tcp_connection_slot(owner),
+                            tcp_connection_identity(owner));
+                        tcp_connection_put(owner);
+                        begin_wanted = true;
+                    }
+                }
+            }
+        }
+    }
+    return KernelListenerService::Served(ready);
 }
 
 fn kernel_listener_set_port(fd: usize, port: u16) -> bool {
@@ -4813,6 +4961,32 @@ fn syscall_tcp_poll_mask(read: TcpReadReady, write: TcpWriteReady) -> usize {
     return mask;
 }
 
+// GitHub issue #1945: one kernel_listener_service pass for ppoll, under
+// the listener claim (accept's exclusion, #598) and the RX capability.
+// Either one taken elsewhere means somebody else is driving it.
+fn syscall_ppoll_listener_service(fd: usize) !{unsafe} {
+    match kernel_listener_claim(fd) {
+        KernelListenerClaimResult::Missing => {}
+        KernelListenerClaimResult::Busy => {}
+        KernelListenerClaimResult::Claimed(claim) => {
+            match network_capability_take() {
+                NetworkCapabilityTakeResult::Empty => {}
+                NetworkCapabilityTakeResult::Ready(ready) => {
+                    match kernel_listener_service(ready, fd) {
+                        KernelListenerService::Served(next) => {
+                            let stored: bool = syscall_network_capability_restore(next);
+                        }
+                        KernelListenerService::PoolFull(next) => {
+                            let stored: bool = syscall_network_capability_restore(next);
+                        }
+                    }
+                }
+            }
+            unified_listener_release(claim);
+        }
+    }
+}
+
 fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
     // GitHub issue #902: any descriptor of the terminal, not fd 0 alone.
     if (kernel_syscall_terminal_is_open(fd)) {
@@ -4839,16 +5013,18 @@ fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
     // Bound (never listened, or SHUT_RD/SHUT_RDWR stopped listening, #1908)
     // is Linux's TCP_CLOSE, where tcp_poll reports EPOLLHUP for the state
     // and EPOLLOUT because the send side is not shut. A listening socket
-    // is always POLLIN (maintainer decision C on #1938): this stack has no
-    // accept queue (the handshake runs inside accept), so nothing says
-    // whether accept would wait, and accept blocks until a connection.
-    // Linux's inet_csk_listen_poll reports it only for a non-empty queue
-    // (#1945 adds that queue).
+    // is POLLIN exactly when an established connection is queued, as
+    // Linux's inet_csk_listen_poll (#1945).
     match kernel_listener_handle(fd) {
         UnifiedSocketResult::Missing => {}
         UnifiedSocketResult::Found(handle) => {
             match unified_listener_state(handle) {
-                UnifiedListenerState::Listening => { return (true, POLLIN); }
+                UnifiedListenerState::Listening => {
+                    match unified_listener_oldest_ready(handle) {
+                        ListenerOldestReady::None => { return (true, 0); }
+                        ListenerOldestReady::Found(_) => { return (true, POLLIN); }
+                    }
+                }
                 UnifiedListenerState::Closed => { return (true, POLLOUT | POLLHUP); }
                 UnifiedListenerState::Created => { return (true, POLLOUT | POLLHUP); }
                 UnifiedListenerState::Bound => { return (true, POLLOUT | POLLHUP); }
@@ -5172,6 +5348,7 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
             let mut pipe_wait_fd: usize = 0;
             let mut pipe_wait_events: usize = 0;
             let mut pipe_wait: bool = false;
+            let mut listener_wait: bool = false;
             for index: usize in 0..<nfds {
                 let (fd_ok, fd_raw) = user_read_u32_from_write_range(
                     array_range,
@@ -5183,7 +5360,22 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
                     return SyscallAction::Resume(LINUX_EFAULT);
                 }
                 let fd: usize = fd_raw as usize;
-                let (valid, revents) = syscall_poll_fd_ready(fd);
+                let (valid_first, revents_first) = syscall_poll_fd_ready(fd);
+                let mut valid: bool = valid_first;
+                let mut revents: usize = revents_first;
+                // GitHub issue #1945: an untimed ppoll drives a listener's
+                // handshakes once before it reports, and sleeps on NetRx
+                // when nothing is queued yet (accept's wait).
+                if (valid && revents == 0 && timeout_address == 0 &&
+                    sigmask_address == 0 &&
+                    ((events_raw as usize) & POLLIN) != 0 &&
+                    kernel_listener_state(fd) == UnifiedListenerState::Listening) {
+                    syscall_ppoll_listener_service(fd);
+                    let (valid_again, revents_again) = syscall_poll_fd_ready(fd);
+                    valid = valid_again;
+                    revents = revents_again;
+                    if (revents == 0) { listener_wait = true; }
+                }
                 // Linux reports only the requested events, plus the
                 // conditions it always reports (POLLERR, POLLHUP, POLLNVAL).
                 let mut final_revents: usize =
@@ -5221,6 +5413,11 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
                 kernel_process_current_pending_block_reason(current_authority) ==
                     ProcessWaitReason::Deadline) {
                 kernel_process_current_clear_deadline(current_authority);
+            }
+            if (ready_count == 0 && listener_wait) {
+                kernel_process_current_set_pending_block(current_authority,
+                    ProcessWaitReason::NetRx, 0);
+                return SyscallAction::Block;
             }
             if (ready_count == 0 && pipe_wait && timeout_address == 0 &&
                 sigmask_address == 0) {
@@ -7095,6 +7292,8 @@ private fn syscall_listen_claimed(number: usize, x0: usize, x1: usize,
             listen_fd, UnifiedListenerState::Listening) == false) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }
+    // GitHub issue #1945: the backlog bounds the accept queue.
+    let backlog_set: bool = kernel_listener_set_backlog(listen_fd, x1);
     match syscall_test_lifecycle_listener_ready_label() {
         ListenerReadyLabel::ConnectedFixture => {
             kernel_boot_log("linux socket: listener ready port=");
@@ -7247,230 +7446,166 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
         // before the handshake, since no socket here is non-blocking.
         return SyscallAction::Resume(LINUX_EINVAL);
     }
-    // GitHub issue #469: whichever handshake this listener already has
-    // in progress, or a fresh one. accept(2) may return before the
-    // three-way handshake finishes now, so the connection carrying it
-    // has to outlive the call, and the listener is what holds it --
-    // see kernel/kernel/fd_table.tkb's pending_accept_slot.
-    let (pending_slot, pending_generation) =
-        kernel_listener_pending(accept_listener_fd);
-    // GitHub issue #469: counted once per accept(2) THE CALLER MADE,
-    // which is what it has always meant and is no longer the same as
-    // "once per entry into this handler" -- a blocked accept re-runs
-    // the syscall when it is woken. A call that resumes a handshake
-    // this listener already had is that same call coming back.
-    // One accept step owns the RX capability briefly, then parks the
-    // handshake and returns it before any wait.
-    // GitHub issue #837: the capability comes first. Beginning a fresh
-    // handshake resets the connection's retransmit entries, a walk of the
-    // stack-wide chain that only the capability holder may make, and
-    // kernel_tcp_accept_resume_or_begin takes a borrow of it to say so.
-    match network_capability_take() {
-        NetworkCapabilityTakeResult::Empty => {
-            // The handshake keeps its place: somebody else holds the
-            // one physical receive capability right now, which says
-            // nothing about this connection. The listener's pending
-            // slot is untouched, so the rerun resumes or begins as
-            // this call would have.
-            //
-            // GitHub issue #866: block on NetRx even with no Ready
-            // successor. The block idles this CPU, and the tick-wake
-            // list wakes a NetRx waiter on the next tick (#829), which
-            // reruns this call with the parked handshake and its
-            // original deadline intact.
-            kernel_process_current_set_pending_block(current_authority,
-                ProcessWaitReason::NetRx, 0);
-            return SyscallAction::Block;
-        }
-        NetworkCapabilityTakeResult::Ready(ready) => {
-    // GitHub issue #469: counted once per accept(2) THE CALLER MADE,
-    // which is what it has always meant and is no longer the same as
-    // "once per entry into this handler" -- a blocked accept re-runs
-    // the syscall when it is woken. A call that resumes a handshake
-    // this listener already had is that same call coming back. Since
-    // #837 a call that found the capability taken parks nothing, so it
-    // is counted on the entry that first holds the capability.
-    if (pending_slot == 0) {
-        syscall_test_evidence_record_accept();
-    }
-    match kernel_tcp_accept_resume_or_begin(
-            ready, pending_slot, pending_generation,
-            kernel_listener_port(accept_listener_fd)) {
-      KernelTcpAcceptOwnerResult::Full => {
-        match network_capability_put(ready) {
-            NetworkCapabilityPutResult::Stored => {}
-            NetworkCapabilityPutResult::Conflict => {}
-        }
-        kernel_boot_log_resource_exhausted(
-            "TCP connection pool", 0);
-        return SyscallAction::Resume(LINUX_EAGAIN);
-      }
-      KernelTcpAcceptOwnerResult::Busy => {
-        // Retry the same listener slot and generation after releasing RX.
-        match network_capability_put(ready) {
-            NetworkCapabilityPutResult::Conflict => {
-                return SyscallAction::Resume(LINUX_EINVAL);
-            }
-            NetworkCapabilityPutResult::Stored => {
-                kernel_process_current_set_pending_block(current_authority,
-                    ProcessWaitReason::NetRx, 0);
-                return SyscallAction::Block;
-            }
-        }
-      }
-      KernelTcpAcceptOwnerResult::Allocated(owner) => {
-       let slot: usize = tcp_connection_slot(owner);
-       let generation: usize = tcp_connection_identity(owner);
-            match kernel_tcp_accept_step(owner, ready) {
-                KernelTcpAcceptStep::Pending(next) => {
-                    // Not finished, and not failed. Give the machine
-                    // back and leave the handshake where the next
-                    // accept(2) will find it.
-                    match network_capability_put(next) {
-                        NetworkCapabilityPutResult::Conflict => {
-                            kernel_connection_free_capped(owner);
-                            let cleared: bool = kernel_listener_set_pending(
-                                accept_listener_fd, 0, 0);
-                            return SyscallAction::Resume(LINUX_EINVAL);
-                        }
-                        NetworkCapabilityPutResult::Stored => {
-                            // No roundtrip recorded: the capability
-                            // came back, but this accept has not
-                            // finished, and that counter pairs with
-                            // the accept count above.
-                            let parked: bool = kernel_listener_set_pending(
-                                accept_listener_fd, slot, generation);
-                            tcp_connection_put(owner);
-                            // GitHub issue #469: BLOCK, not EAGAIN. A
-                            // blocking accept(2) that answers "try
-                            // again" is not accept -- the EL0 payload
-                            // fixture calls it once and checks the
-                            // descriptor it gets, which is what Linux
-                            // promises. So this process waits, off the
-                            // run queue, holding nothing, and runs the
-                            // syscall again when it is woken.
-                            // GitHub issue #866: with or without a Ready
-                            // successor; the next tick wakes NetRx.
-                            kernel_process_current_set_pending_block(current_authority,
-                                ProcessWaitReason::NetRx, 0);
-                            return SyscallAction::Block;
-                        }
-                    }
-                }
-                KernelTcpAcceptStep::GaveUp(next) => {
-                    // GitHub issue #838: freed under the capability.
-                    tcp_connection_free(next, owner);
-                    match network_capability_put(next) {
-                        NetworkCapabilityPutResult::Conflict => {
-                            let cleared: bool = kernel_listener_set_pending(
-                                accept_listener_fd, 0, 0);
-                            return SyscallAction::Resume(LINUX_EINVAL);
-                        }
-                        NetworkCapabilityPutResult::Stored => {
-                            syscall_test_evidence_record_accept_capability_roundtrip();
-                            let cleared: bool = kernel_listener_set_pending(
-                                accept_listener_fd, 0, 0);
-                            // The deadline expires one incomplete TCP
-                            // handshake, not this blocking accept(2).
-                            // Returning EAGAIN here made BusyBox httpd
-                            // terminate after an idle interval. Forget
-                            // the stale peer and keep waiting; the next
-                            // dispatch starts a fresh handshake.
-                            kernel_process_current_set_pending_block(current_authority,
-                                ProcessWaitReason::NetRx, 0);
-                            return SyscallAction::Block;
-                        }
-                    }
-                }
-                KernelTcpAcceptStep::Accepted(next) => {
-                    match network_capability_put(next) {
-                        NetworkCapabilityPutResult::Conflict => {
-                            kernel_connection_free_capped(owner);
-                            return SyscallAction::Resume(LINUX_EINVAL);
-                        }
-                        NetworkCapabilityPutResult::Stored => {
-                            syscall_test_evidence_record_accept_capability_roundtrip();
-                            let cleared: bool = kernel_listener_set_pending(
-                                accept_listener_fd, 0, 0);
-                            // GitHub issue #469: the descriptor is
-                            // allocated HERE, not before the handshake.
-                            // A call that returns without accepting is
-                            // an ordinary outcome now, and one that had
-                            // already taken an fd would have to give it
-                            // back on every poll.
-                            // GitHub issue #1794: the peer this SYN came
-                            // from, as an AF_INET sockaddr_in (port and
-                            // address in network order), before an fd
-                            // exists, so a fault only drops the connection.
-                            let mut peer: [u8; 16];
-                            for index: usize in 0..<16 { peer[index] = 0; }
-                            syscall_connection_peer_sockaddr(tcp_connection_of(owner).remote_port,
-                tcp_connection_of(owner).remote_ip as [const u8; 4..], peer as [u8; 16..]);
-                            match syscall_accept_write_peer(current_authority, x1, x2, peer as []const u8) {
-                                SyscallAcceptPeerWrite::Errno(errno) => {
-                                    kernel_connection_free_capped(owner);
-                                    return SyscallAction::Resume(errno);
-                                }
-                                SyscallAcceptPeerWrite::Written => {}
+    // GitHub issue #1945: accept(2) takes the oldest established
+    // connection from the listener's queue. With none queued it drives the
+    // queue's handshakes once under the RX capability (kernel_listener_
+    // service) and looks again; still none, it blocks on NetRx, and the
+    // next tick reruns it.
+    let mut serviced: bool = false;
+    for attempt: usize in 0..<3 {
+        match kernel_listener_oldest_ready(accept_listener_fd) {
+            ListenerOldestReady::Found(index) => {
+                match kernel_listener_entry(accept_listener_fd, index) {
+                    ListenerEntry::Free => {}
+                    ListenerEntry::Embryo(_) => {}
+                    ListenerEntry::Ready(pair) => {
+                        let (slot, generation) = pair;
+                        match tcp_connection_try_take(slot, generation) {
+                            TcpConnectionTryTakeResult::Missing => {
+                                let cleared: bool = kernel_listener_set_entry(
+                                    accept_listener_fd, index,
+                                    AcceptEntryState::Free, 0, 0);
                             }
-                            let connected_fd: usize =
-                                match kernel_socket_fd_alloc(5) {
-                                    KernelSocketFdAllocResult::Full => {
-                                        kernel_boot_log_resource_exhausted(
-                                            "process fd table",
-                                            kernel_syscall_fd_limit_soft());
-                                        // #838: the capability went back above.
-                                        kernel_connection_free_capped(owner);
-                                        return SyscallAction::Resume(LINUX_EAGAIN);
-                                    }
-                                    KernelSocketFdAllocResult::Allocated(found) => { found }
-                                };
-                            // Issue #257 step 5: no Conflict arm and no
-                            // `slot >= TCP_CONNECTION_MAX` guard: the fd
-                            // records the connection's address and
-                            // generation, which tcp_connection_take
-                            // revalidates, so neither is a check quietly
-                            // dropped.
-                            // GitHub issue #598: written under the owner,
-                            // since this may run on a peer while core 0's
-                            // receive path reaches the same connection.
-                            tcp_connection_of(owner).connection_open = true;
-                            tcp_connection_of(owner).socket_buffer_length = 0;
-                            tcp_connection_of(owner).socket_buffer_offset = 0;
-                            tcp_connection_put(owner);
-                            match unified_connection_create(
-                                    kernel_syscall_process_key(),
-                                    connected_fd, slot, generation) {
-                                UnifiedOpenResult::Invalid => {
-                                    return SyscallAction::Resume(LINUX_EAGAIN);
-                                }
-                                UnifiedOpenResult::Full => {
+                            TcpConnectionTryTakeResult::Busy => {
+                                kernel_process_current_set_pending_block(current_authority,
+                                    ProcessWaitReason::NetRx, 0);
+                                return SyscallAction::Block;
+                            }
+                            TcpConnectionTryTakeResult::Ready(owner) => {
+                                let cleared: bool = kernel_listener_set_entry(
+                                    accept_listener_fd, index,
+                                    AcceptEntryState::Free, 0, 0);
+                                // Counted once per connection accept(2)
+                                // hands out, with its capability roundtrip
+                                // (the fixture pins both).
+                                syscall_test_evidence_record_accept();
+                                syscall_test_evidence_record_accept_capability_roundtrip();
+                                return syscall_accept_deliver(current_authority,
+                                    number, x1, x2, x3, owner, slot, generation);
+                            }
+                        }
+                    }
+                }
+            }
+            ListenerOldestReady::None => {
+                if (serviced) {
+                    kernel_process_current_set_pending_block(current_authority,
+                        ProcessWaitReason::NetRx, 0);
+                    return SyscallAction::Block;
+                }
+                serviced = true;
+                // GitHub issue #866: with the capability elsewhere, block on
+                // NetRx; the tick wakes it and reruns this call.
+                match network_capability_take() {
+                    NetworkCapabilityTakeResult::Empty => {
+                        kernel_process_current_set_pending_block(current_authority,
+                            ProcessWaitReason::NetRx, 0);
+                        return SyscallAction::Block;
+                    }
+                    NetworkCapabilityTakeResult::Ready(ready) => {
+                        let mut pool_full: bool = false;
+                        let mut stored: bool = false;
+                        match kernel_listener_service(ready, accept_listener_fd) {
+                            KernelListenerService::Served(next) => {
+                                stored = syscall_network_capability_restore(next);
+                            }
+                            KernelListenerService::PoolFull(next) => {
+                                stored = syscall_network_capability_restore(next);
+                                pool_full = true;
+                            }
+                        }
+                        if (stored == false) {
+                            return SyscallAction::Resume(LINUX_EINVAL);
+                        }
+                        if (pool_full) {
+                            match kernel_listener_oldest_ready(accept_listener_fd) {
+                                ListenerOldestReady::Found(_) => {}
+                                ListenerOldestReady::None => {
                                     kernel_boot_log_resource_exhausted(
-                                        "shared object pool",
-                                        unified_object_max_files());
+                                        "TCP connection pool", 0);
                                     return SyscallAction::Resume(LINUX_EAGAIN);
                                 }
-                                UnifiedOpenResult::Ok => {}
                             }
-                            // GitHub issue #1901: SOCK_CLOEXEC marks the new
-                            // descriptor; exec releases it through
-                            // kernel_connected_close_exec_descriptors.
-                            if (number == 242 && x3 != 0) {
-                                match unified_fd_set_close_on_exec(
-                                        kernel_syscall_process_key(), connected_fd, true) {
-                                    UnifiedFdResult::Invalid => {}
-                                    UnifiedFdResult::Ok => {}
-                                }
-                            }
-                            return SyscallAction::Resume(connected_fd);
                         }
                     }
                 }
             }
         }
-       }
-      }
     }
+    kernel_process_current_set_pending_block(current_authority,
+        ProcessWaitReason::NetRx, 0);
+    return SyscallAction::Block;
+}
+
+// GitHub issue #469/#1945: hand an established connection to the caller:
+// the peer address, then a descriptor. Any failure frees the connection,
+// as Linux releases the new socket when this step fails.
+private fn syscall_accept_deliver(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+                                  number: usize, x1: usize, x2: usize, x3: usize,
+                                  owner: sink TcpConnectionOwner[p, connection],
+                                  slot: usize, generation: usize)
+        -> SyscallAction !{unsafe} {
+            let mut peer: [u8; 16];
+            for index: usize in 0..<16 { peer[index] = 0; }
+            syscall_connection_peer_sockaddr(tcp_connection_of(owner).remote_port,
+tcp_connection_of(owner).remote_ip as [const u8; 4..], peer as [u8; 16..]);
+            match syscall_accept_write_peer(current_authority, x1, x2, peer as []const u8) {
+                SyscallAcceptPeerWrite::Errno(errno) => {
+                    kernel_connection_free_capped(owner);
+                    return SyscallAction::Resume(errno);
+                }
+                SyscallAcceptPeerWrite::Written => {}
+            }
+            let connected_fd: usize =
+                match kernel_socket_fd_alloc(5) {
+                    KernelSocketFdAllocResult::Full => {
+                        kernel_boot_log_resource_exhausted(
+                            "process fd table",
+                            kernel_syscall_fd_limit_soft());
+                        // #838: the capability went back above.
+                        kernel_connection_free_capped(owner);
+                        return SyscallAction::Resume(LINUX_EAGAIN);
+                    }
+                    KernelSocketFdAllocResult::Allocated(found) => { found }
+                };
+            // Issue #257 step 5: no Conflict arm and no
+            // `slot >= TCP_CONNECTION_MAX` guard: the fd
+            // records the connection's address and
+            // generation, which tcp_connection_take
+            // revalidates, so neither is a check quietly
+            // dropped.
+            // GitHub issue #598: written under the owner,
+            // since this may run on a peer while core 0's
+            // receive path reaches the same connection.
+            tcp_connection_of(owner).connection_open = true;
+            tcp_connection_of(owner).socket_buffer_length = 0;
+            tcp_connection_of(owner).socket_buffer_offset = 0;
+            tcp_connection_put(owner);
+            match unified_connection_create(
+                    kernel_syscall_process_key(),
+                    connected_fd, slot, generation) {
+                UnifiedOpenResult::Invalid => {
+                    return SyscallAction::Resume(LINUX_EAGAIN);
+                }
+                UnifiedOpenResult::Full => {
+                    kernel_boot_log_resource_exhausted(
+                        "shared object pool",
+                        unified_object_max_files());
+                    return SyscallAction::Resume(LINUX_EAGAIN);
+                }
+                UnifiedOpenResult::Ok => {}
+            }
+            // GitHub issue #1901: SOCK_CLOEXEC marks the new
+            // descriptor; exec releases it through
+            // kernel_connected_close_exec_descriptors.
+            if (number == 242 && x3 != 0) {
+                match unified_fd_set_close_on_exec(
+                        kernel_syscall_process_key(), connected_fd, true) {
+                    UnifiedFdResult::Invalid => {}
+                    UnifiedFdResult::Ok => {}
+                }
+            }
+            return SyscallAction::Resume(connected_fd);
 }
 
 // Does this call reach ext2, and therefore owe the mutation question?

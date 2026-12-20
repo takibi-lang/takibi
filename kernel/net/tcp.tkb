@@ -3359,7 +3359,11 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                             let mut handled_current: bool = false;
                             if (header.dst_port == port) {
                                 if (conn.state == ConnState::Listen &&
-                                    (header.flags & TCP_FLAG_SYN) != 0) {
+                                    (header.flags & TCP_FLAG_SYN) != 0 &&
+                                    tcp_tuple_held_elsewhere(
+                                        tcp_connection_slot(owner), port,
+                                        ip[IP_SRC..<IP_DST],
+                                        header.src_port) == false) {
                                     handled_current = true;
                                     slice_copy(remote_ip_bytes[0..<4],
                                         ip[IP_SRC..<IP_DST]);
@@ -3536,7 +3540,8 @@ must_use variant KernelTcpAcceptOwnerResult {
     Allocated(exists pool: addr. exists connection: usize. TcpConnectionOwner[pool, connection]);
 }
 
-// GitHub issue #469: resume the handshake this listener already had in
+// GitHub issue #469 (since #1945 used only by the owner-contention
+// evidence, tcp_connection_contention_evidence.tkb): resume the handshake this listener already had in
 // progress, or start a new one. The caller has only an address and a
 // generation to name it by -- the pool validates both, and a slot that no
 // longer holds that occupant simply starts over.
@@ -3564,6 +3569,59 @@ fn kernel_tcp_accept_resume_or_begin(ready: borrow NetRxCanAcquire[net],
             return KernelTcpAcceptOwnerResult::Allocated(owner);
         }
     }
+}
+
+// GitHub issue #1945: is this queued handshake the one in Listen, which
+// takes the port's next SYN (kernel_listener_service begins another only
+// when none is)?
+fn tcp_connection_listening(owner: borrow TcpConnectionOwner[p, connection]) -> bool !{unsafe} {
+    return tcp_connection_of(owner).state == ConnState::Listen;
+}
+
+// GitHub issue #1945: does another connection already hold this tuple? A
+// listener may now have one handshake in SynRcvd and another in Listen; a
+// retransmitted SYN for the first must not open a second. A Busy
+// connection cannot be inspected, so it counts as holding the tuple: the
+// SYN is dropped and the peer retransmits it.
+fn tcp_tuple_held_elsewhere(current_address: usize, local_port: u16,
+                            remote_ip: borrow [u8; 4..], remote_port: u16)
+        -> bool !{unsafe} {
+    let start = tcp_connection_pool_lock(&tcp_connection_pool);
+    let mut cursor: RegionHandle(TcpConnection) = region_handle_from(start, 0, 0);
+    tcp_connection_pool_unlock(start);
+    let mut walking: bool = true;
+    while (walking) {
+        let step = tcp_connection_pool_lock(&tcp_connection_pool);
+        let next = region_pool_next(step, cursor);
+        tcp_connection_pool_unlock(step);
+        match next {
+            RegionNext(TcpConnection)::End => { walking = false; }
+            RegionNext(TcpConnection)::Next(handle) => {
+                cursor = handle;
+                let generation: usize = region_handle_generation(handle);
+                let address: usize = region_handle_address(handle);
+                if (address != current_address) {
+                    match tcp_connection_try_take(address, generation) {
+                        TcpConnectionTryTakeResult::Missing => {}
+                        TcpConnectionTryTakeResult::Busy => { return true; }
+                        TcpConnectionTryTakeResult::Ready(target_owner) => {
+                            let target: &mut TcpConnection =
+                                tcp_connection_of(target_owner);
+                            let target_ip: []u8 = target.remote_ip as []u8;
+                            let held: bool =
+                                target.state != ConnState::Listen &&
+                                target.remote_port == remote_port &&
+                                target.local_port == local_port &&
+                                slice_eq(remote_ip[0..<4], target_ip[0..<4]);
+                            tcp_connection_put(target_owner);
+                            if (held) { return true; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return false;
 }
 
 must_use variant TcpReceiveRouteResult { NoReceiver; Routed; Ack; }
