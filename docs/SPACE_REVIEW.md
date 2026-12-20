@@ -2113,3 +2113,10 @@ The Makefile's `KERNEL_RPI5_SHELL_ELF` becomes `KERNEL_RPI5_TEST_SHELL_ELF`
 sub-make; host scripts change. No kernel source, layout, recipe command or
 code generation changes, so the latest measured review on main (#1841 slice
 6c and #1929) stands.
+## #1933 riscv core frontier and no-store witness (reuse)
+
+Issue #1933's own head: process.tkb, profile_session.tkb and syscall.tkb
+use kernel/arch/@/kernel/debug_uart.tkb, which on arm64 only uses
+pl011.tkb, so the arm64 closure is unchanged; the rest is
+scripts/buildcheck_riscv32_compile.py. The stack measurement recorded
+with #1928 (space_delta: both production images byte-identical) covers it.
