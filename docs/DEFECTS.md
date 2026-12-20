@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2275 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2286 | 2026-10-12 .. 2026-12-19 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,9 +69,9 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 247 |
+| class `worker-slip` (a slip in a worker's own procedure) | 253 |
 | class `not-a-defect` (the row records no defect) | 81 |
-| `duplicate_of` set (a later copy of an earlier row) | 164 |
+| `duplicate_of` set (a later copy of an earlier row) | 166 |
 
 ## Totals
 
@@ -84,8 +84,8 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 503 |
-| tooling | 558 |
-| docs | 97 |
+| tooling | 560 |
+| docs | 98 |
 | hardware | 12 |
 | other | 34 |
 | worker-slip | 0 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 736 |
+| test | 737 |
 | qemu | 49 |
 | hardware | 49 |
-| review | 1311 |
+| review | 1313 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,9 +111,9 @@ every total and trend below leaves them out.
 | type system | 305 |
 | compiler lint | 20 |
 | model check | 65 |
-| build check | 761 |
-| test | 486 |
-| none | 620 |
+| build check | 762 |
+| test | 487 |
+| none | 621 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 77 | 97 | 6 | 10 | 102 | 184 | 21 | 4 | 9 | 0 | 0 | 510 |
+| 2026-12 | 77 | 97 | 6 | 10 | 102 | 186 | 22 | 4 | 9 | 0 | 0 | 513 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 123 | 4 | 13 | 356 | 1 | 510 |
+| 2026-12 | 7 | 4 | 2 | 124 | 4 | 13 | 358 | 1 | 513 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 39 | 9 | 8 | 211 | 107 | 136 | 510 |
+| 2026-12 | 39 | 9 | 8 | 212 | 108 | 137 | 513 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -323,3 +323,14 @@ every total and trend below leaves them out.
 | D2804 | 2026-12-19 | docs | two distinct defects cited the same audit row and three duplicate rows named another duplicate instead of the first row; the ledger check validated only the shape of the audit and duplicate_of cells | build check | #1905 |
 | D2805 | 2026-12-19 | kernel | exec's generic close-on-exec pass dropped a connected socket's last reference without the TCP release, so the connection leaked and no FIN was sent; the generic fd close accepted a connection's last reference at all | test | #1901,#1911 |
 | D2806 | 2026-12-19 | kernel | socket() accepted and ignored SOCK_NONBLOCK and any other high type bit, and ignored SOCK_CLOEXEC | test | #1910 |
+| D2807 | 2026-12-19 | tooling | a new kernel/arch/arm64 file named like test machinery (refactor 2's el1_resume_probe.tkb, used by process.tkb in every image) had no trust_class row, so allcheck-prebuild's name rule failed the #1841 slice 6 land and dropped it as culprit | build check | #1841,#1869 |
+| D2808 | 2026-12-19 | tooling | the riscv32 stub-runner rule matched a stub's bare basename anywhere, so the Makefile's arm64 files of the same names were refused as riscv stub links | test | #1841,#1912 |
+| D2809 | 2026-12-19 | worker-slip | the #1723 regression test first copied taskset into the fixture image and ran it out of ext2 blocks (not landed) | test | #1723 |
+| D2810 | 2026-12-19 | worker-slip | a load repro's busy loops escaped the guard's process-group kill because timeout puts its child in a new process group, loading a land for about a minute | none | #1849 |
+| D2811 | 2026-12-19 | worker-slip | the #1849 slice 2 controls first anchored on indentation and scanned sources without the cache | build check | #1849 |
+| D2812 | 2026-12-19 | worker-slip | the #1853 fixture changed the fixtures view and its position without updating the expected views | test | #1853 |
+| D2813 | 2026-12-19 | worker-slip | the #1870 load generators left about 90 orphan busy loops because killing the timeout wrapper left its child running | none | #1870 |
+| D2814 | 2026-12-19 | tooling | a queued land restored ledger rows a branch had removed because the queue rebased with main's old relog | build check | #1900,#1909 |
+| D2815 | 2026-12-19 | tooling | a relog copy marked duplicate_of passed the ledger check because duplicate rows were exempt from the twin check | build check | #1900,#1905 |
+| D2816 | 2026-12-19 | worker-slip | the #1901 exec probe first had wrong argv offsets, an extra cast and a wrong pid sequence | test | #1901 |
+| D2817 | 2026-12-19 | docs | three audit references named audit files that do not exist and one named the wrong row, and the #1841 slice 6 ledger rows and planted control sat on a ledger branch that was never queued; references are written by hand from private audits | none | #1912 |
