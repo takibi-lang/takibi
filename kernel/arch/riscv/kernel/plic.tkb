@@ -1,0 +1,130 @@
+// GitHub issue #1844 slice 4: the RISC-V PLIC (Platform-Level Interrupt
+// Controller, RISC-V PLIC Specification 1.0.0), the riscv counterpart of
+// the GICv2 IAR/EOIR half of kernel/arch/arm64/kernel/gicv2.tkb. A claim
+// reads a context's claim/complete register; the complete writes the same
+// source id back to it. The claim is a linear struct indexed by the hart,
+// so every path that claims a source must complete it on the same hart
+// (an unconsumed claim, or one handed to another hart's complete, is a
+// compile error), as irq_source.tkb's IrqClaim does for the GIC.
+//
+// Current limitations (2026-12-20):
+// - The context of hart h is 2h + 1, QEMU virt's S-mode context (M-mode is
+//   2h). The DTB names the contexts in the PLIC's interrupts-extended; this
+//   file does not read it, so another board's numbering needs its own
+//   table.
+// - At most RISCV_MAX_HARTS harts (kernel/arch/riscv/kernel/trap.tkb) and
+//   sources 1..RISCV_PLIC_SOURCES-1; a hart or source past them does not
+//   compile.
+// - Nothing takes an external interrupt yet (sie.SEIE stays clear): the
+//   only caller, the riscv32-kernel-qemu harness, polls the claim register.
+//   irq_finish over a claim waits on the exec.tkb closure (#1841).
+// - The window is the one the DTB names ("riscv,plic0"); the caller attaches
+//   it once, before any other hart is released.
+
+const RISCV_PLIC_SOURCES: usize = 64;
+// The window this file touches: up to hart 3's S context (context 7) at
+// 0x200000 + 0x1000 * 7, plus its claim register.
+const RISCV_PLIC_BYTES: usize = 0x208000;
+
+io struct RiscvPlicRegs {
+    // Source n's priority at 4 * n; priority 0 never interrupts.
+    priority: [u32; 64] at 0x000000;
+    // Context c's enable bits at 0x2000 + 0x80 * c, one bit per source.
+    enable1: [u32; 2] at 0x002080;
+    enable3: [u32; 2] at 0x002180;
+    enable5: [u32; 2] at 0x002280;
+    enable7: [u32; 2] at 0x002380;
+    // Context c's threshold at 0x200000 + 0x1000 * c; claim/complete 4 above.
+    threshold1: u32 at 0x201000;
+    claim1: u32 at 0x201004;
+    threshold3: u32 at 0x203000;
+    claim3: u32 at 0x203004;
+    threshold5: u32 at 0x205000;
+    claim5: u32 at 0x205004;
+    threshold7: u32 at 0x207000;
+    claim7: u32 at 0x207004;
+}
+
+let mut riscv_plic: IoHandle(RiscvPlicRegs);
+
+fn riscv_plic_attach(phase: borrow BootPhase[boot], base: usize, size: usize)
+        -> bool !{unsafe} {
+    if (size < RISCV_PLIC_BYTES) { return false; }
+    let RegionBytes::Assumed(window) = region_bytes_assume(base, RISCV_PLIC_BYTES) else {};
+    match io_handle_attach(&riscv_plic, window) {
+        IoAttach::TooSmall => { return false; }
+        IoAttach::Attached => { return true; }
+    }
+}
+
+// A claimed source on `hart`. Only this file mints one and only
+// riscv_plic_complete consumes it.
+private linear struct RiscvPlicClaim[hart: usize] {
+    private source: u32;
+}
+
+must_use variant RiscvPlicTaken[hart: usize] {
+    // The claim register read 0: nothing pending above the threshold.
+    Idle;
+    Claimed(RiscvPlicClaim[hart]);
+}
+
+// Let `source` interrupt `hart`'s context: priority 1, enabled, and the
+// context's threshold 0 (every priority above 0 passes).
+fn riscv_plic_source_enable(hart: {0..<RISCV_MAX_HARTS as usize},
+        source: {1..<RISCV_PLIC_SOURCES as usize}) {
+    riscv_plic.priority[source] = 1;
+    let word: usize = source / 32;
+    let bit: u32 = 1 << ((source % 32) as u32);
+    if (hart == 0) {
+        riscv_plic.enable1[word] = riscv_plic.enable1[word] | bit;
+        riscv_plic.threshold1 = 0;
+    } else if (hart == 1) {
+        riscv_plic.enable3[word] = riscv_plic.enable3[word] | bit;
+        riscv_plic.threshold3 = 0;
+    } else if (hart == 2) {
+        riscv_plic.enable5[word] = riscv_plic.enable5[word] | bit;
+        riscv_plic.threshold5 = 0;
+    } else {
+        riscv_plic.enable7[word] = riscv_plic.enable7[word] | bit;
+        riscv_plic.threshold7 = 0;
+    }
+}
+
+fn riscv_plic_claim_read(hart: {0..<RISCV_MAX_HARTS as usize}) -> u32 {
+    if (hart == 0) { return riscv_plic.claim1; }
+    if (hart == 1) { return riscv_plic.claim3; }
+    if (hart == 2) { return riscv_plic.claim5; }
+    return riscv_plic.claim7;
+}
+
+// Claim the highest-priority pending source of `hart`'s context.
+fn riscv_plic_claim(hart: {0..<RISCV_MAX_HARTS as usize}) -> RiscvPlicTaken[hart] {
+    let source: u32 = riscv_plic_claim_read(hart);
+    if (source == 0) {
+        return RiscvPlicTaken::Idle;
+    }
+    let mut claim: RiscvPlicClaim[hart] = { source };
+    return RiscvPlicTaken::Claimed(claim);
+}
+
+// The source a claim names, for the dispatcher's decode.
+fn riscv_plic_claim_source(claim: borrow RiscvPlicClaim[hart]) -> u32 {
+    return claim.source;
+}
+
+// Complete a claim on the hart that took it. The caller silences the
+// source first: a level-triggered source still asserted is claimed again.
+fn riscv_plic_complete(hart: {0..<RISCV_MAX_HARTS as usize},
+        claim: sink RiscvPlicClaim[hart]) {
+    let source: u32 = claim.source;
+    if (hart == 0) {
+        riscv_plic.claim1 = source;
+    } else if (hart == 1) {
+        riscv_plic.claim3 = source;
+    } else if (hart == 2) {
+        riscv_plic.claim5 = source;
+    } else {
+        riscv_plic.claim7 = source;
+    }
+}

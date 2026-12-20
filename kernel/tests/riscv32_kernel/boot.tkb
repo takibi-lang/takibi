@@ -22,6 +22,7 @@ use "kernel/tests/riscv32_bare/hello.tkb";
 use "kernel/arch/@/kernel/trap.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/arch/@/kernel/ipi.tkb";
+use "kernel/arch/@/kernel/plic.tkb";
 use "kernel/arch/@/mm/sv32.tkb";
 use "kernel/boot/fdt.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
@@ -171,6 +172,22 @@ fn timers_fail_line() -> []const u8 {
 
 fn dma_pass_line() -> []const u8 {
     return bs"PASS riscv32 dma: zicbom clean\n";
+}
+
+fn plic_pass_line() -> []const u8 {
+    return bs"PASS riscv32 plic: claim uart complete\n";
+}
+
+fn plic_missing_line() -> []const u8 {
+    return bs"FAIL riscv32 plic: no PLIC in the DTB\n";
+}
+
+fn plic_no_claim_line() -> []const u8 {
+    return bs"FAIL riscv32 plic: the UART THRE interrupt was not claimed\n";
+}
+
+fn plic_pending_line() -> []const u8 {
+    return bs"FAIL riscv32 plic: a second claim after complete was not empty\n";
 }
 
 fn sv32_fail_line() -> []const u8 {
@@ -552,6 +569,68 @@ fn dma_check() {
     uart_puts(dma_pass_line());
 }
 
+// GitHub issue #1844 slice 4: QEMU virt wires UART0 to PLIC source 10.
+const PLIC_UART_SOURCE: usize = 10;
+
+let mut plic_ready: bool;
+
+fn plic_attach(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
+    match fdt_find_compatible_reg(dtb, bs"riscv,plic0") {
+        FdtDeviceRegionResult::Found(region) => {
+            return riscv_plic_attach(phase, region.base, region.size);
+        }
+        FdtDeviceRegionResult::NotFound => { return false; }
+        FdtDeviceRegionResult::Invalid => { return false; }
+    }
+}
+
+// Before Sv32 (the PLIC lies outside the identity map) and with sie.SEIE
+// clear, so the claim is polled, not taken. With TX drained, enabling the
+// UART's THRE interrupt asserts its level-triggered line at once; hart 0's
+// S context claims source 10, the line is silenced, the claim completed,
+// and a second claim must find nothing.
+fn plic_check() {
+    if (plic_ready == false) {
+        uart_puts(plic_missing_line());
+        stop();
+    }
+    riscv_plic_source_enable(0, PLIC_UART_SOURCE);
+    uart_drain();
+    uart_tx_irq_enable();
+    let mut source: u32 = 0;
+    let mut tries: usize = 0;
+    while (source == 0 && tries < 1000) {
+        match riscv_plic_claim(0) {
+            RiscvPlicTaken::Idle => {}
+            RiscvPlicTaken::Claimed(claim) => {
+                source = riscv_plic_claim_source(claim);
+                plic_silence();
+                riscv_plic_complete(0, claim);
+            }
+        }
+        tries = tries + 1;
+    }
+    if (source != PLIC_UART_SOURCE as u32) {
+        uart_tx_irq_disable();
+        uart_puts(plic_no_claim_line());
+        stop();
+    }
+    match riscv_plic_claim(0) {
+        RiscvPlicTaken::Idle => {}
+        RiscvPlicTaken::Claimed(again) => {
+            uart_tx_irq_disable();
+            riscv_plic_complete(0, again);
+            uart_puts(plic_pending_line());
+            stop();
+        }
+    }
+    uart_puts(plic_pass_line());
+}
+
+fn plic_silence() {
+    uart_tx_irq_disable();
+}
+
 // Identity-map RAM and the devices, map the user window, turn Sv32 on.
 // The harness runs identity-mapped, so a table's address is its physical
 // address.
@@ -591,6 +670,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase) && finisher_attach(phase);
     ipi_ready = ipi_attach(phase, dtb);
+    plic_ready = plic_attach(phase, dtb);
     boot_phase_end(phase);
     if (attached == false) {
         // No console or no finisher: the runner's timeout reports it.
@@ -602,6 +682,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     ring_check(dtb);
     timers_check();
     dma_check();
+    plic_check();
     for i: usize in 0..<16 {
         user_code_page[i] = USER_PROGRAM[i];
     }

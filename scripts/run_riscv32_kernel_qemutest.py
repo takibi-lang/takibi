@@ -105,6 +105,7 @@ EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
             + b"PASS riscv32 timers: every hart ticked on its own timer\n"
             + b"PASS riscv32 dma: zicbom clean\n"
+            + b"PASS riscv32 plic: claim uart complete\n"
             + b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n")
 TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
@@ -136,9 +137,19 @@ RING_PASS = TRAPS_PASS + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
 TIMERS_PASS = RING_PASS + b"PASS riscv32 timers: every hart ticked on its own timer\n"
 TIMERS_FAIL = RING_PASS + b"FAIL riscv32 timers: a hart did not tick on its own timer\n"
 DMA_PASS = TIMERS_PASS + b"PASS riscv32 dma: zicbom clean\n"
-LOAD_FAULT = DMA_PASS + b"FAIL riscv32 user: load page fault\n"
-STVAL_FAULT = DMA_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
-INSN_FAULT = DMA_PASS + b"FAIL riscv32 user: instruction page fault\n"
+# GitHub issue #1844 slice 4: the PLIC claims the UART's THRE interrupt on
+# hart 0's S context, and after the source is silenced and the claim
+# completed, claims nothing.
+PLIC_PASS = DMA_PASS + b"PASS riscv32 plic: claim uart complete\n"
+PLIC_STILL_PENDING = DMA_PASS + (b"FAIL riscv32 plic: a second claim after "
+                                 b"complete was not empty\n")
+# boot.tkb plant: the source is not silenced before the complete, so the
+# level-triggered THRE line is claimed again.
+PLIC_SILENCE = "fn plic_silence() {\n    uart_tx_irq_disable();\n"
+PLIC_NO_SILENCE = "fn plic_silence() {\n    // uart_tx_irq_disable();\n"
+LOAD_FAULT = PLIC_PASS + b"FAIL riscv32 user: load page fault\n"
+STVAL_FAULT = PLIC_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
+INSN_FAULT = PLIC_PASS + b"FAIL riscv32 user: instruction page fault\n"
 RING_BROKEN = TRAPS_PASS + b"FAIL riscv32 ipi: the ring did not come back in order\n"
 RING_NO_SSWI = TRAPS_PASS + b"FAIL riscv32 ipi: no ACLINT SSWI in the DTB\n"
 RING_TWO_HARTS = TRAPS_PASS + b"FAIL riscv32 ipi: the DTB does not describe 4 harts\n"
@@ -587,7 +598,7 @@ def main(argv):
     with open(MAIN) as f:
         main_text = f.read()
     for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND, OWN_TICKS,
-                   TRAPS_WAIT, FRAME_POINTER_USE, FRAME_RESUME_USE):
+                   PLIC_SILENCE, TRAPS_WAIT, FRAME_POINTER_USE, FRAME_RESUME_USE):
         if main_text.count(needle) != 1:
             raise SystemExit("FAIL %s-controls: %r not once in %s"
                              % (lane, needle, MAIN))
@@ -629,6 +640,9 @@ def main(argv):
     no_ticks = build_kernel(takibi, os.path.join(out, "no-own-ticks"),
                             main_text=main_text.replace(OWN_TICKS,
                                                         NO_OWN_TICKS))
+    plic_loud = build_kernel(takibi, os.path.join(out, "plic-no-silence"),
+                             main_text=main_text.replace(PLIC_SILENCE,
+                                                         PLIC_NO_SILENCE))
     x9 = build_planted_arch(takibi, lane, out, "frame-pointer-x9",
                             FRAME_POINTER, FRAME_POINTER_USE, main_text,
                             FRAME_POINTER_S0, FRAME_POINTER_X9)
@@ -645,6 +659,8 @@ def main(argv):
              MACHINE, SMP),
             ("harts 1-3 that never arm their own timer", no_ticks,
              TIMERS_FAIL, MACHINE, SMP),
+            ("a PLIC claim completed with its source still asserted",
+             plic_loud, PLIC_STILL_PENDING, MACHINE, SMP),
             ("no ACLINT SSWI (aclint=off)", kernel, RING_NO_SSWI,
              "virt", SMP),
             ("two harts (-smp 2)", kernel, RING_TWO_HARTS, MACHINE, 2)]:
