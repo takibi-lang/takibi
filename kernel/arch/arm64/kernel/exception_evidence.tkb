@@ -1088,7 +1088,6 @@ private fn ddb_walk_backtrace(root: DdbUnwindRoot, limit: usize) !{unsafe} {
 // reaching into kernel/lib/occupancy.tkb's private generation.
 struct per_cpu DdbStoppedRoot {
     private cpu: usize;
-    private pid: usize;
     private frame_sp: usize;
     // GitHub issue #874: the pid this CPU has taken but not yet made
     // current (kernel_process_claimed_pid_or_zero), 0 when none.
@@ -1103,13 +1102,12 @@ private let mut ddb_stopped_root: [DdbStoppedRoot; KERNEL_MAX_CORES];
 
 // Called from each platform's interrupt dispatcher on the world-stop SGI,
 // with the frame that interrupt saved, immediately before the holding pen.
-fn kernel_ddb_stopped_root_publish(cpu: CpuHere, frame_sp: usize, pid: usize,
+fn kernel_ddb_stopped_root_publish(cpu: CpuHere, frame_sp: usize,
                                    claimed: usize) !{interrupt, unsafe} {
     let core: {0..<KERNEL_MAX_CORES as usize} = cpu_here_index(cpu);
     let settled: usize = atomic_word_load(&ddb_stopped_sequence[core]) & ~1;
     atomic_word_store(&ddb_stopped_sequence[core], settled + 1);
     ddb_stopped_root[cpu].cpu = core;
-    ddb_stopped_root[cpu].pid = pid;
     ddb_stopped_root[cpu].frame_sp = frame_sp;
     ddb_stopped_root[cpu].claimed = claimed;
     atomic_word_store(&ddb_stopped_sequence[core], settled + 2);
@@ -1130,7 +1128,7 @@ fn kernel_ddb_stopped_root_publish(cpu: CpuHere, frame_sp: usize, pid: usize,
 fn kernel_world_stop_serve(frame: borrow FrameRef[process, level]) !{nmi, unsafe} {
     let mut cpu: CpuHere = exception_cpu_here();
     kernel_ddb_stopped_root_publish(cpu,
-        frame_ref_address(frame), kernel_process_frame_pid_or_zero(cpu, frame),
+        frame_ref_address(frame),
         kernel_process_claimed_pid_or_zero());
     kernel_process_execution_stop_publish(cpu);
     world_stop_interrupt_hold();
@@ -1191,7 +1189,6 @@ private fn ddb_stopped_unwind_root(
     let before: usize =
         atomic_word_load(&ddb_stopped_sequence[bounded]);
     let frame_sp: usize = stopped_read(stopped, ddb_stopped_root[bounded].frame_sp);
-    let pid: usize = stopped_read(stopped, ddb_stopped_root[bounded].pid);
     let after: usize =
         atomic_word_load(&ddb_stopped_sequence[bounded]);
     match ddb_stopped_root_check(before, after, frame_sp) {
@@ -1201,6 +1198,9 @@ private fn ddb_stopped_unwind_root(
         DdbStoppedCheck::Moved => { return DdbStoppedRootResult::Changed; }
         DdbStoppedCheck::Usable => { }
     }
+    // GitHub issue #1929: the pid is looked up here, with the world
+    // stopped, not by the peer in its nmi root (which took the pool lock).
+    let pid: usize = kernel_process_stopped_frame_pid(stopped, bounded, frame_sp);
     let frame: *ExceptionFrame = unsafe { frame_sp as *ExceptionFrame };
     let run_bottom: usize =
         (frame_sp / KERNEL_STACK_RUN_BYTES) * KERNEL_STACK_RUN_BYTES;

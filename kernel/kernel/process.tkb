@@ -5753,6 +5753,45 @@ private fn execution_stop_pid(stopped: borrow MachineStopped[&kernel_world_stop]
     }
 }
 
+// GitHub issue #1929 (#1841 slice 6c, maintainer decision (b)): the pid whose
+// kernel stack holds a stopped peer's world-stop frame, read by the
+// inspecting CPU with the world stopped. The peer used to compute it in its
+// `nmi` root through process_pool_lock; this reads the stack words that peer
+// published (kernel_process_execution_stop_publish) and the stopped pool
+// instead, so the nmi root takes no lock. 0 when absent, busy, stale, or the
+// frame is not within that process's stack (kernel_process_frame_belongs_to).
+fn kernel_process_stopped_frame_pid(
+        stopped: borrow MachineStopped[&kernel_world_stop],
+        core: {0..<KERNEL_MAX_CORES as usize}, frame_sp: usize) -> usize {
+    match execution_stop_read(stopped, core) {
+        ExecutionStopRead::Missing => { return 0; }
+        ExecutionStopRead::Present(words) => {
+            if (words.stack_live == false) { return 0; }
+            if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return 0; }
+            if (region_pool_lock_contended_hint(&scheduled_process_pool)) { return 0; }
+            let occupant: usize = region_pool_generation_unproven__ProcessRecord(
+                &scheduled_process_pool, words.stack_slot);
+            if (occupant == 0 || occupant != words.stack_generation) { return 0; }
+            match scheduled_process_record_stopped(stopped, stopped,
+                                                   process_slot_from_pool(words.stack_slot)) {
+                ProcessRecordStopped::Absent => { return 0; }
+                ProcessRecordStopped::Present(inspected) => {
+                    let record = scheduled_process_stopped_transfer(inspected, stopped);
+                    let pid: usize = record.pid;
+                    let run: usize = record.stack_run;
+                    scheduled_process_stopped_view_drop(inspected);
+                    if (kernel_stack_run_usable(run) == false) { return 0; }
+                    let bottom: usize = run + KERNEL_PROCESS_STACK_SIZE;
+                    let top: usize = run + KERNEL_STACK_RUN_BYTES;
+                    if (frame_sp < bottom || frame_sp >= top ||
+                        top - frame_sp < EXC_CONTEXT_SIZE) { return 0; }
+                    return pid;
+                }
+            }
+        }
+    }
+}
+
 // Cross-CPU trace observation is a PID-only publication, not CPU authority.
 // The same run hold changes the owning CPU's placement and its published PID.
 // Publication consistency rests on the closed writer set below, not on per_cpu

@@ -39,7 +39,7 @@ def main():
             raise SystemExit('FAIL exception-cpu-access: source policy missed an escape')
 
     for store, field, result_type in [
-            ('ddb_stopped_root', 'pid', 'usize'),
+            ('ddb_stopped_root', 'claimed', 'usize'),
             ('kernel_ddb_memory_access', 'address', 'usize'),
             ('crash_snapshot_capturing_per_core', 'active', 'bool'),
             ('crash_snapshot_per_core', 'capture.sequence', 'usize')]:
@@ -62,7 +62,7 @@ private fn exception_read_flag_control(cpu: CpuHere, other: CpuHere) {
     for authority, accepts in [('MachineStopped', True), ('MachineStopPartial', False)]:
         code = ('\nprivate fn exception_stopped_control(stopped: borrow ' + authority +
                 '[&kernel_world_stop], core: {0..<KERNEL_MAX_CORES as usize}) -> usize { '
-                'return stopped_read(stopped, ddb_stopped_root[core].pid); }\n')
+                'return stopped_read(stopped, ddb_stopped_root[core].claimed); }\n')
         cases.append((authority + ' peer read', code, accepts,
                       ('not a parameter of type `borrow MachineStopped',)))
 
