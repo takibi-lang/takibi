@@ -2219,8 +2219,9 @@ private fn ddb_render_process(
     }
     ddb_puts(" root="); ddb_put_udec(record.root_slot);
     ddb_puts(" sp="); ddb_put_hex(record.saved_sp);
-    ddb_puts(" pending="); ddb_put_signal_set(record.pending_signals);
-    ddb_puts(" masked="); ddb_put_signal_set(record.signal_mask);
+    // AArch64: a usize holds the whole u64 signal set.
+    ddb_puts(" pending="); ddb_put_signal_set(record.pending_signals as usize);
+    ddb_puts(" masked="); ddb_put_signal_set(record.signal_mask as usize);
     // GitHub issue #593: who holds its stack and where it may run -- the
     // facts distinguishing a Ready process nobody started from one no CPU
     // was allowed to start.

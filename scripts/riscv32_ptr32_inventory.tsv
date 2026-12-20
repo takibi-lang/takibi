@@ -71,21 +71,9 @@ kernel/platform/rpi5/pcie.tkb	shift count 32 is out of range for the 32-bit usiz
 kernel/platform/rpi5/pcie.tkb	shift count 32 is out of range for the 32-bit usize of this target (GitHub issue #1558)
 # GitHub issue #1931: shift counts whose proved range passes 31, found when
 # #1927 made every shift amount a range obligation; 64-bit word assumptions
-# in arch-neutral files (and one arm64 file the QEMU root imports).
-kernel/arch/arm64/kernel/exception_evidence.tkb	shift amount has range {0..<57}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
-kernel/drivers/serial/terminal.tkb	shift amount has range {0..<57}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
-kernel/drivers/serial/terminal.tkb	shift amount has range {0..<57}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
-kernel/drivers/serial/terminal.tkb	shift amount has range {0..<57}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
-kernel/kernel/process.tkb	shift amount has range {0..<64}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
-kernel/kernel/process.tkb	shift amount has range {0..<64}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
-kernel/kernel/process.tkb	shift amount has range {0..<64}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
-kernel/kernel/process.tkb	shift amount has range {0..<64}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
-kernel/kernel/syscall.tkb	shift amount has range {0..<57}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
-kernel/kernel/syscall.tkb	shift amount has range {0..<57}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
-kernel/kernel/syscall.tkb	shift amount has range {0..<64}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
-kernel/kernel/syscall.tkb	shift amount has range {0..<64}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
-kernel/mm/process_image.tkb	shift amount has range {0..<64}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
-kernel/mm/process_image.tkb	shift amount has range {0..<64}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
+# in arch-neutral files. #1931 made signal sets, termios words, the mmap
+# bitmap and rlimit values u64; left: the log text packs sizeof(usize) bytes
+# to an AtomicWord, which this check's sizeof (the 64-bit layout's) sees as 8.
 kernel/printk/log.tkb	shift amount has range {0..<57}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
 kernel/printk/log.tkb	shift amount has range {0..<57}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)
 kernel/printk/log.tkb	shift amount has range {0..<57}, which is not inside 0..<32 for the 32-bit operand of this shift; narrow it (a refined type, a branch, or `& 31`) (GitHub issue #1927)

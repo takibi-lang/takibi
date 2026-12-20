@@ -5176,7 +5176,7 @@ private fn syscall_sigaction_read(range: borrow UserReadRange[process])
     }
     let (mask_ok, mask) =
         user_read_u64(range, user_abi_sigaction_mask_offset(abi));
-    let mut action: SignalAction = { handler, flags, restorer, mask as usize };
+    let mut action: SignalAction = { handler, flags, restorer, mask };
     if (handler_ok == false || flags_ok == false || restorer_ok == false ||
         mask_ok == false) {
         return SyscallSigactionRead::Fault;
@@ -5271,7 +5271,7 @@ fn syscall_deadline_wait(current_authority: borrow ProcessCurrent[current_proces
     return SyscallDeadlineResult::Block;
 }
 
-fn syscall_signal_wait(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], wait_set: usize, timeout_address: usize)
+fn syscall_signal_wait(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], wait_set: u64, timeout_address: usize)
         -> SyscallAction {
     match kernel_process_current_signal_take(wait_set) {
         ProcessSignalPendingResult::Pending(taken) => {
@@ -8064,7 +8064,7 @@ fn syscall_sigaltstack(
 // is done, and uc_stack as `altstack`. False when the stack cannot take it.
 fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize,
                               signum: usize,
-                              restore_mask: usize, child_pid: usize,
+                              restore_mask: u64, child_pid: usize,
                               child_status: ProcessEnd, sender_pid: usize,
                               top: usize, altstack: SignalAltStack)
         -> (bool, usize)
@@ -8112,7 +8112,7 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
                     sender_pid as u32));
             }
             written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_SIGMASK,
-                                      restore_mask as u64));
+                                      restore_mask));
             // uc_stack, as Linux's __save_altstack: the stack as set, which
             // rt_sigreturn installs again.
             written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_STACK,
@@ -8397,7 +8397,7 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
     let signum: usize = taken_signal_number(taken);
     let mut handler: SignalAction =
         kernel_process_current_signal_action(current_authority, signum);
-    let restore_mask: usize = kernel_process_current_frame_mask_take();
+    let restore_mask: u64 = kernel_process_current_frame_mask_take();
     // GitHub issue #1138, Linux's sigsp: an SA_ONSTACK handler runs from
     // the top of an enabled alternate stack the process is not already on;
     // on it, the frame stacks below the interrupted SP as usual.
@@ -8422,11 +8422,11 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
         kernel_process_current_set_signal_altstack(current_authority, disarmed);
     }
     kernel_process_trace_signal_take(signum, ProcessTraceSignalHandler);
-    let mut handler_mask: usize = restore_mask | handler.mask;
+    let mut handler_mask: u64 = restore_mask | handler.mask;
     // GitHub issue #1927: a taken signal is 1..=64; the range test proves
     // the shift count.
     if ((handler.flags & LINUX_SA_NODEFER) == 0 && signum >= 1 && signum <= 64) {
-        handler_mask = handler_mask | (1 << (signum - 1));
+        handler_mask = handler_mask | kernel_process_signal_bit(signum - 1);
     }
     kernel_process_current_set_signal_mask(handler_mask);
     if ((handler.flags & LINUX_SA_RESETHAND) != 0) {
@@ -8586,7 +8586,7 @@ private fn selected_fatal_signal_repost(
     let mut default_action: SignalAction = { 0, 0, 0, 0 };
     kernel_process_current_set_signal_action(current, signum, default_action);
     kernel_process_current_set_signal_mask(
-        kernel_process_current_signal_mask() & ~(1 << (signum - 1)));
+        kernel_process_current_signal_mask() & ~kernel_process_signal_bit(signum - 1));
     let self_pid: usize = kernel_process_current_pid();
     match kernel_process_signal_send(self_pid, signum, self_pid) {
         ProcessSignalSendResult::Missing => {}
@@ -8833,7 +8833,7 @@ private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_
                 ((pstate as usize) & SIGFRAME_PSTATE_USER_BITS));
             frame_user_stack_set(here, sp as usize);
             frame_return_address_set(here, pc as usize);
-            kernel_process_current_set_signal_mask(mask as usize);
+            kernel_process_current_set_signal_mask(mask);
             // GitHub issue #1138, Linux's restore_altstack: uc_stack goes
             // back in as a sigaltstack call from the restored SP would put
             // it, and a refusal (EPERM on that stack, EINVAL, ENOMEM) is
@@ -8854,7 +8854,7 @@ fn syscall_signal_suspend(current_authority: borrow ProcessCurrent[current_proce
         -> SyscallAction !{unsafe} {
     if (set_size != 8) { return SyscallAction::Resume(LINUX_EINVAL); }
     kernel_process_current_clear_signal_suspend();
-    let mut mask: usize = 0;
+    let mut mask: u64 = 0;
     match user_range_check_read(current_authority, mask_address, 8) {
         UserReadRangeResult::Fault => {
             return SyscallAction::Resume(LINUX_EFAULT);
@@ -8862,7 +8862,7 @@ fn syscall_signal_suspend(current_authority: borrow ProcessCurrent[current_proce
         UserReadRangeResult::Ok(range) => {
             let (read_ok, requested) = user_read_u64(range, 0);
             if (read_ok == false) { return SyscallAction::Resume(LINUX_EFAULT); }
-            mask = requested as usize;
+            mask = requested;
         }
     }
     return syscall_signal_suspend_under(current_authority, mask, false);
@@ -8873,7 +8873,7 @@ fn syscall_signal_suspend(current_authority: borrow ProcessCurrent[current_proce
 // terminating signal ends the wait through the kill path's own wake.
 // `pause` marks ppoll's pause() form, whose first block by /bin/ppoll-probe
 // the ash lane's driver waits for before it lets the probe send its signal.
-fn syscall_signal_suspend_under(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], mask: usize,
+fn syscall_signal_suspend_under(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], mask: u64,
                                 pause: bool)
         -> SyscallAction !{unsafe} {
     kernel_process_current_suspend_mask_install(mask);
@@ -8887,7 +8887,7 @@ fn syscall_signal_suspend_under(current_authority: borrow ProcessCurrent[current
         ProcessSignalPendingResult::Missing => {}
     }
     kernel_process_current_suspend_mask_restore();
-    let wait_set: usize = kernel_process_current_caught_set(current_authority, mask);
+    let wait_set: u64 = kernel_process_current_caught_set(current_authority, mask);
     kernel_process_current_prepare_signal_suspend(current_authority, wait_set);
     if (pause && syscall_terminal_ppoll_probe() &&
         syscall_test_evidence_record_ppoll_pause_block()) {
@@ -12161,7 +12161,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     let mut handler: usize = 0;
                     let mut flags: usize = 0;
                     let mut restorer: usize = 0;
-                    let mut mask: usize = 0;
+                    let mut mask: u64 = 0;
                     let mut read_ok: bool = false;
                     match syscall_sigaction_read(range) {
                         SyscallSigactionRead::Fault => {}
@@ -12189,7 +12189,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     }
                     let mut action: SignalAction = {
                         handler as usize, flags as usize,
-                        restorer as usize, mask as usize };
+                        restorer as usize, mask };
                     kernel_process_current_set_signal_action(current_authority,
                         sig, action);
                 }
@@ -12199,8 +12199,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
     if (number == 135) {
         if (x3 != 8) { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority); }
-        let old_mask: usize = kernel_process_current_signal_mask();
-        let mut new_mask: usize = old_mask;
+        let old_mask: u64 = kernel_process_current_signal_mask();
+        let mut new_mask: u64 = old_mask;
         if (x1 != 0) {
             match user_range_check_read(current_authority, x1, 8) {
                 UserReadRangeResult::Fault => {
@@ -12212,11 +12212,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
                     }
                     if (x0 == 0) {
-                        new_mask = old_mask | (requested_mask as usize);
+                        new_mask = old_mask | requested_mask;
                     } else if (x0 == 1) {
-                        new_mask = old_mask & ~(requested_mask as usize);
+                        new_mask = old_mask & ~requested_mask;
                     } else if (x0 == 2) {
-                        new_mask = requested_mask as usize;
+                        new_mask = requested_mask;
                     } else {
                         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
                     }
@@ -12229,7 +12229,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 UserWriteRangeResult::Ok(range) => {
                     // The old mask is reported before the new one applies,
                     // so a fault leaves the mask unchanged.
-                    match user_write_u64(current_authority, range, 0, old_mask as u64) {
+                    match user_write_u64(current_authority, range, 0, old_mask) {
                         UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
                         UserWriteResult::Written => {}
                     }
@@ -12260,7 +12260,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 if (read_ok == false) {
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
                 }
-                return syscall_finish_current(frame, syscall_signal_wait(current_authority, wait_set as usize, x2), current_authority);
+                return syscall_finish_current(frame, syscall_signal_wait(current_authority, wait_set, x2), current_authority);
             }
         }
     }

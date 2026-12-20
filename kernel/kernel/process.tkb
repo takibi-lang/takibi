@@ -290,14 +290,19 @@ inline fn process_slot_same(a: ProcessSlot, b: ProcessSlot) -> bool {
 // GitHub issue #629: the standard Linux signals 1..31 each have an action.
 // Real-time signals (32..64) have none; rt_sigaction refuses them.
 const PROCESS_SIGNAL_ACTIONS: usize = 31;
-const PROCESS_SIGKILL_BIT: usize = 256; // 1 << (SIGKILL - 1)
+const PROCESS_SIGKILL_BIT: u64 = 256; // 1 << (SIGKILL - 1)
+// Signal `index + 1`'s bit in a signal set: u64 on every target, so all 64
+// signals have a bit at any usize width (#1931).
+inline fn kernel_process_signal_bit(index: {0..<64 as usize}) -> u64 {
+    return (1 as u64) << (index as u64);
+}
 const PROCESS_SIGALRM: usize = 14; // ITIMER_REAL's signal (#1172)
 
 struct SignalAction {
     handler: usize;
     flags: usize;
     restorer: usize;
-    mask: usize;
+    mask: u64;
 }
 
 // GitHub issue #1138: sigaltstack(2)'s alternate signal stack, as Linux's
@@ -395,9 +400,11 @@ struct ProcessRecord {
     // Linux signal sets use bit (signum - 1). Pending state and the set a
     // blocked rt_sigtimedwait accepts belong to the process whose frame is
     // parked, not to the syscall dispatcher globally.
-    signal_mask: usize;
-    pending_signals: [usize; 1];
-    sigwait_set: usize;
+    // Signal sets are u64 on every target: 64 signals, as Linux's sigset_t
+    // (#1931).
+    signal_mask: u64;
+    pending_signals: [u64; 1];
+    sigwait_set: u64;
     // Linux gives SIGCHLD=SIG_IGN special process-lifecycle semantics:
     // children are discarded after exit instead of becoming waitable zombies.
     sigchld_ignored: bool;
@@ -461,7 +468,7 @@ struct ProcessRecord {
     // rt_sigsuspend's mask swap, as Linux's saved_sigmask: the mask the
     // caller had, put back into the signal frame (and so restored by
     // rt_sigreturn) or restored directly when nothing is delivered.
-    sigsuspend_saved_mask: usize;
+    sigsuspend_saved_mask: u64;
     sigsuspend_mask_saved: bool;
     // A Signal-blocked waiter that is rt_sigsuspend rather than
     // rt_sigtimedwait: its frame is rewound, and a wake leaves the signal
@@ -1784,8 +1791,8 @@ struct ProcessDdbRecord {
     // mask blocks and the snapshot carried neither word. Both are copied so
     // the debugger can tell an unsent signal from a masked one from a capture
     // already on disk.
-    pending_signals: usize;
-    signal_mask: usize;
+    pending_signals: u64;
+    signal_mask: u64;
     // GitHub issue #593: where the process may run. A Ready process no CPU
     // starts may be excluded by affinity; keep the mask visible alongside
     // the physical stack owner.
@@ -10130,8 +10137,8 @@ private fn kernel_process_block_would_miss(
         // window is pending here.
         ProcessWaitReason::Signal => {
             let waiting: &mut ProcessRecord = scheduled_process_record_live_locked(guard, from);
-            let terminating: usize = (1 << 1) | (1 << 2) | (1 << 14);
-            let wanted: usize = waiting.sigwait_set |
+            let terminating: u64 = (1 << 1) | (1 << 2) | (1 << 14);
+            let wanted: u64 = waiting.sigwait_set |
                                 (terminating & ~waiting.signal_mask);
             return (waiting.pending_signals[0] & wanted) != 0;
         }
@@ -10613,7 +10620,7 @@ fn kernel_process_current_clear_deadline(current_authority: borrow ProcessCurren
 // requirement. The one-word slice lets the contention fixture run these
 // same loads and stores on its own guarded word outside the process pool.
 fn process_signal_pending_raise(guard: borrow ProcessRunGuard[lock],
-                                pending: borrow [usize; 1..], bits: usize) {
+                                pending: borrow [u64; 1..], bits: u64) {
     process_signal_pending_store(
         guard, pending, process_signal_pending_raised(guard, pending, bits));
 }
@@ -10623,24 +10630,24 @@ fn process_signal_pending_raise(guard: borrow ProcessRunGuard[lock],
 // raises. That split is what makes the unlocked lost update happen every
 // round rather than when two three-instruction windows happen to meet.
 inline fn process_signal_pending_raised(guard: borrow ProcessRunGuard[lock],
-                                 pending: borrow [usize; 1..], bits: usize)
-        -> usize {
+                                 pending: borrow [u64; 1..], bits: u64)
+        -> u64 {
     return pending[0] | bits;
 }
 
 inline fn process_signal_pending_store(guard: borrow ProcessRunGuard[lock],
-                                pending: borrow [usize; 1..], value: usize) {
+                                pending: borrow [u64; 1..], value: u64) {
     pending[0] = value;
 }
 
 fn process_signal_pending_clear(guard: borrow ProcessRunGuard[lock],
-                                record: borrow &mut ProcessRecord, bits: usize) {
+                                record: borrow &mut ProcessRecord, bits: u64) {
     record.pending_signals[0] = record.pending_signals[0] & ~bits;
 }
 
-fn kernel_process_current_signal_mask() -> usize {
+fn kernel_process_current_signal_mask() -> u64 {
     let guard = process_run_lock();
-    let mut mask: usize = 0;
+    let mut mask: u64 = 0;
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(current_task) => {
@@ -10652,13 +10659,13 @@ fn kernel_process_current_signal_mask() -> usize {
     return mask;
 }
 
-fn kernel_process_current_set_signal_mask(mask: usize) {
+fn kernel_process_current_set_signal_mask(mask: u64) {
     let guard = process_run_lock();
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(current_task) => {
             // SIGKILL (9) and SIGSTOP (19) cannot be blocked.
-            let unmaskable: usize = (1 << 8) | (1 << 18);
+            let unmaskable: u64 = (1 << 8) | (1 << 18);
             scheduled_process_record_live_locked(guard, current_task)
                 .signal_mask = mask & ~unmaskable;
         }
@@ -10735,8 +10742,8 @@ private fn taken_signal_take(guard: borrow ProcessRunGuard[process_run],
     let child_status: ProcessEnd = record.sigchld_status;
     // GitHub issue #1927: callers pass 1..=64; the bit is taken only where
     // that range proves the shift count.
-    let mut signal_bit: usize = 0;
-    if (number >= 1 && number <= 64) { signal_bit = 1 << (number - 1); }
+    let mut signal_bit: u64 = 0;
+    if (number >= 1 && number <= 64) { signal_bit = kernel_process_signal_bit(number - 1); }
     process_signal_pending_clear(guard, record, signal_bit);
     let mut taken: TakenSignal[signal] = { handle.pool_index, handle.generation,
                                            signum, child_pid, child_status,
@@ -10789,12 +10796,12 @@ fn taken_signal_restore(taken: sink TakenSignal[signal]) {
             let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = signum - 1;
             record.signal_sender[index] = taken.sender_pid as u32;
         }
-        process_signal_pending_raise(guard, record.pending_signals[0..<1], 1 << (signum - 1));
+        process_signal_pending_raise(guard, record.pending_signals[0..<1], kernel_process_signal_bit(signum - 1));
     }
     process_run_unlock(guard);
 }
 
-fn kernel_process_current_signal_take(wait_set: usize)
+fn kernel_process_current_signal_take(wait_set: u64)
         -> ProcessSignalPendingResult {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
@@ -10804,9 +10811,9 @@ fn kernel_process_current_signal_take(wait_set: usize)
     let guard = process_run_lock();
     let mut handle: ProcessHandle = current_task;
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, handle);
-    let available: usize = record.pending_signals[0] & wait_set;
+    let available: u64 = record.pending_signals[0] & wait_set;
     for bit: usize in 0..<64 {
-        let bit_mask: usize = 1 << bit;
+        let bit_mask: u64 = kernel_process_signal_bit(bit);
         if ((available & bit_mask) != 0) {
             let taken = taken_signal_take(guard, record, handle, bit + 1);
             process_run_unlock(guard);
@@ -10831,7 +10838,7 @@ fn kernel_process_current_termination_signal_take()
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, handle);
     let fatal: usize = record.ext2_reader_fatal as usize;
     if (fatal >= 1 && fatal <= PROCESS_SIGNAL_ACTIONS) {
-        let bit: usize = 1 << (fatal - 1);
+        let bit: u64 = kernel_process_signal_bit(fatal - 1);
         if ((record.pending_signals[0] & bit) != 0) {
             let taken = taken_signal_take(guard, record, handle, fatal);
             process_run_unlock(guard);
@@ -10841,7 +10848,7 @@ fn kernel_process_current_termination_signal_take()
         return ProcessSignalPendingResult::Missing;
     }
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
-        let bit: usize = 1 << index;
+        let bit: u64 = kernel_process_signal_bit(index);
         if ((record.pending_signals[0] & bit) != 0 &&
             process_signal_terminates(record, index)) {
             let taken = taken_signal_take(guard, record, handle, index + 1);
@@ -10853,7 +10860,7 @@ fn kernel_process_current_termination_signal_take()
     return ProcessSignalPendingResult::Missing;
 }
 
-fn kernel_process_current_prepare_signal_wait(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], wait_set: usize) {
+fn kernel_process_current_prepare_signal_wait(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], wait_set: u64) {
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(_) => {
@@ -10868,7 +10875,7 @@ fn kernel_process_current_prepare_signal_wait(current_authority: borrow ProcessC
 // GitHub issue #627: rt_sigsuspend's wait. The same Signal block as
 // rt_sigtimedwait's, but a wake leaves the signal pending (see
 // kernel_process_signal_deliver_to).
-fn kernel_process_current_prepare_signal_suspend(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], wait_set: usize) {
+fn kernel_process_current_prepare_signal_suspend(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], wait_set: u64) {
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(current_task) => {
@@ -10909,14 +10916,14 @@ fn kernel_process_current_clear_signal_suspend() {
 
 // rt_sigsuspend's mask swap: install the temporary mask and remember the
 // caller's, for the signal frame the same syscall's return builds.
-fn kernel_process_current_suspend_mask_install(mask: usize) {
+fn kernel_process_current_suspend_mask_install(mask: u64) {
     let guard = process_run_lock();
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(current_task) => {
             let record: &mut ProcessRecord =
                 scheduled_process_record_live_locked(guard, current_task);
-            let unmaskable: usize = (1 << 8) | (1 << 18);
+            let unmaskable: u64 = (1 << 8) | (1 << 18);
             record.sigsuspend_saved_mask = record.signal_mask;
             record.sigsuspend_mask_saved = true;
             record.signal_mask = mask & ~unmaskable;
@@ -10928,9 +10935,9 @@ fn kernel_process_current_suspend_mask_install(mask: usize) {
 // The mask a signal frame built now must restore: the saved one when an
 // rt_sigsuspend installed a temporary mask (which is then dropped), the
 // current one otherwise.
-fn kernel_process_current_frame_mask_take() -> usize {
+fn kernel_process_current_frame_mask_take() -> u64 {
     let guard = process_run_lock();
-    let mut mask: usize = 0;
+    let mut mask: u64 = 0;
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(current_task) => {
@@ -11238,7 +11245,7 @@ fn kernel_process_current_set_signal_action(
         let record: &mut ProcessRecord = scheduled_process_record_live_locked(
             guard, current_task);
         if (process_signal_ignored(record, index)) {
-            process_signal_pending_clear(guard, record, 1 << index);
+            process_signal_pending_clear(guard, record, kernel_process_signal_bit(index));
         }
         process_run_unlock(guard);
     }
@@ -11248,15 +11255,15 @@ fn kernel_process_current_set_signal_action(
 // a Linux signal set; rt_sigsuspend waits for any of them.
 fn kernel_process_current_caught_set(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        mask: usize) -> usize {
-    let mut caught: usize = 0;
+        mask: u64) -> u64 {
+    let mut caught: u64 = 0;
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return 0;
         }
     };
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
-        let bit: usize = 1 << index;
+        let bit: u64 = kernel_process_signal_bit(index);
         if (scheduled_process_record_current(current_authority)
                 .signal_actions[index].handler > 1 && (mask & bit) == 0) {
             caught = caught | bit;
@@ -11276,18 +11283,18 @@ fn kernel_process_current_caught_signal_take() -> ProcessSignalPendingResult {
     let guard = process_run_lock();
     let mut handle: ProcessHandle = current_task;
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, handle);
-    let available: usize = record.pending_signals[0] & ~record.signal_mask;
+    let available: u64 = record.pending_signals[0] & ~record.signal_mask;
     // An unmasked pending signal that is now ignored is discarded, as
     // Linux discards it at delivery: one that arrived while masked and
     // ignored must not survive to be acted on once its action changes.
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
-        let bit: usize = 1 << index;
+        let bit: u64 = kernel_process_signal_bit(index);
         if ((available & bit) != 0 && process_signal_ignored(record, index)) {
             process_signal_pending_clear(guard, record, bit);
         }
     }
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
-        let bit: usize = 1 << index;
+        let bit: u64 = kernel_process_signal_bit(index);
         if ((available & bit) != 0 && record.signal_actions[index].handler > 1) {
             let taken = taken_signal_take(guard, record, handle, index + 1);
             process_run_unlock(guard);
@@ -11339,7 +11346,7 @@ private fn process_signal_terminates(record: borrow &mut ProcessRecord,
     // ext2 reader-fatal wake acts on one. A synchronous fault in PID 1 does
     // not come here: kernel_el0_fault_dispatch fail-stops with its evidence.
     if (record.pid == 1) { return false; }
-    let bit: usize = 1 << index;
+    let bit: u64 = kernel_process_signal_bit(index);
     if (bit != PROCESS_SIGKILL_BIT && (record.signal_mask & bit) != 0) {
         return false;
     }
@@ -11367,9 +11374,9 @@ private inline fn process_signal_reader_fatal(record: borrow &mut ProcessRecord,
 // so a suspended wait is never interrupted this way.
 fn process_signal_interrupt_of(record: borrow &mut ProcessRecord) -> usize {
     if (record.sigwait_suspend) { return 0; }
-    let available: usize = record.pending_signals[0] & ~record.signal_mask;
+    let available: u64 = record.pending_signals[0] & ~record.signal_mask;
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
-        if ((available & (1 << index)) != 0 &&
+        if ((available & kernel_process_signal_bit(index)) != 0 &&
             record.signal_actions[index].handler > 1) {
             return index + 1;
         }
@@ -11468,7 +11475,7 @@ private fn kernel_process_signal_deliver_traced(
         scheduled_process_state_of_locked(guard, target) == ProcessSlotState::Reaping) {
         return ProcessSignalSendResult::Missing;
     }
-    let bit: usize = 1 << (signum - 1);
+    let bit: u64 = kernel_process_signal_bit(signum - 1);
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, target);
     // GitHub issue #629: what the target does with this signal, from its
     // action table and signal_default_action. A blocked signal stays
@@ -16774,7 +16781,7 @@ fn kernel_process_ext2_wait_begin(
 
 private fn process_reader_pending_fatal(record: borrow &mut ProcessRecord) -> u8 {
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
-        if ((record.pending_signals[0] & (1 << index)) != 0 &&
+        if ((record.pending_signals[0] & kernel_process_signal_bit(index)) != 0 &&
             process_signal_reader_fatal(record, index)) {
             return (index + 1) as u8;
         }
