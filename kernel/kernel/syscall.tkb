@@ -3049,10 +3049,13 @@ fn kernel_syscall_socket_evidence() -> bool !{unsafe} {
     // asserted here is unchanged in strength.
     let valid: bool = syscall_test_evidence_socket_calls() >= 1 &&
            syscall_test_evidence_bind_calls() == 1 &&
-           syscall_test_evidence_listen_calls() == 1 &&
+           // GitHub issue #1953: the second listen, after SHUT_RD.
+           syscall_test_evidence_listen_calls() == 2 &&
            syscall_test_evidence_accept_calls() == 3 &&
            syscall_test_evidence_accept_capability_roundtrips() == 3 &&
            tcp_any_connection_open() == false &&
+           // GitHub issue #1953: and none left queued on a listener.
+           tcp_any_connection_live() == false &&
            kernel_connected_fd_is_open(0) == false &&
            kernel_connected_fd_is_open(1) == false &&
            kernel_connected_fd_is_open(5) == false &&

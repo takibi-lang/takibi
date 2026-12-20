@@ -791,6 +791,14 @@ Since #1945 the handshake is one entry of the listener's accept queue:
 (untimed, timed or zero timeout, #1951) under the RX capability, steps every entry, and `Enqueue`/`Accept` model the
 established connection going on the queue and accept(2) taking it.
 
+Since #1953 the listener may stop at any moment (`Stop`): the close of its
+last reference or shutdown(SHUT_RD) takes the whole queue in one hold of the
+refcount lock, frees every connection accept(2) has not taken, and resets an
+established one. Every later queue write names the entry's current contents
+and is refused once the queue is taken, so `Enqueue` and `Accept` cannot act
+after `Stop`. `leak`, the kernel before #1953 (`TAKEQUEUE = FALSE`), breaks
+`NoLeak`.
+
 When accept itself finds its pending connection Busy before receiving a
 frame, it returns RX and parks on NetRx with the listener's existing slot
 and generation. The model leaves that step out as stuttering: it changes
@@ -810,6 +818,7 @@ scheduler's eventual retry.
 | `LoseToP` | the network, and the injected SYN-ACK drop | a SYN-ACK never reaches the peer | nothing | `e3b0c44298fc` |
 | `Enqueue` | `kernel_listener_service` | the step that saw the handshake complete marks the listener's queue entry Ready | other queue entries and the backlog -- irrelevant to `PollMeansQueued`: each entry is one connection with its own handshake, and a full backlog only keeps a SYN from starting one (the peer retransmits it, as `PeerSyn`) | `3befd1b33d82` |
 | `Accept` | `syscall_accept_claimed`, `kernel_listener_oldest_ready` | accept(2) takes the oldest Ready entry | the descriptor allocation and peer-address write after it -- irrelevant to `PollMeansQueued`: they act on a connection already off the queue | `8ad175bafb82` |
+| `Stop` | `unified_listener_stop`, `unified_object_release_locked`, `listener_queue_abort` | stop of the listener: the queue taken in one hold of the refcount lock, each connection not yet accepted freed, an established one after an RST | several entries -- irrelevant to `NoLeak`: each entry is taken and freed the same way, independently; the wait for a connection's owner and the capability -- irrelevant to `NoLeak`: it only delays the free, and no writer can name the entry meanwhile | `b0f90103adf2` |
 
 Properties:
 
@@ -827,6 +836,11 @@ Properties:
   kernel before #1945, whose listener was always POLLIN.
 - `PeerAccepted` (liveness, TLC only, `busy`): a connected peer is
   eventually accepted.
+- `NoLeak` (#1953): once the listener has stopped, its connection is
+  accept(2)'s or freed, never left in the pool unnamed. `leak` is the kernel
+  before #1953.
+- `AbortResets` (#1953): a queued established connection freed unaccepted
+  was reset, as Linux's inet_csk_listen_stop.
 - `TypeOK`: bookkeeping sanity.
 
 ## The dropped column

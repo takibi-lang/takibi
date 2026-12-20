@@ -36,6 +36,14 @@
 (* whose listener was always POLLIN (#1938 decision C): TLC must find      *)
 (* PollMeansQueued violated.                                               *)
 (*                                                                         *)
+(* GitHub issue #1953: the listener stops (close of its last reference,  *)
+(* or shutdown SHUT_RD) at any moment (Stop). With TAKEQUEUE the stop     *)
+(* takes the whole queue in one hold of the refcount lock: a connection   *)
+(* accept(2) has not taken is freed ("Gone"), an established one with an  *)
+(* RST to the peer, and the queue refuses Enqueue and Accept afterwards.  *)
+(* TAKEQUEUE = FALSE is the kernel before #1953, whose close left the     *)
+(* queued connections in the pool: TLC must find NoLeak violated.         *)
+(*                                                                         *)
 (* Each action is one acquire of a received frame, or one pass of the     *)
 (* retransmission timer, in the kernel; kernel/models/README.md maps them. *)
 (***************************************************************************)
@@ -52,18 +60,20 @@ CONSTANT
     \* @type: Bool;
     NETLOSS,
     \* @type: Bool;
-    EARLYPOLL
+    EARLYPOLL,
+    \* @type: Bool;
+    TAKEQUEUE
 
 \* TCP_RETRY_LIMIT.
 RETRIES == 2
 
 VARIABLES
     \* @type: Str;
-    lst,     \* listener: "Listen" | "SynRcvd" | "Abandoned" | "Established"
+    lst,     \* listener: "Listen" | "SynRcvd" | "Abandoned" | "Established" | "Gone"
     \* @type: Int;
     retries, \* SYN-ACK retransmissions sent for this handshake
     \* @type: Str;
-    peer,    \* "Closed" | "SynSent" | "Connected"
+    peer,    \* "Closed" | "SynSent" | "Connected" | "Reset"
     \* @type: Set(Str);
     toL,     \* segments in flight to the listener: "SYN", "ACK"
     \* @type: Set(Str);
@@ -77,9 +87,11 @@ VARIABLES
     \* @type: Int;
     busy,    \* frames another waiter dropped on a Busy connection, bounded
     \* @type: Str;
-    q        \* the accept queue entry: "None" | "Ready" | "Taken" (#1945)
+    q,       \* the accept queue entry: "None" | "Ready" | "Taken" | "Aborted" (#1945)
+    \* @type: Str;
+    lsn      \* the listener object: "Listening" | "Stopped" (#1953)
 
-vars == <<lst, retries, peer, toL, toP, dropped, synsent, aretries, busy, q>>
+vars == <<lst, retries, peer, toL, toP, dropped, synsent, aretries, busy, q, lsn>>
 
 MAXSYN == 2
 \* Retransmissions after the give-up, and Busy drops: one each is enough to
@@ -101,6 +113,7 @@ Init ==
     /\ aretries = 0
     /\ busy = 0
     /\ q = "None"
+    /\ lsn = "Listening"
 
 ----------------------------------------------------------------------------
 (* The peer *)
@@ -112,7 +125,7 @@ PeerSyn ==
     /\ peer' = "SynSent"
     /\ toL' = toL \union {"SYN"}
     /\ synsent' = synsent + 1
-    /\ UNCHANGED <<lst, retries, toP, dropped, aretries, busy, q>>
+    /\ UNCHANGED <<lst, retries, toP, dropped, aretries, busy, q, lsn>>
 
 \* A SYN-ACK arrives: the peer is connected and sends the final ACK; a
 \* duplicate SYN-ACK while connected is answered with the ACK again.
@@ -122,7 +135,7 @@ PeerSynAck ==
     /\ peer' = "Connected"
     /\ toP' = toP \ {"SYNACK"}
     /\ toL' = toL \union {"ACK"}
-    /\ UNCHANGED <<lst, retries, dropped, synsent, aretries, busy, q>>
+    /\ UNCHANGED <<lst, retries, dropped, synsent, aretries, busy, q, lsn>>
 
 ----------------------------------------------------------------------------
 (* The listener *)
@@ -143,7 +156,7 @@ StepRecv(s) ==
                 THEN /\ lst' = "Established"
                      /\ UNCHANGED <<retries, toP, aretries>>
                 ELSE UNCHANGED <<lst, retries, toP, aretries>>
-    /\ UNCHANGED <<peer, dropped, synsent, busy, q>>
+    /\ UNCHANGED <<peer, dropped, synsent, busy, q, lsn>>
 
 \* Another receive waiter holds RX and routes the frame
 \* (tcp_route_received_segment): it completes a half-open handshake and
@@ -157,7 +170,7 @@ OtherRecv(s) ==
               /\ UNCHANGED dropped
          ELSE /\ dropped' = (dropped \/ (s = "ACK" /\ Completable))
               /\ UNCHANGED lst
-    /\ UNCHANGED <<retries, peer, toP, synsent, aretries, busy, q>>
+    /\ UNCHANGED <<retries, peer, toP, synsent, aretries, busy, q, lsn>>
 
 \* The retransmission timer: another SYN-ACK, or past the limit, give up.
 Retry ==
@@ -168,7 +181,7 @@ Retry ==
               /\ UNCHANGED lst
          ELSE /\ lst' = IF REMEMBER THEN "Abandoned" ELSE "Listen"
               /\ UNCHANGED <<retries, toP>>
-    /\ UNCHANGED <<peer, toL, dropped, synsent, aretries, busy, q>>
+    /\ UNCHANGED <<peer, toL, dropped, synsent, aretries, busy, q, lsn>>
 
 \* #1399: after the give-up, with ABANDONRETX, the timer keeps
 \* retransmitting the remembered SYN-ACK a bounded number of times.
@@ -184,7 +197,7 @@ AbandonedRetry ==
     /\ "ACK" \notin toL
     /\ aretries' = aretries + 1
     /\ toP' = toP \union {"SYNACK"}
-    /\ UNCHANGED <<lst, retries, peer, toL, dropped, synsent, busy, q>>
+    /\ UNCHANGED <<lst, retries, peer, toL, dropped, synsent, busy, q, lsn>>
 
 \* #1399: another waiter finds the listener's connection Busy and drops the
 \* frame (tcp_connection_try_take answers Busy).
@@ -194,7 +207,7 @@ BusyDrop(s) ==
     /\ busy < MAXBUSY
     /\ toL' = toL \ {s}
     /\ busy' = busy + 1
-    /\ UNCHANGED <<lst, retries, peer, toP, dropped, synsent, aretries, q>>
+    /\ UNCHANGED <<lst, retries, peer, toP, dropped, synsent, aretries, q, lsn>>
 
 ----------------------------------------------------------------------------
 (* The accept queue (#1945) *)
@@ -204,14 +217,30 @@ BusyDrop(s) ==
 Enqueue ==
     /\ lst = "Established"
     /\ q = "None"
+    \* #1953: unified_listener_set_entry refuses a stopped listener.
+    /\ (TAKEQUEUE => lsn = "Listening")
     /\ q' = "Ready"
-    /\ UNCHANGED <<lst, retries, peer, toL, toP, dropped, synsent, aretries, busy>>
+    /\ UNCHANGED <<lst, retries, peer, toL, toP, dropped, synsent, aretries, busy, lsn>>
 
 \* accept(2) takes the oldest Ready entry.
 Accept ==
     /\ q = "Ready"
     /\ q' = "Taken"
-    /\ UNCHANGED <<lst, retries, peer, toL, toP, dropped, synsent, aretries, busy>>
+    /\ UNCHANGED <<lst, retries, peer, toL, toP, dropped, synsent, aretries, busy, lsn>>
+
+\* #1953: close of the listener's last reference, or shutdown SHUT_RD
+\* (unified_listener_stop / the last release, then listener_queue_abort).
+\* With TAKEQUEUE everything accept(2) has not taken is freed, an
+\* established connection after an RST to the peer.
+Stop ==
+    /\ lsn = "Listening"
+    /\ lsn' = "Stopped"
+    /\ IF TAKEQUEUE /\ q # "Taken"
+         THEN /\ lst' = "Gone"
+              /\ q' = IF q = "Ready" THEN "Aborted" ELSE q
+              /\ peer' = IF lst = "Established" THEN "Reset" ELSE peer
+         ELSE UNCHANGED <<lst, q, peer>>
+    /\ UNCHANGED <<retries, toL, toP, dropped, synsent, aretries, busy>>
 
 \* syscall_poll_fd_ready's answer for the listener.
 PollIn == IF EARLYPOLL THEN TRUE ELSE q = "Ready"
@@ -224,13 +253,13 @@ LoseToL(s) ==
     /\ NETLOSS
     /\ s \in toL
     /\ toL' = toL \ {s}
-    /\ UNCHANGED <<lst, retries, peer, toP, dropped, synsent, aretries, busy, q>>
+    /\ UNCHANGED <<lst, retries, peer, toP, dropped, synsent, aretries, busy, q, lsn>>
 
 LoseToP ==
     /\ NETLOSS
     /\ "SYNACK" \in toP
     /\ toP' = toP \ {"SYNACK"}
-    /\ UNCHANGED <<lst, retries, peer, toL, dropped, synsent, aretries, busy, q>>
+    /\ UNCHANGED <<lst, retries, peer, toL, dropped, synsent, aretries, busy, q, lsn>>
 
 Next ==
     \/ PeerSyn
@@ -242,6 +271,7 @@ Next ==
     \/ LoseToP
     \/ Enqueue
     \/ Accept
+    \/ Stop
 
 \* The timers fire, frames in flight are taken, the peer answers. Losses
 \* and Busy drops are not forced.
@@ -260,21 +290,23 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 (* Properties *)
 
 TypeOK ==
-    /\ lst \in {"Listen", "SynRcvd", "Abandoned", "Established"}
+    /\ lst \in {"Listen", "SynRcvd", "Abandoned", "Established", "Gone"}
     /\ retries \in 0..RETRIES
-    /\ peer \in {"Closed", "SynSent", "Connected"}
+    /\ peer \in {"Closed", "SynSent", "Connected", "Reset"}
     /\ toL \subseteq {"SYN", "ACK"}
     /\ toP \subseteq {"SYNACK"}
     /\ dropped \in BOOLEAN
     /\ synsent \in 0..MAXSYN
     /\ aretries \in 0..ARETRIES
     /\ busy \in 0..MAXBUSY
-    /\ q \in {"None", "Ready", "Taken"}
+    /\ q \in {"None", "Ready", "Taken", "Aborted"}
+    /\ lsn \in {"Listening", "Stopped"}
 
 \* #876: a peer that saw a SYN-ACK and counts itself connected is never
 \* forgotten: the listener still holds its handshake, or has completed it.
 NoForgottenPeer ==
-    peer = "Connected" => lst \in {"SynRcvd", "Abandoned", "Established"}
+    peer = "Connected" /\ lsn = "Listening" =>
+        lst \in {"SynRcvd", "Abandoned", "Established"}
 
 \* #1371: a final ACK that reaches either receiver while the handshake can
 \* still complete completes it. Only the network may lose it.
@@ -283,31 +315,42 @@ DeliveredAckCompletes == ~dropped
 \* #1399, liveness (TLC only), checked without network loss: a peer that
 \* is connected is eventually the listener's established connection,
 \* whatever one transient Busy drop took.
-AckReachesListener == (peer = "Connected") ~> (lst = "Established")
+AckReachesListener ==
+    (peer = "Connected") ~> (lst = "Established" \/ lsn = "Stopped")
 
 \* #1945: ppoll's POLLIN on the listener means accept(2) would not wait:
 \* an established connection is queued.
 PollMeansQueued == PollIn => (q = "Ready" /\ lst = "Established")
 
 \* #1945, liveness (TLC only): a connected peer is eventually accepted.
-PeerAccepted == (peer = "Connected") ~> (q = "Taken")
+PeerAccepted == (peer = "Connected") ~> (q = "Taken" \/ lsn = "Stopped")
+
+\* #1953: once the listener has stopped, the connection is either accept(2)'s
+\* or freed; none stays in the pool with nothing naming it. And an
+\* established connection freed unaccepted was reset (Linux
+\* inet_csk_listen_stop), never left for the peer to time out.
+NoLeak == lsn = "Stopped" => (q = "Taken" \/ lst = "Gone")
+AbortResets == q = "Aborted" => peer = "Reset"
 
 Safety == TypeOK /\ NoForgottenPeer /\ DeliveredAckCompletes /\ PollMeansQueued
+    /\ NoLeak /\ AbortResets
 
 ----------------------------------------------------------------------------
 (* Constant initializers for Apalache (TLC reads the .cfg files instead). *)
 
 CInitFixed == REMEMBER = TRUE /\ ROUTEABANDONED = TRUE /\
-    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE
+    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE
 CInitForget == REMEMBER = FALSE /\ ROUTEABANDONED = TRUE /\
-    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE
+    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE
 CInitRouteSynRcvd == REMEMBER = TRUE /\ ROUTEABANDONED = FALSE /\
-    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE
+    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE
 CInitBusy == REMEMBER = TRUE /\ ROUTEABANDONED = TRUE /\
-    ABANDONRETX = TRUE /\ NETLOSS = FALSE /\ EARLYPOLL = FALSE
+    ABANDONRETX = TRUE /\ NETLOSS = FALSE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE
 CInitBusyNoRetx == REMEMBER = TRUE /\ ROUTEABANDONED = TRUE /\
-    ABANDONRETX = FALSE /\ NETLOSS = FALSE /\ EARLYPOLL = FALSE
+    ABANDONRETX = FALSE /\ NETLOSS = FALSE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = TRUE
+CInitLeak == REMEMBER = TRUE /\ ROUTEABANDONED = TRUE /\
+    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = FALSE /\ TAKEQUEUE = FALSE
 CInitEarlyPoll == REMEMBER = TRUE /\ ROUTEABANDONED = TRUE /\
-    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = TRUE
+    ABANDONRETX = TRUE /\ NETLOSS = TRUE /\ EARLYPOLL = TRUE /\ TAKEQUEUE = TRUE
 
 =============================================================================

@@ -1380,6 +1380,20 @@ fn tcp_connection_ready_hint(address: usize, generation: usize)
 
 #[test_only]
 fn tcp_any_connection_open() -> bool !{unsafe} {
+    return tcp_any_connection_where(true);
+}
+
+// GitHub issue #1953: any connection the pool still holds, open or not --
+// a listener's queued handshake or established connection included. The
+// socket fixture ends with none: a queue its listener's close or shutdown
+// left behind would show here.
+#[test_only]
+fn tcp_any_connection_live() -> bool !{unsafe} {
+    return tcp_any_connection_where(false);
+}
+
+#[test_only]
+private fn tcp_any_connection_where(open_only: bool) -> bool !{unsafe} {
     let guard = tcp_connection_pool_lock(&tcp_connection_pool);
     let mut cursor: RegionHandle(TcpConnection) = region_handle_from(guard, 0, 0);
     let mut open: bool = false;
@@ -1392,7 +1406,12 @@ fn tcp_any_connection_open() -> bool !{unsafe} {
                 match region_pin(guard, handle) {
                     RegionPinned(TcpConnection)::Stale => {}
                     RegionPinned(TcpConnection)::Pinned(pin) => {
-                        if (region_pin_record(pin).connection_open) {
+                        let mut record_live: bool =
+                            region_pin_record(pin).connection_open;
+                        if (open_only == false) {
+                            record_live = region_pin_record(pin).retired == false;
+                        }
+                        if (record_live) {
                             open = true;
                             walking = false;
                         }

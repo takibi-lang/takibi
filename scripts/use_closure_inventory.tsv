@@ -8,7 +8,6 @@ cycle	kernel/arch/arm64/kernel/console.tkb,kernel/drivers/serial/pl011.tkb,kerne
 cycle	kernel/mm/memory_map.tkb,kernel/mm/page.tkb
 ref	kernel/arch/arm64/kernel/arch_frame.tkb	ExceptionFrame	type	kernel/arch/arm64/kernel/exception_frame.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	ExceptionFrame	type	kernel/arch/arm64/kernel/exception_frame.tkb
-ref	kernel/arch/arm64/kernel/exception_evidence.tkb	NetPendingState	type	kernel/net/netconfig.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	USER_TEXT_VA	const	kernel/platform/qemu/mmu_layout.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	USER_TEXT_VA	const	kernel/platform/rpi5/mmu_layout.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	VirtioBlkTimeoutSnapshot	type	kernel/drivers/block/virtio_blk.tkb
@@ -19,10 +18,7 @@ ref	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel_ddb_console_probe_rep
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel_net_rx_frame_pending	fn	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel_net_rx_frame_pending	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel_online_core_count	fn	kernel/arch/arm64/kernel/secondary.tkb
-ref	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel_tcp_ddb_connection_pending	fn	kernel/net/tcp.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel_uart_rx_queued_hint	fn	kernel/drivers/serial/uart_rx_ring.tkb
-ref	kernel/arch/arm64/kernel/exception_evidence.tkb	net_pending_state_code	fn	kernel/net/netconfig.tkb
-ref	kernel/arch/arm64/kernel/exception_evidence.tkb	network_capability_ddb_stored	fn	kernel/net/socket_capability.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	profile_session_dump	fn	kernel/kernel/profile_session.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	profile_session_dumpable	fn	kernel/kernel/profile_session.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	profile_session_stop	fn	kernel/kernel/profile_session.tkb

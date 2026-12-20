@@ -177,13 +177,15 @@ check_model TickWake ListsMatchBlocked 6 \
 
 # GitHub issue #1371: the accept handshake with a late or lost peer ACK.
 # forget is the kernel before #876, routesynrcvd the route path before #1371.
+# leak is the listener close before #1953, which left its queue in the pool.
 check_model TcpAccept Safety 10 \
     fixed:CInitFixed:pass:ok \
     forget:CInitForget:NoForgottenPeer:violated \
     routesynrcvd:CInitRouteSynRcvd:DeliveredAckCompletes:violated \
     busy:CInitBusy:pass:ok \
     busynoretx:CInitBusyNoRetx:temporal:ok \
-    earlypoll:CInitEarlyPoll:PollMeansQueued:violated
+    earlypoll:CInitEarlyPoll:PollMeansQueued:violated \
+    leak:CInitLeak:NoLeak:violated
 
 # GitHub issue #1042: a pipe's wait and wake across two CPUs. Each unfixed
 # variant sleeps beside what it waits for.

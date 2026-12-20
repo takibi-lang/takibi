@@ -800,10 +800,21 @@ fn initial_user_payload() !{unsafe} {
     // (kernel_net_test.py's init_close_with_unread_data) fails if exec
     // dropped the descriptor without closing the transport.
     accept4_cloexec_exec_probe(user_payload_large_buf[0..<64], large_base);
+    // GitHub issue #1954: backlog overflow. listen(4, 1) above allows one
+    // queued connection. The host (kernel_net_test.py's
+    // init_listener_queue_reset) opens C1 and, while C1's handshake
+    // holds the one entry, sends C2's SYN: C2 must get no SYN-ACK. This
+    // untimed ppoll drives both handshakes and returns once C1 is queued.
+    payload_write_u64(signal_base, 0, 4 | (0x1 << 32));
+    fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1);
+    payload_write_u64(signal_base, 0, 0);
     // GitHub issue #1908 (decision B): on a listener SHUT_WR is 0 and
     // changes nothing; SHUT_RD stops listening (Linux's tcp_disconnect),
-    // so accept is EINVAL and another shutdown ENOTCONN. (A second
-    // listen is left out: the fixture pins its listen count, #1897.)
+    // so accept is EINVAL and another shutdown ENOTCONN. (The second
+    // listen below is #1953's; the fixture pins the count at 2, #1897.)
+    // GitHub issue #1953: SHUT_RD also resets C1, still queued unaccepted
+    // (tcp_disconnect -> inet_csk_listen_stop); the host waits for the RST.
     fail_if(src_loc(), svc5(210, 4, 1, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(210, 4, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(242, 4, 0, 0, 0, 0) != EINVAL_RC);
@@ -813,6 +824,15 @@ fn initial_user_payload() !{unsafe} {
     payload_write_u64(signal_base, 0, 4 | (0x5 << 32));
     fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
     fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x14);
+    payload_write_u64(signal_base, 0, 0);
+    // GitHub issue #1953: listen again, let the host's C3 be queued, and
+    // close the listener with C3 unaccepted: the close resets C3, as
+    // Linux's inet_csk_listen_stop, and frees it (the fixture's evidence
+    // requires no connection left in the pool).
+    fail_if(src_loc(), svc5(201, 4, 1, 0, 0, 0) != 0);
+    payload_write_u64(signal_base, 0, 4 | (0x1 << 32));
+    fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1);
     payload_write_u64(signal_base, 0, 0);
     fail_if(src_loc(), svc5(57, 4, 0, 0, 0, 0) != 0);
 

@@ -254,6 +254,8 @@ HTTP_ASSETS = (
 )
 INIT_SERVER_PORT = 8080
 INIT_CLIENT_PORTS = (43210, 43211)
+# GitHub issues #1953/#1954: C1, C2 (overflow) and C3.
+INIT_QUEUE_CLIENT_PORTS = (43213, 43214, 43215)
 INIT_CLIENT_ISNS = (500, 900)
 INIT_SOCKET_B_INPUT = b"second-B"
 INIT_SOCKET_B_RESPONSE = b"conn-B\n!"
@@ -614,6 +616,84 @@ def init_close_with_unread_data(sock: socket.socket) -> bool:
     return True
 
 
+def init_listener_queue_reset(sock: socket.socket) -> bool:
+    """GitHub issues #1954 and #1953, after the unread-data close.
+
+    The guest's listener has backlog 1. C1's handshake holds the one queue
+    entry, so C2's SYNs must get no SYN-ACK (#1954). Once C1 is queued the
+    guest shuts the listener down (SHUT_RD) without accepting C1, and must
+    reset it (#1953, Linux inet_csk_listen_stop). It listens again, C3 is
+    queued, and the guest's close of the listener must reset C3.
+    """
+    c1_port, c2_port, c3_port = INIT_QUEUE_CLIENT_PORTS
+
+    def header(frame: bytes):
+        return struct.unpack("!HHIIBB", frame[34:48])
+
+    def to_port(port: int):
+        return lambda candidate: (header(candidate)[0] == INIT_SERVER_PORT and
+                                  header(candidate)[1] == port)
+
+    syn1 = build_tcp_frame(c1_port, 1400, 0, FLAG_SYN,
+                           server_port=INIT_SERVER_PORT)
+    reply = None
+    for _attempt in range(RETRIES):
+        sock.sendto(syn1, (QEMU_HOST, QEMU_PORT))
+        reply = recv_matching(sock, to_port(c1_port),
+                              timeout=RETRY_TIMEOUT_SECS)
+        if reply is not None and header(reply)[5] == (FLAG_SYN | FLAG_ACK):
+            break
+        reply = None
+    if reply is None:
+        print("  listener queue: C1 got no SYN-ACK")
+        return False
+    server_next = seq_add(header(reply)[2], 1)
+    syn2 = build_tcp_frame(c2_port, 1500, 0, FLAG_SYN,
+                           server_port=INIT_SERVER_PORT)
+    c2_answered = False
+    for _attempt in range(3):
+        sock.sendto(syn2, (QEMU_HOST, QEMU_PORT))
+        if recv_matching(sock, to_port(c2_port), timeout=0.1) is not None:
+            c2_answered = True
+    sock.sendto(build_tcp_frame(c1_port, 1401, server_next, FLAG_ACK,
+                                server_port=INIT_SERVER_PORT),
+                (QEMU_HOST, QEMU_PORT))
+    # C2 keeps knocking until C1's reset: the queue is full the whole time.
+    c1_reset = False
+    deadline = time.monotonic() + 10.0
+    while not c1_reset and time.monotonic() < deadline:
+        sock.sendto(syn2, (QEMU_HOST, QEMU_PORT))
+        frame = recv_matching(
+            sock, lambda c: header(c)[0] == INIT_SERVER_PORT and
+            header(c)[1] in (c1_port, c2_port), timeout=0.2)
+        if frame is None:
+            continue
+        _src, dst, seq, _ack, _doff, flags = header(frame)
+        if dst == c2_port:
+            c2_answered = True
+        elif flags & FLAG_RST and seq == server_next:
+            c1_reset = True
+    print("  listener backlog overflow (C2 unanswered): %s" %
+          ("FAIL" if c2_answered else "PASS"))
+    print("  listener shutdown resets queued C1: %s" %
+          ("PASS" if c1_reset else "FAIL"))
+    if not c1_reset:
+        return False
+    # C2's last SYNs may still sit in the guest's receive ring and be
+    # answered once it listens again; that handshake gives up on its own.
+    third = init_handshake(sock, c3_port, 1600)
+    if third is None:
+        print("  listener queue: C3 got no SYN-ACK")
+        return False
+    c3_reset = recv_matching(
+        sock, lambda c: to_port(c3_port)(c) and
+        bool(header(c)[5] & FLAG_RST) and header(c)[2] == third[2],
+        timeout=10.0) is not None
+    print("  listener close resets queued C3: %s" %
+          ("PASS" if c3_reset else "FAIL"))
+    return c3_reset and not c2_answered
+
+
 def init_script_fixture(sock: socket.socket) -> bool:
     # /bin/user_payload binds 8080, accepts both streams before reading either,
     # reads eight bytes from each, writes conn-B on fd 6 and an HTTP status
@@ -745,6 +825,8 @@ def init_script_fixture(sock: socket.socket) -> bool:
     if ok:
         ok = init_close_with_unread_data(sock)
         print("  close with unread TCP data: %s" % ("PASS" if ok else "FAIL"))
+    if ok:
+        ok = init_listener_queue_reset(sock)
     print("  init.sh connected I/O fixture: %s" % ("PASS" if ok else "FAIL"))
     return ok
 
