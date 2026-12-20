@@ -3545,6 +3545,7 @@ must_use variant KernelTcpAcceptOwnerResult {
 // progress, or start a new one. The caller has only an address and a
 // generation to name it by -- the pool validates both, and a slot that no
 // longer holds that occupant simply starts over.
+#[test_only]
 fn kernel_tcp_accept_resume_or_begin(ready: borrow NetRxCanAcquire[net],
                                      slot_value: usize, generation: usize,
                                      port: u16)

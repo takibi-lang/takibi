@@ -2191,18 +2191,9 @@ fn kernel_listener_set_backlog(fd: usize, raw: usize) -> bool {
     }
 }
 
-// Gives the RX capability back; false on a Conflict.
-fn syscall_network_capability_restore(ready: sink NetRxCanAcquire[net]) -> bool {
-    match network_capability_put(ready) {
-        NetworkCapabilityPutResult::Conflict => { return false; }
-        NetworkCapabilityPutResult::Stored => { return true; }
-    }
-}
-
-must_use variant KernelListenerService[net: addr] {
-    Served(NetRxCanAcquire[net]);
-    PoolFull(NetRxCanAcquire[net]);
-}
+// GitHub issue #1945: kernel_listener_service's outcome. The RX
+// capability is taken and given back inside it.
+enum KernelListenerService { Served; PoolFull; NoCapability; Conflict; }
 
 // GitHub issue #1945: one pass over a listener's accept queue by whoever
 // holds the RX capability (accept(2), or ppoll waiting on the listener).
@@ -2213,9 +2204,14 @@ must_use variant KernelListenerService[net: addr] {
 // already received is answered. With the backlog full there is no Listen
 // connection on the port and a SYN reaches no receiver: it is dropped and
 // the peer retransmits it (Linux with tcp_abort_on_overflow=0).
-fn kernel_listener_service(ready_in: sink NetRxCanAcquire[net], fd: usize)
-        -> KernelListenerService[net] !{unsafe} {
-    let mut ready = ready_in;
+fn kernel_listener_service(fd: usize) -> KernelListenerService !{unsafe} {
+    match network_capability_take() {
+        NetworkCapabilityTakeResult::Empty => {
+            return KernelListenerService::NoCapability;
+        }
+        NetworkCapabilityTakeResult::Ready(taken) => {
+    let mut ready = taken;
+    let mut pool_full: bool = false;
     let backlog: usize = kernel_listener_backlog(fd);
     let port: u16 = kernel_listener_port(fd);
     let mut begin_wanted: bool = true;
@@ -2261,14 +2257,6 @@ fn kernel_listener_service(ready_in: sink NetRxCanAcquire[net], fd: usize)
                                         }
                                         tcp_connection_put(owner);
                                     }
-                                    KernelTcpAcceptStep::Accepted(next) => {
-                                        ready = next;
-                                        used = used + 1;
-                                        let queued: bool = kernel_listener_set_entry(
-                                            fd, index, AcceptEntryState::Ready,
-                                            slot, generation);
-                                        tcp_connection_put(owner);
-                                    }
                                     KernelTcpAcceptStep::GaveUp(next) => {
                                         ready = next;
                                         // GitHub issue #838: freed under the capability.
@@ -2280,6 +2268,14 @@ fn kernel_listener_service(ready_in: sink NetRxCanAcquire[net], fd: usize)
                                             free_index = index;
                                         }
                                     }
+                                    KernelTcpAcceptStep::Accepted(next) => {
+                                        ready = next;
+                                        used = used + 1;
+                                        let queued: bool = kernel_listener_set_entry(
+                                            fd, index, AcceptEntryState::Ready,
+                                            slot, generation);
+                                        tcp_connection_put(owner);
+                                    }
                                 }
                             }
                         }
@@ -2290,7 +2286,7 @@ fn kernel_listener_service(ready_in: sink NetRxCanAcquire[net], fd: usize)
             if (pass == 0 && listening == false && used < backlog && free_found) {
                 match tcp_connection_alloc() {
                     TcpConnectionAllocResult::Full => {
-                        return KernelListenerService::PoolFull(ready);
+                        pool_full = true;
                     }
                     TcpConnectionAllocResult::Allocated(owner) => {
                         kernel_tcp_accept_begin(ready, owner, port);
@@ -2305,7 +2301,16 @@ fn kernel_listener_service(ready_in: sink NetRxCanAcquire[net], fd: usize)
             }
         }
     }
-    return KernelListenerService::Served(ready);
+    match network_capability_put(ready) {
+        NetworkCapabilityPutResult::Conflict => {
+            return KernelListenerService::Conflict;
+        }
+        NetworkCapabilityPutResult::Stored => {}
+    }
+    if (pool_full) { return KernelListenerService::PoolFull; }
+    return KernelListenerService::Served;
+        }
+    }
 }
 
 fn kernel_listener_set_port(fd: usize, port: u16) -> bool {
@@ -4969,18 +4974,11 @@ fn syscall_ppoll_listener_service(fd: usize) !{unsafe} {
         KernelListenerClaimResult::Missing => {}
         KernelListenerClaimResult::Busy => {}
         KernelListenerClaimResult::Claimed(claim) => {
-            match network_capability_take() {
-                NetworkCapabilityTakeResult::Empty => {}
-                NetworkCapabilityTakeResult::Ready(ready) => {
-                    match kernel_listener_service(ready, fd) {
-                        KernelListenerService::Served(next) => {
-                            let stored: bool = syscall_network_capability_restore(next);
-                        }
-                        KernelListenerService::PoolFull(next) => {
-                            let stored: bool = syscall_network_capability_restore(next);
-                        }
-                    }
-                }
+            match kernel_listener_service(fd) {
+                KernelListenerService::Served => {}
+                KernelListenerService::PoolFull => {}
+                KernelListenerService::NoCapability => {}
+                KernelListenerService::Conflict => {}
             }
             unified_listener_release(claim);
         }
@@ -7496,27 +7494,19 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
                 serviced = true;
                 // GitHub issue #866: with the capability elsewhere, block on
                 // NetRx; the tick wakes it and reruns this call.
-                match network_capability_take() {
-                    NetworkCapabilityTakeResult::Empty => {
+                let mut pool_full: bool = false;
+                match kernel_listener_service(accept_listener_fd) {
+                    KernelListenerService::Served => {}
+                    KernelListenerService::PoolFull => { pool_full = true; }
+                    KernelListenerService::NoCapability => {
                         kernel_process_current_set_pending_block(current_authority,
                             ProcessWaitReason::NetRx, 0);
                         return SyscallAction::Block;
                     }
-                    NetworkCapabilityTakeResult::Ready(ready) => {
-                        let mut pool_full: bool = false;
-                        let mut stored: bool = false;
-                        match kernel_listener_service(ready, accept_listener_fd) {
-                            KernelListenerService::Served(next) => {
-                                stored = syscall_network_capability_restore(next);
-                            }
-                            KernelListenerService::PoolFull(next) => {
-                                stored = syscall_network_capability_restore(next);
-                                pool_full = true;
-                            }
-                        }
-                        if (stored == false) {
-                            return SyscallAction::Resume(LINUX_EINVAL);
-                        }
+                    KernelListenerService::Conflict => {
+                        return SyscallAction::Resume(LINUX_EINVAL);
+                    }
+                }
                         if (pool_full) {
                             match kernel_listener_oldest_ready(accept_listener_fd) {
                                 ListenerOldestReady::Found(_) => {}
@@ -7527,8 +7517,6 @@ private fn syscall_accept_claimed(current_authority: borrow ProcessCurrent[curre
                                 }
                             }
                         }
-                    }
-                }
             }
         }
     }

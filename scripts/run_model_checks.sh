@@ -182,7 +182,8 @@ check_model TcpAccept Safety 10 \
     forget:CInitForget:NoForgottenPeer:violated \
     routesynrcvd:CInitRouteSynRcvd:DeliveredAckCompletes:violated \
     busy:CInitBusy:pass:ok \
-    busynoretx:CInitBusyNoRetx:temporal:ok
+    busynoretx:CInitBusyNoRetx:temporal:ok \
+    earlypoll:CInitEarlyPoll:PollMeansQueued:violated
 
 # GitHub issue #1042: a pipe's wait and wake across two CPUs. Each unfixed
 # variant sleeps beside what it waits for.

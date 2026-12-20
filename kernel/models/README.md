@@ -786,6 +786,11 @@ abandoned SYN-ACK with backoff (`AbandonedRetry`). The `busy` and
 `AckReachesListener`; `busynoretx`, the kernel before #1399, loses it: a
 Busy drop after the give-up leaves the peer connected for good.
 
+Since #1945 the handshake is one entry of the listener's accept queue:
+`kernel_listener_service`, run by accept(2) or by an untimed ppoll under
+the RX capability, steps every entry, and `Enqueue`/`Accept` model the
+established connection going on the queue and accept(2) taking it.
+
 When accept itself finds its pending connection Busy before receiving a
 frame, it returns RX and parks on NetRx with the listener's existing slot
 and generation. The model leaves that step out as stuttering: it changes
@@ -794,15 +799,17 @@ scheduler's eventual retry.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `StepRecv` | `kernel_tcp_accept_step`, `tcp_ack_completes_handshake` | one acquired frame for the listener's port: a SYN in Listen (or abandoned) starts a handshake and answers SYN-ACK, a matching final ACK in SynRcvd or abandoned completes it | sequence and tuple matching -- irrelevant to `DeliveredAckCompletes`: the model's one peer sends only matching segments, and the ISN is a function of the tuple, so a repeated SYN rebuilds the same numbers; data on the final ACK -- irrelevant to `NoForgottenPeer`: it is kept with the completion and changes no state; RST -- irrelevant to `NoForgottenPeer`: the model's peer never resets, and a reset peer is not connected; the injected SYN-ACK drop fixture -- irrelevant to `NoForgottenPeer`: it is one `LoseToP` | `1707a65c0e9e` |
+| `StepRecv` | `kernel_tcp_accept_step`, `tcp_ack_completes_handshake` | one acquired frame for the listener's port: a SYN in Listen (or abandoned) starts a handshake and answers SYN-ACK, a matching final ACK in SynRcvd or abandoned completes it | sequence and tuple matching -- irrelevant to `DeliveredAckCompletes`: the model's one peer sends only matching segments, and the ISN is a function of the tuple, so a repeated SYN rebuilds the same numbers; data on the final ACK -- irrelevant to `NoForgottenPeer`: it is kept with the completion and changes no state; RST -- irrelevant to `NoForgottenPeer`: the model's peer never resets, and a reset peer is not connected; the injected SYN-ACK drop fixture -- irrelevant to `NoForgottenPeer`: it is one `LoseToP` | `059c56e68f18` |
 | `OtherRecv` | `tcp_route_received_segment`, `tcp_ack_completes_handshake` | another waiter's frame: a matching final ACK completes a half-open (and, with `ROUTEABANDONED`, an abandoned) handshake for the parked accept; anything else for the listener is dropped | a target that is Busy, which leaves the frame unacknowledged -- modelled elsewhere: `BusyDrop`; FIN, RST (with or without ACK, #1793) and data for Established connections (#1121) -- irrelevant to `DeliveredAckCompletes`: the model's listener has no established reader before it completes | `095a526926ee` |
-| `Retry` | `kernel_tcp_accept_step` | the retransmission timer: another SYN-ACK below the limit, past it the give-up to Listen that remembers the handshake (`TCP_ACCEPT_ABANDONED`) | the timer's period and the accept's 30 s deadline -- irrelevant to `NoForgottenPeer`: a period only reorders steps the model already interleaves, and the deadline ends the accept call, which this bounded model leaves out as Linux's request socket expiry | `c33a955b7a49` |
+| `Retry` | `kernel_tcp_accept_step` | the retransmission timer: another SYN-ACK below the limit, past it the give-up to Listen that remembers the handshake (`TCP_ACCEPT_ABANDONED`) | the timer's period and the accept's 30 s deadline -- irrelevant to `NoForgottenPeer`: a period only reorders steps the model already interleaves, and the deadline ends the accept call, which this bounded model leaves out as Linux's request socket expiry | `7a6d5e30e415` |
 | `PeerSyn` | the peer's TCP stack, outside the kernel | connect()'s SYN and its retransmission while no SYN-ACK came | nothing | `e3b0c44298fc` |
 | `PeerSynAck` | the peer's TCP stack, outside the kernel | a SYN-ACK makes the peer connected and sends the final ACK; a duplicate is answered with the ACK again | nothing | `e3b0c44298fc` |
-| `AbandonedRetry` | `kernel_tcp_accept_step` | after the give-up, `TCP_ACCEPT_ABANDONED_RETX` more SYN-ACKs at a doubling period, each once the last exchange has settled | the exact periods -- irrelevant to `AckReachesListener`: the model assumes only that a backed-off period outlasts a round trip | `c33a955b7a49` |
+| `AbandonedRetry` | `kernel_tcp_accept_step` | after the give-up, `TCP_ACCEPT_ABANDONED_RETX` more SYN-ACKs at a doubling period, each once the last exchange has settled | the exact periods -- irrelevant to `AckReachesListener`: the model assumes only that a backed-off period outlasts a round trip | `7a6d5e30e415` |
 | `BusyDrop` | `tcp_route_received_segment`, `tcp_connection_try_take`, `tcp_connection_try_take_pinned` | a receive waiter finds the listener's connection locked and drops the frame | more than one Busy drop -- irrelevant to `AckReachesListener`: each further drop is recovered the same way while retransmissions remain, and a Busy that outlasts them all is a loss, as the network's is | `8cfc736980a9` |
 | `LoseToL` | the network | a segment for the listener never reaches a receiver that acts on it | nothing | `e3b0c44298fc` |
 | `LoseToP` | the network, and the injected SYN-ACK drop | a SYN-ACK never reaches the peer | nothing | `e3b0c44298fc` |
+| `Enqueue` | `kernel_listener_service` | the step that saw the handshake complete marks the listener's queue entry Ready | other queue entries and the backlog -- irrelevant to `PollMeansQueued`: each entry is one connection with its own handshake, and a full backlog only keeps a SYN from starting one (the peer retransmits it, as `PeerSyn`) | `3befd1b33d82` |
+| `Accept` | `syscall_accept_claimed`, `kernel_listener_oldest_ready` | accept(2) takes the oldest Ready entry | the descriptor allocation and peer-address write after it -- irrelevant to `PollMeansQueued`: they act on a connection already off the queue | `8ad175bafb82` |
 
 Properties:
 
@@ -815,6 +822,11 @@ Properties:
 - `AckReachesListener` (liveness, TLC only, #1399): without network loss, a
   connected peer is eventually the listener's established connection, even
   after a Busy drop.
+- `PollMeansQueued` (#1945): the listener's POLLIN means an established
+  connection is queued, so accept(2) would not wait. `earlypoll` is the
+  kernel before #1945, whose listener was always POLLIN.
+- `PeerAccepted` (liveness, TLC only, `busy`): a connected peer is
+  eventually accepted.
 - `TypeOK`: bookkeeping sanity.
 
 ## The dropped column
