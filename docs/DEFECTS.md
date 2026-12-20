@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2315 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2324 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 255 |
+| class `worker-slip` (a slip in a worker's own procedure) | 261 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -80,11 +80,11 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 333 |
-| kernel | 657 |
+| kernel | 659 |
 | linux_user | 24 |
 | model | 53 |
 | test | 508 |
-| tooling | 567 |
+| tooling | 568 |
 | docs | 99 |
 | hardware | 12 |
 | other | 34 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 743 |
+| test | 745 |
 | qemu | 49 |
 | hardware | 51 |
-| review | 1332 |
+| review | 1333 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,8 +111,8 @@ every total and trend below leaves them out.
 | type system | 312 |
 | compiler lint | 20 |
 | model check | 65 |
-| build check | 770 |
-| test | 498 |
+| build check | 772 |
+| test | 499 |
 | none | 622 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 80 | 108 | 6 | 10 | 107 | 193 | 23 | 4 | 9 | 0 | 0 | 540 |
+| 2026-12 | 80 | 110 | 6 | 10 | 107 | 194 | 23 | 4 | 9 | 0 | 0 | 543 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 130 | 4 | 15 | 377 | 1 | 540 |
+| 2026-12 | 7 | 4 | 2 | 132 | 4 | 15 | 378 | 1 | 543 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 46 | 9 | 8 | 220 | 119 | 138 | 540 |
+| 2026-12 | 46 | 9 | 8 | 222 | 120 | 138 | 543 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -363,3 +363,12 @@ every total and trend below leaves them out.
 | D2844 | 2026-12-20 | kernel | ppoll waited on the network only when untimed and only for a listener: a timed ppoll on a listener drove no handshake (slept its whole timeout and reported 0), and an untimed ppoll asking POLLIN of a connected socket with no data returned 0 at once; the wait was a per-case branch added for the one case #1945 needed | test | #1951,#1952 |
 | D2845 | 2026-12-20 | tooling | run_kernel_load.py computed the RPi5 fixture digest only when a Linux transcript was supplied, and the match was defined over the whole embedded ext2, whose SHA-256 changes with every build, so no weekly RPi5 record could match the once-stored Linux reference | build check | #1955,#1158 |
 | D2846 | 2026-12-20 | worker-slip | the new fixture identity ran debugfs on every load run without stdin closed; on the non-ext2 bytes check_run_kernel_load_controls plants, debugfs waited on stdin and the fast-gate member exceeded its 10 s bound | build check | #1955 |
+| D2847 | 2026-12-20 | kernel | ddb_put_hex and uart_put_hex_digits started at a fixed shift of 60, which on a 32-bit usize wraps modulo 32, so riscv32 printed each word twice (0x0000000500000005) | test | #1844 |
+| D2848 | 2026-12-20 | worker-slip | the new arm64 console.tkb (one use line, no functions) was committed without its KERNEL_UNUSED_NO_FUNCTIONS entry, so the kernel builds of that commit failed kernel-unused-coverage | build check | #1934 |
+| D2849 | 2026-12-20 | worker-slip | the ns16550 register block gained IER and IIR and THR was renamed without updating the sourced offset table | build check | #1934 |
+| D2850 | 2026-12-20 | worker-slip | log.tkb now reaches pl011.tkb through console.tkb, so the pinned pl011/log use cycle became a three-file cycle and the use-closure inventory was stale | build check | #1934 |
+| D2851 | 2026-12-20 | kernel | the ns16550 TX paths (uart_tx_fifo_full, debug putc, drain, tx_busy) read LSR, which clears BI, so a TX spin between a serial BREAK and the interrupt service consumed the BREAK and the service delivered its zero byte instead of entering DDB | build check | #1940 |
+| D2852 | 2026-12-20 | worker-slip | console_test.tkb reassigned a local declared with let, committed before the riscv32 bare build ran | type system | #1942 |
+| D2853 | 2026-12-20 | worker-slip | boot_soc in run_riscv32_bare_qemutest.py gained the #1942 console-line prefix for every caller, but run_riscv32_kernel_qemutest.py also calls it, so riscv32-kernel-soc-controls expected a line the kernel never prints | none | #1942 |
+| D2854 | 2026-12-20 | worker-slip | check_ns16550_lsr_reads controls planted by replacing exact source text, so a relayout of the tree would break them | build check | #1940 |
+| D2855 | 2026-12-20 | tooling | kernel_elf_freshness.sh searched kernel/tests/riscv32_* for arm64 kernel sources, so a riscv32 bare test edit refused kernelcheck-qemu-main and kernelcheck-rpi5 even after kernelbuild-check | build check | #1942 |
