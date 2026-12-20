@@ -24,9 +24,9 @@ ref	_build/virtio-net-native/driver.tkb	virtio_fixture_notify	fn	linux_user/virt
 ref	_build/virtio-net-native/driver.tkb	workload_profile_interrupt_wait	fn	linux_user/virtio_net_tx/support.tkb
 ref	_build/virtio-net-native/driver.tkb	workload_profile_note_network_rx	fn	linux_user/virtio_net_tx/support.tkb
 ref	_build/virtio-net-native/driver.tkb	workload_profile_note_network_tx	fn	linux_user/virtio_net_tx/support.tkb
-ref	kernel/arch/arm64/kernel/platform_uart_common.tkb	uart_isr_getc	fn	linux_user/pl011_rx/platform.tkb
-ref	kernel/arch/arm64/kernel/platform_uart_common.tkb	uart_rx_discard	fn	linux_user/pl011_rx/pl011_rx.tkb
-ref	kernel/arch/arm64/kernel/platform_uart_common.tkb	uart_rx_ready	fn	linux_user/pl011_rx/pl011_rx.tkb
+ref	kernel/drivers/serial/platform_uart_common.tkb	uart_isr_getc	fn	linux_user/pl011_rx/platform.tkb
+ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_discard	fn	linux_user/pl011_rx/pl011_rx.tkb
+ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_ready	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/drivers/block/block_slot.tkb	slot_pool_wait_arm	fn	linux_user/block_cache/block_cache.tkb
 ref	kernel/drivers/block/block_slot.tkb	slot_pool_wait_finish	fn	linux_user/block_cache/block_cache.tkb
 ref	kernel/drivers/block/block_slot.tkb	slot_pool_wait_release	fn	linux_user/block_cache/block_cache.tkb
@@ -48,7 +48,7 @@ ref	kernel/drivers/net/virtio_net_tx_wait.tkb	workload_profile_interrupt_wait	fn
 ref	kernel/drivers/serial/pl011_rx.tkb	diagnostic_trace_record_uart_break	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_break_clear	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_break_flagged	fn	linux_user/pl011_rx/pl011_rx.tkb
-ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_deliver	fn	kernel/arch/arm64/kernel/platform_uart_common.tkb
+ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_deliver	fn	kernel/drivers/serial/platform_uart_common.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_ready	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_word	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/drivers/virtio_used.tkb	kernel_invariant_stop	fn	linux_user/virtio_net_tx/support.tkb

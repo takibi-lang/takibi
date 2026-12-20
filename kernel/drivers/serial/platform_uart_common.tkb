@@ -1,4 +1,6 @@
-// Platform-independent UART interrupt glue. Each platform supplies the
+// Platform-independent UART interrupt glue, shared by arm64 (pl011.tkb)
+// and riscv (ns16550_console.tkb); GitHub issue #1941 moved it here from
+// kernel/arch/@/kernel/. Each platform supplies the
 // MMIO-specific uart_rx_ready() and uart_isr_getc() primitives.
 
 use "kernel/lib/locked_cell.tkb";

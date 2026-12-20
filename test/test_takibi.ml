@@ -39978,7 +39978,7 @@ let init_link_tests = [
    Only the platform primitives are hosted stubs; these are static contracts,
    not evidence for IRQ delivery, ordering between CPUs, or resource recovery. *)
 let production_uart_registration_files code =
-  let common = "kernel/arch/arm64/kernel/platform_uart_common.tkb" in
+  let common = "kernel/drivers/serial/platform_uart_common.tkb" in
   let sources = [
     "kernel/lib/atomic_word.tkb"; "kernel/lib/spinlock.tkb";
     "kernel/lib/mutex.tkb"; "kernel/lib/task_mutex.tkb";

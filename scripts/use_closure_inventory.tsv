@@ -27,7 +27,7 @@ ref	kernel/arch/arm64/kernel/exception_evidence.tkb	profile_session_dump	fn	kern
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	profile_session_dumpable	fn	kernel/kernel/profile_session.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	profile_session_stop	fn	kernel/kernel/profile_session.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	profile_session_sync	fn	kernel/kernel/profile_session.tkb
-ref	kernel/arch/arm64/kernel/exception_evidence.tkb	uart_debug_getc	fn	kernel/arch/arm64/kernel/platform_uart_common.tkb
+ref	kernel/arch/arm64/kernel/exception_evidence.tkb	uart_debug_getc	fn	kernel/drivers/serial/platform_uart_common.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	virtio_blk_completion_count	fn	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	virtio_blk_completion_max	fn	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	virtio_blk_completion_total	fn	kernel/drivers/block/virtio_blk.tkb
@@ -94,9 +94,9 @@ ref	kernel/arch/arm64/kernel/irq_finish.tkb	kernel_timer_tick_leave	fn	kernel/ar
 ref	kernel/arch/arm64/kernel/irq_finish.tkb	uart_irq_after_eoi	fn	kernel/kernel/uart_irq_affinity.tkb
 ref	kernel/arch/arm64/kernel/irq_finish.tkb	uart_irq_hang_poll	fn	kernel/kernel/uart_irq_affinity.tkb
 ref	kernel/arch/arm64/kernel/irq_finish.tkb	workload_profile_irq_exit	fn	kernel/kernel/workload_profile.tkb
-ref	kernel/arch/arm64/kernel/platform_uart_common.tkb	uart_isr_getc	fn	kernel/drivers/serial/pl011.tkb
-ref	kernel/arch/arm64/kernel/platform_uart_common.tkb	uart_rx_discard	fn	kernel/drivers/serial/pl011.tkb
-ref	kernel/arch/arm64/kernel/platform_uart_common.tkb	uart_rx_ready	fn	kernel/drivers/serial/pl011.tkb
+ref	kernel/drivers/serial/platform_uart_common.tkb	uart_isr_getc	fn	kernel/drivers/serial/pl011.tkb
+ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_discard	fn	kernel/drivers/serial/pl011.tkb
+ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_ready	fn	kernel/drivers/serial/pl011.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	FrameRef	type	kernel/arch/arm64/kernel/frame_ref.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	FrameScheduleAdmission	type	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	FrameSwitch	type	kernel/kernel/process.tkb
@@ -250,7 +250,7 @@ ref	kernel/drivers/serial/pl011.tkb	process_run_unlock	fn	kernel/kernel/process.
 ref	kernel/drivers/serial/pl011_rx.tkb	diagnostic_trace_record_uart_break	fn	kernel/lib/diagnostic_ring.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_break_clear	fn	kernel/drivers/serial/pl011.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_break_flagged	fn	kernel/drivers/serial/pl011.tkb
-ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_deliver	fn	kernel/arch/arm64/kernel/platform_uart_common.tkb
+ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_deliver	fn	kernel/drivers/serial/platform_uart_common.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_ready	fn	kernel/drivers/serial/pl011.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_word	fn	kernel/drivers/serial/pl011.tkb
 ref	kernel/drivers/serial/terminal_state.tkb	TerminalIoAfter	type	kernel/drivers/serial/terminal_io.tkb
@@ -343,7 +343,7 @@ ref	kernel/init/test_driver.tkb	net_tx_timeout_count	fn	kernel/drivers/net/virti
 ref	kernel/init/test_driver.tkb	nic_irq_evidence_unpin	fn	kernel/kernel/nic_irq_affinity.tkb
 ref	kernel/init/test_driver.tkb	platform_shutdown	fn	kernel/platform/qemu/uart.tkb
 ref	kernel/init/test_driver.tkb	platform_shutdown	fn	kernel/platform/rpi5/uart.tkb
-ref	kernel/init/test_driver.tkb	uart_set_rx_handler	fn	kernel/arch/arm64/kernel/platform_uart_common.tkb
+ref	kernel/init/test_driver.tkb	uart_set_rx_handler	fn	kernel/drivers/serial/platform_uart_common.tkb
 ref	kernel/init/test_driver.tkb	virtio_blk_completion_count	fn	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/init/test_driver.tkb	virtio_blk_completion_max	fn	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/init/test_driver.tkb	virtio_blk_completion_total	fn	kernel/drivers/block/virtio_blk.tkb

@@ -22,7 +22,7 @@
 use "kernel/lib/diagnostic_ring.tkb";
 use "kernel/printk/log.tkb";
 use "kernel/drivers/serial/ns16550.tkb";
-use "kernel/arch/@/kernel/platform_uart_common.tkb";
+use "kernel/drivers/serial/platform_uart_common.tkb";
 
 // Bytes read per interrupt: the 16550A FIFO depth. A full FIFO is drained
 // by one interrupt, and the IRQ-masked time stays one FIFO's worth.
