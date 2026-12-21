@@ -173,6 +173,7 @@
    "scripts/check_lock_rank_wrappers.py",
    "scripts/check_mpidr_reads.py",
    "scripts/check_pinned_downloads.py",
+   "scripts/check_poll_linux_xfail.py",
    "scripts/check_probe_entry_gates.py",
    "scripts/check_process_record_bare_uses.py",
    "scripts/check_process_running_mints.py",

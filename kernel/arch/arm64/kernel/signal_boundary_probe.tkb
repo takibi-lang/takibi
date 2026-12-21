@@ -868,14 +868,12 @@ private fn boundary_poll_linux() !{unsafe} {
     let at: usize = svc5(73, nine as *usize as usize, 8,
                          zero as *usize as usize, 0, 0);
     svc5(261, 0, 7, limit as *usize as usize, 0, 0);
-    let pages: usize = svc5(222, 0, 16384, 3, 0x22, 0xFFFFFFFFFFFFFFFF);
     let mut at_default: usize = 1;
-    if (pages < 0xFFFFFFFFFFFFF000 && soft == 1024) {
-        let page_pointer: *usize = unsafe { pages as *usize };
-        let words: [usize; 2048..] = unsafe { page_pointer[0..<2048] };
-        for index: usize in 0..<1024 { words[index] = pl_word(0xFFFFFFFF, 1); }
-        at_default = svc5(73, pages, 1024, zero as *usize as usize, 0, 0);
-        svc5(215, pages, 16384, 0, 0, 0);
+    if (soft == 1024) {
+        let mut wide: [usize; 1024];
+        for index: usize in 0..<1024 { wide[index] = pl_word(0xFFFFFFFF, 1); }
+        at_default = svc5(73, wide as *usize as usize, 1024,
+                          zero as *usize as usize, 0, 0);
     }
     pl_row(bs"nfds above RLIMIT_NOFILE EINVAL, equal to it accepted",
            over == PL_EINVAL && at == 0 && at_default == 0);

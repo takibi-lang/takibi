@@ -12,6 +12,8 @@ longer marks differing is refused as stale (remove it, the list shrinks).
 """
 import sys
 
+from pass_line import report_pass
+
 VIEW = "kernel/tests/common/views/signal_boundary.expected"
 MARK = ": differs from Linux (xfail #1957)"
 PREFIX = "boundary: poll-linux "
@@ -50,8 +52,10 @@ def main() -> int:
         failed = True
     if failed:
         return 1
-    print(f"PASS poll-linux-xfail: {len(rows)} Linux-conformance rows, "
-          f"{len(XFAIL)} expected-fail (#1957)")
+    report_pass("poll-linux-xfail",
+                f"{len(rows)} Linux-conformance rows, "
+                f"{len(XFAIL)} expected-fail (#1957)",
+                rows=len(rows))
     return 0
 
 
