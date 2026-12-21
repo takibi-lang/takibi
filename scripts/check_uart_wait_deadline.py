@@ -47,6 +47,7 @@ CLOCKS = {"monotonic", "time", "perf_counter", "clock"}
 READS = {"recv", "read", "readline", "read_until", "recv_into", "select",
          "expect"}
 INACTIVITY = {"expired", "remaining"}
+CLOCK_CALL = re.compile(r"\b(?:%s)\s*\(" % "|".join(sorted(CLOCKS)))
 MARKER = re.compile(r"#\s*fixed-deadline:\s*(.*)$")
 
 
@@ -96,19 +97,47 @@ def _direct_read(statements, helpers=frozenset()):
     return False
 
 
+class _Calls(ast.NodeVisitor):
+    """One pass over a module: each function's direct read and the names it
+    calls, nested functions attributed to themselves."""
+
+    def __init__(self):
+        self.stack = []
+        self.direct = set()
+        self.calls = {}
+
+    def _function(self, node):
+        self.stack.append(node.name)
+        self.calls.setdefault(node.name, set())
+        self.generic_visit(node)
+        self.stack.pop()
+
+    visit_FunctionDef = visit_AsyncFunctionDef = _function
+
+    def visit_Call(self, node):
+        if self.stack:
+            name = _call_name(node)
+            if name is not None:
+                owner = self.stack[-1]
+                if (name in READS and isinstance(node.func, ast.Attribute)) \
+                        or "uart" in name.lower():
+                    self.direct.add(owner)
+                self.calls[owner].add(name)
+        self.generic_visit(node)
+
+
 def _reading_helpers(tree):
     """Names of the module's functions that read, directly or through each
     other, whatever they are called (#1974)."""
-    functions = [n for n in ast.walk(tree)
-                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    helpers = set()
+    table = _Calls()
+    table.visit(tree)
+    helpers = set(table.direct)
     changed = True
     while changed:
         changed = False
-        for function in functions:
-            if function.name not in helpers and _direct_read(
-                    function.body, frozenset(helpers)):
-                helpers.add(function.name)
+        for name, called in table.calls.items():
+            if name not in helpers and called & helpers:
+                helpers.add(name)
                 changed = True
     return frozenset(helpers)
 
@@ -186,21 +215,26 @@ def verdicts_in(source):
     """(line, verdict) for each clock-bounded read loop in one module's source.
 
     verdict is "inactivity", "renews", "marked" or "fixed"."""
+    if not CLOCK_CALL.search(source):
+        return ()  # every bound needs a clock call; skip the parse
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return ()
     lines = source.splitlines()
-    helpers = _reading_helpers(tree)
+    helpers = None
     found = []
     for loop in ast.walk(tree):
         if not isinstance(loop, (ast.While, ast.For, ast.AsyncFor)):
             continue
-        if not _reads(loop, helpers):
-            continue
         deadlines, inactivity = _bounds(loop)
         if not deadlines and not inactivity:
             continue
+        if not _direct_read(loop.body):
+            if helpers is None:
+                helpers = _reading_helpers(tree)
+            if not _reads(loop, helpers):
+                continue
         if inactivity:
             verdict = "inactivity"
         elif _renewed(loop, deadlines):
