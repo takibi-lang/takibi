@@ -2170,3 +2170,11 @@ yet (it is in `KERNEL_UNUSED_EXEMPT`; `linux_user/wait_queue` drives it).
 byte-identical on qemu and rpi5 (text, data, BSS and usable_ram_start
 unchanged), so the measurement at the base stands. The first wake source
 that embeds a `WaitQueueHead` (64 bytes per record) is measured then.
+
+## #1971 linux_user arch-file host tests (reuse)
+
+The only production-scope change is the root Makefile's linux_user rules:
+cache_geometry and riscv_user_pte name their arch files through `use`
+instead of LINUX_USER_EXTRA_SRCS, and the riscv DTB cases move to a new
+linux_user/riscv_fdt program. No kernel source, layout, linker flag or
+code generation changes, so the #1841 slice 9 measurement is reused.
