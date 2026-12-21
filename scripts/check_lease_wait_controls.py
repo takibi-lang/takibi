@@ -20,7 +20,7 @@ BOARD_GOT = b"[lease] got rpi5\n"
 BOOT = b"[kernel/qemu] interactive UART session\n"
 # GitHub issue #1981: the #1799/#1943 transcript shape -- a board wait whose
 # got line never came, followed by the guest's own output.
-GUEST = b"interactive shell: uart blocked\r\n # "
+GUEST = "interactive shell: uart blocked\r\n # ".encode("ascii")  # not a wait
 QUEUED = b"[lease] queued for vCPUs behind earlier or longer lanes\n"
 QUEUE_TURN = b"[lease] reached the head of the vCPU queue\n"
 LAND_DONE = b"[lease] the land's allcheck finished\n"

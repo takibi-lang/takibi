@@ -28,14 +28,16 @@ BOUND = 8.0
 
 # Excerpt of evidence/1799-2026-12-20/hwload1-artifacts/load-transcript.log,
 # the holder line generalized: the board wait, then the shell's readiness.
+# A str, encoded: recorded transcript text, not a line the driver waits for
+# (check_kernel_log_expectations.py reads b"..." literals as waits).
 RECORDED = (
-    b"[lease] waiting for rpi5: s running kernelcheck-rpi5 since 07:53:51 (pid 1)\n"
-    b"persistent server: listener ready port=8080\r\n"
-    b"/bin/sh: can't access tty; job control turned off\r\r\n"
-    b" # \x1b[6n\r\n"
-    b"interactive shell: uart blocked\r\n"
-    b"\r\r\n # \x1b[6n"
-)
+    "[lease] waiting for rpi5: s running kernelcheck-rpi5 since 07:53:51 (pid 1)\n"
+    "persistent server: listener ready port=8080\r\n"
+    "/bin/sh: can't access tty; job control turned off\r\r\n"
+    " # \x1b[6n\r\n"
+    "interactive shell: uart blocked\r\n"
+    "\r\r\n # \x1b[6n"
+).encode("ascii")
 
 
 def replay(prefix):
@@ -71,8 +73,9 @@ def replay(prefix):
 
 def main():
     problems = []
-    for name, prefix in (("no got line (#1943)", RECORDED),
-                         ("got line", RECORDED + b"\n[lease] got rpi5\n")):
+    cases = (("no got line (#1943)", RECORDED),
+             ("got line", RECORDED + b"\n[lease] got rpi5\n"))
+    for name, prefix in cases:
         answer, took = replay(prefix)
         if answer != ("on", 4680, 30900):
             problems.append(f"{name}: probe_conditions gave {answer!r} after {took:.1f}s "
@@ -84,7 +87,7 @@ def main():
         return 1
     report_pass("lease-wait replay",
                 "a load probe after a board wait is sent and parsed with or without "
-                "the got line", cases=2)
+                "the got line", cases=len(cases))
     return 0
 
 
