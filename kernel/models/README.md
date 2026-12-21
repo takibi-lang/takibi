@@ -1909,3 +1909,37 @@ scalar internal waiter and signals.
 | `Publish` | `kernel_process_block_reserved`, `kernel_process_block_to_idle` | Publish Blocked and release the guard taken by `Recheck` | Register save and stack switch -- irrelevant to `NoLostWakeup`: the property concerns the published state | `18c221f8958e` |
 | `Commit` | `syscall_terminal_settings_commit`, `terminal_settings_install`, `terminal_rx_pending`, `kernel_process_terminal_settings_wake` | Install raw mode, check readability and wake a Blocked Read-delivery UartRx reader in one guard section | TX wake and workload notes -- irrelevant to `NoLostWakeup`: they change no reader state | `474290a54497` |
 | `Retry` | `kernel_process_terminal_settings_wake` | A woken or refused reader reruns its read | User delivery -- irrelevant to `NoLostWakeup`: a rerun reader is not Blocked | `1ef1c9e26370` |
+
+## WaitQueue.tla -- register, recheck, sleep, wake on a wait queue (#1957)
+
+The order a poller follows with `kernel/lib/wait_queue.tkb`, Linux's
+poll_table shape (`fs/select.c`: `poll_wait`, `do_poll`, `pollwake`,
+`poll_schedule_timeout`). One waiter polls one record for `ROUNDS` = 2
+rounds. A round adds the waiter's entry to the record's head under the
+record lock and clears its triggered flag, checks the condition, and
+publishes Blocked under the run lock unless a walk already set triggered,
+in which case it checks again; a woken waiter checks again too. A ready
+check consumes the condition and removes the entry. A source makes the
+condition true (`EVENTS` = 3) and walks the head in a later action: a
+Blocked waiter becomes runnable, a Running one gets triggered. Another
+reader may consume the condition first, so a woken waiter can sleep again
+on the same entry, which is why a walk wakes every entry each time.
+
+`RECHECK = FALSE` sleeps straight after registering, without asking the
+condition: an event whose walk ran before the entry existed is never seen,
+and the waiter sleeps beside a true condition (`norecheck` breaks
+`NoLostWakeup` in four steps: Event, Walk, Register, Sleep). The model
+leaves out several waiters and records (a walk wakes each entry on its own,
+so one entry carries the window), a full head (the poller keeps ppoll's
+per-tick rerun), and timeouts and signals (they end a sleep early, never
+late).
+
+No kernel function calls the primitive yet, so this section has no action
+table: the first wake source that adopts the head (pipes) adds the rows
+for its add, walk, sleep and remove, against both kernels' call graphs.
+
+Properties:
+
+- `NoLostWakeup`: the waiter is never Blocked while the condition holds and
+  no walk is still owed.
+- `BlockedRegistered`: a Blocked waiter has its entry in the head.

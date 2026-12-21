@@ -1,0 +1,88 @@
+// GitHub issue #1957 option (B) slice 1: kernel/lib/wait_queue.tkb run
+// natively. A head takes WAIT_QUEUE_ENTRIES entries and refuses the next;
+// a walk hands back every entry's waiter in slot order, again on a second
+// walk (a woken waiter that sleeps again keeps its entry); a removed entry
+// leaves the walk and its slot is the next add's. The compile-time half
+// (a pending registration, a registration removed from another head, one
+// minted outside the file) is in test/test_takibi.ml.
+use "kernel/lib/wait_queue.tkb";
+use "linux_user/common_linux/uart.tkb";
+
+struct Record {
+    value: usize;
+    waiters: WaitQueueHead;
+}
+
+private let mut record: Record;
+
+// Walks the head and returns the waiters' tags as decimal digits in order
+// (each tag below 10), so one number says who was woken.
+fn walk(head: &mut WaitQueueHead) -> usize {
+    let mut seen: usize = 0;
+    let mut at: usize = 0;
+    let mut steps: usize = 0;
+    while (steps < WAIT_QUEUE_ENTRIES + 1) {
+        match wait_queue_wake_from(head, at) {
+            WaitQueueWakeStep::Done => { return seen; }
+            WaitQueueWakeStep::Wake(step) => {
+                let (waiter, next) = step;
+                seen = seen * 10 + waiter;
+                at = next;
+            }
+        }
+        steps = steps + 1;
+    }
+    return 0;
+}
+
+fn app_main() !{unsafe} {
+    let head: &mut WaitQueueHead = &record.waiters;
+    if (wait_queue_count(head) != 0 || walk(head) != 0) { linux_exit(1); }
+
+    let WaitQueueAdd::Added(first) = wait_queue_add(head, 1) else {
+        WaitQueueAdd::Full => { linux_exit(2); return; }
+    };
+    let WaitQueueAdd::Added(second) = wait_queue_add(head, 2) else {
+        WaitQueueAdd::Full => { wait_queue_remove(head, first); linux_exit(2); return; }
+    };
+    let WaitQueueAdd::Added(third) = wait_queue_add(head, 3) else {
+        WaitQueueAdd::Full => {
+            wait_queue_remove(head, first); wait_queue_remove(head, second);
+            linux_exit(2); return;
+        }
+    };
+    let WaitQueueAdd::Added(fourth) = wait_queue_add(head, 4) else {
+        WaitQueueAdd::Full => {
+            wait_queue_remove(head, first); wait_queue_remove(head, second);
+            wait_queue_remove(head, third); linux_exit(2); return;
+        }
+    };
+    match wait_queue_add(head, 5) {
+        WaitQueueAdd::Full => {}
+        WaitQueueAdd::Added(extra) => { wait_queue_remove(head, extra); linux_exit(3); }
+    }
+    uart_puts("wait queue: four entries, the fifth refused\n");
+
+    if (walk(head) != 1234 || walk(head) != 1234) { linux_exit(4); }
+    uart_puts("wait queue: a walk wakes every entry, and again\n");
+
+    wait_queue_remove(head, second);
+    if (wait_queue_count(head) != 3 || walk(head) != 134) { linux_exit(5); }
+    uart_puts("wait queue: a removed entry is not woken\n");
+
+    let WaitQueueAdd::Added(again) = wait_queue_add(head, 6) else {
+        WaitQueueAdd::Full => {
+            wait_queue_remove(head, first); wait_queue_remove(head, third);
+            wait_queue_remove(head, fourth); linux_exit(6); return;
+        }
+    };
+    if (walk(head) != 1634) { linux_exit(7); }
+    uart_puts("wait queue: the freed slot is the next add's\n");
+
+    wait_queue_remove(head, first);
+    wait_queue_remove(head, third);
+    wait_queue_remove(head, fourth);
+    wait_queue_remove(head, again);
+    if (wait_queue_count(head) != 0 || walk(head) != 0) { linux_exit(8); }
+    uart_puts("wait queue: every registration removed, the head empty\n");
+}

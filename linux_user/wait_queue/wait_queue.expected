@@ -1,0 +1,5 @@
+wait queue: four entries, the fifth refused
+wait queue: a walk wakes every entry, and again
+wait queue: a removed entry is not woken
+wait queue: the freed slot is the next add's
+wait queue: every registration removed, the head empty

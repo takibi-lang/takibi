@@ -261,6 +261,14 @@ check_model TerminalSettingsWake Safety 5 \
     norecheck:CInitNoRecheck:NoLostWakeup:violated \
     unlocked:CInitUnlocked:NoLostWakeup:violated
 
+# GitHub issue #1957 option (B) slice 1: the wait-queue primitive's
+# register -> recheck -> sleep -> wake order. norecheck sleeps straight after
+# registering, so a wake that ran before the entry existed is lost (TLC
+# trace of 4 steps).
+check_model WaitQueue Safety 5 \
+    fixed:CInitFixed:pass:ok \
+    norecheck:CInitNoRecheck:NoLostWakeup:violated
+
 # GitHub issue #1000: signal delivery decided in one place. Each unfixed
 # variant is the kernel before one of the fixes that place holds together.
 check_model SignalDelivery Safety 6 \

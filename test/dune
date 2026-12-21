@@ -12,7 +12,8 @@
        ../kernel/drivers/serial/platform_uart_common.tkb
        ../kernel/lib/atomic_word.tkb ../kernel/lib/spinlock.tkb
        ../kernel/lib/mutex.tkb ../kernel/lib/locked_cell.tkb
-       ../kernel/lib/execution_model.tkb)
+       ../kernel/lib/execution_model.tkb
+       ../kernel/lib/wait_queue.tkb)
  (action (progn)))
 
 (test

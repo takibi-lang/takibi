@@ -246,6 +246,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/user_abi/user_abi.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/variant_abi/variant_abi.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/virtio_net_reply/virtio_net_reply.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/virtio_net_tx/virtio_net_tx.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/wait_queue/wait_queue.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/wait_status/wait_status.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/wire_endian/wire_endian.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/xhci_event_match/xhci_event_match.tkb

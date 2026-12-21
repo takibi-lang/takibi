@@ -1,0 +1,137 @@
+// GitHub issue #1957 option (B) (maintainer decision 2026-12-21), slice 1:
+// a wait queue, the record-side half of Linux's poll_table
+// (include/linux/wait.h, fs/select.c).
+//
+// A record a task can poll (a pipe, a terminal, a socket) embeds one
+// WaitQueueHead. A poller adds an entry naming itself (poll_wait ->
+// __pollwait -> add_wait_queue), checks its condition, and sleeps; a source
+// that makes the condition true walks the head and wakes every entry
+// (__wake_up -> pollwake). The poller removes its entry when the poll call
+// ends (poll_freewait -> remove_wait_queue).
+//
+// The order is the caller's, and kernel/models/WaitQueue.tla checks it:
+// register, then recheck the condition, then sleep under the run lock
+// unless a walk already found the task running (Linux's pwq->triggered,
+// read by poll_schedule_timeout). Registering first is what makes an event
+// either visible to the recheck or followed by a walk that finds the entry;
+// a sleep straight after registering loses an event whose walk ran first
+// (the model's norecheck control).
+//
+// Differences from Linux, each deliberate:
+// - Entries live in the head, in WAIT_QUEUE_ENTRIES fixed slots, not in the
+//   poller's poll_table pages linked into a list: there is no intrusive list
+//   to link, and the head is a plain field of the polled record. A full head
+//   refuses the add (WaitQueueAdd::Full); the poller then keeps the per-tick
+//   rerun ppoll has for every multi-descriptor set (#1970), so a full head
+//   costs latency, never a lost wakeup.
+// - An entry names its waiter by a tag (the caller's task identity), not by
+//   a wake function pointer; wait_queue_wake_from hands the tags back one at
+//   a time and the caller wakes each through the scheduler. That is
+//   default_wake_function's job, and it stays in the caller.
+// - A registration is a linear value indexed by the head it came from:
+//   leaving a path with it pending, or removing it from another head, is a
+//   compile error. Linux checks neither; a missed remove_wait_queue there is
+//   a use-after-free once the poller's stack frame is gone.
+//
+// WAIT_QUEUE_ENTRIES = 4. One entry is two words here (tag, used), so four
+// are one 64-byte cache line per record. The common pollers of one record
+// are its reader and its writer (a pipe's two ends, a terminal's shell and a
+// job writing to it), each polled by one task; four leave room for two more
+// before the tick floor takes over. Raising it costs every pollable record
+// 16 bytes per entry whether or not anyone polls it. This is not POLL_MAX:
+// that bounds ppoll's nfds (kernel/kernel/syscall.tkb, 1024, Linux's default
+// RLIMIT_NOFILE), which is how many heads one poller may register on, and
+// stays as it is.
+//
+// Current limitations (2026-12-21). Keep this list current as call sites
+// change; a stale limitation is worse than none.
+// - NO CALLER YET. Slice 1 is the primitive and its model; pipes, terminals
+//   and sockets add their heads and walks in later slices, and until then
+//   ppoll's per-tick rerun is the only wake for a multi-descriptor set.
+// - THE CALLER SERIALIZES. Every add, remove and walk on one head must hold
+//   the lock of the record that embeds it; this file takes none.
+// - THE HEAD MUST OUTLIVE ITS REGISTRATIONS. Linearity proves each
+//   registration is removed, not that the record stays allocated until
+//   then: a poller holds the record (as Linux's poll_table holds a file
+//   reference) across its sleep.
+// - ONE BINDING. A registration's index is the static identity of the head
+//   pointer it was added through. A second `&record.head` expression is a
+//   different identity, so the remove must use the same binding (the record
+//   held across the sleep).
+// - A WALK WAKES EVERY ENTRY. There is no exclusive wake (EPOLLEXCLUSIVE) and
+//   no key filtering by event mask.
+
+const WAIT_QUEUE_ENTRIES: usize = 4;
+
+struct WaitQueueEntry {
+    private waiter: usize;
+    private used: bool;
+}
+
+// Zeroed is empty: a record allocated zeroed has an empty head.
+struct WaitQueueHead {
+    private entries: [WaitQueueEntry; WAIT_QUEUE_ENTRIES];
+}
+
+// The one entry an add took, for the head `head` it was added to. Only
+// wait_queue_add mints one and only wait_queue_remove consumes it.
+linear struct WaitQueueRegistration[head: addr] {
+    private slot: {0..<WAIT_QUEUE_ENTRIES as usize};
+}
+
+must_use variant WaitQueueAdd[head: addr] {
+    Full;
+    Added(WaitQueueRegistration[head]);
+}
+
+// One step of a walk: the waiter of the next entry at or after the index
+// asked for, and the index to ask for next.
+must_use variant WaitQueueWakeStep {
+    Done;
+    Wake((usize, usize));
+}
+
+// Adds an entry naming `waiter`. Several entries may name one waiter (two
+// descriptors of the same pipe end, say); each has its own registration.
+fn wait_queue_add(head: &mut WaitQueueHead @ h, waiter: usize) -> WaitQueueAdd[h] {
+    for slot: usize in 0..<WAIT_QUEUE_ENTRIES {
+        if ((*head).entries[slot].used == false) {
+            (*head).entries[slot].used = true;
+            (*head).entries[slot].waiter = waiter;
+            let mut registration: WaitQueueRegistration[h] = { slot };
+            return WaitQueueAdd::Added(registration);
+        }
+    }
+    return WaitQueueAdd::Full;
+}
+
+// Removes the entry the registration names. Its slot cannot have been
+// reused meanwhile: only this function frees a slot, and it takes the one
+// registration that holds it.
+fn wait_queue_remove(head: &mut WaitQueueHead @ h, registration: sink WaitQueueRegistration[h]) {
+    let slot: {0..<WAIT_QUEUE_ENTRIES as usize} = registration.slot;
+    (*head).entries[slot].used = false;
+    (*head).entries[slot].waiter = 0;
+}
+
+// The walk, one entry at a time: start at 0, then ask again at the index
+// each Wake returns, until Done. Every entry is returned, including one
+// whose waiter a previous walk already woke: that waiter may have rechecked,
+// found nothing, and slept again on the same entry (do_poll's loop).
+fn wait_queue_wake_from(head: &mut WaitQueueHead, from: usize) -> WaitQueueWakeStep {
+    for slot: usize in 0..<WAIT_QUEUE_ENTRIES {
+        if (slot >= from && (*head).entries[slot].used) {
+            return WaitQueueWakeStep::Wake(((*head).entries[slot].waiter, slot + 1));
+        }
+    }
+    return WaitQueueWakeStep::Done;
+}
+
+// Entries in use (linux_user/wait_queue).
+fn wait_queue_count(head: &mut WaitQueueHead) -> usize {
+    let mut count: usize = 0;
+    for slot: usize in 0..<WAIT_QUEUE_ENTRIES {
+        if ((*head).entries[slot].used) { count = count + 1; }
+    }
+    return count;
+}

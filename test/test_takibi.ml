@@ -40390,6 +40390,62 @@ let dma_module_tests = [
         Alcotest.(check bool) "says it declares none" true (contains_substring msg "declares no fixed DMA record"));
 ]
 
+(* GitHub issue #1957 option (B) slice 1: kernel/lib/wait_queue.tkb's
+   registration is linear and indexed by its head. The real file, read at
+   run time, with one user file each: a registration left pending, one
+   removed from another head, and one minted outside the library are
+   compile errors; the matched add/remove compiles. *)
+let wait_queue_files user =
+  let path = List.find Sys.file_exists
+      ["../kernel/lib/wait_queue.tkb"; "kernel/lib/wait_queue.tkb"] in
+  let lib = In_channel.with_open_bin path In_channel.input_all in
+  [ ("kernel/lib/wait_queue.tkb", lib);
+    ("kernel/kernel/wait_queue_user.tkb",
+     "struct PollRecord { value: usize; head: WaitQueueHead; other: WaitQueueHead; }\n\
+      private let mut polled: PollRecord;\n" ^ user) ]
+
+let wait_queue_tests = [
+  Alcotest.test_case "wait queue: an add matched by a remove compiles" `Quick
+    (fun () ->
+      ignore (infer_files (wait_queue_files
+        "fn poll_once() !{unsafe} {
+           let head: &mut WaitQueueHead = &polled.head;
+           match wait_queue_add(head, 7) {
+             WaitQueueAdd::Full => {}
+             WaitQueueAdd::Added(registration) => { wait_queue_remove(head, registration); }
+           }
+         }")));
+  Alcotest.test_case "wait queue: a registration left pending is rejected" `Quick
+    (expect_type_error_files "still pending"
+      (wait_queue_files
+        "fn poll_once() -> usize !{unsafe} {
+           let head: &mut WaitQueueHead = &polled.head;
+           match wait_queue_add(head, 7) {
+             WaitQueueAdd::Full => { return 0; }
+             WaitQueueAdd::Added(registration) => { return 1; }
+           }
+           return 2;
+         }"));
+  Alcotest.test_case "wait queue: a registration removed from another head is rejected" `Quick
+    (expect_type_error_files "static value mismatch"
+      (wait_queue_files
+        "fn poll_once() !{unsafe} {
+           let head: &mut WaitQueueHead = &polled.head;
+           let other: &mut WaitQueueHead = &polled.other;
+           match wait_queue_add(head, 7) {
+             WaitQueueAdd::Full => {}
+             WaitQueueAdd::Added(registration) => { wait_queue_remove(other, registration); }
+           }
+         }"));
+  Alcotest.test_case "wait queue: a registration minted outside the library is rejected" `Quick
+    (expect_type_error_files "it has private fields"
+      (wait_queue_files
+        "fn forge(head: &mut WaitQueueHead @ h) {
+           let mut registration: WaitQueueRegistration[h] = { 0 };
+           wait_queue_remove(head, registration);
+         }"));
+]
+
 let named_groups_unisolated = [
   "dma-module", dma_module_tests;
   "caller-policy", caller_policy_tests;
@@ -40453,6 +40509,7 @@ let named_groups_unisolated = [
   "net-capability", net_capability_tests;
   "protocol-state-access", sealed_access_tests;
   "text-search", text_search_tests;
+  "wait-queue", wait_queue_tests;
 ]
 
 (* Each Alcotest case represents a fresh compiler invocation. In particular,
