@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2360 | 2026-10-12 .. 2026-12-21 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2362 | 2026-10-12 .. 2026-12-21 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 333 |
-| kernel | 668 |
+| kernel | 670 |
 | linux_user | 24 |
 | model | 53 |
 | test | 515 |
@@ -101,18 +101,18 @@ every total and trend below leaves them out.
 | test | 754 |
 | qemu | 51 |
 | hardware | 51 |
-| review | 1346 |
+| review | 1348 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 315 |
+| type system | 316 |
 | compiler lint | 20 |
 | model check | 67 |
 | build check | 781 |
-| test | 510 |
+| test | 511 |
 | none | 622 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 80 | 119 | 6 | 10 | 114 | 203 | 23 | 4 | 9 | 0 | 0 | 568 |
+| 2026-12 | 80 | 121 | 6 | 10 | 114 | 203 | 23 | 4 | 9 | 0 | 0 | 570 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 141 | 6 | 15 | 391 | 1 | 568 |
+| 2026-12 | 8 | 4 | 2 | 141 | 6 | 15 | 393 | 1 | 570 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 49 | 9 | 10 | 231 | 131 | 138 | 568 |
+| 2026-12 | 50 | 9 | 10 | 231 | 132 | 138 | 570 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -408,3 +408,5 @@ every total and trend below leaves them out.
 | D2889 | 2026-12-21 | kernel | syscall_poll_fd_ready tested descriptor kinds in an if-chain ending in POLLNVAL, so the ZeroDevice and NullDevice kinds (#1846), which no test named, were reported not open instead of DEFAULT_POLLMASK | type system | #1762 |
 | D2890 | 2026-12-21 | worker-slip | the #1762 probe added four raw-pointer casts to ppoll_probe.tkb past its trusted_modules.tsv row of 12 | build check | #1762 |
 | D2891 | 2026-12-21 | tooling | lease_wait.lease_pending() read a wait as pending until a line starting "[lease] got ", so any wait ending without that exact line restarted every driver deadline for the rest of the run: a board wait before #1944, the land wait (it ends with "the land's allcheck finished") still, and the vCPU queue wait ("[lease] queued") was never counted as a wait at all | test | #1981 |
+| D2892 | 2026-12-21 | kernel | read(2) dispatched through a chain of per-kind lookups ending in EBADF, so a directory descriptor, which no lookup named, answered EBADF where Linux's generic_read_dir answers EISDIR | type system | #1980 |
+| D2893 | 2026-12-21 | kernel | openat(/dev/zero) refused O_WRONLY and O_RDWR with EACCES and a create-mode open fell to the ext2 lookup, where Linux opens the device in any mode and discards writes | test | #1978 |
