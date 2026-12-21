@@ -13,7 +13,7 @@ from pass_line import CaseCount, report_pass
 REPO = pathlib.Path(__file__).resolve().parent.parent
 CHECK = "check_secondary_tick_count_layout.py"
 CASES = CaseCount()
-SECONDARY = "kernel/arch/arm64/kernel/secondary.tkb"
+SECONDARY = "kernel/kernel/online_cores.tkb"
 ATOMIC = "kernel/lib/atomic_word.tkb"
 READER = "scripts/gdb_tick_count.py"
 

@@ -55,7 +55,7 @@ LISTED = {
     ("kernel/arch/arm64/kernel/exception_evidence.tkb", "crash_snapshot_published"): (CROSS, "builtin publication; checked copies into each reader CPU's typed scratch"),
     ("kernel/arch/arm64/kernel/exception_evidence.tkb", "ddb_stopped_sequence"): (CROSS, "AtomicWord sequence metadata; peer payload requires complete-stop authority"),
     ("kernel/arch/arm64/kernel/secondary.tkb", "kernel_secondary_boot_state"): (CROSS, "the boot CPU's secondary handshake"),
-    ("kernel/arch/arm64/kernel/secondary.tkb", "secondary_tick_count"): (CROSS, "peer tick waits and reports"),
+    ("kernel/kernel/online_cores.tkb", "secondary_tick_count"): (CROSS, "peer tick waits and reports"),
     ("kernel/kernel/irq_counts.tkb", "irq_count_cores"): (CROSS, "DDB's intr view and the SGI fixture"),
     ("kernel/kernel/log_storm_evidence.tkb", "log_storm_last_round"): (CROSS, "the log-storm fixture's driver"),
     ("kernel/kernel/nic_irq_affinity.tkb", "nic_irq_taken"): (CROSS, "the NIC affinity report"),

@@ -10,7 +10,7 @@ usize (8 bytes on arm64). A change to either would make every progress
 bound read the wrong word -- a stall could look like progress -- with no
 error anywhere. So this checks the three facts the read relies on:
 
-  - kernel/arch/arm64/kernel/secondary.tkb declares
+  - kernel/kernel/online_cores.tkb declares
     `secondary_tick_count: [AtomicWord; KERNEL_MAX_CORES]`;
   - kernel/lib/atomic_word.tkb's AtomicWord has exactly one field, a usize;
   - scripts/gdb_tick_count.py reads `8 * core` from that symbol.
@@ -26,7 +26,8 @@ from pass_line import report_pass
 from source_scan import code_only, py_code_only, per_file
 from layout_text import layout_count
 
-SECONDARY = pathlib.Path("kernel/arch/arm64/kernel/secondary.tkb")
+# #1841 slice 8: the counters and the prefix moved out of the arm64 file.
+SECONDARY = pathlib.Path("kernel/kernel/online_cores.tkb")
 ATOMIC = pathlib.Path("kernel/lib/atomic_word.tkb")
 READER = pathlib.Path("scripts/gdb_tick_count.py")
 
@@ -41,12 +42,7 @@ STRIDE = re.compile(r"&secondary_tick_count\s*\+\s*\{8\s*\*\s*core\}")
 # The same shared secondary source owns the scheduler's contiguous prefix.
 # These bounded source premises supplement AtomicWord typing and the compiled
 # caller table. They do not prove hardware CPU_ON completion or CPU identity.
-ONLINE_CLEAR = """fn kernel_secondary_boot_state_clear() !{unsafe} {
-    process_image_pool_init_before_secondary();
-    address_space_backing_pool_init_before_secondary();
-    for core: usize in 0..<KERNEL_MAX_CORES {
-        atomic_word_store(&kernel_secondary_boot_state[core], 0);
-    }
+ONLINE_CLEAR = """fn kernel_online_cores_reset() {
     atomic_word_store(&kernel_online_cores, 1);
 }"""
 ONLINE_NOTE = """fn kernel_online_core_note_cpu_on(
@@ -64,6 +60,7 @@ ONLINE_COUNT = """fn kernel_online_core_count() -> usize {
     return 1;
 }"""
 ONLINE_CALLERS = {
+    "kernel_online_cores_reset": "kernel/arch/arm64/kernel/secondary.tkb:kernel_secondary_boot_state_clear",
     "kernel_secondary_boot_state_clear": "kernel/init/secondary_boot.tkb:kernel_secondary_boot_report",
     "kernel_online_core_note_cpu_on": "kernel/init/secondary_boot.tkb:kernel_secondary_boot_attempt",
     "kernel_secondary_boot_attempt": "kernel/init/secondary_boot.tkb:kernel_secondary_boot_report",
@@ -81,7 +78,7 @@ def online_problems(source, callers):
             ("boot initialization", ONLINE_CLEAR)):
         if layout_count(source, shape) != 1:
             failures.append(f"online prefix: {label} changed")
-    # Declaration, clear, note load/store and count load: no alias or extra
+    # Declaration, reset, note load/store and count load: no alias or extra
     # store, including a store added elsewhere in this private global's file.
     if len(re.findall(r"\bkernel_online_cores\b", source)) != 5:
         failures.append("online prefix: expected exactly five global occurrences")
