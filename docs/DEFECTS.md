@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2343 | 2026-10-12 .. 2026-12-21 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2344 | 2026-10-12 .. 2026-12-21 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 513 |
-| tooling | 572 |
+| tooling | 573 |
 | docs | 99 |
 | hardware | 12 |
 | other | 34 |
@@ -95,7 +95,7 @@ every total and trend below leaves them out.
 
 | found_by | counted rows |
 | --- | --- |
-| type-error | 70 |
+| type-error | 71 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
 | test | 750 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 314 |
 | compiler lint | 20 |
 | model check | 67 |
-| build check | 776 |
+| build check | 777 |
 | test | 505 |
 | none | 622 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 80 | 115 | 6 | 10 | 112 | 198 | 23 | 4 | 9 | 0 | 0 | 557 |
+| 2026-12 | 80 | 115 | 6 | 10 | 112 | 199 | 23 | 4 | 9 | 0 | 0 | 558 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 137 | 6 | 15 | 385 | 1 | 557 |
+| 2026-12 | 8 | 4 | 2 | 137 | 6 | 15 | 385 | 1 | 558 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 48 | 9 | 10 | 226 | 126 | 138 | 557 |
+| 2026-12 | 48 | 9 | 10 | 227 | 126 | 138 | 558 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -391,3 +391,4 @@ every total and trend below leaves them out.
 | D2872 | 2026-12-21 | worker-slip | the #1963 include of mk/kernel_records.mk broke slowcheck_resource_lease.sh, whose fixture copies only the Makefile | build check | #1963 |
 | D2873 | 2026-12-21 | kernel | ppoll waited only for one descriptor (the pipe and terminal waits name a single object, nfds == 1), and a set of several pipes or terminals with nothing ready fell through to an answer of 0 when untimed and slept to its deadline when timed | test | #1970,#1957 |
 | D2874 | 2026-12-21 | test | the new two-pipe probes copied the pointer casts of the one-pipe probe into new buffers, putting pipe_probe.tkb five raw pointer casts over its trusted-module row | build check | #1970 |
+| D2875 | 2026-12-21 | tooling | the shift-amount check (#1927) made fb.tkb's unrefined u32 nibble shift a type error, but fb.tkb is compiled only by the SoC simulator lanes riscv32-kernel-soc-fb and riscv32-bare-soc, which are in no langcheck or allcheck gate, so the check landed with main red for them | build check | #1972 |
