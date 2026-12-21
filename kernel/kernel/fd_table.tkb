@@ -3884,8 +3884,9 @@ fn unified_fd_destroy_in(cleanup: borrow mut Ext2InodeCleanup[scope], process: u
 #[test_only]
 fn unified_fd_probe_install(fd: usize, result: UnifiedObjectResult) -> bool {
     // GitHub issue #831: the process the probe stands on, the boot
-    // thread, rather than slot 0.
-    let process: usize = kernel_syscall_process_key();
+    // thread, rather than slot 0. The fd-context key of the current
+    // process, read here rather than through syscall.tkb (#1841).
+    let process: usize = process_slot_address(kernel_process_current_slot());
     match result {
         UnifiedObjectResult::Invalid => { return false; }
         UnifiedObjectResult::Full => { return false; }
@@ -3928,8 +3929,9 @@ private fn unified_fd_probe_object_references(process: usize, fd: usize)
 #[test_only]
 fn unified_fd_table_probe() -> bool !{unsafe} {
     // GitHub issue #831: the process the probe stands on, the boot
-    // thread, rather than slot 0.
-    let process: usize = kernel_syscall_process_key();
+    // thread, rather than slot 0. The fd-context key of the current
+    // process, read here rather than through syscall.tkb (#1841).
+    let process: usize = process_slot_address(kernel_process_current_slot());
     unified_fd_table_init();
     // GitHub issue #392: process 0's context has to exist before its heap
     // break can be set -- which is the probe standing in for what

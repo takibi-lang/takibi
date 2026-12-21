@@ -365,7 +365,6 @@ ref	kernel/kernel/ext2_mutation_contention_evidence.tkb	kernel_ext2_mutation_abo
 ref	kernel/kernel/ext2_mutation_contention_evidence.tkb	kernel_ext2_mutation_give	fn	kernel/kernel/process.tkb
 ref	kernel/kernel/ext2_mutation_contention_evidence.tkb	kernel_ext2_read_enter	fn	kernel/kernel/process.tkb
 ref	kernel/kernel/ext2_mutation_contention_evidence.tkb	kernel_ext2_read_leave	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/fd_table.tkb	kernel_syscall_process_key	fn	kernel/kernel/syscall.tkb
 ref	kernel/kernel/freelist_contention_evidence.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
 ref	kernel/kernel/init_once_contention_evidence.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
 ref	kernel/kernel/irq_count_fixture.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
