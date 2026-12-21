@@ -2,11 +2,11 @@
   "date": "2026-12-21",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "260f1f8099934b41d64ccf4bb53822d5db1e4097f6aa668308eb61dc7a5a467b",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto aa35a3aa: this branch's review, rebound to the merged sources (upstream's record was 2026-12-21 incremental/reuse). Issue #1762: syscall_poll_fd_ready becomes one exhaustive match over UnifiedFdKind through the new unified_fd_kind (fd_table.tkb), which unified_stateless_is_open now wraps; /dev/zero and /dev/null answer POLLIN|POLLOUT; ppoll-probe (an EL0 program in the ext2 image) polls both. Measured both kernels against origin/main 7b5e2277f.",
+  "source_sha256": "d3b254a8d64e3c230b5d7e0a23ebdb5f752907f767a9783aba6625c92b2fb3d0",
+  "workload": "Issue #1980 (with #1978): read(2), write(2), fcntl's F_SETFD/F_DUPFD gate and syscall_fd_is_plain become one exhaustive match over UnifiedFdKind; a directory read is EISDIR; /dev/zero opens in any access mode and discards writes; two EL0 fixtures in kernel/tests/ext2/fixtures.sh. Measured both kernels against origin/main a3f592682.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against origin/main (7b5e2277f): text qemu 946988 -> 947004 (+16), rpi5 4376952 -> 4377848 (+896); data unchanged; bss qemu unchanged, rpi5 1822720 -> 1818624 (-4096, page alignment); no data/BSS symbol changed size; rpi5 usb_provision_container (the embedded image carrying the probe) 3368201 -> 3369019; usable_ram_start unchanged on both. Production images: text qemu +16, rpi5 +800, data/bss unchanged, bytes differ as expected for a code change. kernel-memory-map-check passes. Adopted: the cost is small and buys a compile-time exhaustive readiness dispatch.",
+  "assessment": "Measured with scripts/space_delta.py against origin/main (a3f592682): text qemu 947156 -> 947660 (+504), rpi5 4377520 -> 4377264 (-256); data and bss unchanged; no data/BSS symbol changed size; rpi5 usb_provision_container 3368621 -> 3367847; usable_ram_start unchanged on both. Production images: text qemu +504, rpi5 -256, data/bss unchanged. kernel-memory-map-check passes in the measurement. Adopted: the cost is small and buys compile-time exhaustive read/write/fcntl dispatch.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
