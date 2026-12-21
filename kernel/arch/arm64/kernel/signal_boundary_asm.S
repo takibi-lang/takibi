@@ -311,6 +311,7 @@ signal_boundary_restorer:
 
 /* GitHub issue #726: one syscall that a caught signal may interrupt.
  * signal_interrupt_svc(number, a0, a1, a2, a3, ran) makes the call with x21
+ * (x4 = 8, ppoll's sigsetsize; no other call made through it reads x4)
  * zero and stores x21 to *ran afterwards. signal_interrupt_handler counts
  * itself in the interrupted context's x21, which rt_sigreturn restores, so
  * *ran says how many handlers ran before the call returned -- including
@@ -331,6 +332,7 @@ signal_interrupt_svc:
     mov x1, x2
     mov x2, x3
     mov x3, x4
+    mov x4, #8
     svc #0
     ldp x5, x9, [sp], #16
     str x21, [x5]

@@ -5425,6 +5425,8 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
                 return SyscallAction::Resume(LINUX_EINVAL);
             }
             SyscallDeadlineResult::Ready => {
+                // #1957: expiry writes the time left, {0, 0}, back.
+                syscall_sleep_remaining_write(current_authority, timeout_address, 0);
                 return SyscallAction::Resume(0);
             }
             SyscallDeadlineResult::Block => { return SyscallAction::Block; }
@@ -5439,8 +5441,15 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
     if (raw_nfds > 0 && sigmask_address != 0) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }
-    if (raw_nfds >= 0 && raw_nfds < POLL_MAX) {
-      let nfds: {0..<POLL_MAX as usize} = raw_nfds;
+    // GitHub issue #1957: Linux's do_sys_poll refuses only
+    // `nfds > rlimit(RLIMIT_NOFILE)` (fs/select.c), so nfds equal to the
+    // soft limit is served. POLL_MAX stays this kernel's own bound on the
+    // array; with the default soft limit (1024) the two agree.
+    if (raw_nfds > kernel_syscall_fd_limit_soft()) {
+        return SyscallAction::Resume(LINUX_EINVAL);
+    }
+    if (raw_nfds >= 0 && raw_nfds < POLL_MAX + 1) {
+      let nfds: {0..<POLL_MAX + 1 as usize} = raw_nfds;
       let array_bytes: usize = match checked_mul_usize(nfds, sizeof(Pollfd)) {
         CheckedUsize::Overflow => { return SyscallAction::Resume(LINUX_EINVAL); }
         CheckedUsize::Value(v) => { v }
@@ -5464,6 +5473,21 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
                     index * sizeof(Pollfd) + offsetof(Pollfd, events));
                 if (fd_ok == false || events_ok == false) {
                     return SyscallAction::Resume(LINUX_EFAULT);
+                }
+                // GitHub issue #1957: a negative fd is skipped with
+                // revents 0 and not counted (fs/select.c do_pollfd:
+                // `if (unlikely(fd < 0)) goto out;`, mask 0).
+                if (fd_raw >= 0x80000000) {
+                    match user_write_u16(
+                            current_authority, array_range,
+                            index * sizeof(Pollfd) + offsetof(Pollfd, revents),
+                            0) {
+                        UserWriteResult::Fault => {
+                            return SyscallAction::Resume(LINUX_EFAULT);
+                        }
+                        UserWriteResult::Written => {}
+                    }
+                    continue;
                 }
                 let fd: usize = fd_raw as usize;
                 let (valid_first, revents_first) = syscall_poll_fd_ready(fd);
@@ -5522,6 +5546,12 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
             if (ready_count != 0 && timeout_address != 0 &&
                 kernel_process_current_pending_block_reason(current_authority) ==
                     ProcessWaitReason::Deadline) {
+                // GitHub issue #1957: poll_select_finish writes the time
+                // left back (fs/select.c, PT_TIMESPEC). A first pass that
+                // finds a descriptor ready leaves the timeout as given,
+                // which is the time left to the timer's resolution.
+                syscall_sleep_remaining_write(current_authority, timeout_address,
+                    kernel_process_current_deadline_ticks(current_authority));
                 kernel_process_current_clear_deadline(current_authority);
             }
             // GitHub issue #1970: a set of several descriptors has no event
@@ -5547,6 +5577,8 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
                         return SyscallAction::Resume(LINUX_EINVAL);
                     }
                     SyscallDeadlineResult::Ready => {
+                        // #1957: expiry writes the time left, {0, 0}, back.
+                        syscall_sleep_remaining_write(current_authority, timeout_address, 0);
                         return SyscallAction::Resume(0);
                     }
                     SyscallDeadlineResult::Block => {
@@ -5607,6 +5639,8 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
                         return SyscallAction::Resume(LINUX_EINVAL);
                     }
                     SyscallDeadlineResult::Ready => {
+                        // #1957: expiry writes the time left, {0, 0}, back.
+                        syscall_sleep_remaining_write(current_authority, timeout_address, 0);
                         return SyscallAction::Resume(0);
                     }
                     SyscallDeadlineResult::Block => {
@@ -8384,10 +8418,19 @@ private fn signal_deliver(current_authority: borrow ProcessCurrent[current_proce
                 } else if (number == AARCH64_NR_CLOCK_NANOSLEEP &&
                            frame_general(here, 1) == 0) {
                     remaining = frame_general(here, 3);
+                } else if (number == AARCH64_NR_PPOLL &&
+                           interruption.deadline != 0) {
+                    // GitHub issue #1957: an interrupted timed ppoll
+                    // writes the time left back before EINTR
+                    // (fs/select.c poll_select_finish, PT_TIMESPEC).
+                    remaining = frame_general(here, 2);
                 }
+                // An unwritable ppoll timeout keeps EINTR (Linux's
+                // `sticky:` path); nanosleep's rem answers EFAULT.
                 if (remaining != 0 &&
                     syscall_sleep_remaining_write(current_authority,
-                        remaining, interruption.deadline) == false) {
+                        remaining, interruption.deadline) == false &&
+                    number != AARCH64_NR_PPOLL) {
                     value = LINUX_EFAULT;
                 }
             }

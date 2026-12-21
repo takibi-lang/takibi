@@ -13,6 +13,17 @@ boundary: wait4 restarted under SA_RESTART after handler
 boundary: rt_sigtimedwait interrupted: EINTR despite SA_RESTART
 boundary: ppoll interrupted: EINTR despite SA_RESTART
 boundary: ppoll with descriptors and a sigmask: EINVAL until the mask is applied
+boundary: poll-linux ready count beats a pending signal, old mask back at once: differs from Linux (xfail #1957)
+boundary: poll-linux pending signal beats the timeout, handler under the ppoll mask: differs from Linux (xfail #1957)
+boundary: poll-linux one pipe, untimed: EINTR despite SA_RESTART, revents 0: as Linux
+boundary: poll-linux two fds, timed: EINTR despite SA_RESTART: as Linux
+boundary: poll-linux EINTR writes the time left back: as Linux
+boundary: poll-linux expiry and ready returns write the time left back: as Linux
+boundary: poll-linux ppoll mask: EINTR runs the handler, then the old mask: differs from Linux (xfail #1957)
+boundary: poll-linux negative fd skipped with revents 0: as Linux
+boundary: poll-linux closed fd POLLNVAL, POLLHUP and POLLERR unrequested: as Linux
+boundary: poll-linux nfds above RLIMIT_NOFILE EINVAL, equal to it accepted: as Linux
+boundary: poll-linux pselect6: EBADF leaves the sets, 0 clears them: differs from Linux (xfail #1957)
 boundary: spin handler outside the spin left x21 alone
 boundary: spinning process ran its SIGCHLD handler, registers intact
 boundary: kill from CPU 0 ran a handler on spinning CPU 1, registers intact

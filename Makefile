@@ -2604,6 +2604,7 @@ kernel-lib-check: diagnostic-event-ids-check
 	python3 scripts/check_flag_guarded_fields.py $(KERNEL_DIR)
 	python3 scripts/check_lock_rank_wrappers.py
 	python3 scripts/check_guest_syscalls_dispatched.py
+	python3 scripts/check_poll_linux_xfail.py
 	python3 scripts/check_syscall_argument_order.py
 	python3 scripts/check_liveness_proof_escapes.py
 	python3 scripts/check_process_running_mints.py

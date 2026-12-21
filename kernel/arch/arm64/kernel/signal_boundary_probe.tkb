@@ -115,6 +115,7 @@ fn signal_boundary_probe() !{unsafe} {
     }
     boundary_memory();
     boundary_interrupts();
+    boundary_poll_linux();
     boundary_spin();
     boundary_spin_end();
     boundary_wait_named();
@@ -671,4 +672,219 @@ private fn interrupt_svc_output(number: usize, a0: usize, a1: usize, a2: usize,
     let result: usize = signal_interrupt_svc(number, a0, a1, a2, a3, raw);
     unsafe { assume_init(ran[0..<1]); }
     return result;
+}
+
+// GitHub issue #1957 slice 2a: one row per user-visible ppoll/pselect6 rule
+// of Linux mainline fs/select.c and kernel/signal.c, checked against a
+// Linux 6.12 host (evidence 1957-b2a). A row prints "as Linux" or, while
+// Takibi still differs, "differs from Linux (xfail #1957)". The view pins
+// which; scripts/check_poll_linux_xfail.py keeps the differing rows a
+// shrink-only list. A row that starts to match turns the view red until
+// its line moves to "as Linux".
+const PL_SIGUSR1_BIT: usize = 0x200;
+const PL_EINVAL: usize = 0xFFFFFFFFFFFFFFEA;
+
+private fn pl_row(name: borrow []const u8, ok: bool) !{unsafe} {
+    boundary_line(bs"boundary: poll-linux ");
+    boundary_line(name);
+    if (ok) { boundary_line(bs": as Linux\n"); }
+    else { boundary_line(bs": differs from Linux (xfail #1957)\n"); }
+}
+
+private fn pl_word(fd: usize, events: usize) -> usize {
+    return (fd & 0xFFFFFFFF) | (events << 32) | (0x7777 << 48);
+}
+
+private fn pl_revents(word: usize) -> usize { return (word >> 48) & 0xFFFF; }
+
+// rt_sigprocmask(how, {SIGUSR1}) and the mask it leaves.
+private fn pl_mask(how: usize) -> usize !{unsafe} {
+    let mut set: [usize; 1];
+    set[0] = PL_SIGUSR1_BIT;
+    let mut old: [usize; 1];
+    old[0] = 0;
+    svc5(135, how, set as *usize as usize, old as *usize as usize, 8, 0);
+    svc5(135, 0, 0, old as *usize as usize, 8, 0);
+    return old[0];
+}
+
+private fn boundary_poll_linux() !{unsafe} {
+    let me: usize = svc5(172, 0, 0, 0, 0, 0);
+    let mut ran: [usize; 1];
+    let mut fds: [u8; 8];
+    for index: usize in 0..<8 { fds[index] = 0; }
+    if (svc5(59, fds as *u8 as usize, 0, 0, 0, 0) != 0) {
+        boundary_fail(bs"boundary: FAIL poll-linux pipe2\n");
+        return;
+    }
+    let read_fd: usize = fds[0] as usize;
+    let write_fd: usize = fds[4] as usize;
+    let mut empty: [usize; 1];
+    empty[0] = 0;
+    let mut zero: [usize; 2];
+    zero[0] = 0;
+    zero[1] = 0;
+    let mut one: [usize; 1];
+    let mut byte: [u8; 1];
+    byte[0] = 0x61;
+
+    // fs/select.c do_poll: a ready count is returned before
+    // signal_pending is looked at; poll_select_finish then restores the
+    // old mask at once (restore_saved_sigmask_unless), so the signal the
+    // temporary mask let through stays pending, its handler not run.
+    svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0);
+    pl_mask(0);
+    svc5(129, me, 10, 0, 0, 0);
+    one[0] = pl_word(read_fd, 1);
+    let counted: usize = interrupt_svc_output(73, one as *usize as usize, 1,
+        zero as *usize as usize, empty as *usize as usize, ran as []usize);
+    let counted_ran: usize = ran[0];
+    // Still pending: unblocking it runs the handler at that return.
+    let mut usr1: [usize; 1];
+    usr1[0] = PL_SIGUSR1_BIT;
+    interrupt_svc_output(135, 1, usr1 as *usize as usize, 0, 8, ran as []usize);
+    let counted_ok: bool = counted == 1 && counted_ran == 0 && ran[0] == 1;
+    pl_mask(0);
+    svc5(63, read_fd, byte as *u8 as usize, 1, 0, 0);
+    pl_row(bs"ready count beats a pending signal, old mask back at once", counted_ok);
+
+    // do_poll: no count, signal_pending -> -ERESTARTNOHAND even with a
+    // zero timeout; the handler runs under the temporary mask and
+    // sigreturn restores the old one (SIGUSR1 blocked again).
+    svc5(129, me, 10, 0, 0, 0);
+    one[0] = pl_word(read_fd, 1);
+    let beaten: usize = interrupt_svc_output(73, one as *usize as usize, 1,
+        zero as *usize as usize, empty as *usize as usize, ran as []usize);
+    pl_row(bs"pending signal beats the timeout, handler under the ppoll mask",
+           beaten == INTERRUPT_EINTR && ran[0] == 1 &&
+           (pl_mask(0) & PL_SIGUSR1_BIT) != 0);
+    pl_mask(1);
+
+    // signal(7): poll/ppoll/select/pselect are never restarted after a
+    // handler, SA_RESTART or not. SIGUSR2's handler has SA_RESTART. Linux
+    // writes revents for every entry even on EINTR (do_sys_poll's copy
+    // loop runs before `err = fdcount`), so the preset 0x7777 reads 0.
+    one[0] = pl_word(read_fd, 1);
+    let untimed_sender: usize = interrupt_sender(me, 12, 100, 0);
+    let untimed: usize = interrupt_svc_output(73, one as *usize as usize, 1,
+        0, 0, ran as []usize);
+    let untimed_ok: bool = untimed == INTERRUPT_EINTR && ran[0] == 1 &&
+        pl_revents(one[0]) == 0 && interrupt_reap(untimed_sender);
+    pl_row(bs"one pipe, untimed: EINTR despite SA_RESTART, revents 0", untimed_ok);
+
+    // Two descriptors, timed: the same EINTR, and poll_select_finish
+    // writes the time left back (PT_TIMESPEC), here about 3.9 s of 4.
+    let mut two: [usize; 2];
+    two[0] = pl_word(read_fd, 1);
+    two[1] = pl_word(read_fd, 1);
+    let mut left: [usize; 2];
+    left[0] = 4;
+    left[1] = 0;
+    let timed_sender: usize = interrupt_sender(me, 12, 100, 0);
+    let started: usize = interrupt_seconds();
+    let timed: usize = interrupt_svc_output(73, two as *usize as usize, 2,
+        left as *usize as usize, 0, ran as []usize);
+    let elapsed: usize = interrupt_seconds() - started;
+    let timed_reaped: bool = interrupt_reap(timed_sender);
+    pl_row(bs"two fds, timed: EINTR despite SA_RESTART",
+           timed == INTERRUPT_EINTR && ran[0] == 1 && elapsed <= 2 &&
+           timed_reaped);
+    pl_row(bs"EINTR writes the time left back",
+           timed == INTERRUPT_EINTR && left[0] == 3 && left[1] != 0);
+
+    // Expiry writes {0, 0}; a ready return writes what is left, which for
+    // a first pass is the timeout itself to the timer's resolution.
+    left[0] = 0;
+    left[1] = 100000000;
+    one[0] = pl_word(read_fd, 1);
+    let expired: usize = svc5(73, one as *usize as usize, 1,
+                              left as *usize as usize, 0, 0);
+    let expired_ok: bool = expired == 0 && left[0] == 0 && left[1] == 0;
+    svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0);
+    left[0] = 4;
+    left[1] = 0;
+    one[0] = pl_word(read_fd, 1);
+    let ready: usize = svc5(73, one as *usize as usize, 1,
+                            left as *usize as usize, 0, 0);
+    svc5(63, read_fd, byte as *u8 as usize, 1, 0, 0);
+    pl_row(bs"expiry and ready returns write the time left back",
+           expired_ok && ready == 1 &&
+           ((left[0] == 3 && left[1] != 0) || (left[0] == 4 && left[1] == 0)));
+
+    // The ppoll mask on EINTR: the handler runs under the temporary mask
+    // and sigreturn restores the caller's, which blocks SIGUSR1.
+    pl_mask(0);
+    one[0] = pl_word(read_fd, 1);
+    let masked_sender: usize = interrupt_sender(me, 10, 100, 0);
+    let masked: usize = interrupt_svc_output(73, one as *usize as usize, 1,
+        0, empty as *usize as usize, ran as []usize);
+    let masked_reaped: bool = interrupt_reap(masked_sender);
+    pl_row(bs"ppoll mask: EINTR runs the handler, then the old mask",
+           masked == INTERRUPT_EINTR && ran[0] == 1 && masked_reaped &&
+           (pl_mask(0) & PL_SIGUSR1_BIT) != 0);
+    pl_mask(1);
+
+    // do_pollfd: fd < 0 is skipped with revents 0; a closed fd is
+    // EPOLLNVAL and counted; POLLHUP (read end, no writer) and POLLERR
+    // (write end, no reader) are reported with events 0.
+    let mut hup: [u8; 8];
+    for index: usize in 0..<8 { hup[index] = 0; }
+    let mut err: [u8; 8];
+    for index: usize in 0..<8 { err[index] = 0; }
+    svc5(59, hup as *u8 as usize, 0, 0, 0, 0);
+    svc5(59, err as *u8 as usize, 0, 0, 0, 0);
+    svc5(57, hup[4] as usize, 0, 0, 0, 0);
+    svc5(57, err[0] as usize, 0, 0, 0, 0);
+    let mut set: [usize; 4];
+    set[0] = pl_word(0xFFFFFFFF, 1);
+    set[1] = pl_word(200, 1);
+    set[2] = pl_word(hup[0] as usize, 0);
+    set[3] = pl_word(err[4] as usize, 0);
+    let found: usize = svc5(73, set as *usize as usize, 4,
+                            zero as *usize as usize, 0, 0);
+    pl_row(bs"negative fd skipped with revents 0",
+           pl_revents(set[0]) == 0 && found == 3);
+    pl_row(bs"closed fd POLLNVAL, POLLHUP and POLLERR unrequested",
+           pl_revents(set[1]) == 0x20 && pl_revents(set[2]) == 0x10 &&
+           pl_revents(set[3]) == 0x08);
+    svc5(57, hup[0] as usize, 0, 0, 0, 0);
+    svc5(57, err[4] as usize, 0, 0, 0, 0);
+
+    // do_sys_poll: nfds > rlimit(RLIMIT_NOFILE) is EINVAL; nfds equal to
+    // it is not. Soft limit 8 here, then the default 1024 again.
+    let mut limit: [usize; 2];
+    limit[0] = 0;
+    limit[1] = 0;
+    svc5(261, 0, 7, 0, limit as *usize as usize, 0);
+    let soft: usize = limit[0];
+    let mut lowered: [usize; 2];
+    lowered[0] = 8;
+    lowered[1] = limit[1];
+    svc5(261, 0, 7, lowered as *usize as usize, 0, 0);
+    let mut nine: [usize; 9];
+    for index: usize in 0..<9 { nine[index] = pl_word(0xFFFFFFFF, 1); }
+    let over: usize = svc5(73, nine as *usize as usize, 9,
+                           zero as *usize as usize, 0, 0);
+    let at: usize = svc5(73, nine as *usize as usize, 8,
+                         zero as *usize as usize, 0, 0);
+    svc5(261, 0, 7, limit as *usize as usize, 0, 0);
+    let pages: usize = svc5(222, 0, 16384, 3, 0x22, 0xFFFFFFFFFFFFFFFF);
+    let mut at_default: usize = 1;
+    if (pages < 0xFFFFFFFFFFFFF000 && soft == 1024) {
+        let page_pointer: *usize = unsafe { pages as *usize };
+        let words: [usize; 2048..] = unsafe { page_pointer[0..<2048] };
+        for index: usize in 0..<1024 { words[index] = pl_word(0xFFFFFFFF, 1); }
+        at_default = svc5(73, pages, 1024, zero as *usize as usize, 0, 0);
+        svc5(215, pages, 16384, 0, 0, 0);
+    }
+    pl_row(bs"nfds above RLIMIT_NOFILE EINVAL, equal to it accepted",
+           over == PL_EINVAL && at == 0 && at_default == 0);
+
+    // pselect6 (core_sys_select): a closed fd in a set is EBADF and the
+    // sets are not rewritten; a zero-timeout return of 0 clears them.
+    // pselect6 is not dispatched, and an unimplemented syscall stops the
+    // QEMU lane at DDB, so the row is not issued until it is (#1957).
+    pl_row(bs"pselect6: EBADF leaves the sets, 0 clears them", false);
+    svc5(57, read_fd, 0, 0, 0, 0);
+    svc5(57, write_fd, 0, 0, 0, 0);
 }
