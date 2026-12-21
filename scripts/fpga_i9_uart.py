@@ -33,6 +33,7 @@ def main(argv):
             return 1
         received = b""
         deadline = time.monotonic() + timeout
+        # fixed-deadline: FPGA board boot, not slowed by host load; caller-supplied bound (#1966)
         while time.monotonic() < deadline:
             chunk = port.read(4096)
             if chunk:

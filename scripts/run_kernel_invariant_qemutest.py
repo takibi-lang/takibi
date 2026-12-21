@@ -12,6 +12,11 @@ import subprocess
 import sys
 import time
 from qemu_vcpu_lease import QEMU, lease
+from uart_inactivity import InactivityDeadline
+
+# Idle budget for the boot read: renewed on UART output under a 3x ceiling
+# (#1966; a fixed 30 s whole-boot mark is the D2858/D2863 class).
+BOOT_IDLE_SECONDS = 30
 
 
 def main():
@@ -26,11 +31,12 @@ def main():
     command = [QEMU, "-machine", "virt", "-cpu", "cortex-a76",
                "-smp", str(smp), "-m", "128", "-display", "none", "-monitor", "none",
                "-serial", "stdio", "-kernel", str(elf)]
+    wait = None
     with (out / "qemu.log").open("wb") as errors:
         guest = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors)
         try:
-            until = time.monotonic() + 30
-            while time.monotonic() < until:
+            wait = InactivityDeadline(time.monotonic(), BOOT_IDLE_SECONDS)
+            while not wait.expired(time.monotonic()):
                 if guest.poll() is not None:
                     break
                 ready, _, _ = select.select([guest.stdout], [], [], 0.2)
@@ -39,6 +45,7 @@ def main():
                     if not chunk:
                         break
                     data.extend(chunk)
+                    wait.output(time.monotonic())
                     if b"oops: saved-frame=unavailable\r\n" in data or b"oops: saved-frame=unavailable\n" in data:
                         break
         finally:
@@ -52,7 +59,8 @@ def main():
     text = data.decode("ascii", "replace").replace("\r", "")
     origin = re.search(r"^oops: origin=explicit caller_return_pc=(0x[0-9a-f]+) architectural-registers=raw$", text, re.M)
     if origin is None or "oops: saved-frame=unavailable\n" not in text:
-        print("FAIL invariant-qemu: explicit no-frame evidence missing", file=sys.stderr)
+        note = wait.silence_note(time.monotonic()) if wait is not None else ""
+        print("FAIL invariant-qemu: explicit no-frame evidence missing" + note, file=sys.stderr)
         print(text, file=sys.stderr)
         return 1
     registers = dict(re.findall(r"\b(esr|far|elr|sp_el0|tpidr_el0|ttbr0)=(0x[0-9a-f]+)", text))

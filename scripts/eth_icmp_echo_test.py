@@ -106,6 +106,7 @@ def test_ping_us(sock: socket.socket, requester_mac: bytes) -> bool:
     for _attempt in range(RETRIES):
         sock.send(frame)
         deadline = time.monotonic() + RETRY_TIMEOUT_SECS
+        # fixed-deadline: one ICMP echo retry window on a raw socket, not a UART read (#1966)
         while time.monotonic() < deadline:
             try:
                 reply = sock.recv(2000)
@@ -135,6 +136,7 @@ def test_ping_other_stays_silent(sock: socket.socket, requester_mac: bytes) -> b
     frame = build_echo_request(requester_mac, OTHER_IP, b"nobody-home", 0x5678, 2)
     sock.send(frame)
     deadline = time.monotonic() + SILENCE_TIMEOUT_SECS
+    # fixed-deadline: ICMP silence window on a raw socket, not a UART read (#1966)
     while time.monotonic() < deadline:
         try:
             reply = sock.recv(2000)
@@ -153,6 +155,7 @@ def test_corrupted_checksum_dropped(sock: socket.socket, requester_mac: bytes) -
                                 corrupt_icmp_checksum=True)
     sock.send(frame)
     deadline = time.monotonic() + SILENCE_TIMEOUT_SECS
+    # fixed-deadline: ICMP silence window on a raw socket, not a UART read (#1966)
     while time.monotonic() < deadline:
         try:
             reply = sock.recv(2000)

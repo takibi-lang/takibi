@@ -126,6 +126,7 @@ def hung_core_break(uart, log, received: bytearray, elf: str, timeline) -> None:
     timeline.mark("hang-break-sent")
     deadline = time.monotonic() + HUNG_CORE_BUDGET_SECONDS
     continue_sent = False
+    # fixed-deadline: RPi5 board DDB answer window after boot, not slowed by host load (#1966)
     while time.monotonic() < deadline:
         chunk = uart.read(4096)
         if chunk:
@@ -385,6 +386,7 @@ def main() -> int:
         uart.flush()
         timeline.mark("wake-sent")
         ack_deadline = min(time.monotonic() + WAKE_RESPONSE_SECONDS, deadline)
+        # fixed-deadline: RPi5 board wake answer window after boot, not slowed by host load (#1966)
         while time.monotonic() < ack_deadline:
             chunk = uart.read(4096)
             if chunk:
@@ -399,6 +401,7 @@ def main() -> int:
             subprocess.run([str(Path(__file__).with_name("rpi5_set_kernel_byte.sh")),
                             args.elf, "kernel_ddb_console_hold_armed", "1"],
                            check=True, timeout=20)
+        # fixed-deadline: RPi5 board console hold window after boot, not slowed by host load (#1966)
         while (b"console lock probe: held for UART BREAK\n" not in received
                and time.monotonic() < deadline):
             chunk = uart.read(4096)
@@ -409,6 +412,7 @@ def main() -> int:
             raise timeline.bail("peer did not confirm its held console guard")
         hold_break(uart)
         timeline.mark("break-sent")
+        # fixed-deadline: RPi5 board DDB session window after boot, not slowed by host load (#1966)
         while time.monotonic() < deadline:
             # The read is what paces this loop, at its 0.25s timeout. An
             # empty read must NOT skip the rest of the body: silence after

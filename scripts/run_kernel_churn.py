@@ -608,6 +608,7 @@ def main():
         except OSError:
             pass
         deadline = time.monotonic() + EXIT_TIMEOUT_SECONDS
+        # fixed-deadline: miniterm exit wait after the verdict, not a boot read (#1966)
         while time.monotonic() < deadline:
             readable, _, _ = select.select([terminal], [], [], 0.25)
             if readable:

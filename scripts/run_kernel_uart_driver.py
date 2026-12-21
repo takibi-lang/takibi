@@ -445,6 +445,7 @@ def capture_virtio_timeout(connection, request_break, budget: float,
     prompts = 0
     try:
         detail = request_break(min(5.0, budget))
+        # fixed-deadline: postmortem snapshot bounded so it cannot extend the UART verdict (#1966)
         while not detail and time.monotonic() < deadline:
             transcript.extend(connection.read(4096))
             seen = transcript.count(DDB_PROMPT)

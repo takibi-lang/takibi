@@ -105,6 +105,7 @@ def test_who_has_us(sock: socket.socket, requester_mac: bytes) -> bool:
     for _attempt in range(RETRIES):
         sock.send(frame)
         deadline = time.monotonic() + RETRY_TIMEOUT_SECS
+        # fixed-deadline: one ARP reply retry window on a raw socket, not a UART read (#1966)
         while time.monotonic() < deadline:
             try:
                 reply = sock.recv(2000)
@@ -176,6 +177,7 @@ def test_who_has_other_stays_silent(sock: socket.socket, requester_mac: bytes) -
     sock.send(frame)
     deadline = time.monotonic() + SILENCE_TIMEOUT_SECS
     unrelated = 0
+    # fixed-deadline: ARP silence window on a raw socket, not a UART read (#1966)
     while time.monotonic() < deadline:
         try:
             reply = sock.recv(2000)

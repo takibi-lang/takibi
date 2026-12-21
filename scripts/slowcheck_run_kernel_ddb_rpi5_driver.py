@@ -140,6 +140,7 @@ def scripted_board(master: int, proc, answer_on_attempt: int, budget: float,
     announce_at = None
     announced = False
     deadline = time.monotonic() + budget
+    # fixed-deadline: fake board peer in a host control, no guest (#1966)
     while proc.poll() is None and time.monotonic() < deadline:
         readable, _, _ = select.select([master], [], [], 0.05)
         if announce_at is not None and not announced \

@@ -124,6 +124,7 @@ def fail(pid, transcript, message):
 
 def drain_terminal(terminal, transcript):
     deadline = time.monotonic() + 1
+    # fixed-deadline: one second drain of pending terminal output, not a boot read (#1966)
     while time.monotonic() < deadline:
         readable, _, _ = select.select([terminal], [], [], 0.1)
         if not readable:
@@ -347,6 +348,7 @@ def run_one(command, http_offset):
         exit_timing = AwaitTiming(exit_path, exit_started, EXIT_TIMEOUT_SECONDS, [], [],
                                  label=f"kernel/pty {command}", origin="Ctrl-] cleanup start",
                                  milestones=("child process exit",))
+        # fixed-deadline: child exit wait after Ctrl-], not a boot read (#1966)
         while time.monotonic() < deadline:
             exited_pid, status = os.waitpid(pid, os.WNOHANG)
             if exited_pid:
