@@ -923,7 +923,8 @@ EXT2_HOST_OBJECT := $(EXT2_HOST_DIR)/ext2_host_exe.o
 EXT2_HOST_CALLGRAPH := _build/ext2-host.facts/callgraph.tsv
 EXT2_HOST_EXTRA_SRCS := kernel/lib/execution_model.tkb $(EXT2_HOST_DIR)/host_support.tkb $(EXT2_HOST_DIR)/ram_disk.tkb
 EXT2_HOST_PREREQS := kernel/drivers/block/device_lock.tkb kernel/fs/ext2/ext2.tkb kernel/fs/ext2/ext2_syscall.tkb kernel/fs/ext2/mutation_lock.tkb kernel/drivers/block/memory.tkb kernel/drivers/block/block_slot.tkb kernel/drivers/block/block_cache.tkb kernel/lib/task_mutex.tkb kernel/lib/spinlock.tkb kernel/lib/atomic_word.tkb kernel/lib/byte_slice.tkb kernel/kernel/cpu_authority.tkb kernel/kernel/test_driver_phase.tkb kernel/arch/arm64/kernel/cpu_stop_extern.tkb $(LINUX_USER_DIR)/common/byte_slice_split.tkb
-# The host object and its signature evidence are one build. A missing
+# The host object and its signature evidence are one build. Its depfile is
+# kept as the source-coverage record of an up-to-date build (#1976). A missing
 # callgraph rebuilds just this host object, including during an upgrade
 # from a checkout that built it before signature evidence was enabled.
 $(EXT2_HOST_OBJECT) $(EXT2_HOST_CALLGRAPH) &: $(EXT2_HOST_DIR)/ext2_host.tkb $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(COMMON_LINUX_PRINT_BASE) $(TAKIBI) $(EXT2_HOST_EXTRA_SRCS) $(EXT2_HOST_PREREQS) | $(LINUX_USER_BUILD_DIR)
@@ -933,7 +934,9 @@ $(EXT2_HOST_OBJECT) $(EXT2_HOST_CALLGRAPH) &: $(EXT2_HOST_DIR)/ext2_host.tkb $(C
 			-o "$$tmp/ext2_host.o" --facts "$$tmp/facts" $(LINUX_UNUSED_CHECK) --check-unused-file $<; \
 		mkdir -p "$(dir $(EXT2_HOST_CALLGRAPH))"; \
 		mv "$$tmp/ext2_host.o" "$(EXT2_HOST_OBJECT)"; \
-		mv "$$tmp/facts/callgraph.tsv" "$(EXT2_HOST_CALLGRAPH)"
+		mv "$$tmp/facts/callgraph.tsv" "$(EXT2_HOST_CALLGRAPH)"; \
+		mkdir -p "$(EXT2_HOST_OBJECT).facts"; \
+		mv "$$tmp/facts/deps.d" "$(EXT2_HOST_OBJECT).facts/deps.d"
 $(LINUX_USER_BUILD_DIR)/ext2_host_stubs.o: $(EXT2_HOST_DIR)/host_stubs.S | $(LINUX_USER_BUILD_DIR)
 	$(LLVM_MC) --triple=$(LINUX_AMD64_TARGET) --filetype=obj $< -o $@
 	$(record_inputs)
@@ -3572,14 +3575,15 @@ _allcheck-prebuild-kernel: _kernelbuild-images $(KERNEL_FIXTURES_EXT2_IMAGE)
 	python3 scripts/measure_trusted_base.py > $(KERNEL_DIR)/build/trusted_base.txt || { cat $(KERNEL_DIR)/build/trusted_base.txt; exit 1; }
 
 # GitHub issue #1973: every kernel .tkb file (and linux_user .tkb file,
-# #1976) is compiled by some lane of allcheck. Each compile that passes writes its use closure under
-# SOURCE_RECORD_DIR (bin/main.ml); a kernel image that was up to date is
-# covered by its depfile and input records (#1949, #1963). A file no lane
+# #1976) is compiled by some lane of allcheck. Each compile that passes
+# writes its use closure under SOURCE_RECORD_DIR (bin/main.ml); a kernel
+# image or linux_user executable that was up to date is covered by its
+# depfile and input records (#1949, #1963). A file no lane
 # compiles needs a row with its reason in
 # scripts/kernel_source_coverage_exempt.tsv.
 SOURCE_RECORD_DIR := $(CURDIR)/_build/source-record
 KERNEL_SOURCE_COVERAGE_CHECK = python3 scripts/buildcheck_kernel_source_coverage.py \
-	"$(SOURCE_RECORD_DIR)" $(KERNEL_RECORD_DIRS)
+	"$(SOURCE_RECORD_DIR)" $(KERNEL_RECORD_DIRS) linux_user
 
 .PHONY: allcheck
 # Keep model jobs below the measured allcheck contention point. Empty values
