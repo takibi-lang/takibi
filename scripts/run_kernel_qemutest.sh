@@ -241,9 +241,12 @@ QEMU_PID=$!
 # are named "CPU <n>/TCG" by debug-threads=on), sampled for the whole boot
 # into the artifact directory, so the failure archive can tell a vCPU thread
 # the host did not run from a guest whose GIC did not deliver its tick. It
-# never decides the verdict; it ends by itself when QEMU exits.
-python3 "$REPO_ROOT/scripts/qemu_vcpu_schedstat.py" "$QEMU_PID" \
-    "$ARTIFACT_DIR/vcpu-schedstat.log" &
+# never decides the verdict; it ends by itself when QEMU exits. It runs at
+# nice 19 and every 200 ms so it cannot take CPU time from the vCPU threads
+# that the guest's tick-bounded contention views depend on (land queue 71
+# failed console_contention once with this capture at 100 ms, default nice).
+nice -n 19 python3 "$REPO_ROOT/scripts/qemu_vcpu_schedstat.py" "$QEMU_PID" \
+    "$ARTIFACT_DIR/vcpu-schedstat.log" --interval 0.2 &
 SCHEDSTAT_PID=$!
 stop_qemu() {
     if [ -n "${QEMU_PID:-}" ]; then

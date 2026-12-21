@@ -49,8 +49,8 @@ def main() -> int:
     lane = LANE.read_text()
     if "-name debug-threads=on" not in lane:
         return fail("run_kernel_qemutest.sh does not name QEMU's vCPU threads")
-    if not re.search(r'qemu_vcpu_schedstat\.py" "\$QEMU_PID" \\\n\s*"\$ARTIFACT_DIR/', lane):
-        return fail("run_kernel_qemutest.sh does not sample QEMU into the artifact dir")
+    if not re.search(r'nice -n 19 python3 "\$REPO_ROOT/scripts/qemu_vcpu_schedstat\.py" "\$QEMU_PID" \\\n\s*"\$ARTIFACT_DIR/', lane):
+        return fail("run_kernel_qemutest.sh does not sample QEMU, at nice 19, into the artifact dir")
 
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp) / "vcpu-schedstat.log"
