@@ -95,16 +95,29 @@ def supervised(cmd, marks, guest_budget=GUEST_BUDGET, queue_cap=QUEUE_CAP):
     """Run CMD; return (status, guest_seconds, queued_seconds).
 
     status is None when CMD was killed for overrunning either bound."""
-    started = time.monotonic()
+    started = last = time.monotonic()
+    guest = 0.0
     proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True)
-    try:
-        proc.wait(timeout=guest_budget)
-        return proc.returncode, time.monotonic() - started, 0.0
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, 9)
-        proc.wait()
-        return None, time.monotonic() - started, 0.0
+    while True:
+        try:
+            status = proc.wait(timeout=0.1)
+        except subprocess.TimeoutExpired:
+            status = None
+        now = time.monotonic()
+        try:
+            words = Path(marks).read_text(encoding="ascii").split()
+        except FileNotFoundError:
+            words = []
+        if words.count("start") > words.count("end"):
+            guest += now - last
+        last = now
+        if status is not None:
+            return status, guest, now - started - guest
+        if guest >= guest_budget or now - started - guest >= queue_cap:
+            os.killpg(proc.pid, 9)
+            proc.wait()
+            return None, guest, now - started - guest
 
 
 def timed_wait(exists_after, idle_first=0.0):
@@ -369,7 +382,12 @@ def main() -> int:
     # readiness at once must pass; and the dma lane must run the step.
     with tempfile.TemporaryDirectory() as raw:
         hang = Path(raw) / "never_ready.sh"
-        hang.write_text("exec sleep 30\n", encoding="ascii")
+        marks = Path(raw) / "marks"
+        # GitHub issue #1967: every runner marks when its lease was granted
+        # (it runs only then) and when it ends, so the supervisor's guest
+        # budget skips the vCPU queue between and before the boots.
+        mark = f"echo start >> {marks}; trap 'echo end >> {marks}' EXIT\n"
+        hang.write_text(f"echo start >> {marks}\nexec sleep 30\n", encoding="ascii")
         # GitHub issue #1801 (S1): the recipe's second boot runs the EL0
         # fixture runner, and its verdict reads the transcript the runner
         # leaves in the artifact directory. The ready runner writes one with
@@ -382,23 +400,27 @@ def main() -> int:
         lines = "".join(f"fixture {name}: ok\\n" for name in names)
         lines += f"fixtures: end {len(names)} ok\\n"
         ready = Path(raw) / "ready.sh"
-        ready.write_text("echo '[kernel/qemu] ash readiness: 1.0 ms'\n"
+        ready.write_text(mark + "echo '[kernel/qemu] ash readiness: 1.0 ms'\n"
                          "mkdir -p \"$KERNEL_QEMU_SHELL_ARTIFACT_DIR\"\n"
                          f"printf '{lines}' > \"$KERNEL_QEMU_SHELL_ARTIFACT_DIR/uart-transcript.log\"\n",
                          encoding="ascii")
         silent = Path(raw) / "silent.sh"
-        silent.write_text("echo '[kernel/qemu] ash readiness: 1.0 ms'\n", encoding="ascii")
+        silent.write_text(mark + "echo '[kernel/qemu] ash readiness: 1.0 ms'\n", encoding="ascii")
         artifacts = Path(raw) / "artifacts"
         def boot(runner):
             CASES.note()
             shutil.rmtree(artifacts, ignore_errors=True)
-            started = time.monotonic()
-            done = subprocess.run(
+            marks.unlink(missing_ok=True)
+            status, guest, queued = supervised(
                 ["make", "--no-print-directory", "-s", "_kernelcheck-production-qemu",
                  "KERNEL_PRODUCTION_BOOT_TIMEOUT=2", f"KERNEL_PRODUCTION_BOOT_RUNNER={runner}",
-                 f"KERNEL_PRODUCTION_ARTIFACT_ROOT={artifacts}"],
-                cwd=ROOT, capture_output=True, text=True, timeout=60)
-            return done.returncode, time.monotonic() - started
+                 f"KERNEL_PRODUCTION_ARTIFACT_ROOT={artifacts}"], marks)
+            if status is None:
+                print(f"FAIL net-readiness control: the production boot with "
+                      f"{runner.name} overran: {guest:.1f}s of guest time, "
+                      f"{queued:.1f}s queued for its lease (#1967)")
+                sys.exit(1)
+            return status, guest
         status, elapsed = boot(hang)
         if status == 0 or elapsed >= 20.0:
             print(f"FAIL net-readiness control: a production boot that never "
@@ -431,7 +453,8 @@ def main() -> int:
                 "for a marker that is there, names the one that never "
                 "arrives, and counts its budget from its own start (#620); "
                 "every land's production boot fails when the prompt never "
-                "comes and the dma lane runs it (#1800)",
+                "comes and the dma lane runs it (#1800), bounded by guest time "
+                "and not by its vCPU queue (#1967)",
                 outer_budgets=len(OUTER_BUDGETS), waits_exercised=CASES.ran)
     return 0
 
