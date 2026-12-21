@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2339 | 2026-10-12 .. 2026-12-20 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2341 | 2026-10-12 .. 2026-12-21 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 265 |
+| class `worker-slip` (a slip in a worker's own procedure) | 266 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 512 |
-| tooling | 571 |
+| tooling | 572 |
 | docs | 99 |
 | hardware | 12 |
 | other | 34 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 70 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 747 |
+| test | 748 |
 | qemu | 51 |
 | hardware | 51 |
 | review | 1340 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 314 |
 | compiler lint | 20 |
 | model check | 67 |
-| build check | 774 |
+| build check | 775 |
 | test | 504 |
 | none | 622 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 80 | 114 | 6 | 10 | 111 | 197 | 23 | 4 | 9 | 0 | 0 | 554 |
+| 2026-12 | 80 | 114 | 6 | 10 | 111 | 198 | 23 | 4 | 9 | 0 | 0 | 555 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 7 | 4 | 2 | 134 | 6 | 15 | 385 | 1 | 554 |
+| 2026-12 | 7 | 4 | 2 | 135 | 6 | 15 | 385 | 1 | 555 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 48 | 9 | 10 | 224 | 125 | 138 | 554 |
+| 2026-12 | 48 | 9 | 10 | 225 | 125 | 138 | 555 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -387,3 +387,5 @@ every total and trend below leaves them out.
 | D2868 | 2026-12-20 | test | the backlog overflow probe judged only that the second client got no SYN-ACK, which also holds when the guest never examined that SYN while the backlog was full | test | #1962 |
 | D2869 | 2026-12-20 | test | the churn/load shell-readiness wait (90 s qemu, 120 s rpi5) and the DMA fixture capture (30 s) bounded a whole boot by a fixed wall-clock deadline, so under host load a guest still writing to the UART would be failed as stopped, the class D2858 hit in the oops lane | test | #1958 |
 | D2870 | 2026-12-20 | test | the new check_uart_inactivity_controls.py scripted fake DMA lines beginning with "PASS dma:", which the log-expectation scan reads as a host expectation of a kernel line, and was not listed in docs/BUILD_CHECKS.md | test | #1958 |
+| D2871 | 2026-12-21 | tooling | make treated a kernel object built before #1949 record_inputs as up to date (newer than its sources), so it never got a .inputs and the freshness guard refused every kernel linking it (caller_frame.o, entry.o and others, seen in #1958) | build check | #1963,#1949,#1958 |
+| D2872 | 2026-12-21 | worker-slip | the #1963 include of mk/kernel_records.mk broke slowcheck_resource_lease.sh, whose fixture copies only the Makefile | build check | #1963 |
