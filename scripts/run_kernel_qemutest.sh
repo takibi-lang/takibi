@@ -226,6 +226,7 @@ case "$TRACE_FROM_BOOT" in
 esac
 resource_lease_vcpu_acquire "$TAKIBI_QEMU_SMP"
 "$REPO_ROOT/scripts/qemu.sh" ${trace_qemu_args[@]+"${trace_qemu_args[@]}"} \
+    -name debug-threads=on \
     -machine virt -cpu cortex-a76 -smp "$TAKIBI_QEMU_SMP" -m 1024 -display none -monitor none \
     -qmp "tcp:127.0.0.1:$QMP_PORT,server=on,wait=off" \
     -chardev "socket,id=debug_uart,host=127.0.0.1,port=$SERIAL_PORT,server=on,wait=on" \
@@ -236,11 +237,24 @@ resource_lease_vcpu_acquire "$TAKIBI_QEMU_SMP"
     -device virtio-net-device,netdev=net0,mac=02:00:20:00:00:02,csum=off,guest_csum=off,gso=off,guest_tso4=off,guest_tso6=off,guest_ufo=off,guest_uso4=off,guest_uso6=off,mrg_rxbuf=off,ctrl_vq=off,mq=off,indirect_desc=off,event_idx=off \
     -kernel "$ELF" >"$ARTIFACT_DIR/qemu.log" 2>&1 &
 QEMU_PID=$!
+# GitHub issue #1946: per-thread host scheduling of this QEMU (vCPU threads
+# are named "CPU <n>/TCG" by debug-threads=on), sampled for the whole boot
+# into the artifact directory, so the failure archive can tell a vCPU thread
+# the host did not run from a guest whose GIC did not deliver its tick. It
+# never decides the verdict; it ends by itself when QEMU exits.
+python3 "$REPO_ROOT/scripts/qemu_vcpu_schedstat.py" "$QEMU_PID" \
+    "$ARTIFACT_DIR/vcpu-schedstat.log" &
+SCHEDSTAT_PID=$!
 stop_qemu() {
     if [ -n "${QEMU_PID:-}" ]; then
         kill "$QEMU_PID" 2>/dev/null || true
         wait "$QEMU_PID" 2>/dev/null || true
         QEMU_PID=""
+    fi
+    if [ -n "${SCHEDSTAT_PID:-}" ]; then
+        kill "$SCHEDSTAT_PID" 2>/dev/null || true
+        wait "$SCHEDSTAT_PID" 2>/dev/null || true
+        SCHEDSTAT_PID=""
     fi
 }
 # GitHub issues #233/#488: keep a failing run's whole capture. The QEMU

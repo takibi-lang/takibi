@@ -235,6 +235,7 @@
    "scripts/prune_worktrees.py",
    "scripts/qemu_port_guard.py",
    "scripts/qemu_session_ports.sh",
+   "scripts/qemu_vcpu_schedstat.py",
    "scripts/qmp_wire.py",
    "scripts/race_churn_timing.py",
    "scripts/reboot_hung_core.py",

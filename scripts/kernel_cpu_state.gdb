@@ -11,7 +11,11 @@ import gdb
 TAKIBI_CPU_REGISTERS = ("pc", "sp", "cpsr", "ELR_EL1", "ESR_EL1", "FAR_EL1",
                         "SPSR_EL1", "DAIF", "SP_EL0", "TTBR0_EL1",
                         "MPIDR_EL1", "CNTP_CTL_EL0", "CNTP_CVAL_EL0",
-                        "CNTPCT_EL0")
+                        "CNTPCT_EL0", "ISR_EL1", "ICC_PMR_EL1",
+                        "ICC_RPR_EL1", "ICC_HPPIR1_EL1", "ICC_IGRPEN1_EL1")
+# GitHub issue #1946: ISR_EL1 and the GICv3 CPU interface registers say
+# whether a parked core's timer PPI reached its CPU interface (pending,
+# priority mask, running priority). Never ICC_IAR*: reading it acknowledges.
 
 
 class TakibiCpus(gdb.Command):
