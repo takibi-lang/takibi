@@ -16,11 +16,15 @@ From the ELF, a node with a deps.d contributes the deps.d's sources; a node
 with an `.inputs` contributes its inputs, recursively. Every node reached is
 compared against the ELF, so a rebuilt-but-not-relinked object counts too.
 
-Usage: kernel_elf_sources.py <repo-root> <elf>
+Usage: kernel_elf_sources.py [--complete] <repo-root> <elf>
 Prints the newer path (relative to the repo root when inside it) and exits 0;
 prints nothing and exits 0 when the ELF is fresh; exits 2 when the ELF has no
 `.inputs` (built before #1949, or by a rule that does not record it); prints
 a reached object or ELF with neither `.inputs` nor deps.d and exits 3.
+
+--complete (#1963, scripts/buildcheck_kernel_elf_closure.py) ignores
+timestamps and walks the whole closure: exit 0 when every reached object and
+ELF has a record, otherwise the exit codes above.
 """
 
 import os
@@ -39,6 +43,9 @@ def inputs_of(path):
 
 
 def main(argv):
+    complete = len(argv) > 1 and argv[1] == "--complete"
+    if complete:
+        argv = argv[:1] + argv[2:]
     root, elf = argv[1], argv[2]
     inputs = elf + ".inputs"
     if not os.path.isfile(inputs):
@@ -64,8 +71,11 @@ def main(argv):
             # records remain is judged through them. Without records it is
             # a prerequisite make would have to build: not fresh.
             known = os.path.isfile(deps) or os.path.isfile(recorded)
+            if complete and not known and node.endswith((".o", ".elf")):
+                print(os.path.relpath(node, root) if node.startswith(root + os.sep) else node)
+                return 3
             mtime = 0 if known else elf_mtime + 1
-        if mtime > elf_mtime:
+        if mtime > elf_mtime and not complete:
             print(os.path.relpath(node, root) if node.startswith(root + os.sep) else node)
             return 0
         if os.path.isfile(deps):

@@ -1466,6 +1466,9 @@ KERNEL_RPI5_DEBUG_ELF   := $(KERNEL_BUILD_DIR)/kernel-debug.elf
 # or deleted (make satisfies it through the deps.d's empty rule); it is not
 # an input of this build.
 record_inputs = $(if $(filter kernel/%,$@),printf '%s\n' $(wildcard $^) >$@.inputs,:)
+# GitHub issue #1963: an output with no record (built before it existed) is
+# rebuilt rather than refused at lane time.
+include mk/kernel_records.mk
 
 $(KERNEL_BUILD_DIR):
 	mkdir -p $@
@@ -2815,6 +2818,7 @@ _kernelbuild-check: _kernelbuild-images
 		riscv32-compile-check '$(RISCV32_COMPILE_CHECK)'
 	MAKE='$(MAKE)' bash scripts/buildcheck_ext2_reproducible.sh $(KERNEL_USER_BUILD_DIR) $(KERNEL_EXT2_FAKE_TIME)
 	MAKE='$(MAKE)' bash scripts/buildcheck_kernel_reproducible.sh $(KERNEL_QEMU_MAIN_TKB)=$(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_TKB)=$(KERNEL_RPI5_MAIN_O)
+	python3 scripts/buildcheck_kernel_elf_closure.py .
 
 kernelbuild-check: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _kernelbuild-check
