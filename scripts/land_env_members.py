@@ -38,6 +38,7 @@ EXEMPT = {
     'check_lane_delta_controls.py': 'plants Makefile text and receipt figures; runs no machinery',
     'check_host_load_controls.py': 'reads lane_timing.sh as text; runs no machinery',
     'check_lease_before_deadline.py': 'lexical lint over runner sources',
+    'check_wallclock_lease_make.py': 'lexical lint over the Makefile and runner sources (#1977)',
     'check_nice_heavy.py': 'lexical lint over the Makefile',
     'check_lane_timing_waits.py': 'lexical lint over the Makefile',
     'check_qemu_vcpu_lease.py': 'lexical lint over runner sources',
