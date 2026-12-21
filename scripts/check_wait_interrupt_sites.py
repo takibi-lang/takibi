@@ -46,16 +46,23 @@ NO_PROCESS = ("no current process slot (a boot probe), so no process is "
 # same CPU, #1677)
 ALLOWED = {
     "kernel_syscall_dispatch_action": (
-        9, "transient: ext2 mutation in flight (including getdents without an "
+        8, "transient: ext2 mutation in flight (including getdents without an "
            "ordinary EL0 frame), listener claim busy, wait4 "
-           "zombie stack held or zombie pick race, the pass-through of "
-           "an exit with no successor, and the pass-through of "
-           "syscall_ppoll_dispatch's own WaitInterrupt (#638 R2, D31)",
+           "zombie stack held or zombie pick race, and the pass-through of "
+           "an exit with no successor (#638 R2, D31)",
         "ext2 NoFrame: boot probes only, read once; listener claim: its "
         "holder's claimed call has no may_block and releases on its own CPU; "
         "zombie stack: released at the owning CPU's switch before this CPU "
         "runs the parent; zombie pick race: waits on nothing; exit: no "
-        "longer produced (ExitSwitch::Idle); ppoll: as syscall_ppoll_dispatch"),
+        "longer produced (ExitSwitch::Idle)"),
+    "syscall_ppoll_rewound": (
+        1, "pass-through: hands syscall_ppoll_dispatch's own WaitInterrupt "
+           "on unchanged (#1957 slice 2b moved it out of "
+           "kernel_syscall_dispatch_action)", PASS_THROUGH),
+    "syscall_ppoll_in_place": (
+        1, "pass-through: hands syscall_ppoll_dispatch's own WaitInterrupt "
+           "on unchanged, after restoring the ppoll sigmask (#1957)",
+        PASS_THROUGH),
     "syscall_ppoll_dispatch": (
         1, "invalid-slot fallback: no scheduled process to block", NO_PROCESS),
     "syscall_read_uart": (
