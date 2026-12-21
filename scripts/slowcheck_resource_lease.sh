@@ -415,6 +415,8 @@ git -C "$fixture" -c user.name=Fixture -c user.email=fixture@example.invalid \
     commit --allow-empty -qm "Create host lease fixture"
 git -C "$fixture" worktree add -q --detach "$worker"
 cp "$repo_root/Makefile" "$fixture/"
+# The Makefile includes mk/kernel_records.mk (#1963).
+cp -R "$repo_root/mk" "$fixture/"
 cp "$helper" "$repo_root/scripts/vcpu_lease.sh" \
     "$repo_root/scripts/run_kernel_build_locked.sh" "$fixture/scripts/"
 # allbuild compares the three compiled signatures after the fake recursive
@@ -430,7 +432,7 @@ assert sys.argv[1:] == [
     "kernel/build/rpi5/main.o.facts/callgraph.tsv",
 ]
 PY_FIXTURE
-ln -s "$fixture/Makefile" "$fixture/scripts" "$worker/"
+ln -s "$fixture/Makefile" "$fixture/scripts" "$fixture/mk" "$worker/"
 printf '#!/bin/sh\nexec /bin/sh "$@"\n' >"$fixture/scripts/lane_cpu_shell.sh"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"$HOST_CHECK_MARKER"\n' >"$fixture/record"
 chmod +x "$fixture/scripts/lane_cpu_shell.sh" "$fixture/record"
