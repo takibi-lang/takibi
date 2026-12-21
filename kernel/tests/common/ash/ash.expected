@@ -250,6 +250,8 @@ pipe-probe: lowest free descriptors, POLLOUT and POLLIN, EBADF on the wrong end,
 pipe-probe: EPIPE and POLLERR with no reader, and SIGPIPE ends a writer that does not ignore it
 pipe-probe: 12000 bytes written on cpu 1 in 100-byte writes were read on cpu 0 whole and in order
 pipe-probe: a ppoll with no timeout slept on an empty pipe until cpu 1 wrote
+ppoll: a pipe write woke a two-pipe ppoll before the next tick
+pipe-probe: four ppolls on two pipes each reported cpu 1's write to the second
 pipe-probe: a ppoll with no timeout on two pipes slept until cpu 1 wrote the second
 pipe-probe: a ppoll with a 10 s timeout on two pipes woke soon after cpu 1 wrote the second
 fd-status: open and duplicate share flags, pipe ends and sockets report access, closed fd returns EBADF

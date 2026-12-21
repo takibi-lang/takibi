@@ -24,8 +24,10 @@ use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
  *     checked in order;
  *   - a ppoll with no timeout on an empty pipe sleeps until a child on
  *     CPU 1 writes, hackbench's wait for its start signal;
- *   - the same wait on two pipes, only the second written, untimed and
- *     with a 10 s timeout that must not be slept out (#1957, #1970);
+ *   - the same wait on two pipes, woken by the write's wait-queue walk
+ *     before the next tick (#1957 slice 2b; the kernel says so), then
+ *     untimed and with a 10 s timeout that must not be slept out (#1957,
+ *     #1970);
  *   - shared status flags on an open file, its duplicate, a socket and both pipe ends;
  *   - fstat, lseek and close per descriptor kind (#1987, #1988);
  *   - newfstatat and openat check a relative path's dirfd first (#1989);
@@ -541,6 +543,39 @@ private fn pipe_probe_kinds() {
     pipe_probe_say(bs"fd-kinds: fstat, lseek and close of the terminal, /dev/zero, /dev/null, /bin and /proc match Linux\n");
 }
 
+// GitHub issue #1957 slice 2b: the same two-pipe wait, woken by the write's
+// wait-queue walk rather than by the next tick's per-tick rerun (#1970's
+// floor). The kernel says so from the woken ppoll, once, the first time a
+// set of two or more descriptors returns from a sleep a pipe walk ended
+// ("ppoll: a pipe write woke a two-pipe ppoll before the next tick"); a
+// kernel whose only wake for a set is the tick never prints it. A tick can
+// still end one sleep just before the write, so the wait is made
+// PIPE_PROBE_WALK_TRIES times; each must report the written descriptor.
+const PIPE_PROBE_WALK_TRIES: usize = 4;
+
+private fn pipe_probe_walk_wake() {
+    for attempt: usize in 0..<PIPE_PROBE_WALK_TRIES {
+        let (idle_read, idle_write) = pipe_probe_pipe(0);
+        let (read_end, write_end) = pipe_probe_pipe(0);
+        let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+        if (child == 0) { pipe_probe_wake_child(read_end, write_end); }
+        if (child >= PIPE_PROBE_ERROR_FLOOR) {
+            pipe_probe_fail(bs"pipe-probe: fork failed\n");
+        }
+        pipe_probe_close(write_end);
+        let (answer, idle_events, events, took) =
+            pipe_probe_poll_two(idle_read, read_end, POLLIN, 2, 1);
+        if (answer != 1 || idle_events != 0 || (events & POLLIN) == 0) {
+            pipe_probe_fail(bs"pipe-probe: a walk-woken ppoll on two pipes reported the wrong descriptor\n");
+        }
+        pipe_probe_take_wake(read_end, child,
+            bs"pipe-probe: a walk-woken ppoll on two pipes did not wake for the write on cpu 1\n");
+        pipe_probe_close(idle_read);
+        pipe_probe_close(idle_write);
+    }
+    pipe_probe_say(bs"pipe-probe: four ppolls on two pipes each reported cpu 1's write to the second\n");
+}
+
 private fn pipe_probe_status(read_end: usize, write_end: usize) {
     let (read_answer, read_mode, read_rdev, read_size) = pipe_probe_stat(read_end);
     let (write_answer, write_mode, write_rdev, write_size) = pipe_probe_stat(write_end);
@@ -598,6 +633,7 @@ fn pipe_probe() {
     pipe_probe_broken();
     pipe_probe_stream();
     pipe_probe_wake();
+    pipe_probe_walk_wake();
     pipe_probe_mixed_wake(false);
     pipe_probe_mixed_wake(true);
     let (kept_read, kept_write) = pipe_probe_pipe(0);
