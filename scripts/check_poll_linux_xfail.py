@@ -20,12 +20,7 @@ PREFIX = "boundary: poll-linux "
 
 # Each entry names the slice that removes it.
 XFAIL = (
-    # A ppoll sigmask with descriptors is EINVAL until the mask is applied
-    # for the wait: slice 2b's interruptible in-place sleep (#1957, #1225).
-    "ready count beats a pending signal, old mask back at once",
-    "pending signal beats the timeout, handler under the ppoll mask",
-    "ppoll mask: EINTR runs the handler, then the old mask",
-    # pselect6 is not implemented; the row is not issued (#1957).
+    # pselect6 is not implemented; the row is not issued (#1979).
     "pselect6: EBADF leaves the sets, 0 clears them",
 )
 

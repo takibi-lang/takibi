@@ -264,10 +264,13 @@ check_model TerminalSettingsWake Safety 5 \
 # GitHub issue #1957 option (B) slice 1: the wait-queue primitive's
 # register -> recheck -> sleep -> wake order. norecheck sleeps straight after
 # registering, so a wake that ran before the entry existed is lost (TLC
-# trace of 4 steps).
+# trace of 4 steps). Slice 2b: nosigrecheck publishes Blocked without
+# asking for a pending signal, so a raise that found the poller Running is
+# slept beside (NoSleepWithSignal).
 check_model WaitQueue Safety 5 \
     fixed:CInitFixed:pass:ok \
-    norecheck:CInitNoRecheck:NoLostWakeup:violated
+    norecheck:CInitNoRecheck:NoLostWakeup:violated \
+    nosigrecheck:CInitNoSigRecheck:NoSleepWithSignal:violated
 
 # GitHub issue #1000: signal delivery decided in one place. Each unfixed
 # variant is the kernel before one of the fixes that place holds together.

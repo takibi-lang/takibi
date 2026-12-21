@@ -65,7 +65,11 @@ HEADER = "; takibi-range-obligation v2"
 # the directory, naming and cache. Their cold z3 time has a budget, reported
 # as a share like the #923 compile allocation budget.
 INIT_HEADER = "; takibi-init-obligation v1"
-INIT_BUDGET_SECONDS = 5.0
+# GitHub issue #1957 slice 2b (2026-12-21): 5.0 -> 5.5 s. The RPi5 kernel
+# was at 4.98 s on main, and the slice's PollTable and ppoll array sites add
+# 43 obligations (0.11 s cold on each kernel); docs/VERIFICATION_DESIGN.md
+# "Budget" lets the budget grow when a change needs it.
+INIT_BUDGET_SECONDS = 5.5
 INIT_STATS = {"count": 0, "seconds": 0.0}
 # GitHub issue #798: the index obligations' share of the same budget, on
 # its own report line (DECISIONS.md 2026-10-25).

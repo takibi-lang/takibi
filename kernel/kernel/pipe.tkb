@@ -27,6 +27,10 @@
 //   blocks until the whole of it is written; musl's stdio, BusyBox's
 //   full_write and hackbench all loop on a short count. A write of at most
 //   PIPE_BUFFER_BYTES that does not fit waits instead, as Linux's does.
+// - ppoll's in-place sleep (#1957 slice 2b) registers in poll_head under
+//   the lock (pipe_poll_register) and removes its entry under it again
+//   (pipe_poll_unregister); every change walks the head and wakes the
+//   pollers before it lets the lock go (pipe_put_changed).
 // - THE WAIT IS THE CALLER'S. Nothing here sleeps: a read or write that must
 //   wait names the pipe in its process record under the pipe lock
 //   (kernel_process_pipe_wait_prepare) and the syscall blocks on
@@ -42,6 +46,7 @@ use "kernel/mm/page.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/task_mutex.tkb";
+use "kernel/lib/wait_queue.tkb";
 
 const PIPE_BUFFER_BYTES: usize = 4096;
 
@@ -70,6 +75,10 @@ struct Pipe {
     // Every bit is chosen so that zero is a new pipe's state: empty, with
     // room, both ends open -- the zeroed slot needs no store before publish.
     poll_state: AtomicWord;
+    // GitHub issue #1957 slice 2b: the pollers sleeping on this pipe
+    // (kernel/lib/wait_queue.tkb), under the pipe lock like every field
+    // above. Every change walks it (pipe_put_changed). Zeroed is empty.
+    poll_head: WaitQueueHead;
 }
 
 const PIPE_POLL_READABLE: usize = 1;
@@ -360,13 +369,65 @@ fn pipe_put(owner: sink PipeOwner[p, pipe]) !{unsafe} {
 // waiting flag is read and cleared under the lock, so a waiter that named
 // the pipe before this change is woken by this call, and one that names it
 // after is seen by the next change.
+//
+// GitHub issue #1957 slice 2b: a change also walks poll_head and wakes each
+// poller it names, under the pipe lock as Linux's pipe_write wakes
+// pipe->rd_wait under the queue's lock (the run lock nests inside the pipe
+// lock, as kernel_process_pipe_wait_prepare's does). A poller that
+// registered before this change is found; one that registers after looks
+// at the pipe under the lock first.
 fn pipe_put_changed(owner: sink PipeOwner[p, pipe], change: sink PipeChange[pipe]) !{unsafe} {
     let changed: bool = change.changed;
     let address: usize = region_pin_address(owner.pin);
     let wake: bool = changed && pipe_of(owner).waiting;
     pipe_of(owner).waiting = false;
+    if (changed) {
+        let record: &mut Pipe = pipe_of(owner);
+        let mut from: usize = 0;
+        for step: usize in 0..<WAIT_QUEUE_ENTRIES {
+            match wait_queue_wake_from(&record.poll_head, from) {
+                WaitQueueWakeStep::Done => { from = WAIT_QUEUE_ENTRIES; }
+                WaitQueueWakeStep::Wake(found) => {
+                    let (waiter, next) = found;
+                    kernel_process_poll_wake(waiter);
+                    from = next;
+                }
+            }
+        }
+    }
     pipe_put(owner);
     if (wake) { kernel_process_pipe_wake(address); }
+}
+
+// GitHub issue #1957 slice 2b: ppoll's registration on this pipe, under its
+// lock, before it looks at the pipe's state (the caller does, under the same
+// hold): Linux's poll_wait then pipe_poll. The table's key is the pipe's
+// (address, generation), by which pipe_poll_unregister takes it again.
+fn pipe_poll_register(owner: borrow PipeOwner[p, pipe], table: sink PollTable[waiter],
+        entries: borrow [usize; POLL_TABLE_WORDS..],
+        address: usize, generation: usize) -> PollTable[waiter] !{unsafe} {
+    let record: &mut Pipe = pipe_of(owner);
+    let (added, after) = poll_table_add(table, entries, &record.poll_head,
+                                        address, generation);
+    return after;
+}
+
+// Removes entry `index` of the table from its pipe's head, under the pipe's
+// lock. A pipe freed since has no head left to remove from: the entry is
+// forgotten (a reused slot is zeroed before it is published).
+fn pipe_poll_unregister(table: sink PollTable[waiter], entries: borrow [usize; POLL_TABLE_WORDS..],
+        index: usize, frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity) -> PollTable[waiter]
+        !{unsafe, may_block, requires_irq_unmasked} {
+    let (live, address, generation) = poll_table_key(entries, index);
+    if (live == false) { return table; }
+    let PipeTakeResult::Ready(owner) = pipe_take_parked(address, generation, frame, original) else {
+        PipeTakeResult::Missing => { return poll_table_forget(table, entries, index); }
+    };
+    let record: &mut Pipe = pipe_of(owner);
+    let after = poll_table_remove(table, entries, index, &record.poll_head);
+    pipe_put(owner);
+    return after;
 }
 
 // The release after a look that must wait: this process names the pipe in

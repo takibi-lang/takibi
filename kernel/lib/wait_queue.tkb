@@ -45,9 +45,9 @@
 //
 // Current limitations (2026-12-21). Keep this list current as call sites
 // change; a stale limitation is worse than none.
-// - NO CALLER YET. Slice 1 is the primitive and its model; pipes, terminals
-//   and sockets add their heads and walks in later slices, and until then
-//   ppoll's per-tick rerun is the only wake for a multi-descriptor set.
+// - PIPES ONLY. Slice 2b (kernel/kernel/pipe.tkb) embeds a head in every
+//   pipe and walks it on every change; terminals and sockets add theirs in
+//   later slices, and until then ppoll's per-tick wake is their only one.
 // - THE CALLER SERIALIZES. Every add, remove and walk on one head must hold
 //   the lock of the record that embeds it; this file takes none.
 // - THE HEAD MUST OUTLIVE ITS REGISTRATIONS. Linearity proves each
@@ -134,4 +134,151 @@ fn wait_queue_count(head: &mut WaitQueueHead) -> usize {
         if ((*head).entries[slot].used) { count = count + 1; }
     }
     return count;
+}
+
+// GitHub issue #1957 slice 2b: a ppoll's registrations, all of them, held
+// across its in-place sleep (Linux's struct poll_wqueues, fs/select.c).
+//
+// One poller registers on several heads, and a registration is a linear
+// value indexed by its head, which cannot be stored in an array. So the
+// table is SPEC's runtime-cardinality linear transaction: one linear
+// PollTable whose runtime count names the registered prefix of the
+// caller's entry words, threaded through every add and remove and
+// consumed by poll_table_end. Leaving a path with the table pending does
+// not compile. What linearity proves here is weaker than for one
+// registration, and the difference is this file's trusted claim: that the
+// entry words agree with the slots the adds took, and that each remove is
+// handed the head of the record whose key the entry holds (the caller
+// finds it again by that key). poll_table_end answers whether every entry
+// was removed or forgotten, so a caller that skipped one is caught at run
+// time.
+//
+// An entry is POLL_TABLE_ENTRY_WORDS words of the caller's array: the
+// record's key (address, generation), and the head slot plus one (0 for
+// none: removed, forgotten, or never added). A record that the caller
+// finds gone when it comes to remove is forgotten: its head went with it,
+// and a reused slot is zeroed before it is published, so the entry is
+// gone too.
+//
+// POLL_TABLE_ENTRIES = 8 registrations per ppoll call. Past it, or on a
+// full head, a descriptor is not registered and the call keeps the
+// per-tick wake every PollTable sleeper has (#1970's floor), so the cost
+// is latency, never a lost wakeup. Eight cover hackbench's and BusyBox's
+// sets; it is 24 words of the poller's kernel stack.
+const POLL_TABLE_ENTRIES: usize = 8;
+const POLL_TABLE_ENTRY_WORDS: usize = 3;
+const POLL_TABLE_WORDS: usize = POLL_TABLE_ENTRIES * POLL_TABLE_ENTRY_WORDS;
+
+// Indexed by the waiter tag every entry carries, so a table's adds name the
+// one waiter it began for.
+linear struct PollTable[waiter: usize] {
+    private tag: usize @ waiter;
+    private count: usize;
+    private live: usize;
+}
+
+// An empty table over `entries`, whose words it clears, for `tag`.
+fn poll_table_begin(entries: borrow [usize; POLL_TABLE_WORDS..], tag: usize @ waiter)
+        -> PollTable[waiter] {
+    for word: usize in 0..<POLL_TABLE_WORDS { entries[word] = 0; }
+    let mut table: PollTable[waiter] = { tag, 0, 0 };
+    return table;
+}
+
+// The entries in use, removed or not: the indexes a caller walks to remove.
+fn poll_table_count(table: borrow PollTable[waiter]) -> usize {
+    return table.count;
+}
+
+// Registers the table's waiter on `head`, keyed by the record
+// (`key_address`, `key_generation`) the head is embedded in. False when the
+// table or the head is full; the table comes back either way.
+fn poll_table_add(table: sink PollTable[waiter], entries: borrow [usize; POLL_TABLE_WORDS..],
+                  head: &mut WaitQueueHead @ h,
+                  key_address: usize, key_generation: usize) -> (bool, PollTable[waiter]) {
+    let tag: usize @ waiter = table.tag;
+    let count: usize = table.count;
+    let live: usize = table.live;
+    let mut same: PollTable[waiter] = { tag, count, live };
+    if (count >= POLL_TABLE_ENTRIES) { return (false, same); }
+    match wait_queue_add(head, tag) {
+        WaitQueueAdd::Full => { return (false, same); }
+        WaitQueueAdd::Added(registration) => {
+            let slot: usize = wait_queue_registration_into_table(registration);
+            let base: usize = count * POLL_TABLE_ENTRY_WORDS;
+            entries[base] = key_address;
+            entries[base + 1] = key_generation;
+            entries[base + 2] = slot + 1;
+            let mut grown: PollTable[waiter] = { tag, count + 1, live + 1 };
+            let unused = same;
+            poll_table_discard(unused);
+            return (true, grown);
+        }
+    }
+}
+
+// The registration's slot, its obligation handed to the table that records
+// it (this file's trusted claim above).
+private fn wait_queue_registration_into_table(registration: sink WaitQueueRegistration[h])
+        -> usize {
+    let slot: usize = registration.slot;
+    return slot;
+}
+
+private fn poll_table_discard(table: sink PollTable[waiter]) {
+    let count: usize = table.count;
+}
+
+// The record key of entry `index`, and whether it is still to be removed.
+fn poll_table_key(entries: borrow [usize; POLL_TABLE_WORDS..], index: usize)
+        -> (bool, usize, usize) {
+    if (index >= POLL_TABLE_ENTRIES) { return (false, 0, 0); }
+    let base: usize = index * POLL_TABLE_ENTRY_WORDS;
+    return (entries[base + 2] != 0, entries[base], entries[base + 1]);
+}
+
+// Removes entry `index` from `head`, the head of the record its key names
+// (the caller found it again by that key, under the record's lock).
+fn poll_table_remove(table: sink PollTable[waiter], entries: borrow [usize; POLL_TABLE_WORDS..],
+                     index: usize, head: &mut WaitQueueHead) -> PollTable[waiter] {
+    let tag: usize @ waiter = table.tag;
+    let count: usize = table.count;
+    let mut live: usize = table.live;
+    if (index < count && index < POLL_TABLE_ENTRIES) {
+        let base: usize = index * POLL_TABLE_ENTRY_WORDS;
+        let held: usize = entries[base + 2];
+        if (held != 0 && held <= WAIT_QUEUE_ENTRIES) {
+            let slot: {0..<WAIT_QUEUE_ENTRIES as usize} = held - 1;
+            (*head).entries[slot].used = false;
+            (*head).entries[slot].waiter = 0;
+            entries[base + 2] = 0;
+            if (live > 0) { live = live - 1; }
+        }
+    }
+    let mut after: PollTable[waiter] = { tag, count, live };
+    return after;
+}
+
+// Entry `index`'s record is gone, and its head with it: nothing to remove.
+fn poll_table_forget(table: sink PollTable[waiter], entries: borrow [usize; POLL_TABLE_WORDS..],
+                     index: usize) -> PollTable[waiter] {
+    let tag: usize @ waiter = table.tag;
+    let count: usize = table.count;
+    let mut live: usize = table.live;
+    if (index < count && index < POLL_TABLE_ENTRIES) {
+        let base: usize = index * POLL_TABLE_ENTRY_WORDS;
+        if (entries[base + 2] != 0) {
+            entries[base + 2] = 0;
+            if (live > 0) { live = live - 1; }
+        }
+    }
+    let mut after: PollTable[waiter] = { tag, count, live };
+    return after;
+}
+
+// The end of the transaction: true when every entry was removed or
+// forgotten.
+fn poll_table_end(table: sink PollTable[waiter]) -> bool {
+    let live: usize = table.live;
+    return live == 0;
 }

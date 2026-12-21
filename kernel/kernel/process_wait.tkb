@@ -42,9 +42,14 @@
 // writer's close, or a writer waiting for room or the last reader's close,
 // on the pipe its record's pipe_wait names. Added at the end so the codes
 // the DDB and crash reports print for the others are unchanged.
+// PollTable (code 16, GitHub issue #1957 slice 2b) is ppoll's
+// interruptible in-place sleep: its registrations stay in the polled
+// records' wait queues across it, and a wait-queue walk, every tick, or a
+// signal the poll's mask lets through ends it (kernel_process_poll_park).
 enum ProcessWaitReason: u8 {
     None; UartRx; ChildExit; NetRx; Deadline; Signal; UartTx; Pipe; Ext2Mutation; Ext2ReaderDrain; Ext2ReaderAdmission;
     Ext2KeyedWrite; Ext2KeyedRead; Ext2GuardedMutation; Ext2GuardedReaderAdmission; TaskMutex;
+    PollTable;
 }
 
 fn process_wait_uses_ext2_limited_resume(reason: ProcessWaitReason) -> bool {

@@ -841,6 +841,12 @@ Three, and the distinction is which contexts may take them.
   lists the reviewed types. Scratch slots may be held across a lock sleep but
   not an event wait, and a pool whose slots are all held is slept on, not
   spun on (`kernel/models/SlotPool.tla`, sleep variants).
+  One event wait also sleeps in place since #1957 slice 2b (D40 extended):
+  ppoll with descriptors on an EL0 frame (`ProcessWaitReason::PollTable`,
+  `syscall_ppoll_in_place`). It holds no lock guard or scratch slot across
+  the sleep, only its linear `PollTable` of pipe wait-queue entries, and it
+  is interruptible: a walk, every tick and a signal end it
+  (`kernel/models/WaitQueue.tla`).
 
 Since #966 a pool or field lock that no interrupt handler reaches does not mask
 either: the fd context, fd block and shared-object pools, the object refcount

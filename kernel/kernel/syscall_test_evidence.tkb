@@ -23,6 +23,7 @@ struct SyscallTestEvidence {
     ppoll_uart_waits: AtomicWord;
     ppoll_uart_blocks: AtomicWord;
     ppoll_pause_blocks: AtomicWord;
+    ppoll_walk_wakes: AtomicWord;
     read_uart_waits: AtomicWord;
     socket_calls: AtomicWord;
     bind_calls: AtomicWord;
@@ -78,6 +79,12 @@ fn syscall_test_evidence_record_ppoll_uart_block() -> bool {
 // until a signal instead of waiting Running in the kernel (GitHub issue #870).
 fn syscall_test_evidence_record_ppoll_pause_block() -> bool {
     return atomic_word_fetch_add(&syscall_test_evidence.ppoll_pause_blocks, 1) == 0;
+}
+
+// The same one-time pattern, for a ppoll of two or more descriptors whose
+// in-place sleep a pipe's wait-queue walk ended (GitHub issue #1957 slice 2b).
+fn syscall_test_evidence_record_ppoll_walk_wake() -> bool {
+    return atomic_word_fetch_add(&syscall_test_evidence.ppoll_walk_wakes, 1) == 0;
 }
 
 fn syscall_test_evidence_record_read_uart_wait() -> bool {

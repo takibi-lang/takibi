@@ -282,6 +282,11 @@ and #978: 114 obligations (16 of them loop invariants), 2.2 to 2.3 s cold
 (44 to 46%), measured uncached under a load average near 4 on 24 cores;
 each obligation is one z3 process of about 20 ms. The budget may grow when a
 later change needs it, as long as the build and lane budgets are unaffected.
+On 2026-12-21 (#1957 slice 2b) it grew to 5.5 s: the RPi5 kernel stood at
+4.98 s cold on main (2146 obligations after the slice), and ppoll's poll
+table added 43 obligations, 0.11 s cold on each kernel (QEMU 4.48 s, RPi5
+5.09 s). Build and lane time do not change measurably (each is one cached
+z3 call).
 
 The layout-value obligations (`size-value`, `offset-value` and, since
 #1580, `align-value`) share the
@@ -304,7 +309,7 @@ charged to their own line and that a spent line fails.
 Decided by the maintainer on 2026-10-25 (DECISIONS.md) after the stage-2
 review. Stage 2 reuses the confirmed skeleton: the checker decides with
 #975's path facts and `entails`, z3 re-checks each conclusion through #952's
-channel, and the 5 s cold budget bounds it. No new special shape goes into
+channel, and the cold budget (5.5 s since #1957) bounds it. No new special shape goes into
 lib/runtime_bounds.ml. Stage 2 covers index bounds as well as init.
 
 ### Items, in order
@@ -382,7 +387,7 @@ evidence for #955 (proof assistants).
 
 ### Budget
 
-Index obligations count against the same 5 s cold budget as init
+Index obligations count against the same cold budget as init
 obligations, with their own line in the budget report
 (`scripts/buildcheck_range_obligations.py`). An obligation is one z3 call of
 about 20 ms cold.

@@ -29,6 +29,7 @@ use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/lib/occupancy.tkb";
 use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/wait_queue.tkb";
 use "kernel/lib/slot_pool_wait.tkb";
 use "kernel/arch/@/kernel/debug_uart.tkb";
 
@@ -5507,11 +5508,17 @@ fn syscall_signal_wait(current_authority: borrow ProcessCurrent[current_process,
 
 // The one-pipe ppoll wait that dispatch takes on the parked pipe route
 // (maintainer D31): set by syscall_ppoll_dispatch in place of the wait.
-struct SyscallPpollPipeWait { wanted: bool; fd: usize; events: usize; }
+// GitHub issue #1957 slice 2b: `in_place` (set by the caller) makes the
+// call one scan pass of syscall_ppoll_in_place: it answers Resume with the
+// ready count or an errno and arms no wait, and it lists up to
+// POLL_TABLE_ENTRIES pipes of the set in `polled`, `pipes` of them, three
+// words each (address, generation, events | 0x10000 for a read end).
+struct SyscallPpollPipeWait { wanted: bool; fd: usize; events: usize; in_place: bool; pipes: usize; }
 
 fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], fds_address: usize, raw_nfds: usize,
                           timeout_address: usize, sigmask_address: usize,
-                          pipe_wait_out: &mut SyscallPpollPipeWait)
+                          pipe_wait_out: &mut SyscallPpollPipeWait,
+                          polled: borrow [usize; POLL_TABLE_WORDS..])
         -> SyscallAction !{unsafe} {
     if (raw_nfds == 0) {
         // GitHub issue #870: ppoll(0, NULL) is musl's pause(). It sleeps,
@@ -5543,12 +5550,11 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
         }
     }
     // GitHub issue #901, option (c) (maintainer 2026-10-29): with
-    // descriptors, the sigmask argument is not applied for the wait --
-    // the pipe and terminal waits run under the caller's own mask -- so a
-    // non-NULL one is refused rather than ignored, which would let a call
-    // that should sleep spin. Applying it is #1225, with #1000's delivery
-    // chokepoint.
-    if (raw_nfds > 0 && sigmask_address != 0) {
+    // descriptors, the sigmask argument is applied only by the in-place
+    // sleep (#1225, #1957 slice 2b: syscall_ppoll_in_place installs it for
+    // the whole call); a call without a frame to sleep on still refuses a
+    // non-NULL one rather than ignore it.
+    if (raw_nfds > 0 && sigmask_address != 0 && pipe_wait_out.in_place == false) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }
     // GitHub issue #1957: Linux's do_sys_poll refuses only
@@ -5641,12 +5647,17 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
                     (events_raw as usize & POLLIN) != 0) {
                     uart_wait = true;
                 }
-                if (nfds == 1 && valid && kernel_syscall_pipe_is_open(fd)) {
+                if (nfds == 1 && valid && pipe_wait_out.in_place == false &&
+                    kernel_syscall_pipe_is_open(fd)) {
                     pipe_wait = true;
                     pipe_wait_fd = fd;
                     pipe_wait_events = events_raw as usize;
                 }
+                if (pipe_wait_out.in_place && valid && final_revents == 0) {
+                    syscall_ppoll_note_pipe(pipe_wait_out, polled, fd, events_raw as usize);
+                }
             }
+            if (pipe_wait_out.in_place) { return SyscallAction::Resume(ready_count); }
             // GitHub issue #1153: a timed ppoll is rerun with its Deadline
             // wait still pending -- after expiry, and after a caught signal
             // -- and syscall_deadline_wait clears it only on its own Ready
@@ -5767,6 +5778,353 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
       }
     }
     return SyscallAction::Resume(LINUX_EINVAL);
+}
+
+// GitHub issue #1957 slice 2b: one pipe of an in-place ppoll's set, for
+// its registration: (address, generation, events | 0x10000 for a read end).
+private fn syscall_ppoll_note_pipe(out: &mut SyscallPpollPipeWait,
+        polled: borrow [usize; POLL_TABLE_WORDS..], fd: usize, events: usize) !{unsafe} {
+    let count: usize = out.pipes;
+    if (count >= POLL_TABLE_ENTRIES) { return; }
+    let UnifiedPipeResult::Found(found) =
+            unified_pipe_lookup(kernel_syscall_process_key(), fd) else {
+        UnifiedPipeResult::Missing => { return; }
+    };
+    let (address, generation, reader) = found;
+    let base: usize = count * POLL_TABLE_ENTRY_WORDS;
+    if (base + 2 >= POLL_TABLE_WORDS) { return; }
+    let mut word: usize = events & 0xFFFF;
+    if (reader) { word = word | 0x10000; }
+    polled[base] = address;
+    polled[base + 1] = generation;
+    polled[base + 2] = word;
+    out.pipes = count + 1;
+}
+
+must_use variant SyscallPpollDeadline {
+    Fault;
+    Invalid;
+    // The absolute deadline in counter ticks, and whether the timeout was
+    // zero (Linux writes no time left back for a zero timeout).
+    At((u64, bool));
+}
+
+private fn syscall_ppoll_deadline(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        timeout_address: usize) -> SyscallPpollDeadline {
+    let mut seconds: u64 = 0;
+    let mut nanoseconds: u64 = 0;
+    match user_range_check_read(current_authority, timeout_address,
+                                user_abi_timespec_bytes(user_abi_current())) {
+        UserReadRangeResult::Fault => { return SyscallPpollDeadline::Fault; }
+        UserReadRangeResult::Ok(range) => {
+            let (read_ok, seconds_raw, nanoseconds_raw) = syscall_timespec_read(range);
+            if (read_ok == false) { return SyscallPpollDeadline::Invalid; }
+            seconds = seconds_raw;
+            nanoseconds = nanoseconds_raw;
+        }
+    }
+    if (nanoseconds >= 1000000000) { return SyscallPpollDeadline::Invalid; }
+    let frequency: u64 = counter_frequency();
+    let whole_ticks: u64 = match u64_checked_mul(seconds, frequency) {
+        CheckedU64::Overflow => { return SyscallPpollDeadline::Invalid; }
+        CheckedU64::Value(value) => { value }
+    };
+    let subsecond_product: u64 = match u64_checked_mul(nanoseconds, frequency) {
+        CheckedU64::Overflow => { return SyscallPpollDeadline::Invalid; }
+        CheckedU64::Value(value) => { value }
+    };
+    let ticks: u64 = match u64_checked_add(whole_ticks, subsecond_product / 1000000000) {
+        CheckedU64::Overflow => { return SyscallPpollDeadline::Invalid; }
+        CheckedU64::Value(value) => { value }
+    };
+    let now: u64 = counter_read();
+    let deadline: u64 = match u64_checked_add(now, ticks) {
+        CheckedU64::Overflow => { return SyscallPpollDeadline::Invalid; }
+        CheckedU64::Value(value) => { value }
+    };
+    return SyscallPpollDeadline::At((deadline, seconds == 0 && nanoseconds == 0));
+}
+
+// Registers on one noted pipe and looks at it under the same hold: true
+// when it already has what the call asked for (or ERR/HUP), or is gone, so
+// the call scans again instead of sleeping.
+private fn syscall_ppoll_pipe_register(table: sink PollTable[waiter],
+        entries: borrow [usize; POLL_TABLE_WORDS..], polled: borrow [usize; POLL_TABLE_WORDS..],
+        index: usize, frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity) -> (PollTable[waiter], bool)
+        !{unsafe, may_block, requires_irq_unmasked} {
+    if (index >= POLL_TABLE_ENTRIES) { return (table, false); }
+    let entry_index: {0..<POLL_TABLE_ENTRIES as usize} = index;
+    let address: usize = polled[entry_index * POLL_TABLE_ENTRY_WORDS];
+    let generation: usize = polled[entry_index * POLL_TABLE_ENTRY_WORDS + 1];
+    let word: usize = polled[entry_index * POLL_TABLE_ENTRY_WORDS + 2];
+    let events: usize = word & 0xFFFF;
+    let reader: bool = (word & 0x10000) != 0;
+    let PipeTakeResult::Ready(owner) = pipe_take_parked(address, generation, frame, original) else {
+        PipeTakeResult::Missing => { return (table, true); }
+    };
+    let after = pipe_poll_register(owner, table, entries, address, generation);
+    let mask: usize = syscall_pipe_poll_mask_owned(owner, reader);
+    pipe_put(owner);
+    return (after, (mask & (events | POLLERR | POLLHUP)) != 0);
+}
+
+// GitHub issue #1957 slice 2b (maintainer decision 2026-12-21, option 1;
+// D40 extended): ppoll with descriptors on a frame, as Linux's do_sys_poll
+// runs it (fs/select.c): one scan pass; a ready count returns; otherwise a
+// pending signal returns EINTR (never restarted, signal(7)), an expired
+// deadline 0; otherwise the call registers on every noted pipe's wait
+// queue (one linear PollTable), looks at each again under its lock, and
+// sleeps in place (ProcessWaitReason::PollTable) until a walk, a tick or a
+// signal ends the sleep; then it removes every entry and scans again.
+// Registration is per pass, where Linux registers on the first pass only.
+//
+// The sigmask (#1225) is installed for the whole call through the
+// rt_sigsuspend swap (kernel_process_current_suspend_mask_install): on
+// EINTR it stays, so the handler runs under it and its frame restores the
+// caller's (syscall_signal_deliver_into, #1000's chokepoint); on every
+// other return it is restored here, before the return, so a signal it let
+// through stays pending (restore_saved_sigmask_unless). The time left is
+// written back on every return but an error, unless the timeout was zero.
+//
+// A set of one descriptor that is not a pipe, with no sigmask, keeps the
+// rewinding waits it had (the terminal's UartRx, a socket's NetRx), whose
+// sources have no wait queue yet.
+private fn syscall_ppoll_in_place(reader: &mut SyscallExt2Reader, frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        fds_address: usize, nfds: usize, timeout_address: usize, sigmask_address: usize)
+        -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
+    let MaybeFrame::Frame(entry) = frame else {
+        MaybeFrame::NoFrame => {
+            process_current_end(current);
+            return SyscallAction::Unreachable;
+        }
+    };
+    let mut deadline: u64 = 0;
+    let mut write_left: bool = false;
+    if (timeout_address != 0) {
+        match syscall_ppoll_deadline(current, timeout_address) {
+            SyscallPpollDeadline::Fault => {
+                return syscall_finish_current(MaybeFrame::Frame(entry),
+                    SyscallAction::Resume(LINUX_EFAULT), current);
+            }
+            SyscallPpollDeadline::Invalid => {
+                return syscall_finish_current(MaybeFrame::Frame(entry),
+                    SyscallAction::Resume(LINUX_EINVAL), current);
+            }
+            SyscallPpollDeadline::At(found) => {
+                let (at, zero) = found;
+                deadline = at;
+                write_left = zero == false;
+            }
+        }
+    }
+    let mut masked: bool = false;
+    if (sigmask_address != 0) {
+        let mut mask: u64 = 0;
+        match user_range_check_read(current, sigmask_address, 8) {
+            UserReadRangeResult::Fault => {
+                return syscall_finish_current(MaybeFrame::Frame(entry),
+                    SyscallAction::Resume(LINUX_EFAULT), current);
+            }
+            UserReadRangeResult::Ok(range) => {
+                let (read_ok, requested) = user_read_u64(range, 0);
+                if (read_ok == false) {
+                    return syscall_finish_current(MaybeFrame::Frame(entry),
+                        SyscallAction::Resume(LINUX_EFAULT), current);
+                }
+                mask = requested;
+            }
+        }
+        kernel_process_current_suspend_mask_install(mask);
+        masked = true;
+    }
+    // POLL_TABLE_WORDS (24) zeros each: a literal, not a loop, so the
+    // zeroing is no init obligation.
+    let mut polled: [usize; POLL_TABLE_WORDS] =
+        { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    let mut entries: [usize; POLL_TABLE_WORDS] =
+        { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    // Each pass takes the running process's authority afresh from its wait
+    // identity (kernel_process_ext2_wait_complete), which also checks that
+    // the task that came back from a sleep is this one.
+    let mut original: ProcessWaitIdentity = kernel_process_ext2_wait_begin(current);
+    let tag: usize = kernel_process_poll_waiter_tag(original);
+    #[expect(wall_clock_hold, reason = "ppoll's own timeout (#1957 slice 2b): each pass sleeps Blocked until a walk, a tick or a signal, and the deadline is the caller's, not a hold")]
+    while (true) {
+        let ProcessRunningHere::Running(owner) = kernel_process_ext2_wait_complete(original) else {
+            ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
+        };
+        kernel_process_current_poll_begin();
+        let mut out: SyscallPpollPipeWait = { false, 0, 0, true, 0 };
+        let scanned = syscall_ppoll_dispatch(owner, fds_address, nfds, timeout_address,
+                                             sigmask_address, &out,
+                                             polled as [usize; POLL_TABLE_WORDS..]);
+        // In place, the scan answers Resume only; anything else is passed on.
+        let SyscallAction::Resume(count) = scanned else {
+            SyscallAction::Block => {
+                if (masked) { kernel_process_current_suspend_mask_restore(); }
+                return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Block, owner);
+            }
+            SyscallAction::Unreachable => {
+                if (masked) { kernel_process_current_suspend_mask_restore(); }
+                return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Unreachable, owner);
+            }
+            SyscallAction::Exit(status) => {
+                return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Exit(status), owner);
+            }
+            SyscallAction::CloneChild(pid) => {
+                return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::CloneChild(pid), owner);
+            }
+            SyscallAction::CloneParent(sp) => {
+                return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::CloneParent(sp), owner);
+            }
+            SyscallAction::WaitInterrupt => {
+                if (masked) { kernel_process_current_suspend_mask_restore(); }
+                return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::WaitInterrupt, owner);
+            }
+            SyscallAction::OrdinaryExit(switched) => {
+                process_current_end(owner);
+                return SyscallAction::OrdinaryExit(switched);
+            }
+        };
+        if (syscall_ppoll_errno(count)) {
+            if (masked) { kernel_process_current_suspend_mask_restore(); }
+            return syscall_finish_current(MaybeFrame::Frame(entry),
+                SyscallAction::Resume(count), owner);
+        }
+        if (count != 0) {
+            if (masked) { kernel_process_current_suspend_mask_restore(); }
+            if (write_left) { syscall_sleep_remaining_write(owner, timeout_address, deadline); }
+            return syscall_finish_current(MaybeFrame::Frame(entry),
+                SyscallAction::Resume(count), owner);
+        }
+        if (kernel_process_current_poll_signal_pending()) {
+            if (write_left) { syscall_sleep_remaining_write(owner, timeout_address, deadline); }
+            return syscall_finish_current(MaybeFrame::Frame(entry),
+                SyscallAction::Resume(LINUX_EINTR), owner);
+        }
+        if (timeout_address != 0 && counter_read() >= deadline) {
+            if (masked) { kernel_process_current_suspend_mask_restore(); }
+            if (write_left) { syscall_sleep_remaining_write(owner, timeout_address, deadline); }
+            return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(0), owner);
+        }
+        process_current_end(owner);
+        let mut table = poll_table_begin(entries as [usize; POLL_TABLE_WORDS..], tag);
+        let mut ready_seen: bool = false;
+        for index: usize in 0..<POLL_TABLE_ENTRIES {
+            if (index < out.pipes) {
+                let (after, seen) = syscall_ppoll_pipe_register(table,
+                    entries as [usize; POLL_TABLE_WORDS..], polled as [usize; POLL_TABLE_WORDS..],
+                    index, entry, original);
+                table = after;
+                if (seen) { ready_seen = true; }
+            }
+        }
+        if (ready_seen == false) {
+            match kernel_process_poll_park(entry, original) {
+                ProcessExt2Park::RetryAcquire => {}
+                ProcessExt2Park::NoOrdinaryStack => {}
+            }
+        }
+        for index: usize in 0..<POLL_TABLE_ENTRIES {
+            if (index < poll_table_count(table)) {
+                table = pipe_poll_unregister(table, entries as [usize; POLL_TABLE_WORDS..],
+                                             index, entry, original);
+            }
+        }
+        if (poll_table_end(table) == false) {
+            kernel_boot_log("ppoll: a poll table ended with an entry still registered\n");
+        }
+        if (nfds > 1 && kernel_process_current_poll_walk_woke() &&
+            syscall_pipe_probe_command() &&
+            syscall_test_evidence_record_ppoll_walk_wake()) {
+            kernel_boot_log("ppoll: a pipe write woke a two-pipe ppoll before the next tick\n");
+        }
+    }
+    return SyscallAction::Unreachable;
+}
+
+// Results from -4095 to -1 are errnos.
+private fn syscall_ppoll_errno(value: usize) -> bool {
+    return value >= ~(0 as usize) - 4094;
+}
+
+private fn syscall_pipe_probe_command() -> bool {
+    let mut slot: ProcessSlot = kernel_syscall_process_slot();
+    if (scheduled_process_slot_valid(slot) == false) { return false; }
+    let guard = process_run_lock();
+    let command = scheduled_process_command_line(guard, slot);
+    let expected = bs"/bin/pipe-probe\0";
+    let mut matches: bool = true;
+    for index: usize in 0..<16 {
+        if (command[index] != expected[index]) { matches = false; }
+    }
+    process_run_unlock(guard);
+    return matches;
+}
+
+// Whether ppoll takes the in-place sleep: descriptors, a frame to sleep
+// on, and either a sigmask, several descriptors, or one that is a pipe. A
+// pollfd array that cannot be read goes the other way, which answers EFAULT.
+private fn syscall_ppoll_in_place_wanted(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        fds_address: usize, nfds: usize, sigmask_address: usize)
+        -> bool !{unsafe} {
+    if (nfds == 0) { return false; }
+    if (nfds > 1 || sigmask_address != 0) { return true; }
+    match user_range_check_read(current_authority, fds_address, sizeof(Pollfd)) {
+        UserReadRangeResult::Fault => { return false; }
+        UserReadRangeResult::Ok(range) => {
+            let (read_ok, fd_raw) = user_read_u32(range, offsetof(Pollfd, fd));
+            if (read_ok == false || fd_raw >= 0x80000000) { return false; }
+            return kernel_syscall_pipe_is_open(fd_raw as usize);
+        }
+    }
+}
+
+// ppoll without the in-place sleep: no frame, or one descriptor that is
+// not a pipe and no sigmask (the terminal and socket waits rewind).
+private fn syscall_ppoll_rewound(reader: &mut SyscallExt2Reader, frame: MaybeFrame,
+        current_authority: sink ProcessCurrent[process, ProcessState::Running],
+        x0: usize, x1: usize, x2: usize, x3: usize)
+        -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
+    let mut pipe_wait: SyscallPpollPipeWait = { false, 0, 0, false, 0 };
+    let mut unused: [usize; POLL_TABLE_WORDS] =
+        { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    let polled = syscall_ppoll_dispatch(current_authority, x0, x1, x2, x3, &pipe_wait,
+                                        unused as [usize; POLL_TABLE_WORDS..]);
+    match polled {
+        SyscallAction::Block => {
+            if (pipe_wait.wanted) {
+                return syscall_pipe_parked(reader, frame, current_authority, pipe_wait.fd,
+                    pipe_wait.events, 0, SyscallPipeIo::PollWait);
+            }
+            return syscall_finish_current(frame, SyscallAction::Block, current_authority);
+        }
+        SyscallAction::Unreachable => {
+            return syscall_finish_current(frame, SyscallAction::Unreachable, current_authority);
+        }
+        SyscallAction::Resume(value) => {
+            return syscall_finish_current(frame, SyscallAction::Resume(value), current_authority);
+        }
+        SyscallAction::Exit(status) => {
+            return syscall_finish_current(frame, SyscallAction::Exit(status), current_authority);
+        }
+        SyscallAction::CloneChild(pid) => {
+            return syscall_finish_current(frame, SyscallAction::CloneChild(pid), current_authority);
+        }
+        SyscallAction::CloneParent(sp) => {
+            return syscall_finish_current(frame, SyscallAction::CloneParent(sp), current_authority);
+        }
+        SyscallAction::WaitInterrupt => {
+            return syscall_finish_current(frame, SyscallAction::WaitInterrupt, current_authority);
+        }
+        SyscallAction::OrdinaryExit(switched) => {
+            process_current_end(current_authority);
+            return SyscallAction::OrdinaryExit(switched);
+        }
+    }
 }
 
 // Termios is shared by aliases of the single local UART, not by fd number.
@@ -12880,39 +13238,20 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_write(frame, syscall_writev_current(current_authority, x0, x1, x2), current_authority);
     }
     if (number == AARCH64_NR_PPOLL) {
-        let mut pipe_wait: SyscallPpollPipeWait = { false, 0, 0 };
-        let polled = syscall_ppoll_dispatch(current_authority, x0, x1, x2, x3, &pipe_wait);
-        match polled {
-            SyscallAction::Block => {
-                if (pipe_wait.wanted) {
-                    return syscall_pipe_parked(ext2_reader, frame, current_authority, pipe_wait.fd,
-                        pipe_wait.events, 0, SyscallPipeIo::PollWait);
-                }
-                return syscall_finish_current(frame, SyscallAction::Block, current_authority);
+        // GitHub issue #1957 slice 2b: with descriptors and a frame, the
+        // in-place sleep; otherwise the rewinding waits.
+        let MaybeFrame::Frame(entry) = frame else {
+            MaybeFrame::NoFrame => {
+                return syscall_ppoll_rewound(ext2_reader, MaybeFrame::NoFrame, current_authority,
+                                             x0, x1, x2, x3);
             }
-            SyscallAction::Unreachable => {
-                return syscall_finish_current(frame, SyscallAction::Unreachable, current_authority);
-            }
-            SyscallAction::Resume(value) => {
-                return syscall_finish_current(frame, SyscallAction::Resume(value), current_authority);
-            }
-            SyscallAction::Exit(status) => {
-                return syscall_finish_current(frame, SyscallAction::Exit(status), current_authority);
-            }
-            SyscallAction::CloneChild(pid) => {
-                return syscall_finish_current(frame, SyscallAction::CloneChild(pid), current_authority);
-            }
-            SyscallAction::CloneParent(sp) => {
-                return syscall_finish_current(frame, SyscallAction::CloneParent(sp), current_authority);
-            }
-            SyscallAction::WaitInterrupt => {
-                return syscall_finish_current(frame, SyscallAction::WaitInterrupt, current_authority);
-            }
-            SyscallAction::OrdinaryExit(switched) => {
-                process_current_end(current_authority);
-                return SyscallAction::OrdinaryExit(switched);
-            }
+        };
+        if (syscall_ppoll_in_place_wanted(current_authority, x0, x1, x3)) {
+            return syscall_ppoll_in_place(ext2_reader, MaybeFrame::Frame(entry), current_authority,
+                                          x0, x1, x2, x3);
         }
+        return syscall_ppoll_rewound(ext2_reader, MaybeFrame::Frame(entry), current_authority,
+                                     x0, x1, x2, x3);
     }
     if (number == AARCH64_NR_NANOSLEEP) {
         match syscall_deadline_wait(current_authority, x0, false) {

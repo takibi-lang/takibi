@@ -504,6 +504,14 @@ struct ProcessRecord {
     // the process-run lock. The Blocked publication re-checks it: 0 there
     // means the wake came first, and the call reruns instead of sleeping.
     pipe_wait: usize;
+    // GitHub issue #1957 slice 2b: ppoll's in-place sleep (PollTable).
+    // poll_triggered is set by a wait-queue walk that found this process
+    // registered (kernel_process_poll_wake), Linux's pwq->triggered; the
+    // poller clears it before each pass, and the Blocked publication
+    // re-checks it. poll_walk_woke says the walk, not a tick or a signal,
+    // ended the last sleep (evidence only). Both under the run lock.
+    poll_triggered: bool;
+    poll_walk_woke: bool;
     ext2_wait_key: TaskMutexWaitKey;
     parent: ProcessHandle;
     has_parent: bool;
@@ -1868,6 +1876,7 @@ private fn scheduled_process_ddb_record(
         ProcessWaitReason::Ext2GuardedMutation => { result.wait_reason = 13; }
         ProcessWaitReason::Ext2GuardedReaderAdmission => { result.wait_reason = 14; }
         ProcessWaitReason::TaskMutex => { result.wait_reason = 15; }
+        ProcessWaitReason::PollTable => { result.wait_reason = 16; }
     }
     result.saved_sp = record.saved_sp;
     result.stack_bottom = 0;
@@ -2039,6 +2048,7 @@ private fn kernel_process_protocol_reason(reason: ProcessWaitReason)
         ProcessWaitReason::Ext2GuardedMutation => { return 13; }
         ProcessWaitReason::Ext2GuardedReaderAdmission => { return 14; }
         ProcessWaitReason::TaskMutex => { return 15; }
+        ProcessWaitReason::PollTable => { return 16; }
     }
 }
 
@@ -3091,6 +3101,7 @@ fn kernel_process_monitor_proc(stopped: borrow MachineStopped[&kernel_world_stop
         ProcessWaitReason::Ext2GuardedMutation => { ddb_put_udec(13); }
         ProcessWaitReason::Ext2GuardedReaderAdmission => { ddb_put_udec(14); }
         ProcessWaitReason::TaskMutex => { ddb_put_udec(15); }
+        ProcessWaitReason::PollTable => { ddb_put_udec(16); }
     }
     ddb_puts(" saved_sp=");
     ddb_put_hex(saved_sp);
@@ -3899,6 +3910,8 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[lock],
     record.credentials = root;
     record.sigsuspend_saved_mask = 0;
     record.sigsuspend_mask_saved = false;
+    record.poll_triggered = false;
+    record.poll_walk_woke = false;
     record.sigwait_suspend = false;
     record.parked_activity = KernelActivity::None;
     record.parked_syscall = 0;
@@ -10075,6 +10088,16 @@ private fn kernel_process_block_would_miss(
         // (kernel_process_tick_wake_scan) wakes a Blocked waiter whose
         // deadline has passed, whenever it passed.
         ProcessWaitReason::Deadline => { return false; }
+        // GitHub issue #1957 slice 2b: a walk that found the poller's entry
+        // set poll_triggered under this lock after the poller registered,
+        // and a signal raised while it was Running woke nobody; either is
+        // seen here (kernel/models/WaitQueue.tla, NoLostWakeup and
+        // NoSleepWithSignal). A caught signal is already answered above;
+        // this adds one whose default action ends the process.
+        ProcessWaitReason::PollTable => {
+            let poller: &mut ProcessRecord = scheduled_process_record_live_locked(guard, from);
+            return poller.poll_triggered || process_poll_signal_of(poller);
+        }
         // A signal is raised under this lock (#570); one raised inside the
         // window is pending here.
         ProcessWaitReason::Signal => {
@@ -11326,6 +11349,21 @@ fn process_signal_interrupt_of(record: borrow &mut ProcessRecord) -> usize {
     return 0;
 }
 
+// GitHub issue #1957 slice 2b: a pending signal that ends ppoll's in-place
+// sleep -- one with a handler (process_signal_interrupt_of), or one whose
+// default action ends the process -- under the mask in force, which is the
+// ppoll's own while it waits. An ignored one does not.
+fn process_poll_signal_of(record: borrow &mut ProcessRecord) -> bool {
+    if (process_signal_interrupt_of(record) != 0) { return true; }
+    for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
+        if ((record.pending_signals[0] & kernel_process_signal_bit(index)) != 0 &&
+            process_signal_terminates(record, index)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Query without consuming a signal or changing another wait's bookkeeping.
 fn kernel_process_current_directory_signal_pending(
         current: borrow ProcessCurrent[process, ProcessState::Running]) -> bool {
@@ -11536,10 +11574,13 @@ private fn kernel_process_signal_deliver_traced(
         scheduled_process_state_of_locked(guard, target) == ProcessSlotState::Blocked) {
         let reason: ProcessWaitReason =
             scheduled_process_wait_reason_of_locked(guard, target);
+        // PollTable sleeps in place: its frame is the one it entered on, and
+        // the woken ppoll answers EINTR itself (#1957 slice 2b).
         let rewound: bool =
             reason == ProcessWaitReason::NetRx ||
             reason == ProcessWaitReason::UartTx ||
             reason == ProcessWaitReason::Pipe ||
+            reason == ProcessWaitReason::PollTable ||
             (reason == ProcessWaitReason::UartRx &&
              record.uart_block_delivery == UartBlockDelivery::Read);
         match scheduled_process_blocked_take(guard, target) {
@@ -11971,7 +12012,10 @@ private fn kernel_process_tick_wake_due_of(
         guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> u64 !{unsafe} {
     let reason: ProcessWaitReason =
         scheduled_process_record_wait_reason_locked(guard, slot);
-    if (reason == ProcessWaitReason::NetRx) { return 1; }
+    // GitHub issue #1957 slice 2b: ppoll's in-place sleep wakes on every
+    // tick (#1970's floor, and its own deadline, which it checks itself).
+    if (reason == ProcessWaitReason::NetRx ||
+        reason == ProcessWaitReason::PollTable) { return 1; }
     if (reason == ProcessWaitReason::Deadline ||
         reason == ProcessWaitReason::Signal) {
         let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
@@ -12064,10 +12108,14 @@ private fn kernel_process_tick_wake_one(
             let rerun: bool = reason == ProcessWaitReason::Deadline &&
                 (armed == PROCESS_DEADLINE_RERUN ||
                  armed == PROCESS_DEADLINE_RERUN_EACH_TICK);
+            // NetRx reruns its syscall; PollTable sleeps in place and
+            // returns to its own loop. Neither has a result to write.
+            let resumes: bool = reason == ProcessWaitReason::NetRx ||
+                reason == ProcessWaitReason::PollTable;
             if (rerun) {
                 let parked = scheduled_process_parked_frame(owner);
                 el0_context_retry_syscall(parked);
-            } else if (reason != ProcessWaitReason::NetRx) {
+            } else if (resumes == false) {
                 let parked = scheduled_process_parked_frame(owner);
                 el0_context_set_x0(
                     parked,
@@ -12077,7 +12125,7 @@ private fn kernel_process_tick_wake_one(
                 Place::Empty => { 0 }
                 Place::Full(lists) => { lists.watched_pid }
             };
-            if (reason != ProcessWaitReason::NetRx && watched_pid != 0 &&
+            if (resumes == false && watched_pid != 0 &&
                 scheduled_process_record_owned(owner).pid == watched_pid) {
                 let raw_core: usize = cpu_id();
                 if (raw_core < KERNEL_MAX_CORES) {
@@ -12102,7 +12150,7 @@ private fn kernel_process_tick_wake_one(
                 // answers from what is ready then.
                 scheduled_process_record_owned(owner).pending_block_reason = ProcessWaitReason::Deadline;
                 scheduled_process_record_owned(owner).deadline_result = 0;
-            } else if (reason != ProcessWaitReason::NetRx) {
+            } else if (resumes == false) {
                 scheduled_process_record_owned(owner).deadline_ticks = 0;
                 scheduled_process_record_owned(owner).deadline_result = 0;
                 scheduled_process_record_owned(owner).sigwait_set = 0;
@@ -12441,6 +12489,89 @@ fn kernel_process_pipe_wake(pipe: usize) !{unsafe} {
         }
     }
     process_run_unlock(guard);
+}
+
+// GitHub issue #1957 slice 2b: the scheduler's half of ppoll's wait-queue
+// sleep (Linux's pollwake and pwq->triggered, fs/select.c).
+//
+// The tag a poller registers under: its record's slot, with the low bit
+// set so no tag is 0.
+fn kernel_process_poll_waiter_tag(original: ProcessWaitIdentity) -> usize {
+    return original.slot.word | 1;
+}
+
+// A walk found `tag`'s entry: the poller looks again. A poller Blocked on
+// PollTable becomes Ready and resumes its sleep's caller; one still Running
+// gets poll_triggered, which its Blocked publication re-checks
+// (kernel_process_block_would_miss), so a walk between its registration and
+// its sleep is not lost. A stale tag (a record reused since) costs a
+// spurious look, which the poller's loop tolerates.
+fn kernel_process_poll_wake(tag: usize) !{unsafe} {
+    if (tag == 0) { return; }
+    let mut slot: ProcessSlot = process_slot_from_pool(tag ^ 1);
+    let guard = process_run_lock();
+    let state: ProcessSlotState = scheduled_process_record_state_locked(guard, slot);
+    if (state != ProcessSlotState::Free && state != ProcessSlotState::Constructing) {
+        match scheduled_process_record_locked(guard, slot) {
+            ProcessRecordLookup::Absent => {}
+            ProcessRecordLookup::Found(found) => {
+                let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+                record.poll_triggered = true;
+                if (state == ProcessSlotState::Blocked &&
+                    scheduled_process_record_wait_reason_locked(guard, slot) ==
+                        ProcessWaitReason::PollTable) {
+                    record.poll_walk_woke = true;
+                    match scheduled_process_blocked_take_slot(guard, slot) {
+                        ScheduledProcessBlockedTakeResult::Missing => {}
+                        ScheduledProcessBlockedTakeResult::Blocked(resources) => {
+                            let (owner, blocked) = resources;
+                            let ready = scheduled_process_wake(guard, owner, blocked);
+                            scheduled_process_release(owner, ready);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    process_run_unlock(guard);
+}
+
+// The start of one ppoll pass: no walk has found this poller yet. A walk
+// after this either finds the descriptor ready for the pass's scan or its
+// registration, and sets the flag.
+fn kernel_process_current_poll_begin() {
+    let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => { return; }
+    };
+    let guard = process_run_lock();
+    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, current_task);
+    record.poll_triggered = false;
+    record.poll_walk_woke = false;
+    process_run_unlock(guard);
+}
+
+// After a pass found nothing ready: a pending signal ends the call (EINTR),
+// as do_poll's signal_pending does.
+fn kernel_process_current_poll_signal_pending() -> bool {
+    let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => { return false; }
+    };
+    let guard = process_run_lock();
+    let pending: bool = process_poll_signal_of(
+        scheduled_process_record_live_locked(guard, current_task));
+    process_run_unlock(guard);
+    return pending;
+}
+
+// Whether a walk, rather than a tick or a signal, ended the last sleep.
+fn kernel_process_current_poll_walk_woke() -> bool {
+    let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
+        ProcessCurrentRead::Idle => { return false; }
+    };
+    let guard = process_run_lock();
+    let woke: bool = scheduled_process_record_live_locked(guard, current_task).poll_walk_woke;
+    process_run_unlock(guard);
+    return woke;
 }
 
 fn kernel_process_block_uart(current: borrow FrameRef[process, level])
@@ -14405,6 +14536,7 @@ fn kernel_process_crash_wait_reason() -> usize !{unsafe} {
         ProcessWaitReason::Ext2GuardedMutation => { return 13; }
         ProcessWaitReason::Ext2GuardedReaderAdmission => { return 14; }
         ProcessWaitReason::TaskMutex => { return 15; }
+        ProcessWaitReason::PollTable => { return 16; }
     }
 }
 
@@ -16585,6 +16717,21 @@ fn kernel_ext2_drain_sleep(admission: borrow Ext2DrainGuard[&ext2_mutation_lock]
         ProcessExt2Park::RetryAcquire => { return true; }
         ProcessExt2Park::NoOrdinaryStack => { return false; }
     }
+}
+
+// GitHub issue #1957 slice 2b (D40, extended): ppoll's sleep, in place on
+// the frame it entered on, under reason PollTable. Unlike the TaskMutex
+// sleep it is interruptible: kernel_process_block_would_miss refuses it
+// for poll_triggered or a pending signal, and a walk
+// (kernel_process_poll_wake), every tick, and a signal the poll's mask lets
+// through each end it. It always departs to idle, as the guarded ext2
+// waits do. The caller has ended its ProcessCurrent (kernel_process_ext2_
+// wait_begin) and takes it back after (kernel_process_ext2_wait_complete),
+// as the parked pipe take does, so no witness word is needed.
+fn kernel_process_poll_park(frame: borrow FrameRef[process, ExceptionLevel::El0],
+        original: ProcessWaitIdentity) -> ProcessExt2Park
+        !{may_block, requires_irq_unmasked} {
+    return kernel_process_ext2_limited_park(frame, original, ProcessWaitReason::PollTable, 16);
 }
 
 private fn kernel_process_sleep_in_place(original: ProcessWaitIdentity,

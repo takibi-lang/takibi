@@ -231,8 +231,8 @@ budget is 1.06 s (21% of 5 s), and the whole check runs 2.6 s cold.
 ## Region statics and header overlays (GitHub issue #986 slice 2)
 
 Two more memory-safety decisions write obligations in the init format
-(`; takibi-init-obligation v1`, so they count against the same 5 s cold
-budget):
+(`; takibi-init-obligation v1`, so they count against the same cold
+budget, docs/VERIFICATION_DESIGN.md):
 
 - `rule: region`. When `Types.unify_static`'s polynomial normal form says two
   different static terms are equal -- the offset and count arithmetic that
