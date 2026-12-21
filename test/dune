@@ -13,7 +13,8 @@
        ../kernel/lib/atomic_word.tkb ../kernel/lib/spinlock.tkb
        ../kernel/lib/mutex.tkb ../kernel/lib/locked_cell.tkb
        ../kernel/lib/execution_model.tkb
-       ../kernel/lib/wait_queue.tkb)
+       ../kernel/lib/wait_queue.tkb
+        ../scripts/allowed_callers.tsv)
  (action (progn)))
 
 (test

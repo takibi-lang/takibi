@@ -11,7 +11,8 @@
 // task_mutex_wait.tkb, so the production image carried the reader unused.
 // task_mutex_wait.tkb now calls task_mutex_no_task_spin_count as a
 // root-supplied hook: this file defines it for the test root, and
-// kernel/init/production.tkb defines an empty one for a production root.
+// kernel/init/production_workload.tkb defines an empty one for a production
+// root.
 //
 // Current limitations:
 // - The count is a single atomic word for every TaskMutex; it does not say

@@ -93,3 +93,16 @@ fn reverted_control_830_core0() -> bool {
 fn reverted_control_1194_no_pan() -> bool {
     return false;
 }
+
+// kernel/kernel/task_mutex_spin_evidence.tkb: a TaskMutex take with no task
+// that found the word held (#1586, #1638). Nothing in a production image
+// reads the count. Here, not in production.tkb, so the riscv32 neutral core
+// set, which measures this file, finds task_mutex_wait.tkb's hook (#1841).
+fn task_mutex_no_task_spin_count() {
+}
+
+// kernel/init/test_driver.tkb: the boot fixture's reap latch. A production
+// image runs no fixture. Here, not in production.tkb, for the same reason as
+// task_mutex_no_task_spin_count above (#1841).
+fn kernel_init_boot_fixture_reaped(reaper_pid: usize, status: ProcessEnd) {
+}

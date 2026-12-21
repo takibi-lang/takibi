@@ -40364,6 +40364,66 @@ let caller_policy_tests = [
     | Error e -> Alcotest.failf "refused: %s" (String.concat "; " e));
 ]
 
+(* GitHub issue #1841 slice 12: the committed process-run-guard rows of
+   scripts/allowed_callers.tsv, read as they are, refuse a raw mint or
+   release called from a file other than process.tkb. The program mirrors
+   the real callers; a planted caller in terminal_state.tkb must be named. *)
+let process_run_guard_policy planted =
+  Compilation_state.reset ();
+  ensure_inference_target ();
+  let guard = "kernel/kernel/process_run_guard.tkb"
+  and process = "kernel/kernel/process.tkb"
+  and other = "kernel/drivers/serial/terminal_state.tkb" in
+  let other_src = match planted with
+    | None -> "fn other_fn() -> u64 { return 0; }"
+    | Some target -> Printf.sprintf "fn planted() -> u64 { return %s(); }" target in
+  let prog = List.concat_map (fun (filename, src) ->
+    let lexbuf = Lexing.from_string src in
+    Lexing.set_filename lexbuf filename;
+    Parser.program Lexer.read lexbuf)
+    [guard, "fn process_run_guard_mint_raw() -> u64 { return 1; }\n\
+             fn process_run_guard_release_raw() -> u64 { return 2; }";
+     process, "fn process_run_lock() -> u64 { return process_run_guard_mint_raw(); }\n\
+               fn process_run_unlock() -> u64 { return process_run_guard_release_raw(); }\n\
+               fn process_run_unlock_observed() -> u64 { return process_run_guard_release_raw(); }";
+     other, other_src] in
+  let prog = Declared_type_resolver.run
+      (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog))) in
+  let types = Type_inf.infer_program prog in
+  let graph = Call_graph.collect prog types in
+  (* dune runs the test in _build/default/test; the rows name repository
+     paths, so read and check from _build/default. *)
+  let rows = In_channel.with_open_text "../scripts/allowed_callers.tsv" In_channel.input_lines
+    |> List.filter (fun l -> String.starts_with ~prefix:"process-run-guard-" l) in
+  Alcotest.(check int) "both committed rows" 2 (List.length rows);
+  let rules = Filename.temp_file "allowed_callers_1841" ".tsv" in
+  Out_channel.with_open_text rules (fun oc ->
+    List.iter (fun l -> output_string oc (l ^ "\n")) rows);
+  let cwd = Sys.getcwd () in
+  Sys.chdir "..";
+  let result = Fun.protect ~finally:(fun () -> Sys.chdir cwd; Sys.remove rules)
+      (fun () -> Kernel_caller_policy.check rules graph) in
+  result
+
+let process_run_guard_policy_tests =
+  let refused target row () =
+    match process_run_guard_policy (Some target) with
+    | Ok _ -> Alcotest.failf "accepted %s from terminal_state.tkb" target
+    | Error e ->
+        Alcotest.(check bool) "names the row and the planted caller" true
+          (List.exists (fun m -> contains_substring m row
+            && contains_substring m "terminal_state.tkb: planted uses") e) in
+  [
+  Alcotest.test_case "process run guard rows: process.tkb's callers are accepted" `Quick (fun () ->
+    match process_run_guard_policy None with
+    | Ok _ -> ()
+    | Error e -> Alcotest.failf "refused: %s" (String.concat "; " e));
+  Alcotest.test_case "process run guard rows: a raw mint from another file is refused" `Quick
+    (refused "process_run_guard_mint_raw" "process-run-guard-mint-callers");
+  Alcotest.test_case "process run guard rows: a raw release from another file is refused" `Quick
+    (refused "process_run_guard_release_raw" "process-run-guard-release-callers");
+]
+
 (* GitHub issue #1008 s3: --dma-fixed-module. *)
 let dma_module_check files =
   (* A fixed DMA allocation needs the target's cache contract: AArch64. *)
@@ -40449,6 +40509,7 @@ let wait_queue_tests = [
 let named_groups_unisolated = [
   "dma-module", dma_module_tests;
   "caller-policy", caller_policy_tests;
+  "process-run-guard-callers", process_run_guard_policy_tests;
   "modules", module_tests;
   "llvm-major", llvm_major_tests;
   "pointer-width-fold", pointer_width_fold_tests;
