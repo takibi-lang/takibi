@@ -136,20 +136,60 @@ private fn pipe_probe_pipe(flags: usize) -> (usize, usize) {
     return (read_end, write_end);
 }
 
+// Up to two pollfds (`nfds` 1 or 2) both asking `events`, one buffer and one
+// pointer cast for the array, the timeout and the clock: `wait` 0 is a zero
+// timeout, 1 none, more that many seconds. (ppoll's answer, the first
+// revents, the second, CLOCK_MONOTONIC seconds the call took.)
+private fn pipe_probe_poll_two(first: usize, second: usize, events: u8,
+                               nfds: usize, wait: usize)
+        -> (usize, u8, u8, usize) {
+    let mut area: [u8; 48];
+    for index: usize in 0..<48 { area[index] = 0; }
+    let base: usize = area as *u8 as usize;
+    area[0] = (first & 0xFF) as u8;
+    area[4] = events;
+    area[8] = (second & 0xFF) as u8;
+    area[12] = events;
+    let mut timeout_address: usize = base + 16;
+    if (wait == 1) { timeout_address = 0; }
+    if (wait > 1 && wait < 256) { area[16] = wait as u8; }
+    svc5(CLOCK_GETTIME_SYSCALL, 1, base + 32, 0, 0, 0);
+    let mut before: usize = 0;
+    for index: usize in 0..<8 { before = before | (area[32 + index] as usize << (index * 8)); }
+    let answer: usize = svc5(PPOLL_SYSCALL, base, nfds, timeout_address, 0, 8);
+    svc5(CLOCK_GETTIME_SYSCALL, 1, base + 32, 0, 0, 0);
+    let mut after: usize = 0;
+    for index: usize in 0..<8 { after = after | (area[32 + index] as usize << (index * 8)); }
+    let mut took: usize = 0;
+    if (after > before) { took = after - before; }
+    return (answer, area[6], area[14], took);
+}
+
 // One pollfd for `fd` asking `events`, polled with no timeout (`zero` false)
 // or a zero one: (ppoll's answer, revents).
 private fn pipe_probe_poll(fd: usize, events: u8, zero: bool) -> (usize, u8) {
-    let mut pollfd: [u8; 8];
-    for index: usize in 0..<8 { pollfd[index] = 0; }
-    pollfd[0] = (fd & 0xFF) as u8;
-    pollfd[4] = events;
-    let mut timeout: [u8; 16];
-    for index: usize in 0..<16 { timeout[index] = 0; }
-    let mut timeout_address: usize = 0;
-    if (zero) { timeout_address = timeout as *u8 as usize; }
-    let answer: usize = svc5(PPOLL_SYSCALL, pollfd as *u8 as usize, 1,
-                             timeout_address, 0, 8);
-    return (answer, pollfd[6]);
+    let mut wait: usize = 1;
+    if (zero) { wait = 0; }
+    let (answer, revents, unused, took) = pipe_probe_poll_two(fd, 0, events, 1, wait);
+    return (answer, revents);
+}
+
+// Read the waking child's 'R' from `read_end`, close it, and reap `child`
+// with status 0; `lost` names the failure of the read.
+private fn pipe_probe_take_wake(read_end: usize, child: usize,
+                                lost: borrow []const u8) {
+    let mut scratch: [u8; 8];
+    for index: usize in 0..<8 { scratch[index] = 0xFF; }
+    let address: usize = scratch as *u8 as usize;
+    if (svc5(READ_SYSCALL, read_end, address, 1, 0, 0) != 1 ||
+        scratch[0] != 0x52) {
+        pipe_probe_fail(lost);
+    }
+    pipe_probe_close(read_end);
+    let reaped: usize = svc5(WAIT4_SYSCALL, child, address + 4, 0, 0, 0);
+    if (reaped != child || scratch[4] != 0 || scratch[5] != 0) {
+        pipe_probe_fail(bs"pipe-probe: the waking writer did not exit 0\n");
+    }
 }
 
 // SIGPIPE's action: SIG_IGN (1) or SIG_DFL (0).
@@ -341,8 +381,6 @@ private fn pipe_probe_wake() {
     }
     pipe_probe_close(write_end);
     let (answer, events) = pipe_probe_poll(read_end, POLLIN, false);
-    let mut byte: [u8; 1];
-    byte[0] = 0;
     // The writer exits right after its byte, so by the time this process
     // runs again the write end may be closed as well: POLLIN, with or
     // without POLLHUP, as on Linux. Each way to fail says which it is.
@@ -352,36 +390,16 @@ private fn pipe_probe_wake() {
     if ((events & POLLIN) == 0 || (events & ~(POLLIN | POLLHUP)) != 0) {
         pipe_probe_fail(bs"pipe-probe: a ppoll on an empty pipe woke with revents other than POLLIN and POLLHUP\n");
     }
-    if (svc5(READ_SYSCALL, read_end, byte as *u8 as usize, 1, 0, 0) != 1 ||
-        byte[0] != 0x52) {
-        pipe_probe_fail(bs"pipe-probe: a ppoll on an empty pipe did not wake for the write on cpu 1\n");
-    }
-    pipe_probe_close(read_end);
-    let mut status: [u8; 4];
-    for index: usize in 0..<4 { status[index] = 0xFF; }
-    let reaped: usize = svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0);
-    if (reaped != child || status[0] != 0 || status[1] != 0) {
-        pipe_probe_fail(bs"pipe-probe: the waking writer did not exit 0\n");
-    }
+    pipe_probe_take_wake(read_end, child,
+        bs"pipe-probe: a ppoll on an empty pipe did not wake for the write on cpu 1\n");
     pipe_probe_say(bs"pipe-probe: a ppoll with no timeout slept on an empty pipe until cpu 1 wrote\n");
 }
 
-// GitHub issue #1957: two pipes in one ppoll with no timeout. Only the second
-// is written, by a child on CPU 1 after 50 ms. The call sleeps until that
-// write and reports the second descriptor alone (Linux's do_poll waits on
-// every polled file's queue, fs/select.c).
-// CLOCK_MONOTONIC's whole seconds.
-private fn pipe_probe_seconds() -> usize {
-    let mut now: [u8; 16];
-    for index: usize in 0..<16 { now[index] = 0; }
-    svc5(CLOCK_GETTIME_SYSCALL, 1, now as *u8 as usize, 0, 0, 0);
-    let mut seconds: usize = 0;
-    for index: usize in 0..<8 { seconds = seconds | (now[index] as usize << (index * 8)); }
-    return seconds;
-}
-
-// Timed (`timed` true): a 10 s timeout, and the call must wake within 2 s of
-// starting, not at its deadline (#1970).
+// GitHub issue #1957: two pipes in one ppoll. Only the second is written,
+// by a child on CPU 1 after 50 ms. The call sleeps until that write and
+// reports the second descriptor alone (Linux's do_poll waits on every polled
+// file's queue, fs/select.c). Timed (`timed` true): a 10 s timeout that must
+// not be slept out -- the call wakes within 2 s (#1970).
 private fn pipe_probe_mixed_wake(timed: bool) {
     let (idle_read, idle_write) = pipe_probe_pipe(0);
     let (read_end, write_end) = pipe_probe_pipe(0);
@@ -391,44 +409,23 @@ private fn pipe_probe_mixed_wake(timed: bool) {
         pipe_probe_fail(bs"pipe-probe: fork failed\n");
     }
     pipe_probe_close(write_end);
-    let mut pollfds: [u8; 16];
-    for index: usize in 0..<16 { pollfds[index] = 0; }
-    pollfds[0] = (idle_read & 0xFF) as u8;
-    pollfds[4] = POLLIN;
-    pollfds[8] = (read_end & 0xFF) as u8;
-    pollfds[12] = POLLIN;
-    let mut timeout: [u8; 16];
-    for index: usize in 0..<16 { timeout[index] = 0; }
-    timeout[0] = 10;
-    let mut timeout_address: usize = 0;
-    if (timed) { timeout_address = timeout as *u8 as usize; }
-    let before: usize = pipe_probe_seconds();
-    let answer: usize = svc5(PPOLL_SYSCALL, pollfds as *u8 as usize, 2,
-                             timeout_address, 0, 8);
-    if (timed && pipe_probe_seconds() > before + 2) {
+    let mut wait: usize = 1;
+    if (timed) { wait = 10; }
+    let (answer, idle_events, events, took) =
+        pipe_probe_poll_two(idle_read, read_end, POLLIN, 2, wait);
+    if (timed && took > 2) {
         pipe_probe_fail(bs"pipe-probe: a timed ppoll on two pipes woke at its deadline, not at the write\n");
     }
     if (answer != 1) {
         pipe_probe_fail(bs"pipe-probe: a ppoll on two empty pipes returned without one ready descriptor\n");
     }
-    if (pollfds[6] != 0 || (pollfds[14] & POLLIN) == 0) {
+    if (idle_events != 0 || (events & POLLIN) == 0) {
         pipe_probe_fail(bs"pipe-probe: a ppoll on two empty pipes reported the wrong descriptor\n");
     }
-    let mut byte: [u8; 1];
-    byte[0] = 0;
-    if (svc5(READ_SYSCALL, read_end, byte as *u8 as usize, 1, 0, 0) != 1 ||
-        byte[0] != 0x52) {
-        pipe_probe_fail(bs"pipe-probe: a ppoll on two empty pipes did not wake for the write on cpu 1\n");
-    }
-    pipe_probe_close(read_end);
+    pipe_probe_take_wake(read_end, child,
+        bs"pipe-probe: a ppoll on two empty pipes did not wake for the write on cpu 1\n");
     pipe_probe_close(idle_read);
     pipe_probe_close(idle_write);
-    let mut status: [u8; 4];
-    for index: usize in 0..<4 { status[index] = 0xFF; }
-    let reaped: usize = svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0);
-    if (reaped != child || status[0] != 0 || status[1] != 0) {
-        pipe_probe_fail(bs"pipe-probe: the waking writer did not exit 0\n");
-    }
     if (timed) {
         pipe_probe_say(bs"pipe-probe: a ppoll with a 10 s timeout on two pipes woke soon after cpu 1 wrote the second\n");
     } else {
