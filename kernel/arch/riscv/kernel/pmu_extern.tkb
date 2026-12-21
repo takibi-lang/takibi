@@ -20,3 +20,10 @@ fn pmu_count_supported() -> usize { return 0; }
 fn pmu_count_start() {}
 fn pmu_count_cycles() -> usize { return 0; }
 fn pmu_count_instructions() -> usize { return 0; }
+
+// GitHub issue #1841 slice 10: the arm64 name (kernel/arch/arm64/kernel/
+// gicv2.tkb) for the interrupt-controller enable state an interval that
+// collected no samples prints. With no sampler there is no PMU interrupt
+// to report, so the answer is zero, as for the other unsupported reads.
+#[test_only]
+fn platform_pmu_irq_debug() -> usize { return 0; }
