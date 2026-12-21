@@ -722,6 +722,10 @@ CORE_SET = [
     "kernel/init/boot_prologue.tkb",
     "kernel/kernel/profile_session.tkb",
     "kernel/init/production_workload.tkb",
+    # #1841 slice 14: defines user_range_leaf_table_span and
+    # user_probe_root_write_byte, which address_space and process_image
+    # call; it uncovers no further undefined name.
+    "kernel/mm/user_memory.tkb",
 ]
 CORE_FRONTIER = ("type-check", "Undefined function: platform_world_stop_notify")
 # The functions the core set's type-check reports undefined (#1841 slice
@@ -741,7 +745,6 @@ mmu_process_stack_layout_ok mmu_process_stack_map mmu_process_stack_readable
 mmu_process_stack_release mmu_process_stack_va mmu_pte_clear
 mmu_pte_reprotect mmu_pte_update mmu_root_table_of mmu_user_leaf_install
 platform_init platform_world_stop_notify
-user_probe_root_write_byte user_range_leaf_table_span
 virtio_blk_capacity_sectors
 """.split())
 UNDEFINED_RE = re.compile(r"Undefined function: ([A-Za-z_][A-Za-z_0-9]*)")
