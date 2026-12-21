@@ -2,11 +2,11 @@
   "date": "2026-12-21",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "d3b254a8d64e3c230b5d7e0a23ebdb5f752907f767a9783aba6625c92b2fb3d0",
-  "workload": "Issue #1980 (with #1978): read(2), write(2), fcntl's F_SETFD/F_DUPFD gate and syscall_fd_is_plain become one exhaustive match over UnifiedFdKind; a directory read is EISDIR; /dev/zero opens in any access mode and discards writes; two EL0 fixtures in kernel/tests/ext2/fixtures.sh. Measured both kernels against origin/main a3f592682.",
+  "source_sha256": "35ecc5811746e5df4c47153d288da0e9b25187b3d92b88fc44f4111d33d5c7dc",
+  "workload": "Issues #1987 and #1988: fstat (arm64 80) answers per descriptor kind through one exhaustive match over UnifiedFdKind, sharing a single struct stat writer with newfstatat; lseek and close become one exhaustive match each; lseek on /dev/null and /dev/zero answers 0. /bin/pipe-probe (an EL0 program in the ext2 image) gains fd-kinds checks. Measured both kernels against the #1980 head a71820770 this branch stacks on.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against origin/main (a3f592682): text qemu 947156 -> 947660 (+504), rpi5 4377520 -> 4377264 (-256); data and bss unchanged; no data/BSS symbol changed size; rpi5 usb_provision_container 3368621 -> 3367847; usable_ram_start unchanged on both. Production images: text qemu +504, rpi5 -256, data/bss unchanged. kernel-memory-map-check passes in the measurement. Adopted: the cost is small and buys compile-time exhaustive read/write/fcntl dispatch.",
+  "assessment": "Measured with scripts/space_delta.py against a71820770: text qemu 947660 -> 948196 (+536), rpi5 4377264 -> 4378216 (+952); data and bss unchanged; no data/BSS symbol changed size; rpi5 usb_provision_container 3367847 -> 3368143 (the probe in the embedded image); usable_ram_start unchanged on both. Production images: text qemu +536, rpi5 +952, data/bss unchanged. Adopted: the cost is small and buys fstat and compile-time exhaustive lseek/close dispatch.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }

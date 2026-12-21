@@ -2193,3 +2193,7 @@ Measured with `scripts/space_delta.py origin/main` at 7b5e2277f: test-image text
 ## #1980 read/write/fcntl dispatch by descriptor kind (measured)
 
 Measured with `scripts/space_delta.py origin/main` at a3f592682: test-image text qemu +504 B, rpi5 -256 B; data and bss unchanged; no data/BSS symbol changed size; rpi5 `usb_provision_container` -774 B (the ext2 fixture script in the embedded image); `usable_ram_start` unchanged. Production text qemu +504 B, rpi5 -256 B, data and bss unchanged. Adopted.
+
+## #1987/#1988 fstat, lseek and close by descriptor kind (measured)
+
+Measured with `scripts/space_delta.py a71820770` (the #1980 head this branch stacks on): test-image text qemu +536 B, rpi5 +952 B; data and bss unchanged; no data/BSS symbol changed size; rpi5 `usb_provision_container` +296 B (pipe-probe in the embedded image); `usable_ram_start` unchanged. Production text qemu +536 B, rpi5 +952 B, data and bss unchanged. Adopted.
