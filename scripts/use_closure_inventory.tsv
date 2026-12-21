@@ -22,10 +22,6 @@ ref	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel_tcp_ddb_connection_pe
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel_uart_rx_queued_hint	fn	kernel/drivers/serial/uart_rx_ring.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	net_pending_state_code	fn	kernel/net/netconfig.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	network_capability_ddb_stored	fn	kernel/net/socket_capability.tkb
-ref	kernel/arch/arm64/kernel/exception_evidence.tkb	profile_session_dump	fn	kernel/kernel/profile_session.tkb
-ref	kernel/arch/arm64/kernel/exception_evidence.tkb	profile_session_dumpable	fn	kernel/kernel/profile_session.tkb
-ref	kernel/arch/arm64/kernel/exception_evidence.tkb	profile_session_stop	fn	kernel/kernel/profile_session.tkb
-ref	kernel/arch/arm64/kernel/exception_evidence.tkb	profile_session_sync	fn	kernel/kernel/profile_session.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	uart_debug_getc	fn	kernel/drivers/serial/platform_uart_common.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	virtio_blk_completion_count	fn	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	virtio_blk_completion_max	fn	kernel/drivers/block/virtio_blk.tkb
@@ -263,8 +259,6 @@ ref	kernel/fs/ext2/mutation_lock.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/fs/ext2/mutation_lock.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/fs/ext2/mutation_lock.tkb	kernel_ext2_drain_sleep	fn	kernel/kernel/process.tkb
 ref	kernel/fs/ext2/mutation_lock.tkb	task_mutex_acquire	fn	kernel/kernel/task_mutex_wait.tkb
-ref	kernel/fs/procfs.tkb	IRQSOFF_DEPTH	const	kernel/kernel/profile_session.tkb
-ref	kernel/fs/procfs.tkb	IrqsoffRead	type	kernel/kernel/profile_session.tkb
 ref	kernel/fs/procfs.tkb	LINUX_EBADF	global	kernel/kernel/syscall.tkb
 ref	kernel/fs/procfs.tkb	LINUX_EBUSY	global	kernel/kernel/syscall.tkb
 ref	kernel/fs/procfs.tkb	LINUX_EINVAL	global	kernel/fs/ext2/ext2_syscall.tkb
@@ -272,8 +266,6 @@ ref	kernel/fs/procfs.tkb	LINUX_EIO	global	kernel/fs/ext2/ext2_syscall.tkb
 ref	kernel/fs/procfs.tkb	LINUX_ENODEV	global	kernel/kernel/syscall.tkb
 ref	kernel/fs/procfs.tkb	LINUX_ENOMEM	global	kernel/kernel/syscall.tkb
 ref	kernel/fs/procfs.tkb	LINUX_ESRCH	global	kernel/kernel/syscall.tkb
-ref	kernel/fs/procfs.tkb	ProfileControlResult	type	kernel/kernel/profile_session.tkb
-ref	kernel/fs/procfs.tkb	irqsoff_core_read	fn	kernel/kernel/profile_session.tkb
 ref	kernel/fs/procfs.tkb	platform_fan_rpm	fn	kernel/platform/qemu/fan_absent.tkb
 ref	kernel/fs/procfs.tkb	platform_fan_rpm	fn	kernel/platform/rpi5/fan.tkb
 ref	kernel/fs/procfs.tkb	platform_fan_set	fn	kernel/platform/qemu/fan_absent.tkb
@@ -282,12 +274,6 @@ ref	kernel/fs/procfs.tkb	platform_fan_state	fn	kernel/platform/qemu/fan_absent.t
 ref	kernel/fs/procfs.tkb	platform_fan_state	fn	kernel/platform/rpi5/fan.tkb
 ref	kernel/fs/procfs.tkb	platform_thermal_read	fn	kernel/platform/qemu/fan_absent.tkb
 ref	kernel/fs/procfs.tkb	platform_thermal_read	fn	kernel/platform/rpi5/fan.tkb
-ref	kernel/fs/procfs.tkb	profile_session_control	fn	kernel/kernel/profile_session.tkb
-ref	kernel/fs/procfs.tkb	profile_session_core_lost	fn	kernel/kernel/profile_session.tkb
-ref	kernel/fs/procfs.tkb	profile_session_core_stored	fn	kernel/kernel/profile_session.tkb
-ref	kernel/fs/procfs.tkb	profile_session_depth_now	fn	kernel/kernel/profile_session.tkb
-ref	kernel/fs/procfs.tkb	profile_session_mode_now	fn	kernel/kernel/profile_session.tkb
-ref	kernel/fs/procfs.tkb	profile_session_period_now	fn	kernel/kernel/profile_session.tkb
 ref	kernel/init/boot_memory.tkb	platform_memory_detect	fn	kernel/platform/qemu/memory.tkb
 ref	kernel/init/boot_memory.tkb	platform_memory_detect	fn	kernel/platform/rpi5/memory.tkb
 ref	kernel/init/boot_prologue.tkb	kernel_boot_stack_arm	fn	kernel/kernel/process.tkb
@@ -440,7 +426,6 @@ ref	kernel/kernel/process.tkb	process_image_record_ensure	fn	kernel/mm/process_i
 ref	kernel/kernel/process.tkb	process_image_record_live_count	fn	kernel/mm/process_image.tkb
 ref	kernel/kernel/process.tkb	process_image_record_release	fn	kernel/mm/process_image.tkb
 ref	kernel/kernel/process.tkb	process_image_record_release_owned	fn	kernel/mm/process_image.tkb
-ref	kernel/kernel/process.tkb	profile_timeline_schedule	fn	kernel/kernel/profile_timeline.tkb
 ref	kernel/kernel/process.tkb	reverted_control_1194_no_pan	fn	kernel/kernel/reverted_control.tkb
 ref	kernel/kernel/process.tkb	tcp_pin_cost_clock	fn	kernel/net/tcp.tkb
 ref	kernel/kernel/process.tkb	terminal_rx_pending	fn	kernel/drivers/serial/terminal_state.tkb
@@ -455,9 +440,6 @@ ref	kernel/kernel/process.tkb	workload_busy_starve_skips	fn	kernel/kernel/worklo
 ref	kernel/kernel/process.tkb	workload_clone_note	fn	kernel/kernel/workload_evidence.tkb
 ref	kernel/kernel/process.tkb	workload_exec_commit_note	fn	kernel/kernel/workload_evidence.tkb
 ref	kernel/kernel/process.tkb	workload_peer_read_reaped	fn	kernel/kernel/workload_evidence.tkb
-ref	kernel/kernel/process.tkb	workload_profile_idle_enter	fn	kernel/kernel/workload_profile.tkb
-ref	kernel/kernel/process.tkb	workload_profile_note_block	fn	kernel/kernel/workload_profile.tkb
-ref	kernel/kernel/process.tkb	workload_profile_note_wakeup	fn	kernel/kernel/workload_profile.tkb
 ref	kernel/kernel/process.tkb	workload_settings_wake_note_ready	fn	kernel/kernel/workload_evidence.tkb
 ref	kernel/kernel/process.tkb	workload_settings_wake_note_reblock	fn	kernel/kernel/workload_evidence.tkb
 ref	kernel/kernel/process.tkb	workload_settings_wake_note_running	fn	kernel/kernel/workload_evidence.tkb
@@ -476,7 +458,6 @@ ref	kernel/kernel/profile_samples.tkb	profile_session_sampling	fn	kernel/kernel/
 ref	kernel/kernel/profile_session.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/profile_session.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/kernel/profile_session.tkb	kernel_process_current_pid	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/profile_session.tkb	profile_sample_interval_active	fn	kernel/kernel/profile_samples.tkb
 ref	kernel/kernel/profile_timeline.tkb	irq_save	fn	kernel/arch/arm64/boot/cpu.tkb
 ref	kernel/kernel/profile_timeline.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
 ref	kernel/kernel/profile_timeline.tkb	mutex_irq_restore	fn	kernel/lib/pool_lock.tkb
@@ -567,9 +548,6 @@ ref	kernel/kernel/task_mutex_wait.tkb	task_mutex_no_task_spin_count	fn	kernel/ke
 ref	kernel/kernel/tcp_connection_contention_evidence.tkb	NetRxCanAcquire	type	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/kernel/tcp_connection_contention_evidence.tkb	NetRxCanAcquire	type	kernel/drivers/net/virtio_net.tkb
 ref	kernel/kernel/tcp_connection_contention_evidence.tkb	TcpConnectionProbeStep	type	kernel/kernel/tcp_evidence.tkb
-ref	kernel/kernel/tcp_connection_contention_evidence.tkb	irqsoff_close	fn	kernel/kernel/profile_session.tkb
-ref	kernel/kernel/tcp_connection_contention_evidence.tkb	irqsoff_open	fn	kernel/kernel/profile_session.tkb
-ref	kernel/kernel/tcp_connection_contention_evidence.tkb	irqsoff_standing_pause	fn	kernel/kernel/profile_session.tkb
 ref	kernel/kernel/tcp_connection_contention_evidence.tkb	tcp_connection_probe_step	fn	kernel/kernel/tcp_evidence.tkb
 ref	kernel/kernel/tcp_evidence.tkb	NetRxAcquire	type	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/kernel/tcp_evidence.tkb	NetRxAcquire	type	kernel/drivers/net/virtio_net.tkb

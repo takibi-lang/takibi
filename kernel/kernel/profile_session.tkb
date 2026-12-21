@@ -71,6 +71,7 @@ use "kernel/arch/@/kernel/debug_uart.tkb";
 use "kernel/lib/occupancy.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/printk/number.tkb";
+use "kernel/kernel/profile_samples.tkb";
 module prof;  // #1008: the profiling module, listed by kernel/kernel/profile.tkb
 
 // Frames kept per sample: the interrupted PC plus up to this many - 1

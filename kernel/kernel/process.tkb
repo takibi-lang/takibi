@@ -35,6 +35,8 @@ use "kernel/lib/locked_cell.tkb";
 use "kernel/arch/@/kernel/debug_uart.tkb";
 use "kernel/kernel/wait_status.tkb";
 use "kernel/printk/number.tkb";
+use "kernel/kernel/workload_profile.tkb";
+use "kernel/kernel/profile_timeline.tkb";
 
 // Current limitations (2026-10-20, issues #295 and #831). Keep this list
 // current as call sites change; a limitation that goes stale here is worse
