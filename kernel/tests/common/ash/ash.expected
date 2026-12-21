@@ -253,6 +253,7 @@ pipe-probe: a ppoll with no timeout slept on an empty pipe until cpu 1 wrote
 pipe-probe: a ppoll with no timeout on two pipes slept until cpu 1 wrote the second
 pipe-probe: a ppoll with a 10 s timeout on two pipes woke soon after cpu 1 wrote the second
 fd-status: open and duplicate share flags, pipe ends and sockets report access, closed fd returns EBADF
+fd-kinds: fstat, lseek and close of the terminal, /dev/zero, /dev/null, / and /proc match Linux
 pipe-cloexec: execve closed the O_CLOEXEC pair at 5 and 6 and kept the plain pair at 3 and 4
 3000
 y

@@ -3707,35 +3707,50 @@ private inline fn syscall_seek_offset(base: usize, offset: usize) -> SyscallSeek
     return SyscallSeekOffset::Position(position);
 }
 
-// lseek(fd, offset, whence): an ext2 or procfs file moves its shared offset
-// (SEEK_SET, SEEK_CUR, and SEEK_END from the inode's size); a directory
+// lseek(fd, offset, whence), one arm per descriptor kind, as Linux's
+// vfs_llseek (fs/read_write.c) calls the file's own llseek (GitHub issue
+// #1988). An ext2 or procfs file moves its shared offset; a directory
 // accepts a rewind or a current-position query, both with displacement 0;
-// a pipe, socket or terminal is ESPIPE, as on
-// Linux. A position below 0 or past 2^63 is EINVAL. SEEK_DATA/SEEK_HOLE
-// are EINVAL.
+// a pipe, socket or terminal is ESPIPE (their files are not FMODE_LSEEK);
+// /dev/null and /dev/zero answer 0 for any offset and whence, as
+// null_lseek (drivers/char/mem.c). An unused descriptor is EBADF.
 fn syscall_lseek(fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
-    if (kernel_syscall_pipe_is_open(fd) || kernel_syscall_terminal_is_open(fd) ||
-        syscall_fd_is_socket(fd)) {
-        return LINUX_ESPIPE;
+    match unified_fd_kind(kernel_syscall_process_key(), fd) {
+        UnifiedFdKind::Empty => { return LINUX_EBADF; }
+        UnifiedFdKind::Terminal => { return LINUX_ESPIPE; }
+        UnifiedFdKind::OpenFile => { return syscall_lseek_file(fd, offset, whence); }
+        UnifiedFdKind::Directory => { return syscall_lseek_directory(fd, offset, whence); }
+        UnifiedFdKind::Listener => { return LINUX_ESPIPE; }
+        UnifiedFdKind::Connection => { return LINUX_ESPIPE; }
+        UnifiedFdKind::PipeRead => { return LINUX_ESPIPE; }
+        UnifiedFdKind::PipeWrite => { return LINUX_ESPIPE; }
+        UnifiedFdKind::ZeroDevice => { return 0; }
+        UnifiedFdKind::NullDevice => { return 0; }
     }
-    if (kernel_syscall_directory_is_open(fd)) {
-        if (whence == 1 && offset == 0) {
-            match unified_fd_offset(kernel_syscall_process_key(), fd) {
-                UnifiedOffsetResult::Missing => { return LINUX_EBADF; }
-                UnifiedOffsetResult::Found(position) => { return position; }
-            }
+}
+
+// A directory: a rewind to 0 or a zero-displacement SEEK_CUR query only,
+// where ext2's generic_file_llseek would take any position.
+private fn syscall_lseek_directory(fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
+    if (whence == 1 && offset == 0) {
+        match unified_fd_offset(kernel_syscall_process_key(), fd) {
+            UnifiedOffsetResult::Missing => { return LINUX_EBADF; }
+            UnifiedOffsetResult::Found(position) => { return position; }
         }
-        if (whence == 0 && offset == 0) {
-            if (kernel_syscall_file_set_offset(fd, 0) == false) {
-                return LINUX_EBADF;
-            }
-            return 0;
+    }
+    if (whence == 0 && offset == 0) {
+        if (kernel_syscall_file_set_offset(fd, 0) == false) {
+            return LINUX_EBADF;
         }
-        return LINUX_EINVAL;
+        return 0;
     }
-    if (kernel_syscall_file_is_open(fd) == false) {
-        return LINUX_EBADF;
-    }
+    return LINUX_EINVAL;
+}
+
+// An ext2 or procfs file: SEEK_SET, SEEK_CUR, and SEEK_END from the
+// inode's size (procfs EINVAL, as seq_lseek). A position below 0 or past
+// 2^63 is EINVAL, and so are SEEK_DATA and SEEK_HOLE.
+private fn syscall_lseek_file(fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
     let mut base: usize = 0;
     if (whence == 1) {
         base = kernel_syscall_file_offset(fd);
@@ -7935,14 +7950,6 @@ private fn syscall_fcntl_socket_admits(cmd: usize) -> usize {
     return LINUX_EBADF;
 }
 
-fn syscall_fd_is_socket(fd: usize) -> bool {
-    if (kernel_connected_fd_is_open(fd)) { return true; }
-    match kernel_listener_fd_lookup(fd) {
-        KernelListenerLookupResult::Missing => { return false; }
-        KernelListenerLookupResult::Found(found) => { return true; }
-    }
-}
-
 // GitHub issue #627: asynchronous SIGCHLD handlers, rt_sigsuspend and
 // rt_sigreturn -- what BusyBox ash's `wait` builtin needs. It masks SIGCHLD,
 // then loops on sigsuspend until its handler has set a flag; with neither
@@ -10136,26 +10143,8 @@ private fn syscall_newfstatat_with(slot: borrow SyscallSlot[0],
     match procfs_lookup(path_name) {
         ProcfsLookupResult::Missing => {}
         ProcfsLookupResult::Found(node) => {
-            match user_range_check_write(current_authority, x2, 128) {
-                UserWriteRangeResult::Fault => {
-                    return SyscallAction::Resume(LINUX_EFAULT);
-                }
-                UserWriteRangeResult::Ok(range) => {
-                    let mut written = user_zero_fill(current_authority, range);
-                    written = user_write_join(written, user_write_u64(current_authority, range, 8, node.inode as u64));
-                    if (procfs_node_is_directory(node)) {
-                        written = user_write_join(written, user_write_u32(current_authority, range, 16, 0x416D as u32));
-                        written = user_write_join(written, user_write_u32(current_authority, range, 20, 2));
-                    } else {
-                        written = user_write_join(written, user_write_u32(current_authority, range, 16, 0x8124 as u32));
-                        written = user_write_join(written, user_write_u32(current_authority, range, 20, 1));
-                    }
-                    match written {
-                        UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-                        UserWriteResult::Written => { return SyscallAction::Resume(0); }
-                    }
-                }
-            }
+            return syscall_stat_write_procfs(current_authority, x2, node.inode,
+                procfs_node_is_directory(node));
         }
     }
     let path_view: [u8; 256..] = syscall_scratch[slot.index].path_buffer as [u8; 256..];
@@ -10181,76 +10170,132 @@ private fn syscall_newfstatat_with(slot: borrow SyscallSlot[0],
         Ext2LookupResult::Invalid => { return SyscallAction::Resume(LINUX_EINVAL); }
         Ext2LookupResult::NotFound => { return SyscallAction::Resume(LINUX_ENOENT); }
         Ext2LookupResult::Found(inode_number) => {
-            let inode_mode: usize = ext2_inode_mode(
-                &mount, inode_number);
-            if ((inode_mode & 0xF000) == 0x4000) {
-                match user_range_check_write(current_authority, x2, 128) {
-                    UserWriteRangeResult::Fault => {
-                        return SyscallAction::Resume(LINUX_EFAULT);
-                    }
-                    UserWriteRangeResult::Ok(range) => {
-                        let mut written = user_zero_fill(current_authority, range);
-                        written = user_write_join(written, user_write_u64(current_authority, range, 8, inode_number as u64));
-                        written = user_write_join(written, user_write_u32(current_authority, range, 16, inode_mode as u32));
-                        written = user_write_join(written, user_write_u32(current_authority, range, 20, 2));
-                        written = user_write_join(written, user_write_u64(
-                            current_authority, range,
-                            48,
-                            ext2_inode_size(
-                                &mount,
-                                inode_number) as u64));
-                        match written {
-                            UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-                            UserWriteResult::Written => { return SyscallAction::Resume(0); }
-                        }
-                    }
-                }
+            return syscall_stat_write_ext2(current_authority, x2, &mount, inode_number);
+        }
+    }
+}
+
+// The asm-generic AArch64 struct stat: every field this kernel fills,
+// the rest zero.
+private fn syscall_stat_write(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
+        size: usize, block_size: usize, sectors: usize) -> SyscallAction !{unsafe} {
+    match user_range_check_write(current_authority, address, 128) {
+        UserWriteRangeResult::Fault => {
+            return SyscallAction::Resume(LINUX_EFAULT);
+        }
+        UserWriteRangeResult::Ok(range) => {
+            let mut written = user_zero_fill(current_authority, range);
+            written = user_write_join(written, user_write_u64(current_authority, range, 8, inode as u64));
+            written = user_write_join(written, user_write_u32(current_authority, range, 16, mode as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, 20, links as u32));
+            written = user_write_join(written, user_write_u64(current_authority, range, 32, rdev as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, 48, size as u64));
+            written = user_write_join(written, user_write_u32(current_authority, range, 56, block_size as u32));
+            written = user_write_join(written, user_write_u64(current_authority, range, 64, sectors as u64));
+            match written {
+                UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+                UserWriteResult::Written => { return SyscallAction::Resume(0); }
             }
-            if (ext2_inode_is_symlink(
-                    &mount, inode_number)) {
-                match user_range_check_write(current_authority, x2, 128) {
-                    UserWriteRangeResult::Fault => {
-                        return SyscallAction::Resume(LINUX_EFAULT);
-                    }
-                    UserWriteRangeResult::Ok(range) => {
-                        let mut written = user_zero_fill(current_authority, range);
-                        written = user_write_join(written, user_write_u64(current_authority, range, 8, inode_number as u64));
-                        // Present the ext2-resident BusyBox target as an
-                        // executable regular file to ash's command probe.
-                        written = user_write_join(written, user_write_u32(current_authority, range, 16, 0x81ED as u32));
-                        written = user_write_join(written, user_write_u32(current_authority, range, 20, 1));
-                        match written {
-                            UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-                            UserWriteResult::Written => { return SyscallAction::Resume(0); }
-                        }
-                    }
-                }
-            }
-            match user_range_check_write(current_authority, x2, 128) {
-                UserWriteRangeResult::Fault => {
-                    return SyscallAction::Resume(LINUX_EFAULT);
-                }
-                UserWriteRangeResult::Ok(range) => {
-                    let mut written = user_zero_fill(current_authority, range);
-                    written = user_write_join(written, user_write_u64(current_authority, range, 8, inode_number as u64));
-                    // GitHub issue #1147: the inode's own mode, which a
-                    // create's mode and umask decide; it read 0644 always.
-                    written = user_write_join(written, user_write_u32(current_authority, range, 16, inode_mode as u32));
-                    written = user_write_join(written, user_write_u32(current_authority, range, 20, 1));
-                    let metadata: (usize, usize) = match ext2_regular_file_stat(&mount, inode_number) {
-                        Ext2RegularFileStat::Invalid => { (0, 2) }
-                        Ext2RegularFileStat::Found(fields) => { fields }
-                    };
-                    let (size, sectors) = metadata;
-                    written = user_write_join(written, user_write_u64(current_authority, range, 48, size as u64));
-                    written = user_write_join(written, user_write_u32(current_authority, range, 56, 1024));
-                    written = user_write_join(written, user_write_u64(current_authority, range, 64, sectors as u64));
-                    match written {
-                        UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-                        UserWriteResult::Written => { return SyscallAction::Resume(0); }
-                    }
-                }
-            }
+        }
+    }
+}
+
+// A procfs node: a directory is dr-xr-xr-x with two links, a file
+// r--r--r-- with one.
+private fn syscall_stat_write_procfs(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, inode: usize, directory: bool) -> SyscallAction !{unsafe} {
+    if (directory) {
+        return syscall_stat_write(current_authority, address, inode, 0x416D, 2, 0, 0, 0, 0);
+    }
+    return syscall_stat_write(current_authority, address, inode, 0x8124, 1, 0, 0, 0, 0);
+}
+
+// An ext2 inode: a directory with its size, an applet link presented as an
+// executable regular file, or a regular file with its own mode (GitHub
+// issue #1147), size and allocated 512-byte sectors.
+private fn syscall_stat_write_ext2(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, mount: borrow &Ext2Mount, inode_number: usize) -> SyscallAction !{unsafe} {
+    let inode_mode: usize = ext2_inode_mode(mount, inode_number);
+    if ((inode_mode & 0xF000) == 0x4000) {
+        return syscall_stat_write(current_authority, address, inode_number, inode_mode, 2, 0,
+            ext2_inode_size(mount, inode_number), 0, 0);
+    }
+    if (ext2_inode_is_symlink(mount, inode_number)) {
+        // Present the ext2-resident BusyBox target as an executable
+        // regular file to ash's command probe.
+        return syscall_stat_write(current_authority, address, inode_number, 0x81ED, 1, 0, 0, 0, 0);
+    }
+    let metadata: (usize, usize) = match ext2_regular_file_stat(mount, inode_number) {
+        Ext2RegularFileStat::Invalid => { (0, 2) }
+        Ext2RegularFileStat::Found(fields) => { fields }
+    };
+    let (size, sectors) = metadata;
+    return syscall_stat_write(current_authority, address, inode_number, inode_mode, 1, 0,
+        size, 1024, sectors);
+}
+
+// An inode that is neither ext2 nor procfs: Linux's generic_fillattr
+// (fs/stat.c) over a pipefs, sockfs or device inode -- the mode, one link,
+// the device number (new_encode_dev: major << 8 | minor for these small
+// numbers), size 0 and a PAGE_SIZE block.
+private fn syscall_stat_write_special(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, mode: usize, rdev: usize) -> SyscallAction !{unsafe} {
+    return syscall_stat_write(current_authority, address, 0, mode, 1, rdev, 0, 4096, 0);
+}
+
+// An ext2 or procfs inode a file or directory descriptor holds.
+private fn syscall_fstat_inode(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, inode: usize, directory: bool) -> SyscallAction !{unsafe} {
+    if (procfs_inode_is_ours(inode)) {
+        return syscall_stat_write_procfs(current_authority, address, inode, directory);
+    }
+    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+        SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    return syscall_stat_write_ext2(current_authority, address, &mount, inode);
+}
+
+// GitHub issue #1987: fstat(fd, statbuf), one arm per descriptor kind, as
+// Linux's vfs_fstat (fs/stat.c) fills from the file's own inode. The
+// special modes are those Linux's inodes carry: a pipe S_IFIFO|0600
+// (fs/pipe.c get_pipe_inode), a socket S_IFSOCK|0777 (net/socket.c
+// sock_alloc), the console S_IFCHR|0600 as devtmpfs makes /dev/console
+// (char 5:1), /dev/null and /dev/zero S_IFCHR|0666 (drivers/char/mem.c
+// devlist, chars 1:3 and 1:5).
+private fn syscall_fstat(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        fd: usize, address: usize) -> SyscallAction !{unsafe} {
+    match unified_fd_kind(kernel_syscall_process_key(), fd) {
+        UnifiedFdKind::Empty => { return SyscallAction::Resume(LINUX_EBADF); }
+        UnifiedFdKind::Terminal => {
+            return syscall_stat_write_special(current_authority, address, 0x2180, 0x501);
+        }
+        UnifiedFdKind::OpenFile => {
+            return syscall_fstat_inode(current_authority, address,
+                kernel_syscall_file_inode(fd), false);
+        }
+        UnifiedFdKind::Directory => {
+            return syscall_fstat_inode(current_authority, address,
+                kernel_syscall_directory_inode(fd), true);
+        }
+        UnifiedFdKind::Listener => {
+            return syscall_stat_write_special(current_authority, address, 0xC1FF, 0);
+        }
+        UnifiedFdKind::Connection => {
+            return syscall_stat_write_special(current_authority, address, 0xC1FF, 0);
+        }
+        UnifiedFdKind::PipeRead => {
+            return syscall_stat_write_special(current_authority, address, 0x1180, 0);
+        }
+        UnifiedFdKind::PipeWrite => {
+            return syscall_stat_write_special(current_authority, address, 0x1180, 0);
+        }
+        UnifiedFdKind::ZeroDevice => {
+            return syscall_stat_write_special(current_authority, address, 0x21B6, 0x105);
+        }
+        UnifiedFdKind::NullDevice => {
+            return syscall_stat_write_special(current_authority, address, 0x21B6, 0x103);
         }
     }
 }
@@ -11536,6 +11581,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_ext2_reader(ext2_reader, frame, syscall_newfstatat(current_authority, x0, x1, x2), current_authority);
     }
 
+    if (number == 80) {
+        let fd: usize = x0;
+        let statbuf: usize = x1;
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_fstat(current_authority, fd, statbuf), current_authority);
+    }
+
     if (number == AARCH64_NR_IOCTL) {
         return syscall_finish_current(frame, syscall_terminal_ioctl(current_authority, x0, x1, x2), current_authority);
     }
@@ -11741,47 +11792,70 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == 57) {
-        if (kernel_connected_fd_is_open(x0)) {
-            match frame {
-                MaybeFrame::Frame(entry) => {
-                    if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
-                    return syscall_connected_release_frame(entry, current_authority,
-                        x0, SyscallConnectedRelease::Descriptor, 0);
-                }
-                MaybeFrame::NoFrame => {
-                    if (kernel_connected_descriptor_close(x0) == false) {
-                        return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
-                            SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+        // GitHub issue #1988: one arm per descriptor kind, as Linux's
+        // close_fd and filp_close (fs/file.c, fs/open.c) reach each file's
+        // own release. The match names every UnifiedFdKind, so a kind
+        // added later does not compile until it says how it closes.
+        match unified_fd_kind(kernel_syscall_process_key(), x0) {
+            UnifiedFdKind::Empty => {
+                return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
+            }
+            UnifiedFdKind::Connection => {
+                match frame {
+                    MaybeFrame::Frame(entry) => {
+                        if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
+                        return syscall_connected_release_frame(entry, current_authority,
+                            x0, SyscallConnectedRelease::Descriptor, 0);
                     }
-                    syscall_test_evidence_record_connected_close();
-                    return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
-                        SyscallAction::Resume(0), current_authority);
+                    MaybeFrame::NoFrame => {
+                        if (kernel_connected_descriptor_close(x0) == false) {
+                            return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
+                                SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+                        }
+                        syscall_test_evidence_record_connected_close();
+                        return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
+                            SyscallAction::Resume(0), current_authority);
+                    }
                 }
             }
-        }
-        match kernel_listener_fd_lookup(x0) {
-          KernelListenerLookupResult::Missing => {}
-          KernelListenerLookupResult::Found(close_listener_fd) => {
-            let listener_state: UnifiedListenerState =
-                kernel_listener_state(close_listener_fd);
-            if (listener_state == UnifiedListenerState::Closed) {
-              return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
+            UnifiedFdKind::Listener => {
+                let listener_state: UnifiedListenerState = kernel_listener_state(x0);
+                if (listener_state == UnifiedListenerState::Closed) {
+                    return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
+                }
+                match unified_fd_close(kernel_syscall_process_key(), x0) {
+                    UnifiedFdResult::Invalid => { return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(LINUX_EBADF), current_authority); }
+                    UnifiedFdResult::Ok => {}
+                }
+                syscall_test_evidence_record_socket_close(listener_state);
+                // GitHub issue #1953: its queued connections at once.
+                listener_orphans_reap();
+                return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(0), current_authority);
             }
-            match unified_fd_close(kernel_syscall_process_key(),
-                                   close_listener_fd) {
-                UnifiedFdResult::Invalid => { return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(LINUX_EBADF), current_authority); }
-                UnifiedFdResult::Ok => {}
+            UnifiedFdKind::Terminal => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
             }
-            syscall_test_evidence_record_socket_close(listener_state);
-            // GitHub issue #1953: its queued connections at once.
-            listener_orphans_reap();
-            return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(0), current_authority);
-          }
+            UnifiedFdKind::OpenFile => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
+            UnifiedFdKind::Directory => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
+            // A pipe end's last close reaches the pipe through the object
+            // release (GitHub issue #1042), under the pipe's own lock.
+            UnifiedFdKind::PipeRead => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
+            UnifiedFdKind::PipeWrite => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
+            UnifiedFdKind::ZeroDevice => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
+            UnifiedFdKind::NullDevice => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
         }
-        if (syscall_fd_is_plain(x0) == false) {
-            return syscall_finish_ext2_reader(ext2_reader, frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
-        }
-        return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
     }
 
     if (number == 198) {

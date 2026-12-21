@@ -27,6 +27,7 @@ use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
  *   - the same wait on two pipes, only the second written, untimed and
  *     with a 10 s timeout that must not be slept out (#1957, #1970);
  *   - shared status flags on an open file, its duplicate, a socket and both pipe ends;
+ *   - fstat, lseek and close per descriptor kind (#1987, #1988);
  *   - O_CLOEXEC: a plain pair at 3 and 4 and an O_CLOEXEC pair at 5 and 6,
  *     then an execve of /bin/pipe-cloexec-check, which finds 3 and 4 open
  *     and 5 and 6 closed.
@@ -50,6 +51,14 @@ const CLONE_SYSCALL: usize = 220;
 const EXECVE_SYSCALL: usize = 221;
 const WAIT4_SYSCALL: usize = 260;
 const LSEEK_SYSCALL: usize = 62;
+const FSTAT_SYSCALL: usize = 80;
+const SEEK_SET: usize = 0;
+const SEEK_END: usize = 2;
+const O_DIRECTORY: usize = 0x4000;
+const S_IFMT: usize = 0xF000;
+const S_IFDIR: usize = 0x4000;
+const S_IFCHR: usize = 0x2000;
+const S_IFREG: usize = 0x8000;
 const LINUX_ESPIPE: usize = 0xFFFFFFFFFFFFFFE3;
 const SEEK_CUR: usize = 1;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
@@ -79,10 +88,15 @@ const PIPE_PROBE_READ: usize = 512;
 const PIPE_PROBE_ARRIVAL_POLLS: usize = 1000000;
 const PIPE_PROBE_HIGHEST_FD: usize = 63;
 
-private fn pipe_probe_say(line: borrow []const u8) !{unsafe} {
+// write(2) of readonly bytes to `fd`; the kernel's answer.
+private fn pipe_probe_write(fd: usize, bytes: borrow []const u8) -> usize !{unsafe} {
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    svc5(WRITE_SYSCALL, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
+    return svc5(WRITE_SYSCALL, fd, (unsafe { bytes as *u8 }) as usize, bytes.len, 0, 0);
+}
+
+private fn pipe_probe_say(line: borrow []const u8) !{unsafe} {
+    pipe_probe_write(1, line);
 }
 
 private fn pipe_probe_fail(line: borrow []const u8) !{unsafe} {
@@ -231,7 +245,7 @@ private fn pipe_probe_alone() {
     if (empty_answer != 0 || empty_events != 0) {
         pipe_probe_fail(bs"pipe-probe: an empty pipe's read end polled ready\n");
     }
-    if (svc5(WRITE_SYSCALL, write_end, "abc" as *u8 as usize, 3, 0, 0) != 3) {
+    if (pipe_probe_write(write_end, bs"abc") != 3) {
         pipe_probe_fail(bs"pipe-probe: a 3-byte write did not complete\n");
     }
     let (in_answer, in_events) = pipe_probe_poll(read_end, POLLIN, false);
@@ -240,16 +254,22 @@ private fn pipe_probe_alone() {
     }
     let mut buffer: [u8; 8];
     for index: usize in 0..<8 { buffer[index] = 0; }
-    if (svc5(WRITE_SYSCALL, read_end, "x" as *u8 as usize, 1, 0, 0) != LINUX_EBADF ||
-        svc5(READ_SYSCALL, write_end, buffer as *u8 as usize, 8, 0, 0) != LINUX_EBADF) {
+    let wrong_read: usize = match el0_read(write_end, buffer as []u8) {
+        El0ReadResult::Read(count) => { count }
+        El0ReadResult::Failed(code) => { code }
+    };
+    if (pipe_probe_write(read_end, bs"x") != LINUX_EBADF || wrong_read != LINUX_EBADF) {
         pipe_probe_fail(bs"pipe-probe: the wrong end of a pipe was not EBADF\n");
     }
     // BusyBox head gives back what it read past its last line this way.
     if (svc5(LSEEK_SYSCALL, read_end, 0xFFFFFFFFFFFFFFFE, SEEK_CUR, 0, 0) != LINUX_ESPIPE) {
         pipe_probe_fail(bs"pipe-probe: lseek on a pipe was not ESPIPE\n");
     }
-    if (svc5(READ_SYSCALL, read_end, buffer as *u8 as usize, 8, 0, 0) != 3 ||
-        buffer[0] != 0x61 || buffer[1] != 0x62 || buffer[2] != 0x63) {
+    let got: usize = match el0_read(read_end, buffer as []u8) {
+        El0ReadResult::Read(count) => { count }
+        El0ReadResult::Failed(code) => { code }
+    };
+    if (got != 3 || buffer[0] != 0x61 || buffer[1] != 0x62 || buffer[2] != 0x63) {
         pipe_probe_fail(bs"pipe-probe: the read did not return the 3 bytes written\n");
     }
     pipe_probe_close(write_end);
@@ -257,7 +277,11 @@ private fn pipe_probe_alone() {
     if (hup_answer != 1 || hup_events != POLLHUP) {
         pipe_probe_fail(bs"pipe-probe: the read end did not poll POLLHUP after the last writer\n");
     }
-    if (svc5(READ_SYSCALL, read_end, buffer as *u8 as usize, 8, 0, 0) != 0) {
+    let end: usize = match el0_read(read_end, buffer as []u8) {
+        El0ReadResult::Read(count) => { count }
+        El0ReadResult::Failed(code) => { code }
+    };
+    if (end != 0) {
         pipe_probe_fail(bs"pipe-probe: the read end did not read end of file\n");
     }
     pipe_probe_close(read_end);
@@ -265,7 +289,7 @@ private fn pipe_probe_alone() {
 }
 
 private fn pipe_probe_broken_child(write_end: usize) {
-    svc5(WRITE_SYSCALL, write_end, "x" as *u8 as usize, 1, 0, 0);
+    pipe_probe_write(write_end, bs"x");
     svc5(EXIT_SYSCALL, 2, 0, 0, 0, 0);
 }
 
@@ -273,7 +297,7 @@ private fn pipe_probe_broken() {
     let (read_end, write_end) = pipe_probe_pipe(0);
     pipe_probe_close(read_end);
     pipe_probe_sigpipe(1);
-    if (svc5(WRITE_SYSCALL, write_end, "x" as *u8 as usize, 1, 0, 0) != LINUX_EPIPE) {
+    if (pipe_probe_write(write_end, bs"x") != LINUX_EPIPE) {
         pipe_probe_fail(bs"pipe-probe: a write with no reader was not EPIPE\n");
     }
     let (err_answer, err_events) = pipe_probe_poll(write_end, POLLOUT, false);
@@ -366,7 +390,7 @@ private fn pipe_probe_wake_child(read_end: usize, write_end: usize) {
     for index: usize in 0..<16 { delay[index] = 0; }
     delay[8] = 0x80; delay[9] = 0xF0; delay[10] = 0xFA; delay[11] = 0x02;
     svc5(NANOSLEEP_SYSCALL, delay as *u8 as usize, 0, 0, 0, 0);
-    if (svc5(WRITE_SYSCALL, write_end, "R" as *u8 as usize, 1, 0, 0) != 1) {
+    if (pipe_probe_write(write_end, bs"R") != 1) {
         svc5(EXIT_SYSCALL, 3, 0, 0, 0, 0);
     }
     svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
@@ -433,7 +457,80 @@ private fn pipe_probe_mixed_wake(timed: bool) {
     }
 }
 
+// fstat(fd): (answer, st_mode, st_rdev, st_size) from the asm-generic
+// AArch64 struct stat, little-endian.
+private fn pipe_probe_stat(fd: usize) -> (usize, usize, usize, usize) {
+    let mut stat: [u8; 128];
+    for index: usize in 0..<128 { stat[index] = 0xA5; }
+    let answer: usize = svc5(FSTAT_SYSCALL, fd, stat as *u8 as usize, 0, 0, 0);
+    let mut mode: usize = 0;
+    let mut rdev: usize = 0;
+    let mut size: usize = 0;
+    for byte: usize in 0..<4 { mode = mode | ((stat[16 + byte] as usize) << (byte * 8)); }
+    for byte: usize in 0..<8 {
+        rdev = rdev | ((stat[32 + byte] as usize) << (byte * 8));
+        size = size | ((stat[48 + byte] as usize) << (byte * 8));
+    }
+    return (answer, mode, rdev, size);
+}
+
+// GitHub issues #1987 and #1988: fstat, lseek and close on the descriptor
+// kinds pipe_probe_status does not open, against Linux's answers: the
+// terminal is a character device and does not seek (tty_fops); /dev/zero
+// and /dev/null are S_IFCHR|0666 as chars 1:5 and 1:3 and answer any
+// lseek with 0 (drivers/char/mem.c null_lseek); an ext2 and a procfs
+// directory are S_IFDIR. Each closes once, then is EBADF.
+private fn pipe_probe_kinds() {
+    let (tty_answer, tty_mode, tty_rdev, tty_size) = pipe_probe_stat(0);
+    if (tty_answer != 0 || (tty_mode & S_IFMT) != S_IFCHR) {
+        pipe_probe_fail(bs"fd-kinds: terminal fstat\n");
+    }
+    if (svc5(LSEEK_SYSCALL, 0, 0, SEEK_CUR, 0, 0) != LINUX_ESPIPE) {
+        pipe_probe_fail(bs"fd-kinds: terminal lseek\n");
+    }
+    let zero: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/dev/zero" as *u8 as usize, 0, 0, 0);
+    let null: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/dev/null" as *u8 as usize, 2, 0, 0);
+    let root: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/" as *u8 as usize, O_DIRECTORY, 0, 0);
+    let proc: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/proc" as *u8 as usize, O_DIRECTORY, 0, 0);
+    if (zero >= PIPE_PROBE_ERROR_FLOOR || null >= PIPE_PROBE_ERROR_FLOOR ||
+        root >= PIPE_PROBE_ERROR_FLOOR || proc >= PIPE_PROBE_ERROR_FLOOR) {
+        pipe_probe_fail(bs"fd-kinds: open\n");
+    }
+    let (zero_answer, zero_mode, zero_rdev, zero_size) = pipe_probe_stat(zero);
+    let (null_answer, null_mode, null_rdev, null_size) = pipe_probe_stat(null);
+    if (zero_answer != 0 || zero_mode != 0x21B6 || zero_rdev != 0x105 ||
+        null_answer != 0 || null_mode != 0x21B6 || null_rdev != 0x103) {
+        pipe_probe_fail(bs"fd-kinds: device fstat\n");
+    }
+    if (svc5(LSEEK_SYSCALL, zero, 5, SEEK_SET, 0, 0) != 0 ||
+        svc5(LSEEK_SYSCALL, null, 7, SEEK_END, 0, 0) != 0) {
+        pipe_probe_fail(bs"fd-kinds: device lseek\n");
+    }
+    let (root_answer, root_mode, root_rdev, root_size) = pipe_probe_stat(root);
+    let (proc_answer, proc_mode, proc_rdev, proc_size) = pipe_probe_stat(proc);
+    if (root_answer != 0 || (root_mode & S_IFMT) != S_IFDIR ||
+        proc_answer != 0 || (proc_mode & S_IFMT) != S_IFDIR) {
+        pipe_probe_fail(bs"fd-kinds: directory fstat\n");
+    }
+    if (svc5(CLOSE_SYSCALL, zero, 0, 0, 0, 0) != 0 || svc5(CLOSE_SYSCALL, null, 0, 0, 0, 0) != 0 ||
+        svc5(CLOSE_SYSCALL, root, 0, 0, 0, 0) != 0 || svc5(CLOSE_SYSCALL, proc, 0, 0, 0, 0) != 0) {
+        pipe_probe_fail(bs"fd-kinds: close\n");
+    }
+    let (gone_answer, gone_mode, gone_rdev, gone_size) = pipe_probe_stat(zero);
+    if (gone_answer != LINUX_EBADF || svc5(CLOSE_SYSCALL, zero, 0, 0, 0, 0) != LINUX_EBADF ||
+        svc5(LSEEK_SYSCALL, zero, 0, SEEK_SET, 0, 0) != LINUX_EBADF) {
+        pipe_probe_fail(bs"fd-kinds: closed fd not EBADF\n");
+    }
+    pipe_probe_say(bs"fd-kinds: fstat, lseek and close of the terminal, /dev/zero, /dev/null, / and /proc match Linux\n");
+}
+
 private fn pipe_probe_status(read_end: usize, write_end: usize) {
+    let (read_answer, read_mode, read_rdev, read_size) = pipe_probe_stat(read_end);
+    let (write_answer, write_mode, write_rdev, write_size) = pipe_probe_stat(write_end);
+    // fs/pipe.c get_pipe_inode: S_IFIFO|0600.
+    if (read_answer != 0 || read_mode != 0x1180 || write_answer != 0 || write_mode != 0x1180) {
+        pipe_probe_fail(bs"fd-kinds: pipe fstat\n");
+    }
     if (svc5(FCNTL_SYSCALL, read_end, F_GETFL, 0, 0, 0) != 0 ||
         svc5(FCNTL_SYSCALL, write_end, F_GETFL, 0, 0, 0) != 1) {
         pipe_probe_fail(bs"pipe-probe: incorrect pipe status flags\n");
@@ -442,6 +539,12 @@ private fn pipe_probe_status(read_end: usize, write_end: usize) {
                            "/hello.txt" as *u8 as usize, 2, 0, 0);
     if (file >= PIPE_PROBE_ERROR_FLOOR) {
         pipe_probe_fail(bs"pipe-probe: open for status flags failed\n");
+    }
+    let (file_answer, file_mode, file_rdev, file_size) = pipe_probe_stat(file);
+    if (file_answer != 0 || (file_mode & S_IFMT) != S_IFREG || file_size == 0 ||
+        svc5(LSEEK_SYSCALL, file, 0, SEEK_END, 0, 0) != file_size ||
+        svc5(LSEEK_SYSCALL, file, 0, SEEK_SET, 0, 0) != 0) {
+        pipe_probe_fail(bs"fd-kinds: file fstat\n");
     }
     let alias: usize = svc5(FCNTL_SYSCALL, file, F_DUPFD_CLOEXEC, 0, 0, 0);
     if (alias >= PIPE_PROBE_ERROR_FLOOR || alias == file ||
@@ -458,6 +561,12 @@ private fn pipe_probe_status(read_end: usize, write_end: usize) {
     if (socket >= PIPE_PROBE_ERROR_FLOOR ||
         svc5(FCNTL_SYSCALL, socket, F_GETFL, 0, 0, 0) != 2) {
         pipe_probe_fail(bs"pipe-probe: incorrect stream socket status flags\n");
+    }
+    // net/socket.c sock_alloc: S_IFSOCK|0777; socket_file_ops do not seek.
+    let (socket_answer, socket_mode, socket_rdev, socket_size) = pipe_probe_stat(socket);
+    if (socket_answer != 0 || socket_mode != 0xC1FF ||
+        svc5(LSEEK_SYSCALL, socket, 0, SEEK_CUR, 0, 0) != LINUX_ESPIPE) {
+        pipe_probe_fail(bs"fd-kinds: socket fstat or lseek\n");
     }
     pipe_probe_close(socket);
     pipe_probe_say(bs"fd-status: open and duplicate share flags, pipe ends and sockets report access, closed fd returns EBADF\n");
@@ -480,6 +589,7 @@ fn pipe_probe() {
         pipe_probe_fail(bs"pipe-probe: the two pairs were not at 3, 4 and 5, 6\n");
     }
     pipe_probe_status(gone_read, gone_write);
+    pipe_probe_kinds();
     let mut argv: [usize; 2];
     argv[0] = "/bin/pipe-cloexec-check" as *u8 as usize;
     argv[1] = 0;
