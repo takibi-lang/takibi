@@ -44,7 +44,8 @@ mkdir -p "$tmp/seed/scripts"
 printf '#!/bin/sh\n' >"$tmp/seed/scripts/toolchain.sh"
 chmod +x "$tmp/seed/scripts/toolchain.sh"
 hw_makefile() {  # hw_makefile CI_RESULT
-  printf 'ci:\n\t%s\n\tmkdir -p designs/soc/build\n' "$1"
+  # #1985: make ci records the vCPU lease runner it was given.
+  printf 'ci:\n\t%s\n\techo "$$TAKIBI_VCPU_LEASE_RUN" >%s/ci.lease\n\tmkdir -p designs/soc/build\n' "$1" "$tmp"
   printf "\techo \"Info: Max frequency for clock 'clk': \$\$(cat fmax) MHz (PASS at 50.00 MHz)\" >designs/soc/build/nextpnr.log\n"
   printf 'soc-i9-images:\n\ttrue\n'
   # make fmax-seeds: one seed log per seed, each at the clone's `fmax`.
@@ -78,12 +79,13 @@ mkdir -p "$tree/scripts"
 cp "$repo_root/scripts/hardware_publish.sh" "$repo_root/scripts/vcpu_lease.sh" \
    "$repo_root/scripts/resource_lease.sh" "$repo_root/scripts/riscv_tier.py" \
    "$repo_root/scripts/rtl_tiers.tsv" "$repo_root/scripts/pass_line.py" \
-   "$repo_root/scripts/fpga_smoke_owed.sh" "$tree/scripts/"
+   "$repo_root/scripts/fpga_smoke_owed.sh" "$repo_root/scripts/vcpu_lease_run.sh" \
+   "$tree/scripts/"
 printf '# owed\n' >"$tree/scripts/fpga_smoke_owed.tsv"
 printf '%s:\n\t%s\n' \
   riscv32-bare-soc "@cat \$(TAKIBI_HARDWARE_DIR)/lockstep; echo '[sim] OK'" \
   hardware-linux-sim "@echo ran >>$tmp/hls.ran" \
-  hardware-formal-rv32 "@echo ran >>$tmp/formal.ran; sh \$(TAKIBI_HARDWARE_DIR)/formal.sh" \
+  hardware-formal-rv32 "@echo ran >>$tmp/formal.ran; echo \"\$\$TAKIBI_VCPU_LEASE_RUN\" >$tmp/formal.lease; sh \$(TAKIBI_HARDWARE_DIR)/formal.sh" \
   fpga-i9-kernel-smoke "@echo ran >>$tmp/smoke.ran; sh $tmp/smoke.sh" >"$tree/Makefile"
 echo 'exit 0' >"$tmp/smoke.sh"
 # Stubs: dune builds nothing; gh prints $tmp/comments as the issue's bodies.
@@ -197,6 +199,14 @@ claim
 [ -s "$tmp/hls.ran" ] || fail "the core tier did not run hardware-linux-sim"
 claim
 [ -s "$tmp/formal.ran" ] || fail "the core tier did not run the riscv-formal matrix"
+claim
+# #1985: make ci and the riscv-formal matrix run with TAKIBI_VCPU_LEASE_RUN
+# naming this tree's vcpu_lease_run.sh, so takibi-hardware leases its solvers.
+for f in ci formal; do
+  [ "$(cat "$tmp/$f.lease")" = "$tree/scripts/vcpu_lease_run.sh" ] ||
+    fail "$f ran without TAKIBI_VCPU_LEASE_RUN=$tree/scripts/vcpu_lease_run.sh: '$(cat "$tmp/$f.lease")'"
+done
+[ -x "$tree/scripts/vcpu_lease_run.sh" ] || fail "the lease runner is not executable"
 claim
 : >"$tmp/hls.ran"
 
@@ -366,4 +376,4 @@ smoke_owed_case "a failed smoke" "echo 'no hello on uart' >&2; exit 1" \
   0 "failed after publish" "lease timeout"
 echo 'exit 0' >"$tmp/smoke.sh"
 
-echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, a green rev is pushed exactly and bumped in its own commit; and (#1689) an unlisted or core diff takes the core tier with hardware-linux-sim, a core diff without its review marker, a lane without lockstep and an fmax fall past the seed slack are refused, a peripheral-only diff takes the light tier, a busy board lease leaves an owed row in the bump commit, (#1836) a smoke that timed out on a lease is owed as a lease timeout and passes while a failed smoke is owed as a failure and fails, a base fmax cache miss synthesizes the base and caches its table, and (#1839) a seed that did not converge is named in the output and the fmax record while the older layout and all-routed seeds report none, and (#1692) the fmax record names the pinned OSS CAD Suite and each build's nextpnr arguments, and (#1932) a base clock is compared only when built with the same suite and arguments, a legacy base table matching any, and (#1919) the core tier runs the full riscv-formal matrix and the light tier does not, a planted core bug it catches and a run without a passing check are refused"
+echo "PASS hardware-publish controls: $cases claims -- a dirty clone, a clone without hardware.lock's remote, a non-fast-forward rev, a red make ci and a dirty hardware.lock are refused with nothing pushed, the ci clone lies outside every takibi tree and dune project (one planted inside is refused), --no-push only runs ci, a green rev is pushed exactly and bumped in its own commit; and (#1689) an unlisted or core diff takes the core tier with hardware-linux-sim, a core diff without its review marker, a lane without lockstep and an fmax fall past the seed slack are refused, a peripheral-only diff takes the light tier, a busy board lease leaves an owed row in the bump commit, (#1836) a smoke that timed out on a lease is owed as a lease timeout and passes while a failed smoke is owed as a failure and fails, a base fmax cache miss synthesizes the base and caches its table, and (#1839) a seed that did not converge is named in the output and the fmax record while the older layout and all-routed seeds report none, and (#1692) the fmax record names the pinned OSS CAD Suite and each build's nextpnr arguments, and (#1932) a base clock is compared only when built with the same suite and arguments, a legacy base table matching any, and (#1919) the core tier runs the full riscv-formal matrix and the light tier does not, (#1985) make ci and the matrix get TAKIBI_VCPU_LEASE_RUN, a planted core bug it catches and a run without a passing check are refused"

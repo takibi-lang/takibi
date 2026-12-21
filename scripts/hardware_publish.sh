@@ -104,6 +104,11 @@ echo "hardware-publish: $rev fast-forwards $remote main ($main)" >&2
 # shellcheck source=vcpu_lease.sh
 . "$root/scripts/vcpu_lease.sh"
 resource_lease_land_wait hardware-publish || exit 1
+# #1985: takibi-hardware's heavy solver runs (formal-rv32-smoke in make ci,
+# the full formal-rv32 matrix in step 2d) hold the host-wide vCPU lease with
+# a fixed solver count when this names the lease runner; unset, they run
+# unleased (#1984: an unleased matrix pushed a leased smoke past its budget).
+export TAKIBI_VCPU_LEASE_RUN="$root/scripts/vcpu_lease_run.sh"
 resource_lease_acquire hardware-checkout hardware-publish || exit 1
 hwhome=${TAKIBI_HARDWARE_HOME:-$HOME/.takibi-hardware}
 out=$hwhome/publish/$rev
