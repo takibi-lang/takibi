@@ -2161,3 +2161,12 @@ The root Makefile gains `record_inputs`, which writes each kernel recipe's
 `$^` to `$@.inputs` for the stale-kernel guard. No kernel source, layout,
 linker flag or code generation changes, so the #1938/#1939 measurement is
 reused; the kernel and ext2 reproducibility build checks pass.
+
+## #1957 (B) slice 1 wait-queue primitive (reuse)
+
+Issue #1957 adds `kernel/lib/wait_queue.tkb`, which no kernel source uses
+yet (it is in `KERNEL_UNUSED_EXEMPT`; `linux_user/wait_queue` drives it).
+`scripts/space_delta.py e87ef4757` reports both test and production images
+byte-identical on qemu and rpi5 (text, data, BSS and usable_ram_start
+unchanged), so the measurement at the base stands. The first wake source
+that embeds a `WaitQueueHead` (64 bytes per record) is measured then.
