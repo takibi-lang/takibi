@@ -331,7 +331,7 @@ defects-md:
 # CHECK_TIMEOUT_SECONDS, which is what makes "the fast gate is for checks
 # that read tracked files" a mechanism instead of a sentence: a member that
 # waits is killed and this lane goes red.
-langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control riscv32-compile-check hardware-lock-check fb-contract-compile riscv32-kernel-soc-fb-compile
+langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control riscv32-compile-check hardware-lock-check fb-contract-compile riscv32-kernel-soc-fb-compile riscv32-roots-compile
 	@bash scripts/lane_timing.sh begin langcheck
 	@bash scripts/run_check_lane.sh check $(CHECK_TIMEOUT_SECONDS) $(CHECK_CPU_BUDGET_MS) $(CHECK_CPU_BUDGET_REFS)
 # Preserve the source scan in this checkout, including its Git metadata.
@@ -3563,6 +3563,16 @@ _allcheck-prebuild-kernel: _kernelbuild-images $(KERNEL_FIXTURES_EXT2_IMAGE)
 # missing hook row failed every CI run while land stayed green (D2683).
 	python3 scripts/measure_trusted_base.py > $(KERNEL_DIR)/build/trusted_base.txt || { cat $(KERNEL_DIR)/build/trusted_base.txt; exit 1; }
 
+# GitHub issue #1973: every kernel .tkb file is compiled by some lane of
+# allcheck. Each compile that passes writes its use closure under
+# SOURCE_RECORD_DIR (bin/main.ml); a kernel image that was up to date is
+# covered by its depfile and input records (#1949, #1963). A file no lane
+# compiles needs a row with its reason in
+# scripts/kernel_source_coverage_exempt.tsv.
+SOURCE_RECORD_DIR := $(CURDIR)/_build/source-record
+KERNEL_SOURCE_COVERAGE_CHECK = python3 scripts/buildcheck_kernel_source_coverage.py \
+	"$(SOURCE_RECORD_DIR)" $(KERNEL_RECORD_DIRS)
+
 .PHONY: allcheck
 # Keep model jobs below the measured allcheck contention point. Empty values
 # follow the runner's unset convention; explicit nonempty overrides survive.
@@ -3577,10 +3587,13 @@ allcheck:
 	python3 scripts/signal_env.py $@ || true; \
 	rm -rf "$(AWAIT_TIMING_DIR)"; mkdir -p "$(AWAIT_TIMING_DIR)"; \
 	export TAKIBI_AWAIT_TIMING_DIR="$(AWAIT_TIMING_DIR)"; \
+	python3 scripts/buildcheck_kernel_source_coverage.py --reset "$(SOURCE_RECORD_DIR)" || exit $$?; \
+	export TAKIBI_SOURCE_RECORD="$(SOURCE_RECORD_DIR)"; \
 	resource_lease_run_suite allcheck bash -c \
 		'$(MAKE) MODELCHECK_JOBS="$${MODELCHECK_JOBS}" allcheck-prebuild || exit $$?; \
 		model_status=0; $(MAKE) MODELCHECK_JOBS="$${MODELCHECK_JOBS}" modelcheck || model_status=$$?; \
 		$(MAKE) MODELCHECK_JOBS="$${MODELCHECK_JOBS}" langcheck slowcheck test linuxcheck riscvcheck kernelcheck || exit $$?; \
+		$(KERNEL_SOURCE_COVERAGE_CHECK) || exit $$?; \
 		exit $$model_status' \
 		|| status=$$?; \
 	echo; \
@@ -4319,3 +4332,14 @@ riscv32-kernel-soc-fb-controls: build
 .PHONY: riscv32-kernel-soc-fb-compile
 riscv32-kernel-soc-fb-compile: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only --platform soc-fb $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-fb-compile
+# GitHub issue #1973: the takibi step of every other riscv32 lane root, in
+# langcheck. riscvcheck runs the QEMU lanes only on some tiers and no gate
+# runs the SoC lanes, so these files were compiled by no land gate
+# (scripts/buildcheck_kernel_source_coverage.py found them).
+.PHONY: riscv32-roots-compile
+riscv32-roots-compile: build
+	@for p in qemu soc soc-fb; do \
+	  $(NICE_HEAVY) python3 scripts/run_riscv32_bare_qemutest.py $$p --compile-only $(TAKIBI) $(RISCV32_BARE_BUILD_DIR)/$$p-compile || exit $$?; \
+	done
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/qemu-compile
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only --platform soc $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-compile

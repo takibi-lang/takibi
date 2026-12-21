@@ -1,0 +1,10 @@
+# GitHub issue #1973: kernel .tkb files that no allcheck lane compiles, each
+# with its reason (scripts/buildcheck_kernel_source_coverage.py). Shrink-only:
+# a row for a file some lane compiles, or for a file that is gone, fails.
+# file<TAB>reason
+kernel/arch/riscv/kernel/arch_frame.tkb	riscv side of the neutral kernel's frame API; it type-checks only with the whole neutral kernel (#1860), which no riscv root compiles until #1841's core set does
+kernel/arch/riscv/kernel/console.tkb	riscv console for kernel/printk/log.tkb; reached only through the neutral kernel, which no riscv root compiles until #1841's core set does
+kernel/drivers/serial/ns16550_console.tkb	used only by kernel/arch/riscv/kernel/console.tkb (row above); #1841
+kernel/arch/riscv/kernel/el1_resume_probe.tkb	riscv stub (#1841, ARCH_STUBS in buildcheck_riscv32_compile.py): no lane may link it; used only through arch_frame.tkb's closure (row above)
+kernel/arch/riscv/kernel/user_entry_extern.tkb	riscv stub (#1841, ARCH_STUBS in buildcheck_riscv32_compile.py): no lane may link it; used only through arch_frame.tkb (row above)
+kernel/platform/soc_i9/timer.tkb	in buildcheck_riscv32_compile.py's CORE_SET, whose compile stops at type-check by design (CORE_FRONTIER pins it); compiled in full once #1841's core set compiles

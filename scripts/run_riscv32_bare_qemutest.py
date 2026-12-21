@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Bare-metal Takibi on riscv32 (GitHub issue #1553, RISC-V #50).
 
+run_riscv32_bare_qemutest.py qemu|soc|soc-fb --compile-only <takibi> <build-dir>
+    The takibi step alone (GitHub issue #1973): langcheck compiles every
+    riscv32 root even when no riscv lane runs.
+
 run_riscv32_bare_qemutest.py qemu [--controls] <takibi> <build-dir>
     Compile kernel/tests/riscv32_bare/virt.tkb (which uses hello.tkb and
     atomic_test.tkb, the AtomicWord operations) for riscv32 with +a, assemble start.S, link with link.ld, boot the image
@@ -210,8 +214,9 @@ def plant_soc_console_mutant(out):
     return planted
 
 
-def build(takibi, platform, out, start_src=None, main_path=None):
-    main_src, start, script, flat = PLATFORMS[platform]
+def compile_main(takibi, platform, out, main_path=None):
+    """The takibi step alone: the platform's main to an RV32 object."""
+    main_src = PLATFORMS[platform][0]
     if main_path is None:
         main_path = os.path.join(SRC, main_src)
     os.makedirs(out, exist_ok=True)
@@ -234,6 +239,12 @@ def build(takibi, platform, out, start_src=None, main_path=None):
         "--regions", "--external-entry", "main"]
         + [a for u in unused for a in ("--check-unused-file", u)]
         + ["-o", obj])
+    return obj
+
+
+def build(takibi, platform, out, start_src=None, main_path=None):
+    _, start, script, flat = PLATFORMS[platform]
+    obj = compile_main(takibi, platform, out, main_path)
     start = os.path.join(SRC, start)
     if start_src is not None:
         start = os.path.join(out, "planted_start.S")
@@ -422,6 +433,15 @@ def main_fb(takibi, out, controls):
 def main(argv):
     args = argv[1:]
     platform = args.pop(0) if args and args[0] in PLATFORMS else None
+    # GitHub issue #1973: the takibi step alone, in langcheck; the QEMU
+    # lane runs only on some riscvcheck tiers and the SoC lanes in no gate.
+    if args and args[0] == "--compile-only" and platform and len(args) == 3:
+        takibi, out = os.path.abspath(args[1]), os.path.abspath(args[2])
+        compile_main(takibi, platform, out)
+        print("PASS riscv32-bare-%s-compile: %s compiles for riscv32"
+              % (platform, os.path.join("kernel", "tests", "riscv32_bare",
+                                        PLATFORMS[platform][0])))
+        return 0
     controls = bool(args) and args[0] == "--controls"
     if controls:
         args.pop(0)

@@ -376,6 +376,24 @@ let () =
         (fact "deps.d") !output_file (List.map fst resolved);
 
     let compiled_files = List.map fst resolved in
+    (* GitHub issue #1973: TAKIBI_SOURCE_RECORD names a directory. A compile
+       that passed every check, or a --generate run that accepted its
+       protocol declarations (their only consumer, modelcheck), writes its
+       use closure there as absolute paths, one file per process. allcheck
+       sets it so scripts/buildcheck_kernel_source_coverage.py can name a
+       kernel source that no gate lane compiled (fb.tkb, #1972). *)
+    let record_sources () =
+      match Sys.getenv_opt "TAKIBI_SOURCE_RECORD" with
+      | Some dir when dir <> "" ->
+          mkdir_p dir;
+          let path = Filename.temp_file ~temp_dir:dir "compile-" ".srcs" in
+          let out = open_out path in
+          List.iter (fun f ->
+            let abs = if Filename.is_relative f
+              then Filename.concat (Sys.getcwd ()) f else f in
+            output_string out abs; output_char out '\n') compiled_files;
+          close_out out
+      | _ -> () in
     (* GitHub issue #1024: a SrcLoc's file index is the file's position in
        the `use` closure. *)
     List.iter Takibi.Src_loc.register compiled_files;
@@ -392,6 +410,7 @@ let () =
          List.iter (fun (name, src) ->
            let out = open_out (Filename.concat dir (name ^ ".tkb")) in
            output_string out src; close_out out) (Protocol_decl.generated_sources prog);
+         record_sources ();
          exit 0
      | Some ("tla", Some dir) ->
          let _, protocols = Protocol_decl.extract prog in
@@ -403,6 +422,7 @@ let () =
              output_string out text; close_out out in
            write ".tla" (Protocol_decl.to_tla ?omit:!tla_omit p);
            write ".cfg" (Protocol_decl.to_cfg p)) protocols;
+         record_sources ();
          exit 0
      | _ -> ());
     (* Otherwise each protocol becomes its generated sealed types and
@@ -898,7 +918,8 @@ let () =
       Llvm_gen.emit_object machine !output_file
     else
       Llvm.dump_module !Llvm_gen.the_module;
-    enter "done"
+    enter "done";
+    record_sources ()
   with
   | Typechecker.TypeError (loc, msg) ->
       report_error loc msg;

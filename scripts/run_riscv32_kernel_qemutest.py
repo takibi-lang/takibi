@@ -2,6 +2,8 @@
 """The riscv32 kernel-shaped harness on QEMU virt (GitHub issue #1671, #50).
 
 run_riscv32_kernel_qemutest.py [--compile-only | --controls] [--platform soc|soc-fb] <takibi> <build-dir>
+    --compile-only runs only the takibi step of the platform's (or QEMU
+    virt's) kernel: langcheck's compile of every riscv32 root (#1972, #1973).
     With --platform (GitHub issue #1628), the same harness on the
     takibi-hardware SoC's simulation instead: see SOC_PLATFORMS below.
     Assemble the boot ROM (for now the TEMPORARY stand-in
@@ -563,15 +565,17 @@ def main(argv):
         return 2
     takibi, out = os.path.abspath(args[0]), os.path.abspath(args[1])
     if compile_only:
-        if not platform or controls:
+        # GitHub issue #1973: without --platform, the QEMU virt kernel's
+        # takibi step (boot.tkb), which riscvcheck runs only on some tiers.
+        if controls:
             print(__doc__, file=sys.stderr)
             return 2
         os.makedirs(out, exist_ok=True)
-        compile_main(takibi, SOC_PLATFORMS[platform]["main"],
-                     os.path.join(out, "boot.o"), SOC_PLATFORMS[platform])
+        main_src = SOC_PLATFORMS[platform]["main"] if platform else MAIN
+        compile_main(takibi, main_src, os.path.join(out, "boot.o"),
+                     SOC_PLATFORMS[platform] if platform else None)
         print("PASS riscv32-kernel-%s-compile: %s compiles for riscv32"
-              % (platform, os.path.relpath(SOC_PLATFORMS[platform]["main"],
-                                           ROOT)))
+              % (platform or "qemu", os.path.relpath(main_src, ROOT)))
         return 0
     if platform:
         return main_soc(takibi, out, platform, controls)
