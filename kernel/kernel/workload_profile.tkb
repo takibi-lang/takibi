@@ -26,6 +26,7 @@ use "kernel/kernel/profile_session.tkb";
 use "kernel/arch/@/kernel/pmu_extern.tkb";
 use "kernel/kernel/profile_timeline.tkb";
 use "kernel/kernel/syscall_unimplemented.tkb";
+use "kernel/kernel/process_run_guard.tkb";
 
 enum WorkloadCpuMode: u8 { Idle; El0; El1; Irq; }
 

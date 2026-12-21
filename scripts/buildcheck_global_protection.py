@@ -128,13 +128,18 @@ def use_readers(rows):
 
 def process_run_lock_errors(globals_rows, use_rows, origin):
     name = "scheduled_process_run_lock"
-    path = "kernel/kernel/process.tkb"
+    # #1841 slice 11: the lock lives in process_run_guard.tkb so that
+    # terminal_state.tkb names the guard without using process.tkb; its
+    # address is taken only by the raw mint and release, whose callers
+    # scripts/allowed_callers.tsv confines to process.tkb's observing
+    # process_run_lock/process_run_unlock(_observed).
+    path = "kernel/kernel/process_run_guard.tkb"
     declarations = [row for row in globals_rows if row["name"] == name]
     if len(declarations) != 1 or declarations[0]["file"] != path:
         return [f"{origin}: {name} must have one declaration in {path}"]
     expected = collections.Counter(
         (path, "address", function) for function in
-        ("process_run_lock", "process_run_unlock", "process_run_unlock_observed"))
+        ("process_run_guard_mint_raw", "process_run_guard_release_raw"))
     observed = collections.Counter(
         (file, kind, function) for file, _, global_name, kind, function in use_rows
         if global_name == name)

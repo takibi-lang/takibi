@@ -24,6 +24,8 @@ use "kernel/kernel/ext2_inode_cache.tkb";
 use "kernel/kernel/ext2_file_position.tkb";
 use "kernel/kernel/protocol_trace.tkb";
 use "kernel/kernel/el1_preempt_scenario.tkb";
+use "kernel/kernel/process_run_guard.tkb";
+use "kernel/drivers/serial/terminal_state.tkb";
 // A process slot remains the temporary address-space key, but process.tkb
 // owns no table details. scheduled_process_alloc/reap are the lifecycle
 // choke points for kernel/mm/address_space.tkb's backing-page and ASID
@@ -4497,42 +4499,6 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
 // find it gone, return) rather than fixing it.
 //
 // Its own global, never a field, for the reason kernel/mm/page.tkb's is.
-// No mutex_init: a global Mutex is free from .bss and mutex_init
-// FORCE-FREES. See kernel/lib/mutex.tkb.
-//
-// LOCK ORDER: this is the OUTERMOST lock. run -> fd -> pool -> page, with
-// asid a leaf. Checked, not assumed: nothing on the transition path takes
-// a pool lock (scheduled_process_record_at reaches the pool through
-// intrusive_pool_probe_slot, a WALK, which takes no guard -- issue #482);
-// clone takes run and then the pool's, which is run -> pool; and
-// Scheduler activation drops this lock before ASID preparation. Once a
-// prepared activation exists, commit reacquires the run lock and reaches only
-// the non-allocating ASID-current check before changing TTBR0.
-let mut scheduled_process_run_lock: Mutex;
-
-// THREADED, NOT ACQUIRED INTERNALLY, and that is the decision worth
-// reading. Eight functions here perform a state transition and several
-// call each other -- kernel_process_execution_reset alone has seven
-// callers in this file. If each acquired the lock itself, whether two of
-// them ever nest would be answered by reading, and being wrong is a HANG:
-// Mutex has no owner and no recursion count, so it cannot tell "another
-// core holds it" from "I hold it" (kernel/lib/mutex.tkb says so).
-//
-// Taking the guard as a PARAMETER makes self-deadlock unwritable. Whoever
-// is at the top acquires once and the compiler carries it down every path,
-// including the ones a reader would have missed. It also pushes the
-// parameter out into syscall.tkb and the test drivers, which is the point:
-// those are the boundaries where the lock belongs (syscall entry, timer
-// entry), and having the compiler name them beats deriving the list by
-// hand.
-//
-// `[lock: addr]` is the identity of the mutex it came from, so another
-// container's guard is a static value mismatch. Linear, so no path can
-// forget to give it back.
-linear struct ProcessRunGuard[lock: addr] {
-    private flags: usize;
-}
-
 // mutex_acquire, not pool_lock_acquire: the tag pool_lock takes registers
 // the acquire in linux_user's finite lock-ORDER table, and this is not a
 // pool lock. See linux_user/intrusive_pool/intrusive_pool_lib.tkb's tag counter for what
@@ -4542,7 +4508,7 @@ fn process_run_lock() -> ProcessRunGuard[&scheduled_process_run_lock]
           lock_guard_40_process_run,
           irq_masking_guard} {
     let mut guard: ProcessRunGuard[&scheduled_process_run_lock] =
-        { mutex_acquire(&scheduled_process_run_lock) };
+        process_run_guard_mint_raw();
     // GitHub issue #606: what changed while nobody held the lock.
     if (protocol_trace_is_active()) {
         kernel_process_protocol_observe(guard, true);
@@ -4553,7 +4519,7 @@ fn process_run_lock() -> ProcessRunGuard[&scheduled_process_run_lock]
 // Release an opening hold whose snapshot was already observed once.
 #[test_only]
 private fn process_run_unlock_observed(guard: sink ProcessRunGuard[&scheduled_process_run_lock]) {
-    mutex_release(&scheduled_process_run_lock, guard.flags);
+    process_run_guard_release_raw(guard);
 }
 
 fn process_run_unlock(guard: sink ProcessRunGuard[&scheduled_process_run_lock]) {
@@ -4561,36 +4527,8 @@ fn process_run_unlock(guard: sink ProcessRunGuard[&scheduled_process_run_lock]) 
     if (protocol_trace_is_active()) {
         kernel_process_protocol_observe(guard, false);
     }
-    mutex_release(&scheduled_process_run_lock, guard.flags);
+    process_run_guard_release_raw(guard);
 }
-
-// Phase 1 of kernel/kernel/schedule_contention_evidence.tkb, and nothing
-// else. It mints a guard WITHOUT acquiring, which is exactly the thing the
-// guard exists to prevent -- so that the probe can produce the race before
-// the lock and show that the lock removes it.
-//
-// That pair is not optional caution. A probe that only ran the locked
-// phase would go quietly green the day the window stopped reproducing --
-// the timing shifts, the window closes -- and would then assert nothing
-// while looking like it asserted something.
-// kernel/kernel/freelist_contention_evidence.tkb carries the same pair for
-// the same reason.
-//
-// `unsafe`, so it is counted in the trusted base and any use outside that
-// probe is visible in the inventory rather than only in review.
-#[test_only]
-fn process_run_guard_forge_unlocked()
-        -> ProcessRunGuard[process_run] !{unsafe} {
-    let mut guard: ProcessRunGuard[process_run] = { 0 };
-    return guard;
-}
-
-// Consumes a forged guard. It holds nothing, so there is nothing to
-// release -- but it is linear, so it still has to be given somewhere, and
-// the probe cannot simply drop it.
-#[test_only]
-fn process_run_guard_discard_unlocked(
-        guard: sink ProcessRunGuard[process_run]) !{unsafe} {}
 
 fn scheduled_process_ready_take(guard: borrow ProcessRunGuard[lock],
                                 handle: ProcessHandle)

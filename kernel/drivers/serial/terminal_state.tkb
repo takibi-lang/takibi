@@ -17,7 +17,7 @@ use "kernel/drivers/serial/terminal.tkb";
 use "kernel/drivers/serial/uart_rx_ring.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/mm/page.tkb";
-use "kernel/kernel/process.tkb";
+use "kernel/kernel/process_run_guard.tkb";
 
 linear struct TerminalStateRecord[unit: usize] {
     settings: TerminalSettings;

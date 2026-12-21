@@ -1,0 +1,98 @@
+// The process run lock and its linear guard, apart from process.tkb
+// (#1841 slice 11). kernel/drivers/serial/terminal_state.tkb guards its
+// record with this lock and process.tkb calls terminal_rx_pending, so the
+// two files could not use each other; this file is what both use.
+//
+// process_run_guard_mint_raw and process_run_guard_release_raw acquire and
+// release WITHOUT the #606 protocol observation. They exist only for
+// process.tkb's process_run_lock, process_run_unlock and
+// process_run_unlock_observed, which observe around them; the
+// --kernel-allowed-callers rows process-run-guard-mint-callers and
+// process-run-guard-release-callers (scripts/allowed_callers.tsv) refuse any
+// other caller, and buildcheck_global_protection.py refuses any other use of
+// the lock's address.
+//
+// Current limitations: the raw pair is ordinary `fn`; nothing in the
+// language stops another file from naming it. The caller confinement is a
+// build check over the resolved call graph, not a type rule, and it moves
+// the protocol observation's completeness into that check's table.
+use "kernel/lib/mutex.tkb";
+
+// No mutex_init: a global Mutex is free from .bss and mutex_init
+// FORCE-FREES. See kernel/lib/mutex.tkb.
+//
+// LOCK ORDER: this is the OUTERMOST lock. run -> fd -> pool -> page, with
+// asid a leaf. Checked, not assumed: nothing on the transition path takes
+// a pool lock (scheduled_process_record_at reaches the pool through
+// intrusive_pool_probe_slot, a WALK, which takes no guard -- issue #482);
+// clone takes run and then the pool's, which is run -> pool; and
+// Scheduler activation drops this lock before ASID preparation. Once a
+// prepared activation exists, commit reacquires the run lock and reaches only
+// the non-allocating ASID-current check before changing TTBR0.
+let mut scheduled_process_run_lock: Mutex;
+
+// THREADED, NOT ACQUIRED INTERNALLY, and that is the decision worth
+// reading. Eight functions here perform a state transition and several
+// call each other -- kernel_process_execution_reset alone has seven
+// callers in this file. If each acquired the lock itself, whether two of
+// them ever nest would be answered by reading, and being wrong is a HANG:
+// Mutex has no owner and no recursion count, so it cannot tell "another
+// core holds it" from "I hold it" (kernel/lib/mutex.tkb says so).
+//
+// Taking the guard as a PARAMETER makes self-deadlock unwritable. Whoever
+// is at the top acquires once and the compiler carries it down every path,
+// including the ones a reader would have missed. It also pushes the
+// parameter out into syscall.tkb and the test drivers, which is the point:
+// those are the boundaries where the lock belongs (syscall entry, timer
+// entry), and having the compiler name them beats deriving the list by
+// hand.
+//
+// `[lock: addr]` is the identity of the mutex it came from, so another
+// container's guard is a static value mismatch. Linear, so no path can
+// forget to give it back.
+linear struct ProcessRunGuard[lock: addr] {
+    private flags: usize;
+}
+
+
+fn process_run_guard_mint_raw() -> ProcessRunGuard[&scheduled_process_run_lock]
+        !{acquires_lock_40_process_run, single_instance_lock,
+          lock_guard_40_process_run,
+          irq_masking_guard} {
+    let mut guard: ProcessRunGuard[&scheduled_process_run_lock] =
+        { mutex_acquire(&scheduled_process_run_lock) };
+    return guard;
+}
+
+fn process_run_guard_release_raw(guard: sink ProcessRunGuard[&scheduled_process_run_lock]) {
+    mutex_release(&scheduled_process_run_lock, guard.flags);
+}
+
+// Phase 1 of kernel/kernel/schedule_contention_evidence.tkb, and nothing
+// else. It mints a guard WITHOUT acquiring, which is exactly the thing the
+// guard exists to prevent -- so that the probe can produce the race before
+// the lock and show that the lock removes it.
+//
+// That pair is not optional caution. A probe that only ran the locked
+// phase would go quietly green the day the window stopped reproducing --
+// the timing shifts, the window closes -- and would then assert nothing
+// while looking like it asserted something.
+// kernel/kernel/freelist_contention_evidence.tkb carries the same pair for
+// the same reason.
+//
+// `unsafe`, so it is counted in the trusted base and any use outside that
+// probe is visible in the inventory rather than only in review.
+#[test_only]
+fn process_run_guard_forge_unlocked()
+        -> ProcessRunGuard[process_run] !{unsafe} {
+    let mut guard: ProcessRunGuard[process_run] = { 0 };
+    return guard;
+}
+
+// Consumes a forged guard. It holds nothing, so there is nothing to
+// release -- but it is linear, so it still has to be given somewhere, and
+// the probe cannot simply drop it.
+#[test_only]
+fn process_run_guard_discard_unlocked(
+        guard: sink ProcessRunGuard[process_run]) !{unsafe} {}
+

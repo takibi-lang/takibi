@@ -166,12 +166,12 @@ def main():
     # Type-only lock names emit no use row. Runtime facts must match each
     # wrapper exactly once, with any other kind or caller left visible.
     lock = "scheduled_process_run_lock"
-    process = "kernel/kernel/process.tkb"
+    process = "kernel/kernel/process_run_guard.tkb"
     lock_definition = (process, "10", lock, "public", "-", "Mutex", "composite")
     lock_rows = [
         (process, str(line), lock, "address", function)
         for line, function in enumerate(
-            ("process_run_lock", "process_run_unlock", "process_run_unlock_observed"), 11)
+            ("process_run_guard_mint_raw", "process_run_guard_release_raw"), 11)
     ]
 
     def lock_errors(declarations, uses):
@@ -194,13 +194,13 @@ def main():
         lock_test(f"run-lock foreign {kind} refused", lock_rows + [foreign],
                   f"unexpected {kind} use at kernel/other.tkb:other")
     lock_test("run-lock duplicate wrapper reference refused", lock_rows + [lock_rows[0]],
-              "unexpected address use at kernel/kernel/process.tkb:process_run_lock")
+              "unexpected address use at kernel/kernel/process_run_guard.tkb:process_run_guard_mint_raw")
     lock_test("run-lock missing wrapper reference refused", lock_rows[:-1],
-              "missing address use at kernel/kernel/process.tkb:process_run_unlock_observed")
+              "missing address use at kernel/kernel/process_run_guard.tkb:process_run_guard_release_raw")
     expect("run-lock missing use table is refused",
            len(g.process_run_lock_errors(
                g.parse_table(table(lock_definition), "lock-control"),
-               g.parse_use_rows(table(lock_definition), "lock-control"), "lock-control")) == 3)
+               g.parse_use_rows(table(lock_definition), "lock-control"), "lock-control")) == 2)
 
     root = pathlib.Path(__file__).resolve().parent.parent
     compiler = re.search(r"^let format_version = (\d+)$",

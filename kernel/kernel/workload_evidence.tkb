@@ -74,6 +74,7 @@ use "kernel/kernel/syscall_unimplemented.tkb";
 use "kernel/drivers/block/memory.tkb";
 use "kernel/kernel/process_wait.tkb";
 use "kernel/kernel/stall_probe.tkb";
+use "kernel/kernel/process_run_guard.tkb";
 
 // The two inittab entries, told apart by the tag they pass rather than by
 // their pid -- a respawned entry gets a new pid and is still the same

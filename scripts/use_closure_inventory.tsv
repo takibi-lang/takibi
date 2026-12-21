@@ -19,7 +19,6 @@ ref	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel_ddb_console_probe_rep
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel_net_rx_frame_pending	fn	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel_net_rx_frame_pending	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel_tcp_ddb_connection_pending	fn	kernel/net/tcp.tkb
-ref	kernel/arch/arm64/kernel/exception_evidence.tkb	kernel_uart_rx_queued_hint	fn	kernel/drivers/serial/uart_rx_ring.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	net_pending_state_code	fn	kernel/net/netconfig.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	network_capability_ddb_stored	fn	kernel/net/socket_capability.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	uart_debug_getc	fn	kernel/drivers/serial/platform_uart_common.tkb
@@ -428,7 +427,6 @@ ref	kernel/kernel/process.tkb	process_image_record_release	fn	kernel/mm/process_
 ref	kernel/kernel/process.tkb	process_image_record_release_owned	fn	kernel/mm/process_image.tkb
 ref	kernel/kernel/process.tkb	reverted_control_1194_no_pan	fn	kernel/kernel/reverted_control.tkb
 ref	kernel/kernel/process.tkb	tcp_pin_cost_clock	fn	kernel/net/tcp.tkb
-ref	kernel/kernel/process.tkb	terminal_rx_pending	fn	kernel/drivers/serial/terminal_state.tkb
 ref	kernel/kernel/process.tkb	unified_fd_context_ensure	fn	kernel/kernel/fd_table.tkb
 ref	kernel/kernel/process.tkb	unified_fd_context_release	fn	kernel/kernel/fd_table.tkb
 ref	kernel/kernel/process.tkb	unified_fd_context_release_owned	fn	kernel/kernel/fd_table.tkb
@@ -461,13 +459,11 @@ ref	kernel/kernel/profile_session.tkb	kernel_process_current_pid	fn	kernel/kerne
 ref	kernel/kernel/profile_timeline.tkb	irq_save	fn	kernel/arch/arm64/boot/cpu.tkb
 ref	kernel/kernel/profile_timeline.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
 ref	kernel/kernel/profile_timeline.tkb	mutex_irq_restore	fn	kernel/lib/pool_lock.tkb
-ref	kernel/kernel/protocol_trace.tkb	ProcessRunGuard	type	kernel/kernel/process.tkb
 ref	kernel/kernel/protocol_trace.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/protocol_trace.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/kernel/protocol_trace.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
 ref	kernel/kernel/protocol_trace.tkb	process_run_lock	fn	kernel/kernel/process.tkb
 ref	kernel/kernel/protocol_trace.tkb	process_run_unlock	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/protocol_trace.tkb	scheduled_process_run_lock	global	kernel/kernel/process.tkb
 ref	kernel/kernel/security_floor.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
 ref	kernel/kernel/security_floor.tkb	kernel_boot_log_text	fn	kernel/printk/log.tkb
 ref	kernel/kernel/spin_lock_class.tkb	PreemptOff	type	kernel/kernel/cpu_authority.tkb
@@ -624,7 +620,6 @@ ref	kernel/kernel/workload_evidence.tkb	AARCH64_NR_CLOCK_NANOSLEEP	const	kernel/
 ref	kernel/kernel/workload_evidence.tkb	AARCH64_NR_NANOSLEEP	const	kernel/kernel/syscall.tkb
 ref	kernel/kernel/workload_evidence.tkb	ProcessCurrent	type	kernel/kernel/process.tkb
 ref	kernel/kernel/workload_evidence.tkb	ProcessPinResult	type	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	ProcessRunGuard	type	kernel/kernel/process.tkb
 ref	kernel/kernel/workload_evidence.tkb	ProcessState	type	kernel/kernel/process.tkb
 ref	kernel/kernel/workload_evidence.tkb	SECONDARY_CORE_ID	const	kernel/arch/arm64/kernel/secondary.tkb
 ref	kernel/kernel/workload_evidence.tkb	WorkloadPeerNetWakeResult	type	kernel/kernel/syscall.tkb
@@ -653,11 +648,9 @@ ref	kernel/kernel/workload_evidence.tkb	mutex_irq_save	fn	kernel/lib/pool_lock.t
 ref	kernel/kernel/workload_evidence.tkb	process_run_lock	fn	kernel/kernel/process.tkb
 ref	kernel/kernel/workload_evidence.tkb	process_run_unlock	fn	kernel/kernel/process.tkb
 ref	kernel/kernel/workload_evidence.tkb	scheduled_process_command_line	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	scheduled_process_run_lock	global	kernel/kernel/process.tkb
 ref	kernel/kernel/workload_evidence.tkb	terminal_is_canonical	fn	kernel/drivers/serial/terminal_state.tkb
 ref	kernel/kernel/workload_evidence.tkb	terminal_rx_pending	fn	kernel/drivers/serial/terminal_state.tkb
 ref	kernel/kernel/workload_evidence.tkb	terminal_rx_queued	fn	kernel/drivers/serial/terminal_state.tkb
-ref	kernel/kernel/workload_profile.tkb	ProcessRunGuard	type	kernel/kernel/process.tkb
 ref	kernel/kernel/workload_profile.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/workload_profile.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/kernel/workload_profile.tkb	irq_save	fn	kernel/arch/arm64/boot/cpu.tkb

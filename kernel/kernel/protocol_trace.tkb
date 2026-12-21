@@ -37,6 +37,7 @@ use "kernel/kernel/online_cores.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/printk/number.tkb";
+use "kernel/kernel/process_run_guard.tkb";
 
 const PROTOCOL_TRACE_EVENTS: usize = 512;
 const PROTOCOL_TRACE_PROCESSES: usize = 64;
