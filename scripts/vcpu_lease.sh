@@ -293,6 +293,9 @@ resource_lease_vcpu_queue_wait() {
         fi
         sleep 0.5
     done
+    # GitHub issue #1981: scripts/lease_wait.py reads the queued line as a
+    # wait until something follows it; say when the turn came.
+    [ "$announced" -eq 0 ] || echo "[lease] reached the head of the vCPU queue" >&2
 }
 
 # -- A land's allcheck goes first (GitHub issue #1145) -------------------------

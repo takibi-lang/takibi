@@ -18,6 +18,12 @@ GOT = b"[lease] got 4 vCPUs\n"
 BOARD = WAITING + b" for rpi5 (held by another session)\n"
 BOARD_GOT = b"[lease] got rpi5\n"
 BOOT = b"[kernel/qemu] interactive UART session\n"
+# GitHub issue #1981: the #1799/#1943 transcript shape -- a board wait whose
+# got line never came, followed by the guest's own output.
+GUEST = b"interactive shell: uart blocked\r\n # "
+QUEUED = b"[lease] queued for vCPUs behind earlier or longer lanes\n"
+QUEUE_TURN = b"[lease] reached the head of the vCPU queue\n"
+LAND_DONE = b"[lease] the land's allcheck finished\n"
 
 CASES = (
     ("neither", BOOT, False),
@@ -30,6 +36,13 @@ CASES = (
     ("got alone", GOT, False),
     ("board wait then granted", BOARD + BOARD_GOT + BOOT, False),
     ("board wait then vCPU grant", BOARD + BOARD_GOT + WAIT + GOT, False),
+    ("board wait, no got, then guest output", BOOT + BOARD + GUEST, False),
+    ("waiting line still being written", BOOT + BOARD[:-5], True),
+    ("waiting then only blank output", BOOT + WAIT + b"\n  ", True),
+    ("land wait then finished", WAITING + b" for a land's allcheck\n" + LAND_DONE, False),
+    ("queued only", QUEUED, True),
+    ("queued then its turn", QUEUED + QUEUE_TURN, False),
+    ("queued then waiting for slots", QUEUED + QUEUE_TURN + WAIT, True),
 )
 
 
@@ -50,7 +63,8 @@ def main():
             print(f"  {problem}")
         return 1
     report_pass("lease-wait controls",
-                "waiting, allocator waits, waits after a grant and transcripts without a "
+                "waiting, allocator and queue waits, waits after a grant or after later "
+                "output, and transcripts without a "
                 "wait are each classified, and only a pending wait is named in a timeout",
                 cases=len(CASES))
     return 0
