@@ -27,11 +27,17 @@ use "kernel/arch/arm64/kernel/el0_read.tkb";
  * again and report it readable. A kernel that completed the timeout with 0
  * regardless made BusyBox's line editor lose the ESC of a terminal's
  * cursor report and hand the rest to the shell as typed text.
+ *
+ * GitHub issue #1762: /dev/zero and /dev/null have no poll operation in
+ * Linux, so do_pollfd answers DEFAULT_POLLMASK: readable and writable at
+ * once. A kernel that found no readiness arm for them answered POLLNVAL.
  */
 
 const READ_SYSCALL: usize = 63;
 const WRITE_SYSCALL: usize = 64;
 const PPOLL_SYSCALL: usize = 73;
+const OPENAT_SYSCALL: usize = 56;
+const O_RDWR: usize = 2;
 const DUP3_SYSCALL: usize = 24;
 const PPOLL_PROBE_DUP_FD: usize = 9;
 const EXIT_SYSCALL: usize = 93;
@@ -144,6 +150,37 @@ private fn ppoll_probe_writable() {
     ppoll_probe_say(bs"ppoll-probe: the terminal reported POLLOUT\n");
 }
 
+// GitHub issue #1762: one zero-timeout ppoll on a /dev/zero and a /dev/null
+// descriptor; both answer POLLIN | POLLOUT and the call counts two. Linux
+// reports DEFAULT_POLLMASK whatever the access mode, so the read-only zero
+// device is writable to poll too.
+private fn ppoll_probe_devices() {
+    let zero: usize = svc5(OPENAT_SYSCALL, 0, "/dev/zero" as *u8 as usize, 0, 0, 0);
+    let null: usize = svc5(OPENAT_SYSCALL, 0, "/dev/null" as *u8 as usize, O_RDWR, 0, 0);
+    if (zero >= PPOLL_PROBE_ERROR_FLOOR || null >= PPOLL_PROBE_ERROR_FLOOR) {
+        ppoll_probe_say(bs"ppoll-probe: opening /dev/zero or /dev/null failed\n");
+        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    }
+    let mut pollfds: [u8; 16];
+    for index: usize in 0..<16 { pollfds[index] = 0; }
+    pollfds[0] = (zero & 0xFF) as u8;
+    pollfds[4] = POLLIN | POLLOUT;
+    pollfds[8] = (null & 0xFF) as u8;
+    pollfds[12] = POLLIN | POLLOUT;
+    let mut timeout: [u8; 16];
+    for index: usize in 0..<16 { timeout[index] = 0; }
+    let ready: usize = svc5(PPOLL_SYSCALL, pollfds as *u8 as usize, 2,
+                            timeout as *u8 as usize, 0, 0);
+    svc5(CLOSE_SYSCALL, zero, 0, 0, 0, 0);
+    svc5(CLOSE_SYSCALL, null, 0, 0, 0, 0);
+    if (ready != 2 || pollfds[6] != (POLLIN | POLLOUT) || pollfds[7] != 0 ||
+            pollfds[14] != (POLLIN | POLLOUT) || pollfds[15] != 0) {
+        ppoll_probe_say(bs"ppoll-probe: /dev/zero or /dev/null was not POLLIN | POLLOUT\n");
+        svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+    }
+    ppoll_probe_say(bs"ppoll-probe: /dev/zero and /dev/null reported POLLIN | POLLOUT\n");
+}
+
 private fn ppoll_probe_timed() {
     let mut fds: [u8; 8];
     for index: usize in 0..<8 { fds[index] = 0; }
@@ -224,6 +261,7 @@ fn ppoll_probe() {
         ppoll_probe_say(
             bs"ppoll-probe: a dup of fd 0 became readable and the child read its byte\n");
         ppoll_probe_writable();
+        ppoll_probe_devices();
         ppoll_probe_timed();
         ppoll_probe_pause();
     }

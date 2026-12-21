@@ -5094,68 +5094,85 @@ fn syscall_ppoll_socket_service(fd: usize) -> bool !{unsafe} {
 }
 
 fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
-    // GitHub issue #902: any descriptor of the terminal, not fd 0 alone.
-    if (kernel_syscall_terminal_is_open(fd)) {
-        // GitHub issue #1221: POLLOUT when a write would not block -- the
-        // same room syscall_terminal_write asks (#544).
-        let mut ready: usize = 0;
-        let guard = process_run_lock();
-        if (terminal_rx_pending(guard)) { ready = POLLIN; }
-        process_run_unlock(guard);
-        if (uart_user_write_room() != 0) { ready = ready | POLLOUT; }
-        return (true, ready);
-    }
-    match unified_socket_lookup(kernel_syscall_process_key(), fd,
-                                UnifiedFdKind::Connection) {
-        UnifiedSocketResult::Missing => {}
-        UnifiedSocketResult::Found(handle) => {
-            let (address, generation) = unified_connection_key(handle);
-            if (address == 0) { return (false, POLLNVAL); }
-            let (read, write) = tcp_connection_ready_hint(address, generation);
-            return (true, syscall_tcp_poll_mask(read, write));
+    // GitHub issue #1762: one arm per descriptor kind, as Linux's do_pollfd
+    // calls each file's own poll operation (fs/select.c). The match names
+    // every UnifiedFdKind, so a kind added later does not compile until it
+    // says its readiness; before, /dev/zero and /dev/null matched no test
+    // in a chain and fell to the "not open" answer.
+    let process: usize = kernel_syscall_process_key();
+    match unified_fd_kind(process, fd) {
+        UnifiedFdKind::Empty => { return (false, POLLNVAL); }
+        UnifiedFdKind::Terminal => {
+            // GitHub issue #902: any descriptor of the terminal, not fd 0
+            // alone. #1221: POLLOUT when a write would not block -- the
+            // same room syscall_terminal_write asks (#544).
+            let mut ready: usize = 0;
+            let guard = process_run_lock();
+            if (terminal_rx_pending(guard)) { ready = POLLIN; }
+            process_run_unlock(guard);
+            if (uart_user_write_room() != 0) { ready = ready | POLLOUT; }
+            return (true, ready);
         }
-    }
-    // GitHub issue #1938: a socket that is not connected. Created or
-    // Bound (never listened, or SHUT_RD/SHUT_RDWR stopped listening, #1908)
-    // is Linux's TCP_CLOSE, where tcp_poll reports EPOLLHUP for the state
-    // and EPOLLOUT because the send side is not shut. A listening socket
-    // is POLLIN exactly when an established connection is queued, as
-    // Linux's inet_csk_listen_poll (#1945).
-    match kernel_listener_handle(fd) {
-        UnifiedSocketResult::Missing => {}
-        UnifiedSocketResult::Found(handle) => {
-            match unified_listener_state(handle) {
-                UnifiedListenerState::Listening => {
-                    match unified_listener_oldest_ready(handle) {
-                        ListenerOldestReady::None => { return (true, 0); }
-                        ListenerOldestReady::Found(_) => { return (true, POLLIN); }
-                    }
+        UnifiedFdKind::Connection => {
+            match unified_socket_lookup(process, fd, UnifiedFdKind::Connection) {
+                UnifiedSocketResult::Missing => { return (false, POLLNVAL); }
+                UnifiedSocketResult::Found(handle) => {
+                    let (address, generation) = unified_connection_key(handle);
+                    if (address == 0) { return (false, POLLNVAL); }
+                    let (read, write) = tcp_connection_ready_hint(address, generation);
+                    return (true, syscall_tcp_poll_mask(read, write));
                 }
-                UnifiedListenerState::Closed => { return (true, POLLOUT | POLLHUP); }
-                UnifiedListenerState::Created => { return (true, POLLOUT | POLLHUP); }
-                UnifiedListenerState::Bound => { return (true, POLLOUT | POLLHUP); }
             }
         }
+        UnifiedFdKind::Listener => {
+            // GitHub issue #1938: a socket that is not connected. Created
+            // or Bound (never listened, or SHUT_RD/SHUT_RDWR stopped
+            // listening, #1908) is Linux's TCP_CLOSE, where tcp_poll
+            // reports EPOLLHUP for the state and EPOLLOUT because the send
+            // side is not shut. A listening socket is POLLIN exactly when
+            // an established connection is queued, as Linux's
+            // inet_csk_listen_poll (#1945).
+            match kernel_listener_handle(fd) {
+                UnifiedSocketResult::Missing => { return (false, POLLNVAL); }
+                UnifiedSocketResult::Found(handle) => {
+                    match unified_listener_state(handle) {
+                        UnifiedListenerState::Listening => {
+                            match unified_listener_oldest_ready(handle) {
+                                ListenerOldestReady::None => { return (true, 0); }
+                                ListenerOldestReady::Found(_) => { return (true, POLLIN); }
+                            }
+                        }
+                        UnifiedListenerState::Closed => { return (true, POLLOUT | POLLHUP); }
+                        UnifiedListenerState::Created => { return (true, POLLOUT | POLLHUP); }
+                        UnifiedListenerState::Bound => { return (true, POLLOUT | POLLHUP); }
+                    }
+                }
+            }
+        }
+        // GitHub issue #768: a regular file or directory is always ready,
+        // as Linux's DEFAULT_POLLMASK says. ash's read builtin polls fd 0
+        // with no timeout before each read, so a file redirected onto
+        // stdin that reported 0 here sent that poll into the UART wait.
+        UnifiedFdKind::OpenFile => { return (true, POLLIN | POLLOUT); }
+        UnifiedFdKind::Directory => { return (true, POLLIN | POLLOUT); }
+        // GitHub issue #1762: Linux's /dev/zero and /dev/null have no poll
+        // operation (drivers/char/mem.c), so do_pollfd answers
+        // DEFAULT_POLLMASK whatever the access mode.
+        UnifiedFdKind::ZeroDevice => { return (true, POLLIN | POLLOUT); }
+        UnifiedFdKind::NullDevice => { return (true, POLLIN | POLLOUT); }
+        UnifiedFdKind::PipeRead => { return syscall_poll_pipe(process, fd); }
+        UnifiedFdKind::PipeWrite => { return syscall_poll_pipe(process, fd); }
     }
-    // GitHub issue #768: a regular file or directory is always ready, as
-    // Linux's DEFAULT_POLLMASK says. ash's read builtin polls fd 0 with no
-    // timeout before each read, so a file redirected onto stdin that
-    // reported 0 here sent that poll into the UART wait.
-    if (kernel_syscall_file_is_open(fd) ||
-        kernel_syscall_directory_is_open(fd)) {
-        return (true, POLLIN | POLLOUT);
-    }
-    if (kernel_syscall_terminal_is_open(fd)) {
-        return (true, 0);
-    }
-    match unified_pipe_lookup(kernel_syscall_process_key(), fd) {
-        UnifiedPipeResult::Missing => {}
+}
+
+fn syscall_poll_pipe(process: usize, fd: usize) -> (bool, usize) {
+    match unified_pipe_lookup(process, fd) {
+        UnifiedPipeResult::Missing => { return (false, POLLNVAL); }
         UnifiedPipeResult::Found(found) => {
             let (pipe_address, pipe_generation, reader) = found;
             return syscall_pipe_poll_mask(pipe_address, pipe_generation, reader);
         }
     }
-    return (false, POLLNVAL);
 }
 
 must_use variant SyscallDeadlineResult {

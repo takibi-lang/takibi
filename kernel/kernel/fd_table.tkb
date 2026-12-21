@@ -2040,18 +2040,26 @@ fn unified_zero_device_open(process: usize, fd: usize) -> UnifiedOpenResult !{un
 }
 
 private fn unified_stateless_is_open(process: usize, fd: usize, kind: UnifiedFdKind) -> bool !{unsafe} {
+    return unified_fd_kind(process, fd) == kind;
+}
+
+// GitHub issue #1762: the kind of the object a descriptor names, checked
+// against the object as unified_stateless_is_open checks one kind; Empty
+// when the number names no live descriptor. A caller that matches on the
+// result names every kind, so a new kind cannot fall through unanswered.
+fn unified_fd_kind(process: usize, fd: usize) -> UnifiedFdKind !{unsafe} {
     let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return false; }
+    if (ctx_address == 0) { return UnifiedFdKind::Empty; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
-        RegionPinned(ProcessFdContext)::Stale => { return false; }
+        RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdKind::Empty; }
     };
     let ctx: &mut ProcessFdContext = region_pin_record(ctx_pin);
     let (block, block_generation) = fd_block_lookup(ctx, fd);
-    if (block == 0) { { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
+    if (block == 0) { { let __ctx_result: UnifiedFdKind = UnifiedFdKind::Empty; fd_context_unpin(ctx_pin); return __ctx_result; } }
     let RegionPinned(FdBlock)::Pinned(entries_pin) =
             fd_block_pin(&fd_block_pool, block, block_generation) else {
-        RegionPinned(FdBlock)::Stale => { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; }
+        RegionPinned(FdBlock)::Stale => { let __ctx_result: UnifiedFdKind = UnifiedFdKind::Empty; fd_context_unpin(ctx_pin); return __ctx_result; }
     };
     let entries: &mut FdBlock = region_pin_record(entries_pin);
     let index: {0..<FD_BLOCK_SLOTS as usize} = fd_slot_index(fd);
@@ -2063,11 +2071,13 @@ private fn unified_stateless_is_open(process: usize, fd: usize, kind: UnifiedFdK
     let mut handle: UnifiedObjectHandle = {
         entries.slot[index].object, entries.slot[index].generation
     };
-    if (entries.slot[index].kind == kind &&
-        unified_object_matches(handle)) {
-        { let __ctx_result: bool = unified_object_kind(handle) == kind; fd_context_unpin(ctx_pin); { let __entries_result: bool = __ctx_result; fd_block_unpin(entries_pin); return __entries_result; } }
+    let kind: UnifiedFdKind = entries.slot[index].kind;
+    if (kind != UnifiedFdKind::Empty && unified_object_matches(handle)) {
+        let mut found: UnifiedFdKind = UnifiedFdKind::Empty;
+        if (unified_object_kind(handle) == kind) { found = kind; }
+        { let __ctx_result: UnifiedFdKind = found; fd_context_unpin(ctx_pin); { let __entries_result: UnifiedFdKind = __ctx_result; fd_block_unpin(entries_pin); return __entries_result; } }
     }
-    { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); { let __entries_result: bool = __ctx_result; fd_block_unpin(entries_pin); return __entries_result; } }
+    { let __ctx_result: UnifiedFdKind = UnifiedFdKind::Empty; fd_context_unpin(ctx_pin); { let __entries_result: UnifiedFdKind = __ctx_result; fd_block_unpin(entries_pin); return __entries_result; } }
 }
 
 // GitHub issue #391: Full has two causes now and they are both real
