@@ -33,6 +33,7 @@
 //   Opening or closing while a report is in progress returns Busy. The
 //   report reads one copied row per hold and prints with the lock released.
 
+use "kernel/kernel/online_cores.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/printk/number.tkb";

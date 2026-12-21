@@ -44,6 +44,7 @@ exempt kernel/lib/diagnostic_ring.tkb  per-CPU rings published through GitHub is
 exempt kernel/printk/log_ring_trace.tkb  the log-ring trace window (#656): each CPU writes only its own buffer, indexed by cpu_id(); the window flag is an atomic; the reader fields are written by core 0 around its own read
 exempt kernel/kernel/protocol_trace.tkb  the process-run lock guards trace state, event writes, and report row copies; only copies are printed outside the lock
 exempt kernel/arch/arm64/kernel/secondary.tkb  the secondary cores' entry point: the boot-state and tick words are per-core atomics, and the online count is written only by core 0 around each CPU_ON (one writer) and read as an io word; the entry once carried an assertion, but it no longer does, and the earlier reason claiming one was stale (GitHub issue #814)
+exempt kernel/kernel/online_cores.tkb  the online prefix and tick words moved from secondary.tkb (GitHub issue #1841): the tick words are per-core atomics with one writer each, and the online count is written only by the boot core around each CPU_ON (one writer, release store, acquire load)
 # --- Device state, single-core by interrupt routing rather than by a
 # number. Device SPIs are targeted at CPU0 (gicd_itargetsr8 =
 # 0x01010101), so the handler and the state it publishes stay on one

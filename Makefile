@@ -600,6 +600,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/syscall_test_lifecycle.tkb \
 	kernel/kernel/syscall_unimplemented.tkb \
 	kernel/kernel/wait_status.tkb \
+	kernel/kernel/online_cores.tkb \
 	kernel/kernel/tcp_connection_contention_evidence.tkb \
 	kernel/kernel/tcp_fixture_claim_contention_evidence.tkb \
 	kernel/kernel/workload_evidence.tkb \

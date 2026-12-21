@@ -56,6 +56,7 @@
 //   time. QEMU proves collection and symbolization; RPi5 gives profiles.
 // - A core that was not online at start has no buffer and never arms.
 
+use "kernel/kernel/online_cores.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/arch/@/kernel/pmu_extern.tkb";
 use "kernel/arch/@/kernel/caller_frame_extern.tkb";

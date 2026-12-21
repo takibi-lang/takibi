@@ -19,6 +19,7 @@
 // cycle. The private snapshots prevent callers mixing the two clock origins,
 // but this type does not prove progress or the caller's predicate.
 
+use "kernel/kernel/online_cores.tkb";
 use "kernel/lib/execution_model.tkb";
 
 // These policies preserve the existing boot windows at 64 ticks per second.

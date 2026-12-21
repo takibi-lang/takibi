@@ -723,7 +723,7 @@ CORE_SET = [
     "kernel/kernel/profile_session.tkb",
     "kernel/init/production_workload.tkb",
 ]
-CORE_FRONTIER = ("type-check", "Undefined function: kernel_tick_count_of")
+CORE_FRONTIER = ("type-check", "Undefined function: platform_world_stop_notify")
 # The functions the core set's type-check reports undefined (#1841 slice
 # 7). The first diagnostic alone does not move when a slice defines a name
 # reported later, so the whole set is pinned: a new name is a regression,
@@ -733,11 +733,11 @@ CORE_FRONTIER = ("type-check", "Undefined function: kernel_tick_count_of")
 CORE_UNDEFINED = frozenset("""
 disk_read_sectors disk_status disk_write_sectors
 el1_preempt_spin_begin_address kernel_init_boot_fixture_reaped
-kernel_mmu_activate kernel_online_core_count kernel_signal_return_deliver
+kernel_mmu_activate kernel_signal_return_deliver
 kernel_signal_return_deliver_selected kernel_syscall_process_key
-kernel_syscall_uart_deliver kernel_syscall_wait4_deliver
-kernel_tick_count_of mmu_activate_root mmu_init_kernel_identity_tables
-mmu_init_root mmu_process_stack_cache_pages mmu_process_stack_layout_ok
+kernel_syscall_uart_deliver kernel_syscall_wait4_deliver mmu_activate_root
+mmu_init_kernel_identity_tables mmu_init_root
+mmu_process_stack_cache_pages mmu_process_stack_layout_ok
 mmu_process_stack_map mmu_process_stack_readable mmu_process_stack_release
 mmu_process_stack_va mmu_pte_clear mmu_pte_reprotect mmu_pte_update
 mmu_root_table_of mmu_user_leaf_install platform_init
