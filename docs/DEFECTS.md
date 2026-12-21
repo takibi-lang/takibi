@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2350 | 2026-10-12 .. 2026-12-21 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2355 | 2026-10-12 .. 2026-12-21 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 267 |
+| class `worker-slip` (a slip in a worker's own procedure) | 269 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 333 |
-| kernel | 664 |
+| kernel | 667 |
 | linux_user | 24 |
 | model | 53 |
 | test | 515 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 751 |
+| test | 754 |
 | qemu | 51 |
 | hardware | 51 |
 | review | 1344 |
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 67 |
 | build check | 781 |
-| test | 506 |
+| test | 509 |
 | none | 622 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 80 | 115 | 6 | 10 | 114 | 202 | 23 | 4 | 9 | 0 | 0 | 563 |
+| 2026-12 | 80 | 118 | 6 | 10 | 114 | 202 | 23 | 4 | 9 | 0 | 0 | 566 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 138 | 6 | 15 | 389 | 1 | 563 |
+| 2026-12 | 8 | 4 | 2 | 141 | 6 | 15 | 389 | 1 | 566 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 48 | 9 | 10 | 231 | 127 | 138 | 563 |
+| 2026-12 | 48 | 9 | 10 | 231 | 130 | 138 | 566 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -398,3 +398,8 @@ every total and trend below leaves them out.
 | D2879 | 2026-12-21 | test | slowcheck_kernel_net_readiness.py wrapped its nested production-boot make in a 60 s wall-clock timeout, which also counted the time the make spent queued for vCPUs and land.lock before any guest ran | test | #1967 |
 | D2880 | 2026-12-21 | tooling | a linux_user host test reached a kernel/arch/<arch> file through the Makefile LINUX_USER_EXTRA_SRCS list instead of a use, so the use-closure check asked for a use that check_arch_neutral_uses refuses, and #1959 pinned inventory rows to get past it | build check | #1971,#1959 |
 | D2881 | 2026-12-21 | tooling | check_uart_wait_deadline.py saw only while loops, counted a read only when the call was a stream method or named for the UART, and took any reassignment of a compared deadline as a renewal, so a fixed whole-boot wait written as a for loop, through a reading helper, or recomputing a constant mark (deadline = start + 90) passed | build check | #1974,#1966 |
+| D2882 | 2026-12-21 | kernel | ppoll read pollfd.fd as an unsigned word and sent a negative fd to the descriptor lookup, so it answered POLLNVAL and counted it where Linux skips it with revents 0 (do_pollfd fd < 0) | test | #1957 |
+| D2883 | 2026-12-21 | kernel | ppoll bounded nfds by the kernel constant POLL_MAX exclusive, not by the soft RLIMIT_NOFILE as Linux does (nfds > rlimit is EINVAL), so nfds 1024 was refused and nfds above a lowered limit accepted | test | #1957 |
+| D2884 | 2026-12-21 | kernel | ppoll never wrote the time left back to its timeout on EINTR, expiry or a ready rerun (Linux poll_select_finish, PT_TIMESPEC); only nanosleep had the EINTR write | test | #1957 |
+| D2885 | 2026-12-21 | worker-slip | the first conformance build issued pselect6 and rt_sigpending, which the kernel does not dispatch; check_guest_syscalls_dispatched refused it and, once listed, the QEMU lane stopped at DDB on the unimplemented syscall | none | #1957 |
+| D2886 | 2026-12-21 | worker-slip | the new check_poll_linux_xfail.py was wired into kernel-lib-check without its lane_inputs.json key entry or a report_pass verdict, and the probe grew raw casts past its trusted_modules row; langcheck refused all three | none | #1957 |
