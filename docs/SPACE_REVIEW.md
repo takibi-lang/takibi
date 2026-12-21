@@ -2178,3 +2178,10 @@ cache_geometry and riscv_user_pte name their arch files through `use`
 instead of LINUX_USER_EXTRA_SRCS, and the riscv DTB cases move to a new
 linux_user/riscv_fdt program. No kernel source, layout, linker flag or
 code generation changes, so the #1841 slice 9 measurement is reused.
+
+## #1975 CI source-coverage reuse
+
+#1975 changes only the Makefile's cicheck and
+coverage recipes, the CI workflow and host scripts; no kernel source, linker
+script or compiler code generation changes, so the production images are
+those of the previous measured review, which is reused.
