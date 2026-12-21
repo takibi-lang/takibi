@@ -6,6 +6,9 @@
 // Expected output (linux_user/riscv_user_pte/riscv_user_pte.expected): one
 // line per case.
 
+use "kernel/arch/@/mm/user_pte.tkb";
+use "kernel/arch/@/mm/user_fault.tkb";
+
 fn show_protection(protection: UserPteProtection) {
     match protection {
         UserPteProtection::Rx => { uart_puts("Rx"); }

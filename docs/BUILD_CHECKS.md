@@ -114,7 +114,7 @@ suffix is description; dispatch reads only the prefix.
 | `check_ddb_wait_reason_names_controls.py` | Controls for the DDB wait-vocabulary check |
 | `check_arch_system_instructions.py` | No AArch64 instruction builtin or EL register name outside kernel/arch and kernel/platform (#1551) |
 | `check_arch_system_instructions_controls.py` | Planted refusals and legal placements for check_arch_system_instructions.py |
-| `check_arch_neutral_uses.py` | No `.tkb` outside kernel/arch (and kernel/tests/<arch>_bare) `use`s a specific kernel/arch/<arch> path; neutral code names arch files through `kernel/arch/@` (#1561) |
+| `check_arch_neutral_uses.py` | No `.tkb` outside kernel/arch (and kernel/tests/<arch>_bare) `use`s a specific kernel/arch/<arch> path; neutral code names arch files through `kernel/arch/@` (#1561); nor does a Makefile `LINUX_USER_EXTRA_SRCS` list: a host test of an arch file sets that arch's `ARCH_DIR_FLAGS` and `use`s it through `@` (#1971) |
 | `check_arch_neutral_uses_controls.py` | Planted refusals and legal placements for check_arch_neutral_uses.py |
 | `check_tick_width.py` | No `.tkb` outside kernel/arch narrows a counter read (`read_cntpct`, `read_cntfrq`, `counter_read`, `counter_read_ordered`, `counter_frequency`) straight to `usize`, `u32` or `i32`, or through a function-local bound to a bare read (`let now: u64 = counter_read(); ... now as usize`, #1646); calls no AArch64 `read_cntpct`/`read_cntfrq` outside kernel/arch (#1646); a tick stays a u64, and only a bounded difference is narrowed (#1560) |
 | `check_tick_width_controls.py` | Planted refusals and legal reads for check_tick_width.py |

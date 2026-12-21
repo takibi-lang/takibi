@@ -43,8 +43,6 @@ let fdt_invalid_pcie_dma_ranges_fixture: [u8; 4259] =
     embed_file("linux_user/build/fdt_invalid_pcie_dma_ranges_fixture.dtb");
 let fdt_invalid_virtio_fixture: [u8; 4315] =
     embed_file("linux_user/build/fdt_invalid_virtio_fixture.dtb");
-let fdt_riscv_plic_fixture: [u8; 4831] =
-    embed_file("linux_user/build/fdt_riscv_plic_fixture.dtb");
 let fdt_psci_smc_fixture: [u8; 4319] =
     embed_file("linux_user/build/fdt_psci_smc_fixture.dtb");
 let fdt_seed_rng_fixture: [u8; 4419] =
@@ -299,46 +297,6 @@ fn report_psci(label: *u8, result: FdtPsciMethodResult) {
     }
 }
 
-// GitHub issue #1671: the riscv32 timer rate reader.
-fn report_timebase(label: *u8, result: FdtTimebaseResult) {
-    uart_puts(label);
-    match result {
-        FdtTimebaseResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtTimebaseResult::NotFound => { uart_puts(" not found\n"); }
-        FdtTimebaseResult::Found(hz) => {
-            uart_puts(" ");
-            println_hex64(hz);
-        }
-    }
-}
-
-// GitHub issue #1671 slice d: the hart count from the /cpus children.
-fn report_harts(label: *u8, result: FdtHartCountResult) {
-    uart_puts(label);
-    match result {
-        FdtHartCountResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtHartCountResult::NotFound => { uart_puts(" not found\n"); }
-        FdtHartCountResult::Found(harts) => {
-            uart_puts(" ");
-            println_hex64(harts);
-        }
-    }
-}
-
-// GitHub issue #1959: the PLIC S-mode context of a hart, read from
-// interrupts-extended.
-fn report_plic_context(label: *u8, result: FdtPlicContextResult) {
-    uart_puts(label);
-    match result {
-        FdtPlicContextResult::Invalid => { uart_puts(" invalid\n"); }
-        FdtPlicContextResult::NotFound => { uart_puts(" not found\n"); }
-        FdtPlicContextResult::Found(context) => {
-            uart_puts(" ");
-            println_hex64(context);
-        }
-    }
-}
-
 fn app_main() !{unsafe} {
     // The raw-address FDT API reads fresh mutable copies. Keep their
     // backing arrays in this frame through every parser and map use.
@@ -375,9 +333,6 @@ fn app_main() !{unsafe} {
     let mut fdt_invalid_virtio_fixture_copy: [u8; 4315];
     slice_copy(fdt_invalid_virtio_fixture_copy as []u8,
                fdt_invalid_virtio_fixture as []const u8);
-    let mut fdt_riscv_plic_fixture_copy: [u8; 4831];
-    slice_copy(fdt_riscv_plic_fixture_copy as []u8,
-               fdt_riscv_plic_fixture as []const u8);
     let mut fdt_psci_smc_fixture_copy: [u8; 4319];
     slice_copy(fdt_psci_smc_fixture_copy as []u8,
                fdt_psci_smc_fixture as []const u8);
@@ -484,27 +439,6 @@ fn app_main() !{unsafe} {
                      fdt_find_armv8_timer_interrupt(missing_interrupt_blob));
     report_psci("psci missing",
                 fdt_find_psci_method(missing_interrupt_blob));
-    report_timebase("timebase default", fdt_find_timebase_frequency(blob));
-    report_timebase("timebase two cells",
-                    fdt_find_timebase_frequency(invalid_device_blob));
-    report_timebase("timebase missing",
-                    fdt_find_timebase_frequency(missing_interrupt_blob));
-    report_harts("harts default", fdt_count_harts(blob));
-    report_harts("harts two cells timebase",
-                 fdt_count_harts(invalid_device_blob));
-    report_harts("harts missing", fdt_count_harts(missing_interrupt_blob));
-    // The fixture's contexts are not QEMU virt's 2h + 1 (hart 0: 2, hart 1: 0).
-    let riscv_plic_blob: usize = (fdt_riscv_plic_fixture_copy as *u8) as usize;
-    report_plic_context("plic s context hart 0",
-                        fdt_find_plic_s_context(riscv_plic_blob, 0));
-    report_plic_context("plic s context hart 1",
-                        fdt_find_plic_s_context(riscv_plic_blob, 1));
-    report_plic_context("plic s context two-cell intc",
-                        fdt_find_plic_s_context(riscv_plic_blob, 2));
-    report_plic_context("plic s context no intc",
-                        fdt_find_plic_s_context(riscv_plic_blob, 3));
-    report_plic_context("plic s context no plic",
-                        fdt_find_plic_s_context(blob, 0));
     report_transport("missing virtio interrupt",
         fdt_find_compatible_gic_transport_index(
             missing_interrupt_blob, bs"virtio,mmio", 0));

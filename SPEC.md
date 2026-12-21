@@ -6584,7 +6584,8 @@ investigations behind any of these, see `HISTORY.md`.
   path naming `@` without `--arch-dir`, under another parent, or twice is
   a compile error naming the file that wrote it. A path without `@` is
   unchanged. Architecture-neutral kernel code names arch files only
-  through `@` (`scripts/check_arch_neutral_uses.py`). What this is
+  through `@` (`scripts/check_arch_neutral_uses.py`); so does a linux_user
+  host test of an arch file, built with that arch's `--arch-dir` (#1971). What this is
   NOT: real separate compilation -- every file in the resolved closure is
   still concatenated into one flat AST and type-checked/codegen'd as a
   single whole-program unit; `use` only changes how the file list is

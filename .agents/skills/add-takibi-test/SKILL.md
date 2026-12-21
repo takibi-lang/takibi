@@ -32,6 +32,11 @@ Adding `linux_user/<name>/` needs three Makefile edits, not one: append
 `.tkb` sources it compiles; and set `LINUX_USER_EXTRA_SRCS` for that object.
 The prerequisite and the source list are separate mechanisms, and supplying
 only the prerequisite fails at compile time with an undefined function.
+A test of a `kernel/arch/<arch>/` file is the exception (#1971): set that
+object's `ARCH_DIR_FLAGS := --arch-dir kernel/arch/<arch>` and write
+`use "kernel/arch/@/..."` in the test instead of listing the file in
+`LINUX_USER_EXTRA_SRCS`; `check_arch_neutral_uses.py` refuses a specific
+arch path in either place (see linux_user/riscv_fdt).
 `.expected` files must match the program's actual stdout line endings.
 The kernel formatter writes CRLF; native programs that write a literal newline
 directly may write LF. Run `make linuxcheck` to compare the fixture, because

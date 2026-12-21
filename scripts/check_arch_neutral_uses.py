@@ -13,6 +13,13 @@ kernel/arch/ and the single-architecture test programs kernel/tests/<arch>_bare/
 leading `use "...";` lines are read, which is where the compiler takes
 them from; a path in a comment is not a dependency.
 
+The Makefile's `LINUX_USER_EXTRA_SRCS` lists are scanned too (#1971): a
+linux_user host test that linked kernel/arch/<arch>/X there reached the
+file without a `use`, so the use-closure check asked for a `use` this check
+refuses. The one rule: a host test of an architecture's file builds with
+that architecture's `ARCH_DIR_FLAGS := --arch-dir kernel/arch/<arch>` and
+names the file as `use "kernel/arch/@/..."`, which satisfies both checks.
+
 Usage: check_arch_neutral_uses.py [ROOT]   (default: the checkout)
 """
 
@@ -31,6 +38,22 @@ ARCH_TREE = "kernel/arch/"
 BARE_TEST_TREE = re.compile(r"^kernel/tests/[a-z0-9]+_bare/")
 USE = re.compile(r'^use\s+"([^"]*)"\s*;', re.MULTILINE)
 SPECIFIC_ARCH = re.compile(r"^kernel/arch/(?!@/)[^/]+/")
+EXTRA_SRCS = re.compile(r"^(\S+):\s*LINUX_USER_EXTRA_SRCS\s*:?=(.*)$", re.MULTILINE)
+
+
+def scan_makefile(root: Path) -> list[str]:
+    """LINUX_USER_EXTRA_SRCS entries that name a specific kernel/arch tree."""
+    makefile = root / "Makefile"
+    if not makefile.exists():
+        return []
+    text = makefile.read_text(encoding="utf-8")
+    found = []
+    for match in EXTRA_SRCS.finditer(text):
+        line = text.count("\n", 0, match.start()) + 1
+        for word in match.group(2).split():
+            if SPECIFIC_ARCH.match(word):
+                found.append(f"Makefile:{line}: {match.group(1)} LINUX_USER_EXTRA_SRCS {word}")
+    return found
 
 
 @per_file
@@ -59,12 +82,16 @@ def check(root: Path) -> int:
             uses, found = scan(relative, path.read_text(encoding="ascii"))
             arch_uses += uses
             failures.extend(found)
+    failures.extend(scan_makefile(root))
     if failures:
         print("FAIL arch-neutral-uses:")
         for failure in failures:
             print(f"  {failure}")
         print('Name the file as use "kernel/arch/@/..." (GitHub issue #1561): '
-              "the compile's --arch-dir selects the architecture tree.")
+              "the compile's --arch-dir selects the architecture tree. A linux_user "
+              "host test of an arch file sets ARCH_DIR_FLAGS to that arch and "
+              "uses the file through kernel/arch/@ instead of "
+              "LINUX_USER_EXTRA_SRCS (#1971).")
         return 1
     report_pass("arch-neutral-uses",
                 f"{checked} arch-neutral files name no specific kernel/arch tree "

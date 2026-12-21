@@ -5,6 +5,8 @@
 // Expected output (linux_user/cache_geometry/cache_geometry.expected): one
 // line once every planted value got the verdict below.
 
+use "kernel/arch/@/kernel/cache_geometry.tkb";
+
 fn check(ok: bool, label: *u8) {
     if (ok == false) {
         uart_puts("FAIL cache-geometry: "); uart_puts(label); uart_puts("\r\n");
