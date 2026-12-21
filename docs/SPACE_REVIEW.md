@@ -2185,3 +2185,7 @@ code generation changes, so the #1841 slice 9 measurement is reused.
 coverage recipes, the CI workflow and host scripts; no kernel source, linker
 script or compiler code generation changes, so the production images are
 those of the previous measured review, which is reused.
+
+## #1762 ppoll readiness by descriptor kind (measured)
+
+Measured with `scripts/space_delta.py origin/main` at 7b5e2277f: test-image text qemu +16 B, rpi5 +896 B; rpi5 bss -4096 B (page alignment); data unchanged; no data/BSS symbol changed size; rpi5 `usb_provision_container` +818 B (the probe in the embedded image); `usable_ram_start` unchanged. Production text qemu +16 B, rpi5 +800 B, data and bss unchanged. Adopted.
