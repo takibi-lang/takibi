@@ -13363,9 +13363,11 @@ private fn kernel_process_execution_observation_probe_held(
 // Measure the actual always-on publishers, including their live pooled PID
 // lookups, beside the same run-lock/CPU-region envelope without publication.
 // One hold per pair keeps the timing loop out of a long IRQ-masked span.
+// It reads the architecture counter itself, not tcp.tkb's clock, so the
+// riscv32 core set needs no TCP file (#1841).
 #[test_only]
 private fn execution_publication_cost_sample(with_publication: bool) -> i64 {
-    let start: i64 = tcp_pin_cost_clock();
+    let start: i64 = counter_read_ordered() as i64;
     for round: usize in 0..<4096 {
         let guard = process_run_lock();
         preempt_off (cpu) {
@@ -13376,7 +13378,7 @@ private fn execution_publication_cost_sample(with_publication: bool) -> i64 {
         }
         process_run_unlock(guard);
     }
-    return tcp_pin_cost_clock() - start;
+    return counter_read_ordered() as i64 - start;
 }
 
 #[test_only]
