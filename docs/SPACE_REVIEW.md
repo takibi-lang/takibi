@@ -2197,3 +2197,21 @@ Measured with `scripts/space_delta.py origin/main` at a3f592682: test-image text
 ## #1987/#1988 fstat, lseek and close by descriptor kind (measured)
 
 Measured with `scripts/space_delta.py a71820770` (the #1980 head this branch stacks on): test-image text qemu +536 B, rpi5 +952 B; data and bss unchanged; no data/BSS symbol changed size; rpi5 `usb_provision_container` +296 B (pipe-probe in the embedded image); `usable_ram_start` unchanged. Production text qemu +536 B, rpi5 +952 B, data and bss unchanged. Adopted.
+
+## #1957 slice 2b ppoll in-place sleep on pipe wait queues (measured)
+
+Issue #1957 slice 2b: ppoll with descriptors sleeps in place on its pipes'
+wait queues (`ProcessWaitReason::PollTable`), and the ppoll sigmask is
+applied. Workload: the maintained QEMU boot and ash lane, whose
+`/bin/pipe-probe` and `/bin/signal-boundary` drive the new sleep.
+`scripts/space_delta.py` against origin/main 7b5e2277f: data and
+`usable_ram_start` unchanged on both targets; text +5864 bytes on qemu
+(946988 -> 952852; production 702808 -> 708672) and +5416 on rpi5
+(4376952 -> 4382368; production 4132084 -> 4137500), the in-place loop,
+the poll table and the pipe walk; BSS unchanged on qemu and -4096 on rpi5
+(section alignment); `syscall_test_evidence` 112 -> 120 bytes (one counter).
+Dynamic: every pipe embeds a 64-byte `WaitQueueHead` (two pipes still fit a
+three-page chunk: 2 x about 4.2 KiB), each process record gains two flags,
+and a sleeping ppoll holds 48 words of entry and pipe arrays on its own
+kernel stack (the static stack-depth check passes on both kernels). No
+allocator, pool size or page reservation changes; adopted as is.
