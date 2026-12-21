@@ -8,6 +8,7 @@ allcheck, over that run's compile records."""
 import sys
 
 import buildcheck_kernel_source_coverage as coverage
+from pass_line import report_pass
 
 if __name__ == "__main__":
     _, failures = coverage.load_exempt(coverage.EXEMPT)
@@ -15,4 +16,12 @@ if __name__ == "__main__":
         print("FAIL kernel-source-coverage-control: " + f, file=sys.stderr)
     if failures:
         sys.exit(1)
-    sys.exit(coverage.main(["--control"]))
+    problems = coverage.control()
+    for p in problems:
+        print("FAIL kernel-source-coverage-control: " + p, file=sys.stderr)
+    if problems:
+        sys.exit(1)
+    report_pass("kernel-source-coverage-control",
+                "a planted uncompiled file, a covered exempt row, a row for a "
+                "missing file and an empty record set fail",
+                refused=len(coverage.REFUSED))

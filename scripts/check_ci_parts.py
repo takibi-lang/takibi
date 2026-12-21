@@ -53,6 +53,8 @@ ALLCHECK = re.compile(
     r"model_status=0; \$\(MAKE\)" + MODEL_JOB_ARG +
     r" (modelcheck) \|\| model_status=\$\$\?; \\\n\t+"
     r"\$\(MAKE\)" + MODEL_JOB_ARG + r" ([a-z ]+?) \|\| exit \$\$\?; \\\n\t+"
+    # #1973: a step after the lanes (the source coverage check).
+    r"(?:[^\n']*\|\| exit \$\$\?; \\\n\t+)?"
     r"exit \$\$model_status' \\\n\t+\|\|")
 RUN = "make cicheck-${{ matrix.part }}"
 FIXTURE_STATIC_APK = "make -k -j1 kernel-fixture-static-apk"
