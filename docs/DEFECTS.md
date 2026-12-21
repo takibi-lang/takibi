@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2355 | 2026-10-12 .. 2026-12-21 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2356 | 2026-10-12 .. 2026-12-21 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 269 |
+| class `worker-slip` (a slip in a worker's own procedure) | 270 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -403,3 +403,4 @@ every total and trend below leaves them out.
 | D2884 | 2026-12-21 | kernel | ppoll never wrote the time left back to its timeout on EINTR, expiry or a ready rerun (Linux poll_select_finish, PT_TIMESPEC); only nanosleep had the EINTR write | test | #1957 |
 | D2885 | 2026-12-21 | worker-slip | the first conformance build issued pselect6 and rt_sigpending, which the kernel does not dispatch; check_guest_syscalls_dispatched refused it and, once listed, the QEMU lane stopped at DDB on the unimplemented syscall | none | #1957 |
 | D2886 | 2026-12-21 | worker-slip | the new check_poll_linux_xfail.py was wired into kernel-lib-check without its lane_inputs.json key entry or a report_pass verdict, and the probe grew raw casts past its trusted_modules row; langcheck refused all three | none | #1957 |
+| D2887 | 2026-12-21 | worker-slip | the first #1976 change widened the coverage scope to linux_user but passed the check only kernel/build's depfiles, so a linuxcheck whose executables were up to date wrote no record and every linux_user source was reported uncompiled; ext2_host's recipe also discarded its depfile | build check | #1976 |
