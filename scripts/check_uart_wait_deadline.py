@@ -6,7 +6,7 @@ writing when the host is loaded (D2858, D2863: the oops guest wrote its last
 byte 0.25 s before a fixed 90 s deadline). scripts/uart_inactivity.py's
 InactivityDeadline renews the budget on every arrival under a ceiling.
 
-THE RULE. In scripts/*.py, a `while` loop bounded by a clock -- its
+THE RULE. In scripts/*.py, a `while` (or `for`) loop bounded by a clock -- its
 condition calls time.monotonic/time/perf_counter/an injected clock, or its
 body reads one into a name and an `if` compares that name -- and whose body
 reads (recv, read, readline, read_until, recv_into, select, expect, or a
@@ -22,10 +22,16 @@ helper whose name says uart), is accepted only when one of these holds:
   marks a reviewed wait that is not a whole-boot UART read: an exit wait, a
   drain, a network silence window, a board session not slowed by host load.
 
-LIMITS. The scan is lexical over one loop. A deadline renewed in a called
-helper is refused (use the helper's object or a marker); a body that merely
-recomputes a constant deadline reads as a renewal; a `for` loop, or a read
-hidden in a helper not named for the UART, is not seen.
+The scan covers `for` loops bounded from the body the same way (#1974). A
+read hidden in a function or method of the same module counts as a read,
+transitively, whatever the helper is named (#1974). A reassignment counts as
+a renewal only when its value calls a clock or uses a name the loop itself
+assigns: `deadline = start + 90` with a constant `start` is the same fixed
+mark recomputed, not a renewal (#1974).
+
+LIMITS. The scan is lexical within one module. A deadline renewed in a
+called helper is refused (use the helper's object or a marker); a read
+reached through an imported helper or a dynamic call is not seen.
 """
 
 import ast
@@ -77,18 +83,67 @@ def _marked(lines, lineno):
     return False
 
 
-def _reads(loop):
-    """The body reads a stream, or probes the UART by a helper named for it."""
-    for statement in loop.body:
+def _direct_read(statements, helpers=frozenset()):
+    for statement in statements:
         for node in ast.walk(statement):
             name = _call_name(node)
             if name is None:
                 continue
             if name in READS and isinstance(node.func, ast.Attribute):
                 return True
-            if "uart" in name.lower():
+            if "uart" in name.lower() or name in helpers:
                 return True
     return False
+
+
+def _reading_helpers(tree):
+    """Names of the module's functions that read, directly or through each
+    other, whatever they are called (#1974)."""
+    functions = [n for n in ast.walk(tree)
+                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    helpers = set()
+    changed = True
+    while changed:
+        changed = False
+        for function in functions:
+            if function.name not in helpers and _direct_read(
+                    function.body, frozenset(helpers)):
+                helpers.add(function.name)
+                changed = True
+    return frozenset(helpers)
+
+
+def _reads(loop, helpers):
+    """The body reads a stream, probes the UART by a helper named for it, or
+    calls a same-module helper that reads."""
+    return _direct_read(loop.body, helpers)
+
+
+def _renewed(loop, deadlines):
+    """Deadline names the body reassigns from a moving value: a clock call
+    or a name the loop assigns. Recomputing a constant mark is no renewal."""
+    loop_assigned = _assigned(loop.body)
+    renewed = set()
+    for statement in loop.body:
+        for node in ast.walk(statement):
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, ast.AugAssign):
+                targets, value = (node.target,), node.value
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                targets, value = (node.target,), node.value
+            else:
+                continue
+            names = {n.id for t in targets for n in ast.walk(t)
+                     if isinstance(n, ast.Name)}
+            hit = names & deadlines
+            if not hit:
+                continue
+            calls = {_call_name(n) for n in ast.walk(value)}
+            used = {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}
+            if calls & CLOCKS or (used - names) & loop_assigned:
+                renewed |= hit
+    return renewed
 
 
 def _bounds(loop):
@@ -96,9 +151,10 @@ def _bounds(loop):
 
     Either the condition calls a clock, or the body names a clock reading
     (`now = time.monotonic()`) and an `if` compares it with something else."""
-    calls = {_call_name(n) for n in ast.walk(loop.test)}
+    test = getattr(loop, "test", None)
+    calls = {_call_name(n) for n in ast.walk(test)} if test else set()
     if calls & CLOCKS:
-        names = {n.id for n in ast.walk(loop.test) if isinstance(n, ast.Name)}
+        names = {n.id for n in ast.walk(test) if isinstance(n, ast.Name)}
         return names, bool(calls & INACTIVITY)
     clock_names = set()
     for statement in loop.body:
@@ -135,16 +191,19 @@ def verdicts_in(source):
     except SyntaxError:
         return ()
     lines = source.splitlines()
+    helpers = _reading_helpers(tree)
     found = []
     for loop in ast.walk(tree):
-        if not isinstance(loop, ast.While) or not _reads(loop):
+        if not isinstance(loop, (ast.While, ast.For, ast.AsyncFor)):
+            continue
+        if not _reads(loop, helpers):
             continue
         deadlines, inactivity = _bounds(loop)
         if not deadlines and not inactivity:
             continue
         if inactivity:
             verdict = "inactivity"
-        elif deadlines & _assigned(loop.body):
+        elif _renewed(loop, deadlines):
             verdict = "renews"
         elif _marked(lines, loop.lineno):
             verdict = "marked"

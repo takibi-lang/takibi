@@ -75,7 +75,61 @@ def settle():
         time.sleep(0.1)
 """
 
+# #1974: a `for` loop with the fixed mark checked in its body.
+PLANTED_FOR = """\
+def boot(port):
+    deadline = time.monotonic() + 90
+    for _ in range(100000):
+        chunk = port.read(4096)
+        if time.monotonic() >= deadline:
+            return False
+"""
+
+# #1974: the read hidden in a same-module helper not named for the UART.
+PLANTED_HELPER = """\
+def pull(stream):
+    return stream.recv(4096)
+
+
+def fetch(stream):
+    return pull(stream)
+
+
+def boot(stream):
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        if b"ready" in fetch(stream):
+            return True
+    return False
+"""
+
+# #1974: the body recomputes the same constant mark; it is not a renewal.
+PLANTED_RECOMPUTE = """\
+def boot(stream):
+    start = time.monotonic()
+    deadline = start + 90
+    while time.monotonic() < deadline:
+        data = stream.recv(4096)
+        if data:
+            deadline = start + 90
+"""
+
+# A renewal from a name the loop assigns stays a renewal.
+RENEWS_FROM_LOOP = """\
+def boot(stream):
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        data = stream.recv(4096)
+        now = time.monotonic()
+        if data:
+            deadline = now + 90
+"""
+
 CASES = (
+    ("planted fixed deadline in a for loop", PLANTED_FOR, True),
+    ("planted read hidden in a helper", PLANTED_HELPER, True),
+    ("planted constant deadline recomputed", PLANTED_RECOMPUTE, True),
+    ("renewal from a loop-assigned name", RENEWS_FROM_LOOP, False),
     ("planted fixed whole-boot deadline", PLANTED, True),
     ("planted fixed deadline checked in the body", PLANTED_BODY, True),
     ("marker without a reason", MARKED.replace(
