@@ -10,4 +10,6 @@ fixture syscall-efault: ok
 fixture syscall-einval: ok
 fixture syscall-enomem: ok
 fixture dev-null: ok
-fixtures: end 12 ok
+fixture dev-zero: ok
+fixture read-directory: ok
+fixtures: end 14 ok

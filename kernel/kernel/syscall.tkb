@@ -4061,23 +4061,49 @@ private fn syscall_write_connected_owned(
 fn syscall_write_segment_with(slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], fd: usize, address: usize, length: usize)
         -> SyscallIoResult !{unsafe} {
-        // GitHub issue #1113: a socket that is listening or never
-        // connected is Linux's LISTEN or CLOSE state, where tcp_sendmsg's
-        // sk_stream_wait_connect answers EPIPE (with SIGPIPE) for any
-        // length, 0 included; it was EBADF.
-        match kernel_listener_fd_lookup(fd) {
-            KernelListenerLookupResult::Missing => {}
-            KernelListenerLookupResult::Found(listener_fd) => {
-                return SyscallIoResult::PipeBroken;
+        // GitHub issue #1980: one arm per descriptor kind, as Linux's
+        // vfs_write calls each file's own write operation
+        // (fs/read_write.c). The match names every UnifiedFdKind, so a
+        // kind added later does not compile until it says how it writes.
+        let process: usize = kernel_syscall_process_key();
+        match unified_fd_kind(process, fd) {
+            UnifiedFdKind::Empty => { return SyscallIoResult::Errno(LINUX_EBADF); }
+            UnifiedFdKind::Terminal => {
+                return syscall_write_terminal(slot, current_authority, address, length);
             }
-        }
-        match unified_pipe_lookup(kernel_syscall_process_key(), fd) {
-            UnifiedPipeResult::Missing => {}
-            UnifiedPipeResult::Found(found) => {
-                let (pipe_address, pipe_generation, reader) = found;
-                if (reader) { return SyscallIoResult::Errno(LINUX_EBADF); }
-                return syscall_pipe_write(current_authority, address, length,
-                                          pipe_address, pipe_generation);
+            UnifiedFdKind::OpenFile => {}
+            // A directory opens read-only (do_open's may_open refuses
+            // write access with EISDIR), so vfs_write's FMODE_WRITE check
+            // answers EBADF.
+            UnifiedFdKind::Directory => { return SyscallIoResult::Errno(LINUX_EBADF); }
+            // GitHub issue #1113: a socket that is listening or never
+            // connected is Linux's LISTEN or CLOSE state, where
+            // tcp_sendmsg's sk_stream_wait_connect answers EPIPE (with
+            // SIGPIPE) for any length, 0 included; it was EBADF.
+            UnifiedFdKind::Listener => { return SyscallIoResult::PipeBroken; }
+            // syscall_write_segment serves an open connection before it
+            // takes the slot; one that is not open any more is gone.
+            UnifiedFdKind::Connection => { return SyscallIoResult::Errno(LINUX_EBADF); }
+            UnifiedFdKind::PipeRead => {
+                return syscall_write_pipe_end(current_authority, process, fd, address, length);
+            }
+            UnifiedFdKind::PipeWrite => {
+                return syscall_write_pipe_end(current_authority, process, fd, address, length);
+            }
+            // GitHub issue #1846: /dev/null takes the whole write without
+            // reading it, as Linux's write_null does; #1978: /dev/zero's
+            // writes are write_null's too (drivers/char/mem.c).
+            UnifiedFdKind::NullDevice => {
+                if (unified_device_allows(process, fd, true) == false) {
+                    return SyscallIoResult::Errno(LINUX_EBADF);
+                }
+                return SyscallIoResult::Transferred(length);
+            }
+            UnifiedFdKind::ZeroDevice => {
+                if (unified_device_allows(process, fd, true) == false) {
+                    return SyscallIoResult::Errno(LINUX_EBADF);
+                }
+                return SyscallIoResult::Transferred(length);
             }
         }
         if (kernel_syscall_file_is_open(fd)) {
@@ -4128,29 +4154,39 @@ fn syscall_write_segment_with(slot: borrow SyscallSlot[0],
             // same process's descriptors cannot have changed since.
             return SyscallIoResult::Errno(LINUX_EBADF);
         }
-        // GitHub issue #1846: /dev/null takes the whole write without
-        // reading it, as Linux's write_null does.
-        if (unified_null_device_is_open(kernel_syscall_process_key(), fd)) {
-            if (unified_null_device_allows(kernel_syscall_process_key(), fd,
-                    true) == false) {
-                return SyscallIoResult::Errno(LINUX_EBADF);
-            }
-            return SyscallIoResult::Transferred(length);
+        return SyscallIoResult::Errno(LINUX_EBADF);
+}
+
+private fn syscall_write_terminal(slot: borrow SyscallSlot[0],
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        address: usize, length: usize) -> SyscallIoResult !{unsafe} {
+    match syscall_terminal_write(slot, current_authority, address, length) {
+        TerminalWriteResult::Errno(errno) => {
+            return SyscallIoResult::Errno(errno);
         }
-        if (kernel_syscall_terminal_is_open(fd) == false) {
-            return SyscallIoResult::Errno(LINUX_EBADF);
+        TerminalWriteResult::Written(count) => {
+            return SyscallIoResult::Transferred(count);
         }
-        match syscall_terminal_write(slot, current_authority, address, length) {
-            TerminalWriteResult::Errno(errno) => {
-                return SyscallIoResult::Errno(errno);
-            }
-            TerminalWriteResult::Written(count) => {
-                return SyscallIoResult::Transferred(count);
-            }
-            TerminalWriteResult::WouldBlock => {
-                return SyscallIoResult::TerminalWait;
-            }
+        TerminalWriteResult::WouldBlock => {
+            return SyscallIoResult::TerminalWait;
         }
+    }
+}
+
+// A pipe end write(2) reaches: the write end writes the pipe, the read end
+// is EBADF (it was opened O_RDONLY).
+private fn syscall_write_pipe_end(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        process: usize, fd: usize, address: usize, length: usize)
+        -> SyscallIoResult !{unsafe} {
+    match unified_pipe_lookup(process, fd) {
+        UnifiedPipeResult::Missing => { return SyscallIoResult::Errno(LINUX_EBADF); }
+        UnifiedPipeResult::Found(found) => {
+            let (pipe_address, pipe_generation, reader) = found;
+            if (reader) { return SyscallIoResult::Errno(LINUX_EBADF); }
+            return syscall_pipe_write(current_authority, address, length,
+                                      pipe_address, pipe_generation);
+        }
+    }
 }
 
 // Shared scalar and vectored fd operation; byte counts and errors stay distinct.
@@ -4839,42 +4875,68 @@ private fn syscall_connected_vector_parked(
     }
 }
 
+// A pipe end read(2) reaches: the read end reads the pipe, the write end
+// is EBADF (it was opened O_WRONLY).
+private fn syscall_read_pipe_end(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        process: usize, fd: usize, address: usize, requested: usize)
+        -> SyscallIoResult !{unsafe} {
+    match unified_pipe_lookup(process, fd) {
+        UnifiedPipeResult::Missing => { return SyscallIoResult::Errno(LINUX_EBADF); }
+        UnifiedPipeResult::Found(found) => {
+            let (pipe_address, pipe_generation, reader) = found;
+            if (reader == false) { return SyscallIoResult::Errno(LINUX_EBADF); }
+            return syscall_pipe_read(current_authority, address, requested,
+                                     pipe_address, pipe_generation);
+        }
+    }
+}
+
 fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], fd: usize, address: usize, requested: usize)
         -> SyscallIoResult !{unsafe} {
-        // GitHub issue #1116: a socket that is listening or never
-        // connected is Linux's LISTEN or CLOSE state, where tcp_recvmsg
-        // answers ENOTCONN for any length; it was EBADF.
-        match kernel_listener_fd_lookup(fd) {
-            KernelListenerLookupResult::Missing => {}
-            KernelListenerLookupResult::Found(listener_fd) => {
-                return SyscallIoResult::Errno(LINUX_ENOTCONN);
+        // GitHub issue #1980: one arm per descriptor kind, as Linux's
+        // vfs_read calls each file's own read operation (fs/read_write.c).
+        // The match names every UnifiedFdKind, so a kind added later does
+        // not compile until it says how it reads; a directory fell through
+        // a chain of lookups to EBADF.
+        let process: usize = kernel_syscall_process_key();
+        match unified_fd_kind(process, fd) {
+            UnifiedFdKind::Empty => { return SyscallIoResult::Errno(LINUX_EBADF); }
+            // GitHub issue #902: a read of any terminal descriptor reads
+            // the terminal, as Linux's does.
+            UnifiedFdKind::Terminal => {
+                return syscall_read_uart(current_authority, address, requested);
             }
-        }
-        // GitHub issue #902: a read of any terminal descriptor reads the
-        // terminal, as Linux's does.
-        if (kernel_syscall_terminal_is_open(fd)) {
-            return syscall_read_uart(current_authority, address, requested);
-        }
-        match unified_pipe_lookup(kernel_syscall_process_key(), fd) {
-            UnifiedPipeResult::Missing => {}
-            UnifiedPipeResult::Found(found) => {
-                let (pipe_address, pipe_generation, reader) = found;
-                if (reader == false) { return SyscallIoResult::Errno(LINUX_EBADF); }
-                return syscall_pipe_read(current_authority, address, requested,
-                                         pipe_address, pipe_generation);
+            UnifiedFdKind::OpenFile => {}
+            // fs/libfs.c generic_read_dir: a directory is read through
+            // getdents, never read(2).
+            UnifiedFdKind::Directory => { return SyscallIoResult::Errno(LINUX_EISDIR); }
+            // GitHub issue #1116: a socket that is listening or never
+            // connected is Linux's LISTEN or CLOSE state, where
+            // tcp_recvmsg answers ENOTCONN for any length; it was EBADF.
+            UnifiedFdKind::Listener => { return SyscallIoResult::Errno(LINUX_ENOTCONN); }
+            // syscall_read_segment serves an open connection before it
+            // takes the slot; one that is not open any more is gone.
+            UnifiedFdKind::Connection => { return SyscallIoResult::Errno(LINUX_EBADF); }
+            UnifiedFdKind::PipeRead => {
+                return syscall_read_pipe_end(current_authority, process, fd, address, requested);
             }
-        }
-        if (kernel_syscall_file_is_open(fd) == false) {
+            UnifiedFdKind::PipeWrite => {
+                return syscall_read_pipe_end(current_authority, process, fd, address, requested);
+            }
             // GitHub issue #1846: a read of /dev/null is end of file.
-            if (unified_null_device_is_open(kernel_syscall_process_key(), fd)) {
-                if (unified_null_device_allows(kernel_syscall_process_key(), fd,
-                        false) == false) {
+            UnifiedFdKind::NullDevice => {
+                if (unified_device_allows(process, fd, false) == false) {
                     return SyscallIoResult::Errno(LINUX_EBADF);
                 }
                 return SyscallIoResult::Transferred(0);
             }
-            if (unified_zero_device_is_open(kernel_syscall_process_key(), fd)) {
+            // GitHub issue #1978: a write-only /dev/zero is EBADF to read,
+            // vfs_read's FMODE_READ check.
+            UnifiedFdKind::ZeroDevice => {
+                if (unified_device_allows(process, fd, false) == false) {
+                    return SyscallIoResult::Errno(LINUX_EBADF);
+                }
                 if (requested == 0) { return SyscallIoResult::Transferred(0); }
                 match user_range_check_write(current_authority, address, requested) {
                     UserWriteRangeResult::Fault => { return SyscallIoResult::Errno(LINUX_EFAULT); }
@@ -4886,7 +4948,6 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
                     }
                 }
             }
-            return SyscallIoResult::Errno(LINUX_EBADF);
         }
         if (kernel_syscall_file_readable(fd) == false) {
             return SyscallIoResult::Errno(LINUX_EBADF);
@@ -7833,13 +7894,45 @@ private fn syscall_ext2_read_mode(number: usize, fd: usize, flags: usize)
 // table entries fcntl, dup3 and close edit without reaching a socket's
 // state. A pipe end's last close reaches the pipe through the object
 // release (GitHub issue #1042), under the pipe's own lock.
+// GitHub issue #1980: one arm per descriptor kind, so a kind added later
+// does not compile until it says whether it is plain.
 fn syscall_fd_is_plain(fd: usize) -> bool {
-    return kernel_syscall_terminal_is_open(fd) ||
-        kernel_syscall_file_is_open(fd) ||
-        kernel_syscall_directory_is_open(fd) ||
-        kernel_syscall_pipe_is_open(fd) ||
-        unified_zero_device_is_open(kernel_syscall_process_key(), fd) ||
-        unified_null_device_is_open(kernel_syscall_process_key(), fd);
+    match unified_fd_kind(kernel_syscall_process_key(), fd) {
+        UnifiedFdKind::Empty => { return false; }
+        UnifiedFdKind::Terminal => { return true; }
+        UnifiedFdKind::OpenFile => { return true; }
+        UnifiedFdKind::Directory => { return true; }
+        UnifiedFdKind::Listener => { return false; }
+        UnifiedFdKind::Connection => { return false; }
+        UnifiedFdKind::PipeRead => { return true; }
+        UnifiedFdKind::PipeWrite => { return true; }
+        UnifiedFdKind::ZeroDevice => { return true; }
+        UnifiedFdKind::NullDevice => { return true; }
+    }
+}
+
+// GitHub issue #1980: whether fcntl's F_SETFD and F_DUPFD reach a
+// descriptor, one arm per kind (0, or the errno). F_SETFD also edits a
+// socket's flag (#1901, #1913); F_DUPFD of a socket is EBADF here, where
+// Linux's f_dupfd (fs/fcntl.c) duplicates any descriptor.
+fn syscall_fcntl_admits(fd: usize, cmd: usize) -> usize {
+    match unified_fd_kind(kernel_syscall_process_key(), fd) {
+        UnifiedFdKind::Empty => { return LINUX_EBADF; }
+        UnifiedFdKind::Terminal => { return 0; }
+        UnifiedFdKind::OpenFile => { return 0; }
+        UnifiedFdKind::Directory => { return 0; }
+        UnifiedFdKind::Listener => { return syscall_fcntl_socket_admits(cmd); }
+        UnifiedFdKind::Connection => { return syscall_fcntl_socket_admits(cmd); }
+        UnifiedFdKind::PipeRead => { return 0; }
+        UnifiedFdKind::PipeWrite => { return 0; }
+        UnifiedFdKind::ZeroDevice => { return 0; }
+        UnifiedFdKind::NullDevice => { return 0; }
+    }
+}
+
+private fn syscall_fcntl_socket_admits(cmd: usize) -> usize {
+    if (cmd == LINUX_F_SETFD) { return 0; }
+    return LINUX_EBADF;
 }
 
 fn syscall_fd_is_socket(fd: usize) -> bool {
@@ -9368,14 +9461,18 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
 
 // The zero device needs no inode or file position. Its object participates
 // in the same descriptor reference lifecycle as other stateless objects.
+// GitHub issue #1978: any of the three access modes opens it, as Linux's
+// zero_fops (drivers/char/mem.c), whose writes are write_null's; it was
+// EACCES for O_WRONLY and O_RDWR.
 private fn syscall_open_zero_device(flags: usize) -> SyscallAction !{unsafe} {
-    if ((flags & 3) != 0) { return SyscallAction::Resume(LINUX_EACCES); }
+    let access_mode: usize = flags & 3;
+    if (access_mode == 3) { return SyscallAction::Resume(LINUX_EACCES); }
     let process: usize = kernel_syscall_process_key();
     let fd: usize = match unified_fd_alloc(process, 0) {
         UnifiedFdAllocResult::Full => { return SyscallAction::Resume(LINUX_EMFILE); }
         UnifiedFdAllocResult::Allocated(allocated) => { allocated }
     };
-    match unified_zero_device_open(process, fd) {
+    match unified_zero_device_open(process, fd, access_mode as u32) {
         UnifiedOpenResult::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
         UnifiedOpenResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
         UnifiedOpenResult::Ok => {}
@@ -9515,11 +9612,19 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
     // GitHub issue #1846: the shell's `>/dev/null` comes here, with
     // O_CREAT|O_TRUNC; the device exists, so only O_EXCL refuses it.
+    // #1978: `>/dev/zero` and `<>/dev/zero` likewise; they fell through
+    // to the ext2 lookup.
     match path_name {
         bs"dev/null" => {
             if (path_name_span.start == 1) {
                 if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
                 return syscall_open_null_device(x2);
+            }
+        }
+        bs"dev/zero" => {
+            if (path_name_span.start == 1) {
+                if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
+                return syscall_open_zero_device(x2);
             }
         }
         _ => {}
@@ -11520,9 +11625,9 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // listening (or not yet listening) socket's, as Linux; exec's
         // generic pass closes a listener as close(2), the same as for
         // socket()'s SOCK_CLOEXEC (#1910).
-        if (syscall_fd_is_plain(fd) == false &&
-            (cmd != LINUX_F_SETFD || syscall_socket_fd_errno(fd) != 0)) {
-            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
+        let admitted: usize = syscall_fcntl_admits(fd, cmd);
+        if (admitted != 0) {
+            return syscall_finish_current(frame, SyscallAction::Resume(admitted), current_authority);
         }
         if (cmd == LINUX_F_SETFD) {
             // F_SETFD only consumes the FD_CLOEXEC bit.

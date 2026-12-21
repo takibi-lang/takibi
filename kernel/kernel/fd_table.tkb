@@ -1964,17 +1964,10 @@ fn unified_terminal_is_open(process: usize, fd: usize) -> bool !{unsafe} {
     return unified_stateless_is_open(process, fd, UnifiedFdKind::Terminal);
 }
 
-fn unified_zero_device_is_open(process: usize, fd: usize) -> bool !{unsafe} {
-    return unified_stateless_is_open(process, fd, UnifiedFdKind::ZeroDevice);
-}
-
 // GitHub issue #1846: the null device. Its status flags keep the open's
 // access mode (0, FD_STATUS_WRONLY or FD_STATUS_RDWR), which read and
-// write check as for an ext2 file; it has no other state.
-fn unified_null_device_is_open(process: usize, fd: usize) -> bool !{unsafe} {
-    return unified_stateless_is_open(process, fd, UnifiedFdKind::NullDevice);
-}
-
+// write check as for an ext2 file; it has no other state. #1978: the zero
+// device keeps it the same way.
 fn unified_null_device_open(process: usize, fd: usize, access: u32)
         -> UnifiedOpenResult !{unsafe} {
     match unified_object_alloc_with_status(UnifiedFdKind::NullDevice,
@@ -2001,9 +1994,10 @@ fn unified_null_device_open(process: usize, fd: usize, access: u32)
     }
 }
 
-// True when the null device at `fd` was opened for reading (want_write
-// false) or for writing (want_write true).
-fn unified_null_device_allows(process: usize, fd: usize, want_write: bool)
+// True when the /dev/null or /dev/zero descriptor `fd` was opened for
+// reading (want_write false) or for writing (want_write true), as Linux's
+// vfs_read and vfs_write check FMODE_READ and FMODE_WRITE.
+fn unified_device_allows(process: usize, fd: usize, want_write: bool)
         -> bool !{unsafe} {
     match unified_fd_status(process, fd) {
         UnifiedFdStatus::Missing => { return false; }
@@ -2015,8 +2009,12 @@ fn unified_null_device_allows(process: usize, fd: usize, want_write: bool)
     }
 }
 
-fn unified_zero_device_open(process: usize, fd: usize) -> UnifiedOpenResult !{unsafe} {
-    match unified_object_alloc_first(UnifiedFdKind::ZeroDevice) {
+// GitHub issue #1978: any access mode, as /dev/null; the open file
+// description keeps it for the read and write checks.
+fn unified_zero_device_open(process: usize, fd: usize, access: u32)
+        -> UnifiedOpenResult !{unsafe} {
+    match unified_object_alloc_with_status(UnifiedFdKind::ZeroDevice,
+            FD_STATUS_LARGEFILE | access) {
         UnifiedObjectResult::Invalid => { return UnifiedOpenResult::Invalid; }
         UnifiedObjectResult::Full => { return UnifiedOpenResult::Full; }
         UnifiedObjectResult::Allocated(handle) => {

@@ -216,6 +216,35 @@ fixture_dev_null() {
 fixture_dev_null
 report dev-null $?
 
+# GitHub issue #1978: /dev/zero opens for writing as Linux's does
+# (drivers/char/mem.c: zero_fops writes as write_null), so a shell
+# redirection (O_CREAT|O_TRUNC) and an O_RDWR open reach the device:
+# writes are taken whole and discarded, a read still answers, and ext2's free
+# counts do not move. The subshell keeps a refused `exec 3<>` from ending
+# the runner.
+fixture_dev_zero() {
+    before=$(free_counts) || return 1
+    (
+        echo "discarded" >/dev/zero || exit 1
+        busybox dd if=/hello.txt of=/dev/zero bs=512 count=1 2>/dev/null || exit 1
+        exec 3<>/dev/zero || exit 1
+        echo "discarded" >&3 || exit 1
+        [ "$(busybox head -c 7 <&3 | busybox wc -c)" -eq 7 ]
+    ) || return 1
+    after=$(free_counts) || return 1
+    [ "$before" = "$after" ]
+}
+fixture_dev_zero
+report dev-zero $?
+
+# GitHub issue #1980: read(2) of a directory descriptor is EISDIR, as
+# Linux's generic_read_dir (fs/libfs.c) answers; it was EBADF.
+fixture_read_directory() {
+    busybox cat / 2>&1 | busybox grep -q "Is a directory"
+}
+fixture_read_directory
+report read-directory $?
+
 # A planted failure for the lane's own control (never set on a land).
 if [ -e /etc/fixture-fail ]; then
     false
