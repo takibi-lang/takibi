@@ -246,6 +246,16 @@ jobs:
           eval $(opam env)
           make trustedbasecheck
 
+      # GitHub issue #1975: what this part compiled, for the source-coverage
+      # job below. `make cicheck-<part>` writes it only when its lanes pass.
+      - name: Preserve source coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-coverage-${{ matrix.part }}
+          retention-days: 7
+          if-no-files-found: error
+          path: _build/source-coverage/cicheck-${{ matrix.part }}.covered
+
       # GitHub issue #1681: lane timing on every run, green ones too, so
       # scripts/ci_time_budget.py's CI_CPU_FACTOR can be re-derived per lane
       # rather than from whole-job times.
@@ -307,3 +317,25 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # GitHub issue #1975: every kernel and linux_user .tkb file is compiled by
+  # some CI part. allcheck checks this over one run's records; here the parts
+  # run on separate runners, so each exports the sources its compiles named
+  # (repository-relative) and this job checks their union. A part whose
+  # export is missing fails by name. Runs only when every part passed: a
+  # failed part's coverage is no verdict.
+  source-coverage:
+    needs: hardware-free
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: source-coverage-*
+          path: _build/source-coverage
+          merge-multiple: true
+
+      - name: Every kernel and linux_user source compiled by some CI part
+        run: python3 scripts/buildcheck_kernel_source_coverage.py --parts lang,models,debug,qemu,racelong,race _build/source-coverage

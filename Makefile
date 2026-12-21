@@ -3584,6 +3584,11 @@ _allcheck-prebuild-kernel: _kernelbuild-images $(KERNEL_FIXTURES_EXT2_IMAGE)
 SOURCE_RECORD_DIR := $(CURDIR)/_build/source-record
 KERNEL_SOURCE_COVERAGE_CHECK = python3 scripts/buildcheck_kernel_source_coverage.py \
 	"$(SOURCE_RECORD_DIR)" $(KERNEL_RECORD_DIRS) linux_user
+# GitHub issue #1975: CI runs cicheck's parts on separate runners, so no one
+# job sees every compile. Each cicheck target exports the in-scope paths its
+# records name to SOURCE_COVERAGE_DIR/<target>.covered; `make cicheck` checks
+# its own export, and CI's source-coverage job checks every part's together.
+SOURCE_COVERAGE_DIR := $(CURDIR)/_build/source-coverage
 
 .PHONY: allcheck
 # Keep model jobs below the measured allcheck contention point. Empty values
@@ -3701,9 +3706,17 @@ cicheck cicheck-lang cicheck-models cicheck-qemu cicheck-debug cicheck-racelong 
 	python3 scripts/signal_env.py $@ || true; \
 	rm -rf "$(AWAIT_TIMING_DIR)"; mkdir -p "$(AWAIT_TIMING_DIR)"; \
 	export TAKIBI_AWAIT_TIMING_DIR="$(AWAIT_TIMING_DIR)"; \
+	python3 scripts/buildcheck_kernel_source_coverage.py --reset "$(SOURCE_RECORD_DIR)" || exit $$?; \
+	rm -f "$(SOURCE_COVERAGE_DIR)/$@.covered"; \
+	export TAKIBI_SOURCE_RECORD="$(SOURCE_RECORD_DIR)"; \
 	resource_lease_run_suite $@ \
 		$(MAKE) $(cicheck_lanes_$@) \
 		|| status=$$?; \
+	[ $$status -ne 0 ] || python3 scripts/buildcheck_kernel_source_coverage.py \
+		--export "$(SOURCE_COVERAGE_DIR)/$@.covered" "$(SOURCE_RECORD_DIR)" $(KERNEL_RECORD_DIRS) linux_user \
+		|| status=$$?; \
+	[ $$status -ne 0 ] || [ "$@" != cicheck ] || python3 scripts/buildcheck_kernel_source_coverage.py \
+		"$(SOURCE_COVERAGE_DIR)/$@.covered" || status=$$?; \
 	echo; \
 	python3 scripts/summarize_lane_timing.py "$(LANE_TIMING_DIR)" || true; \
 	python3 scripts/summarize_await_timing.py "$(AWAIT_TIMING_DIR)" || true; \

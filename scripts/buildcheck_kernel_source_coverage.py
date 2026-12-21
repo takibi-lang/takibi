@@ -16,6 +16,10 @@ The coverage comes from the build's own records, not a hand list:
   files (the kernel recipes' input records, #1963) under a build directory:
   a kernel image that was up to date was not recompiled in this run, and
   its depfile is the record of the compile that made it.
+- `*.covered` files: one CI part's coverage, written by --export (#1975).
+  CI runs cicheck as parallel jobs on separate runners, so no one job sees
+  every compile; each part exports the repository-relative in-scope paths
+  its records name, and a job after all parts checks their union.
 
 A file no lane compiles is exempt only by a row of
 scripts/kernel_source_coverage_exempt.tsv with its reason. A row for a file
@@ -24,9 +28,14 @@ exemption list only shrinks.
 
   buildcheck_kernel_source_coverage.py [--exempt TSV] RECORD_PATH...
   buildcheck_kernel_source_coverage.py --reset DIR   empty the record dir
+  buildcheck_kernel_source_coverage.py --export OUT RECORD_PATH...
+      write the in-scope paths the records name to OUT (a .covered file)
+  buildcheck_kernel_source_coverage.py --parts P1,P2,... DIR
+      check DIR's cicheck-<P>.covered exports, each of which must exist
   buildcheck_kernel_source_coverage.py --control
 
-allcheck runs it after its lanes. A record directory a missing path names
+allcheck and `make cicheck` run it after their lanes; each cicheck-<part>
+exports its coverage and CI's source-coverage job checks the union. A record directory a missing path names
 counts as empty, so a run whose lanes wrote no record fails. Locally,
 kernel/build may hold depfiles of objects a gate lane no longer builds;
 land's `make clean` removes them, so the land verdict reads only this run.
@@ -79,7 +88,7 @@ def record_files(paths):
             continue
         for top, _, names in os.walk(path):
             for name in names:
-                if name == "deps.d" or name.endswith((".srcs", ".inputs")):
+                if name == "deps.d" or name.endswith((".srcs", ".inputs", ".covered")):
                     yield pathlib.Path(top) / name
 
 
@@ -103,8 +112,8 @@ def covered_sources(paths, root=ROOT):
         for token in tokens:
             if not token.endswith(".tkb"):
                 continue
-            # deps.d and .inputs paths are relative to the make directory
-            # (the repository root); .srcs paths are absolute. A path in a
+            # deps.d, .inputs and .covered paths are relative to the make
+            # directory (the repository root); .srcs paths are absolute. A path in a
             # symlinked scratch tree resolves to the checkout's file.
             p = pathlib.Path(token)
             if not p.is_absolute():
@@ -175,6 +184,75 @@ def control():
         problems.append("control: no records passed")
     else:
         REFUSED.append("no records")
+    problems += merge_control()
+    return problems
+
+
+def export(out, paths, root=ROOT):
+    """Write the in-scope paths the records name, repository-relative, so
+    another runner's checkout can read them (its absolute root may differ)."""
+    covered, count = covered_sources(paths, root)
+    if count == 0:
+        return ["no compile records found under %s: was TAKIBI_SOURCE_RECORD "
+                "set for the lanes?" % " ".join(map(str, paths))]
+    out = pathlib.Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("".join(p + "\n" for p in sorted(covered)))
+    return []
+
+
+def part_exports(directory, parts):
+    """The named parts' exports; a part whose export is missing fails, since
+    its absence would otherwise show only as uncovered files."""
+    paths, failures = [], []
+    for part in parts:
+        path = pathlib.Path(directory) / ("cicheck-%s.covered" % part)
+        if path.is_file():
+            paths.append(path)
+        else:
+            failures.append("%s: CI part %s exported no coverage" % (path, part))
+    return paths, failures
+
+
+def merge_control():
+    """#1975: two parts' exports merge; a file only the other runner's
+    records name is covered, a planted file neither names fails, and a
+    missing part export fails."""
+    problems = []
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        other = tmp / "other-runner"
+        (other / "kernel").mkdir(parents=True)
+        a = tmp / "a"
+        a.mkdir()
+        (a / "x.srcs").write_text(str(ROOT / "kernel/a.tkb") + "\n")
+        b = tmp / "b"
+        b.mkdir()
+        # A record written under another checkout path: exported relative
+        # to that runner's root, it still names the file here.
+        (b / "y.srcs").write_text(str(other / "linux_user/u/main.tkb") + "\n")
+        out = tmp / "out"
+        errs = export(out / "cicheck-a.covered", [a]) + export(out / "cicheck-b.covered", [b], other)
+        if errs:
+            return ["merge control: export failed: %s" % errs]
+        if not export(out / "cicheck-c.covered", [tmp / "empty"]):
+            problems.append("merge control: an export from no records passed")
+        else:
+            REFUSED.append("empty export")
+        paths, missing = part_exports(out, ["a", "b"])
+        covered, count = covered_sources(paths)
+        sources = {"kernel/a.tkb", "linux_user/u/main.tkb", "kernel/planted.tkb"}
+        failures = check(sources, covered, {}, count) + missing
+        if failures != ["kernel/planted.tkb: compiled by no gate lane; add a compile step "
+                        "that reaches it, or an exemption row with its reason"]:
+            problems.append("merge control: want only the planted file uncovered, got %s" % failures)
+        else:
+            REFUSED.append("planted file across parts")
+        _, missing = part_exports(out, ["a", "b", "race"])
+        if len(missing) != 1 or "part race exported no coverage" not in missing[0]:
+            problems.append("merge control: a missing part export passed: %s" % missing)
+        else:
+            REFUSED.append("missing part export")
     return problems
 
 
@@ -187,20 +265,30 @@ def main(argv):
             return 1
         report_pass("kernel-source-coverage-control",
                     "a planted uncompiled kernel or linux_user file, a covered exempt row, a row "
-                    "for a missing file and an empty record set fail",
+                    "for a missing file, an empty record set, a planted file across CI part exports "
+                    "and a missing part export fail",
                     refused=len(REFUSED))
         return 0
     if len(argv) == 2 and argv[0] == "--reset":
         shutil.rmtree(argv[1], ignore_errors=True)
         os.makedirs(argv[1])
         return 0
+    if len(argv) >= 3 and argv[0] == "--export":
+        failures = export(argv[1], argv[2:])
+        for f in failures:
+            print("FAIL kernel-source-coverage export: " + f, file=sys.stderr)
+        return 1 if failures else 0
     exempt_path = EXEMPT
     if argv[:1] == ["--exempt"]:
         exempt_path, argv = argv[1], argv[2:]
-    if not argv:
+    missing = []
+    if len(argv) == 3 and argv[0] == "--parts":
+        argv, missing = part_exports(argv[2], [p for p in argv[1].split(",") if p])
+    if not argv and not missing:
         print(__doc__, file=sys.stderr)
         return 2
     exempt, failures = load_exempt(exempt_path)
+    failures += missing
     covered, count = covered_sources(argv)
     sources = kernel_sources()
     failures += check(sources, covered, exempt, count)

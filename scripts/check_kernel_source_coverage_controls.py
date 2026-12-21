@@ -2,8 +2,9 @@
 """Controls for scripts/buildcheck_kernel_source_coverage.py (GitHub issue
 #1973): a planted kernel .tkb file that no record names fails, as do an
 exempt row for a covered file, a row for a missing file and an empty record
-set; the exemption file parses. The check itself runs at the end of
-allcheck, over that run's compile records."""
+set, and so do a planted file across CI part exports and a missing part
+export (#1975); the exemption file parses. The check runs at the end of
+allcheck and cicheck, and in CI over every part's export."""
 
 import sys
 
@@ -23,5 +24,6 @@ if __name__ == "__main__":
         sys.exit(1)
     report_pass("kernel-source-coverage-control",
                 "a planted uncompiled file, a covered exempt row, a row for a "
-                "missing file and an empty record set fail",
+                "missing file, an empty record set, a planted file across CI part "
+                "exports and a missing part export fail",
                 refused=len(coverage.REFUSED))

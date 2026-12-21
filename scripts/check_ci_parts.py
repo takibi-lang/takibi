@@ -18,6 +18,9 @@ parts seven minutes each in run 39108650565). So:
     parts, runs `make cicheck-${{ matrix.part }}`, records the job start,
     runs scripts/ci_time_budget.py, and uploads the failure evidence (lane
     timing) on cancellation as well as failure;
+  - each part uploads its source-coverage export, and the source-coverage
+    job, after every part, checks the exports of exactly the matrix's parts
+    (#1975);
   - each tool step (Java, the model-tools cache, the herd7 cache and build,
     the kernel-image prebuild) has an `if:` that admits exactly the parts
     whose lanes use it, derived from the expanded part lists below;
@@ -61,6 +64,10 @@ FIXTURE_STATIC_APK = "make -k -j1 kernel-fixture-static-apk"
 FIXTURE_APKS = "make -k -j1 kernel-fixture-apks"
 BUDGET = 'python3 scripts/ci_time_budget.py "$CI_JOB_START"'
 UPLOAD = "      - name: Preserve failure evidence\n        if: failure() || cancelled()\n"
+COVERAGE_UPLOAD = "path: _build/source-coverage/cicheck-${{ matrix.part }}.covered"
+COVERAGE_JOB = re.compile(
+    r"^  source-coverage:\n    needs: hardware-free\n(?:.*\n)*?.*"
+    r"buildcheck_kernel_source_coverage\.py --parts ([a-z,]+) _build/source-coverage$", re.M)
 START = 'echo "CI_JOB_START=$(date +%s)" >> "$GITHUB_ENV"'
 STEP = re.compile(r"^      - ", re.M)
 QEMU_LANE = re.compile(r"^kernelcheck-.*qemu.*$")
@@ -237,6 +244,13 @@ def problems(makefile, ci, part_lanes, qemu_lanes):
                          (UPLOAD, "keep failure evidence on cancellation too")):
         if needle not in ci:
             found.append(f"{CI} does not {what} (`{needle}`)")
+    if COVERAGE_UPLOAD not in ci:
+        found.append(f"{CI} does not upload each part's source coverage (`{COVERAGE_UPLOAD}`)")
+    job = COVERAGE_JOB.search(ci)
+    if not job:
+        found.append(f"{CI}: no source-coverage job after hardware-free checking --parts")
+    elif sorted(job.group(1).split(",")) != sorted(parts):
+        found.append(f"{CI}: source-coverage checks parts {job.group(1)}, the matrix has {parts}")
     if FIXTURE_STATIC_APK in ci:
         found.append(f"{CI}: use the full rootfs fixture preflight in every part")
     if FIXTURE_APKS in ci and not 0 <= ci.find(FIXTURE_APKS) < ci.find("sudo apt-get update"):
@@ -273,6 +287,12 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
             ci, part_lanes),
         "target missing": (swap(makefile, " cicheck-race:\n", ":\n"), ci, part_lanes),
         "one serial run": (makefile, swap(ci, RUN, "make cicheck"), part_lanes),
+        "source coverage not uploaded": (makefile, swap(ci, COVERAGE_UPLOAD, "path: x"), part_lanes),
+        "source coverage drops a part": (makefile, swap(
+            ci, "--parts lang,models,debug,qemu,racelong,race", "--parts lang,models,debug,qemu,racelong"),
+            part_lanes),
+        "source coverage before the parts": (makefile, swap(
+            ci, "    needs: hardware-free\n", ""), part_lanes),
         "budget step removed": (makefile, swap(ci, BUDGET, "true"), part_lanes),
         "evidence on failure only": (makefile, swap(ci, "failure() || cancelled()",
                                                     "failure()"), part_lanes),
