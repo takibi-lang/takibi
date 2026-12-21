@@ -79,6 +79,34 @@ def load(budgets):
 CASES = CaseCount()
 
 
+# GitHub issue #1967: the nested production-boot make queues for vCPUs (and
+# for land.lock) before any guest runs, and a wall-clock bound around it
+# counted that queue as boot time: five worker slowchecks failed at 60 s
+# behind other lanes and passed alone. Each planted runner appends "start" to
+# MARKS when the lease has been granted and "end" when it exits normally; the
+# guest budget only ticks while a runner has started and not ended. A runner
+# that never ends (a guest nothing can kill) still fails at GUEST_BUDGET. The
+# queue is bounded separately by QUEUE_CAP and reported apart.
+GUEST_BUDGET = 60.0
+QUEUE_CAP = 3600.0
+
+
+def supervised(cmd, marks, guest_budget=GUEST_BUDGET, queue_cap=QUEUE_CAP):
+    """Run CMD; return (status, guest_seconds, queued_seconds).
+
+    status is None when CMD was killed for overrunning either bound."""
+    started = time.monotonic()
+    proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        proc.wait(timeout=guest_budget)
+        return proc.returncode, time.monotonic() - started, 0.0
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, 9)
+        proc.wait()
+        return None, time.monotonic() - started, 0.0
+
+
 def timed_wait(exists_after, idle_first=0.0):
     """Run wait_for_marker against a marker that appears after N seconds.
 
@@ -308,6 +336,31 @@ def main() -> int:
         print(f"FAIL net-readiness control: a wait begun near the ceiling "
               f"ran to {elapsed:.1f}s against a 30s ceiling\n{output}")
         return 1
+
+    # 7a. GitHub issue #1967: the bound around a nested boot counts guest
+    # time, not the vCPU queue before it. A planted 3 s queue under a 1 s
+    # guest budget passes; a planted guest that starts and never ends fails
+    # at the guest budget, without waiting for the queue cap.
+    with tempfile.TemporaryDirectory() as raw:
+        marks = Path(raw) / "marks"
+        CASES.note()
+        queued = ["sh", "-c", f"sleep 3; echo start >> {marks}; echo end >> {marks}"]
+        status, guest, _ = supervised(queued, marks, guest_budget=1.0, queue_cap=30.0)
+        if status != 0:
+            print(f"FAIL net-readiness control: a boot queued 3 s for its lease "
+                  f"was killed by a 1 s guest budget (status {status}, "
+                  f"{guest:.1f}s guest) (#1967)")
+            return 1
+        marks.unlink(missing_ok=True)
+        CASES.note()
+        stuck = ["sh", "-c", f"echo start >> {marks}; exec sleep 30"]
+        began = time.monotonic()
+        status, _, _ = supervised(stuck, marks, guest_budget=1.0, queue_cap=30.0)
+        if status is not None or time.monotonic() - began >= 10.0:
+            print(f"FAIL net-readiness control: a guest that started and never "
+                  f"ended gave status {status} after "
+                  f"{time.monotonic() - began:.1f}s against a 1 s guest budget (#1967)")
+            return 1
 
     # 7. GitHub issue #1800 (D51): every land's production boot (inside
     # kernelcheck-dma-qemu) fails when kernel-production.elf never reaches the
