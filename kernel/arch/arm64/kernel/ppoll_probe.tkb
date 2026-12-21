@@ -150,7 +150,7 @@ private fn ppoll_probe_writable() {
     ppoll_probe_say(bs"ppoll-probe: the terminal reported POLLOUT\n");
 }
 
-// GitHub issue #1762: one zero-timeout ppoll on a /dev/zero and a /dev/null
+// GitHub issue #1762: one ppoll on a /dev/zero and a /dev/null
 // descriptor; both answer POLLIN | POLLOUT and the call counts two. Linux
 // reports DEFAULT_POLLMASK whatever the access mode, so the read-only zero
 // device is writable to poll too.
@@ -167,10 +167,8 @@ private fn ppoll_probe_devices() {
     pollfds[4] = POLLIN | POLLOUT;
     pollfds[8] = (null & 0xFF) as u8;
     pollfds[12] = POLLIN | POLLOUT;
-    let mut timeout: [u8; 16];
-    for index: usize in 0..<16 { timeout[index] = 0; }
-    let ready: usize = svc5(PPOLL_SYSCALL, pollfds as *u8 as usize, 2,
-                            timeout as *u8 as usize, 0, 0);
+    // No timeout: both are ready, so the call returns at once, as Linux's.
+    let ready: usize = svc5(PPOLL_SYSCALL, pollfds as *u8 as usize, 2, 0, 0, 0);
     svc5(CLOSE_SYSCALL, zero, 0, 0, 0, 0);
     svc5(CLOSE_SYSCALL, null, 0, 0, 0, 0);
     if (ready != 2 || pollfds[6] != (POLLIN | POLLOUT) || pollfds[7] != 0 ||
