@@ -37,6 +37,7 @@ from unittest.mock import Mock, patch
 
 import production_fixtures_verdict
 from pass_line import CaseCount
+from lease_guest_budget import runner_marks, supervised
 
 ROOT = Path(__file__).resolve().parent.parent
 PEER = ROOT / "scripts" / "kernel_net_test.py"
@@ -80,44 +81,9 @@ CASES = CaseCount()
 
 
 # GitHub issue #1967: the nested production-boot make queues for vCPUs (and
-# for land.lock) before any guest runs, and a wall-clock bound around it
-# counted that queue as boot time: five worker slowchecks failed at 60 s
-# behind other lanes and passed alone. Each planted runner appends "start" to
-# MARKS when the lease has been granted and "end" when it exits normally; the
-# guest budget only ticks while a runner has started and not ended. A runner
-# that never ends (a guest nothing can kill) still fails at GUEST_BUDGET. The
-# queue is bounded separately by QUEUE_CAP and reported apart.
-GUEST_BUDGET = 60.0
-QUEUE_CAP = 3600.0
-
-
-def supervised(cmd, marks, guest_budget=GUEST_BUDGET, queue_cap=QUEUE_CAP):
-    """Run CMD; return (status, guest_seconds, queued_seconds).
-
-    status is None when CMD was killed for overrunning either bound."""
-    started = last = time.monotonic()
-    guest = 0.0
-    proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, start_new_session=True)
-    while True:
-        try:
-            status = proc.wait(timeout=0.1)
-        except subprocess.TimeoutExpired:
-            status = None
-        now = time.monotonic()
-        try:
-            words = Path(marks).read_text(encoding="ascii").split()
-        except FileNotFoundError:
-            words = []
-        if words.count("start") > words.count("end"):
-            guest += now - last
-        last = now
-        if status is not None:
-            return status, guest, now - started - guest
-        if guest >= guest_budget or now - started - guest >= queue_cap:
-            os.killpg(proc.pid, 9)
-            proc.wait()
-            return None, guest, now - started - guest
+# for land.lock) before any guest runs; its bound is guest time from the
+# runners' start/end marks, and the queue is capped apart. The shape is shared
+# in scripts/lease_guest_budget.py (#1977).
 
 
 def timed_wait(exists_after, idle_first=0.0):
@@ -386,7 +352,7 @@ def main() -> int:
         # GitHub issue #1967: every runner marks when its lease was granted
         # (it runs only then) and when it ends, so the supervisor's guest
         # budget skips the vCPU queue between and before the boots.
-        mark = f"echo start >> {marks}; trap 'echo end >> {marks}' EXIT\n"
+        mark = runner_marks(marks)
         hang.write_text(f"echo start >> {marks}\nexec sleep 30\n", encoding="ascii")
         # GitHub issue #1801 (S1): the recipe's second boot runs the EL0
         # fixture runner, and its verdict reads the transcript the runner
