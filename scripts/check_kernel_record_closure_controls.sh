@@ -34,7 +34,7 @@ cp "$repo_root/mk/kernel_records.mk" "$tree/mk/kernel_records.mk"
 : >"$tree/kernel/boot/entry.S"; touch -d '2001-01-01' "$tree/kernel/boot/entry.S"
 : >"$tree/kernel/build/qemu/entry.o"; touch -d '2002-01-01' "$tree/kernel/build/qemu/entry.o"
 
-rebuilds() { make -s -n -C "$tree" kernel/build/qemu/entry.o 2>&1 | grep -q 'cp kernel/boot/entry.S'; }
+rebuilds() { grep -q 'cp kernel/boot/entry.S' <<<"$(make -s -n -C "$tree" kernel/build/qemu/entry.o 2>&1)"; }
 # Planted object newer than its source, no record: rebuilt.
 rebuilds && claim || fail "an object without an input record was not rebuilt"
 # With a record it is up to date.
@@ -48,7 +48,7 @@ rebuilds && fail "an object with a compiler deps.d was rebuilt" || claim
 rm -r "$tree/kernel/build/qemu/entry.o.facts"
 # A user-payload ELF under kernel/build/user is covered too.
 : >"$tree/kernel/build/user/payload.elf"
-make -s -n -C "$tree" -p 2>/dev/null | grep -q '^kernel/build/user/payload.elf: FORCE' \
+grep -q '^kernel/build/user/payload.elf: FORCE' <<<"$(make -s -n -C "$tree" -p 2>/dev/null || true)" \
     && claim || fail "an unrecorded user payload ELF was not forced"
 
 # The closure check: a complete closure passes, an unrecorded ELF or an

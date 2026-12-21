@@ -18,6 +18,8 @@ import os
 import subprocess
 import sys
 
+from pass_line import report_pass
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -49,7 +51,8 @@ def main(argv):
               " an output that predates it is rebuilt by mk/kernel_records.mk, so rerun"
               " `make kernelbuild-check`; a leftover with no rule left can be deleted", file=sys.stderr)
         return 1
-    print(f"PASS kernel-elf-closure: {len(elfs)} kernel ELFs walk to complete recorded closures")
+    report_pass("kernel-elf-closure", "kernel ELFs walk to complete recorded closures",
+                elfs=len(elfs))
     return 0
 
 
