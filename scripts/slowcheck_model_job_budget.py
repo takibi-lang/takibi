@@ -67,7 +67,10 @@ def main() -> int:
                 env["MODELCHECK_JOBS"] = supplied
             args = ["make", "-s", "-f", str(MAKEFILE), "-f", str(overlay),
                     "-o", "build", "-o", "litmuscheck", "-o", "range-obligation-control",
-                    "MAKE=make -s -f " + str(child), goal]
+                    "MAKE=make -s -f " + str(child),
+                    # #1973: the source coverage step reads a real run's
+                    # compile records; this fixture runs no compile.
+                    "KERNEL_SOURCE_COVERAGE_CHECK=true", goal]
             if cli is not None:
                 args.append("MODELCHECK_JOBS=" + cli)
             result = subprocess.run(args, cwd=ROOT, env=env, text=True,
