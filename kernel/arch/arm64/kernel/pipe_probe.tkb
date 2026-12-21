@@ -24,7 +24,8 @@ use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
  *     checked in order;
  *   - a ppoll with no timeout on an empty pipe sleeps until a child on
  *     CPU 1 writes, hackbench's wait for its start signal;
- *   - the same wait on two pipes, only the second written (#1957);
+ *   - the same wait on two pipes, only the second written, untimed and
+ *     with a 10 s timeout that must not be slept out (#1957, #1970);
  *   - shared status flags on an open file, its duplicate, a socket and both pipe ends;
  *   - O_CLOEXEC: a plain pair at 3 and 4 and an O_CLOEXEC pair at 5 and 6,
  *     then an execve of /bin/pipe-cloexec-check, which finds 3 and 4 open
@@ -41,6 +42,7 @@ const FCNTL_SYSCALL: usize = 25;
 const PPOLL_SYSCALL: usize = 73;
 const EXIT_SYSCALL: usize = 93;
 const NANOSLEEP_SYSCALL: usize = 101;
+const CLOCK_GETTIME_SYSCALL: usize = 113;
 const SETAFFINITY_SYSCALL: usize = 122;
 const RT_SIGACTION_SYSCALL: usize = 134;
 const GETCPU_SYSCALL: usize = 168;
@@ -368,7 +370,19 @@ private fn pipe_probe_wake() {
 // is written, by a child on CPU 1 after 50 ms. The call sleeps until that
 // write and reports the second descriptor alone (Linux's do_poll waits on
 // every polled file's queue, fs/select.c).
-private fn pipe_probe_mixed_wake() {
+// CLOCK_MONOTONIC's whole seconds.
+private fn pipe_probe_seconds() -> usize {
+    let mut now: [u8; 16];
+    for index: usize in 0..<16 { now[index] = 0; }
+    svc5(CLOCK_GETTIME_SYSCALL, 1, now as *u8 as usize, 0, 0, 0);
+    let mut seconds: usize = 0;
+    for index: usize in 0..<8 { seconds = seconds | (now[index] as usize << (index * 8)); }
+    return seconds;
+}
+
+// Timed (`timed` true): a 10 s timeout, and the call must wake within 2 s of
+// starting, not at its deadline (#1970).
+private fn pipe_probe_mixed_wake(timed: bool) {
     let (idle_read, idle_write) = pipe_probe_pipe(0);
     let (read_end, write_end) = pipe_probe_pipe(0);
     let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
@@ -383,7 +397,17 @@ private fn pipe_probe_mixed_wake() {
     pollfds[4] = POLLIN;
     pollfds[8] = (read_end & 0xFF) as u8;
     pollfds[12] = POLLIN;
-    let answer: usize = svc5(PPOLL_SYSCALL, pollfds as *u8 as usize, 2, 0, 0, 8);
+    let mut timeout: [u8; 16];
+    for index: usize in 0..<16 { timeout[index] = 0; }
+    timeout[0] = 10;
+    let mut timeout_address: usize = 0;
+    if (timed) { timeout_address = timeout as *u8 as usize; }
+    let before: usize = pipe_probe_seconds();
+    let answer: usize = svc5(PPOLL_SYSCALL, pollfds as *u8 as usize, 2,
+                             timeout_address, 0, 8);
+    if (timed && pipe_probe_seconds() > before + 2) {
+        pipe_probe_fail(bs"pipe-probe: a timed ppoll on two pipes woke at its deadline, not at the write\n");
+    }
     if (answer != 1) {
         pipe_probe_fail(bs"pipe-probe: a ppoll on two empty pipes returned without one ready descriptor\n");
     }
@@ -405,7 +429,11 @@ private fn pipe_probe_mixed_wake() {
     if (reaped != child || status[0] != 0 || status[1] != 0) {
         pipe_probe_fail(bs"pipe-probe: the waking writer did not exit 0\n");
     }
-    pipe_probe_say(bs"pipe-probe: a ppoll with no timeout on two pipes slept until cpu 1 wrote the second\n");
+    if (timed) {
+        pipe_probe_say(bs"pipe-probe: a ppoll with a 10 s timeout on two pipes woke soon after cpu 1 wrote the second\n");
+    } else {
+        pipe_probe_say(bs"pipe-probe: a ppoll with no timeout on two pipes slept until cpu 1 wrote the second\n");
+    }
 }
 
 private fn pipe_probe_status(read_end: usize, write_end: usize) {
@@ -447,7 +475,8 @@ fn pipe_probe() {
     pipe_probe_broken();
     pipe_probe_stream();
     pipe_probe_wake();
-    pipe_probe_mixed_wake();
+    pipe_probe_mixed_wake(false);
+    pipe_probe_mixed_wake(true);
     let (kept_read, kept_write) = pipe_probe_pipe(0);
     let (gone_read, gone_write) = pipe_probe_pipe(O_CLOEXEC);
     if (kept_read != 3 || kept_write != 4 || gone_read != 5 || gone_write != 6) {

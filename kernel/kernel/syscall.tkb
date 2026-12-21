@@ -5524,6 +5524,12 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
                     ProcessWaitReason::Deadline) {
                 kernel_process_current_clear_deadline(current_authority);
             }
+            // GitHub issue #1970: a set of several descriptors has no event
+            // wake yet (#1957; the pipe and terminal waits name one object),
+            // so it takes the socket wait's per-tick rerun. Untimed it no
+            // longer falls through to an answer of 0; timed it sees an
+            // event within a tick, not at its deadline.
+            if (nfds > 1) { socket_wait = true; }
             // The socket wait: untimed, on NetRx, which every tick reruns;
             // timed, a deadline that every tick also reruns until it
             // expires. Either rerun drives the sockets again (#1951).
