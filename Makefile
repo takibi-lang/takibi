@@ -331,7 +331,7 @@ defects-md:
 # CHECK_TIMEOUT_SECONDS, which is what makes "the fast gate is for checks
 # that read tracked files" a mechanism instead of a sentence: a member that
 # waits is killed and this lane goes red.
-langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control riscv32-compile-check hardware-lock-check fb-contract-compile
+langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control riscv32-compile-check hardware-lock-check fb-contract-compile riscv32-kernel-soc-fb-compile
 	@bash scripts/lane_timing.sh begin langcheck
 	@bash scripts/run_check_lane.sh check $(CHECK_TIMEOUT_SECONDS) $(CHECK_CPU_BUDGET_MS) $(CHECK_CPU_BUDGET_REFS)
 # Preserve the source scan in this checkout, including its Git metadata.
@@ -4308,3 +4308,8 @@ riscv32-kernel-soc-fb: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --platform soc-fb $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-fb
 riscv32-kernel-soc-fb-controls: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --controls --platform soc-fb $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-fb-controls
+# GitHub issue #1972: the takibi step of the soc-fb kernel alone, in
+# langcheck; fb.tkb is compiled by no other langcheck or allcheck lane.
+.PHONY: riscv32-kernel-soc-fb-compile
+riscv32-kernel-soc-fb-compile: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only --platform soc-fb $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-fb-compile

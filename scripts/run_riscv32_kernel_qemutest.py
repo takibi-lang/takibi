@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The riscv32 kernel-shaped harness on QEMU virt (GitHub issue #1671, #50).
 
-run_riscv32_kernel_qemutest.py [--controls] [--platform soc|soc-fb] <takibi> <build-dir>
+run_riscv32_kernel_qemutest.py [--compile-only | --controls] [--platform soc|soc-fb] <takibi> <build-dir>
     With --platform (GitHub issue #1628), the same harness on the
     takibi-hardware SoC's simulation instead: see SOC_PLATFORMS below.
     Assemble the boot ROM (for now the TEMPORARY stand-in
@@ -331,6 +331,15 @@ def build_planted_arch(takibi, lane, out, name, source, use, main_text,
                         main_text=main_text.replace(use, plant_use))
 
 
+def compile_main(takibi, main, obj, platform):
+    """The takibi step alone: main.tkb to an RV32 object."""
+    features = "+m,+a" if platform else "+m,+a,+zicbom"
+    run([takibi, main, "--target", TRIPLE, "--features", features, "--regions",
+         "--arch-dir", "kernel/arch/riscv",
+         "--external-entry", "main", "--external-entry", "secondary_main",
+         "--check-unused-file", main, "-o", obj])
+
+
 def build_kernel(takibi, out, start_text=None, probes_text=None,
                  main_text=None, platform=None, image_check=True):
     """Link the kernel; platform is a SOC_PLATFORMS entry (#1628), or None
@@ -349,11 +358,7 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
             f.write(main_text)
     # Zicbom only on QEMU virt (#1867): the takibi-hardware core does not
     # implement it yet (takibi-hardware issue filed from #1867).
-    features = "+m,+a" if platform else "+m,+a,+zicbom"
-    run([takibi, main, "--target", TRIPLE, "--features", features, "--regions",
-         "--arch-dir", "kernel/arch/riscv",
-         "--external-entry", "main", "--external-entry", "secondary_main",
-         "--check-unused-file", main, "-o", obj])
+    compile_main(takibi, main, obj, platform)
     start = os.path.join(ARCH_BOOT, "entry.S")
     if start_text is not None:
         start = os.path.join(out, "planted_entry.S")
@@ -540,6 +545,12 @@ def check_hang_dump(refusal, kernel):
 
 def main(argv):
     args = argv[1:]
+    # GitHub issue #1972: --compile-only runs only the takibi step of a SoC
+    # platform's kernel (no assembler, linker or simulator), so langcheck
+    # sees a compile error in a SoC-only driver (fb.tkb) without the lane.
+    compile_only = bool(args) and args[0] == "--compile-only"
+    if compile_only:
+        args.pop(0)
     controls = bool(args) and args[0] == "--controls"
     if controls:
         args.pop(0)
@@ -551,6 +562,17 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     takibi, out = os.path.abspath(args[0]), os.path.abspath(args[1])
+    if compile_only:
+        if not platform or controls:
+            print(__doc__, file=sys.stderr)
+            return 2
+        os.makedirs(out, exist_ok=True)
+        compile_main(takibi, SOC_PLATFORMS[platform]["main"],
+                     os.path.join(out, "boot.o"), SOC_PLATFORMS[platform])
+        print("PASS riscv32-kernel-%s-compile: %s compiles for riscv32"
+              % (platform, os.path.relpath(SOC_PLATFORMS[platform]["main"],
+                                           ROOT)))
+        return 0
     if platform:
         return main_soc(takibi, out, platform, controls)
     lane = "riscv32-kernel-qemu"

@@ -104,8 +104,13 @@ fn fb_point(x: u32, y: u32) -> FbPoint {
     return FbPoint::Inside(offset);
 }
 
-fn fb_shift(x: u32) -> u32 {
-    return (x & 1) * 4;
+// GitHub issue #1972: 0 or 4, the nibble's bit position; the range proves
+// every shift by it below 32.
+fn fb_shift(x: u32) -> {0..<5 as u32} {
+    if ((x & 1) == 0) {
+        return 0;
+    }
+    return 4;
 }
 
 fn fb_set_palette(index: {0..<FB_PALETTE_ENTRIES as usize}, rgb: u32) {
@@ -116,7 +121,7 @@ fn fb_put_pixel(x: u32, y: u32, colour: {0..<16 as u32}) {
     match fb_point(x, y) {
         FbPoint::Outside => {}
         FbPoint::Inside(offset) => {
-            let shift: u32 = fb_shift(x);
+            let shift: {0..<5 as u32} = fb_shift(x);
             if (offset < FB_MEM_WINDOW_BYTES) {
                 let old: u32 = fb_mem.bytes[offset] as u32;
                 let kept: u32 = old & ~(0xF << shift);
@@ -131,7 +136,7 @@ fn fb_get_pixel(x: u32, y: u32) -> u32 {
     match fb_point(x, y) {
         FbPoint::Outside => { return 0; }
         FbPoint::Inside(offset) => {
-            let shift: u32 = fb_shift(x);
+            let shift: {0..<5 as u32} = fb_shift(x);
             if (offset < FB_MEM_WINDOW_BYTES) {
                 return ((fb_mem.bytes[offset] as u32) >> shift) & 0xF;
             }
