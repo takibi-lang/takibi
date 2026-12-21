@@ -1,4 +1,4 @@
-# GitHub issue #1973: kernel .tkb files that no allcheck lane compiles, each
+# GitHub issue #1973 (#1976 adds linux_user): kernel and linux_user .tkb files that no allcheck lane compiles, each
 # with its reason (scripts/buildcheck_kernel_source_coverage.py). Shrink-only:
 # a row for a file some lane compiles, or for a file that is gone, fails.
 # file<TAB>reason

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Every kernel .tkb file is compiled by some land-gate lane (GitHub issue #1973).
+"""Every kernel and linux_user .tkb file is compiled by some land-gate lane
+(GitHub issues #1973, #1976).
 
 #1972: kernel/drivers/video/fb.tkb was compiled only by riscv32-kernel-soc-fb,
 which no land gate runs, so a compiler change (#1927) broke it unseen. This
 check reads what the gate run actually compiled and names every tracked
-kernel/**/*.tkb file that no compile read.
+kernel/**/*.tkb and linux_user/**/*.tkb file (SCOPE) that no compile read.
 
 The coverage comes from the build's own records, not a hand list:
 
@@ -44,10 +45,14 @@ from pass_line import report_pass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EXEMPT = ROOT / "scripts" / "kernel_source_coverage_exempt.tsv"
+# Top-level trees whose .tkb files must be compiled by a gate lane (#1976
+# added linux_user). test/ holds negative and fixture sources by design.
+SCOPE = ("kernel", "linux_user")
 
 
 def kernel_sources(root=ROOT):
-    out = subprocess.run(["git", "ls-files", "-z", "--", "kernel/*.tkb"],
+    out = subprocess.run(["git", "ls-files", "-z", "--"]
+                         + ["%s/*.tkb" % top for top in SCOPE],
                          cwd=root, capture_output=True, text=True, check=True)
     return {p for p in out.stdout.split("\0") if p}
 
@@ -88,7 +93,7 @@ def record_tokens(path):
 
 
 def covered_sources(paths, root=ROOT):
-    """Repository-relative kernel .tkb paths the records name."""
+    """Repository-relative in-SCOPE .tkb paths the records name."""
     root = pathlib.Path(root).resolve()
     covered = set()
     count = 0
@@ -108,7 +113,7 @@ def covered_sources(paths, root=ROOT):
                 rel = p.resolve().relative_to(root)
             except ValueError:
                 continue
-            if rel.parts and rel.parts[0] == "kernel":
+            if rel.parts and rel.parts[0] in SCOPE:
                 covered.add(rel.as_posix())
     return covered, count
 
@@ -122,7 +127,7 @@ def check(sources, covered, exempt, record_count):
                         "that reaches it, or an exemption row with its reason" % path)
     for path in sorted(set(exempt)):
         if path not in sources:
-            failures.append("%s: exemption row names no tracked kernel source; "
+            failures.append("%s: exemption row names no tracked in-scope source; "
                             "delete the row" % path)
         elif path in covered:
             failures.append("%s: exempt but a gate lane compiled it; delete "
@@ -135,30 +140,36 @@ REFUSED = []
 
 def control():
     """A planted file no record names fails, and so does a stale row."""
-    sources = {"kernel/a.tkb", "kernel/planted.tkb", "kernel/old.tkb"}
+    sources = {"kernel/a.tkb", "kernel/planted.tkb", "kernel/old.tkb",
+               "linux_user/u/main.tkb", "linux_user/planted.tkb"}
     with tempfile.TemporaryDirectory() as tmp:
         rec = pathlib.Path(tmp) / "x.srcs"
-        rec.write_text(str(ROOT / "kernel/a.tkb") + "\n" + str(ROOT / "kernel/old.tkb") + "\n")
+        rec.write_text(str(ROOT / "kernel/a.tkb") + "\n" + str(ROOT / "kernel/old.tkb") + "\n"
+                       + str(ROOT / "linux_user/u/main.tkb") + "\n"
+                       + str(ROOT / "test/outside.tkb") + "\n")
         dep = pathlib.Path(tmp) / "o" / "main.o.facts"
         dep.mkdir(parents=True)
         (dep / "deps.d").write_text("kernel/build/main.o: kernel/a.tkb \\\n  kernel/b.tkb\n")
         covered, count = covered_sources([tmp])
-    want_cov = {"kernel/a.tkb", "kernel/old.tkb", "kernel/b.tkb"}
+    want_cov = {"kernel/a.tkb", "kernel/old.tkb", "kernel/b.tkb",
+                "linux_user/u/main.tkb"}
     if covered != want_cov or count != 2:
         return ["control: records parsed as %s from %d files, want %s from 2"
                 % (sorted(covered), count, sorted(want_cov))]
     failures = check(sources, covered, {"kernel/old.tkb": "r", "kernel/gone.tkb": "r"}, count)
     problems = []
     for needle in ("kernel/planted.tkb: compiled by no gate lane",
+                   "linux_user/planted.tkb: compiled by no gate lane",
                    "kernel/old.tkb: exempt but",
                    "kernel/gone.tkb: exemption row names no"):
         if not any(f.startswith(needle) for f in failures):
             problems.append("control: no failure '%s' in %s" % (needle, failures))
         else:
             REFUSED.append(needle)
-    if len(failures) != 3:
-        problems.append("control: want 3 failures, got %s" % failures)
-    if check(sources - {"kernel/planted.tkb"}, covered, {}, count) != []:
+    if len(failures) != 4:
+        problems.append("control: want 4 failures, got %s" % failures)
+    planted = {"kernel/planted.tkb", "linux_user/planted.tkb"}
+    if check(sources - planted, covered, {}, count) != []:
         problems.append("control: a fully covered tree failed")
     if not check(set(), set(), {}, 0):
         problems.append("control: no records passed")
@@ -175,7 +186,7 @@ def main(argv):
         if problems:
             return 1
         report_pass("kernel-source-coverage-control",
-                    "a planted uncompiled file, a covered exempt row, a row "
+                    "a planted uncompiled kernel or linux_user file, a covered exempt row, a row "
                     "for a missing file and an empty record set fail",
                     refused=len(REFUSED))
         return 0
@@ -198,7 +209,7 @@ def main(argv):
     if failures:
         return 1
     report_pass("kernel-source-coverage",
-                "%d kernel sources: %d compiled by the gate lanes (%d records), "
+                "%d kernel/linux_user sources: %d compiled by the gate lanes (%d records), "
                 "%d exempt with a reason" % (len(sources), len(covered & sources),
                                              count, len(exempt)),
                 sources=len(sources), records=count)

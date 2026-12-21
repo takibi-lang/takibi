@@ -3571,8 +3571,8 @@ _allcheck-prebuild-kernel: _kernelbuild-images $(KERNEL_FIXTURES_EXT2_IMAGE)
 # missing hook row failed every CI run while land stayed green (D2683).
 	python3 scripts/measure_trusted_base.py > $(KERNEL_DIR)/build/trusted_base.txt || { cat $(KERNEL_DIR)/build/trusted_base.txt; exit 1; }
 
-# GitHub issue #1973: every kernel .tkb file is compiled by some lane of
-# allcheck. Each compile that passes writes its use closure under
+# GitHub issue #1973: every kernel .tkb file (and linux_user .tkb file,
+# #1976) is compiled by some lane of allcheck. Each compile that passes writes its use closure under
 # SOURCE_RECORD_DIR (bin/main.ml); a kernel image that was up to date is
 # covered by its depfile and input records (#1949, #1963). A file no lane
 # compiles needs a row with its reason in
