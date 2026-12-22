@@ -40464,6 +40464,20 @@ let wait_queue_files user =
      "struct PollRecord { value: usize; head: WaitQueueHead; other: WaitQueueHead; }\n\
       private let mut polled: PollRecord;\n" ^ user) ]
 
+(* One poller that began a table and registered on one head; [rest] is what
+   it does with the table [after]. *)
+let poll_table_files rest =
+  wait_queue_files
+    ("fn poll_many() !{unsafe} {
+        let mut entries: [usize; POLL_TABLE_WORDS] =
+            { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        let head: &mut WaitQueueHead = &polled.head;
+        let table = poll_table_begin(entries as [usize; POLL_TABLE_WORDS..], 7);
+        let (added, after) = poll_table_add(table, entries as [usize; POLL_TABLE_WORDS..],
+                                            head, 1, 1);
+        " ^ rest ^ "
+      }")
+
 let wait_queue_tests = [
   Alcotest.test_case "wait queue: an add matched by a remove compiles" `Quick
     (fun () ->
@@ -40504,6 +40518,17 @@ let wait_queue_tests = [
            let mut registration: WaitQueueRegistration[h] = { 0 };
            wait_queue_remove(head, registration);
          }"));
+  (* Slice 2b: ppoll's PollTable, all of one call's registrations. *)
+  Alcotest.test_case "poll table: begin, add, remove and end compiles" `Quick
+    (fun () -> ignore (infer_files (poll_table_files
+        "let done: bool = poll_table_end(
+             poll_table_remove(after, entries as [usize; POLL_TABLE_WORDS..], 0, head));")));
+  Alcotest.test_case "poll table: a table left pending is rejected" `Quick
+    (expect_type_error_files "linear value 'after' is never consumed" (poll_table_files ""));
+  Alcotest.test_case "poll table: an early return with the table pending is rejected" `Quick
+    (expect_type_error_files "still pending" (poll_table_files
+        "if (added == false) { return; }
+         let done: bool = poll_table_end(after);"));
 ]
 
 (* GitHub issue #2133: the common IR (docs/COMMON_IR.md). *)

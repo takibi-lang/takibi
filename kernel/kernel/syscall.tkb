@@ -5675,8 +5675,9 @@ fn syscall_ppoll_dispatch(current_authority: borrow ProcessCurrent[current_proce
                     kernel_process_current_deadline_ticks(current_authority));
                 kernel_process_current_clear_deadline(current_authority);
             }
-            // GitHub issue #1970: a set of several descriptors has no event
-            // wake yet (#1957; the pipe and terminal waits name one object),
+            // GitHub issue #1970: without a frame for the in-place sleep, a
+            // set of several descriptors has no event wake (the pipe and
+            // terminal waits name one object),
             // so it takes the socket wait's per-tick rerun. Untimed it no
             // longer falls through to an answer of 0; timed it sees an
             // event within a tick, not at its deadline.
@@ -13238,6 +13239,14 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_write(frame, syscall_writev_current(current_authority, x0, x1, x2), current_authority);
     }
     if (number == AARCH64_NR_PPOLL) {
+        // Linux's set_user_sigmask (kernel/signal.c): a given mask must be
+        // sizeof(sigset_t) bytes, and with none the size is not looked at.
+        // Linux reads the timeout first, so a call with both wrong may
+        // answer EFAULT there and EINVAL here.
+        if (x3 != 0 && x4 != 8) {
+            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL),
+                                          current_authority);
+        }
         // GitHub issue #1957 slice 2b: with descriptors and a frame, the
         // in-place sleep; otherwise the rewinding waits.
         let MaybeFrame::Frame(entry) = frame else {
