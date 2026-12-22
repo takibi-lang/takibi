@@ -10363,8 +10363,8 @@
       }
     },
     {
-      "date": "2026-12-21",
-      "head": "c24b31d6c",
+      "date": "2026-12-22",
+      "head": "33b2ced3f",
       "counts": {
         "raw_mint_files": 16,
         "frame_lines": 13762,
@@ -10377,7 +10377,7 @@
         "extern_fns": 118,
         "invariant_stop_sites": 164,
         "static_assert_premises": 10,
-        "assembly_lines": 3558,
+        "assembly_lines": 3573,
         "per_cpu_ordinary_arrays": 47,
         "per_cpu_stores": 20,
         "raw_cpu_id_calls": 125,
@@ -10390,7 +10390,8 @@
         "frame_api_ratchet": 6
       },
       "changes": {
-        "frame_lines": "#1957 slice 2b: the DDB wait view names the PollTable wait reason (one line)"
+        "frame_lines": "#1957 slice 2b: the DDB wait view names the PollTable wait reason (one line)",
+        "tla_review_stamps": "#1957 slice 2b: WaitQueue.tla gains its first action table (8 rows: register, check, sleep, finish, event, walk, raise, tick) for the pipe wake source"
       }
     }
   ]
