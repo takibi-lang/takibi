@@ -15,7 +15,11 @@
 // status; the wait, the four outcomes and the reporting are shared.
 //
 // The deadline is one second of the architected counter, and it is what
-// separates NotStarted from a core that simply has not answered yet.
+// separates NotStarted from a core that simply has not answered yet. The
+// read after the loop decides, not the clock: core 0 itself can lose that
+// second between its read of the state and its read of the clock (under QEMU
+// a vCPU is a host thread, GitHub issue #1946), and a core that answered
+// meanwhile did start.
 use "kernel/printk/log.tkb";
 use "kernel/kernel/irq_counts.tkb";
 use "kernel/lib/occupancy.tkb";
@@ -48,14 +52,15 @@ fn kernel_secondary_boot_await(core: {0..<KERNEL_MAX_CORES as usize},
     let deadline_ticks: u64 = counter_frequency();
     #[expect(wall_clock_hold, reason = "firmware timeout: a core PSCI started must report within one second, before it has ticks of its own")]
     while ((counter_read() - start) < deadline_ticks) {
-        if (kernel_secondary_boot_state_value_for(core) == 0x100 + core) {
-            if (status == 0) {
-                return SecondaryBootResult::Started;
-            }
-            return SecondaryBootResult::UnexpectedStatus(status);
-        }
+        if (kernel_secondary_boot_state_value_for(core) == 0x100 + core) { break; }
     }
-    return SecondaryBootResult::NotStarted(status);
+    if (kernel_secondary_boot_state_value_for(core) != 0x100 + core) {
+        return SecondaryBootResult::NotStarted(status);
+    }
+    if (status == 0) {
+        return SecondaryBootResult::Started;
+    }
+    return SecondaryBootResult::UnexpectedStatus(status);
 }
 
 // Every core the build reserves storage for, one at a time, each verified

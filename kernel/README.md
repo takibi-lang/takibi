@@ -1687,7 +1687,10 @@ Breakpoint steps and command-response waits keep their fixed deadlines.
 Each boot phase writes `uart.log.await-<phase>.jsonl` with arrivals measured
 against the remaining batch ceiling, including an explicit missing arrival.
 The affinity dispatch, reap and rollover GDB drivers use the same boot-progress
-rule under their existing 600-second batch ceiling. Dispatch and reap record
+rule under their existing 600-second batch ceiling. Rollover first holds core 0
+inside each of its three one-second waits for core 1's bring-up while core 1
+takes 120 ticks, and requires core 1 to be reported started and ticking.
+Dispatch and reap record
 shell readiness against the remaining batch time; dispatch records its final
 answer against the separate fixed response budget. Rollover and STARVED
 record their required reports against the shared batch ceiling, preserving

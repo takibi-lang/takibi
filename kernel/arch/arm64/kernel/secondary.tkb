@@ -320,6 +320,11 @@ fn kernel_tick(frame: sink FrameRef[process, level])
 // deadline the start wait uses -- for the secondary's first tick, which
 // proves only that its timer is armed; the masked window then asks the
 // independence question about a timer already running.
+//
+// GitHub issue #1946: both waits read the tick count once more after they
+// see their deadline passed. The core that loses the second can be core 0,
+// between its read of the count and its read of the clock, and the secondary
+// that ticked meanwhile is not one without ticks.
 fn secondary_ticks_independent_for(
         core: {0..<KERNEL_MAX_CORES as usize}) -> bool !{unsafe} {
     #[expect(fixed_core, reason = "the probe asks whether a SECONDARY ticks while core 0 masks; core 0 is the asker")]
@@ -329,7 +334,10 @@ fn secondary_ticks_independent_for(
     let armed_deadline: i64 = read_cntfrq();
     #[expect(wall_clock_hold, reason = "host ceiling: before its first tick the secondary has no tick of its own to bound the wait; one second tells never from slow (#851, #1877)")]
     while (secondary_tick_value_for(core) == armed_from) {
-        if (read_cntpct() - armed_start >= armed_deadline) { return false; }
+        if (read_cntpct() - armed_start >= armed_deadline) {
+            if (secondary_tick_value_for(core) == armed_from) { return false; }
+            break;
+        }
     }
     // GitHub issue #851 again (release build, core 2, host load 35 on 24
     // threads): the timer was armed, yet a fixed CNTFRQ >> 4 window still
@@ -344,14 +352,11 @@ fn secondary_ticks_independent_for(
     disable_irq();
     let before: usize = secondary_tick_value_for(core);
     let start: i64 = read_cntpct();
-    let mut advanced: bool = false;
     #[expect(wall_clock_hold, reason = "measures whether a secondary's tick advances within one wall-clock second; the clock under test cannot bound its own wait")]
     while (read_cntpct() - start < deadline) {
-        if (secondary_tick_value_for(core) != before) {
-            advanced = true;
-            break;
-        }
+        if (secondary_tick_value_for(core) != before) { break; }
     }
+    let advanced: bool = secondary_tick_value_for(core) != before;
     enable_irq();
     return advanced;
 }

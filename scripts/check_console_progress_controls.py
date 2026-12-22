@@ -202,7 +202,8 @@ def starve_case(events, diagnostic, *, driver="kernel_starve_gdb_check"):
         }
         namespace = {"__file__": str(path), "__name__": "starve_control"}
         with patch.dict(os.environ, env, clear=True), patch.dict(
-                sys.modules, {"gdb": SimpleNamespace(execute=lambda *_: None)}):
+                sys.modules, {"gdb": SimpleNamespace(execute=lambda *_: None,
+                                                    Breakpoint=object)}):
             # GDB executes the footer immediately; load its definitions here,
             # then run the actual main with controlled adapters instead.
             exec(compile(source[:source.rindex("\ntry:\n    main()")],
@@ -210,6 +211,8 @@ def starve_case(events, diagnostic, *, driver="kernel_starve_gdb_check"):
         namespace["time"] = clock
         namespace["BOOT_TIMEOUT"] = 8.0
         namespace["BATCH_CEILING"] = 28.0
+        # The staged holds need a guest; the boot wait after them is what runs here.
+        namespace["hold_core0_in_waits"] = lambda: None
         sent = []
         namespace["connect"] = lambda *_: SimpleNamespace(sendall=sent.append)
         namespace["threading"] = SimpleNamespace(
@@ -227,7 +230,7 @@ def starve_case(events, diagnostic, *, driver="kernel_starve_gdb_check"):
         rows = [json.loads(line) for line in
                 (root / f"uart.await-{phase}.jsonl").read_text().splitlines()]
         assert all(row["timeout_seconds"] == 28.0 for row in rows), rows
-        assert len(rows) == (4 if phase == "starve" else 3), rows
+        assert len(rows) == 4, rows
         if text.startswith("PASS "):
             assert clock.now > 8.0, clock.now
             assert sent == ([b"exit\n", b"irqtest\n"] if phase == "starve" else []), sent
@@ -432,8 +435,19 @@ def main():
     cloned = b"asid rollover: clone activation retried 2 busy world stops, then rolled over\n"
     shell = b"interactive shell: uart blocked\n"
     driver = "kernel_rollover_gdb_check"
-    assert starve_case([(4.0, b"boot\n"), (10.0, retried), (16.0, cloned),
+    core1 = b"smp bringup: core1 psci+el1+takibi+own-timer ok\n"
+    assert starve_case([(4.0, core1), (10.0, retried), (16.0, cloned),
                         (20.0, shell)], "PASS ", driver=driver) == 20.0
+    # GitHub issue #1946: a boot that never reports core 1 started does not pass.
+    assert starve_case([(4.0, b"boot\n"), (10.0, retried), (16.0, cloned),
+                        (20.0, shell)], "FAIL ", driver=driver) == 28.0
+    # And one that reports it failed ends at once.
+    try:
+        starve_case([(4.0, b"smp bringup: core1 failed\n")], "FAIL ", driver=driver)
+        raise AssertionError("a core 1 reported as failed was accepted")
+    except Exception as error:  # pylint: disable=broad-except
+        assert type(error).__name__ == "FalseReport", error
+        assert str(error) == "smp bringup: core1 failed", error
     assert starve_case([], "no exec activation", driver=driver) == 8.0
     assert starve_case([(4.0, b"boot\n")], "no exec activation", driver=driver) == 12.0
     assert starve_case([(at, b"boot\n") for at in range(4, 40, 4)],

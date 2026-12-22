@@ -21,6 +21,15 @@ Busy answers before it stops the world for real, which is exactly what it
 would meet while another core's rollover held the stop. The repaired kernel
 retries, rolls over, prints how many Busy answers it waited out, and the boot
 goes on to finish. The kernel that fail-stopped prints an oops instead.
+
+GitHub issue #1946, staged first in the same boot because gdb is attached
+before the secondaries start: core 0 waits up to one second of wall time for
+core 1 to report, for its first tick, and for a tick while core 0's IRQs are
+masked. Under QEMU core 0 itself can lose that second. In each of the three
+waits gdb holds core 0 between its read of the awaited word and its read of
+the clock while core 1 alone takes HOLD_TICKS ticks, more than the deadline.
+A wait that then trusts the clock over the word reports `core1 failed` or
+`core1 idle but no ticks` for a core that started and ticks.
 """
 
 import os
@@ -35,6 +44,7 @@ import gdb
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from progress_timeout import ProgressTimeout  # noqa: E402
 from await_timing import AwaitTiming  # noqa: E402
+from gdb_progress import DONE, QUIET, continue_by_ticks  # noqa: E402
 
 
 SERIAL_PORT = int(os.environ["AFFINITY_GDB_SERIAL_PORT"])
@@ -57,6 +67,23 @@ CLONE_RETRIED = (b"asid rollover: clone activation retried %d busy world "
 # every later exec activated too.
 BOOT_DONE = b"interactive shell: uart blocked\n"
 FAILED = b"oops: "
+CORE1 = b"smp bringup: core1 "
+CORE1_OK = CORE1 + b"psci+el1+takibi+own-timer ok\n"
+# The kernel ticks every 10 ms, so this many of core 1's ticks are longer
+# than the one-second deadlines core 0 waits under.
+HOLD_TICKS = 120
+STEP_TICKS = 3000
+CORE0_THREAD, CORE1_THREAD = 1, 2
+# What core 0 reads in each wait, the function that waits, and the call the
+# wait's own reads follow (the masked window's come after disable_irq).
+WAITS = (
+    ("started", "kernel_secondary_boot_state_value_for",
+     "kernel_secondary_boot_await", None, 1),
+    ("first tick", "secondary_tick_value_for",
+     "secondary_ticks_independent_for", None, 2),
+    ("masked tick", "secondary_tick_value_for",
+     "secondary_ticks_independent_for", "disable_irq", 2),
+)
 
 output = bytearray()
 output_lock = threading.Lock()
@@ -116,6 +143,91 @@ def reader(connection: socket.socket) -> None:
                 published_network = True
 
 
+class CallFrom(gdb.Breakpoint):
+    """Stops core 0 at its `nth` call of `callee` made by `caller`."""
+
+    def __init__(self, callee: str, caller: str, nth: int = 1):
+        super().__init__(callee, internal=True)
+        self.caller, self.left, self.returns_to = caller, nth, 0
+
+    def stop(self) -> bool:
+        if gdb.selected_thread().num != CORE0_THREAD:
+            return False
+        returns_to = int(gdb.parse_and_eval("$x30"))
+        where = gdb.execute(f"info symbol {returns_to:#x}", to_string=True)
+        if where.split(" ")[0] != self.caller:
+            return False
+        self.left -= 1
+        self.returns_to = returns_to
+        return self.left == 0
+
+
+class ReturnTo(gdb.Breakpoint):
+    """Stops core 0 at one address."""
+
+    def __init__(self, address: int):
+        super().__init__(f"*{address:#x}", internal=True)
+        self.reached = False
+
+    def stop(self) -> bool:
+        self.reached = gdb.selected_thread().num == CORE0_THREAD
+        return self.reached
+
+
+class FalseReport(Exception):
+    """Core 0 reported a core 1 that started and ticks as one that did not."""
+
+
+def refuse_false_report() -> None:
+    with output_lock:
+        text = bytes(output).replace(b"\r", b"")
+    _, found, rest = text.partition(CORE1)
+    if b"\n" in rest and CORE1_OK not in text:
+        raise FalseReport((found + rest.split(b"\n")[0]).decode())
+
+
+def run_to(breakpoint_, reached, what: str) -> None:
+    while True:
+        with output_lock:
+            written = len(output)
+        # gdb-stage-span: the first stage spans the boot before the secondaries start, so each renews while the guest writes UART (#1855)
+        outcome, _ = continue_by_ticks(reached, (CORE0_THREAD,), STEP_TICKS)
+        refuse_false_report()
+        with output_lock:
+            advanced = len(output) > written
+        if outcome == DONE or not advanced or capture_timeout.expired(time.monotonic()):
+            break
+    breakpoint_.delete()
+    if outcome == QUIET:
+        raise RuntimeError(f"core 0 did not reach {what}")
+    if outcome != DONE:
+        raise RuntimeError("inconclusive: the guest stalled before core 0 "
+                           f"reached {what}")
+
+
+def hold_core0_in_waits() -> None:
+    for name, word, waiter, after, nth in WAITS:
+        if after is not None:
+            entered = CallFrom(after, waiter)
+            run_to(entered, lambda: entered.left == 0, f"{after} in {waiter}")
+        call = CallFrom(word, waiter, nth)
+        run_to(call, lambda: call.left <= 0, f"the {name} wait")
+        back = ReturnTo(call.returns_to)
+        run_to(back, lambda: back.reached, f"the {name} wait's read")
+        # scheduler-locking-waiver: core 0 stands just after a plain read in a wait that holds no lock, and cores 2 and 3 are not started yet
+        gdb.execute("set scheduler-locking on")
+        gdb.execute(f"thread {CORE1_THREAD}")
+        # gdb-stage-span: starts with core 0 stopped inside the wait; core 1 only has to take ticks
+        outcome, ticks = continue_by_ticks(lambda: False, (CORE1_THREAD,),
+                                           HOLD_TICKS, slice_seconds=2.0)
+        gdb.execute(f"thread {CORE0_THREAD}")
+        gdb.execute("set scheduler-locking off")
+        if outcome != QUIET:
+            raise RuntimeError(f"inconclusive: core 1 took {ticks} of {HOLD_TICKS} ticks "
+                               f"while core 0 was held in the {name} wait")
+        print(f"held core 0 in the {name} wait for {ticks} ticks of core 1")
+
+
 def main() -> None:
     global capture_timeout
     started = time.monotonic()
@@ -123,7 +235,7 @@ def main() -> None:
     timing = AwaitTiming(
         f"{UART_LOG}.await-rollover.jsonl", started, BATCH_CEILING, (), (),
         label=LABEL, origin=f"GDB batch start (UART inactivity {BOOT_TIMEOUT:g}s)",
-        milestones=("exec retry", "clone retry", "shell after retries"))
+        milestones=("bring-up holds", "exec retry", "clone retry", "shell after retries"))
     try:
         run(timing)
     finally:
@@ -140,6 +252,8 @@ def run(timing) -> None:
     gdb.execute(f"target remote :{os.environ['AFFINITY_GDB_GDB_PORT']}")
     gdb.execute(f"set *(unsigned long *)&kernel_process_rollover_busy_injections = {BUSY_STOPS}")
     gdb.execute(f"set *(unsigned long *)&kernel_process_clone_rollover_busy_injections = {BUSY_STOPS}")
+    hold_core0_in_waits()
+    timing.record("bring-up holds", True, time.monotonic())
     gdb.execute("detach")
     while not capture_timeout.expired(time.monotonic()):
         with output_lock:
@@ -147,17 +261,20 @@ def run(timing) -> None:
         for name, marker in (("exec retry", RETRIED), ("clone retry", CLONE_RETRIED)):
             if marker in text:
                 timing.record(name, True, time.monotonic())
+        refuse_false_report()
         if FAILED in text:
             verdict(False, "an activation that met a Busy world stop "
                            "fail-stopped the kernel instead of retrying")
             return
-        if (RETRIED in text and CLONE_RETRIED in text and
+        if (CORE1_OK in text and RETRIED in text and CLONE_RETRIED in text and
                 BOOT_DONE in text.split(RETRIED, 1)[1] and
                 BOOT_DONE in text.split(CLONE_RETRIED, 1)[1]):
             timing.record("shell after retries", True, time.monotonic())
             verdict(True, f"an exec and a fork child activation each met "
                           f"{BUSY_STOPS} Busy world stops, retried, rolled "
-                          "the ASID counter over, and the boot finished")
+                          "the ASID counter over, and the boot finished; "
+                          f"core 0 held for {HOLD_TICKS} ticks in each of "
+                          f"{len(WAITS)} bring-up waits still reported core 1")
             return
         time.sleep(0.1)
     if RETRIED not in bytes(output):
@@ -170,5 +287,8 @@ def run(timing) -> None:
 
 try:
     main()
+except FalseReport as report:
+    verdict(False, "core 0 lost a second inside a bring-up wait and reported "
+                   f"a core 1 that started and ticks as `{report}`")
 except Exception as error:  # pylint: disable=broad-except
     verdict(False, f"check error: {error}")
