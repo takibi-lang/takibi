@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2389 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2393 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 276 |
+| class `worker-slip` (a slip in a worker's own procedure) | 277 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 334 |
+| compiler | 337 |
 | kernel | 675 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 759 |
 | qemu | 51 |
 | hardware | 51 |
-| review | 1366 |
+| review | 1369 |
 | design | 11 |
 
 ### Prevention rung
@@ -113,7 +113,7 @@ every total and trend below leaves them out.
 | model check | 69 |
 | build check | 788 |
 | test | 521 |
-| none | 625 |
+| none | 628 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 81 | 126 | 6 | 10 | 120 | 213 | 24 | 4 | 9 | 0 | 0 | 593 |
+| 2026-12 | 84 | 126 | 6 | 10 | 120 | 213 | 24 | 4 | 9 | 0 | 0 | 596 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 146 | 6 | 15 | 411 | 1 | 593 |
+| 2026-12 | 8 | 4 | 2 | 146 | 6 | 15 | 414 | 1 | 596 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 51 | 9 | 12 | 238 | 142 | 141 | 593 |
+| 2026-12 | 51 | 9 | 12 | 238 | 142 | 144 | 596 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -437,3 +437,7 @@ every total and trend below leaves them out.
 | D2958 | 2026-12-22 | tooling | stopping the takibi-hardware UART capture left its loader using the board after the board lease was released (B-0082) | test | #2002 |
 | D2959 | 2026-12-22 | tooling | the takibi-hardware Makefile asked for a vCPU lease that takibi refuses when TAKIBI_QEMU_VCPU_BUDGET or TAKIBI_QEMU_WORKER_VCPU_CAP is lowered, and ran three solvers under a lease of one or two on 1 to 5 CPUs (B-0083) | test | #2002 |
 | D2960 | 2026-12-22 | tooling | land.sh named each kept failure archive of a red allcheck only by its .git/takibi-land path, so a reader who started from the _build path the lane runner had printed found nothing there after the cleanup and took the archive for lost | test | #1997 |
+| D2961 | 2026-12-22 | worker-slip | a new common IR test used AArch64 mask instructions without selecting its target, so the riscv32 fixture run failed | build check | #2133 |
+| D2962 | 2026-12-22 | compiler | an exception or interrupt function may run msr_daifclr_irq() and then call an interrupt function, which then runs with interrupts unmasked | none | #2226 |
+| D2963 | 2026-12-22 | compiler | two IRQ-masking guards may be released out of order: giving back the first one restores its saved state and unmasks while the second is live, and a call to an interrupt function is still accepted | none | #2227 |
+| D2964 | 2026-12-22 | compiler | on RISC-V a function that unmasks through csrw_sstatus may be called while an IRQ-masking guard is live; the same program with msr_daifclr_irq is refused on AArch64 | none | #2228 |
