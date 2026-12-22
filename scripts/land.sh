@@ -234,10 +234,14 @@ keep_failed_captures() {
     # so a reader of the allcheck log alone took the captures for deleted
     # with the clean tree (they were here all along).
     echo "land: kept $kept lane capture(s) of the failed check in $dest" | tee -a "$log" >&2
-    local archive
+    # GitHub issue #1997: beside each, the path its runner printed ("archived
+    # full capture to:"). That is the path a reader finds first, and it is
+    # gone once _build is cleaned.
+    local archive capture_dir
     for archive in "$dest"/*-failures/*/MANIFEST; do
         [ -f "$archive" ] || continue
-        echo "land: failure archive $(dirname "$archive"): $(head -n 1 "$archive")" | tee -a "$log" >&2
+        capture_dir=$(dirname "$archive")
+        echo "land: failure archive $capture_dir (was $PWD/_build/${capture_dir#"$dest"/}): $(head -n 1 "$archive")" | tee -a "$log" >&2
     done
     # The bare <sha> form is what land.sh wrote before #1865.
     prune_newest "$keep_land_captures" "$log_dir"/????????????????????????????????????????-* \

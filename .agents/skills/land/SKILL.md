@@ -121,7 +121,8 @@ above in code. It:
    every `_build/kernel-*` capture (images left out) to
    `.git/takibi-land/<commit>-<n>/`, newest five kept, and names that
    directory and each runner failure archive's reason in the allcheck log
-   itself (`land: kept ...`, `land: failure archive ...`, #875, #1956);
+   itself, beside the `_build` path the runner printed (`land: kept ...`,
+   `land: failure archive ... (was ...)`, #875, #1956, #1997);
    inside that allcheck, `riscvcheck` (D54, #1668) runs `riscv32-bare-qemu`
    when `scripts/riscv_tier.py` classifies the rebased `origin/main...HEAD`
    as software or full, and otherwise prints `SKIP riscvcheck` and writes a

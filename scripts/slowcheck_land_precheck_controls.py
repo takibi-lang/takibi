@@ -42,9 +42,11 @@ case "$command" in
                 mkdir -p "$TAKIBI_LAND_CONTROL_ROOT/_build/kernel-fixture-lane"
                 printf 'failing uart\n' > "$TAKIBI_LAND_CONTROL_ROOT/_build/kernel-fixture-lane/uart.log"
                 printf 'image\n' > "$TAKIBI_LAND_CONTROL_ROOT/_build/kernel-fixture-lane/ext2.img"
-                # A runner's own failure archive (#1956).
+                # A runner's own failure archive (#1956), named as
+                # scripts/archive_kernel_failure.sh names it (#1997).
                 mkdir -p "$TAKIBI_LAND_CONTROL_ROOT/_build/kernel-fixture-lane-failures/20261220T000000Z"
                 printf 'reason: fixture\n' > "$TAKIBI_LAND_CONTROL_ROOT/_build/kernel-fixture-lane-failures/20261220T000000Z/MANIFEST"
+                printf 'archived full capture to: %s\n' "$TAKIBI_LAND_CONTROL_ROOT/_build/kernel-fixture-lane-failures/20261220T000000Z"
             fi
             exit 7
         fi
@@ -299,8 +301,10 @@ def verify(source, route=None):
     assert 'land: kept 2 lane capture(s)' in output, output
     # GitHub issue #1956: the log a reader opens names where they went.
     assert 'land: kept 2 lane capture(s) of the failed check in .git/takibi-land/' + '1' * 40 + '-1' in log, log
+    # GitHub issue #1997: with the path the runner printed, which is gone.
+    printed = re.search(r'^archived full capture to: (.+)$', log, re.M).group(1)
     assert ('land: failure archive .git/takibi-land/' + '1' * 40
-            + '-1/kernel-fixture-lane-failures/20261220T000000Z: reason: fixture') in log, log
+            + f'-1/kernel-fixture-lane-failures/20261220T000000Z (was {printed}): reason: fixture') in log, log
     cases += 1
     status, output, trace, log, kept = run_case(source, equal=True)
     assert status == 0 and 'nothing to push' in output, output
@@ -408,6 +412,8 @@ def main():
                # #1956: the kept-captures path told to stderr only.
                replace_once(source, 'of the failed check in $dest" | tee -a "$log" >&2',
                             'of the failed check in $dest" >&2'),
+               # #1997: a kept archive that does not name the runner's path.
+               replace_once(source, ' (was $PWD/_build/${capture_dir#"$dest"/})', ''),
                # #2006: the quiet not taken back after the simulator.
                replace_once(source, 'if ! resource_lease_land_quiet_keep >> "$log"; then', 'if false; then'),
                # #1771: the untracked-file refusal dropped.
