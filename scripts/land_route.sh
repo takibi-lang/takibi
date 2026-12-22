@@ -85,6 +85,21 @@ land_route_lock_lanes() {
     printf '%s\n' "$lanes" | grep -v '^fpga-'
 }
 
+# land_route_lane_needs_quiet LANE: whether worker load must stay off the
+# host while the lock route runs LANE (GitHub issue #2006, #1145). Every lane
+# does unless it is named here, and a lane is named only when no host clock
+# can change its verdict. hardware-linux-sim (about 38 of the route's 56
+# minutes, one thread) is bounded in simulated cycles; soc_i9's sim reads the
+# host clock only to print a rate. The others have wall-clock bounds:
+# langcheck 10 s a member, the QEMU lanes 3-10 s a boot, the riscv32-*-soc
+# lanes 300 s a run.
+land_route_lane_needs_quiet() {
+    case "$1" in
+        hardware-linux-sim) return 1 ;;
+    esac
+    return 0
+}
+
 land_route_controls() {
     local failed=0 n=0 got
     expect() {

@@ -23,7 +23,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GUEST_BUDGET = 60.0
-QUEUE_CAP = 3600.0
+# Longer than the two waits it covers, each with its own bound: a land
+# (7200 s, resource_lease.sh, GitHub issue #2006) and then the vCPUs (2700 s).
+QUEUE_CAP = 9900.0
 
 
 def runner_marks(marks):

@@ -309,7 +309,8 @@ resource_lease_vcpu_queue_wait() {
 # lock (shared, released at once) before it asks for vCPUs, and says so. A
 # lane already running when the land starts runs on. Heavy non-QEMU
 # worker targets (slowcheck, allbuild, modelcheck's JVMs, fpga-*, Verilator) use
-# the same admission wait before starting their work. The lock is a flock,
+# the same admission wait before starting their work. One lock-route phase
+# releases the host early (#2006, below). The lock is a flock,
 # so a land that fails or is killed leaves nothing that blocks a worker.
 resource_lease_land_lock() {
     printf '%s/land.lock\n' "$(resource_lease_dir)"
@@ -325,9 +326,9 @@ resource_lease_land_hold() {
     exec {RESOURCE_LEASE_LAND_FD}>"$(resource_lease_land_lock)"
     if ! flock -n "$RESOURCE_LEASE_LAND_FD"; then
         echo "[lease] waiting for another land: $(resource_lease_holder_line "$dir/land.holder")" >&2
-        flock -w "$RESOURCE_LEASE_TIMEOUT_SECONDS" "$RESOURCE_LEASE_LAND_FD" || {
+        flock -w "$RESOURCE_LEASE_LAND_TIMEOUT_SECONDS" "$RESOURCE_LEASE_LAND_FD" || {
             echo "FAIL resource-lease: another land still held land.lock after" \
-                 "${RESOURCE_LEASE_TIMEOUT_SECONDS}s" >&2
+                 "${RESOURCE_LEASE_LAND_TIMEOUT_SECONDS}s" >&2
             return 1
         }
     fi
@@ -338,6 +339,56 @@ resource_lease_land_hold() {
         "pid=$$" \
         "started=$(date +%H:%M:%S)"
     export TAKIBI_LAND_ALLCHECK=1
+}
+
+# GitHub issue #2006: a land phase whose verdict does not depend on host
+# timing (land_route.sh, land_route_lane_needs_quiet) lets workers go on.
+# land.lock itself stays held, so no second land can start; the land also
+# holds land-release.lock exclusively while such a phase runs. A waiter that
+# finds land.lock held and land-release.lock free waits, so a land that says
+# nothing, or an older land.sh, still keeps the host quiet. Only the land's
+# shell opens the release descriptor, after land.lock's, so every process
+# that inherits the release also holds land.lock: a killed land cannot leave
+# a release behind for the next one.
+RESOURCE_LEASE_LAND_RELEASE_FD=""
+resource_lease_land_release_lock() {
+    printf '%s/land-release.lock\n' "$(resource_lease_dir)"
+}
+
+# resource_lease_land_quiet_release PHASE -- let waiting workers start. A
+# release that cannot be taken leaves the host quiet, which is only slower.
+resource_lease_land_quiet_release() {
+    [ -n "$RESOURCE_LEASE_LAND_FD" ] || { echo "error: no land.lock held to release the host from" >&2; return 1; }
+    [ -z "$RESOURCE_LEASE_LAND_RELEASE_FD" ] || return 0
+    exec {RESOURCE_LEASE_LAND_RELEASE_FD}>"$(resource_lease_land_release_lock)"
+    # A waiter's probe holds the lock shared for an instant.
+    if ! flock -w 10 "$RESOURCE_LEASE_LAND_RELEASE_FD"; then
+        exec {RESOURCE_LEASE_LAND_RELEASE_FD}>&-
+        RESOURCE_LEASE_LAND_RELEASE_FD=""
+        echo "[lease] could not release the host for $1; workers keep waiting" >&2
+        return 0
+    fi
+    echo "[lease] $1 needs no quiet host: waiting workers may start"
+}
+
+# resource_lease_land_quiet_keep -- new worker runs wait again. An explicit
+# unlock, not only a close: a child of the released phase that is still alive
+# shares the descriptor and would keep the release.
+resource_lease_land_quiet_keep() {
+    [ -n "$RESOURCE_LEASE_LAND_RELEASE_FD" ] || return 0
+    flock -u "$RESOURCE_LEASE_LAND_RELEASE_FD" || return 1
+    exec {RESOURCE_LEASE_LAND_RELEASE_FD}>&-
+    RESOURCE_LEASE_LAND_RELEASE_FD=""
+    echo "[lease] the host is kept quiet again: new worker runs wait"
+}
+
+# Whether the land that holds land.lock has released the host.
+resource_lease_land_released() {
+    local fd
+    exec {fd}>"$(resource_lease_land_release_lock)"
+    if flock -n -s "$fd"; then exec {fd}>&-; return 1; fi
+    exec {fd}>&-
+    return 0
 }
 
 # GitHub issue #1683: land.lock stops new heavy runs, but one already running
@@ -351,6 +402,7 @@ resource_lease_land_hold() {
 # (scripts/archive_kernel_failure.sh). RESOURCE_LEASE_OTHERS_CMD replaces the
 # lister for the controls (scripts/slowcheck_resource_lease.sh).
 RESOURCE_LEASE_POLL_SECONDS="${RESOURCE_LEASE_POLL_SECONDS:-10}"
+RESOURCE_LEASE_LAND_POLL_SECONDS="${RESOURCE_LEASE_LAND_POLL_SECONDS:-10}"
 resource_lease_others() {
     local listed top marker waiting
     if [ -n "${RESOURCE_LEASE_OTHERS_CMD:-}" ]; then
@@ -407,44 +459,82 @@ resource_lease_land_record_wait() {
         >>"$TAKIBI_LANE_TIMING_DIR/land-lock.waits" 2>/dev/null || true
 }
 
+# resource_lease_land_wait [TARGET [load]] -- wait for the land to end. With
+# `load`, the caller waits only because of the load it adds, and also goes on
+# once the land releases the host (#2006). A caller that shares anything else
+# with the land (the pinned takibi-hardware checkout, the FPGA board) must
+# not say `load`.
 resource_lease_land_wait() {
-    local fd lock target="${1:-QEMU}"
+    local fd lock target="${1:-QEMU}" kind="${2:-whole}"
     [ -n "${TAKIBI_LAND_ALLCHECK:-}" ] && return 0
     lock="$(resource_lease_land_lock)"
     mkdir -p "$(dirname "$lock")"
     exec {fd}>"$lock"
-    if ! flock -n -s "$fd"; then
-        local began
-        began="$(date +%s.%3N)"
-        echo "[lease] waiting for a land's allcheck to finish before starting $target:" \
-             "$(resource_lease_holder_line "$(resource_lease_dir)/land.holder")" >&2
-        # GitHub issue #1683: name this checkout as queued, not running, for
-        # the land's resource_lease_aggregates_wait.
-        local marker
-        marker="$(resource_lease_dir)/land-waiting/$$"
-        mkdir -p "${marker%/*}"
-        git rev-parse --show-toplevel 2>/dev/null >"$marker" || pwd >"$marker"
-        if ! flock -s -w "$RESOURCE_LEASE_TIMEOUT_SECONDS" "$fd"; then
-            echo "FAIL resource-lease: a land's allcheck still ran after" \
-                 "${RESOURCE_LEASE_TIMEOUT_SECONDS}s" >&2
-            rm -f "$marker"
-            exec {fd}>&-
-            resource_lease_land_record_wait "$target" "$began" null
-            return 1
+    if flock -n -s "$fd"; then
+        exec {fd}>&-
+        return 0
+    fi
+    local holder
+    holder="$(resource_lease_dir)/land.holder"
+    if [ "$kind" = load ] && resource_lease_land_released; then
+        exec {fd}>&-
+        echo "[lease] starting $target beside a land that released the host:" \
+             "$(resource_lease_holder_line "$holder")" >&2
+        return 0
+    fi
+    local began marker deadline left outcome=""
+    began="$(date +%s.%3N)"
+    echo "[lease] waiting for a land's allcheck to finish before starting $target:" \
+         "$(resource_lease_holder_line "$holder")" >&2
+    # GitHub issue #1683: name this checkout as queued, not running, for
+    # the land's resource_lease_aggregates_wait.
+    marker="$(resource_lease_dir)/land-waiting/$$"
+    mkdir -p "${marker%/*}"
+    git rev-parse --show-toplevel 2>/dev/null >"$marker" || pwd >"$marker"
+    deadline=$((SECONDS + RESOURCE_LEASE_LAND_TIMEOUT_SECONDS))
+    while [ -z "$outcome" ]; do
+        left=$((deadline - SECONDS))
+        if [ "$left" -le 0 ]; then
+            outcome=expired
+        else
+            # Only a `load` waiter has a release to look for between slices.
+            if [ "$kind" = load ] && [ "$left" -gt "$RESOURCE_LEASE_LAND_POLL_SECONDS" ]; then
+                left="$RESOURCE_LEASE_LAND_POLL_SECONDS"
+            fi
+            if flock -s -w "$left" "$fd"; then
+                outcome=finished
+            elif [ "$kind" = load ] && resource_lease_land_released; then
+                outcome=released
+            fi
         fi
-        rm -f "$marker"
-        resource_lease_land_record_wait "$target" "$began" "$(date +%s.%3N)"
+    done
+    rm -f "$marker"
+    exec {fd}>&-
+    if [ "$outcome" = expired ]; then
+        echo "FAIL resource-lease: a land's allcheck still ran after" \
+             "${RESOURCE_LEASE_LAND_TIMEOUT_SECONDS}s: $(resource_lease_holder_line "$holder")" >&2
+        resource_lease_land_record_wait "$target" "$began" null
+        return 1
+    fi
+    resource_lease_land_record_wait "$target" "$began" "$(date +%s.%3N)"
+    if [ "$outcome" = released ]; then
+        echo "[lease] the land released the host; starting $target" >&2
+    else
         echo "[lease] the land's allcheck finished" >&2
     fi
-    exec {fd}>&-
 }
 
 # Match the worker worktree convention used by resource_lease_run_suite.
+# The targets named here wait for the land only because of the load they add;
+# any other one (hardware-*, fpga-*, fb-contract-check, a new target) also
+# shares the pinned takibi-hardware checkout or a board with the lock route's
+# simulator and waits for the whole land (#2006).
 resource_lease_worker_land_wait() {
-    local root
+    local root kind=whole
+    case "$1" in slowcheck|allbuild|modelcheck) kind=load ;; esac
     root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
     case "$root" in
-        */.claude/worktrees/*) resource_lease_land_wait "$1" ;;
+        */.claude/worktrees/*) resource_lease_land_wait "$1" "$kind" ;;
     esac
 }
 
@@ -457,7 +547,7 @@ resource_lease_vcpu_acquire() {
     case "$want" in ''|*[!0-9]*|0) echo "error: vCPU lease needs a positive count, got '$want'" >&2; return 1;; esac
     have="$(resource_lease_vcpu_held)"
     [ "$have" -ge "$want" ] && return 0
-    resource_lease_land_wait || return 1
+    resource_lease_land_wait QEMU load || return 1
     budget="$(resource_lease_vcpu_budget)"
     if [ -z "${TAKIBI_LAND_ALLCHECK:-}" ]; then
         budget="$(resource_lease_vcpu_worker_cap)"

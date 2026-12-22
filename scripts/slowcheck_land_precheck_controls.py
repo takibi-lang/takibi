@@ -48,6 +48,17 @@ case "$command" in
             fi
             exit 7
         fi
+        if [ -n "$TAKIBI_LAND_CONTROL_PROBE" ]; then
+            # GitHub issue #2006: what a worker, and a second land, that
+            # arrive while this target runs would be told.
+            env -u TAKIBI_LAND_ALLCHECK TAKIBI_LAND_WAIT_TIMEOUT=0 bash -c '
+                . "$TAKIBI_LAND_CONTROL_ROOT/scripts/vcpu_lease.sh"
+                worker=waits; second=refused
+                resource_lease_land_wait QEMU load 2>/dev/null && worker=starts
+                (resource_lease_land_hold second) 2>/dev/null && second=admitted
+                printf "%s worker %s, second land %s\n" "$1" "$worker" "$second"' probe "$1" \
+                >> "$TAKIBI_LAND_CONTROL_ROOT/probes"
+        fi
         printf 'fixture pass: %s\n' "$1"
         ;;
     python3)
@@ -59,7 +70,7 @@ case "$command" in
         case "$*" in *scripts/riscv_tier.py\ --lanes\ full)
             # GitHub issue #1687: the lock route's lanes, one FPGA lane among
             # them that the route must drop.
-            printf 'riscv32-bare-qemu\nfpga-i9-kernel-smoke\n'
+            printf 'riscv32-bare-qemu\nhardware-linux-sim\nriscv32-bare-soc\nfpga-i9-kernel-smoke\n'
             exit 0 ;;
         esac
         case "$*" in scripts/lane_delta.py*)
@@ -142,7 +153,7 @@ def land_script_files(source):
 
 
 def run_case_outer(source, fail='', equal=False, real_model=False, diff='compiler/main.ml\n', route=None,
-                   untracked='', runs=1, logs_out=None):
+                   untracked='', runs=1, logs_out=None, probes_out=None):
     with tempfile.TemporaryDirectory(prefix='takibi-land-precheck-') as tmp:
         root = Path(tmp)
         (root / 'scripts').mkdir()
@@ -179,6 +190,7 @@ def run_case_outer(source, fail='', equal=False, real_model=False, diff='compile
                    TAKIBI_LAND_CONTROL_EQUAL='1' if equal else '',
                    TAKIBI_LAND_CONTROL_DIFF=diff, TAKIBI_LAND_CONTROL_UNTRACKED=untracked,
                    TAKIBI_SESSION_REGISTRY=str(root / 'registry'),
+                   TAKIBI_LAND_CONTROL_PROBE='' if probes_out is None else '1',
                    TAKIBI_LAND_CONTROL_MODEL=model_runner, TAKIBI_LAND_CONTROL_PYTHON=sys.executable)
         # GitHub issue #1857: runs > 1 re-lands the same commit in the same
         # checkout; every attempt's log is handed back through logs_out.
@@ -188,6 +200,8 @@ def run_case_outer(source, fail='', equal=False, real_model=False, diff='compile
         trace = [line.split('\t') for line in (root / 'trace.tsv').read_text().splitlines()]
         attempts = sorted((root / '.git/takibi-land').glob('allcheck-' + '1' * 40 + '-*.log'),
                           key=lambda path: int(path.stem.rsplit('-', 1)[1]))
+        if probes_out is not None:
+            probes_out.extend((root / 'probes').read_text().splitlines())
         if logs_out is not None:
             logs_out.extend((path.name, path.read_text()) for path in attempts)
         log = attempts[-1] if attempts else root / 'missing.log'
@@ -330,13 +344,27 @@ def verify(source, route=None):
     # langcheck and the lanes that read the lock, not the FPGA lane, and
     # pushes; a failing lane stops it; a kernel file or script beside the
     # lock, or a record path without it, takes the full route.
-    lock_lanes = ['langcheck', 'fb-contract-check', 'riscv32-bare-qemu']
+    lock_lanes = ['langcheck', 'fb-contract-check', 'riscv32-bare-qemu', 'hardware-linux-sim',
+                  'riscv32-bare-soc']
     status, output, trace, log, kept = run_case(source, diff='hardware.lock\ndocs/defects.tsv\ndocs/DEFECTS.md\n')
     assert status == 0, output
     assert [call[1] for call in trace if call[0] == 'make'] == lock_lanes, trace
     assert log.startswith('land: route lock for ' + '1' * 40), log
     assert ['git', 'push', 'origin', '1' * 40 + ':refs/heads/main'] in trace, trace
     cases += 1
+    # GitHub issue #2006: workers start beside the simulator, whose verdict no
+    # host clock changes, and beside no other lane of the route, the ones
+    # after it included; no lane lets a second land in. The full and light
+    # routes release nothing.
+    for diff, targets in (('hardware.lock\n', lock_lanes), ('DECISIONS.md\n', ['langcheck']),
+                          ('compiler/main.ml\n', [*lanes, 'clean', 'allcheck'])):
+        probes = []
+        status, output, trace, log, kept = run_case(source, diff=diff, probes_out=probes)
+        assert status == 0, (diff, output)
+        assert probes == [
+            f'{lane} worker {"starts" if lane == "hardware-linux-sim" else "waits"}, second land refused'
+            for lane in targets], (diff, probes)
+        cases += 1
     status, output, trace, log, kept = run_case(source, diff='hardware.lock\n', fail='riscv32-bare-qemu')
     assert status == 1 and 'land: FAIL lock route riscv32-bare-qemu' in output, output
     assert not any(call[:2] == ['git', 'push'] for call in trace), trace
@@ -380,13 +408,20 @@ def main():
                # #1956: the kept-captures path told to stderr only.
                replace_once(source, 'of the failed check in $dest" | tee -a "$log" >&2',
                             'of the failed check in $dest" >&2'),
+               # #2006: the quiet not taken back after the simulator.
+               replace_once(source, 'if ! resource_lease_land_quiet_keep >> "$log"; then', 'if false; then'),
                # #1771: the untracked-file refusal dropped.
                replace_once(source, 'untracked=$(git ls-files --others --exclude-standard)',
                             'untracked=')]
     # The path match moved to scripts/land_route.sh (#1687): a match that
     # accepts anything, and a lock route that keeps no lane of the tier.
     route_mutants = [replace_once(route, '*) [ "$path" = "$entry" ] && return 0 ;;', '*) return 0 ;;'),
-                     replace_once(route, "printf '%s\\n' \"$lanes\" | grep -v '^fpga-'", ':')]
+                     replace_once(route, "printf '%s\\n' \"$lanes\" | grep -v '^fpga-'", ':'),
+                     # #2006: a simulator that keeps workers waiting, and a
+                     # wall-clock-bounded lane that lets them in.
+                     replace_once(route, '        hardware-linux-sim) return 1 ;;\n', ''),
+                     replace_once(route, '        hardware-linux-sim) return 1 ;;\n',
+                                  '        hardware-linux-sim|riscv32-bare-soc) return 1 ;;\n')]
     for mutant, mutant_route in [(m, None) for m in mutants] + [(source, m) for m in route_mutants]:
         cases.note()
         try:

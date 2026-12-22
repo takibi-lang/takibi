@@ -32,6 +32,8 @@ anything: when you need them, stop and report (see "Report").
   leases; run them only at a natural boundary, as AGENTS.md says. While a
   land runs, a new QEMU guest, `modelcheck`, `fpga-*`, `slowcheck` or `allbuild` from
   your worktree waits on land.lock and says so; that wait is normal (#1635).
+  It ends by itself within 7200 s, or earlier when a hardware.lock land
+  reaches its long simulator lane and releases the host (#2006).
 - Never change the lane budget (`scripts/check_lane_budget.py`'s limits, or
   the figures `docs/LANE_INVENTORY.md` and `docs/BUILD_CHECKS.md` quote from
   it) on your branch; only the coordinator's land changes it, after the

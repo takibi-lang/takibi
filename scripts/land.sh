@@ -308,6 +308,17 @@ elif [ "$route" = lock ]; then
     for lane in langcheck $lock_lanes; do
         land_phase "lock $lane"
         echo "land: lock route $lane on $tested (log: $log)" | tee -a "$log"
+        # GitHub issue #2006: a lane no host clock can fail lets waiting
+        # workers start; land.lock stays held. Not in a pipeline: the lock
+        # belongs to this shell.
+        if land_route_lane_needs_quiet "$lane"; then
+            if ! resource_lease_land_quiet_keep >> "$log"; then
+                echo "land: FAIL keeping the host quiet for $lane on $tested; log: $log" >&2
+                exit 1
+            fi
+        else
+            resource_lease_land_quiet_release "$lane" >> "$log" 2>&1
+        fi
         make "$lane" 2>&1 | tee -a "$log"
         status=${PIPESTATUS[0]}
         if [ "$status" -ne 0 ]; then

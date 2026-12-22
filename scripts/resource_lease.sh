@@ -64,6 +64,13 @@
 # a message naming the missing device.
 
 RESOURCE_LEASE_TIMEOUT_SECONDS="${TAKIBI_RESOURCE_LEASE_TIMEOUT:-2700}"
+# How long to wait for a land (GitHub issue #2006). A land holds land.lock
+# far longer than a runner holds a board: the 31 kept land logs of
+# 2026-12-22 ran up to 3508 s (a hardware.lock land; a full one 3482 s), so
+# the 2700 s above turned worker lanes red that only had to wait. Twice the
+# longest seen, still a bound. An explicit TAKIBI_RESOURCE_LEASE_TIMEOUT
+# covers this wait too unless TAKIBI_LAND_WAIT_TIMEOUT is set.
+RESOURCE_LEASE_LAND_TIMEOUT_SECONDS="${TAKIBI_LAND_WAIT_TIMEOUT:-${TAKIBI_RESOURCE_LEASE_TIMEOUT:-7200}}"
 RESOURCE_LEASE_FD=7
 # Reported, never enforced. A board that stops answering SWD needs a power
 # cycle, which no software here can perform, and a run whose TEST fails is not
@@ -219,10 +226,14 @@ resource_lease_suite_land_wait() {
     local fd
     exec {fd}>"$(resource_lease_dir)/land.lock"
     if ! flock -n -s "$fd"; then
-        echo "[lease] waiting for a land to finish before taking the suite lease for $2" >&2
-        flock -s -w "$RESOURCE_LEASE_TIMEOUT_SECONDS" "$fd" || {
+        # The whole land, also while it releases the host (#2006,
+        # vcpu_lease.sh): the yield below ends a holder at the next quiet phase.
+        echo "[lease] waiting for a land to finish before taking the suite lease for $2:" \
+             "$(resource_lease_holder_line "$(resource_lease_dir)/land.holder")" >&2
+        flock -s -w "$RESOURCE_LEASE_LAND_TIMEOUT_SECONDS" "$fd" || {
             exec {fd}>&-
-            echo "FAIL resource-lease: a land still ran after ${RESOURCE_LEASE_TIMEOUT_SECONDS}s" >&2
+            echo "FAIL resource-lease: a land still ran after ${RESOURCE_LEASE_LAND_TIMEOUT_SECONDS}s:" \
+                 "$(resource_lease_holder_line "$(resource_lease_dir)/land.holder")" >&2
             return 1
         }
         echo "[lease] got past the land for the suite lease for $2" >&2

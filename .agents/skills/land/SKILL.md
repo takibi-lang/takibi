@@ -67,7 +67,10 @@ the new head). Another issue goes to a fresh worker. There is no `next`
 integration branch (rejected).
 
 Worker load during a land (#1852): land.lock stops new worker QEMU guests
-and heavy runs; outside a land, worker guests together hold at most
+and heavy runs, except while a hardware.lock land runs `hardware-linux-sim`,
+whose verdict no host clock changes (`land_route_lane_needs_quiet` in
+`scripts/land_route.sh`, #2006: load-only waiters start, a second land does
+not); outside a land, worker guests together hold at most
 `TAKIBI_QEMU_WORKER_VCPU_CAP` vCPUs (default half the budget) and a land's
 lease requests go first; worker makes are never reniced or ioniced for a land, since that made
 wall-clock-bounded gates (langcheck's 10 s member bound, compiler-fuzz)
