@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-21",
+  "date": "2026-12-22",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "35ecc5811746e5df4c47153d288da0e9b25187b3d92b88fc44f4111d33d5c7dc",
-  "workload": "Issues #1987 and #1988: fstat (arm64 80) answers per descriptor kind through one exhaustive match over UnifiedFdKind, sharing a single struct stat writer with newfstatat; lseek and close become one exhaustive match each; lseek on /dev/null and /dev/zero answers 0. /bin/pipe-probe (an EL0 program in the ext2 image) gains fd-kinds checks. Measured both kernels against the #1980 head a71820770 this branch stacks on.",
+  "source_sha256": "459771c34a72dedceac972b305085f78a87f553a17725d6ff4a9d3512a57fbd7",
+  "workload": "Issue #854: the boot contention probes' peer waits on core 0 (console, log storm, pool walk, ext2 mutation) share peer_await_primary instead of private tick windows. Test-root code only. Measured both kernels against origin/main c550bb7dc.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Measured with scripts/space_delta.py against a71820770: text qemu 947660 -> 948196 (+536), rpi5 4377264 -> 4378216 (+952); data and bss unchanged; no data/BSS symbol changed size; rpi5 usb_provision_container 3367847 -> 3368143 (the probe in the embedded image); usable_ram_start unchanged on both. Production images: text qemu +536, rpi5 +952, data/bss unchanged. Adopted: the cost is small and buys fstat and compile-time exhaustive lseek/close dispatch.",
+  "assessment": "Measured with scripts/space_delta.py against origin/main (c550bb7dc): text qemu 948196 -> 947732 (-464), rpi5 4378216 -> 4377752 (-464); data and bss unchanged; no data/BSS or read-only symbol changed size; usable_ram_start unchanged. Both production images are byte-identical. kernel-memory-map-check passes in the measurement.",
   "next_trigger": "The next change to kernel sources, layout, allocators or compiler code generation, or #1699."
 }
