@@ -66,6 +66,7 @@
 | `--internal-check-pointer-bits` | `<bits>` | type-check usize/isize at this width instead of the target's (riscv32 lane; object not for linking) |
 | `--internal-no-object` | - | run every check and generate the module, but write no object or IR (ptr32 lane) |
 | `--internal-report-phase` | - | at exit, print the last compile phase reached to stderr as 'takibi-phase: <phase>' (riscv32 lane) |
+| `--internal-ir` | `<dir>` | lower every function to the common IR and write <dir>/ir.txt and <dir>/ir-coverage.tsv; a construct with no lowering is an error (docs/COMMON_IR.md) |
 | `--internal-allow-unused` | - | accept a function nothing reachable uses (rejected by default) |
 
 ## Fact files

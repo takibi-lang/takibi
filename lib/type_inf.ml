@@ -2527,6 +2527,46 @@ let affine_opaque_names = ref StringSet.empty
    and cast-away; affine alone permits weakening. *)
 let linear_opaque_names = ref StringSet.empty
 
+(* The ownership kind of a resolved type, once the program's declarations
+   are registered. The flow checks and the common IR (lib/ir_lower.ml) ask
+   the same functions. *)
+let rec strip_borrow ty = match Ast.strip_singleton ty with
+  | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t -> strip_borrow t
+  | t -> t
+
+let rec is_affine_type ty = match strip_borrow ty with
+  | Ast.TypePtr (Ast.TypeNamed name) -> StringSet.mem name !affine_opaque_names
+  | Ast.TypeIndexed (name, _) | Ast.TypeNamed name ->
+      StringSet.mem name !affine_opaque_names
+  | Ast.TypeView (name, _) ->
+      Hashtbl.find_opt view_kinds name = Some Ast.KindAffine
+  | Ast.TypeVariant (name, _, targs) ->
+      Hashtbl.find_opt variant_kinds name = Some Ast.KindAffine
+      || List.exists is_affine_type targs
+  | Ast.TypeTuple ts -> List.exists is_affine_type ts
+  (* An existential (GitHub issue #183's follow-up) hides its index, not
+     its ownership kind: `exists page. PageOwner[page]` still owns the
+     SAME single-use resource `PageOwner[N]` would for a known N, so it
+     must stay just as tracked -- otherwise a LetMatch-bound existential
+     local would silently escape all affine/linear/must-use obligation
+     checking the moment its type stopped being written out concretely. *)
+  | Ast.TypeExists (_, _, body) -> is_affine_type body
+  | _ -> false
+
+let rec is_linear_type ty = match strip_borrow ty with
+  | Ast.TypePtr (Ast.TypeNamed name) | Ast.TypeRefMut (Ast.TypeNamed name) ->
+      StringSet.mem name !linear_opaque_names
+  | Ast.TypeIndexed (name, _) | Ast.TypeNamed name ->
+      StringSet.mem name !linear_opaque_names
+  | Ast.TypeView (name, _) ->
+      Hashtbl.find_opt view_kinds name = Some Ast.KindLinear
+  | Ast.TypeVariant (name, _, targs) ->
+      Hashtbl.find_opt variant_kinds name = Some Ast.KindLinear
+      || List.exists is_linear_type targs
+  | Ast.TypeTuple ts -> List.exists is_linear_type ts
+  | Ast.TypeExists (_, _, body) -> is_linear_type body
+  | _ -> false
+
 (* A trackable place (OWNERSHIP_KERNEL.md Stage 3a, GitHub issue #89
    Hurdle 3): either a bare local/parameter, or ONE level of field
    projection through a bare local/parameter (`h.t`, base must itself be
@@ -4490,6 +4530,11 @@ let is_compare_swap name =
 let erased_view_layout_error = "an erased view has no runtime size or layout"
 
 let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
+  let ty = infer_expr_unrecorded senv eenv tyenv fenv e in
+  Expr_types.record Expr_types.actual e ty;
+  ty
+
+and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
   check_owned_index_at tyenv e;
   match e.desc with
   | (Index (b, _) | FieldGet (b, _))
@@ -5032,6 +5077,8 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
             infer_field_access ~slice_source:true ~decay:true
               senv eenv tyenv fenv e.loc base_expr fname
         | _ -> infer_expr senv eenv tyenv fenv e in
+      (* The first two sources do not pass through infer_expr. *)
+      Expr_types.record Expr_types.actual e src_ty;
       (match e.desc with
        | BinOp (op, _, _)
          when Hashtbl.mem Ast.unparenthesized_cast_operands e.loc ->
@@ -5721,6 +5768,7 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
       result
 
   | SliceOf (base, lo_e, hi_e) ->
+      Expr_types.forget_proven_subslice e;
       let vt = place_undecayed_type senv eenv tyenv fenv base in
       reject_publish_place e.loc base "A slice";
       let lo_t = infer_expr senv eenv tyenv fenv lo_e in
@@ -5824,6 +5872,7 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
             | Some (la, lb), Some (ha, hb)
               when la >= 0 && (lb - 1 <= ha || same_base_len <> None)
                    && hb - 1 <= m ->
+                Expr_types.record_proven_subslice e;
                 (match same_base_len with
                  | Some l -> TSlice (elem, l, access)
                  | None   -> TSlice (elem, ha - (lb - 1), access))
@@ -5866,6 +5915,7 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
             | Some (la, lb), Some (ha, hb)
               when la >= 0 && (lb - 1 <= ha || same_base_len <> None)
                    && hb - 1 <= n ->
+                Expr_types.record_proven_subslice e;
                 (match same_base_len with
                  | Some l -> TSlice (elem, l, array_access)
                  | None   -> TSlice (elem, ha - (lb - 1), array_access))
@@ -7928,6 +7978,7 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
                  raise (TypeError (e.loc,
                    Printf.sprintf "no field '%s' in struct '%s'" fname sname))
            in
+           Expr_types.record_field base_expr sname field_ty;
            reject_no_copy_whole_store senv e.loc field_ty;
            if contains_publish_value_ty senv field_ty then
              raise (TypeError (e.loc, publish_whole_store_message));
@@ -8177,6 +8228,7 @@ and infer_addrof_wrapped senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
        (match List.assoc_opt fname fields with
         | Some ft ->
             let ft_ty = field_type_for_instance sname static_args ft in
+            Expr_types.record_field base_expr sname ft_ty;
             (match wrap with
              | `Ptr -> check_no_nested_ptr_mint e.loc ft_ty; TPtr ft_ty
              | `Ref -> TRef ft_ty
@@ -8315,6 +8367,7 @@ and infer_field_access ?(slice_source = false) ~decay senv eenv tyenv fenv
              | t -> t in
            let raw = if Hashtbl.mem stored_owner_fields (sname, fname)
              then open_field raw else raw in
+           Expr_types.record_field base_expr sname raw;
            (match raw with
             | TArray _ ->
                 check_array_field_base_has_address ~fname
@@ -8466,6 +8519,11 @@ and undecayed_array_kind senv eenv tyenv fenv (e : Ast.expr) : string option =
   | _ -> None
 
 and place_undecayed_type senv eenv tyenv fenv (e : Ast.expr) : ty =
+  let ty = place_undecayed_type_unrecorded senv eenv tyenv fenv e in
+  Expr_types.record Expr_types.place e ty;
+  ty
+
+and place_undecayed_type_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
   match e.desc with
   | Ast.Var name ->
       check_private_global_access e.loc name;
@@ -8553,6 +8611,15 @@ and require_guarded_ref_scalar eenv (e : Ast.expr) t =
    function's own call sites) the same way they could when they called
    infer_expr/unify_at directly instead of through here. *)
 and check_expr senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : ty =
+  Expr_types.record Expr_types.expected e expected;
+  let ty = check_expr_unrecorded senv eenv tyenv fenv e expected in
+  (match e.desc with
+   (* These do not pass through infer_expr. *)
+   | AddrOf _ | StructLit _ -> Expr_types.record Expr_types.actual e ty
+   | _ -> ());
+  ty
+
+and check_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : ty =
   match e.desc, repr expected with
   | Ast.IntLit _, (TPtr (TStruct token) | TAlignedPtr (_, TStruct token))
     when Option.is_some (Dma_fixed_registry.record_of_token token) ->
@@ -9812,6 +9879,7 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
                            Option.iter (fun id -> Hashtbl.replace active_binding_types id payload_ty) id
                        | _ -> ());
                       locally_bound_names := StringSet.add name !locally_bound_names;
+                      Expr_types.record_arm s.loc arm_index payload_ty;
                       let env = StringMap.add name (payload_ty, is_mutable) tyenv in
                       (* The binder is arm-local, unlike ordinary `let`
                          entries accumulated in the function-wide raw-local
@@ -10623,6 +10691,7 @@ let reset_compilation_state () =
   span_call_table := [];
   public_mint_rejections := [];
   active_audit_function := "<global>";
+  Expr_types.reset ();
   Hashtbl.reset divisor_proven_nonzero_at;
   pending_value_proofs := [];
   Hashtbl.reset signed_division_overflow_proven_safe_at;
@@ -14082,43 +14151,6 @@ let infer_program (prog : Ast.toplevel list) : program_types =
      maybe-consumed component is unioned at merges (governing double-use
      for both kinds), while its must-be-consumed component is intersected
      (governing linear discharge on every path). *)
-  let rec strip_borrow ty = match Ast.strip_singleton ty with
-    | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t -> strip_borrow t
-    | t -> t
-  in
-  let rec is_affine_type ty = match strip_borrow ty with
-    | Ast.TypePtr (Ast.TypeNamed name) -> StringSet.mem name affine_names
-    | Ast.TypeIndexed (name, _) | Ast.TypeNamed name ->
-        StringSet.mem name affine_names
-    | Ast.TypeView (name, _) ->
-        Hashtbl.find_opt view_kinds name = Some Ast.KindAffine
-    | Ast.TypeVariant (name, _, targs) ->
-        Hashtbl.find_opt variant_kinds name = Some Ast.KindAffine
-        || List.exists is_affine_type targs
-    | Ast.TypeTuple ts -> List.exists is_affine_type ts
-    (* An existential (GitHub issue #183's follow-up) hides its index, not
-       its ownership kind: `exists page. PageOwner[page]` still owns the
-       SAME single-use resource `PageOwner[N]` would for a known N, so it
-       must stay just as tracked -- otherwise a LetMatch-bound existential
-       local would silently escape all affine/linear/must-use obligation
-       checking the moment its type stopped being written out concretely. *)
-    | Ast.TypeExists (_, _, body) -> is_affine_type body
-    | _ -> false
-  in
-  let rec is_linear_type ty = match strip_borrow ty with
-    | Ast.TypePtr (Ast.TypeNamed name) | Ast.TypeRefMut (Ast.TypeNamed name) ->
-        StringSet.mem name linear_names
-    | Ast.TypeIndexed (name, _) | Ast.TypeNamed name ->
-        StringSet.mem name linear_names
-    | Ast.TypeView (name, _) ->
-        Hashtbl.find_opt view_kinds name = Some Ast.KindLinear
-    | Ast.TypeVariant (name, _, targs) ->
-        Hashtbl.find_opt variant_kinds name = Some Ast.KindLinear
-        || List.exists is_linear_type targs
-    | Ast.TypeTuple ts -> List.exists is_linear_type ts
-    | Ast.TypeExists (_, _, body) -> is_linear_type body
-    | _ -> false
-  in
   (* GitHub issue #1693, maintainer D70 (a) then (b): `sink` exempts a
      callee from forwarding a linear value, which ends it. A linear value
      may be ended only in its type's declaring file, the file that owns

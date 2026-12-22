@@ -93,6 +93,7 @@ let () =
   let check_pointer_bits : int option ref = ref None in
   let no_object = ref false in
   let report_phase = ref false in
+  let ir_dir = ref "" in
   let target_cpu = ref "" in
   let target_features = ref "" in
   let debug_info = ref false in
@@ -252,6 +253,11 @@ let () =
        message text. *)
     flag "--internal-report-phase" Development (on report_phase)
       "at exit, print the last compile phase reached to stderr as 'takibi-phase: <phase>' (riscv32 lane)";
+    (* GitHub issue #2133: the common IR is for analysis only. Nothing below
+       code generation sees it, and without the flag it is not built. *)
+    flag "--internal-ir" Development ~arg:("<dir>", "a directory")
+      (Arg (fun v -> ir_dir := v))
+      "lower every function to the common IR and write <dir>/ir.txt and <dir>/ir-coverage.tsv; a construct with no lowering is an error (docs/COMMON_IR.md)";
     flag "--internal-allow-unused" Development (off reject_unused_functions)
       "accept a function nothing reachable uses (rejected by default)";
   ] in
@@ -542,6 +548,7 @@ let () =
     (* HM type inference -- catches type errors and produces resolved types *)
     enter "type-check";
     Type_inf.set_held_guard_audit_enabled facts_on;
+    Expr_types.enabled := !ir_dir <> "";
     let prog_types = Typechecker.infer_program prog in
     if !dma_fixed_module <> "" then
       Module_scope.check_record_module ~name:!dma_fixed_module
@@ -672,6 +679,18 @@ let () =
               "#[test_only] function '%s' is reached from a program whose main is not #[test_only]; production code must not call test machinery (#1638)"
               f.Ast.name)) errors;
       if errors <> [] then exit 1
+    end;
+
+    if !ir_dir <> "" then begin
+      enter "ir";
+      mkdir_p !ir_dir;
+      let missing = Ir_lower.write ~dir:!ir_dir prog_types prog in
+      List.iter (fun (f, { Ir_lower.construct; at }) ->
+        report_error (Ast.source_loc at) (Printf.sprintf
+          "function '%s' has no common IR: %s has no lowering yet"
+          f.Ast.name construct)) missing;
+      if missing <> [] then exit 1;
+      Expr_types.reset ()
     end;
 
     enter "facts";

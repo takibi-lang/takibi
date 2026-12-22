@@ -1,0 +1,60 @@
+(* GitHub issue #2133: the types type inference computed for each expression,
+   kept for the common IR (docs/COMMON_IR.md, lib/ir_lower.ml).
+
+   Type_inf infers these anyway and drops them; without this table the
+   lowering would need a second inference that could disagree with it. The
+   key is the physical expression node, as in Local_bindings: the nodes the
+   checker rebuilds (a `let` with a struct literal, a let-match) keep their
+   children. An expression that is inferred more than once keeps the last
+   answer, the one the checker went on with.
+
+   Recording is off unless a consumer asks for it, so an ordinary compile
+   pays one test per expression. *)
+
+module Table = Local_bindings.Expr_table
+
+(* A field that `base.f` resolved to: the struct that declares it (after a
+   write token or an IoHandle was looked through) and its declared type,
+   before an array decays and before `io` is dropped. *)
+type field = { owner : string; field_ty : Types.ty }
+
+let enabled = ref false
+
+let actual : Types.ty Table.t = Table.create 16
+let expected : Types.ty Table.t = Table.create 16
+
+(* The declared type of an index or slice base, before an array decays. *)
+let place : Types.ty Table.t = Table.create 16
+
+(* Keyed by the base expression: one base is under one field access. *)
+let field : field Table.t = Table.create 16
+
+(* The type a match arm binds, by the match's location and the arm index,
+   as in Local_bindings.id_for_arm. *)
+let arm : (Ast.loc * int, Types.ty) Hashtbl.t = Hashtbl.create 16
+
+(* The subslices whose bounds the checker proved from their ranges. *)
+let proven_subslices : unit Table.t = Table.create 16
+
+let reset () =
+  Table.reset actual;
+  Table.reset expected;
+  Table.reset place;
+  Table.reset field;
+  Hashtbl.reset arm;
+  Table.reset proven_subslices
+
+let record table e ty = if !enabled then Table.replace table e ty
+
+let record_field base owner field_ty =
+  if !enabled then Table.replace field base { owner; field_ty }
+
+let record_arm loc index ty =
+  if !enabled then Hashtbl.replace arm (loc, index) ty
+
+let record_proven_subslice e =
+  if !enabled then Table.replace proven_subslices e ()
+
+(* Every visit decides again, so an answer from a narrower scope is not kept. *)
+let forget_proven_subslice e =
+  if !enabled then Table.remove proven_subslices e

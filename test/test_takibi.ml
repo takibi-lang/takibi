@@ -40506,7 +40506,156 @@ let wait_queue_tests = [
          }"));
 ]
 
+(* GitHub issue #2133: the common IR (docs/COMMON_IR.md). *)
+let common_ir_tests =
+  let lower src =
+    let prog = Declared_type_resolver.run
+        (Monomorphize.run (Dma_fixed_record.run (Publish_record.run (parse src)))) in
+    Expr_types.enabled := true;
+    Fun.protect ~finally:(fun () -> Expr_types.enabled := false) (fun () ->
+      let types = Type_inf.infer_program prog in
+      let result = Ir_lower.lower_program types prog in
+      Expr_types.reset (); result) in
+  let result name src =
+    snd (List.find (fun ((f : Ast.func), _) -> f.name = name) (lower src)) in
+  let lowered name src = match result name src with
+    | Ok f -> f
+    | Error list -> Alcotest.failf "%s does not lower: %s" name
+        (String.concat "; " (List.map (fun u -> u.Ir_lower.construct) list)) in
+  (* The function's blocks, one line for each instruction, no positions. *)
+  let body name src =
+    let lines = String.split_on_char '\n' (Ir.func_text (lowered name src)) in
+    let rec from_entry = function
+      | "bb0:" :: _ as rest -> rest
+      | _ :: rest -> from_entry rest
+      | [] -> [] in
+    List.filter_map (fun line ->
+      let rec cut i =
+        if i + 3 > String.length line then line
+        else if String.sub line i 3 = "  ;" then String.sub line 0 i
+        else cut (i + 1) in
+      match String.trim (cut 0) with "" -> None | l -> Some l) (from_entry lines) in
+  let shows name src expected () =
+    Alcotest.(check (list string)) "blocks" expected (body name src) in
+  let contains name src wanted () =
+    let lines = body name src in
+    List.iter (fun w ->
+      if not (List.exists (fun l -> contains_substring l w) lines) then
+        Alcotest.failf "no line with %S in:\n%s" w (String.concat "\n" lines))
+      wanted in
+  let rejects name src expected () =
+    match result name src with
+    | Ok _ -> Alcotest.failf "%s lowered" name
+    | Error list ->
+        Alcotest.(check (list (pair string int))) "constructs" expected
+          (List.map (fun { Ir_lower.construct; at } ->
+            (construct, at.Lexing.pos_lnum)) list) in
+  let holder = {|
+struct H { p: [u8; 4..]; len: usize; data: [u8; 4]; }
+let mut other: [u8; 4];
+fn move_it(h: &mut H) -> u8 { h.p = other as [u8; 4..]; return 1; }
+fn pick(h: &mut H) -> {0..<4 as usize} { h.len = 1; return 2; }
+fn push(h: &mut H, n: usize) { h.len = n; }
+|} in
+  [ Alcotest.test_case "E2: the target's parts, the value, then the store" `Quick
+      (shows "f" (holder ^ "fn f(h: &mut H) { h.p[0] = move_it(h); }")
+        [ "bb0:";
+          "%0 = load copy plain h#0 : &mut H";
+          "%1 = load copy plain (*%0).p : [u8; 4..]";
+          "%2 = load reborrow exclusive reserved plain h#0 : &mut H";
+          "3: activate %2";
+          "%4 = call move_it(%2) : u8";
+          "5: store plain (*%1)[0 usize proved] := %4";
+          "return" ]);
+    Alcotest.test_case "E1: a slice base is loaded before its index" `Quick
+      (shows "f" (holder ^ "fn f(h: &mut H) -> u8 { return h.p[pick(h)]; }")
+        [ "bb0:";
+          "%0 = load copy plain h#0 : &mut H";
+          "%1 = load copy plain (*%0).p : [u8; 4..]";
+          "%2 = load reborrow exclusive reserved plain h#0 : &mut H";
+          "3: activate %2";
+          "%4 = call pick(%2) : {0..<4 as usize}";
+          "%5 = load copy plain (*%1)[%4 proved] : u8";
+          "return %5" ]);
+    Alcotest.test_case "E3: op= evaluates its target twice" `Quick (fun () ->
+      let calls = List.filter (fun l -> contains_substring l "call pick")
+          (body "f" (holder ^ "fn f(h: &mut H) { h.data[pick(h)] += 1; }")) in
+      Alcotest.(check int) "calls" 2 (List.length calls));
+    Alcotest.test_case "E4: reserve, evaluate the rest, activate, call" `Quick
+      (shows "f" (holder ^ "fn f(h: &mut H) { push(h, h.len); }")
+        [ "bb0:";
+          "%0 = load reborrow exclusive reserved plain h#0 : &mut H";
+          "%1 = load copy plain h#0 : &mut H";
+          "%2 = load copy plain (*%1).len : usize";
+          "3: activate %0";
+          "4: call push(%0, %2)";
+          "return" ]);
+    Alcotest.test_case "a break ends the storage of the scopes it leaves" `Quick
+      (shows "f" "fn f(n: usize) { while (true) { let k: usize = n; if (k == 0) { break; } } }"
+        [ "bb0:"; "goto bb1";
+          "bb1:"; "goto bb4";
+          "bb2:";
+          "%0 = load copy plain n#0 : usize";
+          "1: storage_live k#1";
+          "2: store plain k#1 := %0";
+          "%3 = load copy plain k#1 : usize";
+          "%4 = binary %3 == 0 usize on usize : bool";
+          "branch %4 bb6 else bb7";
+          "bb3:"; "return";
+          "bb4:"; "goto bb2";
+          "bb6:"; "5: storage_dead k#1"; "goto bb3";
+          "bb7:"; "goto bb8";
+          "bb8:"; "6: storage_dead k#1"; "goto bb1" ]);
+    Alcotest.test_case "&& tests its right side only when the left holds" `Quick
+      (contains "f" "fn f(a: [u8; 4..], n: usize) -> bool { return n < 4 && a[n] == 1; }"
+        [ "load copy plain n#1 : {0..<4 as usize}"; "proved] : u8" ]);
+    Alcotest.test_case "volatile, atomic and trusted accesses are marked" `Quick
+      (contains "f" "struct R { status: io u32; }\n\
+                     fn f(r: *R, w: usize, s: []const u8, n: usize) -> u32 !{unsafe} {\n\
+                     let x: u32 = unsafe { (atomic_load_acquire(w) as u32) + r.status };\n\
+                     return x + (unsafe { s[n] } as u32); }"
+        [ "load copy volatile (*"; "atomic "; "trusted] : u8" ]);
+    Alcotest.test_case "an owner is moved, or lent to a borrow parameter" `Quick
+      (contains "f" "linear struct T[n: usize] { v: usize; }\n\
+                     fn look(t: borrow T[n]) -> usize { return t.v; }\n\
+                     fn give(t: T[n]) -> T[n] { return t; }\n\
+                     fn f(t: T[n]) -> T[n] { let n: usize = look(t); return give(t); }"
+        [ "borrow shared t#0"; "load move plain t#0" ]);
+    Alcotest.test_case "a payload is read through its case" `Quick
+      (contains "f" "variant O { Some(usize); None; }\n\
+                     fn f(o: O) -> usize { match o {\n\
+                     O::Some(n) => { return n; } O::None => { return 0; } } }"
+        [ "discriminant match#"; " as O::Some"; "switch" ]);
+    Alcotest.test_case "every construct without a lowering is an error naming it" `Quick
+      (rejects "f" "fn f(a: []u8, n: usize) -> usize {\n\
+                    zero_fill(a);\n\
+                    let k: usize = n;\n\
+                    if (k < 3) { return min(k, 2); }\n\
+                    return k; }"
+        [ ("built-in 'zero_fill'", 2); ("built-in 'min'", 4) ]);
+    Alcotest.test_case "dead code is not skipped" `Quick
+      (rejects "f" "fn f(a: []u8) { return;\n zero_fill(a); }"
+        [ ("built-in 'zero_fill'", 2) ]);
+    Alcotest.test_case "equal input gives equal text" `Quick (fun () ->
+      let src = holder ^ "fn f(h: &mut H) { for i in 0..<4 { h.data[i] = 0; } }" in
+      let text src = String.concat "\n" (List.map (function
+        | _, Ok f -> Ir.func_text f | _, Error _ -> Alcotest.fail "no lowering")
+        (lower src)) in
+      Alcotest.(check string) "text" (text src) (text src));
+    Alcotest.test_case "the well-formedness check sees a broken function" `Quick (fun () ->
+      let f = lowered "f" "fn f(n: usize) -> usize { return n; }" in
+      Alcotest.(check int) "sound" 0 (List.length (Ir.problems f));
+      let broken = { f with blocks = List.map (fun (b : Ir.block) ->
+        { b with instrs = [] }) f.blocks } in
+      Alcotest.(check bool) "value used but never computed" true
+        (Ir.problems broken <> []));
+    Alcotest.test_case "nothing is recorded unless the IR is asked for" `Quick (fun () ->
+      ignore (infer "fn f(n: usize) -> usize { return n + 1; }");
+      Alcotest.(check int) "types" 0 (Expr_types.Table.length Expr_types.actual));
+  ]
+
 let named_groups_unisolated = [
+  "common-ir", common_ir_tests;
   "dma-module", dma_module_tests;
   "caller-policy", caller_policy_tests;
   "process-run-guard-callers", process_run_guard_policy_tests;
