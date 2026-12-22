@@ -14,7 +14,7 @@ import urllib.request
 
 from lease_wait import lease_pending, timed_out_waiting
 from qemu_vcpu_lease import lease, shell_vcpus
-from progress_timeout import ProgressTimeout
+from guest_progress import GuestProgressTimeout, tick_reader
 from await_timing import AwaitTiming
 from typed_marker import typed_marker
 from httpd_listener_poll import ListenerPoll, PS_POLL_SECONDS
@@ -48,6 +48,9 @@ COMMAND_LINE = (b"x=; ls -1 --color=never /proc/takibi; cat /proc/takibi/securit
                 typed_marker(COMMAND_RESULT) + b"\n")
 COMMAND_OUTPUT = (b"\nfan\nfan_rpm\nprofile\nsecurity\nthermal\nnone\nnone\nnone\nnone\n" + COMMAND_RESULT +
                   b"\n")
+# The kernel writes its workload evidence to the same UART whenever it is due,
+# so a line of it can land inside a command's output on a slow host (#856).
+WORKLOAD_LINE = re.compile(rb"workload: [^\n]*\n")
 HTTPD_REAP_LINE = (b"echo " + typed_marker(HTTPD_REAP_BEGIN) + b"; ps; echo " +
                    typed_marker(HTTPD_REAP_END) + b"\n")
 
@@ -71,12 +74,17 @@ def httpd_reap_count(normalized):
     return sum(1 for line in window.splitlines() if HTTPD_PROCESS in line)
 ARTIFACT_DIR = os.path.join(REPO_ROOT, "_build", "kernelcheck-shell-qemu")
 TRANSCRIPT_PATH = os.path.join(ARTIFACT_DIR, "uart-transcript.log")
+# How long the UART may stay silent, in time the guest had
+# (scripts/guest_progress.py). It is not a limit on the whole boot.
 START_TIMEOUT_SECONDS = 45
 # GitHub issue #1554: 0, the default, is no time ceiling; the byte cap below
 # bounds a guest that keeps emitting without ever reaching its markers.
 START_CEILING_SECONDS = float(os.environ.get("KERNEL_QEMU_CEILING", "0"))
 MAX_TRANSCRIPT_BYTES = int(os.environ.get("KERNEL_QEMU_MAX_BYTES", "4194304"))
 EXIT_TIMEOUT_SECONDS = 15
+# What the runner gets, once told to stop, to stop QEMU and copy the failure
+# archive before it is killed (#2004: two seconds lose it on a loaded host).
+TERMINATE_SECONDS = 20
 # GitHub issue #862: the fourth boot sends PID 1 SIGQUIT. BusyBox init then
 # exec's inittab.shell's ::restart: image (/etc/restart.sh) in place of
 # itself -- PID 1's own exec -- and that image exits, which is PID 1's exit
@@ -91,7 +99,7 @@ def terminate(pid):
         os.killpg(pid, signal.SIGTERM)
     except ProcessLookupError:
         return
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + TERMINATE_SECONDS
     while time.monotonic() < deadline:
         try:
             exited_pid, _ = os.waitpid(pid, os.WNOHANG)
@@ -138,6 +146,10 @@ def drain_terminal(terminal, transcript):
         transcript.extend(data)
 
 
+def command_answered(normalized):
+    return COMMAND_OUTPUT in WORKLOAD_LINE.sub(b"", normalized)
+
+
 def verify_uart_transcript(pid, terminal_transcript, stop_marker, command):
     path_bytes = TRANSCRIPT_PATH.encode()
     for marker, description in (
@@ -161,8 +173,9 @@ def verify_uart_transcript(pid, terminal_transcript, stop_marker, command):
         (LISTENER_MARKER, "persistent HTTPd listener readiness"),
         (b"ddb: interrupt-safe UART debugger", "DDB entry"),
         (b"ddb: continuing", "DDB continue output"),
-        (COMMAND_OUTPUT, "post-resume shell output"),
     )
+    if not command_answered(uart):
+        fail(pid, terminal_transcript, "UART transcript missed post-resume shell output")
     if command == INIT_EXIT:
         required += ((INIT_RESTART_MARKER, "PID 1 running the exec'd image"),)
     for marker, description in required:
@@ -245,7 +258,15 @@ def run_one(command, http_offset):
     # ProgressTimeout reads a ceiling as seconds from start; 0 means none.
     start_ceiling = (START_CEILING_SECONDS if START_CEILING_SECONDS > 0
                      else float("inf"))
-    startup = ProgressTimeout(START_TIMEOUT_SECONDS, start_ceiling, started)
+    # GitHub issue #2004: a silent guest is asked for its ticks before it is
+    # called stalled.
+    read_ticks = tick_reader(
+        os.path.join(ARTIFACT_DIR, "qmp.sock"),
+        os.environ.get("KERNEL_QEMU_SHELL_ELF",
+                       os.path.join(REPO_ROOT, "kernel/build/qemu/kernel.elf")),
+        shell_vcpus())
+    startup = GuestProgressTimeout(START_TIMEOUT_SECONDS, start_ceiling, started,
+                                   read_ticks)
     startup_timing = AwaitTiming(
         startup_path, started,
         START_CEILING_SECONDS if START_CEILING_SECONDS > 0 else START_TIMEOUT_SECONDS,
@@ -254,6 +275,7 @@ def run_one(command, http_offset):
         origin=f"startup ceiling (UART inactivity limit {START_TIMEOUT_SECONDS:g}s)",
         milestones=("shell ready", "command response", "all cores parked"))
     exit_timing = None
+    ready = False
 
     try:
         while not startup.expired(time.monotonic()):
@@ -261,8 +283,8 @@ def run_one(command, http_offset):
             if lease_pending(transcript):
                 # The runner is still waiting for its vCPUs (#719): QEMU has
                 # not started, so neither has the boot this times.
-                startup = ProgressTimeout(START_TIMEOUT_SECONDS,
-                                          start_ceiling, time.monotonic())
+                startup = GuestProgressTimeout(START_TIMEOUT_SECONDS, start_ceiling,
+                                               time.monotonic(), read_ticks)
             if readable:
                 try:
                     data = os.read(terminal, 4096)
@@ -322,7 +344,7 @@ def run_one(command, http_offset):
                         os.write(terminal, COMMAND_LINE)
                         command_sent = True
                     if (command_sent and not stop_sent and
-                            COMMAND_OUTPUT in normalized):
+                            command_answered(normalized)):
                         startup_timing.record("command response", True, arrived_at)
                         os.write(terminal, stop_line)
                         stop_sent = True
@@ -339,10 +361,22 @@ def run_one(command, http_offset):
             if exited_pid:
                 fail(pid, transcript, "make kernelsh-qemu exited before ash responded")
         else:
+            waited_for = (
+                "the shell prompt" if not ready else
+                "the HTTP check" if not http_checked else
+                "the httpd ps check" if not reap_check_done else
+                "the DDB prompts" if not command_sent else
+                "the command's output" if not stop_sent else "the system stop")
             fail(pid, transcript, timed_out_waiting(transcript) or
-                 "timed out waiting for ash command response and system stop")
+                 "timed out waiting for ash command response and system stop: "
+                 f"at {waited_for}, UART silent for "
+                 f"{time.monotonic() - startup.last_progress:.0f}s, {startup.reason}")
 
         startup_timing.finish(time.monotonic())
+        # The margins above are against the whole wait; this one is what the
+        # limit is compared with.
+        print(f"RECORDED kernel/pty {command} longest UART silence: "
+              f"{startup.longest_silence:.1f}s of {START_TIMEOUT_SECONDS:g}s", flush=True)
         exit_started = time.monotonic()
         deadline = exit_started + EXIT_TIMEOUT_SECONDS
         exit_timing = AwaitTiming(exit_path, exit_started, EXIT_TIMEOUT_SECONDS, [], [],

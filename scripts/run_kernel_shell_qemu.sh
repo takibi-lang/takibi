@@ -118,7 +118,7 @@ if [ -n "${TAKIBI_LOAD_BOOT_DIR:-}" ]; then
     ELF="$(kernel_elf_snapshot_for_load "$ELF" "$TAKIBI_LOAD_BOOT_DIR")"
 fi
 QEMU_COMMAND=(
-    "$REPO_ROOT/scripts/qemu.sh" \
+    "$REPO_ROOT/scripts/qemu.sh" -name debug-threads=on \
     -machine virt -cpu cortex-a76 -smp "$QEMU_SMP" -m 1024 -display none -monitor none \
     -qmp "unix:$QMP_SOCKET,server=on,wait=off" \
     -chardev "socket,id=debug_uart,host=127.0.0.1,port=$QEMU_SERIAL_PORT,server=on,wait=off" \
@@ -151,7 +151,14 @@ fi
 "${QEMU_COMMAND[@]}" &
 QEMU_PID=$!
 export KERNEL_SHELL_BACKEND_PID="$QEMU_PID"
+# GitHub issue #2004: the same per-vCPU host record run_kernel_qemutest.sh
+# keeps (#1946), in the directory the failure archive copies. It never decides
+# a verdict and ends by itself when QEMU exits.
+nice -n 19 python3 "$REPO_ROOT/scripts/qemu_vcpu_schedstat.py" "$QEMU_PID" \
+    "$ARTIFACT_DIR/vcpu-schedstat.log" --interval 0.2 &
+SCHEDSTAT_PID=$!
 cleanup() {
+    kill "$SCHEDSTAT_PID" 2>/dev/null || true
     kill "$QEMU_PID" 2>/dev/null || true
     wait "$QEMU_PID" 2>/dev/null || true
     if [ -n "$QMP_SHORT_DIR" ]; then rm -rf "$QMP_SHORT_DIR"; fi

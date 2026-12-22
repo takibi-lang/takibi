@@ -69,7 +69,7 @@ BOOT_DONE = b"interactive shell: uart blocked\n"
 FAILED = b"oops: "
 CORE1 = b"smp bringup: core1 "
 CORE1_OK = CORE1 + b"psci+el1+takibi+own-timer ok\n"
-# The kernel ticks every 10 ms, so this many of core 1's ticks are longer
+# The kernel ticks 64 times a second, so this many of core 1's ticks are longer
 # than the one-second deadlines core 0 waits under.
 HOLD_TICKS = 120
 STEP_TICKS = 3000

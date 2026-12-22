@@ -1674,8 +1674,12 @@ guard so the UART watchdog does not interrupt a progressing wait. A silent
 wait expires, allowing the normal DDB postmortem. Packet retry windows and
 the deliberate HTTP idle interval retain their existing bounds.
 The interactive PTY smoke driver likewise measures its 45-second silence
-budget from the last received bytes, capped by `KERNEL_QEMU_CEILING` (270
-seconds by default). The STARVED injection driver renews its existing
+budget from the last received bytes, under `KERNEL_QEMU_CEILING` when that is
+set (it is not by default). When the budget runs out it reads each core's tick
+count through QMP without stopping the guest: a guest whose cores had fewer
+ticks than 45 seconds' worth is given the rest, up to three budgets of silence;
+one that had them, or a core that took none, is refused. The failure names the
+step it waited for. The STARVED injection driver renews its existing
 120-second UART budget under the runner's `GDB_BATCH_TIMEOUT` ceiling (600
 seconds by default), leaving ten seconds to report. The STARVED verdict
 still requires the injected tick excess and the later restart report.

@@ -16,14 +16,16 @@ CASES = CaseCount()
 SECONDARY = "kernel/kernel/online_cores.tkb"
 ATOMIC = "kernel/lib/atomic_word.tkb"
 READER = "scripts/gdb_tick_count.py"
+QMP_READER = "scripts/guest_progress.py"
+TIMER = "kernel/arch/arm64/kernel/timer.tkb"
 
 
 def run(edit=None):
-    """Copy the real three files, apply `edit` (path, old, new), run."""
+    """Copy the real files, apply `edit` (path, old, new), run."""
     CASES.note()
     with tempfile.TemporaryDirectory() as raw:
         root = pathlib.Path(raw)
-        for name in (SECONDARY, ATOMIC, READER, f"scripts/{CHECK}",
+        for name in (SECONDARY, ATOMIC, READER, QMP_READER, TIMER, f"scripts/{CHECK}",
                      "scripts/pass_line.py", "scripts/source_scan.py",
                      "scripts/layout_text.py", "scripts/allowed_callers.tsv"):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -53,6 +55,11 @@ def main():
         failures.append("a two-field AtomicWord passed")
     if run((READER, "{8 * core}", "{4 * core}")) == 0:
         failures.append("a 4-byte stride in the reader passed")
+    # GitHub issue #2004: either side of the tick rate moving alone.
+    if run((TIMER, "counter_frequency() >> 6", "counter_frequency() >> 7")) == 0:
+        failures.append("a changed tick period passed")
+    if run((QMP_READER, "TICKS_PER_SECOND = 64", "TICKS_PER_SECOND = 100")) == 0:
+        failures.append("a wrong tick rate in the QMP reader passed")
     # Mutate the real prefix implementation, not a hand-written arithmetic
     # clone. Each shape changes admission or removes its atomic boundary.
     from check_secondary_tick_count_layout import ONLINE_CALLERS, online_problems
@@ -93,7 +100,7 @@ def main():
         return 1
     report_pass("secondary-tick-count-layout controls",
                 f"{CASES.ran} cases -- the real tree passes; a resized array, "
-                "another element type, a wider AtomicWord and a 4-byte stride "
+                "another element type, a wider AtomicWord, a 4-byte stride, a tick rate changed on one side "
                 "and online prefix predicate/access/caller mutations are refused", cases=CASES.ran)
     return 0
 

@@ -8,12 +8,14 @@ core took, read from the kernel's secondary_tick_count between slices as
 one AtomicWord per core, indexed by core, and an AtomicWord is exactly one
 usize (8 bytes on arm64). A change to either would make every progress
 bound read the wrong word -- a stall could look like progress -- with no
-error anywhere. So this checks the three facts the read relies on:
+error anywhere. So this checks the facts the read relies on:
 
   - kernel/kernel/online_cores.tkb declares
     `secondary_tick_count: [AtomicWord; KERNEL_MAX_CORES]`;
   - kernel/lib/atomic_word.tkb's AtomicWord has exactly one field, a usize;
-  - scripts/gdb_tick_count.py reads `8 * core` from that symbol.
+  - scripts/gdb_tick_count.py reads `8 * core` from that symbol;
+  - scripts/guest_progress.py, which reads the same words through QMP, counts
+    64 ticks a second, and timer_tick_period() is counter_frequency() >> 6.
 
 Exit code only (0 = pass, 1 = fail).
 """
@@ -30,6 +32,13 @@ from layout_text import layout_count
 SECONDARY = pathlib.Path("kernel/kernel/online_cores.tkb")
 ATOMIC = pathlib.Path("kernel/lib/atomic_word.tkb")
 READER = pathlib.Path("scripts/gdb_tick_count.py")
+# GitHub issue #2004: the QMP read of the same words, and the tick rate it
+# turns them into seconds with.
+QMP_READER = pathlib.Path("scripts/guest_progress.py")
+TIMER = pathlib.Path("kernel/arch/arm64/kernel/timer.tkb")
+PERIOD = re.compile(r"fn\s+timer_tick_period\(\)\s*->\s*u64\s*\{\s*"
+                    r"return\s+counter_frequency\(\)\s*>>\s*6;\s*\}")
+RATE = re.compile(r"^TICKS_PER_SECOND = 64$", re.M)
 
 DECLARATION = re.compile(
     r"^\s*(?:private\s+)?let\s+mut\s+secondary_tick_count\s*:\s*"
@@ -107,6 +116,12 @@ def main() -> int:
         facts += 1
     if not STRIDE.search(py_code_only(READER.read_text(encoding="utf-8"))):
         failures.append(f"{READER}: the tick read no longer steps 8 bytes per core")
+    else:
+        facts += 1
+    if not PERIOD.search(code_only(TIMER.read_text(encoding="utf-8"))) \
+            or not RATE.search(QMP_READER.read_text(encoding="utf-8")):
+        failures.append(f"{QMP_READER}: TICKS_PER_SECOND is not the rate of "
+                        f"{TIMER}'s timer_tick_period()")
     else:
         facts += 1
     if failures:

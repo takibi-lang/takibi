@@ -83,7 +83,10 @@ def driver_poll_bound():
 
 
 def pty_case(events, want_pass, ceiling=28.0, exit_delay=0.0, reap_counts=(1,), expected=None,
-             reap_sent=None):
+             reap_sent=None, ticks=None, answer_after=0.1, answer_with=None):
+    """ticks: host time -> each core's tick
+    count (#2004), None when the monitor cannot be read. answer_after and
+    answer_with are the command's delay and output."""
     CASES.note()
     path = ROOT / "scripts/run_kernel_shell_qemu_smoketest.py"
     spec = importlib.util.spec_from_file_location("pty_progress_control", path)
@@ -115,7 +118,10 @@ def pty_case(events, want_pass, ceiling=28.0, exit_delay=0.0, reap_counts=(1,), 
                       b"1 /bin/httpd -f -p 8080 -h /\n" * workers +
                       driver.HTTPD_REAP_END + b"\n # ")
         elif data == driver.COMMAND_LINE:
-            answer = driver.COMMAND_OUTPUT
+            answer = answer_with or driver.COMMAND_OUTPUT
+            clock.events.append((clock.now + answer_after, lambda: queue.append(answer)))
+            clock.events.sort(key=lambda event: event[0])
+            return len(data)
         else:
             answer = b"\nsystem stop: halt (all cores parked)\n"
         clock.events.append((clock.now + 0.1, lambda: queue.append(answer)))
@@ -139,6 +145,8 @@ def pty_case(events, want_pass, ceiling=28.0, exit_delay=0.0, reap_counts=(1,), 
     driver.pty = SimpleNamespace(fork=lambda: (123, 42))
     driver.select = SimpleNamespace(select=select)
     driver.fail = fail
+    driver.shell_vcpus = lambda: 4
+    driver.tick_reader = lambda *_: lambda: ticks(clock.now) if ticks else None
     driver.START_TIMEOUT_SECONDS = 8.0
     driver.START_CEILING_SECONDS = ceiling
     driver.verify_http = lambda *_: None
@@ -184,6 +192,45 @@ def pty_case(events, want_pass, ceiling=28.0, exit_delay=0.0, reap_counts=(1,), 
         assert "PASS (halt, all cores parked)" in output.getvalue()
     assert expected is None, expected
     return clock.now
+
+
+def ticking_cases(pty_case, ready):
+    """GitHub issue #2004: a silence past the limit is refused by the ticks the
+    guest took in it, not by the host's clock alone."""
+    boot = [(4.0, b"boot\n"), (7.0, ready)]
+    rate = lambda *cores: lambda now: [1 + int(64 * share * now) for share in cores]
+    slow = rate(0.5, 0.5, 0.5, 0.5)
+    # Half the ticks arrive: 10 s of silence is less than 8 s of guest time.
+    assert pty_case(boot, True, ceiling=0.0, ticks=slow, answer_after=10.0) > 17
+    # The same silence with every tick delivered is the guest's own.
+    late = dict(ceiling=0.0, answer_after=1000.0, expected="at the command's output, UART silent for")
+    asked = pty_case(boot, True, ceiling=0.0)  # About when the command was typed.
+    for ticks, low, high in (
+            (rate(1, 1, 1, 1), 8.0, 10.0),            # idle, its input lost
+            (lambda now: [70, 70, 70, 70], 8.0, 8.5),  # stopped
+            (lambda now: [1 + int(64 * now), 1 + int(64 * now), 9, 1 + int(64 * now)], 8.0, 8.5),
+            (lambda now: [0, 0, 0, 0], 8.0, 8.5),      # before its first tick
+            (None, 8.0, 8.5),                          # the monitor does not answer
+            (rate(0.1, 0.1, 0.1, 0.1), 24.0, 24.5),    # hardly run: the last resort
+            (rate(1, 1, 0, 1), 8.0, 10.0)):            # a core that never came up
+        silent = pty_case(boot, False, ticks=ticks, **late) - asked
+        assert low - 0.75 <= silent <= high + 0.75, (silent, low, high)
+    # A kernel workload line inside the command's output does not hide it.
+    spec = importlib.util.spec_from_file_location(
+        "pty_answer_control", ROOT / "scripts/run_kernel_shell_qemu_smoketest.py")
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    line = b"workload: pinned httpd closed and shut down a connected socket on the secondary cpu\n"
+    cut = driver.COMMAND_OUTPUT.index(b"thermal") + 3
+    split = driver.COMMAND_OUTPUT[:cut] + line + driver.COMMAND_OUTPUT[cut:]
+    assert pty_case(boot, True, ceiling=0.0, answer_with=split) > 7
+    missing = driver.COMMAND_OUTPUT.replace(b"\nthermal", b"")
+    pty_case(boot, False, ceiling=0.0, answer_with=missing, expected="at the command's output")
+    # The interactive runner leaves the host-side record in what it archives.
+    runner = (ROOT / "scripts/run_kernel_shell_qemu.sh").read_text()
+    assert "-name debug-threads=on" in runner
+    assert ('nice -n 19 python3 "$REPO_ROOT/scripts/qemu_vcpu_schedstat.py" "$QEMU_PID" \\\n'
+            '    "$ARTIFACT_DIR/vcpu-schedstat.log"') in runner
 
 
 def starve_case(events, diagnostic, *, driver="kernel_starve_gdb_check"):
@@ -488,6 +535,7 @@ def main():
     assert pty_case([], False) == 8.0
     assert pty_case([(4.0, b"boot\n")], False) == 12.0
     assert pty_case([(at, b"boot\n") for at in range(4, 40, 4)], False) == 28.0
+    ticking_cases(pty_case, ready)
     # GitHub issue #1554: with no time ceiling (0) the same slow boot, still
     # emitting every 4 s, reaches its shell past the planted 28 s ceiling above.
     slow = [(at, b"boot\n") for at in range(4, 40, 4)] + [(44.0, ready)]
