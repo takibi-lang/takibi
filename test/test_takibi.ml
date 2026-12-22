@@ -40861,6 +40861,232 @@ let ir_interp_tests =
   ]
 
 (* GitHub issue #2133: the common IR (docs/COMMON_IR.md). *)
+(* GitHub issue #2135: the list of what breaks a rule for borrows
+   (docs/BORROW_LIST.md). Each planted program breaks one rule and must be
+   listed; its control is correct and must not be. The list is only trusted
+   for what is planted here. *)
+let ir_borrow_tests =
+  let listed ?(regions = false) ?(riscv32 = false) src =
+    if riscv32 then Target_info.configure ~pointer_bits:32 "riscv32-unknown-none-elf"
+    else Target_info.configure ~pointer_bits:64 "x86_64-linux-gnu";
+    Protocol_decl.device_semantics_files := [""];
+    let prog = Fun.protect ~finally:(fun () -> Protocol_decl.device_semantics_files := [])
+        (fun () -> Protocol_decl.lower (parse src)) in
+    let prog = Monomorphize.run (Dma_fixed_record.run (Publish_record.run
+        (Region_builtin.run ~enabled:regions prog))) in
+    let prog = Declared_type_resolver.run prog in
+    Expr_types.enabled := true;
+    Fun.protect ~finally:(fun () -> Expr_types.enabled := false; Expr_types.reset ();
+        Target_info.configure ~pointer_bits:64 "x86_64-linux-gnu")
+      (fun () ->
+        let types = Type_inf.infer_program prog in
+        let program, missing = Ir_lower.write ~tables:[] ~sources:[]
+            ~entries:[] types prog in
+        List.iter (fun (what, u) ->
+          Alcotest.failf "%s does not lower: %s" what u.Ir_lower.construct) missing;
+        List.sort_uniq compare (List.map (fun (x : Ir_borrow.finding) ->
+          Printf.sprintf "%s %s, %s%s" x.rule x.form
+            (if x.certain then "certain" else "unproven")
+            (if x.through = "-" then "" else ", " ^ x.through))
+          (Ir_borrow.findings program))) in
+  let case ?regions ?riscv32 name expected src =
+    Alcotest.test_case name `Quick (fun () ->
+      Alcotest.(check (list string)) name expected (listed ?regions ?riscv32 src)) in
+  let base = "struct V { len: usize; other: usize; }
+    fn both(a: &mut V, b: &mut V) { a.len = 1; b.other = 2; }
+    fn mix(a: &V, b: &mut V) { b.len = a.len; }
+    fn read_two(a: &V, b: &V) -> usize { return a.len + b.len; }
+    fn push(a: &mut V, n: usize) { a.len = a.len + n; }
+    fn grow(a: &mut V) -> usize { a.len = 5; return 1; }
+    fn length(a: &V) -> usize { return a.len; }
+    struct Pair { left: V; right: V; }
+    let mut pair: Pair;
+    fn w(a: []u8, b: []u8) { if (a.len > 0 && b.len > 0) { a[0] = 1; b[0] = 2; } }
+    fn cw(a: []const u8, b: []u8) { if (a.len > 0 && b.len > 0) { b[0] = a[0]; } }
+    linear struct Own[n: usize] { slot: usize @ n; }
+    struct Rec { v: usize; }
+    private let mut rec: Rec;
+    fn make(slot: usize @ n) -> Own[n] { let mut o: Own[n] = { slot }; return o; }
+    fn done(o: sink Own[n]) { }
+    fn inside(o: borrow Own[n]) -> &mut Rec @ n { return &rec; }
+    fn look(o: borrow Own[n]) { }
+    fn keep_and_end(keep: borrow Own[a], last: sink Own[b]) { done(last); }
+    fn change(o: borrow Own[n]) { let r = inside(o); r.v = 3; }
+    let mut g: V;
+    fn set_g() -> usize { g.len = 5; return 1; }
+    let mut two: [V; 2];
+    let mut buf: [u8; 64];
+    let mut kept: []u8;
+    " in
+  let body ?riscv32 name expected text = case ?riscv32 name expected
+      (base ^ "fn f(k: usize, m: usize) -> usize {
+         let mut v: V = { 1, 2 }; let mut u: V = { 1, 2 };
+         " ^ text ^ "
+         return v.len + u.len; }") in
+  let guard name expected text = case name expected
+      (guarded_ref_base ^ "fn write_row(a: borrow []u8, g: borrow G1159[&m1159]) {
+         guarded_ref(g, st1159.rows)[1].bytes[0] = 1; if (a.len > 0) { a[0] = 1; } }
+       fn write_count(a: borrow []u8, g: borrow G1159[&m1159]) {
+         guarded_ref(g, st1159.count) = 1; if (a.len > 0) { a[0] = 1; } }
+       fn f(g: borrow G1159[&m1159], i: {0..<2 as usize}) -> usize {
+         let mut n: usize = 0; " ^ text ^ " return n; }") in
+  let pin name expected text = case ~regions:true name expected
+      (pin_use (text ^ " match region_unpin(p) { RegionUnpin(Node)::Unpinned => {}
+        RegionUnpin(Node)::Last(s) => { region_slot_abandon(s); } }")) in
+  let element name expected text = case ~regions:true name expected
+      ("struct Node { key: usize; value: usize; }
+        fn f(r: borrow region(Node)[b, 4]) { " ^ text ^ " }") in
+  let dma name expected text = case name expected
+      ("struct dma_fixed GemRx { private bytes: [u8; 2048]; }
+        private let mut gem_rx: GemRx align(64);
+        fn f(t: borrow *GemRxCpu) { " ^ text ^ " }") in
+  let protocol name expected text = case ~regions:true name expected
+      (bytes_protocol ^ "fn f(s: borrow Pk_Free[b, o, 1]) { " ^ text ^ " }") in
+  [ body "B1: the place is read while it is lent"
+      ["B1 place used by name, certain"]
+      "let r: &mut V = &v; let n: usize = v.len; r.len = n;";
+    body "B1 control: the place is read after the last use" []
+      "let r: &mut V = &v; r.len = 4; let n: usize = v.len; u.len = n;";
+    body "B2: a write to a frozen place" ["B2 place used by name, certain"]
+      "let r: &V = &v; v.len = 4; let n: usize = r.other; u.len = n;";
+    body "B2 control: a write after the last read" []
+      "let r: &V = &v; let n: usize = r.other; v.len = n;";
+    case "B2 control: atomic operations through a shared borrow" []
+      "struct no_copy AtomicWord { private value: usize; }
+       struct C { word: AtomicWord; n: usize; }
+       fn use_both(a: &AtomicWord, b: &C) -> usize { atomic_word_store(a, 1); return b.n; }
+       fn f(c: &C) -> usize { let w: &AtomicWord = &c.word; atomic_word_store(w, 1);
+         return use_both(w, c); }";
+    body "B3: a use in a later turn of a loop" ["B1 place used by name, certain"]
+      "let r: &mut V = &v; for i: usize in 0..<3 { v.len = i; r.other = i; }";
+    body "B3 control: a borrow made again in each turn" []
+      "for i: usize in 0..<3 { let r: &mut V = &v; r.other = i; v.len = i; }";
+    body "B3: a loop over a slice lends it to the end"
+      ["B1 place used by name, certain"; "B2 place used by name, certain"]
+      "let s = buf as []u8; for x in s { buf[3] = 9; }";
+    body "B3 control: a loop that only reads" []
+      "for x in buf as []const u8 { u.len = x as usize; }";
+    body "B4: the source is used before the last use of its reborrow"
+      ["B4 local reborrow, certain"]
+      "let r: &mut V = &v; let q: &mut V = r; r.len = 1; q.len = 2;";
+    body "B4 control: the reborrow is used first" []
+      "let r: &mut V = &v; let q: &mut V = r; q.len = 2; r.len = 1;";
+    body "B5, 1: one constant index twice" ["B6 call conflict, certain"]
+      "both(&two[1], &two[1]);";
+    body "B5, 1 control: different constant indices" [] "both(&two[0], &two[1]);";
+    body "B5, 1: two indices that are not constants" ["B6 call conflict, unproven"]
+      "if (k < 2 && m < 2) { both(&two[k], &two[m]); }";
+    body "B5, 2: one field twice" ["B6 call conflict, certain"] "both(&pair.left, &pair.left);";
+    body "B5, 2 control: different fields" [] "both(&pair.left, &pair.right);";
+    body "B5, 3: constant ranges that overlap" ["B6 call conflict, certain"]
+      "w(buf[0..<8], buf[4..<12]);";
+    body "B5, 3 control: constant ranges that do not" [] "w(buf[0..<8], buf[8..<12]);";
+    body "B5, 4 control: a split at a shared boundary" []
+      "if (k < 64) { w(buf[0..<k], buf[k..<64]); }";
+    body "B5, 4: a split at two boundaries" ["B6 call conflict, unproven"]
+      "if (k < 64 && m < 64) { w(buf[0..<k], buf[m..<64]); }";
+    body "B6: one place as two exclusive arguments" ["B6 call conflict, certain"]
+      "both(&v, &v);";
+    body "B6: one place as shared and as exclusive" ["B6 call conflict, certain"]
+      "mix(&v, &v);";
+    body "B6: one buffer as []const u8 and []u8" ["B6 call conflict, certain"]
+      "cw(buf as []const u8, buf as []u8);";
+    body "B6 control: two places" [] "both(&v, &u); mix(&v, &u);";
+    body "B6 control: one place shared twice" [] "u.len = read_two(&v, &v);";
+    (* GitHub issue #1747. *)
+    body "B6: one owner as borrow and as sink" ["B6 call conflict, certain"]
+      "let o = make(1); keep_and_end(o, o);";
+    body "B6 control: two owners" []
+      "let o = make(1); let q = make(2); keep_and_end(o, q); done(o);";
+    case "B6: one view as borrow and as sink" ["B6 call conflict, certain"]
+      "linear view Perm; fn give(p: sink Perm) { }
+       fn two(keep: borrow Perm, last: sink Perm) { give(last); }
+       fn f() { let p: Perm = view Perm; two(p, p); }";
+    case "B6: one handle as borrow and as sink" ["B6 call conflict, certain"]
+      "linear opaque struct Token; extern fn give(t: sink *Token);
+       fn two(keep: borrow *Token, last: sink *Token) { give(last); }
+       fn f(t: sink *Token) { two(t, t); }";
+    body "B7: a slice from a global with another borrow"
+      ["B7 call conflict, unproven"] "w(kept, buf as []u8);";
+    body "B7 control: a slice from a global alone" [] "if (kept.len > 0) { kept[0] = 1; }";
+    body "B8: a write through a shared borrow" ["B8 write through a shared borrow, certain"]
+      "let r: &V = &v; let q: *V = r as *V; q.len = 3;";
+    body "B9: two records from one owner"
+      ["B9 local reborrow, certain, authority"; "B9 local reborrow, unproven, authority";
+       "B9 place used by name, certain, authority"]
+      "let o = make(1); { let a = inside(o); let b = inside(o); a.v = 1; b.v = 2; } done(o);";
+    body "B9 control: one after the other" []
+      "let o = make(1); { let a = inside(o); a.v = 1; } { let b = inside(o); b.v = 2; } done(o);";
+    guard "B9: guarded_ref, and a callee that uses the field"
+      ["B9 callee uses the place, unproven, guard"]
+      "write_row(guarded_ref(g, st1159.rows)[i].bytes as []u8, g);";
+    guard "B9 control: guarded_ref of two fields" []
+      "write_count(guarded_ref(g, st1159.rows)[0].bytes as []u8, g);";
+    element "B9: region_at twice" ["B9 local reborrow, certain, pool"]
+      "let a = region_at(r, 1); let b = region_at(r, 1); a.key = 1; b.key = 2;";
+    element "B9 control: region_at of two constant indices" []
+      "let a = region_at(r, 1); let b = region_at(r, 2); a.key = 1; b.key = 2;";
+    pin "B9: region_pin_record twice" ["B9 local reborrow, certain, pool"]
+      "let a = region_pin_record(p); let b = region_pin_record(p); a.key = 1; b.key = 2;";
+    pin "B9 control: region_pin_record once" []
+      "let a = region_pin_record(p); a.key = 1; a.value = 2;";
+    dma "B9: dma_cpu_slice twice" ["B9 local reborrow, certain, authority"]
+      "let x = dma_cpu_slice(t, GemRx); let y = dma_cpu_slice(t, GemRx); x[0] = 1; y[0] = 2;";
+    dma "B9 control: dma_cpu_slice split at a boundary" []
+      "let x = dma_cpu_slice(t, GemRx); let a = x[0..<8]; let b = x[8..<16]; a[0] = 1; b[0] = 2;";
+    body "B9: a view, and its owner given to a call" ["B9 view plus owner, unproven, authority"]
+      "let o = make(1); { let a = inside(o); look(o); a.v = 1; } done(o);";
+    body "B9: a view, and a callee that uses the same record"
+      ["B9 callee uses the place, certain, authority"]
+      "let o = make(1); { let a = inside(o); change(o); a.v = 1; } done(o);";
+    body "B9 control: the owner is given to a call after the last use" []
+      "let o = make(1); { let a = inside(o); a.v = 1; } look(o); done(o);";
+    protocol "B9: P_S_bytes twice from one borrow"
+      ["B9 callee uses the place, certain, pool"; "B9 local reborrow, certain, pool"]
+      "let x = Pk_Free_bytes(s, 0); let y = Pk_Free_bytes(s, 0); x[0] = 1; y[0] = 2;";
+    protocol "B9 control: P_S_bytes split at a boundary" []
+      "let x = Pk_Free_bytes(s, 0); let y = x[0..<8]; let z = x[8..<16]; y[0] = 1; z[0] = 2;";
+    body ~riscv32:true "RISC-V 32: a local reborrow" ["B4 local reborrow, certain"]
+      "let r: &mut V = &v; let q: &mut V = r; r.len = 1; q.len = 2;";
+    body ~riscv32:true "RISC-V 32: constant ranges that overlap"
+      ["B6 call conflict, certain"] "w(buf[0..<8], buf[4..<12]);";
+    body ~riscv32:true "RISC-V 32 control: constant ranges that do not" []
+      "w(buf[0..<8], buf[8..<12]);";
+    body "E4: a later argument writes the reserved place" ["E4 call conflict, certain"]
+      "push(&v, grow(&v));";
+    body "E4: a callee writes the reserved global" ["E4 callee uses the place, certain"]
+      "push(&g, set_g());";
+    body "E4 control: later arguments that only read" []
+      "push(&v, v.len); push(&v, length(&v));";
+    body "a callee writes a global that is lent"
+      ["B1 callee uses the place, certain"]
+      "let r: &mut V = &g; set_g(); r.len = 2;";
+    body "control: the callee runs after the last use" []
+      "let r: &mut V = &g; r.len = 2; set_g();";
+    case "a header over a slice and the slice" ["B1 place used by name, certain"]
+      "struct packed Hdr { a: u8; b: u8; c: u16; }
+       fn f(s: borrow [u8; 8..]) { let h: &mut Hdr = s as &mut Hdr; h.a = 1;
+         s[0] = 1; h.b = 2; }";
+    case "B5, 3: bounds that a type makes constant" ["B6 call conflict, certain"]
+      "struct packed Hdr { a: u16be; b: u16be; }
+       let B_AT: usize = offsetof(Hdr, b);
+       fn w(a: borrow []u8, b: borrow []u8) { }
+       fn f(s: borrow [u8; 8..]) { w(s[0..<3], s[B_AT..<4]); }";
+    case "B1: a token's element borrowed twice"
+      ["B1 local reborrow, certain, token"; "B1 place used by name, certain, token"]
+      (nested_slot_fixture ^ "fn f(s: borrow NestedSlot[0]) {
+         let a = nested_rows[s.index].bytes as []u8;
+         let b = nested_rows[s.index].bytes as []u8; a[0] = 1; b[0] = 2; }");
+    case "B1 control: a token's element borrowed once" []
+      (nested_slot_fixture ^ "fn f(s: borrow NestedSlot[0]) {
+         let a = nested_rows[s.index].bytes as []u8;
+         a[0] = 1; a[1] = 2; }");
+    case "control: a header and the slice after it" []
+      "struct packed Hdr { a: u8; b: u8; c: u16; }
+       fn f(s: borrow [u8; 8..]) { let h: &mut Hdr = s as &mut Hdr; h.a = 1;
+         s[4] = 1; h.b = 2; }";
+  ]
+
 let common_ir_tests =
   (* The fixture's guard uses AArch64 mask instructions. *)
   let on_arm64 f () =
@@ -41418,6 +41644,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
 let named_groups_unisolated = [
   "common-ir", common_ir_tests;
   "ir-interp", ir_interp_tests;
+  "ir-borrow", ir_borrow_tests;
   "dma-module", dma_module_tests;
   "caller-policy", caller_policy_tests;
   "process-run-guard-callers", process_run_guard_policy_tests;

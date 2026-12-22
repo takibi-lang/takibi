@@ -97,6 +97,7 @@ let () =
   let ir_dir = ref "" in
   let require_ir = ref false in
   let ir_run = ref "" in
+  let ir_borrows = ref "" in
   let ir_run_limit = ref 100_000_000 in
   let target_cpu = ref "" in
   let target_features = ref "" in
@@ -272,6 +273,9 @@ let () =
          | Some n when n > 0 -> ir_run_limit := n
          | _ -> Printf.eprintf "Error: --internal-ir-run-limit needs a positive number\n"; exit 1))
       "stop --internal-ir-run with status 126 after this many instructions (default 100000000)";
+    flag "--internal-ir-borrows" Development ~arg:("<file>", "a file")
+      (Arg (fun v -> ir_borrows := v))
+      "write the places that break a rule for borrows (docs/BORROW_LIST.md, #2135)";
     flag "--internal-ir-fault" Development ~arg:("<function>", "a function name")
       (Arg (fun v -> Ir_lower.fault := v))
       "with --require-ir or --internal-ir, treat this function as one with no lowering (fault control)";
@@ -578,7 +582,7 @@ let () =
     (* HM type inference -- catches type errors and produces resolved types *)
     enter "type-check";
     Type_inf.set_held_guard_audit_enabled facts_on;
-    Expr_types.enabled := !ir_dir <> "" || !require_ir || !ir_run <> "";
+    Expr_types.enabled := !ir_borrows <> "" || !ir_dir <> "" || !require_ir || !ir_run <> "";
     let prog_types = Typechecker.infer_program prog in
     if !dma_fixed_module <> "" then
       Module_scope.check_record_module ~name:!dma_fixed_module
@@ -727,6 +731,7 @@ let () =
         report_error (Ast.source_loc at) (Printf.sprintf
           "%s has no common IR: %s has no lowering yet" what construct)) missing;
       if missing <> [] then exit 1;
+      if !ir_borrows <> "" then Ir_borrow.write !ir_borrows program;
       if !ir_run <> "" then begin
         let entry = match List.find_opt (function
             | Ast.FuncDef f -> f.name = !ir_run && f.params = []

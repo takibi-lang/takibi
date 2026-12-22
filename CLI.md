@@ -70,6 +70,7 @@
 | `--require-ir` | - | with --facts, reject a function or global that the common IR cannot express, and write ir-coverage.tsv (docs/COMMON_IR.md) |
 | `--internal-ir-run` | `<function>` | run this function in the reference interpreter of the common IR instead of generating code; exits with the program's status, or 124 after a violation, 125 after a trap and 126 for what it cannot run (docs/IR_INTERPRETER.md) |
 | `--internal-ir-run-limit` | `<n>` | stop --internal-ir-run with status 126 after this many instructions (default 100000000) |
+| `--internal-ir-borrows` | `<file>` | write the places that break a rule for borrows (docs/BORROW_LIST.md, #2135) |
 | `--internal-ir-fault` | `<function>` | with --require-ir or --internal-ir, treat this function as one with no lowering (fault control) |
 | `--internal-allow-unused` | - | accept a function nothing reachable uses (rejected by default) |
 
