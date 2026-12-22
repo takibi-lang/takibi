@@ -43,7 +43,7 @@
 // RLIMIT_NOFILE), which is how many heads one poller may register on, and
 // stays as it is.
 //
-// Current limitations (2026-12-21). Keep this list current as call sites
+// Current limitations (2026-12-22). Keep this list current as call sites
 // change; a stale limitation is worse than none.
 // - PIPES ONLY. Slice 2b (kernel/kernel/pipe.tkb) embeds a head in every
 //   pipe and walks it on every change; terminals and sockets add theirs in
@@ -51,9 +51,9 @@
 // - THE CALLER SERIALIZES. Every add, remove and walk on one head must hold
 //   the lock of the record that embeds it; this file takes none.
 // - THE HEAD MUST OUTLIVE ITS REGISTRATIONS. Linearity proves each
-//   registration is removed, not that the record stays allocated until
-//   then: a poller holds the record (as Linux's poll_table holds a file
-//   reference) across its sleep.
+//   registration is removed, not that the record stays allocated. ppoll
+//   pins nothing across its sleep: PollTable finds the record again by
+//   (address, generation) and forgets an entry whose record is gone.
 // - ONE BINDING. A registration's index is the static identity of the head
 //   pointer it was added through. A second `&record.head` expression is a
 //   different identity, so the remove must use the same binding (the record
