@@ -769,8 +769,9 @@ fn mmu_check() {
 // A free page of the user window, mapped for S only.
 const ASID0_PROBE_VA: usize = 0x40002000;
 
-fn asid0_probe_map(frame_physical: usize) {
-    sv32_user_leaf[2] = ((frame_physical >> SV32_PAGE_SHIFT) << SV32_PPN_SHIFT)
+// The probe page names the frame of another user leaf entry.
+fn asid0_probe_map(user_entry: usize) {
+    sv32_user_leaf[2] = ((user_entry >> SV32_PPN_SHIFT) << SV32_PPN_SHIFT)
         | SV32_PTE_V | SV32_PTE_R | SV32_PTE_A;
 }
 
@@ -784,10 +785,10 @@ fn asid0_probe_map(frame_physical: usize) {
 // its place, which must print the FAIL line.
 fn mmu_asid0_flushes() -> bool {
     let root: usize = sv32_root_physical();
-    asid0_probe_map((user_code_page as *u32) as usize);
+    asid0_probe_map(sv32_user_leaf[0]);  // the user program's page
     kernel_mmu_activate(root, 0);
     let before: usize = rv_probe_load(ASID0_PROBE_VA);
-    asid0_probe_map((user_stack_page as *u8) as usize);
+    asid0_probe_map(sv32_user_leaf[1]);  // its stack page, still zero
     mmu_activate_root(root, 0);
     let after: usize = rv_probe_load(ASID0_PROBE_VA);
     sv32_user_leaf[2] = 0;
