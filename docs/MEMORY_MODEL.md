@@ -373,9 +373,12 @@ and "goal" is the rule.
 | **Values** | | | |
 | literals, `sizeof`, `alignof`, `offsetof`, `static_assert`, `src_loc`, `contains_stable_owner` | none | nothing | no |
 | string, `bs"..."`, `embed_file` | none; gives a borrow of read-only storage that is always live | nothing | no |
-| integer casts, arithmetic, comparison, `checked_*`, `min`, `max`, `wrapping_*` | none; operands initialized | nothing | no |
+| integer casts, arithmetic, comparison, `checked_*`, `min`, `max`, `wrapping_*`, `i32_min` | none; operands initialized | nothing | no |
 | `&&`, `\|\|`, `if`, `match`, loops | as their parts | as their parts; F6 | no |
 | struct, tuple, variant, enum value | moves linear parts in | nothing | no; a literal of a private authority type is a mint (below) |
+| `let (a, b) = t`; the payload a `match` arm binds | moves linear parts out | nothing | no |
+| a function named as a value | none | nothing | no; an `unsafe fn` cannot become an ordinary pointer |
+| `s.len` | none beyond holding `s`; the length is part of the slice value | nothing | no |
 | **Places** | | | |
 | declare a local without a value | none; the place is uninitialized. A global without a value is zero | nothing | no |
 | read a variable, field or element | shared; initialized; in bounds | nothing | no |
@@ -452,6 +455,7 @@ and "goal" is the rule.
 | `dma_span_address` | the address leaves the checker | nothing | now yes, goal yes |
 | snapshot observation | the device token; D4 | nothing | no |
 | `io_read_span`, `io_write_span`, `io_readv`, `io_writev` | exclusive or shared on the buffer, for the call | facts about a buffer read into | now yes, goal yes |
+| `io_span_length`, `io_span_end` | the span; `io_span_end` consumes it and ends its loan of the buffer | borrows from the consumed span | no |
 | **Machine** | | | |
 | `mrs_*`, `csrr_*`, `read_tp` | none | nothing | no |
 | `isb`, `dsb_*`, `fence*`, `wfi`, `interrupt_wait`, `interrupt_notify` | none | nothing | no |
@@ -533,7 +537,8 @@ still let some programs through; they are in the issue tracker, not here.
 | B7 no stored references | enforced for fields, globals, array elements and tuples. The rule for slices from globals is not | #2135 |
 | B8 no write through a shared borrow | enforced, except through a cast to `*T`, which compiles without `unsafe` | #2137 |
 | B9 `region_at`, `guarded_ref`, records | not enforced: two `&mut` to one slot or pin compile | #2135; notation open |
-| E1, E2, E3 order | holds in the generated code | #2133 writes it down |
+| E1, E3 order | holds in the generated code, except that `base[i]` with a slice or pointer `base` evaluates `i` before it loads `base` | no issue yet; the common IR (#2133) states the order above |
+| E2 order | not for `base[i] = e` with a slice or pointer `base`: `base` is loaded after `e`, so an `e` that replaces `base` stores through the new one | as above |
 | E4 reserved arguments | partly: consuming the owner of an earlier argument's borrow is rejected for indexed references. `put(&v, set(&v, 6))` compiles | #2135, #2136 |
 | S1 no plain globals | not enforced by the compiler. The kernel has a build check | #2138 |
 | S2 permission of each authority | not enforced: all give `&mut` | #2135; notation open |
