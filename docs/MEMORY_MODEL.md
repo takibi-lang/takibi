@@ -446,9 +446,9 @@ and "goal" is the rule.
 | **Cells and publication** | | | |
 | `atomic_word_*`, `Atomic(T)` load and store | shared on the cell | nothing; F4 | no |
 | `atomic_*` on an address | the address is live, aligned and used only atomically | nothing; F4 | now yes, goal yes |
-| `publish_begin`, store through the token | exclusive on the payload, against other writers | facts about the record | no |
+| `publish_begin`, store through the token | exclusive on the payload, against other writers. `publish_begin` writes zero to all of it | facts about the record | no |
 | `publish_commit`, `publish_abandon` | the token | the token | no |
-| `publish_copy` | shared on the record, exclusive on the copy | facts about the copy | no |
+| `publish_copy` | shared on the record, exclusive on the copy and on the scratch record | facts about the copy and the scratch record | no |
 | `signal_fence` | none; orders accesses against a handler on this core | nothing | no |
 | **Devices** | | | |
 | `io struct` register, `IoHandle` read and write | the handle, or the declared register block | nothing; F4 | no |
@@ -456,10 +456,13 @@ and "goal" is the rule.
 | `dma_prepare_tx(p, n)` | the range is live | nothing | now no, goal yes |
 | `dma_prepare_rx(p, n)`, `dma_finish_rx(p, n)` | exclusive on whole cache lines | facts about the range | now no, goal yes |
 | `dma_begin_*`, `dma_finish_owned_*`, protocol transitions | the token; D2 or D3 | facts and borrows from the consumed token | no; the observation is trusted and limited to named files |
+| `P_init`, `P_release` | the whole region, exclusively; the initial state's owner | facts and borrows from the consumed authority | no |
+| `P_S_f`, `P_S_set_f`: data that a state's owner carries | the owner; shared or exclusive | `P_S_set_f`: facts about the field | no |
 | `dma_cpu_slice`, `P_S_read`, `P_S_write`, `P_S_bytes` | the CPU-side token; shared or exclusive | facts about what is written | no |
-| `dma_device_span`, `P_S_span`, `dma_span_length` | the device token; no access to the bytes | nothing | no |
+| `dma_device_span`, `P_S_span`, `P_S_span_at`, `dma_span_length` | the device token; no access to the bytes | nothing | no |
 | `dma_span_address` | the address leaves the checker | nothing | now yes, goal yes |
-| snapshot observation | the device token; D4 | nothing | no |
+| observation (`P_O`) | the device token; no access to the bytes, except for a snapshot (D4) | nothing | no; the function that asks the device is trusted |
+| `P_C_value`, `P_C_release` of a snapshot `C` | the copy; its release consumes it and tells the device | the copy ends | no |
 | `io_read_span`, `io_write_span`, `io_readv`, `io_writev` | exclusive or shared on the buffer, for the call | facts about a buffer read into | now yes, goal yes |
 | `io_span_length`, `io_span_end` | the span; `io_span_end` consumes it and ends its loan of the buffer | borrows from the consumed span | no |
 | **Machine** | | | |
@@ -543,7 +546,7 @@ still let some programs through; they are in the issue tracker, not here.
 | B5, B6 conflicts in a call | not enforced for ordinary places | #2135 |
 | B7 no stored references | enforced for fields, globals, array elements and tuples. The rule for slices from globals is not | #2135 |
 | B8 no write through a shared borrow | enforced, except through a cast to `*T`, which compiles without `unsafe` | #2137 |
-| B9 `region_at`, `guarded_ref`, records | not enforced: two `&mut` to one slot or pin compile | #2135; notation open |
+| B9 `region_at`, `guarded_ref`, records | not enforced: two `&mut` to one slot or pin compile, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice` | #2135; notation open |
 | E1, E3 order | holds in the generated code, except that `base[i]` with a slice or pointer `base` evaluates `i` before it loads `base` | no issue yet; the common IR (#2133) states the order above |
 | E2 order | not for `base[i] = e` with a slice or pointer `base`: `base` is loaded after `e`, so an `e` that replaces `base` stores through the new one | as above |
 | E4 reserved arguments | partly: consuming the owner of an earlier argument's borrow is rejected for indexed references. `put(&v, set(&v, 6))` compiles | #2135, #2136 |
