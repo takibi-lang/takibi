@@ -487,6 +487,7 @@ KERNEL_UNUSED_EXEMPT := \
 KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/drivers/dma_fixed.tkb \
 	kernel/kernel/profile.tkb \
+	kernel/kernel/stack_symbols.tkb \
 	kernel/arch/arm64/arch.tkb \
 	kernel/tests/ext2/httpd_elf_shapes.tkb \
 	kernel/lib/diagnostic_event_ids.tkb \

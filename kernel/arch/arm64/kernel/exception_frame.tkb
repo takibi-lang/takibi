@@ -9,6 +9,8 @@
 // uart.tkb already uses. This file itself is now identical for both
 // targets.
 
+use "kernel/kernel/stack_symbols.tkb";
+
 // GitHub issue #227 item 1 (prototype slice): the exception frame this
 // kernel's resumable Current-EL-SPx and Lower-EL-AArch64 IRQ entries use,
 // declared once in .tkb instead of kernel/arch/arm64/kernel/

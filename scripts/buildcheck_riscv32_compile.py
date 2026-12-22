@@ -775,10 +775,6 @@ CORE_DIAGNOSTICS = frozenset([
     # The event wait has no riscv lowering yet (docs/EVENT_WAIT_PORTING.md).
     ("kernel/kernel/workload_profile.tkb", "interrupt_wait" + _NO_EVENT),
     ("kernel/kernel/process.tkb", "interrupt_notify" + _NO_EVENT),
-    # Declared by the arm64 mm/mmu.tkb only.
-    ("kernel/kernel/process.tkb",
-     "Unbound variable: KERNEL_STACK_GUARD_BYTES"),
-    ("kernel/kernel/process.tkb", "Unbound variable: percpu_stack_end"),
     # Bindings of undefined mmu_process_stack_* calls.
     ("kernel/kernel/process.tkb", "Unbound variable: pages"),
     ("kernel/kernel/process.tkb", "Unbound variable: valid"),

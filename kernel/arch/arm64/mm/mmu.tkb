@@ -1,4 +1,5 @@
 use "kernel/arch/@/arch.tkb";
+use "kernel/kernel/stack_symbols.tkb";
 module arch;  // #1008: the arch privacy module, listed by kernel/arch/arm64/arch.tkb
 
 // The architecture layer operates only on resolved physical addresses and
@@ -448,9 +449,7 @@ fn mmu_process_stack_readable(
 // it; each gets an L3 page from kernel_identity_stack_l3_tables unless it
 // is the text block, whose L3 page already exists.
 extern symbol kernel_identity_stack_l3_tables;
-extern symbol percpu_stack_end;
 const KERNEL_STATIC_STACK_RUN_BYTES: usize = 0x8000;
-const KERNEL_STACK_GUARD_BYTES: usize = 4096;
 
 // Whether a physical page of the identity is a static stack's guard.
 fn mmu_identity_page_is_stack_guard(pa: usize) -> bool {

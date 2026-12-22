@@ -29,7 +29,6 @@ ref	kernel/arch/arm64/kernel/exception_evidence.tkb	virtio_blk_timeout_count	fn	
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	virtio_blk_timeout_first_snapshot	fn	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	virtio_blk_timeout_last_snapshot	fn	kernel/drivers/block/virtio_blk.tkb
 ref	kernel/arch/arm64/kernel/exception_frame.tkb	KERNEL_STACK_SHIFT	const	kernel/kernel/process.tkb
-ref	kernel/arch/arm64/kernel/exception_frame.tkb	irq_stack_top	global	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/exception_frame.tkb	kernel_ddb_sync_dispatch	fn	kernel/arch/arm64/kernel/exception_evidence.tkb
 ref	kernel/arch/arm64/kernel/exception_frame.tkb	kernel_irq_el1_return_complete	fn	kernel/kernel/syscall.tkb
 ref	kernel/arch/arm64/kernel/exception_frame.tkb	kernel_irq_entry_test_hook	fn	kernel/arch/arm64/kernel/fpsimd_probe_extern.tkb
@@ -38,7 +37,6 @@ ref	kernel/arch/arm64/kernel/exception_frame.tkb	kernel_process_selected_el0_sta
 ref	kernel/arch/arm64/kernel/exception_frame.tkb	kernel_process_stack_interrupt_depart	fn	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/exception_frame.tkb	kernel_process_stack_switch_complete	fn	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/exception_frame.tkb	kernel_stack_overflow_fail_stop	fn	kernel/kernel/process.tkb
-ref	kernel/arch/arm64/kernel/exception_frame.tkb	overflow_stack_top	global	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/exception_frame.tkb	platform_el0_irq_dispatch	fn	kernel/arch/arm64/kernel/gicv2.tkb
 ref	kernel/arch/arm64/kernel/exception_frame.tkb	platform_irq_dispatch	fn	kernel/arch/arm64/kernel/gicv2.tkb
 ref	kernel/arch/arm64/kernel/frame_ref.tkb	EXC_CONTEXT_SIZE	const	kernel/arch/arm64/kernel/user_entry_extern.tkb
@@ -162,7 +160,6 @@ ref	kernel/arch/arm64/mm/mmu.tkb	StackBacking	type	kernel/mm/page.tkb
 ref	kernel/arch/arm64/mm/mmu.tkb	StackBackingAddresses	type	kernel/mm/page.tkb
 ref	kernel/arch/arm64/mm/mmu.tkb	USER_TEXT_VA	const	kernel/platform/qemu/mmu_layout.tkb
 ref	kernel/arch/arm64/mm/mmu.tkb	USER_TEXT_VA	const	kernel/platform/rpi5/mmu_layout.tkb
-ref	kernel/arch/arm64/mm/mmu.tkb	boot_stack_run_bottom	global	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/mm/mmu.tkb	kernel_text_end	global	kernel/arch/arm64/kernel/exception_evidence.tkb
 ref	kernel/arch/arm64/mm/mmu.tkb	kernel_text_start	global	kernel/arch/arm64/kernel/exception_evidence.tkb
 ref	kernel/arch/arm64/mm/mmu.tkb	kernel_world_stop	global	kernel/lib/occupancy.tkb

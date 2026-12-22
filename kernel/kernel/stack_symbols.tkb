@@ -1,0 +1,37 @@
+// The linker's static kernel stacks (GitHub issues #377, #378, #1032),
+// moved from process.tkb and the arm64 mm/mmu.tkb by #1841 slice 18: both
+// name them, and a symbol is declared once.
+//
+// Each stack is one KERNEL_STACK_RUN_BYTES run (process.tkb): run_bottom is
+// the run's start, bottom the start of the usable upper half, top where SP
+// stands when the stack is empty. The runs are contiguous in this order:
+// the boot stack, the secondary cores' stacks, then one overflow/IRQ pair
+// per CPU, up to percpu_stack_end.
+//
+// Current limitations (2026-12-22):
+// - Only the arm64 linker scripts (kernel/arch/arm64/boot/link.ld,
+//   link_qemu.ld) define these symbols. No riscv linker script does, so a
+//   riscv image that reaches a user of one fails to link.
+// - Declaring them says nothing about guard pages: process.tkb's
+//   KERNEL_STACK_GUARD_BYTES says which architecture maps one.
+
+// Where entry.S puts SP before any Takibi code runs.
+extern symbol boot_stack_run_bottom;
+extern symbol boot_stack_bottom;
+extern symbol boot_stack_top;
+extern symbol secondary_stack_run_bottom;
+extern symbol secondary_stack_bottom;
+extern symbol secondary_stack_top;
+extern symbol overflow_stack_run_bottom;
+extern symbol overflow_stack_bottom;
+extern symbol overflow_stack_top;
+// GitHub issue #378: the stack an IRQ handler runs on. The frame stays on
+// whichever kernel stack was interrupted -- it is the interrupted
+// context, and dispatch may hand back a different process's frame -- so
+// what moved here is the handler's own depth, which is the half that used
+// to add to every process's worst case.
+extern symbol irq_stack_run_bottom;
+extern symbol irq_stack_bottom;
+extern symbol irq_stack_top;
+// The end of the last CPU's overflow/IRQ pair.
+extern symbol percpu_stack_end;
