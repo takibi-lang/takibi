@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2373 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2378 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 273 |
+| class `worker-slip` (a slip in a worker's own procedure) | 276 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -80,11 +80,11 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 334 |
-| kernel | 674 |
+| kernel | 675 |
 | linux_user | 24 |
 | model | 53 |
 | test | 519 |
-| tooling | 578 |
+| tooling | 579 |
 | docs | 99 |
 | hardware | 12 |
 | other | 34 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 757 |
+| test | 758 |
 | qemu | 51 |
 | hardware | 51 |
-| review | 1355 |
+| review | 1356 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,8 +112,8 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 67 |
 | build check | 784 |
-| test | 515 |
-| none | 624 |
+| test | 516 |
+| none | 625 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 81 | 125 | 6 | 10 | 118 | 204 | 23 | 4 | 9 | 0 | 0 | 580 |
+| 2026-12 | 81 | 126 | 6 | 10 | 118 | 205 | 23 | 4 | 9 | 0 | 0 | 582 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 144 | 6 | 15 | 400 | 1 | 580 |
+| 2026-12 | 8 | 4 | 2 | 145 | 6 | 15 | 401 | 1 | 582 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 51 | 9 | 10 | 234 | 136 | 140 | 580 |
+| 2026-12 | 51 | 9 | 10 | 234 | 137 | 141 | 582 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -421,3 +421,8 @@ every total and trend below leaves them out.
 | D2910 | 2026-12-22 | tooling | every wait for a land shared the 2700 s lease limit, set for a board or suite hold, while a hardware.lock land held land.lock for 3374 s (and a full land up to 3482 s), so worker lanes that only had to wait ended red; 38 of the lock land's 56 minutes were one single-threaded simulator during which the host stood idle | test | #2006 |
 | D2911 | 2026-12-22 | worker-slip | the new timing control slowcheck_land_quiet.sh was committed without its recorded run beside a CPU hog, so langcheck and the relayout member that reruns it went red | build check | #2006 |
 | D2940 | 2026-12-22 | compiler | code generation loads the slice or pointer base of an indexed place after it evaluates the index, and after the assigned value, so h.p[0] = move_it(&h) stores into the slice that move_it installed | none | #2133 |
+| D2941 | 2026-12-22 | worker-slip | the first red ash run of the walk-wake probe was started in the worker's own worktree and kernel sources were then edited while its build checks still ran, so buildcheck-process-current-phase failed on the half-edited tree and the run proved nothing | none | #1957 |
+| D2942 | 2026-12-22 | worker-slip | the in-place ppoll first wrote its errno floor as a 64-bit literal and the pipe reader bit as 1 << 32, which do not fit the 32-bit usize the riscv32-ptr32 check types the kernel with | none | #1957 |
+| D2943 | 2026-12-22 | tooling | the init-obligation cold-time budget had no headroom left on main (RPi5 4.98 s of 5.0 s), so the first kernel change adding array index and init sites (ppoll's poll table, 43 obligations, 0.11 s) failed kernelbuild | none | #1957,#1999 |
+| D2944 | 2026-12-22 | kernel | ppoll never looked at its sigsetsize argument, so a mask of any claimed size was read as 8 bytes where Linux's set_user_sigmask answers EINVAL | test | #1957,#1225 |
+| D2945 | 2026-12-22 | worker-slip | the sigsetsize row first took /bin/signal-boundary to 91 raw casts, over its trusted-module row of 86; langcheck refused it | build check | #1957 |
