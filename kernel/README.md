@@ -12,8 +12,9 @@ and the development container verifies the response with real `curl`.
 - Raspberry Pi firmware and TF-A hand control to a minimal AArch64 EL2 shim.
 - The shim performs required architectural setup and drops once to EL1.
 - The monolithic kernel and its drivers run at EL1.
-- PSCI starts core 1 through its own stack and EL2-to-EL1 transition. After
-  validating shared-MMU visibility, both cores run ordinary processes.
+- PSCI starts the other cores, up to four in all, each through its own stack
+  and EL2-to-EL1 transition. After validating shared-MMU visibility, every
+  online core runs ordinary processes.
 - RPi5 UART RX, RP1 Cadence GEM Ethernet, and RP1 xHCI USB are all dispatched
   through GIC-400 and RP1 MIP0/MSI-X interrupts; the ARM generic timer (PPI
   #30) provides a periodic wake source so Ethernet's retry loops keep their
@@ -1907,15 +1908,15 @@ common/platform view `.expected` files are the actual contracts; the
 list below is orientation for a reader deciding whether a workload will
 run, not a specification.
 
-- **Execution model: two admitted scheduler cores, and a kernel that does not
-  preempt in EL1.** Core 1 runs the persistent CPU-bound B fixture; other
-  processes stay on core 0, so this is not yet general affinity or permission
-  for filesystem/network processes to migrate. A timer interrupt taken inside
-  a syscall only *requests* a reschedule, so the switch
-  happens on the way out and a handler always runs to completion
-  (Linux's `CONFIG_PREEMPT_NONE`); and interrupt handlers touch no shared
-  state, which the effect system enforces by rejecting `locks` on an
-  `!{interrupt}` function. The first two are constants in
+- **Execution model: up to four scheduler cores, and a kernel that does not
+  preempt in EL1.** A process may run on every online core unless
+  `sched_setaffinity` restricts it (`SYSCALLS.md`). A timer interrupt taken
+  inside a syscall only *requests* a reschedule, so the switch
+  happens on the way out and a syscall handler always runs to completion
+  (Linux's `CONFIG_PREEMPT_NONE`). An interrupt handler may take a lock whose
+  holders mask interrupts; the effect system rejects one that reaches a lock
+  taken with interrupts open, or that may block, allocate or log
+  (`../EFFECTS.md`). The core count and the preemption setting are constants in
   `kernel/lib/execution_model.tkb`; mutable-state coverage checks require each
   remaining single-context assumption to be explicit, so changing
   either one fails the build at every site that depends on it rather than
@@ -1994,8 +1995,8 @@ run, not a specification.
   controlling terminal, or foreground/background job control.
 - **Processes.** A pooled `ProcessRecord` scheduler table with no
   process-count ceiling, with lazily backed kernel stacks and directly owned
-  address-space page tables. Both cores run ordinary processes after core 1
-  proves autonomous EL1 entry and shared-MMU visibility.
+  address-space page tables. Every online core runs ordinary processes once
+  it has proved autonomous EL1 entry and shared-MMU visibility.
   `execve` resolves `argv[0]` as an ext2 path, validates a bounded ELF
   metadata window, and streams each PT_LOAD page from the file. Static
   BusyBox applets such as `/bin/echo` are hard links to its ELF, so their
@@ -2103,9 +2104,11 @@ the [project board](https://github.com/orgs/takibi-lang/projects/2).
 ## Future kernel targets
 
 RPi5 and QEMU/AArch64 (see "QEMU/AArch64 integration" above) are both
-implemented today. The intended next port is QEMU/RISC-V, now that a second
-AArch64 platform has made the real architecture boundary (what is
-CPU-generic versus board/platform-specific) concrete in practice.
+implemented today. The next port is 32-bit RISC-V (RV32IMA, Sv32). Its
+architecture code is under `arch/riscv/`; `make riscv32-kernel-qemu` boots a
+test harness that takes traps, timer interrupts and inter-hart interrupts,
+turns Sv32 on and enters a small user program. The kernel itself, with its
+processes, filesystem and network, does not run there yet.
 
 ## Additional dependencies
 

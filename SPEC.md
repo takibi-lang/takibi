@@ -4397,7 +4397,8 @@ fn f() {
   calling convention, zero runtime cost -- the distinction is entirely in
   the OCaml-side type checker.
 
-Migrated so far: `kernel/lib/growable_pool.tkb` (`pool: *GrowablePool`),
+Migrated so far: `linux_user/growable_pool/growable_pool_lib.tkb`
+(`pool: *GrowablePool`),
 `kernel/lib/freelist.tkb` (`FreelistCore`/`Freelist`), `kernel/lib/
 slotmap.tkb` (`SlotMap`), `kernel/lib/refcount_slotmap.tkb`
 (`RefcountSlotMap`) -- every parameter of these four small "resource pool"
