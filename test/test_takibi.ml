@@ -40853,23 +40853,67 @@ fn push(h: &mut H, n: usize) { h.len = n; }
             ") borrows authority 0 by "; "= pool drop_share region_unpin(";
             "pool unlock region_pool_unlock(" ]));
     Alcotest.test_case "the coverage table names every function left out, and why" `Quick (fun () ->
-      let dir = Filename.temp_dir "takibi-ir-" "" in
-      let read name = In_channel.with_open_bin (Filename.concat dir name) In_channel.input_all in
-      Fun.protect ~finally:(fun () ->
-        List.iter (fun n -> Sys.remove (Filename.concat dir n)) ["ir.txt"; "ir-coverage.tsv"];
-        Sys.rmdir dir) (fun () ->
+      let table = Filename.temp_file "takibi-ir-" ".tsv" in
+      let source = Filename.temp_file "takibi-ir-" ".tkb" in
+      Fun.protect ~finally:(fun () -> Sys.remove table; Sys.remove source) (fun () ->
         with_gap "struct H { len: usize; }\nfn good() { }\n\
                   fn bad(h: &H) -> usize { let n = h.len; return h.len; }"
-          (fun types prog -> ignore (Ir_lower.write ~dir types prog));
+          (fun types prog -> ignore (Ir_lower.write ~tables:[table]
+             ~sources:[source] ~entries:[] types prog));
+        let lines = List.tl (String.split_on_char '\n'
+            (In_channel.with_open_bin table In_channel.input_all)) in
         let rows = List.filter_map (fun l -> match String.split_on_char '\t' l with
-          | [f; _; _; status; at; why] -> Some (f, (status, (at, why))) | _ -> None)
-          (List.tl (String.split_on_char '\n' (read "ir-coverage.tsv"))) in
+          | [f; _; _; status; at; why] -> Some (f, (status, (at, why))) | _ -> None) lines in
         Alcotest.(check (list (pair string (pair string (pair string string))))) "rows"
           [ "good", ("lowered", ("-", "-"));
             "bad", ("unsupported", ("3:34", gap));
             "bad", ("unsupported", ("3:48", gap)) ] rows;
-        Alcotest.(check bool) "not in ir.txt" false
-          (contains_substring (read "ir.txt") "fn bad")));
+        Alcotest.(check bool) "the source and its digest" true
+          (List.mem ("d41d8cd98f00b204e9800998ecf8427e\t" ^ source) lines)));
+    Alcotest.test_case "the program: declarations, initial values, entries" `Quick
+      (on_arm64 (fun () ->
+        with_ir "enum Color: u8 { Red = 2; Green; }
+          struct Pair { a: u32; b: Color; }
+          struct dma_fixed Rx { private bytes: [u8; 64]; }
+          private let mut rx: Rx align(64);
+          linear opaque struct Token;
+          variant Got { None; Some(u32); }
+          const N: usize = 3;
+          let base: usize = 4096;
+          let copy: usize = base;
+          let regs: *io u32 = unsafe { 0x1000 as *io u32 };
+          let mut plain: u32;
+          let mut pairs: [Pair; 2] align(16) = { { 1, Color::Green }, { 2, Color::Red } };
+          let low: i32 = -5;
+          let many: usize = N;
+          extern fn outside(p: *u8) -> usize !{unsafe};
+          extern symbol image_end;
+          fn main() -> i32 { return 0; }"
+          (fun types prog ->
+            let program, gaps = Ir_lower.program_of (Ir_lower.context types prog) prog ~entries:["main"] [] in
+            Alcotest.(check int) "gaps" 0 (List.length gaps);
+            let text = Ir.program_text program in
+            List.iter (fun w -> if not (contains_substring text w) then
+                Alcotest.failf "no %S in:\n%s" w text)
+              [ "enum Color: u8 { Red = 2; Green = 3 }";
+                "struct Pair { a: u32; b: Color }";
+                "struct dma_fixed Rx"; "= CPU token of Rx";
+                "linear opaque Token"; "variant Got { None; Some(u32) }";
+                "global @copy: usize = 4096 usize";
+                "global @regs: *io u32 = 4096"; "global mut @plain: u32 = zero";
+                "global mut @pairs: [Pair; 2] align 16 = \
+                 {{1 u32, Color::Green}, {2 u32, Color::Red}}";
+                "global @low: i32 = -(5 i32)"; "global @many: usize = 3 usize";
+                "extern fn outside(*u8) -> usize !{unsafe}";
+                "extern symbol image_end"; "entry main" ])));
+    Alcotest.test_case "a global without a form for its value is a gap" `Quick (fun () ->
+      with_ir "let mut a: usize = 1;" (fun types prog ->
+        let prog = List.map (function
+          | Ast.LetDef (n, t, Some e, al, m, p, loc) ->
+              Ast.LetDef (n, t, Some { e with desc = Ast.Deref e }, al, m, p, loc)
+          | item -> item) prog in
+        Alcotest.(check (list string)) "names" ["a"]
+          (List.map fst (snd (Ir_lower.program_of (Ir_lower.context types prog) prog ~entries:[] [])))));
     Alcotest.test_case "every construct without a lowering is an error naming it" `Quick
       (rejects "f" "struct H { len: usize; } fn f(h: &H, n: usize) -> usize {\n\
                     let s = h.len;\n\
@@ -41004,7 +41048,30 @@ fn push(h: &mut H, n: usize) { h.len = n; }
       let broken = { f with blocks = List.map (fun (b : Ir.block) ->
         { b with instrs = [] }) f.blocks } in
       Alcotest.(check bool) "value used but never computed" true
-        (Ir.problems broken <> []));
+        (Ir.problems broken <> []);
+      (* A value of one arm used after the arms join, and one used by an
+         instruction before the one that computes it. *)
+      let g = lowered "g" "fn g(c: bool, n: usize) -> usize {\n\
+                           let mut r: usize = 0;\n\
+                           if (c) { r = n; } else { r = 1; }\n\
+                           return r; }" in
+      Alcotest.(check (list string)) "sound" [] (Ir.problems g);
+      let of_arm = List.concat_map (fun (b : Ir.block) ->
+        match b.instrs, b.term with
+        | instrs, Goto _ -> List.filter_map (fun (i : Ir.instr) ->
+            if i.ty <> None then Some i.id else None) instrs
+        | _ -> []) g.blocks in
+      let stolen = { g with blocks = List.map (fun (b : Ir.block) ->
+        match b.term with
+        | Return (Some _) -> { b with term = Return (Some (Value (List.hd of_arm))) }
+        | _ -> b) g.blocks } in
+      let says what f = List.exists (fun p -> contains_substring p what) (Ir.problems f) in
+      Alcotest.(check bool) "an arm's value after the join" true
+        (says "before it is computed" stolen);
+      let reversed = { g with blocks = List.map (fun (b : Ir.block) ->
+        { b with instrs = List.rev b.instrs }) g.blocks } in
+      Alcotest.(check bool) "used above its instruction" true
+        (says "before it is computed" reversed));
     Alcotest.test_case "nothing is recorded unless the IR is asked for" `Quick (fun () ->
       ignore (infer "fn f(n: usize) -> usize { return n + 1; }");
       Alcotest.(check int) "types" 0 (Expr_types.Table.length Expr_types.actual));

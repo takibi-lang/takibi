@@ -306,6 +306,77 @@ type func = {
   blocks : block list;  (* the first one is the entry *)
 }
 
+(* ---- The program around the functions ----------------------------------- *)
+
+(* What a global holds before the first instruction runs. A tree of constants:
+   nothing here reads memory. The value of another immutable global or of a
+   `const` is written out. *)
+type initial =
+  | Zero                               (* no value was given *)
+  | Constant of const * Ast.type_expr
+  | Converted of { value : initial; ty : Ast.type_expr }
+  | Negated of { value : initial; ty : Ast.type_expr }
+  | Composed of aggregate * initial list  (* in the order of the declaration *)
+  | File_bytes of string               (* embed_file: the path *)
+  | Dma_owner of string
+      (* the compiler's place for a fixed DMA record's token: full, with the
+         CPU's token *)
+
+type global = {
+  global_name : string;
+  global_ty : Ast.type_expr;
+  writable : bool;
+  global_align : int option;           (* a declared align(N) *)
+  initial : initial;
+  global_loc : Ast.loc;
+}
+
+(* What the registries say about a struct beyond its fields. *)
+type struct_role = Io | Publication | Fixed_dma | Per_cpu
+
+(* The types that places, aggregates and cases name. *)
+type declaration =
+  | Struct of {
+      name : string;
+      kind : Ast.opaque_kind option;   (* linear or affine *)
+      statics : Ast.static_param list; (* erased *)
+      fields : (string * Ast.type_expr) list;
+      packed : bool;
+      align : int option;
+      roles : struct_role list }
+  | Enum of { name : string; underlying : Ast.type_expr;
+              cases : (string * int) list;
+              open_ : bool (* other values of [underlying] are valid too *) }
+  | Variant of { name : string; types : string list; statics : Ast.static_param list;
+                 cases : (string * Ast.type_expr option) list; must_use : bool }
+  | View of { name : string; kind : Ast.opaque_kind; statics : Ast.static_param list }
+  | Opaque of { name : string; kind : Ast.opaque_kind }
+
+type external_ =
+  | External_function of {
+      name : string;
+      params : Ast.type_expr option list;
+      ret : Ast.type_expr option;
+      effects : string list }
+  | External_symbol of string          (* its value is its address *)
+
+(* Where control enters the program from outside it. *)
+type entry =
+  | Entry of string                    (* --external-entry: a definition key *)
+  | Vector of { slot : int; target : string }
+      (* a function, an exception entry or an external symbol *)
+  | Exception_entry of { symbol : string; parts : (string * string) list }
+      (* the generated save, dispatch and restore; [parts] as declared *)
+  | Exception_restore of { symbol : string; parts : (string * string) list }
+
+type program = {
+  declarations : declaration list;
+  externals : external_ list;
+  globals : global list;
+  entries : entry list;
+  functions : func list;
+}
+
 (* ---- Traversal ---------------------------------------------------------- *)
 
 let authority_places = function
@@ -383,7 +454,43 @@ let successors = function
   | Switch { cases; default; _ } -> List.map snd cases @ Option.to_list default
   | Return _ | Unreachable -> []
 
-(* Each problem is a defect of the lowering, not of the program. *)
+(* The immediate dominator of each block that the entry reaches, as positions
+   in reverse postorder (Cooper, Harvey and Kennedy). [order] maps a label to
+   its position; the entry is 0 and is its own dominator. *)
+let dominators blocks entry =
+  let order = Hashtbl.create 16 and postorder = ref [] in
+  let rec visit label = match Hashtbl.find_opt blocks label with
+    | Some b when not (Hashtbl.mem order label) ->
+        Hashtbl.replace order label (-1);
+        List.iter visit (successors b.term);
+        postorder := b :: !postorder
+    | _ -> () in
+  visit entry;
+  let nodes = Array.of_list !postorder in
+  Array.iteri (fun n (b : block) -> Hashtbl.replace order b.label n) nodes;
+  let predecessors = Array.make (Array.length nodes) [] in
+  Array.iteri (fun n b -> List.iter (fun label ->
+    match Hashtbl.find_opt order label with
+    | Some s -> predecessors.(s) <- n :: predecessors.(s)
+    | None -> ()) (successors b.term)) nodes;
+  let idom = Array.make (Array.length nodes) (-1) in
+  if nodes <> [||] then idom.(0) <- 0;
+  let rec meet a b =
+    if a = b then a else if a > b then meet idom.(a) b else meet a idom.(b) in
+  let changed = ref true in
+  while !changed do
+    changed := false;
+    for n = 1 to Array.length nodes - 1 do
+      let found = List.fold_left (fun acc p ->
+        if idom.(p) < 0 then acc else if acc < 0 then p else meet acc p)
+        (-1) predecessors.(n) in
+      if found <> idom.(n) then begin idom.(n) <- found; changed := true end
+    done
+  done;
+  (order, idom)
+
+(* Each problem is a defect of the lowering, not of the program. It runs on
+   every function of every build, so a sound function costs no text. *)
 let problems (f : func) : string list =
   let out = ref [] in
   let bad fmt = Printf.ksprintf (fun s -> out := s :: !out) fmt in
@@ -394,59 +501,49 @@ let problems (f : func) : string list =
   List.iter (fun l ->
     if Hashtbl.mem locals l.local_id then bad "local #%d is declared twice" l.local_id;
     Hashtbl.replace locals l.local_id ()) f.locals;
-  (* Lowering numbers a value before every instruction that uses it, and a
-     value is used only in the blocks its definition dominates. A forward
-     walk with the intersection of the predecessors' values checks both. *)
-  let results = Hashtbl.create 64 in
+  (* Each value: the block that computes it, and whether that has happened
+     when the walk below is in the same block. *)
+  let results = Hashtbl.create 64 and computed = Hashtbl.create 64 in
+  let defined = Hashtbl.create 64 in
   List.iter (fun b -> List.iter (fun i ->
-    if Hashtbl.mem results i.id then bad "%%%d is defined twice" i.id;
-    Hashtbl.replace results i.id i) b.instrs) f.blocks;
-  let module S = Set.Make (Int) in
-  let entry_values : (int, S.t) Hashtbl.t = Hashtbl.create 16 in
-  let after b start = List.fold_left (fun s i ->
-    if i.ty = None then s else S.add i.id s) start b.instrs in
-  let rec flow work = match work with
-    | [] -> ()
-    | (label, incoming) :: rest ->
-        let known = match Hashtbl.find_opt entry_values label with
-          | None -> Some incoming
-          | Some old ->
-              let met = S.inter old incoming in
-              if S.equal met old then None else Some met in
-        (match known, Hashtbl.find_opt blocks label with
-         | None, _ -> flow rest
-         | Some _, None -> bad "bb%d does not exist" label; flow rest
-         | Some values, Some b ->
-             Hashtbl.replace entry_values label values;
-             let out = after b values in
-             flow (List.map (fun n -> (n, out)) (successors b.term) @ rest)) in
-  (match f.blocks with
-   | [] -> bad "no blocks"
-   | entry :: _ -> flow [(entry.label, S.empty)]);
+    if Hashtbl.mem defined i.id then bad "%%%d is defined twice" i.id;
+    Hashtbl.replace defined i.id ();
+    if i.ty <> None then Hashtbl.replace results i.id b.label) b.instrs) f.blocks;
+  let order, idom = match f.blocks with
+    | [] -> bad "no blocks"; (Hashtbl.create 1, [||])
+    | entry :: _ -> dominators blocks entry.label in
+  (* A value is defined once, so every path has computed it exactly when its
+     block dominates the use. *)
+  let rec dominates a b = a = b || (b > a && dominates a idom.(b)) in
+  let declared n = Hashtbl.mem locals n in
   List.iter (fun b ->
-    let start = Option.value (Hashtbl.find_opt entry_values b.label)
-        ~default:S.empty in
-    let live = ref start in
-    let reachable = Hashtbl.mem entry_values b.label in
+    let here = Hashtbl.find_opt order b.label in
     let use where = function
-      | Value n when not (Hashtbl.mem results n) -> bad "%s uses undefined %%%d" where n
-      | Value n when reachable && not (S.mem n !live) ->
-          bad "%s uses %%%d before it is computed" where n
-      | _ -> () in
-    let check_root where p = match p.root with
-      | Local n when not (Hashtbl.mem locals n) -> bad "%s names undeclared local #%d" where n
-      | _ -> () in
+      | Const _ -> ()
+      | Value n ->
+          match Hashtbl.find_opt results n with
+          | None -> bad "%s uses undefined %%%d" (where ()) n
+          | Some home ->
+              let ready = match here, Hashtbl.find_opt order home with
+                | None, _ -> true          (* unreachable *)
+                | Some _, _ when home = b.label -> Hashtbl.mem computed n
+                | Some h, Some d -> dominates d h
+                | Some _, None -> false in
+              if not ready then
+                bad "%s uses %%%d before it is computed" (where ()) n in
     List.iter (fun i ->
-      let where = Printf.sprintf "instruction %d" i.id in
+      let where () = Printf.sprintf "instruction %d" i.id in
       List.iter (use where) (op_operands i.op);
-      List.iter (check_root where)
-        (List.concat_map nested_places (op_places i.op));
+      List.iter (fun place -> List.iter (fun p -> match p.root with
+        | Local n when not (declared n) ->
+            bad "%s names undeclared local #%d" (where ()) n
+        | _ -> ()) (nested_places place)) (op_places i.op);
       (match i.op with
        | (Storage_live n | Storage_dead n | Cpu_begin n | Cpu_end n)
-         when not (Hashtbl.mem locals n) -> bad "%s names undeclared local #%d" where n
+         when not (declared n) -> bad "%s names undeclared local #%d" (where ()) n
        | _ -> ());
-      if i.ty <> None then live := S.add i.id !live) b.instrs;
-    List.iter (use (Printf.sprintf "bb%d's terminator" b.label))
+      Hashtbl.replace computed i.id ()) b.instrs;
+    List.iter (use (fun () -> Printf.sprintf "bb%d's terminator" b.label))
       (term_operands b.term);
     List.iter (fun n -> if not (Hashtbl.mem blocks n) then
       bad "bb%d leads to bb%d, which does not exist" b.label n)
@@ -827,4 +924,74 @@ let func_text (f : func) : string =
       | Return (Some o) -> "return " ^ operand_text o
       | Unreachable -> "unreachable" in
     line "  %s  ; %s" term (at block.term_loc)) f.blocks;
+  Buffer.contents b
+
+let rec initial_text = function
+  | Zero -> "zero"
+  | Constant (c, ty) -> operand_text (Const (c, ty))
+  | Converted { value; ty } ->
+      Printf.sprintf "%s as %s" (initial_text value) (type_text ty)
+  | Negated { value; _ } -> Printf.sprintf "-(%s)" (initial_text value)
+  | Composed (_, parts) ->
+      Printf.sprintf "{%s}" (String.concat ", " (List.map initial_text parts))
+  | File_bytes path -> Printf.sprintf "file %S" path
+  | Dma_owner record -> "CPU token of " ^ record
+
+(* Everything of a program except its functions, one item on each line. *)
+let program_text (p : program) : string =
+  let b = Buffer.create 4096 in
+  let line fmt = Printf.ksprintf (fun s ->
+    Buffer.add_string b s; Buffer.add_char b '\n') fmt in
+  let kind = function Ast.KindLinear -> "linear " | Ast.KindAffine -> "affine "
+    | Ast.KindPlain -> "" in
+  let statics = function
+    | [] -> ""
+    | ps -> Printf.sprintf "[%s]" (String.concat ", "
+        (List.map (fun (n, t) -> n ^ ": " ^ type_text t) ps)) in
+  let align = function None -> "" | Some n -> Printf.sprintf " align %d" n in
+  let role = function
+    | Io -> " io" | Publication -> " publish" | Fixed_dma -> " dma_fixed"
+    | Per_cpu -> " per_cpu" in
+  List.iter (function
+    | Struct { name; kind = k; statics = ps; fields; packed; align = a; roles } ->
+        line "%sstruct%s%s %s%s { %s }%s"
+          (match k with None -> "" | Some k -> kind k)
+          (String.concat "" (List.map role roles)) (if packed then " packed" else "")
+          name (statics ps)
+          (String.concat "; " (List.map (fun (f, t) -> f ^ ": " ^ type_text t) fields))
+          (align a)
+    | Enum { name; underlying; cases; open_ } ->
+        line "enum %s: %s { %s%s }" name (type_text underlying)
+          (String.concat "; " (List.map (fun (c, v) -> Printf.sprintf "%s = %d" c v) cases))
+          (if open_ then "; _" else "")
+    | Variant { name; types; statics = ps; cases; must_use } ->
+        line "%svariant %s%s%s { %s }" (if must_use then "must_use " else "") name
+          (match types with
+           | [] -> "" | ts -> Printf.sprintf "(%s)" (String.concat ", " ts))
+          (statics ps)
+          (String.concat "; " (List.map (fun (c, payload) -> match payload with
+             | None -> c | Some t -> Printf.sprintf "%s(%s)" c (type_text t)) cases))
+    | View { name; kind = k; statics = ps } -> line "%sview %s%s" (kind k) name (statics ps)
+    | Opaque { name; kind = k } -> line "%sopaque %s" (kind k) name) p.declarations;
+  List.iter (function
+    | External_function { name; params; ret; effects } ->
+        line "extern fn %s(%s) -> %s%s" name
+          (String.concat ", " (List.map (function
+             | Some t -> type_text t | None -> "?") params))
+          (match ret with None -> "void" | Some t -> type_text t)
+          (match effects with
+           | [] -> "" | es -> Printf.sprintf " !{%s}" (String.concat ", " es))
+    | External_symbol name -> line "extern symbol %s" name) p.externals;
+  List.iter (fun g ->
+    line "global%s @%s: %s%s = %s  ; %s:%d" (if g.writable then " mut" else "")
+      g.global_name (type_text g.global_ty) (align g.global_align)
+      (initial_text g.initial) (Ast.source_file_of_loc g.global_loc)
+      g.global_loc.pos_lnum) p.globals;
+  let parts ps = String.concat ", " (List.map (fun (k, v) -> k ^ " " ^ v) ps) in
+  List.iter (function
+    | Entry key -> line "entry %s" key
+    | Vector { slot; target } -> line "entry vector %d %s" slot target
+    | Exception_entry { symbol; parts = ps } -> line "entry exception %s (%s)" symbol (parts ps)
+    | Exception_restore { symbol; parts = ps } ->
+        line "entry restore %s (%s)" symbol (parts ps)) p.entries;
   Buffer.contents b

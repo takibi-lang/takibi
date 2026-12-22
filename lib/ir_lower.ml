@@ -1460,34 +1460,182 @@ let lower_func ctx (f : func) : (Ir.func, unsupported list) result =
           | problems -> Error (List.map (fun p ->
               { construct = "internal: " ^ p; at = f.def_loc }) problems)
 
-let lower_program types prog =
-  let ctx = context types prog in
+let lower_functions ctx prog =
   List.filter_map (function
     | FuncDef f -> Some (f, lower_func ctx f)
     | _ -> None) prog
 
+let lower_program types prog = lower_functions (context types prog) prog
+
+(* ---- The program around the functions ------------------------------------ *)
+
+(* The value a global starts with. It has the forms that code generation
+   accepts for one (Llvm_gen.gen_global); [named] gives the value of an
+   immutable global or a `const`. *)
+let rec initial_of ctx named ty (e : expr) : Ir.initial =
+  let again = initial_of ctx named in
+  match e.desc with
+  | Unsafe inner -> again ty inner
+  | IntLit n -> Constant (Int n, ty)
+  | BoolLit b -> Constant (Bool b, ty)
+  | EnumVariant (enum, case) -> Constant (Enum (enum, case), ty)
+  | SizeOf t -> Constant (Size_of t, ty)
+  | AlignOf t -> Constant (Align_of t, ty)
+  | OffsetOf (t, field) -> Constant (Offset_of (t, field), ty)
+  | ContainsStableOwner t -> Constant (Contains_stable_owner t, ty)
+  | Call ("src_loc", []) -> Constant (Src_loc e.loc, ty)
+  | EmbedFile path -> File_bytes path
+  | Cast (target, inner) ->
+      (* A literal under a cast has no width of its own. *)
+      let value = again target inner in
+      (match value with
+       | Constant (Int _, _) when target = ty -> Converted { value; ty }
+       | _ when target = ty -> Converted { value; ty }
+       | _ -> Converted { value = Converted { value; ty = target }; ty })
+  | BinOp (Sub, { desc = IntLit 0L; _ }, inner) ->
+      Negated { value = again ty inner; ty }
+  | Var name ->
+      (match Hashtbl.find_opt named name with
+       | Some (ty, init) -> again ty init
+       | None -> unsupported e.loc "global initializer '%s'" name)
+  | StructLit parts ->
+      (match shape ty with
+       | TypeArray (element, _) ->
+           Composed (Array_value, List.map (again element) parts)
+       | TypeNamed name | TypeIndexed (name, _) ->
+           (match StringMap.find_opt name ctx.types.structs with
+            | Some (fields, _, _) when List.compare_lengths fields parts = 0 ->
+                Composed (Struct_value name,
+                          List.map2 (fun (_, t) part -> again t part) fields parts)
+            | _ -> unsupported e.loc "internal: initializer of '%s'" name)
+       | t -> unsupported e.loc "internal: initializer of '%s'" (Ir.type_text t))
+  | _ -> unsupported e.loc "this global initializer"
+
+(* No wildcard: a new top-level form must say here what it is. *)
+let program_of ctx prog functions ~entries : Ir.program * (string * unsupported) list =
+  let types = ctx.types in
+  let named = Hashtbl.create 64 and gaps = ref [] in
+  let declarations = ref [] and externals = ref [] and globals = ref [] in
+  let from_program = ref [] in
+  let add list x = list := x :: !list in
+  let roles name =
+    List.filter_map (fun (has, role) -> if has then Some role else None)
+      [ (Io_struct_registry.is_io name, Ir.Io);
+        (Publish_registry.is_publish name, Publication);
+        (Dma_fixed_registry.is_fixed name, Fixed_dma);
+        (Per_cpu_registry.is_store name, Per_cpu) ] in
+  let struct_ name kind statics fields packed align =
+    add declarations (Ir.Struct { name; kind; statics; fields; packed; align;
+                                  roles = roles name }) in
+  let keys = Hashtbl.create 64 in
+  List.iter (function
+    | FuncDef f ->
+        Hashtbl.add keys f.name (Call_graph.definition_key types f)
+    | _ -> ()) prog;
+  List.iter (function
+    | FuncDef _ -> ()                  (* [functions] *)
+    | ConstDef (name, ty, init, _) ->  (* written out where it is used *)
+        Hashtbl.replace named name (ty, init)
+    | LetDef (name, ty, init, align, writable, _, loc) ->
+        let global_ty = match StringMap.find_opt name types.Types.globals, ty with
+          | Some t, _ | None, Some t -> t
+          | None, None -> TypeI32 in
+        (match init with
+         | Some init when not writable -> Hashtbl.replace named name (global_ty, init)
+         | _ -> ());
+        (try
+          let initial = match init with
+            | Some init -> initial_of ctx named global_ty init
+            | None ->
+                match Dma_fixed_registry.record_of_slot_global name with
+                | Some record -> Ir.Dma_owner record
+                | None -> Zero in
+          add globals { Ir.global_name = name; global_ty; writable;
+                        global_align = align; initial; global_loc = loc }
+        with Unsupported u -> gaps := (name, u) :: !gaps)
+    | ExternFuncDef (name, params, ret, effects, _) ->
+        add externals (Ir.External_function { name; params = List.map snd params; ret;
+          effects = Option.value effects ~default:[] })
+    | ExternSymbolDef (name, _) -> add externals (Ir.External_symbol name)
+    | StructDef (name, fields, packed, align, _, _) ->
+        struct_ name None [] fields packed align
+    | OwnedStructDef (name, kind, statics, fields, packed, align, _, _, _) ->
+        struct_ name (Some kind) statics fields packed align
+    | EnumDef (name, _, _, open_) ->
+        let info = StringMap.find name types.Types.enums in
+        add declarations (Ir.Enum { name; underlying = info.underlying;
+                                    cases = info.variants; open_ })
+    | VariantDef (name, statics, cases, must_use, _) ->
+        add declarations (Ir.Variant { name; types = []; statics; cases; must_use })
+    | GenericVariantDef (name, tys, statics, cases, must_use, _) ->
+        add declarations (Ir.Variant { name; types = tys; statics; cases; must_use })
+    | ViewDef (name, kind, statics, _, _) ->
+        add declarations (Ir.View { name; kind; statics })
+    | OpaqueStructDef (name, kind, _, _) -> add declarations (Ir.Opaque { name; kind })
+    | VectorTableDef (slots, _) ->
+        List.iter (fun (slot, target) ->
+          add from_program (Ir.Vector { slot; target })) slots
+    | ExceptionEntryDef (symbol, parts, _) ->
+        add from_program (Ir.Exception_entry { symbol; parts })
+    | ExceptionRestoreDef (symbol, parts, _) ->
+        add from_program (Ir.Exception_restore { symbol; parts })
+    | GenericStructDef _               (* its instances are StructDefs *)
+    | ProtocolDef _                    (* its functions are FuncDefs *)
+    | UseDef _ -> ()) prog;
+  let named_entries = List.concat_map (fun name ->
+    List.map (fun key -> Ir.Entry key) (Hashtbl.find_all keys name)) entries in
+  ({ declarations = List.rev !declarations; externals = List.rev !externals;
+     globals = List.rev !globals; entries = named_entries @ List.rev !from_program;
+     functions }, List.rev !gaps)
+
 (* ---- The driver's report --------------------------------------------------- *)
 
-(* Writes `ir.txt` (the functions that lower, in program order) and
-   `ir-coverage.tsv` (every function), and returns what does not lower. *)
-let write ~dir types prog =
+(* A control only: the function of this name is reported as not lowering. *)
+let fault = ref ""
+
+let table_file = "ir-coverage.tsv"
+let sources_mark = "# sources"
+
+(* Lowers the program. Each of [tables] gets one row for every function, and one for a
+   global whose value has no form here; then the MD5 of every source file, so
+   that a reader can tell a table of other sources (scripts/
+   buildcheck_ir_coverage.py). [text] gets the program that lowers. Returns
+   what does not. *)
+let write ?text ~tables ~sources ~entries types prog =
   let line_column (loc : loc) =
     Printf.sprintf "%d:%d" loc.pos_lnum (loc.pos_cnum - loc.pos_bol + 1) in
-  let results = lower_program types prog in
-  Out_channel.with_open_bin (Filename.concat dir "ir.txt") (fun out ->
-    List.iter (function
-      | _, Ok func -> output_string out (Ir.func_text func ^ "\n")
-      | _, Error _ -> ()) results);
-  Out_channel.with_open_bin (Filename.concat dir "ir-coverage.tsv") (fun out ->
-    output_string out "function\tfile\tdefined\tstatus\tat\tconstruct\n";
-    List.iter (fun (f, result) ->
-      let row = Printf.fprintf out "%s\t%s\t%s\t%s\t%s\t%s\n"
-          (Call_graph.definition_key types f) (source_file_of_loc f.def_loc)
-          (line_column f.def_loc) in
-      match result with
-      | Ok _ -> row "lowered" "-" "-"
-      | Error list -> List.iter (fun u ->
-          row "unsupported" (line_column u.at) u.construct) list) results);
+  let ctx = context types prog in
+  let results = List.map (fun ((f : func), result) ->
+    if f.name = !fault then
+      (f, Error [{ construct = "a planted fault"; at = f.def_loc }])
+    else (f, result)) (lower_functions ctx prog) in
+  let program, gaps = program_of ctx prog ~entries
+      (List.filter_map (fun (_, r) -> Result.to_option r) results) in
+  Option.iter (fun file ->
+    Out_channel.with_open_bin file (fun out ->
+      output_string out (Ir.program_text program ^ "\n");
+      List.iter (fun func -> output_string out (Ir.func_text func ^ "\n"))
+        program.functions)) text;
+  List.iter (fun file ->
+    Out_channel.with_open_bin file (fun out ->
+      output_string out "function\tfile\tdefined\tstatus\tat\tconstruct\n";
+      let row = Printf.fprintf out "%s\t%s\t%s\t%s\t%s\t%s\n" in
+      List.iter (fun (f, result) ->
+        let row = row (Call_graph.definition_key types f)
+            (Call_graph.function_file f) (line_column f.def_loc) in
+        match result with
+        | Ok _ -> row "lowered" "-" "-"
+        | Error list -> List.iter (fun u ->
+            row "unsupported" (line_column u.at) u.construct) list) results;
+      List.iter (fun (name, u) ->
+        row ("global " ^ name) (Call_graph.relative (source_file_of_loc u.at)) (line_column u.at)
+          "unsupported" (line_column u.at) u.construct) gaps;
+      Printf.fprintf out "%s\n" sources_mark;
+      List.iter (fun source ->
+        Printf.fprintf out "%s\t%s\n" (Digest.to_hex (Digest.file source)) source)
+        sources)) tables;
   List.concat_map (function
     | _, Ok _ -> []
-    | f, Error list -> List.map (fun u -> (f, u)) list) results
+    | (f : func), Error list ->
+        List.map (fun u -> (Printf.sprintf "function '%s'" f.name, u)) list) results
+  @ List.map (fun (name, u) -> (Printf.sprintf "global '%s'" name, u)) gaps

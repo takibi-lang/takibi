@@ -66,7 +66,9 @@
 | `--internal-check-pointer-bits` | `<bits>` | type-check usize/isize at this width instead of the target's (riscv32 lane; object not for linking) |
 | `--internal-no-object` | - | run every check and generate the module, but write no object or IR (ptr32 lane) |
 | `--internal-report-phase` | - | at exit, print the last compile phase reached to stderr as 'takibi-phase: <phase>' (riscv32 lane) |
-| `--internal-ir` | `<dir>` | lower every function to the common IR and write <dir>/ir.txt and <dir>/ir-coverage.tsv; a construct with no lowering is an error (docs/COMMON_IR.md) |
+| `--internal-ir` | `<dir>` | lower the program to the common IR and write <dir>/ir.txt and <dir>/ir-coverage.tsv; a construct with no lowering is an error (docs/COMMON_IR.md) |
+| `--require-ir` | - | with --facts, reject a function or global that the common IR cannot express, and write ir-coverage.tsv (docs/COMMON_IR.md) |
+| `--internal-ir-fault` | `<function>` | with --require-ir or --internal-ir, treat this function as one with no lowering (fault control) |
 | `--internal-allow-unused` | - | accept a function nothing reachable uses (rejected by default) |
 
 ## Fact files
@@ -82,6 +84,7 @@
 | `useclosure.tsv` | each file's use edges, then names used from outside its use closure (#1860) |
 | `generated-switches.tsv` | generated exception stack handoff edges (docs/CALL_GRAPH.md) |
 | `source-signatures.tsv` | source function return signatures, including unused generic templates (docs/CALL_GRAPH.md) |
+| `ir-coverage.tsv` | each function and whether the common IR has it, then the MD5 of each source; only with --require-ir (docs/COMMON_IR.md) |
 | `globals.tsv` | each mutable global's protection, then every use (docs/GLOBAL_PROTECTION.md) |
 | `fields.tsv` | each struct field, with reads and writes of that field name (docs/GLOBAL_PROTECTION.md) |
 | `heldguards.tsv` | the guards held at each call |

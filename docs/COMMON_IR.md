@@ -141,11 +141,12 @@ statement. There is no partial function to use by mistake.
 to a missing block, a local without a declaration, and a value that is used
 where some path has not computed it. A problem makes the function an error.
 
-**Running it.** `--internal-ir DIR` lowers every function and writes
-`DIR/ir.txt` (the functions that lower) and `DIR/ir-coverage.tsv` (one row for
-each function, and one for each unsupported construct). If a function does not
-lower, the compile reports each construct as an error and exits with status 1.
-Without the flag nothing is recorded, lowered or reported.
+**Running it.** `--internal-ir DIR` lowers the program and writes `DIR/ir.txt`
+(section 8, then the functions that lower) and `DIR/ir-coverage.tsv`.
+`--require-ir` with `--facts DIR` does the same without the text, for a build
+that only wants to know that everything lowers. With either flag, a function
+or global that does not lower is an error for each construct, and the compile
+exits with status 1. Without them nothing is recorded, lowered or reported.
 
 **Kept apart from external tools.** The IR has no notion of LLVM, Rust MIR or
 an SMT encoding. An adapter for one of them reads this IR (#2141, #2182).
@@ -366,7 +367,7 @@ to the register block, and is a `Volatile` access of the field.
 
 ## 7. Lowering of each operation
 
-"Slice" is the implementation slice of section 8 that adds the lowering.
+"Slice" is the implementation slice of section 9 that adds the lowering.
 Until then the operation is reported as unsupported.
 
 | Operation of the memory model | Instruction | Slice |
@@ -376,7 +377,7 @@ Until then the operation is reported as unsupported.
 | `src_loc` | constant operand; it keeps the position, not the packed number | 2 |
 | `static_assert` | none; it has no effect at run time | 1 |
 | string, `bs"..."` | constant operand of a read-only type | 1 |
-| `embed_file` | a global; it cannot appear in a function | - |
+| `embed_file` | the first value of a global (section 8); it cannot appear in a function | 6 |
 | arithmetic, comparison, `~` | `Binary`, `Bitnot`; the operands' type gives the width; division carries evidence that the divisor is not zero | 1 |
 | integer and pointer casts | `Convert`; a cast to a range carries evidence | 1 |
 | `checked_*`, `min`, `max`, `wrapping_*`, `i32_min` | `Compute` of a closed set | 2 |
@@ -440,7 +441,7 @@ Until then the operation is reported as unsupported.
 | `io_read_span`, `io_write_span`, `io_span_*`, `io_readv`, `io_writev` | `Io_span` | 5 |
 | **Machine** | `Machine` with the row of `Instr_spec`, whose `role` says whether it masks or unmasks interrupts | 2 |
 | `interrupt_wait`, `interrupt_notify` | `Cpu_event` | 2 |
-| `vector_table`, `exception_entry`, `exception_restore` | not functions; listed as roots of the program | 6 |
+| `vector_table`, `exception_entry`, `exception_restore` | not functions; `entry` items of the program (section 8) | 6 |
 
 A call of a compiler-generated function that has no row and no operation is
 reported as unsupported, although its body is ordinary code. As an ordinary
@@ -450,13 +451,56 @@ call it would lose what the memory model says about the operation.
 columns `function`, `file`, `defined`, `status`, `at` and `construct`. A
 function that lowers has one row with the status `lowered` and is in `ir.txt`.
 A function that does not has one row with the status `unsupported` for each
-construct, and is not in `ir.txt`. A list of violations is complete only for
-the `lowered` functions, so a tool that prints one also prints the others.
-Both files are written before the compiler reports the errors. An `extern fn`,
-`vector_table`, `exception_entry` and `exception_restore` have no body and no
-row.
+construct, and is not in `ir.txt`. A global whose first value has no form here
+has a row with the name `global NAME`. A list of violations is complete only
+for the `lowered` functions, so a tool that prints one also prints the others.
 
-## 8. Slices
+After the rows comes the line `# sources`, and then the MD5 and the path of
+every source file. A reader stops at that line, or uses the digests to refuse
+a table of other sources. The compiler removes an older table when it starts,
+so a compile that fails or that does not ask for a table leaves none.
+
+**The gate.** The builds of both kernels, their production images, the EL0
+programs, the riscv32 kernels and `linux_user` pass `--require-ir`.
+`scripts/buildcheck_ir_coverage.py` then refuses a table that is missing, that
+is of other sources, or whose functions are not those of the same compile's
+`callgraph.tsv`. `make langcheck` runs its control, which plants each fault.
+The variants of a kernel that only a test builds are not in the gate.
+
+## 8. The program around the functions
+
+`Ir_lower.program_of` gives what an interpreter needs before the first
+instruction. `ir.txt` starts with it, one item on each line:
+
+```text
+struct publish Event { seq: usize; code: usize }
+extern fn outside(*u8) -> usize !{unsafe}
+global mut @slot: Event align 64 = zero  ; a.tkb:12
+global @low: i32 = -(5 i32)  ; a.tkb:14
+entry main
+entry vector 5 el1_irq
+```
+
+- **Declarations**: structs (linear or affine, erased parameters, fields,
+  packing, alignment, and whether they are `io`, `publish`, `dma_fixed` or
+  `per_cpu`), enums with the value of each case, variants, views and opaque
+  structs. There are no offsets or sizes: only the target knows them, and
+  `sizeof` stays a question. A generic struct is present as its instances. A
+  generic variant is present once, with its type parameters.
+- **Externals**: functions without a body, and symbols.
+- **Globals**: type, `mut`, alignment and the first value. The value is a tree
+  of constants, conversions, negations, aggregates and file contents; it is
+  not folded, because folding is the target's work. A global without a value
+  is `zero`. The place that the compiler makes for a `dma_fixed` record starts
+  full, with the CPU's token.
+- **Entries**: the functions named by `--external-entry`, and each
+  `vector_table` slot, `exception_entry` and `exception_restore` with its
+  parts. The generated register code of an exception entry is not in the IR.
+
+Not here: which lock guards a global (each access says it, section 4), and
+that some code runs before `main` (assembly).
+
+## 9. Slices
 
 1. Types, printer, recording, driver flag; the rows marked 1.
 2. Memory helpers, value built-ins, fences, `src_loc`, machine instructions.
@@ -466,9 +510,6 @@ row.
 5. Publication, device protocols, DMA, `IoHandle`, spans.
 6. Globals with their initializers, declarations and roots, so that an
    interpreter can start a program. From here a function that does not lower
-   is an error in `make langcheck`.
+   is an error in every build that a land runs.
 
-Each slice lands alone. With slice 5 every function of both kernels, of the
-riscv32 kernels and of `linux_user` lowers. The reference interpreter (#2134)
-does not need slice 6 to start: until then it takes the initial values of
-globals from the program, not from the IR.
+Each slice lands alone.

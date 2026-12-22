@@ -50,6 +50,7 @@ let fact_files = [
   ("useclosure.tsv", "each file's use edges, then names used from outside its use closure (#1860)");
   ("generated-switches.tsv", "generated exception stack handoff edges (docs/CALL_GRAPH.md)");
   ("source-signatures.tsv", "source function return signatures, including unused generic templates (docs/CALL_GRAPH.md)");
+  ("ir-coverage.tsv", "each function and whether the common IR has it, then the MD5 of each source; only with --require-ir (docs/COMMON_IR.md)");
   ("globals.tsv", "each mutable global's protection, then every use (docs/GLOBAL_PROTECTION.md)");
   ("fields.tsv", "each struct field, with reads and writes of that field name (docs/GLOBAL_PROTECTION.md)");
   ("heldguards.tsv", "the guards held at each call");
@@ -94,6 +95,7 @@ let () =
   let no_object = ref false in
   let report_phase = ref false in
   let ir_dir = ref "" in
+  let require_ir = ref false in
   let target_cpu = ref "" in
   let target_features = ref "" in
   let debug_info = ref false in
@@ -257,7 +259,12 @@ let () =
        code generation sees it, and without the flag it is not built. *)
     flag "--internal-ir" Development ~arg:("<dir>", "a directory")
       (Arg (fun v -> ir_dir := v))
-      "lower every function to the common IR and write <dir>/ir.txt and <dir>/ir-coverage.tsv; a construct with no lowering is an error (docs/COMMON_IR.md)";
+      "lower the program to the common IR and write <dir>/ir.txt and <dir>/ir-coverage.tsv; a construct with no lowering is an error (docs/COMMON_IR.md)";
+    flag "--require-ir" Development (on require_ir)
+      "with --facts, reject a function or global that the common IR cannot express, and write ir-coverage.tsv (docs/COMMON_IR.md)";
+    flag "--internal-ir-fault" Development ~arg:("<function>", "a function name")
+      (Arg (fun v -> Ir_lower.fault := v))
+      "with --require-ir or --internal-ir, treat this function as one with no lowering (fault control)";
     flag "--internal-allow-unused" Development (off reject_unused_functions)
       "accept a function nothing reachable uses (rejected by default)";
   ] in
@@ -293,6 +300,19 @@ let () =
      a compile without it are switched on here, and the two written at
      exit are registered (allocwords first, so it runs last and counts the
      obligation files too, as the old flag order did). *)
+  if !require_ir && not facts_on then begin
+    Printf.eprintf "Error: --require-ir requires --facts\n"; exit 1
+  end;
+  if !Ir_lower.fault <> "" && not !require_ir && !ir_dir = "" then begin
+    Printf.eprintf "Error: --internal-ir-fault requires --require-ir or --internal-ir\n";
+    exit 1
+  end;
+  (* GitHub issue #2133: a compile that stops early, or no longer asks for
+     the table, must not leave the table of an older one. *)
+  List.iter (fun dir ->
+    if dir <> "" then
+      let table = Filename.concat dir Ir_lower.table_file in
+      if Sys.file_exists table then Sys.remove table) [!ir_dir; !facts_dir];
   if facts_on then begin
     mkdir_p !facts_dir;
     Def_extent.enabled := true;
@@ -548,7 +568,7 @@ let () =
     (* HM type inference -- catches type errors and produces resolved types *)
     enter "type-check";
     Type_inf.set_held_guard_audit_enabled facts_on;
-    Expr_types.enabled := !ir_dir <> "";
+    Expr_types.enabled := !ir_dir <> "" || !require_ir;
     let prog_types = Typechecker.infer_program prog in
     if !dma_fixed_module <> "" then
       Module_scope.check_record_module ~name:!dma_fixed_module
@@ -681,14 +701,20 @@ let () =
       if errors <> [] then exit 1
     end;
 
-    if !ir_dir <> "" then begin
+    if !ir_dir <> "" || !require_ir then begin
       enter "ir";
-      mkdir_p !ir_dir;
-      let missing = Ir_lower.write ~dir:!ir_dir prog_types prog in
-      List.iter (fun (f, { Ir_lower.construct; at }) ->
+      if !ir_dir <> "" then mkdir_p !ir_dir;
+      let missing = Ir_lower.write
+          ?text:(if !ir_dir = "" then None
+                 else Some (Filename.concat !ir_dir "ir.txt"))
+          ~tables:((if !ir_dir = "" then []
+                    else [Filename.concat !ir_dir Ir_lower.table_file])
+                   @ if !require_ir then [fact Ir_lower.table_file] else [])
+          ~sources:compiled_files ~entries:(List.rev !external_entries)
+          prog_types prog in
+      List.iter (fun (what, { Ir_lower.construct; at }) ->
         report_error (Ast.source_loc at) (Printf.sprintf
-          "function '%s' has no common IR: %s has no lowering yet"
-          f.Ast.name construct)) missing;
+          "%s has no common IR: %s has no lowering yet" what construct)) missing;
       if missing <> [] then exit 1;
       Expr_types.reset ()
     end;
