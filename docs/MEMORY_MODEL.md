@@ -498,7 +498,9 @@ Counts are from text searches at 27230cc5 and are approximate.
 | DMA buffers and rings | legal; section 7 describes them. #2047 reports two virtio stores in the wrong order for D2 |
 | Atomics, about 1,900 calls | legal. About 60 parameters must change from `&mut` cell to `&` cell (#2135's count) |
 | Interrupt handlers | shared cells are legal. Plain per-CPU fields fall under P4, which nothing checks. `reschedule_pending` in `process.tkb` is one to check: the tick sets it, and the syscall return path reads and clears it under `preempt_off`, which does not mask interrupts |
-| `slice_copy` within one buffer, about 14 | legal: all have constant ranges that do not overlap |
+| `slice_copy` within one buffer, about 14 | the two ranges are constant and do not overlap. In six functions a header view of the same bytes is live at that call, which breaks B4 |
+| Packet headers, 14 functions | **not legal as written**: a `&mut` header view is used together with the slice it was made from, mostly around a checksum. In `build_syn_ack`, making the view again after the slice was used removes it at no cost in code size |
+| `syscall_scratch`, 10 functions | **not legal as written**: one buffer of the call's own slot is used or borrowed again while an earlier slice of it is live |
 | Raw pointer parameters, 188 | legal; each access through one needs `unsafe` |
 
 ### Records reached through a pin or a witness
