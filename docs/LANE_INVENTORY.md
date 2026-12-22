@@ -94,6 +94,7 @@ run stamps `<git common dir>/takibi-land/fullcheck-pass`; land.sh prints
 |---|---|---|
 | riscv-tier-full | integration | `make riscv-tier RISCV_TIER=full` (docs/RISCV_TIERS.md) |
 | perf-weekly | measurement | the #1158 time/space record (docs/perf/) |
+| ir-interp-check | host | every linux_user program gives the same output in the reference interpreter of the common IR (docs/IR_INTERPRETER.md); `make linuxcheck` compares those that are not expensive |
 
 ## Signal probe drain evidence
 

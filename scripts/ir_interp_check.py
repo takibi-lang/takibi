@@ -7,6 +7,11 @@ exit status. The interpreter must run a program to the same end, or refuse it
 for the reason that REFUSED names. A program that is refused without being
 listed, or that is listed and runs, is an error: nothing is skipped silently.
 The same holds for VIOLATIONS, the programs that break a rule.
+
+`make linuxcheck` runs it with --quick: without the programs in EXPENSIVE, and
+with a lower limit of instructions for the others. A new program is therefore
+compared at every land, and fails there if it is too long. The limit counts
+instructions, not seconds, so a busy host does not change the result.
 """
 import argparse
 import concurrent.futures
@@ -46,6 +51,14 @@ NOT_RUN = {"ext2_host"}
 LONG = {"fdt": 10_000_000_000}
 LIMIT = 200_000_000
 SHORT = 1_000_000  # for a program listed above as too long
+# Left out of --quick.
+EXPENSIVE = {"block_cache", "intrusive_pool", "lz4", "pool_container", "riscv_fdt",
+             "tcp_pool_shape", "uart_rx_ring"}
+QUICK_LIMIT = 1_000_000  # below half a second of CPU time
+TOO_LONG = """{name} runs more than {limit} instructions in the interpreter, the limit
+  of `make linuxcheck` for one program. Make its loops shorter if that tests as
+  much. If not, add it to EXPENSIVE in scripts/ir_interp_check.py: `make
+  fullcheck` still compares it."""
 
 
 def compiles(objects):
@@ -61,13 +74,16 @@ def compiles(objects):
     return found
 
 
-def run(name, command, long):
+def run(name, command, long, quick_limit=None):
     refusal = None if long and name in LONG else REFUSED.get(name)
     limit = SHORT if refusal and refusal.startswith("limit") else LONG.get(name, LIMIT)
+    limit = quick_limit or limit
     native = subprocess.run([f"linux_user/{name}/{name}.exe"], capture_output=True)
     ours = subprocess.run([*command, "--internal-ir-run", "main",
                            "--internal-ir-run-limit", str(limit)], capture_output=True)
     message = ours.stderr.decode(errors="replace")
+    if quick_limit and ours.returncode == 126 and "limit of instructions" in message:
+        return name, "FAIL", TOO_LONG.format(name=name, limit=quick_limit)
     for status, verdict, reason in ((126, "refused", refusal),
                                     (124, "violates", VIOLATIONS.get(name))):
         if reason:
@@ -88,29 +104,38 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--long", action="store_true",
-                        help="also run the programs that need minutes")
+                        help="also run the program that needs minutes")
+    parser.add_argument("--quick", action="store_true",
+                        help="leave out the expensive programs and limit the others")
+    parser.add_argument("--quick-limit", type=int, default=QUICK_LIMIT,
+                        help="instructions for one program with --quick")
     parser.add_argument("objects", nargs="+", help="linux_user/X/X_exe.o")
     args = parser.parse_args()
-    objects = [o for o in args.objects if o.split("/")[1] not in NOT_RUN]
+    too_long = {name for name, why in REFUSED.items() if why.startswith("limit")}
+    left_out = NOT_RUN | (EXPENSIVE | too_long if args.quick else set())
+    objects = [o for o in args.objects if o.split("/")[1] not in left_out]
     commands = compiles(objects)
     missing = [o for o in objects if o.split("/")[1] not in commands]
     if missing or not commands:
         sys.exit(f"ir_interp_check: no compile command found for {missing}")
-    listed = set(REFUSED) | set(VIOLATIONS)
-    unknown = sorted(listed - set(commands)) if len(objects) > len(listed) else []
+    # A partial run, by hand or in a test, does not judge the lists.
+    listed = set(REFUSED) | set(VIOLATIONS) | EXPENSIVE | NOT_RUN
+    given = {o.split("/")[1] for o in args.objects}
+    unknown = sorted(listed - given) if len(given) > len(listed) else []
     if unknown:
         sys.exit(f"ir_interp_check: a listed program does not exist: {unknown}")
     counts = {"same": 0, "refused": 0, "violates": 0, "FAIL": 0}
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         for name, verdict, detail in pool.map(
-                lambda item: run(*item, args.long), sorted(commands.items())):
+                lambda item: run(*item, args.long,
+                                 args.quick_limit if args.quick else None), sorted(commands.items())):
             counts[verdict] += 1
             if verdict != "same":
                 print(f"{verdict:8} {name}: {detail}")
     print(f"ir_interp_check: {counts['same']} programs end as the compiled ones do, "
           f"{counts['refused']} refused and "
           f"{counts['violates']} breaking a borrow rule as listed, {counts['FAIL']} failed, "
-          f"{len(args.objects) - len(objects)} not run ({', '.join(sorted(NOT_RUN))})")
+          f"{len(args.objects) - len(objects)} not run ({', '.join(sorted(given & left_out))})")
     sys.exit(1 if counts["FAIL"] else 0)
 
 

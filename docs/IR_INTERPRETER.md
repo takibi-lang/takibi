@@ -162,16 +162,20 @@ before it already ends what depends on the authority.
 ## Comparison with the compiled programs
 
 `make ir-interp-check` runs every `linux_user` program both ways and compares
-output and exit status. 102 of 123 end the same way, and `fdt` does too with
-`--long` (2 minutes). Nine break a borrow rule, which nothing enforces until
+output and exit status. 103 of 123 end the same way. Nine break a borrow rule, which nothing enforces until
 #2135. The others are refused. `scripts/ir_interp_check.py` lists each with
 its reason and also checks that what they printed before that
 is right; `byte_slice` runs a loop too long for an
 interpreter, and `ext2_host` is not tried because it needs system calls.
 
-It costs about 100 seconds of CPU time, two thirds of it in four long programs
-(`uart_rx_ring`, `pool_container`, `lz4`, `tcp_pool_shape`), so no land
-runs it. Run it after a change to the lowering or the interpreter.
+It costs about 3 minutes of CPU time, most of it in `fdt`, `uart_rx_ring`,
+`pool_container` and `lz4`. `make fullcheck` runs it once a week.
+`make linuxcheck`, and so every land, runs `ir_interp_check.py --quick`, which
+costs about 8 seconds. It leaves out only the programs that the script names in
+`EXPENSIVE` and those that never end in time. So a new program is compared from
+its first land. One that needs more than 1,000,000 instructions fails there,
+with a message that says what to do. After a change to the lowering or the
+interpreter, run all of it by hand.
 
 A difference is a defect of one side. Known differences:
 

@@ -1143,6 +1143,10 @@ linuxcheck: linuxbuild compiler-fuzz
 		done; \
 		exit $$fail \
 	'
+	@# GitHub issue #2134: the same programs in the reference interpreter of
+	@# the common IR, without the few that are long.
+	@$(NICE_HEAVY) python3 scripts/test_ir_interp_check.py
+	@$(NICE_HEAVY) python3 scripts/ir_interp_check.py --quick $(LINUX_USER_BINS:.exe=_exe.o)
 	@# GitHub issue #1388: wait_status again with the signals it uses
 	@# ignored, as under nohup; the probe resets them, so the host oracle
 	@# answers the same whatever the caller inherited.
@@ -2789,11 +2793,11 @@ $(IR_COVERAGE_STAMP): $(USE_CLOSURE_OBJS) scripts/buildcheck_ir_coverage.py
 
 ## ir-interp-check: every linux_user program in the reference interpreter of the
 ## common IR, compared with the compiled program (#2134,
-## docs/IR_INTERPRETER.md). About 90 s of CPU time, so no lane runs it;
-## `make ir-interp-check LONG=--long` adds the ones that need minutes.
+## docs/IR_INTERPRETER.md). `make linuxcheck` leaves out the expensive ones
+## (--quick); `make fullcheck` runs all of them, some for minutes.
 .PHONY: ir-interp-check
 ir-interp-check: linuxbuild
-	@$(NICE_HEAVY) python3 scripts/ir_interp_check.py $(LONG) $(LINUX_USER_BINS:.exe=_exe.o)
+	@$(NICE_HEAVY) python3 scripts/ir_interp_check.py --long $(LINUX_USER_BINS:.exe=_exe.o)
 
 .PHONY: ir-coverage-control
 ir-coverage-control: build
@@ -4114,6 +4118,8 @@ _kernelbuild: _kernelbuild-test-production-delta
 ##   riscv-tier-full  `make riscv-tier RISCV_TIER=full` (docs/RISCV_TIERS.md;
 ##       its FPGA lanes need FPGA_I9_FLASH_KERNEL=1 from the caller).
 ##   perf-weekly  the #1158 time/space record (docs/perf/).
+##   ir-interp-check  every linux_user program in the reference interpreter
+##       (#2134); every land compares the ones that are not expensive.
 KERNEL_PRODUCTION_BOOT_TIMEOUT ?= 120
 # The production boots' artifact root; slowcheck_kernel_net_readiness.py points
 # it at a temporary directory so its planted runners leave _build alone (#1801).
@@ -4121,7 +4127,7 @@ KERNEL_PRODUCTION_ARTIFACT_ROOT ?= $(CURDIR)/_build
 # The runner is a variable so slowcheck_kernel_net_readiness.py can plant one
 # that never reaches the prompt and see the recipe fail (#1800, D51).
 KERNEL_PRODUCTION_BOOT_RUNNER ?= scripts/run_kernel_shell_qemu.sh
-FULLCHECK_LANES := riscv-tier-full perf-weekly
+FULLCHECK_LANES := riscv-tier-full perf-weekly ir-interp-check
 FULLCHECK_RECEIPT = $(shell git rev-parse --git-common-dir 2>/dev/null)/takibi-land/fullcheck-pass
 .PHONY: fullcheck kernelcheck-production-qemu _kernelcheck-production-qemu riscv-tier-full
 fullcheck:
