@@ -2,8 +2,8 @@
   "date": "2026-12-22",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "8c331914ed1ce230fdb8b698e32838f058ee154adea0a2b7a5a6db8d7ee79353",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 4ad47248: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #2134, lanes: only the Makefile changes, which runs the reference interpreter's comparison in linuxcheck and fullcheck. No compiler, .tkb, C, assembly or linker source changes. All 226 object, ELF and image files under kernel/build and linux_user have the SHA-256 that the compiler of 47060040a gives them. Accounting boundary: both linked arm64 kernels and production images. Previous review: issue #2134 slices 1-4.",
+  "source_sha256": "07c10ad274eef19c696727b59ff3118a2a04445d3cd209e88e0d5ea80ecaf660",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 21533605: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #2135 step 1: a list of borrow conflicts on the analysis-only common IR, in the compiler, behind a flag that is off by default. No .tkb, C, assembly or linker source changes. All 226 object, ELF and image files under kernel/build and linux_user are compared with those of the compiler of 47060040a and are identical. Accounting boundary: both linked arm64 kernels and production images. Previous review: issue #2134 lanes.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
