@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2380 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2382 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 520 |
-| tooling | 580 |
+| tooling | 582 |
 | docs | 99 |
 | hardware | 12 |
 | other | 34 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 758 |
+| test | 759 |
 | qemu | 51 |
 | hardware | 51 |
-| review | 1358 |
+| review | 1359 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,8 +111,8 @@ every total and trend below leaves them out.
 | type system | 317 |
 | compiler lint | 20 |
 | model check | 67 |
-| build check | 787 |
-| test | 516 |
+| build check | 788 |
+| test | 517 |
 | none | 624 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 81 | 126 | 6 | 10 | 119 | 206 | 23 | 4 | 9 | 0 | 0 | 584 |
+| 2026-12 | 81 | 126 | 6 | 10 | 119 | 208 | 23 | 4 | 9 | 0 | 0 | 586 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 145 | 6 | 15 | 403 | 1 | 584 |
+| 2026-12 | 8 | 4 | 2 | 146 | 6 | 15 | 404 | 1 | 586 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 51 | 9 | 10 | 237 | 137 | 140 | 584 |
+| 2026-12 | 51 | 9 | 10 | 238 | 138 | 140 | 586 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -428,3 +428,5 @@ every total and trend below leaves them out.
 | D2945 | 2026-12-22 | worker-slip | the sigsetsize row first took /bin/signal-boundary to 91 raw casts, over its trusted-module row of 86; langcheck refused it | build check | #1957 |
 | D2950 | 2026-12-22 | tooling | qemu_shell_gdbserver.py opened its stub on TCP port 18698 by default, which is also the oops lane's serial port and is the same in every worktree, and printed the attach command even when QEMU had refused the port, so GDB could attach to another run's socket | build check | #2011 |
 | D2951 | 2026-12-22 | test | the fdt-multibank lane chose its gdbstub port by binding port 0 and closing it before QEMU bound it, so another process could take the port in between and GDB could patch the wrong guest | build check | #2011 |
+| D2952 | 2026-12-22 | tooling | buildcheck_riscv32_compile.py compared only the undefined function names and the first diagnostic of the riscv32 mm/process core, which does not compile yet, so an ordinary type error in any of its files, riscv arch files included, passed the check | build check | #1841 |
+| D2953 | 2026-12-22 | tooling | a new riscv file that only the type-check-only core set compiles was committed without the exemption row buildcheck_kernel_source_coverage.py requires, so the land failed at the end of allcheck | test | #1841,#1973 |
