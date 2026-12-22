@@ -2,11 +2,11 @@
   "date": "2026-12-22",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "07c10ad274eef19c696727b59ff3118a2a04445d3cd209e88e0d5ea80ecaf660",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 21533605: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #2135 step 1: a list of borrow conflicts on the analysis-only common IR, in the compiler, behind a flag that is off by default. No .tkb, C, assembly or linker source changes. All 226 object, ELF and image files under kernel/build and linux_user are compared with those of the compiler of 47060040a and are identical. Accounting boundary: both linked arm64 kernels and production images. Previous review: issue #2134 lanes.",
+  "source_sha256": "3f1b9d3c7061730d346d368391abe20d995e6b674df373ab9cd24a57e8c161d6",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto dd394423: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #1714: the checker and code generation keep no condition fact about an address-taken local or a mutable global. Only compiler sources change; no .tkb, C, assembly or linker source of the kernel does. Accounting boundary: both linked arm64 kernels and production images, scripts/space_delta.py against 2c59f0222 (issue #2134's lanes). Previous review: issue #2134.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Code only: text grows by 48 bytes on QEMU and 64 bytes on RPi5, in the test and the production images alike. Data, BSS, every data symbol and usable_ram_start are unchanged; no storage or allocation is added.",
+  "assessment": "Both production images are byte-identical to the base. Text, data, BSS and usable_ram_start of both test-root kernels are unchanged and no data or read-only symbol changed size. No kernel site needed an edit.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
