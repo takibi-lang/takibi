@@ -5,6 +5,7 @@
 // an edit to this list. Paths are relative to this file.
 module arch {
     "mm/mmu.tkb",
+    "mm/mmu_space.tkb",
     "mm/user_pte.tkb",
     "mm/user_fault.tkb",
     "../../platform/soc_i9/mmu_layout.tkb"

@@ -731,6 +731,9 @@ CORE_SET = [
     # user_probe_root_write_byte, which address_space and process_image
     # call; it uncovers no further undefined name.
     "kernel/mm/user_memory.tkb",
+    # #1841 slice 16 (maintainer decision D1 A): the arch operations over
+    # kernel/mm types. No image links them yet; this is their only compile.
+    "kernel/arch/riscv/mm/mmu_space.tkb",
 ]
 CORE_FRONTIER = ("type-check", "Undefined function: platform_world_stop_notify")
 # The functions the core set's type-check reports undefined (#1841 slice
@@ -745,10 +748,9 @@ el1_preempt_spin_begin_address
 kernel_signal_return_deliver
 kernel_signal_return_deliver_selected
 kernel_syscall_uart_deliver kernel_syscall_wait4_deliver
-mmu_init_root mmu_process_stack_cache_pages
+mmu_process_stack_cache_pages
 mmu_process_stack_layout_ok mmu_process_stack_map mmu_process_stack_readable
-mmu_process_stack_release mmu_process_stack_va mmu_pte_clear
-mmu_pte_reprotect mmu_pte_update mmu_user_leaf_install
+mmu_process_stack_release mmu_process_stack_va
 platform_init platform_world_stop_notify
 virtio_blk_capacity_sectors
 """.split())

@@ -1,0 +1,122 @@
+use "kernel/arch/@/arch.tkb";
+use "kernel/arch/@/mm/mmu.tkb";
+use "kernel/arch/@/mm/user_pte.tkb";
+use "kernel/platform/soc_i9/mmu_layout.tkb";
+use "kernel/mm/page.tkb";
+use "kernel/mm/address_space.tkb";
+module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arch.tkb
+
+// GitHub issue #1841: the riscv32 operations that kernel/mm/address_space.tkb
+// calls and whose signatures name kernel/mm types or change a kernel/mm
+// witness, under the names kernel/arch/arm64/mm/mmu.tkb gives them. They are
+// apart from mm/mmu.tkb because riscv32-kernel-qemu links that file without
+// kernel/mm. This file only orders the stores and flushes; the raw entry
+// accessors are mm/mmu.tkb's.
+//
+// RISC-V needs no break-before-make: one aligned word store replaces a leaf,
+// and sfence.vma orders it before this hart's later walks. Unlike arm64, a
+// hart may also cache an INVALID entry, so a new leaf is flushed too.
+//
+// Current limitations (2026-12-22):
+// - TYPE-CHECKED, NOT EXECUTED. No riscv image links this file. It is
+//   compiled only in CORE_SET (scripts/buildcheck_riscv32_compile.py), whose
+//   compile stops after type-checking, so no code is generated for it
+//   either. The first image that links the process core runs it first.
+// - Type-checking compares the parameter and result types, the argument
+//   count and the indices with address_space.tkb's calls. It does not
+//   refuse a dropped changes_witness_CowMappingLoan or `requires init`, or a
+//   borrowed permit; the arm64 kernel compile accepts those too. They are
+//   the arm64 file's, kept by review.
+// - Every flush is THIS hart only, as in mm/mmu.tkb: another hart may keep a
+//   translation of a page released after mmu_pte_clear until the remote
+//   fence exists.
+// - After mmu_user_leaf_remove, address_space.tkb skips the ASID flush when
+//   the root's ASID is 0. That holds while asid.tkb never gives a live root
+//   0; a mode for harts without ASID bits must keep it or flush there.
+// - The process stack aliases (mmu_process_stack_*) are not here.
+
+// The flush does not depend on the ASID. arm64 skips it for ASID 0, a root
+// that was never activated; on a hart without ASID bits a live root may run
+// as 0 too, so that number proves nothing here. sfence_vma_va drops the page
+// in every address space, which is wider than needed and always enough.
+private inline fn sv32_leaf_replace(leaf_physical: usize,
+        index: {0..<SV32_TABLE_ENTRY_COUNT as usize}, old: usize, value: usize,
+        va: usize) {
+    if (old == value) { return; }
+    sv32_entry_write(leaf_physical, index, value);
+    sfence_vma_va(va);
+}
+
+inline fn mmu_pte_update(leaf_physical: usize,
+        root: borrow &AddressSpaceRoot @ root_storage,
+        address: usize @ root_address, generation: usize @ root_generation,
+        virtual_page: usize @ page,
+        value: usize @ descriptor, asid: usize,
+        permit: sink LeafInstall[root_storage, root_address, root_generation, page, descriptor])
+        !{changes_witness_CowMappingLoan} {
+    mmu_pte_update_resolved(leaf_physical, virtual_page, value);
+}
+
+private inline fn mmu_pte_update_resolved(leaf_physical: usize, virtual_page: usize,
+        value: usize) {
+    static_assert(USER_LEAF_ENTRY_COUNT == SV32_TABLE_ENTRY_COUNT,
+                  "a user leaf table is one whole Sv32 table");
+    let index: usize = virtual_page % SV32_TABLE_ENTRY_COUNT;
+    let old: usize = sv32_entry_read(leaf_physical, index);
+    sv32_leaf_replace(leaf_physical, index, old, value,
+                      USER_TEXT_VA + virtual_page * PAGE_SIZE);
+}
+
+// The completed flush is the lifetime boundary: on this hart the page may be
+// released once this returns.
+fn mmu_pte_clear(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
+        asid: usize, va: usize) !{changes_witness_CowMappingLoan} {
+    let old: usize = sv32_entry_read(leaf_physical, index);
+    sv32_leaf_replace(leaf_physical, index, old, 0, va);
+}
+
+must_use variant MmuPteReprotectResult { Absent; Reprotected; }
+
+// New attributes for the same frame: the frame number is kept, and the low
+// ten bits (V R W X U G A D and the two RSW bits) come from `flags`.
+fn mmu_pte_reprotect(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
+        flags: usize, asid: usize, va: usize)
+        -> MmuPteReprotectResult !{changes_witness_CowMappingLoan} {
+    let old: usize = sv32_entry_read(leaf_physical, index);
+    if (old == 0) { return MmuPteReprotectResult::Absent; }
+    let value: usize = (old & SV32_PTE_PPN_MASK) | (flags & SV32_ENTRY_FLAGS_MASK);
+    sv32_leaf_replace(leaf_physical, index, old, value, va);
+    return MmuPteReprotectResult::Reprotected;
+}
+
+fn mmu_clear_user_table(leaf_physical: usize) !{changes_witness_CowMappingLoan} {
+    for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
+        sv32_entry_write(leaf_physical, i, 0);
+    }
+}
+
+// Link an initialized leaf table into the root. A hart may have cached the
+// invalid root entry, and an sfence.vma with an address orders only leaf
+// entries, so the whole local TLB goes: once per 4 MiB of the user window,
+// when its first page is mapped.
+inline fn mmu_user_leaf_install(
+        root_physical: usize, branch: {0..<USER_LEAF_TABLE_COUNT as usize},
+        leaf: borrow PageOwner[page]) -> usize !{unsafe}
+        requires init(page_bytes(leaf)[0..<PAGE_SIZE]) {
+    let leaf_physical: usize = page_physical_address(leaf);
+    sv32_entry_write(root_physical, sv32_user_root_index(branch),
+                     (leaf_physical >> 2) | SV32_ENTRY_VALID);
+    sfence_vma();
+    return leaf_physical;
+}
+
+// Unlink a leaf table. As on arm64 the caller invalidates the root's ASID,
+// which covers every level, before the table's page is reused.
+fn mmu_user_leaf_remove(root_physical: usize, branch: {0..<USER_LEAF_TABLE_COUNT as usize})
+        !{changes_witness_CowMappingLoan} {
+    sv32_entry_write(root_physical, sv32_user_root_index(branch), 0);
+}
+
+inline fn mmu_init_root(run: borrow PageRunOwner[root_run]) {
+    mmu_init_root_physical(page_run_physical_address(run));
+}
