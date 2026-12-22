@@ -10,8 +10,10 @@
 //      prints PASS (#1671 slice d);
 //   4. lets every hart take TICKS_PER_HART interrupts from its own Sstc
 //      timer, with no tick sent between harts, and prints PASS (#1675);
-//   5. turns Sv32 on with an identity map of RAM and the devices, copies a
-//      small user program into a user page, and enters U through
+//   5. turns Sv32 on through the arch mmu API (#1841 slice 15: the kernel
+//      identity, a root and kernel_mmu_activate), checks that the live
+//      tables keep W^X and prints PASS;
+//   6. copies a small user program into a user page and enters U through
 //      riscv_trap_resume. The program writes one line with the rv32 Linux
 //      write call and exits; exit prints the user PASS line and stops
 //      through the SiFive test finisher.
@@ -24,6 +26,8 @@ use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/arch/@/kernel/ipi.tkb";
 use "kernel/arch/@/kernel/plic.tkb";
 use "kernel/arch/@/mm/sv32.tkb";
+use "kernel/platform/soc_i9/mmu_layout.tkb";
+use "kernel/arch/@/mm/mmu.tkb";
 use "kernel/boot/fdt.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
 use "kernel/arch/@/kernel/frame_record.tkb";
@@ -46,13 +50,14 @@ let FINISHER_PASS: u32 = 0x5555;
 // The timer fires after 1 ms: timebase-frequency / 1000 ticks.
 const TIMER_MS_PER_SECOND: usize = 1000;
 
-// The identity map: QEMU virt RAM (-m 8M, two megapages) and the first
-// megapage of each device window the harness touches (the test finisher at
-// 0x100000, the UART at 0x10000000).
-const RAM_BASE: usize = 0x80000000;
-const MEGAPAGE: usize = 0x400000;
+// The test finisher's megapage (0x100000), which only QEMU virt has: the
+// one device mm/mmu.tkb's root does not map.
 const DEVICE_LOW_BASE: usize = 0x0;
-const UART_MEGAPAGE_BASE: usize = 0x10000000;
+// The root's ASID: not 0, so the satp check sees the field, and the user
+// program runs under it.
+const HARNESS_ASID: usize = 1;
+// QEMU's rv32 implements every Sv32 ASID bit.
+const QEMU_ASID_BITS: usize = 9;
 // The user window: one leaf table at 0x40000000, code then stack.
 const USER_BASE: usize = 0x40000000;
 const USER_STACK_VA: usize = 0x40001000;
@@ -196,6 +201,18 @@ fn plic_pending_line() -> []const u8 {
 
 fn sv32_fail_line() -> []const u8 {
     return bs"FAIL riscv32 user: a page-table address is misaligned\n";
+}
+
+fn mmu_pass_line() -> []const u8 {
+    return bs"PASS riscv32 mmu: kernel identity W^X, satp names the root\n";
+}
+
+fn mmu_wx_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 mmu: a kernel page is mapped with the wrong permissions\n";
+}
+
+fn mmu_satp_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 mmu: satp does not name the root and its ASID\n";
 }
 
 fn user_pass_line() -> []const u8 {
@@ -653,25 +670,24 @@ fn plic_silence() {
     uart_tx_irq_disable();
 }
 
-// Identity-map RAM and the devices, map the user window, turn Sv32 on.
 // The harness runs identity-mapped, so a table's address is its physical
 // address.
+fn sv32_root_physical() -> usize {
+    return (sv32_root as *usize) as usize;
+}
+
+// Build a root through the arch mmu API, map the finisher and the user
+// window in it, turn Sv32 on.
 fn sv32_setup() -> bool !{unsafe} {
-    let root_physical: usize = (sv32_root as *usize) as usize;
+    let root_physical: usize = sv32_root_physical();
     let leaf_physical: usize = (sv32_user_leaf as *usize) as usize;
     let code_physical: usize = (user_code_page as *u32) as usize;
     let stack_physical: usize = (user_stack_page as *u8) as usize;
-    if (sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], RAM_BASE, RAM_BASE,
-                                      Sv32Mapping::KernelRwx)) == false
-        || sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], RAM_BASE + MEGAPAGE,
-                                         RAM_BASE + MEGAPAGE,
-                                         Sv32Mapping::KernelRwx)) == false
-        || sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], DEVICE_LOW_BASE,
-                                         DEVICE_LOW_BASE,
-                                         Sv32Mapping::KernelDevice)) == false
-        || sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], UART_MEGAPAGE_BASE,
-                                         UART_MEGAPAGE_BASE,
-                                         Sv32Mapping::KernelDevice)) == false
+    mmu_init_kernel_identity_tables();
+    mmu_init_root_physical(root_physical);
+    if (sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], DEVICE_LOW_BASE,
+                                      DEVICE_LOW_BASE,
+                                      Sv32Mapping::KernelDevice)) == false
         || sv32_mapped(sv32_map_leaf_table(sv32_root as [usize; 1024..], USER_BASE,
                                            leaf_physical)) == false
         || sv32_mapped(sv32_map_page(sv32_user_leaf as [usize; 1024..], USER_BASE, code_physical,
@@ -681,10 +697,63 @@ fn sv32_setup() -> bool !{unsafe} {
                                      Sv32Mapping::UserData)) == false) {
         return false;
     }
-    match sv32_activate(root_physical) {
-        Sv32MapResult::Mapped => { return true; }
-        Sv32MapResult::Misaligned => { return false; }
+    kernel_mmu_activate(root_physical, HARNESS_ASID);
+    return true;
+}
+
+// #1841 slice 15: a kernel leaf at `va` must be an identity mapping of
+// valid, accessed, global, supervisor-only memory: read-execute for the
+// kernel text, read-write for everything else, never both W and X.
+fn kernel_leaf_ok(va: usize, entry: usize, text: bool) -> bool {
+    let mut want: usize = SV32_PTE_V | SV32_PTE_R | SV32_PTE_W | SV32_PTE_G | SV32_PTE_A
+        | SV32_PTE_D;
+    if (text) {
+        want = SV32_PTE_V | SV32_PTE_R | SV32_PTE_X | SV32_PTE_G | SV32_PTE_A;
     }
+    return entry == (((va >> SV32_PAGE_SHIFT) << SV32_PPN_SHIFT) | want);
+}
+
+// Walk the live tables over the kernel GiB with sv32.tkb's bits, not
+// mmu.tkb's: one root entry is the text's leaf table, every other one an
+// identity megapage of read-write memory.
+fn kernel_identity_ok() -> bool {
+    let mut text_pages: usize = 0;
+    let mut leaf_tables: usize = 0;
+    for i: usize in 512..<768 {
+        let entry: usize = sv32_root[i];
+        let va: usize = i << 22;
+        if ((entry & (SV32_PTE_V | SV32_PTE_R | SV32_PTE_W | SV32_PTE_X)) == SV32_PTE_V) {
+            leaf_tables = leaf_tables + 1;
+            let leaf: usize = (entry >> SV32_PPN_SHIFT) << SV32_PAGE_SHIFT;
+            for j: usize in 0..<1024 {
+                let page: usize = va + (j << SV32_PAGE_SHIFT);
+                let text: bool = page >= kernel_text_start && page < kernel_text_end;
+                if (text) { text_pages = text_pages + 1; }
+                if (kernel_leaf_ok(page, mmu_pte_read(leaf, j), text) == false) { return false; }
+            }
+        } else if (kernel_leaf_ok(va, entry, false) == false) {
+            return false;
+        }
+    }
+    return leaf_tables == 1 && text_pages != 0
+        && text_pages == (kernel_text_end - kernel_text_start) >> SV32_PAGE_SHIFT;
+}
+
+// With translation on: satp decodes to the root, the ASID probe finds the
+// width and leaves satp alone, and the kernel identity keeps W^X.
+fn mmu_check() {
+    let satp: usize = csrr_satp();
+    if (mmu_root_table_of(satp) != sv32_root_physical()
+            || ((satp >> 22) & 0x1FF) != HARNESS_ASID
+            || mmu_asid_bits() != QEMU_ASID_BITS || csrr_satp() != satp) {
+        uart_puts(mmu_satp_fail_line());
+        stop();
+    }
+    if (kernel_identity_ok() == false) {
+        uart_puts(mmu_wx_fail_line());
+        stop();
+    }
+    uart_puts(mmu_pass_line());
 }
 
 // The boot ROM's a0/a1, passed on unchanged by entry.S (D58).
@@ -713,6 +782,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
         uart_puts(sv32_fail_line());
         stop();
     }
+    mmu_check();
     let kernel_top: usize = (user_trap_stack as *u8) as usize + 8192;
     riscv_trap_resume(riscv_trap_frame_user(kernel_top, USER_BASE,
                                             USER_STACK_VA + USER_PAGE_BYTES,

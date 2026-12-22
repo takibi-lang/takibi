@@ -1,16 +1,28 @@
 use "kernel/arch/@/arch.tkb";
+use "kernel/platform/soc_i9/mmu_layout.tkb";
 module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arch.tkb
 
 // GitHub issue #1841: the riscv32 MMU operations neutral code names as
 // kernel/arch/@/mm/mmu.tkb. Slice 4 supplied the two kernel/mm/asid.tkb
-// calls; slice 5c adds the user window's walk over raw physical tables.
+// calls; slice 5c adds the user window's walk over raw physical tables;
+// slice 15 adds the kernel identity, a root's fixed part and the root
+// register, which the riscv32-kernel-qemu harness boots on.
 // The operations that take kernel/mm types or change a kernel/mm witness
 // (mmu_pte_update, mmu_pte_clear, mmu_pte_reprotect, mmu_clear_user_table,
-// mmu_user_leaf_install, mmu_user_leaf_remove, mmu_init_root, activation)
-// come with slice 5d,
-// when kernel/mm/address_space.tkb compiles for riscv.
+// mmu_user_leaf_install, mmu_user_leaf_remove, mmu_init_root over its
+// PageRunOwner, the process stack aliases) come when
+// kernel/mm/address_space.tkb compiles for riscv.
 //
-// Current limitations (2026-12-18):
+// Current limitations (2026-12-22):
+// - mmu_asid_bits may only run with translation on. The privileged spec
+//   leaves a nonzero satp field with MODE = Bare UNSPECIFIED, but
+//   kernel/mm/asid.tkb's asid_init calls it before the first root exists;
+//   no riscv image runs asid_init yet.
+// - The takibi-hardware core implements no ASID bits (ASIDLEN 0), and
+//   kernel/mm/asid.tkb has no mode for that yet. mmu_activate_root is
+//   ready for it: it flushes when satp did not keep the ASID.
+// - The static stacks have no guard pages: no riscv linker script lays out
+//   the stack runs arm64's mmu_identity_page_is_stack_guard names.
 // - Every flush here is THIS hart only (mmu_tlb_invalidate_all, the
 //   per-page and per-ASID flushes). arm64's tlbi ... is forms reach every
 //   core; on riscv a page released after an unmap may still be cached by
@@ -112,4 +124,97 @@ fn mmu_user_leaf_physical(root_physical: usize, branch: {0..<USER_LEAF_TABLE_COU
 // One address space's non-global translations at every level, this hart.
 fn mmu_tlb_invalidate_asid(asid: usize) {
     sfence_vma_asid(asid);
+}
+
+// The kernel's part of every root, the counterpart of arm64's #1032 split
+// (kernel/arch/arm64/mm/mmu.tkb): RAM is an identity of 4 MiB megapages,
+// read-write and never executable, except the megapage that holds the
+// kernel text. That one is a leaf table of 4 KiB pages, shared by every
+// root, whose text pages are read-execute and never writable. RISC-V has no
+// SCTLR_EL1.WXN: these flags alone keep a page from being both writable and
+// executable. Kernel leaves are global (G), the same in every root, never U,
+// and have A and D set, so no hart has to fault to update them.
+//
+// The linker script page-aligns both ends of the text and asserts that it
+// lies in one megapage.
+extern symbol kernel_text_start;
+extern symbol kernel_text_end;
+
+private const SV32_KERNEL_RW_FLAGS: usize = 0xE7;   // V R W G A D
+private const SV32_KERNEL_RX_FLAGS: usize = 0x6B;   // V R X G A
+private const SV32_KERNEL_ROOT_FIRST: usize = KERNEL_RAM_VA / 0x400000;
+// Up to the process stack aliases: the 1 GiB of KERNEL_RAM_VA, whatever
+// part of it the machine has, as on arm64.
+private const SV32_KERNEL_ROOT_END: usize = KERNEL_STACK_ALIAS_BASE / 0x400000;
+
+private let mut kernel_identity_text_leaf: [usize; 1024] align(4096);
+
+// Built once, translation off, before the first root.
+fn mmu_init_kernel_identity_tables() {
+    let block: usize = (kernel_text_start >> 22) << 22;
+    for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
+        let pa: usize = block + (i << 12);
+        if (pa >= kernel_text_start && pa < kernel_text_end) {
+            kernel_identity_text_leaf[i] = (pa >> 2) | SV32_KERNEL_RX_FLAGS;
+        } else {
+            kernel_identity_text_leaf[i] = (pa >> 2) | SV32_KERNEL_RW_FLAGS;
+        }
+    }
+}
+
+// Every entry of a new root: the kernel identity, the platform's device
+// megapages (identity, read-write, never executable; the PMA makes them
+// uncached, Sv32 has no Svpbmt), and the user window and the rest empty.
+// The page may hold anything before. The flush orders the stores before
+// this hart's later walks, so mmu_activate_root needs none for them (another
+// hart: the limitation at the top of this file).
+fn mmu_init_root_physical(root_physical: usize) {
+    static_assert(SV32_USER_ROOT_FIRST + USER_LEAF_TABLE_COUNT == SV32_KERNEL_ROOT_FIRST &&
+                  SV32_KERNEL_ROOT_END <= SV32_TABLE_ENTRY_COUNT,
+                  "the kernel identity follows the user window inside the root");
+    let text_index: usize = kernel_text_start >> 22;
+    let text_leaf: usize = (kernel_identity_text_leaf as *usize) as usize;
+    for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
+        if (i == text_index) {
+            sv32_entry_write(root_physical, i, (text_leaf >> 2) | SV32_ENTRY_VALID);
+        } else if ((i >= SV32_KERNEL_ROOT_FIRST && i < SV32_KERNEL_ROOT_END)
+                   || platform_device_megapage(i)) {
+            sv32_entry_write(root_physical, i, (i << 20) | SV32_KERNEL_RW_FLAGS);
+        } else {
+            sv32_entry_write(root_physical, i, 0);
+        }
+    }
+    sfence_vma();
+}
+
+// satp: MODE (bit 31) = Sv32, the ASID in bits 30:22, the root's PPN in bits
+// 21:0. Composed here and decoded by mmu_root_table_of; neutral code sees
+// neither (GitHub issue #1590).
+private const SV32_SATP_MODE_SV32: usize = 0x80000000;
+// The PPN bits a 32-bit usize can name as an address (frames below 4 GiB).
+private const SV32_SATP_PPN_LOW_MASK: usize = 0xFFFFF;
+
+// A switch flushes nothing when the hart tags translations with this ASID.
+// When satp did not keep the number (ASIDLEN is shorter, 0 on the
+// takibi-hardware core), translations of the previous root carry no tag
+// that tells them apart, so all of this hart's go.
+fn mmu_activate_root(root_physical: usize, asid: usize) {
+    csrw_satp(SV32_SATP_MODE_SV32 | ((asid & SV32_SATP_ASID_MASK) << SV32_SATP_ASID_SHIFT)
+              | (root_physical >> 12));
+    if (((csrr_satp() >> SV32_SATP_ASID_SHIFT) & SV32_SATP_ASID_MASK) != asid) {
+        sfence_vma();
+    }
+}
+
+// The root table address a satp value names.
+inline fn mmu_root_table_of(root_value: usize) -> usize {
+    return (root_value & SV32_SATP_PPN_LOW_MASK) << 12;
+}
+
+// Turn translation on for this hart. The kernel runs identity-mapped, so
+// the next fetch continues at the same address. The flush drops whatever
+// this hart's TLB held before and, like arm64's tlbi vmalle1, is local.
+fn kernel_mmu_activate(root_physical: usize, asid: usize) {
+    mmu_activate_root(root_physical, asid);
+    sfence_vma();
 }

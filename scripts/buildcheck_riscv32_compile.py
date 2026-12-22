@@ -657,6 +657,8 @@ ARCH_ROOTS = [
     # Slice 4: the two operations kernel/mm/asid.tkb calls. asid.tkb itself
     # joins once its closure (pool_lock, profile_session) compiles (slice 6).
     # Slice 5c: the user walk, with the platform layout that places it.
+    # Slice 15: the kernel identity, a root's fixed part and the root
+    # register, which riscv32-kernel-qemu also boots on.
     (["kernel/platform/soc_i9/mmu_layout.tkb", "kernel/arch/riscv/mm/mmu.tkb"],
      "kernel/arch/riscv/mm/mmu.tkb"),
     # Slice 6 (D5): the interfaces riscv answers "unsupported" or "nothing
@@ -737,13 +739,13 @@ CORE_FRONTIER = ("type-check", "Undefined function: platform_world_stop_notify")
 CORE_UNDEFINED = frozenset("""
 disk_read_sectors disk_status disk_write_sectors
 el1_preempt_spin_begin_address
-kernel_mmu_activate kernel_signal_return_deliver
+kernel_signal_return_deliver
 kernel_signal_return_deliver_selected
-kernel_syscall_uart_deliver kernel_syscall_wait4_deliver mmu_activate_root
-mmu_init_kernel_identity_tables mmu_init_root mmu_process_stack_cache_pages
+kernel_syscall_uart_deliver kernel_syscall_wait4_deliver
+mmu_init_root mmu_process_stack_cache_pages
 mmu_process_stack_layout_ok mmu_process_stack_map mmu_process_stack_readable
 mmu_process_stack_release mmu_process_stack_va mmu_pte_clear
-mmu_pte_reprotect mmu_pte_update mmu_root_table_of mmu_user_leaf_install
+mmu_pte_reprotect mmu_pte_update mmu_user_leaf_install
 platform_init platform_world_stop_notify
 virtio_blk_capacity_sectors
 """.split())

@@ -12,8 +12,8 @@
 //   1. prints its boot line and reads the timer rate from the DTB;
 //   2. takes one breakpoint, one illegal instruction and one Sstc timer
 //      interrupt through the generated sret path and prints PASS;
-//   3. turns Sv32 on with an identity map of RAM and the UART, copies a
-//      small user program into a user page, and enters U through
+//   3. turns Sv32 on through the arch mmu API (the kernel identity and the
+//      platform's device map), copies a small user program into a user page, and enters U through
 //      riscv_trap_resume. The program writes one line with the rv32 Linux
 //      write call and exits; exit prints the user PASS line and parks.
 // A user page fault prints a FAIL line naming scause and parks; any other
@@ -23,6 +23,8 @@ use "kernel/tests/riscv32_bare/hello.tkb";
 use "kernel/arch/@/kernel/trap.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/arch/@/mm/sv32.tkb";
+use "kernel/platform/soc_i9/mmu_layout.tkb";
+use "kernel/arch/@/mm/mmu.tkb";
 use "kernel/boot/fdt.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
 use "kernel/arch/@/kernel/exception_evidence.tkb";
@@ -30,11 +32,9 @@ use "kernel/arch/@/kernel/exception_evidence.tkb";
 // The timer fires after 1 ms: timebase-frequency / 1000 ticks.
 const TIMER_MS_PER_SECOND: usize = 1000;
 
-// The identity map: the SoC's 8 MiB of RAM (two megapages) and the UART's
-// megapage at 0x10000000.
-const RAM_BASE: usize = 0x80000000;
-const MEGAPAGE: usize = 0x400000;
-const UART_MEGAPAGE_BASE: usize = 0x10000000;
+// The root's ASID. The SoC's core keeps no ASID bits, so satp drops it and
+// kernel/arch/riscv/mm/mmu.tkb's mmu_activate_root takes its flush path.
+const HARNESS_ASID: usize = 1;
 // The user window: one leaf table at 0x40000000, code then stack.
 const USER_BASE: usize = 0x40000000;
 const USER_STACK_VA: usize = 0x40001000;
@@ -249,24 +249,18 @@ fn sv32_mapped(result: Sv32MapResult) -> bool {
     }
 }
 
-// Identity-map RAM and the devices, map the user window, turn Sv32 on.
-// The harness runs identity-mapped, so a table's address is its physical
-// address.
+// Build a root through the arch mmu API (#1841 slice 15), map the user
+// window in it, turn Sv32 on. The harness runs identity-mapped, so a
+// table's address is its physical address.
 fn sv32_setup() -> bool !{unsafe} {
     let root_physical: usize = (sv32_root as *usize) as usize;
     let leaf_physical: usize = (sv32_user_leaf as *usize) as usize;
     let code_physical: usize = (user_code_page as *u32) as usize;
     let stack_physical: usize = (user_stack_page as *u8) as usize;
-    if (sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], RAM_BASE, RAM_BASE,
-                                      Sv32Mapping::KernelRwx)) == false
-        || sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], RAM_BASE + MEGAPAGE,
-                                         RAM_BASE + MEGAPAGE,
-                                         Sv32Mapping::KernelRwx)) == false
-        || sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], UART_MEGAPAGE_BASE,
-                                         UART_MEGAPAGE_BASE,
-                                         Sv32Mapping::KernelDevice)) == false
-        || sv32_mapped(sv32_map_leaf_table(sv32_root as [usize; 1024..], USER_BASE,
-                                           leaf_physical)) == false
+    mmu_init_kernel_identity_tables();
+    mmu_init_root_physical(root_physical);
+    if (sv32_mapped(sv32_map_leaf_table(sv32_root as [usize; 1024..], USER_BASE,
+                                        leaf_physical)) == false
         || sv32_mapped(sv32_map_page(sv32_user_leaf as [usize; 1024..], USER_BASE, code_physical,
                                      USER_CODE_MAPPING)) == false
         || sv32_mapped(sv32_map_page(sv32_user_leaf as [usize; 1024..], USER_STACK_VA,
@@ -274,10 +268,8 @@ fn sv32_setup() -> bool !{unsafe} {
                                      Sv32Mapping::UserData)) == false) {
         return false;
     }
-    match sv32_activate(root_physical) {
-        Sv32MapResult::Mapped => { return true; }
-        Sv32MapResult::Misaligned => { return false; }
-    }
+    kernel_mmu_activate(root_physical, HARNESS_ASID);
+    return true;
 }
 
 // Attach the UART under the root's boot phase.

@@ -23,10 +23,11 @@ run_riscv32_kernel_qemutest.py [--compile-only | --controls] [--platform soc|soc
     lets every hart take three ticks from its own Sstc timer (#1675),
     cleans a DMA buffer once through Zicbom cbo.clean (#1867: execution
     only, QEMU has no cache model),
-    turns Sv32 on, and enters a user
+    turns Sv32 on through kernel/arch/riscv/mm/mmu.tkb and checks the
+    kernel identity's permissions (#1841), and enters a user
     program in U-mode that writes one line and exits through ecall.
     Requires exactly the boot line, the traps PASS line, the ring PASS
-    line, the timers PASS line, the user's line and the user PASS line, and a clean finisher exit
+    line, the timers PASS line, the dma, plic and mmu PASS lines, the user's line and the user PASS line, and a clean finisher exit
     within the timeout. Four vCPUs through scripts/qemu.sh under the
     host-wide lease (#719). A run that times out is refused with every
     hart's pc, sstatus, sie, sip and stimecmp and the ring and tick
@@ -65,6 +66,10 @@ The same frame's sepc and sstatus are checked against the ebreak's address
 and the sstatus bits the probe sets (#1894); a frame_resume.tkb planted to
 read a wrong word (sstatus for sepc, the pinned s0 for sstatus) must print the
 matching frames FAIL line and stop cleanly.
+
+An S-mode store to the kernel text and a fetch from kernel data must print
+the exception evidence and park; a writable and executable kernel megapage
+and a wrong ASID in satp must print their mmu FAIL lines (#1841 slice 15).
 
 Every kernel image this script links with the real entry.S (the passing
 one and the planted probes.S and boot.tkb copies) first passes
@@ -108,6 +113,7 @@ EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"PASS riscv32 timers: every hart ticked on its own timer\n"
             + b"PASS riscv32 dma: zicbom clean\n"
             + b"PASS riscv32 plic: claim uart complete\n"
+            + b"PASS riscv32 mmu: kernel identity W^X, satp names the root\n"
             + b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n")
 TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
@@ -151,9 +157,31 @@ PLIC_NOT_CLAIMED = DMA_PASS + (b"FAIL riscv32 plic: the UART THRE interrupt "
 # edge and does not re-pend a still-asserted line at complete.)
 PLIC_ENABLE = "    riscv_plic_source_enable(context, PLIC_UART_SOURCE);\n"
 PLIC_NO_ENABLE = "    // riscv_plic_source_enable(context, PLIC_UART_SOURCE);\n"
-LOAD_FAULT = PLIC_PASS + b"FAIL riscv32 user: load page fault\n"
-STVAL_FAULT = PLIC_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
-INSN_FAULT = PLIC_PASS + b"FAIL riscv32 user: instruction page fault\n"
+# GitHub issue #1841 slice 15: Sv32 comes on through
+# kernel/arch/riscv/mm/mmu.tkb, and boot.tkb walks the live tables.
+MMU_PASS = PLIC_PASS + (b"PASS riscv32 mmu: kernel identity W^X, satp names "
+                        b"the root\n")
+MMU_WX_FAIL = PLIC_PASS + (b"FAIL riscv32 mmu: a kernel page is mapped with "
+                           b"the wrong permissions\n")
+MMU_SATP_FAIL = PLIC_PASS + (b"FAIL riscv32 mmu: satp does not name the root "
+                             b"and its ASID\n")
+# boot.tkb plants after or before activation: the second RAM megapage made
+# writable and executable (the walk must see it), satp switched to ASID 2
+# (the satp check must), one store to the kernel text and one jump into
+# kernel data (the hart must refuse both; probes.S has the probes).
+MMU_ACTIVATE = "    kernel_mmu_activate(root_physical, HARNESS_ASID);\n"
+MMU_PLANT_RWX = ("    sv32_mapped(sv32_map_megapage(sv32_root as [usize; "
+                 "1024..], 0x80400000, 0x80400000, Sv32Mapping::KernelRwx));\n"
+                 + MMU_ACTIVATE)
+MMU_PLANT_ASID = "    kernel_mmu_activate(root_physical, 2);\n"
+MMU_CHECK = "    mmu_check();\n"
+MMU_STORE_TEXT = MMU_CHECK + "    rv_probe_store(rv_probe_breakpoint_address());\n"
+MMU_JUMP_DATA = MMU_CHECK + "    rv_probe_jump(sv32_root_physical());\n"
+MMU_PROBE_DECLS = ("extern fn rv_probe_store(address: usize);\n"
+                   "extern fn rv_probe_jump(address: usize);\n")
+LOAD_FAULT = MMU_PASS + b"FAIL riscv32 user: load page fault\n"
+STVAL_FAULT = MMU_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
+INSN_FAULT = MMU_PASS + b"FAIL riscv32 user: instruction page fault\n"
 RING_BROKEN = TRAPS_PASS + b"FAIL riscv32 ipi: the ring did not come back in order\n"
 RING_NO_SSWI = TRAPS_PASS + b"FAIL riscv32 ipi: no ACLINT SSWI in the DTB\n"
 RING_TWO_HARTS = TRAPS_PASS + b"FAIL riscv32 ipi: the DTB does not describe 4 harts\n"
@@ -263,16 +291,24 @@ PROBE_LOAD_MISALIGNED = "    lw    t0, 2(zero)\n"
 def exception_evidence_line(kernel, symbol, scause, stval):
     """The line riscv_exception_evidence prints for a trap at `symbol`;
     ddb_put_hex prints 16 digits on every arch (#1927): eight leading
-    zeros on riscv32."""
+    zeros on riscv32. stval is a number or a symbol's name."""
+    if isinstance(stval, str):
+        stval = symbol_address(kernel, stval)
+    return (b"riscv exception: scause=0x%016x sepc=0x%016x stval=0x%016x\n"
+            % (scause, symbol_address(kernel, symbol), stval))
+
+
+def symbol_address(kernel, symbol):
     nm = subprocess.run(["llvm-nm-20", kernel], capture_output=True,
                         text=True, check=True).stdout
-    sepc = [int(w[0], 16) for w in (l.split() for l in nm.splitlines())
+    found = [int(w[0], 16) for w in (l.split() for l in nm.splitlines())
             if len(w) == 3 and w[2] == symbol]
-    if len(sepc) != 1:
+    if len(found) != 1:
         raise SystemExit("FAIL riscv32-kernel-qemu-controls: %s not once "
                          "in %s" % (symbol, kernel))
-    return (b"riscv exception: scause=0x%016x sepc=0x%016x stval=0x%016x\n"
-            % (scause, sepc[0], stval))
+    return found[0]
+
+
 # The stand-in ROM without its drop to S-mode: mret replaced by a plain
 # jump to mepc, so the kernel starts in M-mode.
 ROM_MRET = "    mret\n"
@@ -594,6 +630,7 @@ def main(argv):
                     "illegal instruction and a timer interrupt went through "
                     "the generated sret path; an ACLINT SSWI IPI went round "
                     "four harts; dma_prepare_tx ran Zicbom cbo.clean; "
+                    "the arch mmu API's kernel identity kept W^X; "
                     "a user program ran under Sv32 "
                     "and exited in %.2fs" % secs, boots=1)
         return 0
@@ -626,7 +663,7 @@ def main(argv):
     with open(MAIN) as f:
         main_text = f.read()
     for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND, OWN_TICKS,
-                   PLIC_ENABLE, TRAPS_WAIT, FRAME_POINTER_USE, FRAME_RESUME_USE):
+                   PLIC_ENABLE, MMU_ACTIVATE, MMU_CHECK, TRAPS_WAIT, FRAME_POINTER_USE, FRAME_RESUME_USE):
         if main_text.count(needle) != 1:
             raise SystemExit("FAIL %s-controls: %r not once in %s"
                              % (lane, needle, MAIN))
@@ -671,6 +708,29 @@ def main(argv):
     plic_off = build_kernel(takibi, os.path.join(out, "plic-no-enable"),
                             main_text=main_text.replace(PLIC_ENABLE,
                                                         PLIC_NO_ENABLE))
+    # "extern fn rv_probe_illegal();" is boot.tkb's own declaration.
+    decl = "extern fn rv_probe_illegal();\n"
+    if main_text.count(decl) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in %s"
+                         % (lane, decl, MAIN))
+
+    def mmu_plant(name, needle, plant):
+        text = main_text.replace(needle, plant)
+        if "rv_probe_store(" in plant:
+            text = text.replace(decl, decl + MMU_PROBE_DECLS.splitlines(True)[0])
+        if "rv_probe_jump(" in plant:
+            text = text.replace(decl, decl + MMU_PROBE_DECLS.splitlines(True)[1])
+        return build_kernel(takibi, os.path.join(out, name), main_text=text)
+
+    mmu_rwx = mmu_plant("mmu-rwx", MMU_ACTIVATE, MMU_PLANT_RWX)
+    mmu_asid = mmu_plant("mmu-asid", MMU_ACTIVATE, MMU_PLANT_ASID)
+    mmu_store = mmu_plant("mmu-store-text", MMU_CHECK, MMU_STORE_TEXT)
+    mmu_jump = mmu_plant("mmu-jump-data", MMU_CHECK, MMU_JUMP_DATA)
+    mmu_store_evidence = MMU_PASS + UNEXPECTED[len(BOOT):] + \
+        exception_evidence_line(mmu_store, "rv_probe_store", 15,
+                                "rv_probe_breakpoint_ebreak")
+    mmu_jump_evidence = MMU_PASS + UNEXPECTED[len(BOOT):] + \
+        exception_evidence_line(mmu_jump, "sv32_root", 12, "sv32_root")
     x9 = build_planted_arch(takibi, lane, out, "frame-pointer-x9",
                             FRAME_POINTER, FRAME_POINTER_USE, main_text,
                             FRAME_POINTER_S0, FRAME_POINTER_X9)
@@ -711,6 +771,14 @@ def main(argv):
             ("an unhandled S-mode access fault prints the exception "
              "evidence and parks", rom, access_fault, access_fault_evidence,
              TIMEOUT, True),
+            ("a writable and executable kernel megapage prints its FAIL "
+             "line", rom, mmu_rwx, MMU_WX_FAIL, TIMEOUT, False),
+            ("satp with another ASID prints its FAIL line", rom, mmu_asid,
+             MMU_SATP_FAIL, TIMEOUT, False),
+            ("an S-mode store to the kernel text faults", rom, mmu_store,
+             mmu_store_evidence, TIMEOUT, True),
+            ("an S-mode fetch from kernel data faults", rom, mmu_jump,
+             mmu_jump_evidence, TIMEOUT, True),
             ("S-mode ecall reaches the ROM's M-mode stop", rom, ecall,
              M_STOP, HANG_TIMEOUT, True),
             # entry.S's own check parks it silently: no fault, no line.
@@ -754,7 +822,10 @@ def main(argv):
     report_pass(lane + "-controls", "the passing run is accepted; a double "
                 "breakpoint prints its FAIL line, an unhandled S-mode "
                 "access fault prints the exception evidence (scause, sepc, "
-                "stval) and parks, an S-mode ecall prints "
+                "stval) and parks, so do an S-mode store to the kernel "
+                "text and a fetch from kernel data, a writable and "
+                "executable kernel megapage and a wrong ASID in satp print "
+                "their mmu FAIL lines, an S-mode ecall prints "
                 "the ROM's M-mode stop, a kernel entered in M-mode parks "
                 "silently, and a user load from a kernel page and a user "
                 "page without U fault at the expected stval, a load at a "
@@ -769,7 +840,7 @@ def main(argv):
                 "image check refuses "
                 "SIE set around a flag loop and riscv_wait_for_interrupt "
                 "brought back",
-                cases=len(cases) + 13)
+                cases=len(cases) + 17)
     return 0
 
 

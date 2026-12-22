@@ -4,5 +4,4 @@
 # compiles' --facts useclosure.tsv (see the Makefile rule). Shrink-only:
 # fix a `ref` row by adding the `use` it lacks, then delete the row.
 # ref<TAB>file<TAB>name<TAB>kind<TAB>declared_in | cycle<TAB>files
-ref	kernel/arch/riscv/mm/mmu.tkb	USER_TEXT_VA	const	kernel/platform/soc_i9/mmu_layout.tkb
 ref	kernel/kernel/cpu_authority.tkb	cpu_id	fn	kernel/arch/riscv/boot/cpu.tkb

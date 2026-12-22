@@ -53,3 +53,18 @@ rv_probe_illegal:
 rv_frame_pointer:
     mv    a0, s0
     ret
+
+/* GitHub issue #1841 slice 15: one S-mode store to, and one jump to, the
+ * address in a0, for the runner's W^X controls. The kernel text takes no
+ * store (scause 15, sepc here) and kernel data no fetch (scause 12, sepc
+ * the address); the passing kernel calls neither. */
+    .balign 4
+    .globl rv_probe_store
+rv_probe_store:
+    sw    zero, 0(a0)
+    ret
+
+    .balign 4
+    .globl rv_probe_jump
+rv_probe_jump:
+    jr    a0

@@ -6,10 +6,18 @@ ENTRY(_start)
 
 SECTIONS {
     . = 0x80200000;
+    /* mm/mmu.tkb maps [kernel_text_start, kernel_text_end) read-execute
+     * and the rest of RAM never executable. */
+    kernel_text_start = .;
     .text : {
         KEEP(*(.text.boot))
         *(.text .text.*)
     }
+    . = ALIGN(4096);
+    kernel_text_end = .;
+    ASSERT((kernel_text_start & 0xFFF) == 0 &&
+           ((kernel_text_end - 1) >> 22) == (kernel_text_start >> 22),
+           "kernel text must start on a page and lie in one 4 MiB megapage")
     .rodata : ALIGN(16) {
         *(.rodata .rodata.* .srodata .srodata.*)
     }

@@ -38,6 +38,20 @@ reads it; the generated trap entry reloads it from the frame's `kernel_tp`
 on a trap from U, and the generated return to U stores it there. Do not
 use `tp` for anything else in kernel code.
 
+## Kernel mappings: W^X in the PTEs
+
+RISC-V has no SCTLR_EL1.WXN, so the page tables alone keep kernel memory
+from being both writable and executable. `mm/mmu.tkb` maps
+`[kernel_text_start, kernel_text_end)` read-execute and the rest of the
+kernel GiB read-write; a linker script must page-align both symbols and
+keep the text in one 4 MiB megapage. riscv32-kernel-qemu walks the live
+tables. A device needs its megapage in
+`kernel/platform/soc_i9/mmu_layout.tkb`'s `platform_device_megapage` before
+a driver touches it with translation on.
+
+The takibi-hardware core implements no ASID bits (ASIDLEN 0); QEMU has all
+nine. Code that depends on an ASID must hold on both.
+
 ## Assembly is a leaf
 
 As on arm64: assembly called from Takibi returns to its caller, and a path

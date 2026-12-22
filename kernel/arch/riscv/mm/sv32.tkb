@@ -9,18 +9,19 @@
 // (Sv32Mapping), never the bits. A and D are set in every leaf this file
 // writes, so the hardware never has to fault to update them.
 //
-// Current limitations (2026-12-12):
+// Current limitations (2026-12-22):
 // - Used only by the riscv32 harness roots (kernel/tests/riscv32_kernel*/).
 //   The neutral kernel/mm code runs through the arch mmu API
 //   (kernel/arch/@/mm/mmu.tkb); kernel/arch/riscv/mm/mmu.tkb has the root
-//   page count as an arch constant (MMU_ROOT_PAGE_COUNT = 1, #1610) and
-//   the user walk over raw physical tables (#1841 slice 5c). The rest of
-//   that API joins when the neutral kernel compiles for riscv (slice 6).
+//   page count as an arch constant (MMU_ROOT_PAGE_COUNT = 1, #1610),
+//   the user walk over raw physical tables, the kernel identity and the
+//   root register (#1841). The rest of that API joins when the neutral
+//   kernel compiles for riscv.
 // - Tables are caller-owned 4 KiB-aligned arrays whose physical address
 //   equals their virtual address (the identity-mapped harness); there is
 //   no frame allocator yet.
-// - One address space, ASID 0, one hart: activation flushes every
-//   translation with sfence.vma.
+// - No flush: the harnesses fill their tables before kernel_mmu_activate
+//   (mm/mmu.tkb) turns translation on.
 
 const SV32_ENTRIES: usize = 1024;
 const SV32_PTE_V: usize = 0x1;
@@ -35,10 +36,10 @@ const SV32_PAGE_SHIFT: usize = 12;
 const SV32_PPN_SHIFT: usize = 10;
 const SV32_MEGAPAGE_MASK: usize = 0x3FFFFF;
 const SV32_PAGE_MASK: usize = 0xFFF;
-const SV32_SATP_MODE: usize = 0x80000000;
 
 enum Sv32Mapping {
-    // Kernel memory: read, write, execute, global, supervisor only.
+    // Kernel memory: read, write, execute, global, supervisor only. Only
+    // the runner's W^X control maps it; the kernel's identity is mmu.tkb's.
     KernelRwx;
     // Device registers: read and write, global, supervisor only.
     KernelDevice;
@@ -116,15 +117,5 @@ fn sv32_map_page(leaf: borrow [usize; 1024..], va: usize, pa: usize,
     }
     leaf[sv32_vpn0(va)] = ((pa >> SV32_PAGE_SHIFT) << SV32_PPN_SHIFT)
         | sv32_mapping_flags(mapping);
-    return Sv32MapResult::Mapped;
-}
-
-// Turn translation on with this root (ASID 0), then flush.
-fn sv32_activate(root_physical: usize) -> Sv32MapResult {
-    if ((root_physical & SV32_PAGE_MASK) != 0) {
-        return Sv32MapResult::Misaligned;
-    }
-    csrw_satp(SV32_SATP_MODE | (root_physical >> SV32_PAGE_SHIFT));
-    sfence_vma();
     return Sv32MapResult::Mapped;
 }
