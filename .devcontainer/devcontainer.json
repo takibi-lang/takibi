@@ -20,6 +20,7 @@
     "source=${localEnv:HOME}/codex/dot.codex,target=/home/vscode/.codex,type=bind",
     "source=${localEnv:HOME}/opencode/dot.share,target=/home/vscode/.local/share/opencode,type=bind",
     "source=${localEnv:HOME}/opencode/dot.state,target=/home/vscode/.local/state/opencode,type=bind",
+    "source=${localEnv:HOME}/opencode/dot.config,target=/home/vscode/.config/opencode,type=bind",
     "source=${localEnv:HOME}/github/dot.copilot,target=/home/vscode/.copilot,type=bind",
     "source=${localEnv:HOME}/github/dot.config-gh,target=/home/vscode/.config/gh,type=bind",
     "source=${localEnv:HOME}/takibi-sessions,target=/home/vscode/.takibi-sessions,type=bind",
