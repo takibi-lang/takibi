@@ -14,6 +14,10 @@
        ../kernel/lib/mutex.tkb ../kernel/lib/locked_cell.tkb
        ../kernel/lib/execution_model.tkb
        ../kernel/lib/wait_queue.tkb
+       ../linux_user/protocol_ring/protocol_ring.tkb
+       ../linux_user/protocol_snapshot/protocol_snapshot.tkb
+       ../linux_user/protocol_tx/protocol_tx.tkb
+       ../linux_user/protocol_txrx/protocol_txrx.tkb
         ../scripts/allowed_callers.tsv)
  (action (progn)))
 

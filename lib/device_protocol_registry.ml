@@ -44,7 +44,35 @@ let rx_completions : (string, string) Hashtbl.t = Hashtbl.create 8
 let field_setters : (string, string) Hashtbl.t = Hashtbl.create 8
 let private_file_of_setter name = Hashtbl.find_opt field_setters name
 
+(* GitHub issue #2133: what each function that Protocol_decl generates means,
+   by its name, for the common IR. Protocol_decl fills it in as it writes the
+   function, for every protocol, device or not. *)
+type hand_over = Stays | To_device | To_cpu
+
+type operation =
+  | Init                          (* consumes the region *)
+  | Release                       (* gives it back *)
+  | Field_read of string          (* data that a state's owner carries *)
+  | Field_write of string
+  | Element_read                  (* one element by value *)
+  | Element_write
+  | Element_bytes of { writable : bool }  (* a slice of one element *)
+  | Span                          (* what the device is given; no access *)
+  | Observe of { snapshot : bool }
+      (* what the device did, from the program's action of that name. A
+         snapshot also copies one element that the device still owns. *)
+  | Snapshot_value
+  | Snapshot_release
+  | Transition of {
+      from : string;
+      targets : (string * hand_over) list;
+      witness : string option;    (* the outcome it consumes *)
+    }
+
+let operations : (string, string * operation) Hashtbl.t = Hashtbl.create 8
+
 let reset () =
+  Hashtbl.reset operations;
   Hashtbl.reset field_setters;
   Hashtbl.reset byte_accessors;
   Hashtbl.reset rx_completions;

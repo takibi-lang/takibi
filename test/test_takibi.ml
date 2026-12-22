@@ -40575,14 +40575,21 @@ let common_ir_tests =
                 RegionUnpin(Rec)::Unpinned => {}
                 RegionUnpin(Rec)::Last(last) => { region_free(g, last); } } } } } }
       region_pool_unlock(g); }" in
-  let with_ir ?(regions = false) src k =
-    let prog = Region_builtin.run ~enabled:regions (parse src) in
+  let with_program ?(regions = false) prog k =
+    let prog = Region_builtin.run ~enabled:regions prog in
     let prog = Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog)) in
     let prog = Declared_type_resolver.run
         (if regions then Region_builtin.lower prog else prog) in
     Expr_types.enabled := true;
     Fun.protect ~finally:(fun () -> Expr_types.enabled := false; Expr_types.reset ())
       (fun () -> k (Type_inf.infer_program prog) prog) in
+  let with_ir ?regions src k = with_program ?regions (parse src) k in
+  (* No program that the checker accepts is known to have a construct
+     without a lowering, so these tests make one: a field access whose
+     record from the checker is lost. *)
+  let with_gap src k = with_ir src (fun types prog ->
+    Expr_types.Table.reset Expr_types.field; k types prog) in
+  let gap = "internal: the checker recorded no field '.len'" in
   let lower src = with_ir src Ir_lower.lower_program in
   let result name src =
     snd (List.find (fun ((f : Ast.func), _) -> f.name = name) (lower src)) in
@@ -40612,7 +40619,8 @@ let common_ir_tests =
         Alcotest.failf "no line with %S in:\n%s" w (String.concat "\n" lines))
       wanted in
   let rejects name src expected () =
-    match result name src with
+    match snd (List.find (fun ((f : Ast.func), _) -> f.name = name)
+                 (with_gap src Ir_lower.lower_program)) with
     | Ok _ -> Alcotest.failf "%s lowered" name
     | Error list ->
         Alcotest.(check (list (pair string int))) "constructs" expected
@@ -40850,25 +40858,25 @@ fn push(h: &mut H, n: usize) { h.len = n; }
       Fun.protect ~finally:(fun () ->
         List.iter (fun n -> Sys.remove (Filename.concat dir n)) ["ir.txt"; "ir-coverage.tsv"];
         Sys.rmdir dir) (fun () ->
-        with_ir "fn good() { }\nfn bad(a: []u8) { let s = io_read_span(a); io_span_end(s); }"
+        with_gap "struct H { len: usize; }\nfn good() { }\n\
+                  fn bad(h: &H) -> usize { let n = h.len; return h.len; }"
           (fun types prog -> ignore (Ir_lower.write ~dir types prog));
         let rows = List.filter_map (fun l -> match String.split_on_char '\t' l with
           | [f; _; _; status; at; why] -> Some (f, (status, (at, why))) | _ -> None)
           (List.tl (String.split_on_char '\n' (read "ir-coverage.tsv"))) in
         Alcotest.(check (list (pair string (pair string (pair string string))))) "rows"
           [ "good", ("lowered", ("-", "-"));
-            "bad", ("unsupported", ("2:27", "built-in 'io_read_span'"));
-            "bad", ("unsupported", ("2:44", "built-in 'io_span_end'")) ] rows;
+            "bad", ("unsupported", ("3:34", gap));
+            "bad", ("unsupported", ("3:48", gap)) ] rows;
         Alcotest.(check bool) "not in ir.txt" false
           (contains_substring (read "ir.txt") "fn bad")));
     Alcotest.test_case "every construct without a lowering is an error naming it" `Quick
-      (rejects "f" "fn f(a: []u8, n: usize) -> usize {\n\
-                    let s = io_read_span(a);\n\
+      (rejects "f" "struct H { len: usize; } fn f(h: &H, n: usize) -> usize {\n\
+                    let s = h.len;\n\
                     let k: usize = n;\n\
-                    if (k < 3) { io_span_end(s); return 0; }\n\
-                    io_span_end(s); return k; }"
-        [ ("built-in 'io_read_span'", 2); ("built-in 'io_span_end'", 4);
-          ("built-in 'io_span_end'", 5) ]);
+                    if (k < 3) { return h.len; }\n\
+                    return h.len + k; }"
+        [ (gap, 2); (gap, 4); (gap, 5) ]);
     Alcotest.test_case "slice_copy reserves its target, then copies" `Quick
       (shows "f" "fn f(a: []u8, b: []u8) -> usize { return slice_copy(a, b); }"
         [ "bb0:";
@@ -40887,9 +40895,103 @@ fn push(h: &mut H, n: usize) { h.len = n; }
           "machine msr_daifset_irq()"; "slice_equal %"; "machine mrs_daif()";
           "compute min(%" ]));
     Alcotest.test_case "dead code is not skipped" `Quick
-      (rejects "f" "fn f(a: []u8) { return;\n\
-                    let s = io_read_span(a); io_span_end(s); }"
-        [ ("built-in 'io_read_span'", 2); ("built-in 'io_span_end'", 2) ]);
+      (rejects "f" "struct H { len: usize; } fn f(h: &H) { return;\n\
+                    let s = h.len; }"
+        [ (gap, 2) ]);
+    Alcotest.test_case "publication: the token, its stores, the copy" `Quick
+      (on_arm64 (fun () ->
+        let src = "struct publish Event { seq: usize; code: usize; }
+          let mut slot: Event; let mut copy: Event;
+          fn w(n: usize) { let w = publish_begin(&slot);
+            if (n == 0) { publish_abandon(w); return; }
+            w.code = n; publish_commit(w, n); }
+          fn r() -> usize { return publish_copy(&slot, &copy); }" in
+        contains "w" src [ "= publish_begin %"; "publish_abandon %";
+          "store plain ((*%"; " view Event).code := %"; "publish_commit %"; " at %" ] ();
+        contains "r" src [ "borrow shared @slot"; "publish_copy %"; " := %" ] ()));
+    Alcotest.test_case "DMA tokens change hands and give memory" `Quick
+      (on_arm64 (fun () ->
+        let src = "struct dma_fixed Rx { private bytes: [u8; 64]; }
+          private let mut rx: Rx align(64);
+          fn begin_(t: sink *RxCpu) -> *RxDevice !{unsafe} { return dma_begin_rx(t, Rx); }
+          fn back(t: sink *RxDevice) -> *RxCpu !{unsafe} { return dma_finish_owned_rx(t, Rx); }
+          fn first(t: borrow *RxCpu) -> u8 { let s = dma_cpu_slice(t, Rx); return s[0]; }" in
+        contains "begin_" src [ "consume %"; "= dma begin from device Rx %" ] ();
+        contains "back" src [ "consume %"; "= dma finish from device Rx %" ] ();
+        contains "first" src [ "borrow shared t#0"; "= dma cpu_slice Rx %" ] ()));
+    Alcotest.test_case "I/O spans lend their buffers" `Quick
+      (on_arm64 (contains "f" "fn f(fd: usize, a: []u8) -> usize !{unsafe} {
+          let s = io_read_span(a); let n: usize = io_span_length(s);
+          let got: usize = unsafe { io_readv(fd, s) }; io_span_end(s); return got + n; }"
+        [ "= io_read_span %"; "io_span_length %"; "io_readv %"; "consume %";
+          "io_span_end %" ]));
+    Alcotest.test_case "an IoHandle register is a volatile access under its address" `Quick
+      (fun () ->
+        with_ir ~regions:true "io struct Regs { status: u32 at 0; }
+          fn f(h: IoHandle(Regs)) -> u32 { h.status = 1; return h.status; }"
+          (fun types prog ->
+            match List.find (fun ((f : Ast.func), _) -> f.name = "f")
+                    (Ir_lower.lower_program types prog) with
+            | _, Error _ -> Alcotest.fail "no lowering"
+            | _, Ok f ->
+                let text = Ir.func_text f in
+                List.iter (fun w -> if not (contains_substring text w) then
+                    Alcotest.failf "no %S in:\n%s" w text)
+                  [ ".address : usize"; "store volatile (*%"; ").status := 1 u32";
+                    "load copy volatile (*%" ]));
+    Alcotest.test_case "device protocol operations say what they do" `Quick (fun () ->
+      Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
+      Protocol_decl.device_semantics_files := [ "dev.tkb" ];
+      Fun.protect ~finally:(fun () -> Protocol_decl.device_semantics_files := [])
+        (fun () ->
+          let program = List.concat_map (fun (filename, src) ->
+            let lexbuf = Lexing.from_string src in
+            Lexing.set_filename lexbuf filename;
+            Parser.program Lexer.read lexbuf)
+            [ "dev.tkb", device_protocol; "use.tkb", device_consumer ] in
+          with_program ~regions:true (Protocol_decl.lower program) (fun types prog ->
+            let results = Ir_lower.lower_program types prog in
+            let has name wanted =
+              match List.find (fun ((f : Ast.func), _) -> f.name = name) results with
+              | _, Error (u :: _) -> Alcotest.failf "%s: %s" name u.Ir_lower.construct
+              | _, Error [] -> assert false
+              | _, Ok f ->
+                  let text = Ir.func_text f in
+                  List.iter (fun w -> if not (contains_substring text w) then
+                    Alcotest.failf "no %S in:\n%s" w text) wanted in
+            has "main" [ "= protocol Rx init (";
+              "= protocol Rx transition Ready -> Posted to device (";
+              "= protocol Rx observe (";
+              "= protocol Rx transition Posted -> Ready to CPU with Filled (";
+              "= protocol Rx element_read ("; "= protocol Rx release (" ];
+            has "post" [ "= protocol Rx span ("; "= dma span_address %" ];
+            has "Rx_post" [ "dma cache prepare_rx region %" ];
+            has "Rx_take" [ "dma cache finish_rx region %" ];
+            has "Rx_init" [ "dma own_lines %" ])));
+    Alcotest.test_case "every function a protocol generates has its operation" `Quick (fun () ->
+      let count = ref 0 in
+      List.iter (fun name ->
+        let file = "linux_user/" ^ name ^ "/" ^ name ^ ".tkb" in
+        let path = List.find Sys.file_exists [ "../" ^ file; file ] in
+        let lexbuf = Lexing.from_string
+            (In_channel.with_open_bin path In_channel.input_all) in
+        Lexing.set_filename lexbuf file;
+        Hashtbl.reset Device_protocol_registry.operations;
+        Protocol_decl.device_semantics_files := [ file ];
+        let prog = Fun.protect
+            ~finally:(fun () -> Protocol_decl.device_semantics_files := [])
+            (fun () -> Protocol_decl.lower (Parser.program Lexer.read lexbuf)) in
+        List.iter (function
+          | Ast.FuncDef f
+            when Ast.is_protocol_file f.def_loc.Lexing.pos_fname
+                 (* Only the generated code itself spends a witness. *)
+                 && not (String.ends_with ~suffix:"_spend" f.name) ->
+              incr count;
+              if not (Hashtbl.mem Device_protocol_registry.operations f.name) then
+                Alcotest.failf "%s: '%s' has no operation" name f.name
+          | _ -> ()) prog)
+        [ "protocol_ring"; "protocol_snapshot"; "protocol_tx"; "protocol_txrx" ];
+      Alcotest.(check bool) "functions seen" true (!count > 20));
     Alcotest.test_case "equal input gives equal text" `Quick (fun () ->
       let src = holder ^ "fn f(h: &mut H) { for i in 0..<4 { h.data[i] = 0; } }" in
       let text src = String.concat "\n" (List.map (function

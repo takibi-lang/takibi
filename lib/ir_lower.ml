@@ -486,10 +486,6 @@ and field_of st (e : expr) base field ~guard : Ir.place * Ir.access =
     | None -> unsupported e.loc "internal: the checker recorded no field '.%s'" field in
   let field_ty = clean st (Types.to_ast field_ty) in
   let base_target = Option.value (pointee base_ty) ~default:base_ty in
-  if Publish_registry.is_publish owner then
-    unsupported e.loc "field of publication record '%s'" owner;
-  if struct_name base_target <> Some owner then
-    unsupported e.loc "register access through an IoHandle";
   let lock = Guarded_registry.lock_of owner field in
   if lock <> None && guard = None then
     unsupported e.loc "guarded_by field '%s.%s' without its guard" owner field;
@@ -505,6 +501,22 @@ and field_of st (e : expr) base field ~guard : Ir.place * Ir.access =
     if pointee base_ty <> None then
       (through (pointer_value st base) base_target, access false base_target)
     else place_of st base in
+  let block = Ast.TypeNamed owner in
+  let place = match struct_name base_target with
+    | Some name when name = owner -> place
+    | Some token when Publish_registry.record_of_token token = Some owner ->
+        (* The token has the record's address. *)
+        extend place (View_as block) block
+    | Some handle when handle = Type_inf.io_handle_prefix ^ owner ->
+        (* The handle holds the address of the register block. *)
+        let address = value_of st e.loc TypeUsize
+            (Load (extend place (Field { owner = handle; field = "address" })
+                     TypeUsize, Plain, Copy)) in
+        through (value_of st e.loc (TypePtr (TypeIo block))
+          (Convert { operand = address; from = TypeUsize; explicit = false;
+                     range = None })) block
+    | _ -> unsupported e.loc "internal: field of '%s' in '%s'" owner
+             (Ir.type_text base_target) in
   let place = extend place (Field { owner; field }) field_ty in
   let place = match authority with
     | Some a -> extend place (Under a) field_ty
@@ -851,10 +863,13 @@ and call st _want (e : expr) name args =
           let written = List.hd (String.split_on_char '$' name) in
           let spec = if info.file = Region_builtin.builtin_file
             then Region_spec.find written else None in
-          match spec with
-          | Some spec -> fun arguments sources ->
+          match spec, Hashtbl.find_opt Device_protocol_registry.operations written with
+          | Some spec, _ -> fun arguments sources ->
               Ir.Pool { spec; body = key; arguments; sources }
-          | None -> unsupported e.loc "compiler-generated operation '%s'" written
+          | None, Some (protocol, operation)
+            when info.file = Ast.protocol_file protocol -> fun arguments sources ->
+              Ir.Protocol { protocol; operation; body = key; arguments; sources }
+          | None, _ -> unsupported e.loc "compiler-generated operation '%s'" written
         end else to_callee (Direct key) in
       let arguments = List.map2 argument info.params args in
       let sources = Option.value ~default:Expr_types.Unknown
@@ -912,6 +927,11 @@ and builtin st (e : expr) result_ty name args =
           value st { reserve = Some pending; shared } arg) args in
         List.iter (fun id -> perform st e.loc (Activate id)) (List.rev !pending);
         k vs in
+      (* An authority is given up, or lent for this operation. *)
+      let spend authority = perform st e.loc (Consume { authority; ends = true }) in
+      let lend (arg : expr) =
+        let place, _ = if is_place st arg then place_of st arg else spill st arg in
+        borrow st arg.loc plain Ir.Shared place (TypeBorrow place.place_ty) in
       let compute f = result (actual st e)
           (Compute (f, List.map (value st plain) args)) in
       match name, args with
@@ -959,6 +979,81 @@ and builtin st (e : expr) result_ty name args =
       | "dma_consume", [] -> action (Fence Dma_consume)
       | "interrupt_wait", [] -> action (Cpu_event Wait)
       | "interrupt_notify", [] -> action (Cpu_event Notify)
+      | "publish_begin", [record] ->
+          borrowing [(false, record)] (fun vs ->
+            result (actual st e) (Publish (Publish_begin (List.hd vs))))
+      | "publish_commit", [token; sequence] ->
+          let token = value st plain token in
+          let sequence = value st plain sequence in
+          spend token; action (Publish (Publish_commit { token; sequence }))
+      | "publish_abandon", [token] ->
+          let token = value st plain token in
+          spend token; action (Publish (Publish_abandon token))
+      | "publish_copy", source :: target :: scratch ->
+          borrowing ((true, source) :: List.map (fun a -> (false, a)) (target :: scratch))
+            (function
+              | source :: target :: scratch ->
+                  result TypeUsize (Publish (Publish_copy { source; target;
+                    scratch = List.nth_opt scratch 0 }))
+              | _ -> assert false)
+      | ("dma_prepare_tx" | "dma_prepare_rx" | "dma_finish_rx"), [address; length] ->
+          let work = match name with
+            | "dma_prepare_tx" -> Ir.Clean | "dma_prepare_rx" -> Prepare_rx
+            | _ -> Finish_rx in
+          let address = coerced st address in
+          let length = coerced st length in
+          action (Dma (Cache { work; address; length }))
+      | ("dma_begin_tx" | "dma_begin_rx" | "dma_finish_owned_tx"
+        | "dma_finish_owned_rx"), [token; { desc = Var record; _ }] ->
+          let direction = if String.ends_with ~suffix:"_tx" name then Ir.To_device
+            else From_device in
+          let token = value st plain token in
+          spend token;
+          result (actual st e) (Dma (
+            if String.starts_with ~prefix:"dma_begin" name
+            then Dma_begin { record; direction; token }
+            else Dma_finish { record; direction; token }))
+      | "dma_cpu_slice", [token; { desc = Var record; _ }] ->
+          let token = lend token in
+          result (actual st e) (Dma (Cpu_slice { record; token }))
+      | "dma_device_span", [token; { desc = Var record; _ }; offset; length] ->
+          let token = lend token in
+          let offset = value st plain offset in
+          let length = value st plain length in
+          result (actual st e) (Dma (Device_span { record; token; offset; length }))
+      | "dma_span_address", [span] ->
+          result TypeUsize (Dma (Span_address (value st plain span)))
+      | "dma_span_length", [span] ->
+          result TypeUsize (Dma (Span_length (value st plain span)))
+      | _, region :: rest when List.mem name Device_protocol_registry.builtins ->
+          let region = lend region in
+          let rest = List.map (value st plain) rest in
+          let open Device_protocol_registry in
+          (match rest with
+           | [] when name = own_lines -> action (Dma (Own_lines region))
+           | [first; count] -> result (actual st e)
+               (Dma (Region_span { region; first; count }))
+           | _ ->
+               let work = if name = clean then Ir.Clean
+                 else if name = prepare_rx then Prepare_rx else Finish_rx in
+               action (Dma (Region_cache { work; region;
+                 element = List.nth_opt rest 0 })))
+      | "io_read_span", [bytes] ->
+          borrowing [(false, bytes)] (fun vs ->
+            result (actual st e) (Io_span (Io_read_span (List.hd vs))))
+      | "io_write_span", [bytes] ->
+          borrowing [(true, bytes)] (fun vs ->
+            result (actual st e) (Io_span (Io_write_span (List.hd vs))))
+      | "io_span_length", [span] ->
+          result TypeUsize (Io_span (Io_span_length (lend span)))
+      | "io_span_end", [span] ->
+          let span = value st plain span in
+          spend span; action (Io_span (Io_span_end span))
+      | ("io_readv" | "io_writev"), fd :: spans ->
+          let fd = value st plain fd in
+          let spans = List.map lend spans in
+          result TypeUsize (Io_span (if name = "io_readv"
+            then Io_readv { fd; spans } else Io_writev { fd; spans }))
       | _ ->
           match Instr_spec.find name with
           | Some spec ->

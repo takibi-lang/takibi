@@ -325,9 +325,48 @@ functions is a `Call`. An analysis of programs reads the `Pool` instruction
 and leaves out the functions whose file is `<builtin region>`. An interpreter
 may run the body instead of the action.
 
-## 6. Lowering of each operation
+## 6. Publication, devices and I/O spans
 
-"Slice" is the implementation slice of section 7 that adds the lowering.
+**Publication.** `Publish_begin` marks the record unpublished, clears its
+payload and returns the token. A store through the token is an ordinary plain
+`Store` to a field of the record; `(*%10) view Event` says that the token has
+the record's address. `Publish_copy` is one instruction, because its reads are
+the only ones that may overlap a plain write. The copy is written only when
+its result is not 0.
+
+**`Dma`** is the closed set of built-ins on device memory: cache work, the
+hand-over of a fixed record's token, the CPU's slice, and the address and
+length that a device is given. The built-ins that only generated protocol code
+may call are in it too.
+
+**`Protocol`** is a call of a function that a `protocol` declaration generates.
+It has the arguments, the `sources` and the `body` of a `Pool`. Its
+`operation` is recorded by `Protocol_decl` as it writes the function, so the
+two cannot differ:
+
+| Operation | Meaning |
+| --- | --- |
+| `init`, `release` | the region becomes the initial state's owner, and back |
+| `element_read`, `element_write`, `element_bytes` | the CPU's access to one element |
+| `span` | the address and length for the device, and no access |
+| `transition` | consumes a state's owner, and the outcome that it needs. Each target says whether the memory passes to the device (D2), comes back (D3) or stays |
+| `observe` | asks the device, and gives an outcome. With `snapshot` it also copies one element that the device still owns (D4) |
+| `snapshot_value`, `snapshot_release` | the copy; and telling the device that it was read |
+| `field_read`, `field_write` | data that the state's owner carries |
+
+As in section 5, the action gives the permission. `P_S_write` and a writable
+`P_S_bytes` or `dma_cpu_slice` take their authority as a shared `borrow`, but
+the access is exclusive.
+
+**`IoHandle`.** `h.status` loads the handle's address, converts it to a pointer
+to the register block, and is a `Volatile` access of the field.
+
+**`Io_span`** is the loan of a buffer to a system call of a hosted program.
+`Io_span_end` ends the loan. The call itself is `Io_readv` or `Io_writev`.
+
+## 7. Lowering of each operation
+
+"Slice" is the implementation slice of section 8 that adds the lowering.
 Until then the operation is reported as unsupported.
 
 | Operation of the memory model | Instruction | Slice |
@@ -392,19 +431,20 @@ Until then the operation is reported as unsupported.
 | **Memory helpers** (`slice_copy`, `slice_eq`, `zero_fill`, `assume_init`) | `Copy_range`, `Slice_equal`, `Zero_range`, `Assume_init`. Their borrows are arguments, so a target is reserved and then activated (E4) | 2 |
 | **Cells**: `atomic_word_*`, `atomic_*` | `Atomic` with the row of `Atomic_spec` | 1 |
 | `Atomic(T)` | its functions are ordinary code over `atomic_word_*` | 1 |
-| **Publication** | `Publish` family | 5 |
+| **Publication** (section 6): `publish_begin`, `publish_commit`, `publish_abandon`, `publish_copy` | `Publish`; a store through the token is a `Store` | 5 |
 | `signal_fence`, `dma_publish`, `dma_consume` | `Fence` | 2 |
 | **Devices**: `io` register through a pointer | `Load` or `Store` with `Volatile` | 1 |
-| `IoHandle` register | the same, under the handle's address | 5 |
-| DMA operations, device protocols, `io_*` spans | `Device` family | 5 |
+| `IoHandle` register | `Load` of the handle's address, `Convert`, then the same | 5 |
+| `dma_prepare_*`, `dma_finish_rx`, `dma_begin_*`, `dma_finish_owned_*`, `dma_cpu_slice`, `dma_device_span`, `dma_span_*` | `Dma`; a token that changes hands is `Consume`d first | 5 |
+| functions that a `protocol` generates | `Protocol` | 5 |
+| `io_read_span`, `io_write_span`, `io_span_*`, `io_readv`, `io_writev` | `Io_span` | 5 |
 | **Machine** | `Machine` with the row of `Instr_spec`, whose `role` says whether it masks or unmasks interrupts | 2 |
 | `interrupt_wait`, `interrupt_notify` | `Cpu_event` | 2 |
 | `vector_table`, `exception_entry`, `exception_restore` | not functions; listed as roots of the program | 6 |
 
-A call of a function that the compiler generated for a device protocol is
-reported as unsupported outside that protocol, although its body is ordinary
-code. As an ordinary call it would lose what the memory model says about the
-operation.
+A call of a compiler-generated function that has no row and no operation is
+reported as unsupported, although its body is ordinary code. As an ordinary
+call it would lose what the memory model says about the operation.
 
 **What is left out.** `ir-coverage.tsv` has a row for every function, with the
 columns `function`, `file`, `defined`, `status`, `at` and `construct`. A
@@ -416,7 +456,7 @@ Both files are written before the compiler reports the errors. An `extern fn`,
 `vector_table`, `exception_entry` and `exception_restore` have no body and no
 row.
 
-## 7. Slices
+## 8. Slices
 
 1. Types, printer, recording, driver flag; the rows marked 1.
 2. Memory helpers, value built-ins, fences, `src_loc`, machine instructions.
@@ -428,8 +468,7 @@ row.
    interpreter can start a program. From here a function that does not lower
    is an error in `make langcheck`.
 
-Each slice lands alone. The reference interpreter (#2134) can start on slices
-1 to 4: the accepted programs of `make compiler-fuzz` and the reproducers of
-the issues it must report lower completely. Until slice 6 it takes the initial
-values of globals from the program, not from the IR. It needs slice 5 only for
-programs that use publication or devices.
+Each slice lands alone. With slice 5 every function of both kernels, of the
+riscv32 kernels and of `linux_user` lowers. The reference interpreter (#2134)
+does not need slice 6 to start: until then it takes the initial values of
+globals from the program, not from the IR.

@@ -959,6 +959,9 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
      every generated signature instantiates it with the literal, so the
      only owners that exist have that count and lowerings can prove indices
      against it. Otherwise the count stays a static index throughout. *)
+  let means name operation =
+    Hashtbl.replace Device_protocol_registry.operations (pn ^ "_" ^ name)
+      (pn, operation) in
   let fixed = Option.map string_of_int (Const_env.find n) in
   let count = Option.value fixed ~default:n in
   let field_region = Printf.sprintf "region(%s)[%s, %s]" elem b n in
@@ -987,6 +990,8 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
     let owner = ty s.s_name s.s_params in
     List.iter (fun (f, t, _) ->
       let t = type_source d.proto_loc t in
+      means (s.s_name ^ "_" ^ f) (Field_read f);
+      means (s.s_name ^ "_set_" ^ f) (Field_write f);
       add "inline fn %s_%s_%s(s: borrow %s) -> %s {" pn s.s_name f owner t;
       add "    return s.%s;" f;
       add "}";
@@ -1010,7 +1015,9 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
   List.iter (fun s ->
     if s.s_write || s.s_read then begin
       let owner = ty s.s_name s.s_params in
+      means (s.s_name ^ "_read") Element_read;
       if s.s_write then begin
+        means (s.s_name ^ "_write") Element_write;
         add "inline fn %s_%s_write(s: borrow %s, i: usize @ k, value: %s) where k < %s {"
           pn s.s_name owner elem count;
         add "    let element = region_at(s.memory, i);";
@@ -1022,6 +1029,7 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
          derived from the owner's borrow, so header overlays can view it;
          the slice dies with the borrow. A read-only state gets a const one. *)
       Option.iter (fun m ->
+        means (s.s_name ^ "_bytes") (Element_bytes { writable = s.s_write });
         if p.direction <> None then
           Hashtbl.replace Device_protocol_registry.byte_accessors
             (pn ^ "_" ^ s.s_name ^ "_bytes") pn;
@@ -1046,6 +1054,8 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
         let owner = ty s.s_name s.s_params in
         let whole = Printf.sprintf "%s_%s_span" pn s.s_name in
         let one = whole ^ "_at" in
+        means (s.s_name ^ "_span") Span;
+        means (s.s_name ^ "_span_at") Span;
         Device_protocol_registry.register_span_function whole;
         Device_protocol_registry.register_span_function one;
         add "inline fn %s(s: borrow %s) -> DmaDeviceSpan {" whole owner;
@@ -1056,6 +1066,8 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
         add "    return %s(s.memory, i, 1);" Device_protocol_registry.span;
         add "}"
       end) p.states;
+  means "init" Init;
+  means "release" Release;
   add "fn %s_init(memory: %s) -> %s {" pn region (ty p.init []);
   if device then add "    %s(memory);" Device_protocol_registry.own_lines;
   add "    let mut owner: %s = %s;" (ty p.init []) (lit p.init);
@@ -1082,6 +1094,10 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
         | _ -> false) d.proto_items) p.outcomes in
     let args = List.map fst subj.pr_args in
     let snap = List.find_opt (fun o -> o.o_effect = `Snapshot) outs in
+    means name (Observe { snapshot = snap <> None });
+    Option.iter (fun o ->
+      means (o.o_name ^ "_value") Snapshot_value;
+      means (o.o_name ^ "_release") Snapshot_release) snap;
     add "variant %s_%s_Raw {" pn name;
     List.iter (fun o -> add "    %s;" o.o_name) outs;
     add "}";
@@ -1148,6 +1164,13 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
   List.iter (fun (name, (input : proto_ref), (witness : proto_ref option), vs, alts) ->
     let vargs = value_args vs in
     let t = List.find (fun t -> t.t_name = name) p.transitions in
+    means name (Transition { from = t.t_input; witness = t.t_witness;
+      targets = List.map (fun a ->
+        (a.a_target,
+         if publishes p t.t_input a.a_target then
+           Device_protocol_registry.To_device
+         else if finishes p t.t_input a.a_target then To_cpu
+         else Stays)) t.t_alts });
     let rx_completion =
       List.assoc_opt input.pr_name p.state_dirs = Some Device_protocol_registry.Rx &&
       match t.t_witness with

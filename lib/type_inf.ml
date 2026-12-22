@@ -6648,7 +6648,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
          keeps its raw meaning. *)
       let infer_record_arg arg wrap =
         match arg.Ast.desc with
-        | Ast.AddrOf inner -> infer_addrof_wrapped senv eenv tyenv fenv arg inner wrap
+        | Ast.AddrOf inner ->
+            let t = infer_addrof_wrapped senv eenv tyenv fenv arg inner wrap in
+            Expr_types.record Expr_types.actual arg t;
+            t
         | _ -> infer_expr senv eenv tyenv fenv arg
       in
       let record_of_ty t (arg : Ast.expr) what =

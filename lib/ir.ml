@@ -128,6 +128,57 @@ type fence =
 
 type cpu_event = Wait | Notify
 
+(* A record that readers copy without a lock (Publish_registry). *)
+type publish =
+  | Publish_begin of operand      (* marks it unpublished, then clears its
+                                     payload; the result is the token the
+                                     payload is written through *)
+  | Publish_commit of { token : operand; sequence : operand }
+  | Publish_abandon of operand    (* it stays unpublished *)
+  | Publish_copy of { source : operand; target : operand; scratch : operand option }
+      (* reads while a writer may write; the result is 0, and the target is
+         unchanged, unless the record was whole *)
+
+type cache_work =
+  | Clean           (* the device sees what the CPU wrote *)
+  | Prepare_rx      (* no dirty line can reach what the device will write *)
+  | Finish_rx       (* the CPU sees what the device wrote *)
+
+type direction = To_device | From_device
+
+(* Device memory. A [token] of a `struct dma_fixed` record is the authority
+   over its one allocation, on the CPU's or on the device's side. *)
+type dma =
+  | Cache of { work : cache_work; address : operand; length : operand }
+  | Region_cache of { work : cache_work; region : operand; element : operand option }
+      (* all of a protocol's region, or one element *)
+  | Own_lines of operand          (* the region shares no cache line *)
+  | Dma_begin of { record : string; direction : direction; token : operand }
+      (* cache work, then the device's token *)
+  | Dma_finish of { record : string; direction : direction; token : operand }
+      (* cache work, then the CPU's token; that the device is done is trusted *)
+  | Cpu_slice of { record : string; token : operand }
+      (* all of the memory as a writable slice, derived from the CPU's
+         token: exclusive, although the token is only lent *)
+  | Device_span of { record : string; token : operand;
+                     offset : operand; length : operand }
+      (* an address and a length, derived from the device's token *)
+  | Region_span of { region : operand; first : operand; count : operand }
+  | Span_address of operand       (* the address leaves the checker *)
+  | Span_length of operand
+
+(* Buffers lent to the kernel under a hosted program, for one system call. *)
+type io_span =
+  | Io_read_span of operand       (* the call writes these bytes *)
+  | Io_write_span of operand
+  | Io_span_length of operand
+  | Io_span_end of operand        (* the loan of the buffer ends *)
+  | Io_readv of { fd : operand; spans : operand list }
+  | Io_writev of { fd : operand; spans : operand list }
+
+(* `protocol` and `dma cpu_slice` borrow the authority as their signatures
+   say, which is always shared. The permission for the memory is the
+   operation's: Element_write and a writable slice are exclusive (S2). *)
 type op =
   | Storage_live of int
   | Storage_dead of int
@@ -189,6 +240,14 @@ type op =
               body : string;         (* the definition key of its body *)
               arguments : operand list;
               sources : Expr_types.sources }
+  | Protocol of { protocol : string;
+                  operation : Device_protocol_registry.operation;
+                  body : string;     (* the definition key of its body *)
+                  arguments : operand list;
+                  sources : Expr_types.sources }
+  | Publish of publish
+  | Dma of dma
+  | Io_span of io_span
 
 type instr = {
   id : int;
@@ -197,7 +256,7 @@ type instr = {
   ty : Ast.type_expr option;    (* of the result *)
   op : op;
   irq : irq_note option;
-      (* on every Call and Pool, and on what changes or reads the mask *)
+      (* on every Call, Pool and Protocol, and on what changes or reads the mask *)
 }
 
 type label =
@@ -290,7 +349,26 @@ let op_operands op =
    | Binary { left; right; _ } | Slice_equal (left, right) -> [left; right]
    | Aggregate (_, os) -> os
    | Atomic_op { address; operands; _ } -> address :: operands
-   | Pool { arguments; _ } -> arguments
+   | Pool { arguments; _ } | Protocol { arguments; _ } -> arguments
+   | Publish p ->
+       (match p with
+        | Publish_begin o | Publish_abandon o -> [o]
+        | Publish_commit { token; sequence } -> [token; sequence]
+        | Publish_copy { source; target; scratch } ->
+            source :: target :: Option.to_list scratch)
+   | Dma d ->
+       (match d with
+        | Cache { address; length; _ } -> [address; length]
+        | Region_cache { region; element; _ } -> region :: Option.to_list element
+        | Own_lines o | Span_address o | Span_length o
+        | Dma_begin { token = o; _ } | Dma_finish { token = o; _ }
+        | Cpu_slice { token = o; _ } -> [o]
+        | Device_span { token; offset; length; _ } -> [token; offset; length]
+        | Region_span { region; first; count } -> [region; first; count])
+   | Io_span s ->
+       (match s with
+        | Io_read_span o | Io_write_span o | Io_span_length o | Io_span_end o -> [o]
+        | Io_readv { fd; spans } | Io_writev { fd; spans } -> fd :: spans)
    | Call { callee; arguments; _ } ->
        (match callee with Indirect o -> [o] | Direct _ | Extern _ -> [])
        @ arguments)
@@ -496,6 +574,29 @@ let sources_text sources =
   | From { authorities; data } ->
       " borrows" ^ list "authority" authorities ^ list "data" data
 
+(* What a call or an operation with a body runs. *)
+let runs = function
+  | Call { callee; _ } -> Some callee
+  | Pool { body; _ } | Protocol { body; _ } -> Some (Direct body)
+  | _ -> None
+
+let protocol_text (operation : Device_protocol_registry.operation) =
+  match operation with
+  | Init -> "init" | Release -> "release"
+  | Field_read f -> "field_read " ^ f | Field_write f -> "field_write " ^ f
+  | Element_read -> "element_read" | Element_write -> "element_write"
+  | Element_bytes { writable } ->
+      if writable then "element_bytes" else "element_bytes read-only"
+  | Span -> "span"
+  | Observe { snapshot } -> if snapshot then "observe snapshot" else "observe"
+  | Snapshot_value -> "snapshot_value" | Snapshot_release -> "snapshot_release"
+  | Transition { from; targets; witness } ->
+      Printf.sprintf "transition %s -> %s%s" from
+        (String.concat " | " (List.map (fun (target, hand_over) ->
+           target ^ match (hand_over : Device_protocol_registry.hand_over) with
+             | Stays -> "" | To_device -> " to device" | To_cpu -> " to CPU") targets))
+        (match witness with None -> "" | Some w -> " with " ^ w)
+
 let mask_text = function
   | By_guard -> "masked by guard"
   | By_instruction -> "masked by instruction"
@@ -625,6 +726,59 @@ let func_text (f : func) : string =
           (Region_spec.action_text spec.action)
           (if spec.unproven then " unproven" else "") spec.name (args arguments)
           (sources_text sources) body
+    | Protocol { protocol; operation; body; arguments; sources } ->
+        Printf.sprintf "protocol %s %s (%s)%s by %s" protocol
+          (protocol_text operation) (args arguments) (sources_text sources) body
+    | Publish p ->
+        (match p with
+         | Publish_begin o -> "publish_begin " ^ operand_text o
+         | Publish_commit { token; sequence } ->
+             Printf.sprintf "publish_commit %s at %s" (operand_text token)
+               (operand_text sequence)
+         | Publish_abandon o -> "publish_abandon " ^ operand_text o
+         | Publish_copy { source; target; scratch } ->
+             Printf.sprintf "publish_copy %s := %s%s" (operand_text target)
+               (operand_text source)
+               (match scratch with
+                | None -> "" | Some o -> " through " ^ operand_text o))
+    | Dma d ->
+        let work = function
+          | Clean -> "clean" | Prepare_rx -> "prepare_rx" | Finish_rx -> "finish_rx" in
+        let direction = function
+          | To_device -> "to device" | From_device -> "from device" in
+        (match d with
+         | Cache { work = w; address; length } ->
+             Printf.sprintf "dma cache %s %s, %s" (work w) (operand_text address)
+               (operand_text length)
+         | Region_cache { work = w; region; element } ->
+             Printf.sprintf "dma cache %s region %s%s" (work w) (operand_text region)
+               (match element with
+                | None -> "" | Some o -> Printf.sprintf " element %s" (operand_text o))
+         | Own_lines o -> "dma own_lines " ^ operand_text o
+         | Dma_begin { record; direction = d; token } ->
+             Printf.sprintf "dma begin %s %s %s" (direction d) record (operand_text token)
+         | Dma_finish { record; direction = d; token } ->
+             Printf.sprintf "dma finish %s %s %s" (direction d) record (operand_text token)
+         | Cpu_slice { record; token } ->
+             Printf.sprintf "dma cpu_slice %s %s" record (operand_text token)
+         | Device_span { record; token; offset; length } ->
+             Printf.sprintf "dma device_span %s %s at %s length %s" record
+               (operand_text token) (operand_text offset) (operand_text length)
+         | Region_span { region; first; count } ->
+             Printf.sprintf "dma region_span %s at %s count %s" (operand_text region)
+               (operand_text first) (operand_text count)
+         | Span_address o -> "dma span_address " ^ operand_text o
+         | Span_length o -> "dma span_length " ^ operand_text o)
+    | Io_span s ->
+        (match s with
+         | Io_read_span o -> "io_read_span " ^ operand_text o
+         | Io_write_span o -> "io_write_span " ^ operand_text o
+         | Io_span_length o -> "io_span_length " ^ operand_text o
+         | Io_span_end o -> "io_span_end " ^ operand_text o
+         | Io_readv { fd; spans } ->
+             Printf.sprintf "io_readv %s (%s)" (operand_text fd) (args spans)
+         | Io_writev { fd; spans } ->
+             Printf.sprintf "io_writev %s (%s)" (operand_text fd) (args spans))
     | Call { callee; arguments; sources } ->
         let callee = match callee with
           | Direct k -> k
