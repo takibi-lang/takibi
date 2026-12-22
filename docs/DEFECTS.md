@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2404 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2407 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 280 |
+| class `worker-slip` (a slip in a worker's own procedure) | 281 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 521 |
-| tooling | 589 |
+| tooling | 591 |
 | docs | 101 |
 | hardware | 12 |
 | other | 34 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 763 |
+| test | 764 |
 | qemu | 51 |
 | hardware | 51 |
-| review | 1373 |
+| review | 1374 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 789 |
-| test | 527 |
+| test | 529 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 86 | 129 | 6 | 10 | 120 | 215 | 25 | 4 | 9 | 0 | 0 | 604 |
+| 2026-12 | 86 | 129 | 6 | 10 | 120 | 217 | 25 | 4 | 9 | 0 | 0 | 606 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 150 | 6 | 15 | 418 | 1 | 604 |
+| 2026-12 | 8 | 4 | 2 | 151 | 6 | 15 | 419 | 1 | 606 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 51 | 9 | 12 | 239 | 148 | 145 | 604 |
+| 2026-12 | 51 | 9 | 12 | 239 | 150 | 145 | 606 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -452,3 +452,6 @@ every total and trend below leaves them out.
 | D3005 | 2026-12-22 | worker-slip | the new bring-up holds in the affinity-gdb rollover driver were committed without their stage-span and scheduler-locking declarations, and the driver's control did not know the new stage | build check | #1946 |
 | D3006 | 2026-12-22 | kernel | the riscv mmu_activate_root flushed only when the ASID read back from satp differed from the requested one, so activating a root under ASID 0 on a hart without ASID bits, where every root is 0, flushed nothing and stale translations of the previous root could stay in use | test | #1841 |
 | D3007 | 2026-12-22 | tooling | a new kernel file with extern declarations was committed without its scripts/trusted_modules.tsv row, so langcheck and slowcheck went red after the long lanes had started | test | #1841 |
+| D3030 | 2026-12-22 | tooling | the PTY smoke test called a guest stalled after 45 host seconds without UART output, which cannot tell a guest that stopped from one the host hardly ran; the failure named neither the step nor the silence, and its printed margins divided the whole elapsed time by the silence limit | test | #2004 |
+| D3031 | 2026-12-22 | tooling | the PTY smoke test looked for a command's output as one unbroken text, while the kernel writes workload evidence lines to the same UART when they are due, so a line landing inside a complete answer would have been waited past until the silence limit | test | #2004,#856 |
+| D3032 | 2026-12-22 | worker-slip | the #1946 work stated that a recurrence of #2004 would archive each vCPU's host-side record, but only run_kernel_qemutest.sh started the sampler, not the interactive runner the failing step uses | test | #2004,#1946 |
