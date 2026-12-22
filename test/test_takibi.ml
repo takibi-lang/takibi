@@ -29261,6 +29261,30 @@ fn check() {
             }
         }");
 
+  (* GitHub issue #1744: a condition runs again before each turn, so it may
+     not consume an owner from outside of the loop. *)
+  Alcotest.test_case "while condition consumes a linear handle" `Quick
+    (expect_type_error "already consumed"
+       "linear opaque struct Wc;
+        extern fn wc_end(t: sink *Wc) -> bool;
+        fn wc_loop(t: sink *Wc) { while (wc_end(t)) { } }");
+  Alcotest.test_case "while condition consumes a linear view" `Quick
+    (expect_type_error "already consumed"
+       "linear view WcPerm;
+        extern fn wc_end(t: sink WcPerm) -> bool;
+        fn wc_loop(t: sink WcPerm) { while (wc_end(t)) { } }");
+  Alcotest.test_case "while condition consumes a linear indexed owner" `Quick
+    (expect_type_error "already consumed"
+       "linear struct WcLease[n: usize] { slot: usize @ n; }
+        extern fn wc_end(l: sink WcLease[n]) -> bool;
+        fn wc_loop(l: sink WcLease[n]) { while (wc_end(l)) { } }");
+  Alcotest.test_case "while condition that borrows an owner is accepted" `Quick
+    (fun () -> ignore (infer
+       "linear struct WcLease[n: usize] { slot: usize @ n; }
+        extern fn wc_more(l: borrow WcLease[n]) -> bool;
+        extern fn wc_end(l: sink WcLease[n]) -> bool;
+        fn wc_loop(l: sink WcLease[n]) -> bool { while (wc_more(l)) { } return wc_end(l); }"));
+
   Alcotest.test_case
     "while conditional break retains outer affine consumption" `Quick
     (expect_type_error "cannot consume an affine/linear value declared outside a loop"
