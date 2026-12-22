@@ -899,6 +899,10 @@ let int_of_intlit (k : Int64.t) : int option =
    - let re-declarations and for-counter names (a fresh binding under the
      same name must not inherit an outer binding's narrowing)
 
+   It sees only writes in [stmts] that name the variable or its address. A
+   pointer made before them is Runtime_bounds.address_taken_names' part
+   (GitHub issue #1714).
+
    This is the invalidation pre-scan for if-condition range narrowing: a
    name in this set must NOT be narrowed to {lo..<hi} for the branch body,
    because the body can change the value after the condition was evaluated

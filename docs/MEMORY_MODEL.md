@@ -561,9 +561,9 @@ still let some programs through; they are in the issue tracker, not here.
 | D1 `io` only for registers | not enforced: an `io` global compiles | #2138 |
 | D2 to D5 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Order of ring writes in hand-written drivers is not checked | trusted; #2047 |
 | D6 page-table entries | trusted code | trusted |
-| F1, F2 facts and writes | partly: a fact about a mutable global survives a call that writes it | #2136, #1715 |
+| F1, F2 facts and writes | enforced for ranges, nonzero divisors, slice minimum lengths, `i < s.len` facts, lock identities of an indexed place and scratch selectors: a name whose address the function takes, or a mutable global, keeps none of them. The rule is per function and by name, not by the borrow | #2136 |
 | F3 facts under a guard | range facts about a guarded field are not kept at all today. Other facts are not tied to the acquisition | #2140 |
-| F4 globals and cells | cells give no facts. Plain globals do | #2138 |
+| F4 globals and cells | enforced: neither gives a fact | - |
 | uninitialized reads of locals | enforced, also through `&T` and a cast to `*T` | - |
 | `unsafe` for raw access, `extern fn`, mints, `unsafe fn` | not enforced | #2137 |
 | `unsafe` for built-ins that depend on their arguments | not enforced: `msr_ttbr0_el1(0)`, `dma_finish_rx` and `region_bytes_assume` compile. The kernel limits translation instructions to named files | no issue yet |

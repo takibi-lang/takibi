@@ -100,6 +100,17 @@ assignment, not only through a function call: call arguments read the resolved
 type environment directly, while indexing goes through code generation's own
 separate re-derivation.
 
+## Facts about a named value
+
+A fact learned from a condition or a call and kept under a variable's name
+must also end when the variable is written without being named: through a
+pointer made earlier, or by a callee. Do not write another scan for this.
+`Runtime_bounds.address_taken_names` is the function's list of such names,
+held in `address_taken_names` by `type_inf.ml` and by `llvm_gen.ml`, and
+`is_mutable_global` covers globals. A new kind of fact consults both and
+adds a rejection test for a pointer made before the condition (GitHub issue
+#1714; `docs/MEMORY_MODEL.md`, F1, F2 and F4).
+
 ## Diagnostics
 
 A construct the compiler can establish is invalid, dangerously ambiguous,

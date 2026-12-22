@@ -8,9 +8,10 @@
 //   - a store of 9 prints first[1] then second[1]: 94, the old base was
 //     written; 79 would be a store through the new one
 //
-// The min-length lines are the memory-safety half: `s.len >= 8` is proved
-// for the slice `s` held at the condition, and the index expression replaces
-// it by a one-element slice. Only the old base makes the access in bounds.
+// The min-length lines are the memory-safety half: the index expression
+// replaces `s` by a one-element slice after a length test. `s.len >= 8` proves
+// nothing about `s` itself, whose address is taken (#1714), so the test and
+// the access use a copy; only the slice that was tested is in bounds.
 //
 // The order lines print one letter per call: B in the base, I in the index,
 // V in the value.
@@ -123,19 +124,23 @@ fn elements() {
     rows_reset(&h); row_set(&h.r[rows_move(&h)]); show_rows("element address");
 }
 
-// -- The proof and the access use one slice. `q` is made before the test.
+// -- The proof and the access use one slice, a copy of `s` that `q` cannot
+// reach. `q` is made before the test.
 fn shrink(s: *[]Row) -> {0..<8 as usize} { *s = rows_short as []Row; return 6; }
 fn min_length() {
     for i: usize in 0..<8 { rows_long[i].n = 7; }
     let mut s: []Row = rows_long as []Row;
     let q: *[]Row = &s;
-    if (s.len >= 8) { show_read("min-length load", s[shrink(q)].n); }
+    let load: []Row = s;
+    if (load.len >= 8) { show_read("min-length load", load[shrink(q)].n); }
     s = rows_long as []Row;
-    if (s.len >= 8) { s[shrink(q)].n = 9; }
+    let store: []Row = s;
+    if (store.len >= 8) { store[shrink(q)].n = 9; }
     show_read("min-length store", rows_long[6].n);
     s = rows_long as []Row;
     rows_long[6].n = 7;
-    if (s.len >= 8) { row_set(&s[shrink(q)]); }
+    let address: []Row = s;
+    if (address.len >= 8) { row_set(&address[shrink(q)]); }
     show_read("min-length address", rows_long[6].n);
 }
 

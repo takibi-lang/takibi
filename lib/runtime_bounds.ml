@@ -66,13 +66,24 @@ let without names facts =
   let alive = function Static _ -> true | Local (_, name, _) -> not (List.mem name names) in
   List.filter (fun (a, _, b) -> alive a && alive b) facts
 
+(* The variable a chain of fields starts from: x for `x`, `x.f`, `x.f.g`. An
+   element or a pointee is other storage, so `x[i].f` and `( *p).f` have none. *)
+let rec field_root (e : Ast.expr) = match e.desc with
+  | Var n -> Some n
+  | FieldGet (base, _) -> field_root base
+  | _ -> None
+
+(* With [addresses_only], the names whose value can change with no assignment
+   to the bare name: `&x` and `&x.f` make a pointer to it, `x.f = e` writes
+   part of it. Without it, assigned and rebound names too. *)
 let scanned_names ~addresses_only (stmts : Ast.stmt list) : string list =
   let acc = ref StringSet.empty in
   let add_address n = acc := StringSet.add n !acc in
   let add n = if not addresses_only then add_address n in
   let rec go_expr (e : Ast.expr) = match e.desc with
-    | AddrOf { desc = Var n; _ } -> add_address n
-    | AddrOf e1 | Bnot e1 | Deref e1 | Cast (_, e1) | FieldGet (e1, _)
+    | AddrOf e1 ->
+        Option.iter add_address (field_root e1); go_expr e1
+    | Bnot e1 | Deref e1 | Cast (_, e1) | FieldGet (e1, _)
     | Unsafe e1 ->
         go_expr e1
     | BinOp (_, a, b) -> go_expr a; go_expr b
@@ -85,7 +96,8 @@ let scanned_names ~addresses_only (stmts : Ast.stmt list) : string list =
          | Var n -> add n
          | Index (base, idx) -> go_expr base; go_expr idx   (* writing n[i] does not rebind n *)
          | Deref p -> go_expr p
-         | FieldGet (b, _) -> go_expr b
+         | FieldGet (b, _) ->
+             Option.iter add_address (field_root b); go_expr b
          | _ -> go_expr lhs);
         go_expr rhs
     | IntLit _ | BoolLit _ | StringLit _ | ByteSliceLit _ | Var _ | ViewLit _

@@ -22244,6 +22244,371 @@ let codegen_tests = [
           return 0 as u8;
         }");
 
+  (* GitHub issue #1714: the kill set above sees `&v` only inside the
+     branch. A pointer taken before the check writes v without naming it, so
+     a name whose address is taken anywhere in the function gets no fact from
+     a condition. One case per fact and per way a condition reaches code. *)
+  Alcotest.test_case
+    "#1714: `&v` before the branch, index form: a store through the pointer \
+     leaves no range on v" `Quick
+    (expect_trap_sites 1
+       "let mut ab_buf: [u8; 8];
+        fn ab_index(v: usize) -> u8 {
+          let p: *usize = &v;
+          if (v < 8) { *p = 100; return ab_buf[v]; }
+          return 0 as u8;
+        }");
+  Alcotest.test_case
+    "#1714: `&d` before the branch, divisor form: d is not proven nonzero" `Quick
+    (expect_trap_sites 1
+       "fn ab_div(n: u32, d: u32) -> u32 {
+          let p: *u32 = &d;
+          if (d != 0) { *p = 0; return n / d; }
+          return 0;
+        }");
+  Alcotest.test_case
+    "#1714: `&s` before the branch, slice length form: a callee stores a \
+     shorter slice" `Quick
+    (expect_trap_sites 1
+       "let mut ab_a: [u8; 8];
+        let mut ab_b: [u8; 1];
+        fn ab_shrink(q: *[]u8) -> {0..<8 as usize} { *q = ab_b as []u8; return 6; }
+        fn ab_slice() -> u8 {
+          let mut s: []u8 = ab_a as []u8;
+          let q: *[]u8 = &s;
+          if (s.len >= 8) { let i = ab_shrink(q); return s[6]; }
+          return 0 as u8;
+        }");
+  Alcotest.test_case
+    "#1714: a callee writes the index and the divisor through the earlier \
+     pointer" `Quick
+    (expect_trap_sites 2
+       "let mut ab_buf: [u8; 8];
+        fn ab_set(p: *usize, k: usize) { *p = k; }
+        fn ab_call(v: usize) -> u8 {
+          let p: *usize = &v;
+          if (v < 8) { ab_set(p, 100); return ab_buf[v]; }
+          return 0 as u8;
+        }
+        fn ab_call_div(n: usize, d: usize) -> usize {
+          let p: *usize = &d;
+          if (d != 0) { ab_set(p, 0); return n / d; }
+          return 0;
+        }");
+  Alcotest.test_case
+    "#1714: the fallthrough of an early-return guard keeps none of the three \
+     facts" `Quick
+    (expect_trap_sites 3
+       "let mut ab_a: [u8; 8];
+        let mut ab_b: [u8; 1];
+        fn ab_ret_index(v: usize) -> u8 {
+          let p: *usize = &v;
+          if (v >= 8) { return 0 as u8; }
+          *p = 100;
+          return ab_a[v];
+        }
+        fn ab_ret_div(n: u32, d: u32) -> u32 {
+          let p: *u32 = &d;
+          if (d == 0) { return 0; }
+          *p = 0;
+          return n / d;
+        }
+        fn ab_ret_slice() -> u8 {
+          let mut s: []u8 = ab_a as []u8;
+          let q: *[]u8 = &s;
+          if (s.len < 8) { return 0 as u8; }
+          *q = ab_b as []u8;
+          return s[6];
+        }");
+  Alcotest.test_case
+    "#1714: a while condition gives its body none of the three facts" `Quick
+    (expect_trap_sites 3
+       "let mut ab_a: [u8; 8];
+        let mut ab_b: [u8; 1];
+        fn ab_while_index(v: usize) -> u8 {
+          let p: *usize = &v;
+          while (v < 8) { *p = 100; return ab_a[v]; }
+          return 0 as u8;
+        }
+        fn ab_while_div(n: u32, d: u32) -> u32 {
+          let p: *u32 = &d;
+          while (d != 0) { *p = 0; return n / d; }
+          return 0;
+        }
+        fn ab_while_slice() -> u8 {
+          let mut s: []u8 = ab_a as []u8;
+          let q: *[]u8 = &s;
+          while (s.len >= 8) { *q = ab_b as []u8; return s[6]; }
+          return 0 as u8;
+        }");
+  Alcotest.test_case
+    "#1714: the right operand of && and || gets none of the three facts" `Quick
+    (expect_trap_sites 4
+       "let mut ab_a: [u8; 8];
+        let mut ab_b: [u8; 1];
+        fn ab_put(p: *usize, k: usize) -> bool { *p = k; return true; }
+        fn ab_cut(q: *[]u8) -> bool { *q = ab_b as []u8; return true; }
+        fn ab_and_index(v: usize) -> bool {
+          let p: *usize = &v;
+          return v < 8 && (ab_put(p, 100) && ab_a[v] == 0);
+        }
+        fn ab_or_index(v: usize) -> bool {
+          let p: *usize = &v;
+          return v >= 8 || (ab_put(p, 100) && ab_a[v] == 0);
+        }
+        fn ab_and_div(n: usize, d: usize) -> bool {
+          let p: *usize = &d;
+          return d != 0 && (ab_put(p, 0) && n / d == 1);
+        }
+        fn ab_and_slice() -> bool {
+          let mut s: []u8 = ab_a as []u8;
+          let q: *[]u8 = &s;
+          return s.len >= 8 && (ab_cut(q) && s[6] == 0);
+        }");
+  Alcotest.test_case
+    "#1714: `&v` inside the condition itself ends the fact too" `Quick
+    (expect_trap_sites 2
+       "let mut ab_buf: [u8; 8];
+        fn ab_bump(p: *usize, k: usize) -> bool { *p = k; return true; }
+        fn ab_cond_index(v: usize) -> u8 {
+          if (v < 8 && ab_bump(&v, 100)) { return ab_buf[v]; }
+          return 0 as u8;
+        }
+        fn ab_cond_div(n: usize, d: usize) -> usize {
+          if (d != 0 && ab_bump(&d, 0)) { return n / d; }
+          return 0;
+        }");
+  Alcotest.test_case
+    "#1714: an address-taken value is not passed as proven to a refined \
+     parameter" `Quick
+    (expect_type_error "cannot pass unproven"
+       "fn ab_need(i: {0..<8 as usize}) -> usize { return i; }
+        fn ab_arg(v: usize) -> usize {
+          let p: *usize = &v;
+          if (v < 8) { *p = 100; return ab_need(v); }
+          return 0;
+        }");
+  Alcotest.test_case
+    "#1714: a mutable global whose address this function took is not \
+     narrowed" `Quick
+    (expect_trap_sites 1
+       "let mut ab_buf: [u8; 8];
+        let mut ab_g: usize;
+        fn ab_global() -> u8 {
+          let p: *usize = &ab_g;
+          if (ab_g < 8) { *p = 100; return ab_buf[ab_g]; }
+          return 0 as u8;
+        }");
+  Alcotest.test_case
+    "#1714: a copy taken before the check keeps all three facts" `Quick
+    (expect_trap_sites 0
+       "let mut ab_a: [u8; 8];
+        let mut ab_b: [u8; 1];
+        fn ab_copy_index(v: usize) -> u8 {
+          let p: *usize = &v;
+          let at: usize = v;
+          if (at < 8) { *p = 100; return ab_a[at]; }
+          return 0 as u8;
+        }
+        fn ab_copy_div(n: u32, d: u32) -> u32 {
+          let p: *u32 = &d;
+          let by: u32 = d;
+          if (by != 0) { *p = 0; return n / by; }
+          return 0;
+        }
+        fn ab_copy_slice() -> u8 {
+          let mut s: []u8 = ab_a as []u8;
+          let q: *[]u8 = &s;
+          let held: []u8 = s;
+          if (held.len >= 8) { *q = ab_b as []u8; return held[6]; }
+          return 0 as u8;
+        }");
+  Alcotest.test_case
+    "#1714: a divisor copied from a parameter that is written before the \
+     parameter is tested is not proven nonzero" `Quick
+    (expect_trap_sites 2
+       "fn ab_stale(n: u32, d: u32) -> u32 {
+          let k = d;
+          d = 5;
+          if (d != 0) { return n / k; }
+          return 0;
+        }
+        fn ab_stale_alias(n: u32, d: u32) -> u32 {
+          let p: *u32 = &d;
+          let k = d;
+          *p = 5;
+          if (d != 0) { return n / k; }
+          return 0;
+        }");
+
+  (* The global forms of the issue's rule (docs/MEMORY_MODEL.md, F4), with
+     #1715's program: a callee or a pointer made elsewhere writes it. *)
+  Alcotest.test_case
+    "#1714/#1715: a mutable global is not narrowed: a call writes it, a \
+     pointer parameter writes it, and a shadow does not hide it" `Quick
+    (expect_trap_sites 3
+       "let mut ab_buf: [u8; 8];
+        let mut ab_g: usize;
+        fn ab_bump() { ab_g = 100; }
+        fn ab_by_call() -> u8 {
+          if (ab_g < 8) { ab_bump(); return ab_buf[ab_g]; }
+          return 0 as u8;
+        }
+        fn ab_by_param(p: *usize) -> u8 {
+          if (ab_g < 8) { *p = 100; return ab_buf[ab_g]; }
+          return 0 as u8;
+        }
+        fn ab_hand() -> u8 { return ab_by_param(&ab_g); }
+        fn ab_shadow() -> u8 {
+          { let ab_g: usize = 3; if (ab_g > 9) { return 0 as u8; } }
+          if (ab_g < 8) { ab_bump(); return ab_buf[ab_g]; }
+          return 0 as u8;
+        }");
+  Alcotest.test_case
+    "#1714: a mutable global slice keeps no minimum length for an argument" `Quick
+    (expect_type_error "cannot pass"
+       "let mut ab_b: [u8; 1];
+        let mut ab_s: []u8;
+        fn ab_cut() { ab_s = ab_b as []u8; }
+        fn ab_need(t: [u8; 8..]) -> u8 { return t[6]; }
+        fn ab_arg() -> u8 {
+          if (ab_s.len >= 8) { ab_cut(); return ab_need(ab_s); }
+          return 0 as u8;
+        }");
+  (* Was accepted by the checker and stopped codegen with a BUG message. *)
+  Alcotest.test_case
+    "#1714: a mutable global is no subslice bound" `Quick
+    (expect_type_error "must be provable at compile time"
+       "let mut ab_buf: [u8; 8];
+        let mut ab_g: usize;
+        fn ab_len(s: []u8) -> usize { return s.len; }
+        fn ab_cut() -> usize {
+          if (ab_g <= 8) { return ab_len(ab_buf[0..<ab_g]); }
+          return 0;
+        }");
+  Alcotest.test_case
+    "#1714: a local that shares a mutable global's name is still narrowed" `Quick
+    (expect_trap_sites 0
+       "let mut ab_buf: [u8; 8];
+        let mut ab_g: usize;
+        fn ab_local(ab_g: usize) -> u8 {
+          if (ab_g < 8) { return ab_buf[ab_g]; }
+          return 0 as u8;
+        }");
+
+  (* #2087: a lock's identity `&slots[i].m` must not outlive the index. *)
+  Alcotest.test_case
+    "#1714/#2087: a lock identity ends when its index can be written unnamed" `Quick
+    (fun () ->
+       let base =
+         "linear view AbG[l: addr];
+          struct AbSlot { m: i32; }
+          struct AbPos { i: {0..<4 as usize}; }
+          let mut ab_slots: [AbSlot; 4];
+          let mut ab_gi: {0..<4 as usize};
+          fn ab_lock(m: *i32 @ l) -> AbG[l] { return view AbG[l]; }
+          fn ab_unlock(g: sink AbG[l], m: *i32 @ l) {}
+          fn ab_set(p: *{0..<4 as usize}) { *p = 3; }
+          fn ab_set_pos(p: &mut AbPos) { p.i = 3; }
+          fn ab_set_global() { ab_gi = 3; }
+          " in
+       let bad body = expect_type_error "static value mismatch"
+         (base ^ "fn ab_f() { " ^ body ^ " }") () in
+       bad "let mut i: {0..<4 as usize} = 0; let g = ab_lock(&ab_slots[i].m);
+            ab_set(&i); ab_unlock(g, &ab_slots[i].m);";
+       bad "let mut x: AbPos = { 0 }; let g = ab_lock(&ab_slots[x.i].m);
+            ab_set_pos(&x); ab_unlock(g, &ab_slots[x.i].m);";
+       bad "let mut x: AbPos = { 0 }; let g = ab_lock(&ab_slots[x.i].m);
+            ab_set(&x.i); ab_unlock(g, &ab_slots[x.i].m);";
+       bad "let mut x: AbPos = { 0 }; let g = ab_lock(&ab_slots[x.i].m);
+            x.i = 3; ab_unlock(g, &ab_slots[x.i].m);";
+       bad "let g = ab_lock(&ab_slots[ab_gi].m);
+            ab_set_global(); ab_unlock(g, &ab_slots[ab_gi].m);";
+       expect_type_error "static value mismatch" (base ^
+         "fn ab_p(p: &mut AbPos) {
+            let g = ab_lock(&ab_slots[p.i].m);
+            ab_set_pos(p); ab_unlock(g, &ab_slots[p.i].m);
+          }") ();
+       expect_ok (base ^
+         "fn ab_ok(i: {0..<4 as usize}, x: AbPos) {
+            let g = ab_lock(&ab_slots[i].m); ab_unlock(g, &ab_slots[i].m);
+            let h = ab_lock(&ab_slots[x.i].m); ab_unlock(h, &ab_slots[x.i].m);
+          }") ());
+
+  (* #2097: the known-empty fact of a place reached through an accessor. *)
+  Alcotest.test_case
+    "#1714/#2097: a place known empty through an accessor ends when an \
+     argument is written" `Quick
+    (fun () ->
+       let base =
+         "private let mut ab_l: i32;
+          linear view AbGuard[l: addr];
+          linear struct AbOwner[p: usize] { private gen: usize @ p; }
+          linear struct AbPin[p: usize] { private gen: usize @ p; }
+          struct AbRec { gen: usize; private pin: Place(AbPin[self]) guarded_by(ab_l); }
+          private let mut ab_recs: [AbRec; 4];
+          let mut ab_gi: {0..<4 as usize};
+          fn ab_acquire() -> AbGuard[&ab_l] { return view AbGuard[&ab_l]; }
+          fn ab_release(g: sink AbGuard[l]) {}
+          fn ab_owner(g: usize @ p) -> AbOwner[p] { let mut o: AbOwner[p] = { g }; return o; }
+          fn ab_owner_end(o: sink AbOwner[p]) {}
+          fn ab_pin(g: usize @ p) -> AbPin[p] { let mut x: AbPin[p] = { g }; return x; }
+          fn ab_pin_end(x: sink AbPin[p]) {}
+          fn ab_rec(o: borrow AbOwner[p], i: {0..<4 as usize}) -> &mut AbRec @ p { return &ab_recs[i]; }
+          fn ab_set(p: *{0..<4 as usize}) { *p = 1; }
+          fn ab_set_global() { ab_gi = 1; }
+          " in
+       let program ~decl ~index ~move =
+         base ^ "fn ab_f() {
+            let o = ab_owner(7);
+            " ^ decl ^ "
+            let g = ab_acquire();
+            match place_take(g, ab_rec(o, " ^ index ^ ").pin) {
+              Place::Empty => {} Place::Full(x) => { ab_pin_end(x); }
+            }
+            " ^ move ^ "
+            let Place::Empty = place_put(g, ab_rec(o, " ^ index ^ ").pin, ab_pin(7));
+            ab_release(g);
+            ab_owner_end(o);
+          }" in
+       let bad ~decl ~index ~move =
+         expect_type_error "needs the place known empty"
+           (program ~decl ~index ~move) () in
+       let local = "let mut i: {0..<4 as usize} = 0;" in
+       bad ~decl:local ~index:"i" ~move:"i = 1;";
+       bad ~decl:(local ^ " let q: *{0..<4 as usize} = &i;") ~index:"i"
+         ~move:"ab_set(q);";
+       bad ~decl:"" ~index:"ab_gi" ~move:"ab_set_global();";
+       expect_ok (program ~decl:local ~index:"i" ~move:"") ());
+
+  Alcotest.test_case
+    "#1714: a scratch element's facts end when its selector can be written \
+     through a pointer" `Quick
+    (fun () ->
+       let base =
+         "struct AbCell { x: u8; } struct AbPos { i: {0..<4 as usize}; }
+          scratch let mut ab_sb: [AbCell; 4];
+          fn ab_set_pos(p: &mut AbPos) { p.i = 3; }
+          " in
+       expect_type_error "uninitialized" (base ^
+         "fn ab_f() -> u8 {
+            let mut i: {0..<4 as usize} = 0;
+            let p: *{0..<4 as usize} = &i;
+            ab_sb[i].x = 1; *p = 3;
+            return ab_sb[i].x;
+          }") ();
+       expect_type_error "uninitialized" (base ^
+         "fn ab_f(p: &mut AbPos) -> u8 {
+            ab_sb[p.i].x = 1; ab_set_pos(p);
+            return ab_sb[p.i].x;
+          }") ();
+       expect_ok (base ^
+         "fn ab_f(p: &mut AbPos) -> u8 {
+            let at: {0..<4 as usize} = p.i;
+            ab_sb[at].x = 1; ab_set_pos(p);
+            return ab_sb[at].x;
+          }") ());
+
   (* -- Const_env-driven refinement ---------------------------------------- *)
 
   Alcotest.test_case
@@ -24343,6 +24708,19 @@ fn hidden_witnessed() -> usize {
             let c = issue493_take();
             let mut me: Issue493Handle = issue493_current(c);
             if (swap) { me = other; }
+            issue493_deliver(0);
+            let n: usize = issue493_use(me);
+            issue493_exit(c);
+            return n;
+          }") ();
+       (* #1714: nor one that a pointer can write. *)
+       expect_type_error "may name a destroyed object" (base ^
+         "fn issue493_overwrite(p: *Issue493Handle) { p.slot = 9; }
+          fn issue493_aliased() -> usize {
+            let c = issue493_take();
+            let mut me: Issue493Handle = issue493_current(c);
+            let p: *Issue493Handle = &me;
+            issue493_overwrite(p);
             issue493_deliver(0);
             let n: usize = issue493_use(me);
             issue493_exit(c);

@@ -942,6 +942,9 @@ local selector binding and its field path, or by a constant index. Different
 bindings are conservatively distinct. Rebinding or writing the selector,
 consuming its owner, or passing that owner mutably invalidates dependent
 facts. Exclusivity alone does not equate different slots or acquisitions.
+A selector whose address the function takes, or a field read through a
+pointer or reference, can move without being named, so each use of it is a
+separate element (GitHub issue #1714).
 Other selector expressions must first be bound to a local value.
 
 ```takibi
@@ -2359,7 +2362,8 @@ taken under the same guard on every path since, with no other call given
 the guard and no loop in between, and the container is a global named
 directly (`c.value`, not `slots[i].value`) or a `guarded_by` field reached
 through the same accessor call with the same variable arguments
-(`record_of(owner).pin` both times). Otherwise it is a type error,
+(`record_of(owner).pin` both times), none of them a global or a variable
+that the function assigns or takes the address of. Otherwise it is a type error,
 and the result has to be bound and matched as above. A `let` with a
 variant pattern and no `else` is accepted in no other form. The proof
 erases: the statement is the same exchange, and the displaced value, Empty
@@ -2378,7 +2382,12 @@ variable, or a field/index chain rooted in one, e.g. `slots[i].mutex` and
 this proves the two occurrences observe the same call-site value, not that
 any particular runtime index is involved, and it is re-checked (not cached
 past a reassignment) if the index variable is written between the guard's
-own construction and the place operation. `place_put`'s `value` has the
+own construction and the place operation. An index that can be written
+without such an assignment has no lasting identity, so no guard matches it:
+a variable whose address the function takes, a struct variable's field when
+the function takes that address or assigns the field, a field reached
+through a pointer or reference, and a mutable global (GitHub issue #2087).
+Copy the index to an immutable `let` and use the copy in both places. `place_put`'s `value` has the
 place's payload type `T`; it is moved into the place. The returned place
 cannot be discarded: it must be placed in an owning binding, returned, or
 matched, after which the usual all-path rules apply to every payload. Both
@@ -3037,7 +3046,7 @@ A handle survives when a linear witness vouches for it.
   affine argument and returns the handle of the object that argument proves
   alive. The check trusts that claim.
 - A binding initialized from such a call, or copied from one that was, and
-  never reassigned, survives every invalidating call during which its
+  never reassigned nor address-taken, survives every invalidating call during which its
   witness stays live.
 - Destroying the object has to consume the witness, so the handle dies with
   it.
@@ -3673,8 +3682,10 @@ See "where constraints" for the supported relations and invalidation rules.
 **Length narrowing**: `if (s.len >= K) { ... }` upgrades the binding's
 proven minimum to `K` for the branch, the same way integer narrowing
 upgrades a value's range (see "Refined Integer Types"/narrowing below),
-and is subject to the identical kill rule (an assignment, `&`-alias, or
-rebinding of the slice inside the branch invalidates the narrowing). `K`
+and is subject to the identical kill rule (an assignment or rebinding of
+the slice inside the branch invalidates the narrowing, and a slice whose
+address the function takes anywhere, or a mutable global one, is not
+narrowed at all). `K`
 may be a literal, a compile-time `const`, or a target-independent
 `sizeof(...)`/`offsetof(...)` value. The fallthrough after an early-return
 guard such as `if (s.len < sizeof(Header)) { return; }` carries the same
@@ -6040,8 +6051,9 @@ moved across functions.
   the dividend excludes its minimum or the divisor excludes `-1`. A refined
   interval wholly above or below zero, a nonzero representable constant,
   positive `sizeof(T)`/`alignof(T)`, and facts
-  established for an immutable local by conditions such as `if (d != 0)`
-  or an early-return zero guard provide the nonzero proof. Comparisons and
+  established for an immutable local, or for a parameter the function never
+  writes, rebinds or takes the address of, by conditions such as
+  `if (d != 0)` or an early-return zero guard provide the nonzero proof. Comparisons and
   early-return guards against bounded distinguished values also retain
   exclusions such as `d != -1`; for example, `d > 0` proves both obligations.
   Mutable locals and
@@ -6062,15 +6074,29 @@ moved across functions.
   `if (offset < IMAGE_LEN - BLOCK_SIZE + 1)`, without replacing the
   derived limit by a magic-number literal. Narrowing is invalidated
   ("killed") for the rest of the branch if the branch (a) assigns to the narrowed variable,
-  (b) takes its address (`&v`), or (c) rebinds the name (a `let`
+  or (b) rebinds the name (a `let`
   redeclaration or a `for`/`for-in` counter of the same name) -- the
   kill check is flow-insensitive within the branch (a write anywhere
   kills the whole branch body, not just after the write).
-  An explicitly typed `for i: T in lo..<hi` likewise folds `+`, `-`, and
+- **No condition narrows a value that something else can write** (GitHub
+  issue #1714). Two kinds of name get no fact from an `if`, an early-return
+  guard, a `while` or the left operand of `&&`/`||`: a local or parameter
+  whose address (`&v`) the function takes anywhere, before or after the
+  condition or inside it, and a mutable global, which any call can write.
+  This holds for ranges, nonzero divisors and slice minimum lengths. Copy
+  the value to an immutable `let` first; facts about the copy stay true:
+
+  ```takibi
+  let p: *usize = &v;
+  if (v < 8) { *p = 100; buf[v]; }              // error: v is not proven
+  let at: usize = v;
+  if (at < 8) { *p = 100; buf[at]; }            // at is in 0..<8
+  ```
+- An explicitly typed `for i: T in lo..<hi` likewise folds `+`, `-`, and
   `*` over literals and `const` names into the counter's refined range.
   This lets a loop use the same symbolic product as its backing array size
   without duplicating that product as a numeric literal.
-  A **hi-only condition** (`if (v < hi)`, no explicit lower bound) also
+- A **hi-only condition** (`if (v < hi)`, no explicit lower bound) also
   narrows when a sound lower bound is available without the condition:
   `v` of an unsigned base (`u8`/`u16`/`u32`/`u64`/`usize`) implicitly
   gets `lo = 0` (GitHub issue #99 -- an unsigned value is trivially

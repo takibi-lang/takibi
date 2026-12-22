@@ -450,12 +450,29 @@ let check
     | _ ->
         error e.loc "scratch initialization needs a local selector or constant index";
         (Printf.sprintf "unsupported:%d:%d" e.loc.pos_lnum e.loc.pos_cnum, None) in
+  (* GitHub issue #1714: a store through a pointer moves the selector
+     without naming it. That can happen to a local whose address the function
+     takes, and to a field read through a pointer or reference. Each use of
+     such a selector is then its own element, so no use inherits a fact. *)
+  let rec selector_may_move ~field (e : Ast.expr) = match e.desc with
+    | Ast.FieldGet (b, _) -> selector_may_move ~field:true b
+    | Ast.Var x ->
+        (match binding_id e x with
+         | None -> false
+         | Some id -> Hashtbl.mem addr_taken id
+             || (field && match Types.IntMap.find_opt id finfo.Types.binding_types with
+                 | Some (Ast.TypePtr _ | Ast.TypeRef _ | Ast.TypeRefMut _
+                        | Ast.TypeAlignedPtr _) -> true
+                 | _ -> false))
+    | _ -> false in
   let scratch_element global idx =
     let base = "G" ^ global in
     match Hashtbl.find_opt roots base with
     | Some r when r.array_root ->
         let selected, owner = selector idx in
-        let key = base ^ "[" ^ selected ^ "]" in
+        let key = base ^ "[" ^ selected ^ "]"
+          ^ (if selector_may_move ~field:false idx
+             then "@" ^ string_of_int idx.loc.pos_cnum else "") in
         if not (Hashtbl.mem roots key) then begin
           Hashtbl.add roots key { r with display = global ^ "[" ^ selected ^ "]";
                                        array_root = false };

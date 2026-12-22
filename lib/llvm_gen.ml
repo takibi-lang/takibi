@@ -863,6 +863,13 @@ let collect_bounds_cond (locals : local_env)
   in
   go cond Types.StringMap.empty
 
+(* GitHub issue #1714: the names whose address the current function takes
+   anywhere. The three apply_*narrowing functions below never narrow one: a
+   write through a pointer made before the condition does not name the
+   variable. Set by gen_func; type_inf.ml's address_taken_names is the same
+   list for the same reason (sync rule). *)
+let address_taken_names : string list ref = ref []
+
 (* Temporarily narrow Imm locals based on condition bounds.
    Only Imm (immutable) bindings are narrowed; Mut bindings are skipped.
    Returns saved bindings for restoration after the then-branch.
@@ -872,6 +879,7 @@ let collect_bounds_cond (locals : local_env)
    uses -- so killed names are skipped here too. *)
 let apply_narrowing (locals : local_env)
     (cond : Ast.expr) (killed : string list) =
+  let killed = !address_taken_names @ killed in
   let bounds = collect_bounds_cond locals cond in
   let saved =
     Types.StringMap.fold (fun name (lo_opt, hi_opt) saved ->
@@ -938,6 +946,7 @@ let restore_narrowing (locals : local_env) saved =
    same function (sync rule -- see written_names' comment). *)
 let apply_narrowing_mut (locals : local_env)
     (cond : Ast.expr) (killed : string list) =
+  let killed = !address_taken_names @ killed in
   let bounds = collect_bounds_cond locals cond in
   let saved =
     Types.StringMap.fold (fun name (lo_opt, hi_opt) saved ->
@@ -1041,6 +1050,7 @@ let slice_endpoint_facts (cond : Ast.expr) : (string * string) list =
 let slice_endpoint_ctx : (string, string) Hashtbl.t = Hashtbl.create 4
 
 let apply_slice_endpoint_narrowing locals (cond : Ast.expr) (killed : string list) =
+  let killed = !address_taken_names @ killed in
   List.fold_left (fun saved (v, s) ->
     if List.mem v killed || List.mem s killed
        || local_find_opt locals v = None || local_find_opt locals s = None then saved
@@ -3296,8 +3306,8 @@ let emit_refined_cast_check loc src_ty v lo hi =
 let emit_divisor_check loc operation divisor_ty divisor =
   if not (Hashtbl.mem Type_inf.divisor_proven_nonzero_at loc) then begin
     let what = Printf.sprintf
-      "%s by zero check remains: divisor type %s does not prove a nonzero value"
-      operation (ty_str divisor_ty) in
+      "%s by zero check remains: divisor type %s does not prove a nonzero value%s"
+      operation (ty_str divisor_ty) (range_fact_reason loc) in
     let zero = const_int (type_of divisor) 0 in
     let bad = build_icmp Icmp.Eq divisor zero "divzero_cmp" builder in
     emit_recorded_trap_when loc what bad
@@ -6653,6 +6663,7 @@ let gen_func ?prog_types fdef =
   Hashtbl.reset narrowing_ctx;
   let key = function_key prog_types fdef in
   current_runtime_bounds_key := key;
+  address_taken_names := Runtime_bounds.address_taken_names fdef.body;
   let res name ty_opt = resolve_local_ast prog_types key name ty_opt in
   let binding_resolution = match prog_types with
     | Some pt ->
@@ -7146,8 +7157,7 @@ let gen_func ?prog_types fdef =
 
         position_at_end then_bb builder;
         let killed     = Ast.written_names then_stmts in
-        let killed_idx = slice_rebind_names then_stmts @
-          Runtime_bounds.address_taken_names fdef.body in
+        let killed_idx = slice_rebind_names then_stmts in
         let saved      = apply_narrowing     locals cond killed in
         let saved_mut  = apply_narrowing_mut locals cond killed in
         let saved_end  = apply_slice_endpoint_narrowing locals cond killed_idx in
@@ -7200,8 +7210,7 @@ let gen_func ?prog_types fdef =
               let f_saved     = apply_narrowing     locals neg fallthrough_killed in
               let f_saved_mut = apply_narrowing_mut locals neg fallthrough_killed in
               let f_saved_end = apply_slice_endpoint_narrowing locals neg
-                  (slice_rebind_names else_stmts @ future_rebinds_here @
-                   Runtime_bounds.address_taken_names fdef.body) in
+                  (slice_rebind_names else_stmts @ future_rebinds_here) in
               pending_fallthrough_locals := f_saved @ !pending_fallthrough_locals;
               pending_fallthrough_narrowing_ctx :=
                 f_saved_mut @ !pending_fallthrough_narrowing_ctx;
@@ -9075,6 +9084,7 @@ let check_parser_sizeof_folds () =
 
 let gen_program ?prog_types ?diagnostic_event_file prog =
   current_runtime_bounds_key := "";
+  address_taken_names := [];
   (* The declared-type phase is a required boundary: silently repairing an
      unresolved AST here would hide a caller that bypassed it. *)
   Declared_type_resolver.validate prog;

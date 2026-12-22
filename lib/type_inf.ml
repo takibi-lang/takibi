@@ -315,7 +315,20 @@ let where_cmp_text = function Ast.WhereLt -> "<" | Ast.WhereLe -> "<="
 let runtime_bounds_regions = ref StringSet.empty
 let is_bounds_region name = StringSet.mem name !runtime_bounds_regions
 let runtime_bounds = ref Runtime_bounds.empty
-let runtime_bounds_address_taken = ref []
+(* GitHub issue #1714: the names whose address (`&v`) the current function
+   takes anywhere (Runtime_bounds.address_taken_names, which adds structs
+   with a field that is addressed or assigned). A pointer made before a check
+   writes the value without naming it, and a callee may write it too, so no
+   condition gives a fact about such a name: not a range, an excluded value,
+   a slice minimum length or a runtime order edge. By name, so a same-named
+   shadow is included, which only drops facts. llvm_gen.ml's
+   address_taken_names holds the same list (sync rule). *)
+let address_taken_names : string list ref = ref []
+let address_taken name = List.mem name !address_taken_names
+let address_taken_reason name = Printf.sprintf
+  "no condition on `%s` proves anything here: this function takes its \
+   address (`&%s`), so a write through the pointer can change it after the \
+   check (#1714); copy it to an immutable `let` and check the copy" name name
 
 (* Normalized static expressions are opaque graph nodes: normalization
    identifies the existing Region tail count n-k, but the graph neither
@@ -593,6 +606,13 @@ let active_readonly_borrows : StringSet.t ref = ref StringSet.empty
 let active_stop_borrows : StringSet.t ref = ref StringSet.empty
 (* The new store additionally checks actual global binding identity. *)
 let active_stopped_globals : (ty * bool) StringMap.t ref = ref StringMap.empty
+(* Whether [name] is, in [tyenv], a `let mut` global rather than a local
+   binding of that name. Compared by entry, so a local shadow is not one. *)
+let is_mutable_global tyenv name =
+  match StringMap.find_opt name tyenv,
+        StringMap.find_opt name !active_stopped_globals with
+  | Some ((_, true) as entry), Some global -> entry == global
+  | _ -> false
 let stop_authority_name = "MachineStopped"
 (* The root `g[i]` of each stopped_read place, keyed by the index's loc: the
    one per_cpu index the CpuHere rule lets through. *)
@@ -1533,13 +1553,39 @@ let rec static_place_key (e : Ast.expr) =
        | _ -> None)
   | _ -> None
 
-let static_identity_for_place place =
+(* GitHub issues #1714/#2087: the key `slots[i].m` names one place only
+   while `i` keeps its value, and invalidate_place_projections sees only an
+   assignment to the bare name. So the key is kept only for an index held in
+   a local that nothing else can write: a variable, or a field of a struct
+   variable, that the function neither takes the address of nor writes a
+   field of. A mutable global can be written by a callee, and a field reached
+   through a pointer by any holder of it. Every other index gives a fresh
+   identity at every use. *)
+let place_index_may_change tyenv (place : Ast.expr) =
+  let rec stable ~field (e : Ast.expr) = match e.desc with
+    | Ast.Var name ->
+        not (address_taken name) && not (is_mutable_global tyenv name)
+        && not (field && (match StringMap.find_opt name tyenv with
+            | Some (t, _) -> (match repr (strip_singleton t) with
+                | TPtr _ | TAlignedPtr _ | TRef _ | TRefMut _ -> true
+                | _ -> false)
+            | None -> true))
+    | Ast.FieldGet (base, _) -> stable ~field:true base
+    | _ -> false in
+  let rec path (e : Ast.expr) = match e.desc with
+    | Ast.Index (base, idx) -> not (stable ~field:false idx) || path base
+    | Ast.FieldGet (base, _) -> path base
+    | _ -> false in
+  path place
+
+let static_identity_for_place tyenv place =
   match place.Ast.desc with
   | Ast.Var name when StringSet.mem name !global_address_names
                       && not (StringSet.mem name !locally_bound_names) ->
       SGlobal name
   | _ -> match static_place_key place with
   | None -> fresh_rigid_static ()
+  | Some _ when place_index_may_change tyenv place -> fresh_rigid_static ()
   | Some key ->
       (match StringMap.find_opt key !place_static_identities with
        | Some identity -> identity
@@ -1625,7 +1671,7 @@ let adapt_actual_to_expected (tyenv : tyenv) (e : Ast.expr)
       let n =
         if is_address then
           match e.desc with
-          | AddrOf place -> static_identity_for_place place
+          | AddrOf place -> static_identity_for_place tyenv place
           (* GitHub issue #779: a global array decayed to its first
              element's address -- the witness a region claim passes
              (Monomorphize.region_claim_lowering) -- is that global's
@@ -1636,7 +1682,7 @@ let adapt_actual_to_expected (tyenv : tyenv) (e : Ast.expr)
                  && (match StringMap.find_opt name tyenv with
                      | Some (t, _) -> (match repr t with TArray _ -> true | _ -> false)
                      | None -> false) ->
-              static_identity_for_place place
+              static_identity_for_place tyenv place
           | Var name -> identity_for_immutable_name ~is_address:true name
           | _ -> fresh_rigid_static ()
         else
@@ -1683,7 +1729,7 @@ let bounds_expr_node tyenv (e : Ast.expr) =
         | _ -> Runtime_bounds.expr ~is_region bindings e in
       match node with
       | Some (Runtime_bounds.Local (_, name, _))
-        when List.mem name !runtime_bounds_address_taken -> None
+        when address_taken name -> None
       | _ -> node
 
 let bounds_link graph static node = match bounds_static_node static, node with
@@ -1701,6 +1747,22 @@ let while_drop_reason names =
        body statement on line %d, which writes, rebinds or takes the \
        address of `%s`" name loc.pos_lnum name)
     else None) !while_fact_drops
+
+(* Why a condition's fact on one of [names] did not reach a use. *)
+let missing_fact_reason names =
+  match List.find_opt address_taken (List.filter_map Fun.id names) with
+  | Some name -> Some (address_taken_reason name)
+  | None ->
+      match List.find_opt (fun name ->
+        not (StringSet.mem name !locally_bound_names)
+        && (match StringMap.find_opt name !active_stopped_globals with
+            | Some (_, is_mut) -> is_mut
+            | None -> false)) (List.filter_map Fun.id names) with
+      | Some name -> Some (Printf.sprintf
+          "no condition on the mutable global `%s` proves anything here: a \
+           call or a store through a pointer can change it after the check; \
+           copy it to an immutable `let` and check the copy" name)
+      | None -> while_drop_reason names
 
 let note_range_fact_unavailable (idx : Ast.expr) reason =
   let key = (!active_runtime_bounds_key, idx.loc) in
@@ -1720,7 +1782,7 @@ let record_runtime_slice_index tyenv base idx =
     note_range_fact_unavailable idx None
   end else
     note_range_fact_unavailable idx (Some (
-      match while_drop_reason [var_name idx; var_name base] with
+      match missing_fact_reason [var_name idx; var_name base] with
       | Some r -> r
       | None ->
           match var_name idx, var_name base with
@@ -1735,7 +1797,7 @@ let record_runtime_slice_index tyenv base idx =
 
 let with_runtime_bounds_branch tyenv cond body f =
   let saved = !runtime_bounds in
-  let killed = !runtime_bounds_address_taken @ Runtime_bounds.rebind_names body in
+  let killed = !address_taken_names @ Runtime_bounds.rebind_names body in
   runtime_bounds := Runtime_bounds.condition ~node:(bounds_expr_node tyenv)
     saved cond |> Runtime_bounds.without killed;
   Fun.protect ~finally:(fun () -> runtime_bounds := saved) f
@@ -2230,8 +2292,10 @@ let try_divisor_nonzero_proof ty (expr : Ast.expr) =
   | _ -> false
 
 let record_divisor_nonzero_proof ty (expr : Ast.expr) =
-  if not (try_divisor_nonzero_proof ty expr) then
+  if not (try_divisor_nonzero_proof ty expr) then begin
+    note_range_fact_unavailable expr (missing_fact_reason [var_name expr]);
     defer_value_proof (fun () -> try_divisor_nonzero_proof ty expr)
+  end
 
 let record_signed_division_overflow_proof loc lhs_facts rhs_facts =
   match lhs_facts with
@@ -2263,7 +2327,7 @@ let record_array_index_proof size ty (expr : Ast.expr) =
   if not (try_array_index_proof size ty expr) then begin
     (match value_facts_of_expr ty expr with
      | Some _ ->
-         note_range_fact_unavailable expr (while_drop_reason [var_name expr])
+         note_range_fact_unavailable expr (missing_fact_reason [var_name expr])
      | None -> ());
     defer_value_proof (fun () -> try_array_index_proof size ty expr)
   end
@@ -2458,7 +2522,14 @@ let exclusion_additions tyenv cond killed =
     not (List.mem name killed)
     && (match StringMap.find_opt name tyenv with
         | Some (_, false) -> true
-        | Some (_, true) -> IntSet.mem id !active_parameter_bindings
+        (* GitHub issue #1714: not a parameter the function writes anywhere,
+           by name or through `&`. A write inside the branch ends the fact;
+           one before the condition does too, because a copy made before
+           that write (`let k = d; d = 5; if (d != 0) { n / k }`) is proven
+           from its source's exclusions. *)
+        | Some (_, true) ->
+            IntSet.mem id !active_parameter_bindings
+            && StringSet.mem name !unwritten_params
         | None -> false))
 
 let merge_exclusions old added =
@@ -4266,13 +4337,22 @@ let collect_bounds tyenv (cond : Ast.expr) : (int option * int option) StringMap
    range at the moment it was evaluated, and any later write invalidates
    that proof (`if (v >= 0 && v < 8) { v = 100; use(v); }`). The kill set
    comes from Ast.written_names; llvm_gen.ml's apply_narrowing/_mut use the
-   same function on the same body (sync rule -- see written_names' comment). *)
+   same function on the same body (sync rule -- see written_names' comment).
+
+   GitHub issue #1714: written_names sees only writes that name the
+   variable, so two kinds of name are never narrowed: one whose address the
+   function takes anywhere (address_taken_names), and a mutable global,
+   which any call, or a store through a pointer some other function made,
+   can write (docs/MEMORY_MODEL.md, F4). llvm_gen.ml narrows locals only,
+   so the second kind needs no counterpart there. *)
 let narrow_from_cond senv tyenv (cond : Ast.expr) (then_body : Ast.stmt list) =
-  let killed = Ast.written_names then_body in
+  let written = Ast.written_names then_body in
+  let killed name = List.mem name written || address_taken name
+    || is_mutable_global tyenv name in
   let bounds = collect_bounds tyenv cond in
   let env =
     StringMap.fold (fun name (lo_opt, hi_opt) env ->
-      if List.mem name killed then env
+      if killed name then env
       else match StringMap.find_opt name env with
       (* Already refined (e.g. an immutable let whose initializer was
          itself refined, kept via the "proofs survive weaker
@@ -4321,7 +4401,7 @@ let narrow_from_cond senv tyenv (cond : Ast.expr) (then_body : Ast.stmt list) =
      minimum for the branch. Same kill rule; llvm_gen's apply_narrowing/_mut
      consume the same Ast.slice_len_mins (sync rule). *)
   List.fold_left (fun env (name, k) ->
-    if List.mem name killed then env
+    if killed name then env
     else match StringMap.find_opt name env with
       | Some (t, is_mut) ->
           (match repr t with
@@ -6244,7 +6324,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                  sname fname))
            in
            (try unify_static guard_lock
-                  (static_identity_for_place { field_expr with desc = Var lock })
+                  (static_identity_for_place tyenv { field_expr with desc = Var lock })
             with Unify_error _ ->
               raise (TypeError (guard.loc, Printf.sprintf
                 "place_is_full guard does not hold '%s', the lock that guards '%s.%s'"
@@ -6288,7 +6368,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                  (if op = "place_put" then ", value" else "")))
            in
            (try unify_static guard_lock
-                  (static_identity_for_place { field_expr with desc = Var lock })
+                  (static_identity_for_place tyenv { field_expr with desc = Var lock })
             with Unify_error _ ->
               raise (TypeError (guard.loc, Printf.sprintf
                 "%s guard does not hold '%s', the lock that guards '%s.%s'"
@@ -6372,7 +6452,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
             | TPtr _ | TAlignedPtr _ -> ()
             | _ -> raise (TypeError (lock_addr.loc,
                 (op ^ " mutex argument must be a field address"))));
-           (try unify_static guard_lock (static_identity_for_place lock_place)
+           (try unify_static guard_lock (static_identity_for_place tyenv lock_place)
             with Unify_error msg ->
               raise (TypeError (lock_addr.loc,
                 (op ^ " mutex does not match guard identity: ") ^ msg)));
@@ -8579,7 +8659,7 @@ and open_guarded_ref senv eenv tyenv fenv (e : Ast.expr) args : Ast.expr =
             sname fname))
       in
       (try unify_static guard_lock
-             (static_identity_for_place { field_expr with desc = Var lock })
+             (static_identity_for_place tyenv { field_expr with desc = Var lock })
        with Unify_error _ ->
          raise (TypeError (guard.loc, Printf.sprintf
            "guarded_ref guard does not hold '%s', the lock that guards '%s.%s'"
@@ -8820,7 +8900,8 @@ and check_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : 
        with TypeError (eloc, msg) ->
          let hint = match e.desc with
            | Var name when contains_substring msg "unproven" ->
-               Hashtbl.find_opt guard_narrow_hints name
+               if address_taken name then Some (address_taken_reason name)
+               else Hashtbl.find_opt guard_narrow_hints name
            | _ -> None
          in
          (match hint with
@@ -9252,7 +9333,7 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
         (match negate_cond cond with
          | Some neg -> runtime_bounds := Runtime_bounds.condition
              ~node:(bounds_expr_node tyenv) !runtime_bounds neg
-             |> Runtime_bounds.without (!runtime_bounds_address_taken @ Runtime_bounds.rebind_names else_s)
+             |> Runtime_bounds.without (!address_taken_names @ Runtime_bounds.rebind_names else_s)
          | None -> ());
       (* Early-return-guard narrowing: when the then-branch always
          returns, the code after this WHOLE if/else is reached only on
@@ -9561,7 +9642,7 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
             | None -> ())
        | _ -> ());
       runtime_bounds := Runtime_bounds.without
-        (!runtime_bounds_address_taken @ Runtime_bounds.rebind_names body) !runtime_bounds;
+        (!address_taken_names @ Runtime_bounds.rebind_names body) !runtime_bounds;
       let (_, raw_locals') = Fun.protect
         ~finally:(fun () -> runtime_bounds := saved_bounds) (fun () ->
           fold_stmts_with_future_writes
@@ -10255,7 +10336,7 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
   assert (not !type_checker_lint_active);
   let previous_bounds_key = !active_runtime_bounds_key in
   let previous_bounds = !runtime_bounds in
-  let previous_bounds_address_taken = !runtime_bounds_address_taken in
+  let previous_address_taken = !address_taken_names in
   let previous_scope = !active_static_scope in
   let previous_readonly = !active_readonly_borrows in
   let scope = create_static_scope () in
@@ -10276,7 +10357,7 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
     active_audit_function := "<global>";
     active_runtime_bounds_key := previous_bounds_key;
     runtime_bounds := previous_bounds;
-    runtime_bounds_address_taken := previous_bounds_address_taken;
+    address_taken_names := previous_address_taken;
     active_static_scope := previous_scope;
     active_readonly_borrows := previous_readonly;
     active_stop_borrows := previous_stop;
@@ -10284,7 +10365,7 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
     check_const_shadowing fdef;
     active_runtime_bounds_key := key;
     runtime_bounds := Runtime_bounds.empty;
-    runtime_bounds_address_taken := Runtime_bounds.address_taken_names fdef.body;
+    address_taken_names := Runtime_bounds.address_taken_names fdef.body;
     List.iter (fun (a, cmp, b) ->
       match bounds_static_node (static_of_ast scope a),
             bounds_static_node (static_of_ast scope b) with
@@ -10324,7 +10405,7 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
             bounds_link !runtime_bounds count (node Runtime_bounds.Count)
         | _ -> !runtime_bounds)
     ) (List.combine fdef.params param_tys) bindings.param_ids;
-    runtime_bounds := Runtime_bounds.without !runtime_bounds_address_taken !runtime_bounds;
+    runtime_bounds := Runtime_bounds.without !address_taken_names !runtime_bounds;
     Hashtbl.reset active_binding_types;
     Hashtbl.reset binding_fact_sources;
     Hashtbl.reset intrinsic_nonzero_at;
@@ -10679,7 +10760,7 @@ let reset_compilation_state () =
   pending_refined_field_stores := StringMap.empty;
   pending_call_where := StringMap.empty;
   runtime_bounds := Runtime_bounds.empty;
-  runtime_bounds_address_taken := [];
+  address_taken_names := [];
   unsafe_depth := 0;  (* see its comment: fresh per compilation / per unit test *)
   collected_type_errors := [];  (* fresh per compilation / per unit test *)
   pending_pointer_width_checks := [];  (* GitHub issue #1558, same lifetime *)
@@ -15424,15 +15505,57 @@ let infer_program (prog : Ast.toplevel list) : program_types =
        container are tracked: their identity is the name, with no index to
        be reassigned between the take and the put. *)
     let place_fact_label = "%place" in
+    (* Names the body assigns, or whose address it takes (GitHub issue
+       #1714: a store through the pointer assigns without naming them). Two
+       facts are about the value a name holds and are not ended by a later
+       write to it, so they are kept only for the other names: a handle's
+       witness, and a place reached through an accessor call. *)
+    let reassigned_names =
+      let names = ref StringSet.empty in
+      let rec expr (e : Ast.expr) = match e.desc with
+        | Ast.Assign ({ desc = Ast.Var n; _ }, rhs) ->
+            names := StringSet.add n !names; expr rhs
+        | Ast.Assign (a, b) | Ast.BinOp (_, a, b) | Ast.Index (a, b) ->
+            expr a; expr b
+        | Ast.SliceOf (a, b, c) -> expr a; expr b; expr c
+        | Ast.Call (_, xs) | Ast.StructLit xs | Ast.TupleLit xs ->
+            List.iter expr xs
+        | Ast.VariantCtor (_, _, x) | Ast.Bnot x | Ast.Deref x | Ast.AddrOf x
+        | Ast.Cast (_, x) | Ast.FieldGet (x, _) | Ast.Unsafe x -> expr x
+        | _ -> ()
+      and stmts body = List.iter stmt body
+      and stmt (s : Ast.stmt) = match s.desc with
+        | Ast.Return (Some e) | Ast.Expr e | Ast.Yield e -> expr e
+        | Ast.Let (_, _, _, Some e, _) | Ast.LetTuple (_, e) -> expr e
+        | Ast.Block b | Ast.UnsafeBlock b -> stmts b
+        | Ast.If (c, y, n) -> expr c; stmts y; stmts n
+        | Ast.While (c, b) -> expr c; stmts b
+        | Ast.For (_, _, lo, hi, b) -> expr lo; expr hi; stmts b
+        | Ast.ForEach (_, c, b) -> expr c; stmts b
+        | Ast.Match (e, arms) | Ast.LetMatch (_, _, _, e, arms) ->
+            expr e;
+            List.iter (function
+              | Ast.ArmVariant (_, _, _, b) | Ast.ArmWild b | Ast.ArmMiss b
+              | Ast.ArmIntLit (_, b) | Ast.ArmByteSliceLit (_, b) -> stmts b)
+              arms
+        | _ -> ()
+      in
+      stmts fdef.Ast.body;
+      StringSet.union !names (StringSet.of_list
+        (Runtime_bounds.address_taken_names fdef.Ast.body))
+    in
     (* A guarded_by place is reached through an accessor call whose
        `@ p` names its holder; with bare-variable arguments the same call
-       names the same record, and a rebound argument is a new binding id,
-       so the key changes with it. *)
+       names the same record. A rebound argument is a new binding id, so
+       the key changes with it; an assigned one keeps its id, and a callee
+       can write a global, so neither gives a key (#2097). *)
     let accessor_key (base : Ast.expr) =
       match base.desc with
       | Ast.Call (fname, args) ->
           let ids = List.map (fun (a : Ast.expr) -> match a.desc with
-            | Ast.Var n ->
+            | Ast.Var n when not (StringSet.mem n reassigned_names)
+                             && (Local_bindings.id_for_expr binding_resolution a <> None
+                                 || Hashtbl.mem visible_bindings n) ->
                 (match pvar_expr a n with
                  | PVar (id, _) -> Some (Printf.sprintf "%s#%d" n id)
                  | PField _ -> None)
@@ -15502,41 +15625,6 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     let handle_witness : (path, path) Hashtbl.t = Hashtbl.create 8 in
     let handle_killer : (path, string * string * Ast.loc) Hashtbl.t =
       Hashtbl.create 8 in
-    (* Only a binding that is never reassigned can keep a witness: the
-       table is not flow-sensitive, so this is what keeps it sound. *)
-    let reassigned_names =
-      let names = ref StringSet.empty in
-      let rec expr (e : Ast.expr) = match e.desc with
-        | Ast.Assign ({ desc = Ast.Var n; _ }, rhs) ->
-            names := StringSet.add n !names; expr rhs
-        | Ast.Assign (a, b) | Ast.BinOp (_, a, b) | Ast.Index (a, b) ->
-            expr a; expr b
-        | Ast.SliceOf (a, b, c) -> expr a; expr b; expr c
-        | Ast.Call (_, xs) | Ast.StructLit xs | Ast.TupleLit xs ->
-            List.iter expr xs
-        | Ast.VariantCtor (_, _, x) | Ast.Bnot x | Ast.Deref x | Ast.AddrOf x
-        | Ast.Cast (_, x) | Ast.FieldGet (x, _) | Ast.Unsafe x -> expr x
-        | _ -> ()
-      and stmts body = List.iter stmt body
-      and stmt (s : Ast.stmt) = match s.desc with
-        | Ast.Return (Some e) | Ast.Expr e | Ast.Yield e -> expr e
-        | Ast.Let (_, _, _, Some e, _) | Ast.LetTuple (_, e) -> expr e
-        | Ast.Block b | Ast.UnsafeBlock b -> stmts b
-        | Ast.If (c, y, n) -> expr c; stmts y; stmts n
-        | Ast.While (c, b) -> expr c; stmts b
-        | Ast.For (_, _, lo, hi, b) -> expr lo; expr hi; stmts b
-        | Ast.ForEach (_, c, b) -> expr c; stmts b
-        | Ast.Match (e, arms) | Ast.LetMatch (_, _, _, e, arms) ->
-            expr e;
-            List.iter (function
-              | Ast.ArmVariant (_, _, _, b) | Ast.ArmWild b | Ast.ArmMiss b
-              | Ast.ArmIntLit (_, b) | Ast.ArmByteSliceLit (_, b) -> stmts b)
-              arms
-        | _ -> ()
-      in
-      stmts fdef.Ast.body;
-      !names
-    in
     let require_handle_live loc moved p =
       match path_handle_kind p with
       | Some kind when ResourceFlow.may_be_consumed p moved ->
