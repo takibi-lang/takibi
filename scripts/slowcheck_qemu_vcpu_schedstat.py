@@ -71,6 +71,11 @@ def main() -> int:
             return fail(f"spinning CPU0/TCG gained {spun} us:\n{text}")
         if not re.search(r"CPU1/TCG#\d+:S:run=0us", "\n".join(rows[2:])):
             return fail(f"sleeping CPU1/TCG never sampled idle in S:\n{text}")
+        # GitHub issue #1946: kernel time and faults, and the host's stalls.
+        if not all(re.search(r"CPU1/TCG#\d+:.:run=\d+us:wait=\d+us:sw=\d+"
+                             r":sys=\d+:flt=\d+(?: .*)? compact=\d+ reclaim=\d+ ", row)
+                   for row in rows):
+            return fail(f"a sample lacks sys, flt, compact or reclaim:\n{text}")
         if "pid gone" not in text and "# samples=" not in text:
             return fail(f"sampler did not record its end:\n{text}")
     report_pass("qemu-vcpu-schedstat",

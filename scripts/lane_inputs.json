@@ -45,6 +45,7 @@
   "scripts/vcpu_lease_run.sh",
   "scripts/qemu_vcpu_lease.py",
   "scripts/qemu.sh",
+  "scripts/exec_without_thp.py",
   "scripts/qemu_lane_owner.sh",
   "scripts/run_line_locked.sh",
   "scripts/__pycache__/",

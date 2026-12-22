@@ -34,9 +34,12 @@ qemu_lane_owner_claim || exit 1
 # #740).
 # GitHub issue #1553: TAKIBI_QEMU_ARCH=riscv32 starts the bare-metal riscv32
 # programs' guest under the same lease and lane-owner rules.
+# GitHub issue #1946: without transparent huge pages, whose compaction inside
+# a page fault stops a vCPU for hundreds of milliseconds of guest time.
+no_thp="$(dirname "$0")/exec_without_thp.py"
 case "${TAKIBI_QEMU_ARCH:-aarch64}" in
-    aarch64) exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false "$@" ;;
-    riscv32) exec qemu-system-riscv32 -global virtio-mmio.force-legacy=false "$@" ;;
+    aarch64) exec python3 "$no_thp" qemu-system-aarch64 -global virtio-mmio.force-legacy=false "$@" ;;
+    riscv32) exec python3 "$no_thp" qemu-system-riscv32 -global virtio-mmio.force-legacy=false "$@" ;;
     *) echo "error: TAKIBI_QEMU_ARCH=${TAKIBI_QEMU_ARCH} is not aarch64 or riscv32" >&2
        exit 2 ;;
 esac

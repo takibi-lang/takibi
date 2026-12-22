@@ -499,7 +499,7 @@ done
 # The QEMU shim refuses a guest larger than its runner's lease, including a
 # runner whose Python subprocess closed the inherited descriptors.
 mkdir -p "$tmp_dir/bin"
-printf '#!/bin/sh\necho fake-qemu-started\n' >"$tmp_dir/bin/qemu-system-aarch64"
+printf '#!/bin/sh\necho fake-qemu-started\ngrep THP_enabled /proc/self/status\n' >"$tmp_dir/bin/qemu-system-aarch64"
 chmod +x "$tmp_dir/bin/qemu-system-aarch64"
 shim="$repo_root/scripts/qemu.sh"
 if PATH="$tmp_dir/bin:$PATH" vcpu lane-f 1 "'$shim' -smp 2" >/dev/null 2>&1; then
@@ -510,6 +510,10 @@ PATH="$tmp_dir/bin:$PATH" vcpu lane-g 1 "resource_lease_vcpu_acquire 2 lane-g; \
     python3 -c 'import subprocess, sys; subprocess.run([sys.argv[1], \"-smp\", \"2\"], check=True)' '$shim'" \
     | grep -x fake-qemu-started >/dev/null \
     && claim || fail "the QEMU shim refused a guest its Python runner had leased"
+# GitHub issue #1946: and the guest runs without transparent huge pages.
+PATH="$tmp_dir/bin:$PATH" vcpu lane-g 1 "resource_lease_vcpu_acquire 1 lane-g; '$shim'" \
+    | grep -E '^THP_enabled:[[:space:]]+0$' >/dev/null \
+    && claim || fail "the QEMU shim started a guest with transparent huge pages on"
 
 # allcheck's recipe sources resource_lease.sh with /bin/sh, so one bash-only
 # construct in it stops allcheck before it starts. That happened when the vCPU
