@@ -1,12 +1,12 @@
 {
   "date": "2026-12-22",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "525034759fbbc2e9c500faae56f85176a4ae02deb58df270d32daea757fa4921",
-  "workload": "Issue #2133 slice 6: more lowerings of the analysis-only common IR in the compiler. No .tkb, C, assembly or linker source changes. All 226 object, ELF and image files under kernel/build and linux_user have the SHA-256 that the compiler of 664ac8ad6 (slice 2) gives them, for the QEMU and RPi5 kernels included. Accounting boundary: both linked arm64 kernels and production images. Previous review: 664ac8ad6, issue #2133 slice 2.",
+  "decision": "measured",
+  "source_sha256": "91fcf2925def55fc036a4116deb52f9567a950c521857db0c5720e6f766d1c63",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 66207fe8: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/reuse). Issue #2208: code generation evaluates the base of an indexed place before its index and assigned value. No .tkb, C, assembly or linker source of the kernel changes. Accounting boundary: both linked arm64 kernels and production images, scripts/space_delta.py against 664ac8ad6, plus a per-function disassembly comparison of the four main objects. Previous review: issue #2133 slice 2.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No kernel space change: the images are byte-identical, so the previous evidence is reused. Compiler cost on the QEMU kernel: no measurable change without the flag (5 runs each, about 14.7 s user and 613 MB either way); with --internal-ir about 0.7 s user and 55 MB more.",
+  "assessment": "Text shrinks by 16 bytes on QEMU (kernel.elf and production) and by 32 bytes on RPi5 production; RPi5 kernel.elf text, data, BSS and usable_ram_start are unchanged. 4 of 4774 QEMU functions and 6 of 5117 RPi5 functions differ, by register choice, scheduling or one base load that LLVM now merges; no image is byte-identical, because those functions move later code. Compiler user time on the QEMU kernel is 16.1 to 18.9 s before and 16.8 to 18.7 s after (5 runs each, shared host), so no measurable change.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
